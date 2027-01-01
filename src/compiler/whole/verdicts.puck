@@ -40,7 +40,7 @@
 ///
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
-raw module Verdicts
+module Verdicts
 import Traces
 import Assembling
 import CacheDigests
@@ -187,7 +187,7 @@ struct Unread {
   trace: Traces.Trace = Traces.Trace()
 }
 
-fn read_one(given: ptr) -> u32 {
+unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
   let begun = Traces.begin(own.trace)
@@ -199,8 +199,8 @@ fn read_one(given: ptr) -> u32 {
 // Reads all of [unread] on the cores of the command.
 positional fn read_files(m: &Shell.Shell, unread: &Lists.List(Unread)) {
   let given = stack(Lists.List(u64))
-  for k in 0..unread.count { if let one = &unread.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(read_one), given.used())
+  for k in 0..unread.count { if let one = &unread.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
+  unsafe { Crews.run(Commands.crew(&m), address(read_one), given.used()) }
 }
 
 /// The words of a result, which have bytes.
@@ -259,7 +259,12 @@ positional fn find_facts(m: &Shell.Shell, v: &Book, own: [u8]) {
         }
       }
     }
-    m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace))
+    unsafe {
+      m.room.push(
+        &unread,
+        Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace),
+      )
+    }
   }
   read_files(&m, &unread)
   for one in unread.used() {
@@ -546,8 +551,9 @@ export positional fn reach_all(m: &Shell.Shell, v: &Book, names: [[u8]], has_tes
 
 // ---- The book
 
-/// Opens [v] for the [sources] of a command. [processor] is all of the machine that a check can hang on. Where nothing
-/// can be kept, or with [keeps] being `false`, each asked source has to be checked.
+/// Opens [v] for the [sources] of a command. [processor] is all of the machine that a check can hang on, and for which
+/// of its ISAs the blocks run, so that what was found for one of them is not taken for both. Where nothing can be kept,
+/// or with [keeps] being `false`, each asked source has to be checked.
 export positional fn open(
   m: &Shell.Shell,
   v: &Book,
@@ -617,6 +623,7 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
       }
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
+    if (v.facts[k] else SourceFacts.Facts()).configures { m.room.push(&v.relied, k) }
   }
   m.room.sort(items = &v.homes.used(), less = (a, b) {
     order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
@@ -962,10 +969,10 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
   let all = stack(Lists.List(Remark))
   for k in 0..count {
     let own = stack(had[k] else Remark(said = Said.Mistake(start = 0, end = 0, code = .T032)))
-    pass_bytes(&p, address(own.said), u32(size(Said.Mistake)))
+    unsafe { pass_bytes(&p, address(own.said), u32(size(Said.Mistake))) }
     let edits: &[Said.Edit] = room.zeros(p.word(u32(length(own.edits))))
     for n in 0..length(edits) { edits[n] = own.edits[n] else Said.Edit(0, 0, Said.Run(), .placeholder) }
-    pass_bytes(&p, address(edits), u32(size(Said.Edit) * length(edits)))
+    unsafe { pass_bytes(&p, address(edits), u32(size(Said.Edit) * length(edits))) }
     let words = p.long_text(own.words)
     if not p.is_whole() { break }
     room.push(&all, Remark(said = own.said, edits = edits, words = room.copy(words)))
@@ -985,12 +992,13 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
       block = room.copy(block),
       done = p.long(half.done),
       all = p.long(half.all),
+      upper = p.flag(half.upper),
     )
   })
 }
 
 // Passes the [count] bytes at [at].
-positional fn pass_bytes(p: &Pens.Pen, at: ptr, count: u32) {
+positional unsafe fn pass_bytes(p: &Pens.Pen, at: ptr, count: u32) {
   let own = view_from_pointer(&[u8], at, count)
   let had = p.raw_bytes(own)
   for k in 0..min(length(had), length(own)) { own[k] = had[k] else { break } }
@@ -1037,7 +1045,10 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       }
     }
     for k in v.units.count..p.units.count {
-      if let unit = &p.units.used()[k] { unit.is_known = how_of(&v, at) == .known }
+      if let unit = &p.units.used()[k] {
+        unit.is_known = how_of(&v, at) == .known
+        unit.is_given = one.is_asked and is_reached
+      }
       m.room.push(&v.units, at)
     }
     if not (v.taught[at] else false) { continue }
@@ -1060,7 +1071,9 @@ positional fn read_marked(m: &Shell.Shell, v: &Book, marks: [bool]) {
     if not is_unread { continue }
     let text = (v.sources[at] else Assembling.Source()).text
     let path = (v.sources[at] else Assembling.Source()).path
-    m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
+    unsafe {
+      m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
+    }
   }
   read_files(&m, &unread)
   for one in unread.used() { v.trees[one.at] = one.file else { break } }
@@ -1290,14 +1303,14 @@ positional fn are_halves(a: [Examining.Half], b: [Examining.Half]) -> bool {
     let one = a[k]
     let other = b[k]
     if one.is != other.is or one.line != other.line or one.block != other.block { return false }
-    if one.done != other.done or one.all != other.all { return false }
+    if one.done != other.done or one.all != other.all or one.upper != other.upper { return false }
   }
   return true
 }
 
 /// Takes for each source that was checked those of its blocks that did not run both ways, out of [now], which are those
-/// of the program that [hand_over] filled.
-export positional fn take_halves(m: &Shell.Shell, v: &Book, now: [Examining.Half]) {
+/// of the program that [hand_over] filled. [upper] says that they ran as code of ISA 2 where the check has both.
+export positional fn take_halves(m: &Shell.Shell, v: &Book, now: [Examining.Half], upper: bool) {
   for one in now {
     let to = &v.halves[(v.units.get(one.home) else most_sources)] else { continue }
     m.room.push(
@@ -1310,19 +1323,21 @@ export positional fn take_halves(m: &Shell.Shell, v: &Book, now: [Examining.Half
         block = m.room.copy(one.block),
         done = one.done,
         all = one.all,
+        upper = upper,
       ),
     )
   }
 }
 
 /// The blocks that did not run both ways, of the sources that are known and of those that were checked, in the order of
-/// the sources.
-export positional fn all_halves(m: &Shell.Shell, v: &Book) -> [Examining.Half] {
+/// the sources: with [upper] those of the code of ISA 2 of a check that has both, and else the others.
+export positional fn all_halves(m: &Shell.Shell, v: &Book, upper: bool) -> [Examining.Half] {
   let all = stack(Lists.List(Examining.Half))
   for at in 0..count_of(&v) {
     let path = (v.sources[at] else Assembling.Source()).path
     let own = &v.halves[at] else { break }
     for one in own.all.used() {
+      if one.upper != upper { continue }
       var half = one
       half.path = path
       m.room.push(&all, half)
@@ -1364,7 +1379,7 @@ export positional fn close(m: &Shell.Shell, v: &Book) {
   // Those that were read for their facts and handed to nobody.
   for at in v.trees {
     if at == 0 { continue }
-    let one = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+    let one = unsafe { &view_from_pointer(&[Files.File], ptr(at), 1)[0] }
     one.arena.close()
   }
   v.trees = []

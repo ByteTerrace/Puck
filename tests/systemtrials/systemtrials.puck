@@ -9,7 +9,7 @@
 /// for a user who may read all.
 ///
 /// A loss of power is no trial: what is said of that rests on what the documentation says ([FileSystem]).
-raw module SystemTrials takes Arenas, Bytes, ChildPromises, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Promises, Services, Startup, Streams, SystemTrials, Threads, Time
+module SystemTrials
 import ChildPromises
 import Children
 import Console
@@ -24,9 +24,9 @@ import SystemErrors
 import Texts
 import Time
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }
@@ -380,3 +380,5 @@ positional fn try_ends(r: &Promises.Run) {
   let is_read = FileSystem.read("/proc/self/status", 1 << 20, &p.room, &r.why) else ""
   Promises.hold(&r, "a file without a size is read to its end", length(is_read) > 100)
 }
+
+program SystemTrials { entry SystemTrials }

@@ -14,6 +14,7 @@ import Levels
 import Lights
 import Poses
 import Rosters
+import Rumbles
 import Shadows
 import Shines
 import Shots
@@ -44,10 +45,35 @@ export const first_time: Singles.Single = Singles.of("0.033333335")
 
 // ---- What is heard
 
-export enum Does: u8 { begins = 0 moves = 1 stops = 2 rings = 3 says = 4 bends = 5 }
+export enum Does: u8 {
+  begins = 0 moves = 1 stops = 2 rings = 3 says = 4 bends = 5
+  hushes = 6                                // Whoever talks over the radio fades out, and nobody else is let in.
+  ends_talk = 7                             // The radio falls silent,
+  talks_on = 8                              // and comes back.
+  enters_place = 9                          // The player comes to a place that has songs,
+  leaves_place = 10                         // or leaves it.
+  queues_song = 11                          // One of its songs comes next,
+  forces_song = 12                          // or at once.
+  short_song = 13                           // A short song, and then the one from before.
+  loss_song = 14                            // The short one for a craft that is lost.
+  restarts_songs = 15
+  fades_songs = 16
+  fades_all = 17                            // All that sounds fades out for good.
+  says_first = 18                           // Like `says`, but before all that waits.
+  holds = 19                                // All gets softer and the radio waits, as the game does,
+  lets_go = 20                              // and all goes on.
+  sounds_again = 21                         // The player wants it louder or softer.
+  plays = 22                                // A song of a film, in one of its four places,
+  ends_play = 23                            // where it fades out again.
+  turns_to = 24                             // All gets so loud within a time: the music, or what is not music.
+  rings_on = 25                             // An effect of a film that goes on until it is told not to.
+  ends_ring = 26
+}
 /// The places where a sound can go on: two of each actor, and some that belong to the level.
-export const places_most: u32 = 400
+export const places_most: u32 = 460
 export const own_places: u32 = 384
+/// Those of whoever is in a film.
+export const film_places: u32 = 400
 export const no_place: u16 = 0xFFFF
 export struct Sound without == {
   does: Does = .begins
@@ -59,8 +85,9 @@ export struct Sound without == {
   group: u16 = 0                            // Only so many of a group are heard.
   at: Frames.Point
   way: Frames.Point
-  reach: Singles.Single
+  reach: Singles.Single                     // Or how long it waits, if somebody says it.
   bow: Singles.Single
+  record: u32 = 0                           // The place that has the songs.
 }
 export const sounds_most: u32 = 256
 
@@ -106,6 +133,7 @@ export struct Splash without == {
   growth: Singles.Single
   rate: Singles.Single
   is_wet: bool = false
+  reach: Singles.Single = Singles.zero
 }
 export struct Ember without == {
   on: Poses.Pose
@@ -152,6 +180,8 @@ export struct Wake without == {
   ink: u32 = 0
   rate: Singles.Single
   age: Singles.Single
+  reach: Singles.Single
+  eye: Crafts.Watch                         // That of the right one.
 }
 /// Where a trail begins on what it follows.
 export struct Tie without == {
@@ -218,6 +248,9 @@ export const buzz_places: u32 = 384
 /// Where the camera is.
 export enum Sight: u8 { free = 0 near = 1 behind = 2 inside = 3 circles = 4 }
 
+/// Whether a camera has seen enough of a fall, or is to look on.
+export enum Seen: u8 { nothing = 0 enough = 1 goes_on = 2 }
+
 export struct Stage without == {
   rom: u32 = 0
   level: u32 in 0..Levels.levels_most = 0
@@ -241,8 +274,11 @@ export struct Stage without == {
   eye: Frames.Frame                         // The camera as it stood at the end of the last tick,
   lens: Lenses.Lens                         // and as it looks at this one.
   sight: Sight = .behind
+  is_elsewhere: bool = false                // A mission shows something at this place.
+  elsewhere: Frames.Point
   is_watched: bool = false                  // The camera looks at the player from outside.
   tie_turn: Singles.Single                  // How far the lasers of those who go after the player can turn.
+  has_fallen: Seen = .nothing               // What the camera that looks at a fall learns in this tick.
   loose_cable: u32 = 0                      // The cable of the player that somebody falls over in this tick.
   struck: Struck                            // What one does to another in the middle of its tick. `Battles` hands it on.
   ear: Frames.Point                         // From where one hears: the camera, as of the end of the last tick.
@@ -251,10 +287,20 @@ export struct Stage without == {
   jumps_to: Frames.Point                    // where the ear has come along at once.
   turns: Crafts.Turns = Crafts.Turns(even = 0, odd = 0)
   asked: Shadows.Asked = Shadows.Asked(tick = 0, count = 0)
-  is_still: bool = false                    // The game waits, or a film runs.
+  is_still: bool = false                    // The game waits,
+  will_wait: bool = false                   // or does so from the next tick on.
   begins_all: bool = false                  // Whoever is near begins, whatever the mission says, for a test.
   is_frail: bool = false                    // Everybody breaks at the first hit, for a test.
   is_played: bool = true                    // The player flies, and nothing else goes on such as a new start.
+  is_small: bool = false                    // The console has no memory pack, and leaves out what it has no room for.
+  is_coarse: bool = false                   // The picture has half its lines.
+  trail_count: u32 = 0                      // How many trails there are.
+  rumble: Rumbles.Rumble                    // The motor of the pad,
+  is_shown: bool = false                    // which rests while the title shows a flight.
+  is_film: bool = false                     // A film between two levels, in which nobody thinks.
+  is_after: bool = false                    // It comes after the level, whose shields are gone.
+  breaks: bool = false                      // What can be shot in it breaks as it begins,
+  break_count: u32 = 0                      // which is seen of every other building.
   is_over: bool = false                     // The player has fallen for the last time, or the mission is done.
   acts: [bool; 8]                           // Whether the turrets of each kind do anything. A mission can stop them.
   // Who is there.
@@ -337,14 +383,19 @@ positional fn is_plain(k: Actors.Kind) -> bool {
 /// [Stage.fallen] first, because its own module has to know.
 export positional fn destroy(s: &Stage, id: u16) {
   let slot = slot_of(s, id) else { return }
-  if s.pool.actors[slot].busy != 0 {
-    s.pool.actors[slot].marks = s.pool.actors[slot].marks | .ends
-    return
-  }
-  if is_low(s.pool.actors[slot].kind) or is_plain(s.pool.actors[slot].kind) {
+  let kind = s.pool.actors[slot].kind
+  if s.pool.actors[slot].busy == 0 and (is_low(kind) or is_plain(kind)) {
     remove(&s, slot)
+  } else {
+    destroy_later(&s, slot)
+  }
+}
+positional fn destroy_later(s: &Stage, slot: u32 in 0..most) {
+  let a = &s.pool.actors[slot]
+  if a.busy != 0 {
+    a.marks = a.marks | .ends
   } else if s.fallen_count < 32 {
-    s.fallen[s.fallen_count] = id
+    s.fallen[s.fallen_count] = a.id
     s.fallen_count += 1
   }
 }
@@ -357,14 +408,6 @@ positional fn leave_target(s: &Stage, slot: u32 in 0..most) {
   let node = s.belongs[slot].target_node
   if let at = slot_of(s, node) { Actors.remove(&s.pool, node, at) }
 }
-// A lamp, and nothing else, has no belongings of its own.
-positional fn put_out(s: &Stage, id: u16) {
-  let slot = slot_of(s, id) else { return }
-  if s.pool.actors[slot].kind != .lamp { return }
-  Lights.go_out(&s.night, slot)
-  Actors.unmake(&s.pool, slot)
-}
-
 /// Ends the sound of a shot that goes by the camera. [of] is 0 for a laser and 1 for a missile.
 export positional fn end_buzz(s: &Stage, slot: u32 in 0..most, of: u32 in 0..2) {
   let n = s.belongs[slot].buzz
@@ -415,10 +458,36 @@ export positional fn drop_shard(s: &Stage, slot: u32 in 0..most, i: u16) -> bool
 
 /// Takes away an actor and what belongs to it.
 export positional fn remove(s: &Stage, slot: u32 in 0..most) {
+  // A shot takes its lamp with it. In the original that is whoever has the lamp's number by now, which may be another
+  // shot with a lamp, when there was no room and the lamp had to go first.
+  let all = stack([u8; 8])
+  var count: u32 in 0..=8 = 0
+  var now = slot
+  while count < 8 bound 8 {
+    all[count] = u8(now)
+    count += 1
+    hold(&s, now)
+    begin_end(&s, now)
+    if s.pool.actors[now].kind != .laser and s.pool.actors[now].kind != .missile { break }
+    let id = s.belongs[now].child
+    let next = slot_of(s, id) else { break }
+    let is_idle = s.pool.actors[next].busy == 0
+    if not is_idle or not (is_low(s.pool.actors[next].kind) or is_plain(s.pool.actors[next].kind)) {
+      destroy_later(&s, next)
+      break
+    }
+    now = next
+  }
+  for i in 0..count {
+    let own = all[count - 1 - i] % most
+    s.pool.actors[own].busy = wrap(s.pool.actors[own].busy - 1)
+    end(&s, own)
+  }
+}
+positional fn begin_end(s: &Stage, slot: u32 in 0..most) {
   let a = &s.pool.actors[slot]
   a.has_pose = false
   let own = &s.belongs[slot]
-  let kind = a.kind
   for i in 0..2u32 { if own.sounds[i] { stop_sound(&s, slot, i) } }
   if own.waits { wait_again(&s, slot) }
   // Of those that a generator sends out, more than one has the same record.
@@ -426,22 +495,29 @@ export positional fn remove(s: &Stage, slot: u32 in 0..most) {
   if s.records[slot] != 0 and Cartridges.half_at(s.things[..], place) == u32(a.id) {
     Cartridges.put_half(&s.things[..], place, nothing)
   }
+  if a.kind == .laser { leave_target(&s, slot) }
+}
+positional fn end(s: &Stage, slot: u32 in 0..most) {
+  let kind = s.pool.actors[slot].kind
   match kind {
     laser {
-      leave_target(&s, slot)
-      put_out(&s, own.child)
       end_buzz(&s, slot, 0)
     }
     missile {
-      put_out(&s, own.child)
       end_buzz(&s, slot, 1)
       if s.shots[slot].state & .homes != .none { leave_target(&s, slot) }
     }
     lamp { Lights.go_out(&s.night, slot) }
-    else { Actors.free_list(&s.pool, own.follows) }
+    trail {
+      s.trail_count = sat(s.trail_count - 1)
+      Actors.free_list(&s.pool, s.belongs[slot].follows)
+    }
+    else { Actors.free_list(&s.pool, s.belongs[slot].follows) }
   }
   Hulls.forget_ball(&s.bodies[slot], &s.balls)
-  Crafts.take_away(&s.crafts[slot], &s.turns)
+  // Nobody tells the original that a laser no longer needs to be looked for.
+  if kind == .laser { Crafts.forget(&s.crafts[slot]) } else { Crafts.take_away(&s.crafts[slot], &s.turns) }
+  if kind == .wake { Crafts.give_back(&s.wakes[slot].eye, &s.turns) }
   if kind == .spray {
     if s.sprays[slot].ways & .shards != .none {
       for _ in 0..Sprays.grains_most { if not drop_shard(&s, slot, s.sprays[slot].first) { break } }
@@ -492,6 +568,10 @@ export positional fn dress(s: &Stage, slot: u32 in 0..most, name: [u8]) -> bool 
   s.scales[slot] = Frames.Point(x = one, y = one, z = one)
   return true
 }
+/// Has its model get coarser where those of its kind do.
+export positional fn see_as(s: &Stage, slot: u32 in 0..most, of: Rosters.Sight) {
+  for i in 0..Crafts.levels_most { s.crafts[slot].far[i] = s.library.sights[u8(of)][i] }
+}
 /// Lights the lamps of its model. Whether it has any or not, chance says when they began.
 export positional fn light_lamps(s: &Stage, slot: u32 in 0..most) { s.lamp_times[slot] = throw(&s) & 0x7FF }
 /// Puts the model of an actor where that frame is.
@@ -526,6 +606,13 @@ export positional fn is_drawn(s: &Stage, slot: u32 in 0..most, radius: Singles.S
   let n = s.pool.actors[slot].model
   if n >= Rosters.models_most { return false }
   let_ball_go(&s, slot)
+  // A film looks for everybody in each tick, and nobody gets coarser.
+  if s.is_film {
+    let is = Lenses.sees_ball(s.lens, s.pool.actors[slot].on.at, radius).is
+    s.crafts[slot].eye.is_seen = is
+    if is { show(&s, slot) }
+    return is
+  }
   let is = Crafts.is_drawn(
     &s.crafts[slot],
     s.library.models[n],
@@ -537,6 +624,29 @@ export positional fn is_drawn(s: &Stage, slot: u32 in 0..most, radius: Singles.S
   )
   if is { show(&s, slot) }
   return is
+}
+/// The same for what the camera looks for in each tick, and which gets no coarser.
+export positional fn is_drawn_whole(s: &Stage, slot: u32 in 0..most, radius: Singles.Single) -> bool {
+  let_ball_go(&s, slot)
+  let is = Lenses.sees_ball(s.lens, s.pool.actors[slot].on.at, radius).is
+  if is { show(&s, slot) }
+  return is
+}
+/// Has the camera look for an actor whose model isn't its own alone, such as a ring or a splash.
+export positional fn look_for(s: &Stage, slot: u32 in 0..most, at: Frames.Point, radius: Singles.Single) {
+  if s.is_film {
+    s.crafts[slot].eye.is_seen = Lenses.sees_ball(s.lens, at, radius).is
+    return
+  }
+  let _ = Crafts.look(&s.crafts[slot].eye, s.lens, at, radius, s.ticks, &s.turns)
+}
+/// The same for something that an actor has besides its model.
+export positional fn watch(s: &Stage, w: &Crafts.Watch, at: Frames.Point, radius: Singles.Single) {
+  if s.is_film {
+    w.is_seen = Lenses.sees_ball(s.lens, at, radius).is
+    return
+  }
+  let _ = Crafts.look(&w, s.lens, at, radius, s.ticks, &s.turns)
 }
 /// Works out the shadow of an actor, if the camera sees it.
 export positional fn shade(s: &Stage, slot: u32 in 0..most) { shade_from(&s, slot, s.pool.actors[slot].on) }
@@ -693,9 +803,14 @@ export positional fn far_from_eye(s: Stage, at: Frames.Point) -> Singles.Single 
   return at.difference(eye_at(s)).length_of()
 }
 
-/// Whether something is near enough to the player to be there.
+/// Where the player is, or what a mission shows: whoever is near that is there.
+export positional fn middle_of_all(s: Stage) -> Frames.Point {
+  if s.is_elsewhere { return s.elsewhere }
+  return if let of = slot_of(s, s.player) then s.pool.actors[of].on.at else eye_at(s)
+}
+/// Whether something is near enough to that to be there.
 export positional fn is_near(s: Stage, at: Frames.Point) -> bool {
-  let from = if let of = slot_of(s, s.player) then s.pool.actors[of].on.at else eye_at(s)
+  let from = middle_of_all(s)
   let x = from.x.minus(at.x).times(n0_25)
   let z = from.z.minus(at.z).times(n0_25)
   if x.times(x).plus(z.times(z)).above(n144) { return false }
@@ -864,6 +979,10 @@ export positional fn ring(s: &Stage, effect: u16, loudest: u8) {
 }
 /// Has the radio say something. With `flags` it says how it goes before others.
 export positional fn say(s: &Stage, message: u16, loudest: u8, flags: u16) {
+  say_after(&s, message, loudest, flags, zero)
+}
+/// Has it say something [time] seconds after what comes before.
+export positional fn say_after(s: &Stage, message: u16, loudest: u8, flags: u16, time: Singles.Single) {
   note(
     &s,
     Sound(
@@ -873,8 +992,51 @@ export positional fn say(s: &Stage, message: u16, loudest: u8, flags: u16) {
       flags = flags,
       at = nowhere,
       way = nowhere,
+      reach = time,
+      bow = zero,
+    ),
+  )
+}
+/// Has it say something before all that waits.
+export positional fn say_first(s: &Stage, message: u16, loudest: u8, flags: u16) {
+  note(
+    &s,
+    Sound(
+      does = .says_first,
+      effect = message,
+      loudest = loudest,
+      flags = flags,
+      at = nowhere,
+      way = nowhere,
       reach = zero,
       bow = zero,
     ),
   )
+}
+/// Has all sound as loud as the player wants it, up to 127, and from both sides or as one.
+export positional fn sound_again(s: &Stage, music: u8, effects: u8, speech: u8, is_one: bool) {
+  note(
+    &s,
+    Sound(
+      does = .sounds_again,
+      effect = speech,
+      loudest = music,
+      softest = effects,
+      flags = if is_one then 1 else 0,
+      at = nowhere,
+      way = nowhere,
+      reach = zero,
+      bow = zero,
+    ),
+  )
+}
+/// Asks for something that has to do with the radio or the songs. [n] is a song of the place at [record], or a short
+/// one.
+export positional fn ask(s: &Stage, does: Does, n: u16, record: u32) {
+  note(&s, Sound(does = does, effect = n, at = nowhere, way = nowhere, reach = zero, bow = zero, record = record))
+}
+
+/// Shakes the pad, as long as somebody flies.
+export positional fn shake(s: &Stage, what: Rumbles.Shake) {
+  if s.is_played and not s.is_shown { Rumbles.shake(&s.rumble, what) }
 }

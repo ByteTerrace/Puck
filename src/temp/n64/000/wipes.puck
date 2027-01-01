@@ -1,0 +1,146 @@
+/// One large picture that gives way to another, column by column, from either side. The original has this in
+/// `title_frontend.c`.
+module Wipes
+import Lobbies
+import Sheets
+import Singles
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n4096: Singles.Single = Singles.of("4096")
+const n255: Singles.Single = Singles.of("255")
+const n10_5: Singles.Single = Singles.of("10.5")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+
+export const strips_most: u32 = 48
+/// Two corners on the left and two on the right, which show a part of a tile, and how clear each of them is.
+export struct Strip without == {
+  tile: u32 = 0
+  left: Singles.Single
+  right: Singles.Single
+  low: Singles.Single
+  left_u: u16 = 0                             // 4,096 is the whole tile.
+  right_u: u16 = 0
+  left_clear: u8 = 255
+  right_clear: u8 = 255
+}
+export struct Wipe without == {
+  time: Singles.Single
+  is_leftward: bool = false
+  last: i32 = 0
+  strips: [Strip; strips_most]
+  count: u32 in 0..=strips_most = 0
+}
+export positional fn begin(l: &Lobbies.Lobby, w: &Wipe, shown: Lobbies.Backdrop, next: Lobbies.Backdrop) {
+  w.is_leftward = (Lobbies.throw(&l) & 1) != 0
+  w.time = zero
+  w.last = 0xCDCD
+  if shown.pane < panes_most and next.pane < panes_most {
+    build(&w, l, l.board.panes[next.pane], l.board.panes[shown.pane].across, l.board.panes[shown.pane].down)
+  }
+}
+positional fn build(w: &Wipe, l: Lobbies.Lobby, next: Sheets.Pane, across: u32, down: u32) {
+  let wide = Singles.whole(i32(across & 0xFFFF))
+  let cut = w.time.cut()
+  let x = if w.is_leftward then wide.over(n2).minus(w.time) else wide.negated().over(n2).plus(w.time).minus(one)
+  let first: i32 = if w.is_leftward then wrap(i32(across & 0xFFFF) - cut) else wrap(cut - 1)
+  w.count = min(down * 3, strips_most)
+  let whole = if x.less(zero) then x.cut() else x.plus(one).cut()
+  let edge = Singles.whole(whole)
+  let part = x.minus(edge).plus(one)
+  let of = if w.is_leftward then one.minus(part) else part
+  let u = u16(of.times(n4096).cut() & 0xFFFF)
+  let clear = u8(Sheets.byte_of(of.times(n255)))
+  var y = Singles.whole(i32(down & 0xFFFF)).negated().over(n2)
+  for i in 0..strips_most {
+    if i >= w.count { break }
+    let s = &w.strips[i]
+    let column: i32 = wrap(first + (if i % 3 == 1 then (if w.is_leftward then -1 else 1) else 0))
+    let in_row = if column >= 0 and u32(column) < across then u32(column) else wrap(across - 1)
+    s.tile = Sheets.tile_at(l.board, wrap(next.tiles + in_row + (i / 3) * across))
+    s.low = y
+    s.left = x
+    s.right = x.plus(one)
+    if w.is_leftward {
+      match i % 3 {
+        2 {
+          s.right = edge.plus(one)
+          s.left = s.left.plus(one)
+          s.left_u = 0x1000 - min(u, 0x1000)
+          s.right_u = 0x1000
+          s.left_clear = 255
+          s.right_clear = 255
+        }
+        0 {
+          s.left = edge
+          s.left_u = 0
+          s.right_u = 0x1000 - min(u, 0x1000)
+          s.left_clear = clear
+          s.right_clear = 255
+        }
+        else {
+          s.right = edge
+          s.left_u = 0x1000 - min(u, 0x1000)
+          s.right_u = 0x1000
+          s.left_clear = 0
+          s.right_clear = clear
+        }
+      }
+    } else {
+      match i % 3 {
+        2 {
+          s.left = edge.minus(one)
+          s.right = s.right.minus(one)
+          s.left_u = 0
+          s.right_u = u
+          s.left_clear = 255
+          s.right_clear = 255
+        }
+        0 {
+          s.right = edge
+          s.left_u = u
+          s.right_u = 0x1000
+          s.left_clear = 255
+          s.right_clear = clear
+        }
+        else {
+          s.left = edge
+          s.left_u = 0
+          s.right_u = u
+          s.left_clear = clear
+          s.right_clear = 0
+        }
+      }
+    }
+    if i % 3 == 2 { y = y.plus(one) }
+  }
+}
+positional fn swap(l: &Lobbies.Lobby, a: u32, b: u32) {
+  let was = Sheets.tile_at(l.board, a)
+  let other = Sheets.tile_at(l.board, b)
+  Sheets.set_tile(&l.board, a, other)
+  Sheets.set_tile(&l.board, b, was)
+}
+/// Goes on, and says whether all of the picture is the new one. The two change their tiles for each other.
+export positional fn update(l: &Lobbies.Lobby, w: &Wipe, shown: Lobbies.Backdrop, next: Lobbies.Backdrop) -> bool {
+  if shown.pane >= panes_most or next.pane >= panes_most { return true }
+  let a = l.board.panes[shown.pane]
+  let b = l.board.panes[next.pane]
+  build(&w, l, b, a.across, a.down)
+  w.time = w.time.plus(l.time.times(n10_5))
+  let across = i32(a.across)
+  let cut = w.time.cut()
+  let column: i32 = if w.is_leftward then wrap(across + 1 - cut) else wrap(cut - 2)
+  if column != w.last and column >= 0 and column < across {
+    for row in 0..min(a.down, 64) {
+      let at = wrap(row * a.across + u32(column))
+      swap(&l, wrap(a.tiles + at), wrap(b.tiles + at))
+      swap(&l, wrap(shown.cells + at), wrap(next.cells + at))
+    }
+    w.last = column
+  }
+  return if w.is_leftward then column < 0 else column >= across
+}

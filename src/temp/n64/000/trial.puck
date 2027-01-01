@@ -13,7 +13,7 @@ export state {
   things: Probes.Things
   lines: [u8; 262144]
   used: u32 in 0..=262144 = 0
-  group: u32 in 0..=29 = 0
+  group: u32 in 0..=30 = 0
   block: u32 = 0
 }
 
@@ -43,7 +43,7 @@ tick {
     wrap(block += 1)
     if block >= (number_at(words, 0) else 1) {
       block = 0
-      group = min(group + 1, 29)
+      group = min(group + 1, 30)
     }
   }
   used = u32(min(used + to.used, 262144))

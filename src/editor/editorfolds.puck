@@ -1,0 +1,233 @@
+/// Hides the lines of a text that the user folded, and converts places between the text and what is left of it.
+///
+/// A fold hides the lines behind its first line, which stays visible. The visible text is the text without the bytes of
+/// these lines, so a place in one is a place in the other with the hidden bytes before it added or taken away.
+module EditorFolds
+import EditorTexts
+import Views
+
+/// The maximum number of folds of a text that are closed at the same time.
+export const most: u32 = 1024
+
+/// The hidden lines from [first] to [last]. The line before them is the one that stays.
+export struct Fold { first: u32 = 0 last: u32 = 0 }
+
+/// The closed folds of a text in the order of their lines. No two of them share a line.
+export struct Folds { count: u32 in 0..=most = 0 all: [Fold; most] }
+
+/// Returns the closed fold that hides [line], or the one that [line] begins if [of_head] is set.
+export positional fn at_line(folds: Folds, line: u32, of_head: bool) -> u32? where result < most {
+  for k in 0..folds.count {
+    let one = folds.all[k]
+    if one.first > line + 1 { break }
+    if line >= one.first and line <= one.last { return k }
+    if of_head and line + 1 == one.first { return k }
+  }
+  return none
+}
+
+/// Closes the lines from [first] to [last], and drops the folds inside. Returns `false` if there is no room.
+export positional fn close(folds: &Folds, first: u32, last: u32) -> bool {
+  if first == 0 or last < first { return false }
+  var n: u32 in 0..=most = 0
+  var at: u32 in 0..=most = 0
+  for k in 0..folds.count {
+    let one = folds.all[k]
+    if one.first <= last and one.last >= first { continue }
+    if n < most { folds.all[n] = one }
+    n = min(n + 1, most)
+    if one.last < first { at = n }
+  }
+  if n >= most { folds.count = n return false }
+  var k = n
+  while k > at bound most {
+    folds.all[k] = folds.all[k - 1]
+    k -= 1
+  }
+  folds.all[at] = Fold(first = first, last = last)
+  folds.count = n + 1
+  return true
+}
+
+/// Opens the fold [nth].
+export positional fn open(folds: &Folds, nth: u32) {
+  if nth >= folds.count { return }
+  for k in nth + 1..folds.count { folds.all[k - 1] = folds.all[k] }
+  folds.count -= 1
+}
+
+/// Opens every fold that hides part of the lines from [first] to [last]. Returns whether there was one.
+export positional fn open_lines(folds: &Folds, first: u32, last: u32) -> bool {
+  var k: u32 = 0
+  var was_any = false
+  while k < folds.count bound most + 1 {
+    let one = folds.all[k]
+    if one.first <= last and one.last >= first { folds.open(k) was_any = true } else { k += 1 }
+  }
+  return was_any
+}
+
+/// Moves the folds after an edit of the lines from [first] to [last] of the text before, which are [now] lines since.
+/// An edit that reaches into a fold or changes the lines at its head opens it.
+export positional fn move(folds: &Folds, first: u32, last: u32, now: u32) {
+  let gone = i64(sat(last - first)) + 1
+  var n: u32 in 0..=most = 0
+  for k in 0..folds.count {
+    var one = folds.all[k]
+    let head = sat(one.first - 1)
+    if one.last >= first {
+      if head <= last and (head < first or i64(now) != gone or one.first <= last) { continue }
+      if head > last {
+        one.first = sat(u32(max(i64(one.first) + now - gone, 1)))
+        one.last = sat(u32(max(i64(one.last) + now - gone, 1)))
+      }
+    }
+    folds.all[n] = one
+    n = min(n + 1, most - 1)
+  }
+  folds.count = n
+}
+
+/// Returns what can be folded after an edit before the line [from], since which that line stands [by] lines further on.
+/// It goes by the line before the fold and the one behind it, which stay where others come and go between them.
+export positional fn with_lines(one: Fold, from: u32, by: i64) -> Fold {
+  return Fold(
+    first = if one.first > from then sat(u32(one.first + by)) else one.first,
+    last = if sat(one.last + 1) >= from then sat(u32(one.last + by)) else one.last,
+  )
+}
+
+// A line that goes up over the head of a fold and comes back: one is written and one is taken away, each way.
+example {
+  let fold = Fold(first = 4, last = 4)
+  let up = fold.with_lines(3, 1).with_lines(6, -1)
+  up == Fold(first = 5, last = 4)
+  up.with_lines(5, 1).with_lines(4, -1) == fold
+  // A line written inside makes it longer, and one behind it changes nothing.
+  fold.with_lines(5, 1) == Fold(first = 4, last = 5)
+  fold.with_lines(6, 1) == fold
+}
+
+/// Returns how many lines of a text with [lines] lines are visible.
+export positional fn rows(folds: Folds, lines: u32) -> u32 { return sat(folds.row_of(sat(lines - 1)) + 1) }
+
+/// Returns the visible line, counted from 0, that shows [line] or hides it.
+export positional fn row_of(folds: Folds, line: u32) -> u32 {
+  var hidden: u32 = 0
+  for k in 0..folds.count {
+    let one = folds.all[k]
+    if line < one.first { break }
+    sat(hidden += sat(min(line, one.last) - one.first) + 1)
+  }
+  return sat(line - hidden)
+}
+
+/// Returns the line that is the visible line [row].
+export positional fn line_of(folds: Folds, row: u32) -> u32 {
+  var line = row
+  for k in 0..folds.count {
+    let one = folds.all[k]
+    if line < one.first { break }
+    sat(line += sat(one.last - one.first) + 1)
+  }
+  return line
+}
+
+/// The hidden bytes of a fold in a text.
+export struct Hidden { from: u32 = 0 end: u32 = 0 }
+
+/// Returns the hidden bytes of a fold: from the line break before its first line to the one behind its last line, which
+/// stays. So the head of a fold ends with the line break of its last line.
+export positional fn hidden(one: Fold, text: EditorTexts.Text) -> Hidden {
+  let head = text.line(sat(one.first - 1))
+  let last = text.line(one.last)
+  return Hidden(from = sat(head.from + head.bytes), end = sat(last.from + last.bytes))
+}
+
+/// Returns where the byte [at] of the text is in the visible text. A hidden one is at the end of the head.
+export positional fn shown_at(folds: Folds, text: EditorTexts.Text, at: u32) -> u32 {
+  var less: u32 = 0
+  for k in 0..folds.count {
+    let one = hidden(folds.all[k], text)
+    if at <= one.from { break }
+    sat(less += sat(min(at, one.end) - one.from))
+  }
+  return sat(at - less)
+}
+
+/// Returns where the byte [at] of the visible text is in the text. At the end of a head it is the end of that line if
+/// [stays] is set, and else behind the hidden lines.
+export positional fn text_at(folds: Folds, text: EditorTexts.Text, at: u32, stays: bool) -> u32 {
+  var to = at
+  for k in 0..folds.count {
+    let one = hidden(folds.all[k], text)
+    if to < one.from or (to == one.from and stays) { break }
+    sat(to += sat(one.end - one.from))
+  }
+  return to
+}
+
+/// Writes the visible text to [to] and returns it.
+export positional fn write(folds: Folds, text: EditorTexts.Text, to: &[u8; EditorTexts.most_bytes]) -> [u8] {
+  var n: u32 in 0..=EditorTexts.most_bytes = 0
+  var from: u32 = 0
+  for k in 0..=folds.count {
+    let one = if k < folds.count then hidden(folds.all[k % most], text) else Hidden(from = text.count, end = text.count)
+    let piece = text.shown()[from..one.from] else ""
+    Views.copy(to = &to[n..n + length(piece)], from = piece) else { break }
+    n = min(n + length(piece), EditorTexts.most_bytes)
+    from = one.end
+  }
+  return to[0..n]
+}
+
+example {
+  let folds = stack(Folds)
+  let text = stack(EditorTexts.Text)
+  text.set("a\nb\nc\nd\ne")
+  folds.close(1, 2) and folds.close(4, 4)
+  folds.rows(5) == 2 and folds.row_of(0) == 0 and folds.row_of(2) == 0 and folds.row_of(3) == 1 and folds.row_of(4) == 1
+  folds.line_of(0) == 0 and folds.line_of(1) == 3
+  folds.write(text, stack([u8; EditorTexts.most_bytes])) == "a\nd"
+  folds.shown_at(text, 2) == 1 and folds.shown_at(text, 5) == 1 and folds.shown_at(text, 6) == 2
+  folds.text_at(text, 2, true) == 6 and folds.text_at(text, 1, true) == 1 and folds.text_at(text, 1, false) == 5
+  folds.at_line(2, false) == 0 and folds.at_line(3, false) == none and folds.at_line(3, true) == 1
+  // An outer fold takes the place of those inside.
+  folds.close(2, 4) and folds.count == 1 and folds.rows(5) == 2
+  folds.open_lines(4, 4) and folds.count == 0
+  // Only the folds that the lines reach open.
+  folds.close(1, 1) and folds.close(3, 3) and folds.close(5, 5)
+  not folds.open_lines(2, 2) and folds.count == 3
+  folds.open_lines(3, 4) and folds.count == 2 and folds.all[0].first == 1 and folds.all[1].first == 5
+}
+
+// What an edit does to a fold that hides the lines 5 to 7, whose head is line 4.
+fn after(first: u32, last: u32, now: u32) -> Fold? {
+  let folds = stack(Folds)
+  let _ = folds.close(5, 7)
+  folds.move(first, last, now)
+  return if folds.count == 0 then none else folds.all[0]
+}
+example {
+  after(first = 1, last = 2, now = 1) == Fold(first = 4, last = 6)
+  after(first = 1, last = 1, now = 3) == Fold(first = 7, last = 9)
+  after(first = 4, last = 4, now = 1) == Fold(first = 5, last = 7)
+  after(first = 4, last = 4, now = 2) == none and after(first = 3, last = 4, now = 1) == none
+  after(first = 6, last = 6, now = 1) == none and after(first = 7, last = 8, now = 1) == none
+  after(first = 8, last = 8, now = 4) == Fold(first = 5, last = 7)
+}
+
+// Places go to the visible text and back.
+property(from: u32 in 1..6, more: u32 in 0..4, at: u32 in 0..20) {
+  let folds = stack(Folds)
+  let text = stack(EditorTexts.Text)
+  text.set("one\n\ntwo\n3\n\nfour\n5\n\n6")
+  folds.close(from, min(from + more, 7))
+  let all = folds.write(text, stack([u8; EditorTexts.most_bytes]))
+  let to = folds.text_at(text, min(at, u32(length(all))), true)
+  folds.shown_at(text, to) == min(at, length(all))
+  at >= length(all) or all[at] == (text.shown()[folds.text_at(text, at, false)] else 0)
+  let count = 1 + u32(count(for c in all[0..min(length(all), 64)] where c == '\n') & 63)
+  folds.rows(text.line_count()) == count
+  for row in 0..count { folds.row_of(folds.line_of(row)) == row }
+}

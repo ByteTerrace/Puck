@@ -1,0 +1,13 @@
+target Windows {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Disk = WinDisk
+  bind Startup = WinStartup
+  bind Processes = WinProcesses
+  bind Streams = WinStreams
+  bind Threads = WinThreads
+  bind Network = Native
+}

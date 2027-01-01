@@ -6,7 +6,6 @@ module Panel
 import HtmlTexts
 import Logs
 import Parts
-import Requests
 import Styles
 import Texts
 
@@ -29,25 +28,40 @@ export const theme = Styles.Theme(
 export enum Class: u8 {
   page = 0 alone = 1 shown = 2 side = 3 bar = 4 control = 5 frames = 6 source = 7 foot = 8 over = 9 log = 10
   own = 11 wrong = 12 command = 13 question = 14 form = 15 row = 16 name = 17 half = 18 whole = 19 picker = 20
+  shown_small = 21 side_wide = 22
 }
 
 const text_size: Styles.Length = .px(13)
+const narrow: Styles.Length = .rem(42)
 const pad: Styles.Edges = Styles.all(.rem(0.5))
 const pick_pad: Styles.Edges = Styles.Edges(top = .rem(0.2), right = .rem(1.5), bottom = .rem(0.2), left = .rem(0.5))
 const cmd_pad: Styles.Edges = Styles.sides(.rem(0.4), .rem(0.5))
 const btn_pad: Styles.Edges = Styles.sides(.rem(0.2), .rem(0.5))
 
 export const styles: [Styles.Style; Class] = [
-  page = Styles.Style(flow = .row, height = .window(100), size = text_size, line = 1.45),
+  // On a narrow screen the sources stand under the world.
+  page = Styles.Style(
+    flow = .column,
+    height = .window(100),
+    size = text_size,
+    line = 1.45,
+    wide = Styles.Change(from = narrow, flow = .row),
+  ),
   alone = Styles.Style(flow = .layers, height = .window(100), size = text_size, line = 1.45),
-  shown = Styles.Style(grows = 1, least_width = .px(0)),
+  shown = Styles.Style(
+    grows = 1,
+    least_width = .px(0),
+    height = .percent(35),
+    wide = Styles.Change(from = narrow, height = .auto),
+  ),
   side = Styles.Style(
     flow = .column,
     is_rigid = true,
-    width = .percent(45),
     most_width = .rem(42),
+    height = .percent(65),
     border = .line,
     border_width = 1,
+    wide = Styles.Change(from = narrow, width = .percent(45), height = .auto),
   ),
   bar = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.5), padding = pad),
   control = Styles.Style(
@@ -59,16 +73,9 @@ export const styles: [Styles.Style; Class] = [
     round = .px(3),
   ),
   frames = Styles.Style(grows = 1, lean = .end, blanks = .whole),
-  source = Styles.Style(
-    grows = 1,
-    height = .px(0),
-    padding = pad,
-    blanks = .whole,
-    background = .raised,
-    border = .line,
-    border_width = 1,
-  ),
-  foot = Styles.Style(flow = .column, is_rigid = true, height = .rem(13)),
+  source = Styles.Style(grows = 1, height = .px(0), border = .line, border_width = 1),
+  // In a low window it leaves most of the room to the sources.
+  foot = Styles.Style(flow = .column, is_rigid = true, height = .window(28), most_height = .rem(13)),
   over = Styles.Style(flow = .column, own = .stretch, own_down = .end, most_height = .percent(40), background = .page),
   log = Styles.Style(grows = 1, height = .px(0), padding = pad, overflow = .scrolled, blanks = .kept),
   own = Styles.Style(color = .accent),
@@ -103,10 +110,23 @@ export const styles: [Styles.Style; Class] = [
     border = .line,
     border_width = 1,
     round = .px(3),
+  ),
+  shown_small = Styles.Style(
+    grows = 1,
+    least_width = .px(0),
+    height = .percent(15),
+    wide = Styles.Change(from = narrow, height = .auto),
+  ),
+  side_wide = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    height = .percent(85),
+    border = .line,
+    border_width = 1,
+    wide = Styles.Change(from = narrow, width = .percent(70), height = .auto),
   )
 ]
 
-const most_source: u32 = 131072
 const most_said: u32 = 262144
 const most_fields: u32 = 8
 const command_hint: [u8] = "puckc: check worlds/pinball, ask Lists, explain T011, format worlds, run worlds/slice --ticks 600"
@@ -121,12 +141,7 @@ export struct Model {
   world: Parts.Written(64)
   files: Parts.Written(8192)
   file: Parts.Written(256)
-  edited: Parts.Written(256)           /// The file that was typed in last.
-  source: Parts.Written(most_source)
-  is_cut: bool = false                 /// Whether [source] is only the front of its file, which nobody edits here then.
-  typed: u32 = 0                       /// How often somebody wrote in the source since it was shown.
-  settles: bool = false                /// Whether what was typed goes on now.
-  is_typed: bool = false
+  is_wide: bool = false                /// Whether the sources have more room than the world.
   has_data: bool = false
   frames: Parts.Written(128)
   said: Logs.Log(Class, 2000, most_said)
@@ -143,7 +158,7 @@ export struct Model {
 }
 
 export enum Event {
-  nothing world file source settle(u32) fix data fresh command send recall words(u32) answer refuse
+  nothing world file wide fix data fresh command send recall words(u32) answer refuse
 }
 
 // ---- What the page tells the panel: `page.tell('worlds', text)` calls [hear_worlds]
@@ -151,19 +166,8 @@ export enum Event {
 export fn hear_worlds(model: &Model, all: [u8]) { model.worlds.set(all) }
 export fn hear_world(model: &Model, name: [u8]) { model.world.set(name) }
 export fn hear_files(model: &Model, all: [u8]) { model.files.set(all) }
-export fn hear_source(model: &Model, file: [u8], text: [u8]) {
-  // What somebody types while a program changes the same file stays, and goes on in a moment.
-  if model.is_typed and file == model.edited.shown() { return }
-  model.file.set(file)
-  model.is_typed = false
-  model.is_cut = not model.source.set(text)
-  if model.is_cut {
-    model.said.add(
-      .wrong,
-      "This file is too long for the page, which shows only its front. Edits of it here are not taken.\n",
-    )
-  }
-}
+/// The editor went to another file.
+export fn hear_file(model: &Model, name: [u8]) { model.file.set(name) }
 export fn hear_data(model: &Model, has: bool) { model.has_data = has }
 export fn hear_frames(model: &Model, text: [u8]) { model.frames.set(text) }
 /// What a program says: 2 for what is wrong, and 3 for the page itself.
@@ -217,33 +221,17 @@ example {
 // ---- What the panel says to the page
 
 /// Each is an event of the document, with the rest of [Said] as its `detail`.
-export enum Saying { plays shows edited command fix data fresh words answer }
+export enum Saying { plays shows command fix data fresh words answer }
 export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool = false }
 
-export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
-  model.settles = false
+export fn update(model: &Model, event: Event, value: [u8]) {
   match event {
-    nothing, data, fresh { }
-    world { model.settle() model.world.set(value) }
-    file { model.settle() model.file.set(value) }
-    source {
-      // The end of a file that has no room here would be lost with the edit.
-      if model.is_cut or length(value) > most_source {
-        model.said.add(.wrong, "This edit was not taken: the page has no room for the whole file.\n")
-        return
-      }
-      model.source.set(value)
-      model.is_typed = true
-      model.edited.set(model.file.shown())
-      model.typed = wrap(model.typed + 1)
-      // An edit goes on a moment after the last key.
-      do.after(250, .settle(model.typed))
-    }
-    settle(nth) { if nth == model.typed { model.settle() } }
-    fix { model.settle() }
+    nothing, data, fresh, fix { }
+    world { model.world.set(value) }
+    file { model.file.set(value) }
+    wide { model.is_wide = not model.is_wide }
     command { model.command.set(value) }
     send {
-      model.settle()
       model.sends.set(Texts.trimmed(model.command.shown()))
       if model.sends.count > 0 { model.last.set(model.command.shown()) model.command.set("") }
     }
@@ -253,29 +241,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
   }
 }
 
-positional fn settle(model: &Model) {
-  model.settles = model.is_typed
-  model.is_typed = false
-}
-
-// An edit goes on whole or not at all.
-example {
-  let model = stack(Model)
-  let do = stack(Requests.Wants(Event))
-  let long = stack([u8; most_source + 1])
-  hear_source(model = &model, file = "a.puck", text = "module A")
-  update(model = &model, event = .source, value = long, do = &do)
-  not model.is_typed and model.source.shown() == "module A" and model.said.count == 1
-  update(model = &model, event = .source, value = "module B", do = &do)
-  model.is_typed and model.source.shown() == "module B"
-  model.settle()
-  hear_source(model = &model, file = "b.puck", text = long)
-  update(model = &model, event = .source, value = "x", do = &do)
-  not model.is_typed and model.source.count == most_source
-}
-
 export fn says(event: Event, model: Model, say: fn(said: Said)) {
-  if model.settles { say(said = Said(what = .edited, file = model.edited.shown(), text = model.source.shown())) }
   match event {
     world { say(said = Said(what = .plays, text = model.world.shown())) }
     file { say(said = Said(what = .shows, file = model.file.shown())) }
@@ -296,9 +262,12 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
 
 export fn view(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
   ui.page(if model.is_alone then Class.alone else Class.page, () {
-    ui.main(.shown, () { ui.place(.whole, "world") })
+    ui.main(
+      if model.is_wide and not model.is_alone then Class.shown_small else Class.shown,
+      () { ui.place(.whole, "world") },
+    )
     if not model.is_alone {
-      ui.aside(.side, () {
+      ui.aside(if model.is_wide then Class.side_wide else Class.side, () {
         ui.group(.bar, () {
           pick_of(&ui, .world, "World", model.worlds.shown(), model.world.shown())
           pick_of(&ui, .file, "File", model.files.shown(), model.file.shown())
@@ -309,10 +278,11 @@ export fn view(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
           }
           let fresh_tip = "Begins the world again, without its save"
           ui.press_button(.control, "Begin again", .fresh, Parts.Press(tip = fresh_tip))
+          let wide_tip = "Gives the sources more room than the world"
+          ui.press_button(.control, "Wide", .wide, Parts.Press(is_chosen = model.is_wide, tip = wide_tip))
           ui.text(.frames, model.frames.shown())
         })
-        let src = Parts.Field(value = model.source.shown(), entry = .code, label = "Source", indents = true)
-        ui.area(.source, .source, src)
+        ui.place(.source, "editor")
         ui.group(.foot, () {
           log_of(&ui, model)
           let cmd = Parts.Field(

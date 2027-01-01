@@ -3,7 +3,7 @@
 /// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
 /// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
 /// call it says too what a call costs ([Pricing]), for which the module is built.
-raw module Asking
+module Asking
 import Alike
 import BitProofs
 import CommandLines
@@ -59,6 +59,7 @@ struct Answer {
   text: Excerpts.Page
   lines: &[Lines]   // By the sources.
   looked: Lists.List(Looked)
+  is_cut: bool      // Whether a part of it is missing, which was said.
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
@@ -79,7 +80,7 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   a.text.arena.close()
   a.book.close(&m)
   if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
-  return code
+  return if a.is_cut then max(code, 1) else code
 }
 
 positional fn say_reason(a: &Answer, first: bool, text: [u8]) -> bool {
@@ -1065,7 +1066,7 @@ positional fn say_time(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   let own = page(&a, n.page)
   let paths = stack([Shell.Path(text = source(&a, n.page).path)])
   let lines = stack(Lists.List(u8))
-  Pricing.said(&m, paths, own.name, n.of, &lines)
+  if not Pricing.said(&m, paths, own.name, n.of, &lines) { a.is_cut = true }
   if lines.count == 0 { return }
   let front: [u8] = "  Estimated Steam Deck time (spec/budget.md §2): "
   a.say(front)
@@ -1263,7 +1264,7 @@ positional fn looked(a: &Answer, m: &Shell.Shell, crew: Crews.Crew, at: u32, nam
   })) else {
     return made
   }
-  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
+  let by = unsafe { &view_from_pointer(&[Pages.System], e.table.by, 1)[0] }
   let p = stack(Sourcing.Program)
   if not Sourcing.open(&p, &by) { return made }
   let marks: &[bool] = m.room.zeros(e.table.sources.count)

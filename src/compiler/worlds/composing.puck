@@ -130,9 +130,10 @@ export struct Image {
 /// What was made of a module.
 export struct Sheet {
   name: [u8]
+  image_key: [u8] = ""  /// Which instance supplies that interface when the binding is explicit.
   implements: [u8]     /// The interface that it implements, if it does.
   binding: [u8]        /// The digest by which others import it.
-  raw: bool            /// Whether it works with raw memory.
+  needs_node: bool     /// An entry has effect node.
   uses: [[u8]]         /// The modules that it imports.
   state: [u8]          /// The descriptor of its state.
   image: [u8]
@@ -312,33 +313,27 @@ positional fn matches(w: &Work) {
 
 // ---- Code
 
-// The number of the module that an import with the interface [binding] goes to. For a declared interface that is the one
-// implementer of which there is an instance. The sheet [by] has the import.
+// Only an explicit image binding crosses a seam. The presence of a provider as an ordinary instance
+// never authorizes the loader to install its address in another module.
 positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
-  var found = Blueprints.none
-  let modules = w.sheets[0..w.modules] else { return found }
+  let modules = w.sheets[0..w.modules] else { return Blueprints.none }
   for i in 0..length(modules) {
     let one = modules[i]
     if one.binding != binding { continue }
     if one.implements == "" { return i }
-    let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else Blueprints.none
-    if has_one == Blueprints.none { continue }
-    if found != Blueprints.none {
-      let first = w.sheets[found].name else ""
-      let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
-      let say = "Two modules implement `{a}` here\nnote: `{b}` sees `{c}` and `{d}`.\nhelp: Choose one for `{a}`."
-      let importer = w.sheets[by].name else ""
-      if w.refuse(.W012, w.world.own_name(), say, [one.implements, importer, first, one.name]) {
-        w.world.more(place, "\nplace: conflicting `{d}` instance")
-        w.world.more(place, "\nplaceholder: ")
-      }
-      return found
+    if one.image_key != "" {
+      let at = w.instance_of(one.image_key)
+      return w.chosen[at] else Blueprints.none
     }
-    // The sheet of that instance: one with numbers of its own has its own code and input rate.
-    found = w.chosen[has_one] else i
+    let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else { continue }
+    let instance = w.instances()[has_one] else { continue }
+    let importer = w.sheets[by].name else ""
+    let say = "{a} -> {b} has no binding\nhelp: Write `port = image {c}()` and `bind {b} = port`."
+    let _ = w.refuse(.W012, w.world.tree.span(instance.at), say, [importer, one.implements, one.name])
+    return Blueprints.none
   }
-  if found == Blueprints.none { w.unbound(binding, w.sheets[by].name else "") }
-  return found
+  w.unbound(binding, w.sheets[by].name else "")
+  return Blueprints.none
 }
 
 // Tells that the declared interface [binding], which the module [by] imports, has no instance.
@@ -361,9 +356,9 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
     w.halt(.order, w.supply.joined(["`", by, "` needs interface `", name, "`"]))
     return
   }
-  let say = "No instance implements `{a}`\nnote: `{b}` imports `{a}`. Choices include {c}.\nhelp: Add one instance."
+  let say = "No instance implements `{a}`\nnote: `{b}` imports `{a}`. Choices include {c}.\nhelp: Bind the interface to a module or a named image."
   if w.refuse(.W012, w.world.own_name(), say, [name, by, w.world.list_text(could.used()), first]) {
-    let one = if could.count == 1 then "\nfix: \n  {d}()" else "\nsuggestion: \n  {d}()"
+    let one = if could.count == 1 then "\nfix: \n  bind {a} = {d}" else "\nsuggestion: \n  bind {a} = {d}"
     w.world.more(w.world.inside(), one)
   }
 }

@@ -11,7 +11,7 @@
 ///     Standing.open(&m, out, &s)
 ///     let key = Standing.key(&m, &s, "host", ["windows"], sources.used())
 ///     if Standing.recall(&m, &s, key) == "" { .. Standing.keep(&m, &s, key, made, 0) }
-raw module Standing
+module Standing
 import Assembling
 import CacheDigests
 import OwnCode

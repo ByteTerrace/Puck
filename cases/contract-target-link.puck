@@ -1,0 +1,9 @@
+// puckc link --platform linux --out-file out/own/program
+// puckc link --platform windows --out-file out/own/program fails "The requested output does not match the program target"
+target Dock { chip x86_64 isa baseline abi sysv format elf entry exit bind Disk = Local }
+program Copy { target Dock entry Main }
+interface Disk { fn size() -> u32 pure }
+module Local implements Disk
+export fn size() -> u32 { return 7 }
+module Main
+entry(start: ptr) -> u32 { return Disk.size() }

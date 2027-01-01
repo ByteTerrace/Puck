@@ -93,6 +93,9 @@ export struct Samples {
   stops_in: u32 in 0..=4 = 0
 }
 
+// The counter begins as if $4017 had been written nine cycles before the first instruction.
+const at_start: u32 in 0..=4 = 1
+
 /// The whole unit.
 export struct Sound {
   one: Pulse
@@ -107,7 +110,7 @@ export struct Sound {
   irq: bool = false              // which stands here,
   clears: bool = false           // and which a read of $4015 is about to clear.
   cycle: u32 in 0..=37282 = 0    // the cycle of the counter
-  resets_in: u32 in 0..=4 = 4
+  resets_in: u32 in 0..=4 = at_start
 }
 
 /// The levels of the five channels.
@@ -564,7 +567,7 @@ export fn reset(s: &Sound) {
   s.irq = false
   s.clears = false
   s.triangle.place = 0
-  s.resets_in = 4
+  s.resets_in = at_start
 }
 
 /// Reads $4015. Its fifth bit is what [open] has there.
@@ -683,6 +686,7 @@ example {
   s.write(8, 0x7F)
   s.write(10, 1)
   s.write(11, 0)
+  s.resets_in = 0
   s.cycle = 7456
   s.step()
   s.triangle.linear == 127 and s.triangle.length.left == 10 and s.status(0) == 4

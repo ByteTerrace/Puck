@@ -1,0 +1,190 @@
+/// The pad with its keys, and lines to what each of them does. The original has this in `title_frontend.c`.
+module Diagrams
+import Cartridges
+import Frames
+import Lobbies
+import Menus
+import Sheets
+import Singles
+import Slots
+import Waves
+import Wheels
+
+// Numbers that the original writes out.
+const n224: Singles.Single = Singles.of("224")
+const n64: Singles.Single = Singles.of("64")
+const n32: Singles.Single = Singles.of("32")
+const n0_35: Singles.Single = Singles.of("0.35")
+const n0_35664: Singles.Single = Singles.of("0.35664")
+const n0_14275: Singles.Single = Singles.of("0.14275")
+const n0_005: Singles.Single = Singles.of("0.005")
+const n2_803948: Singles.Single = Singles.of("2.803948")
+const n7_0052543: Singles.Single = Singles.of("7.0052543")
+const n0_04: Singles.Single = Singles.of("0.04")
+const n0_08: Singles.Single = Singles.of("0.08")
+const n0_083333336: Singles.Single = Singles.of("0.083333336")
+const n2_41421: Singles.Single = Singles.of("2.41421")
+const n16: Singles.Single = Singles.of("16")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_4: Singles.Single = Singles.of("1.4")
+const n29: Singles.Single = Singles.of("29")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n90: Singles.Single = Singles.of("90")
+const n37: Singles.Single = Singles.of("37")
+const n360: Singles.Single = Singles.of("360")
+const n15: Singles.Single = Singles.of("15")
+const n255: Singles.Single = Singles.of("255")
+const n0_65: Singles.Single = Singles.of("0.65")
+const n254: Singles.Single = Singles.of("254")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+
+export const keys_most: u32 = 14
+const places_at: u32 = 0x800BDE94
+const ways_at: u32 = 0x800BDDCC
+const order_at: u32 = 0x800BDDDC
+const names_at: u32 = 0x800BDE00
+const keys_at: u32 = 0x800BDE24
+
+/// A key: its spot on the pad, and the line from there to its words.
+export struct Key without == {
+  x: Singles.Single                           // Where the words are.
+  y: Singles.Single
+  box: [Frames.Point; 4]
+  line: [Frames.Point; 4]
+}
+export struct Diagram without == {
+  keys: [Key; keys_most]
+  box_clear: u32 in 0..256 = 255
+  line_clear: u32 in 0..256 = 255
+  frame: Frames.Frame
+  tiles: u32 = 0                              // Where all the words together are on the board.
+}
+
+export positional fn begin(l: &Lobbies.Lobby, d: &Diagram, rom: [u8], pale: u32) {
+  for i in 0..keys_most {
+    let at = wrap(Cartridges.menu_table_at(places_at) + i * 24)
+    let k = &d.keys[i]
+    k.x = Cartridges.single_at(rom, at)
+    k.y = Cartridges.single_at(rom, wrap(at + 4)).minus(n224).plus(n64)
+    let from = Frames.Point(
+      x = Cartridges.single_at(rom, wrap(at + 16)),
+      y = Cartridges.single_at(rom, wrap(at + 20)),
+      z = zero,
+    )
+    let to = Frames.Point(
+      x = k.x.over(n64).plus(Cartridges.single_at(rom, wrap(at + 8))),
+      y = k.y.over(n32).plus(Cartridges.single_at(rom, wrap(at + 12))),
+      z = zero,
+    )
+    let way = Frames.difference(to, from)
+    let along = Frames.unit(Frames.Point(x = way.x.times(n0_35664), y = way.y.times(n0_14275), z = way.z))
+    let side = Frames.scaled(Frames.cross(along, Frames.Point(x = zero, y = zero, z = one)), n0_005)
+    let by = Frames.Point(x = side.x.times(n2_803948), y = side.y.times(n7_0052543), z = zero)
+    k.line[0] = flat(from.x.minus(by.x), from.y.minus(by.y))
+    k.line[1] = flat(from.x.plus(by.x), from.y.plus(by.y))
+    k.line[2] = flat(to.x.minus(by.x), to.y.minus(by.y))
+    k.line[3] = flat(to.x.plus(by.x), to.y.plus(by.y))
+    k.box[0] = flat(from.x.minus(n0_04), from.y.minus(n0_08))
+    k.box[1] = flat(from.x.plus(n0_04), from.y.minus(n0_08))
+    k.box[2] = flat(from.x.minus(n0_04), from.y.plus(n0_08))
+    k.box[3] = flat(from.x.plus(n0_04), from.y.plus(n0_08))
+  }
+  Frames.set_scale(&d.frame, n0_35664, n0_14275, one)
+  Slots.move_by(&d.frame, Frames.Point(x = zero, y = n0_083333336, z = n2_41421))
+  d.box_clear = pale >> 24
+  d.line_clear = pale >> 24
+  d.tiles = Sheets.room(&l.board, 1024)
+}
+positional fn flat(x: Singles.Single, y: Singles.Single) -> Frames.Point { return Frames.Point(x = x, y = y, z = zero) }
+
+/// Writes what the keys do, when the pad is held in this way.
+export positional fn set_words(l: &Lobbies.Lobby, d: Diagram, rom: [u8], way: u32, pale: u32) {
+  let ways = Cartridges.table_at(Cartridges.word_at(rom, wrap(Cartridges.menu_table_at(ways_at) + way * 4)))
+  let done = stack([u32; keys_most])
+  let words = stack([Lobbies.Line; keys_most])
+  Sheets.lay_as(&l.board, .plain, 0, 0)
+  for n in 0..64u32 {
+    let does = Cartridges.half_at(rom, wrap(Cartridges.menu_table_at(order_at) + n * 2))
+    if does == 0xFFFF or does >= 32 { break }
+    let key = Cartridges.half_at(rom, wrap(ways + does * 2))
+    var which: u32 = keys_most
+    for j in 0..keys_most {
+      let at = wrap(Cartridges.menu_table_at(keys_at) + j * 8)
+      if Cartridges.word_at(rom, wrap(at + 4)) == key {
+        which = Cartridges.half_at(rom, wrap(at + 2))
+        break
+      }
+    }
+    if which >= keys_most or ((done[which] >> does) & 1) != 0 { continue }
+    if words[which].long != 0 { Lobbies.add_letter(&words[which], '/') }
+    Lobbies.add_text(
+      &words[which],
+      Lobbies.words(l, Cartridges.half_at(rom, wrap(Cartridges.menu_table_at(names_at) + does * 2))),
+    )
+    done[which] = done[which] | (1 << does)
+    if ((0xE00 >> does) & 1) != 0 { done[which] = done[which] | 0xE00 }
+  }
+  for i in 0..keys_most {
+    Sheets.write(&l.board, Menus.small, Lobbies.line_of(words[i]), i, d.keys[i].x.cut(), d.keys[i].y.plus(n16).cut())
+    Sheets.tint(&l.board, Menus.small, i, pale)
+    Sheets.fade(&l.board, Menus.small, i, 0)
+    let _ = Sheets.centre(&l.board, Menus.small, i, one)
+  }
+  // All of them become one text.
+  let first = Sheets.pane_of(l.board, Menus.small, 0)
+  if first >= panes_most { return }
+  var all: u32 = 0
+  for i in 0..keys_most {
+    let pane = Sheets.pane_of(l.board, Menus.small, i)
+    if pane >= panes_most { continue }
+    let p = l.board.panes[pane]
+    let x = p.x.minus(l.board.panes[first].x)
+    let y = p.y.minus(l.board.panes[first].y)
+    for j in 0..p.across {
+      let at = Sheets.place_at(l.board, wrap(p.places + j))
+      let to = wrap(d.tiles + all + j)
+      Sheets.set_tile(&l.board, to, Sheets.tile_at(l.board, wrap(p.tiles + j)))
+      Sheets.set_place(&l.board, to, if i == 0 then at else Sheets.Place(x = moved(at.x, x), y = moved(at.y, y)))
+    }
+    wrap(all += p.across)
+  }
+  l.board.panes[first].tiles = d.tiles
+  l.board.panes[first].places = d.tiles
+  l.board.panes[first].across = all & 0xFFFF
+  Sheets.lay_as(&l.board, .centred, 0x200, 0)
+}
+positional fn moved(at: i16, by: Singles.Single) -> i16 { return wrap(i16(Singles.whole(i32(at)).plus(by).cut())) }
+
+/// Puts the pad before the camera. [part] of it is there, and it has turned by [turned] of a whole turn.
+export positional fn put_pad(v: &Lobbies.View, part: Singles.Single, clock: Singles.Single, turned: Singles.Single) {
+  if not part.above(n0_05) { return }
+  let size = part.times(n0_75)
+  let frame = stack(Frames.Frame())
+  Frames.set_scale(&frame, size, size, size)
+  let way = Lobbies.ease(turned)
+  let half = if way.above(n0_5) then one.minus(way) else way
+  let small = one.minus(half.over(n1_4))
+  Frames.scale_by(&frame, small, small, small)
+  Frames.turn_by(&frame, .x, Waves.sine(clock.over(n29)).times(n3_5).plus(n90))
+  Frames.turn_by(&frame, .y, Waves.sine(clock.over(n37)).times(n3_5))
+  Frames.turn_by(&frame, .z, Lobbies.ease(part).times(n360))
+  Frames.turn_by(&frame, .z, Lobbies.ease(turned).times(n360))
+  Slots.move_by(&frame, Frames.Point(x = zero, y = n0_5, z = n15))
+  for i in 0..5u32 { Lobbies.put(&v, .model, Wheels.pad, 4 - i, frame) }
+}
+/// Puts the lines and the words there.
+export positional fn put_words(l: &Lobbies.Lobby, d: &Diagram, part: Singles.Single) {
+  if part.above(n0_05) {
+    if part.less(one) {
+      d.line_clear = Sheets.byte_of(Lobbies.ease(part).times(n0_35).times(n255))
+      d.box_clear = Sheets.byte_of(Lobbies.ease(part).times(n0_65).times(n255))
+    }
+    for i in 0..keys_most { Lobbies.put(&l.view, .box, i, 0, d.frame) }
+  }
+  Sheets.fade(&l.board, Menus.small, 0, Sheets.byte_of(part.times(n254)))
+}

@@ -106,6 +106,9 @@ positional fn tell_frame(told: &Texts.Writer, name: [u8], which: Targets.Which, 
   return begins(&told, "`) on ", Targets.row(which).name, ". Report with the smallest failing program")
 }
 
+/// How the words begin for a function that there was no memory to compile.
+export const no_memory: [u8] = "room Out of memory compiling `"
+
 // Says why there is no code of the function [name] for [which].
 positional fn tell_fault(
   told: &Texts.Writer,
@@ -180,7 +183,7 @@ positional fn tell_fault(
     return begins(&told, "", target, ". Move large buffers off the stack")
   }
   if chosen == .room or made == .room {
-    return begins(&told, "room Out of memory compiling `", name, "`")
+    return begins(&told, no_memory, name, "`")
   }
   told.write("room puckc bug generating code for `")
   told.write(name)
@@ -381,17 +384,14 @@ positional fn missing(m: &Pir.Module, names: [CodeNames.Entry], name: [u8], told
   let one = names[symbol] else CodeNames.Entry()
   if one.what == .external {
     let e = m.externals.get(one.row) else Pir.External()
-    // A program calls what one of its modules defines under that name, and nothing binds an interface in it.
+    // A remaining declaration has no static provider and a linked program has no image loader.
     let from = Pir.text(of = &m, symbol = e.library)
     told.write("`")
     told.write(from)
     told.write(".")
     told.write(Pir.text(of = &m, symbol = e.symbol))
-    told.write("` has no code: no module of this program is called `")
-    told.write(from)
-    told.write("`. A program that `link` makes binds no module that `implements` an interface, only the instances ")
-    told.write("of a world or a node do.\nhelp: ")
-    return begins(&told, "Call a module that is declared without `implements ", from, "`.")
+    told.write("` has no binding in this program.\nhelp: ")
+    return begins(&told, "Declare `bind ", from, " = Implementation` in the program or its target.")
   }
   return begins(&told, "PIR09 No linked module defines `@", name, "`. Include the module that exports it")
 }

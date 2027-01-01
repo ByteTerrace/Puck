@@ -5,30 +5,30 @@
 ///     out/memoryfiletrials
 ///
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
-raw module MemoryFileTrials takes Bytes, Pages, Cpu, Faults, Gates, MemoryFiles, Os
+module MemoryFileTrials
 import Bytes
 import MemoryFiles
 import Os
 
 // Memory for the files: one piece after the other of what the cell names, and nothing comes back.
-cell lent
-fn lend(bytes: u64) -> ptr {
+unsafe { cell lent }
+unsafe fn lend(bytes: u64) -> ptr {
   let memory = load(ptr, address(lent))
   store(ptr, address(lent), memory + (min(bytes, 65536) + 15) / 16 * 16)
   return memory
 }
-fn take_back(memory: ptr) { }
+unsafe fn take_back(memory: ptr) { }
 
 // Counts the file `a` as 1 and the folder `store` as 100, at the `u32` that it is given.
-fn see(given: ptr, name: ptr) {
+unsafe fn see(given: ptr, name: ptr) {
   // A name that is none counts as one that nobody put there.
   let text = Bytes.borrow_c_string(p = name) else ""
   store(u32, given, wrap(load(u32, given) + (if text == "a" then 1 else if text == "store" then 100 else 1000)))
 }
 
 entry(start: ptr) -> u32 {
-  store(ptr, address(lent), Os.reserve(bytes = 1 << 20))
-  if not MemoryFiles.begin(take = address(lend), give = address(take_back), most = 8) { return 1 }
+  unsafe { store(ptr, address(lent), Os.reserve(bytes = 1 << 20)) }
+  if unsafe { not MemoryFiles.begin(take = address(lend), give = address(take_back), most = 8) } { return 1 }
   // A file needs its folder.
   if MemoryFiles.open(path = "/puck/a", mode = .over) != 0 or MemoryFiles.failure() != .absent { return 2 }
   if not MemoryFiles.create_directory(path = "/puck") or MemoryFiles.create_directory(path = "/puck") { return 3 }
@@ -76,9 +76,13 @@ entry(start: ptr) -> u32 {
   if MemoryFiles.remove(path = "/puck") or MemoryFiles.failure() != .taken { return 17 }
   if not MemoryFiles.rename(from = "/puck", to = "/store") or MemoryFiles.is_directory(path = "/puck") { return 18 }
   let seen = stack([u32; 1])
-  let listed = MemoryFiles.each(path = "/store", folders = false, given = address(seen), visit = address(see))
+  let listed = unsafe {
+    MemoryFiles.each(path = "/store", folders = false, given = address(seen), visit = address(see))
+  }
   if not listed or seen[0] != 1 { return 19 }
-  if not MemoryFiles.each(path = "/", folders = true, given = address(seen), visit = address(see)) { return 19 }
+  if unsafe { not MemoryFiles.each(path = "/", folders = true, given = address(seen), visit = address(see)) } {
+    return 19
+  }
   if seen[0] != 101 { return 19 }
   if not MemoryFiles.remove(path = "/store/a") or MemoryFiles.remove(path = "/store/a") { return 20 }
   if not MemoryFiles.remove(path = "/store") or MemoryFiles.is_directory(path = "/store") { return 21 }
@@ -130,3 +134,5 @@ entry(start: ptr) -> u32 {
   if not MemoryFiles.remove(path = "/dir") { return 39 }
   return if MemoryFiles.is_directory(path = "/") then 0 else 40
 }
+
+program MemoryFileTrials { entry MemoryFileTrials }

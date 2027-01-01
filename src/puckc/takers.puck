@@ -3,7 +3,7 @@
 /// A field is held more often than one sees: the state is there twice, as it is and as it was after the last good tick,
 /// and what a pass reads lies in each slot of the region for readers as well, once before the tick and once after it
 /// (`spec/budget.md` §3).
-raw module Takers
+module Takers
 import Blueprints
 import Holdings
 import Layouts

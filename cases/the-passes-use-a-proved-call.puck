@@ -1,0 +1,26 @@
+// puckc proofs --passes prints "ProvedCall.outer PROVED"
+module ProvedCall
+
+fn inner(x: u8, n: u32) -> u8 {
+  var a = x
+  for i in 0..n {
+    let b = wrap(u8(i))
+    a = wrap(a * 3 + b)
+    a = wrap((a ^ (a >> 3)) + b)
+    a = wrap((a ^ (a << 2)) + x)
+    a = wrap((a ^ (a >> 4)) - b)
+  }
+  return a
+}
+
+fn outer(x: u8, n: u32) -> u8 {
+  var a = x
+  for i in 0..n {
+    a = inner(x = a, n = i)
+    a = inner(x = a, n = n)
+    a = inner(x = a, n = i)
+    a = inner(x = a, n = n)
+    a = inner(x = a, n = i)
+  }
+  return a
+}

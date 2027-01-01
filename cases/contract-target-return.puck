@@ -1,0 +1,2 @@
+target Browser { chip wasm32 isa baseline abi web format wasm entry return }
+module App

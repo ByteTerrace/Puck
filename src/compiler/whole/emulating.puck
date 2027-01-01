@@ -9,7 +9,7 @@
 ///
 /// The program lies under `out/arm64` of the checkout and is named from the folder of the command, behind the words
 /// that were given. Its exit code says whether all blocks hold, and what it says stands here.
-raw module Emulating
+module Emulating
 import Assembling
 import Checkouts
 import Commands
@@ -59,9 +59,11 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   m.room.push_all(&arguments, m.room.joined([m.shown(path), "\0"]))
   let said = m.room.joined([path, ".txt"])
   Shell.remove(said)
-  let log = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log)
-      else not_started
+  let log = unsafe { Os.open_append(path = address(m.room.joined([said, "\0"]))) }
+  let code = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log)
+        else not_started
+  }
   if log != 0 { Os.close(file = log) }
   let text = m.read(said) else ""
   Shell.remove(said)

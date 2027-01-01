@@ -1,0 +1,59 @@
+/// Files and folders. A path is bytes as `Paths` has them, of any length and without a NUL behind it. A file and a
+/// folder that are open have a number, which is never 0.
+interface Disk {
+  import Services
+
+  /// The number of a [Services.Kind]. It says what a link leads to if it [follows], and else that it is one. What is
+  /// not there is refused as any call would be.
+  fn kind_of(path: [u8], follows: bool) -> Services.Answer node
+  fn open(path: [u8], use: Services.Use) -> Services.Answer node
+  /// Makes a file for writing where nothing is, with [rights], or with those of the file [like] if that is not empty.
+  fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer node
+  fn size_of(file: u64) -> Services.Answer node
+  /// Reads on from where the last call ended. The [Services.Answer.value] is how many bytes came, and 0 at the end.
+  fn read(file: u64, to: &[u8]) -> Services.Answer node
+  fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer node
+  /// Writes the first of [bytes]. The [Services.Answer.value] is how many.
+  fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer node
+  /// The same behind the end, for [Services.Use.appends].
+  fn append(file: u64, bytes: [u8]) -> Services.Answer node
+  /// Has what the file holds lie on the disk.
+  fn flush(file: u64) -> u32 node
+  fn close(file: u64) -> u32 node
+  /// The same for what lies at [path]: a file, or the names in a folder.
+  fn flush_at(path: [u8]) -> u32 node
+  /// Gives what lies at [from] the name [to], in one step for all who look, and in the place of a file there if it
+  /// [replaces]. Else it is refused if anything is there. With [lasts] it goes on until the disk has the file and what
+  /// the system can write of the names with it. The [Services.Answer.value] is 1 if the name has changed, also where
+  /// what came behind that was refused.
+  fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer node
+  /// Takes a file or a link away, and not what that leads to.
+  fn remove(path: [u8]) -> u32 node
+  fn make_folder(path: [u8]) -> u32 node
+  /// Takes an empty folder away.
+  fn remove_folder(path: [u8]) -> u32 node
+  fn open_folder(path: [u8]) -> Services.Answer node
+  /// Writes the next name of an open folder to [to], but for `.` and `..`.
+  fn next_in(folder: u64, to: &[u8]) -> Services.Found node
+  fn close_folder(folder: u64) -> u32 node
+  /// Refuses what this user cannot run.
+  fn may_run(path: [u8]) -> u32 node
+  /// Has [to] tell of what lies at [path], and of a link itself unless it [follows].
+  fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 node
+  /// Makes a link that leads to [target], as that stands there. A system that lets no user make one refuses it.
+  fn make_link(path: [u8], target: [u8]) -> u32 node
+  /// Writes where the link at [path] leads to [to]. The [Services.Answer.value] is how many bytes that has, also if it
+  /// is more than [to] has: then nothing of [to] counts.
+  fn read_link(path: [u8], to: &[u8]) -> Services.Answer node
+  /// Has the file at [path] be one that can be run by whoever can read it, or by nobody. Where only the name says so,
+  /// it does nothing.
+  fn let_run(path: [u8], runs: bool) -> u32 node
+  /// Has the file at [path] look as if somebody had just written it ([Services.Seen.written]). Where nothing tells the
+  /// times of files, it only says whether it is there.
+  fn renew(path: [u8]) -> u32 node
+  /// Opens a file for nobody else who asks the same, and makes it if none is there. If somebody has it, this is refused
+  /// at once. The end of the process gives it back too.
+  fn lock(path: [u8]) -> Services.Answer node
+  /// Gives back and closes what [lock] opened.
+  fn unlock(file: u64) -> u32 node
+}

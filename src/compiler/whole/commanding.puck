@@ -1,7 +1,7 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done], which is handed what its declaration read of the words ([CommandLine.with_command]); what it does lies in a
 /// module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Traces, Tracing, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, ReaderHosting, Arm64Reader, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LineBooks, ResultFiles, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats, LandingRuns, LandingWorlds, LandingTrials, Landing, Language, OpenTexts, Errands, Goals, Hovers, Completions, Outlines, Tints, Fixes, Replies, Remarks, Looks, CodeMaps, CommentCode, Packs, Ruling, Shortages, SourceDigests, Swaps, Booting, BootServing, UefiEmulator
+module Commanding
 import Tracing
 import Asking
 import Assembling
@@ -31,6 +31,7 @@ import Planmaking
 import Renaming
 import Reviewing
 import Mutating
+import Proving
 import Profiling
 import Replaying
 import Seeding
@@ -71,10 +72,10 @@ entry(start: ptr) -> u32 {
     Shell.warn(" to run.\n")
     return 1
   }
-  return Shell.run(work = address(command), start = start)
+  return unsafe { Shell.run(work = address(command), start = start) }
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) {
     Shell.say("puckc: out of memory at startup\n")
@@ -96,7 +97,7 @@ positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u
   if not Checkouts.take_settings(&m, &typed) { return CommandLine.invalid }
   let code = done(&m, word, &typed)
   // A command that decided a line with `=>` has a book of these.
-  let takes_nothing = m.lines == null and m.trials == null and not any(for one in keeping { one == word })
+  let takes_nothing = unsafe { m.lines == null and m.trials == null and not any(for one in keeping { one == word }) }
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
@@ -104,8 +105,11 @@ positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u
   TrialBooks.give(&m)
   Tracing.close(&m, word, &typed)
   m.tell_memory("puckc")
-  if code != 0 and m.lacks() { Shell.say_limit() }
-  return code
+  // What it says is put together in its own memory. Once that is short, lines are missing, also those of a failure.
+  let is_cut = m.room.short
+  if is_cut { Shell.warn("puckc: out of memory, so not all that this command has to say is there\n") }
+  if (code != 0 or is_cut) and m.lacks() { Shell.say_limit() }
+  return if is_cut then max(code, 1) else code
 }
 
 // Hands the command [word] to what does it. Returns the exit code.
@@ -123,15 +127,16 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "why" { return Why.why(&m, &typed) }
   if word == "profile" { return Profiling.profile(&m, &typed) }
   if word == "measure" {
-    if CommandLines.given(&typed, CommandLine.opt_judge) { return Judging.judge(&m, &typed) }
-    if CommandLines.given(&typed, CommandLine.opt_fit) { return Fitting.fit(&m, &typed) }
-    return Measuring.measure(&m, &typed)
+    let code = if CommandLines.given(&typed, CommandLine.opt_judge) then Judging.judge(&m, &typed)
+        else if CommandLines.given(&typed, CommandLine.opt_fit) then Fitting.fit(&m, &typed)
+        else Measuring.measure(&m, &typed)
+    return Checkouts.unless_short(&m, code)
   }
+  if word == CommandLine.verb_proofs { return Proving.proofs(&m, &typed) }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
-    if shows { return CodeShowing.show(&m, &typed) }
-    return Asking.ask(&m, &typed)
+    return Checkouts.unless_short(&m, if shows then CodeShowing.show(&m, &typed) else Asking.ask(&m, &typed))
   }
   if word == "rename" { return Renaming.rename(&m, &typed) }
   if word == "change" { return Changing.change(&m, &typed) }

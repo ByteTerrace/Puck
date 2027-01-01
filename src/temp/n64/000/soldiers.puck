@@ -72,20 +72,30 @@ const files: [[u8]; 5] = [
   "imp_stuff/blk_anm_run",
 ]
 
+export const small_files: [[u8]; 5] = [
+  "imp_stuff/trp_anm_run_lo",
+  "",
+  "reb_stuff/r_pilot_anm_lo",
+  "gnrc_stuff/civ_anm_run_lo",
+  "imp_stuff/blk_anm_run_lo",
+]
+
 /// A film of pictures: how many there are, how far it is, and how far it goes in a second, both in 256ths of a picture.
 export struct Film without == { count: u32 = 0 now: u32 = 0 speed: u32 = 0 }
 export struct March { films: [Film; steps_most] shot_size: Frames.Point }
 
 /// Reads how many pictures there are of each step.
-export positional fn read(rom: [u8], w: &Rosters.Works, m: &March) {
+export positional fn read(rom: [u8], w: &Rosters.Works, m: &March, is_small: bool) {
   m.shot_size = Cartridges.point_at(rom, Cartridges.table_at(0x800FCCAC))
   for i in 0..steps_most {
-    let file = Levels.open(rom, files[i], &w.desk, &w.room[..])
-    m.films[i] = Film(speed = as_steps(n12))
+    // Without the memory pack there are fewer pictures, which are shown for longer, and none of those that shoot.
+    m.films[i] = Film(speed = as_steps(if is_small then n2_4 else n12))
+    if is_small and i == u8(Step.soldier_shoots) { continue }
+    let file = Levels.open(rom, if is_small then small_files[i] else files[i], &w.desk, &w.room[..])
     var at: u32 = 0
     while u64(at) + 16 < length(file) bound 64 else { } {
       at = wrap(at + Cartridges.word_at(file, at) + 7) & ~u32(3)
-      m.films[i].count += 1
+      m.films[i].count = sat(m.films[i].count + 1)
     }
   }
 }
@@ -111,6 +121,7 @@ export struct Soldier without == {
   make: Make = .soldier
   state: State = .runs
   has_shot: bool = false
+  waited: Singles.Single = zero               // Since it last looked about.
   size: Commons.Size
   head: Heads.Head
   far: Commons.Away = Commons.Away(ticks = 0)
@@ -206,9 +217,9 @@ export positional fn begin(
 ) {
   let k = &t.all[slot]
   s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
-  let steps = as_steps(n12.times(Commons.single_of(s, slot, speed_at)))
+  let steps = as_steps((if s.is_small then n2_4 else n12).times(Commons.single_of(s, slot, speed_at)))
   m.films[u8(step_of(make)) % 5].speed = steps
-  if make == .soldier { m.films[u8(Step.soldier_shoots)].speed = steps }
+  if make == .soldier and not s.is_small { m.films[u8(Step.soldier_shoots)].speed = steps }
   let size = stack(Commons.set_down(&s, slot, model_of(make), true))
   let name = stack([u8; 64])
   var long = Commons.copy_text(s, slot, path_at, &name)
@@ -262,7 +273,7 @@ positional fn load(c: &Minds.Council, slot: u32 in 0..most) {
 
 // ---- A tick
 
-positional fn look_about(s: &Stages.Stage, k: &Soldier, c: &Minds.Council, slot: u32 in 0..most) {
+positional fn look_about(s: &Stages.Stage, k: &Soldier, c: &Minds.Council, slot: u32 in 0..most, size: Frames.Point) {
   Minds.look(&s, &c, slot, Commons.goal_of(s, slot, goal_at), .nothing, s.time)
   let on = s.pool.actors[slot].on
   var to = Heads.ahead
@@ -272,15 +283,22 @@ positional fn look_about(s: &Stages.Stage, k: &Soldier, c: &Minds.Council, slot:
   let _ = Heads.turn(&k.head, to, Heads.ahead, zero, ten.times(s.time.times(n30)))
   if Minds.target_of(&s, &c, slot) == none { return }
   let looking = stack(Heads.looking(k.head, on))
-  if Minds.sees_target(&s, &c, slot, looking, .player) { k.state = .stops }
+  if not Minds.sees_target(&s, &c, slot, looking, .player) { return }
+  // Without the memory pack one shoots as one walks.
+  if s.is_small { shoot(&s, k, &c, slot, looking, size) } else { k.state = .stops }
 }
-positional fn shoot(s: &Stages.Stage, k: Soldier, c: &Minds.Council, slot: u32 in 0..most, size: Frames.Point) {
-  if Minds.target_of(&s, &c, slot) == none or not Minds.sees_target(&s, &c, slot, s.pool.actors[slot].on, .player) {
-    return
-  }
+positional fn shoot(
+  s: &Stages.Stage,
+  k: Soldier,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  from: Poses.Pose,
+  size: Frames.Point,
+) {
+  if Minds.target_of(&s, &c, slot) == none or not Minds.sees_target(&s, &c, slot, from, .player) { return }
   load(&c, slot)
   if Aims.pull(&c.all[slot].guns[0], s.time) == none { return }
-  let on = stack(s.pool.actors[slot].on)
+  let on = stack(from)
   on.at.y = on.at.y.minus(k.size.scale.times(n2_4))
   Minds.lead(&s, &c, slot, &on, ten, n45)
   if Minds.is_free(&s, &c, slot, 0, on) {
@@ -320,7 +338,16 @@ export positional fn update(s: &Stages.Stage, t: &Troop, m: March, c: &Minds.Cou
     runs {
       let picture = picture_of(m, step_of(k.make))
       go(&s, &c, slot)
-      if k.make == .soldier and picture >= 2 { look_about(&s, &k, &c, slot) }
+      if k.make == .soldier {
+        var looks = picture >= 2
+        if s.is_small {
+          // Then it looks about once in a second.
+          k.waited = k.waited.plus(s.time)
+          looks = not k.waited.less(one)
+          if looks { k.waited = k.waited.minus(one) }
+        }
+        if looks { look_about(&s, &k, &c, slot, m.shot_size) }
+      }
     }
     stops {
       if picture_of(m, .soldier_runs) == 0 {
@@ -337,7 +364,7 @@ export positional fn update(s: &Stages.Stage, t: &Troop, m: March, c: &Minds.Cou
         change(&s, k, slot, "gt_strun")
         k.state = .runs
       } else if picture == 4 {
-        shoot(&s, k, &c, slot, m.shot_size)
+        shoot(&s, k, &c, slot, stack(s.pool.actors[slot].on), m.shot_size)
         k.has_shot = true
       }
     }

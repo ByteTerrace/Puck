@@ -1,0 +1,15 @@
+target Dock { chip x86_64 isa baseline abi sysv format elf entry exit bind I = A }
+program Copy { target Dock entry Main }
+interface I { fn one() -> u32 pure }
+
+module B implements I
+export fn one() -> u32 { return 2 }
+
+module Main
+import I
+entry(start: ptr) -> u32 { return I.one() }
+fn selected() -> u32 { return I.one() }
+example { selected() == 1 }
+
+module A implements I
+export fn one() -> u32 { return 1 }

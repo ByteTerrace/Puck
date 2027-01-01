@@ -1,0 +1,5 @@
+module TiedInputs
+struct Two { a: u32 b: u32 } where a <= b
+fn gap(t: Two) -> u32 { return t.b - t.a }
+property(t: Two) { gap(t = t) <= t.b }
+property(all: [Two]) { all(for t in all { gap(t = t) <= t.b }) }

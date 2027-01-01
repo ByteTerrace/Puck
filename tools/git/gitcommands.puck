@@ -45,7 +45,7 @@
 ///
 /// Paths are written as `git` writes them, in quotes if there is anything odd in them (`core.quotePath`). What a server
 /// says to the user has `remote: ` in front of each line.
-raw module GitCommands takes Arenas, GitHub, Time, Credentials, Native, Jobs, Http, HttpRequests, Surroundings, Admissions, Net, Heaps, GitCrews, GitReceives, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module GitCommands
 import Console
 import Environment
 import FileSystem

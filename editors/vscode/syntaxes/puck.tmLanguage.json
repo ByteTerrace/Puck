@@ -62,16 +62,15 @@
     "head": {
       "patterns": [
         {
-          "match": "^\\s*(?:(raw)\\s+)?(module|interface|world|node|platform)\\s+([A-Za-z_][A-Za-z_0-9]*)(?:\\s+(implements)\\s+([A-Za-z_][A-Za-z_0-9]*))?",
+          "match": "^\\s*(module|interface|world|node|program|target)\\s+([A-Za-z_][A-Za-z_0-9]*)(?:\\s+(implements|from)\\s+([A-Za-z_][A-Za-z_0-9]*))?",
           "captures": {
-            "1": { "name": "storage.modifier.puck" },
-            "2": { "name": "keyword.declaration.module.puck" },
-            "3": { "name": "entity.name.namespace.puck" },
-            "4": { "name": "storage.modifier.puck" },
-            "5": { "name": "entity.name.namespace.puck" }
+            "1": { "name": "keyword.declaration.module.puck" },
+            "2": { "name": "entity.name.namespace.puck" },
+            "3": { "name": "storage.modifier.puck" },
+            "4": { "name": "entity.name.namespace.puck" }
           }
         },
-        { "name": "storage.modifier.puck", "match": "\\btakes\\b" },
+        { "name": "storage.modifier.puck", "match": "\\b(takes|bind|image)\\b(?=\\s+[A-Za-z_])" },
         {
           "match": "^\\s*(import)\\s+([A-Za-z_][A-Za-z_0-9]*)",
           "captures": {
@@ -83,7 +82,7 @@
     },
     "declarations": {
       "patterns": [
-        { "name": "storage.modifier.puck", "match": "\\b(export|positional|discrete|foreign)\\b(?=\\s+[A-Za-z_{])" },
+        { "name": "storage.modifier.puck", "match": "\\b(export|positional|discrete|unsafe|foreign)\\b(?=\\s+[A-Za-z_{])" },
         {
           "match": "\\b(fn|script)\\s+([A-Za-z_][A-Za-z_0-9]*)",
           "captures": {
@@ -151,7 +150,7 @@
         { "name": "constant.language.puck", "match": "\\b(true|false|null|none)\\b" },
         {
           "name": "support.function.builtin.puck",
-          "match": "\\b(wrap|sat|min|max|clamp|abs|least|greatest|bits|unsigned|signed|wide|popcount|lzcnt|tzcnt|raw|from_raw|float32_from_raw|rank|file|unit_from_raw|round|floor|length|stack|alloc|resize|size|load|store|address|view_from_pointer|atomic_exchange|atomic_add|atomic_compare_exchange|atomic_and|atomic_or|atomic_xor|load_acquire|store_release|pause|keep_stores|erase|reveal|fault|time_stamp|core_cycles|cpuid|xcr0|sha256_rnds2|sha256_msg1|sha256_msg2|sha1_choose|sha1_parity|sha1_majority|sha1_parity_late|sha1_next_e|sha1_msg1|sha1_msg2|aes_round|aes_last_round|aes_inverse_round|aes_inverse_last_round|aes_key_words|aes_inverse_mix|next_random|random_at|hash|rotl|rotr|bswap|deposit|extract|bit_matrix|mul_wide|clmul|crc32|isqrt|sqrt|unit_vector|corner|sin_turns|cos_turns|angle_turns|fract|exp|pow|smoothstep|shown|shown_now|shown_before|latest|add_carry|sub_borrow|count|sum|any|all|first|first_position|positions|look_up|pack)\\b(?=\\s*\\()"
+          "match": "\\b(wrap|sat|min|max|clamp|abs|least|greatest|bits|unsigned|signed|wide|popcount|lzcnt|tzcnt|raw|from_raw|float32_from_raw|rank|file|unit_from_raw|round|floor|length|stack|alloc|resize|size|load|store|address|view_as|function_entry|view_from_pointer|atomic_exchange|atomic_add|atomic_compare_exchange|atomic_and|atomic_or|atomic_xor|load_acquire|store_release|pause|keep_stores|erase|reveal|fault|time_stamp|core_cycles|cpuid|xcr0|sha256_rnds2|sha256_msg1|sha256_msg2|sha1_choose|sha1_parity|sha1_majority|sha1_parity_late|sha1_next_e|sha1_msg1|sha1_msg2|aes_round|aes_last_round|aes_inverse_round|aes_inverse_last_round|aes_key_words|aes_inverse_mix|next_random|random_at|hash|rotl|rotr|bswap|deposit|extract|bit_matrix|mul_wide|clmul|crc32|isqrt|sqrt|unit_vector|corner|sin_turns|cos_turns|angle_turns|fract|exp|pow|smoothstep|shown|shown_now|shown_before|latest|add_carry|sub_borrow|count|sum|any|all|first|first_position|positions|look_up|pack)\\b(?=\\s*\\()"
         }
       ]
     },

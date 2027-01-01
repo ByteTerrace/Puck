@@ -3,7 +3,7 @@
 
 /// Each call keeps its buffer until the next returns. Together they fit a desktop thread and overrun the 16 MiB that
 /// the firmware entry takes.
-raw module Trial
+module Trial
 import Views
 
 fn step(n: u32) -> u32 depth 20 bound 32 {

@@ -1,0 +1,148 @@
+/// The Jade Moon, where a base falls and prisoners get out.
+module MissionJadeMoon
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n8: Singles.Single = Singles.of("8")
+const n10: Singles.Single = Singles.of("10")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const mission_failed: u32 = 0
+const mission_won: u32 = 1
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  show_base = 0 structure1_lost = 1 structure2_lost = 2 structure3_lost = 3 missile_turret_cue = 4 base_defenses_cue = 5
+  opening_brief_cue = 6 shield_down_cue = 7 supply_depot_cue = 8 reinforcement_cue = 9 reenable_hud_byte = 10
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[mission_failed] = 0
+  b.story.facts[mission_won] = 0
+  Scripts.when(&b, u8(Cue.show_base), 0x23, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.structure1_lost), 0, 0, 2, 1)
+  Scripts.when(&b, u8(Cue.structure2_lost), 0, 0, 2, 2)
+  Scripts.when(&b, u8(Cue.structure3_lost), 0, 0, 2, 3)
+  Scripts.when(&b, u8(Cue.missile_turret_cue), 0x20, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.base_defenses_cue), 4, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.opening_brief_cue), 2, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.shield_down_cue), 0x28, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.supply_depot_cue), 0x1F, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.reinforcement_cue), 0x33, 1, 0, 0)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.counter(b, 2) >= 4 and b.story.facts[mission_failed] == 0 {
+    b.story.facts[mission_failed] = 1
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x11, one)
+    Scripts.say_after(&b, 0xDD, one)
+    Scripts.say_after(&b, 0x14B, n0_5)
+  }
+  if Scripts.counter(b, 4) >= 9 and b.story.facts[mission_won] == 0 {
+    b.story.facts[mission_won] = 1
+    Scripts.win(&b)
+    Scripts.reward(&b, 1)
+    Scripts.reward(&b, 3)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let bonus_count = Scripts.counter(b, 0x28)
+  Scripts.set_saved(&b, wrap(7 - (bonus_count + Scripts.counter(b, 2))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    show_base { show_base(&b) }
+    structure1_lost { structure1_lost(&b) }
+    structure2_lost { structure2_lost(&b) }
+    structure3_lost { structure3_lost(&b) }
+    missile_turret_cue { missile_turret_cue(&b) }
+    base_defenses_cue { base_defenses_cue(&b) }
+    opening_brief_cue { opening_brief_cue(&b) }
+    shield_down_cue { shield_down_cue(&b) }
+    supply_depot_cue { supply_depot_cue(&b) }
+    reinforcement_cue { reinforcement_cue(&b) }
+    reenable_hud_byte { reenable_hud_byte(&b) }
+  }
+}
+
+positional fn show_base(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x32, 1)
+  Scripts.reward(&b, 2)
+  Scripts.show(&b, "Camera1")
+  Scripts.say_after(&b, 0xE, n1_5)
+  Scripts.say_after(&b, 0xF, one)
+  Scripts.say_after(&b, 0x147, zero)
+  Scripts.say_after(&b, 0x23E, zero)
+  Scripts.say_after(&b, 0x148, zero)
+  Scripts.say_after(&b, 0xDC, zero)
+  Scripts.say_after(&b, 0x149, one)
+  Scripts.say_after(&b, 0x2A3, n8)
+  Scripts.mark(&b, 0x6E, 1)
+  Scripts.play_short(&b, 0)
+  Scripts.queue_song(&b, "MUSICRNG_LevelDefaults", 0)
+  Scripts.set_sign(&b, 0, 0)
+  Scripts.after(&b, u8(Cue.reenable_hud_byte), n10)
+}
+
+positional fn structure1_lost(b: &Battles.Battle) {
+  Scripts.say(&b, 0xB)
+}
+
+positional fn structure2_lost(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xB, one)
+}
+
+positional fn structure3_lost(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x15D, one)
+}
+
+positional fn missile_turret_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xAF, one)
+}
+
+positional fn base_defenses_cue(b: &Battles.Battle) {
+  if Scripts.mark_of(b, 0x28) == 1 and Scripts.mark_of(b, 0x23) == 0 {
+    Scripts.say_after(&b, 0xDB, zero)
+    Scripts.say_after(&b, 0x23B, zero)
+    Scripts.say_after(&b, 0x146, zero)
+  }
+}
+
+positional fn opening_brief_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x239, zero)
+  Scripts.say_after(&b, 0x144, one)
+  Scripts.say_after(&b, 0x23A, zero)
+  Scripts.say_after(&b, 0x145, zero)
+}
+
+positional fn shield_down_cue(b: &Battles.Battle) {
+  if Scripts.mark_of(b, 0x23) == 0 {
+    Scripts.say_after(&b, 0xD, one)
+  }
+}
+
+positional fn supply_depot_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x163, one)
+}
+
+positional fn reinforcement_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x2A4, one)
+}
+
+positional fn reenable_hud_byte(b: &Battles.Battle) {
+  Scripts.set_sign(&b, 0, 1)
+}

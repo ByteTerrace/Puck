@@ -9,7 +9,7 @@
 ///
 /// A frame is [next], [begin], [draw] for each program that it has, and [show]. A node draws one program in it today,
 /// and the cards know no more: a [draw] clears the picture first.
-interface Cards platform {
+interface Cards {
   /// What its frame programs are for, a `FramePrograms.Target`.
   fn target() -> u32
   /// How many bytes it keeps there, all told.

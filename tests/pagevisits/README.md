@@ -16,6 +16,18 @@ browser give up a step that writes a save. Others give the same file to the page
 note of it. The editor visit adds an example and runs it in the browser. It also checks an edit made just before
 switching files and an edit that empties a file.
 
+[`editor.mjs`](editor.mjs) tries the [editor](../../src/editor/README.md) of that page. [`writes.js`](writes.js) has 92
+steps, from typing to a rename, which run in the page. The visit adds real keys and an input method, checks that the
+colors lie under the letters at the size of a desk and of a phone, and prints how long a letter, a new line and a scroll
+take in a text of 8,785 lines. It ends with 1 if a step fails.
+
+```
+node tests/pagevisits/editor.mjs <path of puckc> out/visits
+```
+
+A browser that no program can drive, such as Safari or that of a phone, can run the same steps from its console, as the
+first lines of `editor.mjs` say.
+
 To compare a generated canvas with its native picture, pass the output folder of [interfaces](../../tools/interfaces/README.md)
 and the base name of the picture. This visit requires a nonempty, nonuniform picture and compares every pixel.
 
@@ -35,7 +47,8 @@ node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --pic
 against the file of the page, byte for byte, but for the folder `work`, in which `puckc` builds. The page is one that
 `puckc page --compiler-sources` made of the checkout, without further folders of worlds. It ends with 1 and names what differs, what was not
 made and what only the page made, and it has failed if `puckc.wasm` was not compared. With one word the compiler runs
-under node, and with `puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
+under node, with each folder listed in reverse, since a page must not hang on the order in which a disk lists files. With
+`puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
 minutes and about 4 GiB.
 
 ```
@@ -44,7 +57,7 @@ node tests/pagevisits/builds.mjs out/page
 node tests/pagevisits/builds.mjs <path of puckc> out/page [<path of Chrome>]
 ```
 
-[`visits.mjs`](visits.mjs), `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
+[`visits.mjs`](visits.mjs), `editor.mjs`, `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
 
 [`holds.mjs`](holds.mjs) holds what a page folder has of the compiler's sources. It has `puckc` make a page with
 `--compiler-sources` in the folder, which has to write `tree` for that page, and then one without it in the same folder,

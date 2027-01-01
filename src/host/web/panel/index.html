@@ -18,9 +18,10 @@
       <select class="picker" aria-label="File"></select>
       <button class="control" type="button" title="Takes the edits that the messages suggest">Fix</button>
       <button class="control" type="button" title="Begins the world again, without its save">Begin again</button>
+      <button class="control" type="button" aria-pressed="false" title="Gives the sources more room than the world">Wide</button>
       <span class="frames"></span>
     </div>
-    <textarea class="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Source"></textarea>
+    <div class="source" id="editor"></div>
     <div class="foot">
       <div class="log" role="log" tabindex="0" aria-label="What the programs say"></div>
       <input class="command" type="text" placeholder="puckc: check worlds/pinball, ask Lists, explain T011, format worlds, run worlds/slice --ticks 600" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="A command of puckc">

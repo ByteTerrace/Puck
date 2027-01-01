@@ -2,7 +2,7 @@
 /// their saves, the host that runs them, and what a run says at its end. It takes plans, their digests, the code tables
 /// and the folder of the objects, and knows no compiler, so that `puckc` as it is and the one that is written anew make
 /// and play a store by the same code.
-raw module Stores
+module Stores
 
 /// The first file that a save with the plan of this digest, as text, needs and that is missing or damaged in [folder],
 /// or nothing.
@@ -103,63 +103,6 @@ const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b",
 
 const world_files: [[u8]] = ["/install-a", "/install-b", "/round", state_name, process_name, "/sources", "/console"]
 
-/// The declaration [text] of the node of [system] with `Headless()` in place of its window, for a run without one. Says
-/// so if it has no line that is the window alone, and then the run has its window.
-export positional fn without_window(m: &Shell.Shell, text: [u8], system: Systems.System) -> [u8] {
-  if let changed = replaced_line(&m, text, Systems.windows_of(system), "Headless()") { return changed }
-  Shell.warn(m.room.joined([
-    "puckc: the node has no line `",
-    Systems.windows_of(system),
-    "` to take its window from\n"
-  ]))
-  return text
-}
-
-/// The declaration [text] of the node of [system] with the card that draws on the processors: `Offscreen()` in place of
-/// its window and `SoftwareCard()` in place of `VulkanCard()`. Returns `none` where either line is not there, as in the
-/// node of a page: a node with another card must not pass for this one.
-export positional fn with_software_card(m: &Shell.Shell, text: [u8], system: Systems.System) -> [u8]? {
-  let windows = Systems.windows_of(system)
-  if windows == "" { return none }
-  let shut = replaced_line(&m, text, windows, "Offscreen()") else { return none }
-  return replaced_line(&m, shut, "VulkanCard()", "SoftwareCard()")
-}
-
-// [text] with `  [with]` in place of each line that is `  [name]` alone, or `none` if there is no such line.
-positional fn replaced_line(m: &Shell.Shell, text: [u8], name: [u8], with: [u8]) -> [u8]? {
-  let line = m.room.joined(["\n  ", name, "\n"])
-  let to = m.room.joined(["\n  ", with, "\n"])
-  let all = stack(Lists.List(u8))
-  var at: u64 = 0
-  var is_found = false
-  while at < length(text) bound greatest(u32) {
-    if (text[at..(at + length(line))] else "") == line {
-      m.room.push_all(&all, to)
-      at = (at + max(length(line), 1))
-      is_found = true
-    } else {
-      m.room.push(&all, text[at])
-      at += 1
-    }
-  }
-  if not is_found { return none }
-  return all.used()
-}
-
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 65536]))
-  let m = stack(Shell.Shell)
-  m.room.open(&arena.source)
-  let node: [u8] = "node Windows {\n  Win()\n  WinGamepads()\n  VulkanCard()\n}\n"
-  let drawn = with_software_card(&m, node, .windows) else ""
-  drawn == "node Windows {\n  Offscreen()\n  WinGamepads()\n  SoftwareCard()\n}\n"
-  // A node without one of the two lines is not this one, and neither is that of a page.
-  with_software_card(&m, "node Windows {\n  Win()\n}\n", .windows) == none
-  with_software_card(&m, "node Windows {\n  VulkanCard()\n}\n", .windows) == none
-  with_software_card(&m, node, .web) == none
-}
-
 // What the words say reaches the run: the card, and frames to draw, so not a run without a window.
 example {
   let arena = stack(Arenas.Arena)
@@ -191,10 +134,10 @@ positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
 }
 
 // The text of [text] with a NUL behind it, which stays.
-positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
+positional unsafe fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
 
 // What the store said last of a file that it could not open or write.
-positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) else "" }
+positional fn failure() -> [u8] { return unsafe { Bytes.borrow_c_string(p = FileErrors.last()) else "" } }
 
 // How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
 const most_name: u64 = 32
@@ -250,7 +193,7 @@ example {
 // Makes the entry of a new world of [family], whose draws follow from [seed].
 positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
   let one = stack(Installs.World)
-  Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = one.identity.federation)
+  unsafe { Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = one.identity.federation) }
   let room = &one.identity.family[0..length(family)] else { return false }
   Views.copy(to = &room, from = family)
   one.identity.nonce = seed
@@ -306,7 +249,7 @@ export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
 
 /// What a run has under way between two looks at it.
 export struct Flight {
-  by: Watcher = Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = false)
+  by: Watcher = unsafe { Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = false) }
   begun: u64 = 0           /// How much of the log there was when the host began,
   recorded: u64 = 0        /// how many bytes of records there were then,
   from: u64 = 0            /// and how many of them have been heard.
@@ -457,14 +400,14 @@ positional fn checkpoint(
   root: [u8],
   digest: [u8],
 ) -> &[Identities.Checkpoint] where length(result) <= 1 {
-  if Views.is_zero(of = digest) { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
+  if Views.is_zero(of = digest) { return unsafe { view_from_pointer(&[Identities.Checkpoint], null, 0) } }
   let bytes = m.read(m.room.joined([root, saves_below, m.room.hex(digest)])) else {
-    return view_from_pointer(&[Identities.Checkpoint], null, 0)
+    return unsafe { view_from_pointer(&[Identities.Checkpoint], null, 0) }
   }
   if length(bytes) != size(Identities.Checkpoint) or digest_of(&m, bytes) != digest {
-    return view_from_pointer(&[Identities.Checkpoint], null, 0)
+    return unsafe { view_from_pointer(&[Identities.Checkpoint], null, 0) }
   }
-  return view_from_pointer(&[Identities.Checkpoint], address(bytes), 1)
+  return unsafe { view_from_pointer(&[Identities.Checkpoint], address(bytes), 1) }
 }
 
 export struct Options {
@@ -536,7 +479,7 @@ export struct Play {
   bond: Os.Bond  // By which the host hears that this program ends, or wants it to.
 }
 
-export fn play(given: ptr) -> u32 {
+export unsafe fn play(given: ptr) -> u32 {
   let p = &view_from_pointer(&[Play], given, 1)[0]
   let code = Os.run_program_told(
     path = address(p.host),
@@ -800,15 +743,15 @@ export positional fn take_store(
   // A store that this command makes is marked, so that `--fresh` may take its saves away later.
   let _ = m.mark_made(p.root)
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
-  let running = ended(&m, m.room.joined([p.root, "/running"]))
-  m.running = Os.lock_file(path = running)
+  let running = unsafe { ended(&m, m.room.joined([p.root, "/running"])) }
+  unsafe { m.running = Os.lock_file(path = running) }
   if m.running == 0 {
     if Os.in_use() { return Checkouts.refuse(first = "worlds already running from `", second = p.root, third = "`") }
-    let _ = FileErrors.note(what = "lock", path = running)
+    let _ = unsafe { FileErrors.note(what = "lock", path = running) }
     return Checkouts.refuse(first = "cannot ", second = failure(), third = "")
   }
   if o.fresh and not clear(&m, p.root) { return 1 }
-  StorePaths.set_root(at = ended(&m, p.root))
+  unsafe { StorePaths.set_root(at = ended(&m, p.root)) }
   if ContentStore.enter(create = true) != .good {
     return Checkouts.refuse(
       first = "the file system at `",
@@ -970,12 +913,12 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if not o.joins { Shell.remove(m.room.joined([p.root, RunRecords.file])) }
   f.recorded = length(Saves.records_of(&m, p.root))
   f.from = min(p.from, f.recorded)
-  f.follows = o.ticks == 0 and o.frames == 0 and by.given == null
+  unsafe { f.follows = o.ticks == 0 and o.frames == 0 and by.given == null }
   f.wait = pause(spent = Durations.Duration())
   if by.quiet {
     let path = m.room.joined([p.root, "/said.txt"])
     Shell.remove(path)
-    p.said = Os.open_append(path = ended(&m, path))
+    unsafe { p.said = Os.open_append(path = ended(&m, path)) }
   }
   return 0
 }
@@ -1043,7 +986,7 @@ export positional fn land(
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
-    let host = Bytes.borrow_c_string(p = address(p.host)) else "(a path with no end)"
+    let host = unsafe { Bytes.borrow_c_string(p = address(p.host)) else "(a path with no end)" }
     return Checkouts.refuse(first = "cannot start `", second = host, third = "`")
   }
   if p.code != 0 and f.is_hard {
@@ -1053,7 +996,7 @@ export positional fn land(
   if p.code > 255 {
     Shell.warn("puckc: the node stopped unexpectedly. The latest changes may be unsaved\n")
   }
-  if by.ended != null {
+  if unsafe { by.ended != null } {
     f.ends_told = true
     if p.code != 0 { return CommandLine.child_result(p.code) }
     return if is_whole then 0 else 1
@@ -1194,9 +1137,10 @@ example {
 
 // The world of a replay in bytes.
 export positional fn family_of(bytes: [u8]) -> [u8] {
-  return if Identities.is_replay(bytes = bytes)
-      then Identities.family(of = &Identities.ReplayHead(address(bytes)).identity)
-      else ""
+  return unsafe {
+    if Identities.is_replay(bytes = bytes) then Identities.family(of = &Identities.ReplayHead(address(bytes)).identity)
+        else ""
+  }
 }
 
 // The one of [names] that is [name], or none of them.
@@ -1221,7 +1165,7 @@ export positional fn without_zeros(digits: [u8]) -> [u8] {
 positional fn seed_of_replay(bytes: [u8], head: &ReplayFiles.Head, to: &[u8; 32]) -> [u8] {
   if not Identities.is_replay(bytes = bytes) { return head.seed }
   let w = stack(Texts.Writer(to = to))
-  Texts.write_hex(w = &w, bytes = Identities.ReplayHead(address(bytes)).identity.nonce)
+  unsafe { Texts.write_hex(w = &w, bytes = Identities.ReplayHead(address(bytes)).identity.nonce) }
   return without_zeros(to)
 }
 
@@ -1230,7 +1174,7 @@ example {
   identity.nonce[0] = 0x70
   let bytes = stack([u8; size(Identities.ReplayHead)])
   let rules = stack([u8; 32])
-  Identities.init_replay(to = &Identities.ReplayHead(address(bytes)), of = &identity, rules = rules)
+  unsafe { Identities.init_replay(to = &Identities.ReplayHead(address(bytes)), of = &identity, rules = rules) }
   seed_of_replay(bytes, stack(ReplayFiles.Head), stack([u8; 32])) == "7"
 }
 

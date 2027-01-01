@@ -154,6 +154,9 @@ export struct Fader {
 export struct Ending { after: After = .nothing song: u32 = 0 }
 
 export struct Band without == {
+  rate: Singles.Single                        // So many samples a second come out,
+  each: u32 = 0                               // in 65536th parts of a second,
+  stride: u32 = 0                             // and this much of time goes by for each time that all goes on.
   players: [Player; most]
   voices: u32 in 1..=most = 1                 // How many there are,
   music_most: u32 in 0..=255 = 0              // and how many of them music and effects may have
@@ -187,10 +190,6 @@ export struct Band without == {
   twelfths: [u32; 13]
 }
 
-/// How many samples there are between two ticks, and how long that is in 256th parts of 1/1000 of a second.
-export const samples_each: u32 = Mixers.block * 2
-export const stride: u32 = (samples_each * 32000 / Mixers.rate) << 3
-const rate: Singles.Single = Singles.of("22047")
 const semitone: Singles.Single = Singles.of("1.059463143")
 const whole_pitch: Singles.Single = Singles.of("4096")
 
@@ -202,7 +201,11 @@ const sines_at: u32 = 0x80095674
 const twelfths_at: u32 = 0x80095E80
 
 /// Reads the tables and sets out with so many voices, of which only so many may be music and effects.
-export positional fn begin(s: &Band, rom: [u8], voices: u32, music: u32, effects: u32) {
+export positional fn begin(s: &Band, rom: [u8], voices: u32, music: u32, effects: u32, rate: u32 in 1..=65535) {
+  s.rate = Singles.whole(i32(rate))
+  let samples = Mixers.blocks_of(rate) * Mixers.block
+  s.stride = (samples * 32000 / rate) << 3
+  s.each = (samples << 16) / rate
   for i in 0..1024 { s.sines[i] = i16(Cartridges.signed_half_at(rom, Cartridges.table_at(sines_at + i * 2))) }
   for i in 0..128 {
     s.up[i] = Cartridges.single_at(rom, Cartridges.table_at(up_at + i * 4))
@@ -1218,7 +1221,7 @@ positional fn sweep(s: &Band, board: Mixers.Board, n: u32 in 0..most, a: u32, b:
   p.sweep_long[which] = wrap(a >> 8)
   p.sweep_left[which] = p.sweep_long[which]
   let by = i32(wrap(i16(a >> 16)))
-  let size = Singles.whole(abs(by)).times(whole_pitch).over(rate).cut()
+  let size = Singles.whole(abs(by)).times(whole_pitch).over(s.rate).cut()
   p.sweep_steps[which] = wrap((if by < 0 then wrap(-size) else size) << 16)
   return wait_for(&s, board, n, 0, b)
 }
@@ -1500,10 +1503,10 @@ positional fn run(s: &Band, bank: Banks.Bank, board: &Mixers.Board, n: u32 in 0.
       p.at = wrap(p.at + 8)
       if run_step(&s, bank, &board, n, step.a, step.b) { break }
     }
-    p.time = wrap(p.time + stride)
+    p.time = wrap(p.time + s.stride)
     return
   }
-  p.time = wrap(p.time + stride)
+  p.time = wrap(p.time + s.stride)
   if p.flags & waits_for_end != 0 and p.flags & (pedal_is_down | is_let_go) == is_let_go {
     p.flags = p.flags & ~waits_for_end
     p.waited = p.time
@@ -1529,7 +1532,7 @@ positional fn pitch_of(s: Band, key: u32 in 0..=255, info: u32) -> u32 {
   // Far above, the original goes on into the next table, as for a key a little below the lowest one.
   if key > own { speed = speed.times(s.up[key - own] else (s.down[key - own - 128] else Singles.one)) }
   if key < own { speed = speed.times(s.down[own - key] else Singles.one) }
-  return wrap(speed.times(whole_pitch).over(rate).cut())
+  return wrap(speed.times(whole_pitch).over(s.rate).cut())
 }
 positional fn within(x: i32) -> u32 in 0..=full { return u32(clamp(x, 0, i32(full))) }
 
@@ -1561,8 +1564,8 @@ positional fn next_pitch(s: &Band, n: u32 in 0..most) -> u32 in 0..=65535 {
   if p.flags & glides != 0 and p.glide_time >> 8 < p.glide_long >> 8 {
     let away = wrap(i32(wrap(pitch - p.glide_note))) >> 8
     let left: i32 = wrap(wrap(p.glide_long - p.glide_time) >> 8)
-    p.glide_note = wrap(p.glide_note + wrap(i32(wrap(stride * wrap(u32(away))))) / max(left, 1))
-    p.glide_time = wrap(p.glide_time + stride)
+    p.glide_note = wrap(p.glide_note + wrap(i32(wrap(s.stride * wrap(u32(away))))) / max(left, 1))
+    p.glide_time = wrap(p.glide_time + s.stride)
     pitch = p.glide_note
   }
   let whole = pitch_of(s, (pitch >> 16) & 0xFF, p.info) & 0xFFFF
@@ -1582,7 +1585,7 @@ positional fn say_loud(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
   let p = &s.players[n]
   if p.flags & fades != 0 {
     p.loud = within(wrap(p.loud_goal - wrap((wrap(u32(p.loud_time)) >> 8) * wrap(u32(p.loud_step)))))
-    p.loud_time = wrap(p.loud_time - i32(stride))
+    p.loud_time = wrap(p.loud_time - i32(s.stride))
     if p.loud_time <= 0 {
       p.flags = p.flags & ~fades
       p.loud = p.loud_goal
@@ -1647,10 +1650,10 @@ positional fn go_on(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
     p.flags = p.flags & ~(lets_go | has_sample)
     Mixers.let_go(&board, n)
   }
-  if p.age != 0 { p.age = max(wrap(p.age - i32(p.age_speed) * i32(stride)), 0) }
+  if p.age != 0 { p.age = max(wrap(p.age - i32(p.age_speed) * i32(s.stride)), 0) }
   if p.flags & moves_side != 0 {
     p.side = within(wrap(p.side_goal - wrap((p.side_time >> 8) * p.side_step)))
-    p.side_time = wrap(p.side_time - stride)
+    p.side_time = wrap(p.side_time - s.stride)
     if p.side_time == 0 {
       p.flags = p.flags & ~moves_side
       p.side = p.side_goal
@@ -1660,11 +1663,11 @@ positional fn go_on(s: &Band, board: &Mixers.Board, n: u32 in 0..most) {
   say_loud(&s, &board, n)
 }
 positional fn turn(s: Band, w: &Wave) {
-  w.time = wrap(w.time + stride)
+  w.time = wrap(w.time + s.stride)
   w.value = sine(s, wrap((w.time % max(w.period, 1)) * 16) / max(w.period >> 8, 1))
 }
 
-positional fn fade_on(l: &Level) {
+positional fn fade_on(l: &Level, stride: u32) {
   let next: i32 = wrap(l.goal - wrap((l.time >> 8) * wrap(u32(l.step))))
   l.loud = u32(max(next, 0))
   l.time = wrap(l.time - stride)
@@ -1684,12 +1687,12 @@ export positional fn advance(s: &Band, bank: Banks.Bank, board: &Mixers.Board) {
   for i in 0..parts {
     let f = &s.faders[i]
     if f.own.time != 0 {
-      fade_on(&f.own)
+      fade_on(&f.own, s.stride)
       if f.own.time == 0 and f.after != .nothing and s.ending_count < parts {
         s.endings[s.ending_count] = Ending(after = f.after, song = f.song)
         s.ending_count = min(s.ending_count + 1, parts)
       }
     }
-    if f.held.time != 0 { fade_on(&f.held) }
+    if f.held.time != 0 { fade_on(&f.held, s.stride) }
   }
 }

@@ -1,0 +1,58 @@
+/// How the website sets up an account (`/api/self-onboard`): what to ask next, and when to stop.
+///
+/// It begins with a POST, also for an account that has long been there: the POST hands the service a fresh proof of who
+/// asks and starts a move of the data that is due. It changes nothing for an account with nothing to do. Until the
+/// account is ready, the page asks again every [pause_ms], with a POST where the service knows nothing of the account.
+module SiteOnboarding
+import JsonTrees
+import Jobs
+
+/// Where the page asks, behind its own address.
+export const path: [u8] = "/api/self-onboard"
+/// The time between two requests, and how often the page asks after the first one.
+export const pause_ms: u32 = 5000
+export const most_polls: u32 = 60
+
+/// What to do after an answer.
+export enum Next: u8 {
+  ready = 0        /// The account can be used.
+  look = 1         /// Ask again with GET after a pause.
+  begin = 2        /// Ask with POST now.
+  rejected = 3     /// The service does not let this user in.
+  broken = 4       /// The service failed.
+}
+
+/// Returns what follows from the answer with [status] and [state]. [is_first] is true for the first answer, after which
+/// the page always waits.
+export positional fn next(status: u32, state: [u8], is_first: bool) -> Next {
+  if status == 401 or status == 403 { return .rejected }
+  if status >= 500 { return .broken }
+  // While the data moves, it can be read where it was.
+  if state == "Ready" or state == "Migrating" { return .ready }
+  return if state == "NotOnboarded" and not is_first then .begin else .look
+}
+
+/// Returns the member `State` of an answer, which some versions of the service write as `state`.
+export positional fn state_of(j: &Jobs.Job, body: [u8]) -> [u8] {
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(body, &j.room) { return "" }
+  return d.text_of("State") else (d.text_of("state") else "")
+}
+
+example {
+  next(200, "Ready", true) == .ready and next(200, "Migrating", false) == .ready
+  next(202, "Onboarding", true) == .look
+  next(200, "NotOnboarded", true) == .look and next(200, "NotOnboarded", false) == .begin
+  next(403, "Ready", true) == .rejected and next(401, "", false) == .rejected
+  next(503, "Ready", true) == .broken
+  // An answer without a state does not say that the account is ready.
+  next(200, "", false) == .look and next(404, "", false) == .look
+}
+
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 16384]))
+  j.room.open(&j.arena.source)
+  state_of(&j, "{\"State\":\"Ready\"}") == "Ready" and state_of(&j, "{\"state\":\"Onboarding\"}") == "Onboarding"
+  state_of(&j, "<html>") == "" and state_of(&j, "") == ""
+}

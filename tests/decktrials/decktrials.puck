@@ -1,8 +1,9 @@
 /// Runs the machine of `src/std/emulators/humblegamingdeck` against what others have published about the real one. No
 /// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
-raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
+module DeckTrials
 import Console
 import DeckMachines
+import DeckPictures
 import Decks
 import Environment
 import FileSystem
@@ -17,9 +18,9 @@ import Texts
 import Time
 import WildCartridges
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 24) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(1) }
@@ -126,8 +127,12 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
   let text = read(&p, files[1].text else "") else { return false }
   let stand = stack(Stands.Stand)
   if stand.begin(image, 0) != none { return false }
-  stand.step(84)
   let deck = &stand.deck
+  // The machine of the log starts a picture as its power comes on.
+  deck.picture.line = DeckPictures.ready_line
+  deck.picture.dot = DeckPictures.dots - 1
+  deck.picture.is_odd = true
+  stand.step(84)
   deck.processor.pc = 0xC000
   let lines = stack(Texts.Cursor(rest = text))
   var count: u32 = 0
@@ -188,16 +193,22 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
     }
     var status: u32 = 256
     var resets_at: u32 = 0
-    for picture in 0..1800u32 {
+    for picture in 0..4000u32 {
       stand.go(Stands.picture_ticks)
       let has_signature = stand.peek(0x6001) == 0xDE and stand.peek(0x6002) == 0xB0 and stand.peek(0x6003) == 0x61
-      if not has_signature { continue }
+      if not has_signature {
+        if picture >= 1800 { break }
+        continue
+      }
       status = stand.peek(0x6000)
       if status < 0x80 { break }
       if status == 0x81 {
         if resets_at == 0 { resets_at = picture + 10 }
         if resets_at == picture {
+          // The button comes between two cycles, and the program has to come as far as to take its word back.
+          stand.go(sat(DeckMachines.cycle_ticks - stand.deck.now % DeckMachines.cycle_ticks) & 15)
           stand.deck.reset()
+          stand.go(Stands.picture_ticks * 4)
           resets_at = 0
         }
       }
@@ -525,7 +536,9 @@ positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
     stand.deck.press(0, if i % 120 < 8 then .start else .none)
     stand.run(Decks.ticks_for(&clock, rate))
     stand.tones.take(stand.deck.now, &samples)
-    Console.write(view_from_pointer([u8], address(samples), heard * size(i16)))
+    unsafe { Console.write(view_from_pointer([u8], address(samples), heard * size(i16))) }
   }
   return true
 }
+
+program DeckTrials { entry DeckTrials }

@@ -61,21 +61,23 @@ struct Kept {
 /// Leaves only the functions of [m] that [roots] reach, with the tables, cells and externals that these name. If
 /// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own. The
 /// code of the others goes away with them ([Edited.tidy]). The rows that [m] had for its functions are given back if it
-/// is the holder of [c], so a module that shares them with one that is still read takes [keep_shared].
-export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) {
+/// is the holder of [c], so a module that shares them with one that is still read takes [keep_shared]. Returns `false`
+/// if there is no memory, and then [m] is not to be used: what nothing reaches can still be in it.
+export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) -> bool {
   let kept = stack(Kept)
-  if not find_kept(&c, &m, roots, nearest, &kept) { return }
+  if not find_kept(&c, &m, roots, nearest, &kept) { return false }
   if c.holder.is(&m) { Growable.free(of = &m.functions, from = &c.rows.from) }
   put_kept(&c, &m, &kept)
+  return not c.is_short()
 }
 
-/// Does [keep] for a module that may share its rows with another one, which stays as it is. Returns `false`, and leaves
-/// [m] as it was, if there is no memory: then its functions may still be those of the other one.
+/// Does [keep] for a module that may share its rows with another one, which stays as it is, also where this returns
+/// `false`. Then the functions of [m] may still be those of the other one.
 export positional fn keep_shared(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) -> bool {
   let kept = stack(Kept)
   if not find_kept(&c, &m, roots, nearest, &kept) { return false }
   put_kept(&c, &m, &kept)
-  return true
+  return not c.is_short()
 }
 
 /// Leaves out of [m] those of the functions [aside], by their symbols, that neither [roots] nor a function of [m]

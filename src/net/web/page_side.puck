@@ -1,12 +1,11 @@
 /// The table of [Surroundings] for a page of the web: `fetch` in place of connections, and a window, a frame or the
 /// page itself for a sign-in. [net.js](net.js) has the functions behind it.
 ///
-///     PageSide.begin()
+///     Network.begin()
 ///
 /// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
-/// What a page must not have is missing here: a private key, a program of the visitor and a door for others. The module
-/// is raw because the table has addresses.
-raw module PageSide
+/// What a page must not have is missing here: a private key, a program of the visitor and a door for others.
+module PageSide implements Network
 import Bytes
 import Console
 import FileSystem
@@ -16,94 +15,96 @@ import Services
 import Surroundings
 import SystemErrors
 
-foreign sysv "net" {
-  fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
-  fn answer_of(number: u64, to: ptr, room: u64) -> i64
-  fn more_of(number: u64, to: ptr, room: u64) -> i64
-  fn end_fetch(number: u64)
-  fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
-  fn link_open(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
-  fn link_send(link: u64, bytes: ptr, count: u64) -> u32
-  fn link_take(link: u64, to: ptr, room: u64, until: u64) -> i64
-  fn link_held(link: u64) -> u32
-  fn link_wait(list: ptr, count: u32, until: u64)
-  fn link_end(link: u64)
-  fn aes_gcm(
-    opens: u32,
-    key: ptr,
-    key_count: u32,
-    nonce: ptr,
-    more: ptr,
-    more_count: u64,
-    bytes: ptr,
-    count: u64,
-    to: ptr,
-  ) -> i64
-  fn p256_public(private: ptr, to: ptr) -> u32
-  fn p256_agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
-  fn p256_sign(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
-  fn p256_check(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
-  fn keep_sealed(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
-  fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
+unsafe {
+  foreign sysv "net" {
+    fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
+    fn answer_of(number: u64, to: ptr, room: u64) -> i64
+    fn more_of(number: u64, to: ptr, room: u64) -> i64
+    fn end_fetch(number: u64)
+    fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
+    fn link_open(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64
+    fn link_send(link: u64, bytes: ptr, count: u64) -> u32
+    fn link_take(link: u64, to: ptr, room: u64, until: u64) -> i64
+    fn link_held(link: u64) -> u32
+    fn link_wait(list: ptr, count: u32, until: u64)
+    fn link_end(link: u64)
+    fn aes_gcm(
+      opens: u32,
+      key: ptr,
+      key_count: u32,
+      nonce: ptr,
+      more: ptr,
+      more_count: u64,
+      bytes: ptr,
+      count: u64,
+      to: ptr,
+    ) -> i64
+    fn p256_public(private: ptr, to: ptr) -> u32
+    fn p256_agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32
+    fn p256_sign(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32
+    fn p256_check(public: ptr, message: ptr, count: u64, signature: ptr) -> u32
+    fn keep_sealed(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
+    fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
+  }
 }
 
-foreign sysv "page" { fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32 }
+unsafe { foreign sysv "page" { fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32 } }
 
-fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
+unsafe fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
 
 /// Hands the functions of the page to [Surroundings].
 export fn begin() {
-  let at = Os.reserve(bytes = size(Surroundings.Table))
-  if at == null { return }
-  let t = &Surroundings.Table(at)
+  let at = unsafe { Os.reserve(bytes = size(Surroundings.Table)) }
+  if unsafe { at == null } { return }
+  let t = unsafe { &Surroundings.Table(at) }
   t.is_page = true
-  Surroundings.put(&t, .memory, address(memory))
-  Surroundings.put(&t, .timer, address(timer))
-  Surroundings.put(&t, .clock, address(clock))
-  Surroundings.put(&t, .sleep, address(sleep))
-  Surroundings.put(&t, .random, address(random))
-  Surroundings.put(&t, .variable, address(variable))
-  Surroundings.put(&t, .wait, address(wait))
-  Surroundings.put(&t, .wake, address(wake))
-  Surroundings.put(&t, .thread, address(thread))
-  Surroundings.put(&t, .file_open, address(open_file))
-  Surroundings.put(&t, .file_size, address(size_of))
-  Surroundings.put(&t, .file_read, address(read_at))
-  Surroundings.put(&t, .file_write, address(write_at))
-  Surroundings.put(&t, .file_close, address(close_file))
-  Surroundings.put(&t, .file_keep, address(keep_file))
-  Surroundings.put(&t, .file_remove, address(remove_file))
-  Surroundings.put(&t, .file_move, address(move_file))
-  Surroundings.put(&t, .file_look, address(look_file))
-  Surroundings.put(&t, .file_make, address(make_file))
-  Surroundings.put(&t, .why_not, address(why_not))
-  Surroundings.put(&t, .fetch, address(fetch))
-  Surroundings.put(&t, .fetched, address(fetched))
-  Surroundings.put(&t, .fetch_read, address(fetch_read))
-  Surroundings.put(&t, .fetch_end, address(fetch_end))
-  Surroundings.put(&t, .seal, address(seal))
-  Surroundings.put(&t, .public_of, address(public_of))
-  Surroundings.put(&t, .agree, address(agree))
-  Surroundings.put(&t, .sign_short, address(sign_short))
-  Surroundings.put(&t, .is_signed, address(is_signed))
-  Surroundings.put(&t, .protect, address(protect))
-  Surroundings.put(&t, .connect, address(connect))
-  Surroundings.put(&t, .send, address(send))
-  Surroundings.put(&t, .receive, address(receive))
-  Surroundings.put(&t, .is_calm, address(is_calm))
-  Surroundings.put(&t, .hang_up, address(hang_up))
-  Surroundings.put(&t, .wait_links, address(wait_links))
-  Surroundings.put(&t, .ask, address(visit))
-  Surroundings.put(&t, .keep, address(keep))
-  Surroundings.put(&t, .say, address(say))
-  Surroundings.take(at)
+  unsafe { Surroundings.put(&t, .memory, address(memory)) }
+  unsafe { Surroundings.put(&t, .timer, address(timer)) }
+  unsafe { Surroundings.put(&t, .clock, address(clock)) }
+  unsafe { Surroundings.put(&t, .sleep, address(sleep)) }
+  unsafe { Surroundings.put(&t, .random, address(random)) }
+  unsafe { Surroundings.put(&t, .variable, address(variable)) }
+  unsafe { Surroundings.put(&t, .wait, address(wait)) }
+  unsafe { Surroundings.put(&t, .wake, address(wake)) }
+  unsafe { Surroundings.put(&t, .thread, address(thread)) }
+  unsafe { Surroundings.put(&t, .file_open, address(open_file)) }
+  unsafe { Surroundings.put(&t, .file_size, address(size_of)) }
+  unsafe { Surroundings.put(&t, .file_read, address(read_at)) }
+  unsafe { Surroundings.put(&t, .file_write, address(write_at)) }
+  unsafe { Surroundings.put(&t, .file_close, address(close_file)) }
+  unsafe { Surroundings.put(&t, .file_keep, address(keep_file)) }
+  unsafe { Surroundings.put(&t, .file_remove, address(remove_file)) }
+  unsafe { Surroundings.put(&t, .file_move, address(move_file)) }
+  unsafe { Surroundings.put(&t, .file_look, address(look_file)) }
+  unsafe { Surroundings.put(&t, .file_make, address(make_file)) }
+  unsafe { Surroundings.put(&t, .why_not, address(why_not)) }
+  unsafe { Surroundings.put(&t, .fetch, address(fetch)) }
+  unsafe { Surroundings.put(&t, .fetched, address(fetched)) }
+  unsafe { Surroundings.put(&t, .fetch_read, address(fetch_read)) }
+  unsafe { Surroundings.put(&t, .fetch_end, address(fetch_end)) }
+  unsafe { Surroundings.put(&t, .seal, address(seal)) }
+  unsafe { Surroundings.put(&t, .public_of, address(public_of)) }
+  unsafe { Surroundings.put(&t, .agree, address(agree)) }
+  unsafe { Surroundings.put(&t, .sign_short, address(sign_short)) }
+  unsafe { Surroundings.put(&t, .is_signed, address(is_signed)) }
+  unsafe { Surroundings.put(&t, .protect, address(protect)) }
+  unsafe { Surroundings.put(&t, .connect, address(connect)) }
+  unsafe { Surroundings.put(&t, .send, address(send)) }
+  unsafe { Surroundings.put(&t, .receive, address(receive)) }
+  unsafe { Surroundings.put(&t, .is_calm, address(is_calm)) }
+  unsafe { Surroundings.put(&t, .hang_up, address(hang_up)) }
+  unsafe { Surroundings.put(&t, .wait_links, address(wait_links)) }
+  unsafe { Surroundings.put(&t, .ask, address(visit)) }
+  unsafe { Surroundings.put(&t, .keep, address(keep)) }
+  unsafe { Surroundings.put(&t, .say, address(say)) }
+  unsafe { Surroundings.take(at) }
 }
 
-positional fn text(at: ptr, count: u64) -> [u8] {
+positional unsafe fn text(at: ptr, count: u64) -> [u8] {
   return view_from_pointer([u8], at, if at == null then 0 else min(count, greatest(u32)))
 }
 
-positional fn space_at(at: ptr, count: u64) -> &[u8] {
+positional unsafe fn space_at(at: ptr, count: u64) -> &[u8] {
   return view_from_pointer(&[u8], at, if at == null then 0 else min(count, greatest(u32)))
 }
 
@@ -114,18 +115,18 @@ fn clock() -> u64 { return u64(max(Os.now().unix_seconds(), 0)) }
 
 fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 
-fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
+unsafe fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
 
-fn variable(name: ptr, to: ptr, space: u64) -> i64 {
+unsafe fn variable(name: ptr, to: ptr, space: u64) -> i64 {
   let value = Os.variable(name = name, to = &space_at(to, space)) else { return -1 }
   return i64(length(value))
 }
 
-fn wait(at_word: ptr, expected: u32, time: u64) {
+unsafe fn wait(at_word: ptr, expected: u32, time: u64) {
   let _ = Os.wait_u32(at = at_word, expected = expected, timeout = time)
 }
 
-fn wake(at_word: ptr, count: u32) { Os.wake(at = at_word, count = count) }
+unsafe fn wake(at_word: ptr, count: u32) { Os.wake(at = at_word, count = count) }
 
 // ---- Threads
 
@@ -140,11 +141,11 @@ struct Stack { top: ptr bytes: u64 is_free: bool start: ptr given: ptr }
 
 struct Stacks { all: [Stack; most_stacks] count: u32 }
 
-cell stacks
+unsafe { cell stacks }
 
-foreign puck { fn runs(given: ptr) -> u32 }
+unsafe { foreign puck { fn runs(given: ptr) -> u32 } }
 
-fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
+unsafe fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
   if load(ptr, address(stacks)) == null {
     let at = Os.reserve(bytes = size(Stacks))
     if at == null { return 0 }
@@ -170,7 +171,7 @@ fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
 }
 
 // Threads take turns here, so nobody begins one on this stack before this has returned.
-fn run(given: ptr) -> u32 {
+unsafe fn run(given: ptr) -> u32 {
   let one = &Stack(given)
   let code = runs(at = one.start, given = one.given)
   one.is_free = true
@@ -182,7 +183,7 @@ fn run(given: ptr) -> u32 {
 // A file that was opened here, of which only the number goes over the table.
 positional fn file_of(number: u64) -> FileSystem.File { return FileSystem.File(number = number) }
 
-fn open_file(path: ptr, how: u32) -> u64 {
+unsafe fn open_file(path: ptr, how: u32) -> u64 {
   let own = Surroundings.Use(how) else .reads
   let use: Services.Use = match own {
     reads { .reads }
@@ -195,7 +196,7 @@ fn open_file(path: ptr, how: u32) -> u64 {
   return if FileSystem.open(&f, own_path, use, stack(SystemErrors.Failure)) then f.number else 0
 }
 
-fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
+unsafe fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 2 }
   let f = stack(FileSystem.File)
   let why = stack(SystemErrors.Failure)
@@ -208,7 +209,7 @@ fn look_file(path: ptr, to: ptr, code: ptr) -> u32 {
   return if why.kind == .absent or why.kind == .is_no_folder then 1 else 2
 }
 
-fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
+unsafe fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 2 }
   let how = FileSystem.How(over = .nothing, rights = .private)
   let why = stack(SystemErrors.Failure)
@@ -219,22 +220,22 @@ fn make_file(path: ptr, bytes: ptr, count: u64, code: ptr) -> u32 {
 }
 
 // The number of the error for which a file was last not made or opened.
-cell said
-positional fn note(code: u32) { let _ = atomic_exchange(u32, address(said), code) }
-fn why_not() -> u32 { return atomic_add(u32, address(said), 0) }
+unsafe { cell said }
+positional fn note(code: u32) { let _ = unsafe { atomic_exchange(u32, address(said), code) } }
+fn why_not() -> u32 { return unsafe { atomic_add(u32, address(said), 0) } }
 
 fn size_of(file: u64) -> i64 {
   let count = FileSystem.size_of(&stack(file_of(file)), stack(SystemErrors.Failure)) else { return -1 }
   return i64(count) else -1
 }
 
-fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
+unsafe fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
   let to = &space_at(bytes, count)
   let got = FileSystem.read_at(&stack(file_of(file)), place, &to, stack(SystemErrors.Failure)) else { return -1 }
   return i64(got) else -1
 }
 
-fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
+unsafe fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
   let all = text(bytes, count)
   if not FileSystem.write_at(&stack(file_of(file)), place, all, stack(SystemErrors.Failure)) { return -1 }
   return i64(length(all))
@@ -242,19 +243,19 @@ fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
 
 fn close_file(number: u64) { let _ = FileSystem.close(&stack(file_of(number)), stack(SystemErrors.Failure)) }
 
-fn remove_file(path: ptr) -> u32 {
+unsafe fn remove_file(path: ptr) -> u32 {
   let own = Bytes.borrow_c_string(p = path) else { return 0 }
   return if FileSystem.remove(own, stack(SystemErrors.Failure)) then 1 else 0
 }
 
 // The page keeps it with the next that it stores. A page of a private window keeps nothing, and goes on all the same.
-fn move_file(from: ptr, to: ptr) -> u32 {
+unsafe fn move_file(from: ptr, to: ptr) -> u32 {
   let draft = Bytes.borrow_c_string(p = from) else { return 0 }
   let place = Bytes.borrow_c_string(p = to) else { return 0 }
   return if FileSystem.move(draft, place, .visible, .anything, stack(SystemErrors.Failure)) then 1 else 0
 }
 
-fn keep_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32 {
+unsafe fn keep_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32 {
   let how = FileSystem.How(rights = .private)
   let own = Bytes.borrow_c_string(p = path) else { return 0 }
   let why = stack(SystemErrors.Failure)
@@ -266,17 +267,17 @@ fn keep_file(path: ptr, bytes: ptr, count: u64, lasts: u32) -> u32 {
 
 // ---- What the browser does
 
-fn fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64 {
+unsafe fn fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64 {
   return begin_fetch(head = head, count = count, body = body, body_count = body_count, patience = patience, all = all)
 }
 
-fn fetched(number: u64, to: ptr, space: u64) -> i64 { return answer_of(number = number, to = to, room = space) }
+unsafe fn fetched(number: u64, to: ptr, space: u64) -> i64 { return answer_of(number = number, to = to, room = space) }
 
-fn fetch_read(number: u64, to: ptr, space: u64) -> i64 { return more_of(number = number, to = to, room = space) }
+unsafe fn fetch_read(number: u64, to: ptr, space: u64) -> i64 { return more_of(number = number, to = to, room = space) }
 
-fn fetch_end(number: u64) { end_fetch(number = number) }
+fn fetch_end(number: u64) { unsafe { end_fetch(number = number) } }
 
-fn seal(ask: ptr) -> i64 {
+unsafe fn seal(ask: ptr) -> i64 {
   let a = &Surroundings.Sealing(ask)
   let made: u64 = if a.opens != 0 then a.count - 16 else sat(a.count + 16) else { return -1 }
   if made > a.room { return -1 }
@@ -293,41 +294,41 @@ fn seal(ask: ptr) -> i64 {
   )
 }
 
-fn public_of(private: ptr, to: ptr) -> u32 { return p256_public(private = private, to = to) }
+unsafe fn public_of(private: ptr, to: ptr) -> u32 { return p256_public(private = private, to = to) }
 
-fn agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32 {
+unsafe fn agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32 {
   return p256_agree(private = private, public = public, other = other, to = to)
 }
 
-fn sign_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32 {
+unsafe fn sign_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32 {
   return p256_sign(private = private, public = public, message = message, count = count, to = to)
 }
 
-fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
+unsafe fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
   return p256_check(public = public, message = message, count = count, signature = signature)
 }
 
 // With a key that the browser has and gives nobody. It is for this browser and this origin alone.
-fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+unsafe fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
   return keep_sealed(opens = opens, bytes = bytes, count = count, to = to, room = space)
 }
 
 // ---- Connections, which are web sockets here: bytes in a row, as over any other.
 
-fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
+unsafe fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
   return link_open(host = host, count = count, port = port, until = until, why = why)
 }
-fn send(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+unsafe fn send(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
   return link_send(link = link, bytes = bytes, count = count)
 }
-fn receive(link: u64, to: ptr, space: u64, until: u64) -> i64 {
+unsafe fn receive(link: u64, to: ptr, space: u64, until: u64) -> i64 {
   return link_take(link = link, to = to, room = space, until = until)
 }
-fn is_calm(link: u64) -> u32 { return if link_held(link = link) == 0 then 1 else 0 }
-fn wait_links(list: ptr, count: u32, until: u64) { link_wait(list = list, count = count, until = until) }
-fn hang_up(link: u64) { link_end(link = link) }
+fn is_calm(link: u64) -> u32 { return unsafe { if link_held(link = link) == 0 then 1 else 0 } }
+unsafe fn wait_links(list: ptr, count: u32, until: u64) { link_wait(list = list, count = count, until = until) }
+fn hang_up(link: u64) { unsafe { link_end(link = link) } }
 
-fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64, patience: u32) -> i64 {
+unsafe fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64, patience: u32) -> i64 {
   return go(
     how = how,
     url = url,
@@ -340,10 +341,10 @@ fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, sp
   )
 }
 
-fn keep(how: u32, name: ptr, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
+unsafe fn keep(how: u32, name: ptr, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
   return kept(how = how, name = name, text = bytes, count = count, to = to, room = space)
 }
 
-fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
+unsafe fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
   return if Console.write_error(text(bytes, count)) then 1 else 0
 }

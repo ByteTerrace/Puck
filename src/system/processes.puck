@@ -1,0 +1,32 @@
+/// Other programs.
+interface Processes {
+  import Services
+
+  /// Starts a program with nothing of this one but the streams that [what] names. All below it ends with [end_all], and
+  /// with this process however that ends. Behind a good start [let_go] has to come once.
+  fn start(what: &Services.Launch, to: &Services.Running) -> u32 node
+  /// Waits up to so many milliseconds, or without a limit for the greatest number. It tells the end once.
+  fn wait(running: &Services.Running, milliseconds: u32) -> Services.Ended node
+  /// Ends all of it and waits until all are gone. [wait] can still tell how it ended.
+  fn end_all(running: &Services.Running) -> u32 node
+  /// Gives back what a program took that has ended, but for the pipes. What it left goes on.
+  fn let_go(running: &Services.Running) node
+  /// Starts a program that goes on when this one ends, without a pipe. The [Services.Answer.value] is 1 if nothing can
+  /// end it with this one.
+  fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answer node
+  /// The number of this process.
+  fn own() -> u32 node
+  /// When the process with this number began, in a unit of the system. It is refused with a number for `absent` if none
+  /// runs. Another process that got the number later began at another time.
+  fn began(process: u32) -> Services.Answer node
+  /// Ends the process with this number, and nothing below it, if it is the one that [began] then.
+  fn end_one(process: u32, began: u64) -> u32 node
+  /// Waits until [Services.Running.output] has something to read or its end, which gives 1. It gives 2 if the program
+  /// ended before that, and 0 if the time is over.
+  fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer node
+  /// As [Streams.read] and [Streams.write]. If nobody reads the pipe any more this is refused, and nothing else
+  /// happens.
+  fn read(pipe: u64, to: &[u8]) -> Services.Answer node
+  fn write(pipe: u64, bytes: [u8]) -> Services.Answer node
+  fn close(pipe: u64) node
+}

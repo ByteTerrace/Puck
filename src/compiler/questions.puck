@@ -41,6 +41,7 @@ export enum What: u8 {
   zero = 1   /// Whether the bit [About.nth] of [About.word] can be set.
   only = 2   /// Whether [About.word] can be another number than [About.is].
   comes = 3  /// Whether an input comes here.
+  passes = 4  /// Whether a result changes or a claim breaks behind the passes.
 }
 
 export struct About {
@@ -163,6 +164,9 @@ export positional fn put(
 positional fn put_about(s: &Sheet, room: &Supplies.Supply, c: &Circuits.Circuit, about: About) {
   let t = &s.text
   match about.what {
+    passes {
+      room.push_all(&t, "c question: can the passes change a result or break a claim on an input valid before them?")
+    }
     line { room.push_all(&t, "c question: can the two sides of the line differ?") }
     zero {
       room.push_all(&t, "c question: can bit ")

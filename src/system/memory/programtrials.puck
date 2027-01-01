@@ -1,22 +1,24 @@
-/// Examples of `Environment` and of `Program` with what [Startup.Given] says, and of the streams below `Console`.
+/// Examples of `Environment` and of `Program` with what [MemoryStartup.Given] says, and of the streams below `Console`.
 /// `Console` itself remembers what was lost, which no example can (`X002`), so `tests/systemtrials` tries that.
-raw module ProgramTrials
+module ProgramTrials
 import Arenas
 import Console
 import Environment
 import Lists
 import Program
-import Startup
-import Streams
+import MemoryStartup
+import MemoryStreams
 import Supplies
 import SystemErrors
 
-fn starts(given: &Startup.Given) -> Environment.Environment { return Environment.Environment(start = address(given)) }
+fn starts(given: &MemoryStartup.Given) -> Environment.Environment {
+  return unsafe { Environment.Environment(start = address(given)) }
+}
 
 const long: [u8; 700] = [for i in 0..700 { u8('a' + i % 26) }]
 
 example {
-  let given = stack(Startup.Given(
+  let given = stack(MemoryStartup.Given(
     words = ["tool", "one", "", long],
     variables = ["HOME=/home/a", "EMPTY=", "HOMES=b", "LONG=x"],
     folder = "/work",
@@ -53,26 +55,26 @@ example {
 }
 
 // A system without memory opens no program.
-fn opens(start: ptr, why: &SystemErrors.Failure) -> bool {
+unsafe fn opens(start: ptr, why: &SystemErrors.Failure) -> bool {
   let p = stack(Program.Program)
   return p.open(start, &why)
 }
 
 example {
-  let given = stack(Startup.Given)
+  let given = stack(MemoryStartup.Given)
   let why = stack(SystemErrors.Failure)
-  not opens(start = address(given), why = &why) and why.kind == .no_memory
+  unsafe { not opens(start = address(given), why = &why) and why.kind == .no_memory }
 }
 
 // A pipe with [bytes] to write into, and nothing to read.
-fn pipe_over(bytes: &[u8]) -> Streams.Pipe { return Streams.Pipe(bytes = bytes) }
+fn pipe_over(bytes: &[u8]) -> MemoryStreams.Pipe { return MemoryStreams.Pipe(bytes = bytes) }
 
 // A pipe takes a few bytes at a time, breaks calls off and is closed.
 example {
   let why = stack(SystemErrors.Failure)
   let bytes = stack([u8; 16])
   let p = stack(pipe_over(bytes = bytes))
-  let stream = Streams.number_of(&p)
+  let stream = MemoryStreams.number_of(&p)
   Console.send_to(stream, "a whole text", "it", &why) and bytes[0..12] == "a whole text" and p.calls == 4
   not Console.send_to(stream, "12345", "it", &why) and why.kind == .no_room and why.path == "it" and p.count == 15
   p.refuses_at = 1

@@ -534,7 +534,7 @@ const rules: [[u8]; Code] = [
   D002 = "Link to a declaration with `[name]` or `[Module.name]` and put code samples in backticks.",
   D003 = "In a `///` comment, link each code name or put it in backticks.",
   E001 = "Keep floats out of simulation, `property` and `example`, and use shader built-ins only in passes.",
-  E002 = "Simulation code cannot access raw memory or call host or foreign functions.",
+  E002 = "Simulation code cannot call a function with a node effect.",
   E003 = "Shaders support a limited set of operations and small tables and cannot run node code.",
   E004 = "Each cycle of calls needs a limit, and a formula has to get smaller on every call of the cycle.",
   E005 = "Shaders read state through snapshots, and only `begin`, `tick` and scripts can draw random numbers.",
@@ -544,7 +544,7 @@ const rules: [[u8]; Code] = [
   E009 = "Fixed conventions and `host.sym` require an entry point, native library or platform implementation.",
   E010 = "Each function must stay within the effects its interface allows, so `pure` functions cannot run node code.",
   E011 = "A view cannot outlive the stack buffer it refers to.",
-  E012 = "Only `raw` modules can use raw memory, addresses and foreign calls.",
+  E012 = "An operation that can break memory safety needs an `unsafe` scope. Check the contract locally or declare an `unsafe fn` whose caller must keep it.",
   E013 = "Only a `fragment` stage can use `discard` to skip a pixel.",
   E014 = "A write to an optional value or enum can invalidate a reference to its payload.",
   E015 = "Only scripts can `wait` across ticks.",
@@ -604,7 +604,7 @@ const rules: [[u8]; Code] = [
   N011 = "Use `var` for reassignment and a reference or writable view for changes to shared data.",
   N012 = "A graphics pass needs one `vertex`, one `fragment` and one `draw`.",
   N013 = "A module cannot depend on itself, even through other modules.",
-  N014 = "Export exactly the functions in the interface, in declaration order.",
+  N014 = "Export every function declared by the interface.",
   N015 = "Include the declaration of each interface the module implements.",
   R001 = """
   sum: An integer or `unit64` result cannot be proved to fit its type.
@@ -695,7 +695,7 @@ const rules: [[u8]; Code] = [
   extra: A function says `extra` behind a result that its callers may leave. A `T?` is none of these, since a `none` that nobody asks for would hide what failed.
   """,
   T024 = "Atomics use 32- or 64-bit unsigned storage, with 8 and 16 bits also allowed for acquire and release.",
-  T025 = "Match the parameter names, parameter types and result type in the interface.",
+  T025 = "Accept all inputs the interface allows and guarantee its results and lifetime clauses.",
   T026 = "A reference must never outlive the storage it refers to.",
   T027 = "The integer type of an enum or flag set must hold every declared number.",
   T028 = "Give each variant or flag a distinct number and declare the integer type for a numbered enum.",
@@ -727,7 +727,6 @@ const rules: [[u8]; Code] = [
   enum: A type or number that an enum leaves open must occur in a payload.
   family: A `where` clause names a known group of types or number of lanes for each type parameter.
   number: A type is written with all that it takes, in the order of its `where`: a type for `T in ...`, and a constant or a number left open for `N in 1..=64`.
-  raw: A function that leaves a type or a number open has its code made by each caller, so one of a `raw` module is for `raw` modules. One with a version for each type of a list is exported by no `raw` module.
   """,
   T041 = "A single choice of type and lane count must work for all arguments and the result.",
   T042 = "Use either `next_random` or `random_at` per source and only `random_at` for a timeless source.",
@@ -759,7 +758,7 @@ const rules: [[u8]; Code] = [
   W009 = "Choose a node platform with `os windows`, `os linux`, `os web` or `os uefi`.",
   W010 = "A node's `entry` instance must export `run`.",
   W011 = "A node's world and retiring plan limits must each be in `1..=65536`.",
-  W012 = "Create an instance of exactly one implementation of each interface the world calls.",
+  W012 = "Bind each required interface once to a module that implements it or to a named image of that module.",
   SEC01 = "Secrets cannot control branches, loop counts or early exits.",
   SEC02 = "Addresses, indices and slice bounds must be public because memory access can reveal a secret.",
   SEC03 = "Operations on secrets must take the same time for every secret value.",
@@ -772,7 +771,7 @@ const rules: [[u8]; Code] = [
   SEC07 = "A type parameter used for decisions through `==`, `rank` or `hash` cannot take a secret type.",
   SEC08 = "`erase` needs writable storage and `reveal` takes `bool`, integers up to 64 bits or views of them.",
   SEC09 = "A function that handles a secret cannot call a function by address.",
-  W013 = "A world runs no code of a `raw` module, and a node entry only that of the ones it lists in `takes`. A constant can call such code, since only its value stays.",
+  W013 = "A world cannot reach a function of effect `node`. A node entry lists every other module whose `node` functions it reaches in `takes`. Calls used only to make a constant leave no code in the image.",
   W014 = "Bind an owner input to an earlier instance of the named module.",
   W015 = "A port that uses `new` starts a world for one question and limits access to that port and its children.",
   W016 = "Exports of a keyed world take the same key type, and other worlds reach it through questions.",

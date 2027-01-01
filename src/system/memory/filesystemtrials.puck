@@ -1,18 +1,18 @@
-/// Examples of `FileSystem` over a disk of memory ([Disk.World]), where each call can be refused. What the systems
-/// themselves do is for `tests/systemtrials`.
-raw module FileSystemTrials
+/// Examples of `FileSystem` over a disk of memory ([MemoryDisk.World]), where each call can be refused. What the
+/// systems themselves do is for `tests/systemtrials`.
+module FileSystemTrials
 import Arenas
-import Disk
+import MemoryDisk
 import FileSystem
 import Lists
 import Services
-import Startup
+import MemoryStartup
 import Supplies
 import SystemErrors
 
 // A disk with room for the paths and the texts of an example. Begin it with [begin].
 struct Bench {
-  world: Disk.World
+  world: MemoryDisk.World
   arena: Arenas.Arena
   room: Supplies.Supply
   root: [u8]
@@ -24,7 +24,7 @@ const room_bytes: u32 = 1 << 14
 positional fn begin(b: &Bench, memory: &[u8]) {
   b.arena.over(memory)
   b.room.open(&b.arena.source)
-  b.root = Disk.begin(&b.world)
+  b.root = MemoryDisk.begin(&b.world)
 }
 
 positional fn at(b: &Bench, path: [u8]) -> [u8] { return b.room.joined([b.root, "/", path]) }
@@ -45,7 +45,7 @@ positional fn is_absent(b: &Bench, path: [u8]) -> bool {
 
 // Whether the last refusal was of [kind], for [path] below the root.
 positional fn was(b: &Bench, kind: SystemErrors.Kind, path: [u8]) -> bool {
-  return b.why.kind == kind and b.why.path == at(&b, path) and Disk.open_count(&b.world) == 0
+  return b.why.kind == kind and b.why.path == at(&b, path) and MemoryDisk.open_count(&b.world) == 0
 }
 
 const old_text: [u8] = "the old one"
@@ -58,9 +58,9 @@ example {
   write(&b, "a/b/c.txt", new_text, .visible) and has(&b, "a/b/c.txt", new_text)
   write(&b, "a/empty", "", .visible) and has(&b, "a/empty", "") and not has(&b, "a/none", "")
   // Nothing of it lies on the disk.
-  Disk.cut_power(&b.world)
+  MemoryDisk.cut_power(&b.world)
   is_absent(&b, "a")
-  Disk.open_count(&b.world) == 0
+  MemoryDisk.open_count(&b.world) == 0
 }
 
 // What is refused, and by whom.
@@ -71,7 +71,7 @@ example {
   not write(&b, "d", "", .visible) and was(&b, .is_folder, "d") and b.why.code == 0
   not write(&b, "d/f/g/h", "", .visible) and was(&b, .is_no_folder, "d/f") and has(&b, "d/f", old_text)
   not write(&b, "d/..", "", .visible) and was(&b, .bad_name, "d/..")
-  Disk.link(&b.world, at(&b, "l"), at(&b, "d/f")) and Disk.link(&b.world, at(&b, "m"), at(&b, "d"))
+  MemoryDisk.link(&b.world, at(&b, "l"), at(&b, "d/f")) and MemoryDisk.link(&b.world, at(&b, "m"), at(&b, "d"))
   has(&b, "l", old_text) and has(&b, "m/f", old_text)
   FileSystem.kind_of(at(&b, "l"), &b.why) == .link and FileSystem.kind_behind(at(&b, "l"), &b.why) == .file
   FileSystem.kind_behind(at(&b, "m"), &b.why) == .folder and FileSystem.kind_behind(at(&b, "n"), &b.why) == .absent
@@ -83,7 +83,7 @@ example {
   write(&b, "m/g/h", new_text, .stored) and has(&b, "d/g/h", new_text)
   let f = stack(FileSystem.File)
   not FileSystem.open(&f, at(&b, "l"), .goes_on, &b.why) and was(&b, .is_link, "l")
-  Disk.shut(&b.world, at(&b, "d"), true)
+  MemoryDisk.shut(&b.world, at(&b, "d"), true)
   not write(&b, "d/f", "", .visible) and was(&b, .no_permission, "d/f")
   not FileSystem.create_folders(at(&b, "d/x/y"), .visible, &b.why) and b.why.kind == .no_permission
   not FileSystem.write("", "", .visible, FileSystem.How(), &b.why) and b.why.kind == .bad_name
@@ -97,10 +97,10 @@ example {
   begin(&b, stack([u8; room_bytes]))
   let path = at(&b, "key")
   FileSystem.write(path, "k", .stored, FileSystem.How(over = .nothing, rights = .private), &b.why)
-  Disk.rights_of(&b.world, path) == .private
-  write(&b, "key", "l", .stored) and Disk.rights_of(&b.world, path) == .private
+  MemoryDisk.rights_of(&b.world, path) == .private
+  write(&b, "key", "l", .stored) and MemoryDisk.rights_of(&b.world, path) == .private
   FileSystem.write(path, "m", .stored, FileSystem.How(rights = .program), &b.why)
-  Disk.rights_of(&b.world, path) == .program
+  MemoryDisk.rights_of(&b.world, path) == .program
   not FileSystem.write(path, "n", .stored, FileSystem.How(over = .nothing), &b.why)
   was(&b, .there_already, "key") and has(&b, "key", "m")
 }
@@ -115,16 +115,16 @@ fn hold(code: u32, lasts: FileSystem.Lasts, is_there: bool, path: [u8], moves_al
     b.world.moves_all_the_same = moves_all_the_same
     if is_there and not write(&b, path, old_text, .stored) { return false }
     let before = b.world.calls
-    Disk.refuse(&b.world, nth, code, 1)
+    MemoryDisk.refuse(&b.world, nth, code, 1)
     let is_written = write(&b, path, new_text, lasts)
     let made = b.world.calls - before else { return false }
     b.world.refuses_for = 0
-    if Disk.open_count(&b.world) != 0 { return false }
+    if MemoryDisk.open_count(&b.world) != 0 { return false }
     if not is_written and (b.why.kind == .nothing or b.why.path == "") { return false }
     let is_new = has(&b, path, new_text)
     let is_old = if is_there then has(&b, path, old_text) else is_absent(&b, path)
     if is_new == is_old or is_new != (is_written or b.why.left == .done) { return false }
-    Disk.cut_power(&b.world)
+    MemoryDisk.cut_power(&b.world)
     if lasts == .stored {
       let is_kept = has(&b, path, new_text)
       if is_written and not is_kept { return false }
@@ -167,19 +167,19 @@ example {
   let path = at(&b, "f")
   let f = stack(FileSystem.File)
   FileSystem.open(&f, path, .creates, &b.why)
-  Disk.refuse(&b.world, 2, 4, 3)
+  MemoryDisk.refuse(&b.world, 2, 4, 3)
   FileSystem.write_at(&f, 0, new_text, &b.why) and FileSystem.size_of(&f, &b.why) == length(new_text)
   let to = stack([u8; 20])
-  Disk.refuse(&b.world, 1, 4, 1)
+  MemoryDisk.refuse(&b.world, 1, 4, 1)
   FileSystem.read_at(&f, 4, to, &b.why) == 11 and to[0..11] == new_text[4..]
   FileSystem.read_at(&f, 100, to, &b.why) == 0
   FileSystem.write_at(&f, 17, "x", &b.why)
       and FileSystem.read_at(&f, 14, to, &b.why) == 4
       and to[1] == 0
       and to[3] == 'x'
-  Disk.refuse(&b.world, 3, 28, 9)
+  MemoryDisk.refuse(&b.world, 3, 28, 9)
   not FileSystem.write_at(&f, 0, "0123456789abcdef", &b.why) and b.why.kind == .no_room and b.why.left == .unknown
-  Disk.refuse(&b.world, 1, 5, 1)
+  MemoryDisk.refuse(&b.world, 1, 5, 1)
   not FileSystem.close(&f, &b.why) and b.why.left == .unknown and FileSystem.close(&f, &b.why)
   has(&b, "f", "0123456789abcdee\0x") or not has(&b, "f", "")
   // The calls of a write over a file: what is there, that and the draft, four pieces, the end, and then the move.
@@ -187,9 +187,9 @@ example {
   let before = b.world.calls
   write(&b, "g", new_text, .visible)
   let calls = b.world.calls - before else { return false }
-  Disk.refuse(&b.world, max(calls, 1), 26, 50)
+  MemoryDisk.refuse(&b.world, max(calls, 1), 26, 50)
   write(&b, "g", old_text, .visible) and has(&b, "g", old_text)
-  Disk.refuse(&b.world, max(calls, 1), 26, 51)
+  MemoryDisk.refuse(&b.world, max(calls, 1), 26, 51)
   not write(&b, "g", new_text, .visible) and was(&b, .held, "g") and b.why.left == .as_it_was
 }
 
@@ -201,26 +201,26 @@ example {
   write(&b, "f", new_text, .visible)
   let f = stack(FileSystem.File)
   for times in 1..64 {
-    Disk.refuse(&b.world, 1, 4, times)
+    MemoryDisk.refuse(&b.world, 1, 4, times)
     has(&b, "f", new_text)
-    Disk.refuse(&b.world, 1, 4, times)
+    MemoryDisk.refuse(&b.world, 1, 4, times)
     FileSystem.open(&f, at(&b, "f"), .reads, &b.why) and FileSystem.close(&f, &b.why)
-    Disk.refuse(&b.world, 1, 4, times)
+    MemoryDisk.refuse(&b.world, 1, 4, times)
     FileSystem.kind_of(at(&b, "f"), &b.why) == .file
   }
-  Disk.refuse(&b.world, 1, 4, 64)
+  MemoryDisk.refuse(&b.world, 1, 4, 64)
   not FileSystem.open(&f, at(&b, "f"), .reads, &b.why) and was(&b, .broken_off, "f")
   // Each call of a move and of a removal, and the two with which a write begins.
   for nth in 1..12 {
-    if nth <= 2 { Disk.refuse(&b.world, nth, 4, 1) }
+    if nth <= 2 { MemoryDisk.refuse(&b.world, nth, 4, 1) }
     write(&b, "g", old_text, .visible)
-    Disk.refuse(&b.world, nth, 4, 1)
+    MemoryDisk.refuse(&b.world, nth, 4, 1)
     FileSystem.move(at(&b, "g"), at(&b, "h"), .stored, .anything, &b.why)
-    Disk.refuse(&b.world, 1, 4, 0)
+    MemoryDisk.refuse(&b.world, 1, 4, 0)
     has(&b, "h", old_text) and is_absent(&b, "g")
-    Disk.refuse(&b.world, nth, 4, 1)
+    MemoryDisk.refuse(&b.world, nth, 4, 1)
     FileSystem.remove(at(&b, "h"), &b.why)
-    Disk.refuse(&b.world, 1, 4, 0)
+    MemoryDisk.refuse(&b.world, 1, 4, 0)
     is_absent(&b, "h")
   }
 }
@@ -233,7 +233,7 @@ example {
   FileSystem.open(&f, at(&b, "log"), .appends, &b.why)
   FileSystem.append(&f, "one two three four", &b.why) and FileSystem.store_file(&f, &b.why)
   FileSystem.append(&f, " five", &b.why) and FileSystem.close(&f, &b.why) and has(&b, "log", "one two three four five")
-  Disk.cut_power(&b.world)
+  MemoryDisk.cut_power(&b.world)
   has(&b, "log", "one two three four")
   not FileSystem.open(&f, at(&b, "none"), .goes_on, &b.why) and was(&b, .absent, "none")
   not FileSystem.open(&f, at(&b, "log"), .creates, &b.why) and was(&b, .there_already, "log")
@@ -252,14 +252,14 @@ example {
   FileSystem.read(path, 14, &b.room, &b.why) == none and b.why.kind == .too_large
   FileSystem.read(at(&b, "g"), 14, &b.room, &b.why) == none and b.why.kind == .absent
   for nth in 1..=4u32 {
-    Disk.refuse(&b.world, nth, 5, 1)
+    MemoryDisk.refuse(&b.world, nth, 5, 1)
     FileSystem.read(path, 15, &b.room, &b.why) == none and was(&b, .other, "f")
   }
   let small = stack(Arenas.Arena)
   small.over(stack([u8; 8]))
   let room = stack(Supplies.Supply)
   room.open(&small.source)
-  FileSystem.read(path, 15, &room, &b.why) == none and b.why.kind == .no_memory and Disk.open_count(&b.world) == 0
+  FileSystem.read(path, 15, &room, &b.why) == none and b.why.kind == .no_memory and MemoryDisk.open_count(&b.world) == 0
 }
 
 // ---- Folders
@@ -278,8 +278,8 @@ example {
   let b = stack(Bench)
   begin(&b, stack([u8; room_bytes]))
   write(&b, "s/b/2", "", .visible) and write(&b, "s/b/1", "", .visible) and write(&b, "s/a", "", .visible)
-  write(&b, "t/own", "", .visible) and Disk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
-  FileSystem.create_folder(at(&b, "s/b-"), &b.why) and Disk.link(&b.world, at(&b, "s/b/up"), at(&b, "s"))
+  write(&b, "t/own", "", .visible) and MemoryDisk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
+  FileSystem.create_folder(at(&b, "s/b-"), &b.why) and MemoryDisk.link(&b.world, at(&b, "s/b/up"), at(&b, "s"))
   let all = stack(Lists.List(FileSystem.Entry))
   FileSystem.list_all(at(&b, "s"), &b.room, &all, &b.why)
   told(&b, all.used()) == "s/a f s/b d s/b- d s/b/1 f s/b/2 f s/b/up l s/c l "
@@ -289,14 +289,14 @@ example {
   not FileSystem.list(at(&b, "x"), &b.room, &all, &b.why) and was(&b, .absent, "x") and all.count == 0
   not FileSystem.list(at(&b, "s/a"), &b.room, &all, &b.why) and was(&b, .is_no_folder, "s/a")
   // It names the folder that it cannot read, and says that something is missing.
-  Disk.shut(&b.world, at(&b, "s/b"), true)
+  MemoryDisk.shut(&b.world, at(&b, "s/b"), true)
   not FileSystem.list_all(at(&b, "s"), &b.room, &all, &b.why) and was(&b, .no_permission, "s/b")
-  Disk.shut(&b.world, at(&b, "s/b"), false)
+  MemoryDisk.shut(&b.world, at(&b, "s/b"), false)
   for nth in 1..=16u32 {
-    Disk.refuse(&b.world, nth, 5, 1)
+    MemoryDisk.refuse(&b.world, nth, 5, 1)
     not FileSystem.list_all(at(&b, "s"), &b.room, &all, &b.why)
         and b.why.kind == .other
-        and Disk.open_count(&b.world) == 0
+        and MemoryDisk.open_count(&b.world) == 0
   }
 }
 
@@ -304,14 +304,14 @@ example {
   let b = stack(Bench)
   begin(&b, stack([u8; room_bytes]))
   write(&b, "s/b/2", "", .visible) and write(&b, "s/a", "", .visible) and write(&b, "t/own", "", .visible)
-  FileSystem.create_folder(at(&b, "s/e"), &b.why) and Disk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
+  FileSystem.create_folder(at(&b, "s/e"), &b.why) and MemoryDisk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
   // Not all of the names can be read, so nothing goes.
-  Disk.shut(&b.world, at(&b, "s/b"), true)
+  MemoryDisk.shut(&b.world, at(&b, "s/b"), true)
   not FileSystem.remove_all(at(&b, "s"), &b.room, &b.why) and was(&b, .no_permission, "s/b")
   FileSystem.kind_of(at(&b, "s/a"), &b.why) == .file
-  Disk.shut(&b.world, at(&b, "s/b"), false)
+  MemoryDisk.shut(&b.world, at(&b, "s/b"), false)
   // What a link leads to is somebody else's, also behind the folder itself.
-  Disk.link(&b.world, at(&b, "l"), at(&b, "t"))
+  MemoryDisk.link(&b.world, at(&b, "l"), at(&b, "t"))
   not FileSystem.remove_all(at(&b, "l"), &b.room, &b.why) and was(&b, .is_link, "l")
   FileSystem.remove_all(at(&b, "s"), &b.room, &b.why) and is_absent(&b, "s")
   FileSystem.kind_of(at(&b, "t/own"), &b.why) == .file
@@ -324,13 +324,13 @@ example {
   begin(&b, stack([u8; room_bytes]))
   let path = at(&b, "a//b/./c/")
   FileSystem.create_folders(path, .stored, &b.why) and FileSystem.create_folders(path, .stored, &b.why)
-  Disk.cut_power(&b.world)
+  MemoryDisk.cut_power(&b.world)
   FileSystem.kind_of(at(&b, "a/b/c"), &b.why) == .folder
   not FileSystem.create_folder(at(&b, "a/b"), &b.why) and was(&b, .there_already, "a/b")
   not FileSystem.create_folder(at(&b, "x/y"), &b.why) and was(&b, .absent, "x/y")
   not FileSystem.remove_folder(at(&b, "a/b"), &b.why) and was(&b, .not_empty, "a/b")
   FileSystem.remove_folder(at(&b, "a/b/c"), &b.why) and is_absent(&b, "a/b/c")
-  Disk.link(&b.world, at(&b, "l"), at(&b, "a"))
+  MemoryDisk.link(&b.world, at(&b, "l"), at(&b, "a"))
   not FileSystem.remove_folder(at(&b, "l"), &b.why) and was(&b, .is_link, "l")
   FileSystem.remove(at(&b, "l"), &b.why) and is_absent(&b, "l")
   not FileSystem.remove(at(&b, "a"), &b.why) and was(&b, .is_folder, "a")
@@ -349,7 +349,7 @@ example {
   not FileSystem.move(at(&b, "x"), at(&b, "y"), .stored, .anything, &b.why) and was(&b, .absent, "x")
   not FileSystem.move(at(&b, "a"), at(&b, "x/y"), .visible, .anything, &b.why) and was(&b, .absent, "x/y")
   FileSystem.move(at(&b, "a"), at(&b, "d/f"), .stored, .nothing, &b.why)
-  Disk.cut_power(&b.world)
+  MemoryDisk.cut_power(&b.world)
   is_absent(&b, "a") and has(&b, "d/f", old_text)
   FileSystem.move(at(&b, "b"), at(&b, "d/f"), .visible, .anything, &b.why) and has(&b, "d/f", new_text)
   FileSystem.move(at(&b, "d"), at(&b, "g"), .stored, .nothing, &b.why) and has(&b, "g/f", new_text)
@@ -447,7 +447,9 @@ positional fn is_same(b: &Bench, m: &Model) -> bool {
   }
   let all = stack(Lists.List(FileSystem.Entry))
   let there = count(for kind in m.kind where kind != .absent)
-  return FileSystem.list_all(b.root, &b.room, &all, &b.why) and all.count == there and Disk.open_count(&b.world) == 0
+  return FileSystem.list_all(b.root, &b.room, &all, &b.why)
+      and all.count == there
+      and MemoryDisk.open_count(&b.world) == 0
 }
 
 property(steps: [u16]) {
@@ -473,7 +475,7 @@ example {
   FileSystem.lock(&one, at(&b, "lock"), 0, &b.why) and not FileSystem.lock(&other, at(&b, "lock"), 0, &b.why)
   b.why.kind == .held and b.why.path == at(&b, "lock")
   FileSystem.close(&one, &b.why) and FileSystem.lock(&other, at(&b, "lock"), 0, &b.why)
-  FileSystem.close(&other, &b.why) and Disk.open_count(&b.world) == 0
-  Disk.link(&b.world, at(&b, "l"), at(&b, "lock"))
+  FileSystem.close(&other, &b.why) and MemoryDisk.open_count(&b.world) == 0
+  MemoryDisk.link(&b.world, at(&b, "l"), at(&b, "lock"))
   not FileSystem.lock(&one, at(&b, "l"), 0, &b.why) and b.why.kind == .is_link
 }

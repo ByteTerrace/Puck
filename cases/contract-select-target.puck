@@ -1,0 +1,9 @@
+// puckc link --target Bench --out-file out/own/program
+// puckc link --target Other --out-file out/own/program fails "Unknown target"
+target Bench { chip x86_64 isa baseline abi sysv format elf entry exit bind Port = Local }
+interface Port { fn value() -> u32 pure }
+module Local implements Port
+export fn value() -> u32 { return 9 }
+module Tool
+import Port
+entry(start: ptr) -> u32 { return Port.value() }

@@ -1,0 +1,11 @@
+// puckc proofs --passes prints "Many.mix PROVED"
+// puckc proofs --passes prints "Many.product PROVED"
+module Many
+
+fn mix(x: u64, y: u64) -> u64 {
+  var a = x
+  for i in 0..128 { a = wrap((a + y) ^ (a << 1)) }
+  return a
+}
+
+fn product(x: u128, y: u128) -> u128 { return wrap(x * y + x * 2) }

@@ -1,0 +1,2 @@
+module VersionsOfNumbers
+export fn f(a: T) -> T where T in integer { return a }

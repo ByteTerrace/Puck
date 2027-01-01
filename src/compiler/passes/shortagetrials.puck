@@ -4,12 +4,15 @@
 ///
 /// The memory is refused in two ways. A source that grants so many requests and no more ([Ration]) stands under each
 /// pass that takes a source. A pass that opens arenas of its own is lent ever more bytes instead.
-raw module ShortageTrials
+module ShortageTrials
 import Arenas
 import Clearings
+import Edited
 import Forks
+import KnownTrials
 import Memory
 import MemoryTrials
+import Merged
 import Pairing
 import Pir
 import Polishing
@@ -20,30 +23,33 @@ import RunTrials
 import Scouting
 import Supplies
 
-// Memory that grants `left` requests from the arena at `inner`, and refuses all behind them.
-struct Ration { inner: ptr left: u32 = 0 asked: u32 = 0 }
+// Memory that grants `left` requests from the arena at `inner`, and refuses the `refuses` behind them: all, or so few
+// that whoever asks later has enough and nothing else tells that there was too little.
+struct Ration { inner: ptr left: u32 = 0 asked: u32 = 0 refuses: u32 = greatest(u32) }
 
-fn grants(of: ptr) -> bool {
+unsafe fn grants(of: ptr) -> bool {
   let r = &Ration(of)
   r.asked = sat(r.asked + 1)
-  return r.asked <= r.left
+  return r.asked <= r.left or r.asked - r.left > r.refuses
 }
 
-fn ration_take(of: ptr, bytes: u64) -> ptr {
+unsafe fn ration_take(of: ptr, bytes: u64) -> ptr {
   if not grants(of = of) { return null }
   let arena = &Arenas.Arena(Ration(of).inner)
   return arena.take(bytes)
 }
 
-fn ration_resize(of: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
+unsafe fn ration_resize(of: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
   if not grants(of = of) { return null }
   let arena = &Arenas.Arena(Ration(of).inner)
   return arena.resize(at = at, had = had, bytes = bytes)
 }
 
 positional fn rationed(r: &Ration, inner: &Arenas.Arena, left: u32) -> Memory.Source {
-  r = Ration(inner = address(inner), left = left)
-  return Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true)
+  unsafe { r = Ration(inner = address(inner), left = left) }
+  return unsafe {
+    Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true)
+  }
 }
 
 // The two numbers that the functions run with, a pair after the other. Their addresses are those of `MemoryTrials`.
@@ -117,7 +123,7 @@ positional fn walked(nth: u32 in 0..length(MemoryTrials.shapes), behind: i32 in 
   w.p.table = tables
   w.callees = callees
   w.order = Rewriting.Order()
-  let one = view_from_pointer(&[Pir.Module], address(now), 1)
+  let one = unsafe { view_from_pointer(&[Pir.Module], address(now), 1) }
   Rewriting.walk(&w, one, f, body)
   if w.fails or w.p.room.short { return if w.p.room.short then .said else .silent }
   Clearings.run(&w.p)
@@ -206,8 +212,7 @@ property(nth: u32 in 0..length(MemoryTrials.shapes), left: u32 in 0..200, is_not
   came == .right or came == .said
 }
 
-// The walks in memory that ends at any place. A function whose walk had too little stays as it was, so what comes of
-// it is right either way, or the whole run says that it failed.
+// The walks in memory that ends at any place: what comes of it is right, or the whole run says that it failed.
 property(nth: u32 in 0..length(MemoryTrials.shapes), kilobytes: u64 in 0..=256) {
   let came = polished(nth, greatest(u32), false, min(kilobytes * 1024, RunTrials.lent_bytes))
   came == .right or came == .said
@@ -218,41 +223,145 @@ property(nth: u32 in 0..length(MemoryTrials.shapes)) {
   polished(nth, greatest(u32), false, RunTrials.lent_bytes) == .right
 }
 
-// How many functions of the first shape the walks leave as they were with [bytes] bytes in each of their rooms, or
-// none where the run failed or does not name as many as it counts.
-positional fn left_at(bytes: u64 in 0..=RunTrials.lent_bytes) -> u32? {
-  let from = stack(Arenas.Arena)
-  from.over(stack([u8; 1 << 20]))
+// Has the walks go over the shape [nth], with [bytes] bytes for what a walk works in and all else with enough. Returns
+// whether the run says that it is done.
+positional fn walks_in(
+  m: &Pir.Module,
+  nth: u32 in 0..length(MemoryTrials.shapes),
+  bytes: u64 in 0..=RunTrials.lent_bytes,
+  did: &Polishing.Polish,
+  from: &Arenas.Arena,
+) -> bool {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let now = stack(Pir.Module)
-  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[0]), &now, &from) != .same { return none }
-  let rows = stack(Supplies.Supply)
-  rows.open(&from.source)
+  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[nth]), &m, &from) != .same { return false }
   let notes = stack(Supplies.Supply)
   notes.open(&from.source)
   let walking = stack([u8; RunTrials.lent_bytes])
   let handing = stack([u8; RunTrials.lent_bytes])
   let keeping = stack([u8; RunTrials.lent_bytes])
-  let did = stack(Polishing.Polish)
-  let is_done = Polishing.run_in(
-    &now,
-    &rows,
-    &notes,
-    &walking[0..bytes],
-    &handing[0..bytes],
-    &keeping[0..bytes],
-    Polishing.Order(),
-    &did,
-  )
-  if not is_done or count(for c in did.untaken where c == '\n') != did.left { return none }
-  return did.left
+  return Polishing.run_in(&m, &room, &notes, &walking[0..bytes], &handing, &keeping, Polishing.Order(), &did)
 }
 
-// A walk that had too little memory leaves its function as it was, which is counted and named.
+// What came of a walk of the shape [nth] in [bytes] bytes: the code that one with enough makes, or the word that there
+// was too little.
+positional fn cramped(nth: u32 in 0..length(MemoryTrials.shapes), bytes: u64 in 0..=RunTrials.lent_bytes) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let whole = stack(Pir.Module)
+  if not walks_in(&whole, nth, RunTrials.lent_bytes, &stack(Polishing.Polish), &from) { return .unread }
+  let now = stack(Pir.Module)
+  let did = stack(Polishing.Polish)
+  if not walks_in(&now, nth, bytes, &did, &from) { return .said }
+  let is_same = now.steps.used() == whole.steps.used()
+      and now.operands.used() == whole.operands.used()
+      and now.numbers.used() == whole.numbers.used()
+  return if is_same and did.left == 0 then .right else .wrong
+}
+
+// A machine whose memory ends in a walk makes no other code than one with enough: a build that went on would be right
+// and slower, and differ from that of another machine.
+property(nth: u32 in 0..length(MemoryTrials.shapes), half_kilobytes: u64 in 0..=512) {
+  let came = cramped(nth, min(half_kilobytes * 512, RunTrials.lent_bytes))
+  came == .right or came == .said
+}
+
+// It says which function had too little and how much that had, and nothing where there was enough. The shapes have a
+// second function, which has no room either.
 example {
-  any(for k in 1u64..=64 { (left_at(min(k * 256, RunTrials.lent_bytes)) else 0) != 0 })
-  (left_at(RunTrials.lent_bytes) else 1) == 0
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let m = stack(Pir.Module)
+  let did = stack(Polishing.Polish)
+  not walks_in(&m, 0, 1024, &did, &from)
+  Polishing.lacks_words(&did) == "out of memory optimizing `main`: its walk had 1024 bytes and needed more; 1 more function had too little too"
+  let other = stack(Polishing.Polish)
+  walks_in(&m, 0, RunTrials.lent_bytes, &other, &from) and other.lacks == ""
+  Polishing.lacks_words(&other) == "out of memory optimizing code"
+}
+
+// ---- What nothing reaches
+
+// What [Merged.keep] leaves of the first shape for its first function, which calls no other, or [Merged.keep_shared] if
+// it [is_shared], with memory for [left] requests and [refuses] behind them that get none.
+positional fn reached(left: u32, refuses: u32, is_shared: bool) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[0]), &m, &from) != .same { return .unread }
+  let first = m.functions.get(0) else { return .unread }
+  if m.functions.count != 2 { return .unread }
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 19]))
+  let ration = stack(Ration)
+  let source = stack(Memory.Source)
+  source = rationed(&ration, &own, left)
+  ration.refuses = refuses
+  let c = stack(Edited.Code)
+  c.room.open(&source)
+  c.rows.open(&source)
+  let roots = stack([first.name])
+  let is_kept = if is_shared then Merged.keep_shared(&c, &m, roots, false) else Merged.keep(&c, &m, roots, false)
+  if not is_kept { return .said }
+  if Edited.is_short(&c) { return .silent }
+  if not RunTrials.verifies(&m, &from) { return .broken }
+  return if m.functions.count == 1 then .right else .wrong
+}
+
+// Where it had too little it says so: what nobody calls would be in the program otherwise, and nobody told.
+property(left: u32 in 0..64, refuses: u32 in 1..=3, is_shared: bool) {
+  let came = reached(left, refuses, is_shared)
+  came == .right or came == .said
+}
+
+example {
+  reached(greatest(u32), 1, true) == .right and reached(greatest(u32), 1, false) == .right
+  reached(0, 1, true) == .said and reached(0, 1, false) == .said
+}
+
+// ---- Calls that are worked out
+
+// What the walks make of [source], which has a loop that only a run of its call takes away, with memory for [left]
+// requests for their notes, among them all that the run asks for, and behind [refuses] more that get none.
+positional fn known(source: [u8], left: u32, refuses: u32) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let now = stack(Pir.Module)
+  if RunTrials.read(source, &now, &from) != .same { return .unread }
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 19]))
+  let ration = stack(Ration)
+  let rationed_source = stack(Memory.Source)
+  rationed_source = rationed(&ration, &own, left)
+  ration.refuses = refuses
+  let rows = stack(Supplies.Supply)
+  rows.open(&from.source)
+  let notes = stack(Supplies.Supply)
+  notes.open(&rationed_source)
+  let did = stack(Polishing.Polish)
+  let walking = stack([u8; RunTrials.lent_bytes])
+  let handing = stack([u8; RunTrials.lent_bytes])
+  let keeping = stack([u8; RunTrials.lent_bytes])
+  let order = Polishing.Order(most = 0, copies = 0, common = 0, known = 0)
+  if not Polishing.run_in(&now, &rows, &notes, &walking, &handing, &keeping, order, &did) { return .said }
+  let f = now.functions.get(0) else { return .unread }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &now, function = f, to = &body) { return .unread }
+  return if any(for step in body.steps { step.op == .loop or step.op == .call }) then .wrong else .right
+}
+
+// A machine with too little memory makes no other code than one with enough: it says that it cannot. Nothing else
+// would tell, since the call that stayed gives the same number.
+property(left: u32 in 0..200, refuses: u32 in 1..=3, is_address: bool) {
+  let came = known(if is_address then KnownTrials.gives_an_address else KnownTrials.sums, left, refuses)
+  came == .right or came == .said
+}
+
+example {
+  known(KnownTrials.sums, greatest(u32), 1) == .right
+  known(KnownTrials.gives_an_address, greatest(u32), 1) == .right
 }
 
 // ---- Forks
@@ -355,9 +464,9 @@ positional fn doubled(bytes: u64 in 0..=1 << 17) -> End {
   let buffer = stack([u8; 1 << 17])
   let bench = stack(Pairing.Bench)
   bench.code.arena.over(&buffer[0..bytes])
-  let had = address(body.steps)
+  let had = unsafe { address(body.steps) }
   if not Pairing.run(&bench, &body) {
-    return if address(body.steps) == had then .said else .wrong
+    return unsafe { if address(body.steps) == had then .said else .wrong }
   }
   if not bench.code.changed { return .silent }
   Polishing.takes(&now, &room, 0, &body)

@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxGamepads, LinuxSounds, Memory, Native, Os, OwnSounds, PageSide, PageSounds, Pages, Parcels, Pictures, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WebSounds, WinSounds, InputRequests
+module Voices
 import Arenas
 import Bindings
 import Circles
@@ -21,7 +21,7 @@ import Guests
 import Instants
 import Invitations
 import Keeps
-import Native
+import Network
 import Neighbors
 import Os
 import Pages
@@ -88,17 +88,17 @@ struct Room {
 
 const pixels_most: u64 = 3840 * 2160
 
-cell current
+unsafe { cell current }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let words = stack([[u8; 1024]; 3])
-  var folder: [u8] = Os.argument(start = start, index = 1, to = &words[0]) else ""
+  var folder: [u8] = unsafe { Os.argument(start = start, index = 1, to = &words[0]) else "" }
   let place = stack([u8; 1024])
   if folder == "" { folder = usual_folder(&place) }
   let e = &own.engine
@@ -107,9 +107,9 @@ entry(start: ptr) -> u32 {
   // If what is kept there cannot be opened, the window says why, and nothing is written until it can be.
   let is_open = Engines.open(&e, folder)
   if not is_open { warn_of(&own) }
-  let second = Os.argument(start = start, index = 2, to = &words[1]) else ""
+  let second = unsafe { Os.argument(start = start, index = 2, to = &words[1]) else "" }
   if second == "--script" {
-    let path = Os.argument(start = start, index = 3, to = &words[2]) else ""
+    let path = unsafe { Os.argument(start = start, index = 3, to = &words[2]) else "" }
     if not Scripts.open(&own.script, path) { return 2 }
     e.stand.is_on = true
   }
@@ -126,16 +126,16 @@ entry(start: ptr) -> u32 {
     f.wide = own.script.wide
     f.high = own.script.high
   }
-  let memory = Os.reserve(bytes = pixels_most * 4)
-  let low = Os.reserve(bytes = 3840 * 80 * 4)
-  if memory == null or low == null { return 1 }
-  let pixels = view_from_pointer(&[u32], memory, pixels_most)
-  let strip_pixels = view_from_pointer(&[u32], low, 3840 * 80)
+  let memory = unsafe { Os.reserve(bytes = pixels_most * 4) }
+  let low = unsafe { Os.reserve(bytes = 3840 * 80 * 4) }
+  if unsafe { memory == null or low == null } { return 1 }
+  let pixels = unsafe { view_from_pointer(&[u32], memory, pixels_most) }
+  let strip_pixels = unsafe { view_from_pointer(&[u32], low, 3840 * 80) }
   begin_views(&own)
-  own.pixels = memory
-  own.preview = Os.reserve(bytes = u64(Previews.pixels_most) * 4)
-  f.again = address(go_on)
-  f.given = address(own)
+  unsafe { own.pixels = memory }
+  unsafe { own.preview = Os.reserve(bytes = u64(Previews.pixels_most) * 4) }
+  unsafe { f.again = address(go_on) }
+  unsafe { f.given = address(own) }
   Faces.reveal(&f, not own.script.is_on or own.script.shows)
   if is_open and not settle_in(&own) { return 1 }
   while not f.is_closed and not v.wishes_close unbounded { turn(&own, &pixels, &strip_pixels) }
@@ -328,7 +328,7 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
 }
 
 // While the user moves or sizes the window, Windows comes back here again and again and not to [turn].
-fn go_on(given: ptr) -> u32 {
+unsafe fn go_on(given: ptr) -> u32 {
   let own = &Room(given)
   if own.pixels == null { return 0 }
   paint(&own, &view_from_pointer(&[u32], own.pixels, pixels_most))
@@ -426,8 +426,8 @@ positional fn give_file(own: &Room, path: [u8]) {
     Sights.tell(&v, "Open a room first.")
     return
   }
-  if own.preview == null { return }
-  let pixels = view_from_pointer(&[u32], own.preview, Previews.pixels_most)
+  if unsafe { own.preview == null } { return }
+  let pixels = unsafe { view_from_pointer(&[u32], own.preview, Previews.pixels_most) }
   let size = Faces.look_at(&own.face, path, &pixels)
   var called = path
   for i in 0..length(path) { if path[i] == '/' or path[i] == '\\' { called = path[i + 1..] } }
@@ -446,7 +446,7 @@ positional fn record(own: &Room) {
   let v = &own.ui
   let e = &own.engine
   if Recorders.is_on(e.recorder) {
-    let _ = atomic_exchange(u32, address(e.record_asks), 1)
+    let _ = unsafe { atomic_exchange(u32, address(e.record_asks), 1) }
     return
   }
   let folder = stack([u8; 1024])
@@ -485,7 +485,7 @@ positional fn record(own: &Room) {
   }
   Engines.let_go(&e.lock)
   own.recorded = is_on
-  if is_on { let _ = atomic_exchange(u32, address(e.record_asks), 0) }
+  if is_on { let _ = unsafe { atomic_exchange(u32, address(e.record_asks), 0) } }
   Sights.tell(&v, if is_on then "Everybody here sees that you record." else "There is no place for a recording.")
 }
 
@@ -756,9 +756,11 @@ positional fn give_to_stage(own: &Room) {
 // While the window is down and somebody talks, a strip above all others says who. It never takes the keyboard.
 positional fn show_strip(own: &Room, pixels: &[u32], is_talking: bool) {
   let f = &own.face
-  let wants = is_talking
-      and f.window != null
-      and (Faces.is_small(f) or own.strip_on or (own.ui.only_stage and Sights.main_part(own.ui) == Sights.world_part))
+  let wants = unsafe {
+    is_talking
+        and f.window != null
+        and (Faces.is_small(f) or own.strip_on or (own.ui.only_stage and Sights.main_part(own.ui) == Sights.world_part))
+  }
   if not wants {
     Faces.hide_strip(&f)
     return
@@ -1901,3 +1903,5 @@ positional fn shoot(own: &Room, pixels: [u32]) {
     u32(clamp(own.face.high, 0, 2160)),
   )
 }
+
+program Voices { entry Voices }

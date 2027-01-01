@@ -1,0 +1,13 @@
+target Linux {
+  chip x86_64
+  isa baseline
+  abi sysv
+  format elf
+  entry exit
+  bind Disk = LinuxDisk
+  bind Startup = LinuxStartup
+  bind Processes = LinuxProcesses
+  bind Streams = LinuxStreams
+  bind Threads = LinuxThreads
+  bind Network = Native
+}

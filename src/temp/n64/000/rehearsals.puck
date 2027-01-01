@@ -1,0 +1,683 @@
+/// Goes through the menus again as somebody has gone through those of the original, and compares in each tick every
+/// sheet, every thing, every lamp, what is heard, and what is written into the book. `--data rom=file` names the
+/// cartridge, and `--data things=file` the recording. [lines] tells of what is not the same.
+module Rehearsals
+import Cartridges
+import Crawls
+import Frames
+import Lobbies
+import Menus
+import Recordings
+import Rosters
+import Rounds
+import Saves
+import Sheets
+import Singles
+import Texts
+input rom: [u8]
+input things: [u8]
+input words: [u8]
+
+const book_words: u32 = 44
+const own_words: u32 = 10
+const cues_most = Lobbies.cues_most
+export state {
+  lobby: Lobbies.Lobby
+  round: Rounds.Round
+  works: Rosters.Works
+  tally: Recordings.Tally
+  settings: [u32; 12]                         // How the recording began.
+  has_book: bool = false                      // The book has been read from the recording.
+  is_there: bool = false                      // A screen is there.
+  is_over: bool = false                       // That screen is over.
+  parts: u32 = 0                              // How many parts of the picture have been compared,
+  cues: u32 = 0                               // and how much of what is heard.
+  screens: u32 = 0
+  at: u32 = 0
+  ends: bool = false
+  steps: [u32; 18]                            // For how many ticks the title has been in each of its states.
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+positional fn check(own: &State, to: &Texts.Writer, part: u32, n: u32, what: [u8], mine: u32, right: u32) {
+  Recordings.compare(&own.tally, &to, part, n, what, mine, right)
+}
+// Two numbers that are nothing are the same.
+positional fn check_number(
+  own: &State,
+  to: &Texts.Writer,
+  part: u32,
+  n: u32,
+  what: [u8],
+  mine: Singles.Single,
+  right: u32,
+) {
+  if (mine.bits | right) & 0x7FFFFFFF == 0 { return }
+  check(&own, &to, part, n, what, mine.bits, right)
+}
+
+positional fn check_pane(own: &State, to: &Texts.Writer, r: &Recordings.Reader, part: u32, n: u32, is_there: bool) {
+  let p = if is_there then own.lobby.canvas.panes[n % 256] else Sheets.Pane()
+  let size = Recordings.next(&r)
+  let look = Recordings.next(&r)
+  let x = Recordings.next(&r)
+  let y = Recordings.next(&r)
+  let wide = Recordings.next(&r)
+  let high = Recordings.next(&r)
+  let ink = Recordings.next(&r)
+  let has_places = Recordings.next(&r) != 0
+  let count = (size & 0xFFFF) * (size >> 16)
+  if not is_there {
+    Recordings.tell(&own.tally, &to, part, n, "a sheet too few, of this size", 0, size)
+  } else {
+    check(&own, &to, part, n, "sheet's size", p.across | (p.down << 16), size)
+    check(&own, &to, part, n, "sheet's look", u32(p.look), look)
+    check_number(&own, &to, part, n, "sheet's x", p.x, x)
+    check_number(&own, &to, part, n, "sheet's y", p.y, y)
+    check_number(&own, &to, part, n, "sheet's width", p.wide, wide)
+    check_number(&own, &to, part, n, "sheet's height", p.high, high)
+    check(&own, &to, part, n, "sheet's ink", p.ink, ink)
+    check(
+      &own,
+      &to,
+      part,
+      n,
+      "sheet with places",
+      if p.places == Sheets.in_rows then 0 else 1,
+      if has_places then 1 else 0,
+    )
+  }
+  var wrong: u32 = 0
+  for i in 0..count bound 65536 {
+    let tile = Recordings.next(&r)
+    let place = if has_places then Recordings.next(&r) else 0
+    if not is_there or i >= p.across * p.down or wrong >= 2 { continue }
+    let of = min(wrap(p.tiles + i), Lobbies.shown_tiles_most - 1)
+    let mine = own.lobby.canvas.tiles[of]
+    if mine != tile { wrap(wrong += 1) }
+    check(&own, &to, part, wrap(n * 10000 + i), "tile", mine, tile)
+    if has_places and p.places != Sheets.in_rows {
+      let at = own.lobby.canvas.places[of]
+      let mine_at = u32(wrap(u16(at.x))) | (u32(wrap(u16(at.y))) << 16)
+      if mine_at != place { wrap(wrong += 1) }
+      check(&own, &to, part, wrap(n * 10000 + i), "tile's place", mine_at, place)
+    }
+  }
+}
+
+positional fn mixed(sum: u32, n: u32) -> u32 { return wrap(sum * 31 + (if n == 0x80000000 then 0 else n)) }
+positional fn mixed_point(sum: u32, p: Frames.Point) -> u32 {
+  return mixed(mixed(mixed(sum, p.x.bits), p.y.bits), p.z.bits)
+}
+struct Sums { corners: u32 corner_sum: u32 faces: u32 face_sum: u32 }
+// The sum of a flat piece: its corners, which part of its tile they show, and their colors.
+positional fn sum_quad(marks: u32, first: u32, across: [u32; 4], inks: [u32; 4]) -> u32 {
+  var sum = mixed(mixed(0, marks), 0x0D0C9005)
+  sum = mixed(mixed(sum, first | (wrap(first + 1) << 16)), wrap(first + 3) | (wrap(first + 2) << 16))
+  for i in 0..4 { sum = mixed(sum, across[i]) }
+  for i in 0..4 { sum = mixed(sum, inks[i]) }
+  return sum
+}
+positional fn sums_of(rom: [u8], own: &State, t: Lobbies.Thing) -> Sums {
+  let inks = own.round.title.menu.inks
+  var out = Sums(corners = 0, corner_sum = 0, faces = 0, face_sum = 0)
+  match t.shape {
+    wipe {
+      for i in 0..48u32 {
+        if i >= own.round.title.wipe.count { break }
+        let s = own.round.title.wipe.strips[i]
+        let high = s.low.plus(Singles.one)
+        for k in 0..4u32 {
+          out.corner_sum = mixed_point(
+            out.corner_sum,
+            Frames.Point(
+              x = if k % 2 == 0 then s.left else s.right,
+              y = if k < 2 then s.low else high,
+              z = Singles.zero,
+            ),
+          )
+        }
+        let left = (inks.white & 0xFFFFFF) | (u32(s.left_clear) << 24)
+        let right = (inks.white & 0xFFFFFF) | (u32(s.right_clear) << 24)
+        let sum = sum_quad(
+          0x9E,
+          i * 4,
+          [u32(s.left_u), u32(s.right_u), u32(s.right_u) | 0x10000000, u32(s.left_u) | 0x10000000],
+          [left, right, right, left],
+        )
+        out.face_sum = wrap(out.face_sum * 31 + sum)
+        wrap(out.faces += 1)
+      }
+      out.corners = wrap(out.faces * 4)
+    }
+    wheel, wheel_shade {
+      let w = &own.round.title.wheel
+      for i in 0..29u32 {
+        for k in 0..4u32 {
+          out.corner_sum = mixed_point(
+            out.corner_sum,
+            if t.shape == .wheel_shade and t.n == 1 then w.before[i * 4 + k] else w.corners[i * 4 + k],
+          )
+        }
+        var sum = mixed(mixed(0, 0x5E), 0x0E0C9345)
+        let f = i * 4
+        let is_front = t.shape == .wheel
+        sum = mixed(
+          mixed(sum, f | ((f + (if is_front then 2 else 1)) << 16)),
+          (f + 3) | ((f + (if is_front then 1 else 2)) << 16),
+        )
+        sum = mixed(sum, 0)
+        sum = mixed(sum, if is_front then 0x10000000 else 0x1000)
+        sum = mixed(sum, 0x10001000)
+        sum = mixed(sum, if is_front then 0x1000 else 0x10000000)
+        for k in 0..4u32 {
+          let ink = if is_front then (if k == 0 or k == 3 then inks.light_blue else inks.blue) else inks.black
+          sum = mixed(sum, if w.clear == 255 then ink else (ink & 0xFFFFFF) | (w.clear << 24))
+        }
+        sum = mixed(sum, i)
+        out.face_sum = wrap(out.face_sum * 31 + sum)
+        wrap(out.faces += 1)
+      }
+      out.corners = 116
+    }
+    box {
+      let d = &own.round.title.diagram
+      let key = &d.keys[t.n % 14]
+      for k in 0..4 { out.corner_sum = mixed_point(out.corner_sum, key.box[k]) }
+      for k in 0..4 { out.corner_sum = mixed_point(out.corner_sum, key.line[k]) }
+      for k in 0..2u32 {
+        let clear = if k == 0 then d.box_clear else d.line_clear
+        let ink = (inks.pale & 0xFFFFFF) | (clear << 24)
+        out.face_sum = wrap(out.face_sum * 31 + sum_quad(0x8A, k * 4, [0, 0, 0, 0], [ink, ink, ink, ink]))
+      }
+      out.corners = 8
+      out.faces = 2
+    }
+    beam {
+      let none = Singles.zero
+      let low = Singles.whole(-2)
+      for p in stack([
+        Frames.Point(x = Singles.one, y = low, z = none),
+        Frames.Point(x = Singles.one.negated(), y = low, z = none),
+        Frames.Point(x = none, y = none, z = none)
+      ]) { out.corner_sum = mixed_point(out.corner_sum, p) }
+      let edge: u32 = if t.n == 0 then 0xF5B4B4 else if t.n < 4 then 0xFFFFFF else 0x370000
+      let tip: u32 = if t.n == 0 then 0xA00000 else if t.n < 4 then 0xFF5050 else 0xE11E1E
+      var sum = mixed(mixed(mixed(mixed(0, 0x92), 0x080C5000), 0x10000), 2)
+      sum = mixed(mixed(mixed(sum, edge), edge), tip | (t.clear << 24))
+      out = Sums(corners = 3, corner_sum = out.corner_sum, faces = 1, face_sum = sum)
+    }
+    shadow {
+      for i in 0..9u32 {
+        out.corner_sum = mixed_point(
+          out.corner_sum,
+          Frames.Point(
+            x = Singles.whole(i32(i % 3) - 1).times(half),
+            y = Singles.zero,
+            z = Singles.whole(i32(i / 3) - 1).times(half),
+          ),
+        )
+      }
+      let is_wide = t.n == 5 or t.n == 12
+      for i in 0..4u32 {
+        var sum: u32 = 0
+        for k in 0..10u32 {
+          var word = Cartridges.word_at(rom, wrap(Cartridges.menu_table_at(0x800BD988) + i * 40 + k * 4))
+          // Where the recording comes from, the halves of a word are the other way around.
+          if k >= 3 and k < 9 { word = (word >> 16) | (word << 16) }
+          // The pictures of these two are larger.
+          if is_wide and k >= 5 and k < 9 {
+            let is_second = k >= 7
+            let to: u32 = if i % 2 == 0 then (if is_second then 0x800 else 99)
+                else (if is_second then 0x1000 else 0x800)
+            if to != 99 { word = (word & 0xFFFF0000) | to }
+          }
+          if k == 9 { word = t.clear << 24 }
+          if k != 2 { sum = mixed(sum, word) }
+        }
+        out.face_sum = wrap(out.face_sum * 31 + sum)
+      }
+      out.corners = 9
+      out.faces = 4
+    }
+    else { }
+  }
+  return out
+}
+// A line of the text that rolls into space.
+positional fn check_line(
+  own: &State,
+  to: &Texts.Writer,
+  part: u32,
+  n: u32,
+  corners: u32,
+  corner_sum: u32,
+  faces: u32,
+  face_sum: u32,
+) {
+  let c = &own.round.crawl
+  let line = if n < Crawls.lines_most then c.lines[n] else Crawls.Row()
+  var mine: u32 = 0
+  var sum: u32 = 0
+  for i in 0..line.count bound Crawls.letters_most {
+    let at = wrap((line.first + i) * 4)
+    for k in 0..4u32 {
+      mine = mixed_point(
+        mine,
+        c.corners[wrap(at + k)] else Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero),
+      )
+    }
+    let first = i * 4
+    var one = mixed(mixed(0, 0x8E), 0x0A0C9005)
+    one = mixed(mixed(one, first | ((first + 1) << 16)), (first + 3) | ((first + 2) << 16))
+    one = mixed(mixed(mixed(mixed(mixed(one, 0), 0xFC0), 0x0FC00FC0), 0x0FC00000), c.ink)
+    sum = wrap(sum * 31 + one)
+  }
+  check(&own, &to, part, n, "line's letters", line.count, faces)
+  check(&own, &to, part, n, "line's corners", mine, corner_sum)
+  check(&own, &to, part, n, "line's colors", sum, face_sum)
+}
+const half: Singles.Single = Singles.of("0.5")
+
+// One part of the picture.
+positional fn check_part(rom: [u8], own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let n = own.parts
+  own.parts = sat(own.parts + 1)
+  let is_there = n < own.lobby.canvas.part_count and n < Lobbies.parts_most
+  let size = Recordings.next(&r)
+  let _ = Recordings.next(&r)
+  if not is_there {
+    Recordings.tell(&own.tally, &to, n, 0, "a part too few", own.lobby.canvas.part_count, size)
+    return
+  }
+  var pane: u32 = 0
+  var thing: u32 = 0
+  var light: u32 = 0
+  for i in 0..n {
+    wrap(pane += own.lobby.canvas.parts[i].behind + own.lobby.canvas.parts[i].before)
+    wrap(thing += own.lobby.canvas.parts[i].things)
+    wrap(light += own.lobby.canvas.parts[i].lights)
+  }
+  let p = &own.lobby.canvas.parts[n]
+  check(&own, &to, n, 0, "size", p.wide | (p.high << 16), size)
+  for i in 0..12 { check_number(&own, &to, n, i, "camera", p.camera.m[i], Recordings.next(&r)) }
+  var behind: u32 = 0
+  var before: u32 = 0
+  for _ in 0..512 {
+    let list = Recordings.next(&r)
+    if list == 3 or list == 0 { break }
+    if list == 1 {
+      check_pane(&own, &to, &r, n, wrap(pane + behind), behind < p.behind)
+      wrap(behind += 1)
+    } else {
+      check_pane(&own, &to, &r, n, wrap(pane + p.behind + before), before < p.before)
+      wrap(before += 1)
+    }
+  }
+  check(&own, &to, n, 0, "sheets behind", p.behind, behind)
+  check(&own, &to, n, 0, "sheets before", p.before, before)
+  var met: u32 = 0
+  for _ in 0..256 {
+    let depth = Recordings.next(&r)
+    if depth == 4 or depth == 0 { break }
+    let has = met < p.things
+    let t = &own.lobby.canvas.things[min(wrap(thing + met), 191)]
+    for i in 0..12 {
+      let right = Recordings.next(&r)
+      if has { check_number(&own, &to, n, wrap(met * 100 + i), "thing's frame", t.frame.m[i], right) }
+    }
+    let objects = Recordings.next(&r)
+    if has and t.shape == .crawl { check(&own, &to, n, met, "lines", own.round.crawl.line_count, objects) }
+    for k in 0..objects bound 64 {
+      let _ = Recordings.next(&r)
+      let _ = Recordings.next(&r)
+      let corners = Recordings.next(&r)
+      let corner_sum = Recordings.next(&r)
+      let faces = Recordings.next(&r)
+      let face_sum = Recordings.next(&r)
+      if has and t.shape == .crawl {
+        check_line(&own, &to, n, k, corners, corner_sum, faces, face_sum)
+        continue
+      }
+      if not has
+          or k != 0
+          or (t.shape != .wipe
+              and t.shape != .wheel
+              and t.shape != .wheel_shade
+              and t.shape != .box
+              and t.shape != .beam
+              and t.shape != .shadow) {
+        continue
+      }
+      let mine = sums_of(rom, &own, t)
+      check(&own, &to, n, met, "thing's faces", mine.faces, faces)
+      if mine.corners == corners { check(&own, &to, n, met, "thing's corners", mine.corner_sum, corner_sum) }
+      check(&own, &to, n, met, "thing's colors", mine.face_sum, face_sum)
+    }
+    wrap(met += 1)
+  }
+  check(&own, &to, n, 0, "things", p.things, met)
+  met = 0
+  for _ in 0..16 {
+    let kind = Recordings.next(&r)
+    if kind == 5 and met >= p.lights { break }
+    if kind == 5 and Recordings.next(&r) != 0 { break }
+    let l = &own.lobby.canvas.lights[min(wrap(light + met), 31)]
+    // Where the recording comes from, the kind of a lamp is read from the wrong end of its word.
+    if kind != 0 { check(&own, &to, n, met, "lamp's kind", if met < p.lights then u32(l.kind) else 99, kind) }
+    let mine = stack([
+      l.at.x, l.at.y, l.at.z, l.ahead.x, l.ahead.y, l.ahead.z, l.ink.x, l.ink.y, l.ink.z, l.far, l.strong
+    ])
+    for i in 0..11 {
+      let right = Recordings.next(&r)
+      if met < p.lights { check_number(&own, &to, n, wrap(met * 100 + i), "lamp", mine[i], right) }
+    }
+    wrap(met += 1)
+  }
+  check(&own, &to, n, 0, "lamps", p.lights, met)
+}
+
+// What the recording doesn't tell of.
+positional fn skip_cues(own: &State) {
+  for _ in 0..8 {
+    if own.cues < own.lobby.cue_count and own.cues < cues_most and u32(u8(own.lobby.cues[own.cues].what)) > 200 {
+      own.cues = own.cues + 1
+    }
+  }
+}
+positional fn check_cue(own: &State, to: &Texts.Writer, r: &Recordings.Reader, long: u32) {
+  skip_cues(&own)
+  let n = own.cues
+  own.cues = sat(own.cues + 1)
+  let kind = Recordings.next(&r)
+  if n >= own.lobby.cue_count or n >= cues_most {
+    Recordings.tell(&own.tally, &to, 90, n, "a sound too few", Recordings.next(&r), kind)
+    return
+  }
+  let c = &own.lobby.cues[n]
+  // A song that takes the place of another is told of as one that begins.
+  let what = if c.what == .other_song then 42 else u32(u8(c.what))
+  check(&own, &to, 90, n, "what of the sound", what, kind)
+  if what != kind { return }
+  // Which voice it is that gets higher or lower is a matter of the mixer.
+  for i in 0..14u32 {
+    if i + 3 < long {
+      if (kind == 65 or kind == 70 or kind == 71 or kind == 72) and i == 0 {
+        let _ = Recordings.next(&r)
+        continue
+      }
+      // Songs are numbered as they start to play. All that counts is that there is one.
+      if (kind == 47 and i == 2) or (kind == 43 and i == 0) {
+        check(&own, &to, 91, kind * 10 + i, "sound", c.n[i] >> 31, Recordings.next(&r) >> 31)
+        continue
+      }
+      check(&own, &to, 91, kind * 10 + i, "sound", c.n[i], Recordings.next(&r))
+    }
+  }
+}
+
+// What is kept, as the original has it in its memory.
+positional fn put_word(to: &[u8], at: u64, n: u32) {
+  for i in 0..4u64 { if at + i < length(to) { to[at + i] = u8((n >> (i * 8)) & 255) } }
+}
+positional fn word_of(from: [u8], at: u64) -> u32 {
+  let place = from[at..][0..4] else { return 0 }
+  return load(u32, place)
+}
+positional fn check_kept(rom: [u8], own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let seed = Recordings.next(&r)
+  let book = stack([u8; 176])
+  let info = stack([u8; 40])
+  let game = stack([u8; 40])
+  for i in 0..44u64 { put_word(&book, i * 4, Recordings.next(&r)) }
+  for i in 0..10u64 { put_word(&info, i * 4, Recordings.next(&r)) }
+  for i in 0..10u64 { put_word(&game, i * 4, Recordings.next(&r)) }
+  let k = &own.lobby.keeper
+  if not own.has_book {
+    own.has_book = true
+    own.lobby.dice.word = seed
+    Saves.begin(rom, &k, true)
+    Saves.read(book[..], &k.book)
+    let p = &k.player
+    p.level = info[0]
+    p.craft = info[1]
+    p.difficulty = info[2]
+    p.second = info[3]
+    p.pilot = info[4]
+    p.control = info[5]
+    p.language = info[6]
+    for i in 0..4 { p.name[i] = info[7 + i] }
+    p.marks = word_of(info[..], 12)
+    p.wishes = Saves.Wish(word_of(info[..], 16))
+    p.shown_flight = info[0x14]
+    p.shown_round = info[0x15]
+    p.has_no_pad = info[0x16] != 0
+    p.codes = word_of(info[..], 0x18)
+    p.key = 1
+    for i in 0..3 { p.volumes[i] = info[0x20 + i] }
+    p.has_more_room = info[0x23] != 0
+    p.place = info[0x24]
+    let c = &k.career
+    c.lives = wrap(i8(game[0]))
+    c.rank = game[1]
+    c.second = game[2]
+    c.shots = game[3]
+    c.status = game[4]
+    for i in 0..3 { c.goals[i] = game[5 + i] }
+    for i in 0..19 { c.medals[i] = game[12 + i] }
+    c.highest = game[0x1F]
+    c.from_start = game[0x20]
+    c.is_new = game[0x21]
+    c.had_bridge = game[0x22]
+    c.had_hangar = game[0x23]
+    c.owner = game[0x24]
+    c.has_opened = game[0x25] != 0
+    k.flight = Saves.Flight(
+      time = own.settings[8],
+      fired = own.settings[9],
+      hit = own.settings[10],
+      kills = u16(own.settings[11] & 0xFFFF),
+      friends = u8((own.settings[11] >> 16) & 255),
+      bonuses = u8(own.settings[11] >> 24),
+    )
+    let screen = Rounds.Screen(u8(own.settings[0] & 255)) else Rounds.Screen.title
+    Rounds.begin(&own.lobby, &own.round, rom, &own.works, screen, own.settings[1])
+    own.is_there = true
+    return
+  }
+  check(&own, &to, 80, 0, "dice after", own.lobby.dice.word, seed)
+  let mine = stack([u8; 176])
+  for i in 0..176 { mine[i] = book[i] }
+  Saves.write(&mine, k.book)
+  for i in 0..44u64 { check(&own, &to, 80, u32(i) * 4, "book", word_of(mine[..], i * 4), word_of(book[..], i * 4)) }
+  for i in 0..40 { mine[i] = info[i] }
+  let p = &k.player
+  mine[0] = p.level
+  mine[1] = p.craft
+  mine[2] = p.difficulty
+  mine[3] = p.second
+  mine[4] = p.pilot
+  mine[5] = p.control
+  mine[6] = p.language
+  for i in 0..4 { mine[7 + i] = p.name[i] }
+  put_word(&mine, 12, p.marks)
+  put_word(&mine, 16, u32(p.wishes))
+  mine[0x14] = p.shown_flight
+  mine[0x15] = p.shown_round
+  put_word(&mine, 0x18, p.codes)
+  for i in 0..3 { mine[0x20 + i] = p.volumes[i] }
+  mine[0x24] = p.place
+  for i in 0..10u64 {
+    check(&own, &to, 81, u32(i) * 4, "who plays", word_of(mine[..], i * 4), word_of(info[..], i * 4))
+  }
+  for i in 0..40 { mine[i] = game[i] }
+  let c = &k.career
+  mine[0] = u8(wrap(u32(i32(c.lives))) & 255)
+  mine[1] = c.rank
+  mine[2] = c.second
+  mine[3] = c.shots
+  mine[4] = c.status
+  for i in 0..3 { mine[5 + i] = c.goals[i] }
+  for i in 0..19 { mine[12 + i] = c.medals[i] }
+  mine[0x1F] = c.highest
+  mine[0x20] = c.from_start
+  mine[0x21] = c.is_new
+  mine[0x22] = c.had_bridge
+  mine[0x23] = c.had_hangar
+  mine[0x24] = c.owner
+  mine[0x25] = if c.has_opened then 1 else 0
+  for i in 0..10u64 { check(&own, &to, 82, u32(i) * 4, "career", word_of(mine[..], i * 4), word_of(game[..], i * 4)) }
+}
+
+// Looks ahead for what comes from outside in this tick.
+positional fn read_news(things: [u8], own: &State, from: u32) {
+  let n = &own.lobby.news
+  n.picture_count = 0
+  n.speaks = false
+  n.sings = false
+  n.has_song = false
+  let r = stack(Recordings.Reader(from = things, at = from))
+  for _ in 0..4096 {
+    let at = r.at
+    let long = Recordings.next(&r)
+    let kind = Recordings.next(&r)
+    if long == 0 or kind == 40 { break }
+    if kind == 41 {
+      let what = Recordings.next(&r)
+      let value = Recordings.next(&r)
+      let more = Recordings.next(&r)
+      match what {
+        1 {
+          if value != 0 and n.picture_count < 8 {
+            n.pictures[n.picture_count] = u8(more & 255)
+            n.picture_count = n.picture_count + 1
+          }
+        }
+        2 { n.speaks = value != 0 }
+        3 { n.handle = value }
+        4 { n.sings = value != 0 }
+        5 { n.has_song = value != 0 }
+        else { }
+      }
+    }
+    r.at = wrap(at + min(long, 262144) * 4)
+  }
+}
+
+positional fn finish(own: &State, to: &Texts.Writer) {
+  skip_cues(&own)
+  if own.parts < own.lobby.canvas.part_count {
+    Recordings.tell(&own.tally, &to, own.parts, 0, "parts too many", own.lobby.canvas.part_count, own.parts)
+  }
+  if own.cues < own.lobby.cue_count {
+    Recordings.tell(
+      &own.tally,
+      &to,
+      90,
+      own.cues,
+      "sounds too many",
+      own.lobby.cue_count,
+      u32(u8(own.lobby.cues[own.cues % cues_most].what)),
+    )
+  }
+  own.parts = 0
+  own.cues = 0
+  own.lobby.cue_count = 0
+  own.lobby.canvas.part_count = 0
+}
+
+positional fn step(
+  rom: [u8],
+  things: [u8],
+  own: &State,
+  r: &Recordings.Reader,
+  to: &Texts.Writer,
+  kind: u32,
+  long: u32,
+) {
+  match kind {
+    14 { if own.is_there { check_cue(&own, &to, &r, long) } }
+    40 {
+      finish(&own, &to)
+      own.tally.tick_count = sat(own.tally.tick_count + 1)
+      own.lobby.time = Recordings.number(&r)
+      Lobbies.take_keys(&own.lobby, Lobbies.Keys(Recordings.next(&r)))
+      check(&own, &to, 0, 0, "dice", own.lobby.dice.word, Recordings.next(&r))
+      read_news(things, &own, r.at)
+      if own.is_over {
+        Recordings.tell(&own.tally, &to, 0, 0, "the screen is over too soon", 0, 0)
+        own.ends = true
+        return
+      }
+      Lobbies.begin_picture(&own.lobby)
+      let now = u32(u8(own.round.title.step)) % 18
+      if own.round.screen == .title { own.steps[now] = sat(own.steps[now] + 1) }
+      own.is_over = not Rounds.update(&own.lobby, &own.round, rom, &own.works)
+    }
+    41 {
+      // How thick the haze is.
+      if Recordings.next(&r) == 48 {
+        check(&own, &to, 0, 0, "haze begins", own.round.crawl.fog_from.bits, Recordings.next(&r))
+        check(&own, &to, 0, 1, "haze ends", own.round.crawl.fog_to.bits, Recordings.next(&r))
+      }
+    }
+    42 { check_part(rom, &own, &to, &r) }
+    43 { if not own.is_over { check_kept(rom, &own, &to, &r) } }
+    44 {
+      let which = Recordings.next(&r)
+      let told = Recordings.next(&r)
+      wrap(own.screens += 1)
+      check(&own, &to, 70, 0, "screen", u32(u8(own.round.screen)), which)
+      check(&own, &to, 70, 1, "what the screen is told", own.round.was_told, told)
+      // The last ones aren't ported yet.
+      if which > 10 { own.ends = true }
+    }
+    45 { for i in 0..12 { own.settings[i] = Recordings.next(&r) } }
+    else { }
+  }
+}
+
+tick {
+  if not ends {
+    let to = stack(Texts.Writer(to = &lines[used..]))
+    let r = stack(Recordings.Reader(from = things, at = at))
+    for _ in 0..400 {
+      let from = r.at
+      let long = Recordings.next(&r)
+      if long == 0 or u64(from) + u64(long) * 4 > length(things) {
+        ends = true
+        break
+      }
+      let kind = Recordings.next(&r)
+      step(rom, things, &state, &r, &to, kind, long)
+      if ends { break }
+      r.at = wrap(from + min(long, 262144) * 4)
+    }
+    at = r.at
+    if ends {
+      for i in 0..18 {
+        to.write_number(steps[i])
+        to.write(" ")
+      }
+      to.write("\n")
+      to.write_number(tally.tick_count)
+      to.write(" ticks, ")
+      to.write_number(tally.words_met)
+      to.write(" words, wrong: ")
+      to.write_number(tally.words_wrong)
+      to.write("\n")
+    }
+    used = u32(min(used + to.used, 262144))
+  }
+}
+
+world rehearsals {
+  rate 60
+  data rom
+  data things
+  data words
+  Rehearsals(rom = rom, things = things, words = words)
+  export lines = Rehearsals.lines
+  budget { cpu 256 MiB, gpu 1 MiB }
+}

@@ -2,7 +2,7 @@
 /// after each tick whatever its code was made for, a save that another code goes on from, a world that is what it was
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Worldmaking.Through]).
-raw module OneWorld
+module OneWorld
 import Apart
 import Arenas
 import Blueprints
@@ -341,8 +341,22 @@ export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8],
       else if Texts.starts_with(text = name, front = worlds_below)
       then plays(&m, &wrong, m.room.joined([home, "/", name]), m.room.joined([out, "/", Paths.name_of(name)]))
       else wrong.add(&m, ["`", name, "` is no part of `puckc states`\n"])
+  let are_marked = leaves_marked(&m, &wrong, home, name)
   let is_written = wrong.write_to(&m, wrong_file(&m, home, name))
-  return if is_good and is_written then 0 else CommandLine.failed
+  return if is_good and are_marked and is_written then 0 else CommandLine.failed
+}
+
+// Whether the part [name] marked each folder that it takes files away in. The next `puckc states` stops at one that it
+// did not, before it plays anything.
+positional fn leaves_marked(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], name: [u8]) -> bool {
+  let folders = stack(Lists.List(Shell.Path))
+  folders_of(&m, home, [Shell.Path(text = name)], &folders)
+  var are_marked = true
+  for one in folders.used() {
+    if not m.is_unmarked(one.text) { continue }
+    are_marked = wrong.add(&m, ["`", name, "` left ", one.text, " without `", Shell.made_file, "`\n"])
+  }
+  return are_marked
 }
 
 // Says what is well, or what cannot be known here.
@@ -466,7 +480,8 @@ tick {
 
 world afloat {
   rate 60
-  Sea()
+  depth = image Sea()
+  bind Depths = depth
   Boat()
   budget { cpu 32 KiB, gpu 1 MiB }
 }
@@ -554,7 +569,8 @@ tick { last = Sounding.read(n = last) }
 
 world sounding {
   rate 60
-  Deep()
+  depth = image Deep()
+  bind Sounding = depth
   Boat()
   budget { cpu 32 KiB, gpu 0 }
 }
@@ -640,10 +656,10 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 
 // ---- What of a source counts
 
-// A world with something of each that a name can stand for, two modules that have the same functions, and a raw one
+// A world with something of each that a name can stand for, two modules that have the same functions, and one
 // that only a constant runs.
 const walk = """
-raw module Cast
+module Cast
 export fn reach() -> u32 { return 40 }
 module Walk
 import Cast
@@ -790,7 +806,7 @@ const edits: [Edit] = [
   ),
   Edit(what = "a number one greater", leaves = .nothing, was = "+ 16", now = "+ 17"),
   Edit(
-    what = "a number of a raw module that only a constant runs",
+    what = "a number of a module that only a constant runs",
     leaves = .nothing,
     was = "return 40",
     now = "return 41",
@@ -1422,9 +1438,7 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return Text() }
-  // Each system lists a folder in its own order. The last file with a tick is edited, so its world has to tick at the edit:
-  // [reaches] says if it does not.
-  m.sort_paths(&files.used())
+  // The last file with a tick is edited, so its world has to tick at the edit: [reaches] says if it does not.
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
@@ -1569,6 +1583,7 @@ positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8
   let folder = m.room.joined([out, "/worlds/", edited])
   let path = m.room.joined([folder, source])
   let own = m.room.joined([out, "/undone"])
+  if not m.clear(m.room.joined([own, "/run"])) { return false }
   Shell.make_folders(path)
   if not m.write(path, text, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let fresh = run(&m, folder, own, forms[0], ticks, ["--fresh"])

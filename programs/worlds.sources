@@ -1,0 +1,10 @@
+tests/datagramtrials/echo
+tests/edits
+tests/instants
+tests/pagevisits
+tests/rows/crowd.puck
+tests/rows/full.puck
+tests/rows/guests.puck
+tests/rows/rooms.puck
+tests/shadertrials
+src/std

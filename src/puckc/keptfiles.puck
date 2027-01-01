@@ -4,7 +4,7 @@
 ///     files.begin_round()
 ///     let at = files.number(path)
 ///     files.look(&m, [at])
-raw module KeptFiles
+module KeptFiles
 import Commands
 import Crews
 import Files
@@ -52,13 +52,15 @@ export fn begin_round(s: &Store) {
   s.read = 0
 }
 
-/// The [Files.File] at an address that is not 0.
-export positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
+/// Keep the file at [at] alive while the view is in use. Zero is no file.
+export positional unsafe fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-/// The text that the [Files.File] at the address [at] was read from.
-export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else tree_at(at)[0].tree.tokens.source }
+/// Keep the file alive until the text is no longer in use. Zero gives empty text.
+export positional unsafe fn text_at(at: u64) -> [u8] {
+  return if at == 0 then "" else tree_at(at)[0].tree.tokens.source
+}
 
 /// The number of the file at [path], from the root on, in [Store.files].
 export positional fn number(s: &Store, path: [u8]) -> u32 {
@@ -90,7 +92,7 @@ const most_tries: u32 = 4
 // A source has fewer bytes ([Files]).
 const most_bytes: u64 = 1 << 27
 
-fn look_one(given: ptr) -> u32 {
+unsafe fn look_one(given: ptr) -> u32 {
   let l = &view_from_pointer(&[Look], given, 1)[0]
   l.now = Shell.version(l.path)
   for _ in 0..most_tries {
@@ -125,15 +127,15 @@ export positional fn look(s: &Store, m: &Shell.Shell, all: [u32]) {
     m.room.push(&looks, Look(at = at, path = one.path, was = one.version))
   }
   let given = stack(Lists.List(u64))
-  for k in 0..looks.count { if let one = &looks.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(look_one), given.used())
+  for k in 0..looks.count { if let one = &looks.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
+  unsafe { Crews.run(Commands.crew(&m), address(look_one), given.used()) }
   for l in looks.used() {
     let one = &s.files.used()[l.at] else { break }
     if l.now == l.was { continue }
-    if one.memory != 0 { Os.release(at = ptr(one.memory)) }
+    if one.memory != 0 { unsafe { Os.release(at = ptr(one.memory)) } }
     one.version = l.now
     one.memory = l.memory
-    one.text = if l.memory == 0 then "" else view_from_pointer([u8], ptr(l.memory), l.bytes)
+    unsafe { one.text = if l.memory == 0 then "" else view_from_pointer([u8], ptr(l.memory), l.bytes) }
     sat(s.read += 1)
   }
 }
@@ -189,8 +191,6 @@ positional fn look_into(s: &Store, m: &Shell.Shell, at: u32) -> bool {
     let files = stack(Lists.List(Shell.Path))
     let folders = stack(Lists.List(Shell.Path))
     if not m.list(was.path, false, &files) or not m.list(was.path, true, &folders) { return false }
-    m.sort_paths(&files.used())
-    m.sort_paths(&folders.used())
     let own = stack(Lists.List(u32))
     let under = stack(Lists.List(u32))
     for one in files.used() {

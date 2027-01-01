@@ -3,9 +3,8 @@
 /// new count, or one that was written over while it was read. A count that comes too early shows at once among the
 /// events, and among the samples in some runs only, as these are written faster than another thread hears of them. The
 /// samples are taken by turns as a node plays them, where they come through a filter, and as it hands them on
-/// ([SoundLinks]), where each has to be the very one. The module is `raw` because the rings lie in memory that threads
-/// share.
-raw module RingTrials
+/// ([SoundLinks]), where each has to be the very one.
+module RingTrials
 import Crews
 import Devices
 import Os
@@ -34,13 +33,15 @@ const between_clocks: u64 = 1024
 export fn begin(t: &Trial, sound: bool, milliseconds: u32) -> bool {
   t.events.open(Os.timer().nanoseconds)
   t.link.begin(now = link_time)
-  return Crews.begin(
-    crew = &t.crew,
-    size = 2,
-    shared = address(t),
-    work = if sound then address(hear) else address(play),
-    milliseconds = milliseconds,
-  )
+  return unsafe {
+    Crews.begin(
+      crew = &t.crew,
+      size = 2,
+      shared = address(t),
+      work = if sound then address(hear) else address(play),
+      milliseconds = milliseconds,
+    )
+  }
 }
 
 /// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.
@@ -54,7 +55,7 @@ export fn end(t: &Trial, all: &Counts) -> [u8] {
 
 // ---- Events
 
-fn play(given: ptr) -> u32 {
+unsafe fn play(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
   let mine = &t.counts[seat.place % 2]
@@ -117,7 +118,7 @@ const looks_each_way: u32 = 256
 // The clock of [SoundLinks] stands still here, so nobody counts as gone.
 const link_time: Timers.Reading = Timers.Reading(nanoseconds = 1)
 
-fn hear(given: ptr) -> u32 {
+unsafe fn hear(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
   let mine = &t.counts[seat.place % 2]

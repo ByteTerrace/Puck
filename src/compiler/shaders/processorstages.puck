@@ -531,8 +531,8 @@ positional fn row_of(
 }
 
 // Keeps of [m] what the stage [symbol] reaches, and the functions of the library that a `shade` step can come to stand
-// for.
-positional fn keep_reached(c: &Edited.Code, m: &Pir.Module, symbol: u32) {
+// for. Returns `false` if there is no memory.
+positional fn keep_reached(c: &Edited.Code, m: &Pir.Module, symbol: u32) -> bool {
   let roots = stack(Lists.List(u32))
   c.room.push(&roots, symbol)
   for name in functions {
@@ -543,7 +543,7 @@ positional fn keep_reached(c: &Edited.Code, m: &Pir.Module, symbol: u32) {
     let one = Pir.find(of = &m, name = whole.written() else "") else 0
     if one != 0 and Pir.function(of = &m, symbol = one) != none { c.room.push(&roots, one) }
   }
-  Merged.keep(&c, &m, roots.used(), false)
+  return Merged.keep(&c, &m, roots.used(), false)
 }
 
 // Says of each symbol of [m] whether it is a function that gets the frame: one that only a shader runs and that is no
@@ -608,7 +608,8 @@ export positional fn run(
     told.write(" is no stage of a pass.")
     return false
   }
-  keep_reached(&c, &m, symbol)
+  // Ahead of the work, which would find fault with functions that the stage does not reach.
+  if not keep_reached(&c, &m, symbol) { return false }
   let w = stack(Work)
   if stage.stage == .fragment { w.outputs = outputs }
   let is_card = card_functions(&c, &m)
@@ -636,8 +637,7 @@ export positional fn run(
   }
   if c.is_short() { return false }
   m.functions = own
-  Merged.keep(&c, &m, stack([symbol]), false)
-  return not c.is_short()
+  return Merged.keep(&c, &m, stack([symbol]), false)
 }
 
 // ---- The trial

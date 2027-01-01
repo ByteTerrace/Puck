@@ -1,7 +1,7 @@
 /// Works out single steps of intermediate code whose operands or result are numbers of 32 bits with a floating point,
 /// as the processor does. What such a step gives is not the same on every machine, so nothing but the interpreter asks:
 /// the rest stands in `Evaluator`.
-raw module Floats
+module Floats
 import Evaluator
 import Integers
 import Kinds
@@ -26,12 +26,12 @@ struct Real { value: float32 }
 
 positional fn real(bits: u128) -> float32 {
   let word = stack(Word(bits = wrap(u32(bits))))
-  return Real(address(word)).value
+  return unsafe { Real(address(word)).value }
 }
 
 positional fn bits(value: float32) -> u32 {
   let real = stack(Real(value = value))
-  return Word(address(real)).bits
+  return unsafe { Word(address(real)).bits }
 }
 
 // 2 to the power [n].

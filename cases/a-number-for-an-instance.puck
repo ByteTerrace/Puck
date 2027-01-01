@@ -1,0 +1,16 @@
+// puckc check --unreached prints "4 declarations, 0 unreached"
+// The first number is of the instance's module, the second of one with no instance.
+module Rates
+export const extra: u32 = 1
+
+module Clock
+export const pace: u32 = 60
+input rate: u32 in 1..=100
+state { elapsed: u32 = 0 }
+tick { wrap(elapsed += rate) }
+
+world clock {
+  rate 60
+  Clock(rate = Clock.pace + Rates.extra)
+  budget { cpu 64 KiB, gpu 0 }
+}

@@ -1,0 +1,209 @@
+/// Lets the menus be heard: it has the sound do what a screen asks for, and tells the screen what has become of that.
+/// The original does this all over its menus.
+module Overtures
+import Banks
+import Bays
+import Cartridges
+import Crawls
+import Emitters
+import Frames
+import Halls
+import Instruments
+import Lobbies
+import Mixers
+import Radios
+import Rounds
+import Singles
+import Songs
+import Speeches
+import Studios
+import Unzips
+
+const modes_at: u32 = 0x800BE6C0              // Of each screen, how large its picture is and how it sounds.
+const mode_size: u32 = 26
+const rings_most: u32 = 256
+const nobody = Instruments.no_note
+
+export struct Overture without == {
+  song: u32 = nobody                          // The song of this screen.
+  rings: [u32; rings_most]                    // The effects that were started last, by their numbers,
+  last: u32 = nobody                          // and the last one of all.
+  has_song: bool = false                      // What was to be read is there.
+  has_ear: bool = false
+  before: Frames.Point
+}
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n50: Singles.Single = Singles.of("50")
+const n200: Singles.Single = Singles.of("200")
+
+/// Gets the sound ready for a screen. Each has as many voices as it needs, and some sound finer than others. False if
+/// something isn't there.
+export positional fn begin(o: &Overture, h: &Halls.Hall, desk: &Unzips.Desk, rom: [u8], screen: Rounds.Screen) -> bool {
+  let at = Cartridges.menu_table_at(modes_at + u32(u8(screen)) * mode_size)
+  let voices = Cartridges.byte_at(rom, wrap(at + 8))
+  var is_good = Studios.begin(
+    &h.studio,
+    &desk,
+    rom,
+    Studios.Size(
+      voices = if voices == 0 then 16 else voices,
+      music = Cartridges.byte_at(rom, wrap(at + 9)),
+      effects = Cartridges.byte_at(rom, wrap(at + 10)),
+      rate = Mixers.rate_of(clamp(Cartridges.half_at(rom, wrap(at + 12)), 8000, 48000)),
+    ),
+  )
+  is_good = Speeches.begin(&h.speaker, rom) and is_good
+  Radios.begin(&h.radio, 127)
+  o.song = nobody
+  o.last = nobody
+  for i in 0..rings_most { o.rings[i] = nobody }
+  o.has_song = true
+  o.has_ear = false
+  h.used = Mixers.block
+  return is_good
+}
+/// Tells the screen what it wants to know before it goes on.
+export positional fn tell(o: Overture, h: Halls.Hall, l: &Lobbies.Lobby) {
+  l.news.speaks = Radios.is_said(h.radio, h.speaker, l.speaker.handle)
+  l.news.sings = Songs.is_there(h.studio.songs, Songs.now(h.studio.songs, o.song))
+  l.news.has_song = o.has_song
+  l.news.handle = (u32(h.radio.next) + 1) % Radios.slots + 1
+}
+
+positional fn single_of(bits: u32) -> Singles.Single { return Singles.Single(bits = bits) }
+positional fn point_of(n: &[u32; 14], at: u32 in 0..=11) -> Frames.Point {
+  return Frames.Point(x = single_of(n[at]), y = single_of(n[at + 1]), z = single_of(n[at + 2]))
+}
+/// Does what the screen has asked for.
+export positional fn hear(o: &Overture, h: &Halls.Hall, desk: &Unzips.Desk, rom: [u8], l: &Lobbies.Lobby) {
+  let t = &h.studio
+  for i in 0..l.cue_count {
+    let c = &l.cues[i]
+    let n = &c.n
+    let place = n[0] % Emitters.most
+    match c.what {
+      group { let _ = Banks.push(&t.bank, n[0]) }
+      ungroup { Banks.pop(&t.bank) }
+      song {
+        let _ = Banks.load_song(&t.bank, &desk, rom, n[1])
+        o.song = Songs.play(&t.songs, &t.band, t.bank, n[0], n[1], Songs.Opening())
+      }
+      other_song {
+        let _ = Banks.load_song(&t.bank, &desk, rom, n[1])
+        o.song = Songs.cross(
+          &t.songs,
+          &t.band,
+          t.bank,
+          &t.board,
+          Songs.Crossing(from = o.song, out_time = 5000, in_time = 1500, group = n[0], song = n[1], loud = 0x7A),
+        )
+      }
+      end_song { Songs.stop(&t.songs, &t.band, &t.board, o.song) }
+      song_volume {
+        Songs.fade(&t.songs, &t.band, n[0] & 255, n[1] & 0xFFFF, o.song, if n[3] == 1 then .stop else .nothing)
+      }
+      effect {
+        o.last = Instruments.start_effect(&t.band, t.bank, &t.board, n[0], n[1] & 255, n[2] & 255)
+        o.rings[n[0] % rings_most] = o.last
+      }
+      end_effect { if o.rings[n[0] % rings_most] != nobody { Instruments.let_go(&t.band, o.rings[n[0] % rings_most]) } }
+      bend {
+        let own = if n[0] == Lobbies.last_effect then o.last else Emitters.sound_of(t.space, place)
+        if own != nobody { Instruments.set_bend(&t.band, own, n[1]) }
+      }
+      volume { Instruments.fade(&t.band, n[0] & 255, n[1] & 0xFFFF, n[2], .nothing, 0) }
+      all_volume {
+        if n[2] != 0 { Instruments.fade(&t.band, n[0] & 255, n[1] & 0xFFFF, Instruments.music_part, .nothing, 0) }
+        if n[3] != 0 { Instruments.fade(&t.band, n[0] & 255, n[1] & 0xFFFF, Instruments.effects_part, .nothing, 0) }
+      }
+      silence { Studios.silence(&t) }
+      one_ear { t.band.is_mono = n[0] != 0 }
+      speak { let _ = Radios.say(&h.radio, &h.speaker, rom, n[0], n[1] & 255) }
+      speech_scale { Radios.set_scale(&h.radio, &h.speaker, &t.board, single_of(n[0])) }
+      speech_volume { Radios.set_own(&h.radio, &h.speaker, &t.board, n[0] & 255) }
+      end_speech { Radios.stop(&h.radio, &h.speaker, n[0]) }
+      begin_place {
+        if Emitters.is_there(t.space, place) { Emitters.remove(&t.space, &t.band, place) }
+        Emitters.add(
+          &t.space,
+          place,
+          Emitters.Order(
+            at = point_of(&n, 1),
+            goes = point_of(&n, 4),
+            reach = single_of(n[7]),
+            bow = single_of(n[8]),
+            flags = n[9],
+            effect = n[10],
+            group = n[11],
+            loudest = n[12],
+            softest = n[13],
+          ),
+        )
+      }
+      end_place { if Emitters.is_there(t.space, place) { Emitters.remove(&t.space, &t.band, place) } }
+      move_place {
+        if Emitters.is_there(t.space, place) { Emitters.move(&t.space, place, point_of(&n, 1), point_of(&n, 4), n[7]) }
+      }
+      echo {
+        match n[0] {
+          0 { Mixers.end_echo(&t.board) }
+          1 { Mixers.begin_echo(&t.board, 160, 160, 120, 50) }
+          else { Mixers.begin_echo(&t.board, 160, 155, 120, 65) }
+        }
+      }
+    }
+  }
+}
+// Where one hears from in this screen.
+positional fn listen(o: &Overture, h: &Halls.Hall, r: Rounds.Round, by: Singles.Single) {
+  match r.screen {
+    hangar { move_ear(&o, &h, r.bay.ears, n200, false, by) }
+    story { move_ear(&o, &h, r.crawl.ears, n50, true, by) }
+    else { }
+  }
+}
+positional fn move_ear(
+  o: &Overture,
+  h: &Halls.Hall,
+  ears: Frames.Frame,
+  fast: Singles.Single,
+  moves: bool,
+  by: Singles.Single,
+) {
+  let at = Frames.Point(x = ears.m[9], y = ears.m[10], z = ears.m[11])
+  let ahead = Frames.Point(x = ears.m[2], y = ears.m[5], z = ears.m[8])
+  let up = Frames.Point(x = ears.m[1].negated(), y = ears.m[4].negated(), z = ears.m[7].negated())
+  if not o.has_ear {
+    o.has_ear = true
+    o.before = at
+    Emitters.listen(
+      &h.studio.space,
+      0,
+      Emitters.Ear(at = at, goes = ahead, ahead = ahead, up = up, loud = 127),
+      n2,
+      n2,
+      fast,
+      false,
+    )
+  }
+  // The hangar takes the way that one looks for the one that one goes.
+  let goes = if moves
+      then Frames.Point(
+        x = at.x.minus(o.before.x).over(by),
+        y = at.y.minus(o.before.y).over(by),
+        z = at.z.minus(o.before.z).over(by),
+      )
+      else ahead
+  o.before = at
+  Emitters.move_listener(&h.studio.space, 0, Emitters.Ear(at = at, goes = goes, ahead = ahead, up = up, loud = 127))
+}
+/// Goes on by a 60th of a second. [moved] is how long the picture has gone on for since the last time, or 0 if it
+/// hasn't.
+export positional fn advance(o: &Overture, h: &Halls.Hall, rom: [u8], r: Rounds.Round, moved: Singles.Single) {
+  if moved.above(Singles.zero) { listen(&o, &h, r, moved) }
+  Speeches.advance(&h.speaker, &h.studio, rom)
+  Emitters.advance(&h.studio.space, &h.studio.band, h.studio.bank, &h.studio.board)
+  Mixers.note_places(&h.studio.board)
+}

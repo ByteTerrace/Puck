@@ -7,7 +7,7 @@
 /// a name that leads nowhere can hang on whether there is a module of that name, and on nothing in it.
 ///
 /// It costs one walk over the tokens of the source and one over its tree.
-raw module SourceFacts
+module SourceFacts
 import Arenas
 import CacheDigests
 import Files
@@ -45,6 +45,7 @@ export struct Facts {
   code: [u8] = ""          /// The digest of its code without comments, blanks and tests but for lines with `=>`,
   heads: [u8] = ""         /// and of that without the bodies of its functions.
   tokens: [u8] = ""        /// The digest of all of it but the comments and the blanks.
+  configures: bool = false  /// Whether this file can change the meaning of names in other files.
   has_mistakes: bool = false  /// Whether it could not be read whole, which whoever adds it is told.
 }
 
@@ -89,7 +90,7 @@ positional fn test_at(tree: &Grammar.Tree, at: u32) -> u32? {
 
 /// The facts of the [Files.File] at the address [at], in memory of [room].
 export positional fn of_file(at: u64, room: &Supplies.Supply) -> Facts {
-  let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+  let file = unsafe { &view_from_pointer(&[Files.File], ptr(at), 1)[0] }
   return of_tree(&file.tree, length(file.mistakes) != 0, &room)
 }
 
@@ -99,9 +100,11 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
   // What a token stands in: 0 for the code of a head, 1 for the body of a function, 2 for a test.
   let sorts: &[u8] = room.zeros(count)
   let pages = stack(Lists.List(Page))
+  var configures = false
   for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
     let kind = tree.kind(id)
     let whole = tree.node(id)
+    if kind == .Binding or kind == .Target { configures = true }
     if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
       let implements = if tree.own_name(id, 2) == "implements" then tree.own_name(id, 3) else ""
       room.push(
@@ -196,6 +199,7 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     code = of_code,
     tokens = CacheDigests.digest(&room, all),
     heads = CacheDigests.digest(&room, heads.used()),
+    configures = configures,
     has_mistakes = is_cut,
   )
 }
@@ -232,6 +236,7 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
   facts.code = p.digest(facts.code)
   facts.heads = p.digest(facts.heads)
   facts.tokens = p.digest(facts.tokens)
+  facts.configures = p.flag(facts.configures)
   facts.has_mistakes = p.flag(facts.has_mistakes)
 }
 
@@ -243,7 +248,7 @@ positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
 
 const text_of_example: [u8] = """
 /// It leads to [Linked.there].
-raw module Named implements Faces
+module Named implements Faces
 import Near
 const page: [u8] = file("page.txt")
 fn own(a: Types.One) -> u32 { return Far.far(a) }

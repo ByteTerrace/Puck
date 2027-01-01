@@ -1,0 +1,303 @@
+/// What a film between two levels looks like: whoever is in it, with the lights and flames of their crafts, and the
+/// signs of the makers behind them. The original has this in `cutscenes.c`.
+module FilmPictures
+import Backdrops
+import Battles
+import Cartridges
+import Beacons
+import Casts
+import CraftFlights
+import Crafts
+import Dials
+import Displays
+import Films
+import Frames
+import Letters
+import ModelFiles
+import Pilots
+import Rosters
+import Scenes
+import Seats
+import Shines
+import Singles
+import Stages
+import Waves
+
+const zero = Singles.zero
+const one = Singles.one
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+const makes: u32 = 9
+const flame_most = Displays.flame_most
+
+/// A picture that stands behind everybody, counted from the middle of 400 by 448 points.
+export struct Sign without == {
+  is_shown: bool = false
+  x: Singles.Single
+  y: Singles.Single
+  wide: Singles.Single                        // How many points one of its own takes.
+  high: Singles.Single
+  clear: u32 = 255
+}
+export const signs_most: u32 = 3
+export struct Reel without == {
+  pictures: [Backdrops.Backdrop; signs_most]
+  signs: [Sign; signs_most]
+  flames: [[[Frames.Point; flame_most]; 2]; makes]   // How the flames of each craft are made.
+  cockpit: u16 = Rosters.nothing
+  tint: u32 = 0xFFFFFF                        // The colour of the medal, red in the lowest byte.
+}
+
+// Which craft of a level one of a film is.
+positional fn make_of(c: Casts.Craft) -> CraftFlights.Make? {
+  return match c {
+    xwing { .xwing }
+    ywing { .ywing }
+    awing { .awing }
+    vwing { .vwing }
+    speeder { .speeder }
+    falcon { .falcon }
+    naboo { .naboo }
+    t16 { .t16 }
+    else { none }
+  }
+}
+
+/// Reads what a film that has begun is drawn with. False if something is missing.
+export positional fn begin(
+  rom: [u8],
+  r: &Reel,
+  d: &Displays.Display,
+  f: &Films.Film,
+  b: &Battles.Battle,
+  w: &Rosters.Works,
+  dials: &Dials.Dials,
+  letters: Letters.Set,
+) -> bool {
+  let s = &b.stage
+  for i in 0..signs_most {
+    r.pictures[i] = Backdrops.Backdrop()
+    r.signs[i].is_shown = false
+  }
+  if f.kind == .special and f.level == 19 {
+    r.pictures[0] = Backdrops.read(rom, "nin", false, &w)
+    r.pictures[1] = Backdrops.read(rom, "f5", false, &w)
+    r.pictures[2] = Backdrops.read(rom, "factor", true, &w)
+  }
+  if Films.is_for_medals(f) { r.pictures[0] = Backdrops.read(rom, "big_cor", false, &w) }
+  if Films.is_for_medals(f) and f.medal != .nothing {
+    let at = Cartridges.film_table_at(tints_at + (u32(u8(f.medal)) - 1) * 12)
+    r.tint = 0
+    for k in 0..3u32 {
+      let part = Cartridges.single_at(rom, wrap(at + k * 4)).times(n255).over(n1_7)
+      r.tint = r.tint | (u32(part.cut() & 255) << (k * 8))
+    }
+  }
+  // One sees two of the levels out of a cockpit.
+  r.cockpit = Rosters.nothing
+  var is_good = true
+  if (f.level == 4 and f.kind == .after) or (f.level == 7 and f.kind == .before) {
+    let finish = stack(Rosters.usual_finish())
+    finish.rules = finish.rules | .clear_air
+    is_good = Rosters.read_pair(rom, "frontend/cut_ywng/cut_ywng", finish, &w, &s.library)
+    r.cockpit = Rosters.find(s.library, "cut_ywng")
+  }
+  is_good = Displays.begin(rom, &d, &b, &w, &dials, letters) and is_good
+  for i in 0..f.cast.count {
+    let m = &f.cast.all[i]
+    if not m.is_model or m.model >= Rosters.models_most { continue }
+    Beacons.begin_cast(&d.beacons, i, m.lamps)
+    if m.marks & .flames == .none { continue }
+    Displays.put_in_glass(&w.scene, s.library.models[min(m.model, Rosters.models_most - 1)], d.mirror[0])
+    let make = make_of(m.craft) else { continue }
+    for k in 0..2 {
+      let mesh = m.flames[k].mesh
+      if mesh >= Scenes.meshes_most { continue }
+      for n in 0..flame_most { r.flames[u8(make)][k][n] = w.scene.points[w.scene.meshes[mesh].points + n] else nowhere }
+    }
+  }
+  return is_good
+}
+
+/// Lets what only the picture has go on by a tick of the film.
+export positional fn go_on(r: &Reel, d: &Displays.Display, f: &Films.Film, time: Singles.Single) {
+  for i in 0..f.cast.count {
+    let m = &f.cast.all[i]
+    if m.is_seen and m.marks & .plain == .none { Beacons.blink_cast(&d.beacons, i, time) }
+  }
+  lay_signs(&r, f)
+}
+
+// ---- The signs
+
+const n400: Singles.Single = Singles.of("400")
+const n480: Singles.Single = Singles.of("480")
+const n240: Singles.Single = Singles.of("240")
+const half: Singles.Single = Singles.of("0.5")
+positional fn lay(r: &Reel, n: u32 in 0..signs_most, wide: [u8], high: [u8], more_x: [u8], more_y: [u8], is: bool) {
+  let g = &r.signs[n]
+  let p = r.pictures[n]
+  g.is_shown = is and p.material != Scenes.nothing
+  g.wide = n400.times(Singles.of(wide)).over(n240)
+  g.high = n480.times(Singles.of(high)).over(n240)
+  g.x = g.wide.times(Singles.whole(i32(min(p.wide, 1024))).times(half).negated()).plus(Singles.of(more_x))
+  g.y = g.high.times(Singles.whole(i32(min(p.high, 1024))).times(half).negated()).plus(Singles.of(more_y))
+  g.clear = 255
+}
+positional fn lay_signs(r: &Reel, f: Films.Film) {
+  let n = f.picture
+  if f.kind == .special and f.level == 19 {
+    lay(&r, 0, "0.28", "0.37", "0", "0", n < 0x5F)
+    lay(&r, 1, "0.38", "0.47", "0", "0", n > 0x3E3)
+    lay(&r, 2, "0.34", "0.48", "0", "5", n > 0x3E3)
+  }
+  if Films.is_for_medals(f) {
+    lay(&r, 0, "0.8", "1", "5", "5", n < (if f.medal == .nothing then 0x1A4 else 0xC8))
+    r.signs[0].clear = Films.sign_clear(f)
+  }
+}
+
+// ---- Whoever is in it
+
+positional fn put_member(
+  r: Reel,
+  d: &Displays.Display,
+  s: &Scenes.Scene,
+  stage: &Stages.Stage,
+  f: &Films.Film,
+  i: u32 in 0..Casts.members_most,
+) {
+  let m = &f.cast.all[i]
+  let n = min(m.model, Rosters.models_most - 1)
+  let model = &stage.library.models[n]
+  let eye = Stages.eye_at(stage)
+  if m.marks & .flames != .none {
+    if let mesh = Seats.tagged(model, "wnd_a") { Shines.map_canopy(&s, mesh, m.world, eye) }
+    if m.craft == .naboo {
+      if let mesh = Seats.tagged(model, "crm_a") { Shines.map_chrome(&s, mesh, m.world, eye) }
+      if let mesh = Seats.tagged(model, "crm_b") { Shines.map_chrome(&s, mesh, m.world, eye) }
+    }
+    if let make = make_of(m.craft) {
+      let reach = Shines.flame_at(
+        pace,
+        Singles.of(Displays.least_speeds[u8(make)]),
+        Singles.of(Displays.greatest_speeds[u8(make)]),
+      )
+      let which: u32 = if stage.ticks & 1 != 0 then 0 else 1
+      let flame = m.flames[which]
+      if flame.mesh < Scenes.meshes_most {
+        let count = min(flame.count, flame_most)
+        if let points = &s.points[s.meshes[flame.mesh].points..][0..count] {
+          Shines.flicker(&points, r.flames[u8(make)][which][0..count], reach, &d.dice)
+        }
+      }
+    }
+  }
+  let _ = Crafts.put_at(&s, &d.used, m.look, model, m.world)
+  if m.marks & .plain != .none { return }
+  let list = stack([Beacons.Beacon; Beacons.beacons_most])
+  let count = Beacons.list(d.beacons, stage.library, m.model, &list)
+  for k in 0..count {
+    let b = list[k]
+    if not Displays.put_flare(&d, &s, stage, b, d.beacons.cast[i][b.kind], Casts.mounted(f.cast, stage, i, b.mount)) {
+      return
+    }
+  }
+}
+const tints_at: u32 = 0x800A06A0
+const n255: Singles.Single = Singles.of("255")
+const n1_7: Singles.Single = Singles.of("1.7")
+const n30: Singles.Single = Singles.of("30")
+const n180: Singles.Single = Singles.of("180")
+const n50: Singles.Single = Singles.of("50")
+const n10: Singles.Single = Singles.of("10")
+const pi: Singles.Single = Singles.of("3.1415927")
+const n0_9: Singles.Single = Singles.of("0.9")
+// An angle that goes round and round.
+positional fn angle_of(time: Singles.Single, speed: [u8]) -> Singles.Single {
+  return time.times(n30).times(Singles.of(speed)).times(pi).over(n180)
+}
+// The medal, in its colour, and with the light of something that goes around it.
+positional fn put_medal(
+  r: Reel,
+  d: &Displays.Display,
+  s: &Scenes.Scene,
+  stage: Stages.Stage,
+  f: &Films.Film,
+  i: u32 in 0..Casts.members_most,
+) {
+  let m = &f.cast.all[i]
+  let tint = r.tint | (Films.medal_clear(f) << 24)
+  let mesh = Displays.add_tinted(&d, &s, stage.library, m.model, tint, Scenes.nothing, 0xFFFFFFFF, 0, m.world) else {
+    return
+  }
+  let now = stage.clock
+  Shines.map_medal(
+    &s,
+    mesh,
+    m.world,
+    Frames.Point(
+      x = Waves.cosine(angle_of(now, "1.1")).times(n50),
+      y = Waves.sine(angle_of(now, "1.2")).times(n50),
+      z = Waves.sine(angle_of(now, "1.3")).times(n10),
+    ),
+    n0_9,
+  )
+}
+// How fast all crafts of a film go, for their flames.
+const pace: Singles.Single = Singles.of("6")
+
+const tenth: Singles.Single = Singles.of("0.1")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n4: Singles.Single = Singles.of("4")
+const n2: Singles.Single = Singles.of("2")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n0_09: Singles.Single = Singles.of("0.089999996")
+const n0_49: Singles.Single = Singles.of("0.49")
+// The cockpit that one looks out of sways a little.
+positional fn put_cockpit(r: Reel, d: &Displays.Display, s: &Scenes.Scene, stage: Stages.Stage, f: &Films.Film) {
+  if not f.shows_cockpit or r.cockpit >= Rosters.models_most { return }
+  let m = stack(Frames.Frame)
+  Frames.set_scale(&m, tenth, tenth, tenth)
+  Frames.turn_by(&m, .z, Waves.sine(stage.clock.times(n1_2)).times(n4))
+  Frames.turn_by(&m, .x, Waves.sine(stage.clock.times(n2)).times(n1_5))
+  Crafts.move_by(&m, Frames.Point(x = zero, y = n0_09, z = n0_49))
+  let by = stack(Frames.Frame)
+  Frames.set_quat(&by, f.turn)
+  Frames.product(by, m, &m)
+  Crafts.move_by(&m, Stages.eye_at(stage))
+  put_model(&d, &s, stage.library, r.cockpit, m)
+}
+positional fn put_model(d: &Displays.Display, s: &Scenes.Scene, l: Rosters.Library, model: u16, at: Frames.Frame) {
+  if model >= Rosters.models_most { return }
+  let c = stack(Crafts.Craft)
+  Crafts.begin(&c, l.models[model])
+  let _ = Crafts.put_at(&s, &d.used, c, l.models[model], at)
+}
+
+/// Puts all that the last tick of a film has drawn into the scene.
+export positional fn put(
+  r: Reel,
+  d: &Displays.Display,
+  s: &Scenes.Scene,
+  f: &Films.Film,
+  b: &Battles.Battle,
+  pad: Pilots.Pad,
+  dials: Dials.Dials,
+) {
+  let stage = &b.stage
+  Displays.begin_picture(&d, &s, b)
+  for i in 0..f.cast.count {
+    let m = &f.cast.all[i]
+    if m.marks & .shade != .none and m.shade.shown_at == stage.ticks { Displays.put_shadow(&d, &s, m.shade, false) }
+    if m.is_model and m.is_seen and m.craft == .medal and f.medal != .nothing {
+      put_medal(r, &d, &s, stage, &f, i)
+    } else if m.is_model and m.is_seen {
+      put_member(r, &d, &s, &stage, &f, i)
+    }
+  }
+  for i in 0..Films.pieces_most {
+    if f.pieces[i].is_shown { put_model(&d, &s, stage.library, f.pieces[i].model, f.pieces[i].on) }
+  }
+  put_cockpit(r, &d, &s, stage, &f)
+  Displays.put_level(&d, &s, &b, pad, dials)
+}

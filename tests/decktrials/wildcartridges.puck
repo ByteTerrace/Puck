@@ -4,7 +4,7 @@ module WildCartridges
 import DeckProcessors
 
 /// Bytes of the largest one.
-export const most: u32 = 16 + (1 << 17) + (1 << 15)
+export const most: u32 = 16 + (1 << 19) + (1 << 15)
 
 /// A row of numbers that look like chance.
 export struct Chance { state: u64 }
@@ -39,22 +39,175 @@ positional fn address(c: &Chance) -> u16 {
   }
 }
 
+/// What is added to a seed for a cartridge with a latch: this for a UxROM, twice this for a CNROM, three times for an
+/// AxROM, and four times for an MMC1 with more of everything. Five times this stands for programs of little loops, and
+/// six times for such as ask how far the picture is and change it on the way. Smaller seeds have the other boards.
+export const latched: u64 = 1 << 32
+const serial: u32 = 4
+const loops: u32 = 5
+const watchers: u32 = 6
+
+// Writes what a program of little loops consists of, and returns how many bytes that takes: a few instructions that change
+// little, and a branch or a jump back to the first.
+positional fn write_loop(c: &Chance, to: &[u8; 22]) -> u32 in 0..=22 {
+  var at: u32 in 0..=22 = 0
+  for _ in 0..1 + below(&c, 4) {
+    let opcode = u8(next(&c) & 0xFF)
+    let size: u32 = match DeckProcessors.mode_of(opcode) {
+      implied, accumulator { 1 }
+      immediate, zero_page, zero_page_x, zero_page_y, indirect_x, indirect_y { 2 }
+      absolute, absolute_x, absolute_y { 3 }
+      else { 0 }
+    }
+    if size == 0 or DeckProcessors.operations[opcode] == .jam { continue }
+    if DeckProcessors.operations[opcode] == .jmp { continue }
+    let place = address(&c)
+    for i in 0..size {
+      to[at] = if i == 0 then opcode else if i == 1 then u8(place & 0x0F) else u8((place >> 8) & 0xFF)
+      at = min(at + 1, 22)
+    }
+  }
+  // Something that changes a byte and leaves no trace of it in the processor. Such a loop is no waiting.
+  let change = u8(next(&c) & 0xFF)
+  let mode = DeckProcessors.mode_of(change)
+  if (change >= 0xC0 or change < 0x80) and change & 7 >= 6 and (mode == .zero_page or mode == .absolute) and at <= 8 {
+    at = 0
+    let place = address(&c)
+    let code: [u8] = [change, u8(place & 0x3F), u8((place >> 8) & 7), 0xA9, u8(next(&c) & 0xFF), 0x18]
+    for i in 0..length(code) {
+      if i == 2 and mode == .zero_page { continue }
+      to[at] = code[i]
+      at = min(at + 1, 22)
+    }
+  }
+  if at + 2 > 22 { return at }
+  to[at] = u8(0x10 | (below(&c, 8) << 5))
+  to[at + 1] = u8((254 - at) & 0xFF)
+  return at + 2
+}
+
+// Writes something that has to do with the picture, and returns how many bytes it takes.
+positional fn write_watcher(c: &Chance, to: &[u8; 22]) -> u32 in 0..=22 {
+  let any = next(&c)
+  let value = u8(any & 0xFF)
+  let wait = (any >> 8) & 7
+  if wait < 2 {
+    // Waits for the end of the picture.
+    let code: [u8] = [0x2C, 0x02, 0x20, 0x10, 0xFB]
+    for i in 0..length(code) { to[i] = code[i] }
+    return length(code)
+  }
+  if wait < 6 {
+    // Waits until the flag of the first object is gone, and then for the next one.
+    let code: [u8] = [0x2C, 0x02, 0x20, 0x70, 0xFB, 0x2C, 0x02, 0x20, 0x50, 0xFB]
+    for i in 0..length(code) { to[i] = code[i] }
+    return length(code)
+  }
+  // Some time passes, and then a register gets something else. Those that stop the drawing come seldom.
+  let register: u32 = match (any >> 16) & 15 {
+    0, 1, 2 { 0 }
+    3, 4 { 1 }
+    5, 6, 7, 8 { 5 }
+    9, 10, 11 { 6 }
+    12 { 7 }
+    13 { 3 }
+    14 { 4 }
+    else { 0x14 }
+  }
+  let code: [u8] = [
+    0xA2,
+    u8((any >> 32) & 0x3F),
+    0xCA,
+    0xD0,
+    0xFD,
+    0xA9,
+    if register == 1 and (any >> 24) & 3 != 0 then value | 0x1E else if register == 0 then value & 0x3F else value,
+    0x8D,
+    u8(register),
+    if register == 0x14 then 0x40 else 0x20
+  ]
+  for i in 0..length(code) { to[i] = code[i] }
+  return length(code)
+}
+
+// Writes a few instructions that tell the board something, and returns how many bytes they take.
+positional fn choose_bank(c: &Chance, to: &[u8; 22], mapper: u32) -> u32 in 0..=22 {
+  let any = u8(next(&c) & 0xFF)
+  let place = 0x80 | (if any & 0x80 != 0 then any & 0x60 else any)
+  to[0] = 0xA9
+  to[1] = u8(next(&c) & 0xFF)
+  if mapper == 1 {
+    // A bit with each write.
+    for i in 0..5u32 {
+      to[2 + 4 * i] = 0x8D
+      to[3 + 4 * i] = 0
+      to[4 + 4 * i] = place
+      to[5 + 4 * i] = 0x4A
+    }
+    return 22
+  }
+  to[2] = 0x8D
+  to[3] = 0
+  to[4] = place
+  if mapper != 4 { return 5 }
+  to[5] = 0xA9
+  to[6] = u8(next(&c) & 0xFF)
+  to[7] = 0x8D
+  to[8] = 1
+  to[9] = place
+  return 10
+}
+
 /// Fills [image] with the cartridge that [seed] stands for and returns how long it is.
 export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
   let c = stack(Chance(state = seed))
+  let latch = u32((seed / latched) % 8)
+  let has_latch = latch >= 1 and latch <= 3
   let kind = below(&c, 4)
-  let programs: u32 = if kind == 0 then 2 else 1 << (1 + (next(&c) >> 32) % 3)
-  let patterns: u32 = if kind == 0 then 1 else below(&c, 5)
-  let mapper: u32 = match kind { 0 { 0 } 1 { 1 } else { 4 } }
+  let is_serial = latch == serial
+  let programs: u32 = if latch == 2 or (kind == 0 and not has_latch and not is_serial) then 2
+      else 1 << (1 + (next(&c) >> 32) % (if is_serial then 5 else 3))
+  let patterns: u32 = match latch {
+    1, 3 { below(&c, 2) }
+    2 { 1 << below(&c, 3) }
+    serial { below(&c, 2) * 4 }
+    else { if kind == 0 then 1 else below(&c, 5) }
+  }
+  let mapper: u32 = match latch {
+    1 { 2 }
+    2 { 3 }
+    3 { 7 }
+    serial { 1 }
+    else { if kind == 0 then 0 else if kind == 1 then 1 else 4 }
+  }
   let head: [u8] = "NES\u{1A}"
   for i in 0..16 { image[i] = 0 }
   for i in 0..4 { image[i] = head[i] else { break } }
   image[4] = u8(programs & 0xFF)
   image[5] = u8(patterns & 0xFF)
   image[6] = u8((mapper << 4) | (below(&c, 2) & 1))
+  // Every second board with a latch has conflicts.
+  if has_latch and below(&c, 2) == 0 { image[10] = 0x20 }
+  // All the sizes of its memories, and the one whose programs it does not choose.
+  if is_serial {
+    image[7] = 8
+    image[8] = if programs == 2 and below(&c, 4) == 0 then 0x50 else 0
+    image[10] = u8(7 + below(&c, 3))
+    image[11] = if patterns == 0 then 7 else 0
+  }
   let end = 16 + programs * 16384
   var at: u32 = 16
   while at + 3 <= min(end, most) bound most {
+    // By chance alone a program hardly comes to choose another bank.
+    if mapper != 0 and below(&c, 12) == 0 and at + 22 <= min(end, most) {
+      at += choose_bank(&c, &image[at..at + 22], mapper)
+      continue
+    }
+    if (latch == loops or latch == watchers) and below(&c, 4) != 0 and at + 22 <= min(end, most) {
+      let place = &image[at..at + 22]
+      at += if latch == loops then write_loop(&c, &place) else write_watcher(&c, &place)
+      continue
+    }
     let opcode = u8(next(&c) & 0xFF)
     let operation = DeckProcessors.operations[opcode]
     // One that stops the processor for good would end the show, and one that breaks off comes often enough by itself.
@@ -74,7 +227,7 @@ export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
     if DeckProcessors.mode_of(opcode) == .relative and below(&c, 4) != 0 { place[1] = u8(below(&c, 24) & 31) }
     at += size
     // A short loop around the last few of them, by a branch or a jump.
-    if below(&c, 6) != 0 { continue }
+    if below(&c, if is_serial then 40 else 16) != 0 { continue }
     let back = 1 + below(&c, 8)
     if at + 3 > min(end, most) or at < 32 + back { break }
     let loop = &image[at..at + 3]
@@ -92,7 +245,11 @@ export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
   }
   let last = min(end, most)
   for i in at..last { image[i] = 0xEA }
-  for i in last..min(last + patterns * 8192, most) { image[i] = u8(next(&c) & 0xFF) }
+  // With fewer dots in them it is less clear where the first object meets something.
+  for i in last..min(last + patterns * 8192, most) {
+    let any = next(&c)
+    image[i] = u8((if latch == watchers then any & (any >> 8) & (any >> 16) else any) & 0xFF)
+  }
   // Every bank has the three vectors and what starts the picture.
   for bank in 0..programs * 2 {
     let from = 16 + bank * 8192

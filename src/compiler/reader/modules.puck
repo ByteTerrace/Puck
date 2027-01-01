@@ -127,6 +127,8 @@ export flags Marks: u32 {
   beyond = 65536
   /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
   discrete = 131072
+  /// Calling it requires an unsafe scope, even when the body happens to do nothing.
+  unsafe_call = 262144
 }
 
 /// A function.
@@ -413,14 +415,13 @@ export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere
 /// A module.
 export struct Module {
   name: u32
-  is_raw: bool
   is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show,
   lacks_text: bool          /// and whether its source could not be read whole, so that parts of it may be missing.
   stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
   stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,
+  slots: Lists.List(u32)    /// Its function rows in the order of that contract.
   is_interface: bool        /// or whether it is one itself,
-  is_platform: bool         /// and one for a system, so that only a raw module implements it.
   state: u32                /// The type of its state, or 0.
   is_state_exported: bool
   meanings: Lists.List(Meaning)  /// What each of its names stands for,
@@ -439,7 +440,6 @@ export struct Module {
   passes: Lists.List(Pass)
   shown: Lists.List(Snapped)  /// What the passes read of the state and the inputs.
   cells: Lists.List(u32)    /// The names of its cells.
-  stays: bool               /// Whether its bodies stay with it, so that no other module can have them.
   tests: Lists.List(Test)
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
@@ -460,13 +460,26 @@ export struct Doubt { node: u32 why: [u8] = "" check: u32 = 0 says: [u8] = "" }
 /// hold.
 export struct Asked { code: Core.Code refused: [Doubt] = [] }
 
+/// Only the modules on a path to an overridden contract have a version local to this instance.
+export struct Scope { choices: Maps.Map(u32, u32) locals: Maps.Map(u32, u32) }
+
 /// Another module as this one sees it. Without a [module] only its name is known: something in it is wrong.
 export struct Shown {
   name: u32                 /// Its name. One that implements an interface is called by that ([Module.implements]),
   own: u32 = 0              /// and this is the same.
   module: &[Module] = []
+  scope: &[Scope] = []
+  aliases: Lists.List(u32) = Lists.List(memory = [])
+  is_bound: bool = false
+  image: [u8] = ""        /// The instance supplying this contract across an image boundary.
+  provider: u32? = none    /// The unit supplying this contract inside the same image.
   is_interface: bool = false
-  is_raw: bool = false
+}
+
+/// Resolves a static provider for the calling unit. An image has no static provider.
+export positional fn provider_of(others: &[Shown], here: u32, face: u32) -> u32? {
+  if let scope = &others[here].scope[0] { if let local = scope.choices.get(face) { return local } }
+  return others[face].provider else none
 }
 
 /// What a proof asks of a module: what its functions say to those who call them, and its constants. The numbers of

@@ -5,7 +5,7 @@
 ///
 /// The first word says what it does: `all` what holds on every system, `store` a write that has to be stored, and
 /// `look` whether the page still has that after somebody has closed it.
-raw module PageOfSystem takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, PageOfSystem, Pages, Processes, Program, Promises, Services, Spaces, Startup, Streams, Threads, Time
+module PageOfSystem
 import Children
 import Console
 import Environment
@@ -14,11 +14,11 @@ import Lists
 import Program
 import Promises
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 20) } }
 
 const kept: [u8] = "what the page keeps"
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }
@@ -55,3 +55,5 @@ fn command(start: ptr) -> u32 {
   Console.write(" did not.\n")
   return p.end(if r.bad == 0 then 0 else 1)
 }
+
+program PageOfSystem { entry PageOfSystem }

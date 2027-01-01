@@ -17,7 +17,7 @@
 /// Linux with `src/host/linux` and `--platform linux`:
 ///
 ///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/losstrials.exe
-raw module LossTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module LossTrials
 import Children
 import Console
 import Durations
@@ -30,7 +30,7 @@ import SystemErrors
 import Texts
 import Time
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
 struct Run {
   program: Program.Program
@@ -52,7 +52,7 @@ positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
 
 positional fn path(r: &Run, name: [u8]) -> [u8] { return r.program.room.joined([r.folder, "/", name]) }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
   if not m.open(start, &r.why) { return m.end(1) }
@@ -396,3 +396,5 @@ positional fn try_reports(r: &Run) {
     "",
   )
 }
+
+program LossTrials { entry LossTrials }

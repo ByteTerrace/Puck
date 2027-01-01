@@ -1,0 +1,135 @@
+/// The page that only plays a world: `play.html` of the website, and the page of a world that somebody exported. It has
+/// the world and nothing else, until something goes wrong or the world asks for something.
+module SiteGame
+import HtmlTexts
+import Logs
+import Panel
+import Parts
+import SiteLooks
+import Styles
+
+export const page = HtmlTexts.Document(title = "Puck", language = "en", icon = "puck-32.png", script = "page.js")
+export const theme = SiteLooks.theme
+
+export enum Class: u8 {
+  page = 0 whole = 1 over = 2 log = 3 wrong = 4 own = 5 dialog = 6 form = 7 row = 8 name = 9 half = 10 buttons = 11
+  first = 12 second = 13 hidden = 14
+}
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .layers, height = .window(100), background = .rgb(0x0B0A10)),
+  whole = Styles.Style(height = .percent(100)),
+  over = Styles.Style(flow = .column, own = .stretch, own_down = .end, height = .percent(30), background = .page),
+  log = Styles.Style(
+    grows = 1,
+    height = .px(0),
+    padding = Styles.sides(.rem(0.5), .rem(0.75)),
+    overflow = .scrolled,
+    size = .rem(0.8125),
+    face = .code,
+    blanks = .kept,
+  ),
+  wrong = Styles.Style(color = .danger),
+  own = Styles.Style(color = .quiet),
+  dialog = SiteLooks.dialog,
+  form = Styles.Style(flow = .column, gap = .rem(1)),
+  row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.75)),
+  name = Styles.Style(is_rigid = true, width = .rem(5)),
+  half = Styles.Style(grows = 1, width = .rem(8), least_width = .px(0)),
+  buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.5)),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  hidden = Styles.Style(flow = .gone, background = .page)
+]
+
+/// What [Panel] keeps is all there is.
+export struct Model { panel: Panel.Model }
+export enum Event { panel(Panel.Event) }
+
+export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
+export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
+export fn hear_line(model: &Model, kind: u32, text: [u8]) {
+  Panel.hear_line(model = &model.panel, kind = kind, text = text)
+}
+export fn hear_alone(model: &Model) { Panel.hear_alone(model = &model.panel) }
+export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
+  Panel.hear_ask(model = &model.panel, text = text, yes = yes, no = no)
+}
+export fn hear_field(model: &Model, name: [u8], words: [u8]) {
+  Panel.hear_field(model = &model.panel, name = name, words = words)
+}
+
+export fn update(model: &Model, event: Event, value: [u8]) {
+  match event { panel(own) { Panel.update(model = &model.panel, event = own, value = value) } }
+}
+
+/// What a world that plays alone asks for.
+export enum Saying { nothing words answer }
+export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool = false }
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  match event {
+    panel(own) {
+      Panel.says(event = own, model = model.panel, say = (one) {
+        let what: Saying = match one.what { words { .words } answer { .answer } else { .nothing } }
+        if what != .nothing { say(said = Said(what = what, file = one.file, text = one.text, is_yes = one.is_yes)) }
+      })
+    }
+  }
+}
+
+example {
+  let model = stack(Model)
+  hear_ask(model = &model, text = "Words", yes = "Play", no = "")
+  hear_field(model = &model, name = "words", words = "ice")
+  let seen = stack([0u32])
+  says(event = .panel(.answer), model = model, say = (one) {
+    if one.what == .words and one.text == "ice" { seen[0] = seen[0] | 1 }
+    if one.what == .answer and one.is_yes { seen[0] = seen[0] | 2 }
+  })
+  seen[0] == 3
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, 2100, 393216), model: Model) {
+  page_of(&ui, model.panel)
+}
+
+positional fn page_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model) {
+  ui.page(.page, () {
+    ui.main(.whole, () { ui.place(.whole, "world") })
+    ui.heading(.hidden, 1, "A world of Puck")
+    if own.has_wrong { ui.group(.over, () { log_of(&ui, own) }) }
+    if own.is_asked { question_of(&ui, own) }
+  })
+}
+
+positional fn log_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model) {
+  ui.log(.log, "What the world says", () {
+    for n in 0..own.said.count {
+      let class: Class? = match Logs.kind_at(own.said, n) { own { .own } wrong { .wrong } else { none } }
+      ui.line(class, Logs.key_at(own.said, n), Logs.text_at(own.said, n))
+    }
+  })
+}
+
+positional fn question_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model) {
+  let has_no = own.no.shown() != ""
+  ui.dialog(.dialog, "Before the world begins", .panel(.nothing), () {
+    ui.form(.form, "", .panel(.answer), () {
+      ui.paragraph(none, own.question.shown())
+      for n in 0..own.field_count {
+        let name = own.fields[n].name.shown()
+        ui.group(.row, () {
+          ui.text(.name, name)
+          ui.file(.half, none, name, name, "")
+          let words = Parts.Field(value = own.fields[n].words.shown(), hint = "or words", label = name)
+          ui.field(.half, .panel(.words(n)), words)
+        })
+      }
+      ui.group(.buttons, () {
+        ui.press_send(.first, own.yes.shown(), Parts.Press(is_first = not has_no))
+        if has_no { ui.press_button(.second, own.no.shown(), .panel(.refuse), Parts.Press(is_first = true)) }
+      })
+    })
+  })
+}

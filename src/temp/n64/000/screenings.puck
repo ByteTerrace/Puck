@@ -1,0 +1,222 @@
+/// Shows films again that the original has shown, and compares in each tick where the camera and everybody are, who is
+/// drawn, what goes on, what is heard, and how often chance has been asked. `--data rom=file` names the cartridge, and
+/// `--data things=file` the recording. [lines] tells of what is not the same.
+module Screenings
+import Battles
+import Casts
+import CraftFlights
+import FilmScripts
+import Films
+import Levels
+import Pilots
+import Recordings
+import Rosters
+import Shots
+import Singles
+import Sprays
+import Stages
+import Texts
+input rom: [u8]
+input things: [u8]
+input words: [u8]
+
+export state {
+  battle: Battles.Battle
+  film: Films.Film
+  works: Rosters.Works
+  pad: Pilots.Pad
+  at: u32 = 0
+  tally: Recordings.Tally
+  is_over: bool = false
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+positional fn begin(rom: [u8], own: &State, r: &Recordings.Reader) -> bool {
+  let s = &own.battle.stage
+  s.level = min(Recordings.next(&r), Levels.levels_most - 1)
+  let what = Recordings.next(&r)
+  let kind = FilmScripts.Kind(u8(what & 255)) else .before
+  s.is_small = what & 0x1000 != 0
+  s.is_coarse = what & 0x2000 != 0
+  s.make = CraftFlights.Make(u8(Recordings.next(&r) % 9))
+  let has = Recordings.next(&r)
+  let medal = Films.Medal(u8(Recordings.next(&r) & 3))
+  s.dice.word = 1
+  own.tally.all_songs = true
+  own.tally.all_heard = true
+  let is_good = Films.begin(rom, &own.film, &own.battle, &own.works, kind, s.make, medal, has & 2 != 0)
+  // The films are recorded with no level before them. The original then shows a hit as it does while one flies.
+  s.is_played = true
+  return is_good
+}
+
+positional fn one_if(is: bool) -> u32 { return if is then 1 else 0 }
+
+// The camera, whoever is in the film, and the pieces.
+positional fn compare_cast(own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let t = &own.tally
+  let f = &own.film
+  let s = &own.battle.stage
+  Recordings.compare(&t, &to, 0, 0, "dice of the cast", s.dice.word, Recordings.next(&r))
+  Recordings.compare(&t, &to, 0, 0, "which camera", f.camera, Recordings.next(&r))
+  Recordings.compare(&t, &to, 0, 0, "next event", f.next, Recordings.next(&r))
+  Recordings.compare(&t, &to, 0, 0, "degrees", s.lens.degrees.bits, Recordings.next(&r))
+  for i in 0..12 { Recordings.compare(&t, &to, 0, i, "of the camera", s.eye.m[i].bits, Recordings.next(&r)) }
+  let count = Recordings.next(&r)
+  Recordings.compare(&t, &to, 0, 0, "how many are in it", f.cast.count, count)
+  for i in 0..count bound 256 {
+    let head = Recordings.next(&r)
+    let sum = Recordings.next(&r)
+    let n = min(i, Casts.members_most - 1)
+    let m = &f.cast.all[n]
+    let model = min(m.model, Rosters.models_most - 1)
+    let parts = if m.is_model then max(s.library.models[model].part_count, 1) - 1 else 0
+    Recordings.compare(&t, &to, 1, i, "craft", if m.is_model then u32(u8(m.craft)) else 0, head & 255)
+    Recordings.compare(&t, &to, 1, i, "marks of it", u32(u8(m.marks)), (head >> 8) & 0x77)
+    Recordings.compare(&t, &to, 1, i, "hidden", one_if(m.is_hidden), (head >> 16) & 1)
+    if m.is_model { Recordings.compare(&t, &to, 1, i, "drawn", one_if(m.is_seen), (head >> 17) & 1) }
+    Recordings.compare(&t, &to, 1, i, "parts", parts, head >> 24)
+    var all: u32 = 0
+    for k in 1..=parts {
+      if k >= 40 { break }
+      for e in 0..12 {
+        let bits = m.look.frames[k].m[e].bits
+        if bits != 0x80000000 { wrap(all += bits) }
+      }
+    }
+    Recordings.compare(&t, &to, 1, i, "sum of its parts", all, sum)
+    Recordings.compare(&t, &to, 1, i, "scale", m.scale.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 1, i, "pace", m.pace.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 1, i, "x", m.at.x.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 1, i, "y", m.at.y.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 1, i, "z", m.at.z.bits, Recordings.next(&r))
+    for k in 0..9 { Recordings.compare(&t, &to, 1, i, "of its frame", m.world.m[k].bits, Recordings.next(&r)) }
+  }
+  let pieces = Recordings.next(&r)
+  var mine: u32 = 0
+  for i in 0..Films.pieces_most {
+    let p = &f.pieces[i]
+    if p.kind == .nothing { continue }
+    wrap(mine += 1)
+    if mine > pieces { continue }
+    let head = i | (u32(u8(p.kind)) << 8) | (if p.kind == .missile then (p.step & 255) << 16 else 0)
+    Recordings.compare(&t, &to, 2, i, "piece", head, Recordings.next(&r))
+    Recordings.compare(&t, &to, 2, i, "how long it goes on", p.left.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 2, i, "piece x", p.at.x.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 2, i, "piece y", p.at.y.bits, Recordings.next(&r))
+    Recordings.compare(&t, &to, 2, i, "piece z", p.at.z.bits, Recordings.next(&r))
+  }
+  Recordings.compare(&t, &to, 2, 0, "pieces", mine, pieces)
+  for _ in mine..pieces bound 64 { for _ in 0..5 { let _ = Recordings.next(&r) } }
+  Recordings.compare(&t, &to, 2, 0, "dark pictures", wrap(u32(f.blank)), Recordings.next(&r))
+  Recordings.compare(&t, &to, 2, 0, "cockpit", one_if(f.shows_cockpit), Recordings.next(&r))
+  Recordings.compare(&t, &to, 2, 0, "without the first", one_if(f.hides_first), Recordings.next(&r))
+  Recordings.compare(&t, &to, 2, 0, "asked to end", one_if(f.is_asked_to_end), Recordings.next(&r))
+}
+
+positional fn hear_all(own: &State, to: &Texts.Writer, is_told: bool) {
+  if is_told { Recordings.compare_sounds(&own.tally, &to, &own.battle.stage, true) }
+  own.tally.heard_count = 0
+  own.tally.heard_at = 0
+}
+
+positional fn step(
+  rom: [u8],
+  words_of_line: [u8],
+  own: &State,
+  r: &Recordings.Reader,
+  to: &Texts.Writer,
+  kind: u32,
+  long: u32,
+) {
+  let s = &own.battle.stage
+  let is_told = Texts.has_word(words_of_line, "sounds")
+  match kind {
+    14 { Recordings.hear(&own.tally, &r, long) }
+    30 {
+      if not begin(rom, &own, &r) { to.write("something of the film is missing\n") }
+      hear_all(&own, &to, is_told)
+    }
+    31 {
+      own.tally.tick_count = sat(own.tally.tick_count + 1)
+      let time = Recordings.number(&r)
+      Recordings.compare(&own.tally, &to, 0, 0, "dice", s.dice.word, Recordings.next(&r))
+      let now = Recordings.next(&r)
+      let picture = Recordings.next(&r)
+      let pace = Recordings.next(&r)
+      Recordings.compare(&own.tally, &to, 0, 0, "pace", own.film.pace.bits, pace)
+      let skips = Recordings.next(&r) != 0
+      // The player who does not want to see it asks for that here, and the film itself otherwise.
+      if not Films.begin_tick(rom, &own.film, &own.battle, time, skips and not own.film.is_asked_to_end, own.pad) {
+        own.is_over = true
+      }
+      Recordings.compare(&own.tally, &to, 0, 0, "how far it is", own.film.now.bits, now)
+      Recordings.compare(&own.tally, &to, 0, 0, "picture", wrap(u32(own.film.picture)), picture)
+      let bright = Recordings.next(&r)
+      if own.film.is_ending and bright != Singles.one.bits {
+        Recordings.compare(&own.tally, &to, 0, 0, "how bright", Films.bright_of(own.film).bits, bright)
+      }
+    }
+    32 { compare_cast(&own, &to, &r) }
+    33 {
+      let phase = Recordings.next(&r)
+      match phase {
+        0 { }
+        1 { Films.update(&own.film, &own.battle, own.pad) }
+        2 { Films.come_near(&own.battle, own.pad) }
+        else { Films.draw(&own.film, &own.battle, own.pad) }
+      }
+      Recordings.compare(&own.tally, &to, phase, 0, "dice", s.dice.word, Recordings.next(&r))
+      Recordings.compare_things(&own.tally, &to, &own.battle, &r, phase)
+      Recordings.compare(&own.tally, &to, phase, 0, "free grains", Sprays.count_free(s.grains), Recordings.next(&r))
+      if phase >= 3 {
+        hear_all(&own, &to, is_told)
+        own.film.blank = max(own.film.blank, 1) - 1
+      }
+    }
+    35 { Recordings.compare_effects(&own.tally, &to, &s, &r) }
+    36 { Recordings.compare_parts(&own.tally, &to, s, &r) }
+    37 { Recordings.compare_grains(&own.tally, &to, s, &r) }
+    else { }
+  }
+}
+
+tick {
+  if not is_over {
+    let to = stack(Texts.Writer(to = &lines[used..]))
+    let r = stack(Recordings.Reader(from = things, at = at))
+    for _ in 0..160 {
+      let from = r.at
+      let long = Recordings.next(&r)
+      if long == 0 or u64(from) + u64(long) * 4 > length(things) {
+        is_over = true
+        break
+      }
+      let kind = Recordings.next(&r)
+      step(rom, words, &state, &r, &to, kind, long)
+      if is_over { break }
+      r.at = wrap(from + min(long, 262144) * 4)
+    }
+    at = r.at
+    if is_over {
+      to.write_number(tally.tick_count)
+      to.write(" ticks, ")
+      to.write_number(tally.words_met)
+      to.write(" words, wrong: ")
+      to.write_number(tally.words_wrong)
+      to.write("\n")
+    }
+    used = u32(min(used + to.used, 262144))
+  }
+}
+
+world screenings {
+  rate 60
+  data rom
+  data things
+  data words
+  Screenings(rom = rom, things = things, words = words)
+  export lines = Screenings.lines
+  budget { cpu 256 MiB, gpu 1 MiB }
+}

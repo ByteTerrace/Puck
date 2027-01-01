@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 25]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 26]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -204,6 +204,9 @@ export struct Told {
 /// start. The function [by] puts it there, for who is told of a mistake that follows.
 export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool by: [u8] }
 
+/// Memory ended by a call, by parameter and member positions. A missing mark means all the memory.
+export struct End { param: u32 path: [u32] since: u32 }
+
 export struct Function {
   name: [u8]
   signature: [u8]      /// the kinds of numbers that it takes and gives
@@ -218,6 +221,7 @@ export struct Function {
   names: [[u8]]        /// the names of its parameters
   outside: [u8]        /// why a shader cannot call it, if so
   facts: [Fact]
+  ends: [End] = []
   keeping: u32         /// how many views it keeps, or [keeps_all]
   keeps: [Kept]
   tells: [Told]
@@ -230,10 +234,8 @@ export struct Generic { name: [u8] type: [u8] lanes: [u8] versions: [Version] }
 export struct Input { name: [u8] type: u32 }
 export struct Constant { name: [u8] type: u32 lanes: [u256] }   /// [lanes] has each number whole
 
-/// The marks of an interface: its module works with raw memory, it implements a declared interface, and that is raw.
-export const raw: u32 = 1
+/// The module implements a declared interface.
 const implements: u32 = 2
-const implements_raw: u32 = 4
 // What the bytes have only if it is needed: the [Interface.numbers], lanes, askers and scripts.
 const has_numbers: u32 = 8
 const has_lanes: u32 = 16
@@ -980,6 +982,13 @@ positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32)
 positional fn some_views(p: &Pens.Pen, it: Function, made: Function) -> Function {
   var one = made
   one.facts = some_facts(&p, it.facts)
+  one.ends = p.list(items = it.ends, each = (e) {
+    let param = p.word(e.param)
+    let path = p.list(items = e.path, each = (n) { p.word(n) })
+    let since = p.word(e.since)
+    need(&p, param < length(one.takes) and (since == greatest(u32) or since < length(one.takes)))
+    End(param = param, path = path, since = since)
+  })
   one.keeping = p.byte(it.keeping)
   one.tells = p.list(items = it.tells, each = (t) { some_told(&p, t) })
   one.keeps = p.rows(count = if one.keeping == keeps_all then 0 else one.keeping, items = it.keeps, each = (k) {
@@ -1032,7 +1041,7 @@ positional fn pass_types(p: &Pens.Pen, it: &Interface) -> bool {
   if p.raw_bytes(magic) != magic { return false }
   it.module = p.string(it.module)
   if p.writes {
-    it.marks = it.marks & (raw | implements | implements_raw)
+    it.marks = it.marks & implements
     if length(it.numbers) != 0 { it.marks = it.marks | has_numbers }
     if any(for g in it.generics where g.lanes != "") { it.marks = it.marks | has_lanes }
     if any(for f in it.functions where f.asker != 0) or any(for f in it.scripts where f.asker != 0) {

@@ -1,6 +1,5 @@
-/// What one `.puck` file declares for calls of an operating system, read with the parser of the compiler. The module is
-/// raw because Program is.
-raw module Ours
+/// What one `.puck` file declares for calls of an operating system, read with the parser of the compiler.
+module Ours
 import Grammar
 import Integers
 import Lists
@@ -124,12 +123,13 @@ export positional fn read(m: &Program.Program, home: [u8], path: [u8], o: &Ours)
   }
   item = o.part(module, module)
   while item != 0 bound greatest(u32) {
-    if o.kind(item) == .Foreign and o.word(item, 1) != "puck" {
-      let library = o.quoted(item)
-      var one = o.part(item, item)
+    let block = if o.kind(item) == .Unsafe then o.part(item, item) else item
+    if o.kind(block) == .Foreign and o.word(block, 1) != "puck" {
+      let library = o.quoted(block)
+      var one = o.part(block, block)
       while one != 0 bound greatest(u32) {
         if o.kind(one) == .ForeignFunction and not add(&m, &o, module, one, library) { return false }
-        one = o.part(item, one)
+        one = o.part(block, one)
       }
     }
     item = o.part(module, item)

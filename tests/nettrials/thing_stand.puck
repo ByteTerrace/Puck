@@ -1,6 +1,6 @@
 /// What the stand-ins for storage services have in common: things in containers, whole or in parts, their conditions
 /// and their lists.
-raw module ThingStand
+module ThingStand
 import Crcs
 import Http
 import Instants

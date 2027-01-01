@@ -1,0 +1,12 @@
+target Dock {
+  chip x86_64
+  isa baseline
+  abi sysv
+  format elf
+  entry exit
+  const slash: bool = true
+}
+program Copy { target Dock entry Main }
+module Main
+// says N001 "Unknown name `missing`"
+entry(start: ptr) -> u32 { return if Target.slash then 1 else missing }

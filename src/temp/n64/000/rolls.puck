@@ -1,0 +1,399 @@
+/// The names of everybody who made the game: pages of them that come and go, and a long list that rolls by. What is
+/// shown when stands in a text of the cartridge with marks in it. The original has this in `title_frontend.c`.
+module Rolls
+import Cartridges
+import Lobbies
+import Menus
+import Rosters
+import Sheets
+import Singles
+import Tallies
+
+// Numbers that the original writes out.
+const n5: Singles.Single = Singles.of("5")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n2000: Singles.Single = Singles.of("2000")
+const n170: Singles.Single = Singles.of("170")
+const less170: Singles.Single = Singles.of("-170")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n18_5: Singles.Single = Singles.of("18.5")
+const n1_007813: Singles.Single = Singles.of("1.007813")
+const n3: Singles.Single = Singles.of("3")
+const n6: Singles.Single = Singles.of("6")
+const n254: Singles.Single = Singles.of("254")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n16: Singles.Single = Singles.of("16")
+const n0_05: Singles.Single = Singles.of("0.05")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+const usual: u32 = 0
+const front: u32 = 1
+const hand: u32 = 9
+const script_at: u32 = 0x800BDC50
+export const group: u32 = 0x20
+export const song: u32 = 0x5E
+const layers: u32 = 16
+
+/// What a page does.
+export enum Step: u8 { reads = 0 comes = 1 stays = 2 goes = 3 rolls = 4 }
+export enum Way: u8 { runs = 0 leaves = 1 darkens = 2 }
+export struct Roll without == {
+  behind: Lobbies.Backdrop
+  hole: Lobbies.Backdrop
+  hole_part: Singles.Single
+  ink: u32 = 0
+  way: Way = .runs
+  step: Step = .reads
+  begin: u32 = 0                              // Where the text begins,
+  at: u32 = 0                                 // and what of it comes next.
+  part: Singles.Single                        // How much of the page is there.
+  rest: Singles.Single
+  shown: u32 = 0                              // Which of the texts are on the page, one bit for each.
+  rolls: bool = false                         // What comes next rolls.
+  is_last: bool = false
+  has_ended: bool = false
+  rolled: Singles.Single
+  time: Singles.Single
+  sings: bool = false
+  clear: Singles.Single
+}
+
+/// Begins with the names.
+export positional fn begin(l: &Lobbies.Lobby, r: &Roll, rom: [u8], w: &Rosters.Works) {
+  Lobbies.set_view(&l, 640, 300)
+  Lobbies.open(&l, rom, &w, &r.behind, "credits", 64, 30, false)
+  Lobbies.ask(&l, .echo, 1, 0, 0, 0)
+  Lobbies.ask(&l, .group, group, 0, 0, 0)
+  Lobbies.ask(&l, .volume, 0x7F, 50, 0xFE, 0)
+  Lobbies.ask(&l, .volume, 0x78, 50, 0xFD, 0)
+  Sheets.insert(&l.board, usual, r.behind.pane, 10)
+  Sheets.show(&l.board, usual, r.behind.pane, true)
+  Lobbies.put_at(&l, r.behind, -0x140, -0x96)
+  Tallies.make_hole(&l, rom, &w, &r.hole, front)
+  Sheets.load(&l.board, rom, hand, usual, 18, 0x1000)
+  Sheets.add_hand(&l.board, hand, 20)
+  let inks = Menus.read_inks(rom)
+  for i in 0..18u32 { Sheets.tint(&l.board, hand, i, inks.light_blue) }
+  r.begin = Cartridges.menu_table_at(Cartridges.word_at(rom, Cartridges.menu_table_at(script_at)))
+  r.at = r.begin
+  r.step = .reads
+  r.way = .runs
+  r.part = zero
+  r.rest = zero
+  r.shown = 0
+  r.rolls = false
+  r.is_last = false
+  r.has_ended = false
+  r.time = zero
+  r.sings = false
+  r.clear = one
+  r.hole_part = one
+}
+
+positional fn take(r: &Roll, rom: [u8]) -> u8 {
+  let c = Cartridges.byte_at(rom, r.at)
+  wrap(r.at += 1)
+  return u8(c & 255)
+}
+positional fn digit(c: u8) -> i32 { return i32(c) - 48 }
+// After a mark comes one letter that says nothing, and then a number.
+positional fn take_number(r: &Roll, rom: [u8]) -> i32 {
+  let _ = take(&r, rom)
+  return digit(take(&r, rom))
+}
+positional fn foot_of(b: Sheets.Board, pane: u32) -> i32 {
+  if pane >= panes_most { return 0 }
+  let p = b.panes[pane]
+  return wrap(i32(Sheets.place_at(b, wrap(p.places + p.across - 1)).y) + Sheets.rows_of(b, hand))
+}
+// Reads the next page, and lays its texts out around the middle. Gives which ones there are. None means that what follows
+// rolls, or that nothing is there.
+positional fn read_page(l: &Lobbies.Lobby, r: &Roll, rom: [u8]) -> u32 {
+  let b = &l.board
+  let line = stack([u8; 128])
+  var long: u32 = 0
+  var layer: i32 = -1
+  var size: i32 = 0
+  var size_before: i32 = 0
+  var y = zero
+  var group_y = zero
+  var columns: i32 = -1
+  var column: i32 = 0
+  Sheets.lay_as(&b, .centred, 0x280, 0)
+  for _ in 0..4096 {
+    let c = take(&r, rom)
+    if c == 0 {
+      r.at = r.begin
+      r.rest = n5
+      break
+    }
+    if c != '#' {
+      if long < 127 {
+        line[long] = c
+        line[long + 1] = 0
+      }
+      wrap(long += 1)
+      continue
+    }
+    var has_text = false
+    var ends = false
+    match take(&r, rom) {
+      's' {
+        size_before = size
+        size = take_number(&r, rom)
+        has_text = true
+      }
+      'p' { y = y.plus(Singles.whole(wrap(take_number(&r, rom) * Sheets.rows_of(b, hand))).times(n0_5)) }
+      'g' {
+        group_y = y
+        columns = take_number(&r, rom)
+      }
+      'e' {
+        y = group_y
+        column = take_number(&r, rom)
+      }
+      'l' {
+        Sheets.lay_as(&b, .plain, 0x280, 0)
+        column = 0
+      }
+      'r' {
+        Sheets.lay_as(&b, .right, 0x280, 0)
+        column = 0
+      }
+      'c' {
+        Sheets.lay_as(&b, .centred, 0x280, 0)
+        column = 0
+      }
+      'q' { r.is_last = true }
+      'm' {
+        r.rolls = take_number(&r, rom) == 1
+        if r.rolls { return 0 }
+      }
+      '#' {
+        var n: i32 = 0
+        let _ = take(&r, rom)
+        for _ in 0..9 {
+          let d = digit(take(&r, rom))
+          if d < 0 or d > 9 {
+            r.at = wrap(r.at - 1)
+            break
+          }
+          n = wrap(n * 10 + d)
+        }
+        r.rest = Singles.whole(n)
+        size_before = size
+        has_text = true
+        ends = true
+      }
+      else { }
+    }
+    if not has_text { continue }
+    if layer >= 0 and layer < 16 {
+      let n = u32(layer)
+      var x: i32 = -320
+      if columns == 2 and column == 1 { x = -320 - 128 }
+      if columns == 2 and column == 2 { x = -320 + 128 }
+      if columns == 3 and column == 1 { x = -320 - 213 }
+      if columns == 3 and column == 3 { x = -320 + 213 }
+      Sheets.write(&b, hand, line[..], n, x, y.cut())
+      let scale = match size_before { 0 { n0_75 } 1 { n0_5 } 2 { n0_4 } else { zero } }
+      let down = Sheets.centre(&b, hand, n, scale)
+      let pane = Sheets.pane_of(b, hand, n)
+      if pane < panes_most {
+        b.panes[pane].y = b.panes[pane].y.minus(down)
+        y = b.panes[pane].y.plus(Singles.whole(foot_of(b, pane)).times(b.panes[pane].high)).plus(n5)
+      }
+    }
+    layer = min(layer + 1, 31)
+    long = 0
+    if ends { break }
+  }
+  let shown: u32 = if layer > 0 then (1 << (u32(layer) & 31)) - 1 else 0
+  var high = n2000
+  var low = zero
+  for i in 0..layers {
+    if ((shown >> i) & 1) == 0 { continue }
+    let pane = Sheets.pane_of(b, hand, i)
+    if pane >= panes_most { continue }
+    let top = b.panes[pane].y
+    let foot = Singles.whole(foot_of(b, pane)).times(b.panes[pane].high).plus(top)
+    if not high.less(top) { high = top }
+    if not foot.less(low) { low = foot }
+  }
+  for i in 0..layers {
+    let pane = Sheets.pane_of(b, hand, i)
+    if ((shown >> i) & 1) != 0 and pane < panes_most {
+      b.panes[pane].y = b.panes[pane].y.minus(low.minus(high).times(n0_5))
+    }
+  }
+  return shown
+}
+// Lays out what of the long list can be seen now. True at its end.
+positional fn roll(l: &Lobbies.Lobby, r: &Roll, rom: [u8], time: Singles.Single) -> bool {
+  let b = &l.board
+  let lines = stack([Lobbies.Line; layers])
+  let ys = stack([Singles.Single; layers])
+  for i in 0..layers {
+    let pane = Sheets.pane_of(b, hand, i)
+    Sheets.show(&b, usual, pane, false)
+  }
+  var column: u32 = 0
+  var middle: u32 = 2
+  var sees = false
+  var has_first = false
+  var first = zero
+  var y = r.rolled.negated().minus(n170)
+  var at = r.at
+  for _ in 0..16384 {
+    let c = u8(Cartridges.byte_at(rom, at) & 255)
+    wrap(at += 1)
+    if c == 0 { break }
+    if c == '~' {
+      r.rolls = false
+      return true
+    }
+    if c == '\t' {
+      column = 1
+      continue
+    }
+    if c == '#' {
+      column = middle
+      if sees { middle = min(middle + 1, 15) }
+      if column < layers { ys[column] = y }
+      continue
+    }
+    if c == '\n' {
+      if sees { for i in 0..2u32 { Lobbies.add_letter(&lines[i], '\n') } }
+      column = 0
+      y = y.plus(Singles.whole(Sheets.step_of(b, hand)).times(n0_5))
+      sees = y.at_least(less170) and y.at_most(n170)
+      if sees and not has_first {
+        first = y
+        has_first = true
+      }
+      if y.above(n170) { break }
+      continue
+    }
+    if sees and column < layers { Lobbies.add_letter(&lines[column], c) }
+  }
+  for i in 0..2u32 {
+    Sheets.lay_as(&b, if i == 0 then Sheets.Laid.right else Sheets.Laid.plain, 0, 0)
+    Sheets.write(&b, hand, Lobbies.line_of(lines[i]), i, if i == 0 then -7 else 7, first.cut())
+    let pane = Sheets.pane_of(b, hand, i)
+    if pane < panes_most {
+      b.panes[pane].wide = n0_5
+      b.panes[pane].high = n0_5
+    }
+  }
+  Sheets.lay_as(&b, .centred, 0x280, 0)
+  for i in 2..layers {
+    if i >= middle { break }
+    Sheets.write(&b, hand, Lobbies.line_of(lines[i]), i, -0x140, ys[i].cut())
+    let _ = Sheets.centre(&b, hand, i, n0_6)
+  }
+  r.shown = (1 << (middle & 31)) - 1
+  r.rolled = r.rolled.plus(time.times(n18_5).times(n1_007813))
+  return false
+}
+positional fn update_page(l: &Lobbies.Lobby, r: &Roll, rom: [u8], all: Singles.Single) {
+  let time = l.time
+  match r.step {
+    reads, comes {
+      var goes_on = true
+      if r.step == .reads {
+        r.shown = read_page(&l, &r, rom)
+        if r.shown != 0 {
+          for i in 0..layers {
+            let pane = Sheets.pane_of(l.board, hand, i)
+            if ((r.shown >> i) & 1) == 0 { Sheets.show(&l.board, usual, pane, false) }
+          }
+          r.part = zero
+          r.step = .comes
+        } else if r.rolls {
+          r.rolled = zero
+          r.part = zero
+          r.step = .rolls
+          goes_on = false
+        }
+      }
+      if goes_on {
+        r.part = r.part.plus(time.times(n3))
+        if r.part.above(one) {
+          r.part = one
+          r.step = .stays
+          r.rest = n6
+        }
+      }
+    }
+    stays {
+      r.rest = r.rest.minus(time)
+      if r.rest.less(zero) { if r.is_last { r.has_ended = true } else { r.step = .goes } }
+    }
+    goes {
+      r.part = r.part.minus(time.times(n3))
+      if r.part.less(zero) {
+        r.part = zero
+        r.step = .reads
+      }
+    }
+    rolls {
+      r.part = r.part.plus(time.over(n3))
+      if r.part.above(one) { r.part = one }
+      if roll(&l, &r, rom, time) {
+        for _ in 0..16384 { if take(&r, rom) == '~' { break } }
+        r.part = zero
+        r.step = .reads
+      }
+    }
+  }
+  let clear = Sheets.byte_of(r.part.times(all).times(n254))
+  for i in 0..layers { if ((r.shown >> i) & 1) != 0 { Sheets.fade(&l.board, hand, i, clear) } }
+}
+
+/// Goes through a tick here. False once all names have been seen.
+export positional fn update(l: &Lobbies.Lobby, r: &Roll, rom: [u8]) -> bool {
+  let time = l.time
+  var is_over = false
+  r.time = r.time.plus(time)
+  let _ = Lobbies.throw(&l)
+  if r.time.above(n0_5) and not r.sings {
+    Lobbies.ask(&l, .song, group, song, 0, 0)
+    r.sings = true
+  }
+  match r.way {
+    runs {
+      r.hole_part = r.hole_part.minus(time.times(n1_5))
+      if r.hole_part.less(zero) { r.hole_part = zero }
+      update_page(&l, &r, rom, r.clear)
+      if r.has_ended { r.way = .leaves }
+    }
+    leaves {
+      r.clear = r.clear.minus(time)
+      if r.clear.less(zero) { r.clear = zero }
+      update_page(&l, &r, rom, one)
+      if r.clear.same(zero) and not l.is_dark {
+        Lobbies.begin_dark(&l, front, n16)
+        r.way = .darkens
+        Lobbies.song_to(&l, 0, 400, true)
+      }
+    }
+    darkens { is_over = Lobbies.update_dark(&l) }
+  }
+  if r.hole_part.above(n0_05) { Tallies.grow_hole(&l, r.hole, r.hole_part, false, front) }
+  Sheets.show(&l.board, front, r.hole.pane, r.hole_part.above(n0_05))
+  if is_over {
+    Lobbies.end_dark(&l)
+    Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+    Lobbies.ask(&l, .echo, 0, 0, 0, 0)
+    return false
+  }
+  l.view.thing_count = 0
+  l.view.light_count = 0
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(usual))
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(front))
+  return true
+}

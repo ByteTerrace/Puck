@@ -1,0 +1,10 @@
+@providers/Windows
+src/azure
+src/git
+src/github
+src/net/network.puck
+src/net/native
+src/host/gates.puck
+src/host/faults.puck
+src/host/win
+src/std

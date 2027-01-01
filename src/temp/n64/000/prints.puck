@@ -1,0 +1,51 @@
+/// Unpacks the pictures of the menus and writes them out, so that they can be held against the original's. `--data
+/// rom=file` names the cartridge, and `--text name=…` the picture, `--text form=…` its tiles and how large it gets.
+module Prints
+import Jpegs
+import Levels
+import Rosters
+import Texts
+input rom: [u8]
+input name: [u8]
+input form: [u8]
+export state {
+  desk: Jpegs.Desk
+  works: Rosters.Works
+  points: [u16; Jpegs.points_most]
+  sizes: [u32; 2]
+  is_done: bool = false
+}
+tick {
+  if not is_done {
+    is_done = true
+    let b = Levels.open(rom, name, &works.desk, &works.room[..])
+    let _ = Jpegs.read(rom, b, &desk)
+    var wide = desk.wide
+    var high = desk.high
+    let d = stack([u32; 4])
+    var n: u32 in 0..4 = 0
+    for c in form { if c == ',' { n = min(n + 1, 3) } else { d[n] = (d[n] * 10 + u32(c & 15)) % 1000 } }
+    if d[2] != 0 {
+      wide = d[2]
+      high = d[3]
+    }
+    sizes[0] = wide
+    sizes[1] = high
+    if desk.is_grey or Texts.has_word(form, "grey") {
+      for i in 0..length(points) { points[i] = u16(desk.bright[i]) }
+    } else {
+      Jpegs.write(&desk, clamp(d[0], 8, 64), clamp(d[1], 8, 64), min(wide, 640), min(high, 512), &points)
+    }
+  }
+}
+
+world prints {
+  rate 60
+  data rom
+  data name
+  data form
+  Prints(rom = rom, name = name, form = form)
+  export points = Prints.points
+  export sizes = Prints.sizes
+  budget { cpu 32 MiB, gpu 1 MiB }
+}

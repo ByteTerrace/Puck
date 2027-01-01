@@ -125,15 +125,9 @@ export struct Dock {
 }
 
 const shots_at: u32 = 0x800FC440
-const distances_at: u32 = 0x800FC464
-/// Reads from the cartridge how large their shots are, and from how far away they are drawn more coarsely.
-export positional fn read(rom: [u8], l: &Rosters.Library, q: &Dock) {
+/// Reads from the cartridge how large their shots are.
+export positional fn read(rom: [u8], q: &Dock) {
   for i in 0..3u32 { q.shots[i] = Cartridges.point_at(rom, wrap(Cartridges.table_at(shots_at) + i * 12)) }
-  for name in models {
-    let n = Rosters.find(l, name)
-    if n >= Rosters.models_most { continue }
-    for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4)) }
-  }
 }
 
 /// Begins one, from its record alone or as [born] says.
@@ -147,6 +141,7 @@ export positional fn begin(
 ) {
   let t = &q.all[slot]
   let size = stack(Commons.set_down(&s, slot, models[u8(make) & 3], true))
+  Stages.see_as(&s, slot, .shuttle)
   let name = stack([u8; 64])
   var long = Commons.copy_text(s, slot, path_at, &name)
   if born.maker != 0 {

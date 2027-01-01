@@ -13,6 +13,17 @@ registers, banks and interrupts far more than games do. Every now and then the p
 program by chance soon runs in a circle. It also has the digests of what the plain way made of twenty of them, so nothing
 changes unseen. Where a change is meant, first pass the files below, and then take the new numbers.
 
+| Seeds from | have |
+|---|---|
+| 0 | NROM, MMC1 and MMC3 |
+| 1, 2 and 3 times 2^32 | UxROM, CNROM and AxROM |
+| 4 times 2^32 | an MMC1 with up to 512 KiB of programs and 32 KiB of memory, which change with the lines of the picture |
+| 5 times 2^32 | little loops, of which some only wait and others only look so |
+| 6 times 2^32 | programs that ask how far the picture is, and change it on the way |
+
+Whether they would find a mistake is worth a try now and then: put a small one into a copy of `deckrunners.puck` or
+`decklines.puck`, and run a few hundred of each. Some show only once in a thousand.
+
 The interpreter gives these up for their length. Machine code and WebAssembly run them to the end.
 
 ## With files

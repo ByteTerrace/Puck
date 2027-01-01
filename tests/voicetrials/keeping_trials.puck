@@ -5,14 +5,14 @@
 ///
 /// It takes the right to read and to write away, holds files open, cuts them short, takes them away, and starts two
 /// programs at once. It ends with 0 if all held. Not for the root of a Linux, which may read everything.
-raw module KeepingTrials takes Arenas, Blocks, Bytes, Cpu, Curves, Doors, Engines, Faults, Gates, Keeps, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
+module KeepingTrials
 import Arenas
 import Blocks
 import Circles
 import Engines
 import Hpke
 import Keeps
-import Native
+import Network
 import Os
 import Pages
 import Sha256
@@ -38,8 +38,8 @@ struct Room {
   own_count: u32 in 0..=600
 }
 
-cell failures
-cell trials
+unsafe { cell failures }
+unsafe { cell trials }
 
 positional fn say(a: [u8], b: [u8], c: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; 900])))
@@ -51,9 +51,9 @@ positional fn say(a: [u8], b: [u8], c: [u8]) {
 }
 
 positional fn holds(is_so: bool, what: [u8], where_: [u8]) {
-  store(u64, address(trials), sat(load(u64, address(trials)) + 1))
+  unsafe { store(u64, address(trials), sat(load(u64, address(trials)) + 1)) }
   if is_so { return }
-  store(u64, address(failures), sat(load(u64, address(failures)) + 1))
+  unsafe { store(u64, address(failures), sat(load(u64, address(failures)) + 1)) }
   say("DID NOT HOLD: ", what, where_)
 }
 
@@ -83,8 +83,8 @@ positional fn print_of(own: &Room, part: [u8], name: [u8]) -> Print {
   if got.found != .there { return Print() }
   let digest = stack([u8; 32])
   Sha256.hash(data = own.bytes[0..got.count] else "", out = digest)
-  let at = address(digest)
-  return Print(is_there = true, count = got.count, one = load(u64, at), two = load(u64, at + 8))
+  let at = unsafe { address(digest) }
+  return unsafe { Print(is_there = true, count = got.count, one = load(u64, at), two = load(u64, at + 8)) }
 }
 
 positional fn is_same(a: Print, b: Print) -> bool {
@@ -165,7 +165,7 @@ positional fn harm(own: &Room, part: [u8], name: [u8], how: Harm, count: u64, lo
       return Blocks.is_shut(path)
     }
     held {
-      lock[0] = Os.lock_file(path = address(path))
+      unsafe { lock[0] = Os.lock_file(path = address(path)) }
       // On Linux a lock keeps nobody from reading.
       return lock[0] != 0 and (Blocks.is_shut(path) or Os.system != "win")
     }
@@ -306,7 +306,7 @@ positional fn folders(own: &Room) {
   holds(reads_all(&own, part, 5), "nothing of that is missing", "")
   // One without anything in it.
   let empty = path_of(own, "empty", "", &place)
-  let _ = Os.make_dir(path = address(empty))
+  let _ = unsafe { Os.make_dir(path = address(empty)) }
   Blocks.shut_folder(plain(empty), true)
   holds(not open(&own, &e, "empty"), "nothing begins where nothing can be kept", "")
   Blocks.shut_folder(plain(empty), false)
@@ -319,7 +319,7 @@ struct Twin {
   own: [u8; 600] own_count: u32 in 0..=600 path: [u8; 1200] count: u32 in 0..=1200 out: [u8; 200] out_count: i64
   done: u32
 }
-fn run_twin(given: ptr) -> u32 {
+unsafe fn run_twin(given: ptr) -> u32 {
   let t = &Twin(given)
   let got = stack([u64; 1])
   let _ = Blocks.run(t.own[0..t.own_count], ["key", t.path[0..t.count]], &t.out, got)
@@ -342,9 +342,11 @@ positional fn twins(own: &Room) {
       two[i].count = u32(min(length(path), 1200))
       for k in 0..two[i].count { two[i].path[k] = path[k] else 0 }
     }
-    for i in 0..2 { let _ = Surroundings.thread(address(run_twin), address(two[i]), 1 << 20) }
+    for i in 0..2 { let _ = unsafe { Surroundings.thread(address(run_twin), address(two[i]), 1 << 20) } }
     for _ in 0..4000 {
-      if atomic_add(u32, address(two[0].done), 0) == 1 and atomic_add(u32, address(two[1].done), 0) == 1 { break }
+      if unsafe { atomic_add(u32, address(two[0].done), 0) == 1 and atomic_add(u32, address(two[1].done), 0) == 1 } {
+        break
+      }
       Os.sleep_ms(milliseconds = 5)
     }
     let a = two[0].out[0..u32(clamp(two[0].out_count, 0, 200))]
@@ -370,9 +372,9 @@ positional fn twins(own: &Room) {
 // ---- A program that is killed while it writes
 
 struct Busy { engine: Engines.Engine }
-cell dies_after
+unsafe { cell dies_after }
 
-fn run_death(given: ptr) -> u32 {
+unsafe fn run_death(given: ptr) -> u32 {
   Os.sleep_ms(milliseconds = u32(load(u64, address(dies_after)) & 0xFFFF))
   Blocks.die()
   return 0
@@ -389,8 +391,8 @@ positional fn be_busy(folder: [u8], after: u64) -> u32 {
   let e = &own.engine
   if not Engines.open(&e, folder) { return 3 }
   if e.circle.name.count == 0 and (not Circles.begin(&e.circle, "Ada", 10, "") or not Engines.save(&e)) { return 4 }
-  store(u64, address(dies_after), after)
-  let _ = Surroundings.thread(address(run_death), null, 1 << 20)
+  unsafe { store(u64, address(dies_after), after) }
+  let _ = unsafe { Surroundings.thread(address(run_death), null, 1 << 20) }
   var n: u64 = e.circle.lines_count
   while true bound 1 << 20 else { return 5 } {
     n = sat(n + 1)
@@ -530,14 +532,16 @@ positional fn say_key(folder: [u8]) -> u32 {
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let words = stack([[u8; 1024]; 3])
-  let first = Os.argument(start = start, index = 1, to = &words[1]) else { return 2 }
-  let second = Os.argument(start = start, index = 2, to = &words[2]) else { return 2 }
+  let first = unsafe { Os.argument(start = start, index = 1, to = &words[1]) } else { return 2 }
+  let second = unsafe { Os.argument(start = start, index = 2, to = &words[2]) } else { return 2 }
   if first == "key" { return say_key(second) }
   if first == "busy" {
     let third = stack([u8; 1024])
-    return be_busy(second, Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &third) else "") else 50)
+    return unsafe {
+      be_busy(second, Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &third) else "") else 50)
+    }
   }
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
@@ -558,9 +562,11 @@ entry(start: ptr) -> u32 {
   killed(&own)
   hosts(&own)
   let w = stack(Texts.Writer(to = stack([u8; 100])))
-  w.write_number(load(u64, address(trials)))
+  unsafe { w.write_number(load(u64, address(trials))) }
   w.write(" things tried, of which did not hold: ")
-  w.write_number(load(u64, address(failures)))
+  unsafe { w.write_number(load(u64, address(failures))) }
   say(w.shortened(), "", "")
-  return if load(u64, address(failures)) == 0 then 0 else 1
+  return unsafe { if load(u64, address(failures)) == 0 then 0 else 1 }
 }
+
+program KeepingTrials { entry KeepingTrials }

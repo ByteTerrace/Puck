@@ -13,7 +13,7 @@
 ///
 /// Each load and store is held against what the call may use ([Call]). What it may not use, and what the reader does
 /// not know, ends the call: [Call.cause] says why, and [explain] which instruction, where and at what address.
-raw module Arm64Reader
+module Arm64Reader
 import Arm64Instructions
 import Texts
 
@@ -791,14 +791,14 @@ example {
 positional fn may(c: &Call, at: u64, bytes: u32, writes: bool) -> bool {
   if within(at, bytes, c.text, wrap(4 * c.count)) { return not writes }
   if within(at, bytes, c.low, wrap(c.top - c.low)) { return true }
-  let given = view_from_pointer([Stretch], c.given, min(c.given_count, most_stretches))
+  let given = unsafe { view_from_pointer([Stretch], c.given, min(c.given_count, most_stretches)) }
   return any(for one in given { within(at, bytes, one.at, one.bytes) and (one.writes or not writes) })
 }
 
 // Whether [at] lies in the code of [c] or in a stretch that it was given.
 positional fn handed(c: &Call, at: u64) -> bool {
   if within(at, 1, c.text, wrap(4 * c.count)) { return true }
-  let given = view_from_pointer([Stretch], c.given, min(c.given_count, most_stretches))
+  let given = unsafe { view_from_pointer([Stretch], c.given, min(c.given_count, most_stretches)) }
   return any(for one in given { within(at, 1, one.at, one.bytes) })
 }
 
@@ -822,7 +822,7 @@ positional fn denied(at: u64) -> u32 {
   c.count = 4
   c.low = 2000
   c.top = 2256
-  c.given = address(given)
+  unsafe { c.given = address(given) }
   c.given_count = 1
   c.deny(at, 4, true)
   return c.cause
@@ -854,21 +854,23 @@ positional fn poke(c: &Call, at: u64, bytes: u32, value: u64) {
 }
 
 positional fn fetch(at: u64, bytes: u32) -> u64 {
-  return if bytes == 1 then load(u8, view_from_pointer([u8], ptr(at), 1))
-      else if bytes == 2 then load(u16, view_from_pointer([u8], ptr(at), 2))
-      else if bytes == 4 then load(u32, view_from_pointer([u8], ptr(at), 4))
-      else load(u64, view_from_pointer([u8], ptr(at), 8))
+  return unsafe {
+    if bytes == 1 then load(u8, view_from_pointer([u8], ptr(at), 1))
+        else if bytes == 2 then load(u16, view_from_pointer([u8], ptr(at), 2))
+        else if bytes == 4 then load(u32, view_from_pointer([u8], ptr(at), 4))
+        else load(u64, view_from_pointer([u8], ptr(at), 8))
+  }
 }
 
 positional fn put_at(at: u64, bytes: u32, value: u64) {
   if bytes == 1 {
-    store(u8, view_from_pointer(&[u8], ptr(at), 1), wrap(u8(value & 0xFF)))
+    unsafe { store(u8, view_from_pointer(&[u8], ptr(at), 1), wrap(u8(value & 0xFF))) }
   } else if bytes == 2 {
-    store(u16, view_from_pointer(&[u8], ptr(at), 2), wrap(u16(value & 0xFFFF)))
+    unsafe { store(u16, view_from_pointer(&[u8], ptr(at), 2), wrap(u16(value & 0xFFFF))) }
   } else if bytes == 4 {
-    store(u32, view_from_pointer(&[u8], ptr(at), 4), wrap(u32(value & low_word)))
+    unsafe { store(u32, view_from_pointer(&[u8], ptr(at), 4), wrap(u32(value & low_word))) }
   } else {
-    store(u64, view_from_pointer(&[u8], ptr(at), 8), value)
+    unsafe { store(u64, view_from_pointer(&[u8], ptr(at), 8), value) }
   }
 }
 
@@ -898,12 +900,12 @@ struct Real { value: float32 }
 
 positional fn real(bits: u32) -> float32 {
   let word = stack(Word(bits = bits))
-  return Real(address(word)).value
+  return unsafe { Real(address(word)).value }
 }
 
 positional fn bits_of(value: float32) -> u32 {
   let one = stack(Real(value = value))
-  return Word(address(one)).bits
+  return unsafe { Word(address(one)).bits }
 }
 
 const default_nan: u32 = 0x7FC00000
@@ -2090,7 +2092,7 @@ positional fn move_vector(s: &State, c: &Call, loads: bool, r: u32, at: u64, byt
 positional fn wide_of(row: u16) -> bool { return (Arm64Instructions.operands_of(row)[0] else ' ') == 'X' }
 
 /// Runs the [Call] at [context] to its end, which [Call.cause] tells then. Returns what the function gave.
-export positional fn run(context: ptr) -> u32 {
+export positional unsafe fn run(context: ptr) -> u32 {
   let c = &view_from_pointer(&[Call], context, 1)[0]
   let rows = view_from_pointer([u16], c.rows, min(c.count, 1 << 30))
   let s = stack(State)
@@ -2194,7 +2196,7 @@ positional fn put_instruction(c: &Call, w: &Texts.Writer) {
     put_address(&w, c.at)
     return
   }
-  let word = load(u32, view_from_pointer([u8], ptr(c.at), 4))
+  let word = unsafe { load(u32, view_from_pointer([u8], ptr(c.at), 4)) }
   if let row = Arm64Instructions.read(word, true) {
     w.write("`")
     w.write(Arm64Instructions.name_of(row))
@@ -2219,28 +2221,30 @@ positional fn tried(words: [u32], x0: u64, data: &[u64], most: u64, to: &Call) -
   for k in 0..length(words) { code[k] = (words[k] else 0) else { break } }
   code[length(words)] = 0xD65F03C0 else { return 0 }
   let rows = stack([u16; 16])
-  read(view_from_pointer([u8], address(code), 64), &rows)
+  unsafe { read(view_from_pointer([u8], address(code), 64), &rows) }
   let below = stack([u64; 34])
-  let given = stack([Stretch(at = u64(address(data)), bytes = wrap(8 * length(data)), writes = true)])
-  to = Call(
-    target = u64(address(code)),
-    context = x0,
-    text = u64(address(code)),
-    rows = address(rows),
-    count = 16,
-    top = wrap(u64(address(below)) + 272) / 16 * 16,
-    low = wrap(u64(address(below)) + 15) / 16 * 16,
-    given = address(given),
-    given_count = 1,
-    most = most,
-    cause = returned,
-    message = 0,
-    at = 0,
-    address = 0,
-    touched = 0,
-    writes = false,
-  )
-  return run(address(to))
+  let given = unsafe { stack([Stretch(at = u64(address(data)), bytes = wrap(8 * length(data)), writes = true)]) }
+  unsafe {
+    to = Call(
+      target = u64(address(code)),
+      context = x0,
+      text = u64(address(code)),
+      rows = address(rows),
+      count = 16,
+      top = wrap(u64(address(below)) + 272) / 16 * 16,
+      low = wrap(u64(address(below)) + 15) / 16 * 16,
+      given = address(given),
+      given_count = 1,
+      most = most,
+      cause = returned,
+      message = 0,
+      at = 0,
+      address = 0,
+      touched = 0,
+      writes = false,
+    )
+  }
+  return unsafe { run(address(to)) }
 }
 
 // Numbers: sums and their flags, bits, numbers that are written, fields, divisions and products.
@@ -2305,7 +2309,7 @@ example {
 example {
   let c = stack(Call)
   let data = stack([42u64, 0])
-  let at = u64(address(data))
+  let at = unsafe { u64(address(data)) }
   // `ldr w0, [x0]`
   tried([0xB9400000], at, &data, 9, &c) == 42 and c.cause == returned
   // movz w1, #9; str w1, [x0, #4]
@@ -2322,7 +2326,7 @@ example {
   tried([0xD14007FF], 0, &data, 9, &c) == 0 and c.cause == overflow
   // `movz w1, #3; ldaddal w1, w2, [x0]; mov w0, w2`
   let kept = stack([10u64])
-  tried([0x52800061, 0xB8E10002, 0x2A0203E0], u64(address(kept)), &kept, 9, &c) == 10
+  unsafe { tried([0x52800061, 0xB8E10002, 0x2A0203E0], u64(address(kept)), &kept, 9, &c) == 10 }
   kept[0] == 13
 }
 

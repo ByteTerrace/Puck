@@ -1,0 +1,14 @@
+module Alone
+
+unsafe fn take(work: fn() -> bool) -> bool { return work() }
+
+example {
+  var changed = false
+  let ok = unsafe {
+    take(work = () {
+      changed = true
+      true
+    })
+  }
+  ok and changed
+}

@@ -1,0 +1,16 @@
+@providers/Linux
+src/voice/app
+src/voice/engine
+src/voice/ways/linux
+tests/soundtrials/card_trials.puck
+tests/soundtrials/cards.puck
+tests/soundtrials/linux
+src/os/soundlinks.puck
+src/os/soundways.puck
+src/os/linux/linuxgamepads.puck
+src/os/linux/linuxsounds.puck
+src/net/native
+src/host/gates.puck
+src/host/faults.puck
+src/host/linux
+src/std

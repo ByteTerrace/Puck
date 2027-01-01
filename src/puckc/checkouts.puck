@@ -1,18 +1,16 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
-raw module Checkouts
+module Checkouts
 import Tracing
 import Arenas
 import CommandLine
 import Files
 import Grammar
 import Interners
-import Systems
 import Texts
 import Lists
 import Paths
 import Shell
-import StopWords
 import Supplies
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
@@ -35,6 +33,13 @@ const shader_math: [u8] = "/src/compiler/shader_math.puck"
 /// folder cannot be read. A file of the list that is not there is for who reads it to say.
 export positional fn list_library(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Path)) -> bool {
   if not m.list_all(m.room.joined([root, "/src/std"]), ".puck", &to) { return false }
+  if not m.list_all(m.room.joined([root, "/src/net"]), ".puck", &to) { return false }
+  let library = stack(Lists.List(Shell.Path))
+  if not m.list_all(m.room.joined([root, "/src/system"]), ".puck", &library) { return false }
+  for one in library.used() {
+    // The entry shim belongs to the executable. There can be only one copy of it.
+    if Paths.name_of(one.text) != "stops.puck" { m.room.push(&to, one) }
+  }
   m.room.push(&to, Shell.Path(text = m.room.joined([root, shader_math])))
   return true
 }
@@ -137,94 +142,11 @@ export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
   return 1
 }
 
-// Puts the modules of `src/system` that the files of [paths] import behind these, and what those import there: each for
-// [system], so that nobody has to name them. Whoever gives a module of that name, such as a disk made of memory, has
-// his own.
-/// Puts the modules of `src/system` that the files of [paths] import behind these, and the one that a linked program
-/// hears its stops by.
-export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths: &Lists.List(Shell.Path)) {
-  let root = home(&m)
-  let files = stack(Lists.List(Shell.Path))
-  // `Assembling.gather` says which path names nothing.
-  let missing = list(&m, paths.used(), &files) else { return }
-  if root == "" or missing != "" { return }
-  let there = stack(Lists.List(Shell.Path))
-  Systems.services(&m, root, system, &there)
-  let names = stack(Lists.List(Shell.Path))
-  for one in there.used() {
-    let text = text_of(&m, one)
-    let name = word_behind(text, "raw module ")
-    m.room.push(&names, Shell.Path(text = if name == "" then word_behind(text, "module ") else name))
-  }
-  // Each file is read and gone through once: what it imports and which modules it has.
-  let imports = stack(Lists.List([u8]))
-  let given = stack(Lists.List([u8]))
-  for one in files.used() { heads(&m, text_of(&m, one), &imports, &given) }
-  // Once a service was met its module is there, be it that of `src/system` or one of the files.
-  let is_met: &[bool] = m.room.zeros(names.count)
-  var next: u32 = 0
-  while next < imports.count bound greatest(u32) {
-    let name = imports.get(next) else ""
-    next += 1
-    let at = first_position(for it in names.used() where it.text == name) else { continue }
-    let was_met = is_met[at] else true
-    if was_met { continue }
-    is_met[at] = true else { continue }
-    let one = there.get(at) else { continue }
-    if any(for had in given.used() { had == name }) { continue }
-    m.room.push(&paths, one)
-    heads(&m, text_of(&m, one), &imports, &given)
-  }
-  // No program imports this one: the linker calls it in front of `entry` in a program for x86-64. It goes along also
-  // where the program has a module of that name of its own, which the linker then refuses.
-  if let at = first_position(for it in names.used() where it.text == StopWords.hearer) {
-    if let one = there.get(at) { m.room.push(&paths, one) }
-  }
-}
-
-positional fn text_of(m: &Shell.Shell, file: Shell.Path) -> [u8] { return m.read(file.text) else "" }
-
-// The name behind [front] in the first line of [text] that begins with that, or nothing.
-positional fn word_behind(text: [u8], front: [u8]) -> [u8] {
-  let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if not Texts.starts_with(text = line, front = front) { continue }
-    let name = line[length(front)..] else ""
-    let end = first_position(for c in name where not Texts.is_name_byte(c = c)) else length(name)
-    return name[0..end] else ""
-  }
-  return ""
-}
-
-// Puts behind [imports] the names that the lines of [text] import, and behind [given] those of its modules.
-positional fn heads(m: &Shell.Shell, text: [u8], imports: &Lists.List([u8]), given: &Lists.List([u8])) {
-  let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound greatest(u32) {
-    let line = lines.read_part('\n')
-    let first = line[0] else ' '
-    if first == 'i' {
-      let name = word_behind(line, "import ")
-      if name != "" { m.room.push(&imports, name) }
-    } else if first == 'm' or first == 'r' {
-      for front in stack(["raw module ", "module "]) {
-        let name = word_behind(line, front)
-        if name != "" { m.room.push(&given, name) }
-      }
-    }
-  }
-}
-
-example {
-  let text = "/// Of `import B`.\nraw module A takes B\nimport Bc // x\n  import D\n"
-  word_behind(text, "import ") == "Bc" and word_behind(text, "raw module ") == "A" and word_behind(text, "node ") == ""
-  let m = stack(Shell.Shell)
-  m.arena.over(stack([u8; 4096]))
-  m.room.open(&m.arena.source)
-  let imports = stack(Lists.List([u8]))
-  let given = stack(Lists.List([u8]))
-  heads(&m, text, &imports, &given)
-  imports.count == 1 and given.count == 1 and (given.get(0) else "") == "A"
+/// The exit code of a command that has said all and would end with [code]. Where it got no memory for something
+/// ([Shell.lacks]) what it said can lack a part, so that is a failure, which this says.
+export positional fn unless_short(m: &Shell.Shell, code: u32) -> u32 {
+  if code != 0 or not m.lacks() { return code }
+  return refuse(first = "out of memory, so not all that was asked for is there", second = "", third = "")
 }
 
 // The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
@@ -234,9 +156,9 @@ export positional fn name_of_entry(m: &Shell.Shell, files: [Shell.Path], suffix:
   for path in files {
     let text = m.read(path.text) else ""
     if Texts.find(text = text, part = "entry") == none { continue }
-    let place = Files.read(source = text, asked = .tree, by = &m.system)
-    if place == null { return "" }
-    let file = &view_from_pointer(&[Files.File], place, 1)[0]
+    let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
+    if unsafe { place == null } { return "" }
+    let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
     let tree = &file.tree
     let end = tree.node(0).next
     var at: u32 = 1
@@ -310,7 +232,6 @@ export positional fn has_module(text: [u8], name: [u8]) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-    let _ = line.consume_prefix("raw ")
     if not line.consume_prefix("module ") { continue }
     let end = first_position(for c in line.rest where not Texts.is_name_byte(c = c)) else length(line.rest)
     if (line.rest[0..end] else "") == name { return true }
@@ -318,4 +239,4 @@ export positional fn has_module(text: [u8], name: [u8]) -> bool {
   return false
 }
 
-example { has_module("raw module Bits takes Os\n", "Bits") and not has_module("module Bits2\n", "Bits") }
+example { has_module("module Bits implements Os\n", "Bits") and not has_module("module Bits2\n", "Bits") }

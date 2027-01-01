@@ -32,7 +32,7 @@ export enum Refusal: u32 {
   slot = 21            /// binding slot does not match its import entry
   interface = 22
   signature = 23
-  raw = 24             /// world plan references a raw image
+  node_effect = 24     /// A world plan refers to an image with a node entry.
   pages = 100          /// OS failed to reserve, protect, or register pages, or store refused a read
   full = 101           /// code pool has insufficient capacity (BUD04)
 }

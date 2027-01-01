@@ -1,11 +1,8 @@
-/// What a program in a page of the web says ([Services.Streams]). The page shows it as text, and a program there reads
-/// nothing.
-raw module Streams
+/// What a program in a page of the web says ([Streams]). The page shows it as text, and a program there reads nothing.
+module WebStreams implements Streams
 import Services
 
-foreign sysv "page" { fn say(kind: u32, text: ptr, count: u64) }
-
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
+unsafe { foreign sysv "page" { fn say(kind: u32, text: ptr, count: u64) } }
 
 // The numbers of Linux (errno.h).
 const no_file_open: u32 = 9
@@ -16,12 +13,14 @@ export fn standard(which: Services.Standard) -> u64 { return u64(which) }
 export fn read(stream: u64, to: &[u8]) -> Services.Answer { return Services.Answer(code = no_file_open) }
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
-  say(
-    kind = if stream == u64(Services.Standard.error) then u32(Services.Standard.error)
-        else u32(Services.Standard.output),
-    text = address(bytes),
-    count = length(bytes),
-  )
+  unsafe {
+    say(
+      kind = if stream == u64(Services.Standard.error) then u32(Services.Standard.error)
+          else u32(Services.Standard.output),
+      text = address(bytes),
+      count = length(bytes),
+    )
+  }
   return Services.Answer(value = length(bytes))
 }
 

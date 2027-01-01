@@ -109,6 +109,7 @@ const nowhere: u16 = 0xFFFF
 
 positional fn what_of(kind: u32) -> FlightPaths.What {
   return match kind {
+    0x1A { .note }
     0x1B { .speed }
     0x1C { .swing }
     0x1D { .leave }
@@ -116,7 +117,7 @@ positional fn what_of(kind: u32) -> FlightPaths.What {
     0x22 { .wait }
     0x23 { .nose }
     0x4E { .tell }
-    else { .note }
+    else { .nothing }
   }
 }
 positional fn event_of(things: [u8], at: u32, when: Singles.Single) -> FlightPaths.Event {

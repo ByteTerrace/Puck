@@ -31,11 +31,21 @@ export struct Sprite {
   waits: bool = false  // while it counts them.
 }
 
+// The colors when the power comes on. No two consoles have the same. These were read from that of blargg's tests.
+const first_colors: [u8 in 0..64; 32] = [
+  0x09, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x0D, 0x08, 0x10, 0x08, 0x24, 0x00, 0x00, 0x04, 0x2C, 0x09, 0x01, 0x34,
+  0x03, 0x00, 0x04, 0x00, 0x14, 0x08, 0x3A, 0x00, 0x02, 0x00, 0x20, 0x2C, 0x08
+]
+
+// The chip is so far into its first line when the power comes on. The first blanking then begins 27,384 cycles behind the
+// first instruction, as the [wiki](https://www.nesdev.org/wiki/PPU_power_up_state) has it.
+const first_dot: u32 in 0..dots = 8
+
 /// All that the chip holds.
 export struct Picture {
-  line: u32 in 0..lines = ready_line
-  dot: u32 in 0..dots = dots - 1     /// the last one that is over
-  is_odd: bool = true                // whether this picture leaves out a dot
+  line: u32 in 0..lines = 0
+  dot: u32 in 0..dots = first_dot    /// the last one that is over
+  is_odd: bool = false               // whether this picture leaves out a dot
   /// How many pictures are over.
   count: u64 = 0
   skips: bool = false                // whether it does so now
@@ -79,7 +89,7 @@ export struct Picture {
 
   loads: bool = false                // The tile was read whole, and gets in line with the next dot.
 
-  palette: [u8 in 0..64; 32]
+  palette: [u8 in 0..64; 32] = first_colors
   objects: [u8; 256]
   object_at: u8 = 0                  // $2003, which also counts while sprites are looked for.
   object: u8 = 0                     // what was last read of them,

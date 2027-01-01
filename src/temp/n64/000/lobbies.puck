@@ -1,0 +1,838 @@
+/// What all the menus share: the player's keys, the texts, the sheets with their large pictures, what is asked of the
+/// sound, and how all of it goes black in the end. The original has this in `ui_backdrop.c` and `speech_queue.c`.
+module Lobbies
+import Cartridges
+import Curves
+import Frames
+import Jpegs
+import Levels
+import Phrases
+import Rosters
+import Saves
+import Sheets
+import Singles
+import Sprays
+
+// Numbers that the original writes out.
+const n0_015625: Singles.Single = Singles.of("0.015625")
+const n0_125: Singles.Single = Singles.of("0.125")
+const n1_25: Singles.Single = Singles.of("1.25")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n10: Singles.Single = Singles.of("10")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n30: Singles.Single = Singles.of("30")
+const n64: Singles.Single = Singles.of("64")
+const n16: Singles.Single = Singles.of("16")
+const n2: Singles.Single = Singles.of("2")
+const n255: Singles.Single = Singles.of("255")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+const identity: [Singles.Single; 12] = [one, zero, zero, zero, one, zero, zero, zero, one, zero, zero, zero]
+
+/// The keys, as the menus take them. The stick counts as four of them.
+export flags Keys: u32 {
+  none = 0
+  right = 0x100
+  left = 0x200
+  down = 0x400
+  up = 0x800
+  start = 0x1000
+  switch = 0x2000
+  back = 0x4000
+  choose = 0x8000
+  stick_down = 0x100000
+  stick_up = 0x200000
+  stick_right = 0x400000
+  stick_left = 0x800000
+}
+export const any_right: Keys = Keys(0x400100)
+export const any_left: Keys = Keys(0x800200)
+export const any_down: Keys = Keys(0x100400)
+export const any_up: Keys = Keys(0x200800)
+export const ahead: Keys = Keys(0x500500)
+export const backward: Keys = Keys(0xA00A00)
+export const aside: Keys = Keys(0xC00300)
+export const goes: Keys = Keys(0x9000)
+export const goes_or_back: Keys = Keys(0xD000)
+
+/// What the menus ask of the sound.
+export enum Asked: u8 {
+  group = 40
+  ungroup = 41
+  song = 42
+  end_song = 43
+  song_volume = 47
+  effect = 60
+  bend = 65
+  volume = 80
+  all_volume = 82
+  silence = 83
+  one_ear = 84
+  speak = 121
+  speech_scale = 122
+  speech_volume = 134
+  end_speech = 136
+  begin_place = 70                            // A sound that comes from somewhere,
+  end_place = 71                              // ends,
+  move_place = 72                             // and moves.
+  other_song = 200                            // One song gives way to another.
+  end_effect = 201
+  echo = 202                                  // All that is heard echoes, or no longer.
+}
+/// Stands for the effect that was asked for last, where another number means the thing that sounds from a place.
+export const last_effect: u32 = 0xFFFF
+export struct Cue { what: Asked = .effect n: [u32; 14] }
+export const cues_most: u32 = 96
+
+/// What comes from outside since the last tick.
+export struct News without == {
+  pictures: [u8; 8]                           // The pictures that are unpacked now, by the order in which they were asked for.
+  picture_count: u32 in 0..=8 = 0
+  speaks: bool = false                        // The radio still says what it was told last.
+  sings: bool = false                         // The song goes on.
+  has_song: bool = false                      // The song that was asked for is there.
+  handle: u32 = 1                             // By which number it knows the next message.
+}
+
+/// A large picture to unpack, whose tiles go where the pane has them.
+export enum Kind: u8 { plain = 0 packed = 1 white = 2 drawing = 3 }
+export struct Order without == {
+  kind: Kind = .plain
+  name: [u8; 32]
+  cells: u32 = 0                              // Where the names of its tiles are on the board,
+  count: u32 = 0                              // and how many there are.
+  tile_wide: u32 = 0
+  tile_high: u32 = 0
+  wide: u32 = 0                               // What size it's made, or 0 for its own.
+  high: u32 = 0
+  has_clear: bool = false                     // Another picture says how clear it is.
+  is_edged: bool = false                      // What is beyond its edge isn't seen.
+  key: u8 = 0                                 // By which it's told that it's there, or 0.
+}
+export const orders_most: u32 = 32
+
+/// Two strips that a sheet throws beside and below itself.
+export struct Shade without == {
+  low: u32 = panes_most
+  side: u32 = panes_most
+  of: u32 = panes_most
+  size: Singles.Single
+  wide: u32 = 0
+  high: u32 = 0
+}
+export struct Backdrop without == {
+  pane: u32 = panes_most
+  id: u32 in 0..256 = 0
+  tile_wide: u32 in 1..=1024 = 64
+  tile_high: u32 in 1..=1024 = 32
+  wide: u32 = 0
+  high: u32 = 0
+  cells: u32 = 0
+  count: u32 = 0
+  is_scaled: bool = false
+  has_clear: bool = false
+  shade: Shade
+}
+
+/// A lamp.
+export struct Light without == {
+  kind: u8 = 0 at: Frames.Point ahead: Frames.Point ink: Frames.Point far: Singles.Single strong: Singles.Single
+}
+/// A thing in front of the camera: what it is, and how it stands.
+export enum Shape: u8 {
+  model = 0 wipe = 1 wheel = 2 wheel_shade = 3 box = 4 nothing = 5 sign = 6 beam = 7 shadow = 8 crawl = 9
+}
+export struct Thing without == {
+  shape: Shape = .model n: u32 = 0 node: u32 = 0 frame: Frames.Frame clear: u32 in 0..256 = 255
+}
+/// One part of the picture, over what is there before it.
+export struct Part without == {
+  wide: u32 = 0
+  high: u32 = 0
+  camera: Frames.Frame
+  behind: u32 = 0                             // How many of its panes lie behind the things,
+  before: u32 = 0                             // and how many before them.
+  things: u32 = 0
+  lights: u32 = 0
+}
+export const parts_most: u32 = 12
+export const shown_tiles_most: u32 = 12288
+/// The picture of a tick, which doesn't change any more.
+export struct Canvas without == {
+  parts: [Part; parts_most]
+  part_count: u32 in 0..=parts_most = 0
+  panes: [Sheets.Pane; 256]
+  pane_count: u32 = 0
+  tiles: [u32; shown_tiles_most]
+  places: [Sheets.Place; shown_tiles_most]
+  tile_count: u32 = 0
+  things: [Thing; 192]
+  thing_count: u32 = 0
+  lights: [Light; 32]
+  light_count: u32 = 0
+}
+export const things_most: u32 = 64
+/// What the next part is to show.
+export struct View without == {
+  wide: u32 = 0
+  high: u32 = 0
+  camera: Frames.Frame
+  things: [Thing; things_most]                // The last one is drawn first.
+  thing_count: u32 in 0..=things_most = 0
+  lights: [Light; 8]
+  light_count: u32 in 0..=8 = 0
+}
+
+/// Somebody who says one message after the other.
+export struct Speaker without == {
+  is_there: bool = false
+  rest: Singles.Single
+  time: Singles.Single
+  said: [u16; 8]
+  count: u32 in 0..=8 = 0
+  next: u32 in 0..=8 = 0
+  volume: u32 = 0
+  handle: u32 = 0
+  is_busy: bool = false
+  stops: bool = false
+  fade: Singles.Single
+}
+/// All of it.
+export struct Lobby without == {
+  board: Sheets.Board
+  keeper: Saves.Keeper
+  book: Phrases.Book
+  dice: Sprays.Dice = Sprays.Dice(word = 1)
+  time: Singles.Single                        // How long the last picture was seen.
+  pictures_shown: u32 = 0                     // Since a screen last began to count them anew.
+  held: Keys = .none
+  new: Keys = .none
+  news: News
+  cues: [Cue; cues_most]
+  cue_count: u32 in 0..=cues_most = 0
+  orders: [Order; orders_most]
+  order_count: u32 in 0..=orders_most = 0
+  asked: u32 = 0                              // How many pictures have been asked for to come later.
+  backdrops: u32 = 0                          // By how many the next large picture comes after the first.
+  dark: Backdrop                              // What is laid over all else in the end.
+  is_dark: bool = false
+  dark_rate: Singles.Single
+  dark_full: u32 in 0..256 = 0
+  speaker: Speaker
+  canvas: Canvas
+  view: View
+}
+
+// Keys.
+
+/// Takes the keys that are down now.
+export positional fn take_keys(l: &Lobby, held: Keys) {
+  l.new = held & ~l.held
+  l.held = held
+}
+export positional fn is_new(l: Lobby, keys: Keys) -> bool { return (l.new & keys) != .none }
+export positional fn is_held(l: Lobby, keys: Keys) -> bool { return (l.held & keys) != .none }
+export positional fn forget(l: &Lobby, keys: Keys) { l.new = l.new & ~keys }
+export positional fn throw(l: &Lobby) -> i32 in 0..0x8000 { return Sprays.next(&l.dice) }
+
+// Sound.
+
+export positional fn ask(l: &Lobby, what: Asked, a: u32, b: u32, c: u32, d: u32) {
+  let n = l.cue_count
+  if n >= cues_most { return }
+  l.cues[n].what = what
+  for i in 0..14 { l.cues[n].n[i] = 0 }
+  l.cues[n].n[0] = a
+  l.cues[n].n[1] = b
+  l.cues[n].n[2] = c
+  l.cues[n].n[3] = d
+  l.cue_count = n + 1
+}
+/// Has an effect sound from somewhere, or moves it. [which] says who makes it.
+export positional fn ask_from(
+  l: &Lobby,
+  what: Asked,
+  which: u32,
+  at: Frames.Point,
+  way: Frames.Point,
+  effect: u32,
+  volume: u32,
+) {
+  let n = l.cue_count
+  if n >= cues_most { return }
+  ask(&l, what, which, at.x.bits, at.y.bits, at.z.bits)
+  let c = &l.cues[n].n
+  c[4] = way.x.bits
+  c[5] = way.y.bits
+  c[6] = way.z.bits
+  if what == .move_place {
+    c[7] = volume
+    return
+  }
+  c[7] = n10.bits
+  c[8] = n0_7.bits
+  c[9] = 15
+  c[10] = effect
+  c[11] = 0x80000000 | effect
+  c[12] = volume
+}
+export positional fn sound(l: &Lobby, n: u32, volume: u32) { ask(&l, .effect, n, volume, 64, 0) }
+export positional fn song_to(l: &Lobby, volume: u32, milliseconds: u32, then_ends: bool) {
+  ask(&l, .song_volume, volume, milliseconds, 0, if then_ends then 1 else 0)
+}
+/// Lets the sound be as loud as the player wants it.
+export positional fn apply_volumes(l: &Lobby) {
+  Saves.mark_volumes(&l.keeper)
+  ask(&l, .all_volume, u32(l.keeper.player.volumes[0]), 0, 1, 0)
+  ask(&l, .all_volume, u32(l.keeper.player.volumes[1]), 0, 0, 1)
+  ask(&l, .speech_volume, u32(l.keeper.player.volumes[2]), 0, 0, 0)
+  ask(&l, .one_ear, if (l.keeper.player.wishes & .one_ear) != .none then 0x80 else 0, 0, 0, 0)
+}
+
+// Speech.
+
+export positional fn begin_speech(l: &Lobby, said: [u16], rest: Singles.Single, volume: u32) {
+  let s = &l.speaker
+  s.is_there = true
+  s.rest = rest
+  s.time = zero
+  s.count = 0
+  s.next = 0
+  s.volume = volume
+  s.handle = 0
+  s.is_busy = false
+  s.stops = false
+  s.fade = zero
+  for n in said {
+    if n == 0xFFFF or s.count >= 8 { break }
+    s.said[s.count] = n
+    s.count = s.count + 1
+  }
+  ask(&l, .speech_scale, one.bits, 0, 0, 0)
+}
+export positional fn stop_speech(l: &Lobby) { l.speaker.stops = true }
+/// Whether all has been said.
+export positional fn update_speech(l: &Lobby) -> bool {
+  let s = &l.speaker
+  if s.stops {
+    if s.handle == 0 { return true }
+    s.fade = s.fade.plus(l.time)
+    if s.fade.above(one) { s.fade = one }
+    let fade = s.fade
+    let handle = s.handle
+    ask(&l, .speech_scale, one.minus(fade).bits, 0, 0, 0)
+    if not fade.same(one) { return false }
+    ask(&l, .end_speech, handle, 0, 0, 0)
+    return true
+  }
+  if s.is_busy {
+    if s.handle != 0 {
+      if not l.news.speaks { s.handle = 0 }
+      return false
+    }
+    s.time = s.time.plus(l.time)
+    if s.time.above(s.rest) {
+      s.time = zero
+      s.is_busy = false
+    }
+    return false
+  }
+  if s.next == s.count { return true }
+  let n = if s.next < 8 then u32(s.said[s.next]) else 0
+  let volume = s.volume
+  s.handle = l.news.handle
+  s.is_busy = true
+  s.next = min(s.next + 1, 8)
+  ask(&l, .speak, n, volume, 0, 0)
+  return false
+}
+
+// Large pictures.
+
+positional fn name_to(to: &[u8; 32], name: [u8]) { for i in 0..32 { to[i] = if i < 31 then (name[i] else 0) else 0 } }
+positional fn order(l: &Lobby, b: Backdrop, kind: Kind, name: [u8], is_edged: bool, key: u32) {
+  let n = l.order_count
+  if n >= orders_most { return }
+  let o = &l.orders[n]
+  o.kind = kind
+  name_to(&o.name, name)
+  o.cells = b.cells
+  o.count = b.count
+  o.tile_wide = b.tile_wide
+  o.tile_high = b.tile_high
+  o.wide = if b.is_scaled then b.wide else 0
+  o.high = if b.is_scaled then b.high else 0
+  o.has_clear = b.has_clear
+  o.is_edged = is_edged
+  o.key = u8(key & 255)
+  l.order_count = n + 1
+}
+positional fn next_id(l: &Lobby) -> u32 in 0..256 {
+  let id = l.backdrops & 255
+  l.backdrops = (l.backdrops + 1) & 255
+  return id
+}
+// Opens a picture of the cartridge, and gives how large it is.
+struct Size { wide: u32 high: u32 }
+positional fn size_of(rom: [u8], name: [u8], w: &Rosters.Works, is_packed: bool) -> Size {
+  let path = stack([u8; 48])
+  let folder: [u8] = "backdrop/"
+  for i in 0..9 { path[i] = folder[i] }
+  let long = min(length(name), 32)
+  var n: u64 in 0..=32 = 0
+  for i in 0..long {
+    if name[i] == 0 { break }
+    path[9 + i] = name[i]
+    n = i + 1
+  }
+  let b = Levels.open(rom, path[0..9 + n], &w.desk, &w.room[..])
+  if is_packed {
+    let s = Jpegs.size_of(b)
+    return Size(wide = s.wide, high = s.high)
+  }
+  return Size(wide = Cartridges.half_at(b, 4), high = Cartridges.half_at(b, 6))
+}
+positional fn tiles_for(wide: u32, high: u32, tile_wide: u32 in 1..=1024, tile_high: u32 in 1..=1024) -> u32 {
+  return wrap(((min(wide, 2048) + tile_wide - 1) / tile_wide) * ((min(high, 2048) + tile_high - 1) / tile_high))
+}
+// Sets room for the tiles aside, and makes a pane of them.
+positional fn give_room(l: &Lobby, b: &Backdrop) {
+  b.count = tiles_for(b.wide, b.high, b.tile_wide, b.tile_high)
+  b.cells = Sheets.room(&l.board, b.count)
+  for i in 0..b.count { Sheets.set_tile(&l.board, wrap(b.cells + i), Sheets.no_tile) }
+  let tiles = Sheets.room(&l.board, b.count)
+  for i in 0..b.count { Sheets.set_tile(&l.board, wrap(tiles + i), 0) }
+  if b.pane >= panes_most { b.pane = Sheets.add(&l.board) }
+  let pane = b.pane
+  if pane < panes_most {
+    l.board.panes[pane] = Sheets.Pane(
+      across = (b.wide / b.tile_wide) & 0xFFFF,
+      down = (b.high / b.tile_high) & 0xFFFF,
+      x = zero,
+      y = zero,
+      wide = one,
+      high = one,
+      ink = 0xFFFFFFFF,
+      tiles = tiles,
+    )
+  }
+}
+// Names the tiles of a picture, and puts them on its pane.
+positional fn fill(l: &Lobby, b: Backdrop) {
+  let tiles = if b.pane < panes_most then l.board.panes[b.pane].tiles else 0
+  for i in 0..b.count {
+    if Sheets.tile_at(l.board, wrap(b.cells + i)) == Sheets.no_tile {
+      Sheets.set_tile(&l.board, wrap(b.cells + i), Sheets.sheet_mark | (b.id << 16) | (i & 0xFFFF))
+    }
+    Sheets.set_tile(&l.board, wrap(tiles + i), Sheets.tile_at(l.board, wrap(b.cells + i)))
+  }
+}
+/// A picture that comes later. Until then it has no size.
+export positional fn make_later(l: &Lobby, b: &Backdrop, tile_wide: u32 in 1..=1024, tile_high: u32 in 1..=1024) {
+  b = Backdrop(id = next_id(&l), tile_wide = tile_wide, tile_high = tile_high)
+}
+/// Opens a photograph, and waits for it. With [has_clear] another one says how clear it is.
+export positional fn open(
+  l: &Lobby,
+  rom: [u8],
+  w: &Rosters.Works,
+  b: &Backdrop,
+  name: [u8],
+  tile_wide: u32 in 1..=1024,
+  tile_high: u32 in 1..=1024,
+  has_clear: bool,
+) {
+  make_later(&l, &b, tile_wide, tile_high)
+  b.has_clear = has_clear
+  let size = size_of(rom, name, &w, true)
+  b.wide = size.wide
+  b.high = size.high
+  give_room(&l, &b)
+  fill(&l, b)
+  order(&l, b, .packed, name, false, 0)
+}
+/// Has a photograph unpacked while the menus go on. It gives the number by which the news tell of it.
+export positional fn send_for(l: &Lobby, rom: [u8], w: &Rosters.Works, b: &Backdrop, name: [u8]) -> u32 {
+  if b.wide == 0 {
+    let size = size_of(rom, name, &w, true)
+    b.wide = size.wide
+    b.high = size.high
+    give_room(&l, &b)
+  }
+  fill(&l, b)
+  wrap(l.asked += 1)
+  let key = l.asked & 255
+  order(&l, b, .packed, name, false, key)
+  return key
+}
+/// Whether a picture has come that was sent for, and which one.
+export positional fn has_come(l: &Lobby) -> u32 {
+  if l.news.picture_count == 0 { return 0 }
+  let first = u32(l.news.pictures[0])
+  for i in 0..7 { l.news.pictures[i] = l.news.pictures[i + 1] }
+  l.news.picture_count = if l.news.picture_count > 0 then l.news.picture_count - 1 else 0
+  return first
+}
+/// Opens a picture that isn't packed.
+export positional fn open_plain(
+  l: &Lobby,
+  rom: [u8],
+  w: &Rosters.Works,
+  b: &Backdrop,
+  name: [u8],
+  tile_wide: u32 in 1..=1024,
+  tile_high: u32 in 1..=1024,
+  is_edged: bool,
+) {
+  make_later(&l, &b, tile_wide, tile_high)
+  let size = size_of(rom, name, &w, false)
+  b.wide = size.wide
+  b.high = size.high
+  give_room(&l, &b)
+  fill(&l, b)
+  order(&l, b, .plain, name, is_edged, 0)
+}
+/// A picture in the tiles of another one, which it takes over. With [is_scaled] it's made as large as it's told.
+export positional fn make_from(l: &Lobby, b: &Backdrop, of: Backdrop, wide: u32, high: u32, is_scaled: bool) {
+  b = Backdrop(
+    id = of.id,
+    tile_wide = of.tile_wide,
+    tile_high = of.tile_high,
+    wide = wide,
+    high = high,
+    is_scaled = is_scaled,
+  )
+  give_room(&l, &b)
+}
+export positional fn take_tiles(l: &Lobby, b: Backdrop, of: Backdrop, first: u32) {
+  let tiles = if b.pane < panes_most then l.board.panes[b.pane].tiles else 0
+  for i in 0..b.count {
+    let tile = Sheets.tile_at(l.board, wrap(of.cells + i + first))
+    Sheets.set_tile(&l.board, wrap(b.cells + i), tile)
+    Sheets.set_tile(&l.board, wrap(tiles + i), tile)
+  }
+}
+/// A white sheet.
+export positional fn make_white(l: &Lobby, b: &Backdrop, wide: u32, high: u32) {
+  make_later(&l, &b, 64, 16)
+  b.wide = wide
+  b.high = high
+  give_room(&l, &b)
+  let tiles = if b.pane < panes_most then l.board.panes[b.pane].tiles else 0
+  for i in 0..b.count { Sheets.set_tile(&l.board, wrap(tiles + i), Sheets.sheet_mark | (b.id << 16)) }
+  if b.pane < panes_most { l.board.panes[b.pane].ink = 0 }
+  Sheets.set_tile(&l.board, b.cells, Sheets.sheet_mark | (b.id << 16))
+  order(&l, b, .white, "", false, 0)
+}
+/// A drawing of a craft, which is a single tile. It gives where the tile's name is on the board.
+export positional fn make_drawing(l: &Lobby, rom: [u8], w: &Rosters.Works, name: [u8]) -> u32 {
+  let tile = Sheets.room(&l.board, 1)
+  let path = stack(Line())
+  add_text(&path, "blueprints/")
+  add_text(&path, name)
+  // It's known by the name that is written in it.
+  let b = Levels.open(rom, line_of(path), &w.desk, &w.room[..])
+  let own = wrap(Cartridges.word_at(b, 0x28) + 4)
+  Sheets.set_tile(&l.board, tile, Cartridges.word_at(b, own) & 0xFFFFFF00)
+  let of = stack(Backdrop())
+  of.cells = tile
+  of.count = 1
+  order(&l, of, .drawing, name, false, 0)
+  return tile
+}
+export positional fn put_at(l: &Lobby, b: Backdrop, x: i32, y: i32) {
+  if b.pane < panes_most {
+    l.board.panes[b.pane].x = Singles.whole(i32(wrap(i16(x))))
+    l.board.panes[b.pane].y = Singles.whole(i32(wrap(i16(y))))
+  }
+}
+
+export positional fn make_shade(
+  l: &Lobby,
+  list: u32 in 0..Sheets.lists_most,
+  s: &Shade,
+  of: u32,
+  wide: u32,
+  high: u32,
+  size: Singles.Single,
+  order: u32 in 0..256,
+) {
+  s.low = Sheets.add(&l.board)
+  s.side = Sheets.add(&l.board)
+  s.of = of
+  s.size = size
+  s.wide = wide & 0xFFFF
+  s.high = high & 0xFFFF
+  for i in 0..2u32 {
+    let pane = if i == 0 then s.low else s.side
+    let tile = Sheets.room(&l.board, 1)
+    Sheets.set_tile(&l.board, tile, Sheets.gradient_mark | ((49 + i) << 8))
+    if pane < panes_most {
+      l.board.panes[pane] = Sheets.Pane(
+        across = 1,
+        down = 1,
+        look = Sheets.Look(0x23),
+        x = zero,
+        y = zero,
+        wide = zero,
+        high = zero,
+        tiles = tile,
+      )
+    }
+    Sheets.insert(&l.board, list, pane, order)
+  }
+}
+export positional fn update_shade(l: &Lobby, list: u32 in 0..Sheets.lists_most, s: Shade, by: Singles.Single) {
+  let low = s.low
+  let side = s.side
+  let of = s.of
+  if low >= panes_most or side >= panes_most or of >= panes_most { return }
+  let wide = Singles.whole(i32(s.wide & 0xFFFF))
+  let high = Singles.whole(i32(s.high & 0xFFFF))
+  let p = l.board.panes[of]
+  let a = &l.board.panes[low]
+  a.wide = wide.plus(s.size).times(n0_015625).times(p.wide)
+  a.high = s.size.times(n0_125).times(n1_25).times(p.high)
+  a.x = p.x.plus(by)
+  a.y = p.y.plus(by).plus(high.times(p.high))
+  a.ink = (a.ink & 0xFFFFFF) | (p.ink & 0xFF000000)
+  let b = &l.board.panes[side]
+  b.wide = s.size.times(n0_125).times(p.wide)
+  b.high = high.plus(s.size.times(zero).times(n0_5)).times(n0_015625).times(p.high)
+  b.x = p.x.plus(by).plus(wide.times(p.wide))
+  b.y = p.y.plus(by)
+  b.ink = (b.ink & 0xFFFFFF) | (p.ink & 0xFF000000)
+  let is_shown = p.ink >> 24 != 0 and Sheets.is_shown(l.board, list, of)
+  Sheets.show(&l.board, list, low, is_shown)
+  Sheets.show(&l.board, list, side, is_shown)
+}
+
+// The end.
+
+/// Begins to get dark, by so much in a 30th of a second, all being 255.
+export positional fn begin_dark(l: &Lobby, list: u32 in 0..Sheets.lists_most, rate: Singles.Single) {
+  if l.is_dark { return }
+  l.dark_full = 0
+  l.dark_rate = rate.times(n30)
+  l.is_dark = true
+  let pane = l.dark.pane
+  if pane < panes_most {
+    let wide = Singles.whole(i32(l.view.wide & 0xFFFF))
+    let high = Singles.whole(i32(l.view.high & 0xFFFF))
+    let p = &l.board.panes[pane]
+    p.wide = wide.over(n64)
+    p.high = high.over(n16)
+    p.x = wide.over(n2).negated()
+    p.y = high.over(n2).negated()
+    p.look = p.look | Sheets.Look(0x02400003)
+  }
+  Sheets.insert(&l.board, list, pane, 0)
+  Sheets.show(&l.board, list, pane, true)
+}
+/// Whether all is dark.
+export positional fn update_dark(l: &Lobby) -> bool {
+  if not l.is_dark { return false }
+  let pane = l.dark.pane
+  let to = l.dark_rate.times(l.time).plus(Singles.whole(i32(Sheets.clear_of(l.board, pane))))
+  if to.at_least(n255) {
+    Sheets.set_clear(&l.board, pane, 255)
+    l.dark_full = min(l.dark_full + 1, 255)
+    return l.dark_full >= 7
+  }
+  Sheets.set_clear(&l.board, pane, Sheets.byte_of(to))
+  return false
+}
+export positional fn end_dark(l: &Lobby) {
+  if l.is_dark {
+    l.is_dark = false
+    l.backdrops = (l.backdrops + 255) & 255
+  }
+}
+
+// The picture.
+
+/// Begins with a screen: an empty board, and a camera that stands still.
+export positional fn begin_screen(l: &Lobby) {
+  Sheets.clear_all(&l.board)
+  l.order_count = 0
+  l.asked = 0
+  l.news.picture_count = 0
+  l.speaker.is_there = false
+  l.is_dark = false
+  make_white(&l, &l.dark, 64, 16)
+  l.view.thing_count = 0
+  l.view.light_count = 0
+}
+export positional fn set_view(l: &Lobby, wide: u32, high: u32) {
+  l.view.wide = wide
+  l.view.high = high
+  for i in 0..12 { l.view.camera.m[i] = identity[i] }
+}
+/// Begins with a tick.
+export positional fn begin_picture(l: &Lobby) {
+  wrap(l.pictures_shown += 1)
+  let c = &l.canvas
+  c.part_count = 0
+  c.pane_count = 0
+  c.tile_count = 0
+  c.thing_count = 0
+  c.light_count = 0
+}
+positional fn copy_pane(l: &Lobby, pane: u32) -> bool {
+  if pane >= panes_most { return false }
+  let n = l.canvas.pane_count
+  if n >= 256 { return false }
+  let p = l.board.panes[pane]
+  let from = l.canvas.tile_count
+  let count = min(p.across * p.down, 4096)
+  for i in 0..count {
+    let to = wrap(from + i)
+    if to >= shown_tiles_most { return false }
+    l.canvas.tiles[to] = Sheets.tile_at(l.board, wrap(p.tiles + i))
+    l.canvas.places[to] = if p.places == Sheets.in_rows then Sheets.Place()
+        else Sheets.place_at(l.board, wrap(p.places + i))
+  }
+  l.canvas.tile_count = wrap(from + count)
+  l.canvas.panes[n] = p
+  l.canvas.panes[n].tiles = from
+  if p.places != Sheets.in_rows { l.canvas.panes[n].places = from }
+  l.canvas.pane_count = n + 1
+  return true
+}
+/// A list of panes, or one pane by itself, or nothing.
+export struct Of { list: u32 in 0..=Sheets.lists_most = Sheets.lists_most pane: u32 = panes_most }
+export const nothing: Of = Of()
+export positional fn list_of(n: u32 in 0..Sheets.lists_most) -> Of { return Of(list = n) }
+export positional fn pane_of(n: u32) -> Of { return Of(pane = n) }
+positional fn copy_of(l: &Lobby, of: Of) -> u32 {
+  var count: u32 = 0
+  let list = of.list
+  if list < Sheets.lists_most {
+    for i in 0..Sheets.entries_most {
+      if i >= l.board.lists[list].count { break }
+      let pane = l.board.lists[list].entries[i].pane
+      if not l.board.lists[list].entries[i].is_shown or pane >= panes_most { continue }
+      if Sheets.is_seen(l.board.panes[pane]) and copy_pane(&l, pane) { wrap(count += 1) }
+    }
+    return count
+  }
+  return if copy_pane(&l, of.pane) then 1 else 0
+}
+/// Shows a part of the picture: what is behind the things of the view, them, and what is before them.
+export positional fn show(l: &Lobby, behind: Of, before: Of) {
+  let n = l.canvas.part_count
+  if n >= parts_most { return }
+  let first = copy_of(&l, behind)
+  let last = copy_of(&l, before)
+  for i in 0..things_most {
+    if i >= l.view.thing_count { break }
+    let at = wrap(l.view.thing_count - 1 - i)
+    let to = l.canvas.thing_count
+    if at < things_most and to < 192 {
+      l.canvas.things[to] = l.view.things[at]
+      l.canvas.thing_count = to + 1
+    }
+  }
+  for i in 0..8 {
+    if i >= l.view.light_count { break }
+    let to = l.canvas.light_count
+    if to < 32 {
+      l.canvas.lights[to] = l.view.lights[i]
+      l.canvas.light_count = to + 1
+    }
+  }
+  l.canvas.parts[n] = Part(
+    wide = l.view.wide,
+    high = l.view.high,
+    camera = l.view.camera,
+    behind = first,
+    before = last,
+    things = l.view.thing_count,
+    lights = l.view.light_count,
+  )
+  l.canvas.part_count = n + 1
+}
+/// Puts a thing before all others.
+export positional fn put(v: &View, shape: Shape, n: u32, node: u32, frame: Frames.Frame) {
+  let at = v.thing_count
+  if at >= things_most { return }
+  v.things[at] = Thing(shape = shape, n = n, node = node, frame = frame)
+  v.thing_count = at + 1
+}
+
+/// What is left of [a] when all whole times of [b] are taken away.
+export positional fn rest(a: Singles.Single, b: Singles.Single) -> Singles.Single {
+  let q = a.over(b)
+  return q.minus(Singles.whole(q.cut())).times(b)
+}
+export positional fn ease(a: Singles.Single) -> Singles.Single { return Curves.eased(a) }
+/// The text [n] of the menus.
+export positional fn words(l: Lobby, n: u32) -> [u8] { return Phrases.text_of(l.book, n) }
+
+// Texts that are put together.
+
+export struct Line without == {
+  bytes: [u8; 1024]
+  long: u32 in 0..=1023 = 0
+}
+export positional fn line_of(t: Line) -> [u8] { return t.bytes[0..t.long] }
+export positional fn add_letter(t: &Line, c: u8) {
+  if t.long < 1023 {
+    t.bytes[t.long] = c
+    t.long = t.long + 1
+  }
+}
+export positional fn add_text(t: &Line, text: [u8]) {
+  for c in text {
+    if c == 0 { break }
+    add_letter(&t, c)
+  }
+}
+export positional fn add_number(t: &Line, n: u32) {
+  var by: u32 = 1000000000
+  var has_begun = false
+  for _ in 0..10 {
+    let digit = if by == 0 then 0 else (n / by) % 10
+    if digit != 0 or has_begun or by == 1 {
+      add_letter(&t, 48 + u8(digit))
+      has_begun = true
+    }
+    by = by / 10
+  }
+}
+/// Adds a text of the cartridge with gaps in it: a word, and two numbers.
+export positional fn add_form(t: &Line, form: [u8], word: [u8], first: u32, second: u32) {
+  var at: u64 = 0
+  var numbers: u32 = 0
+  while at < length(form) bound 1024 else { } {
+    let c = form[at] else 0
+    wrap(at += 1)
+    if c != '%' {
+      add_letter(&t, c)
+      continue
+    }
+    var has_zero = false
+    while at < length(form) bound 8 else { } {
+      let of = form[at] else 0
+      wrap(at += 1)
+      if of == '%' {
+        add_letter(&t, '%')
+        break
+      }
+      if of == 's' {
+        add_text(&t, word)
+        break
+      }
+      if of == '0' { has_zero = true }
+      if of == 'd' {
+        let n = if numbers == 0 then first else second
+        wrap(numbers += 1)
+        if has_zero and n < 10 { add_letter(&t, '0') }
+        add_number(&t, n)
+        break
+      }
+    }
+  }
+}

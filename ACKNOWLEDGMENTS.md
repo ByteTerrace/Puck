@@ -28,3 +28,15 @@ By the JetBrains Mono Project Authors: <https://github.com/JetBrains/JetBrainsMo
 
 Copyright 2020 The JetBrains Mono Project Authors. SIL Open Font License, Version 1.1; it stands with the file in
 [JetBrainsMono-LICENSE.txt](worlds/gloves/JetBrainsMono-LICENSE.txt) and stays with it.
+
+The website has it in two weights as web fonts, with fewer characters, in [src/site/fonts](src/site/fonts/LICENSE.txt). The
+license stands with them in [LICENSE.txt](src/site/fonts/LICENSE.txt).
+
+## Lora
+
+By the Lora Project Authors: <https://github.com/cyrealtype/Lora-Cyrillic>.
+
+The website has it in two weights as web fonts, with fewer characters, in [src/site/fonts](src/site/fonts/LICENSE.txt).
+
+Copyright 2011 The Lora Project Authors, with Reserved Font Name "Lora". SIL Open Font License, Version 1.1; it stands
+with the files in [LICENSE.txt](src/site/fonts/LICENSE.txt) and stays with them.

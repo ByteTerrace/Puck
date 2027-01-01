@@ -16,7 +16,7 @@
 /// With a [Making.cache] that is open, a second [make] of the same files and order gives back the bytes and messages of
 /// the first one and reads no module further than [add] did: it costs one digest of the sources. Where the sources are
 /// other ones, what the cache has of proofs and checks of functions and of their code is not made again.
-raw module Making
+module Making
 import Traces
 import Arenas
 import Binaries
@@ -177,7 +177,7 @@ const long_list_bytes: u64 = 1 << 28
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
 export positional fn open(h: &Making, by: &Pages.System) -> bool {
-  h.by = address(by)
+  unsafe { h.by = address(by) }
   if not h.kept.open(by = &by, first = first_bytes) { return false }
   h.kept.count_as(u32(Purposes.Purpose.making))
   h.room.open(&h.kept.source)
@@ -194,7 +194,7 @@ export positional fn open(h: &Making, by: &Pages.System) -> bool {
 }
 
 positional fn system(h: &Making) -> &[Pages.System] where length(result) == 1 {
-  return view_from_pointer(&[Pages.System], ptr(h.by), 1)
+  return unsafe { view_from_pointer(&[Pages.System], ptr(h.by), 1) }
 }
 
 /// Takes the file [path] with its [text], whose modules are compiled if [is_asked] and else only known by name. The
@@ -257,11 +257,21 @@ export positional fn add_beside(h: &Making, path: [u8], name: [u8], text: [u8], 
 }
 
 // Reads the sources and makes the code of what [order] asks of them into the versions, which are found right.
+positional fn fits_target(p: &Sourcing.Program, order: Order) -> bool {
+  if p.format == "" or order.examples or order.workloads or order.keeps_on { return true }
+  if p.format == "wasm" { return order.target == .web }
+  let chip: Targets.Which = if p.chip == "arm64" then .arm64 else if p.isa == "upper" then .x64_wide else .x64
+  if order.target != chip { return false }
+  if p.format == "elf" { return order.system == .linux }
+  if p.format == "pe_efi" { return order.system == .uefi }
+  return order.system == .windows and order.window == (p.format == "pe_gui")
+}
+
 positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writer) -> bool {
   let by = &system(&h)[0]
   h.image = []
   let p = &h.program
-  if h.cache.is_open { h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1) }
+  if h.cache.is_open { unsafe { h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1) } }
   // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
   p.lines = order.lines
   p.checks_trials = order.checks_trials
@@ -272,6 +282,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
   Traces.phase(order.crew.trace, "open the steps")
   if p.wrong > 0 and not order.keeps_on { return false }
+  if not fits_target(&p, order) { return refuse(&h, "The requested output does not match the program target") }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
     return if p.wrong > 0 then false else refuse(&h, "no source module selected")
@@ -297,6 +308,8 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   Traces.phase(order.crew.trace, "steps")
   h.versions.make()
+  // Ahead of what a version lacks, which a shortage can be the reason of.
+  if h.versions.o.room.short { return refuse(&h, no_memory) }
   if not tells_difference(&h) { return false }
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
@@ -310,6 +323,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   // [Replacing] takes no side that can end the program.
   Traces.phase(order.crew.trace, "steps of the lines")
   if p.lines { h.aside = Upholding.ask_lines(&h.room, &h.program, &h.versions) }
+  if h.versions.o.room.short or h.room.short { return refuse(&h, no_memory) }
   Traces.phase(order.crew.trace, "verify")
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
@@ -410,7 +424,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
   h.settled = h.room.joined([h.settled, did.settled])
-  if came != .done { return refuse(&h, Swaps.said(came)) }
+  if came != .done { return refuse(&h, Swaps.said(came, &did)) }
   h.is_polished = true
   return true
 }
@@ -424,6 +438,12 @@ positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
       else Polishing.ways(&h.steps, &h.versions.o.room, &system(&h)[0])
   if not fits { return refuse(&h, no_memory) }
   return verified(&h, &told)
+}
+
+/// Finishes the branch pass for a comparison that keeps the original calling convention.
+export positional fn finish_branches(h: &Making) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
+  return branched(&h, &told)
 }
 
 // What stands between the steps and the code of a processor, for a file ([make]) and for code that runs here
@@ -539,7 +559,7 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
     if not p.is_whole() or digest_of(&h, path) != was { return false }
   }
   if not p.is_whole() { return false }
-  h.program.room.push_all(&h.program.messages, messages)
+  Sourcing.take_said(&h.program, messages)
   h.recalled = reveals
   h.warned = warned
   h.image = image
@@ -708,8 +728,10 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   let did = stack(Polishing.Polish)
   let came = Swaps.swap_all(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, [], false, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
-  if came != .done { return refuse(&h, Swaps.said(came)) }
-  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
+  if came != .done { return refuse(&h, Swaps.said(came, &did)) }
+  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew, &did) {
+    return refuse(&h, Polishing.lacks_words(&did))
+  }
   return verified(&h, &told)
 }
 
@@ -900,7 +922,7 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   h.again.hold(&h.steps)
   let stay = stack(Lists.List(u32))
   for name in kept.used() { h.way_room.push(&stay, Merged.symbol_in(&h.way_room, &h.steps, name)) }
-  Merged.keep(&h.again, &h.steps, stay.used(), false)
+  if not Merged.keep(&h.again, &h.steps, stay.used(), false) { return refuse(&h, no_memory) }
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
   return not h.way_room.short or refuse(&h, no_memory)
@@ -1018,10 +1040,8 @@ positional fn refuse(h: &Making, what: [u8]) -> bool {
 positional fn said(h: &Making, first: [u8], told: &Texts.Writer) -> bool {
   let text = Texts.shortened(w = &told)
   if first == "" and text == "" { return false }
-  let line = stack(Lists.List(u8))
-  h.room.push_all(&line, first)
-  h.room.push_all(&line, text)
-  return refuse(&h, line.used())
+  Sourcing.complain_of(&h.program, "puckc", first, text)
+  return false
 }
 
 // Which function of [m] is its `entry`, if it has one.
@@ -1037,6 +1057,7 @@ positional fn entry_of(m: &Modules.Module) -> u32? {
 positional fn root_of(h: &Making, order: Order) -> u32? {
   let p = &h.program
   let types = &Sourcing.table(&p)[0] else { return none }
+  if let entry = p.entry { return entry }
   var last: u32 = nowhere
   for k in 0..p.units.count {
     let unit = p.units.get(k) else { break }

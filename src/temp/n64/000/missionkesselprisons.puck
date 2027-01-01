@@ -1,0 +1,363 @@
+/// The prisons of Kessel.
+module MissionKesselPrisons
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n2: Singles.Single = Singles.of("2")
+const n4: Singles.Single = Singles.of("4")
+const n5: Singles.Single = Singles.of("5")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n13: Singles.Single = Singles.of("13")
+const n15: Singles.Single = Singles.of("15")
+const n19: Singles.Single = Singles.of("19")
+const n22: Singles.Single = Singles.of("22")
+const n30: Singles.Single = Singles.of("30")
+const n35: Singles.Single = Singles.of("35")
+const n38: Singles.Single = Singles.of("38")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const mission_failed: u32 = 0
+const shuttle_hp35_warned: u32 = 1
+const shuttle_hp15_warned: u32 = 2
+const shuttle_hp2_warned: u32 = 3
+const loss_count: u32 = 4
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  shield_gen_destroyed = 0 prison_arrival = 1 schedule_gen_cutscene = 2 schedule_bonus_check = 3 prison_block1_freed = 4
+  prison_block2_freed = 5 prison_block3_freed = 6 evac_launch_cue = 7 evac_escaped = 8 shuttle_under_attack = 9
+  wave1_alert = 10 wave1_start = 11 wave2_start = 12 wave3_start = 13 wave4_start = 14 shuttle_clear_cue = 15
+  bonus_trigger_flag = 16 generator_soon = 17 show_generator = 18 generator_gone = 19 wave1_step1 = 20 wave1_step2 = 21
+  wave1_step3 = 22 wave1_step4 = 23 wave1_complete = 24 wave2_step1 = 25 wave2_step2 = 26 wave2_step3 = 27
+  wave2_step4 = 28 wave2_complete = 29 wave3_step1 = 30 wave3_step2 = 31 wave3_step3 = 32 wave3_step4 = 33
+  wave3_complete = 34 wave4_step1 = 35 wave4_step2 = 36 wave4_step3 = 37 wave4_step4 = 38 wave4_complete = 39
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[mission_failed] = 0
+  b.story.facts[shuttle_hp35_warned] = 0
+  b.story.facts[shuttle_hp15_warned] = 0
+  b.story.facts[shuttle_hp2_warned] = 0
+  b.story.facts[loss_count] = 0
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.shield_gen_destroyed), 0, 0, 1, 1)
+  Scripts.when(&b, u8(Cue.prison_arrival), 0, 0, 2, 1)
+  Scripts.when(&b, u8(Cue.schedule_gen_cutscene), 0, 0, 3, 1)
+  Scripts.when(&b, u8(Cue.schedule_bonus_check), 0, 0, 4, 1)
+  Scripts.when(&b, u8(Cue.prison_block1_freed), 7, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.prison_block2_freed), 8, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.prison_block3_freed), 9, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.evac_launch_cue), 0xA, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.evac_escaped), 0xB, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.shuttle_under_attack), 0, 0, 8, 1)
+  Scripts.when(&b, u8(Cue.wave1_alert), 0, 0, 7, 3)
+  Scripts.when(&b, u8(Cue.wave1_start), 0, 0, 7, 3)
+  Scripts.when(&b, u8(Cue.wave2_start), 0, 0, 0x20, 1)
+  Scripts.when(&b, u8(Cue.wave3_start), 0, 0, 0xB, 3)
+  Scripts.when(&b, u8(Cue.wave4_start), 0, 0, 0xE, 3)
+  Scripts.when(&b, u8(Cue.shuttle_clear_cue), 0x23, 1, 0, 0)
+  Scripts.set_goal(&b, 1, 2)
+  Scripts.when(&b, u8(Cue.bonus_trigger_flag), 2, 1, 0, 0)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if b.story.facts[mission_failed] == 0 and Scripts.counter(b, 5) > 0 {
+    b.story.facts[mission_failed] = 1
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x164, zero)
+  }
+  if Scripts.mark_of(b, 0xD) > 0 {
+    Scripts.win(&b)
+    Scripts.reward(&b, 1)
+  }
+  if Scripts.health_left(b, "Evac_Shuttle").less(n35) and b.story.facts[shuttle_hp35_warned] == 0 {
+    b.story.facts[shuttle_hp35_warned] = 1
+    Scripts.say_after(&b, 0xB, zero)
+  }
+  if Scripts.health_left(b, "Evac_Shuttle").less(n15) and b.story.facts[shuttle_hp15_warned] == 0 {
+    b.story.facts[shuttle_hp15_warned] = 1
+    Scripts.say_after(&b, 0x1A, zero)
+  }
+  if Scripts.health_left(b, "Evac_Shuttle").less(n2) and b.story.facts[shuttle_hp2_warned] == 0 {
+    b.story.facts[shuttle_hp2_warned] = 1
+    Scripts.say_after(&b, 0x1C, zero)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  b.story.facts[loss_count] = wrap(Scripts.counter(b, 0x25) + Scripts.counter(b, 0x26))
+  Scripts.set_saved(&b, wrap(0x26 - b.story.facts[loss_count]))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    shield_gen_destroyed { shield_gen_destroyed(&b) }
+    prison_arrival { prison_arrival(&b) }
+    schedule_gen_cutscene { schedule_gen_cutscene(&b) }
+    schedule_bonus_check { schedule_bonus_check(&b) }
+    prison_block1_freed { prison_block1_freed(&b) }
+    prison_block2_freed { prison_block2_freed(&b) }
+    prison_block3_freed { prison_block3_freed(&b) }
+    evac_launch_cue { evac_launch_cue(&b) }
+    evac_escaped { evac_escaped(&b) }
+    shuttle_under_attack { shuttle_under_attack(&b) }
+    wave1_alert { wave1_alert(&b) }
+    wave1_start { wave1_start(&b) }
+    wave2_start { wave2_start(&b) }
+    wave3_start { wave3_start(&b) }
+    wave4_start { wave4_start(&b) }
+    shuttle_clear_cue { shuttle_clear_cue(&b) }
+    bonus_trigger_flag { bonus_trigger_flag(&b) }
+    generator_soon { generator_soon(&b) }
+    show_generator { show_generator(&b) }
+    generator_gone { generator_gone(&b) }
+    wave1_step1 { wave1_step1(&b) }
+    wave1_step2 { wave1_step2(&b) }
+    wave1_step3 { wave1_step3(&b) }
+    wave1_step4 { wave1_step4(&b) }
+    wave1_complete { wave1_complete(&b) }
+    wave2_step1 { wave2_step1(&b) }
+    wave2_step2 { wave2_step2(&b) }
+    wave2_step3 { wave2_step3(&b) }
+    wave2_step4 { wave2_step4(&b) }
+    wave2_complete { wave2_complete(&b) }
+    wave3_step1 { wave3_step1(&b) }
+    wave3_step2 { wave3_step2(&b) }
+    wave3_step3 { wave3_step3(&b) }
+    wave3_step4 { wave3_step4(&b) }
+    wave3_complete { wave3_complete(&b) }
+    wave4_step1 { wave4_step1(&b) }
+    wave4_step2 { wave4_step2(&b) }
+    wave4_step3 { wave4_step3(&b) }
+    wave4_step4 { wave4_step4(&b) }
+    wave4_complete { wave4_complete(&b) }
+  }
+}
+
+positional fn shield_gen_destroyed(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x10E, zero)
+  Scripts.mark(&b, 0xF, 1)
+  Scripts.mark(&b, 0x18, 1)
+  Scripts.mark(&b, 0x19, 1)
+  Scripts.mark(&b, 0x1A, 1)
+  Scripts.mark(&b, 0x1B, 1)
+  Scripts.mark(&b, 0x1C, 1)
+  Scripts.mark(&b, 0x1D, 1)
+  Scripts.mark(&b, 0x1E, 1)
+  Scripts.mark(&b, 0x1F, 1)
+  Scripts.mark(&b, 0x21, 1)
+}
+
+positional fn prison_arrival(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x26D, n1_5)
+  Scripts.say_after(&b, 0x12, zero)
+}
+
+positional fn schedule_gen_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.generator_soon), one)
+}
+
+positional fn generator_soon(b: &Battles.Battle) {
+  if Scripts.mark_of(b, 2) == 0 and Scripts.mark_of(b, 6) == 1 {
+    Scripts.say_after(&b, 0x13, n0_5)
+    Scripts.say_after(&b, 0x252, zero)
+    Scripts.after(&b, u8(Cue.show_generator), n5)
+    Scripts.mark(&b, 0x21, 0)
+    Scripts.set_goal(&b, 0, 2)
+  }
+}
+
+positional fn show_generator(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x20, 1)
+  Scripts.show(&b, "Camera_Gen")
+  Scripts.mark(&b, 0xE, 1)
+}
+
+positional fn schedule_bonus_check(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.generator_gone), n4)
+}
+
+positional fn generator_gone(b: &Battles.Battle) {
+  let flag2 = Scripts.mark_of(b, 2)
+  if flag2 == 1 and Scripts.mark_of(b, 6) == flag2 {
+    Scripts.say_after(&b, 0x14, zero)
+    Scripts.count(&b, 6, 1)
+    Scripts.reward(&b, 2)
+    Scripts.mark(&b, 0x21, 0)
+  }
+}
+
+positional fn prison_block1_freed(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x16, zero)
+  Scripts.say_after(&b, 0x2EB, n2)
+  Scripts.mark(&b, 0x79, 1)
+  Scripts.play_short(&b, 5)
+}
+
+positional fn prison_block2_freed(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x16, zero)
+  Scripts.say_after(&b, 0x2EB, n2)
+  Scripts.mark(&b, 0x7A, 1)
+  Scripts.play_short(&b, 5)
+}
+
+positional fn prison_block3_freed(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x16, zero)
+  Scripts.mark(&b, 0x7B, 1)
+  Scripts.play_short(&b, 5)
+}
+
+positional fn evac_launch_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x17, zero)
+}
+
+positional fn evac_escaped(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x18, zero)
+  Scripts.mark(&b, 0x7C, 1)
+  Scripts.play_short(&b, 7)
+}
+
+positional fn wave1_alert(b: &Battles.Battle) {
+  if b.story.facts[mission_failed] == 0 {
+    Scripts.say_after(&b, 7, zero)
+  }
+}
+
+positional fn shuttle_under_attack(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xB, zero)
+  Scripts.say_after(&b, 0x1B, one)
+}
+
+positional fn wave1_start(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.wave1_step1), one)
+}
+
+positional fn wave1_step1(b: &Battles.Battle) {
+  Scripts.count(&b, 0x10, 1)
+  Scripts.after(&b, u8(Cue.wave1_step2), one)
+}
+
+positional fn wave1_step2(b: &Battles.Battle) {
+  Scripts.count(&b, 0x13, 1)
+  Scripts.after(&b, u8(Cue.wave1_step3), n13)
+}
+
+positional fn wave1_step3(b: &Battles.Battle) {
+  Scripts.count(&b, 0x11, 1)
+  Scripts.after(&b, u8(Cue.wave1_step4), one)
+}
+
+positional fn wave1_step4(b: &Battles.Battle) {
+  Scripts.count(&b, 0x12, 1)
+  Scripts.after(&b, u8(Cue.wave1_complete), n15)
+}
+
+positional fn wave1_complete(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x14, 1)
+}
+
+positional fn wave2_start(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.wave2_step1), one)
+  Scripts.say_after(&b, 0x274, zero)
+}
+
+positional fn wave2_step1(b: &Battles.Battle) {
+  Scripts.count(&b, 0x14, 1)
+  Scripts.after(&b, u8(Cue.wave2_step2), one)
+}
+
+positional fn wave2_step2(b: &Battles.Battle) {
+  Scripts.count(&b, 0x17, 1)
+  Scripts.after(&b, u8(Cue.wave2_step3), n15)
+}
+
+positional fn wave2_step3(b: &Battles.Battle) {
+  Scripts.count(&b, 0x15, 1)
+  Scripts.after(&b, u8(Cue.wave2_step4), one)
+}
+
+positional fn wave2_step4(b: &Battles.Battle) {
+  Scripts.count(&b, 0x16, 1)
+  Scripts.after(&b, u8(Cue.wave2_complete), n22)
+}
+
+positional fn wave2_complete(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x15, 1)
+}
+
+positional fn wave3_start(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.wave3_step1), one)
+  Scripts.say_after(&b, 7, zero)
+}
+
+positional fn wave3_step1(b: &Battles.Battle) {
+  Scripts.count(&b, 0x18, 1)
+  Scripts.after(&b, u8(Cue.wave3_step2), one)
+}
+
+positional fn wave3_step2(b: &Battles.Battle) {
+  Scripts.count(&b, 0x1B, 1)
+  Scripts.after(&b, u8(Cue.wave3_step3), n15)
+}
+
+positional fn wave3_step3(b: &Battles.Battle) {
+  Scripts.count(&b, 0x19, 1)
+  Scripts.after(&b, u8(Cue.wave3_step4), one)
+}
+
+positional fn wave3_step4(b: &Battles.Battle) {
+  Scripts.count(&b, 0x1A, 1)
+  Scripts.after(&b, u8(Cue.wave3_complete), n19)
+}
+
+positional fn wave3_complete(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x16, 1)
+}
+
+positional fn wave4_start(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.wave4_step1), one)
+  Scripts.say_after(&b, 7, zero)
+}
+
+positional fn wave4_step1(b: &Battles.Battle) {
+  Scripts.count(&b, 0x1C, 1)
+  Scripts.after(&b, u8(Cue.wave4_step2), one)
+}
+
+positional fn wave4_step2(b: &Battles.Battle) {
+  Scripts.count(&b, 0x1F, 1)
+  Scripts.after(&b, u8(Cue.wave4_step3), n30)
+}
+
+positional fn wave4_step3(b: &Battles.Battle) {
+  Scripts.count(&b, 0x1D, 1)
+  Scripts.after(&b, u8(Cue.wave4_step4), one)
+}
+
+positional fn wave4_step4(b: &Battles.Battle) {
+  Scripts.count(&b, 0x1E, 1)
+  Scripts.after(&b, u8(Cue.wave4_complete), n38)
+}
+
+positional fn wave4_complete(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x17, 1)
+}
+
+positional fn shuttle_clear_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x299, zero)
+}
+
+positional fn bonus_trigger_flag(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x78, 1)
+}

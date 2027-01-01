@@ -1,5 +1,5 @@
-// Only a `raw` module may make a `Memory.Source` or change its members; any module may copy one as a whole.
-module SourceNotRaw
+// Making or changing a source requires a memory contract. Copying a source preserves it.
+module SourceContract
 import Arenas
 import Buffers
 import Memory

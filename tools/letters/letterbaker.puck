@@ -4,7 +4,7 @@
 /// alone, so an outline stays smooth at every size, and a corner gets as round as a texel is wide. It has the letters
 /// of Western Europe and the signs that an interface needs. Kerning and ligatures are left out, so a page that has to
 /// look the same switches both off.
-raw module LetterBaker takes Arenas, Bytes, Console, Disk, Environment, LetterBaker, Memory, Pages, Program, Services, Startup, Streams, Threads
+module LetterBaker
 import Console
 import Environment
 import FileSystem
@@ -24,8 +24,10 @@ const runs: [Run] = [
   Run(first = 0x20AC, last = 0x20AC),
   Run(first = 0x2190, last = 0x2193),
   Run(first = 0x2212, last = 0x2212),
-  Run(first = 0x25B8, last = 0x25B8),
-  Run(first = 0x25BE, last = 0x25BE)
+  Run(first = 0x25B7, last = 0x25B8),
+  Run(first = 0x25BE, last = 0x25BE),
+  Run(first = 0x2713, last = 0x2713),
+  Run(first = 0x2717, last = 0x2717)
 ]
 
 struct Work {
@@ -37,7 +39,7 @@ struct Work {
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return p.end(1) }
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count < 3 {
     Console.write_error("letters <font.ttf> <to.puck> <Module> [texels] [band]\n")
@@ -213,3 +215,5 @@ positional fn bake(
     }
   }
 }
+
+program LetterBaker { entry LetterBaker }

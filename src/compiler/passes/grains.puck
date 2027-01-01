@@ -59,13 +59,15 @@ const each_call: u64 = 600
 /// calls from outside.
 ///
 /// The lists of [m] get memory from [rows]. Returns `false` if there is no memory: which loops are split may not hang
-/// on how much there was, so [m] is not to be used then. [crew] lends the threads.
+/// on how much there was, so [m] is not to be used then, and [Polishing.Polish.lacks] of [told], of which nothing else
+/// changes, says which function had too little, if it was one. [crew] lends the threads.
 export positional fn split(
   m: &Pir.Module,
   roots: [u32],
   rows: &Supplies.Supply,
   by: &Pages.System,
   crew: Crews.Crew,
+  told: &Polishing.Polish,
 ) -> bool {
   if not any(for one in m.steps.used() { one.op == .loop }) { return true }
   let c = stack(Edited.Code)
@@ -79,7 +81,7 @@ export positional fn split(
     return false
   }
   aside.count_as(u32(Purposes.Purpose.polishing))
-  let is_done = splits(&c, &aside, &m, roots, &rows, &by, crew)
+  let is_done = splits(&c, &aside, &m, roots, &rows, &by, crew, &told)
   aside.close()
   c.arena.close()
   return is_done
@@ -93,6 +95,7 @@ positional fn splits(
   rows: &Supplies.Supply,
   by: &Pages.System,
   crew: Crews.Crew,
+  told: &Polishing.Polish,
 ) -> bool {
   let room = stack(Supplies.Supply)
   room.open(&aside.source)
@@ -102,11 +105,17 @@ positional fn splits(
   Edited.own_rows(&rows, &m)
   let did = stack(Polishing.Polish)
   if not Polishing.run(&m, &rows, &by, Polishing.Order(calls = false, roots = roots, crew = crew), &did) {
+    told.lacks = did.lacks
     return false
   }
   let hides = Polishing.secretive(&m, &room)
   let trials = stack(Lists.List(Shares.Trial))
-  if not tries(&c, &m, &room, &by, crew, hides, &trials) or room.short { return false }
+  let tried = stack(Polishing.Polish)
+  if not tries(&c, &m, &room, &by, crew, hides, &trials, &tried) or room.short {
+    // The words lie in [aside], which is gone behind this.
+    told.lacks = rows.copy(tried.lacks)
+    return false
+  }
   let kept = stack(Lists.List(Shares.Trial))
   for one in trials.used() { if one.time >= Shares.least { room.push(&kept, one) } }
   if kept.count == 0 { return not room.short }
@@ -115,8 +124,8 @@ positional fn splits(
   return not c.is_short() and not room.short
 }
 
-// Splits each long loop of a copy of [m], and puts what its turns take into [trials]. Returns `false` if there is no
-// memory.
+// Splits each long loop of a copy of [m], and puts what its turns take into [trials]. [did] is what came of the passes
+// over the copy. Returns `false` if there is no memory.
 positional fn tries(
   c: &Edited.Code,
   m: &Pir.Module,
@@ -125,6 +134,7 @@ positional fn tries(
   crew: Crews.Crew,
   hides: [bool],
   trials: &Lists.List(Shares.Trial),
+  did: &Polishing.Polish,
 ) -> bool {
   let tried = stack(Pir.Module)
   tried = m
@@ -138,8 +148,7 @@ positional fn tries(
   room.push_all(&trials, found.used())
   let names = stack(Lists.List(u32))
   for one in trials.used() { room.push(&names, one.name) }
-  Merged.keep(&c, &tried, names.used(), false)
-  let did = stack(Polishing.Polish)
+  if not Merged.keep(&c, &tried, names.used(), false) { return false }
   if not Polishing.run(&tried, &room, &by, Polishing.Order(roots = names.used(), crew = crew), &did) { return false }
   let times = priced(&c, &tried, &room)
   let all = trials.used()

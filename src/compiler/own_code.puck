@@ -160,12 +160,19 @@ export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], f
 }
 
 // The name behind the mark for which [one] waits, or nothing.
-positional fn waited(m: &Pir.Module, one: Pir.Table) -> [u8] {
+positional fn waited(m: &Pir.Module, one: Pir.Table) -> [u8] { return waited_in(one, m.data.used()) }
+
+// Does [waited] for a module whose tables lie in [data].
+positional fn waited_in(one: Pir.Table, data: [u8]) -> [u8] {
   if one.type != Pir.single(kind = .u8) { return "" }
-  let bytes = Spans.Span(at = one.at, count = one.count).view(m.data.used()) else []
+  let bytes = Spans.Span(at = one.at, count = one.count).view(data) else []
   if not Texts.starts_with(text = bytes, front = mark) { return "" }
   return bytes[length(mark)..] else ""
 }
+
+/// Whether the linker still writes a digest over [table], whose bytes lie in [data], the [Pir.Module.data] of its
+/// module. A pass must not work anything out from what stands there before: the program reads something else.
+export positional fn is_unwritten(table: Pir.Table, data: [u8]) -> bool { return waited_in(table, data) != "" }
 
 // Whether a table of [m] waits for the digest of [part].
 positional fn is_waited(m: &Pir.Module, part: [u8]) -> bool {
@@ -817,16 +824,26 @@ example {
   not room.short
 }
 
+/// The line of PIR for a table [name] that holds the mark and [behind]. It is [is_unwritten] unless [behind] is empty.
+/// It is for trials of the passes.
+export positional fn place_line(room: &Supplies.Supply, name: [u8], behind: [u8]) -> [u8] {
+  let line = stack(Lists.List(u8))
+  room.push_all(&line, room.joined(["table @", name, " u8 ["]))
+  let table = room.joined([mark, behind])
+  for k in 0..length(table) {
+    if k > 0 { room.push_all(&line, ", ") }
+    room.push_number(&line, table[k])
+  }
+  room.push_all(&line, "]\n")
+  return line.used()
+}
+
 // Reads into [m] a module with a table that holds [mark] and [behind].
 positional fn read_place(m: &Pir.Module, room: &Supplies.Supply, behind: [u8]) -> bool {
   let source = stack(Lists.List(u8))
-  room.push_all(&source, "module m\n\ntable @waits u8 [")
-  let table = room.joined([mark, behind])
-  for k in 0..length(table) {
-    if k > 0 { room.push_all(&source, ", ") }
-    room.push_number(&source, table[k])
-  }
-  room.push_all(&source, "]\n\nfn @entry() -> () effect sim {\n  %a = address @waits\n  return\n}\n")
+  room.push_all(&source, "module m\n\n")
+  room.push_all(&source, place_line(&room, "waits", behind))
+  room.push_all(&source, "\nfn @entry() -> () effect sim {\n  %a = address @waits\n  return\n}\n")
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   return PirText.read(source = source.used(), to = &m, told = &told, from = &room.from)
 }

@@ -3,7 +3,6 @@
 module StandIns
 import Desks
 import Lists
-import Naming
 import Subjects
 import Types
 import Typing
@@ -69,8 +68,7 @@ positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth 
       let is_ordered = is_tuple or is.marks & .positional != .none
       if not is_tuple {
         if is.home != 0 and is.home != s.m.name {
-          let hidden = Naming.interface_of(&s, s.text(is.home))
-          s.kept.push_all(&put, if hidden != "" then hidden else s.text(is.home))
+          s.kept.push_all(&put, s.text(is.home))
           s.kept.push(&put, '.')
         }
         s.kept.push_all(&put, Typing.told(&s, type))

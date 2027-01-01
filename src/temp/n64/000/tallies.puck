@@ -1,0 +1,506 @@
+/// What a flight has come to: whether it was won, what the pilot did of what a medal needs, and which medal it was. A
+/// medal turns behind it all, or the sign of the rebels where there is none. The original has this in
+/// `title_frontend.c`.
+module Tallies
+import Cartridges
+import Frames
+import Levels
+import Lobbies
+import Menus
+import Rosters
+import Saves
+import Sheets
+import Singles
+import Titles
+import Waves
+
+// Numbers that the original writes out.
+const n1_1: Singles.Single = Singles.of("1.1")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n512: Singles.Single = Singles.of("512")
+const n640: Singles.Single = Singles.of("640")
+const n3_2: Singles.Single = Singles.of("3.2")
+const less128: Singles.Single = Singles.of("-128")
+const n0_20769233: Singles.Single = Singles.of("0.20769233")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_1923077: Singles.Single = Singles.of("0.1923077")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_078: Singles.Single = Singles.of("0.078")
+const n1_4: Singles.Single = Singles.of("1.4")
+const n1_344: Singles.Single = Singles.of("1.344")
+const n1_316: Singles.Single = Singles.of("1.316")
+const n1_17: Singles.Single = Singles.of("1.17")
+const n0_49: Singles.Single = Singles.of("0.49")
+const n1_7: Singles.Single = Singles.of("1.7")
+const n1_19: Singles.Single = Singles.of("1.19")
+const n254: Singles.Single = Singles.of("254")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n45: Singles.Single = Singles.of("45")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_65: Singles.Single = Singles.of("1.65")
+const n1_075: Singles.Single = Singles.of("1.075")
+const n1_54: Singles.Single = Singles.of("1.54")
+const n39: Singles.Single = Singles.of("39")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n180: Singles.Single = Singles.of("180")
+const n18: Singles.Single = Singles.of("18")
+const n67: Singles.Single = Singles.of("67")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n47: Singles.Single = Singles.of("47")
+const n53: Singles.Single = Singles.of("53")
+const n29: Singles.Single = Singles.of("29")
+const n37: Singles.Single = Singles.of("37")
+const n360: Singles.Single = Singles.of("360")
+const less0_099999994: Singles.Single = Singles.of("-0.099999994")
+const n15: Singles.Single = Singles.of("15")
+const n1_675: Singles.Single = Singles.of("1.675")
+const n14: Singles.Single = Singles.of("14")
+const n30: Singles.Single = Singles.of("30")
+const n255: Singles.Single = Singles.of("255")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+const usual = Menus.usual
+const back: u32 = 1
+const large = Menus.large
+const small = Menus.small
+const results_at: u32 = 0x800BE1B4
+const songs: [u32; 4] = [0x35, 0x36, 0x36, 0x37]
+/// The song that follows the short one.
+export const last_song: u32 = 0x1C
+const first_group: u32 = 0x1D
+const last_group: u32 = 12
+
+export enum Step: u8 { comes = 0 waits = 1 fades = 2 tells = 3 leaves = 5 }
+export struct Tally without == {
+  menu: Menus.Menu
+  glow: Sheets.Glow
+  behind: Lobbies.Backdrop
+  result: Lobbies.Backdrop                    // The word that tells how it ended.
+  shadow: Lobbies.Backdrop
+  hole: Lobbies.Backdrop                      // What grows over all of it in the end.
+  how: u32 in 0..4 = 0
+  medal: u32 = 0
+  step: Step = .comes
+  clock: Singles.Single                       // In 30ths of a second.
+  sign: Singles.Single                        // How much of the medal is there,
+  word: Singles.Single                        // of how it ended,
+  words: Singles.Single                       // and of all that is written.
+  leaving: Singles.Single
+  rest: Singles.Single                        // How long until the next song.
+  is_last_song: bool = false
+  lights: [Lobbies.Light; 2]
+}
+
+positional fn point(x: Singles.Single, y: Singles.Single, z: Singles.Single) -> Frames.Point {
+  return Frames.Point(x = x, y = y, z = z)
+}
+// What the flight has won besides the medal, in words.
+positional fn add_found(l: Lobbies.Lobby, t: &Lobbies.Line, level: u32) {
+  let marks = l.keeper.player.marks & Saves.upgrades & ~l.keeper.last_marks
+  // Only the last of them is told of.
+  var word: u32 = 0
+  var is_better = false
+  for i in 9..17u32 { if ((marks >> i) & 1) != 0 { word = i } }
+  if word == 0 { return }
+  is_better = word == 9 or word == 10 or word == 12 or word >= 15
+  t.long = 0
+  Lobbies.add_text(&t, Lobbies.words(l, if level == 4 or level == 9 then 0xE9 else 0xE8))
+  Lobbies.add_text(&t, " ")
+  if is_better { Lobbies.add_text(&t, Lobbies.words(l, 0x5F)) }
+  Lobbies.add_text(
+    &t,
+    Lobbies.words(
+      l,
+      match word { 9 { 0x61 } 10 { 0x64 } 11 { 0x65 } 12 { 0x67 } 13 { 0x69 } 14 { 0x6A } 15 { 0x66 } else { 0x60 } },
+    ),
+  )
+}
+// Writes a text twice, the second time as its shadow.
+positional fn write_twice(l: &Lobbies.Lobby, hand: u32 in 0..12, text: [u8], layer: u32, x: i32, y: i32) {
+  Sheets.write(&l.board, hand, text, layer, x, y)
+  Sheets.write(&l.board, hand, text, wrap(layer + 1), wrap(x + 1), wrap(y + 2))
+}
+// Counts the flight, keeps what it was worth, and writes it all down.
+positional fn write_all(l: &Lobbies.Lobby, t: &Tally, rom: [u8], level: u32) {
+  let k = &l.keeper
+  let n = min(level, Saves.levels_most - 1)
+  let last_rank = k.career.rank
+  var is_new = false
+  if t.how != 0 {
+    k.flight.time = 0
+  } else {
+    let earned = Saves.medal_for(k, level, k.flight)
+    if earned > u32(k.career.medals[n]) {
+      k.career.medals[n] = u8(earned & 255)
+      Saves.submit(&k, u8(n))
+      is_new = true
+    }
+    Saves.earn(&k, level)
+  }
+  let medal = u32(k.career.medals[n])
+  let grade: u32 = if medal == 3 then 3 else (medal + 1)
+  let demand = Saves.demand_of(k, level, grade)
+  let met = Saves.met_by(k.flight, demand)
+  let aim = Saves.aim_of(k.flight)
+  let rank = Saves.rank_of(k.career.medals)
+  let found = stack(Lobbies.Line())
+  if t.how == 0 { add_found(l, &found, level) }
+  k.career.rank = rank
+  Saves.open_for_medals(&k)
+  Saves.keep_pilot(&k, u32(k.player.pilot) % Saves.pilots_most)
+  let flight = Saves.Flight(
+    time = k.flight.time,
+    fired = 0,
+    hit = 0,
+    kills = k.flight.kills,
+    friends = k.flight.friends,
+    bonuses = k.flight.bonuses,
+  )
+  let is_race = level == 16
+  let how = Cartridges.half_at(rom, wrap(Cartridges.menu_table_at(results_at) + t.how * 2))
+  write_twice(&l, small, Lobbies.words(l, how), 14, -0x100, -0x64)
+  write_twice(&l, large, Lobbies.words(l, level), 0, -0x100, -0x8C)
+  let a = stack(Lobbies.Line())
+  let b = stack(Lobbies.Line())
+  if l.keeper.career.lives > 0 and t.how != 0 {
+    let lives = u32(l.keeper.career.lives & 127)
+    Lobbies.add_form(&a, Lobbies.words(l, if lives != 1 then 0xE6 else 0xE7), "", lives, 0)
+  }
+  if found.long != 0 {
+    a.long = 0
+    Lobbies.add_text(&a, Lobbies.line_of(found))
+  }
+  write_twice(&l, small, Lobbies.line_of(a), 2, -0x100, -0x48)
+  a.long = 0
+  Lobbies.add_form(&a, Lobbies.words(l, 0xD9), Lobbies.words(l, grade + 0x6B), 0, 0)
+  write_twice(&l, small, Lobbies.line_of(a), 4, -0x94, if is_race then -0x16 else -0x32)
+  Sheets.set_stops(&l.board, small, [0xA0, 0xDC, 0xE6])
+  Sheets.lay_as(&l.board, .plain, 0, 0)
+  write_twice(&l, small, Lobbies.words(l, if is_race then 0xDB else 0xDA), 6, -0x8A, -15)
+  a.long = 0
+  b.long = 0
+  if is_race {
+    let names = stack([0x77u32, 0x77, 0x76, 0x75])
+    let one_gap: [u8] = "\n\n\t"
+    if medal == 0 or medal == 3 {
+      let to = if medal == 0 then &b else &a
+      Lobbies.add_text(&to, one_gap)
+      Lobbies.add_text(&to, Lobbies.words(l, names[medal % 4]))
+      Lobbies.add_text(&to, "\t\t")
+      Lobbies.add_text(&to, Lobbies.words(l, names[medal % 4]))
+    } else {
+      Lobbies.add_text(&a, one_gap)
+      Lobbies.add_text(&a, Lobbies.words(l, names[medal % 4]))
+      Lobbies.add_text(&b, "\n\n\t\t\t")
+      Lobbies.add_text(&b, Lobbies.words(l, names[grade % 4]))
+    }
+  } else {
+    for i in 0..5u32 {
+      let has: u32 = match i {
+        0 { flight.time / 60 }
+        1 { u32(flight.kills) }
+        2 { aim }
+        3 { u32(flight.friends) }
+        else { u32(flight.bonuses) }
+      }
+      let needs: u32 = match i {
+        0 { demand.time / 60 }
+        1 { demand.kills }
+        2 { demand.aim }
+        3 { demand.friends }
+        else { demand.bonuses }
+      }
+      let form = Lobbies.words(l, 0xDC + i)
+      if ((met >> i) & 1) != 0 {
+        Lobbies.add_form(&a, form, "", has, flight.time % 60)
+      } else {
+        Lobbies.add_form(&b, form, "", has, flight.time % 60)
+      }
+      Lobbies.add_form(&a, Lobbies.words(l, 0xE1 + i), "", needs, demand.time % 60)
+      Lobbies.add_text(&b, "\n")
+    }
+  }
+  write_twice(&l, small, Lobbies.line_of(a), 8, -0x8A, -15)
+  write_twice(&l, small, Lobbies.line_of(b), 10, -0x8A, -15)
+  Sheets.clear_stops(&l.board, small)
+  Sheets.lay_as(&l.board, .centred, 0x200, 0)
+  a.long = 0
+  b.long = 0
+  if is_new {
+    Lobbies.add_form(&b, Lobbies.words(l, 0xEA), Lobbies.words(l, medal + 0x6B), 0, 0)
+  } else {
+    Lobbies.add_text(&b, Lobbies.words(l, 0xEB))
+  }
+  Lobbies.add_form(&a, Lobbies.words(l, if rank != last_rank then 0xEC else 0xED), Lobbies.line_of(b), 0, 0)
+  write_twice(&l, small, Lobbies.line_of(a), 12, -0x100, 0x50)
+  write_twice(&l, large, Lobbies.words(l, u32(rank) + 0xA6), 2, -0x100, if is_new then 0x96 else 0x84)
+  let inks = t.menu.inks
+  for i in 2..16u32 {
+    let _ = Sheets.centre(&l.board, small, i, if i < 4 then n1_1 else one)
+    Sheets.tint(
+      &l.board,
+      small,
+      i,
+      if i % 2 == 1 then inks.black
+          else (match i { 4, 6, 14 { inks.gold } 8 { inks.green } 10 { inks.red } else { inks.pale } }),
+    )
+    if i % 2 == 1 {
+      let pane = Sheets.pane_of(l.board, small, i)
+      Sheets.reorder(&l.board, usual, pane, 0x19)
+    }
+  }
+  for i in 0..4u32 {
+    Sheets.tint(&l.board, large, i, if i % 2 == 1 then inks.black else inks.pale)
+    if i % 2 == 1 {
+      let pane = Sheets.pane_of(l.board, large, i)
+      Sheets.reorder(&l.board, usual, pane, 0x19)
+    }
+    let _ = Sheets.centre(&l.board, large, i, if i < 2 then n0_8 else n0_75)
+  }
+  t.medal = medal
+}
+positional fn scale_to(l: &Lobbies.Lobby, pane: u32, by: Singles.Single, x: i32, y: i32) {
+  if pane >= panes_most { return }
+  let p = &l.board.panes[pane]
+  p.wide = by.times(n512).over(n640)
+  p.high = by
+  p.x = p.wide.times(Singles.whole(x))
+  p.y = p.high.times(Singles.whole(y))
+}
+/// Gets the black picture ready that grows over a screen in the end.
+export positional fn make_hole(
+  l: &Lobbies.Lobby,
+  rom: [u8],
+  w: &Rosters.Works,
+  hole: &Lobbies.Backdrop,
+  list: u32 in 0..Sheets.lists_most,
+) {
+  Lobbies.open_plain(&l, rom, &w, &hole, "medal_sh", 64, 64, true)
+  let pane = hole.pane
+  if pane < panes_most {
+    l.board.panes[pane].look = l.board.panes[pane].look | Sheets.Look(0x02400003)
+    l.board.panes[pane].ink = 0xFF000000
+  }
+  Sheets.insert(&l.board, list, pane, 15)
+}
+/// Has it grow so far. Where the pixels are wider than high, it's made narrower.
+export positional fn grow_hole(
+  l: &Lobbies.Lobby,
+  hole: Lobbies.Backdrop,
+  part: Singles.Single,
+  is_narrow: bool,
+  list: u32 in 0..Sheets.lists_most,
+) {
+  let by = Lobbies.ease(part).times(n3_2)
+  let pane = hole.pane
+  if pane < panes_most {
+    let p = &l.board.panes[pane]
+    p.wide = if is_narrow then by.times(n512).over(n640) else by
+    p.high = by
+    p.x = p.wide.times(less128)
+    p.y = p.high.times(less128)
+  }
+  Sheets.show(&l.board, list, pane, true)
+}
+
+/// Begins with it. [how] says how the flight ended: it was won, lost twice over, or the last ship is gone.
+export positional fn begin(
+  l: &Lobbies.Lobby,
+  t: &Tally,
+  rom: [u8],
+  w: &Rosters.Works,
+  library: &Rosters.Library,
+  level: u32,
+  how: u32 in 0..4,
+) {
+  t.how = how
+  Titles.begin_board(&l, &t.menu, &t.glow, rom)
+  Lobbies.ask(&l, .group, last_group, 0, 0, 0)
+  Lobbies.ask(&l, .group, first_group, 0, 0, 0)
+  Lobbies.ask(&l, .volume, 0x7F, 50, 0xFE, 0)
+  Lobbies.ask(&l, .volume, 0x78, 50, 0xFD, 0)
+  let finish = Rosters.usual_finish()
+  let _ = Rosters.read_pair(rom, "frontend/medal/medal", finish, &w, &library)
+  let _ = Rosters.read_pair(rom, "gnrc_stuff/r_logo_ref", finish, &w, &library)
+  let name = stack(Lobbies.Line())
+  Lobbies.add_text(&name, "back")
+  Lobbies.add_number(&name, u32(Lobbies.throw(&l)) % 7 + 1)
+  Lobbies.open(&l, rom, &w, &t.behind, Lobbies.line_of(name), 64, 32, false)
+  Sheets.insert(&l.board, back, t.behind.pane, 10)
+  Sheets.show(&l.board, back, t.behind.pane, true)
+  Lobbies.put_at(&l, t.behind, -0x100, -0xE0)
+  name.long = 0
+  Lobbies.add_text(&name, match how { 0 { "ty_complete" } 3 { "ty_over" } else { "ty_failed" } })
+  if how != 3 and l.keeper.player.language == 1 { Lobbies.add_text(&name, "_d") }
+  if how != 3 and l.keeper.player.language == 2 { Lobbies.add_text(&name, "_f") }
+  Lobbies.open_plain(&l, rom, &w, &t.result, Lobbies.line_of(name), 64, 64, true)
+  let result = t.result.pane
+  if result < panes_most {
+    l.board.panes[result].look = l.board.panes[result].look | Sheets.Look(0x06C00003)
+    l.board.panes[result].ink = t.menu.inks.amber & 0xFFFFFF
+  }
+  scale_to(&l, result, one, -224, -96)
+  Sheets.insert(&l.board, usual, result, 15)
+  Sheets.show(&l.board, usual, result, true)
+  Saves.read_demands(&l.keeper, Levels.open(rom, "medal_info", &w.desk, &w.room[..]))
+  write_all(&l, &t, rom, level)
+  let is_rebel = t.medal == 0
+  Lobbies.open_plain(&l, rom, &w, &t.shadow, if is_rebel then "rebel_sh" else "medal_sh", 64, 64, true)
+  let shadow = t.shadow.pane
+  if shadow < panes_most {
+    l.board.panes[shadow].look = l.board.panes[shadow].look | Sheets.Look(0x08C00003)
+    l.board.panes[shadow].ink = if is_rebel then 0xFF00000A else 0xC800000A
+  }
+  Sheets.insert(&l.board, back, shadow, 15)
+  make_hole(&l, rom, &w, &t.hole, usual)
+  let ahead = point(zero, zero, one)
+  let nowhere = point(zero, zero, zero)
+  let soft = match t.medal {
+    0 { point(n0_20769233, n0_2, n0_1923077) }
+    1 { point(n0_1, n0_078, n0_078) }
+    2 { point(n0_1, n0_1, n0_1) }
+    else { nowhere }
+  }
+  let bright = match t.medal {
+    0 { point(n1_4, n1_344, n1_316) }
+    1 { point(n1_17, n0_7, n0_49) }
+    2 { point(n1_4, n1_4, n1_4) }
+    else { point(n1_7, n1_19, zero) }
+  }
+  t.lights[0] = Lobbies.Light(kind = 1, at = nowhere, ahead = ahead, ink = soft, far = zero, strong = zero)
+  t.lights[1] = Lobbies.Light(kind = 1, at = nowhere, ahead = ahead, ink = bright, far = zero, strong = zero)
+  fade_words(&l, zero)
+  Lobbies.ask(&l, .song, first_group, songs[how], 0, 0)
+  t.step = .comes
+  t.clock = zero
+  t.sign = zero
+  t.word = zero
+  t.words = zero
+  t.leaving = zero
+  t.rest = one
+  t.is_last_song = false
+}
+positional fn fade_words(l: &Lobbies.Lobby, part: Singles.Single) {
+  let clear = Sheets.byte_of(part.times(n254))
+  for i in 0..4u32 { Sheets.fade(&l.board, large, i, clear) }
+  for i in 2..16u32 { Sheets.fade(&l.board, small, i, clear) }
+}
+positional fn up_to(a: Singles.Single) -> Singles.Single { return if a.above(one) then one else a }
+
+// The medal, or the sign of the rebels, which sways as it stands there, and its shadow.
+positional fn put_sign(l: &Lobbies.Lobby, t: &Tally) {
+  let part = Lobbies.ease(t.sign)
+  let is_there = part.above(n0_05)
+  let clock = t.clock
+  let is_rebel = t.medal == 0
+  if is_there {
+    let angle = clock.over(n45)
+    t.lights[1].ahead = Frames.unit(point(Waves.sine(angle), Waves.cosine(angle), if is_rebel then zero else n0_5))
+    for i in 0..2 { l.view.lights[i] = t.lights[i] }
+    l.view.light_count = 2
+    let m = stack(Frames.Frame())
+    let size = if is_rebel then part.times(n1_65).times(n1_075) else part.times(n1_54)
+    Frames.set_scale(&m, size, size, size)
+    if is_rebel {
+      Frames.turn_by(
+        &m,
+        .x,
+        Waves.sine(clock.over(n39)).times(n2_5).plus(n180).plus(Waves.sine(clock.over(n67)).times(n1_2)),
+      )
+      Frames.turn_by(&m, .y, Waves.sine(clock.over(n47)).times(n2_5).plus(Waves.sine(clock.over(n53)).times(n1_1)))
+    } else {
+      Frames.turn_by(&m, .x, Waves.sine(clock.over(n29)).times(n2_5).plus(n180))
+      Frames.turn_by(&m, .y, Waves.sine(clock.over(n37)).times(n2_5))
+    }
+    Frames.turn_by(&m, .z, Lobbies.ease(part).times(n360).plus(n180))
+    if is_rebel { m.m[10] = m.m[10].plus(less0_099999994) }
+    m.m[11] = m.m[11].plus(n15)
+    if is_rebel {
+      Lobbies.put(&l.view, .model, 3, 0, m)
+    } else {
+      for i in 0..3u32 { Lobbies.put(&l.view, .model, 2 - i, 0, m) }
+    }
+    let pane = t.shadow.pane
+    if pane < panes_most {
+      let p = &l.board.panes[pane]
+      let by = part.times(n1_675)
+      p.wide = by.times(n512).over(n640)
+      p.high = by
+      if is_rebel {
+        p.wide = p.wide.times(n1_075)
+        p.high = p.high.times(n1_075)
+      }
+      let x = p.wide.times(less128).plus(n14).cut()
+      let y = p.high.times(less128).plus(n18).cut()
+      Lobbies.put_at(&l, t.shadow, x, y)
+    }
+  }
+  Sheets.show(&l.board, back, t.shadow.pane, is_there)
+}
+
+/// Goes through a tick here. False once all has been seen.
+export positional fn update(l: &Lobbies.Lobby, t: &Tally) -> bool {
+  let time = l.time
+  var is_over = false
+  t.clock = t.clock.plus(time.times(n30))
+  let _ = Lobbies.throw(&l)
+  l.view.thing_count = 0
+  l.view.light_count = 0
+  match t.step {
+    comes {
+      if t.sign.same(one) {
+        t.word = up_to(t.word.plus(time))
+        Sheets.set_clear(&l.board, t.result.pane, Sheets.byte_of(t.word.times(n255)))
+        if t.word.same(one) { t.step = .waits }
+      }
+    }
+    waits { if Lobbies.is_new(l, Lobbies.goes) or t.is_last_song { t.step = .fades } }
+    fades {
+      t.words = up_to(t.words.plus(time))
+      fade_words(&l, t.words)
+      Sheets.set_clear(&l.board, t.result.pane, Sheets.byte_of(one.minus(t.words).times(n255)))
+      if t.words.same(one) {
+        Sheets.show(&l.board, usual, t.result.pane, false)
+        t.step = .tells
+      }
+    }
+    tells {
+      if Lobbies.is_new(l, Lobbies.goes) {
+        Lobbies.sound(&l, 0x43, 0x6E)
+        Lobbies.song_to(&l, 0, 0x6D6, true)
+        t.step = .leaves
+      }
+      fade_words(&l, t.words)
+    }
+    leaves {
+      t.leaving = t.leaving.plus(time.times(n0_5))
+      if t.leaving.above(one) {
+        t.leaving = one
+        is_over = true
+      }
+      grow_hole(&l, t.hole, t.leaving, true, usual)
+    }
+  }
+  if not l.news.sings {
+    t.rest = t.rest.minus(time)
+    if t.rest.less(zero) {
+      Lobbies.ask(&l, .song, last_group, last_song, 0, 0)
+      t.is_last_song = true
+    }
+  }
+  t.sign = up_to(t.sign.plus(time.times(n0_5)))
+  put_sign(&l, &t)
+  let things = l.view.thing_count
+  let lights = l.view.light_count
+  l.view.thing_count = 0
+  Lobbies.show(&l, Lobbies.list_of(back), Lobbies.nothing)
+  l.view.thing_count = things
+  l.view.light_count = lights
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(usual))
+  if is_over { Lobbies.ask(&l, .silence, 0, 0, 0, 0) }
+  return not is_over
+}

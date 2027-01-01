@@ -181,6 +181,7 @@ export positional fn begin(
   let i = u8(make) % 5
   let scale = point_of(s, slot, scale_at)
   let _ = Stages.dress(&s, slot, models[i])
+  Stages.see_as(&s, slot, .tie)
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   t = Tie(
     make = make,

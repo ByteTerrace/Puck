@@ -1,13 +1,17 @@
 /// Trials of the rule by which a command takes files away (`src/puckc/shell.puck`, [Shell.claim]), on folders that they
 /// make under `out/foldertrials` of the folder that they are started in. What is refused outright is only claimed,
-/// never cleared, so that a rule that fails takes nothing away that the trials did not make.
+/// never cleared, so that a rule that fails takes nothing away that the trials did not make. And of the order in which
+/// [Shell.list] gives the names of a folder.
 ///
 ///     puckc link tests/foldertrials src/puckc/shell.puck src/puckc/commandline.puck src/compiler/traces.puck src/compiler/purposes.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/foldertrials.exe
 ///
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
-raw module FolderTrials takes Arenas, Os, Shell
+module FolderTrials
+import Bytes
+import Lists
 import Os
 import Shell
+import Texts
 
 // Writes a file there, with the folders on its way.
 positional fn put(m: &Shell.Shell, path: [u8]) -> bool {
@@ -17,9 +21,9 @@ positional fn put(m: &Shell.Shell, path: [u8]) -> bool {
 
 entry(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
-  if not Shell.open(m = &m, start = start) { return 1 }
+  if unsafe { not Shell.open(m = &m, start = start) } { return 1 }
   let other = stack(Shell.Shell)
-  if not Shell.open(m = &other, start = start) { return 1 }
+  if unsafe { not Shell.open(m = &other, start = start) } { return 1 }
   let root = m.room.joined([m.whole("out/foldertrials"), "/", m.room.decimal(Os.now_ns())])
 
   // A folder that is not there is made and marked, and cleared as often as one likes.
@@ -82,8 +86,44 @@ entry(start: ptr) -> u32 {
   if m.mirror(m.room.joined([root, "/nothing"]), host, []) or not Shell.is_file(locked) { return 26 }
 
   // Only a regular file is one, and a disk says how much room it has.
-  if not Os.is_plain(path = address(m.room.joined([locked, "\0"]))) { return 27 }
-  if Os.is_plain(path = address(m.room.joined([host, "\0"]))) { return 28 }
-  if (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 { return 29 }
+  if unsafe { not Os.is_plain(path = address(m.room.joined([locked, "\0"]))) } { return 27 }
+  if unsafe { Os.is_plain(path = address(m.room.joined([host, "\0"]))) } { return 28 }
+  if unsafe { (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 } { return 29 }
+
+  // Files and folders are listed by their names, whatever the order in which the disk has them.
+  let mixed = m.room.joined([root, "/mixed"])
+  for k in 0..count {
+    let name = m.room.decimal(10 + k * 7 % count)
+    if not put(&m, m.room.joined([mixed, "/", name])) { return 31 }
+    if not put(&m, m.room.joined([mixed, "/in", name, "/a"])) { return 31 }
+  }
+  let files = stack(Lists.List(Shell.Path))
+  let folders = stack(Lists.List(Shell.Path))
+  if not m.list(mixed, false, &files) or not m.list(mixed, true, &folders) { return 32 }
+  if files.count != count or folders.count != count { return 32 }
+  for k in 0..count {
+    let name = m.room.decimal(10 + k)
+    if (files.get(k) else Shell.Path()).text != m.room.joined([mixed, "/", name]) { return 33 }
+    if (folders.get(k) else Shell.Path()).text != m.room.joined([mixed, "/in", name]) { return 34 }
+  }
+  let seen = stack(Seen)
+  let at = m.room.joined([mixed, "\0"])
+  if not unsafe { Os.each_file(path = address(at), given = address(seen), visit = address(see)) } { return 35 }
+  if not seen.is_mixed { Shell.say("not tried: a listing in another order, since this disk lists names in theirs\n") }
   return 0
 }
+
+// How many files and how many folders are listed. Each number has two digits, so that the names sort as the numbers do.
+const count: u32 = 60
+
+// The last number that a disk gave as a name, and whether a smaller one came behind a larger.
+struct Seen { last: u64 = 0 is_mixed: bool = false }
+
+unsafe fn see(given: ptr, name: ptr) {
+  let s = &view_from_pointer(&[Seen], given, 1)[0]
+  let number = Texts.parse_u64(text = Bytes.borrow_c_string(p = name) else "") else { return }
+  s.is_mixed = s.is_mixed or number < s.last
+  s.last = number
+}
+
+program FolderTrials { entry FolderTrials }
