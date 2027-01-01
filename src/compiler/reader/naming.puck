@@ -1,6 +1,7 @@
 /// What is told where a name stands for nothing, or for something that its place cannot use: names, members, variants,
 /// functions and modules, each with the one that it is most like.
 module Naming
+import Builtins
 import Core
 import Draft
 import Lists
@@ -486,8 +487,24 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
     )
     return
   }
-  let own = state_param(&c)
   let parent = c.s.tree.parent(node)
+  var at = parent
+  while at != 0 and at != nowhere and c.s.kind(at) != .Block bound nowhere {
+    let call = c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name
+    let name = if call then c.s.meaning(c.s.name(at, 0)) else Modules.Meaning()
+    if name.means == .built_in and Builtins.row(name.at).does == .snapshot {
+      c.s.tell(
+        .N009,
+        node,
+        "Only a shader stage can read a snapshot of `{a}`\nhelp: Pass a block from each stage. For a field `inks: [u32; 16]`, take `m: fn(at: u32) -> u32`, call `m(at = n)` and pass `(at) { latest(inks[min(at, 15)]) }`.",
+        text,
+        "",
+      )
+      return
+    }
+    at = c.s.tree.parent(at)
+  }
+  let own = state_param(&c)
   if c.s.kind(parent) == .Assign and c.s.first(parent) == node {
     unassignable_field(&c.s, node, text, own)
     return

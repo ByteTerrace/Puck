@@ -73,7 +73,11 @@ export enum Is: u32 {
 }
 /// What is behind an exported name: of the instance [instance], which has the module number [module], the member, the
 /// function or the script number [number].
-export struct Shared { is: Is module: u32 instance: [u8] number: u32 }
+export struct Shared {
+  is: Is module: u32 instance: [u8] number: u32
+  type: u32 = Blueprints.none  /// The type read by the other world, for a state export.
+  within: u32 = 0              /// Its offset within the state member numbered [number].
+}
 export struct Export { name: [u8] at: u32 was: [[u8]] of: Shared }
 
 /// An instance, and what each input of its module is given, by name.
@@ -516,10 +520,15 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   let nothing = Shared(is = .unknown, module = Blueprints.none, instance = "", number = 0)
   let of = &homes[home] else { return nothing }
   let value = value_of(&of.tree, id)
-  let first = wrap(value + 1)
-  let selects = of.tree.kind(value) == .Select and of.tree.kind(first) == .Name
+  // Each selection has the previous one as its first child. Find the instance, then read the fields outwards.
+  var root = value
+  while of.tree.kind(root) == .Select and of.tree.kind(wrap(root + 1)) == .Select bound greatest(u32) {
+    wrap(root += 1)
+  }
+  let first = wrap(root + 1)
+  let selects = of.tree.kind(root) == .Select and of.tree.kind(first) == .Name
   let key = if selects then of.tree.text_of(first) else ""
-  let member = of.tree.own_name(value, 0)
+  let member = of.tree.own_name(root, 0)
   let instances = w.parts(&of.tree, of.at, .Instance)
   let found = first(for i in instances where key != "" and of.tree.own_name(i, 0) == key) else Blueprints.none
   let at = of.tree.span(value)
@@ -538,10 +547,12 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   // What has a mistake of its own is told where it stands.
   if module.bytes == "" or any(for one in module.untold where one == member) { return nothing }
   let face = module.face
-  if let script = first_position(for it in face.scripts where it.name == member) {
-    return Shared(is = .script, module = number, instance = key, number = script)
+  if root == value {
+    if let script = first_position(for it in face.scripts where it.name == member) {
+      return Shared(is = .script, module = number, instance = key, number = script)
+    }
   }
-  if member != "tick" {
+  if root == value and member != "tick" {
     if let function = first_position(for it in face.functions where it.name == member) {
       if face.functions[function].asker != 0 {
         return Shared(is = .function, module = number, instance = key, number = function)
@@ -568,13 +579,35 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
       for m in members { if Spellings.closer(member, m.name, near) { near = m.name } }
       for f in face.functions { if f.asker != 0 and Spellings.closer(member, f.name, near) { near = f.name } }
       for f in face.scripts { if Spellings.closer(member, f.name, near) { near = f.name } }
-      let there = own_span(&of.tree, value, .Name, 0)
+      let there = own_span(&of.tree, root, .Name, 0)
       w.tell(.N010, there, "`{a}` has no state field or exported function `{}`\nname: {}", [module.name])
       w.offer(near, there, of.tree.span(id), "\nplaceholder: ")
     }
     return nothing
   }
-  let type = members[field].type
+  var type = members[field].type
+  var within: u32 = 0
+  while root > value bound greatest(u32) {
+    root -= 1
+    let name = of.tree.own_name(root, 0)
+    let record = face.types[type] else { return nothing }
+    let fields: [Interfaces.Member] = if Interfaces.is_record(record.form) then record.members else []
+    let index = first_position(for it in fields where it.name == name) else {
+      if report {
+        var near: [u8] = ""
+        for m in fields { if Spellings.closer(name, m.name, near) { near = m.name } }
+        let there = own_span(&of.tree, root, .Name, 0)
+        w.tell(.N010, there, "`{a}` has no field `{}`", [w.type_text(Wanted(module = number, type = type))])
+        w.offer(near, there, of.tree.span(id), "\nplaceholder: ")
+      }
+      return nothing
+    }
+    within += Interfaces.member_at(face.types, type, index) else {
+      if report { w.tell(.W003, at, "The field offset of `{}` exceeds the size of a state", []) }
+      return nothing
+    }
+    type = fields[index].type
+  }
   let what = face.types[type] else { return nothing }
   let shown = Wanted(module = number, type = type)
   if what.holds & .name != .none {
@@ -588,13 +621,13 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   let is_batch = of.tree.own_name(id, 1) == "datagrams" and w.type_text(shown) == "Datagrams.Batch"
   if what.form != .array and not is_batch and not Interfaces.is_kept(face.types, type) {
     if report {
-      let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field."
+      let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Name an array inside a struct directly, as in `export text = Book.maker.text`."
       w.tell(.T009, at, say, [w.type_text(shown)])
       w.more(of.tree.span(id), "\nplaceholder: ")
     }
     return nothing
   }
-  return Shared(is = .state, module = number, instance = key, number = field)
+  return Shared(is = .state, module = number, instance = key, number = field, type = type, within = within)
 }
 
 // The function or the script that is shared.
@@ -843,7 +876,7 @@ const said_to_node: [ForNode] = [
 positional fn check_request(w: &Work, id: u32, named: [u8], of: Shared) {
   let nth = first_position(for it in said_to_node where Views.equals(a = it.name, b = named)) else { return }
   let one = said_to_node[nth]
-  let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
+  let type = if of.is == .state then w.type_text(of.member_type()) else "a function"
   if of.is == .state {
     if Views.equals(a = type, b = one.type) { return }
     if one.many and Texts.starts_with(text = type, front = one.type) { return }
@@ -1152,7 +1185,7 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
       }
       return true
     }
-    let sent = w.member_type(there.module, there.number)
+    let sent = there.member_type()
     let held = Interfaces.held_by(types, asked.type) else Blueprints.none
     if Interfaces.is_same(types, held, w.types(sent.module), sent.type) { return true }
     let say = "Input `{a}` of `{b}` expects `{c}`, but port `{}` provides `{d}?`\nnote: A port has no value until the other world's export arrives.\nhelp: Declare `input {a}: {d}?` in `{b}`."
@@ -1210,11 +1243,8 @@ positional fn state_of(w: &Work, module: u32) -> u32 {
   return first(for t in face.exported where (face.types[t].name else "") == "State") else Blueprints.none
 }
 
-/// The type of the member number [member] of the state that the module number [module] exports.
-export positional fn member_type(w: &Work, module: u32, member: u32) -> Wanted {
-  let members = w.types(module)[w.state_of(module)].members else []
-  return Wanted(module = module, type = members[member].type else Blueprints.none)
-}
+/// The type of the selected field of a state export.
+export positional fn member_type(of: Shared) -> Wanted { return Wanted(module = of.module, type = of.type) }
 
 // Checks that the input [input] names an instance of [module] that stands before this one, because instances tick in the
 // order in which they are declared.

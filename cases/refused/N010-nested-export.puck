@@ -1,0 +1,10 @@
+module Writer
+export struct Maker { text: [u8; 8] }
+export state { maker: Maker }
+world book {
+  rate 60
+  Writer()
+  budget { cpu 64 KiB, gpu 1 MiB }
+  export text = Writer.maker.tetx  // says N010 "tetx"
+  export byte = Writer.maker.text.first  // says N010 "first"
+}

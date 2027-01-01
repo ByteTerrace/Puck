@@ -565,7 +565,10 @@ const rules: [[u8]; Code] = [
   L001 = "This character can appear only in a string or comment.",
   L002 = "Use a full type suffix on a number, as in `0.5fixed64`, and no suffix on a character literal.",
   L003 = "Close each string or character literal with its matching delimiter.",
-  L004 = "A string escape is one of `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\` or a Unicode scalar such as `\\u{1F41F}`.",
+  L004 = """
+  escape: A string escape is one of `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, a byte such as `\x81` or a Unicode scalar such as `\u{1F41F}`.
+  byte: A byte escape in a string has exactly two hexadecimal digits after `\x`.
+  """,
   L005 = "Use escapes for direction marks so the displayed text follows the source order.",
   L006 = "Indent each line of a multiline string at least as far as its closing delimiter.",
   L007 = "Source files must contain valid UTF-8, which excludes lone UTF-16 surrogates.",
@@ -590,7 +593,10 @@ const rules: [[u8]; Code] = [
   N006 = "A type, constant or enum value cannot depend on itself, even indirectly.",
   N007 = "Use `old.field` only in `migrate` to read the previous value of a state field.",
   N008 = "A call needs a function, block or type that supports construction or conversion.",
-  N009 = "Pass state and inputs to functions as arguments.",
+  N009 = """
+  state: Pass state and inputs to functions as arguments.
+  snapshot: A function shared by stages takes a block that reads the snapshot in each stage.
+  """,
   N010 = """
   member: A type, module or `host` has no member, variant or function by that name.
   function: `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
@@ -623,10 +629,16 @@ const rules: [[u8]; Code] = [
   R019 = "Use a distinct index for each draw from the same source because an index always repeats the same draw.",
   R020 = "Arguments must satisfy the function's `where` conditions and each return must satisfy those on `result`.",
   R021 = "A struct must satisfy its `where` conditions at construction and after each member assignment.",
-  S001 = "This part of the statement needs a different token.",
+  S001 = """
+  token: This part of the statement needs a different token.
+  comparison: Put the value and its fallback in parentheses before comparing the result.
+  """,
   S002 = "This token cannot appear here.",
   S003 = "A keyword cannot name a declaration.",
-  S004 = "A declaration or statement must appear in a part of the module that allows it.",
+  S004 = """
+  item: A declaration or statement must appear in a part of the module that allows it.
+  type: Write the type out or give a struct one member of that type.
+  """,
   S005 = "Use `bound` on `while` except in scripts that wait every iteration or node loops marked `unbounded`.",
   S006 = "Types, expressions and statements nest at most 200 levels deep.",
   S007 = "Use `and`, `or` and `not` for logical operations.",
@@ -693,7 +705,10 @@ const rules: [[u8]; Code] = [
   arm: An arm of a `match` names variants of its enum, or constant whole numbers and ranges of them.
   """,
   T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets, and memory at an address a type that begins as zeros.",
-  T032 = "Handle `none` before using an optional value and use `else` only after an operation that can fail.",
+  T032 = """
+  optional: Handle `none` before using an optional value and use `else` only after an operation that can fail.
+  binding: An optional type keeps `none`. Drop it to test for presence, or drop the test to keep the optional.
+  """,
   T033 = """
   names: Name each unnamed argument.
   order: Pass named arguments in declaration order.
