@@ -54,7 +54,12 @@ export enum Sort: u8 {
   held = 7
 }
 
-export struct Version { sort: Sort = .fixed a: u32 = 0 b: u32 = 0 opening: u32 = nowhere previous: bool = false }
+export struct Version {
+  sort: Sort = .fixed a: u32 = 0 b: u32 = 0 opening: u32 = nowhere previous: bool = false
+  /// Of what lay in a slot: 0 for what lay there when the function began, and else one more than the step behind
+  /// which it lay there, which ran a block that can have put something else there.
+  run: u32 = 0
+}
 
 // One time that the holder [holder], a slot of a version, is open: made by the step [site], or as it came in.
 export struct Opening { holder: u32 = nowhere site: u32 = nowhere }
@@ -109,6 +114,11 @@ struct State {
   // The truth value on whose one outcome alone the ways lead here, as [Fact.choice] names it, or 0.
   path: u32
   path_value: bool
+  // One more than the last step that ran a block, or 0: what lies in a slot that nobody wrote since is what lay
+  // there behind that.
+  epoch: u32
+  // A bit for each block of the function that ran on every way to here.
+  ran: u32
 }
 
 /// What a function says to its callers: its versions, openings and slots as it numbered them, what holds where it
@@ -129,6 +139,12 @@ export struct Said {
   /// For each of these 0 if it is a way out, and else one more than the number of the block that the function is
   /// about to run there: what holds then is what the block begins with.
   runs: [u32] = []
+  /// For each of these the [Version.run] of what lies there in a slot that the function did not write since.
+  epochs: [u32] = []
+  /// For each of these a bit for each block that the function ran on every way to it.
+  musts: [u32] = []
+  /// How many blocks the function takes.
+  blocks: u32 = 0
   /// The type of what each version is, as the function has it, or 0; the types of its operands; and of what it gives.
   /// A caller that put types in for what the function leaves open counts the single values of these anew.
   types: [u32] = []
@@ -214,6 +230,11 @@ struct Walk {
   outed: &[bool]
   befores: &[State]
   ran: &[bool]
+  // What held when a call that runs blocks was come to.
+  entries: &[State]
+  entered: &[bool]
+  // Whether the call at hand cannot return as it was come to: each way out of the called function runs a block.
+  dead: bool
   // One more than the number of the block that the step runs, or hands on to a function that runs it.
   ran_which: &[u32]
   truths: &[u8]
@@ -332,7 +353,7 @@ positional fn place(w: &Walk, v: u32, nth: u32) -> u32 {
 
 // What lay in the slot that [place] is when the function began: a version of its own, but for what lies so deep that
 // it stands for all that lies deeper too.
-positional fn lain(w: &Walk, place: u32) -> u32? {
+positional fn lain(w: &Walk, place: u32, epoch: u32) -> u32? {
   if place < first_inside { return none }
   let one = w.contents.get(place - first_inside) else { return none }
   if not w.came_in(one.version) { return none }
@@ -345,7 +366,7 @@ positional fn lain(w: &Walk, place: u32) -> u32? {
     of = up.a
   }
   if deep >= 5 { return one.version }
-  return w.version(Version(sort = .lay, a = one.version, b = one.slot))
+  return w.version(Version(sort = .lay, a = one.version, b = one.slot, run = epoch))
 }
 
 // ---- Facts
@@ -363,7 +384,7 @@ positional fn learn(w: &Walk, f: Fact) {
 // that were not.
 positional fn begin_with(w: &Walk, s: &State, place: u32) {
   if place < first_inside { return }
-  let own: u32? = w.lain(place)
+  let own: u32? = w.lain(place, s.epoch)
   let lies = w.contents.get(place - first_inside) else { return }
   if not is_row(lies.slot) or index_of(lies.slot) == any_index {
     if let had = own { w.room.push(&s.facts, Fact(place = place, version = had)) }
@@ -372,7 +393,7 @@ positional fn begin_with(w: &Walk, s: &State, place: u32) {
   let any = w.inside(lies.version, row(any_index, outer_of(lies.slot), inner_of(lies.slot)))
   // What lay at an element that nobody knew is not what lay at this one. But what ended what lay at every element
   // ended what lay at this one.
-  let apart = w.lain(any) else nowhere
+  let apart = w.lain(any, s.epoch) else nowhere
   if let had = own {
     let gone = any(for f in s.facts.used() where f.place == any and f.version == apart and f.over)
     w.room.push(&s.facts, Fact(place = place, version = had, over = gone))
@@ -704,7 +725,7 @@ positional fn end_related(t: &Types.Table, w: &Walk, holder: u32) {
       if r.points or r.type != asked.type or r.shown != asked.shown or r.holder != asked.holder { continue }
       let found = stack(Lists.List(Fact))
       w.read(w.inside(lies.version, a), &found)
-      let first = w.lain(w.inside(lies.version, a)) else { continue }
+      let first = w.lain(w.inside(lies.version, a), w.now.epoch) else { continue }
       if r.deeper == nowhere {
         w.end(first)
         // Of an element that nobody knows, each element that is known.
@@ -714,13 +735,13 @@ positional fn end_related(t: &Types.Table, w: &Walk, holder: u32) {
             let one = w.contents.get(k) else { break }
             if one.version != lies.version or not is_row(one.slot) or index_of(one.slot) == any_index { continue }
             if outer_of(one.slot) != outer_of(a) or inner_of(one.slot) != inner_of(a) { continue }
-            if let other = w.lain(sat(first_inside + k)) { w.end(other) }
+            if let other = w.lain(sat(first_inside + k), w.now.epoch) { w.end(other) }
           }
         }
       } else {
         let below = stack(Lists.List(Fact))
         w.read(w.inside(first, r.deeper), &below)
-        if let second = w.lain(w.inside(first, r.deeper)) { w.end(second) }
+        if let second = w.lain(w.inside(first, r.deeper), w.now.epoch) { w.end(second) }
       }
     }
   }
@@ -1210,6 +1231,18 @@ positional fn library(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, ru
   }
 }
 
+// A block ran at the step [at]: what lies in the slots of what was handed in is what it left there.
+positional fn ran_block(w: &Walk, at: u32) {
+  let known = w.contents.count
+  for k in 0..known {
+    let lies = w.contents.get(k) else { break }
+    if not w.came_in(lies.version) { continue }
+    let place = sat(first_inside + k)
+    let _ = w.now.facts.remove_where(predicate = (it) { it.place == place })
+  }
+  w.now.epoch = sat(at + 1)
+}
+
 // ---- Ways
 
 positional fn copy_state(w: &Walk, from: &State, to: &State) {
@@ -1223,6 +1256,8 @@ positional fn copy_state(w: &Walk, from: &State, to: &State) {
   w.room.push_all(&to.ended, from.ended.used())
   to.path = from.path
   to.path_value = from.path_value
+  to.epoch = from.epoch
+  to.ran = from.ran
 }
 
 // Says of each fact of [s] without a choice that it holds on the ways of its path.
@@ -1275,6 +1310,14 @@ positional fn meet(w: &Walk, into: &State) -> bool {
   var changed = false
   let from = stack(State)
   copy_state(&w, &w.now, &from)
+  if from.epoch > into.epoch {
+    into.epoch = from.epoch
+    changed = true
+  }
+  if into.ran & from.ran != into.ran {
+    into.ran = into.ran & from.ran
+    changed = true
+  }
   // A slot that one way wrote and the other did not has on that one what it began with.
   let theirs = into.facts.count
   for k in 0..theirs {
@@ -1437,6 +1480,25 @@ positional fn site(w: &Walk, at: u32, k: u32) -> u32 {
   return sat(u32(length(w.body.steps)) + at * most_sites + k)
 }
 
+// Whether a block of the call [at] gave back the holder that the block [version] is of, on a way to here.
+positional fn ended_in_blocks(w: &Walk, at: u32, version: u32) -> bool {
+  let step = w.body.step(at)
+  let block = w.is(w.whole_of(version))
+  if block.sort != .block { return false }
+  let holder = (w.openings.get(block.opening) else Opening()).holder
+  for e in w.now.ended.used() {
+    let one = w.events.get(e) else Event()
+    if one.does == .leaves or one.does == .frees or one.holder != holder { continue }
+    var r = step.region
+    while r != 0 bound greatest(u32) {
+      let region = w.body.regions[r] else { break }
+      if one.at >= region.first and one.at < region.end { return true }
+      r = region.beside
+    }
+  }
+  return false
+}
+
 // What the caller has for each version of the called function, one run of [Walk.bound] each.
 positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32?) {
   let step = w.body.step(at)
@@ -1486,7 +1548,29 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
               let given = t.types(step.other)[one.opening] else 0
               if given != 0 and not carries(&t, given) { continue }
             }
-            w.read_slot(up.version, moved(&t, said.types[one.a] else 0, w.theirs[one.a] else 0, one.b), &w.tied)
+            let slot = moved(&t, said.types[one.a] else 0, w.theirs[one.a] else 0, one.b)
+            if answered != none and one.run == 0 and (w.entered[at] else false) {
+              // What lay there when the function began is what lay there when the call was come to, whatever its
+              // blocks put there since.
+              if let kept = &w.entries[at] {
+                let found = stack(Lists.List(Fact))
+                let place = w.inside(up.version, slot)
+                if not any(for x in kept.facts.used() where x.place == place) { w.begin_with(&kept, place) }
+                for x in kept.facts.used() { if x.place == place { w.room.push(&found, x) } }
+                // It is over by now if it ended since.
+                for x in found.used() {
+                  var now = x
+                  if any(for y in w.now.facts.used() where y.version == x.version and y.over)
+                      and not any(for y in w.now.facts.used() where y.version == x.version and not y.over) {
+                    now.over = true
+                  }
+                  if w.ended_in_blocks(at, x.version) { now.over = true }
+                  w.room.push(&w.tied, now)
+                }
+              }
+            } else {
+              w.read_slot(up.version, slot, &w.tied)
+            }
           }
         }
       }
@@ -1569,12 +1653,22 @@ positional fn apply_kind(t: &Types.Table, w: &Walk, at: u32, said: Said, answere
       if let ran = w.block_of(at, from) { if ran < 32 { skip = 1 << ran } }
     }
   }
+  // A way out on which the function ran a block for sure is none for a call that comes without such a run.
+  var blocks: u32 = 0
+  if kind == 0 and answered == none {
+    for n in 0..32 {
+      let handed = w.body.handed[sat(step.extra + n)] else { break }
+      if n >= said.blocks { break }
+      if handed.is == .block { blocks = blocks | (1 << n) }
+    }
+  }
   let saved = stack(State)
   copy_state(&w, &w.now, &saved)
   let all = stack(State)
   var some = false
   for way in 0..said.ways {
     if (said.runs[way] else 0) != kind { continue }
+    if (said.musts[way] else 0) & blocks != 0 { continue }
     copy_state(&w, &saved, &w.now)
     apply_way(&t, &w, at, said, answered, way, skip)
     // What holds behind a way out that gives a known answer holds where the call gives that answer.
@@ -1593,6 +1687,7 @@ positional fn apply_kind(t: &Types.Table, w: &Walk, at: u32, said: Said, answere
     some = true
   }
   if some { copy_state(&w, &all, &w.now) } else { copy_state(&w, &saved, &w.now) }
+  if kind == 0 and answered == none { w.dead = not some and said.ways != 0 }
   return some
 }
 
@@ -1856,7 +1951,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
         if how.skip { continue }
         let one = said.versions[f.version] else Version()
         let found = stack(Lists.List(Fact))
-        if one.sort == .lay and one.a == own.version and one.b == own.slot {
+        if one.sort == .lay and one.a == own.version and one.b == own.slot and one.run == (said.epochs[way] else 0) {
           w.room.push_all(&found, had.used())
         } else if i > 0 and one.sort == .given and one.a < answered_at {
           // The single value of the same number of what is of the open type.
@@ -1891,7 +1986,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
               w.room.push(&found, h)
             }
         }
-        let same = one.sort == .lay and one.a == own.version and one.b == own.slot
+        let same = one.sort == .lay and one.a == own.version and one.b == own.slot and one.run == (said.epochs[way] else 0)
         for h in found.used() {
           var made = Fact(place = q, version = h.version, over = (f.over and not same) or h.over, choice = h.choice, value = h.value)
           if how.choice != 0 {
@@ -2026,6 +2121,11 @@ positional fn declared(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, f
     show(&t, &w, operand, 0, &shown)
     let holders = stack(Lists.List(u32))
     find_givers(&t, &w, inner, first, &holders)
+    // What has neither sources nor views is given back itself.
+    if holders.count == 0 and not carries(&t, inner) {
+      for f2 in shown.used() { if f2.version != 0 and not f2.over { let _ = w.free(f2.version) } }
+      continue
+    }
     for f2 in shown.used() {
       if f2.version == 0 or f2.over { continue }
       for slot in holders.used() {
@@ -2316,6 +2416,16 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       let f = m.functions.get(step.number) else { return next }
       let entered = stack(State)
       if step.region != 0 or Callorder.handed_by(&t, &m, step) != 0 { copy_state(&w, &w.now, &entered) }
+      if step.region != 0 {
+        if let kept = &w.entries[at] {
+          if (w.entered[at] else true) {
+            let _ = w.meet(&kept)
+          } else {
+            w.entered[at] = true else { return none }
+            copy_state(&w, &w.now, &kept)
+          }
+        }
+      }
       // Where an operand can be one of a few things, the call is done for each by itself: what it does to the one
       // it does not do to the others.
       var split = nowhere
@@ -2329,6 +2439,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
           split = v
         }
       }
+      w.dead = false
       if split == nowhere {
         called_does(&t, &m, &w, book, own, at, f)
       } else {
@@ -2352,6 +2463,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         }
         copy_state(&w, &all, &w.now)
       }
+      let dead = w.dead
       // A block that this function was handed and hands on may run in the call: with what the called function did
       // ahead of running it.
       for n in 0..Callorder.handed_by(&t, &m, step) {
@@ -2378,6 +2490,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
           }
         }
         let _ = w.happened(Event(does = .leaves, holder = mine))
+        w.ran_block(at)
       }
       if step.region == 0 { return next }
       // Its blocks can run any number of times before it returns, each with what the one before left in the
@@ -2404,6 +2517,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         r = region.beside
       }
       copy_state(&w, &behind, &w.now)
+      if dead { return none }
       if step.count >= length(carried) { move(&t, &w, sat(step.value + (step.count - u32(length(carried)))), carried) }
       w.returned(at)
       w.arrive(w.body.behind(at))
@@ -2439,6 +2553,8 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         }
       }
       let _ = w.happened(Event(does = .leaves, holder = ordinal))
+      w.ran_block(at)
+      if ordinal < 32 { w.now.ran = w.now.ran | (1 << ordinal) }
       if step.count != 0 and carries(&t, w.body.value(result).type) {
         leading(&t, &w, w.body.value(result).type, &w.atoms)
         let atoms = stack(Lists.List(u32))
@@ -2761,6 +2877,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   w.outed = w.room.zeros(count)
   w.befores = w.room.zeros(count)
   w.ran = w.room.zeros(count)
+  w.entries = w.room.zeros(count)
+  w.entered = w.room.zeros(count)
   w.ran_which = w.room.zeros(count)
   w.truths = w.room.zeros(count)
   if w.room.short { return Said() }
@@ -2870,6 +2988,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   let origin = stack(Lists.List(u32))
   let truths = stack(Lists.List(u8))
   let runs = stack(Lists.List(u32))
+  let epochs = stack(Lists.List(u32))
+  let musts = stack(Lists.List(u32))
   for k in 0..count {
     if not (w.outed[k] else false) { continue }
     let out = &w.outs[k] else { continue }
@@ -2877,6 +2997,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     let way = truths.count
     w.room.push(&truths, truth)
     w.room.push(&runs, 0)
+    w.room.push(&epochs, out.epoch)
+    w.room.push(&musts, out.ran)
     for one in out.facts.used() {
       var held = one
       held.way = way
@@ -2901,6 +3023,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     let way = truths.count
     w.room.push(&truths, 0)
     w.room.push(&runs, w.ran_which[k] else 1)
+    w.room.push(&epochs, ahead.epoch)
+    w.room.push(&musts, ahead.ran)
     for one in ahead.facts.used() {
       var held = one
       held.way = way
@@ -2985,7 +3109,9 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
       if not w.came_in(lies.version) and not (reached[lies.version] else false) { continue }
       let alone = count(for x in everything.used() where x.place == fact.place and x.way == fact.way) == 1
       let same = w.is(fact.version)
-      if alone and fact.choice == 0 and not fact.over and same.sort == .lay and same.a == lies.version and same.b == lies.slot {
+      if alone and fact.choice == 0 and not fact.over and same.sort == .lay and same.a == lies.version
+          and same.b == lies.slot
+          and same.run == (epochs.get(fact.way) else 0) {
         continue
       }
     }
@@ -3166,6 +3292,9 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     ways = truths.count,
     truths = room.copy(truths.used()),
     runs = room.copy(runs.used()),
+    epochs = room.copy(epochs.used()),
+    musts = room.copy(musts.used()),
+    blocks = u32(count(for p in params where t.row(p.type).is.form == .behaviour)),
     types = room.copy(kinds.used()),
     params = room.copy(w.kinds),
     gives = f.gives,
@@ -3173,7 +3302,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
 }
 
 positional fn same_said(a: Said, b: Said) -> bool {
-  if a.ways != b.ways or length(a.runs) != length(b.runs) or length(a.facts) != length(b.facts) or length(a.events) != length(b.events) or length(a.needs) != length(b.needs)
+  if a.ways != b.ways or length(a.runs) != length(b.runs) or length(a.epochs) != length(b.epochs) or length(a.facts) != length(b.facts) or length(a.events) != length(b.events) or length(a.needs) != length(b.needs)
       or length(a.uses) != length(b.uses)
       or length(a.versions) != length(b.versions) {
     return false
