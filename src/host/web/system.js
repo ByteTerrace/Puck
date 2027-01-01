@@ -701,6 +701,7 @@ export class Program {
     this.written = {};
     this.bytes = new TextEncoder();
     this.waits = new Map();
+    this.lost = 0;
     this.threads = [];
     this.last = 0;
     this.dead = false;
@@ -822,18 +823,48 @@ export class Program {
 
   // ---- Waiting
 
+  // The time of the program in milliseconds, at the moment [now] of the page. It stands while the page holds the program.
+  clock(now = performance.now()) { return Math.min(now, this.held ?? Infinity) - this.lost; }
+
+  // Stops the time of the program or lets it go on, so its worlds stand still while it still hears the page.
+  hold(is) {
+    if (is === (this.held !== undefined)) return;
+    const now = performance.now();
+    if (is) this.held = now; else { this.lost += now - this.held; this.held = undefined; }
+    this.arm_all();
+  }
+
+  // Lets so many milliseconds pass for a program that is held.
+  step(time) {
+    if (this.held === undefined) return;
+    this.lost -= time;
+    this.arm_all();
+  }
+
+  // Has a wait end once its time is over. One of a program that is held ends only if it is over already.
+  arm(own) {
+    clearTimeout(own.timer);
+    const left = own.until - this.clock();
+    if (left <= 0 || (this.held === undefined && left !== Infinity)) {
+      own.timer = setTimeout(() => own.end(2), Math.min(Math.max(left, 0), 2 ** 31 - 1));
+    }
+  }
+  arm_all() { for (const one of [...this.waits.values()].flat()) this.arm(one); }
+
   wait(at, time) {
-    const key = Number(at), late = Number(time) / 1e6;
+    const key = Number(at);
     return new Promise(done => {
-      const own = { until: time === never ? Infinity : performance.now() + late };
+      const own = { until: time === never ? Infinity : this.clock() + Number(time) / 1e6 };
       own.end = result => {
         const all = this.waits.get(key);
         all.splice(all.indexOf(own), 1);
         if (!all.length) this.waits.delete(key);
         clearTimeout(own.timer);
         if (!this.dead) done(result);
+        // A program that only looks for changes sleeps between its looks.
+        if (result === 2) this.rested?.(Number(time) / 1e6);
       };
-      if (time !== never) own.timer = setTimeout(() => own.end(2), Math.min(late, 2 ** 31 - 1));
+      if (time !== never) this.arm(own);
       const here = this.waits.get(key);
       if (here) here.push(own); else this.waits.set(key, [own]);
     });
@@ -841,7 +872,7 @@ export class Program {
 
   // Ends the waits whose time is over: a frame comes behind the ticks that are due.
   pass() {
-    const now = performance.now();
+    const now = this.clock();
     for (const one of [...this.waits.values()].flat()) if (one.until <= now) one.end(2);
   }
 
@@ -866,6 +897,8 @@ export class Program {
       for (const one of [...this.helpers, ...this.spare]) one.terminate();
       return;
     }
+    // A program that is held sees no wait end, and could not save.
+    this.hold(false);
     if (!this.quit) return;
     // `Quit` in the module Os: whether somebody asked, what to ring, and how often it was.
     const at = Number(this.quit), words = this.words();
@@ -1055,7 +1088,7 @@ export class Program {
         return BigInt(some?.length ?? 0);
       }),
       let_others: waits(turn),
-      now: () => BigInt(Math.round(performance.now() * 1e6)),
+      now: () => BigInt(Math.round(this.clock() * 1e6)),
       seconds: () => BigInt(Math.floor(Date.now() / 1000)),
       chance: (to, count) => {
         // A browser gives so much at once, and not into memory that threads share.
@@ -1236,6 +1269,8 @@ function help({ module, memory, base, places, start, given, end, id }) {
   own.table.get(start)(given);
 }
 
+// The sleep after which a command has looked at its files often enough to have seen the last change.
+const rest_ms = 1500;
 // Runs a command of `puckc` over the files that come along. What it changes goes back as it changes. With [hears] it
 // reads what the page sends it, as a language server does.
 let here;
@@ -1251,7 +1286,13 @@ async function command({ module, args, files: given, variables, hears }) {
     run: (path, words) => new Promise(done => { here.ended = done; files.tell(); postMessage({ run: words }); }),
     end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),
   });
-  here = { files, program, input };
+  here = { files, program, input, slept: 0 };
+  // Says once after each change that nothing more comes of it, which a change that changes nothing would not show.
+  program.rested = time => {
+    const before = here.slept;
+    here.slept += time;
+    if (before < rest_ms && here.slept >= rest_ms) postMessage({ rests: true });
+  };
   let code = 1;
   try { code = await program.run(module); } catch (error) { program.say(2, `${error?.stack ?? error}\n`); }
   files.tell();
@@ -1264,7 +1305,10 @@ if (typeof WorkerGlobalScope !== 'undefined') {
     if (data.helps) help(data.helps);
     else if (data.command) command(data.command);
     else if (data.input !== undefined) here?.input?.give(data.input);
-    else if (data.files) here?.files.take(data.files);
+    else if (data.files) {
+      if (here) here.slept = 0;
+      here?.files.take(data.files);
+    }
     else if ('ended' in data) here.ended(data.ended);
   };
 }
