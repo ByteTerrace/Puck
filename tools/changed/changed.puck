@@ -1,0 +1,185 @@
+/// `changed`: programs that somebody wrote, each with a small change that chance makes, to have two compilers judge
+/// them. See the [README](README.md).
+///
+///     changed <folder> [--seed <s>] [--count <n>] [--plain] [--out <dir>]
+///     changed <folder> --orders --puckc <path> [--seed <s>] [--together [--with <path>]...] [--out <dir>]
+module Changed
+import Arenas
+import Changes
+import Console
+import Decisions
+import Environment
+import FileSystem
+import Judged
+import Lists
+import Program
+import Supplies
+import SystemErrors
+import Texts
+
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
+
+const usage: [u8] = """
+changed <folder> [--seed <s>] [--count <n>] [--plain] [--out <dir>]
+changed <folder> --orders --puckc <path> [--seed <s>] [--together [--with <path>]...] [--out <dir>]
+
+Takes <n> times a program of up to 4000 bytes under <folder>, leaves its comments out, changes one word or line of it or
+two, and writes it to <dir> (out/changed). The same seed and folder give the same bytes. With --plain it writes each
+program once, without a change.
+
+With --orders it changes nothing but the order, has <path> check each program in four orders, and tells which messages come
+in one and not in another. The functions of a module change places among themselves, and the tests behind each go along.
+In one order the imports turn round, and the modules of a file. All else stays where it is, and comments are left out.
+
+Where an order means something it stays: a function for floating-point numbers behind the one of its name, and all
+functions of a module that implements an interface or has an `identity`. No size limit holds here.
+
+It ends with 1 if a message hangs on the order, and with 2 if it could not tell. With --together the files are one program,
+whose files are handed over the other way round too, and --with names what else that program needs.
+"""
+
+// Whoever reads a find has to see through it.
+const most_bytes: u64 = 4000
+
+struct Wish {
+  folder: [u8]
+  out: [u8]
+  puckc: [u8]
+  seed: u64
+  count: u32
+  is_plain: bool
+  is_ordered: bool
+  is_one: bool
+  beside: Lists.List([u8])
+  why: SystemErrors.Failure
+}
+
+unsafe fn command(start: ptr) -> u32 {
+  let m = stack(Program.Program)
+  let wish = stack(Wish)
+  if not m.open(start, &wish.why) { return m.end(2) }
+  if not understood(&m, &wish) {
+    Console.write_error(usage)
+    return m.end(2)
+  }
+  if wish.is_ordered { return m.end(ordered(&m, &wish)) }
+  let is_done = done(&m, &wish)
+  if not is_done {
+    Console.write_error(m.room.joined(["changed: `", wish.why.path, "`: ", m.reason(&wish.why), "\n"]))
+  }
+  return m.end(if is_done then 0 else 2)
+}
+
+// Judges the orders, and returns the code that the program ends with.
+positional fn ordered(m: &Program.Program, wish: &Wish) -> u32 {
+  let work = stack(
+    Judged.Work(
+      folder = wish.folder,
+      out = wish.out,
+      puckc = wish.puckc,
+      seed = wish.seed,
+      is_one = wish.is_one,
+      beside = wish.beside.used(),
+    ),
+  )
+  let is_same = Judged.judge(&m, &work, &wish.why) else {
+    if wish.why.path != "" {
+      Console.write_error(m.room.joined(["changed: `", wish.why.path, "`: ", m.reason(&wish.why), "\n"]))
+    }
+    return 2
+  }
+  return if is_same then 0 else 1
+}
+
+positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
+  let given = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &given, &wish.why) { return false }
+  let all = given.used()
+  wish.folder = (all[0] else Environment.Argument()).text
+  wish.seed = 1
+  wish.count = 100
+  wish.out = "out/changed"
+  var at: u64 = 1
+  while at < length(all) bound 64 {
+    let word = all[at].text
+    at += 1
+    if word == "--orders" {
+      wish.is_ordered = true
+      continue
+    }
+    if word == "--together" {
+      wish.is_one = true
+      continue
+    }
+    if word == "--plain" {
+      wish.is_plain = true
+      continue
+    }
+    let next = (all[at] else Environment.Argument()).text
+    at += 1
+    if next == "" { return false }
+    if word == "--puckc" {
+      wish.puckc = m.environment.whole_path(next, &m.room, &wish.why) else { return false }
+      continue
+    }
+    if word == "--with" {
+      m.room.push(&wish.beside, next)
+      continue
+    }
+    if word == "--out" {
+      wish.out = next
+      continue
+    }
+    let number = Texts.parse_u64(text = next) else { return false }
+    if word == "--seed" {
+      wish.seed = number
+    } else if word == "--count" and number <= 100000 {
+      wish.count = number else { return false }
+    } else {
+      return false
+    }
+  }
+  if wish.is_ordered != (wish.puckc != "") { return false }
+  if not wish.is_ordered and (wish.is_one or wish.beside.count > 0) { return false }
+  return wish.folder != ""
+}
+
+positional fn done(m: &Program.Program, wish: &Wish) -> bool {
+  let found = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.create_folders(wish.out, .visible, &wish.why) { return false }
+  if not FileSystem.list_all(wish.folder, &m.room, &found, &wish.why) { return false }
+  let texts = stack(Lists.List([u8]))
+  for one in found.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    let text = FileSystem.read_whole(one.path, &m.room, &wish.why) else { return false }
+    if length(text) <= most_bytes { m.room.push(&texts, text) }
+  }
+  if texts.count == 0 {
+    wish.why.path = wish.folder
+    return false
+  }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &m.system, first = 1 << 22) { return false }
+  let room = stack(Supplies.Supply)
+  let drawn = stack(Decisions.Decisions)
+  for k in 0..if wish.is_plain then texts.count else wish.count {
+    arena.reset(0)
+    room.open(&arena.source)
+    drawn.begin(room, wish.seed, k)
+    let at = if wish.is_plain then k else drawn.below(max(texts.count, 1))
+    let made = Changes.changed(
+      &drawn,
+      &room,
+      texts.used()[at] else "",
+      if wish.is_plain then 0 else 1 + drawn.below(5) / 4,
+    )
+    if room.short { return false }
+    let path = m.room.joined([wish.out, "/q", m.room.decimal(k), ".puck"])
+    if not FileSystem.write(path, made, .visible, FileSystem.How(), &wish.why) { return false }
+  }
+  Console.write_number(if wish.is_plain then texts.count else wish.count)
+  Console.write(" programs in ")
+  Console.write(wish.out)
+  Console.write("\n")
+  return true
+}

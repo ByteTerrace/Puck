@@ -1,0 +1,843 @@
+/// Programs that work small `fixed64` numbers out by formulas, behind questions and early returns, and then claim
+/// ranges of them. A claim that is false is so for a call that was tried here, by one step. One that is true follows
+/// from the ranges of the parts one after the other, and no check may know less than that. So neither needs a second
+/// prover: the first rests on one witness, the second on sums of ends.
+module FixedPrograms
+import Arenas
+import Decisions
+import Integers
+import Lists
+import Shapes
+import Supplies
+import Texts
+
+const most_points: u32 = 512
+const parameters: u32 = 3
+const tried: u32 = 8        // How many numbers of each parameter are tried.
+const most_names: u32 = 9
+const levels: u32 = 5       // How many values can wait for each other while one is worked out.
+const most_depth: u32 = 2   // How many blocks can stand in each other.
+
+const steps: u32 = 16       // A `fixed64` counts 2^-16.
+const unit_steps: u32 = 8   // The numbers of `unit64` that are drawn here are multiples of 2^-8.
+const most_shift: u32 = 48
+// No name goes further than 16, and no formula that is worked out past this many of its own steps.
+const most_raw: i64 = 16 << steps
+const most_size: i64 = 1 << 56
+
+const row_length: i64 = 64
+
+// A number of each call, in steps of which 2^[shift] are 1, and between which two it lies by the ranges of its parts.
+struct Value { at: [i64; most_points] shift: u32 in 0..=most_shift low: i64 high: i64 }
+struct Truths { at: [bool; most_points] }
+
+enum Kind: u8 { fixed = 0 unit = 1 whole = 2 }
+
+enum Does: u8 { add = 0 subtract = 1 multiply = 2 least = 3 greatest = 4 }
+
+enum Asks: u8 { less = 0 at_most = 1 greater = 2 at_least = 3 equal = 4 unequal = 5 }
+
+// What a question says of one name beside a number.
+struct Fact { name: u32 asks: Asks raw: i64 }
+
+enum Joins: u8 { single = 0 both = 1 either = 2 }
+
+struct Ends { low: [i64; most_names] high: [i64; most_names] }
+
+struct Program {
+  room: Supplies.Supply
+  points: u32 in 0..=most_points
+  names: [Value; most_names]
+  kinds: [Kind; most_names]
+  is_open: [bool; most_names]          // Whether it can be set again.
+  count: u32 in 0..=most_names
+  work: [Value; levels]
+  spare: Value
+  asked: Truths
+  facts: [Fact; 2]                     // What the question says, as far as it speaks of names alone.
+  fact_count: u32 in 0..=2
+  joins: Joins
+  runs: [Truths; most_depth + 1]       // Whether a call gets into the block at each depth.
+  here: u32 in 0..=most_depth
+  left: u32                            // How many steps may still be drawn.
+}
+
+/// Draws a program from [d], and writes it to [to], in memory of [room]. It has at most [count] functions.
+export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8), count: u32) {
+  let p = stack(Program)
+  p.room = room
+  let is_false = d.is_so(60)
+  write(
+    &p,
+    &to,
+    [
+      "/// Drawn by tools/fuzz.\nmodule Made\nconst row: [i64; ",
+      p.room.decimal(row_length),
+      "] = [for i: i64 in 0..",
+      p.room.decimal(row_length),
+      " { i }]\n"
+    ],
+  )
+  for k in 0..count {
+    let group = d.open()
+    if k == 0 or d.is_so(90) { draw_function(&p, &d, &to, k, is_false) }
+    d.close(group)
+  }
+}
+
+positional fn write(p: &Program, to: &Lists.List(u8), parts: [[u8]]) { for it in parts { p.room.push_all(&to, it) } }
+
+// A number that has room by the ends of what made it. One that has not is a mistake of the drawer.
+positional fn fit(n: i128) -> i64 {
+  if n < least(i64) or n > greatest(i64) { fault("a drawn number left its type") }
+  return i64(n)
+}
+
+positional fn power(shift: u32) -> i64 in 1.. { return 1i64 << min(shift, 62) }
+
+// All digits of [raw] / 2^[shift].
+positional fn digits_of(p: &Program, raw: i64, shift: u32) -> [u8] {
+  var n = i128(raw)
+  var places = min(shift, Texts.most_places)
+  while places > 0 and n % 2 == 0 bound Texts.most_places {
+    n = n / 2
+    places -= 1
+  }
+  // Half a step of the last place is five of the next.
+  for _ in 0..places { n = n * 5 else fault("a drawn number has too many digits") }
+  return p.room.joined([Texts.decimal_steps(n, places, stack([u8; Texts.longest_number]))])
+}
+
+// The same as an operand.
+positional fn written(p: &Program, raw: i64, shift: u32) -> [u8] {
+  let digits = digits_of(&p, raw, shift)
+  return if raw < 0 then p.room.joined(["(", digits, ")"]) else digits
+}
+
+positional fn name_of(p: &Program, name: u32) -> [u8] {
+  return p.room.joined([if name < parameters then "p" else "x", p.room.decimal(name)])
+}
+
+positional fn is_live(p: &Program, at: u32) -> bool { return p.runs[p.here].at[at] else false }
+
+positional fn draw_function(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32, is_false: bool) {
+  p.count = parameters
+  p.here = 0
+  p.left = 3 + d.below(5)
+  write(&p, &to, ["fn f", p.room.decimal(k), "("])
+  // The first is always a `fixed64`, so that each number of another type has one beside it.
+  let numbers = stack([i64; parameters * tried])
+  for n: u32 in 0..parameters {
+    let kind: Kind = if n == 0 or d.is_so(50) then .fixed else if d.is_so(50) then .unit else .whole
+    let shift: u32 = match kind { fixed { steps } unit { unit_steps } whole { 0 } }
+    // In eighths, and a `fixed64` can end between them.
+    var low: i64 = i64(d.below(64)) - (if d.is_so(60) then 32 else 0)
+    var high: i64 = low + 1 + d.below(56)
+    if kind == .fixed {
+      low = low * 8192 + (if d.is_so(20) then 1 else 0)
+      high = high * 8192 - (if d.is_so(20) then 1 else 0)
+    }
+    if kind == .unit {
+      low = clamp(low, -16, 14) * 32
+      high = min(max(high * 32, low + 32), 511)
+    }
+    if kind == .whole {
+      low = low / 4
+      high = max(high / 4, low + 1)
+    }
+    p.kinds[n] = kind
+    p.is_open[n] = false
+    for i in 0..tried {
+      numbers[n * tried + i] = if i == 0 then low
+          else if i == 1 then high
+          else if i == 2 then clamp(0, low, high)
+          else if i == 3 then low + 1
+          else if i == 4 then high - 1
+          else low + i64(d.below(u32(clamp(high - low, 1, 1 << 24))))
+    }
+    p.names[n].shift = shift
+    p.names[n].low = low
+    p.names[n].high = high
+    if n > 0 { write(&p, &to, [", "]) }
+    write(
+      &p,
+      &to,
+      [
+        name_of(&p, n),
+        ": ",
+        match kind { fixed { "fixed64" } unit { "unit64" } whole { "i32" } },
+        " in ",
+        written(&p, low, shift),
+        "..=",
+        written(&p, high, shift)
+      ],
+    )
+  }
+  p.points = most_points
+  for at in 0..most_points {
+    p.runs[0].at[at] = true
+    p.names[0].at[at] = numbers[at % tried]
+    p.names[1].at[at] = numbers[tried + at / tried % tried]
+    p.names[2].at[at] = numbers[2 * tried + at / (tried * tried) % tried]
+  }
+  write(&p, &to, [") -> fixed64 {\n"])
+  draw_block(&p, &d, &to, 0)
+  if is_false {
+    write_claim(&p, &d, &to, true)
+  } else {
+    for _ in 0..1 + d.below(3) { write_claim(&p, &d, &to, false) }
+  }
+  write_end(&p, &d, &to, k)
+}
+
+// ---- Values
+
+// The greatest magnitude that [a] has.
+positional fn size_of(a: &Value) -> i64 in 0.. { return max(sat(abs(a.low)), sat(abs(a.high)), 0) }
+
+// Has [a] count finer steps, of which 2^[shift] are 1. False if they are too many.
+positional fn refine(p: &Program, a: &Value, shift: u32) -> bool {
+  if shift <= a.shift { return true }
+  let by = power(shift - a.shift)
+  if shift > most_shift or i128(size_of(&a)) * by > most_size { return false }
+  for at in 0..p.points { if is_live(&p, at) { a.at[at] = fit(i128(a.at[at]) * by) } }
+  a.low = fit(i128(a.low) * by)
+  a.high = fit(i128(a.high) * by)
+  a.shift = min(shift, most_shift)
+  return true
+}
+
+// Works [does] out of [a] and [b] into [a]. False, and [a] is the same number as before, if that would get too long.
+positional fn join(p: &Program, a: &Value, b: &Value, does: Does) -> bool {
+  if does == .multiply {
+    let shift = a.shift + b.shift
+    if shift > most_shift or i128(size_of(&a)) * size_of(&b) > most_size { return false }
+    for at in 0..p.points { if is_live(&p, at) { a.at[at] = fit(i128(a.at[at]) * b.at[at]) } }
+    let ends = stack([i128(a.low) * b.low, i128(a.low) * b.high, i128(a.high) * b.low, i128(a.high) * b.high])
+    a.low = fit(min(ends[0], ends[1], ends[2], ends[3]))
+    a.high = fit(max(ends[0], ends[1], ends[2], ends[3]))
+    a.shift = min(shift, most_shift)
+    return true
+  }
+  let shift = max(a.shift, b.shift)
+  if not refine(&p, &a, shift) or not refine(&p, &b, shift) { return false }
+  if i128(size_of(&a)) + size_of(&b) > most_size { return false }
+  for at in 0..p.points { if is_live(&p, at) { a.at[at] = joined(a.at[at], b.at[at], does) } }
+  let low = joined(a.low, if does == .subtract then b.high else b.low, does)
+  a.high = joined(a.high, if does == .subtract then b.low else b.high, does)
+  a.low = low
+  return true
+}
+
+positional fn joined(a: i64, b: i64, does: Does) -> i64 {
+  return match does {
+    add { fit(i128(a) + b) }
+    subtract { fit(i128(a) - b) }
+    multiply { fit(i128(a) * b) }
+    least { min(a, b) }
+    greatest { max(a, b) }
+  }
+}
+
+positional fn set_constant(p: &Program, a: &Value, raw: i64, shift: u32) {
+  for at in 0..p.points { a.at[at] = raw }
+  a.low = raw
+  a.high = raw
+  a.shift = min(shift, most_shift)
+}
+
+// Some name that is a `fixed64`.
+positional fn draw_fixed(p: &Program, d: &Decisions.Decisions) -> u32 in 0..most_names {
+  let one = min(d.below(max(p.count, 1)), most_names - 1)
+  return if p.kinds[one] == .fixed then one else 0
+}
+
+// Puts a name or a constant at [level] and returns its text. A `unit64` is a factor of a `fixed64`.
+positional fn draw_leaf(p: &Program, d: &Decisions.Decisions, level: u32) -> [u8] {
+  let own = &p.work[min(level, levels - 1)]
+  if d.is_so(15) {
+    let raw = i64(d.below(48)) - 16
+    set_constant(&p, &own, raw, 3)
+    return written(&p, raw, 3)
+  }
+  let name = min(d.below(max(p.count, 1)), most_names - 1)
+  own = p.names[name]
+  if p.kinds[name] != .unit { return name_of(&p, name) }
+  let other = draw_fixed(&p, &d)
+  let _ = join(&p, &own, &p.names[other], .multiply)
+  return p.room.joined(["(", name_of(&p, name), " * ", name_of(&p, other), ")"])
+}
+
+// Adds a name of `fixed64` to the formula [text] at [level], which may be made of whole numbers and constants alone.
+positional fn with_fixed(p: &Program, d: &Decisions.Decisions, level: u32, text: [u8]) -> [u8] {
+  let name = draw_fixed(&p, &d)
+  // A copy, since both are brought to the same steps.
+  p.spare = p.names[name]
+  if not join(&p, &p.work[min(level, levels - 1)], &p.spare, .add) { return text }
+  return p.room.joined(["(", text, " + ", name_of(&p, name), ")"])
+}
+
+// Puts a formula of up to [deep] steps at [level], and returns its text.
+positional fn draw_value(p: &Program, d: &Decisions.Decisions, level: u32, deep: u32 in 0..=3) -> [u8] depth 2 * deep
+    + 1 {
+  let own = min(level, levels - 1)
+  let next = min(own + 1, levels - 1)
+  if deep == 0 or own == next or d.is_so(20) { return draw_leaf(&p, &d, own) }
+  let how = d.below(20)
+  if how < 4 {
+    let a = draw_value(&p, &d, own, deep - 1)
+    let value = &p.work[own]
+    if how == 0 or how == 1 {
+      for at in 0..p.points {
+        if is_live(&p, at) { value.at[at] = if how == 0 then sat(-value.at[at]) else sat(abs(value.at[at])) }
+      }
+      let low = value.low
+      let high = value.high
+      let size = size_of(&value)
+      value.low = if how == 0 then sat(-high) else if low > 0 then low else if high < 0 then sat(-high) else 0
+      value.high = if how == 0 then sat(-low) else size
+      return p.room.joined([if how == 0 then "(-" else "abs(", a, ")"])
+    }
+    if how == 2 {
+      // A half or a quarter is exact.
+      let by = 1 + d.below(2)
+      if value.shift + by > most_shift { return a }
+      value.shift = min(value.shift + by, most_shift)
+      return p.room.joined(["(", a, " / ", p.room.decimal(1u32 << by), ".0)"])
+    }
+    let low = i64(d.below(32)) - 24
+    let high = low + 1 + d.below(32)
+    let limit = &p.work[next]
+    set_constant(&p, &limit, low, 3)
+    let is_low = join(&p, &value, &limit, .greatest)
+    set_constant(&p, &limit, high, 3)
+    let is_high = join(&p, &value, &limit, .least)
+    if not is_low and not is_high { return a }
+    return p.room.joined([
+      "clamp(", a, ", ", if is_low then written(&p, low, 3) else "(-99999999)", ", ",
+      if is_high then written(&p, high, 3) else "99999999", ")"
+    ])
+  }
+  if how < 6 {
+    let question = draw_question(&p, &d, own, deep - 1)
+    // A question within the first way takes the place of this one.
+    let answers = stack(Truths)
+    answers = p.asked
+    let a = draw_value(&p, &d, own, deep - 1)
+    // A decimal beside an `i32` would have to be one, so the other way is a name of `fixed64`.
+    let name = draw_fixed(&p, &d)
+    p.work[next] = p.names[name]
+    let b = name_of(&p, name)
+    let x = &p.work[own]
+    let y = &p.work[next]
+    let shift = max(x.shift, y.shift)
+    if not refine(&p, &x, shift) or not refine(&p, &y, shift) { return a }
+    for at in 0..p.points { if not answers.at[at] { x.at[at] = y.at[at] } }
+    x.low = min(x.low, y.low)
+    x.high = max(x.high, y.high)
+    return p.room.joined(["(if ", question, " then ", a, " else ", b, ")"])
+  }
+  let does: Does = if how < 9 then .add
+      else if how < 12 then .subtract
+      else if how < 16 then .multiply
+      else if how < 18 then .least
+      else .greatest
+  let a = draw_value(&p, &d, own, deep - 1)
+  let b = draw_value(&p, &d, next, deep - 1)
+  if not join(&p, &p.work[own], &p.work[next], does) { return a }
+  return if does == .least or does == .greatest
+      then p.room.joined([if does == .least then "min(" else "max(", a, ", ", b, ")"])
+      else p.room.joined([
+        "(", a, match does { add { " + " } subtract { " - " } multiply { " * " } else { "" } }, b, ")"
+      ])
+}
+
+// ---- Questions
+
+positional fn answer(asks: Asks, a: i64, b: i64) -> bool {
+  return match asks {
+    less { a < b }
+    at_most { a <= b }
+    greater { a > b }
+    at_least { a >= b }
+    equal { a == b }
+    unequal { a != b }
+  }
+}
+
+positional fn sign_of(asks: Asks) -> [u8] {
+  return match asks {
+    less { " < " }
+    at_most { " <= " }
+    greater { " > " }
+    at_least { " >= " }
+    equal { " == " }
+    unequal { " != " }
+  }
+}
+
+positional fn draw_asks(d: &Decisions.Decisions, count: u32 in 1..=6) -> Asks {
+  return match d.below(count) {
+    0 { .less }
+    1 { .at_most }
+    2 { .greater }
+    3 { .at_least }
+    4 { .equal }
+    else { .unequal }
+  }
+}
+
+// Asks of a name beside a number that it can be, or the next step. Puts the answers in [Program.asked].
+positional fn draw_fact(p: &Program, d: &Decisions.Decisions) -> [u8] {
+  var name: u32 = 0
+  let one = min(d.below(max(p.count, 1)), most_names - 1)
+  if p.kinds[one] != .unit { name = one }
+  let value = &p.names[name]
+  let asks = draw_asks(&d, 6)
+  let from = d.below(most_points)
+  var raw = value.low
+  for k in 0..p.points {
+    let at = (from + k) % most_points
+    if is_live(&p, at) {
+      raw = value.at[at]
+      break
+    }
+  }
+  raw = sat(raw + (if d.is_so(30) then i64(d.below(3)) - 1 else 0))
+  for at in 0..p.points { p.asked.at[at] = answer(asks, value.at[at], raw) }
+  if p.fact_count < 2 {
+    p.facts[p.fact_count] = Fact(name = name, asks = asks, raw = raw)
+    p.fact_count += 1
+  }
+  return p.room.joined([name_of(&p, name), sign_of(asks), written(&p, raw, value.shift)])
+}
+
+// Puts a question that calls answer both ways, if one comes soon. What it says of names alone stands in [Program.facts].
+positional fn draw_question(p: &Program, d: &Decisions.Decisions, level: u32, deep: u32 in 0..=2) -> [u8] depth 2 * deep
+    + 2 {
+  p.fact_count = 0
+  p.joins = .single
+  let how = d.below(10)
+  if how >= 8 and level < levels - 1 {
+    // Two formulas. Equal ones would have to fall on whole steps.
+    let a = with_fixed(&p, &d, level, draw_value(&p, &d, level, deep))
+    let b = draw_value(&p, &d, level + 1, deep)
+    let x = &p.work[min(level, levels - 1)]
+    let y = &p.work[min(level + 1, levels - 1)]
+    let shift = max(x.shift, y.shift)
+    let is_same = refine(&p, &x, shift) and refine(&p, &y, shift)
+    if is_same {
+      let asks = draw_asks(&d, 4)
+      for at in 0..p.points { p.asked.at[at] = answer(asks, x.at[at], y.at[at]) }
+      p.fact_count = 0
+      p.joins = .single
+      return p.room.joined([a, sign_of(asks), b])
+    }
+    p.fact_count = 0
+  }
+  let first = draw_fact(&p, &d)
+  if how < 5 { return first }
+  let answers = stack(Truths)
+  answers = p.asked
+  let second = draw_fact(&p, &d)
+  p.joins = if how < 7 then .both else .either
+  for at in 0..p.points {
+    p.asked.at[at] = if p.joins == .both then answers.at[at] and p.asked.at[at] else answers.at[at] or p.asked.at[at]
+  }
+  return p.room.joined([first, if p.joins == .both then " and " else " or ", second])
+}
+
+positional fn take_ends(p: &Program, ends: &Ends) {
+  for n in 0..most_names {
+    ends.low[n] = p.names[n].low
+    ends.high[n] = p.names[n].high
+  }
+}
+
+positional fn put_ends(p: &Program, ends: &Ends) {
+  for n in 0..most_names {
+    p.names[n].low = ends.low[n]
+    p.names[n].high = ends.high[n]
+  }
+}
+
+// Holds the ranges of names to what [facts] say where the question is answered with [is_so].
+positional fn narrow(p: &Program, facts: [Fact], joins: Joins, is_so: bool) {
+  if (joins == .both and not is_so) or (joins == .either and is_so) { return }
+  for one in facts {
+    let value = &p.names[one.name] else { continue }
+    let asks: Asks = if is_so then one.asks else match one.asks {
+          less { .at_least }
+          at_most { .greater }
+          greater { .at_most }
+          at_least { .less }
+          equal { .unequal }
+          unequal { .equal }
+        }
+    match asks {
+      less { value.high = min(value.high, sat(one.raw - 1)) }
+      at_most { value.high = min(value.high, one.raw) }
+      greater { value.low = max(value.low, sat(one.raw + 1)) }
+      at_least { value.low = max(value.low, one.raw) }
+      equal {
+        value.low = one.raw
+        value.high = one.raw
+      }
+      unequal {
+        if value.low == one.raw { value.low = sat(value.low + 1) }
+        if value.high == one.raw { value.high = sat(value.high - 1) }
+      }
+    }
+  }
+}
+
+// ---- Steps
+
+positional fn front(p: &Program) -> [u8] {
+  return if p.here == 0 then "  " else if p.here == 1 then "    " else "      "
+}
+
+// Rounds [n] / 2^[shift] to a whole `fixed64` step, as a name does.
+positional fn stored(n: i64, shift: u32) -> i64 {
+  if shift <= steps { return fit(i128(n) * power(steps - shift)) }
+  return Integers.nearest_shift(a = n, b = power(shift - steps))
+}
+
+// Draws what a name can take, and puts it at level 0 as it is stored.
+positional fn draw_stored(p: &Program, d: &Decisions.Decisions) -> [u8] {
+  let how = d.below(12)
+  let value = &p.work[0]
+  // Roots and quotients round on their own, so they stand alone. Of these a check is let off one step at each end, and
+  // two for the root of 0: it rounds the ends outward, which
+  // finds/right-but-refused-a-root-and-a-quotient-by-one-step.puck shows.
+  if how < 3 {
+    let name = draw_fixed(&p, &d)
+    value = p.names[name]
+    if how == 0 {
+      for at in 0..p.points { if is_live(&p, at) { value.at[at] = root_of(sat(abs(value.at[at]))) } }
+      let least_ = if value.low > 0 then value.low else if value.high < 0 then sat(-value.high) else 0
+      let most = size_of(&value)
+      value.low = max(sat(root_of(least_) - 1), 0)
+      value.high = sat(root_of(most) + (if most == 0 then 2 else 1))
+      return p.room.joined(["sqrt(abs(", name_of(&p, name), "))"])
+    }
+    let under = draw_fixed(&p, &d)
+    let limit = &p.work[1]
+    limit = p.names[under]
+    // A divisor that is far from 0 stands as it is.
+    var text = name_of(&p, under)
+    let far: i64 = 1 << (steps - 1)
+    if limit.low < far and limit.high > -far {
+      let raw = i64(1 + d.below(16))
+      set_constant(&p, &p.work[2], raw * (far / 4) + far, steps)
+      let _ = join(&p, &limit, &p.work[2], .greatest)
+      text = p.room.joined(["max(", text, ", ", written(&p, raw * (far / 4) + far, steps), ")"])
+    }
+    let a = value.low
+    let b = value.high
+    for at in 0..p.points { if is_live(&p, at) { value.at[at] = quotient(value.at[at], limit.at[at]) } }
+    let ends = stack([quotient(a, limit.low), quotient(a, limit.high), quotient(b, limit.low), quotient(b, limit.high)])
+    value.low = sat(min(ends[0], ends[1], ends[2], ends[3]) - 1)
+    value.high = sat(max(ends[0], ends[1], ends[2], ends[3]) + 1)
+    return p.room.joined([name_of(&p, name), " / ", text])
+  }
+  let text = draw_value(&p, &d, 0, 2 + (if how < 6 then 1 else 0))
+  let shift = value.shift
+  for at in 0..p.points { if is_live(&p, at) { value.at[at] = stored(value.at[at], shift) } }
+  value.low = stored(value.low, shift)
+  value.high = stored(value.high, shift)
+  value.shift = steps
+  return text
+}
+
+// The root of [n] steps in steps. No root lies in the middle of two.
+positional fn root_of(n: i64) -> i64 {
+  let square: u64 = u64(clamp(n, 0, 1 << 40)) << steps
+  let root = isqrt(square)
+  return i64(min(if square > root * (root + 1) then root + 1 else root, 1 << 40))
+}
+
+positional fn quotient(a: i64, b: i64) -> i64 {
+  if b == 0 { fault("a drawn divisor is 0") }
+  let size: i128 = max(abs(i128(b)), 1)
+  return fit(Integers.nearest_divide(a = i128(if b < 0 then sat(-a) else a) << steps, b = size))
+}
+
+// Holds what is stored at level 0 to the size of a name.
+positional fn held(p: &Program, text: [u8]) -> [u8] {
+  let value = &p.work[0]
+  if size_of(&value) <= most_raw { return text }
+  for at in 0..p.points { value.at[at] = clamp(value.at[at], -most_raw, most_raw) }
+  value.low = clamp(value.low, -most_raw, most_raw)
+  value.high = clamp(value.high, -most_raw, most_raw)
+  return p.room.joined(["clamp(", text, ", (-16), 16)"])
+}
+
+positional fn draw_block(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  at_depth: u32 in 0..=most_depth,
+) depth 2 * (most_depth - at_depth) + 1 bound 4096 {
+  p.here = at_depth
+  let before = p.count
+  for n in 0..(if at_depth == 0 then 9 else 1 + d.below(2)) {
+    if p.left == 0 and n > 0 { break }
+    p.left = sat(p.left - 1)
+    let how = d.below(10)
+    if at_depth < most_depth and how >= 6 and n > 0 {
+      draw_ways(&p, &d, &to, at_depth)
+    } else if how >= 4 and p.count > parameters {
+      draw_set(&p, &d, &to)
+    } else {
+      draw_name(&p, &d, &to)
+    }
+    p.here = at_depth
+  }
+  // The names of the whole function stay for its end.
+  if at_depth > 0 { p.count = min(before, most_names) }
+}
+
+positional fn draw_name(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  if p.count >= most_names { return }
+  let name = min(p.count, most_names - 1)
+  let is_open = d.is_so(50)
+  let text = held(&p, draw_stored(&p, &d))
+  let value = &p.work[0]
+  // What follows from the parts can be said of the name.
+  let range = if is_open or d.is_so(50) then ""
+      else p.room.joined([" in ", written(&p, value.low, steps), "..=", written(&p, value.high, steps)])
+  write(
+    &p,
+    &to,
+    [front(&p), if is_open then "var " else "let ", name_of(&p, name), ": fixed64", range, " = ", text, "\n"],
+  )
+  p.names[name] = value
+  p.kinds[name] = .fixed
+  p.is_open[name] = is_open
+  p.count = min(name + 1, most_names)
+}
+
+positional fn draw_set(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  var name: u32 = most_names
+  for _ in 0..4 {
+    let one = d.below(max(p.count, 1))
+    if one < p.count and p.is_open[one] { name = one }
+  }
+  if name >= most_names {
+    draw_name(&p, &d, &to)
+    return
+  }
+  let text = held(&p, draw_stored(&p, &d))
+  write(&p, &to, [front(&p), name_of(&p, name), " = ", text, "\n"])
+  let value = &p.names[name]
+  for at in 0..p.points { if is_live(&p, at) { value.at[at] = p.work[0].at[at] } }
+  value.low = p.work[0].low
+  value.high = p.work[0].high
+}
+
+// An `if` that some calls enter and some do not, with another way or an early return, or without.
+positional fn draw_ways(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  at_depth: u32 in 0..most_depth,
+) depth 2 * (most_depth - at_depth) bound 4096 {
+  let question = draw_question(&p, &d, 0, 1)
+  let answers = stack(Truths)
+  answers = p.asked
+  let facts = stack([p.facts[0], p.facts[1]])
+  let fact_count = p.fact_count
+  let joins = p.joins
+  let own = &p.runs[at_depth]
+  if not any(for at in 0..p.points { own.at[at] and answers.at[at] })
+      or not any(for at in 0..p.points { own.at[at] and not answers.at[at] }) {
+    draw_name(&p, &d, &to)
+    return
+  }
+  let before = stack(Ends)
+  take_ends(&p, &before)
+  if d.is_so(30) {
+    write(&p, &to, [front(&p), "if ", question, " { return 0 }\n"])
+    for depth_ in 0..=most_depth {
+      for at in 0..p.points {
+        if own.at[at] and answers.at[at] and depth_ != at_depth { p.runs[depth_].at[at] = false }
+      }
+    }
+    for at in 0..p.points { if answers.at[at] { own.at[at] = false } }
+    narrow(&p, facts[0..fact_count], joins, false)
+    return
+  }
+  write(&p, &to, [front(&p), "if ", question, " {\n"])
+  let inner = &p.runs[at_depth + 1]
+  for at in 0..p.points { inner.at[at] = own.at[at] and answers.at[at] }
+  narrow(&p, facts[0..fact_count], joins, true)
+  draw_block(&p, &d, &to, at_depth + 1)
+  p.here = at_depth
+  let after = stack(Ends)
+  take_ends(&p, &after)
+  put_ends(&p, &before)
+  narrow(&p, facts[0..fact_count], joins, false)
+  if d.is_so(50) {
+    write(&p, &to, [front(&p), "} else {\n"])
+    for at in 0..p.points { inner.at[at] = own.at[at] and not answers.at[at] }
+    draw_block(&p, &d, &to, at_depth + 1)
+    p.here = at_depth
+  }
+  write(&p, &to, [front(&p), "}\n"])
+  let others = stack(Ends)
+  take_ends(&p, &others)
+  for n in 0..most_names {
+    p.names[n].low = min(after.low[n], others.low[n])
+    p.names[n].high = max(after.high[n], others.high[n])
+  }
+}
+
+// ---- The end
+
+// Claims something of a formula. Where [is_false], some call that comes here breaks it by one step.
+positional fn write_claim(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), is_false: bool) {
+  p.here = 0
+  let how = d.below(10)
+  if not any(for at in 0..p.points { p.runs[0].at[at] }) { return }
+  if how == 0 {
+    // A divisor that is 0 for one call, or that lies past the range of its name.
+    let name = draw_fixed(&p, &d)
+    let value = &p.names[name]
+    let from = d.below(most_points)
+    var raw = value.low
+    for k in 0..p.points {
+      let at = (from + k) % most_points
+      if is_live(&p, at) {
+        raw = value.at[at]
+        break
+      }
+    }
+    if not is_false { raw = if d.is_so(50) then sat(value.low - 1) else sat(value.high + 1) }
+    let own = if is_false then "" else p.room.decimal(d.taken.count)
+    write(
+      &p,
+      &to,
+      [
+        // A formula takes no decimal of so many digits, and a name does.
+        "  let c",
+        own,
+        ": fixed64 = ",
+        written(&p, raw, steps),
+        "\n  let r",
+        own,
+        ": fixed64 = 9 / (",
+        name_of(&p, name),
+        " - c",
+        own,
+        ")",
+        if is_false then "  // " else "",
+        if is_false then "says R002\n" else "\n"
+      ],
+    )
+    return
+  }
+  let drawn = draw_value(&p, &d, 0, 3)
+  let text = if how < 4 then with_fixed(&p, &d, 0, drawn) else drawn
+  let value = &p.work[0]
+  let shift = value.shift
+  // The whole part of it, or the nearest step.
+  let is_floor = how < 4
+  var low = greatest(i64)
+  var high = least(i64)
+  for at in 0..p.points {
+    if not is_live(&p, at) { continue }
+    let n = if is_floor then value.at[at] >> shift else stored(value.at[at], shift)
+    low = min(low, n)
+    high = max(high, n)
+  }
+  var bottom = if is_floor then value.low >> shift else stored(value.low, shift)
+  var top = if is_floor then value.high >> shift else stored(value.high, shift)
+  if low < bottom or high > top { fault("a drawn number lies outside of its range") }
+  if is_false {
+    if d.is_so(50) {
+      bottom = sat(low + 1)
+      top = max(top, bottom)
+    } else {
+      top = sat(high - 1)
+      bottom = min(bottom, top)
+    }
+  }
+  write(
+    &p,
+    &to,
+    [
+      "  let r",
+      if is_false then "" else p.room.decimal(d.taken.count),
+      if is_floor then ": i64 in " else ": fixed64 in ",
+      written(&p, bottom, if is_floor then 0 else steps),
+      "..=",
+      written(&p, top, if is_floor then 0 else steps),
+      " = ",
+      if is_floor then "floor(" else "",
+      text,
+      if is_floor then ")" else "",
+      if is_false then "  // " else "",
+      if is_false then "says R015\n" else "\n"
+    ],
+  )
+}
+
+// Returns a name, and tells for some calls which number of steps that is.
+positional fn write_end(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
+  let name = draw_fixed(&p, &d)
+  write(&p, &to, ["  return ", name_of(&p, name), "\n}\nexample {\n"])
+  for _ in 0..4 {
+    let at = min(d.below(most_points), most_points - 1)
+    write(&p, &to, ["  raw(f", p.room.decimal(k), "("])
+    for n: u32 in 0..parameters {
+      let value = &p.names[n]
+      write(&p, &to, [if n > 0 then ", " else "", name_of(&p, n), " = ", written(&p, value.at[at], value.shift)])
+    }
+    write(&p, &to, [")) == ", written(&p, if p.runs[0].at[at] then p.names[name].at[at] else 0, 0), "\n"])
+  }
+  write(&p, &to, ["}\n"])
+}
+
+// ---- What the drawer itself rests on
+
+example {
+  root_of(4 << steps) == 2 << steps and root_of(0) == 0
+  root_of(2 << steps) == 92682    // 92681.9
+  quotient(3 << steps, 5 << steps) == 39322 and quotient(-3 << steps, 5 << steps) == -39322
+  quotient(1, 2 << steps) == 0 and quotient(3, 2 << steps) == 2    // Two ties, each to the even one.
+  stored(3, 17) == 2 and stored(1, 17) == 0 and stored(-3, 17) == -2 and stored(5, 3) == 40960
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let p = stack(Program)
+  p.room.open(&arena.source)
+  digits_of(&p, -5, 3) == "-0.625" and digits_of(&p, 1, 16) == "0.0000152587890625" and digits_of(&p, 48, 4) == "3"
+  digits_of(&p, 1 << 56, 16) == "1099511627776" and digits_of(&p, (1 << 56) + 1, 16) == "1099511627776.0000152587890625"
+}
+
+// Whether each of [shapes] stands in one of [count] programs of one function, of which [from] is the first.
+positional fn has_all(shapes: [[u8]], from: u32 in 0..=9999, count: u32 in 1..=24) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let d = stack(Decisions.Decisions)
+  let seen = stack(Shapes.Seen(shapes = shapes))
+  for k in from..from + count {
+    arena.reset(0)
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    d.begin(room, 1, k)
+    let text = stack(Lists.List(u8))
+    draw(&d, &room, &text, 1)
+    Shapes.look(&seen, text.used())
+  }
+  return Shapes.has_all(&seen)
+}
+
+// Among a few programs each shape comes.
+example { has_all(["  // says R015", "  // says R002", "floor("], 0, 12) }
+example { has_all(["sqrt(abs(", " / max(", "clamp("], 0, 6) }
+example { has_all(["unit64 in ", "i32 in ", "(if "], 0, 6) }
+example { has_all([" { return 0 }", "} else {"], 0, 6) }

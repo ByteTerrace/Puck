@@ -1,0 +1,273 @@
+/// Small changes of a program: a word becomes another one of its kind, or a name of the program that stands elsewhere,
+/// or a word or a line is gone, twice there or in another place. Most of what comes out is a program that a compiler
+/// has to refuse, and near one that it takes.
+module Changes
+import Decisions
+import Lists
+import Supplies
+import Texts
+
+/// What a piece of a program is.
+export enum Kind: u8 { space = 0 word = 1 number = 2 text = 3 sign = 4 }
+
+/// A word, a number, a text, a sign or a blank of a program.
+export struct Piece { kind: Kind = .space text: [u8] = "" }
+
+const pairs: [[u8]] = ["==", "!=", "<=", ">=", "<<", ">>", "->", "=>", ".."]
+
+// What a piece can become, in one table, since a function gets no table of texts.
+struct Words { first: u32 count: u32 in 1.. }
+const types: Words = Words(first = 0, count = 20)
+const signs: Words = Words(first = 20, count = 18)
+const numbers: Words = Words(first = 38, count = 14)
+const around: Words = Words(first = 52, count = 10)
+const words: [[u8]; 62] = [
+  "u8",
+  "u16",
+  "u32",
+  "u64",
+  "u128",
+  "u256",
+  "i8",
+  "i16",
+  "i32",
+  "i64",
+  "i128",
+  "i256",
+  "bool",
+  "fixed64",
+  "unit64",
+  "fixed32",
+  "float32",
+  "u32x2",
+  "fixed64x2",
+  "unit64x2",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "&",
+  "|",
+  "^",
+  "<<",
+  ">>",
+  "==",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "and",
+  "or",
+  "0",
+  "1",
+  "2",
+  "3",
+  "7",
+  "8",
+  "63",
+  "64",
+  "255",
+  "256",
+  "65536",
+  "4294967295",
+  "4294967296",
+  "0.5",
+  "wrap(",
+  "sat(",
+  "abs(",
+  "-(",
+  "not (",
+  "min(1, ",
+  "u32(",
+  "fixed64(",
+  "length(",
+  "&(",
+]
+
+/// Returns [text] without its comments and with [count] changes that [d] draws, in memory of [room].
+export positional fn changed(d: &Decisions.Decisions, room: &Supplies.Supply, text: [u8], count: u32) -> [u8] {
+  let all = stack(Lists.List(Piece))
+  split(&room, text, &all)
+  for _ in 0..min(count, 8) { change(&d, &room, &all) }
+  let made = stack(Lists.List(u8))
+  for one in all.used() { room.push_all(&made, one.text) }
+  return made.used()
+}
+
+positional fn is_letter(b: u8) -> bool {
+  return (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_'
+}
+
+/// Cuts [text] into pieces, and puts them behind [to]. A comment is none. A text of several lines stays in one piece.
+export positional fn split(room: &Supplies.Supply, text: [u8], to: &Lists.List(Piece)) {
+  var rest = text
+  while rest != "" bound 1 << 20 {
+    if Texts.starts_with(text = rest, front = "//") {
+      rest = rest[(Texts.find(text = rest, part = "\n") else length(rest))..]
+      continue
+    }
+    let b = rest[0] else 0
+    var kind: Kind = .sign
+    var count: u64 = 1
+    if b == '\'' {
+      // One sign as a number, such as that of a bracket or a quote.
+      kind = .text
+      count = if (rest[1] else 0) == '\\' then 4 else 3
+    } else if b == '"' {
+      kind = .text
+      count = end_of_text(rest)
+    } else if is_letter(b) {
+      kind = if b >= '0' and b <= '9' then .number else .word
+      count = first(for i in 0..length(rest) where not is_letter(rest[i])) else length(rest)
+      // `0.5` is one number, and `0..5` is two.
+      let is_part = kind == .number and (rest[count] else 0) == '.' and is_digit(rest[count + 1] else 0)
+      if is_part {
+        let behind = rest[count + 1..]
+        count = count + 1 + (first(for i in 0..length(behind) where not is_letter(behind[i])) else length(behind))
+      }
+    } else if b == ' ' or b == '\n' {
+      kind = .space
+    } else if any(for pair in pairs { Texts.starts_with(text = rest, front = pair) }) {
+      count = 2
+    }
+    room.push(&to, Piece(kind = kind, text = rest[0..count] else rest))
+    rest = rest[count..] else ""
+  }
+}
+
+positional fn is_digit(b: u8) -> bool { return b >= '0' and b <= '9' }
+
+// How long the text is that [rest] begins with.
+positional fn end_of_text(rest: [u8]) -> u64 {
+  if Texts.starts_with(text = rest, front = "\"\"\"") {
+    let behind = rest[3..] else ""
+    return 6 + (Texts.find(text = behind, part = "\"\"\"") else length(behind))
+  }
+  var at: u64 = 1
+  while at < length(rest) bound 1 << 20 {
+    if rest[at] == '\\' {
+      at = at + 2
+      continue
+    }
+    if rest[at] == '"' { return at + 1 }
+    at += 1
+  }
+  return length(rest)
+}
+
+// A piece of [kind], or `none` if there is none.
+positional fn any_of(d: &Decisions.Decisions, all: [Piece], kind: Kind) -> u32? {
+  let count = count(for one in all where one.kind == kind)
+  if count == 0 { return none }
+  var left = d.below(max(u32(count), 1))
+  for k in 0..length(all) {
+    if all[k].kind != kind { continue }
+    if left == 0 { return u32(k) }
+    left = left - 1
+  }
+  return none
+}
+
+positional fn is_one_of(text: [u8], all: Words) -> bool {
+  return any(for k in 0..all.count { (words[sat(all.first + k)] else "") == text })
+}
+
+positional fn any_text(d: &Decisions.Decisions, all: Words) -> [u8] {
+  return words[sat(all.first + d.below(all.count))] else ""
+}
+
+positional fn put(all: &Lists.List(Piece), at: u32, text: [u8]) {
+  if let one = &all.used()[at] { one.text = text }
+}
+
+positional fn change(d: &Decisions.Decisions, room: &Supplies.Supply, all: &Lists.List(Piece)) {
+  let way = d.below(12)
+  if way < 2 {
+    // A type for another.
+    let some = stack(Lists.List(u32))
+    for k in 0..all.count { if is_one_of(text_at(&all, k), types) { room.push(&some, k) } }
+    if some.count != 0 {
+      put(&all, some.get(d.below(max(some.count, 1))) else 0, any_text(&d, types))
+      return
+    }
+  }
+  if way < 4 {
+    // One of the signs of a sum or a question for another.
+    let some = stack(Lists.List(u32))
+    for k in 0..all.count { if is_one_of(text_at(&all, k), signs) { room.push(&some, k) } }
+    if some.count != 0 {
+      put(&all, some.get(d.below(max(some.count, 1))) else 0, any_text(&d, signs))
+      return
+    }
+  }
+  if way < 6 {
+    if let at = any_of(&d, all.used(), .number) {
+      put(&all, at, any_text(&d, numbers))
+      return
+    }
+  }
+  if way < 8 {
+    // A name for another one of the program.
+    let at = any_of(&d, all.used(), .word) else { return }
+    let from = any_of(&d, all.used(), .word) else { return }
+    put(&all, at, text_at(&all, from))
+    return
+  }
+  if way == 8 {
+    // A function or a sign around a name.
+    let at = any_of(&d, all.used(), .word) else { return }
+    put(&all, at, room.joined([any_text(&d, around), text_at(&all, at), ")"]))
+    return
+  }
+  if way == 9 {
+    // A piece that is gone, or there twice.
+    let at = any_of(&d, all.used(), if d.is_so(50) then .word else .sign) else { return }
+    let own = text_at(&all, at)
+    put(&all, at, if d.is_so(75) then "" else room.joined([own, " ", own]))
+    return
+  }
+  change_line(&d, &room, &all, way == 10)
+}
+
+positional fn text_at(all: &Lists.List(Piece), at: u32) -> [u8] { return (all.get(at) else Piece()).text }
+
+// Takes a line away if it [goes], or changes it with the next one.
+positional fn change_line(d: &Decisions.Decisions, room: &Supplies.Supply, all: &Lists.List(Piece), goes: bool) {
+  let ends = stack(Lists.List(u32))
+  for k in 0..all.count { if text_at(&all, k) == "\n" { room.push(&ends, k) } }
+  if ends.count < 3 { return }
+  let line = d.below(ends.count - 2)
+  let first = ends.get(line) else { return }
+  let middle = ends.get(line + 1) else { return }
+  let last = ends.get(line + 2) else { return }
+  let own = stack(Lists.List(Piece))
+  let pieces = all.used()
+  room.push_all(&own, pieces[0..first] else [])
+  if not goes { room.push_all(&own, pieces[middle..last] else []) }
+  if not goes { room.push_all(&own, pieces[first..middle] else []) }
+  room.push_all(&own, pieces[if goes then middle else last..] else [])
+  all.clear()
+  room.push_all(&all, own.used())
+}
+
+example {
+  let bytes = stack([u8; 1 << 14])
+  let arena = stack(Arenas.Arena)
+  arena.over(bytes)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Decisions.Decisions)
+  d.begin(room, 1, 1)
+  // Without a change only the comments are gone.
+  changed(
+    &d,
+    &room,
+    "let a = 0.5  // half\nlet b = \"// \\\"no\" + 1..2\n",
+    0,
+  ) == "let a = 0.5  \nlet b = \"// \\\"no\" + 1..2\n"
+  let pieces = stack(Lists.List(Piece))
+  split(&room, "x<=0.5", &pieces)
+  pieces.count == 3 and text_at(&pieces, 1) == "<=" and text_at(&pieces, 2) == "0.5"
+}

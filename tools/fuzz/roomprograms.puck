@@ -286,4 +286,12 @@ positional fn read(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k:
     p.room.push_all(&to, "says E019")
   }
   p.room.push_all(&to, "\n")
+  // Without that element the function returned, so behind the line every view with as many elements has it for sure. A
+  // value that is what stands for a missing one says nothing.
+  if one.is_given and value != 1000 {
+    for j in 0..p.count {
+      let other = &p.views[j]
+      if other.is_given { other.sure = max(other.sure, min(at + 1, other.count)) }
+    }
+  }
 }

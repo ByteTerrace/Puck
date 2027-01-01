@@ -311,8 +311,13 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
     p.room.push_all(&to, text)
   }
   if l.from_one { p.room.push_all(&to, "  if end > 1000 { return 1 }\n") }
-  p.room.push_all(&to, if l.from_one then "  var i = max(from, 1)\n" else "  var i = from\n")
-  p.room.push_all(&to, "  var j = end\n")
+  // The steps may cut the counts, and the questions compare them with lengths, which are wider. Without a type at the
+  // names that cut would be refused (`T050`).
+  p.room.push_all(&to, "  var i: u")
+  p.room.push_number(&to, p.wide)
+  p.room.push_all(&to, if l.from_one then " = max(from, 1)\n  var j: u" else " = from\n  var j: u")
+  p.room.push_number(&to, p.wide)
+  p.room.push_all(&to, " = end\n")
   if any(for k in 0..l.count { l.all[k].sums }) {
     p.room.push_all(&to, "  var sum: u")
     p.room.push_number(&to, p.bits)

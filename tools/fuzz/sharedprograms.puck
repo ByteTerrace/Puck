@@ -1036,7 +1036,7 @@ positional fn write_own(p: &Program, one: Step, at: u32) {
     )
     p.room.push_all(&to, "    let which = put_row(to = &b, by = wrap(n + ")
     p.room.push_number(&to, one.other.n)
-    p.room.push_all(&to, ")\n")
+    p.room.push_all(&to, "))\n")
     p.room.push_all(&to, choice_texts[choice_of(one)] else "")
     p.room.push_all(&to, read_texts[read_of(one)] else "")
   }
