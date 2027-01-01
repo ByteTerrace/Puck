@@ -902,6 +902,7 @@ export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_loops: [u8] = "loops"
 export const verb_prices: [u8] = "prices"
+export const verb_reference: [u8] = "reference"
 export const opt_percent: CommandLines.Option = CommandLines.Option(
   name = "--percent",
   value = "<share>",
@@ -921,7 +922,7 @@ export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
   verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops, verb_prices
+  verb_measure, verb_loops, verb_prices, verb_reference
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1185,6 +1186,17 @@ export positional fn with_command(
       ],
       rules = [wants(opt_disk, opt_netboot), wants(opt_secure, opt_netboot), wants(opt_out, opt_netboot)],
       forwards = true,
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_reference {
+    let command = stack(CommandLines.Command(
+      name = verb_reference,
+      operands = "<path>...",
+      summary = "Write Markdown pages of exported names, their declarations and Steam Deck times.",
+      details = "The module and name indexes are index.md and names.md in out/reference, or the folder named by --out.",
+      least = 1,
+      options = [opt_out],
     ))
     return does(command = command, shared = shared)
   }

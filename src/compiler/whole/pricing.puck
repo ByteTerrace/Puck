@@ -437,7 +437,7 @@ export positional fn read_prices(
         }
         Making.end_way(&h)
       } else {
-        said_of(&m, &h, module, function, &to)
+        answer = reports(&m, &h, module, function, &to)
       }
     }
     Making.close(&h)
@@ -449,19 +449,33 @@ export positional fn read_prices(
 /// Does [said] for the program of [h], whose steps are shared ([Making.share_steps]) and made by an [order_of] that
 /// differs in nothing but the system and in whether the steps say where they come from. Each line is a way of its own.
 export positional fn said_of(m: &Shell.Shell, h: &Making.Making, module: [u8], function: [u8], to: &Lists.List(u8)) {
+  let _ = reports(&m, &h, module, function, &to)
+}
+
+// Return a representative time only when every question produced one. The text keeps all the individual answers.
+positional fn reports(m: &Shell.Shell, h: &Making.Making, module: [u8], function: [u8], to: &Lists.List(u8)) -> Price? {
   let plain = m.room.joined([module, ".", function])
   let order = order_of(&m, plain)
   let tests = stack(Lists.List(Modules.Test))
   let units = stack(Lists.List(u32))
   blocks(&m, &h, module, function, &units, &tests)
-  for nth in 0..min(max(tests.count, 1), 64) {
+  var first_time: Price? = none
+  var complete = true
+  for nth in 0..max(tests.count, 1) {
     let line = stack(Lists.List(u8))
     let _ = Making.begin_way(&h, false)
-    let _ = one_line(&m, &h, order, plain, function, units.get(nth) else nowhere, tests.get(nth), &line)
+    let answer: Price? = one_line(&m, &h, order, plain, function, units.get(nth) else nowhere, tests.get(nth), &line)
     Making.end_way(&h)
-    if line.count == 0 { return }
+    if let made = answer {
+      if made.mark == .no_time or made.mark == .depth { complete = false }
+      if nth == 0 { first_time = made }
+    } else {
+      complete = false
+    }
+    if line.count == 0 and tests.count != 0 { m.room.push_all(&to, "one workload has no estimated time\n") }
     m.room.push_all(&to, line.used())
   }
+  return if complete then first_time else none
 }
 
 // The line of one block, or of the function without one. Puts nothing where there is no code.
