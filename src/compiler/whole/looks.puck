@@ -155,8 +155,8 @@ positional fn system(h: &Held) -> &[Pages.System] where length(result) == 1 {
   return unsafe { view_from_pointer(&[Pages.System], ptr(h.by), 1) }
 }
 
-positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
+positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
 /// Takes the source at [path], which was read into the [Files.File] at the address [file]. Its modules, worlds and
@@ -186,7 +186,7 @@ export positional fn without_torn_tests(room: &Supplies.Supply, file: u64, by: &
   let none = stack(Mended(first = Said.Mistake(start = 0, end = 0, code = .S001)))
   var found = none
   if file == 0 { return found }
-  let own = &file_at(file)[0]
+  let own = unsafe { &file_at(file)[0] }
   let tree = &own.tree
   let source = tree.tokens.source
   // `puckc check` sees no torn test in a file without a module or an interface, of which the program has nothing.
@@ -215,7 +215,7 @@ export positional fn without_torn_tests(room: &Supplies.Supply, file: u64, by: &
   if is_first { return found }
   unsafe { found.file = u64(Files.read(source = text, asked = .tree, by = &by)) }
   if found.file == 0 { return found }
-  let left = &file_at(found.file)[0]
+  let left = unsafe { &file_at(found.file)[0] }
   // A mistake of syntax that the text had not is left only where the end of a test was taken wrong.
   found.is_bounded = all(for one in left.mistakes {
     Sourcing.is_remark(one) or any(for had in own.mistakes { had.code == one.code and had.start == one.start })
@@ -364,7 +364,7 @@ export positional fn look(
   let lending = Sourcing.lend(&p, &of.program, path, used, &by)
   if lending == .others { return ends(&to, .needs_whole, "") }
   if lending == .no_memory { return ends(&to, .failed, "out of memory looking at a text\n") }
-  let tree = &file_at(used)[0].tree
+  let tree = unsafe { &file_at(used)[0].tree }
   let has_plan = any(for node in 0..u32(length(tree.nodes)) { tree.kind(node) == .World or tree.kind(node) == .Node })
   to.room.push(&to.lent, Lent(path = to.room.copy(path), file = used, is_asked = true, has_plan = has_plan))
   var own = crew
@@ -405,7 +405,7 @@ positional fn take_messages(h: &Held, path: [u8]) {
 positional fn is_withheld(h: &Held, path: [u8], said: Said.Mistake) -> bool {
   let torn = first(for one in h.torn.used() where one.path == path { one }) else { return false }
   if not torn.left.is_bounded or said.code == .E018 { return true }
-  return any(for had in file_at(torn.own)[0].mistakes { had.code == said.code and had.start == said.start })
+  return any(for had in unsafe { file_at(torn.own)[0].mistakes } { had.code == said.code and had.start == said.start })
 }
 
 // Takes for each file that was added without its torn tests what its own text says of its syntax, and why its test is
@@ -413,7 +413,7 @@ positional fn is_withheld(h: &Held, path: [u8], said: Said.Mistake) -> bool {
 positional fn take_torn_messages(h: &Held, path: [u8]) {
   for torn in h.torn.used() {
     if path != "" and torn.path != path { continue }
-    let own = &file_at(torn.own)[0]
+    let own = unsafe { &file_at(torn.own)[0] }
     for said in own.mistakes {
       // In a file of which nothing more is judged only the mistakes are said.
       if Sourcing.is_remark(said) { continue }
@@ -468,7 +468,7 @@ positional fn hold_plans(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache]
     return ends(&h, .failed, "out of memory checking the worlds\n")
   }
   for one in h.lent.used() {
-    Worldmaking.add_read(&w, one.path, file_at(one.file)[0].tree.tokens.source, one.file, one.is_asked)
+    Worldmaking.add_read(&w, one.path, unsafe { file_at(one.file)[0].tree.tokens.source }, one.file, one.is_asked)
   }
   for k in 0..h.lent.count {
     if let one = &h.lent.used()[k] { one.has_plan = any(for said in w.declaring.used() { said.path == one.path }) }
@@ -522,7 +522,7 @@ positional fn take_plans(h: &Held, w: &Sourcing.Program) -> Came {
 /// Gives back all memory of [h], and leaves the files open that were lent to it.
 export positional fn close(h: &Held) {
   // The program only borrows these, and reads none of them on its way out.
-  for one in h.torn.used() { file_at(one.left.file)[0].arena.close() }
+  for one in h.torn.used() { unsafe { file_at(one.left.file)[0].arena.close() } }
   Sourcing.close(&h.program)
   h.arena.close()
 }

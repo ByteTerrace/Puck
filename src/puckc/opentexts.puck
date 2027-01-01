@@ -153,13 +153,15 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
 
 // ---- Texts
 
-/// The file at [at].
-export positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
+/// Keep the file at [at] alive while the view is in use. Zero is no file.
+export positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-/// The text of the file at [at], or nothing for none.
-export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else file_at(at)[0].tree.tokens.source }
+/// Keep the file alive until the text is no longer in use. Zero gives empty text.
+export positional unsafe fn text_at(at: u64) -> [u8] {
+  return if at == 0 then "" else file_at(at)[0].tree.tokens.source
+}
 
 // Counts one more who needs the file at [at].
 positional fn use(d: &Desk, at: u64) {
@@ -174,7 +176,7 @@ positional fn leave(d: &Desk, at: u64) {
     if own.file != at { continue }
     sat(own.uses -= 1)
     if own.uses == 0 and own.is_old {
-      file_at(at)[0].arena.close()
+      unsafe { file_at(at)[0].arena.close() }
       let _ = d.stored.swap_remove(k)
     }
     return
@@ -200,7 +202,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
     if own.path == path and not own.is_old {
       own.is_old = true
       if own.uses == 0 {
-        file_at(own.file)[0].arena.close()
+        unsafe { file_at(own.file)[0].arena.close() }
         let _ = d.stored.swap_remove(k)
         continue
       }
@@ -212,7 +214,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
 /// The text of [path] as it is now: that of an open document, or else that of the disk, in memory of the shell. None if
 /// there is no such file.
 export positional fn text_now(d: &Desk, path: [u8]) -> [u8]? {
-  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return text_at(own.file) } }
+  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return unsafe { text_at(own.file) } } }
   return shell(&d)[0].read(path)
 }
 
@@ -299,7 +301,7 @@ export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> boo
   Views.copy(to = &own.version_room[0..count], from = version[0..count])
   own.version = own.version_room[0..count]
   // The editor waits for what is said of this version even where the text is the same.
-  if own.file != 0 and text_at(own.file) == text {
+  if own.file != 0 and unsafe { text_at(own.file) } == text {
     stale(&d, own.path)
     return true
   }
@@ -914,7 +916,7 @@ export positional fn take_trial(d: &Desk, at: u32, from: &Remarks.Facts) {
     r.push(&own.trial.remarks, made)
   }
   // What the last check said of this text is shown with it. Before that check a publication would say too little.
-  if text_at(own.whole.file) == text_at(own.file) { publish(&d, at) }
+  if unsafe { text_at(own.whole.file) } == unsafe { text_at(own.file) } { publish(&d, at) }
 }
 
 /// The name that the editor uses for the file [path], if it has it open.
@@ -928,8 +930,8 @@ export positional fn remarks_of(d: &Desk, at: u32, room: &Supplies.Supply) -> [R
   let own = &document(&d, at)[0] else { return [] }
   let all = stack(Lists.List(Remarks.Remark))
   if own.whole.file != 0 {
-    let text = text_at(if own.file != 0 then own.file else own.whole.file)
-    let by = TextChanges.change_of(text_at(own.whole.file), text)
+    let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
+    let by = TextChanges.change_of(unsafe { text_at(own.whole.file) }, text)
     for one in own.whole.remarks.used() {
       // What was said of bytes that are gone is said of nothing.
       if not TextChanges.is_touched(by, one.start, one.end) { Remarks.put_moved(&room, &all, one, by) }
@@ -945,7 +947,7 @@ export positional fn publish(d: &Desk, at: u32) {
   let m = &shell(&d)[0]
   let mark = m.arena.mark()
   let all = remarks_of(&d, at, &m.room)
-  let text = text_at(if own.file != 0 then own.file else own.whole.file)
+  let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
   d.reply.begin()
   d.reply.write("\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
   d.reply.write_text(own.uri)
