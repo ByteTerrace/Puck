@@ -32,8 +32,8 @@ export const most_conditions: u32 = 16
 /// front of that, one after another, whatever has to hold for it.
 const used_at: u32 = 24
 const asks_at: u32 = 25
-/// Then whether the line is at what stands behind its `via`.
-export const answer_at: u32 = 26
+// Then whether the line is at what stands behind its `via`.
+const answer_at: u32 = 26
 /// Then as [which_at] the place behind the call of the `property` that did not hold, or 0 where that is the test
 /// itself.
 export const call_at: u32 = 28
