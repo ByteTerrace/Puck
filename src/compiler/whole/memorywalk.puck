@@ -36,6 +36,9 @@ import Types
 
 const nowhere: u32 = Core.nowhere
 
+// Whether a line is written for each function that is walked, for whoever looks for the slow one.
+const loud: bool = true
+
 /// What was found in a body: `pass`, or the code of the fault with the step where it is and the step that ended the
 /// memory.
 export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
@@ -259,6 +262,8 @@ struct Walk {
   theirs: &[u32]
   wrote: Lists.List(Wrote)
   at: u32
+  // How deep what lay in what lay in something is told apart. Deeper, one version stands for all that lies below.
+  deep: u32
   // Where in a source of memory the address of the holder that it gives from lies, or 0 if no program has one.
   of_slot: u32
   // Which operand of a call each parameter is, by its number.
@@ -377,7 +382,7 @@ positional fn lain(w: &Walk, place: u32, epoch: u32) -> u32? {
     deep += 1
     of = up.a
   }
-  if deep >= 5 { return one.version }
+  if deep >= w.deep { return one.version }
   return w.version(Version(sort = .lay, a = one.version, b = one.slot, run = epoch))
 }
 
@@ -1904,7 +1909,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
   for _ in 0..4 {
     var grew = false
     for f in said.facts {
-      if f.way != way or (w.theirs[f.version] else 1) != 0 { continue }
+      if (f.way != way and f.way != nowhere) or (w.theirs[f.version] else 1) != 0 { continue }
       var type: u32 = 0
       if f.place >= first_inside {
         let lies = said.contents[f.place - first_inside] else { continue }
@@ -1938,7 +1943,9 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     }
     let group = said.facts[from_fact..upto_fact] else { break }
     from_fact = upto_fact
-    if first.way != way or first.since & skip != 0 { continue }
+    // One that is said for all ways out is of each of them.
+    let of_this = first.way == way or (first.way == nowhere and (said.runs[way] else 1) == 0)
+    if not of_this or first.since & skip != 0 { continue }
     // The places that this one of the function is here, each with whether it is that one for sure. A single value
     // of a type left open is as many places as the caller's type for it has single values.
     let targets = stack(Lists.List(Wrote))
@@ -2063,7 +2070,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
   // Where it was handed one place by two names, what it says lay at the one can be what it put there by the other.
   if written.count == 0 { return }
   for f in said.facts {
-    if f.way != way or f.place < result_at or w.told(at, f.choice, f.value).skip { continue }
+    if (f.way != way and f.way != nowhere) or f.place < result_at or w.told(at, f.choice, f.value).skip { continue }
     let one = said.versions[f.version] else Version()
     if one.sort != .lay { continue }
     let theirs = said.types[one.a] else 0
@@ -3240,6 +3247,38 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     w.room.push(&events, e)
     w.room.push(&of_event, origin.get(k) else nowhere)
   }
+  // What holds on every way out alike is said once, for all of them.
+  var ways_out: u32 = 0
+  for k in 0..runs.count { if (runs.get(k) else 1) == 0 { ways_out += 1 } }
+  if ways_out > 1 {
+    var first_out = nowhere
+    for k in 0..runs.count { if (runs.get(k) else 1) == 0 and first_out == nowhere { first_out = k } }
+    let shared = stack(Lists.List(u32))
+    for one in facts.used() {
+      if one.way != first_out or any(for p in shared.used() where p == one.place) { continue }
+      let here = count(for x in facts.used() where x.way == first_out and x.place == one.place)
+      var same = true
+      for k in 0..runs.count {
+        if (runs.get(k) else 1) != 0 or k == first_out { continue }
+        if count(for x in facts.used() where x.way == k and x.place == one.place) != here { same = false }
+        for x in facts.used() {
+          if x.way != first_out or x.place != one.place { continue }
+          var twin = x
+          twin.way = k
+          if not any(for y in facts.used() where y == twin) { same = false }
+        }
+        if not same { break }
+      }
+      if same { w.room.push(&shared, one.place) }
+    }
+    for k in 0..facts.count {
+      var one = facts.get(k) else { break }
+      if (runs.get(one.way) else 1) != 0 or not any(for p in shared.used() where p == one.place) { continue }
+      one.way = if one.way == first_out then nowhere else nowhere - 1
+      let _ = facts.set(index = k, item = one)
+    }
+    let _ = facts.remove_where(predicate = (it) { it.way == nowhere - 1 })
+  }
   // Only what these speak of is said: the versions, with what they are a part of or lay in, their openings and slots.
   let keep: &[bool] = w.room.zeros(w.versions.count)
   let slots: &[bool] = w.room.zeros(w.contents.count)
@@ -3428,33 +3467,45 @@ export positional fn solve(
           result.known = true
           continue
         }
-        arena.reset(0)
-        let w = stack(Walk)
-        w.verdict = Verdict(code = "pass")
-        w.room.open(&arena.source)
-        if not Core.show(&m.core, f.code, &w.body) { ok = false break }
-        w.room.push_all(&w.relations, relations.used())
-        w.of_slot = of_slot
-        w.tell(["walk ", t.run(m.name), ".", t.run(f.name), " steps ", w.room.decimal(length(w.body.steps)), "\n"])
-        w.trace = sweep == 0 and turn == 0 and ((t.run(m.name)[0..5] else "") == "Probe" or (t.run(m.name) == "Growable" and (t.run(f.name) == "push" or t.run(f.name) == "reserve" or t.run(f.name) == "push_grown")))
-        if w.trace {
-          w.tell(["core ", t.run(m.name), ".", t.run(f.name), "\n"])
-          dump(&t, &w)
+        // Where what it says gets too much, it is walked again and tells less apart.
+        var said = Said()
+        var verdict = Verdict(code = "pass")
+        var returns = false
+        for deep in [5u32, 2, 1] {
+          arena.reset(0)
+          let w = stack(Walk)
+          w.verdict = Verdict(code = "pass")
+          w.room.open(&arena.source)
+          if not Core.show(&m.core, f.code, &w.body) { ok = false break }
+          w.room.push_all(&w.relations, relations.used())
+          w.of_slot = of_slot
+          w.deep = deep
+          w.trace = sweep == 0 and turn == 0 and (t.run(m.name)[0..5] else "") == "Probe"
+          if w.trace {
+            w.tell(["core ", t.run(m.name), ".", t.run(f.name), "\n"])
+            dump(&t, &w)
+          }
+          said = run(&t, &m, f, &w, book, own, &room)
+          if arena.lacks or w.room.short or room.short { ok = false break }
+          verdict = w.verdict
+          returns = w.returns
+          if w.trace { dump_said(&w, said) }
+          if loud {
+            w.tell([
+              "walk ", t.run(m.name), ".", t.run(f.name), " steps ", w.room.decimal(length(w.body.steps)), " deep ",
+              w.room.decimal(deep), " versions ", w.room.decimal(length(said.versions)), " slots ",
+              w.room.decimal(length(said.contents)), " facts ", w.room.decimal(length(said.facts)), " ", w.verdict.code, "\n"
+            ])
+          }
+          for r in w.relations.used() {
+            if not any(for x in relations.used() where x == r) { room.push(&relations, r) }
+          }
+          if length(said.versions) <= 160 and length(said.facts) <= 640 { break }
         }
-        let said = run(&t, &m, f, &w, book, own, &room)
-        if arena.lacks or w.room.short or room.short { ok = false break }
-        if w.trace { dump_said(&w, said) }
-        w.tell([
-          "  said versions ", w.room.decimal(length(said.versions)), " slots ", w.room.decimal(length(said.contents)),
-          " facts ", w.room.decimal(length(said.facts)), " events ", w.room.decimal(length(said.events)), " needs ",
-          w.room.decimal(length(said.needs)), " uses ", w.room.decimal(length(said.uses)), " ", w.verdict.code, "\n"
-        ])
-        for r in w.relations.used() {
-          if not any(for x in relations.used() where x == r) { room.push(&relations, r) }
-        }
+        if not ok { break }
         if not result.known or not same_said(result.said, said) { changed = true }
-        result.verdict = w.verdict
-        result.returns = w.returns
+        result.verdict = verdict
+        result.returns = returns
         result.known = true
         result.said = said
       }
