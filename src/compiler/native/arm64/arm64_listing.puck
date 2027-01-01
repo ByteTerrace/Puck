@@ -223,6 +223,25 @@ positional fn put_memory(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token
   say(&r, &to, "]")
 }
 
+/// The number in a data operand, leaving out labels, registers and addresses.
+export positional fn number_of(word: u32) -> u128? {
+  let row = Arm64Instructions.read(word, false) else { return none }
+  let o = One(row = row, word = word, at = 0)
+  let all = Arm64Instructions.operands_of(row)
+  for k in 0..6 {
+    let token = Texts.nth_part(all, ',', k)
+    let kind = token[0] else { break }
+    if is_left_out(o, token) { continue }
+    let value = o.get(token[1] else ' ')
+    if kind == 'U' or kind == '#' { return u64(value) * counted(token) }
+    if kind == 'K' { return Arm64Instructions.run_of(value, o.get('f') == 1) else none }
+    if kind == '<' { return clamp(i64(counted(token)) - 1 - value, 0, 63) }
+    if kind == '^' { return (u128(o.get('f')) << 5) | value }
+    if kind == 'Y' or kind == 'O' { return o.get('s') }
+  }
+  return none
+}
+
 // The operand [token] of the instruction, which [is_left_out] does not leave out.
 positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token: [u8], name: [u8]) {
   let kind = token[0] else ' '

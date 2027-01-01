@@ -706,6 +706,10 @@ positional fn finish(
   let code = done.code
   let placed = done.placed
   out.bytes = code[0..made.length] else { return }
+  // Padding and jump tables have no instructions. All readers of a Piece use this boundary.
+  if made.code < made.length {
+    w.n.supply.push(&out.told, Emitted.Told(at = made.code, mark = .data, number = sat(made.length - made.code)))
+  }
   out.line = made.line
   let end = Assembler.Placed(at = made.code, size = 0, field = 0)
   out.body = (placed[w.n.split] else end).at

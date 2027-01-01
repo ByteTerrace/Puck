@@ -258,6 +258,14 @@ chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
 them: those come behind, in front of the choosing of instructions, and show in `--code`.
 
+`puckc ask Module --code` lists the exports with code of their own. Use `std` for the library. The total counts
+code shared between exports once and includes the functions they reach. Add `--called` to see the internal calling
+convention, where a caller can pass a large struct by address. Use `--root <file>` to limit the program to what
+the file needs. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
+shows the destination of each index after the last instruction. The header counts instructions before any tables
+and gives the first six bytes of the SHA-256 digest of the linked code and tables. For a function that takes a
+block, the listing names the callers by line and shows the versions made for the blocks it was given.
+
 A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
 never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of
 those files that come to the function, one instruction at a time, and shows in front of each instruction how often it

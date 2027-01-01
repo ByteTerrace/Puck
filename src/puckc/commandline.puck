@@ -439,6 +439,10 @@ export const opt_self: CommandLines.Option = CommandLines.Option(
   says = "Profile this compiler, built from the checkout. Its own arguments follow --.",
 )
 export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
+export const opt_called: CommandLines.Option = CommandLines.Option(
+  name = "--called",
+  says = "Show code as a caller has it, with large structs passed by address.",
+)
 export const opt_steps: CommandLines.Option = CommandLines.Option(
   name = "--steps",
   says = "Show the steps of the function behind the passes, as the text of PIR.",
@@ -1173,11 +1177,14 @@ export positional fn with_command(
       name = verb_ask,
       operands = "<name> [<path>...]",
       summary = "Show a declaration, its uses, similar functions or its machine code.",
-      details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
+      details = "Use --code for Module.function, the exports of Module, or std. Add --called to see the internal calling convention.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
+      options = [
+        opt_root, opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code
+      ],
       rules = [
         wants(opt_isa, opt_code),
+        wants(opt_called, opt_code),
         wants(arm64_code, opt_code),
         wants(opt_ran, opt_code),
         CommandLines.Rule(option = opt_ran.name, other = opt_steps.name, relation = .excludes),
@@ -1424,8 +1431,7 @@ positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Pro
   for o in stack([opt_code, opt_steps]) {
     if not CommandLines.given(&parsed, o) { continue }
     if CommandLines.given(&parsed, opt_source) { return conflict(opt_source, o) }
-    // Code is that of one program, which the paths name.
-    if CommandLines.given(&parsed, opt_root) { return conflict(o, opt_root) }
+    // A listing has one program, possibly narrowed to what its root needs.
     if CommandLines.given(&parsed, opt_and) { return conflict(o, opt_and) }
   }
   return CommandLines.Problem()
@@ -1949,7 +1955,9 @@ example {
   accepts("ask", ["A.f", "--root", "a", "--alike"])
   not accepts("ask", ["A.f", "--alike", "--source"])
   not accepts("ask", ["A.f", "--alike", "--steps"]) and not accepts("ask", ["A.f", "--code", "--alike"])
-  not accepts("ask", ["A", "--code", "--root", "a"])
+  accepts("ask", ["A", "--code", "--root", "a"])
+  accepts("ask", ["A.f", "--code", "--called"])
+  not accepts("ask", ["A.f", "--called"])
   not accepts("check", ["a", "--platform", "linux"])
   not accepts("measure", ["--compare-runs", "a", "--judge", "b"])
   accepts("measure", ["--judge", "a", "b", "--compare-runs", "c", "d"])

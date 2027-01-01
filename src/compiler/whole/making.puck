@@ -108,6 +108,8 @@ export struct Making {
   program: Sourcing.Program
   /// Qualified names to compare under [Order.all_functions]. An empty set selects all plain functions.
   selected: Interners.Interner
+  /// Functions shown at an external boundary by a standalone listing.
+  standalone: [[u8]]
   versions: Versions.Versions
   press: Printing.Press
   kept: Arenas.Arena
@@ -436,9 +438,16 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
   let roots = stack([u32; 2])
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
+  let all = stack(Lists.List(u32))
+  if length(h.standalone) != 0 {
+    h.room.push_all(&all, roots)
+    for name in h.standalone { h.room.push(&all, Pir.find(of = &h.steps, name = name) else 0) }
+    if h.room.short { return refuse(&h, no_memory) }
+  }
+  let outside = if all.count == 0 then roots else all.used()
   // Its tables grow with the steps, so they lie where those do.
-  return if h.is_own then ByBlock.run(&h.steps, roots, &h.row_room, &by, &told)
-      else ByBlock.run(&h.steps, roots, &h.versions.o.room, &by, &told)
+  return if h.is_own then ByBlock.run(&h.steps, outside, &h.row_room, &by, &told)
+      else ByBlock.run(&h.steps, outside, &h.versions.o.room, &by, &told)
 }
 
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
@@ -1056,7 +1065,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
   }
   if may_hear(order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
   if order.all_functions {
-    asks_all(&h)
+    asks_all(&h, order.also)
     return
   }
   if order.examples or order.workloads {
@@ -1093,15 +1102,17 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
 }
 
 // Asks for each plain function in the asked modules that needs no types or blocks from a caller.
-positional fn asks_all(h: &Making) {
+positional fn asks_all(h: &Making, exports_of: [u8]) {
   let p = &h.program
   let types = &Sourcing.table(&p)[0] else { return }
   for k in 0..p.units.count {
     let unit = p.units.get(k) else { break }
     if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
+    if exports_of != "" and exports_of != "std" and types.run(unit.name) != exports_of { continue }
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
+      if exports_of != "" and not exported(&types, &m, f) { continue }
       if f.role != .plain
           or f.code.regions.count == 0
           or f.is_wrong
@@ -1217,7 +1228,7 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
 
 // Whether others call the function [f] of [m] by its name. One that takes a block or leaves something open has no code
 // of its own: whoever calls it makes that from its body.
-positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> bool {
+export positional fn exported(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> bool {
   return f.marks & .exported != .none
       and f.marks & (.imported | .shades) == .none
       and f.opens == 0
