@@ -1474,6 +1474,15 @@ positional fn try_uses(r: &Run) {
   )
   write(&r, file, entry)
   says(&r, "an address reaches a function", words, true, "0 unreached")
+  let forms = edited(&r, entry, "then 1 else 2", "then if pick(n = 0unit64) == 0 then 1 else 0 else 2")
+  write(
+    &r,
+    file,
+    r.program.room.joined([
+      forms, "\nfn pick(n: unit64) -> unit64 { return n }\nfn pick(n: float32) -> float32 { return n }\n"
+    ]),
+  )
+  says(&r, "the shader and tick bodies share one name", words, true, "0 unreached")
   write(&r, file, r.program.room.joined([entry, "\n", unused]))
   let one = said_of(&r, words)
   hold(

@@ -33,6 +33,7 @@ struct Item {
   name: [u8]
   kind: Grammar.SyntaxKind
   exported: bool
+  family: u32? = none
   reached: bool = false
   tested: bool = false
   tried: bool = false
@@ -55,6 +56,7 @@ struct Walk {
   tests: &[bool]
   trials: &[bool]
   trial_files: &[bool]
+  requested: Interners.Interner
   whole: bool
 }
 
@@ -66,6 +68,23 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
   for which in Systems.programs {
     let paths = stack(Lists.List(Shell.Path))
     Systems.program(&m, home, which, &paths)
+    // These trials use the memory disk and the page network respectively.
+    if which == .system_memory {
+      Systems.paths(
+        &m,
+        home,
+        "tests/gitfaults src/git src/net/native src/host/gates.puck src/host/faults.puck src/host/linux",
+        &paths,
+      )
+    }
+    if which == .net_page {
+      Systems.paths(
+        &m,
+        home,
+        "tests/pagegittrials src/git src/github src/voice/ways/web/native.puck tests/nettrials/github_trials.puck tests/nettrials/github_stand.puck tests/nettrials/git_server_trials.puck tests/nettrials/git_stand.puck",
+        &paths,
+      )
+    }
     m.room.push_all(&scope.paths, paths.used())
     m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
   }
@@ -85,8 +104,27 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
     m.room.push(&scope.paths, one)
     m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
   }
-  let port = m.room.joined([home, "/src/temp/n64/000"])
-  if Shell.is_folder(port) { m.room.push(&scope.paths, Shell.Path(text = port)) }
+  // A folder with no program must not disappear from the check. Give its remaining files
+  // their own scope, so a name there cannot supply another program's missing module.
+  let paths = stack(Lists.List(Shell.Path))
+  for one in scope.paths.used() { if one.text != CommandLine.opt_and.name { m.room.push(&paths, one) } }
+  let named = stack(Lists.List(Shell.Path))
+  if (Checkouts.list(&m, paths.used(), &named) else "unread") != "" { return false }
+  let known = stack(Interners.Interner)
+  for one in named.used() { if known.intern(one.text, &m.room.from) == none { return false } }
+  let all = stack(Lists.List(Shell.Path))
+  for folder in stack(["src", "worlds", "tests", "tools"]) {
+    if not m.list_all(m.room.joined([home, "/", folder]), ".puck", &all) { return false }
+  }
+  m.sort_paths(&all.used())
+  var last: [u8] = ""
+  for one in all.used() {
+    if known.contains(one.text) { continue }
+    let folder = Paths.folder_of(one.text)
+    if folder != last { m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name)) }
+    last = folder
+    m.room.push(&scope.paths, one)
+  }
   return not m.lacks()
 }
 
@@ -100,8 +138,16 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
     return 1
   }
   let b = stack(NameBook.Book)
-  if not b.open(&m, &scope) { return 1 }
   let w = stack(Walk)
+  if not whole {
+    let asked = stack(Lists.List(Shell.Path))
+    let missing = Checkouts.list(&m, paths, &asked) else {
+      return Checkouts.refuse(first = "cannot list sources", second = "", third = "")
+    }
+    if missing != "" { return Checkouts.refuse(first = "cannot find ", second = missing, third = "") }
+    for one in asked.used() { if w.requested.intern(one.text, &m.room.from) == none { return 1 } }
+  }
+  if not b.open(&m, &scope) { return 1 }
   w.whole = whole
   let ok = trace(&w, &b, &m)
   let code = if ok then report(&w, &b.now.table, &m) else 1
@@ -167,6 +213,14 @@ positional fn index_page(w: &Walk, t: &Symbols.Table, k: u32) {
       node = Symbols.next_item(&tree, page.node, node)
       if kind == .Import or kind == .Example or kind == .Takes or name == "" { continue }
       let key = index.names.intern(name, &t.room.from) else { t.room.mark_short() return }
+      // The name book resolves an overloaded name to its family. Keep the bodies in source
+      // order and follow the references of every form from the first one.
+      if kind == .Function {
+        if let first_form = index.places.get(key) {
+          if let form = &w.items.used()[at] { form.family = first_form }
+          continue
+        }
+      }
       if not index.places.cover(last = key, from = &t.room.from) or not index.places.set(id = key, item = at) {
         t.room.mark_short()
         return
@@ -214,6 +268,7 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
   for at in sat(first + 1)..max(sat(first + 1), end) {
     let item = w.items.get(at) else { break }
     edge(&w, &t, at, first)
+    if let family = item.family { edge(&w, &t, family, at) }
     match item.kind {
       Entry { root(&w, at) }
       Example { w.tests[at] = true else { break } }
@@ -232,6 +287,11 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
       if next.start > line.start { break }
       from += 1
     }
+    if w.whole and line.home == "Services" {
+      let item = w.items.get(from) else { break }
+      // Each system proves that it implements its service by filling in this function table.
+      if item.kind == .Constant and item.name == "holds" { root(&w, from) }
+    }
     if line.home == "" {
       if let to = target(&w, k, line.name) { edge(&w, &t, from, to) }
     } else {
@@ -244,29 +304,38 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
 
 positional fn plan(w: &Walk, e: &NameBook.Edition, program: u32, page: Symbols.Page) -> bool {
   let tree = &e.table.tree(page.source)[0].tree
+  let keys = stack(Interners.Interner)
+  let modules = stack(IdMaps.IdMap(Interners.Name, [u8]))
   for id in page.node..max(page.node, tree.node(page.node).next) {
     if tree.kind(id) != .Instance { continue }
     let keyed = tree.own_token_of(id = id, kind = .Colon, nth = 0) != none
     let name = tree.own_name(id, if keyed then 1 else 0)
+    let key = keys.intern(tree.own_name(id, 0), &e.table.room.from) else { return false }
+    if not modules.cover(last = key, from = &e.table.room.from) or not modules.set(id = key, item = name) {
+      return false
+    }
     let homes = NameBook.pages_named(&e, program, name)
     if length(homes) == 0 { Shell.warn(e.table.room.joined(["puckc: no module for ", name, "\n"])) return false }
     for k in homes {
       let index = &w.pages[k] else { return false }
       let span = index.items
       root(&w, span.at)
-      // The world exports a field, script or function of an instance. Its key need not be
-      // the name of its module (Worlds.shared).
-      for export_id in page.node..max(page.node, tree.node(page.node).next) {
-        if tree.kind(export_id) != .Export { continue }
-        let value = tree.child(export_id, .Select)
-        if value == nowhere or tree.text_of(wrap(value + 1)) != tree.own_name(id, 0) { continue }
-        if let at = target(&w, k, tree.own_name(value, 0)) { root(&w, at) }
-      }
       if tree.kind(tree.parent(id)) != .NodeEntry { continue }
       for at in span.at..span.end() {
         let item = w.items.get(at) else { break }
         if item.kind == .Function and item.exported { root(&w, at) }
       }
+    }
+  }
+  // A world exports a field, script or function by its instance key (Worlds.shared).
+  for id in page.node..max(page.node, tree.node(page.node).next) {
+    if tree.kind(id) != .Export { continue }
+    let value = tree.child(id, .Select)
+    if value == nowhere { continue }
+    let key = keys.find(tree.text_of(wrap(value + 1))) else { continue }
+    let name = modules.get(key) else { return false }
+    for k in NameBook.pages_named(&e, program, name) {
+      if let at = target(&w, k, tree.own_name(value, 0)) { root(&w, at) }
     }
   }
   return true
@@ -298,7 +367,9 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
     }
   }
   if w.whole
-      and (program == u32(Systems.Program.tools) or program == u32(Systems.Program.interfaces))
+      and (program == u32(Systems.Program.tools)
+          or program == u32(Systems.Program.interfaces)
+          or program == u32(Systems.Program.worlds))
       and not templates(&w, &e, &m, program) {
     return false
   }
@@ -334,23 +405,27 @@ positional fn templates(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program
   let folder = Paths.folder_of(m.whole(source.path))
   for file in facts.beside {
     let text = m.read(m.room.joined([folder, "/", file])) else { return false }
-    if not Texts.starts_with(text = text, front = "///") { continue }
     let scan = stack(Words.Scanned)
     if not Words.scan(source = text, to = &scan, from = &m.room.from) { return false }
     let tokens = &scan.tokens
     let imports = stack(Interners.Interner)
     let kinds = tokens.kinds
+    if not any(for k in 0..length(kinds) {
+      kinds[k] == .Name and tokens.text(k) == "module" and (kinds[k + 1] else .End) == .OpenBrace
+    }) {
+      continue
+    }
     for k in 0..length(kinds) {
       if kinds[k] != .Name { continue }
       let name = tokens.text(k)
       if name == "import" and (tokens.kinds[k + 1] else .End) == .Name {
         if imports.intern(tokens.text(k + 1), &m.room.from) == none { return false }
       }
-      if program == u32(Systems.Program.interfaces)
+      if program != u32(Systems.Program.tools)
           and name == "Name"
           and (tokens.kinds[k + 1] else .End) == .CloseBrace
           and (tokens.kinds[k + 2] else .End) == .Dot {
-        let interfaces = t.programs.get(u32(Systems.Program.interfaces)) else { return false }
+        let interfaces = t.programs.get(program) else { return false }
         for at in interfaces.files {
           let one = t.sources.get(at) else { return false }
           if one.standard { continue }
@@ -366,6 +441,23 @@ positional fn templates(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program
       }
     }
   }
+  if program != u32(Systems.Program.tools) {
+    let group = t.programs.get(program) else { return false }
+    for at in group.files {
+      let one = t.sources.get(at) else { return false }
+      if one.standard { continue }
+      for p in one.pages.at..one.pages.end() {
+        if target(&w, p, "view") == none { continue }
+        let index = &w.pages[p] else { return false }
+        for k in index.items.at..index.items.end() {
+          let item = w.items.get(k) else { return false }
+          if item.exported and (item.name == "view" or Texts.starts_with(text = item.name, front = "hear_")) {
+            root(&w, k)
+          }
+        }
+      }
+    }
+  }
   return true
 }
 
@@ -378,7 +470,8 @@ positional fn report(w: &Walk, t: &Symbols.Table, m: &Shell.Shell) -> u32 {
     for item in w.items.used() {
       let page = t.pages.get(item.page) else { return 1 }
       let source = t.sources.get(page.source) else { return 1 }
-      if source.standard != std or (std and not w.whole) { continue }
+      if source.standard != std or item.family != none { continue }
+      if std and not w.whole and not w.requested.contains(m.whole(source.path)) { continue }
       let module = item.kind == .Module or item.kind == .Interface
       let exported = item.exported
           and (item.kind == .Function

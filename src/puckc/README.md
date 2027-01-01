@@ -84,7 +84,9 @@ check one program instead. It uses the same resolved names as `ask`. Calls, func
 types, constants and member references count. Imports alone, local names, strings and comments
 do not. An entry and its callable exports, the instances and exports of a world, the entry of
 a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
-start the search. In interface templates it resolves qualified names of imports and binds
+start the search. A system's `holds` table supplies the service functions. The tick and shader
+bodies of an overload share a name. Unlisted source folders have their own scope. In interface
+templates the check includes generated `hear_` calls, resolves qualified names of imports and binds
 `{Name}` to the interface modules. It considers every conditional branch of a template.
 
 A module or function can be `unreached and untested`, reached by test blocks (`tests only`),
