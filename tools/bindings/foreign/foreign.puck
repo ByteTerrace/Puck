@@ -4,7 +4,7 @@
 /// and the results that we do not take. Returns 1 if something differs, and 2 if it could not compare.
 ///
 /// The sources are what is installed here: NuGet's cache, clang and the SDK of Vulkan. The tool fetches nothing.
-raw module Foreign takes Arenas, Bytes, Children, Console, Disk, Environment, Headers, Memory, Metadata, Models, Ours, Pages, Pairs, Phrases, Processes, Program, Services, Startup, Streams, Threads
+module Foreign takes Arenas, Bytes, Children, Console, Disk, Environment, Headers, Memory, Metadata, Models, Ours, Pages, Pairs, Phrases, Processes, Program, Services, Startup, Streams, Threads
 import Console
 import Environment
 import FileSystem
@@ -20,7 +20,7 @@ import Program
 import SystemErrors
 import Texts
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 28) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 28) } }
 
 // How much a finding matters, in the order that they are printed in: the two do not agree; they have the same bits, which
 // one calls signed and the other not; no source has it, or `pairs.txt` says why it is left out; they are the same to a
@@ -50,7 +50,7 @@ positional fn leave(m: &Program.Program, w: &Work, at: [u8], what: [u8], why: [u
   find(&m, &w, .open, at, [what, ": ", why])
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(2) }

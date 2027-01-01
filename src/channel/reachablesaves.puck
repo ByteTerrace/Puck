@@ -3,7 +3,7 @@
 /// so it needs their code for its processor, to which it comes from code table to code table (`src/host/codes.puck`).
 /// Where the author composed one of them and never released it, that save goes no further and its world stops. The
 /// module is raw because a plan is opened in memory that its reader has by address.
-raw module ReachableSaves
+module ReachableSaves
 import Arenas
 import CodeTables
 import Console
@@ -262,14 +262,14 @@ positional fn open(m: &Program.Program, name: u256, bytes: [u8], table: [u8], wh
   store(u256, digest, name) else { return false }
   let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
   let target = if who == "web" then FramePrograms.Target.web else .vulkan
-  return to.open(
+  return unsafe { to.open(
     name = digest,
     bytes = bytes,
     table = table,
     memory = address(memory),
     processor = Processors.named(who),
     target = u32(target),
-  ) == .none
+  ) == .none }
 }
 
 // What stands before [at], which is not the first one.

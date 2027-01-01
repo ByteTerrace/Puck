@@ -1,7 +1,7 @@
 // Missing: an address is a number, and whoever writes one down answers for what is read there. A function that puts the
 // address of what it is handed into room says so to its callers as if it kept a view of that. So a caller with that on
 // its stack is refused, though in one function alone the same is right.
-raw module AddressKept
+module AddressKept
 import Arenas
 
 struct Job { owner: ptr }
@@ -9,7 +9,7 @@ struct Plan { arena: Arenas.Arena jobs: &[Job] }
 
 fn begin(p: &Plan) {
   p.jobs = alloc([Job; 1], &p.arena.source) else { return }
-  p.jobs[0].owner = address(p) else { return }
+  unsafe { p.jobs[0].owner = address(p) else { return } }
 }
 fn plans(memory: &[u8]) {
   let p = stack(Plan)
@@ -20,5 +20,5 @@ fn plans_itself(memory: &[u8]) {
   let p = stack(Plan)
   p.arena.over(memory)
   p.jobs = alloc([Job; 1], &p.arena.source) else { return }
-  p.jobs[0].owner = address(p) else { return }
+  unsafe { p.jobs[0].owner = address(p) else { return } }
 }

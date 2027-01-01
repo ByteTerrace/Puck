@@ -1,4 +1,4 @@
-raw module Wrong
+module Wrong
 struct Level { rest: [u8] }
 struct Room { levels: &[Level] }
 struct House { rooms: &[Room] }

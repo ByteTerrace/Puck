@@ -3,7 +3,7 @@
 /// messages that come meanwhile, and ends it with all that it started: when somebody asks for that, when its time is
 /// up, or when it stays behind the end of its turn. If a turn went well and there are messages that it did not take, it
 /// goes on with these in the next one.
-raw module Supervising
+module Supervising
 import Arenas
 import Children
 import Clis
@@ -46,7 +46,7 @@ const each_look = Durations.milliseconds(250)
 // [closing] is the letter that says the end, drafted ahead so that it is said without memory too.
 struct Ear { child: ptr events: FileSystem.File system: ptr box: Letters.Box failed: u32 closing: u64 }
 
-fn listen(given: ptr) -> u32 {
+unsafe fn listen(given: ptr) -> u32 {
   let e = &view_from_pointer(&[Ear], given, 1)[0]
   let child = &view_from_pointer(&[Children.Child], e.child, 1)[0]
   let arena = stack(Arenas.Arena)
@@ -80,7 +80,7 @@ fn listen(given: ptr) -> u32 {
 // Writes what is put into [box] to the CLI, which can take its time to read it, and closes the pipe at the end.
 struct Mouth { child: ptr box: Letters.Box done: u32 closing: u64 }
 
-fn speak(given: ptr) -> u32 {
+unsafe fn speak(given: ptr) -> u32 {
   let w = &view_from_pointer(&[Mouth], given, 1)[0]
   let child = &view_from_pointer(&[Children.Child], w.child, 1)[0]
   let why = stack(SystemErrors.Failure)
@@ -294,17 +294,17 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   if not Stores.write_process(&m, w.p, w.turn, ".process.json", process, &w.why) {
     note(&m, ["cannot write down the process: ", m.reason(&w.why)])
   }
-  w.ear.child = address(w.child)
-  w.ear.system = address(m.system)
+  unsafe { w.ear.child = address(w.child) }
+  unsafe { w.ear.system = address(m.system) }
   Letters.open(&w.ear.box, &m.system)
-  w.mouth.child = address(w.child)
+  unsafe { w.mouth.child = address(w.child) }
   Letters.open(&w.mouth.box, &m.system)
   w.ear.closing = Letters.draft(&w.ear.box, .closed, 0)
   w.mouth.closing = Letters.draft(&w.mouth.box, .closed, 0)
-  let is_heard = w.ear.closing != 0
+  let is_heard = unsafe { w.ear.closing != 0
       and w.mouth.closing != 0
       and Threads.start(work = address(listen), given = address(w.ear), stack = 1 << 20) == 0
-      and Threads.start(work = address(speak), given = address(w.mouth), stack = 1 << 20) == 0
+      and Threads.start(work = address(speak), given = address(w.mouth), stack = 1 << 20) == 0 }
   w.talk.more.open(&w.keep.source)
   w.talk.order = order
   let spare = stack(Supplies.Supply)
@@ -361,9 +361,9 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   if not w.is_shut { Letters.put(&w.mouth.box, w.mouth.closing) }
   // All of its processes are gone, so the pipes have an end and both threads come to theirs.
   let until = Time.timer().plus(Durations.seconds(5))
-  while is_heard
+  while unsafe { is_heard
       and not (w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0)
-      and Time.timer().is_before(until) unbounded {
+      and Time.timer().is_before(until) } unbounded {
     hear(&w)
     Letters.wait(&w.ear.box, Durations.milliseconds(20).nanoseconds)
   }
@@ -381,7 +381,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     ])
   }
   if not is_heard { end.detail = "the system gives no thread or no memory for it" }
-  if atomic_add(u32, address(w.ear.failed), 0) != 0 {
+  if unsafe { atomic_add(u32, address(w.ear.failed), 0) != 0 } {
     end.detail = "not all that the CLI sent could be written down and read"
   }
   note(&m, ["ended with ", m.room.decimal(code), if end.detail == "" then "" else ": ", end.detail])
@@ -389,7 +389,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   if not FileSystem.close(&events, &w.why) { end.detail = "not all that the CLI sent could be written down" }
   let _ = FileSystem.close(&errors, &w.why)
   // A thread that still reads or writes has the pipes.
-  if w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0 { Children.close(&w.child) }
+  if unsafe { w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0 } { Children.close(&w.child) }
 }
 
 const lingering = "lingers"

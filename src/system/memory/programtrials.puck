@@ -1,6 +1,6 @@
 /// Examples of `Environment` and of `Program` with what [Startup.Given] says, and of the streams below `Console`.
 /// `Console` itself remembers what was lost, which no example can (`X002`), so `tests/systemtrials` tries that.
-raw module ProgramTrials
+module ProgramTrials
 import Arenas
 import Console
 import Environment
@@ -11,7 +11,7 @@ import Streams
 import Supplies
 import SystemErrors
 
-fn starts(given: &Startup.Given) -> Environment.Environment { return Environment.Environment(start = address(given)) }
+fn starts(given: &Startup.Given) -> Environment.Environment { return unsafe { Environment.Environment(start = address(given)) } }
 
 const long: [u8; 700] = [for i in 0..700 { u8('a' + i % 26) }]
 
@@ -53,7 +53,7 @@ example {
 }
 
 // A system without memory opens no program.
-fn opens(start: ptr, why: &SystemErrors.Failure) -> bool {
+unsafe fn opens(start: ptr, why: &SystemErrors.Failure) -> bool {
   let p = stack(Program.Program)
   return p.open(start, &why)
 }
@@ -61,7 +61,7 @@ fn opens(start: ptr, why: &SystemErrors.Failure) -> bool {
 example {
   let given = stack(Startup.Given)
   let why = stack(SystemErrors.Failure)
-  not opens(start = address(given), why = &why) and why.kind == .no_memory
+  unsafe { not opens(start = address(given), why = &why) and why.kind == .no_memory }
 }
 
 // A pipe with [bytes] to write into, and nothing to read.

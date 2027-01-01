@@ -1,7 +1,7 @@
 /// What a channel carries besides programs, and what a key signs of it: manifests, certificates and build associations
 /// (`spec/release.md`, `spec/channel.md` §5), reports, leases and prepares (`spec/input.md`). [Release] reads the first
 /// three. The module is raw because [Keys] and [Release] are.
-raw module Papers
+module Papers
 import Instants
 import Keys
 import Lists

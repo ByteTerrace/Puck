@@ -2,7 +2,7 @@
 /// address, for as long as bytes keep coming. An object goes into the store only if its bytes hash to the SHA-256
 /// digest that was asked for. This is no client for other services: for those there is `HttpRequests` of the standard
 /// modules.
-raw module ChannelDownloads
+module ChannelDownloads
 import ContentStore
 import Durations
 import FileAccess
@@ -75,15 +75,15 @@ export positional fn number_of(outcome: Outcome) -> u32 in 0..=most_status {
 }
 
 // The address of the channel's server.
-cell channel_server
+unsafe { cell channel_server }
 
 /// Takes [at], a NUL-terminated `"a.b.c.d:port"`, as the address of the channel's server. With an empty one, or null as
 /// at the start, nothing is fetched.
-export fn set_server(at: ptr) { store(ptr, address(channel_server), at) }
+export unsafe fn set_server(at: ptr) { store(ptr, address(channel_server), at) }
 
 /// Returns the address of the channel's server, or an empty text where [set_server] had none, or one of more than
 /// 65,536 bytes, which is no address.
-export fn server() -> [u8] { return Bytes.borrow_c_string(p = load(ptr, address(channel_server))) else "" }
+export fn server() -> [u8] { return unsafe { Bytes.borrow_c_string(p = load(ptr, address(channel_server))) else "" } }
 
 // Budget of silence for one request. Each received byte credits back time at 4 KiB/s up to it, so stalled servers
 // abort quickly while steady downloads continue.
@@ -104,7 +104,7 @@ struct Connection {
 // patience is over. Polls in slices of at most [longest_slice] ms so quit is noticed promptly, and charges at most
 // [most_charged] for each, so that process suspension does not consume the whole budget.
 fn ready(c: &Connection, sends: bool) -> bool {
-  while c.patience != Durations.Duration() and load(u32, Os.quit_cell()) == 0 bound greatest(u32) {
+  while unsafe { c.patience != Durations.Duration() and load(u32, Os.quit_cell()) == 0 } bound greatest(u32) {
     let from = Os.timer()
     let slice = min(c.patience.whole_milliseconds() + 1, longest_slice)
     let come = Os.poll(s = c.socket, sends = sends, milliseconds = slice) else { return false }
@@ -117,13 +117,13 @@ fn ready(c: &Connection, sends: bool) -> bool {
 
 fn connect(c: &Connection, to: Endpoint) -> bool {
   // sockaddr_in: AF_INET, then the port and the address with their high bytes first.
-  let place = stack(sockaddr_bytes)
-  store(u16, place, af_inet)
-  store(u16, place + 2, bswap(u16(to.port)))
-  store(u32, place + 4, bswap(to.ipv4))
+  let place = unsafe { stack(sockaddr_bytes) }
+  unsafe { store(u16, place, af_inet) }
+  unsafe { store(u16, place + 2, bswap(u16(to.port))) }
+  unsafe { store(u32, place + 4, bswap(to.ipv4)) }
   c.socket = Os.open_socket()
   if c.socket == 0 { return false }
-  if Os.connect(s = c.socket, to = place) or (Os.unfinished() and c.ready(true) and Os.connected(s = c.socket)) {
+  if unsafe { Os.connect(s = c.socket, to = place) or (Os.unfinished() and c.ready(true) and Os.connected(s = c.socket)) } {
     return true
   }
   Os.close_socket(s = c.socket)

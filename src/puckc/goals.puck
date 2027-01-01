@@ -3,7 +3,7 @@
 /// What names mean is what the last whole check of a program noted of them ([Looks.names]). The text may have changed
 /// since, so places go back and forth between the two ([TextChanges.Change]). Where there is no check of a module, or
 /// the check has no row for a name, nobody knows what it means: that is not the same as that nothing uses it.
-raw module Goals
+module Goals
 import Comments
 import Grammar
 import Lists

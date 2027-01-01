@@ -1,7 +1,7 @@
 /// The trials of how [the tool](../../tools/git/gitcommands.puck) of Git signs its user in, against the [GitHubStand].
 /// Each start of the program is a job with a base of its own, which knows only what the file of the user has. They go
 /// behind all other trials, since they move the clocks months ahead.
-raw module GitToolTrials
+module GitToolTrials
 import Credentials
 import Durations
 import FileSystem

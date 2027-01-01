@@ -6,7 +6,7 @@
 /// that waits holds no other up. Whatever a call began goes on when it is over: the node keeps what an operation came
 /// to, and this keeps the runs that it started until its client goes. The module is raw because threads and other
 /// programs take addresses.
-raw module McpServing
+module McpServing
 import CommandLine
 import CommandLines
 import Base64
@@ -59,7 +59,7 @@ struct Run {
   code: u32 = 0
   number: u32 = 0                      // That of the host, by which clients name the run, once it can be asked.
   root: [u8] = ""
-  place: ptr = null                    // The [Consoling.Place], once somebody asks.
+  place: ptr = unsafe { null }                    // The [Consoling.Place], once somebody asks.
   speaks: u32 = 0                      // The version of its console if that is another one, or 0. Then nobody can ask it.
   began: Timers.Reading = Timers.Reading(nanoseconds = 0)
   asked_to_end: Timers.Reading? = none  // When somebody wanted its end.
@@ -102,9 +102,9 @@ struct Work {
 
 /// `puckc mcp`.
 export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let at = Os.reserve(bytes = size(Work))
-  if at == null { return 1 }
-  let w = &view_from_pointer(&[Work], at, 1)[0]
+  let at = unsafe { Os.reserve(bytes = size(Work)) }
+  if unsafe { at == null } { return 1 }
+  let w = unsafe { &view_from_pointer(&[Work], at, 1)[0] }
   let seconds = CommandLines.number(&typed, CommandLine.opt_tool_timeout) else 0
   w.seconds = u32(min(seconds, CommandLine.opt_tool_timeout.high))
   // Nothing but messages may go to standard output.
@@ -118,9 +118,9 @@ export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   w.folder = m.room.joined([home, "/out/mcp/", (own[0..8] else "")])
   clean(&m, m.room.joined([home, "/out/mcp"]))
   let _ = m.mark_made(w.folder)
-  w.lock = Os.lock_file(path = address(m.room.joined([w.folder, "/lock\0"])))
+  unsafe { w.lock = Os.lock_file(path = address(m.room.joined([w.folder, "/lock\0"]))) }
   w.program = m.room.joined([m.own_path(), "\0"])
-  w.written = Os.marked(path = address(w.program)) else 0
+  unsafe { w.written = Os.marked(path = address(w.program)) else 0 }
   let _ = Os.listen_quit()
   if not InputLines.begin(&w.lines, message_most, &m.system) { return 1 }
   // It stays from message to message, as each gives back what it took.
@@ -316,7 +316,7 @@ positional fn message_of(c: &Call) -> Mcp.Message {
 // ---- Runs
 
 // The [Consoling.Place] for the store [root], which is not open yet, or null without memory.
-positional fn new_place(root: [u8]) -> ptr {
+positional unsafe fn new_place(root: [u8]) -> ptr {
   let at = Os.reserve(bytes = size(Consoling.Place) + length(root))
   if at == null { return null }
   let name = view_from_pointer(&[u8], at + size(Consoling.Place), min(length(root), Shell.longest))
@@ -325,7 +325,7 @@ positional fn new_place(root: [u8]) -> ptr {
   return at
 }
 
-positional fn drop_place(at: ptr) {
+positional unsafe fn drop_place(at: ptr) {
   if at == null { return }
   view_from_pointer(&[Consoling.Place], at, 1)[0].node.close()
   Os.release(at = at)
@@ -361,9 +361,9 @@ struct All { runs: [Listed] starting: [Consoling.Before] = [] commands: [Consoli
 positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
   let runs = stack(Lists.List(Listed))
   for root in roots(&m, &w) {
-    let at = new_place(root.text)
-    if at == null { break }
-    let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
+    let at = unsafe { new_place(root.text) }
+    if unsafe { at == null } { break }
+    let p = unsafe { &view_from_pointer(&[Consoling.Place], at, 1)[0] }
     if Consoling.reach(&m, &p) == "" {
       let standings = stack(Lists.List(Consoles.Standing))
       let worlds = stack(Lists.List(Told))
@@ -404,7 +404,7 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
         ),
       )
     }
-    drop_place(at)
+    unsafe { drop_place(at) }
   }
   let starting = stack(Lists.List(Consoling.Before))
   for k in 0..runs_most {
@@ -435,49 +435,49 @@ positional fn named(m: &Shell.Shell, w: &Work, number: u64?) -> Named {
   }
   if let k = found {
     let one = &w.runs[k]
-    if is_over(&one) { return Named(at = null, number = 0, is_own = true, why = "this run has ended; `start` another") }
-    if one.place == null { one.place = new_place(one.root) }
-    return Named(at = one.place, number = one.number, is_own = true, why = "the system gives no memory")
+    if is_over(&one) { return unsafe { Named(at = null, number = 0, is_own = true, why = "this run has ended; `start` another") } }
+    if unsafe { one.place == null } { unsafe { one.place = new_place(one.root) } }
+    return unsafe { Named(at = one.place, number = one.number, is_own = true, why = "the system gives no memory") }
   }
-  var there: ptr = null
+  var there: ptr = unsafe { null }
   var process: u32 = 0
   var count: u32 = 0
   var speaks: u32 = 0
   for root in roots(&m, &w) {
-    let at = new_place(root.text)
-    if at == null { break }
-    let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
+    let at = unsafe { new_place(root.text) }
+    if unsafe { at == null } { break }
+    let p = unsafe { &view_from_pointer(&[Consoling.Place], at, 1)[0] }
     let is_meant = Consoling.reach(&m, &p) == "" and (number else p.node.process) == p.node.process
     if is_meant { count += 1 }
     if p.node.speaks != 0 and (number else p.node.process) == p.node.process { speaks = p.node.speaks }
     if is_meant and count == 1 {
-      there = at
+      unsafe { there = at }
       process = p.node.process
     } else {
-      drop_place(at)
+      unsafe { drop_place(at) }
     }
   }
-  if count == 1 { return Named(at = there, number = process, is_own = false, why = "") }
-  drop_place(there)
+  if count == 1 { return unsafe { Named(at = there, number = process, is_own = false, why = "") } }
+  unsafe { drop_place(there) }
   let why = if count == 0 and speaks != 0 then Nodes.why_not(&m.room, speaks)
       else if number != none then "no such run is there for this session; `worlds` lists them"
       else if count == 0 then "no worlds run that can be asked; `start` some, or run `puckc run <path> --console`"
       else "several runs are there; name one with `run`, by its number from `worlds`"
-  return Named(at = null, number = 0, is_own = false, why = why)
+  return unsafe { Named(at = null, number = 0, is_own = false, why = why) }
 }
 
-positional fn close_place(of: Named) { if not of.is_own { drop_place(of.at) } }
+positional fn close_place(of: Named) { if not of.is_own { unsafe { drop_place(of.at) } } }
 
 // ---- Lines
 
 positional fn ask(m: &Shell.Shell, w: &Work, of: Mcp.Message, tool: Mcp.Tool, lines: [u8]) {
   let number: u64? = Mcp.number_given(of, "run")
   let run = named(&m, &w, number)
-  if run.at == null {
+  if unsafe { run.at == null } {
     refuse(&m, of, run.why)
     return
   }
-  let p = &view_from_pointer(&[Consoling.Place], run.at, 1)[0]
+  let p = unsafe { &view_from_pointer(&[Consoling.Place], run.at, 1)[0] }
   let id = stack([u8; Consoles.id_bytes])
   if not Consoling.new_id(&id) {
     close_place(run)
@@ -575,23 +575,23 @@ positional fn wait_for(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   }
   // Any node that can be reached may know it, also of a session that is gone.
   for root in roots(&m, &w) {
-    let place = new_place(root.text)
-    if place == null { break }
-    let p = &view_from_pointer(&[Consoling.Place], place, 1)[0]
+    let place = unsafe { new_place(root.text) }
+    if unsafe { place == null } { break }
+    let p = unsafe { &view_from_pointer(&[Consoling.Place], place, 1)[0] }
     let now = Consoling.ask(&m, &p, id, 0)
     if now.status == .unknown {
-      drop_place(place)
+      unsafe { drop_place(place) }
       continue
     }
     if cancels { let _ = p.node.cancel(id) }
     let at = keep(&w, of, .operation, .wait) else {
-      drop_place(place)
+      unsafe { drop_place(place) }
       refuse(&m, of, too_many)
       return
     }
     w.calls[at].operation = id
     w.calls[at].run = p.node.process
-    drop_place(place)
+    unsafe { drop_place(place) }
     return
   }
   tell(
@@ -621,7 +621,7 @@ struct Started {
   log: [u8] = ""
 }
 
-fn live(given: ptr) -> u32 {
+unsafe fn live(given: ptr) -> u32 {
   let r = &view_from_pointer(&[Run], given, 1)[0]
   r.code = Os.run_program_told(
     path = address(r.program),
@@ -635,7 +635,7 @@ fn live(given: ptr) -> u32 {
   return 0
 }
 
-positional fn is_over(r: &Run) -> bool { return atomic_add(u32, address(r.done), 0) != 0 }
+positional fn is_over(r: &Run) -> bool { return unsafe { atomic_add(u32, address(r.done), 0) != 0 } }
 
 // What a start names, each as a whole path. Returns what is wrong, or nothing.
 positional fn paths_in(m: &Shell.Shell, of: Mcp.Message, to: &Lists.List(Shell.Path)) -> [u8] {
@@ -694,7 +694,7 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
 // Whether another program lies in the place of this one by now. What a run of that one writes this one may not read, as
 // the format of a plan can have changed.
 positional fn is_replaced(w: &Work) -> bool {
-  return w.written != 0 and (Os.marked(path = address(w.program)) else w.written) != w.written
+  return unsafe { w.written != 0 and (Os.marked(path = address(w.program)) else w.written) != w.written }
 }
 
 positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
@@ -733,7 +733,7 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
     return
   }
   // What it needs for as long as it runs lies outside of the memory of this message.
-  let at = Os.reserve(bytes = 65536)
+  let at = unsafe { Os.reserve(bytes = 65536) }
   let bond = Os.bond() else {
     refuse(&m, of, "the system gives no pipe to the run")
     return
@@ -744,7 +744,7 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   let words = words_for(&m, of, paths.used(), out, bond.given)
   let _ = m.mark_made(out)
   let log = m.room.joined([out, ".txt"])
-  let texts = view_from_pointer(&[u8], at, if at == null then 0 else 65536)
+  let texts = unsafe { view_from_pointer(&[u8], at, if at == null then 0 else 65536) }
   let room = stack(Texts.Writer(to = texts))
   let program = kept(&room, m.room.joined([m.own_path(), "\0"]))
   r.program = program
@@ -752,11 +752,11 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   r.log_path = kept(&room, log)
   r.arguments = kept(&room, words)
   Shell.make_folders(log)
-  r.log = Os.open_append(path = address(m.room.joined([log, "\0"])))
-  if room.missed != 0 or r.log == 0 or not Os.thread(start = address(live), given = address(r), stack = 1 << 20) {
+  unsafe { r.log = Os.open_append(path = address(m.room.joined([log, "\0"]))) }
+  if unsafe { room.missed != 0 or r.log == 0 or not Os.thread(start = address(live), given = address(r), stack = 1 << 20) } {
     Os.close(file = bond.given)
     Os.close(file = bond.kept)
-    if at != null { Os.release(at = at) }
+    if unsafe { at != null } { unsafe { Os.release(at = at) } }
     r = Run()
     refuse(&m, of, "the system does not let this start a program or write its log")
     return
@@ -785,19 +785,19 @@ positional fn is_ready(m: &Shell.Shell, r: &Run) -> bool {
   if not m.list(m.room.joined([r.out, "/run"]), true, &all) { return false }
   for one in all.used() {
     if not Shell.is_file(m.room.joined([one.text, Consoles.notice_name])) { continue }
-    let at = new_place(one.text)
-    if at == null { return false }
-    let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
+    let at = unsafe { new_place(one.text) }
+    if unsafe { at == null } { return false }
+    let p = unsafe { &view_from_pointer(&[Consoling.Place], at, 1)[0] }
     let worlds = stack(Lists.List(Consoles.Standing))
     // The console opens before the worlds are there.
     if Consoling.reach(&m, &p) == "" and Consoling.standings(&m, &p, &worlds) == "" and worlds.count != 0 {
-      r.place = at
+      unsafe { r.place = at }
       r.root = p.root
       r.number = p.node.process
       return true
     }
     r.speaks = p.node.speaks
-    drop_place(at)
+    unsafe { drop_place(at) }
   }
   return false
 }
@@ -828,13 +828,13 @@ positional fn end_run(r: &Run) {
 
 // Gives back what a run that is over had, and removes its folder.
 positional fn forget(m: &Shell.Shell, r: &Run) {
-  drop_place(r.place)
+  unsafe { drop_place(r.place) }
   if r.bond_kept != 0 { Os.close(file = r.bond_kept) }
   Os.close(file = r.bond_given)
   Os.close(file = r.log)
   let _ = m.remove_all(r.out)
   Shell.remove(r.log_path)
-  Os.release(at = address(r.program))
+  unsafe { Os.release(at = address(r.program)) }
   r = Run()
 }
 
@@ -848,7 +848,7 @@ positional fn look_after(m: &Shell.Shell, w: &Work) -> bool {
     let r = &w.runs[k]
     if let asked = r.asked_to_end {
       if r.is_there and not is_over(&r) and end_patience.is_shorter(now.since(asked)) {
-        Os.end_started(started = address(r.process))
+        unsafe { Os.end_started(started = address(r.process)) }
       }
     }
   }
@@ -876,7 +876,7 @@ positional fn look_after(m: &Shell.Shell, w: &Work) -> bool {
 
 positional fn look_at(m: &Shell.Shell, w: &Work, c: &Call, milliseconds: u32 in 0..=60000) {
   let run = named(&m, &w, u64(c.run))
-  if run.at == null {
+  if unsafe { run.at == null } {
     answer(
       &m,
       &c,
@@ -888,7 +888,7 @@ positional fn look_at(m: &Shell.Shell, w: &Work, c: &Call, milliseconds: u32 in 
     )
     return
   }
-  let p = &view_from_pointer(&[Consoling.Place], run.at, 1)[0]
+  let p = unsafe { &view_from_pointer(&[Consoling.Place], run.at, 1)[0] }
   let now = Consoling.ask(&m, &p, c.operation, milliseconds)
   close_place(run)
   if now.status != .pending or not Os.timer().is_before(c.until) { answer(&m, &c, now) }
@@ -912,8 +912,8 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
     all.run = r.number
     let worlds = stack(Lists.List(Consoles.Standing))
     let told = stack(Lists.List(Told))
-    if r.place != null
-        and Consoling.standings(&m, &view_from_pointer(&[Consoling.Place], r.place, 1)[0], &worlds) == "" {
+    if unsafe { r.place != null
+        and Consoling.standings(&m, &view_from_pointer(&[Consoling.Place], r.place, 1)[0], &worlds) == "" } {
       for one in worlds.used() {
         m.room.push(
           &told,
@@ -967,7 +967,7 @@ positional fn look_at_stop(m: &Shell.Shell, w: &Work, c: &Call) {
 // Waits for the end of [r], but not after the clock has [until].
 positional fn wait_until(r: &Run, until: Timers.Reading) {
   while not is_over(&r) and Os.timer().is_before(until) unbounded {
-    let _ = Os.wait_u32(at = address(r.done), expected = 0, timeout = each_look.nanoseconds)
+    let _ = unsafe { Os.wait_u32(at = address(r.done), expected = 0, timeout = each_look.nanoseconds) }
   }
 }
 
@@ -981,7 +981,7 @@ positional fn end_all(m: &Shell.Shell, w: &Work) {
     wait_until(&r, until)
     if not is_over(&r) {
       // The thread that starts it ends it if there is no process yet, so this program must not be gone before that.
-      Os.end_started(started = address(r.process))
+      unsafe { Os.end_started(started = address(r.process)) }
       wait_until(&r, Os.timer().plus(end_patience))
     }
     if is_over(&r) { forget(&m, &r) }
@@ -997,7 +997,7 @@ positional fn clean(m: &Shell.Shell, folder: [u8]) {
   for one in all.used() {
     if Paths.name_of(one.text) == "kept" { continue }
     let path = m.room.joined([one.text, "/lock\0"])
-    let lock = Os.lock_file(path = address(path))
+    let lock = unsafe { Os.lock_file(path = address(path)) }
     if lock == 0 { continue }
     Os.close(file = lock)
     let _ = m.remove_all(one.text)

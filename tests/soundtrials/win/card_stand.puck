@@ -1,16 +1,16 @@
 /// The part of WASAPI that [WinSounds] uses, for a [Cards.Card] in the place of a device: objects with tables of
 /// functions as Windows has them, which are counted, so that one that nobody gives back is found.
 // Raw: makes COM objects.
-raw module CardStand
+module CardStand
 import Cards
 import Os
 import SoundWays
 import WinSounds
 
-foreign win64 "kernel32.dll" { fn GetCurrentProcessId() -> u32 }
+unsafe { foreign win64 "kernel32.dll" { fn GetCurrentProcessId() -> u32 } }
 
 /// The number of this process.
-export fn process() -> u32 { return GetCurrentProcessId() }
+export fn process() -> u32 { return unsafe { GetCurrentProcessId() } }
 
 // An object: its table comes first, as COM has it.
 struct Thing { table: ptr kind: Kind nth: u32 }
@@ -22,13 +22,13 @@ struct Room {
   tables: [[ptr; table_most]; kinds] things: [Thing; 256] next: u32 names: [[u16; 24]; 2] frames: [float32x2; 4096]
   heard: [float32; 960]
 }
-cell room
+unsafe { cell room }
 
 // Those that were given with the one that was asked for, by their names.
 const names: [[u8]; 2] = ["Desk", "Headset ä"]
 const device_gone: i32 = -2004287484        // AUDCLNT_E_DEVICE_INVALIDATED
 
-positional fn thing(kind: Kind, nth: u32) -> ptr {
+positional unsafe fn thing(kind: Kind, nth: u32) -> ptr {
   let r = &Room(load(ptr, address(room)))
   let at = r.next % 256
   r.next = wrap(r.next + 1)
@@ -37,13 +37,13 @@ positional fn thing(kind: Kind, nth: u32) -> ptr {
   c.objects = sat(c.objects + 1)
   return address(r.things[at])
 }
-positional fn give(out: ptr, kind: Kind, nth: u32) -> i32 {
+positional unsafe fn give(out: ptr, kind: Kind, nth: u32) -> i32 {
   store(ptr, out, thing(kind, nth))
   return 0
 }
-positional fn kind_of(p: ptr) -> Kind { return Thing(p).kind }
+positional unsafe fn kind_of(p: ptr) -> Kind { return Thing(p).kind }
 
-foreign win64 {
+unsafe { foreign win64 {
   fn begin_com(reserved: ptr, how: u32) -> i32 { return 0 }
   fn end_com() { }
   fn create(class: ptr, outer: ptr, context: u32, id: ptr, out: ptr) -> i32 {
@@ -163,10 +163,10 @@ foreign win64 {
     return 0
   }
   fn done_buffer(of: ptr, frames: u32) -> i32 { return 0 }
-}
+} }
 
 // The nth function that [WinSounds.name_of] names, or null for those that have nothing to do with sound.
-positional fn entry(nth: u32) -> ptr {
+positional unsafe fn entry(nth: u32) -> ptr {
   return match nth {
     0 { address(begin_com) }
     1 { address(end_com) }
@@ -182,9 +182,9 @@ positional fn entry(nth: u32) -> ptr {
 export positional fn begin(w: &SoundWays.Ways) -> bool {
   if not make_tables() { return false }
   for i in 0..WinSounds.needs {
-    w.entries[i] = entry(i)
-    if w.entries[i] == null {
-      w.entries[i] = Os.symbol(library = WinSounds.library_of(i), name = WinSounds.name_of(i))
+    unsafe { w.entries[i] = entry(i) }
+    if unsafe { w.entries[i] == null } {
+      unsafe { w.entries[i] = Os.symbol(library = WinSounds.library_of(i), name = WinSounds.name_of(i)) }
     }
   }
   return WinSounds.begin(&w)
@@ -192,10 +192,10 @@ export positional fn begin(w: &SoundWays.Ways) -> bool {
 
 // Makes the tables.
 fn make_tables() -> bool {
-  let at = Os.reserve(bytes = size(Room))
-  if at == null { return false }
-  store(ptr, address(room), at)
-  let r = &Room(at)
+  let at = unsafe { Os.reserve(bytes = size(Room)) }
+  if unsafe { at == null } { return false }
+  unsafe { store(ptr, address(room), at) }
+  let r = unsafe { &Room(at) }
   for k in 0..2 {
     var to: u32 in 0..=20 = 0
     let text = names[k]
@@ -209,24 +209,24 @@ fn make_tables() -> bool {
       }
     }
   }
-  for k in 0..kinds { r.tables[k][2] = address(release) }
-  r.tables[0][3] = address(list)
-  r.tables[0][4] = address(usual)
-  r.tables[1][4] = address(item)
-  r.tables[2][3] = address(activate)
-  r.tables[2][4] = address(open_store)
-  r.tables[3][5] = address(value)
+  for k in 0..kinds { unsafe { r.tables[k][2] = address(release) } }
+  unsafe { r.tables[0][3] = address(list) }
+  unsafe { r.tables[0][4] = address(usual) }
+  unsafe { r.tables[1][4] = address(item) }
+  unsafe { r.tables[2][3] = address(activate) }
+  unsafe { r.tables[2][4] = address(open_store) }
+  unsafe { r.tables[3][5] = address(value) }
   let client = &r.tables[4]
-  client[3] = address(initialize)
-  client[4] = address(buffer_of)
-  client[6] = address(padding)
-  client[10] = address(start)
-  client[11] = address(stop)
-  client[13] = address(set_event)
-  client[14] = address(service)
-  r.tables[5][3] = address(get_buffer)
-  r.tables[5][4] = address(release_buffer)
-  r.tables[6][3] = address(take_buffer)
-  r.tables[6][4] = address(done_buffer)
+  unsafe { client[3] = address(initialize) }
+  unsafe { client[4] = address(buffer_of) }
+  unsafe { client[6] = address(padding) }
+  unsafe { client[10] = address(start) }
+  unsafe { client[11] = address(stop) }
+  unsafe { client[13] = address(set_event) }
+  unsafe { client[14] = address(service) }
+  unsafe { r.tables[5][3] = address(get_buffer) }
+  unsafe { r.tables[5][4] = address(release_buffer) }
+  unsafe { r.tables[6][3] = address(take_buffer) }
+  unsafe { r.tables[6][4] = address(done_buffer) }
   return true
 }

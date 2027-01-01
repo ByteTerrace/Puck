@@ -5,7 +5,7 @@
 /// A thread of its own reads the messages and puts them into a [Letters.Box], and the thread that answers them never
 /// checks: [OpenTexts] does that on another one, so whatever comes during a check is answered at once. The module is
 /// raw because the threads share the box by its address.
-raw module Language
+module Language
 import Checkouts
 import CommandLine
 import CommandLines
@@ -47,11 +47,11 @@ export positional fn language(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u
   if not d.open(&m) { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
   if let out = CommandLines.value(&typed, CommandLine.opt_out) { d.out = m.whole(out) }
   let office = stack(Errands.Office)
-  d.office = u64(address(office))
+  unsafe { d.office = u64(address(office)) }
   let ear = stack(Ear)
-  ear.box = address(d.box)
+  unsafe { ear.box = address(d.box) }
   ear.closing = Letters.draft(&d.box, .closed, 0)
-  if ear.closing == 0 or not Os.thread(start = address(listen), given = address(ear), stack = 1 << 20) {
+  if unsafe { ear.closing == 0 or not Os.thread(start = address(listen), given = address(ear), stack = 1 << 20) } {
     return Checkouts.refuse(first = "the system gives no memory or no thread for the input", second = "", third = "")
   }
   let code = serve(&d)
@@ -144,7 +144,7 @@ positional fn take_in(box: &Letters.Box, s: &Source) -> bool {
   return true
 }
 
-fn listen(given: ptr) -> u32 {
+unsafe fn listen(given: ptr) -> u32 {
   let ear = &view_from_pointer(&[Ear], given, 1)[0]
   let box = &view_from_pointer(&[Letters.Box], ear.box, 1)[0]
   let s = stack(Source(file = Os.input(), bytes = stack([u8; read_room])))
@@ -246,7 +246,7 @@ positional fn is_early(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) -> b
 // Has another thread answer the request [method], if it is one that takes long. Returns `false` for all others, and
 // where that thread is not needed.
 positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u8], given: u32?) -> bool {
-  let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
+  let office = unsafe { &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0] }
   let r = &d.shell()[0].room
   if method == "puck/try" {
     let at = document_of(&d, &j, given)
@@ -445,7 +445,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
     changed(&d, &j, d.find(uri), version, j.member(given, "contentChanges"))
   } else if method == "textDocument/didSave" {
     if d.tries_saved {
-      let office = &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0]
+      let office = unsafe { &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0] }
       let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), "", "", false)
     }
   } else if method == "$/setTrace" {

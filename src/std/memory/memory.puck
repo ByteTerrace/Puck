@@ -46,7 +46,7 @@
 /// resetting past it or closing the allocator invalidates its views. The function that does so says `ends` in its
 /// header, and the checker then refuses each use of such a view that it can trace. Allocation is a node operation.
 /// Worlds run no code of a `raw` module (`W013`) and store no view in `state`.
-raw module Memory
+module Memory
 
 /// The alignment of every allocation in bytes. No Puck type needs more.
 export const aligned: u64 = 16

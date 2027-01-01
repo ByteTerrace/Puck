@@ -1,5 +1,5 @@
 // edits mend it
-raw module Wrong
+module Wrong
 struct Named { name: [u8; 64] }
 fn lend(do: fn(it: Named)) { let mine = stack(Named) do(it = mine) }
 fn f() -> u64 {

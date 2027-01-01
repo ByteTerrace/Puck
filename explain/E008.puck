@@ -1,5 +1,5 @@
-raw module Main
-foreign c {
+module Main
+unsafe { foreign c {
   fn window(handle: ptr, ...) -> i64 { return 0 }  // says E008
-}
+} }
 entry(start: ptr) -> u32 { return 0 }

@@ -1,10 +1,10 @@
-raw module sched
+module sched
 state {
 }
-foreign c {
+unsafe { foreign c {
   fn called(value: u32) -> u32 { return value }
-}
-export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+} }
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return 0
 }
 module os

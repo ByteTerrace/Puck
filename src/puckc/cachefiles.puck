@@ -2,7 +2,7 @@
 /// last. No other command takes anything away there, and this one only if it is told to.
 ///
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
-raw module CacheFiles
+module CacheFiles
 import CommandLine
 import CommandLines
 import CacheDigests
@@ -234,7 +234,7 @@ positional fn say_line(m: &Shell.Shell, count: Count, what: [u8]) {
   for text in stack([files, size]) {
     for _ in 0..sat(8 - length(text)) { Shell.say(" ") }
     Shell.say(text)
-    Shell.say(if address(text) == address(files) then (if count.files == 1 then " file " else " files") else " MB  ")
+    unsafe { Shell.say(if address(text) == address(files) then (if count.files == 1 then " file " else " files") else " MB  ") }
   }
   Shell.say(what)
   Shell.say("\n")

@@ -3,15 +3,15 @@
 ///
 /// If nobody reads a pipe any more, the signal SIGPIPE ends a program that writes there, as `| head` wants it. One that
 /// wants to go on has to say so itself, since that changes the whole process.
-raw module Streams
+module Streams
 import Services
 
-foreign sysv "libc.so.6" {
+unsafe { foreign sysv "libc.so.6" {
   fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
   fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
   fn c_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
   fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
-}
+} }
 
 const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
@@ -25,19 +25,19 @@ fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 
 fn counted(count: i64) -> Services.Answer {
   if count >= 0 { return Services.Answer(value = u64(count)) }
-  let code = u32(load(i32, c_errno()) & int_max)
+  let code = unsafe { u32(load(i32, c_errno()) & int_max) }
   return Services.Answer(code = if code == 0 then eio else code)
 }
 
 export fn read(stream: u64, to: &[u8]) -> Services.Answer {
-  return counted(count = c_read(fd = fd(of = stream), bytes = address(to), count = min(length(to), at_once)))
+  return unsafe { counted(count = c_read(fd = fd(of = stream), bytes = address(to), count = min(length(to), at_once))) }
 }
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
-  return counted(count = c_write(fd = fd(of = stream), bytes = address(bytes), count = min(length(bytes), at_once)))
+  return unsafe { counted(count = c_write(fd = fd(of = stream), bytes = address(bytes), count = min(length(bytes), at_once))) }
 }
 
 export fn replace(which: Services.Standard, stream: u64) -> u32 {
-  return if c_dup2(from = fd(of = stream), to = fd(of = standard(which = which))) >= 0 then 0
-      else counted(count = -1).code
+  return unsafe { if c_dup2(from = fd(of = stream), to = fd(of = standard(which = which))) >= 0 then 0
+      else counted(count = -1).code }
 }

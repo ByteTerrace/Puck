@@ -7,7 +7,7 @@
 /// the checkout itself, and only while no open text there differs from its file.
 ///
 /// The module is raw because threads, letters and errands are reached by their addresses.
-raw module Errands
+module Errands
 import Arenas
 import Commands
 import Examining
@@ -86,7 +86,7 @@ export struct Errand {
 export struct Office { box: Letters.Box desk: u64 is_open: bool count: u32 }
 
 positional fn errand_at(at: u64) -> &[Errand] where length(result) == 1 {
-  return view_from_pointer(&[Errand], ptr(at), 1)
+  return unsafe { view_from_pointer(&[Errand], ptr(at), 1) }
 }
 
 // Answers the request [id] that there is no answer, and why.
@@ -126,14 +126,14 @@ export positional fn send(
   let m = &d.shell()[0]
   if not o.is_open {
     Letters.open(&o.box, &m.system)
-    o.desk = u64(address(d))
-    o.is_open = Os.thread(start = address(work), given = address(o), stack = Shell.stack_bytes)
+    unsafe { o.desk = u64(address(d)) }
+    unsafe { o.is_open = Os.thread(start = address(work), given = address(o), stack = Shell.stack_bytes) }
     if not o.is_open {
       refuse(&d, id, "The system gives no thread for this.")
       return true
     }
   }
-  let made = u64(Arenas.root(by = &m.system, first = 1 << 22, bytes = size(Errand)))
+  let made = unsafe { u64(Arenas.root(by = &m.system, first = 1 << 22, bytes = size(Errand))) }
   if made == 0 {
     refuse(&d, id, "puckc has no memory for this.")
     return true
@@ -205,7 +205,7 @@ positional fn put_blocks(e: &Errand, file: u64, only: Grammar.Span) {
 
 // ---- The thread
 
-fn work(given: ptr) -> u32 {
+unsafe fn work(given: ptr) -> u32 {
   let o = &view_from_pointer(&[Office], given, 1)[0]
   let d = &view_from_pointer(&[OpenTexts.Desk], ptr(o.desk), 1)[0]
   let m = stack(Shell.Shell)
@@ -259,7 +259,7 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   // As the editor shows it, the program is taken without the tests whose syntax is wrong. A block of a file that has
   // one is not tried.
   for one in e.files.used() {
-    let read = u64(Files.read(source = one.text, asked = .tree, by = &m.system))
+    let read = unsafe { u64(Files.read(source = one.text, asked = .tree, by = &m.system)) }
     let left = Looks.without_torn_tests(&m.room, read, &m.system)
     var text = one.text
     if left.file != 0 {
@@ -278,7 +278,7 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   }
   let told = stack(Examining.Told)
   // The blocks run as machine code too, as for `puckc check`. The interpreter alone gives up on a long block.
-  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
   let _ = Trapping.open_trials(&host)
   let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
   Sourcing.settle(&h.program)
@@ -335,7 +335,7 @@ example {
 }
 
 positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
+  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
 }
 
 // Says that no block of the text [text] of [e] was tried, since a test of it does not read: the mistake [said] of the
@@ -492,10 +492,10 @@ positional fn why_not(m: &Shell.Shell, e: &Errand, root: [u8], asked: [u8], path
   for one in paths { m.room.push_all(&words, m.room.joined([one.text, "\0"])) }
   let log = m.room.joined([root, "/why.txt"])
   Shell.make_folders(root)
-  let to = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let to = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   if to == 0 { return unsaid }
   let program = m.room.joined([m.own_path(), "\0"])
-  let _ = Os.run_program_told(path = address(program), arguments = words.used(), to = to, started = null)
+  let _ = unsafe { Os.run_program_told(path = address(program), arguments = words.used(), to = to, started = null) }
   Os.close(file = to)
   let said = Texts.trimmed(m.read(log) else "")
   return if said == "" then unsaid else e.room.copy(first_mistake(said))

@@ -14,7 +14,7 @@
 /// The loops are written as text of PIR ([PirText]) and go behind the steps of the program ([Making.append]). They read
 /// the counters with `stamp`, a step that no source can write. The program is linked once and laid into memory several
 /// times, each time with its functions elsewhere in their lines ([elsewhere]).
-raw module Probing
+module Probing
 import Arenas
 import Binaries
 import Hosting
@@ -82,7 +82,7 @@ export struct Bench {
 }
 
 positional fn room_of(b: &Bench) -> &[Supplies.Supply] where length(result) == 1 {
-  return view_from_pointer(&[Supplies.Supply], b.room, 1)
+  return unsafe { view_from_pointer(&[Supplies.Supply], b.room, 1) }
 }
 
 // ---- The text of the loops
@@ -461,7 +461,7 @@ export struct Laid { linked: Linked.Program spot: Hosting.Spot }
 /// The address of the function [name] of the steps [m] there, or 0.
 export positional fn address_of(l: &Laid, m: &Pir.Module, name: [u8]) -> u64 {
   let offset = Linked.offset_of(&l.linked, Pir.find(of = &m, name = name) else 0) else { return 0 }
-  return sat(u64(l.spot.at) + offset)
+  return unsafe { sat(u64(l.spot.at) + offset) }
 }
 
 /// How many bytes the function [name] has, and how many with all that it calls.
@@ -596,7 +596,7 @@ positional fn moved(b: &Bench, at: u64, deep: u64) -> Moved? {
     return Moved(to = sat(b.stack_at + (at - Interpreter.buffers_at)), own = true)
   }
   if at < Interpreter.tables_at or (at - Interpreter.tables_at) > length(b.data) { return none }
-  return Moved(to = sat(u64(address(b.data)) + (at - Interpreter.tables_at)), own = false)
+  return unsafe { Moved(to = sat(u64(address(b.data)) + (at - Interpreter.tables_at)), own = false) }
 }
 
 /// Makes the record of each case of [cases]: the numbers that the functions take, behind them the buffers that were
@@ -685,7 +685,7 @@ positional fn place_of(b: &Bench, lane: u32) -> u32 {
 /// their own buffers. A call can change these, so whoever times a function fills the room again before each loop.
 export positional fn fill(b: &Bench, order: [u32], to: &[u8]) {
   let stride = u64(b.stride)
-  let base = u64(address(to))
+  let base = unsafe { u64(address(to)) }
   for i in 0..length(order) {
     let k = order[i]
     let begins = (u64(k) * stride)

@@ -23,7 +23,7 @@
 /// Neither waits, loops or takes memory: each is one load or one store, on x86-64 a plain `mov`. Two words side by side
 /// share a cache line, which the two threads then take from each other. These are for modules that are not `raw`: such
 /// a one has `load_acquire` and `store_release` by itself. Threads are of nodes, so nothing of this runs in a tick.
-raw module SharedWords
+module SharedWords
 
 /// A word that one thread writes and others read. Zeros are a word of 0. It stays where it is: a copy is another word
 /// that nobody publishes to.
@@ -35,11 +35,11 @@ export struct Word {
 
 /// Returns the number of [word], which another thread writes. What that thread wrote before it published the number can
 /// be read now.
-export positional fn read(word: &Word) -> u64 { return load_acquire(u64, address(word.value)) }
+export positional fn read(word: &Word) -> u64 { return unsafe { load_acquire(u64, address(word.value)) } }
 
 /// Writes [value] to [word]. Another thread that [read]s it finds all that this one wrote before, and this one is done
 /// with all that it read before.
-export positional fn publish(word: &Word, value: u64) { store_release(u64, address(word.value), value) }
+export positional fn publish(word: &Word, value: u64) { unsafe { store_release(u64, address(word.value), value) } }
 
 example {
   let word = stack(Word)

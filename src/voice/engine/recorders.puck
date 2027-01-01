@@ -3,7 +3,7 @@
 ///
 /// The thread of the sound only leaves blocks here ([hear]). Packing them and writing goes with the thread of the
 /// network ([work]), so no sound waits for a disk. The module is raw because files are.
-raw module Recorders
+module Recorders
 import MlsWires
 import OpusEncoder
 import Os
@@ -51,7 +51,7 @@ export positional fn begin(r: &Recorder, path: [u8]) -> bool {
   r.path_count = u32(length(path))
   if not r.encoder.open(rate = 48000, channels = 2, use = .sound) { return false }
   r.encoder.set(how = OpusEncoder.Settings(bits = 96000, is_bounded = true, effort = 9))
-  r.file = Os.open_new(path = address(r.path))
+  unsafe { r.file = Os.open_new(path = address(r.path)) }
   if r.file == 0 { return false }
   let w = stack(MlsWires.Writer(to = stack([u8; Webm.front_most])))
   r.length_at = Webm.begin(&w, "Puck voice", 312)
@@ -65,15 +65,15 @@ export positional fn begin(r: &Recorder, path: [u8]) -> bool {
   r.part_has = 0
   r.part_begins = 0
   r.taken = r.put
-  let _ = atomic_exchange(u32, address(r.wants), 1)
+  let _ = unsafe { atomic_exchange(u32, address(r.wants), 1) }
   return true
 }
 
 /// Leaves 10 ms of what is heard at the left and the right, and of the one here. For the thread of the sound, which
 /// never waits here.
 export positional fn hear(r: &Recorder, left: [float32; block], right: [float32; block], own: [float32; block]) {
-  if atomic_add(u32, address(r.wants), 0) == 0 { return }
-  if wrap(r.put - atomic_add(u32, address(r.taken), 0)) >= waiting_most {
+  if unsafe { atomic_add(u32, address(r.wants), 0) == 0 } { return }
+  if unsafe { wrap(r.put - atomic_add(u32, address(r.taken), 0)) >= waiting_most } {
     r.lost = sat(r.lost + 1)
     return
   }
@@ -82,16 +82,16 @@ export positional fn hear(r: &Recorder, left: [float32; block], right: [float32;
     to[2 * i] = i16(clamp(Spectra.nearest((left[i] + own[i]) * 32767.0), -32768, 32767))
     to[2 * i + 1] = i16(clamp(Spectra.nearest((right[i] + own[i]) * 32767.0), -32768, 32767))
   }
-  let _ = atomic_exchange(u32, address(r.put), wrap(r.put + 1))
+  let _ = unsafe { atomic_exchange(u32, address(r.put), wrap(r.put + 1)) }
 }
 
 /// Packs and writes what waits.
 export positional fn work(r: &Recorder) {
   if r.file == 0 { return }
-  while r.taken != atomic_add(u32, address(r.put), 0) bound waiting_most + 1 else { return } {
+  while unsafe { r.taken != atomic_add(u32, address(r.put), 0) } bound waiting_most + 1 else { return } {
     let at: u32 in 0..=960 = if r.half then 960 else 0
     for i in 0..960 { r.pcm[at + i] = r.blocks[r.taken % waiting_most][i] }
-    let _ = atomic_exchange(u32, address(r.taken), wrap(r.taken + 1))
+    let _ = unsafe { atomic_exchange(u32, address(r.taken), wrap(r.taken + 1)) }
     if not r.half {
       r.half = true
       continue
@@ -128,7 +128,7 @@ positional fn put_part(r: &Recorder) {
 /// Ends the file and says how long it is. For the thread that calls [work], or once that has ended.
 export positional fn end(r: &Recorder) {
   if r.file == 0 { return }
-  let _ = atomic_exchange(u32, address(r.wants), 0)
+  let _ = unsafe { atomic_exchange(u32, address(r.wants), 0) }
   work(&r)
   put_part(&r)
   let bytes = stack([u8; 8])

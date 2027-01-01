@@ -1,5 +1,5 @@
 // Lists that grow in memory which leaves the old place as it was, or which does not say what it does with that.
-raw module Kept
+module Kept
 import Arenas
 import Growable
 import Lists

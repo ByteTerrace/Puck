@@ -1,11 +1,11 @@
-raw module Addresses
+module Addresses
 struct Seat { a: u32 = 0 }
-fn at(p: ptr) -> u64 { return u64(p) }
+unsafe fn at(p: ptr) -> u64 { return u64(p) }
 // says T001
-fn a(s: &Seat) -> u64 { return at(p = s) }
+fn a(s: &Seat) -> u64 { return unsafe { at(p = s) } }
 // says T001
-fn b(v: [u8]) -> ptr { return v }
+unsafe fn b(v: [u8]) -> ptr { return v }
 // says T001
-fn c(p: ptr) -> u64 { return p }
+unsafe fn c(p: ptr) -> u64 { return p }
 // says T001
-fn d(n: u64) -> ptr { return n }
+unsafe fn d(n: u64) -> ptr { return n }

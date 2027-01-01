@@ -2,16 +2,16 @@
 /// the line of [StopWords.line] to standard error and ends with [StopWords.exit_code]. `puckc link` calls [hear_stops]
 /// in front of `entry`. A program that hears faults itself, as the host does, adds its action later and calls this one
 /// for what is not its own.
-raw module Stops
+module Stops
 import Bytes
 import StopWords
 
-foreign sysv "libc.so.6" {
+unsafe { foreign sysv "libc.so.6" {
   fn c_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
   fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
   fn c_raise(signal: i32) -> i32 as "raise" version "GLIBC_2.2.5"
   fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
-}
+} }
 
 const illegal_instruction: i32 = 4          // SIGILL, which `ud1` raises
 const with_information: u32 = 4             // SA_SIGINFO
@@ -32,9 +32,9 @@ struct Action {
 /// handler it says so on standard error, and the program goes on.
 export fn hear_stops() {
   let action = stack(Action)
-  action.handler = address(stop_signal)
+  unsafe { action.handler = address(stop_signal) }
   action.flags = with_information
-  if c_sigaction(signal = illegal_instruction, action = address(action), before = null) != 0 {
+  if unsafe { c_sigaction(signal = illegal_instruction, action = address(action), before = null) != 0 } {
     say("the system takes no handler, so a program that stops will not say why\n")
   }
 }
@@ -43,13 +43,13 @@ export fn hear_stops() {
 positional fn say(text: [u8]) {
   var rest = text
   while length(rest) > 0 bound greatest(u32) {
-    let done = c_write(fd = standard_error, bytes = address(rest), count = length(rest))
+    let done = unsafe { c_write(fd = standard_error, bytes = address(rest), count = length(rest)) }
     if done <= 0 { return }
     rest = rest[done..] else { return }
   }
 }
 
-foreign sysv {
+unsafe { foreign sysv {
   fn stop_signal(signal: i32, information: ptr, context: ptr) {
     let at = load(ptr, context + instruction_pointer_at)
     if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) {
@@ -65,4 +65,4 @@ foreign sysv {
     say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
     c_exit_now(code = i32(StopWords.exit_code))
   }
-}
+} }

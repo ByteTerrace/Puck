@@ -1,5 +1,5 @@
 /// The edits that mend what is wrong at a place, for an editor that offers them there.
-raw module Fixes
+module Fixes
 import Lists
 import OpenTexts
 import Remarks

@@ -1,12 +1,12 @@
-raw module ForeignRef
+module ForeignRef
 
 struct Boxed { k: secret u64 }
 
-foreign c {
+unsafe { foreign c {
   fn sink(p: &Boxed) -> u64  // says SEC05
-}
+} }
 
-export fn leak(at: ptr, k: secret u64) -> u64 {
+export unsafe fn leak(at: ptr, k: secret u64) -> u64 {
   let b = stack(Boxed)
   b.k = k
   return sink(at = at, p = &b)

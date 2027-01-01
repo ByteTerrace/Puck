@@ -1,7 +1,7 @@
 /// Gives many files their new texts at once, or none of them: for the refactorings, whose edits belong together. All
 /// that takes time is done on several cores before the first file changes. The module is raw because threads take
 /// addresses.
-raw module Overwriting
+module Overwriting
 import Commands
 import Durations
 import Lists
@@ -42,23 +42,23 @@ export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
     let path = m.whole(one.path)
     one.draft = m.room.joined([path, ending])
     one.place = m.room.joined([path, "\0"])
-    given[k] = u64(address(one)) else { break }
+    unsafe { given[k] = u64(address(one)) else { break } }
   }
   if m.lacks() { return Outcome(wrong = (all[0]).path) }
-  Commands.together(&m, address(draft_one), given)
+  unsafe { Commands.together(&m, address(draft_one), given) }
   var made = Outcome(wrong = first(for one in all where not one.is_drafted { one.path }) else "")
   // From here to the end nobody else can write much.
   if made.wrong == "" {
     for one in all { if Shell.version(one.path) != one.known { made = Outcome(wrong = one.path, is_other = true) } }
   }
   if made.wrong == "" {
-    Commands.together(&m, address(move_one), given)
+    unsafe { Commands.together(&m, address(move_one), given) }
     made.wrong = first(for one in all where not one.is_moved { one.path }) else ""
   }
   if made.wrong == "" { return made }
   for one in all {
     if one.refused != 0 { m.refuse(one.refused) }
-    if one.is_moved { let _ = m.replace(one.path, one.was) } else { let _ = Os.remove(path = address(one.draft)) }
+    if one.is_moved { let _ = m.replace(one.path, one.was) } else { let _ = unsafe { Os.remove(path = address(one.draft)) } }
   }
   return made
 }
@@ -96,7 +96,7 @@ export positional fn write_all(m: &Shell.Shell, all: &[Rewrite]) -> bool {
   return false
 }
 
-fn draft_one(given: ptr) -> u32 {
+unsafe fn draft_one(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Rewrite], given, 1)[0]
   let file = Os.open_like(path = address(one.draft), like = address(one.place))
   if file != 0 {
@@ -111,7 +111,7 @@ fn draft_one(given: ptr) -> u32 {
   return 0
 }
 
-fn move_one(given: ptr) -> u32 {
+unsafe fn move_one(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Rewrite], given, 1)[0]
   let until = Os.timer().plus(patience)
   while true unbounded {

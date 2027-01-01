@@ -1,27 +1,27 @@
 /// The part of ALSA that [LinuxSounds] uses, for a [Cards.Card] in the place of a device.
 // Raw: stands for a library that takes addresses.
-raw module CardStand
+module CardStand
 import Bytes
 import Cards
 import LinuxSounds
 import Os
 import SoundWays
 
-foreign sysv "libc.so.6" { fn getpid() -> i32 }
+unsafe { foreign sysv "libc.so.6" { fn getpid() -> i32 } }
 
 /// The number of this process.
-export fn process() -> u32 { return u32(max(getpid(), 0)) }
+export fn process() -> u32 { return unsafe { u32(max(getpid(), 0)) } }
 
 const mic: u64 = 16
 const speaker: u64 = 8
 const broken_pipe: i64 = -32
 const no_device: i32 = -19
 
-cell dry
+unsafe { cell dry }
 
-positional fn card() -> ptr { return Cards.own() }
+positional unsafe fn card() -> ptr { return Cards.own() }
 
-foreign sysv {
+unsafe { foreign sysv {
   fn open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32 {
     let c = &Cards.Card(card())
     c.opens = sat(c.opens + 1)
@@ -110,12 +110,12 @@ foreign sysv {
   }
   fn free_hints(of: ptr) -> i32 { return 0 }
   fn free(place: ptr) { }
-}
+} }
 
 const all_hints: [u64; 5] = [1, 2, 3, 4, 0]
 
 // The nth function that [LinuxSounds.name_of] names, or null for those of memory.
-positional fn entry(nth: u32) -> ptr {
+positional unsafe fn entry(nth: u32) -> ptr {
   return match nth {
     0 { address(open) }
     1 { address(set) }
@@ -138,9 +138,9 @@ positional fn entry(nth: u32) -> ptr {
 /// Has [w] use the stand-in, and the memory of the system.
 export positional fn begin(w: &SoundWays.Ways) -> bool {
   for i in 0..LinuxSounds.needs {
-    w.entries[i] = entry(i)
-    if w.entries[i] == null {
-      w.entries[i] = Os.symbol(library = LinuxSounds.library_of(i), name = LinuxSounds.name_of(i))
+    unsafe { w.entries[i] = entry(i) }
+    if unsafe { w.entries[i] == null } {
+      unsafe { w.entries[i] = Os.symbol(library = LinuxSounds.library_of(i), name = LinuxSounds.name_of(i)) }
     }
   }
   return LinuxSounds.begin(&w)

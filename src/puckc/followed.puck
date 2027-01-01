@@ -7,7 +7,7 @@
 /// save of which a part is damaged. A program that dies or waits for ever is a failure here, and leaves nothing that
 /// runs. What came of a save is read from the lines of `--json` and from the exit code, and never from what `run` says
 /// to people.
-raw module Followed
+module Followed
 import Durations
 import Installs
 import Json
@@ -141,16 +141,16 @@ positional fn go_back(
   other: [u8],
 ) -> [u8] {
   let room: &[u64] = m.room.zeros(size(Installs.World) / 8 + 1)
-  let entry = &Installs.World(address(room))
+  let entry = unsafe { &Installs.World(address(room)) }
   if not Saves.find(&m, store, damaged, "", &entry) { return "the store has no save of its worlds" }
   let path = m.room.joined([store, "/saves/", m.room.hex(entry.newer)])
   let whole = m.read(path) else { return "the last save of its worlds is not there" }
   if not put(&m, path, whole[0..sat(length(whole) - 1)]) { return "cannot damage a save" }
-  let name = address(m.room.joined([path, "\0"]))
-  let holder = Os.lock_file(path = name)
+  let name = unsafe { address(m.room.joined([path, "\0"])) }
+  let holder = unsafe { Os.lock_file(path = name) }
   if holder == 0 { return "cannot hold a save" }
   // On Linux whoever locks a file does not keep others from reading it.
-  let reader = Os.open_read(path = name)
+  let reader = unsafe { Os.open_read(path = name) }
   if reader != 0 {
     Os.close(file = reader)
     Os.close(file = holder)
@@ -267,8 +267,8 @@ positional fn give(m: &Shell.Shell, root: [u8], to: &Lists.List(u8)) {
 }
 
 positional fn stopped(m: &Shell.Shell, c: &Child, root: [u8], when: [u8]) -> Store {
-  let why = if atomic_add(u32, address(c.done), 0) == 0 then m.room.joined(["nothing more comes ", when])
-      else m.room.joined(["it ended with ", code_text(&m, c.code), " ", when])
+  let why = unsafe { if atomic_add(u32, address(c.done), 0) == 0 then m.room.joined(["nothing more comes ", when])
+      else m.room.joined(["it ended with ", code_text(&m, c.code), " ", when]) }
   return Store(root = root, why = why)
 }
 
@@ -300,17 +300,17 @@ positional fn begin(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], more: 
   c.program = m.room.joined([m.own_path(), "\0"])
   c.process = 0
   c.code = 0
-  atomic_exchange(u32, address(c.done), 0)
+  unsafe { atomic_exchange(u32, address(c.done), 0) }
   Shell.remove(c.said)
   Shell.make_folders(c.said)
-  c.log = Os.open_append(path = address(m.room.joined([c.said, "\0"])))
+  unsafe { c.log = Os.open_append(path = address(m.room.joined([c.said, "\0"]))) }
   if c.log == 0 { return false }
-  if Os.thread(start = address(live), given = address(c), stack = 1 << 20) { return true }
+  if unsafe { Os.thread(start = address(live), given = address(c), stack = 1 << 20) } { return true }
   Os.close(file = c.log)
   return false
 }
 
-fn live(given: ptr) -> u32 {
+unsafe fn live(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Child], given, 1)[0]
   c.code = Os.run_program_told(
     path = address(c.program),
@@ -327,8 +327,8 @@ fn live(given: ptr) -> u32 {
 // Ends what still runs, so that the thread is done with [c].
 positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
   // `run` waits for its host, which saves and ends by itself where `run` is gone. It gets the time for that.
-  let was_done = atomic_add(u32, address(c.done), 0) != 0
-  if not was_done { Os.end_started(started = address(c.process)) }
+  let was_done = unsafe { atomic_add(u32, address(c.done), 0) != 0 }
+  if not was_done { unsafe { Os.end_started(started = address(c.process)) } }
   if root != "" and not (was_done and c.code == 0) {
     let process = host(&m, root)
     for _ in 0..500 {
@@ -337,7 +337,7 @@ positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
     }
     if Os.ask_end(process = process) { Os.end_process(process = process) }
   }
-  while atomic_add(u32, address(c.done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = each_look) }
+  while unsafe { atomic_add(u32, address(c.done), 0) == 0 } unbounded { Os.sleep_ms(milliseconds = each_look) }
 }
 
 // The number of the host that `run` started for the store [root], or 0.
@@ -352,7 +352,7 @@ fn is_late(from: Timers.Reading) -> bool { return most_step.is_shorter(Os.timer(
 
 positional fn finished(c: &Child) -> bool {
   let from = Os.timer()
-  while atomic_add(u32, address(c.done), 0) == 0 unbounded {
+  while unsafe { atomic_add(u32, address(c.done), 0) == 0 } unbounded {
     if is_late(from = from) { return false }
     Os.sleep_ms(milliseconds = each_look)
   }
@@ -368,7 +368,7 @@ positional fn heard(m: &Shell.Shell, c: &Child, from: u64, event: [u8]) -> Heard
   let began = Os.timer()
   let part = m.room.joined(["{\"event\":\"", event, "\""])
   while true unbounded {
-    let is_done = atomic_add(u32, address(c.done), 0) != 0
+    let is_done = unsafe { atomic_add(u32, address(c.done), 0) != 0 }
     let mark = m.arena.mark()
     let rest = (m.read(c.said) else "")[from..] else ""
     if let at = Texts.find(text = rest, part = part) {
@@ -398,7 +398,7 @@ positional fn took(m: &Shell.Shell, c: &Child, log: [u8], count: u64) -> bool {
 positional fn logged(m: &Shell.Shell, c: &Child, log: [u8], part: [u8], count: u64) -> bool {
   let began = Os.timer()
   while true unbounded {
-    let is_done = atomic_add(u32, address(c.done), 0) != 0
+    let is_done = unsafe { atomic_add(u32, address(c.done), 0) != 0 }
     let mark = m.arena.mark()
     let now = Texts.count_of(m.read(log) else "", part)
     m.arena.reset(mark)

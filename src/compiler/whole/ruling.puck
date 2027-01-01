@@ -3,7 +3,7 @@
 /// wrong code in every program.
 ///
 /// Only the module `OperatorRules` can have some, and nobody else pays for this.
-raw module Ruling
+module Ruling
 import Traces
 import Arenas
 import Crews
@@ -88,22 +88,22 @@ positional fn settled(
     return 0
   }
   let tasks = stack(Lists.List(u64))
-  for nth in 0..count { if let place = &words[nth * each..] { room.push(&tasks, u64(address(place))) } }
+  for nth in 0..count { if let place = &words[nth * each..] { unsafe { room.push(&tasks, u64(address(place))) } } }
   let all = stack(Lists.List(u64))
   for nth in 0..tasks.count {
     let one = &task_at(tasks.get(nth) else 0)[0]
-    one.lemmas = address(lemmas)
-    one.by = address(by)
+    unsafe { one.lemmas = address(lemmas) }
+    unsafe { one.by = address(by) }
     one.trace = crew.trace
     one.nth = sat(nth + 1)
     if crew.trace.book != 0 {
       one.name = room.joined([Sourcing.place_of(&p, k, block, 0), " rule ", room.decimal(one.nth)])
     }
     one.is_short = Rules.read(text = lines.read_part('\n'), to = &one.terms, from = &kept.source) != none
-    if not one.is_short { room.push(&all, u64(address(one))) }
+    if not one.is_short { unsafe { room.push(&all, u64(address(one))) } }
   }
   Traces.phase(crew.trace, "rules")
-  Crews.try_run(crew, address(work_on), all.used())
+  unsafe { Crews.try_run(crew, address(work_on), all.used()) }
   let tree = &Sourcing.tree_of(p.units.get(k) else Sourcing.Unit())[0]
   var node = tree.child(block, .Block)
   let end = if node == greatest(u32) then 0 else tree.node(node).next
@@ -130,9 +130,9 @@ positional fn settled(
   return proved
 }
 
-positional fn task_at(at: u64) -> &[Task] where length(result) == 1 { return view_from_pointer(&[Task], ptr(at), 1) }
+positional fn task_at(at: u64) -> &[Task] where length(result) == 1 { return unsafe { view_from_pointer(&[Task], ptr(at), 1) } }
 
-fn work_on(given: ptr) -> u32 {
+unsafe fn work_on(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Task], given, 1)[0]
   let by = &view_from_pointer(&[Pages.System], one.by, 1)[0]
   let lemmas = &view_from_pointer(&[RuleProofs.Lemmas], one.lemmas, 1)[0]
