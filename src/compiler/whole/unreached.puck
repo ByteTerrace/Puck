@@ -326,9 +326,16 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
         edge(&w, &t, from, to)
         let item = w.items.get(from) else { break }
         let named = w.items.get(to) else { break }
+        // InterfaceMaker.read_sizes takes the capacities of Parts.Ui from the view signature.
+        // Its value_of_constant can read those only where the module exports them.
+        let capacity = w.whole
+            and program == u32(Systems.Program.interfaces)
+            and item.kind == .Function
+            and item.name == "view"
+            and named.kind == .Constant
         if item.exported
             and line.start < item.body
-            and (named.kind == .Struct or named.kind == .Enum or named.kind == .Id) {
+            and (named.kind == .Struct or named.kind == .Enum or named.kind == .Id or capacity) {
           t.room.push(&w.shown, Graphs.Edge(from = item.family else from, to = to))
         }
       }
