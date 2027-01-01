@@ -4,7 +4,7 @@
 ///     if not text.set(file) { ... }              // The file is too long.
 ///     text.begin()                               // One undo takes back all edits up to the next `begin`.
 ///     text.edit(start = 4, end = 7, with = "new", by = .other) else { ... }
-///     text.undo((change) { ... })
+///     text.undo((change, with) { ... })
 ///
 /// Each edit replaces a range of bytes. Whoever keeps places in the text moves them by the [Change] of each edit, in
 /// order ([moved]).
@@ -297,9 +297,9 @@ positional fn drop_half(h: &History) {
   h.now = left
 }
 
-/// Takes back the last group of edits and calls [tell] with the change that each of them makes. Returns `false` if there
-/// is none.
-export positional fn undo(of: &Text, tell: fn(change: Change)) -> bool {
+/// Takes back the last group of edits. Before each, calls [tell] with the change that is made and the bytes that come
+/// with it. Returns `false` if there is none.
+export positional fn undo(of: &Text, tell: fn(change: Change, with: [u8])) -> bool {
   let h = &of.history
   if h.now == 0 { return false }
   let group = h.edits[h.now - 1].group
@@ -308,16 +308,17 @@ export positional fn undo(of: &Text, tell: fn(change: Change)) -> bool {
     if one.group != group { break }
     let gone = sat(one.change.end - one.change.start)
     let back = Change(start = one.change.start, end = one.change.now_end, now_end = one.change.end)
-    if not of.replace(back, h.kept[one.from..one.from + gone] else "") { return false }
+    let with: [u8] = h.kept[one.from..one.from + gone] else ""
+    tell(change = back, with = with)
+    if not of.replace(back, with) { return false }
     h.now = sat(h.now - 1)
     of.selection = one.before
-    tell(change = back)
   }
   return true
 }
 
 /// Makes the group of edits again that was taken back last, as [undo] does.
-export positional fn redo(of: &Text, tell: fn(change: Change)) -> bool {
+export positional fn redo(of: &Text, tell: fn(change: Change, with: [u8])) -> bool {
   let h = &of.history
   if h.now >= h.count { return false }
   let group = h.edits[h.now].group
@@ -326,20 +327,21 @@ export positional fn redo(of: &Text, tell: fn(change: Change)) -> bool {
     if one.group != group { break }
     let from = sat(one.from + sat(one.change.end - one.change.start))
     let many = sat(one.change.now_end - one.change.start)
-    if not of.replace(one.change, h.kept[from..from + many] else "") { return false }
+    let with: [u8] = h.kept[from..from + many] else ""
+    tell(change = one.change, with = with)
+    if not of.replace(one.change, with) { return false }
     h.now = min(h.now + 1, most_edits)
     of.selection = one.after
-    tell(change = one.change)
   }
   return true
 }
 
-/// Returns the edit that makes [now] of [was]. Of several it takes the one that ends at [caret], where the user typed.
-export fn change_to(was: [u8], now: [u8], caret: u32) -> Change {
+/// Returns the edit that makes [now] of [was]. Where several do, as for one more `a` in `aaa`, it takes the one at the
+/// selection before the edit, which ends at [end].
+export fn change_to(was: [u8], now: [u8], end: u32) -> Change {
   let least = min(length(was), length(now))
-  // What is behind the caret is the same unless the text was changed there too.
   var back: u64 = 0
-  while back < least and back < sat(length(now) - caret) bound most_bytes {
+  while back < least and back < sat(length(was) - end) bound most_bytes {
     if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
     back += 1
   }
@@ -356,13 +358,14 @@ export fn change_to(was: [u8], now: [u8], caret: u32) -> Change {
 }
 
 example {
-  change_to(was = "aaa", now = "aaaa", caret = 2) == Change(start = 1, end = 1, now_end = 2)
-  change_to(was = "one two", now = "one", caret = 3) == Change(start = 3, end = 7, now_end = 3)
-  change_to(was = "ab", now = "ab", caret = 1) == Change(start = 1, end = 1, now_end = 1)
+  change_to(was = "aaa", now = "aaaa", end = 1) == Change(start = 1, end = 1, now_end = 2)
+  change_to(was = "one two", now = "one", end = 7) == Change(start = 3, end = 7, now_end = 3)
+  change_to(was = "ab", now = "ab", end = 1) == Change(start = 1, end = 1, now_end = 1)
+  change_to(was = "a  b", now = "a b", end = 3) == Change(start = 2, end = 3, now_end = 2)
 }
 
-property(was: [u8], now: [u8], caret: u32) {
-  let by = change_to(was = was, now = now, caret = caret)
+property(was: [u8], now: [u8], end: u32) {
+  let by = change_to(was = was, now = now, end = end)
   by.start <= by.end and by.start <= by.now_end and by.end <= length(was) and by.now_end <= length(now)
   was[0..by.start] == now[0..by.start] and was[by.end..] == now[by.now_end..]
 }
@@ -386,9 +389,9 @@ example {
   text.begin()
   text.edit(start = 4, end = 7, with = "2\n2", by = .other) == Change(start = 4, end = 7, now_end = 7)
   text.shown() == "one\n2\n2\nthree" and text.lines == 4 and is_sound(&text) and text.selection.caret == 7
-  text.undo((_) { }) and text.shown() == "one\ntwo\nthree" and is_sound(&text) and text.selection.caret == 0
-  text.redo((_) { }) and text.shown() == "one\n2\n2\nthree" and text.selection.caret == 7
-  not text.redo((_) { })
+  text.undo((_, _) { }) and text.shown() == "one\ntwo\nthree" and is_sound(&text) and text.selection.caret == 0
+  text.redo((_, _) { }) and text.shown() == "one\n2\n2\nthree" and text.selection.caret == 7
+  not text.redo((_, _) { })
   text.edit(start = 3, end = 99, with = "", by = .other) == none
 }
 
@@ -401,12 +404,12 @@ example {
     text.edit(start = at, end = at, with = [c], by = .typing) != none
   }
   text.shown() == "let it be" and text.history.count == 3
-  text.undo((_) { }) and text.shown() == "let it "
-  text.undo((_) { }) and text.shown() == "let "
+  text.undo((_, _) { }) and text.shown() == "let it "
+  text.undo((_, _) { }) and text.shown() == "let "
   text.begin()
   text.edit(start = 4, end = 4, with = "x", by = .typing) != none
-  text.shown() == "let x" and not text.redo((_) { })
-  text.undo((_) { }) and text.undo((_) { }) and text.shown() == "" and not text.undo((_) { })
+  text.shown() == "let x" and not text.redo((_, _) { })
+  text.undo((_, _) { }) and text.undo((_, _) { }) and text.shown() == "" and not text.undo((_, _) { })
 }
 
 // Any edits are taken back to the text before them, and the lines stay those of the text.
@@ -424,6 +427,6 @@ property(first: [u8], edits: [u32x2; 6], with: [u8]) {
         != none
     is_sound(&text)
   }
-  while text.undo((_) { }) bound 8 { is_sound(&text) }
+  while text.undo((_, _) { }) bound 8 { is_sound(&text) }
   text.count == size and text.bytes[0..min(size, 64)] == was[0..min(size, 64)]
 }

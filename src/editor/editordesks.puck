@@ -1,0 +1,534 @@
+/// Keeps all that an editor works with: the open texts, what the language server said of them, and the messages that
+/// wait for it. Every edit of a text goes through [put], which moves what is marked in the text and tells the server.
+module EditorDesks
+import EditorFolds
+import EditorTexts
+import EditorWires
+import Json
+import Parts
+import Texts
+import Utf16
+import Views
+
+/// The maximum number of open texts. The one that was shown longest ago makes room for another, and loses its history.
+export const most_documents: u32 = 12
+export const most_path: u32 = 512
+
+/// The capacities of what is marked in the texts.
+export const most_problems: u32 = 2048
+export const most_problem_words: u32 = 262144
+export const most_names: u32 = 16384
+export const most_same: u32 = 1024
+export const most_blocks: u32 = 1024
+export const most_foldable: u32 = 8192
+const most_changes: u32 = 1048576
+
+export struct Document {
+  path: Parts.Written(most_path)
+  text: EditorTexts.Text
+  folds: EditorFolds.Folds
+  /// Counts up with each text that is shown, so that the smallest was shown longest ago. 0 if this place is free.
+  used: u32 = 0
+  is_fixed: bool = false           /// Whether it can only be read.
+  is_told: bool = false            /// Whether the server has it open.
+  is_edited: bool = false          /// Whether it was edited since the page heard of it.
+  has_page: bool = false           /// Whether the page itself changed it, and does not have to hear of that.
+  top: u32 = 0                     /// The first visible line when it was shown last.
+}
+
+/// How serious a problem is.
+export enum Grade: u8 { wrong = 0 warning = 1 remark = 2 }
+
+/// Something that the compiler says of a place.
+export struct Problem {
+  document: u32 = 0                /// The number of its text, or [nowhere] if that is not open.
+  path: Parts.Span                 /// Its file and its words, among [Desk.problem_words].
+  words: Parts.Span
+  span: Parts.Span                 /// The bytes that it is about, if the text is open.
+  line: u32 = 0                    /// The same as lines and columns in units of UTF-16.
+  unit: u32 = 0
+  end_line: u32 = 0
+  end_unit: u32 = 0
+  grade: Grade = .wrong
+  is_trial: bool = false           /// Whether a test said it, and not the check.
+}
+
+/// A name whose meaning the server knows, by its number among the types in [EditorWires] answers.
+export struct Name { start: u32 = 0 bytes: u16 = 0 sort: u8 = 0 }
+
+/// What became of a test.
+export enum Trial: u8 { unknown = 0 runs = 1 passed = 2 failed = 3 }
+/// A block of `example`, `property` or `identity`.
+export struct Block { span: Parts.Span trial: Trial = .unknown }
+
+/// Whether there is a language server.
+export enum Server: u8 { none = 0 starts = 1 ready = 2 ended = 3 }
+
+/// What stands in no text.
+export const nowhere: u32 = greatest(u32)
+
+export struct Desk {
+  documents: [Document; most_documents]
+  /// The number of the text that is shown, or [nowhere].
+  now: u32 = nowhere
+  uses: u32 = 0
+  server: Server = .none
+  tries_on_save: bool = true
+  programs: Parts.Written(4096)
+  wire: EditorWires.Wire
+  /// Edits of one text that the server has to hear, as the elements of a JSON list.
+  changed: u32 = nowhere
+  change_count: u32 = 0
+  changes_used: u32 in 0..=most_changes = 0
+  is_whole: bool = false
+  changes: [u8; most_changes]
+  problem_count: u32 in 0..=most_problems = 0
+  problems: [Problem; most_problems]
+  problem_bytes: u32 in 0..=most_problem_words = 0
+  problem_words: [u8; most_problem_words]
+  // All of these are of the text that is shown.
+  name_count: u32 in 0..=most_names = 0
+  names: [Name; most_names]
+  same_count: u32 in 0..=most_same = 0
+  same: [Parts.Span; most_same]
+  block_count: u32 in 0..=most_blocks = 0
+  blocks: [Block; most_blocks]
+  foldable_count: u32 in 0..=most_foldable = 0
+  foldable: [EditorFolds.Fold; most_foldable]
+  /// The closing brackets that the editor wrote itself, so that typing one goes over it.
+  closer_count: u32 in 0..=16 = 0
+  closers: [u32; 16]
+  /// The places of a snippet that Tab goes to, in order, and which of them is next.
+  stop_count: u32 in 0..=16 = 0
+  stop_next: u32 = 0
+  stops: [Parts.Span; 16]
+}
+
+// ---- Texts
+
+/// Returns whether a text is shown.
+export positional fn has_text(desk: &Desk) -> bool { return desk.now < most_documents }
+
+/// Returns the number of the text of this file, or [nowhere] if it is not open.
+export positional fn find(desk: &Desk, path: [u8]) -> u32 {
+  for k in 0..most_documents {
+    if desk.documents[k].used != 0 and desk.documents[k].path.shown() == path { return k }
+  }
+  return nowhere
+}
+
+/// What became of a file that was to be opened.
+export enum Opened: u8 { well = 0 too_long = 1 }
+
+/// Opens a file, or takes the new text of an open one. The history stays, so that the user can undo what somebody else
+/// changed. Returns its number, or [nowhere] if the text is too long.
+export positional fn open(desk: &Desk, path: [u8], text: [u8], is_fixed: bool) -> u32 {
+  let was = desk.find(path)
+  if was < most_documents {
+    desk.documents[was].is_fixed = is_fixed
+    return if desk.take(was, text) then was else nowhere
+  }
+  if length(path) > most_path { return nowhere }
+  var at: u32 in 0..most_documents = 0
+  for k in 0..most_documents {
+    if k == desk.now { continue }
+    if at == desk.now or desk.documents[k].used < desk.documents[at].used { at = k }
+  }
+  desk.close(at)
+  let one = &desk.documents[at]
+  if not one.text.set(text) { return nowhere }
+  one.path.set(path)
+  one.folds.count = 0
+  one.is_fixed = is_fixed
+  one.is_edited = false
+  one.top = 0
+  sat(desk.uses += 1)
+  one.used = desk.uses
+  for k in 0..desk.problem_count {
+    if desk.path_of(desk.problems[k]) == path { desk.settle(k, at) }
+  }
+  desk.tell_open(at)
+  return at
+}
+
+// Takes the text that a file has now into the open one, as one edit of what differs.
+positional fn take(desk: &Desk, n: u32 in 0..most_documents, text: [u8]) -> bool {
+  let own = &desk.documents[n].text
+  if own.shown() == text { return true }
+  if length(text) > EditorTexts.most_bytes or any(for c in text where c == '\r') {
+    // An edit cannot bring other line breaks, so the whole text begins anew.
+    if not own.set(text) { return false }
+    desk.documents[n].is_told = false
+    desk.documents[n].folds.count = 0
+    if n == desk.now { desk.forget() }
+    desk.tell_open(n)
+    return true
+  }
+  let by = EditorTexts.change_to(was = own.shown(), now = text, end = 0)
+  let was = own.selection
+  own.begin()
+  let is_taken = desk.put(n, by.start, by.end, text[by.start..by.now_end] else "", .other)
+  let change = EditorTexts.Change(start = by.start, end = by.end, now_end = by.now_end)
+  own.select(EditorTexts.moved(change, was.anchor), EditorTexts.moved(change, was.caret))
+  return is_taken
+}
+
+positional fn close(desk: &Desk, n: u32 in 0..most_documents) {
+  let one = &desk.documents[n]
+  if one.used == 0 { return }
+  desk.flush()
+  if one.is_told and desk.server == .ready {
+    desk.wire.tell("textDocument/didClose", (w) { document_of(&w, &desk, n, "}") })
+  }
+  one.is_told = false
+  one.used = 0
+  for k in 0..desk.problem_count { if desk.problems[k].document == n { desk.problems[k].document = nowhere } }
+}
+
+/// Shows the text [n]. What the server said of names, folds and tests of another text is forgotten.
+export positional fn show(desk: &Desk, n: u32) {
+  if n >= most_documents or n == desk.now { return }
+  desk.now = n
+  sat(desk.uses += 1)
+  desk.documents[n].used = desk.uses
+  desk.forget()
+}
+
+positional fn forget(desk: &Desk) {
+  desk.name_count = 0
+  desk.same_count = 0
+  desk.block_count = 0
+  desk.foldable_count = 0
+  desk.closer_count = 0
+  desk.stop_count = 0
+}
+
+// ---- Edits
+
+/// Replaces the bytes from [start] to [end] of the text [n] and puts the caret behind [with]. Returns `false` and
+/// changes nothing if the range is not in the text, the result is too long or the text can only be read. Several edits
+/// until the next [EditorTexts.begin] are undone together. [with] must not view this text.
+export positional fn put(desk: &Desk, n: u32, start: u32, end: u32, with: [u8], by: EditorTexts.By) -> bool extra {
+  if n >= most_documents { return false }
+  let one = &desk.documents[n]
+  if one.is_fixed or start > end or end > one.text.count { return false }
+  if sat(one.text.count - (end - start)) + length(with) > EditorTexts.most_bytes { return false }
+  let first = one.text.line_at(start)
+  let last = one.text.line_at(end)
+  let used = desk.changes_used
+  desk.note_change(n, start, end, with)
+  let change = one.text.edit(start = start, end = end, with = with, by = by) else {
+    desk.changes_used = used
+    sat(desk.change_count -= 1)
+    return false
+  }
+  desk.carry(n, change, first, last)
+  return true
+}
+
+/// Takes back the last edits of the shown text. Returns `false` if there are none.
+export positional fn undo(desk: &Desk) -> bool {
+  if desk.now >= most_documents { return false }
+  let n = desk.now
+  return desk.documents[n].text.undo((change, with) {
+    let first = desk.documents[n].text.line_at(change.start)
+    let last = desk.documents[n].text.line_at(change.end)
+    desk.note_change(n, change.start, change.end, with)
+    desk.carry_lines(n, change, first, last, count_lines(with))
+  })
+}
+
+/// Makes the edits again that were taken back last. Returns `false` if there are none.
+export positional fn redo(desk: &Desk) -> bool {
+  if desk.now >= most_documents { return false }
+  let n = desk.now
+  return desk.documents[n].text.redo((change, with) {
+    let first = desk.documents[n].text.line_at(change.start)
+    let last = desk.documents[n].text.line_at(change.end)
+    desk.note_change(n, change.start, change.end, with)
+    desk.carry_lines(n, change, first, last, count_lines(with))
+  })
+}
+
+positional fn count_lines(text: [u8]) -> u32 { return sat(u32(count(for c in text where c == '\n')) + 1) }
+
+positional fn carry(desk: &Desk, n: u32 in 0..most_documents, change: EditorTexts.Change, first: u32, last: u32) {
+  let now = sat(sat(desk.documents[n].text.line_at(change.now_end) - first) + 1)
+  desk.carry_lines(n, change, first, last, now)
+}
+
+// Moves all that is marked in the text [n] with an edit of its lines from [first] to [last], which are [now] lines since.
+positional fn carry_lines(
+  desk: &Desk,
+  n: u32 in 0..most_documents,
+  change: EditorTexts.Change,
+  first: u32,
+  last: u32,
+  now: u32,
+) {
+  let one = &desk.documents[n]
+  one.folds.move(first, last, now)
+  one.is_edited = true
+  for k in 0..desk.problem_count {
+    if desk.problems[k].document == n { desk.problems[k].span = moved(desk.problems[k].span, change) }
+  }
+  if n != desk.now { return }
+  for k in 0..desk.name_count {
+    let it = desk.names[k]
+    if it.start >= change.end { desk.names[k].start = EditorTexts.moved(change, it.start) continue }
+    // A name that was edited keeps its color until the server knows better, and none is longer than its word.
+    if it.start + it.bytes >= change.start {
+      let was = Parts.Span(from = it.start, bytes = it.bytes)
+      desk.names[k].bytes = sat(u16(moved(was, change).bytes))
+    }
+  }
+  for k in 0..desk.block_count {
+    let was = desk.blocks[k].span
+    desk.blocks[k].span = moved(was, change)
+    // What was tried is another text now.
+    if change.start <= was.from + was.bytes and change.end >= was.from { desk.blocks[k].trial = .unknown }
+  }
+  for k in 0..desk.foldable_count {
+    let it = desk.foldable[k]
+    let by = i64(now) - last + first - 1
+    if it.first > last { desk.foldable[k].first = sat(u32(it.first + by)) }
+    if it.last >= last { desk.foldable[k].last = sat(u32(it.last + by)) }
+  }
+  desk.same_count = 0
+  var left: u32 in 0..=16 = 0
+  for k in 0..desk.closer_count {
+    let at = desk.closers[k]
+    if change.start <= at and change.end > at { continue }
+    desk.closers[left % 16] = EditorTexts.moved(change, at)
+    left = min(left + 1, 16)
+  }
+  desk.closer_count = left
+  for k in 0..desk.stop_count {
+    let it = desk.stops[k]
+    // What is typed at a stop belongs to it.
+    let is_here = change.start >= it.from and change.end <= it.from + it.bytes and k + 1 == desk.stop_next
+    desk.stops[k] = if is_here then Parts.Span(from = it.from, bytes = sat(moved_end(change, it) - it.from))
+        else moved(it, change)
+  }
+}
+positional fn moved_end(by: EditorTexts.Change, span: Parts.Span) -> u32 {
+  let end = sat(span.from + span.bytes)
+  return if end >= by.end then sat(sat(end - by.end) + by.now_end) else end
+}
+
+// Returns where a range is after an edit. What is typed at its end does not become part of it.
+positional fn moved(span: Parts.Span, by: EditorTexts.Change) -> Parts.Span {
+  let from = EditorTexts.moved(by, span.from)
+  let end = sat(span.from + span.bytes)
+  let now = if end <= by.start then end else EditorTexts.moved(by, end)
+  return Parts.Span(from = from, bytes = sat(now - from))
+}
+
+// ---- The server
+
+/// Writes the member `textDocument` for the text [n], behind the brace that opens the parameters, and then [rest].
+export positional fn document_of(w: &Json.Writer, desk: &Desk, n: u32, rest: [u8]) {
+  EditorWires.raw(&w, "{\"textDocument\":{\"uri\":")
+  EditorWires.uri(&w, desk.documents[n % most_documents].path.shown())
+  EditorWires.raw(&w, "}")
+  EditorWires.raw(&w, rest)
+}
+
+/// Tells the server of a text, unless it has it or is not ready.
+export positional fn tell_open(desk: &Desk, n: u32) {
+  if n >= most_documents or desk.server != .ready { return }
+  let one = &desk.documents[n]
+  if one.is_told or one.used == 0 { return }
+  desk.flush()
+  one.is_told = true
+  desk.wire.tell("textDocument/didOpen", (w) {
+    EditorWires.raw(&w, "{\"textDocument\":{\"uri\":")
+    EditorWires.uri(&w, one.path.shown())
+    EditorWires.raw(&w, ",\"languageId\":\"puck\",\"version\":")
+    EditorWires.number(&w, one.text.version)
+    EditorWires.raw(&w, ",\"text\":")
+    EditorWires.quoted(&w, one.text.shown())
+    EditorWires.raw(&w, "}}")
+  })
+}
+
+// Notes an edit for the server before it is made, since its places count in the text before.
+positional fn note_change(desk: &Desk, n: u32 in 0..most_documents, start: u32, end: u32, with: [u8]) {
+  let one = &desk.documents[n]
+  if not one.is_told or desk.server != .ready { return }
+  if desk.changed != n { desk.flush() }
+  desk.changed = n
+  sat(desk.change_count += 1)
+  if desk.is_whole { return }
+  let from = desk.changes_used
+  let w = stack(Json.Writer(to = &desk.changes[from..]))
+  EditorWires.raw(&w, if from == 0 then "{\"range\":" else ",{\"range\":")
+  EditorWires.range(&w, &one.text, Parts.Span(from = start, bytes = sat(end - start)))
+  EditorWires.raw(&w, ",\"text\":")
+  EditorWires.quoted(&w, with)
+  EditorWires.raw(&w, "}")
+  let used = sat(from + w.used)
+  // Where there is no room for the edits, the server gets the whole text.
+  if used > most_changes { desk.is_whole = true } else { desk.changes_used = clamp(used) }
+}
+
+/// Sends the edits that the server did not hear of.
+export positional fn flush(desk: &Desk) {
+  let n = desk.changed
+  desk.changed = nowhere
+  if n >= most_documents or desk.change_count == 0 { return }
+  let one = &desk.documents[n]
+  let is_whole = desk.is_whole
+  if one.is_told and desk.server == .ready {
+    desk.wire.tell("textDocument/didChange", (w) {
+      EditorWires.raw(&w, "{\"textDocument\":{\"uri\":")
+      EditorWires.uri(&w, one.path.shown())
+      EditorWires.raw(&w, ",\"version\":")
+      EditorWires.number(&w, one.text.version)
+      EditorWires.raw(&w, "},\"contentChanges\":[")
+      if is_whole {
+        EditorWires.raw(&w, "{\"text\":")
+        EditorWires.quoted(&w, one.text.shown())
+        EditorWires.raw(&w, "}")
+      } else {
+        EditorWires.raw(&w, desk.changes[0..desk.changes_used])
+      }
+      EditorWires.raw(&w, "]}")
+    })
+  }
+  desk.change_count = 0
+  desk.changes_used = 0
+  desk.is_whole = false
+}
+
+/// Asks the server something about the shown text, behind all edits of it. [rest] writes more parameters, each with a
+/// comma in front. Does nothing if the server does not know the text.
+export positional fn ask(desk: &Desk, what: EditorWires.What, method: [u8], at: u32, rest: fn(w: &Json.Writer)) {
+  let n = desk.now
+  if n >= most_documents or desk.server != .ready or not desk.documents[n].is_told { return }
+  desk.flush()
+  let asked = EditorWires.Asked(what = what, document = n, version = desk.documents[n].text.version, at = at)
+  desk.wire.ask(asked, method, (w) {
+    document_of(&w, &desk, n, "")
+    rest(w = &w)
+    EditorWires.raw(&w, "}")
+  })
+}
+
+/// Asks the server something about the place [at] of the shown text.
+export positional fn ask_at(desk: &Desk, what: EditorWires.What, method: [u8], at: u32, rest: [u8]) {
+  desk.ask(what, method, at, (w) {
+    EditorWires.raw(&w, ",\"position\":")
+    EditorWires.place(&w, &desk.documents[desk.now % most_documents].text, at)
+    EditorWires.raw(&w, rest)
+  })
+}
+
+// ---- Problems
+
+/// Returns the file of a problem.
+export positional fn path_of(desk: &Desk, one: Problem) -> [u8] { return desk.words_at(one.path) }
+/// Returns what a problem says.
+export positional fn words_of(desk: &Desk, one: Problem) -> [u8] { return desk.words_at(one.words) }
+positional fn words_at(desk: &Desk, span: Parts.Span) -> [u8] {
+  return desk.problem_words[span.from..sat(span.from + span.bytes)] else ""
+}
+
+// Finds the bytes of a problem in the text that was opened for its file.
+positional fn settle(desk: &Desk, k: u32 in 0..most_problems, document: u32) {
+  let it = &desk.problems[k]
+  it.document = document
+  if document >= most_documents { return }
+  let text = &desk.documents[document].text
+  let from = EditorWires.byte_at(&text, it.line, it.unit)
+  it.span = Parts.Span(from = from, bytes = sat(EditorWires.byte_at(&text, it.end_line, it.end_unit) - from))
+}
+
+/// Drops what the check, or with [is_trial] what the tests, said of a file.
+export positional fn drop_problems(desk: &Desk, path: [u8], is_trial: bool) {
+  // The words lie in the order of the problems, so what stays moves to the front.
+  var left: u32 in 0..=most_problems = 0
+  var used: u32 in 0..=most_problem_words = 0
+  for k in 0..desk.problem_count {
+    let it = desk.problems[k]
+    if it.is_trial == is_trial and desk.path_of(it) == path { continue }
+    let size = it.path.bytes + u64(it.words.bytes)
+    Views.copy_within(items = desk.problem_words, to = used, from = it.path.from, count = size) else { continue }
+    var next = it
+    next.path.from = used
+    next.words.from = sat(used + it.path.bytes)
+    desk.problems[left % most_problems] = next
+    left = min(left + 1, most_problems)
+    used = clamp(used + size)
+  }
+  desk.problem_count = left
+  desk.problem_bytes = used
+}
+
+/// Adds a problem at the lines and columns that it has. One more than there is room for is left out.
+export positional fn add_problem(desk: &Desk, path: [u8], words: [u8], at: Problem) {
+  let n = desk.problem_count
+  let from = desk.problem_bytes
+  let middle = from + length(path)
+  let end = middle + length(words)
+  if n >= most_problems or end > most_problem_words { return }
+  Views.copy(to = &desk.problem_words[from..middle], from = path) else { return }
+  Views.copy(to = &desk.problem_words[middle..end], from = words) else { return }
+  desk.problems[n] = at
+  desk.problems[n].path = Parts.Span(from = from, bytes = sat(u32(length(path))))
+  desk.problems[n].words = Parts.Span(from = sat(u32(middle)), bytes = sat(u32(length(words))))
+  desk.problem_count = n + 1
+  desk.problem_bytes = clamp(end)
+  desk.settle(n, desk.find(path))
+}
+
+// ---- Examples
+
+example {
+  let desk = stack(Desk)
+  let n = desk.open("/a.puck", "one\ntwo", false)
+  n < most_documents and desk.find("/a.puck") == n and desk.find("/b.puck") == nowhere
+  desk.show(n)
+  desk.add_problem("/a.puck", "Bad", Problem(line = 1, unit = 1, end_line = 1, end_unit = 3))
+  desk.add_problem("/b.puck", "Worse", Problem(line = 1, unit = 1, end_line = 1, end_unit = 3))
+  desk.problems[0].span == Parts.Span(from = 5, bytes = 2) and desk.problems[1].document == nowhere
+  // An edit in front of a problem moves it, also when it is undone.
+  desk.put(n, 0, 3, "first\n", .other)
+  desk.problems[0].span.from == 8
+  desk.undo() and desk.problems[0].span.from == 5 and desk.documents[n].text.shown() == "one\ntwo"
+  desk.drop_problems("/a.puck", false)
+  desk.problem_count == 1 and desk.words_of(desk.problems[0]) == "Worse" and desk.path_of(desk.problems[0]) == "/b.puck"
+  // The place of a problem is known once its file is open.
+  let other = desk.open("/b.puck", "x\nabcd", true)
+  desk.problems[0].span == Parts.Span(from = 3, bytes = 2)
+  not desk.put(other, 0, 0, "y", .other)
+}
+
+// The server hears each edit with the places that it had when it was made.
+example {
+  let desk = stack(Desk)
+  desk.server = .ready
+  let n = desk.open("/a.puck", "a\nb", false)
+  desk.show(n)
+  Texts.find(text = desk.wire.sent(), part = "\"version\":2,\"text\":\"a\\nb\"") != none
+  desk.wire.clear_sent()
+  desk.put(n, 2, 2, "x\n", .other)
+  desk.put(n, 4, 5, "c", .other)
+  desk.ask_at(.hover, "textDocument/hover", 2, "")
+  Texts.find(
+    text = desk.wire.sent(),
+    part = "\"version\":4},\"contentChanges\":[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":0}},\"text\":\"x\\n\"},{\"range\":{\"start\":{\"line\":2,\"character\":0},\"end\":{\"line\":2,\"character\":1}},\"text\":\"c\"}]",
+  ) != none
+  Texts.find(text = desk.wire.sent(), part = "\"position\":{\"line\":1,\"character\":0}}") != none
+}
+
+// The text that was shown longest ago makes room, and the shown one stays.
+example {
+  let desk = stack(Desk)
+  desk.show(desk.open("/first", "1", false))
+  for k in 0..most_documents {
+    let name = stack([u8; Texts.longest_number])
+    desk.open(Texts.decimal(k, &name), "2", false) < most_documents
+  }
+  desk.find("/first") == desk.now and desk.find("0") == nowhere and desk.find("1") != nowhere
+}
