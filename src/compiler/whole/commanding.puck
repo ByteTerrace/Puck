@@ -104,8 +104,11 @@ positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u
   TrialBooks.give(&m)
   Tracing.close(&m, word, &typed)
   m.tell_memory("puckc")
-  if code != 0 and m.lacks() { Shell.say_limit() }
-  return code
+  // What it says is put together in its own memory. Once that is short, lines are missing, also those of a failure.
+  let is_cut = m.room.short
+  if is_cut { Shell.warn("puckc: out of memory, so not all that this command has to say is there\n") }
+  if (code != 0 or is_cut) and m.lacks() { Shell.say_limit() }
+  return if is_cut then max(code, 1) else code
 }
 
 // Hands the command [word] to what does it. Returns the exit code.

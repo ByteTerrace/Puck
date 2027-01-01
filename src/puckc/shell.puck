@@ -1312,7 +1312,12 @@ export fn run(work: ptr, start: ptr) -> u32 {
   let t = stack(Task)
   t.work = work
   t.start = start
-  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) { return 1 }
+  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) {
+    warn("puckc: the system gives no thread with a stack of ")
+    warn(Texts.decimal(stack_bytes >> 20, stack([u8; Texts.longest_number])))
+    warn(" MiB\n")
+    return 1
+  }
   while atomic_add(u32, address(t.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(t.done), expected = 0, timeout = greatest(u64))
   }

@@ -557,7 +557,7 @@ export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew, to:
       w.room.push(&to, Ran(name = w.room.copy(t.run(unit.name)), state = w.room.copy(bytes.used())))
     }
   }
-  if not is_listed { w.room.push_all(&w.program.messages, earlier.messages.used()) }
+  if not is_listed { Sourcing.take_said(&w.program, earlier.messages.used()) }
   Sourcing.close(&earlier)
   return is_listed
 }
@@ -1233,7 +1233,7 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
     }
   }
   if not is_right {
-    w.room.push_all(&w.program.messages, other.messages.used())
+    Sourcing.take_said(&w.program, other.messages.used())
   }
   Sourcing.close(&other)
   return is_whole or refuse(&w, name, "cannot evaluate a numeric argument to a world instance")

@@ -530,7 +530,7 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
     if not p.is_whole() or digest_of(&h, path) != was { return false }
   }
   if not p.is_whole() { return false }
-  h.program.room.push_all(&h.program.messages, messages)
+  Sourcing.take_said(&h.program, messages)
   h.recalled = reveals
   h.warned = warned
   h.image = image
@@ -1011,10 +1011,8 @@ positional fn refuse(h: &Making, what: [u8]) -> bool {
 positional fn said(h: &Making, first: [u8], told: &Texts.Writer) -> bool {
   let text = Texts.shortened(w = &told)
   if first == "" and text == "" { return false }
-  let line = stack(Lists.List(u8))
-  h.room.push_all(&line, first)
-  h.room.push_all(&line, text)
-  return refuse(&h, line.used())
+  Sourcing.complain_of(&h.program, "puckc", first, text)
+  return false
 }
 
 // Which function of [m] is its `entry`, if it has one.

@@ -165,8 +165,10 @@ export struct Program {
   cache: &[BuildCaches.Cache] = []
   /// The lines with `=>` that commands before this one proved, one book or none. Said before they are decided.
   lines_known: &[CachedLines.Book] = []
-  /// What is wrong, each with the lines of source that it is about ([Excerpts.show]).
+  /// What is wrong, each with the lines of source that it is about ([Excerpts.show]). From the start it has room for a
+  /// few lines more than are in it, which say what failed where there is no memory left for anything ([puts]).
   messages: Lists.List(u8)
+  is_cut: bool             // Whether [cut_off] is among them.
   page: Excerpts.Page      // Where a message is written before it goes behind the others.
   told: Lists.List(Told)   /// The same messages in their parts, for who holds them against something.
   settled: u32             // How many of [told] are put behind [messages].
@@ -280,7 +282,8 @@ export positional fn open(p: &Program, by: &Pages.System) -> bool {
   if not p.kept.open(by = &by, first = first_bytes) { return false }
   p.kept.count_as(u32(Purposes.Purpose.checked))
   p.room.open(&p.kept.source)
-  if not p.page.open(&by) { return false }
+  p.room.reserve(&p.messages, spare_bytes)
+  if p.room.short or not p.page.open(&by) { return false }
   p.types = Types.open(by = &by)
   return u64(p.types) != 0
 }
@@ -311,7 +314,8 @@ export positional fn lend(to: &Program, from: &Program, path: [u8], at: u64, by:
   if not to.kept.open(by = &by, first = first_bytes) { return .no_memory }
   to.kept.count_as(u32(Purposes.Purpose.checked))
   to.room.open(&to.kept.source)
-  if not to.page.open(&by) { return .no_memory }
+  to.room.reserve(&to.messages, spare_bytes)
+  if to.room.short or not to.page.open(&by) { return .no_memory }
   to.types = from.types
   to.is_borrowed = true
   to.lends_files = true
@@ -607,7 +611,10 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
   // not: a function that nobody proved tells nothing, so its module would look right.
   if not Crews.goes_on(crew) { return false }
   settle(&p)
-  return is_read
+  // Whoever stops for another reason than memory complains of that. Where there was too little for a list, nobody has.
+  let is_whole = is_read and not p.room.short
+  if not is_whole and p.complaint == "" { complain(&p, "puckc", "out of memory reading the program") }
+  return is_whole
 }
 
 /// Whether [p] says what [one] does of the same line, as two readings of one source do.
@@ -1767,28 +1774,24 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   }
   if m.stops != 0 {
     let at = tree.span(m.stops_at)
-    place(&p, unit.path, tree.tokens.source, at.start)
-    p.room.push_all(&p.messages, "STOP: Report this puckc bug with the smallest failing program. ")
-    p.room.push_all(&p.messages, t.run(m.stops))
-    p.room.push(&p.messages, '\n')
+    let place = Texts.position(tree.tokens.source, at.start)
+    p.puts(
+      stack([
+        unit.path,
+        ":",
+        Texts.decimal(place.line, stack([u8; Texts.longest_number])),
+        ":",
+        Texts.decimal(place.column, stack([u8; Texts.longest_number])),
+        ": STOP: Report this puckc bug with the smallest failing program. ",
+        t.run(m.stops),
+        "\n"
+      ]),
+      spare_bytes,
+    )
     p.wrong = sat(p.wrong + 1)
     p.room.push(&p.faulty, Faulty(path = unit.path))
   }
   return is_whole
-}
-
-positional fn place(p: &Program, path: [u8], source: [u8], start: u32) {
-  var line: u32 = 1
-  var column: u32 = 1
-  for k in 0..min(start, length(source)) {
-    if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
-  }
-  p.room.push_all(&p.messages, path)
-  p.room.push(&p.messages, ':')
-  p.room.push_number(&p.messages, line)
-  p.room.push(&p.messages, ':')
-  p.room.push_number(&p.messages, column)
-  p.room.push_all(&p.messages, ": ")
 }
 
 positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
@@ -1896,9 +1899,11 @@ export positional fn settle(p: &Program) {
         )
         done[other] = true else { break }
       }
-      p.room.push_all(&p.messages, filled(&p, one, also.used()).shown)
+      p.puts(stack([filled(&p, one, also.used()).shown]), spare_bytes)
     }
   }
+  // A message whose own parts found no room shows less than it says, or nothing.
+  if p.room.short or p.page.room.short { cut(&p) }
   p.told = sorted
   p.settled = sorted.count
 }
@@ -1989,7 +1994,7 @@ positional fn judge(p: &Program) {
   tell_left_out(&p)
   tell_unjudged(&p)
   tell_awaiting(&p)
-  p.room.push_all(&p.messages, p.notes.used())
+  take_said(&p, p.notes.used())
 }
 
 // Notes the functions of the unit [k], whose module is [m], of which the memory check can say nothing since what they
@@ -2091,14 +2096,73 @@ positional fn tell_left_out(p: &Program) {
 /// Whether nothing is wrong in the unit [k], nor in what it names but for the tests and comments there, behind [read].
 export positional fn is_sound(p: &Program, k: u32) -> bool { return p.sound[k] else false }
 
-/// Puts a line `[where]: [what]` behind the messages, which counts as a mistake.
-export positional fn complain(p: &Program, at: [u8], what: [u8]) {
-  p.room.push_all(&p.messages, at)
-  p.room.push_all(&p.messages, ": ")
-  p.room.push_all(&p.messages, what)
-  p.room.push(&p.messages, '\n')
+// What the messages keep free for lines of [complain] where memory ends.
+const spare_bytes: u64 = 1024
+// The last line where there was no room for a message.
+const cut_off: [u8] = "puckc: out of memory, so not all that is wrong is said here\n"
+
+// Puts [parts] behind the messages, all of them or none, where [leaves] bytes are left behind them then. Where there
+// is no memory for that the line [cut_off] stands for them, for which there is always room: nothing that failed is
+// silent.
+positional fn puts(p: &Program, parts: [[u8]], leaves: u64) {
+  let bytes = sum(for one in parts { length(one) })
+  let least = sat(p.messages.count + bytes + leaves)
+  p.room.reserve(&p.messages, least)
+  if length(p.messages.memory) < least {
+    cut(&p)
+    return
+  }
+  for one in parts { let _ = p.messages.push_all(one) }
+}
+
+// Says once behind the messages that some are not there.
+positional fn cut(p: &Program) {
+  if p.is_cut { return }
+  p.is_cut = p.messages.push_all(cut_off)
+}
+
+/// Puts [text], whole lines that were made elsewhere, behind the messages.
+export positional fn take_said(p: &Program, text: [u8]) { p.puts(stack([text]), spare_bytes) }
+
+/// Puts a line `[where]: [what]` behind the messages, which counts as a mistake. It needs no memory for a short one.
+/// Where [what] is empty, since there was none to put it together, it says that.
+export positional fn complain(p: &Program, at: [u8], what: [u8]) { complain_of(&p, at, "", what) }
+
+/// Does what [complain] does, where what is wrong has two parts, so that nobody needs memory to join them.
+export positional fn complain_of(p: &Program, at: [u8], first: [u8], rest: [u8]) {
+  let what: [u8] = if first == "" and rest == "" then "out of memory" else rest
+  p.puts(stack([at, ": ", first, what, "\n"]), length(cut_off))
   p.wrong = sat(p.wrong + 1)
-  if p.complaint == "" { p.complaint = p.room.joined([at, ": ", what]) }
+  if p.complaint != "" { return }
+  p.complaint = p.room.joined([at, ": ", first, what])
+  // Not [rest], which the caller may have in a buffer.
+  if p.complaint == "" { p.complaint = "out of memory" }
+}
+
+// The words of a failure are there without any memory: the line of a complaint, that there was too little where its words
+// could not be put together, and once that a message is missing.
+example {
+  let p = stack(Program)
+  p.kept.over(stack([u8; spare_bytes + 64]))
+  p.room.open(&p.kept.source)
+  p.room.reserve(&p.messages, spare_bytes)
+  not p.room.short
+  take_said(&p, "one\n")
+  p.room.mark_short()
+  complain(&p, "a.puck", "no memory for this module")
+  complain(&p, "b.puck", p.room.joined(["cannot read ", "b"]))
+  complain_of(&p, "puckc", "first. ", "rest")
+  take_said(&p, "two\n")
+  take_said(&p, "three\n")
+  p.messages.used() == """
+      one
+      a.puck: no memory for this module
+      b.puck: out of memory
+      puckc: first. rest
+      puckc: out of memory, so not all that is wrong is said here
+
+      """
+  p.wrong == 3 and p.complaint == "out of memory"
 }
 
 /// Gives back what of the front of the program nobody asks once all its steps are made: the bodies of all modules
