@@ -8,7 +8,7 @@ import Givers
 import Lists
 import Meanings
 import MemoryCalls
-import MemoryFlow
+import MemoryWalk
 import MemoryStates
 import Modules
 import Nosmaller
@@ -321,7 +321,7 @@ export positional fn compare(
   path: [u8],
   todo: [u32],
   found: [Vetting.Found],
-  answers: [MemoryFlow.Answer],
+  answers: [MemoryWalk.Answer],
   by: &Pages.System,
 ) -> bool {
   let arena = stack(Arenas.Arena)

@@ -41,7 +41,7 @@ import Leads
 import Lists
 import Made
 import MemoryComparison
-import MemoryFlow
+import MemoryWalk
 import Maps
 import Modules
 import NameTable
@@ -144,7 +144,7 @@ export struct Program {
   types: ptr               /// The table of types, one for all.
   units: Lists.List(Unit)
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
-  memory_answers: &[MemoryFlow.Unit] = []
+  memory_answers: &[MemoryWalk.Unit] = []
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   finished: u32            // How many readings of a module are done.
   lies: Summaries.Shapes
@@ -687,7 +687,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     p.memory_answers = p.room.zeros(p.shown.count)
     for k in 0..p.shown.count {
       let one = p.shown.get(k) else { return false }
-      p.memory_answers[k] = MemoryFlow.Unit(name = one.name, own = one.own) else { return false }
+      p.memory_answers[k] = MemoryWalk.Unit(name = one.name, own = one.own) else { return false }
     }
   }
   for n in 0..p.order.count {
@@ -696,7 +696,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
       let one = p.shown.get(k) else { return false }
       if let m = &one.module[0] {
         let types = &table(&p)[0] else { return false }
-        if not MemoryFlow.solve(&types, &m, &p.memory_answers, k, &p.room, &by) {
+        if not MemoryWalk.solve(&types, &m, &p.memory_answers, k, &p.room, &by) {
           let _ = Os.warn(text = "memory-comparison-failed\n")
           return false
         }
