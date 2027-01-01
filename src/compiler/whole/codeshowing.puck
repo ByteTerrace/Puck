@@ -327,7 +327,7 @@ positional fn shown(
         }
         CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
       } else {
-        CodeMaps.show(&p, map, &h.program, placed)
+        CodeMaps.show(&p, map, &h.program, placed, upper)
       }
       p.write("\n")
     }

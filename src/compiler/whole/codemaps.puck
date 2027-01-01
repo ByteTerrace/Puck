@@ -7,6 +7,7 @@ raw module CodeMaps
 import Arm64Instructions
 import Arm64Listing
 import Columns
+import Cores
 import Edited
 import Emitted
 import Excerpts
@@ -15,6 +16,7 @@ import Linked
 import Listing
 import Lists
 import Pir
+import Pipelines
 import Sourcing
 import Supplies
 import Targets
@@ -187,13 +189,20 @@ positional fn list(
   p.write(" bytes, with ")
   write_share(&p, a.total, met, 0)
   p.write(" of the samples\n\n   Share    Offset  Instruction\n")
-  instructions(&a.page, map, &s, placed, offsets, counts, a.total, false)
+  instructions(&a.page, map, &s, placed, offsets, counts, a.total, false, none)
 }
 
 /// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
-export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) {
-  p.write("\n            Offset  Instruction\n")
-  instructions(&p, map, &s, placed, [], [], 0, false)
+export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped, upper: bool) {
+  if map.arm64 {
+    p.write("\n            Offset  Instruction\n")
+    instructions(&p, map, &s, placed, [], [], 0, false, none)
+    return
+  }
+  p.write("Lat and uops are per instruction. Line counts cycles through this row from the start of the source line.\n")
+  p.write("One straight run, without callees, repeated turns or jump prediction. A jump starts a new run.\n")
+  p.write("\n  Lat  uops    Line    Offset  Instruction\n")
+  instructions(&p, map, &s, placed, [], [], 0, false, upper)
 }
 
 /// Does so with how often each instruction ran in front of it: [counts] has that for the places [offsets] of the code,
@@ -207,7 +216,32 @@ export positional fn show_ran(
   counts: [u32],
 ) {
   p.write("\n     Ran    Offset  Instruction\n")
-  instructions(&p, map, &s, placed, offsets, counts, 0, true)
+  instructions(&p, map, &s, placed, offsets, counts, 0, true, none)
+}
+
+// Each run starts with ready inputs, at the first dispatch slot. Never add the latencies:
+// independent instructions on the same line can run together.
+struct Run { machine: Pipelines.Machine state: Pipelines.State begins: bool = true lacks: bool = false }
+
+positional fn columns(p: &Excerpts.Page, run: &Run, step: &Instructions.Step, starts: bool) {
+  let m = &run.machine
+  if starts or run.begins {
+    Pipelines.renew(&m)
+    Pipelines.begin(&run.state, 0, false)
+    run.lacks = false
+  }
+  run.begins = step.is_jump() or step.is_last()
+  let timing = Cores.timing(&m.core, &step) else {
+    run.lacks = true
+    p.write("    ?     ?       ?")
+    return
+  }
+  let n = Pipelines.operations(&m.core, &step, timing)
+  Columns.put_right(&p.room, &p.text, p.room.decimal(timing.latency), 5)
+  Columns.put_right(&p.room, &p.text, p.room.decimal(n), 6)
+  if run.lacks { p.write("       ?") return }
+  Pipelines.run(&m, &run.state, &step, timing)
+  Columns.put_right(&p.room, &p.text, p.room.decimal(Pipelines.cycles(&run.state)), 8)
 }
 
 positional fn instructions(
@@ -219,7 +253,10 @@ positional fn instructions(
   counts: [u32],
   total: u64,
   counted: bool,
+  upper: bool?,
 ) {
+  let run = stack(Run)
+  if upper == true { run.machine.core = Cores.high }
   let end = u64(placed.offset) + placed.bytes
   var at = placed.offset
   var next: u64 = 0
@@ -258,13 +295,19 @@ positional fn instructions(
       continue
     }
     let step = Instructions.read(map.code, at) else { return }
+    let before = last
     head(&p, &s, placed, at, &last)
     var own: u64 = 0
     while (offsets[next] else greatest(u32)) < step.next bound greatest(u32) {
       own = (own + (counts[next] else 0))
       next = (next + 1)
     }
-    write_met(&p, total, own, counted)
+    if upper != none {
+      let instruction = stack(step)
+      columns(&p, &run, &instruction, last.line != before.line or last.path != before.path)
+    } else {
+      write_met(&p, total, own, counted)
+    }
     Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))

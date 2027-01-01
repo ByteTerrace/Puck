@@ -874,13 +874,17 @@ positional fn across_for(s: &State, size: u8) -> i64 in 2..=6 {
   return if size == 64 then 6 else if size == 32 and s.stored & 1 == 0 then 3 else 2
 }
 
+/// An indexed store takes one operation more on Zen 4, using a second address unit.
+export positional fn operations(core: &Cores.Core, i: &Instructions.Step, f: Cores.Timing) -> u32 {
+  let indexed = i.memory and i.index != Instructions.no_register and f.uses & (.rm_out | .rm_in) == .rm_out
+  return f.counts + (if indexed then core.parts else 0)
+}
+
 /// Runs one instruction.
 export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores.Timing) {
   let core = &m.core
   let uses = f.uses
-  // A store with an index is one operation more on Zen 4, and so has two of the units for addresses.
-  let is_apart = i.memory and i.index != Instructions.no_register and f.uses & (.rm_out | .rm_in) == .rm_out
-  let counts: u32 = f.counts + (if is_apart then core.parts else 0)
+  let counts = operations(&core, &i, f)
   let is_vector = uses & (.reg_vector | .reg_mask) != .nothing
   let reg = place(i.reg, uses & .reg_vector != .nothing, uses & .reg_mask != .nothing)
   let rm = place(i.rm, uses & .rm_vector != .nothing, uses & .rm_mask != .nothing)
