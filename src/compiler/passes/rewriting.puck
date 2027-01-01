@@ -1470,6 +1470,18 @@ positional fn is_outside(w: &Walker, n: u32, start: u32) -> bool {
   return w.p.is_seen(n) and (n < start or w.p.is_constant(n))
 }
 
+// When a word stays unchanged on one side and the other chooses how far to
+// advance it, a second conditional move makes even the unchanged word wait
+// for both additions. An independent choice does not extend that chain.
+positional fn advances(p: &Pools.Pool, side: u32, word: u32) -> bool {
+  if p.node(side).op != .select { return false }
+  for k in 1..3 {
+    let n = p.bare(p.kid(side, k))
+    if p.node(n).op != .add or p.bare(p.kid(n, 0)) != word { return false }
+  }
+  return true
+}
+
 // What a branch gives for [from] of its first side and [to] of its second one, as nodes in a list. The branch becomes
 // an item where one has to be, or is the item [into], which gives these too then.
 positional fn meet(
@@ -1496,14 +1508,15 @@ positional fn meet(
     let b = p.bare(to[k] else 0)
     if a != b { open += 1 }
   }
-  // Allow five cheap steps to avoid a data-dependent jump for a word. If an arm ends in
-  // another selection, moving both puts both tests on the critical path.
+  // Allow five cheap steps to avoid a data-dependent jump for a word.
   // Two choices may make each turn wait for both results of the last one, so keep their smaller allowance.
-  let only = p.type(p.bare(from[0] else 0))
+  let left = p.bare(from[0] else 0)
+  let right = p.bare(to[0] else 0)
+  let only = p.type(left)
   let one_word = open == 1
       and length(from) == 1
-      and p.node(p.bare(from[0] else 0)).op != .select
-      and p.node(p.bare(to[0] else 0)).op != .select
+      and not advances(&p, left, right)
+      and not advances(&p, right, left)
       and only.lanes == 1
       and only.kind.is_integer()
       and only.kind.bytes() <= 8

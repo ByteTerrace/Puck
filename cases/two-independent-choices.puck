@@ -1,0 +1,16 @@
+// Both alternatives depend on x. Neither needs the result of testing y.
+// puckc ask SeparateTests.pick --code prints 2 times "cmov"
+module SeparateTests
+
+fn adjust(x: u32) -> u32 {
+  let v = wrap(x + 4)
+  return if v > 100 then wrap(v + 4) else v
+}
+
+export fn pick(x: u32, y: u32) -> u32 { return if y > 100 then adjust(x = x) else y }
+
+example {
+  pick(x = 0, y = 100) == 100
+  pick(x = 96, y = 101) == 100
+  pick(x = 97, y = 101) == 105
+}
