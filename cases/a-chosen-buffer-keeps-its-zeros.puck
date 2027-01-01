@@ -1,4 +1,5 @@
 // puckc check --passes
+// puckc proofs --passes prints "Chosen.twice_last proved for every input"
 // puckc ask Chosen.twice_last --steps prints "store {..} + 1"
 // Either buffer can be read. One still gets its missing byte cleared on its own.
 module Chosen

@@ -1,0 +1,4 @@
+// puckc proofs --passes fails "OpenProof.first refused"
+module OpenProof
+
+fn first(row: &[u8; 2]) -> u8 { return wrap(row[0] * 2) }

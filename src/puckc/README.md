@@ -834,6 +834,27 @@ every world as that, and so do `run --platform web` and, for browsers with wide 
 as machine code and what passed as WebAssembly is cached apart, so a change of
 one back end tries only that.
 
+Use `puckc proofs --passes <path>...` to compare each plain function that gets steps in the named sources,
+including versions made for callers. A function that needs a type or a block from a caller has no steps by itself.
+Use `--program puckc` to supply the compiler's imports when asking about `src/compiler src/puckc`.
+Each function stays a root through the rewrites, optimization and final branch pass. The comparison ends at PIR,
+before changing the calling convention or choosing machine instructions.
+
+For a body that names no other code or data, equal steps, operands, values and contracts suffice.
+Otherwise the two walks share input bits. A claim in the original code restricts the inputs where its path runs.
+The second walk has to establish each of its claims and give the same results. Every byte of a local stack buffer
+that the passes leave uncleared may have any value until a store reaches it. A difference prints a call to try
+in the module. For instance, asking about `cases/a-chosen-buffer-keeps-its-zeros.puck` checks both choices even
+without its property.
+
+Each comparison has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
+1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
+truth values, direct calls, bounded loops, branches and local buffers with constant byte offsets. An operation
+outside the model, such as reading through a pointer parameter, leaves the function open. A limit, an open function,
+a difference or no functions makes the command fail. `--out <folder>` writes the question of each proved function
+as DIMACS (`.cnf`) and its LRAT proof (`.lrat`). The file's comments describe the inputs and assumptions.
+An outside checker can verify the clauses and proof. It still trusts the translation to gates.
+
 `check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
 with the calls that they put into others, for both targets. It is for changes of the passes: a claim that a jump rests on
 and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.

@@ -882,6 +882,7 @@ export const verb_mcp: [u8] = "mcp"
 export const verb_language: [u8] = "language"
 export const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
+export const verb_proofs: [u8] = "proofs"
 export const verb_loops: [u8] = "loops"
 export const verb_emulate: [u8] = "emulate"
 
@@ -890,12 +891,12 @@ export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
   verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops
+  verb_measure, verb_loops, verb_proofs
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
 export positional fn is_compiler(name: [u8]) -> bool {
-  return name == verb_states or name == verb_seed or name == verb_land or name == verb_emulate
+  return name == verb_proofs or name == verb_states or name == verb_seed or name == verb_land or name == verb_emulate
 }
 
 /// Whether [name] names a command.
@@ -1154,6 +1155,21 @@ export positional fn with_command(
       ],
       rules = [wants(opt_disk, opt_netboot), wants(opt_secure, opt_netboot), wants(opt_out, opt_netboot)],
       forwards = true,
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_proofs {
+    let command = stack(CommandLines.Command(
+      name = verb_proofs,
+      operands = "<path>...",
+      summary = "Prove that the passes preserve results for every input.",
+      details = "Use --passes. An open proof or a counterexample fails the command. With --out, write DIMACS and LRAT files.",
+      least = 1,
+      options = [
+        CommandLines.Option(name = "--passes", says = "Compare each function before and after the passes."),
+        opt_out,
+        opt_program
+      ],
     ))
     return does(command = command, shared = shared)
   }
@@ -1817,6 +1833,7 @@ example {
   accepts("change", ["A.x", "()"])
   accepts("move", ["A.x", "B"])
   accepts("edit", []) and accepts("edit", ["a", "--edits", "b", "--and", "c"])
+  accepts("proofs", ["a", "--passes", "--out", "proofs"]) and not accepts("proofs", [])
   accepts("mutate", ["a", "--only", "pick", "--all"]) and not accepts("mutate", [])
   nearest_verb("muttae") == "mutate"
   accepts("seed", [])

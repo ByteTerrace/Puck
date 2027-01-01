@@ -1,0 +1,143 @@
+/// Checks the steps retained by the same pass pipeline that check interprets.
+module Proving
+import Arenas
+import Assembling
+import BitProofs
+import Checkouts
+import CommandLine
+import CommandLines
+import Commands
+import Evaluator
+import Examining
+import Kinds
+import LineBooks
+import Lists
+import Making
+import Merged
+import Modules
+import PassProofs
+import Pir
+import Polishing
+import Shell
+import Sourcing
+import Supplies
+import Types
+import Systems
+
+export positional fn proofs(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
+  if let word = CommandLines.value(&typed, CommandLine.opt_program) {
+    let beside = stack(Lists.List(Shell.Path))
+    if let why = Systems.put_program(&m, Checkouts.home(&m), word, &beside) {
+      return Checkouts.refuse(first = why, second = "", third = "")
+    }
+    let first = sources.count
+    if not Assembling.gather(&m, beside.used(), &sources) { return CommandLine.failed }
+    for k in first..max(first, sources.count) { if let one = &sources.used()[k] { one.is_asked = false } }
+  }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  h.program.lines_known = LineBooks.of(&m)
+  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  let folder = CommandLines.value(&typed, CommandLine.opt_out) else ""
+  let ok = passes(&m, &h, folder)
+  if not ok and (h.program.wrong != 0 or not h.is_polished) { Shell.say(h.program.messages.used()) }
+  Making.close(&h)
+  return if ok then CommandLine.success else CommandLine.failed
+}
+
+struct Root { name: [u8] local: [u8] symbol: u32 positional: bool }
+
+positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
+  let crew = Commands.deep_crew(&m)
+  let order = Making.Order(is_library = true, crew = crew, all_functions = true, lines = true)
+  if not Making.steps(&h, order) or not Making.lines_hold(&h, crew) { return false }
+  let roots = stack(Lists.List(Root))
+  let names = stack(Lists.List([u8]))
+  let types = &Sourcing.table(&h.program)[0] else { return false }
+  for version in h.versions.all.used() {
+    let unit = h.program.units.get(version.home) else { return false }
+    if not unit.is_asked { continue }
+    let shown = h.program.shown.get(version.home) else { return false }
+    let of = &shown.module[0] else { return false }
+    let f = of.functions.get(version.function) else { return false }
+    if f.role != .plain { continue }
+    let name = Pir.text(of = &h.steps, symbol = version.symbol)
+    let local = types.run(f.name)
+    let qualified = h.room.joined([types.run(unit.name), ".", local])
+    h.room.push(
+      &roots,
+      Root(name = qualified, local = local, symbol = version.symbol, positional = f.marks & .positional != .none),
+    )
+    h.room.push(&names, name)
+  }
+  if roots.count == 0 { Shell.say("No functions to prove.\n") return false }
+  // polish takes its own rows. Keep the original module and index each by symbol only once.
+  let before = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
+  if h.room.short or not Making.polish(&h, names.used(), crew) or not Making.finish_branches(&h) { return false }
+  Shell.warn(Polishing.untaken_words(&h.room, h.untaken))
+  let after = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
+  let desk = BitProofs.desk_for(&h.room)
+  let arena = stack(Arenas.Arena)
+  if h.room.short or not arena.open(by = &m.system, first = 1 << 20) { Shell.say("Out of memory.\n") return false }
+  var proved: u32 = 0
+  for k in 0..roots.count {
+    let root = roots.get(k) else { break }
+    arena.reset(to = 0)
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let name = if folder == "" then "" else room.joined(["function-", room.decimal(k + 1)])
+    let answer = PassProofs.compare(&before, &after, root.symbol, &room, desk, name)
+    Shell.say(root.name)
+    if room.short {
+      Shell.say(" refused, out of memory\n")
+    } else if answer.why != "" {
+      Shell.say(" refused, ")
+      Shell.say(answer.why)
+      Shell.say("\n")
+    } else if answer.differs {
+      Shell.say(" differs for ")
+      show_input(&before.code, before.rows, root, answer.input, &room)
+    } else {
+      var written = true
+      for file in answer.files {
+        let path = room.joined([folder, "/", file.name])
+        if room.short or not m.write(path, file.text, false) {
+          let _ = Checkouts.cannot(&m, "write", path)
+          written = false
+          break
+        }
+      }
+      if not written { continue }
+      Shell.say(" proved for every input")
+      if name != "" { Shell.say(" in ") Shell.say(name) }
+      Shell.say("\n")
+      proved += 1
+    }
+  }
+  arena.close()
+  Shell.say(m.room.joined([m.room.decimal(proved), " of ", m.room.decimal(roots.count), " functions proved.\n"]))
+  return proved == roots.count and h.untaken == "" and not m.room.short
+}
+
+positional fn show_input(code: &Pir.Module, rows: [u32], root: Root, input: [u256], room: &Supplies.Supply) {
+  let f = code.functions.get(i64(rows[root.symbol] else 0) - 1) else { return }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &code, function = f, to = &body) { return }
+  Shell.say(root.local)
+  Shell.say("(")
+  for k in 0..length(input) {
+    let v = body.values[k] else { return }
+    if k != 0 { Shell.say(", ") }
+    if not root.positional { Shell.say(v.name.view(body.names) else "") Shell.say(" = ") }
+    if v.type.kind == .bool {
+      Shell.say(if input[k] == 0 then "false" else "true")
+    } else {
+      Shell.say(room.decimal(Evaluator.number(v.type.kind, wrap(u128(input[k])))))
+    }
+  }
+  Shell.say(")\n")
+}
