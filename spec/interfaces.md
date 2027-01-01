@@ -166,6 +166,7 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the wave; not the other two |
 | `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
+| `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | `has_mouse` of the window |
 | colors | custom properties with `light-dark()` | the theme |
 
 All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.

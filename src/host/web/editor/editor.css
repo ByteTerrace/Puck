@@ -186,7 +186,7 @@ hr {
   font-size: 1rem;
   line-height: 1.5;
 
-  @container (width >= 48rem) {
+  @media (pointer: fine) {
     font-size: 0.875rem;
   }
 }
@@ -370,7 +370,7 @@ hr {
   padding: 0.25rem;
   background-color: var(--_page);
 
-  @container (width >= 48rem) {
+  @media (pointer: fine) {
     display: none;
   }
 }
@@ -409,7 +409,7 @@ hr {
   font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
   font-size: 1rem;
 
-  @container (width >= 48rem) {
+  @media (pointer: fine) {
     font-size: 0.8125rem;
   }
 }

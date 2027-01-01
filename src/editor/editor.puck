@@ -85,8 +85,7 @@ export const styles: [Styles.Style; Class] = [
     padding = Styles.all(.rem(0.375)),
     background = .page,
   ),
-  // On a narrow screen the letters are as large as elsewhere, since a phone enlarges the page for a field with smaller
-  // ones.
+  // For fingers the letters are as large as elsewhere, since a phone enlarges the page for a field with smaller ones.
   scroller = Styles.Style(
     grows = 1,
     height = .px(0),
@@ -94,7 +93,7 @@ export const styles: [Styles.Style; Class] = [
     size = code_size,
     line = 1.5,
     face = .code,
-    wide = Styles.Change(from = .rem(48), size = .rem(0.875)),
+    wide = Styles.Change(with_mouse = true, size = .rem(0.875)),
   ),
   sheet = Styles.Style(flow = .layers, least_width = .percent(100), least_height = .percent(100)),
   area = Styles.Style(line = 1.5, face = .code, blanks = .whole, is_overlaid = true),
@@ -153,7 +152,7 @@ export const styles: [Styles.Style; Class] = [
     is_rigid = true,
     padding = Styles.all(.rem(0.25)),
     background = .page,
-    wide = Styles.Change(from = .rem(48), flow = .gone),
+    wide = Styles.Change(with_mouse = true, flow = .gone),
   ),
   button = Styles.Style(
     is_rigid = true,
@@ -177,7 +176,7 @@ export const styles: [Styles.Style; Class] = [
     border = .line,
     border_width = 1,
     round = .px(4),
-    wide = Styles.Change(from = .rem(48), size = small_size),
+    wide = Styles.Change(with_mouse = true, size = small_size),
   ),
   news = Styles.Style(grows = 1, width = .rem(8), overflow = .cut, blanks = .whole, color = .quiet),
   dialog = Styles.Style(
@@ -1077,7 +1076,7 @@ positional fn fold(model: &Model, line: u32) {
   var best = EditorFolds.Fold(first = 0, last = greatest(u32))
   for k in 0..model.desk.foldable_count {
     let it = model.desk.foldable[k]
-    if it.first > sat(line + 1) or it.last < line { continue }
+    if it.first > sat(line + 1) or it.last < line or it.last < it.first { continue }
     if it.last - i64(it.first) < best.last - i64(best.first) { best = it }
   }
   if best.first == 0 or best.last >= one.text.line_count() { return }

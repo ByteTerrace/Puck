@@ -25,6 +25,7 @@ const long_word: u32 = 20
 export struct Window {
   wide: i32 in 1..=16384 = 1280      /// In CSS pixels.
   high: i32 in 1..=16384 = 720
+  has_mouse: bool = true             /// Or what else points as exactly.
 }
 
 /// The baked fonts used to measure and draw text. When [bold_font] is supplied, parts with weight >= 600 use [bold] and
@@ -204,7 +205,7 @@ positional fn edge(of: Styles.Length, window: Window) -> i32 { return steps_of(o
 positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -> Styles.Style {
   let c = change else { return s }
   let least = steps_of(c.from, window) else 0
-  if i64(window.wide) * Placements.step < least { return s }
+  if i64(window.wide) * Placements.step < least or (c.with_mouse and not window.has_mouse) { return s }
   var to = s
   to.flow = c.flow else s.flow
   to.columns = c.columns else s.columns

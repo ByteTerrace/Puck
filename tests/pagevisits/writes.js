@@ -2,7 +2,9 @@
 // that a browser that no program drives can be held against it too ([editor.mjs] says how each is done).
 //
 // [writes] takes a `<puck-editor>` beside which a language server runs, the folder of a file that it may open there, and
-// returns what it held: `{ what, is_so, got }` for each step. It changes nothing but that file.
+// returns what it held: `{ what, is_so, got }` for each step. It changes nothing but that file. The text has 18 lines, and
+// the editor has to be high enough to show them, with its field to find: the marks beside a line are there only near
+// what is in sight.
 
 const text = `module Trial
 
@@ -24,22 +26,36 @@ positional fn other() -> u64 {
 }
 `;
 
-export async function writes(editor, { path = '/worlds/trial/trial.puck', most = 20000, tell = () => {} } = {}) {
-  const root = editor.shadowRoot, all = [], said = [];
+export async function writes(editor, { most = 20000, tell = () => {}, ...more } = {}) {
+  // What was held before a step that could not go on says most of why, so it is kept.
+  const all = [], hold = one => { all.push(one); tell(one); };
+  try { await steps(editor, hold, { most, ...more }); } catch (error) {
+    hold({ what: 'the steps came to their end', is_so: false, got: String(error?.stack ?? error) });
+  }
+  return all;
+}
+
+// How many lines of the text [editor] shows, and the room that it has for that.
+export function sight(editor) {
+  const box = editor.shadowRoot.querySelector('.scroller'), high = parseFloat(getComputedStyle(box).lineHeight);
+  return { lines: Math.floor(box.clientHeight / high), box: box.clientHeight, editor: editor.clientHeight, window: innerHeight };
+}
+
+async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) {
+  const root = editor.shadowRoot, said = [];
   const one = selector => root.querySelector(selector), every = selector => [...root.querySelectorAll(selector)];
   const sleep = time => new Promise(done => setTimeout(done, time));
   const area = () => one('textarea'), now = () => area().value, chosen = () => now().slice(area().selectionStart, area().selectionEnd);
   const news = () => one('.news').textContent;
   const holds = (what, got, wanted) => {
     const is_so = typeof wanted === 'function' ? Boolean(wanted(got)) : JSON.stringify(got) === JSON.stringify(wanted);
-    all.push({ what, is_so, got: is_so ? undefined : got });
-    tell(all.at(-1));
+    hold({ what, is_so, got: is_so ? undefined : got });
     return is_so;
   };
   // Waits until [look] finds something, and holds that it did.
   const comes = async (what, look) => {
     for (const end = performance.now() + most; performance.now() < end; await sleep(10)) if (look()) return holds(what, true, true);
-    return holds(what, { news: news(), text: now().slice(0, 400) }, () => false);
+    return holds(what, { news: news(), sight: sight(editor), text: now().slice(0, 400) }, () => false);
   };
   const key = (name, held = {}, at = area()) =>
     !at.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, composed: true, cancelable: true, ...held }));
@@ -71,6 +87,7 @@ export async function writes(editor, { path = '/worlds/trial/trial.puck', most =
   for (const name of ['edited', 'saved', 'shows', 'wants']) editor.addEventListener(name, event => said.push({ name, ...event.detail }));
   editor.tell('show', path, text, false);
   await comes('a file that the page shows is there', () => area() && now() === text);
+  holds('there is room for the steps', sight(editor), ({ lines }) => lines >= text.split('\n').length);
   await choose(0);
   await comes('the language server answers, and both tests have their mark', () => every('.run').length === 2);
   await comes('the names have the colors of what they are', () => every('.parameter').length > 0);
@@ -160,7 +177,8 @@ export async function writes(editor, { path = '/worlds/trial/trial.puck', most =
   holds('Escape closes the field', one('.bar'), null);
 
   // ---- Folding
-  await sleep(600);
+  // The marks go along with an edit as well as they can, until the server says where they are.
+  await comes('what can be folded has its mark', () => one('.fold')?.getAttribute('aria-label') === 'Fold line 4');
   press(one('.fold'));
   holds('a fold hides its lines', [now().includes('return u64'), every('.dots').length], [false, 1]);
   await choose(now().indexOf('example'));
@@ -208,7 +226,6 @@ export async function writes(editor, { path = '/worlds/trial/trial.puck', most =
   await sleep(50);
   holds('what an input method writes is there once', now(), 'に' + text);
   undo('and is undone');
-  return all;
 }
 
 // How long the editor takes for what somebody does in the text [long], in milliseconds: until the program has changed the

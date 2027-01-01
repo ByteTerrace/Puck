@@ -225,6 +225,7 @@ export positional fn put(desk: &Desk, n: u32, start: u32, end: u32, with: [u8], 
   if (one.text.count - (end - start)) + length(with) > EditorTexts.most_bytes { return false }
   let first = one.text.line_at(start)
   let last = one.text.line_at(end)
+  let is_whole = one.text.line(last).from == end
   let used = desk.changes_used
   desk.note_change(n, start, end, with)
   let change = one.text.edit(start = start, end = end, with = with, by = by) else {
@@ -232,7 +233,8 @@ export positional fn put(desk: &Desk, n: u32, start: u32, end: u32, with: [u8], 
     sat(desk.change_count -= 1)
     return false
   }
-  desk.carry(n, change, first, last)
+  let now = sat(one.text.line_at(change.now_end) - first) + 1
+  desk.carry_lines(n, change, first, last, now, is_whole)
   return true
 }
 
@@ -243,8 +245,9 @@ export positional fn undo(desk: &Desk) -> bool {
   return desk.documents[n].text.undo((change, with) {
     let first = desk.documents[n].text.line_at(change.start)
     let last = desk.documents[n].text.line_at(change.end)
+    let is_whole = desk.documents[n].text.line(last).from == change.end
     desk.note_change(n, change.start, change.end, with)
-    desk.carry_lines(n, change, first, last, count_lines(with))
+    desk.carry_lines(n, change, first, last, count_lines(with), is_whole)
   })
 }
 
@@ -255,19 +258,16 @@ export positional fn redo(desk: &Desk) -> bool {
   return desk.documents[n].text.redo((change, with) {
     let first = desk.documents[n].text.line_at(change.start)
     let last = desk.documents[n].text.line_at(change.end)
+    let is_whole = desk.documents[n].text.line(last).from == change.end
     desk.note_change(n, change.start, change.end, with)
-    desk.carry_lines(n, change, first, last, count_lines(with))
+    desk.carry_lines(n, change, first, last, count_lines(with), is_whole)
   })
 }
 
 positional fn count_lines(text: [u8]) -> u32 { return sat(u32(count(for c in text where c == '\n')) + 1) }
 
-positional fn carry(desk: &Desk, n: u32 in 0..most_documents, change: EditorTexts.Change, first: u32, last: u32) {
-  let now = sat(desk.documents[n].text.line_at(change.now_end) - first) + 1
-  desk.carry_lines(n, change, first, last, now)
-}
-
 // Moves all that is marked in the text [n] with an edit of its lines from [first] to [last], which are [now] lines since.
+// With [is_whole] the edit ends where the last line begins, so that line stays as it was.
 positional fn carry_lines(
   desk: &Desk,
   n: u32 in 0..most_documents,
@@ -275,6 +275,7 @@ positional fn carry_lines(
   first: u32,
   last: u32,
   now: u32,
+  is_whole: bool,
 ) {
   let one = &desk.documents[n]
   one.folds.move(first, last, now)
@@ -298,12 +299,9 @@ positional fn carry_lines(
     // What was tried is another text now.
     if change.start <= was.from + was.bytes and change.end >= was.from { desk.blocks[k].trial = .unknown }
   }
-  for k in 0..desk.foldable_count {
-    let it = desk.foldable[k]
-    let by = i64(now) - last + first - 1
-    if it.first > last { desk.foldable[k].first = sat(u32(it.first + by)) }
-    if it.last >= last { desk.foldable[k].last = sat(u32(it.last + by)) }
-  }
+  let by = i64(now) - last + first - 1
+  let from = if is_whole then last else sat(last + 1)
+  for k in 0..desk.foldable_count { desk.foldable[k] = desk.foldable[k].with_lines(from, by) }
   desk.same_count = 0
   var left: u32 in 0..=16 = 0
   for k in 0..desk.closer_count {

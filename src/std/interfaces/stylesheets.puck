@@ -563,26 +563,33 @@ positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool
 
 positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, is_part: bool) {
   let c = change else { return }
-  w.write(if is_part then "\n  @container (width >= " else "\n  @media (width >= ")
-  length_of(&w, c.from)
-  w.write(") {\n")
-  if let flow = c.flow { flow_of(&w, 2, flow, s.flow) }
-  if let columns = c.columns { says(&w, 2, "grid-template-columns", () { tracks(&w, columns) }) }
+  // A condition on the mouse alone needs no width. With both, the one stands in the other.
+  let has_width = c.from != .px(0) or not c.with_mouse
+  let deep: u32 = if has_width and c.with_mouse then 3 else 2
+  w.write("\n")
+  if has_width {
+    w.write(if is_part then "  @container (width >= " else "  @media (width >= ")
+    length_of(&w, c.from)
+    w.write(") {\n")
+  }
+  if c.with_mouse { w.write(if has_width then "    @media (pointer: fine) {\n" else "  @media (pointer: fine) {\n") }
+  if let flow = c.flow { flow_of(&w, deep, flow, s.flow) }
+  if let columns = c.columns { says(&w, deep, "grid-template-columns", () { tracks(&w, columns) }) }
   if let spread = c.spread {
-    says_text(&w, 2, "justify-content", if spread == .start then "normal" else spread_name(spread))
+    says_text(&w, deep, "justify-content", if spread == .start then "normal" else spread_name(spread))
   }
   // In layers the alignment applies to both axes.
   let is_layers = (c.flow else s.flow) == .layers
   if c.align != none or (is_layers and s.flow != .layers and s.align != .stretch) {
-    says_text(&w, 2, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
+    says_text(&w, deep, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
   }
-  if let gap = c.gap { says(&w, 2, "gap", () { length_of(&w, gap) }) }
-  if let n = c.columns_wide { says(&w, 2, "grid-column", () { w.write("span ") w.write_number(n) }) }
-  if let width = c.width { says(&w, 2, "width", () { length_of(&w, width) }) }
-  if let height = c.height { says(&w, 2, "height", () { length_of(&w, height) }) }
-  if let padding = c.padding { edges(&w, 2, padding) }
-  if let size = c.size { says(&w, 2, "font-size", () { length_of(&w, size) }) }
-  w.write("  }\n")
+  if let gap = c.gap { says(&w, deep, "gap", () { length_of(&w, gap) }) }
+  if let n = c.columns_wide { says(&w, deep, "grid-column", () { w.write("span ") w.write_number(n) }) }
+  if let width = c.width { says(&w, deep, "width", () { length_of(&w, width) }) }
+  if let height = c.height { says(&w, deep, "height", () { length_of(&w, height) }) }
+  if let padding = c.padding { edges(&w, deep, padding) }
+  if let size = c.size { says(&w, deep, "font-size", () { length_of(&w, size) }) }
+  w.write(if deep == 3 then "    }\n  }\n" else "  }\n")
 }
 
 example {
@@ -596,6 +603,17 @@ example {
   w.used = 0
   change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false)
   Texts.find(text = w.shortened(), part = "    place-items: center;\n") != none
+}
+
+// The change of somebody with a mouse, at any width and from some width on.
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  let style = Styles.Style()
+  change(&w, style, Styles.Change(with_mouse = true, flow = .gone), true)
+  w.shortened() == "\n  @media (pointer: fine) {\n    display: none;\n  }\n"
+  w.used = 0
+  change(&w, style, Styles.Change(from = .rem(9), with_mouse = true, flow = .gone), true)
+  w.shortened() == "\n  @container (width >= 9rem) {\n    @media (pointer: fine) {\n      display: none;\n    }\n  }\n"
 }
 
 // A complete sheet, as written to the file.

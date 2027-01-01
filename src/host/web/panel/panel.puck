@@ -74,7 +74,8 @@ export const styles: [Styles.Style; Class] = [
   ),
   frames = Styles.Style(grows = 1, lean = .end, blanks = .whole),
   source = Styles.Style(grows = 1, height = .px(0), border = .line, border_width = 1),
-  foot = Styles.Style(flow = .column, is_rigid = true, height = .rem(13)),
+  // In a low window it leaves most of the room to the sources.
+  foot = Styles.Style(flow = .column, is_rigid = true, height = .window(28), most_height = .rem(13)),
   over = Styles.Style(flow = .column, own = .stretch, own_down = .end, most_height = .percent(40), background = .page),
   log = Styles.Style(grows = 1, height = .px(0), padding = pad, overflow = .scrolled, blanks = .kept),
   own = Styles.Style(color = .accent),

@@ -32,7 +32,13 @@ const large = readFileSync(new URL('../../src/compiler/checks/lifetimes.puck', i
 
 try {
   await connect();
-  await begin();
+  // The window that Chrome opens by itself shows a few lines only.
+  const window_of = async (width, height, mobile = false) => {
+    await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 3 : 1, mobile });
+    await command('Emulation.setTouchEmulationEnabled', mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+    await begin();
+  };
+  await window_of(1280, 900);
   for (const one of await among('return await writes(editor)')) holds(one.what, one.is_so, one.got);
 
   // What the system writes into the field, as a key and as an input method do.
@@ -51,8 +57,7 @@ try {
 
   // The picture under the letters, and how long a large text takes, as on a desk and on a phone.
   for (const [name, width, height, mobile] of [['a desk', 1280, 900, false], ['a phone', 390, 844, true]]) {
-    await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 3 : 1, mobile });
-    await begin();
+    await window_of(width, height, mobile);
     const pace = await among(`return await paces(editor, ${JSON.stringify(large)})`);
     for (const [what, { own, drawn }] of Object.entries(pace).filter(([, one]) => one.own)) {
       console.log(`      ${name}, ${pace.lines} lines, ${what}: ${own.map(n => n.toFixed(1)).join(' to ')} ms, drawn after ${drawn.map(n => n.toFixed(1)).join(' to ')} ms`);
@@ -64,6 +69,12 @@ try {
     const row = await look(`${inside('.touch')}.getBoundingClientRect().height`);
     holds(`${name}: the buttons for touch are ${mobile ? 'there' : 'not there'}`, mobile === row > 0, row);
   }
+
+  // In a low window too, most of what the editor has is text.
+  await window_of(800, 460);
+  await among(`editor.tell('show', '/worlds/trial/low.puck', 'module Low\\n'.repeat(60), false); await new Promise(done => setTimeout(done, 100));`);
+  const low = await among('return sight(editor)');
+  holds('a low window shows some lines', low.lines >= 6, low);
 } catch (error) {
   holds(`the visit came to its end`, false, String(error));
 } finally {

@@ -189,7 +189,10 @@ export positional fn sides(along: Length, across: Length) -> Edges {
 /// What changes where the interface is at least [from] wide. For a component this is its own width, not that of the
 /// window, so it fits any page that contains it.
 export struct Change {
-  from: Length
+  from: Length = .px(0)
+  /// Whether it also takes a mouse, or what else points as exactly. A narrow interface can have one, and a wide one
+  /// fingers.
+  with_mouse: bool = false
   flow: Flow? = none
   columns: Columns? = none
   gap: Length? = none
@@ -260,7 +263,7 @@ export struct Style {
   chosen: Look? = none                    /// Checked, open, pressed, or the current page.
   disabled: Look? = none
   motion: Motion = .none
-  // What changes with the width of the interface.
+  // What changes with the width of the interface, and for somebody with a mouse.
   wide: Change? = none
   wider: Change? = none
 }

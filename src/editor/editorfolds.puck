@@ -88,6 +88,26 @@ export positional fn move(folds: &Folds, first: u32, last: u32, now: u32) {
   folds.count = n
 }
 
+/// Returns what can be folded after an edit before the line [from], since which that line stands [by] lines further on.
+/// It goes by the line before the fold and the one behind it, which stay where others come and go between them.
+export positional fn with_lines(one: Fold, from: u32, by: i64) -> Fold {
+  return Fold(
+    first = if one.first > from then sat(u32(one.first + by)) else one.first,
+    last = if sat(one.last + 1) >= from then sat(u32(one.last + by)) else one.last,
+  )
+}
+
+// A line that goes up over the head of a fold and comes back: one is written and one is taken away, each way.
+example {
+  let fold = Fold(first = 4, last = 4)
+  let up = fold.with_lines(3, 1).with_lines(6, -1)
+  up == Fold(first = 5, last = 4)
+  up.with_lines(5, 1).with_lines(4, -1) == fold
+  // A line written inside makes it longer, and one behind it changes nothing.
+  fold.with_lines(5, 1) == Fold(first = 4, last = 5)
+  fold.with_lines(6, 1) == fold
+}
+
 /// Returns how many lines of a text with [lines] lines are visible.
 export positional fn rows(folds: Folds, lines: u32) -> u32 { return sat(folds.row_of(sat(lines - 1)) + 1) }
 
