@@ -53,6 +53,8 @@
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
+/// - Whether `check --each` names a file of a case that it cannot read, and does not say that the commands of the case
+///   change the program: the copy that they edit, what they should make of it, and the program that ran before.
 /// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
 ///   asked with `icacls` or `stat`.
 /// - Whether the code of a long constant is given back once it has run, and what it was read in before the next one is
@@ -162,6 +164,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_compared(&r)
   try_files(&r)
   try_ended(&r)
+  try_unread(&r)
   try_rights(&r)
   try_answered(&r)
   try_seven(&r)
@@ -3295,6 +3298,53 @@ positional fn try_ended(r: &Run) {
   hold(&r, "it says that `puckc` stopped there", is_told, text)
   let is_rest = Texts.find(text = text, part = "1 of 3 programs say or do otherwise.") != none
   hold(&r, "it checks the others all the same", is_rest, text)
+}
+
+// A command that gives the module another name gives the copy of its file another one too, so nothing is left to read at
+// the place of the copy.
+const leaves: [u8] = """
+// puckc rename Leaves Found
+module Leaves
+fn one() -> u32 { return 1 }
+example { one() == 1 }
+
+"""
+
+// A command that changes the program, where a folder lies at the place of what it should make.
+const changes: [u8] = """
+// puckc rename Changes.one single
+module Changes
+fn one() -> u32 { return 1 }
+example { one() == 1 }
+
+"""
+
+// A folder lies at the place of the program that ran before.
+const follows_one: [u8] = """
+module Behind
+fn one() -> u32 { return 1 }
+example { one() == 1 }
+
+"""
+
+// Holds that a check of the file [name] fails since it cannot read [unread], and blames no command for it.
+positional fn names_unread(r: &Run, what: [u8], name: [u8], unread: [u8]) {
+  let one = said_of(&r, stack(["check", "--each", path(&r, name)]))
+  let at = Texts.find(text = one.text, part = "cannot read `") else length(one.text)
+  let line = one.text[at..]
+  let is_named = Texts.find(text = line[0..Texts.end_of_part(line, '\n')], part = unread) != none
+  hold(&r, what, one.code == 1 and is_named and not has(one.text, "the commands change the program"), one.text)
+}
+
+positional fn try_unread(r: &Run) {
+  write(&r, "unread/leaves.puck", leaves)
+  names_unread(&r, "a copy that is gone is named", "unread/leaves.puck", "/edited/leaves.puck`")
+  write(&r, "unread/changes.puck", changes)
+  write(&r, "unread/changes.after.puck/note.txt", "")
+  names_unread(&r, "an `after` that cannot be read is named", "unread/changes.puck", "changes.after.puck`")
+  write(&r, "unread/behind.puck", follows_one)
+  write(&r, "unread/behind.before.puck/note.txt", "")
+  names_unread(&r, "a `before` that cannot be read is named", "unread/behind.puck", "behind.before.puck`")
 }
 
 program CheckTrials { entry CheckTrials }
