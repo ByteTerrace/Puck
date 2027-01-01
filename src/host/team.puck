@@ -18,8 +18,11 @@ const last_core = 254
 // How often a helper looks at the word between two looks at the clock, and how many loops in a row have to be near.
 const turns_each_look = 16
 const near_in_a_row = 2
-// How often [drain] only rests before it gives up the processor.
-const turns_before_sleep = 2000
+
+// How long [drain] only rests before it gives up the processor, counted from its first look at the clock. By the clock
+// and not by a count, as `pause` is `yield` on ARM64, which takes almost no time: a count would be over at once there.
+const drain_patience: Durations.Duration = Durations.microseconds(50)
+
 // Added to an atomic `u32`, it takes one off.
 const minus_one: u32 = 0xFFFFFFFF
 
@@ -304,13 +307,22 @@ export unsafe fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
 // Waits until the count of helpers in [word] is 0. With [hurries] it stops the ranges behind a step that ended the loop.
 positional unsafe fn drain(word: ptr, hurries: bool) {
   var turns: u32 = 0
+  // When it first looked at the clock, which a short wait never does.
+  var began: Timers.Reading? = none
+  var is_patient = true
   var until: Timers.Reading? = none
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
-    sat(turns += 1)
+    wrap(turns += 1)
+    if is_patient and turns % turns_each_look == 0 {
+      let now = Os.timer()
+      let from = began else now
+      began = from
+      is_patient = not now.has_passed(from, drain_patience)
+    }
     // Where threads take turns, another one computes while this one waits for the helpers.
     Os.give_turn()
-    if turns < turns_before_sleep { rest() } else { Os.sleep_ms(milliseconds = 0) }
+    if is_patient { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
 }
 
