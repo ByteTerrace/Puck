@@ -407,7 +407,7 @@ export fn lay(
     let part = ui.parts[i]
     if part.placed != .at and part.placed != .above { continue }
     let box: i32x2 in 0..=Placements.farthest = clamp(items[min(worn_all[i].parent, count - 1)].size)
-    let at = on_the_grid(part.cells.column, part.cells.line, worn_all[i], faces)
+    let at = on_the_grid(part.cells.column, part.cells.line, worn_all[i], faces) / i32(max(part.cells.per, 1))
     if not screen.page.place_over(n = i, around = box, at = at, is_above = part.placed == .above) {
       screen.short = true
     }
@@ -434,7 +434,9 @@ export positional fn on_the_grid(column: i64, line: i64, worn: Worn, faces: Face
 
 // Gives a part the size that it has on the grid of characters.
 positional fn size_by_cells(it: &Placements.Item, part: Parts.Part, worn: Worn, faces: Faces) {
-  let size: i32x2 in 0..=Placements.farthest = clamp(on_the_grid(part.cells.columns, part.cells.lines, worn, faces))
+  let size: i32x2 in 0..=Placements.farthest = clamp(
+    on_the_grid(part.cells.columns, part.cells.lines, worn, faces) / i32(max(part.cells.per, 1)),
+  )
   if part.placed == .large {
     it.least_width = .steps(size.x)
     it.least_height = .steps(size.y)
@@ -507,6 +509,7 @@ positional fn item_of(
   if worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
   // A part centered with automatic margins is only as wide as its content requires.
   if s.is_centered and worn[up].style.flow == .column { it.own = .center }
+  if part.shape.bytes != 0 { it.flow = .gone }
   if around.kind == .details and not worn[up].is_open and part.kind != .summary { it.flow = .gone }
   if part.kind == .option { it.flow = .gone }
   // An empty field is as high as one with text.

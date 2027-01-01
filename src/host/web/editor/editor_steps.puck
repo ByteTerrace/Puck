@@ -107,6 +107,19 @@ const class_names: [[u8]; Editor.Class] = [
   outer = "outer",
   middle = "middle",
   inner = "inner",
+  panes = "panes",
+  map = "map",
+  map_sheet = "map-sheet",
+  map_sight = "map-sight",
+  bar_plain = "bar-plain",
+  bar_comment = "bar-comment",
+  bar_text = "bar-text",
+  bar_word = "bar-word",
+  bar_type = "bar-type",
+  bar_call = "bar-call",
+  bar_wrong = "bar-wrong",
+  bar_warning = "bar-warning",
+  bar_found = "bar-found",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }

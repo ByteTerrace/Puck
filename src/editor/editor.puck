@@ -45,6 +45,9 @@ export enum Class: u8 {
   ghost = 51 wrong = 52 warning = 53 remark = 54 same = 55 pair = 56 stop = 57 found = 58 found_now = 59
   small_offers = 60 small_card = 61 picked = 62 caret = 63 row_of_parts = 64
   outer = 65 middle = 66 inner = 67
+  panes = 68 map = 69 map_sheet = 70 map_sight = 71
+  bar_plain = 72 bar_comment = 73 bar_text = 74 bar_word = 75 bar_type = 76 bar_call = 77
+  bar_wrong = 78 bar_warning = 79 bar_found = 80
 }
 
 // A card with words that is at most so high.
@@ -72,6 +75,9 @@ positional fn ink(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.S
 positional fn lit(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.Style {
   return Styles.Style(color = .clear, background = .pair(Styles.Shade(light, dark)), round = .px(2))
 }
+positional fn bar(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.Style {
+  return Styles.Style(background = .pair(Styles.Shade(light, dark)))
+}
 positional fn waved(paint: Styles.Paint) -> Styles.Style { return Styles.Style(color = .clear, wave = paint) }
 
 const code_size: Styles.Length = .rem(1)
@@ -94,7 +100,7 @@ export const styles: [Styles.Style; Class] = [
   // For fingers the letters are as large as elsewhere, since a phone enlarges the page for a field with smaller ones.
   scroller = Styles.Style(
     grows = 1,
-    height = .px(0),
+    width = .px(0),
     overflow = .panned,
     size = code_size,
     line = 1.5,
@@ -247,7 +253,29 @@ export const styles: [Styles.Style; Class] = [
   row_of_parts = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375)),
   outer = ink(0x8A5A00, 0xF2C66D),
   middle = ink(0x8B3A8F, 0xE0A1E6),
-  inner = ink(0x1F6788, 0x8CCBEA)
+  inner = ink(0x1F6788, 0x8CCBEA),
+  panes = Styles.Style(flow = .row, grows = 1, height = .px(0)),
+  // The picture of the whole text, which only a mouse can use. It has the letters of the text, so its cells are as large.
+  map = Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    overflow = .cut,
+    size = .rem(0.875),
+    line = 1.5,
+    face = .code,
+    wide = Styles.Change(with_mouse = true, flow = .layers),
+  ),
+  map_sheet = Styles.Style(flow = .layers),
+  map_sight = Styles.Style(background = .soft),
+  bar_plain = bar(0xABA7AC, 0x706A7B),
+  bar_comment = bar(0xBAB5BB, 0x554F60),
+  bar_text = bar(0xC8AA88, 0x785E4C),
+  bar_word = bar(0x8FB5B6, 0x496C77),
+  bar_type = bar(0x98B99F, 0x506E5E),
+  bar_call = bar(0x9FACD0, 0x5C6488),
+  bar_wrong = Styles.Style(background = .danger),
+  bar_warning = Styles.Style(background = .pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
+  bar_found = Styles.Style(background = .pair(Styles.Shade(0xFFCB6B, 0x8A6A1E)))
 ]
 
 // The class of each tint.
@@ -274,6 +302,30 @@ const tint_classes: [Class?; EditorTints.Tint] = [
   inner = Class.inner
 ]
 
+// What a piece of the code is in the picture of the whole text.
+const tint_bars: [Class; EditorTints.Tint] = [
+  plain = Class.bar_plain,
+  comment = Class.bar_comment,
+  doc = Class.bar_comment,
+  text = Class.bar_text,
+  escape = Class.bar_text,
+  number = Class.bar_plain,
+  keyword = Class.bar_word,
+  flow = Class.bar_word,
+  builtin = Class.bar_word,
+  scope = Class.bar_type,
+  type = Class.bar_type,
+  call = Class.bar_call,
+  variable = Class.bar_plain,
+  parameter = Class.bar_plain,
+  property = Class.bar_plain,
+  member = Class.bar_plain,
+  link = Class.bar_comment,
+  outer = Class.bar_plain,
+  middle = Class.bar_plain,
+  inner = Class.bar_plain
+]
+
 // ---- What can be asked of the editor
 
 /// What a key, a button or the list of commands does.
@@ -285,7 +337,7 @@ export enum Command: u8 {
   delete_lines = 33 open_below = 34 open_above = 35 select_lines = 36 partner = 37 fold = 38 unfold = 39
   fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
   page_up = 45 page_down = 46 select_up = 47 select_down = 48 tries = 49
-  add_next = 50 add_all = 51 add_above = 52 add_below = 53 add_ends = 54 find_all = 55
+  add_next = 50 add_all = 51 add_above = 52 add_below = 53 add_ends = 54 find_all = 55 map = 56
 }
 
 positional struct Way {
@@ -354,6 +406,7 @@ const ways: [Way] = [
   (.unfold, "Unfold here", "Ctrl+Alt+Right", .right, 0, .command | .alt),
   (.fold_all, "Fold everything", "", .none, 0, .none),
   (.unfold_all, "Unfold everything", "", .none, 0, .none),
+  (.map, "Show the whole text at the side, or stop that", "", .none, 0, .none),
   (.restart, "Restart the language server", "", .none, 0, .none),
   (.home, "", "", .home, 0, .none),
   (.select_home, "", "", .home, 0, .shift),
@@ -409,6 +462,13 @@ export struct Model {
   left: u32 = 0
   lines: u32 = 40
   columns: u32 = 100
+  /// Whether the picture of the whole text is wanted beside it, whether there is room for it, how many lines high that
+  /// is, and where the user went in it.
+  has_map: bool = true
+  map_fits: bool = false
+  map_lines: u32 = 0
+  looks: u32 = 0
+  look_row: u32 = 0
   /// Count up when the caret has to come into sight, with this many lines around it, and when the text gets the focus.
   shows: u32 = 0
   show_lines: u32 = 1
@@ -454,6 +514,7 @@ export enum Event {
   try_block(u32) fold_at(u32)
   settle(u32) refresh(u32) moved(u32) save_late(u32) forgive
   card_rested
+  map_seen map_hit
   added copied drop_carets motion(Motion)
 }
 
@@ -633,6 +694,7 @@ export fn hear_changed(model: &Model, file: [u8], do: &Requests.Wants(Event)) {
 /// Takes the settings as lines with a name, a blank and a value, as [Saying.sets] tells them:
 ///
 /// - `tries yes` or `tries no`: whether saving a file runs its tests.
+/// - `map yes` or `map no`: whether a picture of the whole text is beside it.
 /// - `program <path>`: a folder or file of the program that the files belong to, as `puckc check` takes it. May repeat.
 ///   The next server hears of it.
 ///
@@ -645,6 +707,7 @@ export fn hear_settings(model: &Model, all: [u8]) {
     let line = lines.read_part('\n')
     let name = line[0..Texts.end_of_part(line, ' ')]
     let value = line[length(name) + 1..] else ""
+    if name == "map" { model.has_map = value != "no" }
     if name == "tries" { model.desk.tries_on_save = value != "no" }
     if name == "program" { programs.write(value) programs.write("\n") }
   }
@@ -703,8 +766,20 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
         model.left = sat(u32(cells.column))
         model.lines = max(cells.lines, 1)
         model.columns = max(cells.columns, 8)
+        // The same room counts whether the picture takes some of it or not, so that it does not come and go.
+        let all = u64(model.columns) + (if model.has_map and model.map_fits then map_columns else 0)
+        model.map_fits = all >= map_columns + 72
         model.aids.is_stale = true
       }
+    }
+    map_seen { if let cells = Parts.cells_of(value) { model.map_lines = cells.lines } }
+    map_hit {
+      let one = &shown(&model)[0] else { return }
+      let cells = Parts.cells_of(value) else { return }
+      let rows = one.folds.rows(one.text.line_count())
+      let row = map_first(model, rows) + i64(cells.line)
+      model.look_row = u32(clamp(row - model.lines / 2, 0, i64(sat(rows - model.lines))))
+      model.looks = max(wrap(model.looks + 1), 1)
     }
     rested { rested(&model, value) }
     followed {
@@ -1115,6 +1190,11 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     aids.say(if desk.tries_on_save then "Saving runs the tests" else "Saving runs no tests")
     return
   }
+  if what == .map {
+    model.has_map = not model.has_map
+    model.sets = true
+    return
+  }
   if what == .restart {
     model.downs = 0
     starts_again(&model)
@@ -1329,7 +1409,7 @@ positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   match pick {
-    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.find_all))), &do) }
+    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.map))), &do) }
     symbols {
       let one = &shown(&model)[0] else { return }
       EditorAids.go_to(&aids, one.path.shown(), row.line, row.unit)
@@ -1627,6 +1707,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   if model.sets {
     let w = stack(Texts.Writer(to = stack([u8; 8192])))
     w.write(if model.desk.tries_on_save then "tries yes\n" else "tries no\n")
+    w.write(if model.has_map then "map yes\n" else "map no\n")
     let lines = stack(Texts.Cursor(rest = model.desk.programs.shown()))
     while lines.rest != "" bound 1024 { w.write("program ") w.write(lines.read_part('\n')) w.write("\n") }
     say(said = Said(what = .sets, text = w.shortened()))
@@ -1649,6 +1730,7 @@ struct Sheet {
   rows: u32 = 0
   from: u32 = 0
   end: u32 = 0
+  wide: u32 = 0                    // how many columns its longest line has, or more
 }
 
 positional fn sheet_of(model: Model) -> Sheet {
@@ -1667,6 +1749,7 @@ positional fn sheet_of(model: Model) -> Sheet {
     // Some more than in sight, so that scrolling does not show empty lines before the program hears of it.
     from = min(sat(model.top - model.lines / 2 - 2), rows),
     end = min(sat(sat(model.top + model.lines) + model.lines / 2 + 2), rows),
+    wide = widest(model, n),
   )
 }
 
@@ -1674,17 +1757,20 @@ export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
   ui.controls(.frame, "Editor", () {
     // The box stays, so that what follows it keeps its place among its siblings, and with it its focus.
     ui.group(none, () { if model.finder.is_on { show_finder(&ui, model) } })
-    if model.desk.has_text() {
-      ui.group(.scroller, () {
+    ui.group(.panes, () {
+      if model.desk.has_text() {
         let of = sheet_of(model)
-        ui.group(.sheet, () { show_sheet(&ui, model, of) })
-        let columns = sat(u32(u64(of.gutter) + widest(model, of.n) + 4))
-        ui.place_on(.large, Parts.Cells(columns = columns, lines = of.rows))
-      })
-      ui.on(.scroll, .scrolled)
-    } else {
-      ui.group(.scroller, () { ui.paragraph(.empty, "No file is open") })
-    }
+        ui.group(.scroller, () {
+          ui.group(.sheet, () { show_sheet(&ui, model, of) })
+          let columns = sat(u32(u64(of.gutter) + of.wide + 4))
+          ui.place_on(.large, Parts.Cells(columns = columns, lines = of.rows))
+        })
+        ui.on(.scroll, .scrolled)
+        if model.has_map and model.map_fits { show_map(&ui, model, of) }
+      } else {
+        ui.group(.scroller, () { ui.paragraph(.empty, "No file is open") })
+      }
+    })
     ui.group(.touch, () {
       touch_button(&ui, "Undo", .undo)
       touch_button(&ui, "Redo", .redo)
@@ -1752,10 +1838,7 @@ positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
   let here = cell_of(model, of, caret)
   ui.decoration(.sheet, () {
     ui.group(.now, () { })
-    ui.place_on(
-      .at,
-      Parts.Cells(line = here.line, columns = sat(u32(u64(of.gutter) + widest(model, of.n) + 4)), lines = 1),
-    )
+    ui.place_on(.at, Parts.Cells(line = here.line, columns = sat(u32(u64(of.gutter) + of.wide + 4)), lines = 1))
     // This comes into sight when the caret has to, with what lies over the text at its left.
     ui.group(none, () { })
     let around = i64(model.show_lines) / 2
@@ -1770,6 +1853,13 @@ positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
       ),
     )
     ui.show_by(model.shows)
+    // And this when the user goes somewhere in the picture of the whole text.
+    ui.group(none, () { })
+    ui.place_on(
+      .at,
+      Parts.Cells(column = sat(i32(model.left)), line = sat(i32(model.look_row)), columns = 1, lines = model.lines),
+    )
+    ui.show_by(model.looks)
     show_lines(&ui, model, of)
   })
   ui.place_on(.large, Parts.Cells(columns = 1, lines = of.rows))
@@ -1866,10 +1956,7 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   } else {
     show_folded(&ui, model, n, label.shortened(), now)
   }
-  ui.place_on(
-    .at,
-    Parts.Cells(column = sat(i32(of.gutter)), columns = sat(u32(u64(widest(model, n)) + 4)), lines = of.rows),
-  )
+  ui.place_on(.at, Parts.Cells(column = sat(i32(of.gutter)), columns = sat(u32(u64(of.wide) + 4)), lines = of.rows))
   ui.focus_by(model.focuses)
   ui.on(.select, .selected)
   ui.on(.point, .rested)
@@ -1929,6 +2016,147 @@ positional fn show_folded(
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
   ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label, selection = now))
+}
+
+// ---- The picture of the whole text
+
+// How wide it is, with the marks at its right, and into how many rows it parts a line.
+const map_columns: u32 = 13
+const map_marks: u32 = 1
+const map_per: u8 in 1..=64 = 8
+// The first row that it shows. A text that is higher than it moves along, so that its end comes into sight with that of
+// the text.
+positional fn map_first(model: Model, rows: u32) -> u32 {
+  let room = u64(model.map_lines) * map_per
+  if rows <= room or rows <= model.lines { return 0 }
+  let top = min(model.top, rows - model.lines)
+  return sat(u32(u64(top) * (rows - room) / (rows - model.lines)))
+}
+
+positional fn show_map(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let wide = map_columns * map_per
+  ui.group(.map, () {
+    ui.decoration(.map_sheet, () {
+      let first = map_first(model, of.rows)
+      let past = u32(min(u64(first) + u64(model.map_lines) * map_per, of.rows))
+      ui.group(.map_sight, () { })
+      ui.place_on(
+        .at,
+        Parts.Cells(
+          line = sat(i32(i64(model.top) - first)),
+          columns = wide,
+          lines = min(model.lines, of.rows),
+          per = map_per,
+        ),
+      )
+      let bars = stack(Bars)
+      var start = EditorPictures.Start()
+      var next = nowhere
+      for row in first..past {
+        let line = min(model.desk.documents[of.n].folds.line_of(row), EditorTexts.most_lines)
+        // All brackets have one color here, so how deep they are does not count.
+        if line != next {
+          start = EditorPictures.Start(in_text = EditorTints.starts_in_text(model.desk.documents[of.n].text, line))
+        }
+        next = line + 1
+        start = add_bars(&bars, model, line, i64(row) - first, start)
+      }
+      add_marks(&bars, model, of, first, past)
+      // One part has all bars of a color.
+      for k in 0..bar_classes {
+        let w = stack(Texts.Writer(to = stack([u8; 65536])))
+        for one in bars.all[0..bars.count] { if one.class == k { write_bar(&w, one) } }
+        ui.group(Class(u8(Class.bar_plain) + k) else .bar_plain, () { })
+        ui.place_on(.at, Parts.Cells(columns = wide, lines = sat(model.map_lines * map_per), per = map_per))
+        ui.shape_by(w.written() else "")
+      }
+    })
+    ui.place_on(.large, Parts.Cells(columns = wide, lines = sat(model.map_lines * map_per), per = map_per))
+    ui.on(.hit, .map_hit)
+    ui.leave_focus()
+  })
+  ui.on(.scroll, .map_seen)
+}
+
+struct Bar { row: u16 = 0 column: u8 = 0 columns: u8 = 0 class: u8 = 0 }
+// Those of a picture. What is more than this is left out.
+struct Bars { count: u32 in 0..=4096 = 0 all: [Bar; 4096] }
+// How many colors they have, from [Class.bar_plain] on.
+const bar_classes: u8 = 9
+
+positional fn add_bar(to: &Bars, class: Class, column: u32, row: i64, columns: u32) {
+  if to.count >= 4096 { return }
+  to.all[to.count] = Bar(
+    row = sat(u16(row)),
+    column = sat(u8(column)),
+    columns = sat(u8(columns)),
+    class = sat(u8(class) - u8(Class.bar_plain)),
+  )
+  to.count += 1
+}
+positional fn write_bar(w: &Texts.Writer, one: Bar) {
+  if w.used > 0 { w.write(" ") }
+  w.write_number(one.column)
+  w.write(" ")
+  w.write_number(one.row)
+  w.write(" ")
+  w.write_number(one.columns)
+  // A mark at the side is two rows high, so that one alone can be seen.
+  w.write(if one.class >= bar_classes - 3 then " 2" else " 1")
+}
+
+// Adds the words of a line as bars, one for those of one kind with a blank between them. Returns how the next line
+// begins.
+positional fn add_bars(
+  to: &Bars,
+  model: Model,
+  line: u32,
+  row: i64,
+  start: EditorPictures.Start,
+) -> EditorPictures.Start {
+  let most = (map_columns - map_marks) * map_per
+  var column: u32 = 0
+  var from: u32 = 0
+  var end: u32 = 0
+  var class = Class.bar_plain
+  let after = EditorPictures.colors(model.desk, line, start, (text, tint) {
+    let own = tint_bars[tint]
+    for c in text {
+      if Utf8.is_tail(c) { continue }
+      let here = column
+      column = if c == '\t' then sat((column / 8 + 1) * 8) else sat(column + 1)
+      if Texts.is_blank(c = c) or here >= most { continue }
+      if end > from and (own != class or here > end + 1) {
+        add_bar(&to, class, from, row, end - from)
+        from = here
+      } else if end == from {
+        from = here
+      }
+      class = own
+      end = here + 1
+    }
+  })
+  if end > from { add_bar(&to, class, from, row, end - from) }
+  return after
+}
+
+// Marks what was found and what is wrong at the right, where nothing else is.
+positional fn add_marks(to: &Bars, model: Model, of: Sheet, first: u32, past: u32) {
+  let column = (map_columns - map_marks) * map_per
+  var last = nowhere
+  for it in model.finder.found[0..model.finder.count] {
+    let row = model.desk.documents[of.n].folds.row_of(model.desk.documents[of.n].text.line_at(it.from))
+    if row == last or row < first or row >= past { continue }
+    last = row
+    add_bar(&to, .bar_found, column, i64(row) - first, 4)
+  }
+  for k in 0..model.desk.problem_count {
+    let it = model.desk.problems[k]
+    if it.document != of.n { continue }
+    let row = model.desk.documents[of.n].folds.row_of(model.desk.documents[of.n].text.line_at(it.span.from))
+    if row < first or row >= past { continue }
+    add_bar(&to, if it.grade == .wrong then .bar_wrong else .bar_warning, column + 4, i64(row) - first, 4)
+  }
 }
 
 // The numbers of the lines, and the marks beside them to run a test and to fold.
@@ -2110,7 +2338,7 @@ const offers_lines: u32 = 11
 const offers_all_lines: u32 = 17
 
 positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
-  let cell = cell_of(model, of, model.aids.offer_from)
+  let cell = cell_of(model, of, model.desk.offer_from)
   // The side does not depend on what is in the list, so that it stays where it is while the user types.
   beside(&ui, model, of, cell, 56, offers_all_lines, false, () {
     ui.group(.popup, () {
@@ -2529,7 +2757,7 @@ example {
   hear_settings(model = &model, all = "tries no\nlater something\nprogram /worlds/my\n")
   not model.desk.tries_on_save and model.desk.programs.shown() == "/worlds/my\n"
   does(&model, .act(.tries), "")
-  is_said(model, .sets, "tries yes\nprogram /worlds/my\n")
+  is_said(model, .sets, "tries yes\nmap yes\nprogram /worlds/my\n")
   goes_on(&model)
   not model.sets
   hear_up(model = &model, do = &do)

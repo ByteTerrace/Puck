@@ -191,6 +191,15 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   holds('cutting takes the lines of both away', [clip('cut'), now()], ['example {\n  add(1, 2) == 3\n', text.replace('example {\n  add(1, 2) == 3\n', '')]);
   undo('which is undone for both');
   key('Escape');
+  await choose(text.indexOf('add(1') + 1);
+  key('d', command);
+  key('d', command);
+  write('oth');
+  await comes('offers come for several carets too', () => one('.offer')?.textContent.startsWith('other'));
+  key('Tab');
+  holds('and go to each', [now().split('other(1, 2)').length - 1, carets()], [2, '2 carets']);
+  undo('which is undone for both as well');
+  key('Escape');
   await choose(0);
   const { left, top } = area().getBoundingClientRect(), cell = name => parseFloat(one('.scroller').style.getPropertyValue(`--cell-${name}`));
   area().dispatchEvent(new MouseEvent('mousedown', { altKey: true, clientX: left + 5.6 * cell('wide'), clientY: top + 3.5 * cell('high'), bubbles: true, composed: true, cancelable: true }));
@@ -292,6 +301,22 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   holds('and nobody writes in it', now(), library);
   editor.tell('show', path, text, false);
   await comes('the first file is as it was', () => now() === text);
+
+  // ---- The picture of the whole text
+  const long = text + '// more\n'.repeat(300), scroller = one('.scroller');
+  if (one('.map')?.clientHeight) {
+    editor.tell('show', path, long, false);
+    await comes('each line has its bars in the picture beside the text', () => (one('.map .bar-comment')?.dataset.shape ?? '').split(' ').length > 1200);
+    const sheet = one('.map-sheet'), box = sheet.getBoundingClientRect(), high = parseFloat(one('.map').style.getPropertyValue('--cell-high'));
+    const at_row = (name, row) => sheet.dispatchEvent(new MouseEvent(name, { clientX: box.left + 4, clientY: box.top + (row + 0.5) / 8 * high, bubbles: true, composed: true, cancelable: true }));
+    at_row('pointerdown', 200);
+    await comes('pressing there shows that place', () => Math.abs(scroller.scrollTop / parseFloat(scroller.style.getPropertyValue('--cell-high')) + sight(editor).lines / 2 - 200) < 3);
+    at_row('pointermove', 0);
+    await comes('and dragging goes along', () => scroller.scrollTop === 0);
+    at_row('pointerup', 0);
+    editor.tell('show', path, text, false);
+    await comes('the text is the short one again', () => now() === text);
+  }
 
   // ---- An input method
   await choose(0);

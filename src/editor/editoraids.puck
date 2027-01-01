@@ -3,6 +3,7 @@
 ///
 /// An answer about a text that was edited since is dropped. Whoever needs it asks again.
 module EditorAids
+import EditorCarets
 import EditorDesks
 import EditorFolds
 import EditorKeys
@@ -60,8 +61,6 @@ export struct Rework {
 export struct Aids {
   offers: EditorLists.List(most_offers, most_words)
   is_offering: bool = false
-  /// Where the word begins that an offer replaces.
-  offer_from: u32 = 0
   /// Whether the offers of this word are asked for once more when the server has read the text, before which it may
   /// know none or a part of them.
   asks_offers: bool = false
@@ -181,7 +180,7 @@ export positional fn ask_same(desk: &EditorDesks.Desk) {
 export positional fn ask_offers(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
-  aids.offer_from = EditorKeys.word_at(one.text, caret).from
+  desk.offer_from = EditorKeys.word_at(one.text, caret).from
   aids.asks_offers = true
   desk.ask_at(.completion, "textDocument/completion", caret, "")
 }
@@ -196,7 +195,7 @@ export positional fn hear_news(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
   let word = EditorKeys.word_at(one.text, caret)
-  if word.from != aids.offer_from or word.bytes == 0 or (aids.is_offering and aids.offers.chosen > 0) { return }
+  if word.from != desk.offer_from or word.bytes == 0 or (aids.is_offering and aids.offers.chosen > 0) { return }
   desk.ask_at(.completion, "textDocument/completion", caret, "")
 }
 
@@ -303,7 +302,7 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
   }
   // Who types on waits for no answer. What fits a word is good for the rest of it too, and what a call takes for the next
   // letters, after which it is asked again.
-  if asked.version != desk.documents[n].text.version and is_still_at(desk.documents[n].text, aids, asked) {
+  if asked.version != desk.documents[n].text.version and is_still_at(desk.documents[n].text, desk, asked) {
     if asked.what == .completion { take_offers(&desk, &aids, asked, result) return }
     take_signature(&aids, result)
     ask_signature(&desk)
@@ -395,10 +394,10 @@ positional fn start(desk: &EditorDesks.Desk, aids: &Aids) {
 }
 
 // Returns whether the caret is still in the word, or for a call in the line, for which a question was asked.
-positional fn is_still_at(text: EditorTexts.Text, aids: Aids, asked: EditorWires.Asked) -> bool {
+positional fn is_still_at(text: EditorTexts.Text, desk: EditorDesks.Desk, asked: EditorWires.Asked) -> bool {
   let caret = text.selection.caret
   if caret < asked.at { return false }
-  if asked.what == .completion { return EditorKeys.word_at(text, caret).from == aids.offer_from }
+  if asked.what == .completion { return EditorKeys.word_at(text, caret).from == desk.offer_from }
   return asked.what == .signature and text.line_at(caret) == text.line_at(asked.at)
 }
 
@@ -565,7 +564,7 @@ positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
       aids.offers.add(it.word, it.says, it.code, EditorLists.Row(sort = snippet_kind, order = 9))
     }
   }
-  aids.offer_from = word.from
+  desk.offer_from = word.from
   aids.offers.filter(one.text.shown()[word.from..one.text.selection.caret] else "")
   aids.is_offering = aids.offers.shown_count > 0
 }
@@ -576,7 +575,7 @@ export positional fn filter_offers(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
   let word = EditorKeys.word_at(one.text, caret)
-  if word.from != aids.offer_from or caret < word.from { aids.is_offering = false aids.asks_offers = false return }
+  if word.from != desk.offer_from or caret < word.from { aids.is_offering = false aids.asks_offers = false return }
   aids.offers.filter(one.text.shown()[word.from..caret] else "")
   if aids.offers.shown_count == 0 { aids.is_offering = false }
 }
@@ -731,8 +730,14 @@ export positional fn go_to(aids: &Aids, path: [u8], line: u32, unit: u32) {
 
 // ---- Edits
 
-/// Puts the chosen offer in place of the bytes from [aids.offer_from] to the caret, with what the server wants to have
-/// elsewhere for it, such as an import. All of it is undone together.
+// Returns where the word begins that an offer replaces at a caret: where [word] stands in front of it, or there.
+positional fn word_from(text: EditorTexts.Text, word: [u8]) -> u32 {
+  let caret = text.selection.caret
+  let from = sat(u32(caret - i64(min(length(word), 65536))))
+  return if (text.shown()[from..caret] else "") == word then from else caret
+}
+/// Puts the chosen offer in place of the bytes from [EditorDesks.Desk.offer_from] to the caret, with what the server
+/// wants to have elsewhere for it, such as an import. All of it is undone together.
 export positional fn take_offer(desk: &EditorDesks.Desk, aids: &Aids) {
   aids.is_offering = false
   aids.asks_offers = false
@@ -742,18 +747,32 @@ export positional fn take_offer(desk: &EditorDesks.Desk, aids: &Aids) {
   let caret = one.text.selection.caret
   let more = aids.offers.text(row.more)
   one.text.begin()
+  let many = desk.other_count
+  let word = stack(Parts.Written(256))
+  word.set(one.text.shown()[desk.offer_from..caret] else "")
   if row.sort == snippet_kind {
-    EditorSnippets.insert(&desk, aids.offer_from, caret, more)
+    EditorCarets.each(
+      &desk,
+      false,
+      () { EditorSnippets.insert(&desk, word_from(one.text, word.shown()), one.text.selection.caret, more) },
+    )
+    if many > 0 { desk.stop_count = 0 }
     return
   }
   let item = Json.look(more)
   let code = item.member("insertText").text_of(&aids.room) else aids.offers.text(row.label)
-  if item.member("insertTextFormat").whole() == 2 {
-    EditorSnippets.insert(&desk, aids.offer_from, caret, code)
-  } else {
-    desk.put(n, aids.offer_from, caret, code, .other)
-    one.text.note_selection()
-  }
+  let has_places = item.member("insertTextFormat").whole() == 2
+  EditorCarets.each(&desk, false, () {
+    let from = word_from(one.text, word.shown())
+    if has_places {
+      EditorSnippets.insert(&desk, from, one.text.selection.caret, code)
+    } else {
+      desk.put(n, from, one.text.selection.caret, code, .other)
+      one.text.note_selection()
+    }
+  })
+  // Several carets are each at their own first place, and Tab leads to no other.
+  if many > 0 { desk.stop_count = 0 }
   let elsewhere = item.member("additionalTextEdits")
   if elsewhere.is_there() { join_edits(&desk, &aids, n, elsewhere) }
 }

@@ -12,6 +12,8 @@ It contains no code of another editor and has no dependencies.
 | [`EditorTexts`](editortexts.puck) | a text with its lines, its selection and its undo history |
 | [`EditorDesks`](editordesks.puck) | the open files, and what the server has to hear of them |
 | [`EditorKeys`](editorkeys.puck) | typing, pairs, indentation, moving and copying lines, and comments |
+| [`EditorCarets`](editorcarets.puck) [`EditorMoves`](editormoves.puck) | several carets that write, move and undo together |
+| [`EditorSeeks`](editorseeks.puck) | finds letters, words and [patterns](../std/text/patterns.puck), in the file and in all files |
 | [`EditorTints`](editortints.puck) [`EditorFolds`](editorfolds.puck) | colors without a server, and the parts that fold |
 | [`EditorPictures`](editorpictures.puck) | divides a line into pieces that look the same |
 | [`EditorWires`](editorwires.puck) | the messages of the protocol |
@@ -26,16 +28,23 @@ readers leave out, shows the same text in colors. The font is monospaced, and bo
 Only the lines in sight and a few beside them are in that layer, so a long file costs no more to draw than a short one.
 
 The program holds the text. Each event of the field tells it the new text, from which it computes one edit. It then
-decides what the field shows. Undo therefore covers every edit, whether the user, a snippet or the server made it, and
+decides what the field shows. With several carets the field has one of them, and what it does is done again at each of the
+others. Undo therefore covers every edit, whether the user, a snippet or the server made it, and
 a rename that changes several files is one step in each.
 
-The editor works without a server: it types, folds, searches, undoes and colors by itself. The server adds the rest.
+The editor works without a server: it types, folds, searches, undoes and colors by itself. The server adds the rest. To
+search all files, the page brings their texts piece by piece, and the editor replaces in them one file after the other.
+
+The picture of the whole text at the side has one part for each color, cut to the shape of its words, and not a part for
+each word. It is there only for a mouse and where the text keeps 72 columns beside it, and screen readers leave it out.
 
 ## Limits
 
 A file has at most 512 KiB and 65,535 lines. The editor says so when one is too long. 12 files are open at once, and the
-one that was shown longest ago closes first. A search keeps 8,192 matches, and says when there are more. Undo keeps
-4,096 edits with 1 MiB of text, and drops the oldest half when it is full.
+one that was shown longest ago closes first. A search keeps 8,192 matches, and says when there are more.
+A search in all files lists 4,096 places and shows 200 of them. There are at most 256 carets, and a short line that one of
+them comes through by up or down shortens its column for good. Undo keeps 4,096 edits with 1 MiB of text, and drops the
+oldest half when it is full.
 
 ## Changing it
 

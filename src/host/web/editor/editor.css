@@ -180,7 +180,7 @@ hr {
 
 .scroller {
   flex-grow: 1;
-  height: 0;
+  width: 0;
   overflow: auto;
   font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
   font-size: 1rem;
@@ -676,4 +676,72 @@ hr {
 
 .inner {
   color: light-dark(#1f6788, #8ccbea);
+}
+
+.panes {
+  display: flex;
+  flex-grow: 1;
+  height: 0;
+}
+
+.map {
+  display: none;
+  flex-shrink: 0;
+  overflow: hidden;
+  font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.5;
+
+  @media (pointer: fine) {
+    display: grid;
+  }
+}
+
+.map-sheet {
+  display: grid;
+  position: relative;
+
+  > * {
+    grid-area: 1 / 1;
+  }
+}
+
+.map-sight {
+  background-color: var(--_soft);
+}
+
+.bar-plain {
+  background-color: light-dark(#aba7ac, #706a7b);
+}
+
+.bar-comment {
+  background-color: light-dark(#bab5bb, #554f60);
+}
+
+.bar-text {
+  background-color: light-dark(#c8aa88, #785e4c);
+}
+
+.bar-word {
+  background-color: light-dark(#8fb5b6, #496c77);
+}
+
+.bar-type {
+  background-color: light-dark(#98b99f, #506e5e);
+}
+
+.bar-call {
+  background-color: light-dark(#9facd0, #5c6488);
+}
+
+.bar-wrong {
+  background-color: var(--_danger);
+}
+
+.bar-warning {
+  background-color: light-dark(#8a5a00, #e3b45c);
+}
+
+.bar-found {
+  background-color: light-dark(#ffcb6b, #8a6a1e);
 }

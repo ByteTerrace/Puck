@@ -110,6 +110,8 @@ export struct Desk {
   /// The carets beside that of the text field, with what each has selected. An edit moves them.
   other_count: u32 in 0..=most_others = 0
   others: [Parts.Selection; most_others]
+  /// Where the word begins that the offers are for, which edits by other carets move.
+  offer_from: u32 = 0
   /// The version of the text that typing at all of them left, so that the next letter goes on with the same step.
   stroke_version: u32 = 0
   /// Whether what they selected is a word, so that only whole words are more of the same.
@@ -368,6 +370,8 @@ positional fn carry_lines(
     left = min(left + 1, most_closers)
   }
   desk.closer_count = left
+  // What is written right there is the beginning of that word.
+  if change.start != desk.offer_from { desk.offer_from = EditorTexts.moved(change, desk.offer_from) }
   for k in 0..desk.other_count {
     let was = desk.others[k]
     desk.others[k] = Parts.Selection(

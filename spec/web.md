@@ -354,7 +354,8 @@ The page calls `editor.tell(name, …)`:
 | `focus` | moves the focus into the text |
 
 **Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of
-the file, and each `program <path>` names a folder or file of the program to check, as the arguments of `puckc check` do.
+the file, `map yes` or `map no` whether a picture of the whole text shows beside it, and each `program <path>` names a
+folder or file of the program to check, as the arguments of `puckc check` do.
 
 **What later versions keep.** These names and their meanings stay. New events, calls and settings can be added. The page
 ignores an event that it does not know, and the editor ignores a setting that it does not know, so a setting never
