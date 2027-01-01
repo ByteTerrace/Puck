@@ -160,8 +160,8 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   return none
 }
 
-// No board had so many bytes of patterns behind a battery.
-export const drawn_kept_most: u32 = 1 << 15
+// An MMC3 can address 256 KiB of patterns, all of which may be battery backed.
+export const drawn_kept_most: u32 = 1 << 18
 // The largest program chips that a board can choose from. Only the eight bits of a UxROM reach more.
 const programs_most: u32 = 1 << 19
 const programs_of_uxrom: u32 = 1 << 22
