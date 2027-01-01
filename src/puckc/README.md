@@ -881,8 +881,10 @@ them too. It is for changes of the compiler, and before a merge.
 `check` also makes what a world has of each module with a `tick`: that, its `begin` and its exports, also where no block
 calls them. A program that passes does not stop the compiler when a world is made of it.
 
-That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
-turns under a mask. It needs a processor that has it, and says so on another one.
+The blocks run as machine code of each ISA that the processor has, with the sources read and proved once: of ISA 1, and
+of ISA 2, whose registers are twice as wide and whose loops take turns under a mask. The report says which these were,
+and where the processor has nothing of ISA 2 it says that. `--isa baseline` runs ISA 1 alone and `--isa upper` ISA 2
+alone. `--isa both` asks for the two and is refused, as `upper` is, where the processor lacks ISA 2.
 
 The interpreter runs the steps in front of what only a back end reads, so a chain stays a chain there and large structs go by
 value, with `--passes` too: only the machine code and the WebAssembly try a jump through a table. And no block runs what
@@ -898,11 +900,9 @@ each. It is for changes of the compiler, and takes a few µs for each instructio
 each proof look whether going back from a guess left all that it knows as it was, and one that did not is a fault of
 `puckc`.
 
-What `--passes`, `--isa`, `--scribble` and `--platform web` find of a file as a whole is not kept, so such a check reads
-the files again. Of its runs of blocks [those that are known](#what-a-check-does-again) do not run.
-
-`--isa upper` runs the tests once more as code of ISA 2. `--isa both` runs each way of the check as ISA 1 and as ISA 2,
-with the sources read and proved once. Both need a processor with ISA 2.
+What `--passes`, `--scribble` and `--platform web` find of a file as a whole is not kept, so such a check reads the files
+again. Of its runs of blocks [those that are known](#what-a-check-does-again) do not run. What a plain check finds is kept
+for the ISAs that it ran, so a check for others reads the files again too.
 
 A `property` whose parameters have secrets is run in that way by every `check` that runs x86-64 code, [twice for each
 of its first four inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have

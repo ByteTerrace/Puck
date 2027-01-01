@@ -18,7 +18,8 @@ export positional fn stands_alone(c: &Writing.Writer, found: Writing.Found, node
   if not is_call or found.is != .value { return false }
   let step = d.maker(found.value)
   if step.op == .call and (c.s.m.functions.get(step.number) else Modules.Function()).role == .test {
-    // It wrote what is wrong already.
+    // It wrote what is wrong already, and the number that it gives is that of a line of its own.
+    let own_line = d.number(c.s.plain(.u32), Testing.line(&c, node))
     let zero = d.number(d.type_of(found.value), 0)
     let is_right = d.pure(Core.Step(op = .equal, type = bool_type), stack([found.value, zero]))
     let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([is_right]))
@@ -26,7 +27,7 @@ export positional fn stands_alone(c: &Writing.Writer, found: Writing.Found, node
     d.leave(way, [])
     d.end()
     let _ = d.enter(way)
-    if Testing.fail(&c, node, found.value, nowhere) { d.leave(way, []) }
+    if Testing.fail(&c, node, own_line, nowhere) { d.leave(way, []) }
     d.end()
     let _ = d.close(way, [])
     return true

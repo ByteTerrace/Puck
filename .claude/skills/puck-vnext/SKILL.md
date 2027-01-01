@@ -41,7 +41,7 @@ After changing links, headings or file names, run `puckc check --links`.
   program has them, with its jumps through tables and its loops in lanes. `--passes` also interprets what the passes make
   of the tests, and runs their machine code without the passes ([what each leaves out](../../../src/puckc/README.md)).
 - For compiler changes, add `--scribble` too. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
-- After a change of what lanes do, check once more with `--isa upper` on a processor that has ISA 2.
+- After a change of what lanes do, check on a processor that has ISA 2. The report of `check` says for which ISAs it ran.
 - After changing diagnostics or their examples, run `puckc explain --check`.
 - After changing [what a save reuses](../../../src/puckc/README.md#what-a-save-does-again),
   play a world with `puckc run --cache-verify` and save edits of it: each is held against what was kept.

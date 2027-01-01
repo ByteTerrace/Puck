@@ -2,9 +2,10 @@
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
 ///     puckc check <file or folder>.. [--each] [--fix] [--update-cases] [--json] [--unjudged] [--one-way]
-///                 [--passes] [--isa upper|both] [--scribble] [--platform web] [--arm64 [<program>]]
+///                 [--isa baseline|upper|both] [--passes] [--scribble] [--platform web] [--arm64 [<program>]]
 ///
-/// With one of the last five all blocks run once more ([Examining.Tries]).
+/// The blocks run as code of each ISA that the processor has, or of those that `--isa` names. With one of the last four
+/// all of them run once more ([Examining.Tries]).
 module Reviewing
 import Arenas
 import CommandLines
@@ -111,8 +112,7 @@ positional fn put_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, asked: &As
   asked.tries.passes = CommandLines.given(&typed, CommandLine.opt_passes)
   asked.tries.scribbles = CommandLines.given(&typed, CommandLine.opt_scribble)
   let isa = CommandLines.value(&typed, CommandLine.opt_isa) else ""
-  asked.tries.both = isa == "both"
-  asked.tries.upper = asked.tries.both or isa == "upper"
+  Examining.choose_isas(&asked.tries, isa, Cpu.is_there() and Cpu.isa_level() == 2 and not m.lessens)
   asked.tries.web = (CommandLines.value(&typed, CommandLine.opt_platform) else "") == "web"
   asked.tries.arm64 = CommandLines.value(&typed, CommandLine.opt_arm64) else ""
   // Without a program the reader of `puckc` runs the ARM64 code.
@@ -190,16 +190,19 @@ positional fn check_program(m: &Shell.Shell, asked: Asked, sources: [Assembling.
       third = "",
     )
   }
-  let processor = stack([u32; Trapping.answers])
-  Trapping.words(&host, m.lessens, &processor)
+  let words = stack([u32; Trapping.answers])
+  Trapping.words(&host, m.lessens, &words)
+  let processor = stack(Lists.List(u32))
+  m.room.push_all(&processor, words)
+  m.room.push(&processor, Examining.isas_of(asked.tries))
   let v = stack(Verdicts.Book)
-  Verdicts.open(&m, &v, sources, processor, true, asked.tries.effort)
+  Verdicts.open(&m, &v, sources, processor.used(), true, asked.tries.effort)
   // The usual way comes first, and in front of it the plain one if that is another, since a verdict tells of it.
   let ways = stack(Lists.List(Examining.Way))
-  // With both ISAs the usual way is the plain one's, as without `--isa`.
-  if (asked.tries.upper and not asked.tries.both) or asked.tries.scribbles { m.room.push(&ways, .plain) }
+  if asked.tries.scribbles { m.room.push(&ways, .plain) }
   Examining.ways_of(&m.room, asked.tries, &ways)
-  v.asks_all = ways.count > 1
+  // A verdict says for which ISAs it holds, and nothing of these.
+  v.asks_all = asked.tries.passes or asked.tries.web or asked.tries.reads or asked.tries.scribbles
   let round = stack(Round())
   let settled = readings(&m, &v, asked, ways.used(), host, &round)
   var code = if settled.is_done then say_round(&m, &v, asked, round, settled, coded, host.in_page, sources)
@@ -298,6 +301,8 @@ positional fn say_round(
     if round.partial != "" { tell(m.room.joined([round.partial, ".\n"]), asked.json) }
     let unpaired = Examining.unpaired_words(&m.room, round.ran.hidden, round.ran.twice)
     if unpaired != "" { tell(m.room.joined([unpaired, ".\n"]), asked.json) }
+    let lacks = if code == 0 and coded and not in_page then Examining.lacks_words(asked.tries) else ""
+    if lacks != "" { tell(m.room.joined([lacks, ".\n"]), asked.json) }
   }
   // Behind the report, which says how many and why.
   if asked.one_way and round.apart != "" { tell(round.apart, asked.json) }
@@ -390,8 +395,10 @@ positional fn reading(
     return true
   }
   let steps = asked.tries.effort.test_steps
+  let tries = asked.tries
   if v.left == 0 {
-    say_halves(&m, &v, &round, named_as(host, ways[0] else .plain), steps)
+    say_halves(&m, &v, &round, named_as(host, tries, ways[0] else .plain), steps)
+    if tries.both { say_upper_halves(&m, &v, &round, host, tries, steps) }
     Sourcing.settle(&h.program)
     say(&m, &h.program, asked.json)
     Worldmaking.close(&w)
@@ -410,8 +417,8 @@ positional fn reading(
   Verdicts.learns(&m, &v, &h)
   holds_still = Verdicts.still_hold(&m, &v)
   add(&m, &round.more, told)
-  Verdicts.take_halves(&m, &v, told.halves.used())
-  say_halves(&m, &v, &round, named_as(host, ways[0] else .plain), steps)
+  Verdicts.take_halves(&m, &v, told.halves.used(), false)
+  say_halves(&m, &v, &round, named_as(host, tries, ways[0] else .plain), steps)
   for way in (ways[1..] else []) {
     if not holds_still or not has_begun or h.program.wrong != 0 { break }
     let found = stack(Examining.Told)
@@ -426,7 +433,14 @@ positional fn reading(
     }
     let _ = Examining.go(&s, &h, crew, &found, own, &m.system, way)
     add(&m, &round.more, found)
-    say_partial(&m, &round, told.halves.used(), found.halves.used(), named_as(own, way), steps)
+    if way == .usual_upper {
+      // Of a program without blocks [Examining.go] says nothing, and [Examining.begin] said that each ran.
+      if s.all.count != 0 { Examining.hold_for_both(&told, found) }
+      Verdicts.take_halves(&m, &v, found.halves.used(), true)
+      say_upper_halves(&m, &v, &round, own, tries, steps)
+    } else {
+      say_partial(&m, &round, told.halves.used(), found.halves.used(), named_as(own, tries, way), steps)
+    }
   }
   Examining.end(&s, &h)
   let is_right = has_begun and h.program.wrong == 0
@@ -469,9 +483,23 @@ positional fn reading(
 // Says in [round] which blocks did not run both ways, or in part, in [way], the first one: those of the sources that
 // were checked and those that [v] knows of the others, so a source that is known does not read as one that ran whole.
 positional fn say_halves(m: &Shell.Shell, v: &Verdicts.Book, round: &Round, way: Examining.Way, steps: u32) {
-  let halves = Verdicts.all_halves(&m, &v)
+  let halves = Verdicts.all_halves(&m, &v, false)
   round.partial = Examining.one_way_words(&m.room, halves, steps)
   round.apart = Examining.half_lines(&m.room, halves, way)
+}
+
+// Says the same of the code of ISA 2 where a check has both, where that is not what [say_halves] said.
+positional fn say_upper_halves(
+  m: &Shell.Shell,
+  v: &Verdicts.Book,
+  round: &Round,
+  host: Hosting.Host,
+  tries: Examining.Tries,
+  steps: u32,
+) {
+  let first = Verdicts.all_halves(&m, &v, false)
+  let found = Verdicts.all_halves(&m, &v, true)
+  say_partial(&m, &round, first, found, named_as(host, tries, .usual_upper), steps)
 }
 
 // Puts behind [Round.partial] which blocks did not run both ways, or in part, in [way], where that is not what [first]
@@ -647,9 +675,10 @@ example {
   opening("", "", "", true) == "No check failed, but not every block ran every way."
 }
 
-// The way whose name says how [host] ran blocks in [way]: a page runs them as WebAssembly in each way.
-positional fn named_as(host: Hosting.Host, way: Examining.Way) -> Examining.Way {
-  return if host.in_page then .web else way
+// The way whose name says how [host] ran blocks in [way] of a check asked for [tries]: a page runs them as WebAssembly
+// in each way.
+positional fn named_as(host: Hosting.Host, tries: Examining.Tries, way: Examining.Way) -> Examining.Way {
+  return if host.in_page then .web else Examining.named_way(tries, way)
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
@@ -707,8 +736,10 @@ positional fn praise(
       else if untried == "" and in_page then "ran in the interpreter and as WebAssembly"
       else if untried == "" then "ran in the interpreter and as native code"
       else "ran in the interpreter")
+  let is_native = coded and not in_page
+  if is_native and untried == "" and not tries.both { Shell.say(if tries.upper then " for ISA 2" else " for ISA 1") }
   if tries.passes { Shell.say(", with and without the optimization passes") }
-  if tries.upper { Shell.say(", all of it for ISA 2 too") }
+  if is_native and tries.both { Shell.say(", all of it for ISA 2 too") }
   if tries.web and coded and not in_page { Shell.say(", and as WebAssembly") }
   if not coded {
     Shell.say(": this system runs no machine code that `puckc` makes, so none ran as native code")
@@ -721,6 +752,12 @@ positional fn praise(
   }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")
+  let lacks = if is_native then Examining.lacks_words(tries) else ""
+  if lacks != "" {
+    Shell.say(" ")
+    Shell.say(lacks)
+    Shell.say(".")
+  }
   if partial != "" {
     Shell.say(" ")
     Shell.say(partial)

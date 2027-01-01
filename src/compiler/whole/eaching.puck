@@ -9,6 +9,7 @@ import Arenas
 import Checkouts
 import Examining
 import Expectations
+import Hosting
 import Lists
 import Os
 import Paths
@@ -16,6 +17,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Trapping
 
 /// How the summary of a run ends where all of its programs passed, behind their number: each of them ran all of its
 /// blocks every way, or some did not. `puckc land` looks for these ([Landings]).
@@ -97,6 +99,31 @@ example {
   wishes_line(&room, 29) == "29 of them are wishes (`missing/`), refused as said there.\n"
 }
 
+// The line about the ISAs for which the blocks of a run ran, as [tries] asks.
+positional fn isas_line(room: &Supplies.Supply, tries: Examining.Tries) -> [u8] {
+  let which: [u8] = if tries.both then "ISA 1 and ISA 2" else if tries.upper then "ISA 2" else "ISA 1"
+  let lacks = Examining.lacks_words(tries)
+  return room.joined(["Their blocks ran as native code for ", which, if lacks == "" then "" else ". ", lacks, ".\n"])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let tries = stack(Examining.Tries())
+  isas_line(&room, tries) == "Their blocks ran as native code for ISA 1.\n"
+  Examining.choose_isas(&tries, "", false)
+  isas_line(&room, tries) == room.joined([
+        "Their blocks ran as native code for ISA 1. ",
+        "This processor has nothing of ISA 2, so no block ran as code for it.\n",
+      ])
+  Examining.choose_isas(&tries, "", true)
+  isas_line(&room, tries) == "Their blocks ran as native code for ISA 1 and ISA 2.\n"
+  Examining.choose_isas(&tries, "upper", true)
+  isas_line(&room, tries) == "Their blocks ran as native code for ISA 2.\n"
+}
+
 // How a line about [count] of the programs of a run begins.
 positional fn some_have(room: &Supplies.Supply, count: u32) -> [u8] {
   return room.joined([room.decimal(count), if count == 1 then " of them has" else " of them have"])
@@ -168,7 +195,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       m.held_settings(),
       m.held_cache(),
       if tries.passes then "--passes\0" else "",
-      if tries.upper then "--isa\0upper\0" else "",
+      // Each is told what this command chose, and who started it tells of an ISA that is not there.
+      if tries.both then "--isa\0both\0" else if tries.upper then "--isa\0upper\0" else "--isa\0baseline\0",
       if tries.scribbles then "--scribble\0" else "",
       if tries.web then "--platform\0web\0" else "",
       if tries.arm64 != "" then m.room.joined(["--arm64\0", tries.arm64, "\0"]) else "",
@@ -281,6 +309,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       Shell.say(" programs say or do otherwise.\n")
     }
     if wishes != 0 { Shell.say(wishes_line(&m.room, wishes)) }
+  }
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  if Trapping.open_trials(&host) and not host.in_page {
+    let isas = isas_line(&m.room, tries)
+    if json { Shell.warn(isas) } else { Shell.say(isas) }
   }
   if missed != 0 {
     let what = m.room.joined([

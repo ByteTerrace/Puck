@@ -191,8 +191,6 @@ positional fn look_into(s: &Store, m: &Shell.Shell, at: u32) -> bool {
     let files = stack(Lists.List(Shell.Path))
     let folders = stack(Lists.List(Shell.Path))
     if not m.list(was.path, false, &files) or not m.list(was.path, true, &folders) { return false }
-    m.sort_paths(&files.used())
-    m.sort_paths(&folders.used())
     let own = stack(Lists.List(u32))
     let under = stack(Lists.List(u32))
     for one in files.used() {

@@ -2417,10 +2417,12 @@ positional fn try_constants(r: &Run) {
 positional fn try_scribbled(r: &Run) {
   let file = "scribbled/one.puck"
   write(&r, file, read_one)
-  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "scribbled/kept"), "--scribble"])
+  // For one ISA, so that it runs as often on each processor.
+  let kept = path(&r, "scribbled/kept")
+  let words = stack(["--platform", "web", "--isa", "baseline", "--cache-report", "--cache-at", kept, "--scribble"])
   let v = stack(Verdicts.Verdict)
   let folder = path(&r, "scribbled")
-  let is_right = Verdicts.check(&r.program, r.puckc, words[0..5], folder, &v)
+  let is_right = Verdicts.check(&r.program, r.puckc, words[0..7], folder, &v)
   let begun = runs_in(v.said) else Runs()
   hold(&r, "a block runs as WebAssembly without `--scribble`", is_right and begun.anew == 3, v.said)
   // A comment has the module looked into again.

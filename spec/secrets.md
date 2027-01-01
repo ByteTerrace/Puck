@@ -233,7 +233,7 @@ store touches memory by its mask, so the mask is no secret.
   same public numbers and lengths, and with other secrets the second time (drawn
   anew, all equal, all least, all greatest, for the first four inputs that can
   have other secrets). The code is that of the check: of ISA 1, and also of
-  ISA 2 with `--isa upper`, as the passes leave it, and with `--passes` also as
+  ISA 2 where the processor has it, as the passes leave it, and with `--passes` also as
   it is written. It writes down each instruction and the general registers in front of it, and
   fails the block (`X004`) if the two runs differ in the instructions that ran,
   in the address of a memory operand, or in what an instruction reads whose time

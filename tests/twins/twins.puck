@@ -546,7 +546,6 @@ positional fn run_programs(m: &Shell.Shell, index: &Index, first: [u8], args: [S
     if arg.text == "games" and first != "files" {
       let folders = stack(Lists.List(Shell.Path))
       if not m.list(m.whole("worlds"), true, &folders) or folders.count == 0 { return false }
-      m.sort_paths(folders.used())
       m.room.push_all(&programs, folders.used())
     } else {
       m.room.push(&programs, arg)

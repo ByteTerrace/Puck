@@ -5,10 +5,10 @@
 //     node tests/pagevisits/builds.mjs <puckc> <folder of the page> [<chrome>] [<options of puckc> ...]
 //
 // With one word the compiler of the page runs under node, by the page's own `system.js`, over the files that the page
-// gives a command `page`. With `puckc` first, that command is typed into the page in headless Chrome. It ends with 0 if
-// every file of the page was made again byte for byte, and with 1 and the names of those that were not. It reads nothing
-// of the checkout but `system.js` and these scripts, so what the page lacks, the build lacks. A page builds no host and
-// no node: `host.wasm` and the node in `sources` come out as the page had them.
+// gives a command `page`, each folder listed in reverse. With `puckc` first, that command is typed into the page in
+// headless Chrome. It ends with 0 if every file of the page was made again byte for byte, and with 1 and the names of
+// those that were not. It reads nothing of the checkout but `system.js` and these scripts, so what the page lacks, the
+// build lacks. A page builds no host and no node: `host.wasm` and the node in `sources` come out as the page had them.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -52,6 +52,14 @@ async function under_node() {
     .map(name => readFileSync(join(folder, name)));
   const files = unpack(tree, unpack(worlds, unpack(sources, new Files())));
   files.put('/web/host.wasm', host);
+  // A disk lists a folder in any order, and the page has to come out the same: here each comes with its last name first.
+  const names_in = files.names_in;
+  let turned = 0;
+  files.names_in = (...of) => {
+    const names = names_in.apply(files, of);
+    if (names.length > 1) turned++;
+    return names.reverse();
+  };
   const module = await WebAssembly.compile(compiler);
   let said = '';
   const program = new Program(files, ['puckc', 'page'], {
@@ -64,6 +72,7 @@ async function under_node() {
   console.log(`node ${process.version}: the build ended with ${code} after ${seconds(since)}, in ${bytes / mib} MiB of memory`);
   if (code !== 0) throw new Error(`the compiler of the page does not build it:\n${said.slice(-4000)}`);
   within_budget(bytes);
+  if (turned === 0) throw new Error('no folder was listed in reverse, so nothing shows that the order does not matter');
   return files.list().filter(([path]) => path.startsWith(at)).map(([path, bytes]) => [path.slice(at.length), digest(bytes)]);
 }
 

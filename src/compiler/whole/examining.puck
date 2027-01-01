@@ -133,6 +133,10 @@ const only_there: [u8] = ", but holds in the interpreter, so this is likely a fa
 
 const lost: [u8] = "puckc bug finding what a test came to. Report a minimal program"
 
+// Where a block failed that ran as machine code, of ISA 1 and of ISA 2.
+const in_code: [u8] = " in native code"
+const in_upper_code: [u8] = " in native code of ISA 2"
+
 // A cell of the interpreter has so many bytes.
 const cell_bytes: u32 = 64
 
@@ -144,13 +148,15 @@ const cell_bytes: u32 = 64
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
 /// code for a host that runs that itself ([ReaderHosting]). [both] with [upper] runs each way as code of ISA 1 too, so
-/// that one reading serves the two. [least] takes the processor for one of ISA 1 without SHA instructions in choosing
+/// that one reading serves the two. [lacks_upper] says that the two were due and only ISA 1 can run here, which a
+/// report tells ([lacks_words]). [least] takes the processor for one of ISA 1 without SHA instructions in choosing
 /// which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
   written: bool = false
   upper: bool = false
   both: bool = false
+  lacks_upper: bool = false
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
@@ -161,9 +167,41 @@ export struct Tries {
   effort: Effort.Effort = Effort.Effort()
 }
 
+/// Chooses in [tries] the ISAs that [word] names: `baseline` for ISA 1, `upper` for ISA 2 and `both`. With no word they
+/// are all those that run here, which [has_upper] says of ISA 2.
+export positional fn choose_isas(tries: &Tries, word: [u8], has_upper: bool) {
+  tries.both = word == "both" or (word == "" and has_upper)
+  tries.upper = tries.both or word == "upper"
+  tries.lacks_upper = word == "" and not has_upper
+}
+
+/// Which ISAs the blocks run for, as a number of its own for each choice, for the key of a verdict.
+export positional fn isas_of(tries: Tries) -> u32 { return if tries.both then 3 else if tries.upper then 2 else 1 }
+
+example {
+  let tries = stack(Tries())
+  choose_isas(&tries, "", true)
+  tries.both and tries.upper and not tries.lacks_upper and isas_of(tries) == 3
+  choose_isas(&tries, "", false)
+  not tries.both and not tries.upper and tries.lacks_upper and isas_of(tries) == 1
+  choose_isas(&tries, "baseline", true)
+  not tries.both and not tries.upper and not tries.lacks_upper and isas_of(tries) == 1
+  choose_isas(&tries, "upper", true)
+  not tries.both and tries.upper and isas_of(tries) == 2
+  choose_isas(&tries, "both", true)
+  tries.both and tries.upper and isas_of(tries) == 3
+}
+
+/// Why no block ran as code for ISA 2 where that was due, or nothing where it ran or nobody asked.
+export positional fn lacks_words(tries: Tries) -> [u8] {
+  if not tries.lacks_upper { return "" }
+  return if tries.least then "`--processor least` leaves ISA 2 out, so no block ran as code for it"
+      else "This processor has nothing of ISA 2, so no block ran as code for it"
+}
+
 /// One way in which the blocks of a check run.
 export enum Way {
-  plain      /// As a check without any option has it, of which a verdict tells.
+  plain      /// As a check has it that is asked for nothing but the same ISAs, of which a verdict tells.
   usual      /// With what was asked, but for the ways below.
   written    /// What `--passes` adds: the machine code of the steps as they are written, which no program ships.
   web        /// Through WebAssembly.
@@ -173,9 +211,9 @@ export enum Way {
   web_upper      /// and [Way.web].
 }
 
-/// How the blocks run in [way] where a check is asked for [asked]. Where that is ISA 2 or one instruction at a time,
-/// all ways do so but the plain one and the reader. Where it asks for both ISAs, the ways that end in `_upper` are
-/// those of ISA 2, and the others are of ISA 1.
+/// How the blocks run in [way] where a check is asked for [asked]. Where that is ISA 2, all ways do so but the reader,
+/// and where it is one instruction at a time, all but that and the plain one. Where it asks for both ISAs, the ways
+/// that end in `_upper` are those of ISA 2, and the others are of ISA 1.
 positional fn tries_of(asked: Tries, way: Way) -> Tries {
   var tries = Tries(least = asked.least, effort = asked.effort)
   let is_second = way == .usual_upper or way == .written_upper or way == .web_upper
@@ -186,6 +224,7 @@ positional fn tries_of(asked: Tries, way: Way) -> Tries {
     else { way }
   }
   let upper = asked.upper and (is_second or not asked.both)
+  if base == .plain { tries.upper = upper }
   if base == .written {
     tries.written = true
     tries.upper = upper
@@ -202,6 +241,25 @@ positional fn tries_of(asked: Tries, way: Way) -> Tries {
     tries.reads = false
   }
   return tries
+}
+
+/// The way by whose name a message calls [way] where a check is asked for [asked]: for ISA 2 alone each is one of that.
+export positional fn named_way(asked: Tries, way: Way) -> Way {
+  if not asked.upper or asked.both { return way }
+  return match way {
+    plain, usual { .usual_upper }
+    written { .written_upper }
+    web { .web_upper }
+    else { way }
+  }
+}
+
+example {
+  let alone = Tries(upper = true)
+  named_way(alone, .plain) == .usual_upper and named_way(alone, .usual) == .usual_upper
+  named_way(alone, .web) == .web_upper and named_way(alone, .written) == .written_upper
+  named_way(alone, .reads) == .reads
+  named_way(Tries(upper = true, both = true), .usual) == .usual and named_way(Tries(), .web) == .web
 }
 
 /// What a message calls [way].
@@ -254,7 +312,8 @@ example {
   ways.count == 6 and (ways.get(3) else .plain) == .usual_upper and (ways.get(5) else .plain) == .web_upper
   for way in ways.used() { name_of(way) != "" }
   let plain = tries_of(all, .plain)
-  not plain.passes and not plain.upper and not plain.web and not plain.reads
+  not plain.passes and plain.upper and not plain.web and not plain.reads
+  not tries_of(two, .plain).upper and not tries_of(Tries(scribbles = true), .plain).scribbles
 }
 
 // Every pair of options in six checks. The ARM64 reader runs once even with both x86 ISAs.
@@ -405,6 +464,7 @@ export struct Half {
   block: [u8]        /// the function that the block belongs to, and its kind, as in `Lists.push example`,
   done: u64 = 0      /// and how many inputs the interpreter ran of one that is [Short.parted],
   all: u64 = 0       /// of how many.
+  upper: bool = false  /// Whether its code was that of ISA 2, where a check has both ([Way.usual_upper]).
 }
 
 // Those of [halves] that are so as [is] says: how many, and where the first of them stand.
@@ -663,6 +723,36 @@ export struct Tally {
   hidden: u32 = 0      /// How many of the blocks take secrets,
   twice: u32 = 0       /// how many of these ran twice as machine code ([Told.twice]),
   twice_cut: u32 = 0   /// and of how many a run of those was cut ([Told.twice_cut]).
+}
+
+/// Takes back from [told], by which a verdict is kept, what does not hold of the same blocks as code of ISA 2, by
+/// [found]. Each block counts once, and as run twice with other secrets only where it did so for both ISAs.
+export positional fn hold_for_both(told: &Told, found: Told) {
+  told.is_whole = told.is_whole and found.is_whole
+  if found.untried.blocks > told.untried.blocks { told.untried = found.untried }
+  if found.unended.blocks > told.unended.blocks { told.unended = found.unended }
+  told.twice = min(told.twice, found.twice)
+  told.twice_cut = max(told.twice_cut, found.twice_cut)
+  let units = told.units
+  for k in 0..length(units) {
+    let own = &units[k]
+    let its = found.units[k] else Tally(untried = true)
+    own.untried = own.untried or its.untried
+    own.twice = min(own.twice, its.twice)
+    own.twice_cut = max(own.twice_cut, its.twice_cut)
+  }
+}
+
+example {
+  let units = stack([Tally(hidden = 2, twice = 2), Tally(examples = 3), Tally()])
+  let other = stack([Tally(hidden = 2, twice = 1, twice_cut = 1), Tally(untried = true)])
+  let told = stack(Told(units = units, is_whole = true, hidden = 2, twice = 2))
+  hold_for_both(&told, Told(units = other, untried = Untried(blocks = 1), hidden = 2, twice = 1, twice_cut = 1))
+  not told.is_whole and told.twice == 1 and told.twice_cut == 1 and told.untried.blocks == 1
+  units[0].twice == 1 and units[0].twice_cut == 1 and not units[0].untried
+  units[1].untried and units[1].examples == 3
+  // Of a unit that the other run does not know nothing holds.
+  units[2].untried
 }
 
 /// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
@@ -2491,9 +2581,10 @@ positional fn run_coded(
   if shared.is_short != 0 or (laid == many and many != 0 and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
-    let where_: [u8] = if is_web then " as WebAssembly"
+    let where_: [u8] = if is_web then (if tries.upper then " as WebAssembly, in code of ISA 2" else " as WebAssembly")
         else if tries.reads then " as ARM64 code in the reader"
-        else " in native code"
+        else if tries.upper then in_upper_code
+        else in_code
     for k in 0..count {
       let got = results[k] else { break }
       let one = all[k] else { break }
@@ -2846,9 +2937,9 @@ positional fn tell_twins(
   room.push_all(&note, second.used())
   room.push_all(&note, "`.")
   if got.way == .returned {
-    room.push_all(&note, " It fails in native code.")
+    room.push_all(&note, room.joined([" It fails", if upper then in_upper_code else in_code, "."]))
   } else {
-    room.push_all(&note, " The block failed in native code: ")
+    room.push_all(&note, room.joined([" The block failed", if upper then in_upper_code else in_code, ": "]))
     room.push_all(&note, said)
   }
   let text: [u8] = if one.test.sort == .identity then failed_identity else failed_property

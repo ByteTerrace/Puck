@@ -302,9 +302,9 @@ export const opt_isa: CommandLines.Option = CommandLines.Option(
 )
 const check_isa: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
-  value = "upper|both",
+  value = "baseline|upper|both",
   kind = .choice,
-  says = "Run the tests again as code of ISA 2 (upper), or each way as ISA 1 and as ISA 2 (both). Needs ISA 2.",
+  says = "Run the tests as code of ISA 1 (baseline) or ISA 2 (upper) alone. Defaults to all that the processor has. Upper and both need ISA 2.",
 )
 const baseline_only: CommandLines.Option = CommandLines.Option(
   name = opt_isa.name,
@@ -1802,7 +1802,7 @@ example {
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
   accepts("check", ["a", "--platform", "web", "--passes"])
   accepts("check", ["a", "--isa", "both"]) and accepts("check", ["a", "--isa", "upper"])
-  not accepts("check", ["a", "--isa", "baseline"])
+  accepts("check", ["a", "--isa", "baseline"]) and not accepts("check", ["a", "--isa", "lower"])
   accepts("check", ["a.puck", "--arm64"]) and accepts("check", ["--arm64", "a.puck"])
   accepts("check", ["--arm64", "qemu-aarch64", "a.puck"]) and not accepts("check", ["--arm64", "qemu-aarch64"])
   accepts("ask", ["A.x", "--code", "--arm64"])
