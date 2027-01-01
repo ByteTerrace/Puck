@@ -2119,6 +2119,23 @@ positional fn try_choices(r: &Run) {
   write(&r, "choices/i.puck", "interface I { fn one() -> u32 pure }\n")
   write(&r, "choices/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
   write(&r, "choices/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
+  // Prime the cache with only the target and provider. A later entry still needs the same binding.
+  write(
+    &r,
+    "bound/base/target.puck",
+    "target Demo { chip x86_64 isa baseline abi sysv format elf entry exit bind I = A }\n",
+  )
+  write(
+    &r,
+    "bound/base/body.puck",
+    "interface I { fn one() -> u32 pure }\nmodule A implements I\nexport fn one() -> u32 { return 1 }\n",
+  )
+  write(&r, "bound/use.puck", room.joined(["program App { entry Main }\n", main]))
+  let cache = path(&r, "bound-cache")
+  let base = path(&r, "bound/base")
+  says(&r, "a target can be checked before its callers", stack(["check", base, "--cache-at", cache]), true, "passed")
+  let caller = stack(["check", base, path(&r, "bound/use.puck"), "--cache-at", cache])
+  says(&r, "a cached target binds a new caller", caller, true, "passed")
   let checked = stack(["check", folder])
   write(&r, "choices/main.puck", room.joined(["program Test { entry Main }\n", main]))
   says(&r, "a program must bind the contract it reaches", checked, false, "I has no binding")

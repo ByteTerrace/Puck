@@ -622,6 +622,7 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
       }
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
+    if (v.facts[k] else SourceFacts.Facts()).configures { m.room.push(&v.relied, k) }
   }
   m.room.sort(items = &v.homes.used(), less = (a, b) {
     order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
@@ -1042,7 +1043,10 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       }
     }
     for k in v.units.count..p.units.count {
-      if let unit = &p.units.used()[k] { unit.is_known = how_of(&v, at) == .known }
+      if let unit = &p.units.used()[k] {
+        unit.is_known = how_of(&v, at) == .known
+        unit.is_given = one.is_asked and is_reached
+      }
       m.room.push(&v.units, at)
     }
     if not (v.taught[at] else false) { continue }

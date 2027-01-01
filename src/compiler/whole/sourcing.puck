@@ -447,7 +447,9 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
   let first = p.compositions.count
   while id < end bound greatest(u32) {
     let kind = tree.kind(id)
-    if is_asked and (kind == .Program or kind == .Target or kind == .World or kind == .Node) {
+    // A cached target or override still supplies the bindings for each newly checked caller.
+    let configures = kind == .Target or (kind == .Program and tree.child(id, .Binding) != nowhere)
+    if configures or (is_asked and (kind == .Program or kind == .World or kind == .Node)) {
       p.room.push(
         &p.compositions,
         Composition(tree = tree, file = at, node = id, path = p.room.copy(path), name = tree.own_name(id, 1)),
