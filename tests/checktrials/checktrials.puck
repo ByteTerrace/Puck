@@ -1476,6 +1476,12 @@ positional fn try_uses(r: &Run) {
     "module Door\nstate { open: bool = false }\ntick { open = not open }\nworld Gates {\n  rate 60\n  front = image Door()\n  budget { cpu 32 KiB, gpu 1 MiB }\n}\n",
   )
   says(&r, "an image reaches its module through its instance name", words, true, "0 unreached")
+  write(
+    &r,
+    file,
+    "module Main\nimport Startup\nentry(start: ptr) -> u32 { return if Startup.rules() == .windows then 1 else 0 }\n",
+  )
+  says(&r, "a lone file sees the system contract without a target", words, true, "0 unreached")
   write(&r, "detached/main.puck", "module Main\nentry(start: ptr) -> u32 { return 0 }\n")
   write(&r, "detached/program.puck", "program App { entry Main }\n")
   let detached = stack(["check", "--unreached", path(&r, "detached")])

@@ -304,8 +304,11 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
   }
   let std = stack(Lists.List(u32))
   let home = Checkouts.home(&m)
-  let front = m.room.joined([home, "/src/std"])
-  if home != "" and not b.files.list(&m, front, &std) { return false }
+  if home != "" {
+    let files = stack(Lists.List(Shell.Path))
+    if not Checkouts.list_library(&m, home, &files) { return false }
+    for one in files.used() { m.room.push(&std, b.files.number(m.whole(one.text))) }
+  }
   let every: &[u32] = m.room.zeros(b.files.files.count)
   for k in 0..length(every) { every[k] = wrap(u32(k)) }
   b.files.look(&m, every)
@@ -334,13 +337,15 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
     if not has_one_each(&b, &m, &g) { return false }
     m.room.push(&whole, m.room.copy(g.files.used()))
   }
-  let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))
+  let in_library: &[bool] = m.room.zeros(length(every))
+  for at in std.used() { in_library[at] = true else { return false } }
+  let is_open = list_sources(&b, &m, whole.used(), in_library)
   m.lap("listing their modules")
   return (is_open and not m.lacks()) or no_memory()
 }
 
 // Has [Book.now] have the files of the programs [all], each once.
-positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8]) -> bool {
+positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], in_library: [bool]) -> bool {
   let e = &b.now
   let t = &e.table
   if not t.open(by = &m.system) { return false }
@@ -358,12 +363,7 @@ positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8])
         }
         t.room.push(
           &t.sources,
-          Symbols.Source(
-            path = m.shown(one.path),
-            text = one.text,
-            standard = Texts.starts_with(text = one.path, front = front),
-            file = read,
-          ),
+          Symbols.Source(path = m.shown(one.path), text = one.text, standard = in_library[at] else false, file = read),
         )
         t.room.push(&b.numbers, at)
         places[at] = t.sources.count else { break }
