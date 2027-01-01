@@ -3091,6 +3091,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       while r != 0 bound greatest(u32) {
         let region = w.body.regions[r] else { break }
         copy_state(&w, &answered, &w.now)
+        w.at = step.to
         var runs = true
         if known {
           if let called = answer_of(&m, book, own, call.number) {
@@ -3104,6 +3105,8 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         r = region.beside
       }
       copy_state(&w, &answered, &w.now)
+      // What the called function does behind the run it does at the call, not in the block.
+      w.at = step.to
       if known {
         if let called = answer_of(&m, book, own, call.number) { apply(&t, &w, step.to, called.said, at) }
       }
@@ -3957,7 +3960,7 @@ export positional fn solve(
           w.room.push_all(&w.relations, relations.used())
           w.of_slot = of_slot
           w.deep = deep
-          w.trace = sweep == 0 and turn == 0 and (t.run(m.name)[0..5] else "") == "Probe"
+          w.trace = sweep == 0 and turn == 0 and ((t.run(m.name)[0..5] else "") == "Probe" or (t.run(m.name) == "Growable" and (t.run(f.name) == "add" or t.run(f.name) == "add_by")))
           if w.trace {
             w.tell(["core ", t.run(m.name), ".", t.run(f.name), "\n"])
             dump(&t, &w)
