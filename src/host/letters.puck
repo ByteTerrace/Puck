@@ -91,9 +91,8 @@ example {
   open(&box, &system)
   let calls = stack([u32; 1])
   draft(&box, .message, 5) == 0
-  not has_letter(&box)
   not handed(&box, .message, "reply", (at) { calls[0] = 1 })
-  calls[0] == 0
+  calls[0] == 0 and box.first == 0 and box.last == 0
 }
 
 // A view of the letter would outlive the lock that keeps another reader from taking it.
