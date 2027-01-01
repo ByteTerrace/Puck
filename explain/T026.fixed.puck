@@ -1,3 +1,5 @@
 module Count
-struct Counter { n: u32 }
+struct Counter { n: u32 = 0 }
+state { counter: Counter }
 fn bump(c: &Counter) { c.n = wrap(c.n + 1) }
+tick { bump(c = &counter) }
