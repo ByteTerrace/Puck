@@ -1,0 +1,40 @@
+/// Code looks up an element of a constant table, so that is no effect. The address of a table is one, and so is memory.
+// puckc ask ConstantTables.nth prints "This function is pure"
+// puckc ask ConstantTables.total prints "This function is pure"
+// puckc ask ConstantTables.corner prints "This function is pure"
+// puckc ask ConstantTables.half prints "has a floating-point effect"
+// puckc ask ConstantTables.front prints "has a simulation effect"
+// puckc ask ConstantTables.first prints "has a simulation effect"
+// puckc ask ConstantTables.copied prints "has a simulation effect"
+module ConstantTables
+
+const primes: [u32; 4] = [3, 5, 7, 11]
+const grid: [[u8; 2]; 2] = [[1, 2], [3, 4]]
+const halves: [float32; 2] = [0.5, 1.5]
+
+export fn nth(i: u32) -> u32 { return primes[i & 3] }
+
+export fn total() -> u32 {
+  var sum = 0u32
+  for one in primes { sum = wrap(sum + one) }
+  return sum
+}
+
+export fn corner(i: u32, k: u32) -> u8 { return grid[i & 1][k & 1] }
+export fn half(i: u32) -> float32 { return halves[i & 1] }
+export fn front(count: u32 in 0..=4) -> [u32] { return primes[0..count] }
+export fn first(of: [u32]) -> u32 { return of[0] else 0 }
+
+export fn copied(i: u32) -> u32 {
+  let own = stack([u32; 4])
+  own[i & 3] = primes[i & 3]
+  return own[0]
+}
+
+example {
+  nth(i = 6) == 7
+  total() == 26
+  corner(i = 1, k = 0) == 3
+  first(of = front(count = 2)) == 3
+  copied(i = 4) == 3
+}

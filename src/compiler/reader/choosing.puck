@@ -757,14 +757,23 @@ export positional fn wants_instead(c: &Writing.Writer, state: &Instead, given: W
   d.end()
   let _ = d.enter(state.at)
   hands_place(&c, c.s.part(state.node, 1), state.is_placed)
-  return if state.due != 0 then state.due else open_type(&c, state.tried)
+  return due_instead(&c, &state)
+}
+
+// What `b` of `a else b` is wanted as: what the place says, or what `a` is. A view that can be written does not ask that
+// of `b`: one that is only read meets it, as the ways of an `if` do.
+positional fn due_instead(c: &Writing.Writer, state: &Instead) -> u32 {
+  if state.due != 0 { return state.due }
+  let open = open_type(&c, state.tried)
+  let is_view = c.s.row(open).is.form == .view
+  return if is_view and not Calling.waits(&c, c.s.part(state.node, 1)) then 0 else open
 }
 
 /// What `a else b` gives, where `b` gave [given].
 export positional fn instead(c: &Writing.Writer, state: &Instead, given: Writing.Found) -> Writing.Found {
   let x = c.s.first(state.node)
   let y = c.s.part(state.node, 1)
-  let due = if state.due != 0 then state.due else open_type(&c, state.tried)
+  let due = due_instead(&c, &state)
   let other = if c.s.kind(y) == .Block then c.broken() else way_value(&c, y, given, due)
   state.second = way_out(&c, state.at, other, due, y)
   c.draft.end()

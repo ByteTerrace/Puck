@@ -160,6 +160,11 @@ positional fn number(tree: &Grammar.Tree, id: u32) -> [u8] {
   let at = tree.own_token_of(id = id, kind = .Number, nth = 0) else { return "" }
   return tree.tokens.text(at)
 }
+// What the number that [node] itself writes is worth, or 0 without one that a `u64` holds.
+positional fn worth(tree: &Grammar.Tree, id: u32) -> u64 {
+  let wide = Texts.parse_grouped(text = number(&tree, id)) else { return 0 }
+  return wide else 0
+}
 positional fn has(tree: &Grammar.Tree, id: u32, kind: Words.TokenKind) -> bool {
   return tree.own_token_of(id = id, kind = kind, nth = 0) != none
 }
@@ -377,7 +382,7 @@ positional fn rate(w: &Work) {
   w.world.plan.rate = usual_rate
   let said = w.single(the_rate)
   if said == Blueprints.none or not has(&w.tree, said, .Number) { return }
-  let n = Texts.parse_u64(text = number(&w.tree, said)) else 0
+  let n = worth(&w.tree, said)
   if n != 0 and parts_of_second % n == 0 {
     w.world.plan.rate = clamp(n)
     return
@@ -401,7 +406,7 @@ positional fn rest(w: &Work) {
   if w.tree.own_name(w.at, 3) == "" { return }
   w.world.plan.rest = usual_rest
   if not has(&w.tree, w.at, .Number) { return }
-  let n = Texts.parse_u64(text = number(&w.tree, w.at)) else 0
+  let n = worth(&w.tree, w.at)
   if n != 0 and n <= greatest(u32) {
     w.world.plan.rest = clamp(n)
     return
@@ -1350,7 +1355,8 @@ const of_node: [Entry] = [
 
 // The amount that the entry [item] says, or `none`.
 positional fn amount(w: &Work, item: u32, timed: bool) -> u64? {
-  let count = Texts.parse_u64(text = number(&w.tree, item)) else { return none }
+  let wide = Texts.parse_grouped(text = number(&w.tree, item)) else { return none }
+  let count: u64 = wide else { return none }
   // The name behind the amount is its unit, unless that is the device behind `@`.
   let at = own_span(&w.tree, item, .At, 0)
   let unit = own_span(&w.tree, item, .Name, 1)
@@ -1412,7 +1418,7 @@ positional fn budget(w: &Work, id: u32) {
       let count = number(&w.tree, item)
       let gap = first_position(for it in fit where it == ' ') else 0
       let unit = fit[gap..] else ""
-      if Texts.parse_u64(text = count) != none { fit = w.text([count, unit]) }
+      if Texts.parse_grouped(text = count) != none { fit = w.text([count, unit]) }
       let say = if timed
           then "Invalid `{a}` budget amount, unit or profile\nhelp: Use an integer in `ns`, `us`, or `ms` with a device profile, such as `{a} {b}`.\nplaceholder: {a} {b}"
           else "Invalid `{a}` memory budget\nhelp: Use `0` or an integer in `B`, `KiB`, `MiB`, or `GiB` that fits in `u64` bytes, such as `{a} {b}`.\nplaceholder: {a} {b}"
@@ -1484,7 +1490,7 @@ const run_signature = "fn(ptr,ptr,ptr)->u32"
 positional fn limit(w: &Work, which: u32 in 0..length(once)) -> u32 {
   let id = w.single(which)
   if id == Blueprints.none or not has(&w.tree, id, .Number) { return 0 }
-  let n = Texts.parse_u64(text = number(&w.tree, id)) else 0
+  let n = worth(&w.tree, id)
   if n >= 1 and n <= most_limit { return clamp(n) }
   let say = "Invalid `{a}` limit\nnote: The limit must be an integer in `1..=65536`.\nhelp: Use an integer in that range, such as `{b}`.\nplaceholder: {b}"
   w.tell(.W011, own_span(&w.tree, id, .Number, 0), say, [once[which].word, if which == the_worlds then "4" else "2"])

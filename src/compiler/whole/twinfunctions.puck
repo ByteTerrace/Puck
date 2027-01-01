@@ -57,10 +57,7 @@ export positional fn tokens(t: &Grammar.Tree, first: u32, past: u32, params: [[u
   for at in first..past {
     let word = t.tokens.text(at)
     if t.tokens.token(at).kind == .Number {
-      let value: u128? = if Texts.starts_with(text = word, front = "0x")
-          then Texts.parse_hexadecimal(text = word[2..] else "")
-          else Texts.parse_u128(text = word)
-      if let number = value { key = hash(number, key) continue }
+      if let number = Texts.parse_grouped(text = word) { key = hash(number, key) continue }
     }
     if t.tokens.token(at).kind == .Name and t.tokens.token(sat(at - 1)).kind != .Dot {
       if let slot = first_position(for p in params where p == word) {

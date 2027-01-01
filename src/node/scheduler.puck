@@ -5768,6 +5768,9 @@ export struct Scene {
   schema: [u8; 32]     /// SHA-256 digest of the presentation fields
   frame: [u8; 32]      /// frame program digest, or all zeros when there is no frame pass
   present: u32         /// presentation block size in bytes
+  fixed: [u8]
+  kept: u32
+  state: ptr
   rate: u32            /// tick rate in ticks per second
   origin: u64          /// host timestamp (ns) for tick 0 at the current rate
 }
@@ -5801,6 +5804,10 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   let shown = load_acquire(u64, address(w.shown))
   if shown == 0 { return 0 }
   let g = &w.generations[min(shown & 3, 2)]
+  let p = &view_from_pointer(&[Kit], kit(&g), 1)[0].plan
+  out.fixed = p.fixed
+  out.kept = p.kept
+  out.state = ptr(g.memory.at)
   out.region = g.region()
   out.schema = g.schema
   out.frame = g.frame
@@ -6882,6 +6889,9 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       schema = s.schema,
       program = s.frame,
       present = s.present,
+      kept = s.kept,
+      fixed = s.fixed,
+      state = s.state,
       rate = s.rate,
       origin = s.origin,
     )

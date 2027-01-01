@@ -87,6 +87,8 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+  [GitRules](text/gitrules.puck) says what the `.gitignore` files of a repository ignore, by the
+  [patterns](text/gitpatterns.puck) of Git.
 - [Fonts](text/fonts.puck) for the metrics of a font as a table of numbers: the glyph of a scalar, its advance and its
   places, and the kerning of two glyphs. `sealed` checks a table that is part of a program, and `checked` one that is
   loaded, once. A tick and a shader can read it.

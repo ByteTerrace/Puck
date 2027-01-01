@@ -20,6 +20,7 @@ import Supplies
 import Targets
 import Texts
 import Views
+import Whence
 
 /// A function of a linked program: where it lies and what is known of the places in it.
 export struct Mapped { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 told: [Emitted.Told] = [] }
@@ -224,6 +225,7 @@ positional fn instructions(
   var next: u64 = 0
   // The line that the instructions so far are of. Steps in turn are often parts of one statement.
   let last = stack(Written(path = "", line = 0, text = ""))
+  var noted: u32 = 0
   while at < end bound greatest(u32) {
     if map.arm64 {
       // Each instruction is a word of 4 bytes.
@@ -245,6 +247,12 @@ positional fn instructions(
         at = i64(sat(at - placed.offset)),
         name = name_of_word(map, placed, at, word),
       )
+      // Which words of ARM64 hold a number is not asked: the first of each step says where the step comes from.
+      let mark = statement_at(placed.told, sat(at - placed.offset)) else 0
+      if mark != noted {
+        noted = mark
+        origin_of(&p, &s, placed, sat(at - placed.offset))
+      }
       p.write("\n")
       at = after
       continue
@@ -260,9 +268,26 @@ positional fn instructions(
     Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
+    if holds_number(step) { origin_of(&p, &s, placed, sat(at - placed.offset)) }
     p.write("\n")
     at = step.next
   }
+}
+
+// Whether the instruction holds a number of its own: one that is no distance of a jump or a call.
+positional fn holds_number(i: Instructions.Step) -> bool {
+  if i.immediate == 0 or i.is_call() { return false }
+  return not i.is_jump() and not i.is_conditional()
+}
+
+// Writes behind the instruction at [at] of [placed] where its number comes from ([Whence]), if the step that it is of
+// says so.
+positional fn origin_of(p: &Excerpts.Page, s: &Sourcing.Program, placed: Mapped, at: u32) {
+  let mark = statement_at(placed.told, at) else { return }
+  let from = Whence.note(&p.room, &s, mark)
+  if from == "" { return }
+  p.write("    ; ")
+  p.write(from)
 }
 
 // Writes the line of the source that the instructions from [at] on are of, if that is another one than [last].

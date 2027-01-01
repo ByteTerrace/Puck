@@ -1,0 +1,16 @@
+module Lamps
+struct Lamp { light: u32 = 0 }
+struct Row { lamps: [Lamp; 2] }
+state { lamp: Lamp row: Row }
+positional fn brighten(lamp: &Lamp) { lamp.light = 1 }
+tick {
+  let copy = lamp
+  brighten(stack(copy))
+  brighten(&lamp)
+  brighten(&row.lamps[1])
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.lamp.light == 1 and own.row.lamps[0].light == 0 and own.row.lamps[1].light == 1
+}

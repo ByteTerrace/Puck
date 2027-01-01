@@ -1,0 +1,37 @@
+// A test writes both sides of a comparison that does not hold into its report. That copy keeps no view of the room in
+// which they lie, also where the room has views of itself.
+module ViewsOfARoom
+import Arenas
+import Lists
+import Supplies
+
+struct Parsed { names: Lists.List([u8]) text: [u8] }
+struct Facts { names: [[u8]] = [] code: [u8] = "" }
+
+positional fn read(text: [u8], to: &Parsed, room: &Supplies.Supply) {
+  to.text = room.copy(text)
+  room.push(&to.names, to.text)
+}
+
+positional fn of(p: &Parsed, room: &Supplies.Supply) -> Facts {
+  let names = stack(Lists.List([u8]))
+  for one in p.names.used() { room.push(&names, room.copy(one)) }
+  return Facts(names = names.used(), code = room.copy(p.text))
+}
+
+positional fn facts_of(text: [u8], room: &Supplies.Supply) -> Facts {
+  let parsed = stack(Parsed)
+  read(text, &parsed, &room)
+  return of(&parsed, &room)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = facts_of("one", &room)
+  let other = facts_of("other", &room)
+  one.code == "one"
+  one.code != other.code
+}

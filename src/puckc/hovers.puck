@@ -28,7 +28,7 @@ export positional fn worth_around(
   room: &Supplies.Supply,
 ) -> Looks.Worth {
   let own = &d.document(of)[0] else { return Looks.Worth() }
-  let from = &d.held(own.program)[0] else { return Looks.Worth() }
+  let from = &d.reading_of(own.program, own.path)[0] else { return Looks.Worth() }
   let tree = &OpenTexts.file_at(own.file)[0].tree
   let name = tree.own_name(Goals.top_at(&tree, start), 1)
   let parts = from.parts
@@ -496,6 +496,8 @@ export positional fn prepare(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
 // Whether the check of its program read the text of the document [of] as it is now, and found nothing wrong.
 positional fn is_right(d: &OpenTexts.Desk, of: u32) -> bool {
   let own = &d.document(of)[0] else { return false }
+  let p = d.programs.get(own.program) else { return false }
+  if p.held == 0 or p.is_stale or p.has_failed or not own.whole.is_right { return false }
   let from = &d.held(own.program)[0] else { return false }
   let now = OpenTexts.text_at(own.file)
   let is_read = any(for one in from.entries.used() { one.path == own.path and OpenTexts.text_at(one.file) == now })
