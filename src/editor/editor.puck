@@ -1457,44 +1457,54 @@ positional fn show_gutter(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       }
     })
     ui.place_on(.large, Parts.Cells(columns = of.gutter, lines = of.rows))
-    for k in 0..model.desk.block_count {
-      let line = model.desk.documents[n].text.line_at(model.desk.blocks[k].span.from)
-      let row = model.desk.documents[n].folds.row_of(line)
-      if row < of.from or row >= of.end or model.desk.documents[n].folds.line_of(row) != line { continue }
-      let trial = model.desk.blocks[k].trial
-      let label = stack(Texts.Writer(to = stack([u8; 128])))
-      label.write(match trial {
-        unknown { "Run the test in line " }
-        runs { "This test runs now, in line " }
-        passed { "Passed. Run the test again in line " }
-        failed { "Failed. Run the test again in line " }
-      })
-      label.write_number(u64(line) + 1)
-      let sign = match trial { unknown { "\u{25B7}" } runs { "\u{2026}" } passed { "\u{2713}" } failed { "\u{2717}" } }
-      let class = match trial { unknown, runs { Class.run } passed { .passed } failed { .failed } }
-      ui.press_button(class, sign, .try_block(k), Parts.Press(label = label.shortened(), tip = label.shortened()))
-      ui.place_on(.at, Parts.Cells(line = sat(i32(row)), columns = of.marks, lines = 1))
-    }
-    var last = nowhere
-    for k in 0..model.desk.foldable_count {
-      let it = model.desk.foldable[k]
-      let line = sat(it.first - 1)
-      let row = model.desk.documents[n].folds.row_of(line)
-      // Several ranges can begin in one line, and a folded line has its button below.
-      if line == last or row < of.from or row >= of.end { continue }
-      if model.desk.documents[n].folds.line_of(row) != line { continue }
-      if model.desk.documents[n].folds.at_line(line, true) != none { continue }
-      last = line
-      fold_button(&ui, of, line, row, false)
-    }
-    for k in 0..model.desk.documents[n].folds.count {
-      let line = sat(model.desk.documents[n].folds.all[k].first - 1)
-      let row = model.desk.documents[n].folds.row_of(line)
-      if row < of.from or row >= of.end { continue }
-      fold_button(&ui, of, line, row, true)
+    // The buttons stand in the order of the lines, in which Tab goes through them. Both lists are in that order too.
+    var block: u32 = 0
+    var nth: u32 = 0
+    for row in of.from..of.end {
+      let line = min(model.desk.documents[n].folds.line_of(row), EditorTexts.most_lines)
+      let from = model.desk.documents[n].text.line(line).from
+      while block < model.desk.block_count
+          and model.desk.blocks[block % EditorDesks.most_blocks].span.from < from bound EditorDesks.most_blocks {
+        block += 1
+      }
+      if block < model.desk.block_count {
+        let at = model.desk.blocks[block % EditorDesks.most_blocks].span.from
+        if model.desk.documents[n].text.line_at(at) == line { run_button(&ui, model, of, block, line, row) }
+      }
+      while nth < model.desk.foldable_count
+          and model.desk.foldable[nth % EditorDesks.most_foldable].first <= line bound EditorDesks.most_foldable {
+        nth += 1
+      }
+      let has_more = nth < model.desk.foldable_count
+          and model.desk.foldable[nth % EditorDesks.most_foldable].first == line + 1
+      let is_folded = model.desk.documents[n].folds.at_line(line, true) != none
+      if is_folded or has_more { fold_button(&ui, of, line, row, is_folded) }
     }
   })
   ui.place_on(.large, Parts.Cells(columns = of.gutter, lines = of.rows))
+}
+
+positional fn run_button(
+  ui: &Parts.Ui(Class, Event, nodes, bytes),
+  model: Model,
+  of: Sheet,
+  k: u32,
+  line: u32 in 0..=EditorTexts.most_lines,
+  row: u32,
+) {
+  let trial = model.desk.blocks[k % EditorDesks.most_blocks].trial
+  let label = stack(Texts.Writer(to = stack([u8; 128])))
+  label.write(match trial {
+    unknown { "Run the test in line " }
+    runs { "This test runs now, in line " }
+    passed { "Passed. Run the test again in line " }
+    failed { "Failed. Run the test again in line " }
+  })
+  label.write_number(line + 1)
+  let sign = match trial { unknown { "\u{25B7}" } runs { "\u{2026}" } passed { "\u{2713}" } failed { "\u{2717}" } }
+  let class = match trial { unknown, runs { Class.run } passed { .passed } failed { .failed } }
+  ui.press_button(class, sign, .try_block(k), Parts.Press(label = label.shortened(), tip = label.shortened()))
+  ui.place_on(.at, Parts.Cells(line = sat(i32(row)), columns = of.marks, lines = 1))
 }
 
 positional fn fold_button(ui: &Parts.Ui(Class, Event, nodes, bytes), of: Sheet, line: u32, row: u32, is_folded: bool) {
