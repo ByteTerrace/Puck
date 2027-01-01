@@ -1,11 +1,13 @@
 /// Runs the machine of `src/std/emulators/humblegamingbrick` against what others have published about the real one. No
 /// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
 module BrickTrials
+import BrickCartridges
 import BrickFirmwares
 import BrickModels
 import Console
 import Environment
 import FileSystem
+import Handoffs
 import Json
 import JsonSupplies
 import Lists
@@ -28,6 +30,7 @@ unsafe fn command(start: ptr) -> u32 {
   let first = words.get(0) else {
     Console.write_error("bricktrials digests <model> <steps> <firmware, or -> <cartridge>...\n")
     Console.write_error("bricktrials trace <model> <from> <count> <firmware, or -> <cartridge>\n")
+    Console.write_error("bricktrials handoffs [<cartridge>...]\n")
     Console.write_error("bricktrials steps <file>...\n")
     Console.write_error("bricktrials verdicts <folder> <list>\n")
     Console.write_error("bricktrials firmware <model> <mark> <file>\n")
@@ -36,6 +39,7 @@ unsafe fn command(start: ptr) -> u32 {
   var is_right = false
   let rest = words.used()[1..] else []
   if first.text == "digests" { is_right = digests(&p, rest) }
+  if first.text == "handoffs" { is_right = handoffs(&p, rest) }
   if first.text == "steps" { is_right = steps(&p, rest) }
   if first.text == "verdicts" { is_right = verdicts(&p, rest) }
   if first.text == "firmware" { is_right = firmware(&p, rest) }
@@ -227,4 +231,77 @@ positional fn steps(p: &Program.Program, files: [Environment.Argument]) -> bool 
   Console.write_number(left_out)
   Console.write(" do not fit into the memory of the machine\n")
   return right == tried and right != 0
+}
+
+// What the start-up program of each machine leaves, for cartridges made here and the files given.
+positional fn handoffs(p: &Program.Program, files: [Environment.Argument]) -> bool {
+  let image = stack([u8; Handoffs.image_size])
+  var tried: u32 = 0
+  var wrong: u32 = 0
+  for m in 0..BrickModels.models {
+    let model = BrickModels.Model(u8(m))
+    let own = stack([u8; BrickFirmwares.size_most])
+    let program = BrickFirmwares.build(model, .own, &own) else { return false }
+    for what in Handoffs.descriptions {
+      Handoffs.make(what, BrickCartridges.era_mark, &image)
+      wrap(tried += 1)
+      if not leaves_the_same(model, program, image, what.name) { wrap(wrong += 1) }
+    }
+    for file in files {
+      let mark = p.arena.mark()
+      let bytes = read(&p, file.text) else { return false }
+      wrap(tried += 1)
+      if not leaves_the_same(model, program, bytes, file.text) { wrap(wrong += 1) }
+      p.arena.reset(mark)
+    }
+    // Which marks they take.
+    for made in 0..3u8 {
+      let mark = BrickFirmwares.Mark(made)
+      let to = stack([u8; BrickFirmwares.size_most])
+      let strict = BrickFirmwares.build(model, mark, &to) else { return false }
+      for shown in 0..4u32 {
+        // Behind the two right ones comes one that is no mark, and the first one with a description that is damaged.
+        let picture = stack([u8; BrickCartridges.mark_size])
+        if shown == 1 { picture = BrickCartridges.house_mark } else if shown != 2 { picture = BrickCartridges.era_mark }
+        Handoffs.make(Handoffs.descriptions[0], picture, &image)
+        let stand = stack(Stands.Stand)
+        if stand.begin(image, strict, model) != none { return false }
+        if shown == 3 { image[BrickCartridges.sum_at] = image[BrickCartridges.sum_at] ^ 1 }
+        // A machine under a television looks at nothing.
+        let starts = BrickModels.is_super(model) or (shown != 3 and (mark == .own or shown == made))
+        wrap(tried += 1)
+        if Handoffs.ends(&stand) == starts { continue }
+        wrap(wrong += 1)
+        for part in stack([BrickModels.names[m], ": a wrong mark was taken, or a right one was not\n"]) {
+          Console.write(part)
+        }
+      }
+    }
+  }
+  Console.write_number(tried)
+  Console.write(" starts tried, ")
+  Console.write_number(wrong)
+  Console.write(" of them wrong\n")
+  return wrong == 0 and tried != 0
+}
+
+positional fn leaves_the_same(model: BrickModels.Model, program: [u8], image: [u8], name: [u8]) -> bool {
+  let with = stack(Stands.Stand)
+  let without = stack(Stands.Stand)
+  if with.begin(image, program, model) != none or without.begin(image, "", model) != none { return false }
+  let what = if Handoffs.ends(&with) then Handoffs.compare(&with, &without) else Handoffs.Difference.processor
+  if what == .none { return true }
+  for part in stack([BrickModels.names[rank(model)], ", ", name, ": "]) { Console.write(part) }
+  match what {
+    none { }
+    processor { Console.write("the processor") }
+    timer { Console.write("the timer") }
+    byte(address) { hex(address, 4) }
+    color(index) {
+      Console.write("colour ")
+      hex(index, 2)
+    }
+  }
+  Console.write("\n")
+  return false
 }
