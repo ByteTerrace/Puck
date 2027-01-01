@@ -9,11 +9,13 @@ import Blueprints
 import Commands
 import ConsoleLines
 import Descriptions
+import Grammar
 import Holdings
 import Identities
 import Layouts
 import Lists
 import Pens
+import Retelling
 import Retracing
 import Said
 import Shell
@@ -217,13 +219,13 @@ positional fn tell(
     let k = first_position(for spot in spots where one.said.start <= spot.end + 2) else 0
     let ask = asks[k] else { break }
     let spot = spots[k] else { break }
-    ConsoleLines.retell(
-      &script,
+    Retelling.retell(
+      &script.book,
       one.said,
       one.all,
       one.words,
-      ConsoleLines.Range(from = spot.from, end = spot.end, lies = ask.line.given_start),
-      ask.line,
+      Retelling.Range(from = spot.from, end = spot.end, lies = ask.line.given_start),
+      Grammar.Span(ask.line.start, ask.line.end),
     )
   }
   return is_wrong
