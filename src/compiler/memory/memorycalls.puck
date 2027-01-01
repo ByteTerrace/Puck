@@ -893,3 +893,31 @@ example {
   let bad: [Step] = [Step(does = .runs, block = most_blocks)]
   not apply(&t.w, &t.s, bad, &call) and t.s.has(.unfinished)
 }
+
+// A caller can return on one edge while a stale read on the other never returns.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .resets, or_else = 4),
+    Step(does = .uses),
+    Step(does = .passes, jumps = 3),
+    Step(does = .returns)
+  ]
+  apply(&t.w, &t.s, run, &call)
+  t.s.has(.over) and not t.s.has(.unfinished)
+}
+
+// An allocation failure can leave no room even for a fault row.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 8192]))
+  let call = stack(Handed(places = [], holders = []))
+  let dry = stack(Arenas.Arena)
+  dry.over(stack([u8; 1]))
+  MemoryStates.begin(&t.s, &dry.source)
+  not apply(&t.w, &t.s, [], &call)
+  t.s.has(.unfinished)
+}

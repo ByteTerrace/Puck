@@ -202,7 +202,11 @@ export positional fn begin(s: &State, from: &Memory.Source) {
 export positional fn fails(s: &State, why: Why, at: u32) { s.room.push(&s.faults, Fault(why = why, at = at)) }
 
 /// Whether [s] has a fault of the kind [why].
-export positional fn has(s: &State, why: Why) -> bool { return any(for one in s.faults.used() where one.why == why) }
+export positional fn has(s: &State, why: Why) -> bool {
+  // A failed allocation can prevent even the refusal from being appended.
+  if why == .unfinished and s.room.short { return true }
+  return any(for one in s.faults.used() where one.why == why)
+}
 
 positional fn is_in(list: &Lists.List(u32), one: u32) -> bool {
   return any(for other in list.used() where other == one)
