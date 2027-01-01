@@ -819,12 +819,16 @@ export positional fn join(s: &State, other: &State) -> bool {
       changed = true
     }
   }
-  let had = s.alive.count + s.befores.count + s.earliers.count + s.whole.count
+  let alive = s.alive.count
+  let before_count = s.befores.count
+  let earlier_count = s.earliers.count
+  let whole = s.whole.count
   let _ = s.alive.remove_where(predicate = (it) { not is_in(&other.alive, it) })
   // What a side says of a block that no place of it shows live any more is said of nothing.
   let _ = s.befores.remove_where(predicate = (it) {
     lives(&other, it.version) and not any(for row in other.befores.used() where row == it)
   })
+  if before_count != s.befores.count { changed = true }
   for row in other.befores.used() {
     if not lives(&s, row.version) and not any(for x in s.befores.used() where x == row) {
       s.room.push(&s.befores, row)
@@ -832,8 +836,14 @@ export positional fn join(s: &State, other: &State) -> bool {
   }
   let _ = s.earliers.remove_where(predicate = (it) { not any(for e in other.earliers.used() where e == it) })
   let _ = s.whole.remove_where(predicate = (it) { lives(&other, it) and not is_in(&other.whole, it) })
+  if whole != s.whole.count { changed = true }
   for v in other.whole.used() { if not lives(&s, v) { add(&s, &s.whole, v) } }
-  if had != s.alive.count + s.befores.count + s.earliers.count + s.whole.count { changed = true }
+  if alive != s.alive.count
+      or before_count != s.befores.count
+      or earlier_count != s.earliers.count
+      or whole != s.whole.count {
+    changed = true
+  }
   for v in other.given.used() {
     if not is_in(&s.given, v) {
       s.room.push(&s.given, v)
@@ -889,6 +899,7 @@ export positional fn join_as(s: &State, other: &State, choice: u32) {
 
 /// Has [to] be the state [s], for a way that goes on from it by itself.
 export positional fn fork(s: &State, to: &State) {
+  to.under = s.under
   to.facts.clear()
   to.standings.clear()
   to.given.clear()
@@ -907,6 +918,28 @@ export positional fn fork(s: &State, to: &State) {
   to.room.push_all(&to.earliers, s.earliers.used())
   to.room.push_all(&to.faults, s.faults.used())
   to.room.push_all(&to.forked, s.forked.used())
+}
+
+// A join can lose a proof and gain another without changing the number of proofs.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 8192]))
+  let left = stack(State)
+  let right = stack(State)
+  begin(&left, &room.source)
+  begin(&right, &room.source)
+  assume(&left, 1, true)
+  hold(&left, a, 0)
+  left.room.push(&left.given, 0)
+  left.room.push(&left.given, 1)
+  left.room.push(&left.whole, 0)
+  fork(&left, &right)
+  right.under == left.under
+  right.whole.clear()
+  right.room.push(&right.whole, 1)
+  join(&left, &right)
+  not join(&left, &right)
+  is_in(&left.whole, 1) and not is_in(&left.whole, 0)
 }
 
 // ---- The trial
