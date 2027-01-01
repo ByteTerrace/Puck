@@ -22,8 +22,9 @@ The second command gives a page at `http://127.0.0.1:8080/?play=humblegamingdeck
 
 A second gamepad is the second player. What the battery of a cartridge keeps is saved with the world, and stays when you
 play another cartridge, for the last eight. `--data battery=game.sav` brings a save from another program, once, and starts
-the game anew with it. `--export kept=game.sav` takes one out. These files are the bytes of the memory and nothing else, as
-everywhere, but the zeros at the end are left out.
+the game anew with it. `--export kept=game.sav` takes one out. The file holds exactly the bytes of battery memory,
+including trailing zeros. With a nonempty file of the wrong size the console waits and shows a message. Supply the
+right file or remove the input with `--data battery=` to resume. An empty input leaves the battery alone.
 
 The machine keeps its own time, 236,250,000 ticks of its clock in eleven seconds. It finishes about 60.0988 pictures
 a second. The world shows the last whole picture 60 times a second. About once in 10.1 seconds two pictures finish in
@@ -96,8 +97,8 @@ two against each other, with cartridges that they make by chance and with real o
 
 ## How right it is
 
-It passes the cartridges that others wrote to test machines like this one, on all four ways in which the clocks of the chips
-can lie to each other when the power comes on, natively and as WebAssembly:
+The native trials compare the processor with the single-step vectors and the nestest log. AccuracyCoin and the
+28 cartridges of blargg run at each of the four alignments of the processor and picture clocks.
 
 | | |
 |---|---|
@@ -109,9 +110,11 @@ can lie to each other when the power comes on, natively and as WebAssembly:
 It is an RP2A03G with an RP2C02G. Where revisions of the chips differ, that one decides. Where a real chip does something
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
-[The collection](https://github.com/christopherpow/nes-test-roms) that the last two rows come from has 290 cartridges. 170
-of them say that they passed. 95 have no verdict: they are demos, or show a picture, or wait for a hand. The other 25 want
-something that is not here:
+[The collection](https://github.com/christopherpow/nes-test-roms) that the last two rows come from has 290 cartridges.
+At phase zero, 112 report success at `$6000`, two report failure there, 15 are refused and 161 have no final verdict at
+that address. Some of those 161 show their result on the screen, others are demos or wait for a hand. The command
+`verdicts` prints what it can read of the screen and counts only the results at `$6000` as verdicts.
+These cartridges ask for hardware or file layouts outside the table above:
 
 - 15 are refused. 13 want another board, such as MMC5 or Color Dreams, one does not begin as such a file does, and the
   header of one has 1 KiB of patterns.

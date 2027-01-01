@@ -49,5 +49,9 @@ The phase, from 0 to 3, is how the clocks of the chips lie to each other when th
 has to pass `verdicts` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
 piece that has it, and tells the instructions in front of it.
 
+An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
+AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as
+the processor registers and cycle. `lockstep` and `wild` take 1 to 1,000,000 cartridges and 1 to 100,000 pictures each.
+
 `nestest` and the cartridges of blargg are in [a collection of such tests](https://github.com/christopherpow/nes-test-roms)
 that does not say under which license.
