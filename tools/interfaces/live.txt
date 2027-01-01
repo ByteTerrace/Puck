@@ -1,5 +1,5 @@
 /// The program of the live page of [{Name}].
-module {Name}Live takes {Name}Live, {Name}Steps
+module {Name}Live
 import {Name}Steps
 
 /// Handles an event of the page. The page first calls it without an address to get the size of the memory that it must

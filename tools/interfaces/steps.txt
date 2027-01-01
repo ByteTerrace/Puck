@@ -1,5 +1,5 @@
 /// Handles the events of [{Name}] for its page and its canvas.
-module {Name}Steps takes {Name}Steps
+module {Name}Steps
 %effects:import HtmlTexts
 %json:import Json
 import LivePages
