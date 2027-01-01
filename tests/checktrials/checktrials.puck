@@ -1459,6 +1459,7 @@ fn bottom() -> u32 { return 1 }
 fn idle() -> u32 { return bottom() }
 fn tried() -> u32 { return 2 }
 example { tried() == 2 }
+foreign c { fn unused_call() -> u32 }
 module Island
 export fn mixed() -> u32 { return 0 }
 """
@@ -1498,6 +1499,7 @@ positional fn try_uses(r: &Run) {
     one.code == 1
         and Texts.find(text = one.text, part = " Main.idle\n") != none
         and Texts.find(text = one.text, part = " Main.bottom\n") != none
+        and Texts.find(text = one.text, part = " Main.unused_call\n") != none
         and Texts.find(text = one.text, part = " Island\n") != none
         and Texts.find(text = one.text, part = " Island.mixed\n") != none
         and Texts.find(text = one.text, part = " Main.mixed") == none

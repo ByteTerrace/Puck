@@ -70,6 +70,7 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
   for which in Systems.programs {
     let paths = stack(Lists.List(Shell.Path))
     Systems.program(&m, home, which, &paths)
+    if which == .puckc and Systems.own == .linux { Systems.paths(&m, home, "tests/agenttrials", &paths) }
     // These trials use the memory disk and the page network respectively.
     if which == .system_memory {
       Systems.paths(
@@ -96,6 +97,7 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
     let files = stack(Lists.List(Shell.Path))
     Systems.compiler(&m, home, system, &files)
     Systems.services(&m, home, system, &files)
+    if system == .linux { Systems.paths(&m, home, "tests/agenttrials", &files) }
     m.room.push_all(&scope.paths, files.used())
     m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
   }
@@ -293,6 +295,9 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
     let item = w.items.get(at) else { break }
     edge(&w, &t, at, first)
     if let family = item.family { edge(&w, &t, family, at) }
+    if item.exported and (item.kind == .State or item.kind == .Input) {
+      if let public = &w.items.used()[at] { public.outside = true }
+    }
     match item.kind {
       Entry { root(&w, at) }
       Example { w.tests[at] = true else { break } }
@@ -389,14 +394,21 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
       for said in known.said { Shell.warn(said) }
       return false
     }
+    var has_plan = false
     for k in source.pages.at..source.pages.end() {
       let page = t.pages.get(k) else { return false }
       if page.kind == .World or page.kind == .Node {
+        has_plan = true
         if not plan(&w, &e, program, page) { return false }
       } else {
         let lines = known.pages[k - source.pages.at] else { return false }
         module_edges(&w, &e, program, k, lines)
       }
+    }
+    // A file of world declarations still has a module head, even with no items of its own.
+    if has_plan {
+      let head = &w.pages[source.pages.at] else { return false }
+      if head.items.end() == sat(head.items.at + 1) { root(&w, head.items.at) }
     }
   }
   if w.whole
@@ -521,7 +533,7 @@ positional fn report(w: &Walk, t: &Symbols.Table, m: &Shell.Shell) -> u32 {
               or item.kind == .Enum
               or item.kind == .Constant
               or item.kind == .Id)
-      if not module and not exported and item.kind != .Function { continue }
+      if not module and not exported and item.kind != .Function and item.kind != .ForeignFunction { continue }
       checked += 1
       let used = item.reached or (item.tried and (w.trial_files[page.source] else false))
       if used and (not exported or item.outside) { continue }
