@@ -3,7 +3,7 @@
 /// without anybody.
 ///
 /// The worlds play as `run` plays them, so each hand goes the whole way of a real one, from the reports of a gamepad to
-/// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
+/// the seat. A check cannot do that beside the world: reading the stream of devices needs a node.
 module Attacking
 import CommandLines
 import Checkouts
@@ -111,7 +111,9 @@ export positional fn hand(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     let times = stack(FieldTimes.Times)
     if not times.open(&m, root, o.watch) { return no_memory() }
     let how = stack(["--record", "--paused", "--replay", name])
-    let ends = unsafe { held(&m, o, m.room.joined([folder, "/run"]), seed, how, &told, address(stack(times.watcher()))) } else {
+    let ends = unsafe {
+      held(&m, o, m.room.joined([folder, "/run"]), seed, how, &told, address(stack(times.watcher())))
+    } else {
       times.close()
       unfinished += 1
       Shell.say(m.room.joined([name, " did not come to its end\n"]))
@@ -142,15 +144,17 @@ export positional fn hand(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     if not without.open(&m, alone, o.watch) { return no_memory() }
     let nobody = stack(Lists.List(u8))
     let count = m.room.decimal(o.plan.ticks)
-    let long = unsafe { held(
-      &m,
-      o,
-      m.room.joined([folder, "/alone"]),
-      seed,
-      ["--paused", "--ticks", count],
-      &nobody,
-      address(stack(without.watcher())),
-    ) } else {
+    let long = unsafe {
+      held(
+        &m,
+        o,
+        m.room.joined([folder, "/alone"]),
+        seed,
+        ["--paused", "--ticks", count],
+        &nobody,
+        address(stack(without.watcher())),
+      )
+    } else {
       Shell.warn(m.room.joined(["puckc: `", o.path, "` does not play ", count, " ticks without anybody\n"]))
       return CommandLine.failed
     }

@@ -147,7 +147,7 @@ fn since_a_mark(arena: &Arenas.Arena) -> u32 {
 }
 
 // Who gives memory back says so, and those between need not.
-fn drop(from: &Memory.Source) ends from { Arenas.Arena(from.of).close() }
+fn drop(from: &Memory.Source) ends from { unsafe { Arenas.Arena(from.of).close() } }
 fn between(supply: &Supplies.Supply) { drop(from = &supply.from) }
 fn by_a_source(arena: &Arenas.Arena) -> u32 {
   let own = alloc([u32; 4], &arena.source) else { return 0 }

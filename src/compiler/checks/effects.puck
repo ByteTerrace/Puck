@@ -608,7 +608,7 @@ positional fn beyond_interface(
       // It is told at the header of the module, by its name, since the interface is what says the limit.
       // An interface can stand in the file in front of that header.
       let first = tree.node(tree.child(0, .Module)).first
-      let name = tree.tokens.token(sat(first + (if tree.tokens.text(first) == "raw" then 2 else 1)))
+      let name = tree.tokens.token(sat(first + 1))
       let say = "Function `{a}` {b}, which its interface does not allow"
       book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
       break

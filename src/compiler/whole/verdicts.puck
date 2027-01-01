@@ -259,7 +259,12 @@ positional fn find_facts(m: &Shell.Shell, v: &Book, own: [u8]) {
         }
       }
     }
-    unsafe { m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace)) }
+    unsafe {
+      m.room.push(
+        &unread,
+        Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace),
+      )
+    }
   }
   read_files(&m, &unread)
   for one in unread.used() {
@@ -1060,7 +1065,9 @@ positional fn read_marked(m: &Shell.Shell, v: &Book, marks: [bool]) {
     if not is_unread { continue }
     let text = (v.sources[at] else Assembling.Source()).text
     let path = (v.sources[at] else Assembling.Source()).path
-    unsafe { m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace)) }
+    unsafe {
+      m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
+    }
   }
   read_files(&m, &unread)
   for one in unread.used() { v.trees[one.at] = one.file else { break } }

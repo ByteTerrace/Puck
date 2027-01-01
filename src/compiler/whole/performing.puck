@@ -78,7 +78,12 @@ export positional fn run(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
 
 /// The same with the [Stores.Watcher] at [watcher], or null for none. Unless [words] say how the run goes, its ticks
 /// come as fast as they compute.
-export positional unsafe fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8), watcher: ptr) -> u32 {
+export positional unsafe fn play_watched(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  told: &Lists.List(u8),
+  watcher: ptr,
+) -> u32 {
   let code: u32? = CommandLine.with_command(CommandLine.verb_run, (command, shared) {
     let typed = stack(CommandLines.Parsed)
     if Usage.reads(&m, CommandLine.verb_run, command, shared, words, &typed)
@@ -88,11 +93,13 @@ export positional unsafe fn play_watched(m: &Shell.Shell, words: [Shell.Path], t
   return code else Usage.tell(CommandLine.verb_run)
 }
 
-unsafe { foreign puck {
-  fn watch_begun(given: ptr, process: u32)
-  fn watch_stopped(given: ptr)
-  fn watch_ended(given: ptr, run: ptr)
-} }
+unsafe {
+  foreign puck {
+    fn watch_begun(given: ptr, process: u32)
+    fn watch_stopped(given: ptr)
+    fn watch_ended(given: ptr, run: ptr)
+  }
+}
 
 /// What a [Stores.Watcher] gets of a run that has ended.
 export struct Run {
@@ -726,8 +733,9 @@ positional fn play_in(
   let o = stack(Stores.Options(out = "out", quiet = any(for one in watcher { one.quiet })))
   let paths = stack(Lists.List(Shell.Path))
   Stores.read_options(&m, &typed, &o, &paths)
-  let by = unsafe { watcher[0]
-      else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = false) }
+  let by = unsafe {
+    watcher[0] else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = false)
+  }
   if unsafe { by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless and not o.software } {
     // A replay without a window comes as fast as it computes too, and ends by itself.
     if o.replay == "" { o.ticks = Stores.no_end }
@@ -830,7 +838,9 @@ positional fn play_in(
   while unsafe { atomic_add(u32, address(p.done), 0) == 0 } unbounded {
     // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
     let is_soon = unsafe { f.by.begun != null and f.started_at == none }
-    let _ = unsafe { Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait.nanoseconds) }
+    let _ = unsafe {
+      Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait.nanoseconds)
+    }
     let mark = m.arena.mark()
     let process = unsafe { atomic_add(u32, address(p.process), 0) }
     if unsafe { process != 0 and f.started_at == none and by.begun != null } {

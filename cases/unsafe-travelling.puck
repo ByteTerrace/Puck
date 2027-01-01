@@ -1,6 +1,4 @@
-// The callers of a function that leaves a type open make its code, also where its parameters only lead to that type. A
-// module that calls one with a cell keeps its code to itself.
-// says T040
+// A call to Cpu does not stop a caller specializing more. The cell keeps only first in its own image.
 module Counters
 import Cpu
 export struct Box { of: T count: u32 } where T in any
@@ -12,7 +10,6 @@ fn two(b: &Counters.Box(u32)) -> u32 {
   Counters.more(to = &b)
   return b.count
 }
-// says T040
 module Shared
 unsafe { cell place }
 export struct Rows { of: [u8; N] } where N in 1..=9

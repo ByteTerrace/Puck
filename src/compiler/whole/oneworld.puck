@@ -640,7 +640,7 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 
 // ---- What of a source counts
 
-// A world with something of each that a name can stand for, two modules that have the same functions, and a raw one
+// A world with something of each that a name can stand for, two modules that have the same functions, and one
 // that only a constant runs.
 const walk = """
 module Cast
@@ -790,7 +790,7 @@ const edits: [Edit] = [
   ),
   Edit(what = "a number one greater", leaves = .nothing, was = "+ 16", now = "+ 17"),
   Edit(
-    what = "a number of a raw module that only a constant runs",
+    what = "a number of a module that only a constant runs",
     leaves = .nothing,
     was = "return 40",
     now = "return 41",

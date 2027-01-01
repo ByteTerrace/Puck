@@ -1470,7 +1470,13 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     out.stop = run(&r, &room, row - 1, t.steps)
     if out.stop == .fault { keep_words(&r, own_said[0..words_bytes]) }
     out.steps = if out.stop == .done then max(sat(t.steps - r.left), 1) else 0
-    unsafe { Traces.end(t.trace, since, Traces.Piece(stage = .block, name = place_at(t.trace, t.placed, k), amount = out.steps)) }
+    unsafe {
+      Traces.end(
+        t.trace,
+        since,
+        Traces.Piece(stage = .block, name = place_at(t.trace, t.placed, k), amount = out.steps),
+      )
+    }
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let cell = cell_of(&room, &m, cells, k, r.cells) {
@@ -1982,7 +1988,9 @@ struct Guarded {
 }
 
 // Where the page of the address number [nth] of [b] begins. Nothing lies in the page in front of it, or behind it.
-positional unsafe fn place_of(b: Guarded, nth: u32) -> ptr { return b.views + (page + u64(nth) * sat(b.place_bytes + page)) }
+positional unsafe fn place_of(b: Guarded, nth: u32) -> ptr {
+  return b.views + (page + u64(nth) * sat(b.place_bytes + page))
+}
 
 // Runs [b] for each of its inputs, once with each view at the end of its pages and once at their beginning, and says in
 // [to] the first one for which the block does not hold.
@@ -2016,7 +2024,9 @@ positional fn guard_coded(
         let place = unsafe { place_of(b, nth) }
         // What lies beside the view in its pages is zeros, whichever block and input was there before.
         let beside = min((lent / page + 1) * page, b.place_bytes)
-        unsafe { Bytes.fill(to = if side == 0 then place + (b.place_bytes - beside) else place, value = 0, count = beside) }
+        unsafe {
+          Bytes.fill(to = if side == 0 then place + (b.place_bytes - beside) else place, value = 0, count = beside)
+        }
         let goes = unsafe { if side == 0 then place + (b.place_bytes - lent) else place }
         unsafe { Bytes.copy(to = goes, from = address(frame) + u64(one.at), count = lent) }
         unsafe { Views.write_number(&frame, Reaching.slot_at(b.plan.bytes, nth), 8, u64(goes)) }
@@ -2451,8 +2461,13 @@ positional fn run_coded(
       unsafe { one.views = by.reserve(bytes = reserved) }
       var is_there = unsafe { one.views != null }
       for n in 0..shared.places {
-        unsafe { is_there = is_there
-            and by.commit(at = one.views + (page + u64(n) * sat(shared.place_bytes + page)), bytes = shared.place_bytes) }
+        unsafe {
+          is_there = is_there
+              and by.commit(
+                at = one.views + (page + u64(n) * sat(shared.place_bytes + page)),
+                bytes = shared.place_bytes,
+              )
+        }
       }
       if not is_there {
         Sourcing.complain(&h.program, "puckc", "out of memory running tests")

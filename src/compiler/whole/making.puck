@@ -270,7 +270,6 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if order.shaders { Sourcing.needs(&p, shader_math) }
   Traces.phase(order.crew.trace, "read")
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
-  if p.skims { return true }
   Traces.phase(order.crew.trace, "open the steps")
   if p.wrong > 0 and not order.keeps_on { return false }
   let root = root_of(&h, order) else {
@@ -351,7 +350,7 @@ export positional fn steps(h: &Making, order: Order) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h.room)))
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
-  if h.program.skims or not order.examples { return true }
+  if not order.examples { return true }
   let before = h.program.wrong
   if put_behind(&h, order, asked, &told) { return true }
   // What [Trying] could not draw it has told already.

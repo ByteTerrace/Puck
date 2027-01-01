@@ -252,21 +252,23 @@ positional fn mutate_module(
     m.room.push(&to.cases, Case(mutation = one, how = if is_open then .undecided else .unreached))
   }
   if to.cases.count == 0 { return not m.room.short }
-  let d = unsafe { stack(Desk(
-    sources = sources,
-    beside = beside,
-    path = from.path,
-    text = from.text,
-    unit = unit,
-    tree = address(tree),
-    steps = address(h.steps),
-    given_up = given_up,
-    cases = address(to.cases.used()),
-    count = to.cases.count,
-    next = 0,
-    by = address(m.system),
-    is_short = 0,
-  )) }
+  let d = unsafe {
+    stack(Desk(
+      sources = sources,
+      beside = beside,
+      path = from.path,
+      text = from.text,
+      unit = unit,
+      tree = address(tree),
+      steps = address(h.steps),
+      given_up = given_up,
+      cases = address(to.cases.used()),
+      count = to.cases.count,
+      next = 0,
+      by = address(m.system),
+      is_short = 0,
+    ))
+  }
   let crew = Commands.deep_crew(&m)
   let many = clamp(u64(crew.cores), 1, most_hands)
   let tasks = tasks_for(&m.room, &d, many) else { return false }

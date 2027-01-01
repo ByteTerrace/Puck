@@ -402,17 +402,6 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     part = c.s.after(node, part)
   }
   if not Scripting.members(&c, 0, node, &parts) { return 0 }
-  let fact = c.s.child(node, .Fact)
-  if fact != nowhere and c.s.m.is_raw {
-    c.s.tell(
-      .T047,
-      fact,
-      "`raw` state cannot promise this\nnote: Other code can write it.\nhelp: Check before use.\nplaceholder: ",
-      "",
-      "",
-    )
-    return 0
-  }
   return entered(&c, own, own.name, parts.used(), .state)
 }
 
@@ -533,7 +522,7 @@ positional fn nested_unsaid(c: &Writing.Writer, type: u32) -> bool depth Desks.m
   }
   if is.form == .population { return false }
   let is_bare = is.form == .choice and is.marks & (.set | .optional) == .none
-  return row.traits & .has_zero == .none or (is_bare and not c.s.m.is_raw)
+  return row.traits & .has_zero == .none or is_bare
 }
 
 // ---- Enums

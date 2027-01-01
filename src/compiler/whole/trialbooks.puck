@@ -29,7 +29,9 @@ export positional fn of(m: &Shell.Shell) -> &[CachedTrials.Book] {
     let home = Checkouts.home(&m)
     let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
     if b.trier != "" and folder != "" and b.results.open(by = &m.system) {
-      let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+      let host = unsafe {
+        stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+      }
       let _ = Trapping.open(&host)
       let words = stack([u32; Trapping.answers])
       Trapping.words(&host, m.lessens, &words)

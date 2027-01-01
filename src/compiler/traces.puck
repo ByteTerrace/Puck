@@ -199,12 +199,14 @@ export struct Phases {
   stayed: u32 = 0  /// and how many there are.
 }
 
-unsafe { foreign puck {
-  fn time() -> u64
-  fn thread() -> u64
-  fn write(given: ptr, text: ptr, count: u64) -> bool
-  fn closed(given: ptr, name: ptr, count: u64)
-} }
+unsafe {
+  foreign puck {
+    fn time() -> u64
+    fn thread() -> u64
+    fn write(given: ptr, text: ptr, count: u64) -> bool
+    fn closed(given: ptr, name: ptr, count: u64)
+  }
+}
 
 /// The bytes that [open] needs for the lanes.
 export const lane_bytes: u64 = u64(most_lanes) * size(Lane)
@@ -218,7 +220,9 @@ export positional unsafe fn open(b: &Book, lanes: ptr, by: &Pages.System) -> boo
   return b.rooms != 0
 }
 
-positional fn book(t: Trace) -> &[Book] where length(result) == 1 { return unsafe { view_from_pointer(&[Book], ptr(t.book), 1) } }
+positional fn book(t: Trace) -> &[Book] where length(result) == 1 {
+  return unsafe { view_from_pointer(&[Book], ptr(t.book), 1) }
+}
 
 positional fn lanes(b: &Book) -> &[Lane] where length(result) == most_lanes {
   return unsafe { view_from_pointer(&[Lane], ptr(b.lanes), most_lanes) }
@@ -231,7 +235,9 @@ positional fn own_lane(b: &Book) -> u32 in 0..most_lanes? {
   // Only this thread writes its number, so a lane that has it is found without an atomic.
   for k in 0..most_lanes { if all[k].thread == me { return k } }
   for k in 0..most_lanes {
-    if unsafe { all[k].thread != 0 or atomic_compare_exchange(u64, at = address(all[k].thread), expected = 0, value = me) != 0 } {
+    if unsafe {
+      all[k].thread != 0 or atomic_compare_exchange(u64, at = address(all[k].thread), expected = 0, value = me) != 0
+    } {
       continue
     }
     let by = unsafe { &view_from_pointer(&[Pages.System], ptr(b.by), 1)[0] }
@@ -248,7 +254,9 @@ positional fn own_lane(b: &Book) -> u32 in 0..most_lanes? {
 positional unsafe fn room_of(b: &Book, lane: u32) -> ptr { return ptr(b.rooms) + u64(lane) * room_bytes }
 
 /// The time for [end], or 0 where nobody asks.
-export positional fn begin(t: Trace) -> u64 { return unsafe { if t.book == 0 then 0 else time(at = ptr(book(t)[0].time)) } }
+export positional fn begin(t: Trace) -> u64 {
+  return unsafe { if t.book == 0 then 0 else time(at = ptr(book(t)[0].time)) }
+}
 
 /// Tells that this thread did [what] since [begun].
 export positional fn end(t: Trace, begun: u64, what: Piece) {

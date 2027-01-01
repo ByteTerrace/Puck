@@ -76,14 +76,16 @@ export positional fn open(to: &Hosting.Host) -> bool {
   if unsafe { r.seats == null } { unsafe { r.seats = Os.reserve(bytes = u64(Trapping.seats) * size(Seat)) } }
   if unsafe { r.images == null } { unsafe { r.images = Os.reserve(bytes = u64(Trapping.seats) * size(Image)) } }
   if unsafe { r.seats == null or r.images == null } { return false }
-  unsafe { to = Hosting.Host(
-    place = address(place),
-    release = address(release),
-    call = address(call),
-    enter = address(enter),
-    windows = false,
-    lend = address(give),
-  ) }
+  unsafe {
+    to = Hosting.Host(
+      place = address(place),
+      release = address(release),
+      call = address(call),
+      enter = address(enter),
+      windows = false,
+      lend = address(give),
+    )
+  }
   return true
 }
 
@@ -119,7 +121,9 @@ unsafe fn release(copy: ptr) {
 
 fn enter(seat: u32) {
   let r = unsafe { &Root(address(root)) }
-  let native = unsafe { stack(Hosting.Host(place = null, release = null, call = r.call, enter = r.enter, windows = false)) }
+  let native = unsafe {
+    stack(Hosting.Host(place = null, release = null, call = r.call, enter = r.enter, windows = false))
+  }
   Hosting.enter_seat(native, seat)
 }
 
