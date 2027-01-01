@@ -1,10 +1,10 @@
 // A loop in the body of an `example` or a `property`, and one in a function that such a block takes in, goes in lanes
 // where the same loop in linked code would: a test runs the code that ships, so a fault in the lanes shows in it. The
 // loops of each block are inside what runs the blocks, which is code of a node, and the `property` has its report to
-// write its line into in each turn. In lanes are the loop of `doubled` and those of the last two blocks. The two that
-// stay are those of what runs the `property` once for each of its inputs.
-// puckc loops prints "3 of 5 loops run in lanes"
-// puckc loops prints "2 stay: code of a node"
+// write its line into in each turn. In lanes are the loop of `doubled` and those of the last two blocks. The three that
+// stay are in what runs the blocks and writes what a failing line saw.
+// puckc loops prints "3 of 6 loops run in lanes"
+// puckc loops prints "3 stay: code of a node"
 module ATestBlockLoopInLanes
 
 fn doubled(row: &[u32]) {

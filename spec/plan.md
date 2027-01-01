@@ -404,8 +404,32 @@ Servers continue. A fixed-tick run continues while any world can tick.
 
 ## 6. Present fields
 
-Each field copies `length` bytes from arena offset `from` to present
-offset `to`. Both ranges must fit (`PLN08`).
+The compiler follows state members through indices and projections in ticks,
+scripts and exported state operations. A store or a possible escape keeps
+the member in both halves of each slot, even for a single later write. If
+the compiler cannot identify the member, it keeps all possible targets there.
+Initialization in `begin` and migration precede first publication. A field
+proved fixed thereafter is uploaded from that generation's state once, after
+publication and before its first draw. Both ticks then use those same words.
+A replacement gets its own upload even when the schema matches.
+
+Each positive `length` copies that many bytes from arena offset `from`.
+Bit 31 of `to` selects the fixed block. The other bits give the byte offset
+within that block or, with the bit clear, within each changing half of size
+`P`. Both ranges must fit and destinations cannot overlap (`PLN08`). Fixed
+destinations start on a word boundary. The last ends the block, rounded up
+to a word. A pass with only fixed fields tags its base the same way.
+
+Readers of the same arena field share its fixed copy. A mixed instance
+starts each changing half with one address word per fixed field. An
+instance showing only fixed fields reads them directly unless it needs
+several fields including another instance's. In that case the addresses
+also live in the fixed block and the pass starts there.
+
+A row of length zero writes one such word at `to`. Both offsets are word
+aligned and `from` names the field in the fixed block. This block begins
+after the first two halves on the card, so the word holds
+`(2 × roundUp(P, 8) + from) / 4`.
 
 ## 7. Migration programs
 

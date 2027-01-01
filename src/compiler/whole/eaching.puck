@@ -145,7 +145,9 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".puck", &files) or not m.list_all(path, ".md", &pages) { return 2 }
+      if not m.list_kept(path, ".puck", &files) or not m.list_kept(path, ".md", &pages) {
+        return 2
+      }
     } else if Shell.is_file(path) {
       let is_page = length(path) > 3 and (path[(length(path) - 3)..]) == ".md"
       if is_page { m.room.push(&pages, Shell.Path(text = path)) } else { m.room.push(&files, Shell.Path(text = path)) }

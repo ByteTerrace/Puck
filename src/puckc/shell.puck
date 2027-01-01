@@ -7,6 +7,7 @@ import CommandLine
 import Arenas
 import Bytes
 import Durations
+import GitRules
 import Lists
 import Os
 import Pages
@@ -768,7 +769,7 @@ export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
     let root = roots.used()[next] else { break }
     next += 1
     let deep = stack(Lists.List(Path))
-    if not m.walk(root.text, &folders, &files, &deep) { return false }
+    if not m.walk(root.text, &folders, &files, &deep, stack(Ignoring)) { return false }
     for one in deep.used() {
       // A root lies as high as it can.
       if one.text == root.text { return m.is_too_deep(one.text) }
@@ -881,13 +882,19 @@ positional fn holds_nothing(m: &Shell, folder: [u8]) -> bool? {
   return there.count == 0
 }
 
+/// Whether [folder] is there, holds something and no [made_file], so that no command takes a file away in it ([claim]).
+export positional fn is_unmarked(m: &Shell, folder: [u8]) -> bool {
+  if is_file(m.room.joined([folder, "/", made_file])) or not is_folder(folder) { return false }
+  return not (m.holds_nothing(folder) else false)
+}
+
 /// Marks the folder at [folder] as one that `puckc` made, and makes it, if it is not there or nothing lies in it. A
 /// command calls this before it first writes into a folder that it takes away later. One that holds files and no marker
 /// stays unmarked. Returns whether it is marked.
 export positional fn mark_made(m: &Shell, folder: [u8]) -> bool {
   let marker = m.room.joined([folder, "/", made_file])
   if is_file(marker) { return true }
-  if is_folder(folder) and not (m.holds_nothing(folder) else false) { return false }
+  if m.is_unmarked(folder) { return false }
   make_folders(m.room.joined([folder, "/"]))
   return m.write(
     marker,
@@ -1051,6 +1058,7 @@ positional fn walk(
   folders: &Lists.List(Path),
   files: &Lists.List(Path),
   deep: &Lists.List(Path),
+  ignoring: &Ignoring,
 ) -> bool {
   var next = folders.count
   var is_whole = true
@@ -1063,6 +1071,13 @@ positional fn walk(
     let has_folders = m.list(one.text, true, &folders)
     let has_files = m.list(one.text, false, &files)
     is_whole = is_whole and has_folders and has_files
+    // What is left out here is not gone into, and no path in it can be too long.
+    if ignoring.is_on {
+      let top = ignoring.top
+      m.add_ignores(&ignoring.rules, top, one.text)
+      drop_ignored(&ignoring.rules, top, &folders, above, true)
+      drop_ignored(&ignoring.rules, top, &files, before, false)
+    }
     let is_reached = all(for new in (folders.used()[above..] else []) { m.is_in_reach(new.text) })
         and all(for new in (files.used()[before..] else []) { m.is_in_reach(new.text) })
     if is_reached { continue }
@@ -1077,15 +1092,139 @@ positional fn walk(
 /// goes into no link and says which it met, but [folder] itself can be one. Returns `false` once it said which folders
 /// it cannot read, with the files of the others behind [to].
 export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) -> bool {
+  return m.list_under(folder, end, &to, stack(Ignoring))
+}
+
+/// Puts behind [to] what [list_all] puts there, without what Git ignores there: by `info/exclude` of the repository and
+/// the files `.gitignore` from its top down. A [folder] that is ignored itself was named, and all of it counts. Returns
+/// `false` once it said what it cannot read or tell.
+export positional fn list_kept(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) -> bool {
+  var top = folder
+  var at = folder
+  for _ in 0..64 {
+    let repository = m.room.joined([at, "/.git"])
+    if is_folder(repository) or is_file(repository) {
+      top = at
+      break
+    }
+    if at == "" { break }
+    at = Paths.folder_of(at)
+  }
+  let ignoring = stack(Ignoring)
+  ignoring.rules.open(&m.room.from)
+  m.add_excludes(&ignoring.rules, top)
+  // The rules of the folders above. The walk takes those of [folder] and below as it comes to them.
+  var is_named = false
+  var known = top
+  while length(known) < length(folder) bound Views.most {
+    m.add_ignores(&ignoring.rules, top, known)
+    var next = length(known) + 1
+    while next < length(folder) and folder[next] != '/' bound Views.most { next = next + 1 }
+    known = folder[0..next] else folder
+    is_named = is_named or ignoring.rules.is_ignored(below(path = known, top = top), true)
+  }
+  ignoring.is_on = not is_named
+  ignoring.top = top
+  let is_listed = m.list_under(folder, end, &to, &ignoring)
+  if ignoring.rules.room.short or ignoring.rules.hard != "" {
+    warn("puckc: cannot tell what Git ignores in `")
+    warn(m.shown(folder))
+    warn("`\n")
+    return false
+  }
+  return is_listed
+}
+
+// What a walk leaves out: nothing unless it is on, then what the rules of the repository at [top] ignore.
+struct Ignoring {
+  is_on: bool = false
+  top: [u8] = ""
+  rules: GitRules.Rules
+}
+
+positional fn list_under(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path), ignoring: &Ignoring) -> bool {
   let from = to.count
   let files = stack(Lists.List(Path))
   let deep = stack(Lists.List(Path))
-  var is_whole = m.walk(folder, stack(Lists.List(Path)), &files, &deep)
+  var is_whole = m.walk(folder, stack(Lists.List(Path)), &files, &deep, &ignoring)
   for one in deep.used() { is_whole = m.is_too_deep(one.text) }
   for one in files.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
   let found = &to.used()[from..to.count] else { return is_whole }
   sort_paths(&m, &found)
   return is_whole
+}
+
+// Adds the rules of `info/exclude` of the repository at [top], which every `.gitignore` goes before. In a further
+// worktree `.git` is a file that names its folder in the repository, and `commondir` there leads to what all share.
+positional fn add_excludes(m: &Shell, rules: &GitRules.Rules, top: [u8]) {
+  var git = m.room.joined([top, "/.git"])
+  if is_file(git) {
+    let said = m.read(git) else { return }
+    let own = Texts.trimmed(Texts.nth_part(said, '\n', 0))
+    if not Texts.starts_with(text = own, front = "gitdir: ") { return }
+    let there = own[length("gitdir: ")..] else ""
+    git = m.led(top, there)
+    let shared = m.room.joined([git, "/commondir"])
+    if is_file(shared) {
+      let common = m.read(shared) else { return }
+      git = m.led(git, Texts.trimmed(common))
+    }
+  }
+  let file = m.room.joined([git, "/info/exclude"])
+  if not is_file(file) { return }
+  let text = m.read(file) else { return }
+  rules.add(text, "", .ignores)
+}
+
+// Where [path] leads, which a file of Git in [folder] says.
+positional fn led(m: &Shell, folder: [u8], path: [u8]) -> [u8] {
+  return m.whole(if Paths.is_whole(path) then path else m.room.joined([folder, "/", path]))
+}
+
+// [path] from the folder [top] on, which it lies below.
+fn below(path: [u8], top: [u8]) -> [u8] { return path[sat(length(top) + 1)..] else "" }
+
+// Adds the rules of the file `.gitignore` in [folder], if there is one, to those of the repository at [top].
+positional fn add_ignores(m: &Shell, rules: &GitRules.Rules, top: [u8], folder: [u8]) {
+  let file = m.room.joined([folder, "/.gitignore"])
+  if not is_file(file) { return }
+  let text = m.read(file) else { return }
+  let under = below(path = folder, top = top)
+  rules.add(text, if under == "" then "" else m.room.joined([under, "/"]), .ignores)
+}
+
+// Takes out of [all], from [from] on, what [rules] ignore, and the folder in which Git itself keeps a repository.
+positional fn drop_ignored(rules: &GitRules.Rules, top: [u8], all: &Lists.List(Path), from: u32, are_folders: bool) {
+  var next = from
+  for k in from..all.count {
+    let one = all.used()[k] else { break }
+    if are_folders and Paths.name_of(one.text) == ".git" { continue }
+    if rules.is_ignored(below(path = one.text, top = top), are_folders) { continue }
+    let _ = all.set(index = next, item = one)
+    next = sat(next + 1)
+  }
+  all.truncate(next)
+}
+
+// How many of four entries of a folder of the repository at `/r` are left under the rules in [text].
+positional fn left_of(text: [u8], from: u32, are_folders: bool) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 15]))
+  let rules = stack(GitRules.Rules)
+  rules.open(&arena.source)
+  rules.add(text, "", .ignores)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack(Lists.List(Path))
+  for one in stack(["/r/.git", "/r/out", "/r/src", "/r/a.o"]) { room.push(&all, Path(text = one)) }
+  drop_ignored(&rules, "/r", &all, from, are_folders)
+  return all.count
+}
+
+example {
+  // `.git` goes whatever the rules say, and what stands before `from` stays.
+  left_of("", 0, true) == 3 and left_of("/out/\n*.o\n", 0, true) == 1 and left_of("/out/\n", 2, true) == 4
+  left_of("*.o\n", 0, false) == 3
 }
 
 /// Does [list_all] for whoever takes the files away. What lies behind a link belongs to somebody else, so [folder] must

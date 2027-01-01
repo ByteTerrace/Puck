@@ -44,6 +44,8 @@ entry(start: ptr) -> u32 {
   let theirs = m.room.joined([root, "/theirs"])
   let file = m.room.joined([theirs, "/letter.txt"])
   if not put(&m, file) { return 10 }
+  // It can be told ahead of time, and so can not be for a folder that is marked, empty or not there.
+  if not m.is_unmarked(theirs) or m.is_unmarked(made) or m.is_unmarked(m.room.joined([root, "/nowhere"])) { return 30 }
   if m.mark_made(theirs) { return 11 }
   if m.clear(theirs) or not Shell.is_file(file) { return 12 }
   if m.remove_all(theirs) or not Shell.is_file(file) { return 13 }

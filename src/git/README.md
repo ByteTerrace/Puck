@@ -45,7 +45,7 @@ repositories of every form, and [others](../../tests/gitfaults/README.md) have t
 
 Below them lie the forms of Git: [names](gitids.puck), [packs](gitpacks.puck), [changes](gitdeltas.puck), the
 [index](gitindexes.puck), the [tables](gittables.puck) of references and how they [lie over each other](gitstacks.puck),
-[patterns](gitpatterns.puck) and [rules](gitrules.puck), [ends of lines](gittexts.puck), what the disk
+[patterns](../std/text/gitpatterns.puck) and [rules](../std/text/gitrules.puck), [ends of lines](gittexts.puck), what the disk
 [calls a file](gitplaces.puck), what may stand in [`.gitmodules`](gitmodules.puck), and the [lines](gitlines.puck) of the
 protocol.
 

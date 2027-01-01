@@ -1,2 +1,8 @@
 module Count
-fn bump(n: &u32) { }  // says T026
+struct Counter { n: u32 = 0 }
+state { counter: Counter }
+fn bump(c: &Counter) { c.n = wrap(c.n + 1) }
+tick {
+  let copy = counter
+  bump(c = &copy)  // says T026 "stack(copy)"
+}
