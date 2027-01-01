@@ -107,6 +107,9 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
     let one = Traces.total(m.trace, stage, &name)
     if stage == .command or stage == .phase or (one.made == 0 and one.kept == 0) { continue }
     let kept = if one.kept == 0 then "" else m.room.joined([", ", m.room.decimal(one.kept), " kept"])
+    // What a run of a call costs hangs on its steps and not on how many calls there are, so these are told too.
+    let counts_steps = stage == .call or stage == .given_up
+    let steps = if counts_steps then m.room.joined([", ", m.room.decimal(one.amount), " ", Traces.unit(stage)]) else ""
     let shown: [u8] = name[0..one.name_at] else ""
     let longest = m.room.joined([", longest ", seconds(&m, one.longest), " ", shown])
     Shell.warn(m.room.joined([
@@ -115,6 +118,7 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
       ": ",
       m.room.decimal(one.made),
       kept,
+      steps,
       ", ",
       seconds(&m, one.time),
       longest,

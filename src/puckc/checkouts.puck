@@ -142,6 +142,13 @@ export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
   return 1
 }
 
+/// The exit code of a command that has said all and would end with [code]. Where it got no memory for something
+/// ([Shell.lacks]) what it said can lack a part, so that is a failure, which this says.
+export positional fn unless_short(m: &Shell.Shell, code: u32) -> u32 {
+  if code != 0 or not m.lacks() { return code }
+  return refuse(first = "out of memory, so not all that was asked for is there", second = "", third = "")
+}
+
 // The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
 // there is none or another one. The caller says so.
 export positional fn name_of_entry(m: &Shell.Shell, files: [Shell.Path], suffix: [u8]) -> [u8] {

@@ -2,6 +2,7 @@
 module Intrinsics
 import Addressing
 import Amounts
+import Arenas
 import Bounds
 import Enquiring
 import Constructing
@@ -278,6 +279,8 @@ positional fn argument(c: &Writing.Writer, state: &Invoked, k: u64) -> u32 {
 positional fn takes_parts(c: &Writing.Writer, state: &Invoked, parts: u64) {
   state.parts = parts
   state.found = c.work.zeros(parts)
+  // Without room for what a part gives [given] counts none, and [next] would give the first one for ever.
+  if u64(length(state.found)) < parts { is_all(&state, c.broken()) }
 }
 
 /// Begins the call [node] of the built-in [at] with the arguments [args], where a [want] is due. A query is not one of
@@ -1816,4 +1819,16 @@ export positional fn on_people(
   Constructing.fill(&c, Settling.place(&c, come.there, of, true), found, one)
   Stirring.came(&c, at, come.slot, Settling.place(&c, come.there, of, true))
   return People.come(&c, come, node)
+}
+
+// Where there is no memory for what its parts give, a call has none to read, instead of the first one for ever.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let c = stack(Writing.Writer)
+  c.work.open(&arena.source)
+  let state = stack(Invoked())
+  takes_parts(&c, &state, 4)
+  // The arguments here are none, so that [next] has nothing to give: what counts is that it is not asked.
+  c.work.short and state.is_done and ends(&c, &state).is == .broken
 }

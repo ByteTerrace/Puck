@@ -39,9 +39,12 @@ export positional fn run(
     told.write(" Report this puckc bug passing large structs by address with the smallest failing program.")
     return false
   }
-  told.write("out of memory generating code")
+  told.write(no_memory)
   return false
 }
+
+/// What [run] tells where there is no memory, beside what the verifier says of that.
+export const no_memory: [u8] = "out of memory generating code"
 
 positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: &Pages.System) -> bool {
   let stays: &[bool] = from.zeros(m.symbols.count)

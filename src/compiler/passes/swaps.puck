@@ -112,11 +112,11 @@ export positional fn polish(
   return if Polishing.run(&m, &rows, &by, order, &did) then .done else .no_memory
 }
 
-/// What to say of [Came], which is not [Came.done].
-export positional fn said(came: Came) -> [u8] {
+/// What to say of [Came], which is not [Came.done], where [did] is what came of the passes.
+export positional fn said(came: Came, did: &Polishing.Polish) -> [u8] {
   return if came == .unweighed
       then "puckc bug weighing a line with `=>` where it is used. Report with a minimal program"
-      else "out of memory optimizing code"
+      else Polishing.lacks_words(&did)
 }
 
 // A line that can be used: the row of the function that has its code, the step there that makes its left side, the

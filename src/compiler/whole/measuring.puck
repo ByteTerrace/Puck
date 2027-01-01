@@ -1842,7 +1842,8 @@ positional fn cycles_of(picoseconds: u64, core: Cores.Core) -> i64 {
 positional fn say_model(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   let r = &p.room
   let of = side.model
-  if of.mark == .no_time or of.mark == .depth { return }
+  if of.mark == .no_memory { p.write("  model: out of memory asking it\n") }
+  if not Pricing.is_timed(of) or of.mark == .depth { return }
   let core = if w.is_upper then Cores.high else Cores.low
   let usual = cycles_of(of.usual, core)
   let longest = cycles_of(of.longest, core)

@@ -510,7 +510,10 @@ where only the bracket at its end is missing. The processes that a command start
 behind the same file under their own numbers.
 
 At its end the command sums up what it told itself: each phase with the threads that were at work in it, and each
-stage with the pieces that were made and kept, their time and the longest one. A phase in which pieces were told also
+stage with the pieces that were made and kept, their time and the longest one. Of calls that were
+[worked out](../../spec/lang.md#what-makes-a-constant) since their arguments are known (`call`), and of those whose run
+had no answer (`call given up`), it also says how many steps they took: one alone can take 4,194,304, and no limit holds
+for all of them together. Each thread runs a call for itself, so the numbers differ with the threads. A phase in which pieces were told also
 says how long the thread of the command was in no piece of its own and in no wait: that is work which nothing tells,
 such as starting threads or what lies between two stages. What its processes told is in the file alone. `not told`
 names the phase in which threads shared work for a thousandth of a second or more and told no piece of it: writing

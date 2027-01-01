@@ -341,8 +341,22 @@ export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8],
       else if Texts.starts_with(text = name, front = worlds_below)
       then plays(&m, &wrong, m.room.joined([home, "/", name]), m.room.joined([out, "/", Paths.name_of(name)]))
       else wrong.add(&m, ["`", name, "` is no part of `puckc states`\n"])
+  let are_marked = leaves_marked(&m, &wrong, home, name)
   let is_written = wrong.write_to(&m, wrong_file(&m, home, name))
-  return if is_good and is_written then 0 else CommandLine.failed
+  return if is_good and are_marked and is_written then 0 else CommandLine.failed
+}
+
+// Whether the part [name] marked each folder that it takes files away in. The next `puckc states` stops at one that it
+// did not, before it plays anything.
+positional fn leaves_marked(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], name: [u8]) -> bool {
+  let folders = stack(Lists.List(Shell.Path))
+  folders_of(&m, home, [Shell.Path(text = name)], &folders)
+  var are_marked = true
+  for one in folders.used() {
+    if not m.is_unmarked(one.text) { continue }
+    are_marked = wrong.add(&m, ["`", name, "` left ", one.text, " without `", Shell.made_file, "`\n"])
+  }
+  return are_marked
 }
 
 // Says what is well, or what cannot be known here.
@@ -1571,6 +1585,7 @@ positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8
   let folder = m.room.joined([out, "/worlds/", edited])
   let path = m.room.joined([folder, source])
   let own = m.room.joined([out, "/undone"])
+  if not m.clear(m.room.joined([own, "/run"])) { return false }
   Shell.make_folders(path)
   if not m.write(path, text, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let fresh = run(&m, folder, own, forms[0], ticks, ["--fresh"])

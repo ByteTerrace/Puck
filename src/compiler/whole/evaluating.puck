@@ -136,7 +136,7 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
     tired {
       c.s.work.joined([
         "it takes more than ",
-        Texts.decimal(Machines.patience, digits),
+        Texts.decimal(Interpreter.patience, digits),
         " steps, the most for one value"
       ])
     }
@@ -148,7 +148,7 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
     endless { "a loop passes its `bound`" }
     deep { "calls go deeper than their `depth`" }
     many { "there are more calls than their `bound`" }
-    full { "there is no more memory" }
+    full, large { "there is no more memory" }
     clock { "it reads a clock of the processor, which differs between machines" }
     unsettled { "it makes a `float32` that is no number, whose bits differ between machines" }
     // A limit that is past says so in its words. Where nobody proved a check the code ends the program if it fails.

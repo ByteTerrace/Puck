@@ -366,7 +366,7 @@ export positional fn is_folder(path: [u8]) -> bool {
 
 /// Why [read], [write], [replace] or [make_folder] failed last, or what [heed] heard, in a few words.
 export positional fn why(m: &Shell) -> [u8] {
-  if m.lacks() { return "the system gives no memory" }
+  if m.lacks() or m.room.short { return "the system gives no memory" }
   if m.refused == outside { return m.room.joined(["it lies outside of `", m.within, "`, where alone this may write"]) }
   return m.room.copy(SystemErrors.why(m.refused, Os.system == "win", stack([u8; SystemErrors.longest])))
 }
@@ -1457,7 +1457,12 @@ export unsafe fn run(work: ptr, start: ptr) -> u32 {
   let t = stack(Task)
   t.work = work
   t.start = start
-  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) { return 1 }
+  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) {
+    warn("puckc: the system gives no thread with a stack of ")
+    warn(Texts.decimal(stack_bytes >> 20, stack([u8; Texts.longest_number])))
+    warn(" MiB\n")
+    return 1
+  }
   while atomic_add(u32, address(t.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(t.done), expected = 0, timeout = greatest(u64))
   }

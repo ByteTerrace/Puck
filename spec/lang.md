@@ -1315,6 +1315,15 @@ The value is the same on every machine that compiles it. A run ends without one 
 feature there. An address there is one of the compiler's memory for that run, and a number made of it
 means nothing while the program runs.
 
+A program that is built needs no constant for that. Where all arguments of a call are known, `Decimals.read("0.1", 0)`
+in a body is worked out [as well](../cases/known-calls-in-bodies.puck), under the same limit and with the same value.
+Nothing is said where that fails, and the call stays: when it takes more steps, has more than 65,536 calls, 4 MiB of
+buffers or 2 MiB of other values open at once, ends at a `fault` or gives a `float32` that is no number. Only `--trace`
+tells how many calls there were of either kind, and their steps. It also stays if the function, or one that it calls, asks the processor or a clock, calls a foreign
+function, is [`discrete`](#functions-that-stay-calls), works with a secret, reads or writes a cell, or compares, stores
+or makes a number of an address. So a constant says that the value has to be there, and a call says only what it is.
+What an `example`, a `property` or an `identity` calls itself always runs, since that is what it tries.
+
 ### Random draws
 
 `random sea` declares a stateless [Philox source](arithmetic.md#4-random-draws).

@@ -563,7 +563,7 @@ export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew, to:
       w.room.push(&to, Ran(name = w.room.copy(t.run(unit.name)), state = w.room.copy(bytes.used())))
     }
   }
-  if not is_listed { w.room.push_all(&w.program.messages, earlier.messages.used()) }
+  if not is_listed { Sourcing.take_said(&w.program, earlier.messages.used()) }
   Sourcing.close(&earlier)
   return is_listed
 }
@@ -679,8 +679,11 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
   let starts = stack(Lists.List(u32))
   for at in entries_of(&w, &read.writer.s) { w.room.push(&starts, v.asked(k, at, 0)) }
   v.make()
-  if v.o.room.short or v.o.now.short or w.room.short or v.misses or v.differed != 0 {
-    let _ = refuse(&w, name_of(&w, k), "could not establish the effects of all entry points")
+  // Else a function that is missing here would be one that nobody runs.
+  if v.o.room.short or v.o.now.short { w.room.mark_short() }
+  if w.room.short or v.misses or v.differed != 0 {
+    let why = if w.room.short then no_memory else "could not establish the effects of all entry points"
+    let _ = refuse(&w, name_of(&w, k), why)
     v.close()
     return none
   }
@@ -1211,7 +1214,7 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
     }
   }
   if not is_right {
-    w.room.push_all(&w.program.messages, other.messages.used())
+    Sourcing.take_said(&w.program, other.messages.used())
   }
   Sourcing.close(&other)
   return is_whole or refuse(&w, name, "cannot evaluate a numeric argument to a world instance")
@@ -1749,6 +1752,8 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   }
   v.make()
   s.m.shown = original
+  // Ahead of what a version lacks, which a shortage can be the reason of.
+  if v.o.room.short { return refuse(&w, sheet.name, no_memory) }
   if mixed and not relocate(&w, &v.o.m, &v.o.room, sheet.offsets) {
     return refuse(&w, sheet.name, "cannot place the fixed fields of a pass")
   }
@@ -1762,6 +1767,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   note_called(&w, &v, starts.used())
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.
   let aside = Upholding.ask_lines(&w.room, &w.program, &v)
+  if v.o.room.short or w.room.short { return refuse(&w, sheet.name, no_memory) }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
     let line = w.room.joined(["puckc bug checking code. Report with a minimal program. ", Texts.shortened(w = &told)])
@@ -1806,13 +1812,13 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   let did = stack(Polishing.Polish)
   let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false, &did)
   w.kept_calls = sat(w.kept_calls + did.kept)
-  if came != .done { return refuse(&w, sheet.name, Swaps.said(came)) }
+  if came != .done { return refuse(&w, sheet.name, Swaps.said(came, &did)) }
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
-  if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
-    return refuse(&w, sheet.name, no_memory)
+  if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew, &did) {
+    return refuse(&w, sheet.name, Polishing.lacks_words(&did))
   }
   if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
-    return refuse(&w, sheet.name, no_memory)
+    return refuse(&w, sheet.name, Polishing.lacks_words(&did))
   }
   w.untaken = w.room.joined([w.untaken, did.untaken])
   if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
@@ -1987,8 +1993,8 @@ positional fn read_back(
   m = read
   again.hold(&m)
   for k in 0..length(names) { let _ = roots.set(index = k, item = Merged.symbol_in(&w.room, &m, names[k])) }
-  Merged.keep(&again, &m, roots.used(), false)
-  return not w.room.short or refuse(&w, module, no_memory)
+  let is_kept = Merged.keep(&again, &m, roots.used(), false)
+  return (is_kept and not w.room.short) or refuse(&w, module, no_memory)
 }
 
 // The functions of the stages of a pass in the versions, by their symbols: [first] is the kernel or the vertex stage,
@@ -2287,7 +2293,9 @@ positional fn stage_image(
   let roots = stack([entry])
   // A stage runs for each pixel, so its steps go through the passes in every build.
   let did = stack(Polishing.Polish)
-  if not Polishing.run(&m, &rows, &by, Polishing.Order(roots = roots), &did) { return refuse(&w, module, no_memory) }
+  if not Polishing.run(&m, &rows, &by, Polishing.Order(roots = roots), &did) {
+    return refuse(&w, module, Polishing.lacks_words(&did))
+  }
   w.untaken = w.room.joined([w.untaken, did.untaken])
   if not ByBlock.run(&m, roots, &rows, &by, &told) { return refuse(&w, module, Texts.shortened(w = &told)) }
   if not Polishing.ways(&m, &rows, &by) { return refuse(&w, module, no_memory) }

@@ -40,10 +40,13 @@ import Views
 /// and the cells. The program's own memory lies below all of these.
 export const buffers_at: u64 = 1 << 30
 export const tables_at: u64 = 3 << 29
-const cells_at: u64 = 13 << 27
+export const cells_at: u64 = 13 << 27
 /// One address for each function, by its row.
 export const functions_at: u64 = 7 << 28
 const cell_bytes: u32 = 64
+
+/// The steps that one value may take which the compiler works out, be it a constant of a module or a call in a body.
+export const patience: u64 = 1 << 22
 
 /// Why a run stands still.
 export enum Stop: u8 {
@@ -65,6 +68,7 @@ export enum Stop: u8 {
   clock = 14           /// A step reads a clock of the processor, in a run that asks for [Run.same_everywhere].
   /// A step of such a run gives a `float32` that is no number. Which bits that has differs between processors.
   unsettled = 15
+  large = 16           /// The open calls would take more room than [hold] gave them.
 }
 
 /// What a step did, over all times that it ran: how often a condition held, how many turns a loop took, the bits of the
@@ -197,8 +201,9 @@ export struct Run {
   asked: u64
   step: u32
 
+  is_held: bool              // Whether [hold] gave the open calls all the room that they get.
   sizes: &[Size]
-  apart: &[bool]             // Whether calls of a function go the other way.
+  apart: &[bool]            // Whether calls of a function go the other way.
   addresses: &[u64]          // what each symbol stands for, or 0
   words: Lists.List(u64)     // The values of the open calls, one behind the other ([Runcode]).
   frames: Lists.List(Frame)
@@ -230,6 +235,7 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   r.held = Lists.List(memory = [])
   r.handing = Lists.List(memory = [])
   r.buffers = Lists.List(memory = [])
+  r.is_held = false
   r.now = Frame()
   r.shown = 0
   r.end = 0
@@ -264,6 +270,24 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
       return false
     }
   }
+  return true
+}
+
+/// How much room the open calls of a run have together: words for their values, bytes for their buffers, and how many
+/// there can be.
+export struct Hold { words: u32 bytes: u32 calls: u32 }
+
+/// Gives the open calls of [r] the room [most] and no more, directly after [open]. A run that needs more ends as
+/// [Stop.large], on every machine and whatever ran before it. Without this the room grows, and only the memory of the
+/// machine ends it ([Stop.full]). Returns `false` if [from] has too little.
+export positional fn hold(r: &Run, most: Hold, from: &Memory.Source) -> bool {
+  let words = alloc([u64; most.words], &from) else { return false }
+  let buffers = alloc([u8; most.bytes], &from) else { return false }
+  let frames = alloc([Frame; most.calls], &from) else { return false }
+  r.words = Lists.List(memory = words)
+  r.buffers = Lists.List(memory = buffers)
+  r.frames = Lists.List(memory = frames)
+  r.is_held = true
   return true
 }
 
@@ -2724,6 +2748,13 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   if r.handing.count != size.lanes { return .unknown }
   let depth = r.frames.count
   if let last = &r.frames.used()[depth - 1] { last = r.now }
+  // The same three questions as in [goes_in], so a call has room or has none whichever way it goes.
+  if r.is_held {
+    let has_room = u64(r.end) + size.made.cap <= length(r.words.memory)
+        and u64(r.top) + size.made.buffers <= length(r.buffers.memory)
+        and depth < length(r.frames.memory)
+    if not has_room { return .large }
+  }
   let end: u32 = r.end + size.made.words else { return .full }
   let top: u32 = r.top + size.made.buffers else { return .full }
   // Reserve the power-of-two window so [fast] indexes slots with a mask and no per-step bounds checks.

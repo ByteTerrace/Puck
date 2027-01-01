@@ -243,6 +243,7 @@ export positional fn make(v: &Versions) {
   makes(&v)
   orders(&v)
   Abilities.settle(&v.o)
+  v.o.note_short()
   releases(&v)
 }
 

@@ -702,7 +702,7 @@ positional fn input(h: &History, lists: [u8]) {
   }
 }
 
-const stops: [[u8]; 16] = [
+const stops: [[u8]; 17] = [
   "it stands still",
   "it has ended",
   "it calls an address where no function is",
@@ -719,6 +719,7 @@ const stops: [[u8]; 16] = [
   "there is no memory left",
   "it reads a clock of the processor",
   "it gives a `float32` that is no number",
+  "its open calls take more room than they got",
 ]
 
 // Calls the function [function] of the instance [of], with [arguments].

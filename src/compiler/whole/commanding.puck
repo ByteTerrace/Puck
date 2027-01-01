@@ -104,8 +104,11 @@ positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u
   TrialBooks.give(&m)
   Tracing.close(&m, word, &typed)
   m.tell_memory("puckc")
-  if code != 0 and m.lacks() { Shell.say_limit() }
-  return code
+  // What it says is put together in its own memory. Once that is short, lines are missing, also those of a failure.
+  let is_cut = m.room.short
+  if is_cut { Shell.warn("puckc: out of memory, so not all that this command has to say is there\n") }
+  if (code != 0 or is_cut) and m.lacks() { Shell.say_limit() }
+  return if is_cut then max(code, 1) else code
 }
 
 // Hands the command [word] to what does it. Returns the exit code.
@@ -123,15 +126,15 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "why" { return Why.why(&m, &typed) }
   if word == "profile" { return Profiling.profile(&m, &typed) }
   if word == "measure" {
-    if CommandLines.given(&typed, CommandLine.opt_judge) { return Judging.judge(&m, &typed) }
-    if CommandLines.given(&typed, CommandLine.opt_fit) { return Fitting.fit(&m, &typed) }
-    return Measuring.measure(&m, &typed)
+    let code = if CommandLines.given(&typed, CommandLine.opt_judge) then Judging.judge(&m, &typed)
+        else if CommandLines.given(&typed, CommandLine.opt_fit) then Fitting.fit(&m, &typed)
+        else Measuring.measure(&m, &typed)
+    return Checkouts.unless_short(&m, code)
   }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
-    if shows { return CodeShowing.show(&m, &typed) }
-    return Asking.ask(&m, &typed)
+    return Checkouts.unless_short(&m, if shows then CodeShowing.show(&m, &typed) else Asking.ask(&m, &typed))
   }
   if word == "rename" { return Renaming.rename(&m, &typed) }
   if word == "change" { return Changing.change(&m, &typed) }

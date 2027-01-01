@@ -308,6 +308,8 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   Traces.phase(order.crew.trace, "steps")
   h.versions.make()
+  // Ahead of what a version lacks, which a shortage can be the reason of.
+  if h.versions.o.room.short { return refuse(&h, no_memory) }
   if not tells_difference(&h) { return false }
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
@@ -321,6 +323,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   // [Replacing] takes no side that can end the program.
   Traces.phase(order.crew.trace, "steps of the lines")
   if p.lines { h.aside = Upholding.ask_lines(&h.room, &h.program, &h.versions) }
+  if h.versions.o.room.short or h.room.short { return refuse(&h, no_memory) }
   Traces.phase(order.crew.trace, "verify")
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
@@ -421,7 +424,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
   h.settled = h.room.joined([h.settled, did.settled])
-  if came != .done { return refuse(&h, Swaps.said(came)) }
+  if came != .done { return refuse(&h, Swaps.said(came, &did)) }
   h.is_polished = true
   return true
 }
@@ -550,7 +553,7 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
     if not p.is_whole() or digest_of(&h, path) != was { return false }
   }
   if not p.is_whole() { return false }
-  h.program.room.push_all(&h.program.messages, messages)
+  Sourcing.take_said(&h.program, messages)
   h.recalled = reveals
   h.warned = warned
   h.image = image
@@ -719,8 +722,10 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   let did = stack(Polishing.Polish)
   let came = Swaps.swap_all(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, [], false, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
-  if came != .done { return refuse(&h, Swaps.said(came)) }
-  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
+  if came != .done { return refuse(&h, Swaps.said(came, &did)) }
+  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew, &did) {
+    return refuse(&h, Polishing.lacks_words(&did))
+  }
   return verified(&h, &told)
 }
 
@@ -911,7 +916,7 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   h.again.hold(&h.steps)
   let stay = stack(Lists.List(u32))
   for name in kept.used() { h.way_room.push(&stay, Merged.symbol_in(&h.way_room, &h.steps, name)) }
-  Merged.keep(&h.again, &h.steps, stay.used(), false)
+  if not Merged.keep(&h.again, &h.steps, stay.used(), false) { return refuse(&h, no_memory) }
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
   return not h.way_room.short or refuse(&h, no_memory)
@@ -1029,10 +1034,8 @@ positional fn refuse(h: &Making, what: [u8]) -> bool {
 positional fn said(h: &Making, first: [u8], told: &Texts.Writer) -> bool {
   let text = Texts.shortened(w = &told)
   if first == "" and text == "" { return false }
-  let line = stack(Lists.List(u8))
-  h.room.push_all(&line, first)
-  h.room.push_all(&line, text)
-  return refuse(&h, line.used())
+  Sourcing.complain_of(&h.program, "puckc", first, text)
+  return false
 }
 
 // Which function of [m] is its `entry`, if it has one.
