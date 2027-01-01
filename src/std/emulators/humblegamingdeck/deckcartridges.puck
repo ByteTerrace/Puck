@@ -93,7 +93,21 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
   if length(image) < header_size { return .signature }
   let h = stack([u8; header_size])
   for i in 0..header_size { h[i] = image[i] }
-  if h[0] != 'N' or h[1] != 'E' or h[2] != 'S' or h[3] != 0x1A { return .signature }
+  if h[0] != 'N' or h[1] != 'E' or h[2] != 'S' { return .signature }
+  if h[3] != 0x1A {
+    // A legacy NROM dump uses ESC instead of SUB. Require the exact unadorned layout and all
+    // three vectors in program ROM before trusting that single damaged byte.
+    if h[3] != 0x1B
+        or h[4] != 2
+        or any(for i in 5..header_size where h[i] != 0)
+        or length(image) != header_size + 32768 {
+      return .signature
+    }
+    for i in 0..3u32 {
+      let high = image[header_size + 32768 - 5 + 2 * i] else { return .signature }
+      if high < 0x80 { return .signature }
+    }
+  }
   let is_second = h[7] & 0x0C == 0x08
   if not is_second {
     // Tools once left their names from here on, and then nothing of it says anything.
@@ -217,6 +231,21 @@ example {
   image[8] = 0
   image[6] = 0
   read(image, &c, Mapper4.alternate) == Refusal.board
+}
+
+// LINUSMUS.NES has an otherwise intact header and three program vectors.
+example {
+  let image = stack([u8; header_size + 32768])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1B, 2])
+  let c = stack(Cartridge)
+  read(image, &c, none) == Refusal.signature
+  for i in 0..3u32 { image[header_size + 32768 - 5 + 2 * i] = 0xC0 }
+  read(image, &c, none) == none and c.board == .plain and c.drawn == 8192
+  image[6] = 0x10
+  read(image, &c, none) == Refusal.signature
+  image[6] = 0
+  image[3] = 0
+  read(image, &c, none) == Refusal.signature
 }
 
 // An MMC3 can address 256 KiB of patterns, all of which may be battery backed.
