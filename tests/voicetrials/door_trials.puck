@@ -5,7 +5,7 @@
 ///     door_trials alone    as one is told that has no IPv6: a family that no system has is asked for first
 ///
 /// It ends with 0 if all held.
-module DoorTrials takes Bytes, Cpu, Curves, Doors, Faults, Gates, Native, Os, Pages, Sockets, Surroundings, Tls
+raw module DoorTrials takes Bytes, Cpu, Curves, Doors, Faults, Gates, Native, Os, Pages, Sockets, Surroundings, Tls
 import Doors
 import Durations
 import Native
@@ -93,7 +93,7 @@ positional fn connects(c: &Count, near: bool) {
 entry(start: ptr) -> u32 {
   Native.begin()
   let c = stack(Count)
-  let is_alone = unsafe { Os.argument(start = start, index = 1, to = &stack([u8; 16])) == "alone" }
+  let is_alone = Os.argument(start = start, index = 1, to = &stack([u8; 16])) == "alone"
   let ports = stack([[u32; 1]; 3])
   // One as the system has it, and then two of the kind that is tried.
   let first = Surroundings.open_door(true, 0, true, &ports[0])

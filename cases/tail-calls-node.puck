@@ -4,7 +4,7 @@
 // puckc ask TailCallsNode.served --code prints 1 time "call served'loop"
 // puckc ask TailCallsNode.served --code prints 1 time "  call "
 // puckc ask TailCallsNode.taken --code prints "'loop"
-module TailCallsNode
+raw module TailCallsNode
 
 export fn served(left: u32, sum: u64) -> u64 unbounded {
   if left == 0 { return sum }

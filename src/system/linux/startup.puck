@@ -1,25 +1,23 @@
 /// What Linux gives a program at its start, its clocks, chance and memory ([Services.Startup]). The arguments and the
 /// variables lie one behind the other from the address on that the entry gets.
-module Startup
+raw module Startup
 import Pages
 import Paths
 import Services
 import Views
 
-unsafe {
-  foreign sysv "libc.so.6" {
-    fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
-    fn c_strlen(text: ptr) -> u64 as "strlen" version "GLIBC_2.2.5"
-    fn c_getcwd(to: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
-    fn c_readlink(path: ptr, to: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
-    fn c_getrandom(to: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
-    fn c_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
-    fn c_tzset() as "tzset" version "GLIBC_2.2.5"
-    fn c_localtime(time: ptr, to: ptr) -> ptr as "localtime_r" version "GLIBC_2.2.5"
-    fn c_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
-    fn c_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
-    fn c_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
-  }
+foreign sysv "libc.so.6" {
+  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn c_strlen(text: ptr) -> u64 as "strlen" version "GLIBC_2.2.5"
+  fn c_getcwd(to: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+  fn c_readlink(path: ptr, to: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+  fn c_getrandom(to: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
+  fn c_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
+  fn c_tzset() as "tzset" version "GLIBC_2.2.5"
+  fn c_localtime(time: ptr, to: ptr) -> ptr as "localtime_r" version "GLIBC_2.2.5"
+  fn c_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
+  fn c_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
+  fn c_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
 }
 
 const holds: Services.Startup = Services.Startup(
@@ -56,12 +54,12 @@ const second_ns = 1000000000
 const naps_most = 1000           // that a signal can break one [pause] into
 
 fn said() -> u32 {
-  let code = unsafe { u32(load(i32, c_errno()) & int_max) }
+  let code = u32(load(i32, c_errno()) & int_max)
   return if code == 0 then eio else code
 }
 
 // All that lies from [p] on before the first NUL.
-positional unsafe fn text_at(p: ptr) -> [u8] { return view_from_pointer([u8], p, c_strlen(text = p)) else "" }
+positional fn text_at(p: ptr) -> [u8] { return view_from_pointer([u8], p, c_strlen(text = p)) else "" }
 
 // Puts [text] into [to] if there is room, and gives how many bytes it has.
 fn told(text: [u8], to: &[u8]) -> Services.Answer {
@@ -69,13 +67,13 @@ fn told(text: [u8], to: &[u8]) -> Services.Answer {
   return Services.Answer(value = length(text))
 }
 
-export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   if from >= min(load(u64, start), greatest(u32)) { return Services.Word() }
   let word = text_at(load(ptr, start + pointer_bytes + pointer_bytes * from))
   return Services.Word(count = told(text = word, to = &to).value, next = from + 1)
 }
 
-export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   if name == "" or any(for c in name { c == '=' }) { return Services.Answer(code = is_missing) }
   // They begin behind the null that ends the arguments, and end with one.
   var at = start + pointer_bytes * (load(u64, start) & greatest(u32)) + 2 * pointer_bytes
@@ -95,7 +93,7 @@ export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer 
 // The longest path that Linux gives here, with its NUL (`PATH_MAX`).
 const longest: u32 = 4096
 
-export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   let path = stack([u8; longest])
   if c_getcwd(to = address(path), size = longest) == null {
     let code = said()
@@ -107,7 +105,7 @@ export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
 }
 
 /// If somebody has taken the file of the program away or put another one there, Linux has ` (deleted)` behind the path.
-export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   let path = stack([u8; longest])
   let count = c_readlink(path = "/proc/self/exe\0", to = address(path), size = longest)
   if count < 0 { return Services.Answer(code = said()) }
@@ -115,7 +113,7 @@ export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   return if length(text) == longest then Services.Answer(code = too_long) else told(text = text, to = &to)
 }
 
-export unsafe fn open_memory(start: ptr, to: &Pages.System) {
+export fn open_memory(start: ptr, to: &Pages.System) {
   let library = c_dlopen(name = "libc.so.6\0", flags = rtld_now)
   if library == null { return }
   to.linux(
@@ -131,7 +129,7 @@ export fn random(to: &[u8]) -> u32 {
   while at < length(to) bound greatest(u32) {
     // Of more than 256 bytes it can give fewer.
     let rest = &to[at..]
-    let got = unsafe { c_getrandom(to = address(rest), count = length(rest), flags = 0) }
+    let got = c_getrandom(to = address(rest), count = length(rest), flags = 0)
     if got < 0 and said() != broken_off { return said() }
     sat(at += u64(max(got, 0)))
   }
@@ -141,7 +139,7 @@ export fn random(to: &[u8]) -> u32 {
 export fn pause(milliseconds: u32) {
   let time = stack([i64(milliseconds / second_ms), i64(milliseconds % second_ms) * millisecond_ns])
   // It writes what is left there if a signal broke it off.
-  while unsafe { c_nanosleep(time = address(time), rest = address(time)) != 0 } bound naps_most {
+  while c_nanosleep(time = address(time), rest = address(time)) != 0 bound naps_most {
     if said() != broken_off { return }
   }
 }
@@ -164,14 +162,14 @@ example {
 /// Nanoseconds since boot, including sleep. Saturates at the largest u64 and faults if the clock fails.
 export fn now() -> u64 {
   let time = stack([0i64, 0])
-  let status = unsafe { c_clock_gettime(clock = clock_boottime, time = address(time)) }
+  let status = c_clock_gettime(clock = clock_boottime, time = address(time))
   return clock_reading(status, time[0], time[1]) else fault("clock_gettime failed for CLOCK_BOOTTIME")
 }
 
 /// Nanoseconds since 1970 UTC, clamped to the u64 range. Faults if the clock fails.
 export fn unix_nanoseconds() -> u64 {
   let time = stack([0i64, 0])
-  let status = unsafe { c_clock_gettime(clock = clock_realtime, time = address(time)) }
+  let status = c_clock_gettime(clock = clock_realtime, time = address(time))
   return clock_reading(status, time[0], time[1]) else fault("clock_gettime failed for CLOCK_REALTIME")
 }
 
@@ -181,7 +179,7 @@ const tm_gmtoff: u32 = 5           // its `.tm_gmtoff`, the seconds ahead of UTC
 export fn minutes_ahead(seconds: i64) -> i32 {
   let time = stack([seconds])
   let parts = stack([i64; tm_words])
-  unsafe { c_tzset() }
-  if unsafe { c_localtime(time = address(time), to = address(parts)) == null } { return 0 }
+  c_tzset()
+  if c_localtime(time = address(time), to = address(parts)) == null { return 0 }
   return i32(clamp(parts[tm_gmtoff] / 60, -1440, 1440))
 }

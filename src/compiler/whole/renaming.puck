@@ -1,6 +1,6 @@
 /// `puckc rename`: gives declarations, parameters and variables another name in code and in the links of comments.
 /// Nothing is written if anything but names would change, which the reader says of the new texts ([Refactors.is_same]).
-module Renaming
+raw module Renaming
 import CommandLines
 import CommandLine
 import Alterations

@@ -3,7 +3,7 @@
 /// cases and the pages of documents among them.
 ///
 /// What each says goes to a file under `out/each`, which goes with the run.
-module Eaching
+raw module Eaching
 import Apart
 import Arenas
 import Checkouts

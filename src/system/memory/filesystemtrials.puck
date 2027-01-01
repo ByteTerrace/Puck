@@ -1,6 +1,6 @@
 /// Examples of `FileSystem` over a disk of memory ([Disk.World]), where each call can be refused. What the systems
 /// themselves do is for `tests/systemtrials`.
-module FileSystemTrials
+raw module FileSystemTrials
 import Arenas
 import Disk
 import FileSystem

@@ -1,5 +1,5 @@
 // edits mend it
-module Main
+raw module Main
 // says L003 suggestion
-unsafe { foreign win64 "kernel32.dll { }
+foreign win64 "kernel32.dll {
 module Math

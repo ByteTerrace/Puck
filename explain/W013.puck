@@ -1,10 +1,9 @@
-module Peek
-export fn now() -> u64 { return time_stamp() }
+raw module Peek
+export fn one() -> u32 { return 1 }
 module Tank
 import Peek
 state { level: u32 = 0 }
-export fn stamp() -> u64 { return Peek.now() }
-tick { level = 1 }
+tick { level = Peek.one() }
 world Bay {
   rate 60
   Tank()  // says W013

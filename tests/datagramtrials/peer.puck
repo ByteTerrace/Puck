@@ -1,14 +1,14 @@
 /// The peer of the echo world. [trials.mjs](trials.mjs) starts it once the node has the port.
-module DatagramPeer takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+raw module DatagramPeer takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Os
 import Program
 import SystemErrors
 import Udp
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 20) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   if not p.open(start, stack(SystemErrors.Failure)) { return p.end(1) }
   let here = stack(Udp.socket_address(address = Udp.loopback_address, port = 18743))
@@ -28,15 +28,15 @@ fn exchange(socket: u64) -> bool {
   let there = stack(Udp.socket_address(address = Udp.loopback_address, port = 18741))
   let bytes = stack([u8; 121])
   for i in 0..121 { bytes[i] = i }
-  unsafe { Os.send_datagram(s = socket, to = address(there), bytes = bytes[0..0]) }
-  unsafe { Os.send_datagram(s = socket, to = address(there), bytes = bytes[0..120]) }
-  unsafe { Os.send_datagram(s = socket, to = address(there), bytes = bytes) }
-  for i in 0..20 { unsafe { Os.send_datagram(s = socket, to = address(there), bytes = bytes[i..i + 1]) } }
+  Os.send_datagram(s = socket, to = address(there), bytes = bytes[0..0])
+  Os.send_datagram(s = socket, to = address(there), bytes = bytes[0..120])
+  Os.send_datagram(s = socket, to = address(there), bytes = bytes)
+  for i in 0..20 { Os.send_datagram(s = socket, to = address(there), bytes = bytes[i..i + 1]) }
   let from = stack(Udp.SocketAddress)
   let reply = stack([u8; 121])
   var seen: u32 = 0
   for turn in 0..5000 {
-    let n = unsafe { Os.receive_datagram(s = socket, from = address(from), to = reply) }
+    let n = Os.receive_datagram(s = socket, from = address(from), to = reply)
     if n < 0 {
       Os.sleep_ms(milliseconds = 1)
       continue

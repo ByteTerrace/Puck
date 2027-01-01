@@ -1,5 +1,5 @@
 // edits mend it
 module Main
-module Kinds
+raw module Kinds
 // says T010 placeholder
 export enum Place: u8 { }

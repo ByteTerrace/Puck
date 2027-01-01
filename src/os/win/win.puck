@@ -1,6 +1,7 @@
 /// Windows implementation of Os: Win32 windowing with text, touch and pen, and kernel/NVAPI display refresh timing. The
 /// gamepads are in [WinGamepads]. The platform thread owns the window.
-module Win implements Os
+// Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
+raw module Win implements Os
 import Controls
 import GamepadSources
 import PlayerDevices
@@ -14,79 +15,75 @@ import WinGamepads
 import WinSounds
 import InputRequests
 
-unsafe {
-  foreign win64 {
-    fn module_handle(name: ptr) -> ptr
-    fn milliseconds() -> u32
-    fn process_dpi(context: ptr) -> i32
-    fn thread_dpi() -> ptr
-    fn equal_dpi(a: ptr, b: ptr) -> i32
-    fn register_class(info: ptr) -> u16
-    fn unregister_class(name: ptr, instance: ptr)
-    fn load_cursor(instance: ptr, name: ptr) -> ptr
-    fn create_window(
-      ex: u32,
-      class: ptr,
-      title: ptr,
-      style: u32,
-      x: i32,
-      y: i32,
-      w: i32,
-      h: i32,
-      parent: ptr,
-      menu: ptr,
-      instance: ptr,
-      data: ptr,
-    ) -> ptr
-    fn show_window(window: ptr, how: i32)
-    fn destroy_window(window: ptr)
-    fn set_title(window: ptr, text: ptr)
-    fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
-    fn get_dpi(window: ptr) -> u32
-    fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
-    fn get_data(window: ptr, index: i32) -> ptr
-    fn set_data(window: ptr, index: i32, value: ptr)
-    fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
-    fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
-    fn translate(msg: ptr)
-    fn dispatch(msg: ptr)
-    fn set_capture(window: ptr)
-    fn release_capture()
-    fn key_state(code: i32) -> i16
-    fn map_key(code: u32, how: u32) -> u32
-    fn register_raw(devices: ptr, count: u32, bytes: u32) -> i32
-    fn raw_data(input: ptr, command: u32, to: ptr, bytes: ptr, head: u32) -> u32
-    fn window_rect(window: ptr, out: ptr) -> i32
-    fn clip_cursor(rect: ptr) -> i32
-    fn show_cursor(show: i32) -> i32
-    fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr)
-    fn kill_timer(window: ptr, id: u64)
-    fn class_word(window: ptr, index: i32) -> u16
-    fn monitor_of(window: ptr, otherwise: u32) -> ptr
-    fn monitor_info(monitor: ptr, out: ptr) -> i32
-    fn query_displays(flags: u32, path_count: ptr, paths: ptr, mode_count: ptr, modes: ptr, topology: ptr) -> i32
-    fn display_info(packet: ptr) -> i32
-    fn adapter(packet: ptr) -> i32
-    fn pointer_type(id: u32, out: ptr) -> i32
-    fn pointer_more(id: u32, out: ptr) -> i32
-    fn to_client(window: ptr, place: ptr) -> i32
-    fn extra_info() -> u64
-    fn input_context(window: ptr) -> ptr
-    fn leave_context(window: ptr, context: ptr) -> i32
-    fn bind_context(window: ptr, context: ptr, flags: u32) -> i32
-    fn composition(context: ptr, what: u32, to: ptr, bytes: u32) -> i32
-    fn place_form(context: ptr, form: ptr) -> i32
-    fn nvidia_query(id: u32) -> ptr
-    fn nvidia_start() -> i32
-    fn nvidia_display(name: ptr, out: ptr) -> i32
-    fn nvidia_refresh(display: u32, out: ptr) -> i32
-  }
+foreign win64 {
+  fn module_handle(name: ptr) -> ptr
+  fn milliseconds() -> u32
+  fn process_dpi(context: ptr) -> i32
+  fn thread_dpi() -> ptr
+  fn equal_dpi(a: ptr, b: ptr) -> i32
+  fn register_class(info: ptr) -> u16
+  fn unregister_class(name: ptr, instance: ptr)
+  fn load_cursor(instance: ptr, name: ptr) -> ptr
+  fn create_window(
+    ex: u32,
+    class: ptr,
+    title: ptr,
+    style: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    parent: ptr,
+    menu: ptr,
+    instance: ptr,
+    data: ptr,
+  ) -> ptr
+  fn show_window(window: ptr, how: i32)
+  fn destroy_window(window: ptr)
+  fn set_title(window: ptr, text: ptr)
+  fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
+  fn get_dpi(window: ptr) -> u32
+  fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
+  fn get_data(window: ptr, index: i32) -> ptr
+  fn set_data(window: ptr, index: i32, value: ptr)
+  fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
+  fn peek(msg: ptr, window: ptr, first: u32, last: u32, remove: u32) -> i32
+  fn translate(msg: ptr)
+  fn dispatch(msg: ptr)
+  fn set_capture(window: ptr)
+  fn release_capture()
+  fn key_state(code: i32) -> i16
+  fn map_key(code: u32, how: u32) -> u32
+  fn register_raw(devices: ptr, count: u32, bytes: u32) -> i32
+  fn raw_data(input: ptr, command: u32, to: ptr, bytes: ptr, head: u32) -> u32
+  fn window_rect(window: ptr, out: ptr) -> i32
+  fn clip_cursor(rect: ptr) -> i32
+  fn show_cursor(show: i32) -> i32
+  fn set_timer(window: ptr, id: u64, ms: u32, callback: ptr)
+  fn kill_timer(window: ptr, id: u64)
+  fn class_word(window: ptr, index: i32) -> u16
+  fn monitor_of(window: ptr, otherwise: u32) -> ptr
+  fn monitor_info(monitor: ptr, out: ptr) -> i32
+  fn query_displays(flags: u32, path_count: ptr, paths: ptr, mode_count: ptr, modes: ptr, topology: ptr) -> i32
+  fn display_info(packet: ptr) -> i32
+  fn adapter(packet: ptr) -> i32
+  fn pointer_type(id: u32, out: ptr) -> i32
+  fn pointer_more(id: u32, out: ptr) -> i32
+  fn to_client(window: ptr, place: ptr) -> i32
+  fn extra_info() -> u64
+  fn input_context(window: ptr) -> ptr
+  fn leave_context(window: ptr, context: ptr) -> i32
+  fn bind_context(window: ptr, context: ptr, flags: u32) -> i32
+  fn composition(context: ptr, what: u32, to: ptr, bytes: u32) -> i32
+  fn place_form(context: ptr, form: ptr) -> i32
+  fn nvidia_query(id: u32) -> ptr
+  fn nvidia_start() -> i32
+  fn nvidia_display(name: ptr, out: ptr) -> i32
+  fn nvidia_refresh(display: u32, out: ptr) -> i32
 }
-unsafe {
-  foreign c {
-    fn proc(instance: ptr, name: ptr) -> ptr
-    fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
-  }
+foreign c {
+  fn proc(instance: ptr, name: ptr) -> ptr
+  fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
 }
 
 // The numbers of the Windows headers (winuser.h, imm.h, wingdi.h, Xinput.h, nvapi.h, vulkan_win32.h).
@@ -229,7 +226,7 @@ struct SurfaceInfo { type: u32 next: ptr flags: u32 instance: ptr window: ptr }
 
 // Process-wide window-class state needed before WM_NCCREATE binds a window's block through GWLP_USERDATA. Owns gate 0
 // (spec/abi.md §6), which the class shares across windows.
-unsafe { cell callbacks }
+cell callbacks
 struct Callbacks {
   otherwise: ptr         // DefWindowProcW
   get_data: ptr
@@ -306,95 +303,81 @@ struct Block {
   changes: u32
 }
 
-positional unsafe fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
-positional unsafe fn graphics(host: Host, symbol: ptr) -> ptr {
-  return host.sym(library = "gdi32.dll", symbol = symbol)
-}
-positional unsafe fn imm(host: Host, symbol: ptr) -> ptr { return host.sym(library = "imm32.dll", symbol = symbol) }
-positional unsafe fn kernel(host: Host, symbol: ptr) -> ptr {
-  return host.sym(library = "kernel32.dll", symbol = symbol)
-}
-positional unsafe fn hid(host: Host, symbol: ptr) -> ptr { return host.sym(library = "hid.dll", symbol = symbol) }
-positional unsafe fn xinput(host: Host, symbol: ptr) -> ptr {
-  return host.sym(library = "xinput1_4.dll", symbol = symbol)
-}
+positional fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
+positional fn graphics(host: Host, symbol: ptr) -> ptr { return host.sym(library = "gdi32.dll", symbol = symbol) }
+positional fn imm(host: Host, symbol: ptr) -> ptr { return host.sym(library = "imm32.dll", symbol = symbol) }
+positional fn kernel(host: Host, symbol: ptr) -> ptr { return host.sym(library = "kernel32.dll", symbol = symbol) }
+positional fn hid(host: Host, symbol: ptr) -> ptr { return host.sym(library = "hid.dll", symbol = symbol) }
+positional fn xinput(host: Host, symbol: ptr) -> ptr { return host.sym(library = "xinput1_4.dll", symbol = symbol) }
 
 positional fn entries_of(host: Host) -> WinGamepads.Entries {
   // The function 100 of XInput has the button of the maker too.
-  let hidden = unsafe { xinput(host, ptr(u64(xinput_get_state_ex))) }
-  return unsafe {
-    WinGamepads.Entries(
-      list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
-      list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
-      create = kernel(host, "CreateFileW"),
-      close = kernel(host, "CloseHandle"),
-      read = kernel(host, "ReadFile"),
-      write = kernel(host, "WriteFile"),
-      result = kernel(host, "GetOverlappedResult"),
-      error = kernel(host, "GetLastError"),
-      ids = hid(host, "HidD_GetAttributes"),
-      data = hid(host, "HidD_GetPreparsedData"),
-      free = hid(host, "HidD_FreePreparsedData"),
-      sizes = hid(host, "HidP_GetCaps"),
-      buffers = hid(host, "HidD_SetNumInputBuffers"),
-      text = hid(host, "HidD_GetSerialNumberString"),
-      set = hid(host, "HidD_SetFeature"),
-      get = hid(host, "HidD_GetFeature"),
-      gamepad = if hidden != null then hidden else xinput(host, "XInputGetState"),
-      battery = xinput(host, "XInputGetBatteryInformation"),
-      shake = xinput(host, "XInputSetState"),
-      event = kernel(host, "CreateEventW"),
-      variable = kernel(host, "GetEnvironmentVariableA"),
-      open_file = kernel(host, "CreateFileA"),
-      make_input = host.sym(library = "gameinput.dll", symbol = "GameInputCreate"),
-    )
-  }
+  let hidden = xinput(host, ptr(u64(xinput_get_state_ex)))
+  return WinGamepads.Entries(
+    list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
+    list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
+    create = kernel(host, "CreateFileW"),
+    close = kernel(host, "CloseHandle"),
+    read = kernel(host, "ReadFile"),
+    write = kernel(host, "WriteFile"),
+    result = kernel(host, "GetOverlappedResult"),
+    error = kernel(host, "GetLastError"),
+    ids = hid(host, "HidD_GetAttributes"),
+    data = hid(host, "HidD_GetPreparsedData"),
+    free = hid(host, "HidD_FreePreparsedData"),
+    sizes = hid(host, "HidP_GetCaps"),
+    buffers = hid(host, "HidD_SetNumInputBuffers"),
+    text = hid(host, "HidD_GetSerialNumberString"),
+    set = hid(host, "HidD_SetFeature"),
+    get = hid(host, "HidD_GetFeature"),
+    gamepad = if hidden != null then hidden else xinput(host, "XInputGetState"),
+    battery = xinput(host, "XInputGetBatteryInformation"),
+    shake = xinput(host, "XInputSetState"),
+    event = kernel(host, "CreateEventW"),
+    variable = kernel(host, "GetEnvironmentVariableA"),
+    open_file = kernel(host, "CreateFileA"),
+    make_input = host.sym(library = "gameinput.dll", symbol = "GameInputCreate"),
+  )
 }
 
-export unsafe fn vulkan(host: Host) -> ptr {
-  return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr")
-}
+export fn vulkan(host: Host) -> ptr { return host.sym(library = "vulkan-1.dll", symbol = "vkGetInstanceProcAddr") }
 
-export unsafe fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
+export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
 
 export fn headless() -> bool { return false }
 
-unsafe fn program(host: Host) -> ptr {
+fn program(host: Host) -> ptr {
   return module_handle(at = host.sym(library = "kernel32.dll", symbol = "GetModuleHandleW"), name = null)
 }
 
 fn acquire_class(host: Host) -> bool {
-  let c = unsafe { &Callbacks(address(callbacks)) }
+  let c = &Callbacks(address(callbacks))
   if c.windows == 0 {
     // Set per-monitor DPI awareness V2 before creating any window; Vulkan queries window size on frame/swapchain threads
     // too, and the swapchain worker has to see the same client extent in physical pixels. It can be set once per
     // process, so a later first window finds it already set.
-    let set = unsafe { process_dpi(at = user(host, "SetProcessDpiAwarenessContext"), context = ptr(per_monitor)) }
+    let set = process_dpi(at = user(host, "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
     if set == 0 {
-      let current = unsafe { thread_dpi(at = user(host, "GetThreadDpiAwarenessContext")) }
-      let same = unsafe {
-        equal_dpi(at = user(host, "AreDpiAwarenessContextsEqual"), a = current, b = ptr(per_monitor))
-      }
+      let current = thread_dpi(at = user(host, "GetThreadDpiAwarenessContext"))
+      let same = equal_dpi(at = user(host, "AreDpiAwarenessContextsEqual"), a = current, b = ptr(per_monitor))
       if same == 0 { return false }
     }
-    unsafe { c.otherwise = user(host, "DefWindowProcW") }
-    unsafe { c.get_data = user(host, "GetWindowLongPtrW") }
-    unsafe { c.set_data = user(host, "SetWindowLongPtrW") }
+    c.otherwise = user(host, "DefWindowProcW")
+    c.get_data = user(host, "GetWindowLongPtrW")
+    c.set_data = user(host, "SetWindowLongPtrW")
     let class = stack(Class)
-    unsafe {
-      class.procedure = host.gate(
-        index = window_gate,
-        class = window_gate_class,
-        target = address(window_proc),
-        closed = 0,
-      )
-    }
-    if unsafe { class.procedure == null } { return false }
-    unsafe { class.instance = program(host = host) }
-    let arrow = unsafe { ptr(u64(idc_arrow)) }
-    unsafe { class.cursor = load_cursor(at = user(host, "LoadCursorW"), instance = null, name = arrow) }
-    unsafe { class.name = address(name) }
-    unsafe { c.atom = register_class(at = user(host, "RegisterClassW"), info = address(class)) }
+    class.procedure = host.gate(
+      index = window_gate,
+      class = window_gate_class,
+      target = address(window_proc),
+      closed = 0,
+    )
+    if class.procedure == null { return false }
+    class.instance = program(host = host)
+    let arrow = ptr(u64(idc_arrow))
+    class.cursor = load_cursor(at = user(host, "LoadCursorW"), instance = null, name = arrow)
+    class.name = address(name)
+    c.atom = register_class(at = user(host, "RegisterClassW"), info = address(class))
     if c.atom == 0 { return false }
   }
   wrap(c.windows += 1)
@@ -403,17 +386,17 @@ fn acquire_class(host: Host) -> bool {
 
 // Only the last close unregisters the class and clears the gate.
 fn release_class(host: Host) {
-  let c = unsafe { &Callbacks(address(callbacks)) }
+  let c = &Callbacks(address(callbacks))
   wrap(c.windows -= 1)
   if c.windows != 0 { return }
-  let app = unsafe { program(host = host) }
-  unsafe { unregister_class(at = user(host, "UnregisterClassW"), name = address(name), instance = app) }
-  let _ = unsafe { host.gate(index = window_gate, class = window_gate_class, target = null, closed = 0) }
+  let app = program(host = host)
+  unregister_class(at = user(host, "UnregisterClassW"), name = address(name), instance = app)
+  let _ = host.gate(index = window_gate, class = window_gate_class, target = null, closed = 0)
 }
 
 /// Opens a Win32 window and initializes gamepad input, or says `no_window`. The requested client area is capped at
 /// 65,535 pixels per dimension. A [title] longer than 255 UTF-8 bytes makes the call fail.
-export unsafe fn open(
+export fn open(
   host: Host,
   window: &[u8; 65536],
   width: u32,
@@ -495,7 +478,7 @@ export unsafe fn open(
 }
 
 // Resizes the window so its client area has the requested pixel dimensions.
-unsafe fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
+fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
   let rect = stack([i32; 4])
   rect[2] = min(width, greatest(u16))
   rect[3] = min(height, greatest(u16))
@@ -521,7 +504,7 @@ unsafe fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool
   ) != 0
 }
 
-export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
   let create = proc(at = gipa, instance = instance, name = "vkCreateWin32SurfaceKHR")
   if create == null { return none }
   let info = stack(SurfaceInfo)
@@ -535,7 +518,7 @@ export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: 
   return out[0]
 }
 
-export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let s = &Block(address(window))
   let before = Devices.Ring(ring).written.value
   s.ring = ring
@@ -583,55 +566,60 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
 export fn wait_events(host: Host, window: &[u8; 65536]) {
-  let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every) }
+  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every)
 }
 
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
-  let set = unsafe { user(host, "SetWindowTextW") }
+  let set = user(host, "SetWindowTextW")
   let text = stack([u16; title_most + 1])
-  if unsafe { set == null or length(title) > title_most } { return }
+  if set == null or length(title) > title_most { return }
   let _ = Utf16.from_utf8(text = title, to = &text[0..title_most])
-  unsafe { set_title(at = set, window = Block(address(window)).window, text = address(text)) }
+  set_title(at = set, window = Block(address(window)).window, text = address(text))
 }
 
 export fn client_size(window: [u8; 65536]) -> u32x2 {
-  let s = unsafe { &Block(address(window)) }
+  let s = &Block(address(window))
   return (s.width, s.height)
 }
 
 // The surface has to be drained before.
 export fn close(host: Host, window: &[u8; 65536]) {
-  let s = unsafe { &Block(address(window)) }
-  if unsafe { s.window == null } { return }
+  let s = &Block(address(window))
+  if s.window == null { return }
   hold(host, &s, false)
-  unsafe { WinGamepads.close(s = &WinGamepads.State(address(window) + gamepads_at)) }
-  unsafe { destroy_window(at = user(host, "DestroyWindow"), window = s.window) }
-  unsafe { s.window = null }
+  WinGamepads.close(s = &WinGamepads.State(address(window) + gamepads_at))
+  destroy_window(at = user(host, "DestroyWindow"), window = s.window)
+  s.window = null
   forget_display(host = host, s = &s)
   release_class(host = host)
 }
 
-unsafe fn next(s: &Block, msg: &Posted, window: ptr, remove: u32) -> bool {
+fn next(s: &Block, msg: &Posted, window: ptr, remove: u32) -> bool {
   return peek(at = s.fn_peek, msg = address(msg), window = window, first = 0, last = 0, remove = remove) != 0
 }
 
 fn dispatch_one(s: &Block, msg: &Posted) {
-  unsafe { translate(at = s.fn_translate, msg = address(msg)) }
-  unsafe { dispatch(at = s.fn_dispatch, msg = address(msg)) }
+  translate(at = s.fn_translate, msg = address(msg))
+  dispatch(at = s.fn_dispatch, msg = address(msg))
 }
 
 // The time of the stream. A modal loop of Windows can keep a pump for long.
 fn time_now(s: &Block) -> u32 {
-  return unsafe { wrap(s.time + wrap(milliseconds(at = s.fn_milliseconds) - s.pumped) * Controls.millisecond) }
+  return wrap(s.time + wrap(milliseconds(at = s.fn_milliseconds) - s.pumped) * Controls.millisecond)
 }
 
 // Appends an event to the ring; returns false when no ring is active or the ring is full.
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
-  if unsafe { s.ring == null } { return false }
+  if s.ring == null { return false }
   let time = s.time_now()
-  return unsafe {
-    Devices.put(ring = &Devices.Ring(s.ring), kind = kind, code = code, device = device, value = value, time = time)
-  }
+  return Devices.put(
+    ring = &Devices.Ring(s.ring),
+    kind = kind,
+    code = code,
+    device = device,
+    value = value,
+    time = time,
+  )
 }
 
 // Window, keyboard, or pointer event helper (device 0).
@@ -672,12 +660,12 @@ positional fn hold(host: Host, s: &Block, on: bool) {
   // Other windows and Windows itself end the limits of the pointer, so they are set again every [clip_every] pumps.
   if on and (not s.held or s.pumps & (clip_every - 1) == 0) {
     let rect = stack([i32; 4])
-    if unsafe { window_rect(at = user(host, "GetWindowRect"), window = s.window, out = address(rect)) != 0 } {
+    if window_rect(at = user(host, "GetWindowRect"), window = s.window, out = address(rect)) != 0 {
       rect[0] = wrap(rect[0] + rect[2]) / 2
       rect[1] = wrap(rect[1] + rect[3]) / 2
       rect[2] = wrap(rect[0] + 1)
       rect[3] = wrap(rect[1] + 1)
-      let _ = unsafe { clip_cursor(at = user(host, "ClipCursor"), rect = address(rect)) }
+      let _ = clip_cursor(at = user(host, "ClipCursor"), rect = address(rect))
     }
   }
   if on == s.held { return }
@@ -687,21 +675,19 @@ positional fn hold(host: Host, s: &Block, on: bool) {
   mouse.page = hid_usage_page_generic
   mouse.usage = hid_usage_generic_mouse
   mouse.flags = if on then 0 else ridev_remove
-  unsafe { mouse.target = if on then s.window else null }
-  let _ = unsafe {
-    register_raw(
-      at = user(host, "RegisterRawInputDevices"),
-      devices = address(mouse),
-      count = 1,
-      bytes = size(RawDevice),
-    )
-  }
-  if not on { let _ = unsafe { clip_cursor(at = user(host, "ClipCursor"), rect = null) } }
-  let _ = unsafe { show_cursor(at = user(host, "ShowCursor"), show = if on then 0 else 1) }
+  mouse.target = if on then s.window else null
+  let _ = register_raw(
+    at = user(host, "RegisterRawInputDevices"),
+    devices = address(mouse),
+    count = 1,
+    bytes = size(RawDevice),
+  )
+  if not on { let _ = clip_cursor(at = user(host, "ClipCursor"), rect = null) }
+  let _ = show_cursor(at = user(host, "ShowCursor"), show = if on then 0 else 1)
 }
 
 // Tells how the mouse was moved. One of a remote desktop says where it is in a screen of 65,536 points each way.
-positional unsafe fn moved(s: &Block, input: ptr) {
+positional fn moved(s: &Block, input: ptr) {
   let mouse = stack(RawMouse)
   let bytes = stack([raw_mouse_bytes])
   let got = raw_data(
@@ -766,7 +752,7 @@ positional fn told_place(s: &Block, code: u32, long: u64) -> u32 in 0..256 {
 }
 
 positional fn mapped(s: &Block, code: u32) -> u32 in 0..256 {
-  let scan = unsafe { map_key(at = s.fn_map_key, code = code, how = mapvk_vk_to_vsc_ex) }
+  let scan = map_key(at = s.fn_map_key, code = code, how = mapvk_vk_to_vsc_ex)
   return if scan >> 8 == scan_e1 then key_pause
       else if code == vk_numlock then key_numlock
       else place_of(scan = scan, extended = scan >> 8 == scan_e0)
@@ -789,13 +775,13 @@ fn read_keys(s: &Block) {
   let down = stack([bool; 256])
   for code in vk_back..256 {
     if code >= vk_shift and code <= vk_menu { continue }     // Shift, Ctrl and Alt: those of each side have numbers too
-    if unsafe { s.focused and key_state(at = s.fn_key_state, code = code) < 0 } { down[s.mapped(code)] = true }
+    if s.focused and key_state(at = s.fn_key_state, code = code) < 0 { down[s.mapped(code)] = true }
   }
   for place in 1..256 { s.key(place, down[place]) }
 }
 
 // Captures the mouse while any button is held so releases outside the window are still received.
-positional unsafe fn button(s: &Block, window: ptr, n: u32, down: bool) {
+positional fn button(s: &Block, window: ptr, n: u32, down: bool) {
   let bit = 1u32 << (n & 7)
   let held = s.buttons
   if down == (held & bit != 0) { return }
@@ -805,7 +791,7 @@ positional unsafe fn button(s: &Block, window: ptr, n: u32, down: bool) {
   if held == bit { release_capture(at = s.fn_release) }
 }
 
-unsafe fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
+fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
   let c = &Callbacks(address(callbacks))
   if let heard = Message(message) {
     if heard == .creating { set_data(at = c.set_data, window = window, index = own_data, value = load(ptr, ptr(long))) }
@@ -818,7 +804,7 @@ unsafe fn window_proc(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
 }
 
 // Handles a Win32 message, returning `none` when DefWindowProcW should run.
-unsafe fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? {
+fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? {
   match message {
     size {
       let width = u32(long & greatest(u16))
@@ -910,12 +896,10 @@ unsafe fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -
 
 // Windows makes the messages of a mouse of those of a finger or a pen that nobody has answered, so [contact] answers
 // them. Those that it makes anyway are signed (MI_WP_SIGNATURE), and dropped.
-fn is_touch(s: &Block) -> bool {
-  return unsafe { extra_info(at = s.fn_extra) & mi_wp_signature_mask == mi_wp_signature }
-}
+fn is_touch(s: &Block) -> bool { return extra_info(at = s.fn_extra) & mi_wp_signature_mask == mi_wp_signature }
 
 // Tells of a finger or a pen, and returns false for anything else that points.
-positional unsafe fn contact(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> bool {
+positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> bool {
   let id = u32(wide & 0xFFFF)
   let type = stack([u32; 1])
   if s.fn_pointer_type == null or pointer_type(at = s.fn_pointer_type, id = id, out = address(type)) == 0 {
@@ -960,8 +944,8 @@ fn tell_letters(s: &Block) {
         or (place >= key_rightshift and place != key_102nd) {
       continue
     }
-    let code = unsafe { map_key(at = s.fn_map_key, code = place, how = mapvk_vsc_to_vk) }
-    let sign = unsafe { map_key(at = s.fn_map_key, code = code, how = mapvk_vk_to_char) & 0xFFFF }     // bit 31 is for a dead key
+    let code = map_key(at = s.fn_map_key, code = place, how = mapvk_vsc_to_vk)
+    let sign = map_key(at = s.fn_map_key, code = code, how = mapvk_vk_to_char) & 0xFFFF     // bit 31 is for a dead key
     let small = if sign >= 'A' and sign <= 'Z' then sign + ('a' - 'A') else sign
     s.tell(kind = .letter, code = u16(place), value = i32(small))
   }
@@ -969,28 +953,28 @@ fn tell_letters(s: &Block) {
 
 // Lets an input method have the keys while somebody writes, and shows it where the caret is.
 positional fn write_or_not(s: &Block, on: bool) {
-  if unsafe { s.fn_bind_context == null } { return }
+  if s.fn_bind_context == null { return }
   if on != s.writes {
     s.writes = on
     let how: u32 = if on then iace_default else 0
-    let _ = unsafe { bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = how) }
+    let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = how)
     if not on { s.tell(kind = .composing, code = 0, value = 0) }
   }
-  if unsafe { not on or s.requests == null } { return }
-  let at = unsafe { InputRequests.Requests(s.requests).writing }
+  if not on or s.requests == null { return }
+  let at = InputRequests.Requests(s.requests).writing
   let x = i32(u32(at.x) * min(s.width, greatest(u16)) / greatest(u16))
   let y = i32(u32(at.y) * min(s.height, greatest(u16)) / greatest(u16))
   let below = i32(u32(at.height) * min(s.height, greatest(u16)) / greatest(u16))
   if s.caret[0] == x and s.caret[1] == y { return }
-  let context = unsafe { input_context(at = s.fn_context, window = s.window) }
-  if unsafe { context == null } { return }
+  let context = input_context(at = s.fn_context, window = s.window)
+  if context == null { return }
   s.caret[0] = x
   s.caret[1] = y
   let form = stack(CompositionForm)
   form.style = cfs_point
   form.at[0] = x
   form.at[1] = y
-  let _ = unsafe { place_form(at = s.fn_composition_form, context = context, form = address(form)) }
+  let _ = place_form(at = s.fn_composition_form, context = context, form = address(form))
   // The list of choices keeps away from the line that is written.
   let list = stack(CandidateForm)
   list.style = cfs_exclude
@@ -1000,12 +984,12 @@ positional fn write_or_not(s: &Block, on: bool) {
   list.area[1] = y
   list.area[2] = x + 1
   list.area[3] = y + below
-  let _ = unsafe { place_form(at = s.fn_candidate_form, context = context, form = address(list)) }
-  let _ = unsafe { leave_context(at = s.fn_leave_context, window = s.window, context = context) }
+  let _ = place_form(at = s.fn_candidate_form, context = context, form = address(list))
+  let _ = leave_context(at = s.fn_leave_context, window = s.window, context = context)
 }
 
 // Tells what an input method has so far. What it has decided comes as characters.
-positional unsafe fn compose(s: &Block, window: ptr, what: u64) {
+positional fn compose(s: &Block, window: ptr, what: u64) {
   let context = input_context(at = s.fn_context, window = window)
   if context == null { return }
   let units = stack([u16; composed_units])
@@ -1052,25 +1036,21 @@ positional unsafe fn compose(s: &Block, window: ptr, what: u64) {
 // Refreshes display timing metadata when the window moves to another monitor or the mode changes (WM_DISPLAYCHANGE).
 // The monitor is the one holding most of the window.
 fn follow_display(host: Host, s: &Block) {
-  let on = unsafe { monitor_of(at = s.fn_monitor, window = s.window, otherwise = monitor_defaulttonearest) }
-  if unsafe { on == s.monitor } { return }
-  unsafe { s.monitor = on }
+  let on = monitor_of(at = s.fn_monitor, window = s.window, otherwise = monitor_defaulttonearest)
+  if on == s.monitor { return }
+  s.monitor = on
   forget_display(host = host, s = &s)
   let info = stack(MonitorInfo)
   info.size = size(MonitorInfo)
-  if unsafe { on == null or monitor_info(at = user(host, "GetMonitorInfoW"), monitor = on, out = address(info)) == 0 } {
-    return
-  }
+  if on == null or monitor_info(at = user(host, "GetMonitorInfoW"), monitor = on, out = address(info)) == 0 { return }
   let cycle = read_cycle(host = host, s = &s, device = info.device) else { return }
   let opened = stack(Adapter)
   opened.device = info.device
-  if unsafe { adapter(at = graphics(host, "D3DKMTOpenAdapterFromGdiDisplayName"), packet = address(opened)) != 0 } {
-    return
-  }
+  if adapter(at = graphics(host, "D3DKMTOpenAdapterFromGdiDisplayName"), packet = address(opened)) != 0 { return }
   s.adapter = opened.handle
   s.source = opened.source
   find_driver(host = host, s = &s, device = info.device)
-  unsafe { store_release(u64, address(s.cycle), cycle) }
+  store_release(u64, address(s.cycle), cycle)
 }
 
 // Stores scanline counts and returns the refresh cycle (ns) across active paths for [device]. Uses virtual mode rates
@@ -1080,20 +1060,18 @@ fn read_cycle(host: Host, s: &Block, device: [u16; cchdevicename]) -> u64? {
   let paths = stack([Path; paths_most])
   let modes = stack([Mode; modes_most])
   let counts = stack([u32(paths_most), modes_most])
-  if unsafe {
-    query_displays(
-      at = user(host, "QueryDisplayConfig"),
-      flags = qdc_only_active_paths | qdc_virtual_mode_aware,
-      path_count = address(counts),
-      paths = address(paths),
-      mode_count = address(counts) + size(u32),
-      modes = address(modes),
-      topology = null,
-    ) != 0
-  } {
+  if query_displays(
+    at = user(host, "QueryDisplayConfig"),
+    flags = qdc_only_active_paths | qdc_virtual_mode_aware,
+    path_count = address(counts),
+    paths = address(paths),
+    mode_count = address(counts) + size(u32),
+    modes = address(modes),
+    topology = null,
+  ) != 0 {
     return none
   }
-  let ask = unsafe { user(host, "DisplayConfigGetDeviceInfo") }
+  let ask = user(host, "DisplayConfigGetDeviceInfo")
   var longest: u64 = 0
   for i in 0..min(counts[0], paths_most) {
     let path = &paths[i]
@@ -1102,7 +1080,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; cchdevicename]) -> u64? {
     from.size = size(SourceName)
     from.adapter = path.adapter
     from.source = path.source
-    if unsafe { display_info(at = ask, packet = address(from)) != 0 } { continue }
+    if display_info(at = ask, packet = address(from)) != 0 { continue }
     if not same(a = device, b = from.device) { continue }
     let takes = cycle_of(rate = path.rate, per = path.rate_of)
     let mode = &modes[min(path.target_mode, modes_most - 1)]
@@ -1139,39 +1117,39 @@ fn same(a: [u16; cchdevicename], b: [u16; cchdevicename]) -> bool {
 // VK_EXT_present_timing (refreshInterval) is available: frames paced for a display that could vary and does not would
 // miss a refresh about every second.
 fn find_driver(host: Host, s: &Block, device: [u16; cchdevicename]) {
-  let query = unsafe { host.sym(library = "nvapi64.dll", symbol = "nvapi_QueryInterface") }
-  if unsafe { query == null } { return }
-  let start = unsafe { nvidia_query(at = query, id = nvapi_initialize) }
-  let find = unsafe { nvidia_query(at = query, id = nvapi_disp_get_display_id_by_display_name) }
+  let query = host.sym(library = "nvapi64.dll", symbol = "nvapi_QueryInterface")
+  if query == null { return }
+  let start = nvidia_query(at = query, id = nvapi_initialize)
+  let find = nvidia_query(at = query, id = nvapi_disp_get_display_id_by_display_name)
   let text = stack([u8; cchdevicename + 1])
   for i in 0..cchdevicename { text[i] = device[i] & 127 }
-  if unsafe { start == null or find == null or nvidia_start(at = start) != 0 } { return }
+  if start == null or find == null or nvidia_start(at = start) != 0 { return }
   let display = stack([u32; 1])
-  if unsafe { nvidia_display(at = find, name = address(text), out = address(display)) != 0 } { return }
+  if nvidia_display(at = find, name = address(text), out = address(display)) != 0 { return }
   s.nvidia = display[0]
-  unsafe { s.next_ask = milliseconds(at = s.fn_milliseconds) }
-  unsafe { s.fn_varying = nvidia_query(at = query, id = nvapi_disp_get_vrr_info) }
+  s.next_ask = milliseconds(at = s.fn_milliseconds)
+  s.fn_varying = nvidia_query(at = query, id = nvapi_disp_get_vrr_info)
 }
 
 // Polls NVAPI VRR state once per second (no change notification is delivered).
 fn ask_varies(s: &Block) {
-  let time = unsafe { milliseconds(at = s.fn_milliseconds) }
-  if unsafe { s.fn_varying == null or wrap(time - s.next_ask) >= Controls.half_round } { return }
+  let time = milliseconds(at = s.fn_milliseconds)
+  if s.fn_varying == null or wrap(time - s.next_ask) >= Controls.half_round { return }
   s.next_ask = wrap(time + vrr_every)
   let said = stack(Varying)
   said.version = size(Varying) | (1 << 16)     // NV_GET_VRR_INFO_VER1: the size, and version 1
-  let told = unsafe { nvidia_refresh(at = s.fn_varying, display = s.nvidia, out = address(said)) == 0 }
+  let told = nvidia_refresh(at = s.fn_varying, display = s.nvidia, out = address(said)) == 0
   s.varies = if told then said.is & 1 else 0
 }
 
 fn forget_display(host: Host, s: &Block) {
-  unsafe { store_release(u64, address(s.cycle), 0) }
-  unsafe { atomic_add(u32, address(s.changes), 1) }
+  store_release(u64, address(s.cycle), 0)
+  atomic_add(u32, address(s.changes), 1)
   s.varies = 0
-  unsafe { s.fn_varying = null }
+  s.fn_varying = null
   if s.adapter == 0 { return }
   let handle = stack([s.adapter])
-  let _ = unsafe { adapter(at = graphics(host, "D3DKMTCloseAdapter"), packet = address(handle)) }
+  let _ = adapter(at = graphics(host, "D3DKMTCloseAdapter"), packet = address(handle))
   s.adapter = 0
 }
 
@@ -1182,26 +1160,26 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 // timing is unused: it is desktop-wide and can describe the wrong monitor, and on a 60 Hz display its count ran at
 // 63.75 Hz with times 9 ms off.
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
-  let s = unsafe { &Block(address(window)) }
-  let changes = unsafe { atomic_add(u32, address(s.changes), 0) }
-  let cycle = unsafe { load_acquire(u64, address(s.cycle)) }
+  let s = &Block(address(window))
+  let changes = atomic_add(u32, address(s.changes), 0)
+  let cycle = load_acquire(u64, address(s.cycle))
   let whole = s.lines
   if cycle == 0 or whole == 0 { return false }
   let ask = stack(Scan)
   ask.adapter = s.adapter
   ask.source = s.source
-  if unsafe { adapter(at = s.fn_scan, packet = address(ask)) != 0 } { return false }
+  if adapter(at = s.fn_scan, packet = address(ask)) != 0 { return false }
   let gone = if ask.in_blank != 0 then 0 else ask.line + u64(s.blank)
   // The window went to another display meanwhile: the line was asked of one adapter and is counted in the lines of
   // another, or `cycle` is that of the display before.
-  if unsafe { atomic_add(u32, address(s.changes), 0) != changes } { return false }
+  if atomic_add(u32, address(s.changes), 0) != changes { return false }
   timing[0] = wrap(host.now_ns() - wrap(min(gone, whole) * cycle) / whole)
   timing[1] = cycle
   timing[2] = s.varies
   return true
 }
 
-export unsafe fn sounds(host: Host, ways: ptr) -> bool {
+export fn sounds(host: Host, ways: ptr) -> bool {
   let w = &SoundWays.Ways(ways)
   for i in 0..WinSounds.needs {
     w.entries[i] = host.sym(library = WinSounds.library_of(i), symbol = WinSounds.name_of(i))

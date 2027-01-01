@@ -1,6 +1,6 @@
 /// Has a `puckc` check drawn programs, and reads what it said. The compiler is another process, and any one: so it can
 /// end by a fault or for want of memory without an end to the trial.
-module Verdicts
+raw module Verdicts
 import Children
 import FileSystem
 import Lists

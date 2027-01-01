@@ -1,5 +1,6 @@
 module Lift
 state { height: fixed64 = 0 }
+tick { height = height + 0.5 }
 pass car: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> position { (corner(i) + (0, shown(height)), 0, 1) }
   fragment -> color0 { (0, 1, 1, 1) }
@@ -8,6 +9,6 @@ pass car: graphics(screen, clear = (0, 0, 0, 1)) {
 world Tower {
   rate 60
   Lift()
-  budget { cpu 32 KiB, gpu 4 B }  // says BUD02 by compose
+  budget { cpu 32 KiB, gpu 128 B }  // says BUD02 by compose
 }
 // edits mend it

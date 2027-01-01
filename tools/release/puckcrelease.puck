@@ -8,7 +8,7 @@
 ///
 /// `write` takes the folders of `spec/release.md` §1. Check in a private folder where nothing changes between listing
 /// and reading. Links and other files outside the list are refused. Empty directories do not count.
-module PuckcRelease takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, PuckcRelease, Services, Startup, Streams, Threads
+raw module PuckcRelease takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, PuckcRelease, Services, Startup, Streams, Threads
 import CompilerReleases
 import Console
 import Environment
@@ -33,9 +33,9 @@ name     Says the landing of the list.
 Exit codes: 0 done, 1 something is wrong and the message says what, 2 the words are.
 """
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 24) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(1) }

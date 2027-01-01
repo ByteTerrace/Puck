@@ -1,7 +1,7 @@
 /// Where a module names other modules, decided by its tree alone. [Sourcing] hands to the reading of a module what this
 /// says and what that leads to, and [SourceFacts] has a kept verdict hang on the same: one that hung on less would hold
 /// where it does not.
-module Leads
+raw module Leads
 import Grammar
 import Lists
 import Supplies
@@ -20,7 +20,7 @@ export positional fn lead_at(tree: &Grammar.Tree, id: u32) -> Lead? {
   let first = tree.node(id).first
   if kind == .Module {
     // The interface that it implements, if it does.
-    let skips: u32 = 2
+    let skips: u32 = if tree.tokens.text(first) == "raw" then 3 else 2
     if tree.tokens.text(sat(first + skips)) != "implements" { return none }
     return Lead(token = sat(sat(first + skips) + 1), is_interface = true)
   }

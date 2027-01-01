@@ -5,7 +5,7 @@
 /// A function that holds a secret (`spec/secrets.md`) stays as it is, and so does one of a shader and one that leaves a
 /// type open. A function that the walks cannot take stays as it was too: [Polish.left] counts those and
 /// [Polish.untaken] names them, which whoever makes a program says ([untaken_words]).
-module Polishing
+raw module Polishing
 import Traces
 import Arenas
 import Clearings
@@ -189,10 +189,10 @@ positional fn works(
   // root like itself, stays a function of its own.
   for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
   for symbol in order.apart { if let of = &callees[symbol] { of.stays = true } }
-  let d = unsafe { &view_from_pointer(&[Desk], address(words), 1)[0] }
-  unsafe { d.m = view_from_pointer(&[Pir.Module], address(m), 1) }
+  let d = &view_from_pointer(&[Desk], address(words), 1)[0]
+  d.m = view_from_pointer(&[Pir.Module], address(m), 1)
   d.tables = tables
-  unsafe { d.by = view_from_pointer(&[Pages.System], address(by), 1) }
+  d.by = view_from_pointer(&[Pages.System], address(by), 1)
   d.order = order
   d.callees = callees
   d.has_secret = has_secret
@@ -213,12 +213,12 @@ positional fn works(
   plans(&d, &m, &notes)
   let cores = min(min(if order.crew.call == 0 then 1 else order.crew.cores, count), most_hands)
   let room: &[u64] = notes.zeros(u64(max(cores, 1)) * (size(Hand) / 8 + 1))
-  let hands = unsafe { view_from_pointer(&[Hand], address(room), max(cores, 1)) }
+  let hands = view_from_pointer(&[Hand], address(room), max(cores, 1))
   if notes.short { return false }
   let all = stack(Lists.List(u64))
   for k in 0..length(hands) {
     let hand = &hands[k]
-    unsafe { hand.desk = address(d) }
+    hand.desk = address(d)
     // The one hand of [run_in] has its memory already.
     if length(walking) != 0 {
       hand.work.over(walking)
@@ -226,11 +226,11 @@ positional fn works(
       hand.kept.over(keeping)
       hand.is_open = true
     }
-    unsafe { notes.push(&all, u64(address(hand))) }
+    notes.push(&all, u64(address(hand)))
   }
-  unsafe { Crews.try_run(order.crew, address(work), all.used()) }
+  Crews.try_run(order.crew, address(work), all.used())
   // What is left where no thread had memory to begin with.
-  if d.left != 0 { let _ = unsafe { work(given = address(hands)) } }
+  if d.left != 0 { let _ = work(given = address(hands)) }
   var fits = d.left == 0
   for k in 0..length(hands) {
     let hand = &hands[k]
@@ -314,7 +314,7 @@ positional fn name_in(d: &Desk, row: u32) -> [u8] {
 }
 
 // Works on one function after the other that waits for none, until all are done.
-unsafe fn work(given: ptr) -> u32 {
+fn work(given: ptr) -> u32 {
   let h = &view_from_pointer(&[Hand], given, 1)[0]
   let d = &view_from_pointer(&[Desk], h.desk, 1)[0]
   if not h.is_open {

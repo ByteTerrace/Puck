@@ -16,9 +16,9 @@ fn f(data: [u8]) -> [u8] {
 
 example { length(f(data = "ab")) == 2 }
 
-module AddressAsANumber
+raw module AddressAsANumber
 struct Work { last: [u8] = "" names: [[u8]] = [] }
-fn at(w: &Work, key: [u8]) -> u64 { return unsafe { if length(w.last) > 0 then 0 else u64(address(key)) } }
+fn at(w: &Work, key: [u8]) -> u64 { return if length(w.last) > 0 then 0 else u64(address(key)) }
 fn taken(w: &Work, n: u8) -> u64 {
   return at(w = &w, key = [n])
 }
@@ -31,7 +31,7 @@ export fn of_numbers(s: &Shelf(u32)) -> u32 {
   return s.all[0] else 0
 }
 
-module Outs11
+raw module Outs11
 import Memory
 import Views
 struct Part { key: [u8] }

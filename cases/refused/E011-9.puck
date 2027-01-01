@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 struct Named { name: [u8; 64] }
 // says E011 placeholder

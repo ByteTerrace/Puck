@@ -1,5 +1,5 @@
 /// `alloc` takes no initial values. What it can hold instead is an element that may be missing, and says so.
-module RoomOfStructs
+raw module RoomOfStructs
 import Memory
 struct Item { count: u32 in 1..=4 = 1 }
 struct Row { count: u32 in 1..=4 = 1 all: [u8; 4] }

@@ -4,7 +4,7 @@
 ///
 /// A core copies the declarations once, and then each body costs what it writes. What a core worked with is given back
 /// behind the join, which copies all that stays.
-module Spreading
+raw module Spreading
 import Traces
 import Arenas
 import Bodywork
@@ -38,7 +38,7 @@ export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
   let many = min(count, most_hands)
   let words: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
   let fits = u64(length(words)) * 8 >= u64(many) * size(Hand)
-  return unsafe { view_from_pointer(&[Hand], address(words), if fits then many else 0) }
+  return view_from_pointer(&[Hand], address(words), if fits then many else 0)
 }
 
 /// What one core works with. What its bodies made lies in [kept], so it stays as long as the module.
@@ -64,7 +64,7 @@ struct Shared {
 const most: u32 = 1 << 20
 const most_hands: u32 = Crews.most_hands
 
-unsafe fn read_some(given: ptr) -> u32 {
+fn read_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
@@ -157,8 +157,8 @@ export positional fn renew(c: &Writing.Writer) {
 }
 
 positional fn shows(arena: &Arenas.Arena, c: &Writing.Writer) -> bool {
-  let words = unsafe { view_from_pointer([u64], address(c), size(Writing.Writer) / 8) }
-  return any(for one in words { unsafe { arena.holds(at = ptr(one), bytes = 1) } })
+  let words = view_from_pointer([u64], address(c), size(Writing.Writer) / 8)
+  return any(for one in words { arena.holds(at = ptr(one), bytes = 1) })
 }
 
 // Each member that [renew] has to begin anew, by itself: it shows the memory, and nothing does behind [renew].
@@ -361,20 +361,20 @@ export positional fn all(
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
-  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
-  unsafe { s.main = address(c) }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
+  s.main = address(c)
   s.crew = crew
-  unsafe { s.by = address(by) }
-  unsafe { s.todo = address(todo) }
-  unsafe { s.made = address(room) }
+  s.by = address(by)
+  s.todo = address(todo)
+  s.made = address(room)
   s.count = count
   let cores = stack(Lists.List(u64))
   for k in 0..length(hands) {
     let hand = &hands[k]
-    unsafe { hand.shared = address(s) }
-    unsafe { c.work.push(&cores, u64(address(hand))) }
+    hand.shared = address(s)
+    c.work.push(&cores, u64(address(hand)))
   }
-  unsafe { Crews.try_run(crew, address(read_some), cores.used()) }
+  Crews.try_run(crew, address(read_some), cores.used())
   let j = stack(Made.Joined)
   Made.begin(&j, &c)
   var is_whole = true

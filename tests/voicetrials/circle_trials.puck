@@ -4,7 +4,7 @@
 ///     circle_trials <a folder that is not there yet> [rounds] [seed]
 ///
 /// It ends with 0 if all held.
-module CircleTrials takes Arenas, Blocks, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+raw module CircleTrials takes Arenas, Blocks, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
 import Arenas
 import Blocks
 import CircleWire
@@ -34,8 +34,8 @@ struct Room {
   file: [u8; 4 << 20]
 }
 
-unsafe { cell failures }
-unsafe { cell seed }
+cell failures
+cell seed
 
 positional fn told(text: [u8], count: u64) {
   let w = stack(Texts.Writer(to = stack([u8; 200])))
@@ -47,19 +47,17 @@ positional fn told(text: [u8], count: u64) {
 
 positional fn holds(is_so: bool, what: [u8]) {
   if is_so { return }
-  unsafe { store(u64, address(failures), wrap(load(u64, address(failures)) + 1)) }
-  unsafe { told(what, load(u64, address(failures))) }
+  store(u64, address(failures), wrap(load(u64, address(failures)) + 1))
+  told(what, load(u64, address(failures)))
 }
 
 entry(start: ptr) -> u32 {
   Native.begin()
   let kept = stack([[u8; 1024]; 3])
-  let folder = unsafe { Os.argument(start = start, index = 1, to = &kept[0]) } else { return 2 }
-  let rounds = unsafe {
-    u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40
-  }
-  let begins = unsafe { Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &kept[2]) else "") else 1 }
-  unsafe { store(u64, address(seed), begins) }
+  let folder = Os.argument(start = start, index = 1, to = &kept[0]) else { return 2 }
+  let rounds = u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40
+  let begins = Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &kept[2]) else "") else 1
+  store(u64, address(seed), begins)
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
@@ -213,14 +211,14 @@ entry(start: ptr) -> u32 {
   holds(Texts.find(text = seen, part = c.signer.private) == none, "the host has a key ")
   told("bytes that the host saw ", own.seen_count)
   told("lines on each device ", c.lines_count)
-  unsafe { told("things that did not hold ", load(u64, address(failures))) }
-  return unsafe { if load(u64, address(failures)) == 0 then 0 else 1 }
+  told("things that did not hold ", load(u64, address(failures)))
+  return if load(u64, address(failures)) == 0 then 0 else 1
 }
 
 // The same row for the same seed, so that a run can be had again.
 fn chance() -> u32 {
-  let next = unsafe { wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407) }
-  unsafe { store(u64, address(seed), next) }
+  let next = wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407)
+  store(u64, address(seed), next)
   return u32(next >> 33)
 }
 
@@ -351,7 +349,7 @@ positional fn mark_of(own: &Room, path: [u8]) -> Mark {
   if got.found != .there { return Mark() }
   let digest = stack([u8; 32])
   Sha256.hash(data = own.file[0..got.count] else "", out = digest)
-  return unsafe { Mark(found = true, count = got.count, one = load(u64, address(digest))) }
+  return Mark(found = true, count = got.count, one = load(u64, address(digest)))
 }
 
 positional fn stores(own: &Room, folder: [u8]) {

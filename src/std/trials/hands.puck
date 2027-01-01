@@ -12,7 +12,7 @@
 /// The world plays with the seed of the hand too, so each hand meets another one.
 ///
 /// A module that judges devices, and is no part of a world, can hold a hand itself: [take] it, and call [next] for each
-/// tick. Reading the device stream needs a node.
+/// tick. A world cannot, not even in its tests, as [Devices] is raw.
 module Hands
 import Devices
 import Gamepads

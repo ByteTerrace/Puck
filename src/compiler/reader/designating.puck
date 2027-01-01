@@ -214,7 +214,7 @@ export positional fn no_value(c: &Writing.Writer, node: u32, what: Modules.Meani
         node,
         if c.s.permits(node)
             then "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nsuggestion: address({a})"
-            else "`{a}` names a cell\nhelp: Check what memory the cell holds.\nsuggestion: unsafe { address({a}) }",
+            else "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nplaceholder: 0",
         text,
         "",
       )

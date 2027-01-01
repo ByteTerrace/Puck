@@ -18,7 +18,7 @@ export const through: u32 = 0xFFE
 export const numbered: u32 = 0x1000
 /// by one that is not known,
 export const any_element: u32 = 0x2000
-/// by the parameter behind this, as the summary of an unsafe call names it for a caller,
+/// by the parameter behind this, as a sentence of a raw module names it for a caller,
 export const by_param: u32 = 0x2100
 /// what a variant holds,
 export const held: u32 = 0x3000

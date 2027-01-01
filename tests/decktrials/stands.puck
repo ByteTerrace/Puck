@@ -1,5 +1,5 @@
 /// A machine on a table with all that it needs around it.
-module Stands
+raw module Stands
 import DeckBoards
 import DeckCartridges
 import DeckMachines
@@ -103,33 +103,27 @@ export positional fn jolt(s: &Stand, chance: u64) {
 export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   if a.deck.now != b.deck.now { return "the clock" }
   if a.deck.processor != b.deck.processor { return "the processor" }
-  if unsafe {
-    view_from_pointer([u8], address(a.deck.board), size(DeckBoards.Board)) != view_from_pointer(
-          [u8],
-          address(b.deck.board),
-          size(DeckBoards.Board),
-        )
-  } {
+  if view_from_pointer([u8], address(a.deck.board), size(DeckBoards.Board)) != view_from_pointer(
+        [u8],
+        address(b.deck.board),
+        size(DeckBoards.Board),
+      ) {
     return "the board"
   }
   if a.deck.sound != b.deck.sound { return "the sound" }
   if a.deck.ram != b.deck.ram { return "the memory" }
-  if unsafe {
-    view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) != view_from_pointer(
-          [u8],
-          address(b.deck.picture),
-          size(DeckPictures.Picture),
-        )
-  } {
+  if view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) != view_from_pointer(
+        [u8],
+        address(b.deck.picture),
+        size(DeckPictures.Picture),
+      ) {
     return "the picture unit"
   }
-  if unsafe {
-    view_from_pointer([u8], address(a.deck), size(DeckMachines.Machine)) != view_from_pointer(
-          [u8],
-          address(b.deck),
-          size(DeckMachines.Machine),
-        )
-  } {
+  if view_from_pointer([u8], address(a.deck), size(DeckMachines.Machine)) != view_from_pointer(
+        [u8],
+        address(b.deck),
+        size(DeckMachines.Machine),
+      ) {
     return "the rest of the machine"
   }
   if a.picture != b.picture { return "the picture" }
@@ -141,8 +135,8 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
 
 /// Returns where the picture units have their first byte that is not the same.
 export positional fn place(a: &Stand, b: &Stand) -> u64 {
-  let one = unsafe { view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) }
-  let two = unsafe { view_from_pointer([u8], address(b.deck.picture), size(DeckPictures.Picture)) }
+  let one = view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture))
+  let two = view_from_pointer([u8], address(b.deck.picture), size(DeckPictures.Picture))
   for i in 0..length(one) { if one[i] != two[i] { return i } }
   return length(one)
 }
@@ -211,7 +205,7 @@ export positional fn digest_memory(s: &Stand, all: u64) -> u64 {
   sum = MulCrc.hash(data = s.deck.ram, seed = sum)
   sum = MulCrc.hash(data = p.memory, seed = sum)
   sum = MulCrc.hash(data = p.objects, seed = sum)
-  unsafe { sum = MulCrc.hash(data = view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels), seed = sum) }
+  sum = MulCrc.hash(data = view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels), seed = sum)
   for i in 0..32 { sum = wrap((sum ^ (sum >> 32) ^ p.palette[i]) * 0x9E3779B97F4A7C15) }
   return sum
 }

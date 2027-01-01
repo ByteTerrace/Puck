@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 struct Span { low: u32 high: u32 } where low < high
 state { met: u32 = 0 }

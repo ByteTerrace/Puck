@@ -54,7 +54,7 @@ export struct Save {
   place: u32 in 0..worlds_most
   loose: bool          /// a replay: only the store keeps its checkpoint, and no entry names it
   asleep: bool         /// nobody asks this world, so a launch leaves it in the index until somebody does
-  answer: Kept = .asked
+  answer: Kept
 }
 
 // Behind its tag, the head of a snapshot has the WorldId and then the tick.

@@ -21,7 +21,7 @@
 ///
 ///     puckc link tests/depthtrials --platform windows --out-file out/depthtrials.exe
 ///     out/depthtrials.exe bootstrap/seed/puckc.exe out/depthtrials
-module DepthTrials takes Arenas, Bytes, Children, Console, DepthTrials, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+raw module DepthTrials takes Arenas, Bytes, Children, Console, DepthTrials, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
 import Environment
@@ -47,7 +47,7 @@ const entries: [u32] = [3, most_n]
 // The most functions of a drawn cycle.
 const most_functions: u32 = 4
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
 struct Run { program: Program.Program puckc: [u8] folder: [u8] good: u32 bad: u32 why: SystemErrors.Failure }
 
@@ -394,7 +394,7 @@ positional fn checked(r: &Run, name: [u8]) -> Result {
   return Result(code = end.code, text = said.used())
 }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
   if not m.open(start, &r.why) { return m.end(1) }

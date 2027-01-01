@@ -2,7 +2,7 @@
 /// one in the index or from one in a commit that is to come. Git takes a repository with such a link, so the client
 /// does too. Without links the disk has a file with its target in it, which says nothing either. One in capitals holds
 /// where the disk finds it by the usual name, and nowhere else.
-module GitRuleTrials
+raw module GitRuleTrials
 import FileSystem
 import Git
 import GitIds

@@ -1,13 +1,13 @@
 // The view that the block of a constant array gives lies in one buffer or one table. Behind that lies the room up to
 // the next 16 bytes and then whatever the block has beside it, so an edit that moves a neighbour would change the
 // constant. A buffer whose length is worked out ends there, and not at the most that it can take.
-module PastArrays
+raw module PastArrays
 const whole: [u8; 4] = {
   let to = stack([u8; 4])
   let other = stack([u8; 64])
   for k in 0..64 { other[k] = 77 }
   for k in 0..4 { to[k] = u8(k + 1) }
-  unsafe { view_from_pointer(&[u8], address(to), 4) }
+  view_from_pointer(&[u8], address(to), 4)
 }
 example { whole[0] == 1 and whole[3] == 4 }
 
@@ -16,12 +16,12 @@ const last_part: [u8; 3] = {
   let to = stack([u8; 7])
   for k in 0..64 { other[k] = 77 }
   for k in 0..7 { to[k] = u8(k + 1) }
-  unsafe { view_from_pointer(&[u8], address(to) + 4, 3) }
+  view_from_pointer(&[u8], address(to) + 4, 3)
 }
 example { last_part[0] == 5 and last_part[2] == 7 }
 
 const five: [u8; 5] = [1, 2, 3, 4, 5]
-const of_table: [u8; 2] = { unsafe { view_from_pointer(&[u8], address(five) + 3, 2) } }
+const of_table: [u8; 2] = { view_from_pointer(&[u8], address(five) + 3, 2) }
 example { of_table[0] == 4 and of_table[1] == 5 }
 
 fn few(of: u32) -> u32 in 1..=16 { return (of & 3) + 1 }
@@ -29,7 +29,7 @@ const worked_out: [u8; 3] = {
   let n = few(of = 2)
   let to = stack([u8; n])
   for k in 0..length(to) { to[k] = 9 }
-  unsafe { view_from_pointer(&[u8], address(to), 3) }
+  view_from_pointer(&[u8], address(to), 3)
 }
 example { worked_out[0] == 9 and worked_out[2] == 9 }
 
@@ -38,7 +38,7 @@ const past_what_was_worked_out: [u8; 16] = {
   let n = few(of = 2)
   let to = stack([u8; n])
   for k in 0..length(to) { to[k] = 9 }
-  unsafe { view_from_pointer(&[u8], address(to), 16) }
+  view_from_pointer(&[u8], address(to), 16)
 }
 
 // says A004 "it reaches memory that is not there"
@@ -49,7 +49,7 @@ const never_made: [u8; 4] = {
     for k in 0..16 { other[k] = 77 }
     to[0] = other[0]
   }
-  unsafe { view_from_pointer(&[u8], address(to) + 16, 4) }
+  view_from_pointer(&[u8], address(to) + 16, 4)
 }
 
 // says A004 "the view that it gives reaches past the end of its buffer or table"
@@ -58,7 +58,7 @@ const neighbour_behind: [u8; 80] = {
   let other = stack([u8; 64])
   for k in 0..4 { to[k] = u8(k + 1) }
   for k in 0..64 { other[k] = 77 }
-  unsafe { view_from_pointer(&[u8], address(to), 80) }
+  view_from_pointer(&[u8], address(to), 80)
 }
 
 // says A004 "the view that it gives reaches past the end of its buffer or table"
@@ -67,22 +67,22 @@ const neighbour_in_front: [u8; 80] = {
   let to = stack([u8; 4])
   for k in 0..64 { other[k] = 77 }
   for k in 0..4 { to[k] = u8(k + 1) }
-  unsafe { view_from_pointer(&[u8], address(to) - 64, 80) }
+  view_from_pointer(&[u8], address(to) - 64, 80)
 }
 
 // says A004 "the view that it gives reaches past the end of its buffer or table"
 const padding: [u8; 5] = {
   let to = stack([u8; 4])
   for k in 0..4 { to[k] = u8(k + 1) }
-  unsafe { view_from_pointer(&[u8], address(to), 5) }
+  view_from_pointer(&[u8], address(to), 5)
 }
 
 // says A004 "it reaches memory that is not there"
 const only_padding: [u8; 4] = {
   let to = stack([u8; 4])
   for k in 0..4 { to[k] = u8(k + 1) }
-  unsafe { view_from_pointer(&[u8], address(to) + 4, 4) }
+  view_from_pointer(&[u8], address(to) + 4, 4)
 }
 
 // says A004 "the view that it gives reaches past the end of its buffer or table"
-const past_a_table: [u8; 6] = { unsafe { view_from_pointer(&[u8], address(five), 6) } }
+const past_a_table: [u8; 6] = { view_from_pointer(&[u8], address(five), 6) }

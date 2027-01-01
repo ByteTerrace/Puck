@@ -1,5 +1,5 @@
 // A list keeps what is put into it, so views of a buffer go no further than a list that ends with the buffer.
-module Bad
+raw module Bad
 import Growable
 import Lists
 import Memory

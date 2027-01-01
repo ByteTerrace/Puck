@@ -420,7 +420,7 @@ positional fn plain(fm: &Formatter, id: u32) {
   var items = if own == .File then whole.first else whole.end
   if own == .Module {
     var at = wrap(id + 1)
-    while at < whole.next and fm.kind(at) == .Takes bound Views.most {
+    while at < whole.next and (fm.kind(at) == .Raw or fm.kind(at) == .Takes) bound Views.most {
       at = fm.node(at).next
     }
     if at < whole.next { items = fm.node(at).first }

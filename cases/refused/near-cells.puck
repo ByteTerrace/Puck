@@ -1,40 +1,40 @@
 // Writes to arrays and to what they hold. Each module is a program of its own, and has to be refused.
-module Cells1
-unsafe { cell box }
-unsafe fn far() -> ptr { return load(ptr, address(box)) }
+raw module Cells1
+cell box
+fn far() -> ptr { return load(ptr, address(box)) }
 // says X002
-example { unsafe { far() == null } }
-module Cells2
-unsafe { cell box }
-fn far() -> u64 { return unsafe { u64(address(box)) } }
+example { far() == null }
+raw module Cells2
+cell box
+fn far() -> u64 { return u64(address(box)) }
 // says X002
 example { far() == 0 }
-module Cells3
-unsafe { cell box }
+raw module Cells3
+cell box
 // says X001
-example { unsafe { u64(address(box)) == 0 } }
-module Cells4
-unsafe { cell box }
-unsafe fn far() -> ptr { return load(ptr, address(box)) }
-unsafe fn near() -> ptr { return far() }
+example { u64(address(box)) == 0 }
+raw module Cells4
+cell box
+fn far() -> ptr { return load(ptr, address(box)) }
+fn near() -> ptr { return far() }
 // says X002
-example { unsafe { near() == null } }
-module Cells5
+example { near() == null }
+raw module Cells5
 fn far() -> u32 { var n: u32 = 0 while n < 4 unbounded { n = n + 1 } return n }
 // says X002
 example { far() == 4 }
-module Cells6
-unsafe { cell box }
+raw module Cells6
+cell box
 // says T018
-fn far() -> u64 { return unsafe { atomic_add(address(box), 1u64) } }
+fn far() -> u64 { return atomic_add(address(box), 1u64) }
 // says X002
 example { far() == 0 }
-module Cells7
-unsafe { cell box }
-fn far(n: u32) -> u64 { return unsafe { u64(address(box)) & n } }
+raw module Cells7
+cell box
+fn far(n: u32) -> u64 { return u64(address(box)) & n }
 // says X002
 workload(n: u32) { far(n = n) }
-module Cells8
+raw module Cells8
 // says A007
 fn far(n: u32) -> u32 { while true unbounded { return n } }
 // says X002

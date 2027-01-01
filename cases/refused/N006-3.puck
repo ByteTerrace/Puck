@@ -1,4 +1,4 @@
 module Main
-module Kinds
+raw module Kinds
 // says N006 placeholder
 export enum Place: u8 { left = 0 right = u8(Place.left) + 1 }

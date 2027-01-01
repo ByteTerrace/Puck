@@ -2,7 +2,7 @@
 ///
 /// The bytes have what each seat got in each tick. This says of it what the players did, plays that again with the code
 /// that the node hears devices with, and compares. Where a seat then gets something else, the text has its bytes.
-module Replaying
+raw module Replaying
 import CommandLine
 import CommandLines
 import Arenas
@@ -96,7 +96,7 @@ positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
 // The replay [bytes] of the file [path] as a text, or `none` once it said why there is none. The plan of its world lies
 // in the store that has the file, or the one lies there that the store plays now.
 positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
-  let head = unsafe { &Identities.ReplayHead(address(bytes)) }
+  let head = &Identities.ReplayHead(address(bytes))
   let family = m.room.copy(Identities.family(of = &head.identity))
   if head.identity.is_started() {
     let _ = refuse("a question started `", family, "`, and a text plays worlds that run by themselves")
@@ -431,7 +431,7 @@ positional fn find_models(m: &Shell.Shell, w: &Writing, ticks: [u8]) {
       let command = command_of(&m, one.commands, of.seat, 0)
       let own = held(command, seat.places, of.place, bytes)
       if length(own.bytes) == bytes and own.here {
-        unsafe { w.models[of.person] = model_of(PlayerDevices.State(address(own.bytes)).took) }
+        w.models[of.person] = model_of(PlayerDevices.State(address(own.bytes)).took)
       }
     }
   }
@@ -458,7 +458,7 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
       if is(seat, words) {
         let command = command_of(&m, one.commands, nth, size(TextInput.Text))
         if length(command) != size(TextInput.Text) { continue }
-        let typed = unsafe { TextInput.typed(text = TextInput.Text(address(command))) }
+        let typed = TextInput.typed(text = TextInput.Text(address(command)))
         if typed != "" and all(for c in typed { c >= ' ' }) { line(&m, &w, one.number, ["text", typed]) }
         continue
       }
@@ -495,9 +495,9 @@ positional fn write_player(
   }
   let devices = stack(PlayerDevices.State)
   if is_gamepad {
-    unsafe { devices.gamepad = Gamepads.Gamepad(address(own.bytes)) }
+    devices.gamepad = Gamepads.Gamepad(address(own.bytes))
   } else {
-    unsafe { devices = PlayerDevices.State(address(own.bytes)) }
+    devices = PlayerDevices.State(address(own.bytes))
   }
   // The keyboard alone gives a player no gamepad, but for one whose world knows of nothing else.
   let by_keys = devices.took == .none or devices.took == .keys or devices.took == .touch
@@ -700,7 +700,7 @@ positional fn gives_words(m: &Shell.Shell, w: &Writing, given: [u8]) -> bool {
     return true
   }
   w.heard.words_of(words = &made)
-  return unsafe { view_from_pointer([u8], address(made), size(TextInput.Text)) == given }
+  return view_from_pointer([u8], address(made), size(TextInput.Text)) == given
 }
 
 positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u32) -> bool {
@@ -718,14 +718,10 @@ positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u3
     if seat.places != 0 and has != own.here { is_same = false }
     let gamepad_now = stack(w.heard.gamepad_of(player = of.person, now = now, all = true))
     // A world that asks how a gamepad is held has it in every tick.
-    let moves = unsafe {
-      not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion()
-    }
+    let moves = not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion()
     let devices_now = stack(w.heard.devices_of(player = of.person, now = now, moves = moves))
-    let made = unsafe {
-      if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
-          else view_from_pointer([u8], address(devices_now), bytes)
-    }
+    let made = if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
+        else view_from_pointer([u8], address(devices_now), bytes)
     if own.here and made != own.bytes { is_same = false }
     w.heard.rest(player = of.person, now = now)
   }

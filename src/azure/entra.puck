@@ -19,7 +19,8 @@
 /// Make a credential once and use it for all requests, but [on_behalf_of] for each caller. The tokens are kept in the
 /// base and renewed ahead of their end. A credential of a user is for that one user.
 ///
-module Entra
+/// The module is raw because a credential has the addresses of its functions.
+raw module Entra
 import Admissions
 import Base64
 import Credentials
@@ -163,10 +164,10 @@ positional fn of_user(
 /// this user before: a job that has a token already goes on with it. The browser may still know the user. Returns
 /// `false`, with the reason in the job, if [who] is no sign-in of a user or something of it stays.
 export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
-  if unsafe { who.gives != u64(address(give)) or not EntraTokens.is_for_user(setup_at(ptr(who.own))[0].way) } {
+  if who.gives != u64(address(give)) or not EntraTokens.is_for_user(setup_at(ptr(who.own))[0].way) {
     return j.fail(.wrong, ["sign-out: `", who.name, "` is no user who signed in here"])
   }
-  let s = unsafe { &setup_at(ptr(who.own))[0] }
+  let s = &setup_at(ptr(who.own))[0]
   let is_kept = s.way == .browser and not EntraBrowser.forget(&j, &s)
   return Credentials.forget_for(&j, &who) and not is_kept
 }
@@ -215,23 +216,21 @@ positional fn make(
     patience = if options.patience == 0 then usual_patience else options.patience,
     shows_code = options.shows_code,
   )
-  let own = unsafe { if way == .on_behalf_of then placed(setup, &j.room) else placed(setup, &j.base_of()[0].room) }
+  let own = if way == .on_behalf_of then placed(setup, &j.room) else placed(setup, &j.base_of()[0].room)
   if j.room.short or j.base_of()[0].room.short { return j.short() }
-  unsafe {
-    to = Credentials.Credential(
-      name = name,
-      gives = u64(address(give)),
-      hears = u64(address(hear)),
-      own = u64(own),
-      key = setup_at(own)[0].key,
-      lasts = lasts,
-    )
-  }
+  to = Credentials.Credential(
+    name = name,
+    gives = u64(address(give)),
+    hears = u64(address(hear)),
+    own = u64(own),
+    key = setup_at(own)[0].key,
+    lasts = lasts,
+  )
   return true
 }
 
 // Returns the address of a copy of [setup] in [room], with all that it borrows.
-positional unsafe fn placed(setup: EntraTokens.Setup, room: &Supplies.Supply) -> ptr {
+positional fn placed(setup: EntraTokens.Setup, room: &Supplies.Supply) -> ptr {
   var own = setup
   own.key = room.copy(setup.key)
   own.authority = room.copy(setup.authority)
@@ -287,11 +286,11 @@ positional fn put_text(h: &Sha256.Hasher(u8), text: [u8]) {
 
 // ---- What a credential does
 
-positional unsafe fn setup_at(at: ptr) -> &[EntraTokens.Setup] where length(result) == 1 {
+positional fn setup_at(at: ptr) -> &[EntraTokens.Setup] where length(result) == 1 {
   return view_from_pointer(&[EntraTokens.Setup], at, 1)
 }
 
-unsafe fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = &setup_at(own)[0]
   let wanted = &Credentials.want_at(want)[0]
@@ -299,7 +298,7 @@ unsafe fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   return if EntraTenants.hear(&j, s.authority, s.app.tenant, &wanted, &answer) then 1 else 0
 }
 
-unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = &setup_at(own)[0]
   let wanted = &Credentials.want_at(want)[0]

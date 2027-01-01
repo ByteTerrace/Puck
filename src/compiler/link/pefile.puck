@@ -5,7 +5,7 @@
 /// (ASLR) and for data that never runs. Its times and its checksum are zero, so that the same program gives the same
 /// bytes. The sections are the code, what is only read with the tables of the imports behind it, the data, how the
 /// functions unwind, and the resources that say who the program is. A section without a byte is left out.
-module Pefile
+raw module Pefile
 import Arenas
 import Binaries
 import Chips
@@ -207,30 +207,28 @@ positional fn rewind(f: &File, from: &Memory.Source) -> bool {
 
 // Writes the headers and the table of the sections, of which the code is the first.
 positional fn put_headers(f: &File, entry: u32, subsystem: Subsystem) {
-  let base = unsafe { address(f.tape.to) }
+  let base = address(f.tape.to)
   let code = f.sections[0]
-  unsafe { store(u16, base, dos_magic) }
-  unsafe { store(u32, base + headers_place, u32(headers_at)) }
-  unsafe {
-    Headers(base + headers_at) = Headers(
-      machine = Binaries.machine(f.chip).pe,
-      section_count = f.count,
-      code_size = code.held,
-      data_size = clamp(i64(f.tape.used) - code.offset - code.held),
-      entry = entry,
-      code = code.at,
-      image_size = clamp(f.at),
-      headers_size = code.offset,
-      subsystem = subsystem,
-      traits = if f.by_firmware then traits_of_uefi else traits_of_windows,
-      imports = f.imports,
-      resources = f.resources,
-      exceptions = f.exceptions,
-      relocations = f.relocations,
-      slots = f.slots,
-    )
-  }
-  for i in 0..f.count { unsafe { Section(base + sections_at + size(Section) * i) = f.sections[i] } }
+  store(u16, base, dos_magic)
+  store(u32, base + headers_place, u32(headers_at))
+  Headers(base + headers_at) = Headers(
+    machine = Binaries.machine(f.chip).pe,
+    section_count = f.count,
+    code_size = code.held,
+    data_size = clamp(i64(f.tape.used) - code.offset - code.held),
+    entry = entry,
+    code = code.at,
+    image_size = clamp(f.at),
+    headers_size = code.offset,
+    subsystem = subsystem,
+    traits = if f.by_firmware then traits_of_uefi else traits_of_windows,
+    imports = f.imports,
+    resources = f.resources,
+    exceptions = f.exceptions,
+    relocations = f.relocations,
+    slots = f.slots,
+  )
+  for i in 0..f.count { Section(base + sections_at + size(Section) * i) = f.sections[i] }
 }
 
 // Writes what the system reads of the imports: the slots of each library, with an empty one behind them; the same once
@@ -426,8 +424,8 @@ example {
   is.section_count == 2
   let text = row_of(file, 0) else { return false }
   let reloc = row_of(file, 1) else { return false }
-  let code = unsafe { Section(address(text)) }
-  let moves = unsafe { Section(address(reloc)) }
+  let code = Section(address(text))
+  let moves = Section(address(reloc))
   (text[0..8] else "") == ".text\0\0\0" and code.traits == Traits.code | Traits.execute | Traits.read
   (reloc[0..8] else "") == ".reloc\0\0" and moves.traits == Traits.data | Traits.read
   is.entry == code.at and is.relocations == Directory(at = moves.at, size = 12)
@@ -471,7 +469,7 @@ fn program_bytes(file: [u8], certificates: Directory) -> u64? {
 positional fn headers_of(file: [u8]) -> Headers? {
   let before = file[0..file_page] else { return none }
   if load(u32, before[headers_place..]) != headers_at { return none }
-  let headers = unsafe { Headers(address(before) + headers_at) }
+  let headers = Headers(address(before) + headers_at)
   return if headers.signature == pe_signature and headers.magic == pe32_plus then headers else none
 }
 
@@ -504,7 +502,7 @@ positional fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source)
     if round == 1 and (f.at >= Binaries.most_bytes or not f.rewind(&from)) { return none }
     for i in 0..count - 1 {
       let row = row_of(file, i) else { return none }
-      let of = unsafe { Section(address(row)) }
+      let of = Section(address(row))
       let start = of.offset
       let _ = f.next(row, of.traits)
       let held = file[start..start + of.size] else { return none }
@@ -524,7 +522,7 @@ export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, tol
   let whole = program_bytes(file = file, certificates = was.certificates) else { return none }
   // The resources are the last section.
   let row = row_of(file, sat(was.section_count - 1)) else { return none }
-  let last = unsafe { Section(address(row)) }
+  let last = Section(address(row))
   let start = last.offset
   let held = file[start..start + last.size] else { return none }
   let who = stack(Resources.Identity)
@@ -532,15 +530,15 @@ export fn stamp(file: [u8], version: [u8], text: [u8], from: &Memory.Source, tol
 
   // It is a file of [write] if it comes out the same, but for what a signature changes in the headers.
   let same = remake(file, &who, &from) else { return none }
-  let headers = unsafe { address(same) + headers_at }
+  let headers = address(same) + headers_at
   if whole != length(file) {
-    unsafe { Headers(headers).checksum = was.checksum }
-    unsafe { Headers(headers).certificates = was.certificates }
+    Headers(headers).checksum = was.checksum
+    Headers(headers).certificates = was.certificates
   }
   let program = file[0..whole] else { return none }
   if program != same { return none }
-  unsafe { Headers(headers).checksum = 0 }
-  unsafe { Headers(headers).certificates = Directory() }
+  Headers(headers).checksum = 0
+  Headers(headers).certificates = Directory()
   if version == "" { return same }
   who.version = version
   who.text = text

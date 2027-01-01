@@ -10,7 +10,7 @@
 /// It waits at 127.0.0.1, behind the proxy that has the certificate, and serves one caller after the other. The
 /// variables `TENANT`, `CLIENT` (the application), `IDENTITY` (the client id of the identity), `BLOBS` and `CONTAINER`
 /// say where it stands.
-module Downstream takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
+raw module Downstream takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
 import AzureBlobs
 import Credentials
 import Durations

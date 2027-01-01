@@ -10,7 +10,7 @@
 ///
 /// The tool reads the module only for the names and types of its exports. It generates Puck code in `made`, and the
 /// compiler reports any errors in that code.
-module InterfaceMaker takes Arenas, Bytes, Children, Console, Disk, Environment, InterfaceMaker, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
+raw module InterfaceMaker takes Arenas, Bytes, Children, Console, Disk, Environment, InterfaceMaker, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
 import Arenas
 import Children
 import CommandLines
@@ -162,7 +162,7 @@ example {
 
 entry(start: ptr) -> u32 {
   let w = stack(Work)
-  if unsafe { not w.p.open(start, &w.why) } { return w.p.end(1) }
+  if not w.p.open(start, &w.why) { return w.p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
   w.puckc = if Environment.is_windows() then "bootstrap/seed/puckc.exe" else "bootstrap/seed/puckc"

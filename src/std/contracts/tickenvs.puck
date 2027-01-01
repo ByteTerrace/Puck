@@ -1,6 +1,6 @@
 /// What `tick` and `begin` of a module get beside their state (`spec/abi.md` §1). The node fills it, and the compiler
 /// writes code that reads it, by the places that are said here.
-module TickEnvs
+raw module TickEnvs
 
 /// The head. The addresses of the inputs follow it, in the order in which the module declares them.
 export struct TickEnv {
@@ -13,15 +13,13 @@ export struct TickEnv {
 }
 
 /// Returns where in a [TickEnv] the number of the tick lies.
-export fn tick_at() -> u32 { return unsafe { wrap(u64(address(TickEnv(null).tick))) } }
+export fn tick_at() -> u32 { return wrap(u64(address(TickEnv(null).tick))) }
 
 /// Returns where the draw word [nth] lies.
-export fn draw_at(nth: u32 in 0..3) -> u32 {
-  return unsafe { wrap(u64(address(TickEnv(null).draws)) + size(u32) * nth) }
-}
+export fn draw_at(nth: u32 in 0..3) -> u32 { return wrap(u64(address(TickEnv(null).draws)) + size(u32) * nth) }
 
 /// Returns where the number of the inputs lies.
-export fn inputs_at() -> u32 { return unsafe { wrap(u64(address(TickEnv(null).inputs))) } }
+export fn inputs_at() -> u32 { return wrap(u64(address(TickEnv(null).inputs))) }
 
 /// Returns where the address of the input [nth] lies. For the number of all inputs that is where everything ends.
 export fn input_at(nth: u32) -> u64 in 0..=size(TickEnv) + (size(ptr) << bits(u32)) {

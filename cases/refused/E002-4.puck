@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 enum K { a b }
 // A match is a value where code runs, and no constant has one.

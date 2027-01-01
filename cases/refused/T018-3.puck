@@ -1,10 +1,10 @@
 // edits mend it
-module Main
+raw module Main
 entry(start: ptr) -> u32 {
-  let buffer = unsafe { stack(64) }
-  unsafe { store(u32, buffer, 7) }
+  let buffer = stack(64)
+  store(u32, buffer, 7)
   // says T018 placeholder, N008
-  unsafe { atomic_compare_exchange(u32, buffer, 7) }
+  atomic_compare_exchange(u32, buffer, 7)
   var sum: u32 = 0
   return sum & 255
 }

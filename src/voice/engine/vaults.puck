@@ -6,7 +6,8 @@
 /// [open] says what is wrong and writes nothing, for with another key nothing of the old would ever open again. The
 /// same holds for each file: what could not be read is never written over (`spec/voice.md` §5).
 ///
-module Vaults
+/// The module is raw because it writes structures as they lie in memory.
+raw module Vaults
 import MlsWires
 import Os
 import Surroundings
@@ -156,7 +157,7 @@ export positional fn hold(v: &Vault) -> bool {
   }
   let _ = Surroundings.remove_file(path_in(v, name.shortened(), &place))
   let path = path_in(v, "open", &place)
-  unsafe { v.lock = Os.lock_file(path = address(path)) }
+  v.lock = Os.lock_file(path = address(path))
   if v.lock != 0 { return true }
   let is_taken = Os.in_use()
   WholeFiles.say(&v.trouble, if is_taken then .taken else .full, Os.last_error(), "")
@@ -361,6 +362,6 @@ positional fn read_part(
 }
 
 /// The bytes at [place], which has [count] of them, as they lie there.
-export positional unsafe fn bytes_at(place: ptr, count: u64) -> &[u8] {
+export positional fn bytes_at(place: ptr, count: u64) -> &[u8] {
   return view_from_pointer(&[u8], place, min(count, greatest(u32)))
 }

@@ -13,7 +13,8 @@
 /// it. A command fails unless the console shows that the guest ended well and the guest itself ended the run
 /// ([verdict]).
 ///
-module UefiEmulator
+/// The module is raw because [Os.run_program] takes C-string pointers.
+raw module UefiEmulator
 import Arenas
 import BootFiles
 import Checkouts
@@ -197,7 +198,7 @@ positional fn has_room_at(m: &Shell.Shell, out: [u8], need: u64) -> bool {
   var home = m.variable("HOME")
   if home == "" { home = out }
   for folder in stack([out, home]) {
-    if unsafe { has_room(Os.free_bytes(path = address(m.room.joined([folder, "\0"]))), need) } { continue }
+    if has_room(Os.free_bytes(path = address(m.room.joined([folder, "\0"]))), need) { continue }
     let _ = Checkouts.refuse(first = "the disk of `", second = folder, third = "` has too little room for the run")
     return false
   }
@@ -314,9 +315,9 @@ positional fn contained(
   let _ = Os.listen_quit()
   let program = m.room.joined([timeout_bin, "\0"])
   let words = waited_words(&m, podman_bin, seconds, run)
-  let code = unsafe { Os.run_program(path = address(program), arguments = words) else greatest(u32) }
+  let code = Os.run_program(path = address(program), arguments = words) else greatest(u32)
   let removal = waited_words(&m, podman_bin, 60, removal_words(&m, name))
-  let removed = unsafe { Os.run_program(path = address(program), arguments = removal) else greatest(u32) }
+  let removed = Os.run_program(path = address(program), arguments = removal) else greatest(u32)
   if code == greatest(u32) {
     return Checkouts.refuse(first = "cannot start `", second = timeout_bin, third = "`")
   }
@@ -471,7 +472,7 @@ positional fn netboot(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     return Checkouts.refuse(first = "`--cpu` takes letters, digits and `_ : , . -`, not `", second = cpu, third = "`")
   }
   let disk: [u8] = if disk_arg == "" then "" else m.whole(disk_arg)
-  if unsafe { disk != "" and not Os.is_plain(path = address(m.room.joined([disk, "\0"]))) } {
+  if disk != "" and not Os.is_plain(path = address(m.room.joined([disk, "\0"]))) {
     return Checkouts.refuse(first = "`--disk` takes a regular file, and `", second = disk_arg, third = "` is none")
   }
   let timeout_bin = m.find_program("timeout")

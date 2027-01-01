@@ -1,5 +1,5 @@
 /// Serves the page of the trials: the files in `site` of the folder of the stand-ins.
-module PageStand
+raw module PageStand
 import Stands
 import Texts
 

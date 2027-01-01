@@ -1,4 +1,4 @@
 // `compose` makes the plan of a world, and a program with an `entry` declares none: `link` makes that.
 // puckc compose --out out/own fails "`link` makes a program from an `entry`"
-module Program
-entry(start: ptr) -> u32 { return unsafe { if start == null then 1 else 0 } }
+raw module Program
+entry(start: ptr) -> u32 { return if start == null then 1 else 0 }

@@ -1,9 +1,9 @@
 /// A character is a number without a type, so one number with a type says what a list of them holds.
-module Characters
+raw module Characters
 
 fn first_word() -> u64 {
   let nul = stack(['N', 'U', 'L', 0u16])
-  return unsafe { load(u64, address(nul)) }
+  return load(u64, address(nul))
 }
 
 fn at(k: u32) -> u32 {

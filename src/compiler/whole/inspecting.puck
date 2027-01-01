@@ -7,7 +7,7 @@
 /// What the maker itself marked is checked too.
 ///
 /// It costs one look for each function and each call, and the check itself for those with secrets.
-module Inspecting
+raw module Inspecting
 import Arenas
 import Chips
 import Core

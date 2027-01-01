@@ -14,7 +14,7 @@ import Words
 
 /// The kinds of nodes.
 export enum SyntaxKind {
-  File Module Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
+  File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
   Kernel
   World Rate Seat Port Data Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction
@@ -506,13 +506,14 @@ positional fn closed(p: &Parser, back: u32) -> Made {
 
 // ---- what can begin here
 
-positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) }
+positional fn starts_raw(p: &Parser) -> bool { return p.word == "raw" and p.text(wrap(p.at + 1)) == "module" }
+positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) or p.starts_raw() }
 
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if p.kind_at(i) != .Name or not p.begins_line(i) or p.column_of(i) != 0 { return false }
   let word = p.text(i)
   // `id` begins an item only in front of one: it is a name everywhere else, so it is none of [items].
-  if not is_item(word) and word != "id" and not Texts.has_word(tops, word) { return false }
+  if not is_item(word) and word != "raw" and word != "id" and not Texts.has_word(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
   return next == .Name
       or (next == .OpenBrace and Texts.has_word("state begin tick migrate example", word))
@@ -3125,12 +3126,13 @@ positional fn module_items(p: &Parser) {
 
 positional fn module_block(p: &Parser) {
   let from = p.mark()
+  if p.accept_word("raw") { p.close(from, .Raw) }
   p.take()
   p.name("the module", "Main")
   if p.accept_word("implements") { p.name("the interface", "Os") }
   let takes = p.mark()
   if p.accept_word("takes") {
-    p.names("a module", false, false)
+    p.names("a raw module", false, false)
     p.close(takes, .Takes)
   }
   p.module_items()
@@ -3173,7 +3175,8 @@ positional fn parse_all(p: &Parser) {
   while p.kind != .End bound Views.most {
     p.resume(0)
     if not p.starts_top() and not is_item(p.word) and p.next == .Name and not p.next_fresh {
-      p.mean(Spellings.nearest(p.word, tops), places[in_file].wants)
+      let words: [u8] = if p.text(wrap(p.at + 1)) == "module" then "module interface world node raw" else tops
+      p.mean(Spellings.nearest(p.word, words), places[in_file].wants)
     }
     p.once()
     if p.word == "world" or p.word == "node" {
@@ -3370,7 +3373,7 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; Words.tried]))
   let made = stack(Parsed)
-  let source = "module Shed\nexport positional struct Tool { size: u32 }\nconst most: u32 = 4\nexport state { }\ntick { }\n"
+  let source = "raw module Shed\nexport positional struct Tool { size: u32 }\nconst most: u32 = 4\nexport state { }\ntick { }\n"
   read(source = source, to = &made, from = &arena.source) and made.book.mistakes.count == 0
   let tree = &made.tree
   let module = tree.child(0, .Module)
@@ -3429,13 +3432,14 @@ example {
 }
 
 const all_items: [SyntaxKind] = [
-  .Takes, .Struct, .Where, .Enum, .Id, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World, .Node
+  .Raw, .Takes, .Struct, .Where, .Enum, .Id, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World,
+  .Node
 ]
 const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .BehaviourType, .Bits]
 
 example {
   holds(
-    "module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
     all_items,
   )
   holds(

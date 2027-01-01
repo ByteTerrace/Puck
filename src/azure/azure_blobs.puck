@@ -31,7 +31,7 @@
 ///
 /// Nobody sees the parts of an upload that failed. The service drops them after a week, or once a blob of that name is
 /// written. So an upload also fails if somebody else writes the same name meanwhile (`InvalidBlockList`).
-module AzureBlobs
+raw module AzureBlobs
 import Admissions
 import Base64
 import BlobLinks
@@ -228,25 +228,23 @@ export positional fn open(
     )
   ]))
   if room.short { return j.short() }
-  unsafe {
-    to = Storage.Box(
-      name = own[0].container else "",
-      address = own[0].endpoint else "",
-      does = u64(address(act)),
-      own = u64(address(own)),
-    )
-  }
+  to = Storage.Box(
+    name = own[0].container else "",
+    address = own[0].endpoint else "",
+    does = u64(address(act)),
+    own = u64(address(own)),
+  )
   return true
 }
 
 // The service behind [box], or nothing once the job says that it is another one.
 positional fn service_of(j: &Jobs.Job, box: &Storage.Box) -> &[Service] {
-  if unsafe { box.does == u64(address(act)) } { return unsafe { view_from_pointer(&[Service], ptr(box.own), 1) } }
+  if box.does == u64(address(act)) { return view_from_pointer(&[Service], ptr(box.own), 1) }
   let _ = j.fail(.wrong, ["this is no container of Blob Storage"])
   return []
 }
 
-unsafe fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
+fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = &view_from_pointer(&[Service], own, 1)[0]
   let c = &Storage.call_at(call)[0]

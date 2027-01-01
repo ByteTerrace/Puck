@@ -1,6 +1,6 @@
 /// What a function does to a struct itself counts before what others do to one of the same type. `opens` has the room
 /// on one arena, and those below have it on the other one, by themselves or by a function that they call.
-module EndedByItself
+raw module EndedByItself
 import Arenas
 import Supplies
 

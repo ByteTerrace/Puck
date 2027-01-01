@@ -1,4 +1,4 @@
 // edits mend it
-module Wrong
+raw module Wrong
 // says T039 placeholder "This vector has no lane type"
 fn f() -> u8x2 in 0..8 { return u8(clamp((257, -10))) }

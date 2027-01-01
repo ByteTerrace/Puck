@@ -1,8 +1,8 @@
 /// The searches of a pattern, the machine of one as a table of numbers, and the matching that reads it.
 ///
 /// `Patterns.write_table` makes a table of a pattern that is whole. A table is `[u32]` without views, so it can lie in
-/// a constant or in the state of a world. This module takes no memory and reads no clock, so the simulation of a world
-/// can use it in a tick, as it cannot use `Patterns` there.
+/// a constant or in the state of a world. This module imports nothing raw, takes no memory and reads no clock, so the
+/// simulation of a world can use it in a tick, as it cannot use `Patterns` there.
 ///
 /// A table says its own format, and nothing is matched by its words as they are: a check goes over all of them once and
 /// gives a [Table], the counts of the machine and where its parts lie. A [Table] is numbers alone, so it can be a
@@ -29,8 +29,8 @@
 ///       }
 ///     }
 ///
-/// A world has such constants too. The compiler runs `Patterns` while making the constants. The tick uses only the
-/// resulting table.
+/// A world has such constants too. `Patterns` runs `raw` modules, which a world's tick cannot (`W013`), and here it
+/// runs only while the constants are made.
 ///
 /// Words that are loaded, from a file or over a wire, are checked once, where they are loaded, by [checked]. A world
 /// keeps the [Table] in its state beside the words:

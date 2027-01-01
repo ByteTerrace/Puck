@@ -2,13 +2,13 @@
 // beside a loop in the same function that goes in lanes, since it was taken in from one that is not for nodes.
 // `store_release` makes the code of `both` that of a node. The one `vpaddd` is that of the loop of `doubled`.
 // puckc ask ANodeLoopStaysOutOfLanes.both --code prints 1 time "vpaddd ymm"
-module ANodeLoopStaysOutOfLanes
+raw module ANodeLoopStaysOutOfLanes
 
 fn doubled(row: &[u32]) {
   for i in 0..length(row) { row[i] = wrap(row[i] + row[i]) }
 }
 
-unsafe fn both(taken: &[u32], own: &[u32], done: ptr) {
+fn both(taken: &[u32], own: &[u32], done: ptr) {
   doubled(row = taken)
   for i in 0..length(own) { own[i] = wrap(own[i] + own[i]) }
   store_release(u32, done, 1)
@@ -17,10 +17,10 @@ unsafe fn both(taken: &[u32], own: &[u32], done: ptr) {
 example {
   let taken = stack([u32; 35])
   let own = stack([u32; 35])
-  let done = unsafe { stack(4) }
+  let done = stack(4)
   taken[3] = 7
   own[3] = 9
-  unsafe { both(taken = taken, own = own, done = done) }
+  both(taken = taken, own = own, done = done)
   taken[3] == 14
   own[3] == 18
 }

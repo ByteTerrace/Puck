@@ -15,7 +15,7 @@
 /// **What is kept** is what each function says it does with memory, and what the module learned of where views lie. Of
 /// the rest, which costs little, nothing is kept: it is worked out each time. Nothing is kept of a module of which
 /// something was told.
-module KeptSummaries
+raw module KeptSummaries
 import Arenas
 import Auditing
 import BuildCaches

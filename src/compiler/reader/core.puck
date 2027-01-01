@@ -710,19 +710,6 @@ export positional fn maker(b: &Body, at: u32) -> Step {
 /// The operand [nth] of [step], or [nowhere].
 export positional fn read(b: &Body, step: Step, nth: u32) -> u32 { return b.reads(step)[nth] else nowhere }
 
-/// The place that an address or selection comes from. A load, a join and a call each lose the origin.
-export positional fn base(b: &Body, at: u32) -> u32 {
-  var v = at
-  while v != nowhere bound nowhere {
-    let step = b.maker(v)
-    match step.op {
-      member, element, holding, whole, holder, offset, address, place_at { v = b.read(step, 0) }
-      else { break }
-    }
-  }
-  return v
-}
-
 /// Whether [op] ends the region in which it stands.
 export positional fn is_end(op: Op) -> bool { return op == .leave or op == .again or op == .answer or op == .fault }
 

@@ -1,28 +1,24 @@
 /// Threads of Windows ([Services.Threads]).
-module Threads
+raw module Threads
 import Services
 
-unsafe {
-  foreign win64 "kernel32.dll" {
-    fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
-    fn CloseHandle(handle: ptr) -> i32
-    fn GetProcessHeap() -> ptr
-    fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
-    fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-    fn GetLastError() -> u32
-  }
+foreign win64 "kernel32.dll" {
+  fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
+  fn CloseHandle(handle: ptr) -> i32
+  fn GetProcessHeap() -> ptr
+  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+  fn GetLastError() -> u32
 }
-unsafe {
-  foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
-    fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
-    fn WakeByAddressSingle(at: ptr)
-    fn WakeByAddressAll(at: ptr)
-  }
+foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
+  fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
+  fn WakeByAddressSingle(at: ptr)
+  fn WakeByAddressAll(at: ptr)
 }
 
 const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
-unsafe { foreign puck { fn body(given: ptr) -> u32 } }
+foreign puck { fn body(given: ptr) -> u32 }
 
 // The numbers of Windows (winerror.h, winbase.h).
 const not_enough_memory: u32 = 8
@@ -33,18 +29,16 @@ const millisecond_ns = 1000000
 
 struct Begun { work: ptr given: ptr }
 
-unsafe {
-  foreign win64 {
-    // Gives the memory of [start] back before the work begins, which may never end.
-    fn thread_start(block: ptr) -> u32 {
-      let own = Begun(work = Begun(block).work, given = Begun(block).given)
-      let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = block)
-      return body(at = own.work, given = own.given)
-    }
+foreign win64 {
+  // Gives the memory of [start] back before the work begins, which may never end.
+  fn thread_start(block: ptr) -> u32 {
+    let own = Begun(work = Begun(block).work, given = Begun(block).given)
+    let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = block)
+    return body(at = own.work, given = own.given)
   }
 }
 
-export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
+export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let heap = GetProcessHeap()
   let block = HeapAlloc(heap = heap, flags = 0, bytes = size(Begun))
   if block == null { return not_enough_memory }
@@ -68,7 +62,7 @@ export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   return 0
 }
 
-export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
+export fn wait(at: ptr, expected: u32, time: u64) -> bool {
   let compare = stack([expected])
   let milliseconds: u32 = if time == greatest(u64) then infinite
       else u32(min(sat(time + (millisecond_ns - 1)) / millisecond_ns, infinite - 1))
@@ -76,6 +70,6 @@ export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
       or GetLastError() != error_timeout
 }
 
-export unsafe fn wake(at: ptr, count: u32) {
+export fn wake(at: ptr, count: u32) {
   if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
 }

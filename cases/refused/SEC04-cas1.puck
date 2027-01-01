@@ -1,7 +1,7 @@
-module Cas1
+raw module Cas1
 
 fn put(at: &[u64; 1], k: secret u64) -> u64 {
-  let _ = unsafe { atomic_compare_exchange(u64, at = address(at), expected = 0, value = k) }  // says SEC04
+  let _ = atomic_compare_exchange(u64, at = address(at), expected = 0, value = k)  // says SEC04
   return at[0]
 }
 

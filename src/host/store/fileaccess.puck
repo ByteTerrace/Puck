@@ -1,7 +1,8 @@
 /// Opens, locks and reads files that another program can hold for a moment, such as a scanner or a backup: it asks
 /// again for half a second (`spec/release.md` §4). [FileErrors] has why something failed.
 ///
-module FileAccess
+/// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
+raw module FileAccess
 import Durations
 import FileErrors
 import Os
@@ -21,7 +22,7 @@ export enum Result {
 export const largest_file: u64 = 0xFFFFFFFF
 
 // Records the OS error and gives the result for it.
-unsafe fn refused(what: [u8], path: ptr) -> Result {
+fn refused(what: [u8], path: ptr) -> Result {
   let _ = FileErrors.note(what = what, path = path)
   return .refused
 }
@@ -48,7 +49,7 @@ fn waited(until: Timers.Reading, get: fn() -> u64) -> u64 {
 
 /// Locks the file at [path], retrying contention until [until], and returns the handle, or `0` after recording the
 /// error. [Os.in_use] then tells whether another program holds it.
-export unsafe fn lock_file(path: ptr, until: Timers.Reading) -> u64 {
+export fn lock_file(path: ptr, until: Timers.Reading) -> u64 {
   let file = waited(until = until, get = () { Os.lock_file(path = path) })
   if file == 0 { let _ = FileErrors.note(what = "lock", path = path) }
   return file
@@ -56,26 +57,26 @@ export unsafe fn lock_file(path: ptr, until: Timers.Reading) -> u64 {
 
 /// Holds the file at [path] as others can too, but none that locks it, retrying contention for up to 500 ms
 /// ([waits_until]). Returns the handle, or `0` on failure, which it does not record.
-export unsafe fn share_file(path: ptr) -> u64 {
+export fn share_file(path: ptr) -> u64 {
   return waited(until = waits_until(), get = () { Os.share_file(path = path) })
 }
 
 /// Opens [path] for reading, retrying contention for up to 500 ms ([waits_until]). Returns `0` on failure, which it
 /// does not record: [Os.absent] tells whether there is no such file.
-export unsafe fn open_read(path: ptr) -> u64 {
+export fn open_read(path: ptr) -> u64 {
   return waited(until = waits_until(), get = () { Os.open_read(path = path) })
 }
 
 /// Opens [path] for in-place writing (creating it if absent), retrying contention for up to 500 ms ([waits_until]).
 /// Returns `0` after recording any error.
-export unsafe fn open_over(path: ptr) -> u64 {
+export fn open_over(path: ptr) -> u64 {
   let file = waited(until = waits_until(), get = () { Os.open_over(path = path) })
   if file == 0 { let _ = FileErrors.note(what = "open", path = path) }
   return file
 }
 
 /// Returns `true` unless no file is at [path].
-export unsafe fn is_there(path: ptr) -> bool {
+export fn is_there(path: ptr) -> bool {
   let file = open_read(path = path)
   if file == 0 { return not Os.absent() }
   Os.close(file = file)
@@ -84,14 +85,14 @@ export unsafe fn is_there(path: ptr) -> bool {
 
 /// Renames the file [from] to [to] in the place of what is there, retrying contention for up to 500 ms ([waits_until]).
 /// Returns `false` after recording any error.
-export unsafe fn rename(from: ptr, to: ptr) -> bool {
+export fn rename(from: ptr, to: ptr) -> bool {
   let renamed = waited(until = waits_until(), get = () { if Os.rename(from = from, to = to) then 1 else 0 })
   return renamed != 0 or FileErrors.note(what = "rename to", path = to)
 }
 
 /// Reads the whole file at [path] into OS-reserved pages referenced by [to]. Returns [Result.wrong] if it is larger
 /// than [most] bytes (capped at [largest_file]). On [Result.good], release [to.rest] with [drop].
-export unsafe fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
+export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_read(path = path)
   if file == 0 { return if Os.absent() then .absent else refused(what = "open", path = path) }
   let result = read_open(file = file, path = path, most = most, to = &to)
@@ -99,7 +100,7 @@ export unsafe fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   return result
 }
 
-unsafe fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
+fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let size = Os.file_size(file = file) else { return refused(what = "size", path = path) }
   if size > min(most, largest_file) { return .wrong }
   let pages = Os.reserve(bytes = max(size, 1))
@@ -126,4 +127,4 @@ unsafe fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Resul
 }
 
 /// Releases a file that [read_file] gave.
-export fn drop(file: [u8]) { unsafe { Os.release(at = address(file)) } }
+export fn drop(file: [u8]) { Os.release(at = address(file)) }
