@@ -55,6 +55,7 @@ positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
     return c.broken()
   }
   let near = Naming.near_shown(&c.s, &m, .constant, name)
+  c.s.book.c = near
   c.s.tell_at(
     .N010,
     Settling.last_token(&c, node),
