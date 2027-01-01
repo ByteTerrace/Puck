@@ -231,7 +231,16 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         break
       }
       let one = pool.jobs.get(job) else { break }
-      var said = pool.text_of(&m, job)
+      var said: [u8] = ""
+      if let heard = pool.heard_of(&m, job) {
+        said = heard
+      } else if one.is_ran {
+        // It would say which blocks and lines were not run, so without it nothing tells that the program passed.
+        let path = m.shown((own.used()[k] else Shell.Path()).text)
+        Shell.warn(m.room.joined(["puckc: cannot read what the check of `", path, "` said: ", m.why(), "\n"]))
+        wrap(wrong += 1)
+        continue
+      }
       if Texts.find(text = said, part = Sourcing.untold) != none { wrap(halves += 1) }
       if Texts.find(text = said, part = Examining.untried_here) != none { wrap(untried += 1) }
       if Texts.find(text = said, part = Examining.unended_here) != none { wrap(unended += 1) }

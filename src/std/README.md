@@ -295,7 +295,8 @@ Which of two neighbours to take:
   says how to play one and what it is made of.
 - [Bricks](emulators/humblegamingbrick/bricks.puck) for a machine that plays the cartridges of the Game Boy and the Game
   Boy Color, in fourteen builds of it: a `Brick` is such a value too, and two of them can have a cable between them.
-  [Its page](emulators/humblegamingbrick/README.md) says how to play one, and how it makes the programs it starts with.
+  [Its page](emulators/humblegamingbrick/README.md) says how to play one, and how it makes the programs it starts with. Both
+  machines stand side by side on the page of the [emulators](emulators/README.md).
 - [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole

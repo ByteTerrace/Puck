@@ -20,9 +20,8 @@ import Bricks
 
 /// What is on the screen, and which picture of its makers a cartridge has to have.
 export enum Mark: u8 {
-  era = 0                        /// a single letter, and the one that the cartridges of the time have
-  house = 1                      /// the same with the one of this house
-  own = 2                        /// four letters in colours with two notes, and every cartridge starts
+  house = 0                      /// a single letter, and the one of this house ([BrickCartridges.house_mark])
+  own = 1                        /// four letters in colours with two notes, and every cartridge starts
 }
 
 /// The longest of them.
@@ -101,9 +100,7 @@ positional fn high(value: i32) -> u8 { return u8((value >> 8) & 0xFF) }
 /// Makes the program for [model] in [to], and returns as much of that as it takes, or `none` if its times cannot be
 /// met.
 export positional fn build(model: BrickModels.Model, mark: Mark, to: &[u8; size_most]) -> [u8]? {
-  // The two strict ones are the same but for a table, and only the cartridges of the time are at hand here.
-  let tried: Mark = if mark == .house then .era else mark
-  let delays = settle(model, tried, &to) else { return none }
+  let delays = settle(model, mark, &to) else { return none }
   return emit(model, mark, delays, &to)
 }
 
@@ -193,7 +190,7 @@ positional fn write_setup(t: &BrickTapes.Tape, model: BrickModels.Model, mark: M
   }
 }
 
-// A cartridge whose description does not add up does not start, and with the strict marks also none that has another
+// A cartridge whose description does not add up does not start, and with the strict mark also none that has another
 // picture of its makers.
 positional fn write_checks(t: &BrickTapes.Tape, mark: Mark) {
   let start = t.skip(.always)
@@ -416,7 +413,7 @@ positional fn write_tables(t: &BrickTapes.Tape, model: BrickModels.Model, mark: 
   }
   if not BrickModels.is_super(model) and mark != .own {
     t.mark(rank(Name.makers))
-    t.put(if mark == .house then BrickCartridges.house_mark else BrickCartridges.era_mark)
+    t.put(BrickCartridges.house_mark)
   }
   if not BrickModels.has_color(model) { return }
   t.mark(rank(Name.by_maker))
@@ -773,7 +770,7 @@ positional fn make(nth: u32 in 0..length(probes), to: &[u8; probe_size]) {
   for i in 0..probe_size { to[i] = 0 }
   to[0x100] = 0x18                       // It stays where it begins.
   to[0x101] = 0xFE
-  for i in 0..BrickCartridges.mark_size { to[BrickCartridges.mark_at + i] = BrickCartridges.era_mark[i] }
+  for i in 0..BrickCartridges.mark_size { to[BrickCartridges.mark_at + i] = BrickCartridges.house_mark[i] }
   for i in 0..min(length(probe.title), 15) { to[title + i] = probe.title[i] }
   to[color_flag] = probe.color
   for i in 0..min(length(probe.newer), 2) { to[newer_maker + i] = probe.newer[i] }

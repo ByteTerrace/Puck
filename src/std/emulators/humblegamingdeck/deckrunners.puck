@@ -36,15 +36,17 @@ export positional fn run(
   tones: &DeckTones.Tones,
   ticks: u32,
 ) {
-  let before = u32((DeckMachines.cycle_ticks - deck.now % DeckMachines.cycle_ticks) % DeckMachines.cycle_ticks)
-  if before >= ticks {
+  let span = deck.cycle_length()
+  let before = u32((span - deck.now % span) % span)
+  // MMC5 follows individual nametable fetches and can map writable memory over program code.
+  if before >= ticks or deck.board.kind == .mmc5 {
     deck.step(chips, &to, &tones, ticks)
     return
   }
   deck.step(chips, &to, &tones, before)
-  let end = (deck.now + (ticks - before)) / DeckMachines.cycle_ticks
+  let end = (deck.now + (ticks - before)) / span
   run_cycles(&deck, chips, &to, &tones, end)
-  deck.step(chips, &to, &tones, (ticks - before) % u32(DeckMachines.cycle_ticks))
+  deck.step(chips, &to, &tones, (ticks - before) % u32(span))
 }
 
 positional fn run_cycles(
@@ -55,10 +57,11 @@ positional fn run_cycles(
   end: u64,
 ) {
   let notes = stack(DeckLines.Notes)
-  let at = deck.now / DeckMachines.cycle_ticks
+  let span = deck.cycle_length()
+  let at = deck.now / span
   let lag = stack(Lag(picture = deck.now, sound = at, picture_calls = at, sound_calls = at))
-  while deck.now < end * DeckMachines.cycle_ticks bound 4000000000 {
-    let now = deck.now / DeckMachines.cycle_ticks
+  while deck.now < end * span bound 4000000000 {
+    let now = deck.now / span
     if now >= lag.sound_calls {
       follow_sound(&deck, &tones, &lag, now)
       lag.sound_calls = calls_of_sound(deck.sound, now)
@@ -134,9 +137,15 @@ positional fn copy_objects(
   if see(deck, chips, page, refused) > 0xFF or see(deck, chips, page | 0xFF, refused) > 0xFF { return false }
   follow_picture(&deck, chips, &to, &notes, &lag, deck.now)
   let p = &deck.picture
+  // Round up for a transfer that begins part way through a dot.
+  let transfer_dots = (512 * deck.cycle_length() + p.dot_ticks() - 1) / p.dot_ticks()
+  // A transfer overlapping forced refresh must visit OAM one byte at a time.
+  if p.is_pal and (p.refreshing() or DeckLines.dots_to(p, DeckPictures.refresh_line, 0) <= transfer_dots) {
+    return false
+  }
   if (p.mask | p.mask_written) & 0x18 != 0 {
-    let rests = p.line >= DeckPictures.tall and p.line < DeckPictures.ready_line
-    if not rests or DeckLines.dots_to(p, DeckPictures.ready_line, 0) < 1560 { return false }
+    let rests = p.line >= DeckPictures.tall and p.line < p.last_line()
+    if not rests or DeckLines.dots_to(p, p.last_line(), 0) <= transfer_dots { return false }
   }
   notes.forget(true, false)
   lag.status = refused
@@ -149,7 +158,7 @@ positional fn copy_objects(
     wrap(p.object_at += 1)
   }
   let last = u8(byte & 0xFF)
-  wrap(deck.now += 512 * DeckMachines.cycle_ticks)
+  wrap(deck.now += 512 * deck.cycle_length())
   follow_picture(&deck, chips, &to, &notes, &lag, deck.now)
   p.close_write(&deck.board, 0x2004, last, deck.now)
   deck.object = last
@@ -165,12 +174,25 @@ positional fn calls_of_sound(s: DeckSounds.Sound, now: u64) -> u64 {
   let c = s.samples
   if c.asks or c.starts_in != 0 or c.stops_in != 0 or s.clears or s.resets_in != 0 { return now }
   var first = never
-  if not s.is_long and not s.hides and s.cycle <= 29830 {
-    if s.cycle >= 29827 { return now }
-    first = wrap(now + (29828 - s.cycle))
+  let irq = s.interrupt_at()
+  if not s.is_long and not s.hides and s.cycle <= irq + 2 {
+    if s.cycle >= irq - 1 { return now }
+    first = wrap(now + (irq - s.cycle))
   }
   if c.is_active { first = min(first, wrap(now + (c.wait + 1 + u32(c.bits_left - 1) * c.period))) }
   return first
+}
+
+// 08. Stop before the processor samples the frame interrupt, even across the NTSC deadline.
+example {
+  let s = stack(DeckSounds.Sound(is_pal = true, cycle = 29827, resets_in = 0))
+  calls_of_sound(s, 29827) == 33252
+  s.go(33251 - 29827)
+  not s.asks() and calls_of_sound(s, 33251) == 33251
+  s.step()
+  s.asks()
+  s.write(23, 0x40)
+  not s.asks()
 }
 
 // Returns the first cycle that could find the picture unit or the board asking for something else than they do.
@@ -181,7 +203,7 @@ positional fn calls_of_picture(deck: DeckMachines.Machine, now: u64) -> u64 {
   if deck.picture.control & 0x80 != 0 {
     first = min(
       DeckLines.dots_to(deck.picture, DeckPictures.blank_line, 1),
-      DeckLines.dots_to(deck.picture, DeckPictures.ready_line, 1),
+      DeckLines.dots_to(deck.picture, deck.picture.last_line(), 1),
     )
   }
   if deck.board.kind == .mmc3 and deck.board.counts and not deck.board.irq {
@@ -189,11 +211,16 @@ positional fn calls_of_picture(deck: DeckMachines.Machine, now: u64) -> u64 {
   }
   if first == never_dots { return never }
   // One could be left out.
-  return max(sat(tick_of(deck.now, deck.phase, sat(first - 1)) - 1) / DeckMachines.cycle_ticks, now)
+  return max(
+    sat(tick_of(deck.now, deck.phase, sat(first - 1), deck.picture.dot_ticks()) - 1) / deck.cycle_length(),
+    now,
+  )
 }
 
 // Returns the tick with which the last of so many dots behind [now] is over.
-positional fn tick_of(now: u64, phase: u32, dots: u32) -> u64 { return wrap(now + 4 * u64(dots) - ((now + phase) & 3)) }
+positional fn tick_of(now: u64, phase: u32, dots: u32, span: u32 in 4..=5) -> u64 {
+  return wrap(now + span * u64(dots) - ((now + phase) % span))
+}
 
 const never_dots: u32 = 0xFFFFFFFF
 
@@ -217,8 +244,8 @@ positional fn dots_to_count(p: DeckPictures.Picture, board: DeckBoards.Board, no
   let lines = sat(turns - extra) / (if is_tall then 5 else 1)
   let next: u32 in 0..200000 = if (p.line == DeckPictures.tall - 1 and p.dot >= 256)
       or (p.line == DeckPictures.tall and p.dot < 8) then 0
-      else if not DeckPictures.is_read_line(p.line) then DeckLines.dots_to(p, DeckPictures.ready_line, 0)
-      else if p.dot < 8 and p.line == DeckPictures.ready_line then 0
+      else if not DeckPictures.is_read_line(p) then DeckLines.dots_to(p, p.last_line(), 0)
+      else if p.dot < 8 and p.line == p.last_line() then 0
       else if p.dot < 256 then 256 - p.dot
       else if p.dot < 332 then 0
       else 341 + 256 - p.dot
@@ -234,7 +261,7 @@ positional fn cycle(
   notes: &DeckLines.Notes,
   lag: &Lag,
 ) {
-  let now = deck.now / DeckMachines.cycle_ticks
+  let now = deck.now / deck.cycle_length()
   let is_get = deck.sound.is_get != ((now ^ lag.sound) & 1 != 0)
   deck.begin_cycle(is_get)
   let address = deck.address
@@ -250,10 +277,10 @@ positional fn cycle(
   let is_port = address & 0xE000 == 0x2000 and not is_status and not is_early
   // An access to $2007 takes longer than its cycle, and $2002 looks in the midst of it.
   let opens = is_port and (address & 7 == 7 or (address & 7 == 2 and not deck.writes))
-  if opens or hears { follow_picture(&deck, chips, &to, &notes, &lag, wrap(deck.now + DeckMachines.open_tick)) }
+  if opens or hears { follow_picture(&deck, chips, &to, &notes, &lag, wrap(deck.now + deck.opens_at())) }
   if opens or is_status { deck.open() }
   deck.board_asks = deck.board.irq
-  wrap(deck.now += DeckMachines.cycle_ticks)
+  wrap(deck.now += deck.cycle_length())
   let sees = deck.writes and address >= 0x8000 and deck.board.shows(address, deck.value)
   if is_port or hears or sees { follow_picture(&deck, chips, &to, &notes, &lag, deck.now) }
   // The registers in the chip can answer at any address.
@@ -297,7 +324,8 @@ positional fn comes_early(deck: DeckMachines.Machine, lag: Lag, address: u16, va
   // An access to $2007 that is not over moves the address by what $2000 says.
   if deck.picture.reads != DeckPictures.Access() or deck.picture.writes != DeckPictures.Access() { return false }
   if not is_later or deck.picture.line >= DeckPictures.tall - 1 or deck.picture.v_waits != 0 { return false }
-  let dots = sat(((deck.now + DeckMachines.cycle_ticks + deck.phase) >> 2) - ((lag.picture + deck.phase) >> 2))
+  let span = deck.picture.dot_ticks()
+  let dots = sat(((deck.now + deck.cycle_length() + deck.phase) / span) - ((lag.picture + deck.phase) / span))
   let dot = u64(deck.picture.dot) + dots
   return dot < 257 or (deck.picture.dot >= 257 and dot < DeckPictures.dots + 256)
 }
@@ -318,7 +346,7 @@ positional fn note_status(
     lag.picture = DeckLines.go(&deck.picture, &notes, &deck.board, chips, &to, lag.picture, until, deck.phase, true)
   }
   let dots = DeckLines.dots_to_flag(deck.picture, &notes, deck.board, chips)
-  lag.status_calls = sat(tick_of(lag.picture, deck.phase, dots) - 1) / DeckMachines.cycle_ticks
+  lag.status_calls = sat(tick_of(lag.picture, deck.phase, dots, deck.picture.dot_ticks()) - 1) / deck.cycle_length()
 }
 
 // The longest instruction has seven cycles, and the one behind a burst begins with a cycle of its own.
@@ -1812,5 +1840,5 @@ positional fn burst(deck: &DeckMachines.Machine, chips: DeckBoards.Chips, most: 
   p.blocks_nmi = false
   p.was_held = false
   p.feedback = p.floats
-  wrap(deck.now += u64(spent) * DeckMachines.cycle_ticks)
+  wrap(deck.now += u64(spent) * deck.cycle_length())
 }
