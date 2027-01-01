@@ -351,6 +351,12 @@ positional fn users(r: &TrialRuns.Run) {
   let vault = stack(Credentials.Want(scope = vault_scope))
   let grant = stack(Admissions.Grant)
   let j = &TrialRuns.new_job(&r)[0] else { return }
+  let quiet = stack(Credentials.Want(scope = vault_scope, is_quiet = true))
+  let before = TrialRuns.count(&r, by_code)
+  let is_known = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+      and Credentials.get(&j, &who, &quiet, &grant)
+  TrialRuns.fails(&r, &j, "a user whom nobody may ask", is_known, .signed_out, "has to sign in again")
+  TrialRuns.works(&r, &j, "and who is not asked", quiet.is_quiet and TrialRuns.count(&r, by_code) == before)
   let _ = TrialRuns.tell(&r, .entra, "fail?status=503&times=1")
   let is_in = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
       and gets_in(&r, &j, &who)
