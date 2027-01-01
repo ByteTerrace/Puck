@@ -141,6 +141,7 @@ export enum Program: u8 {
   system_uefi = 21
   host_uefi = 22
   humble_gaming_deck = 23
+  humble_gaming_brick = 24
 }
 
 // Top-level source lists are check groups. Shared lists and target descriptions live below them.
@@ -189,6 +190,7 @@ const words: [[u8]; Program] = [
   system_uefi = "system-uefi",
   host_uefi = "host-uefi",
   humble_gaming_deck = "humble-gaming-deck",
+  humble_gaming_brick = "humble-gaming-brick",
 ]
 
 /// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with

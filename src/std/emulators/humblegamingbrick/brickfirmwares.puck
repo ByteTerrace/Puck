@@ -837,3 +837,18 @@ positional fn settle(model: BrickModels.Model, mark: Mark, to: &[u8; size_most])
 positional fn later(delay: i32 in -delay_most..=delay_most, by: i32) -> i32 in -delay_most..=delay_most {
   return i32(clamp(i64(delay) + by, -delay_most, delay_most))
 }
+
+// Whatever its delays are, a program is as long as the memory for it, ends on the instruction that has it go, and keeps
+// out of the place where the cartridge shows through.
+example {
+  let to = stack([u8; size_most])
+  for model in stack([BrickModels.Model.dmg_0, .sgb, .cgb_e]) {
+    for mark in stack([Mark.house, .own]) {
+      let made = emit(model, mark, Delays(), &to) else { return false }
+      length(made) == BrickModels.firmware_size(model)
+      (made[end_at..end_at + 2] else []) == stack([0xE0u8, 0x50])
+      let hole = made[end_at + 2..color_base] else []
+      all(for b in hole { b == 0 }) and (length(hole) != 0) == BrickModels.has_color(model)
+    }
+  }
+}
