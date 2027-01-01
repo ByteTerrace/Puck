@@ -215,6 +215,14 @@ hr {
     background: color-mix(in srgb, var(--_accent) 30%, transparent);
     color: transparent;
   }
+
+  &:focus-visible {
+    outline: none;
+  }
+
+  @supports (-webkit-touch-callout: none) {
+    margin-left: -3px;
+  }
 }
 
 .row {
@@ -232,7 +240,6 @@ hr {
   background-color: var(--_surface);
   position: sticky;
   left: 0;
-  position: relative;
 
   > * {
     grid-area: 1 / 1;
@@ -299,7 +306,7 @@ hr {
     }
   }
 
-  &:is([aria-current="page"], [aria-pressed="true"], [open], :checked) {
+  &:is([aria-current="page"], [aria-pressed="true"], [open], [aria-selected="true"], :checked) {
     background-color: var(--_soft);
   }
 }
@@ -326,8 +333,6 @@ hr {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  width: max-content;
-  max-width: 36rem;
   max-height: 18rem;
   padding: 0.625rem;
   overflow: hidden auto;
@@ -384,7 +389,7 @@ hr {
     }
   }
 
-  &:is([aria-current="page"], [aria-pressed="true"], [open], :checked) {
+  &:is([aria-current="page"], [aria-pressed="true"], [open], [aria-selected="true"], :checked) {
     background-color: var(--_accent);
     color: var(--_on-accent);
   }

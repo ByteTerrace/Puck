@@ -92,7 +92,7 @@ function set_on_grid(element) {
   if (said === (grids.get(element) ?? '')) return;
   grids.set(element, said);
   const [placed, column, line, columns, lines] = said.split(' '), style = element.style;
-  const across = count => `calc(${count} * 1ch)`, down = count => `calc(${count} * 1lh)`;
+  const across = count => `calc(${count} * var(--cell-wide, 1ch))`, down = count => `calc(${count} * var(--cell-high, 1lh))`;
   const is_over = placed === 'at' || placed === 'above';
   style.position = is_over ? 'absolute' : '';
   style.left = is_over ? across(column) : '';
@@ -456,17 +456,16 @@ export async function open(module, root = document.body, blank = {}, how = null,
     told_at.set(field, at_of(field));
     tell_part(field, 'select', '', ends_of(field));
   }
-  // The size of a character in the font of [element]. Many are measured, because one is no whole number of pixels.
+  // The size of a character in the font of [element]. A browser rounds the height of each line and the width of each
+  // letter by rules of its own, which add up in a long text, so many real ones are measured.
   function cell_of(element) {
-    const probe = document.createElement('div');
-    for (const [name, value] of Object.entries({ position: 'absolute', visibility: 'hidden', width: '100ch', height: '10lh', border: '0', padding: '0' })) probe.style[name] = value;
-    element.parentNode.append(probe);
-    const own = getComputedStyle(element);
-    probe.style.font = own.font;
-    probe.style.lineHeight = own.lineHeight;
+    const probe = document.createElement('div'), own = getComputedStyle(element);
+    for (const [name, value] of Object.entries({ position: 'absolute', visibility: 'hidden', border: '0', padding: '0', width: 'auto', whiteSpace: 'pre', font: own.font, lineHeight: own.lineHeight })) probe.style[name] = value;
+    probe.textContent = Array(100).fill('0'.repeat(100)).join('\n');
+    element.append(probe);
     const { width, height } = probe.getBoundingClientRect();
     probe.remove();
-    return [width / 100 || 8, height / 10 || 16];
+    return [width / 100 || 8, height / 100 || 16];
   }
   // Tells which cells the box [element] shows, if they are others than before.
   function hear_scroll(element, is_new = false) {
@@ -474,6 +473,8 @@ export async function open(module, root = document.body, blank = {}, how = null,
     if (!last) return;
     if (is_new) last.cell = cell_of(element);
     const [wide, high] = last.cell;
+    // What stands on the grid inside goes by these ([set_on_grid]).
+    if (is_new) for (const [name, size] of [['--cell-wide', wide], ['--cell-high', high]]) element.style.setProperty(name, `${size}px`);
     const now = [Math.max(0, element.scrollLeft) / wide, Math.max(0, element.scrollTop) / high, element.clientWidth / wide, element.clientHeight / high]
       .map(one => Math.floor(one + 0.01)).join(' ');
     if (now === last.now || element.clientHeight === 0) return;
@@ -494,13 +495,10 @@ export async function open(module, root = document.body, blank = {}, how = null,
   }
   // Returns the cell of [element] under the pointer.
   const cell_at = (element, event) => {
-    const { left, top } = element.getBoundingClientRect(), [wide, high] = cells.get(element) ?? cell_of(element);
-    cells.set(element, [wide, high]);
+    const { left, top } = element.getBoundingClientRect(), around = element.closest('[data-tells~=scroll]');
+    const [wide, high] = seen.get(around)?.cell ?? cell_of(element.parentNode);
     return `${Math.floor((event.clientX - left) / wide)} ${Math.floor((event.clientY - top) / high)} 1 1`;
   };
-  // Forgotten whenever the size of the font can have changed.
-  let cells = new WeakMap();
-  globalThis.addEventListener?.('resize', () => { cells = new WeakMap(); });
   let resting = 0, pointed = null;
   // A part hears that the pointer left it behind what the next one hears, and so knows where the pointer went.
   function rest(event, element) {

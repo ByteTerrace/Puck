@@ -459,9 +459,12 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     w.write(";\n\n  &::selection {\n    background: color-mix(in srgb, ")
     paint(&w, .accent, is_part)
     w.write(" 30%, transparent);\n    color: transparent;\n  }\n")
+    // The caret shows where the focus is, and Safari on a phone moves the text of each such field by three pixels.
+    w.write("\n  &:focus-visible {\n    outline: none;\n  }\n")
+    w.write("\n  @supports (-webkit-touch-callout: none) {\n    margin-left: -3px;\n  }\n")
   }
   if s.flow == .layers {
-    says_text(&w, 1, "position", "relative")
+    if not s.sticks { says_text(&w, 1, "position", "relative") }
     w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n")
   }
   if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
@@ -517,6 +520,7 @@ positional fn chosen(w: &Texts.Writer, kinds: u64) {
   let ways = stack([
     if has(kinds, .link) then "[aria-current=\"page\"]" else "",
     if has(kinds, .button) then "[aria-pressed=\"true\"]" else "", if has(kinds, .details) then "[open]" else "",
+    if has(kinds, .offer) then "[aria-selected=\"true\"]" else "",
     if has(kinds, .check) or has(kinds, .choice) then ":checked" else ""
   ])
   let many = count(for way in ways where way != "")

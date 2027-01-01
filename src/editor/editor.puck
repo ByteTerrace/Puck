@@ -119,8 +119,6 @@ export const styles: [Styles.Style; Class] = [
   card = Styles.Style(
     flow = .column,
     gap = .rem(0.5),
-    width = .most,
-    most_width = .rem(36),
     most_height = .rem(18),
     padding = Styles.all(.rem(0.625)),
     overflow = .scrolled,
@@ -1444,7 +1442,7 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   )
   if model.desk.documents[n].folds.count == 0 {
     let all = model.desk.documents[n].text.shown()
-    ui.area(.area, .typed, Parts.Field(value = all, label = label.shortened(), selection = now))
+    ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label.shortened(), selection = now))
   } else { show_folded(&ui, model, n, label.shortened(), now) }
   ui.place_on(.at, Parts.Cells(
     column = sat(i32(of.gutter)),
@@ -1479,7 +1477,7 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
 positional fn show_folded(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, n: u32 in 0..EditorDesks.most_documents, label: [u8], now: Parts.Selection) {
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
-  ui.area(.area, .typed, Parts.Field(value = all, label = label, selection = now))
+  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label, selection = now))
 }
 
 // The numbers of the lines, and the marks beside them to run a test and to fold.
@@ -1591,7 +1589,8 @@ positional fn beside(
 positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet, here: Parts.Cells) {
   if model.aids.is_offering { show_offers(&ui, model, of) }
   if model.aids.has_signature {
-    beside(&ui, model, of, here, 60, 4, true, () {
+    let wide = widest_line([model.aids.signature.shown(), model.aids.signature_says.shown()])
+    beside(&ui, model, of, here, wide, 4, true, () {
       ui.group(.card, () {
         let all = model.aids.signature.shown()
         let part = model.aids.parameter
@@ -1608,11 +1607,21 @@ positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       ui.leave_focus()
     })
   } else if model.aids.has_card and not model.aids.is_offering {
-    beside(&ui, model, of, cell_of(model, of, model.aids.card_span.from), 72, 8, true, () {
+    beside(&ui, model, of, cell_of(model, of, model.aids.card_span.from), widest_line([model.aids.card.shown()]), 8, true, () {
       ui.group(.card, () { show_says(&ui, model.aids.card.shown()) })
       ui.on(.point, .card_rested)
     })
   }
+}
+
+// How many columns a card with these words takes, so that it covers no more of the text than it has to.
+positional fn widest_line(all: [[u8]]) -> u32 {
+  var most: u32 = 16
+  for words in all {
+    let lines = stack(Texts.Cursor(rest = words))
+    while lines.rest != "" bound 4096 { most = max(most, EditorPictures.columns_of(lines.read_part('\n'))) }
+  }
+  return min(sat(most + 3), 72)
 }
 
 positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {

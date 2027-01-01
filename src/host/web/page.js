@@ -740,7 +740,8 @@ async function start() {
     // The editor comes with what an author needs, and not for a page that only plays.
     await import('./editor.js');
     const editor = document.createElement('puck-editor');
-    editor.style.cssText = 'display:block;height:100%';
+    // The page is by night only, and so is the editor in it.
+    editor.style.cssText = 'display:block;height:100%;color-scheme:dark';
     document.getElementById('editor').append(editor);
     const on = (name, does) => editor.addEventListener(name, event => { event.stopPropagation(); does(event.detail); });
 
