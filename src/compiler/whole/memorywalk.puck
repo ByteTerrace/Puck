@@ -219,6 +219,8 @@ struct Walk {
   theirs: &[u32]
   wrote: Lists.List(Wrote)
   at: u32
+  // Where in a source of memory the address of the holder that it gives from lies, or 0 if no program has one.
+  of_slot: u32
   // Which operand of a call each parameter is, by its number.
   positions: &[u32]
   // Which of the blocks of the function each parameter is, by its number.
@@ -906,6 +908,24 @@ positional fn opening(w: &Walk, one: Opening) -> u32 {
   return w.room.put(&w.openings, one)
 }
 
+// The holder that the source at the slot [source] gives from: the struct that its address of one leads to, if it has
+// one, and else itself. A copy of a source gives from where the source does.
+positional fn giver(w: &Walk, source: u32) -> u32 {
+  if w.of_slot == 0 { return source }
+  let lies = w.contents.get(i64(sat(source - first_inside))) else { return source }
+  let at = w.inside(lies.version, add_slot(lies.slot, w.of_slot))
+  var found = source
+  var count: u32 = 0
+  for f in w.now.facts.used() {
+    if f.place != at or f.over or f.version == 0 { continue }
+    let one = w.is(w.whole_of(f.version))
+    if one.sort == .lay and one.a == w.whole_of(lies.version) { continue }
+    found = w.inside(f.version, 0)
+    count += 1
+  }
+  return if count == 1 then found else source
+}
+
 // The openings by which [holder] can be open. One that came in is open as it came, until something says otherwise.
 positional fn open_by(w: &Walk, holder: u32, to: &Lists.List(u32)) {
   var known = false
@@ -1365,7 +1385,7 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
         for j in first..end {
           let up = w.tied.get(j) else { break }
           if up.version == 0 or up.over { continue }
-          let holder = w.inside(up.version, lies.slot)
+          let holder = w.giver(w.inside(up.version, lies.slot))
           let all = stack(Lists.List(u32))
           if by.site == nowhere {
             open_by(&w, holder, &all)
@@ -1548,7 +1568,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
       for j in (starts[lies.version] else 0)..(stops[lies.version] else 0) {
         let up = before.get(j) else { break }
         if up.version == 0 or up.over { continue }
-        let holder = w.inside(up.version, lies.slot)
+        let holder = w.giver(w.inside(up.version, lies.slot))
         let by = stack(Lists.List(u32))
         open_by(&w, holder, &by)
         for o in by.used() {
@@ -1848,7 +1868,8 @@ positional fn givers(t: &Types.Table, w: &Walk, at: u32, v: u32, to: &Lists.List
   for f in through.used() {
     if f.version == 0 { continue }
     touch(&t, &w, at, f)
-    w.room.push(&to, w.inside(f.version, of.slot))
+    let holder = if made.op == .member then w.inside(f.version, of.slot) else w.giver(w.inside(f.version, of.slot))
+    if not any(for h in to.used() where h == holder) { w.room.push(&to, holder) }
   }
 }
 
@@ -1929,7 +1950,24 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       w.clear(w.place(result, 0))
       w.give(w.place(result, 0), made, false, 0, false)
     }
-    text, table, cell, state, input, look_up, member, whole, note { }
+    text, table, cell, state, input, look_up, whole, note { }
+    member {
+      // The source of a holder of the library gives from that holder: its address of one leads to the struct.
+      let found = Givers.within(&t, w.body.value(result).type)
+      let home = t.row(Givers.within(&t, w.body.value(first).type)).is
+      if w.of_slot != 0 and Givers.is_source(&t, found) and Meanings.kind(t.run(home.home), t.run(home.name)) != none {
+        let source = address(&t, &w, result)
+        let holder = address(&t, &w, first)
+        let through = stack(Lists.List(Fact))
+        w.read(source.root, &through)
+        for f in through.used() {
+          if f.version == 0 or f.over { continue }
+          let at_of = w.inside(f.version, add_slot(source.slot, w.of_slot))
+          if any(for x in w.now.facts.used() where x.place == at_of) { continue }
+          w.room.push(&w.now.facts, Fact(place = at_of, version = w.part_of(f.version, holder.slot)))
+        }
+      }
+    }
     element, holding {
       var type: u32? = none
       if step.op == .holding { type = t.row(w.body.value(first).type).is.of } else { type = population(&t, &w.body, step, .members) }
@@ -2759,6 +2797,14 @@ export positional fn solve(
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &by, first = 1 << 20) { return false }
   var ok = true
+  var of_slot: u32 = 0
+  for k in 0..t.rows.count {
+    if Givers.is_source(&t, k) {
+      // The path to a member counts from 1.
+      of_slot = t.firsts(k)[Givers.holder - 1] else 0
+      break
+    }
+  }
   let relations = stack(Lists.List(Relation))
   for unit in book { room.push_all(&relations, unit.relations) }
   // A relation that a function of this module makes holds for those that were walked before it too.
@@ -2787,6 +2833,7 @@ export positional fn solve(
         w.room.open(&arena.source)
         if not Core.show(&m.core, f.code, &w.body) { ok = false break }
         w.room.push_all(&w.relations, relations.used())
+        w.of_slot = of_slot
         w.tell(["walk ", t.run(m.name), ".", t.run(f.name), " steps ", w.room.decimal(length(w.body.steps)), "\n"])
         w.trace = sweep == 0 and turn == 0 and ((t.run(m.name)[0..5] else "") == "Probe" or (t.run(m.name) == "Growable" and (t.run(f.name) == "push" or t.run(f.name) == "reserve" or t.run(f.name) == "push_grown")))
         if w.trace {
