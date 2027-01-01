@@ -76,7 +76,7 @@ are when boards, regions or channels are added. The fields within a machine are 
 | [`DeckProcessors`](deckprocessors.puck) | the processor: all 256 opcodes, each cycle with its address, also those that nobody wrote down |
 | [`DeckPictures`](deckpictures.puck) | the picture unit, dot by dot |
 | [`DeckSounds`](decksounds.puck), [`DeckTones`](decktones.puck) | the five channels, and the samples that are made of them |
-| [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | the boards NROM, MMC1 and MMC3, and the file, as iNES or NES 2.0 |
+| [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | the boards NROM, MMC1, UxROM, CNROM, MMC3 and AxROM, and the file, as iNES or NES 2.0 |
 | [`DeckMachines`](deckmachines.puck) | all of it together, tick by tick: who has the bus, and when who sees what |
 | [`DeckRunners`](deckrunners.puck), [`DeckLines`](decklines.puck) | the same, fast |
 
@@ -108,14 +108,18 @@ can lie to each other when the power comes on, natively and as WebAssembly:
 It is an RP2A03G with an RP2C02G. Where revisions of the chips differ, that one decides. Where a real chip does something
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
-These are in the same collection and do not pass, for a reason:
+[The collection](https://github.com/christopherpow/nes-test-roms) that the last two rows come from has 290 cartridges. 170
+of them say that they passed. 95 have no verdict: they are demos, or show a picture, or wait for a hand. The other 25 want
+something that is not here:
 
+- 15 are refused. 13 want another board, such as MMC5 or Color Dreams, one does not begin as such a file does, and the
+  header of one has 1 KiB of patterns.
+- Seven of `pal_apu_tests` want a PAL machine.
 - `6-MMC6`, `6-MMC3_alt` and `5.MMC3_rev_A` want another chip than the MMC3B that a file without a word on it gets. A file
-  of NES 2.0 with submapper 4 gets the older one.
-- `5.Emulator` of `sprite_overflow_tests` and AccuracyCoin want different things of a picture that is switched off at one
-  dot. The chip has the second.
-- `power_up_palette` wants the colors of its author's console.
-- The tests for PAL want a PAL machine.
+  of NES 2.0 with submapper 4 gets the older one, and with that the last two pass.
+
+What differs between consoles is as blargg's was, whose tests ask for it: the colors when the power comes on, and the bits
+that `ANE` and `LXA` find high. The vectors want another number there and get it.
 
 ## What more it could take
 

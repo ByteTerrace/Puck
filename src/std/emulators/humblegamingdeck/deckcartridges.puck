@@ -7,6 +7,9 @@ export enum Board: u8 {
   plain = 0            /// No chip but the memories: NROM.
   mmc1 = 1             /// A serial port of five bits.
   mmc3 = 2             /// Banks of 8 and 1 KiB, and a counter of lines.
+  uxrom = 3            /// One latch for a bank of 16 KiB of programs. The last bank stays.
+  cnrom = 4            /// One latch for a bank of 8 KiB of patterns.
+  axrom = 5            /// One latch for a bank of 32 KiB of programs and the page of picture memory.
 }
 
 /// How a board wires the two pages of picture memory to the four that the picture unit asks for.
@@ -47,6 +50,9 @@ export struct Cartridge {
   wiring: Wiring = .horizontal
   region: Region = .ntsc
   is_older: bool = false       /// whether its MMC3 is of the kind that an empty latch clocks once
+  /// Whether a write to the latch of a board meets the byte that the program chip has there, and only the bits that
+  /// both have are taken.
+  conflicts: bool = false
   mapper: u32 in 0..4096 = 0   /// the number of the board in the file
   programs_at: u32 in 0..=file_most = 0  /// the first byte of the program chip in the file
   programs: u32 in 0..=chip_most = 0     /// its bytes
@@ -90,13 +96,23 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   to.board = match to.mapper {
     0 { .plain }
     1 { .mmc1 }
+    2 { .uxrom }
+    3 { .cnrom }
     4 { .mmc3 }
+    7 { .axrom }
     else { return .board }
   }
-  if submapper != 0 and (to.board != .mmc3 or submapper != 4) { return .board }
-  to.is_older = submapper == 4
-  // This bit says that the board lets the processor and a chip drive the bus at once, which none of these does.
-  if not is_second and h[10] & 0x20 != 0 { return .board }
+  // What a submapper says hangs on the board. Of those with a latch, 1 has no conflicts and 2 has them. A file that does
+  // not say gets none: a game that was made for them writes what the chip has there.
+  let has_latch = to.board == .uxrom or to.board == .cnrom or to.board == .axrom
+  to.is_older = to.board == .mmc3 and submapper == 4
+  to.conflicts = has_latch and submapper == 2
+  if submapper != 0 and not to.is_older and not (has_latch and submapper <= 2) { return .board }
+  // In an older file this bit says the same.
+  if not is_second and h[10] & 0x20 != 0 {
+    if not has_latch { return .board }
+    to.conflicts = true
+  }
   let programs = size_of(h[4], if is_second then h[9] & 15 else 0, 16384) else { return .memory }
   let patterns = size_of(h[5], if is_second then h[9] >> 4 else 0, 8192) else { return .memory }
   let has_battery = h[6] & 2 != 0
@@ -128,8 +144,9 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
 
 // No board had so many bytes of patterns behind a battery.
 export const drawn_kept_most: u32 = 1 << 15
-// The largest chips that a board can choose from. The program chips of the boards here end at 512 KiB.
+// The largest program chips that a board can choose from. Only the eight bits of a UxROM reach more.
 const programs_most: u32 = 1 << 19
+const programs_of_uxrom: u32 = 1 << 22
 
 // Whether the board of [c] can have memories of its sizes.
 positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
@@ -145,6 +162,11 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
       c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 17 and ram <= 32768 and c.wiring != .four
     }
     mmc3 { c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 18 and ram <= 8192 }
+    uxrom { c.programs % 16384 == 0 and c.programs <= programs_of_uxrom and patterns == 8192 and ram <= 8192 }
+    cnrom { (c.programs == 16384 or c.programs == 32768) and patterns <= 1 << 17 and ram <= 8192 }
+    axrom {
+      c.programs % 16384 == 0 and c.programs <= programs_most and patterns == 8192 and ram <= 8192 and c.wiring != .four
+    }
   }
 }
 
@@ -204,7 +226,28 @@ example {
   plain[5] = 1
   plain[10] = 5
   plain[11] = 0
+  // What is wrong with one board is right for another: conflicts are of those that have a latch.
   plain[6] = 0x20
+  read(plain, &c) == none
+  c.board == .uxrom and not c.conflicts
+  plain[8] = 0x20
+  read(plain, &c) == none
+  c.conflicts and not c.is_older
+  plain[8] = 0x40
+  read(plain, &c) == Refusal.board
+  plain[8] = 0
+  plain[7] = 0
+  plain[10] = 0x20
+  plain[6] = 0x30
+  read(plain, &c) == none
+  c.board == .cnrom and c.conflicts
+  plain[6] = 0x10
+  read(plain, &c) == Refusal.board
+  plain[10] = 0
+  plain[6] = 0x70
+  read(plain, &c) == none
+  c.board == .axrom and not c.conflicts
+  plain[6] = 0xB0
   read(plain, &c) == Refusal.board
   plain[7] = 9
   read(plain, &c) == Refusal.console

@@ -13,6 +13,8 @@ registers, banks and interrupts far more than games do. Every now and then the p
 program by chance soon runs in a circle. It also has the digests of what the plain way made of twenty of them, so nothing
 changes unseen. Where a change is meant, first pass the files below, and then take the new numbers.
 
+Seeds below 2^32 stand for NROM, MMC1 and MMC3. From 1, 2 and 3 times 2^32 on come UxROM, CNROM and AxROM.
+
 The interpreter gives these up for their length. Machine code and WebAssembly run them to the end.
 
 ## With files

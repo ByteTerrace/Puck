@@ -1,6 +1,8 @@
 /// The board of a cartridge: which bytes of its chips the processor and the picture unit see, and the chips that change
 /// this while a game runs. The boards are [NROM](https://www.nesdev.org/wiki/NROM),
-/// [MMC1](https://www.nesdev.org/wiki/MMC1) and [MMC3](https://www.nesdev.org/wiki/MMC3).
+/// [MMC1](https://www.nesdev.org/wiki/MMC1) and [MMC3](https://www.nesdev.org/wiki/MMC3), and three that have a latch
+/// of eight bits and no chip of their own: [UxROM](https://www.nesdev.org/wiki/UxROM),
+/// [CNROM](https://www.nesdev.org/wiki/CNROM) and [AxROM](https://www.nesdev.org/wiki/AxROM).
 ///
 /// Another board is a variant of [DeckCartridges.Board], an arm in [begin], [write] and [map], and members of [Board]
 /// for its registers. All else reads the windows, which are the same for every board.
@@ -23,6 +25,7 @@ const window_most: u32 = DeckCartridges.file_most + DeckCartridges.chip_most
 export struct Board {
   kind: DeckCartridges.Board = .plain
   is_older: bool = false
+  conflicts: bool = false
   wiring: DeckCartridges.Wiring = .horizontal
   programs_at: u32 in 0..=DeckCartridges.file_most = 0
   programs: u32 in 0..=DeckCartridges.chip_most = 0
@@ -38,7 +41,7 @@ export struct Board {
   pattern_windows: [u32; 8]
   /// Which page of picture memory answers for each of the four.
   pages: [u32 in 0..4; 4]
-  registers: [u8; 8]              // Those of an MMC3, and of an MMC1 the first four.
+  registers: [u8; 8]              // Those of an MMC3, of an MMC1 the first four, and the latch of a board as the first.
   shift: u8 = shift_empty         // What came through the port of an MMC1.
   wrote_at: u64 = 0               // the cycle of the last write to it
   select: u8 = 0                  // Which register of an MMC3 the next bank goes to.
@@ -69,6 +72,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
   of = Board(
     kind = cartridge.board,
     is_older = cartridge.is_older,
+    conflicts = cartridge.conflicts,
     wiring = cartridge.wiring,
     programs_at = cartridge.programs_at,
     programs = cartridge.programs,
@@ -79,7 +83,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
     draws = cartridge.patterns == 0,
   )
   match of.kind {
-    plain { }
+    plain, uxrom, cnrom, axrom { }
     mmc1 { of.registers[control] = 0x0C }
     mmc3 {
       let first: [u8] = [0, 2, 4, 5, 6, 7, 0, 1]
@@ -132,6 +136,24 @@ positional fn map(of: &Board) {
       set_patterns(&of, turned + 2, 2, (u32(of.registers[1]) >> 1) * 2048)
       for i in 0..4 { set_patterns(&of, (turned ^ 4) | i, 1, u32(of.registers[2 + i]) * pattern_window) }
     }
+    uxrom {
+      let last = of.programs / 16384
+      for i in 0..2 {
+        of.program_windows[i] = program_at(of, of.registers[0], 16384) + i * program_window
+        of.program_windows[2 + i] = program_at(of, sat(last - 1) & 0xFF, 16384) + i * program_window
+      }
+      set_patterns(&of, 0, 8, 0)
+    }
+    cnrom {
+      for i in 0..4 { of.program_windows[i] = program_at(of, i, program_window) }
+      set_patterns(&of, 0, 8, u32(of.registers[0] & 0x0F) * 8192)
+    }
+    axrom {
+      let bank: u32 = of.registers[0] & 0x0F
+      for i in 0..4 { of.program_windows[i] = program_at(of, bank * 4 + i, program_window) }
+      of.wiring = if of.registers[0] & 0x10 != 0 then .high else .low
+      set_patterns(&of, 0, 8, 0)
+    }
   }
   for i in 0..4 {
     of.pages[i] = match of.wiring {
@@ -171,7 +193,7 @@ positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
   if address < 0x6000 or of.ram == 0 { return none }
   let inside: u32 = address & 0x1FFF
   match of.kind {
-    plain { }
+    plain, uxrom, cnrom, axrom { }
     mmc1 {
       if of.registers[program] & 0x10 != 0 { return none }
       let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1
@@ -204,6 +226,9 @@ export positional fn shows(of: Board, address: u16, value: u8) -> bool {
       if address & 1 == 0 { return address >= 0xA000 or (of.select ^ value) & 0x80 != 0 }
       return address < 0xA000 and of.select & 7 < 6
     }
+    uxrom { return false }
+    cnrom { return of.conflicts or value != of.registers[0] }
+    axrom { return of.conflicts or (value ^ of.registers[0]) & 0x10 != 0 }
   }
 }
 
@@ -228,6 +253,10 @@ export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cy
     plain { }
     mmc1 { write_serial(&of, address, value, cycle) }
     mmc3 { write_lines(&of, address, value) }
+    uxrom, cnrom, axrom {
+      of.registers[0] = if of.conflicts then value & read(of, chips, address, 0xFF) else value
+      map(&of)
+    }
   }
 }
 
@@ -310,7 +339,7 @@ export positional fn see(of: &Board, address: u16, now: u64) {
   of.line = line
   of.low_since = if line then 0 else now
   match of.kind {
-    plain { }
+    plain, uxrom, cnrom, axrom { }
     mmc1 { if of.programs > 1 << 18 { map_serial_programs(&of) } }
     mmc3 { if line and falls_between(since, now) >= falls_least { count_line(&of) } }
   }
@@ -337,4 +366,47 @@ positional fn count_line(of: &Board) {
   // The older chip asks only where the counter came down to 0, or was told to load one.
   if of.counter == 0 and of.counts and (not of.is_older or before != 0 or of.reloads) { of.irq = true }
   of.reloads = false
+}
+
+// What a board with a latch shows after a write, in a cartridge whose every 8 KiB begin with their own number.
+positional fn shown(
+  kind: DeckCartridges.Board,
+  programs: u32 in 1..=64,
+  conflicts: bool,
+  writes: [u8],
+  is: [u8],
+) -> bool {
+  let image = stack([u8; 1 << 19])
+  for i in 0..64u32 { image[i * program_window] = u8(i) }
+  let of = stack(Board)
+  let chips = Chips(image = image, memory = &stack([u8; 8192]))
+  of.begin(DeckCartridges.Cartridge(
+    board = kind,
+    conflicts = conflicts,
+    programs = programs * program_window,
+    patterns_at = 1 << 18,
+    patterns = if kind == .cnrom then 1 << 15 else 8192,
+  ))
+  for value in writes { write(&of, chips, 0x8000, value, 0) }
+  let to = stack([u8; 6])
+  for i in 0..4u16 { to[i] = read(of, chips, 0x8000 + 0x2000 * i, 0xFF) }
+  to[4] = read_pattern(of, chips, 0)
+  to[5] = u8(of.pages[3])
+  return to == is
+}
+
+example {
+  // The last 16 KiB stay, whatever the latch says, and a number past the end comes round.
+  shown(.uxrom, 16, false, [], [0, 1, 14, 15, 32, 1])
+  shown(.uxrom, 16, false, [5], [10, 11, 14, 15, 32, 1])
+  shown(.uxrom, 16, false, [9], [2, 3, 14, 15, 32, 1])
+  // The patterns, which lie behind the first 32 numbers.
+  shown(.cnrom, 4, false, [2], [0, 1, 2, 3, 34, 1])
+  shown(.cnrom, 2, false, [0x33], [0, 1, 0, 1, 35, 1])
+  // All 32 KiB at once, and the page of picture memory.
+  shown(.axrom, 32, false, [3], [12, 13, 14, 15, 32, 0])
+  shown(.axrom, 32, false, [0x11], [4, 5, 6, 7, 32, 1])
+  // The first byte of the chip is 0 here, so nothing gets past it. Behind bank 1 there is a 2.
+  shown(.uxrom, 16, true, [5], [0, 1, 14, 15, 32, 1])
+  shown(.uxrom, 16, false, [1], [2, 3, 14, 15, 32, 1])
 }

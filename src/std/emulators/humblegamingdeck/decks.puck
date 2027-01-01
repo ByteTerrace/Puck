@@ -227,14 +227,14 @@ example {
   deck.machine.picture.palette[0] = 17
   run_tick(&deck, image, 120)
   deck.machine.now == DeckMachines.clock / (120 * DeckMachines.clock_seconds)
-  deck.machine.picture.count == 0 and deck.picture[0] == 0
-  deck.drawing[0] == 17
+  deck.machine.picture.count == 0 and deck.picture[wide] == 0
+  deck.drawing[wide] == 17
   reset(&deck)
   deck.resets
   run_tick(&deck, image, 120)
   not deck.resets
   deck.machine.now == DeckMachines.clock / (60 * DeckMachines.clock_seconds)
-  deck.machine.picture.count == 1 and deck.picture[0] == 17
+  deck.machine.picture.count == 1 and deck.picture[wide] == 17
   insert(&deck, image, DeckMachines.PowerOn()) == none
   // Let the write to the palette in the first blanking interval take effect.
   deck.machine.picture.is_warming = false
