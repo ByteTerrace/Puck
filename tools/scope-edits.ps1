@@ -60,8 +60,8 @@ function Read-ScopePlan([string]$Label,[string[]]$Options) {
 }
 $help=& $Compiler help check
 if ($LASTEXITCODE -ne 0) {throw 'Cannot list programs'}
-$row=$help | Where-Object {$_ -match 'mutate only reads them: (.+)\.$'}
-if ($row -notmatch 'mutate only reads them: (.+)\.$') {throw 'No program list'}
+$row=@($help | Where-Object {$_ -match '^A <name> of --program is '})
+if ($row.Count -ne 1 -or $row[0] -notmatch '^A <name> of --program is (.+)\.$') {throw 'No program list'}
 foreach ($name in $Matches[1] -split ', | or ') {
     Read-ScopePlan $name @('--program',$name)
 }
