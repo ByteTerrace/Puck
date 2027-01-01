@@ -432,6 +432,8 @@ positional fn connect(e: &Edition) {
     })
     for at in files {
       let facts = e.facts[at] else { continue }
+      // A binding can be in a file without a module. Its name need not occur in any caller.
+      if facts.configures { t.room.push(&g.relied, at) }
       let from = g.ways.count
       for names in stack([facts.names, facts.tests]) {
         for name in names {
