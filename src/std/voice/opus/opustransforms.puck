@@ -6,12 +6,6 @@
 module OpusTransforms
 import OpusMaths
 
-/// Which transform is meant: 0 for one of 1920 samples, and with each step more half of them.
-export const shifts: u32 = 4
-
-/// The most places that the Fourier transform has.
-export const most_places: u32 = 480
-
 // The turns of the unit circle in 480 steps, in Q15.
 const turns: [i16; 960] = [
   32767, 0, 32766, -429, 32757, -858, 32743, -1287, 32724, -1715, 32698, -2143, 32667, -2570, 32631, -2998, 32588,

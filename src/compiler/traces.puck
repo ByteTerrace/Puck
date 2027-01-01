@@ -111,11 +111,11 @@ export struct Count {
 }
 
 /// The most threads that work at a time: those that a crew has at most (`Crews.most_hands`).
-export const most_lanes: u32 = 256
+const most_lanes: u32 = 256
 /// The bytes of text that a lane holds, which is what goes out at once.
 export const room_bytes: u64 = 1 << 16
 /// The nanoseconds after which text goes out with the next piece, so that who follows a command is no further behind.
-export const most_age: u64 = 100000000
+const most_age: u64 = 100000000
 // The most bytes of a name that are told, and of a line: two names of which each byte is escaped, and the rest.
 const longest_name: u64 = 400
 const longest_line: u64 = 6000

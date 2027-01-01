@@ -171,7 +171,7 @@ export positional fn is_current(x: &Index, path: [u8]) -> bool {
 }
 
 /// Reads the index that [text] is, which came from [path].
-export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble) -> bool {
+positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble) -> bool {
   let bytes = GitIds.bytes_of(x.naming)
   let end = length(text) - bytes else { return damaged(&why, path) }
   let version = big(text, 4)
@@ -305,7 +305,7 @@ positional fn number(r: &Shorter) -> u64 {
 }
 
 /// Returns how two entries stand to each other, below zero if the first one comes first.
-export positional fn order(a: [u8], a_stage: u32, b: [u8], b_stage: u32) -> i32 {
+positional fn order(a: [u8], a_stage: u32, b: [u8], b_stage: u32) -> i32 {
   if a == b { return i32(min(a_stage, 3)) - i32(min(b_stage, 3)) }
   return if Views.is_less(a = a, b = b) then -1 else 1
 }

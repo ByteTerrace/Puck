@@ -32,9 +32,9 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 /// Tells what was not proved of the function [f], which has the number [function] in its module, or [Core.nowhere] for
-/// what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no `else` is called
-/// needless: the function is one for several types, or something in it is wrong already. A call whose depth is not
-/// proved goes to [loose]. A check of a constant that was asked when that ran is told only within one of [refused],
+/// what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no advice is given on
+/// needless branches: the function is one for several types, or something in it is wrong already. A call whose depth is
+/// not proved goes to [loose]. A check of a constant that was asked when that ran is told only within one of [refused],
 /// where one did not hold.
 export positional fn failed(
   s: &Subjects.Subject,
@@ -515,12 +515,27 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
       "",
     )
   }
-  // A function for several types can need an `else` for another of them, and of a broken one nothing is known.
-  if is_quiet { return }
   for at in 0..length(steps) {
     let own = steps[at]
     let is_there = own.op == .attempt and own.other != 0 and facts.is_reached(sat(u32(at)))
     if not is_there or (runs[at] else false) { continue }
+    // A written optional keeps `none` even in a generic function. An index or an outer optional can still fail
+    // before the binding, in which case the check above has already found a way to the other branch.
+    let binding = if binds(&s, own.node) then s.first(own.node) else own.node
+    if (s.kind(binding) == .Let or s.kind(binding) == .Var) and s.kind(s.first(binding)) == .MaybeType {
+      s.tell(
+        .T032,
+        s.first(binding),
+        if binding == own.node
+            then "This binding accepts `none`, so the `else` never runs\nhelp: Drop the type to test for presence, or drop the `else` to keep the optional."
+            else "This binding accepts `none`, so the `if` always succeeds\nhelp: Drop the type to test for presence, as in `if let {a} = {b}`, or drop the `if` to keep the optional.",
+        s.word(binding, 1),
+        s.tree.text_of(own.other),
+      )
+      continue
+    }
+    // A function for several types can need an `else` for another of them.
+    if is_quiet { continue }
     if binds(&s, own.node) {
       s.tell(.T032, own.other, "This value is always present\nhelp: Replace `if let` with `let`.", "", "")
       // The old checker still wants the test where this one needs none.
@@ -534,7 +549,7 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
     s.book.more(s.tree.span(own.other).end, end, if is_value then "\nsuggestion: " else "\nplaceholder: ")
   }
   // A test can ask what fails to see that it does.
-  if is_test { return }
+  if is_quiet or is_test { return }
   // A condition that never holds is no mistake of an `if`, and neither is it one of an `if let`.
   for at in 0..length(steps) {
     let own = steps[at]

@@ -26,7 +26,7 @@ foreign sysv "page" {
 }
 
 /// An image that is placed. The page reads this.
-export struct Image {
+struct Image {
   stamp: u64           /// Another number for each image that a row had, or 0 for a free one.
   bytes: ptr           /// The module, which stays there as long as the image does.
   count: u64

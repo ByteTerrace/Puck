@@ -56,7 +56,7 @@ positional fn with_all(t: &Symbols.Table, source: u32, start: u32, end: u32, own
 // ---- Trees
 
 /// The last part of [node], or [nowhere].
-export positional fn last_child(tree: &Grammar.Tree, node: u32) -> u32 {
+positional fn last_child(tree: &Grammar.Tree, node: u32) -> u32 {
   let end = tree.node(node).next
   var at = wrap(node + 1)
   var last = nowhere

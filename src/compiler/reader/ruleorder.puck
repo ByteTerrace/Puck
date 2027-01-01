@@ -130,15 +130,15 @@ positional fn one(all: [Stands], left: [Part], right: [Part], a: u32, b: u32) ->
 }
 
 /// The operands of a part.
-export struct Operands { first: u32 = 0 second: u32 = 0 third: u32 = 0 count: u32 in 0..=3 = 0 }
+struct Operands { first: u32 = 0 second: u32 = 0 third: u32 = 0 count: u32 in 0..=3 = 0 }
 
 /// The operand of [of] at [nth].
-export positional fn nth(of: Operands, nth: u32) -> u32 {
+positional fn nth(of: Operands, nth: u32) -> u32 {
   return if nth == 0 then of.first else if nth == 1 then of.second else of.third
 }
 
 /// The operands of the part [of].
-export positional fn operands(parts: [Part], of: u32) -> Operands {
+positional fn operands(parts: [Part], of: u32) -> Operands {
   let whole = parts[of] else { return Operands() }
   let end = wrap(of + whole.size)
   let first = wrap(of + 1)

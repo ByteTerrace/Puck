@@ -13,7 +13,7 @@ export struct Dice { chance: SplitMix64.Stream near: Lists.List(u256) last: u32 
 export positional fn next(d: &Dice, below: u32) -> u32 { return d.chance.next_below(max(below, 1)) }
 
 /// Any number.
-export positional fn wide(d: &Dice) -> u256 {
+positional fn wide(d: &Dice) -> u256 {
   var made: u256 = 0
   for _ in 0..4 { made = (made << 64) | d.chance.next() }
   return made

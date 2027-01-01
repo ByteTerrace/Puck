@@ -55,8 +55,8 @@ foreign puck { fn shows(prompt: ptr) -> u32 }
 export positional fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
 
 /// The address of GitHub, and that of its REST API.
-export const usual_host: [u8] = "https://github.com"
-export const usual_api: [u8] = "https://api.github.com"
+const usual_host: [u8] = "https://github.com"
+const usual_api: [u8] = "https://api.github.com"
 
 const name: [u8] = "GitHub"
 const usual_patience: u32 = 15 * 60

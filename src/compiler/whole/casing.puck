@@ -342,7 +342,7 @@ positional fn put_more(m: &Shell.Shell, p: &Sourcing.Program, said: u32, from: &
 }
 
 /// How far an edit is trusted, as a case says it.
-export positional fn word_of(trust: Said.Trust) -> [u8] {
+positional fn word_of(trust: Said.Trust) -> [u8] {
   return if trust == .fix then "fix" else if trust == .suggestion then "suggestion" else "placeholder"
 }
 
@@ -513,7 +513,7 @@ export positional fn judge_file(m: &Shell.Shell, path: [u8], json: bool, tries: 
 struct Told { code: [u8] path: [u8] problem: [u8] severity: [u8] trust: [u8] fix: [u32] }
 
 /// Says what differs from the expectations of a case as one line of JSON.
-export positional fn say_line(m: &Shell.Shell, path: [u8], problem: [u8]) {
+positional fn say_line(m: &Shell.Shell, path: [u8], problem: [u8]) {
   let one = Told(
     code = "CASE",
     path = JsonSupplies.as_text(path, &m.room),

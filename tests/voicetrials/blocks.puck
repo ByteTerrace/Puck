@@ -58,7 +58,7 @@ positional fn tool(name: [u8], arguments: [[u8]]) {
 }
 
 /// Writes a path as the shell of the system takes it: that of Windows reads what follows a / as a wish.
-export positional fn write_path(w: &Texts.Writer, path: [u8]) {
+positional fn write_path(w: &Texts.Writer, path: [u8]) {
   for c in path { w.write([if is_windows and c == '/' then '\\' else c]) }
 }
 

@@ -36,7 +36,6 @@ import Prover
 import Sorts
 import Spans
 import Supplies
-import ConstantTables
 import Views
 import Types
 import Weaving
@@ -258,7 +257,7 @@ positional fn releases(v: &Versions) {
 }
 
 /// Makes the code of all that was asked for since, and of all that this calls.
-export positional fn makes(v: &Versions) {
+positional fn makes(v: &Versions) {
   notes(&v)
   while v.done < v.all.count bound greatest(u32) {
     let from = v.done
@@ -519,31 +518,6 @@ positional fn first_worker(v: &Versions) -> u64 {
   t.o.others = v.o.others
   t.o.renew()
   return at
-}
-
-// Puts the table that the worker at [at] has under [made] into the program, and returns its name there.
-positional fn hands_table(v: &Versions, at: u64, made: u32) -> u32 {
-  if made == 0 { return 0 }
-  tables(&v)
-  let t = &worker(at)[0]
-  return v.o.symbol(Pir.text(of = &t.o.m, symbol = made))
-}
-
-/// The name of the table with the bytes of the run [run], which the program has from here on.
-export positional fn text_table(v: &Versions, run: u32) -> u32 {
-  let at = first_worker(&v)
-  if at == 0 { return 0 }
-  let t = &worker(at)[0]
-  return hands_table(&v, at, ConstantTables.text_table(&t.tables, &t.o, run))
-}
-
-/// The same for the table of the constant [row] of the module [home]: all of it for a [column] of 0, or else one of the
-/// numbers of each of its elements.
-export positional fn table(v: &Versions, home: u32, row: u32, column: u32) -> u32 {
-  let at = first_worker(&v)
-  if at == 0 { return 0 }
-  let t = &worker(at)[0]
-  return hands_table(&v, at, ConstantTables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
 }
 
 /// The pieces of a value of [type] in the order in which a function that is made hands them over

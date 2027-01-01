@@ -36,17 +36,17 @@ import Verifier
 const nowhere: u32 = Pir.nowhere
 
 /// The bytes of an input of a fragment and of an output of a vertex.
-export const slot: u32 = 16
+const slot: u32 = 16
 /// The bytes of the result of a fragment.
-export const result: u32 = 32
+const result: u32 = 32
 /// Where the address of the `shown` words lies in the frame, and that of the words of the kernels.
-export const shown_at: u32 = 24
-export const work_at: u32 = 32
+const shown_at: u32 = 24
+const work_at: u32 = 32
 // In the result of a fragment: the depth, and whether the pixel is kept.
 const depth_at: u32 = 16
 const kept_at: u32 = 20
 /// The most outputs that a vertex has beside its position.
-export const most_outputs: u32 = 8
+const most_outputs: u32 = 8
 /// The module of the library whose functions stand for the `shade` steps, and those of them that a stage can call:
 /// whoever joins the code of a stage has these there.
 export const library: [u8] = "Float32"

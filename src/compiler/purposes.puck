@@ -16,15 +16,14 @@ export enum Purpose: u32 {
   linking = 9    /// What the linker places, and the image.
   making = 10    /// The rest of making a program.
   realms = 11    /// What a world or a node declares.
-  merged = 12    /// Modules that are put together.
-  command = 13   /// What a command holds from its start to its end, among it the texts that it read.
-  running = 14   /// What runs the tests.
-  lines = 15     /// What decides the lines with `=>` and the rules.
-  finished = 16  /// The bodies that the passes are done with.
+  command = 12   /// What a command holds from its start to its end, among it the texts that it read.
+  running = 13   /// What runs the tests.
+  lines = 14     /// What decides the lines with `=>` and the rules.
+  finished = 15  /// The bodies that the passes are done with.
 }
 
 /// One more than the largest number of a [Purpose].
-export const numbers: u32 = 17
+export const numbers: u32 = 16
 
 /// What [purpose] is called in a message.
 export positional fn title(purpose: Purpose) -> [u8] {
@@ -41,7 +40,6 @@ export positional fn title(purpose: Purpose) -> [u8] {
     linking { "the linker's placing and the image" }
     making { "the rest of making a program" }
     realms { "worlds and nodes" }
-    merged { "programs put together" }
     command { "what the command holds, with the texts that it read" }
     running { "what runs the tests" }
     lines { "the lines with `=>` and the rules" }

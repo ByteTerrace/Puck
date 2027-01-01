@@ -38,7 +38,7 @@ const nowhere: u32 = Pir.nowhere
 /// The time in picoseconds that a loop takes on one core before helpers that look out are worth it, and that of one
 /// range.
 export const least: u64 = 15000000
-export const range: u64 = 5000000
+const range: u64 = 5000000
 // The most ranges of a loop. Claiming one takes a core some 100 ns. A range has the turns of the loop's bound through
 // this number at least, and a bound is often far above the turns that come: with 64 a loop that allows 16,384 turns
 // and has 200 got ranges of 256 and was never split. With 1024 its ranges have 16, and its world takes half the time

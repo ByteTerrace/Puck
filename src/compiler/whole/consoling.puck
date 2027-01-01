@@ -60,7 +60,7 @@ export struct Told {
 }
 
 /// Where the store [root] keeps its objects.
-export positional fn objects_of(r: &Supplies.Supply, root: [u8]) -> [u8] { return r.joined([root, "/objects"]) }
+positional fn objects_of(r: &Supplies.Supply, root: [u8]) -> [u8] { return r.joined([root, "/objects"]) }
 
 /// Connects to the worlds of the store of [p], if [p] is not connected. Returns nothing, or why it cannot.
 export positional fn reach(m: &Shell.Shell, p: &Place) -> [u8] {

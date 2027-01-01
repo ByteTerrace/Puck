@@ -115,7 +115,7 @@ export positional fn try_run(c: Crew, task: ptr, all: [u64]) {
 }
 
 /// Where the threads of [c] take memory from.
-export positional fn system(c: Crew) -> &[Pages.System] where length(result) == 1 {
+positional fn system(c: Crew) -> &[Pages.System] where length(result) == 1 {
   return view_from_pointer(&[Pages.System], ptr(c.by), 1)
 }
 

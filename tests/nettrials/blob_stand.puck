@@ -20,9 +20,6 @@ import Xml
 /// The account. As with other stand-ins on one machine it is the first part of the path.
 export const account: [u8] = "madeup"
 
-/// The principal that may touch the container `mine` only, as with a condition on its role.
-export const limited: [u8] = "limited@example.com"
-
 /// The container that everybody may read.
 export const open_to_all: [u8] = "open"
 

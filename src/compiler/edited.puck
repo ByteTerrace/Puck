@@ -29,7 +29,7 @@ import Views
 const nowhere: u32 = Pir.nowhere
 
 /// The marks below this one say something else to who gave them than where a step comes from.
-export const below_mark: u32 = 4
+const below_mark: u32 = 4
 
 // The bits of a mark that say the node, above [below_mark]. Those of the unit lie above them.
 const node_bits: u32 = 20
@@ -50,7 +50,7 @@ export positional fn place_of(mark: u32) -> u32x2 {
 example { place_of((5 << 22) | (77 << 2)) == (5, 77) and place_of(3) == (0, 0) }
 
 /// So much of its room a pass keeps from one function to the next.
-export const between: u64 = 1 << 22
+const between: u64 = 1 << 22
 
 /// Where a step stands.
 export struct Place { before: u32 = nowhere after: u32 = nowhere region: u32 = nowhere }
@@ -505,7 +505,7 @@ export positional fn own(c: &Code, region: u32) -> [u32] {
 }
 
 /// The step [at] as [next] first shows it.
-export positional fn shown(c: &Code, at: u32) -> Walk { return Walk(at = at, done = c.step(at).region == 0) }
+positional fn shown(c: &Code, at: u32) -> Walk { return Walk(at = at, done = c.step(at).region == 0) }
 
 /// Goes on from [walk], up to the end of the function.
 export positional fn next(c: &Code, walk: Walk) -> Walk {
@@ -567,7 +567,7 @@ export positional fn now(c: &Code, renaming: Renaming, value: u32) -> u32 {
 }
 
 /// Has the step [at] read what stands for its operands in [renaming].
-export positional fn read_now(c: &Code, renaming: Renaming, at: u32) {
+positional fn read_now(c: &Code, renaming: Renaming, at: u32) {
   let span = c.step(at).operands
   for k in 0..span.count {
     let place = u64(span.at) + k
@@ -977,7 +977,7 @@ export positional fn read(c: &Code, body: &Pir.Body) {
 /// Puts the rows of [body] behind those that are there and returns the region that its steps stand in, which belongs to
 /// the step [owner]. Its values have their names there with [tag] and [number] behind, or for 0 as they are, and then
 /// their bytes begin those of [c].
-export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], number: u32) -> u32 {
+positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], number: u32) -> u32 {
   let values = c.values.count
   let steps = c.steps.count
   let regions = c.regions.count

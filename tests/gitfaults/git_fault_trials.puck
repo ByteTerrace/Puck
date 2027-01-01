@@ -66,10 +66,6 @@ positional fn put(b: &Bench, path: [u8], text: [u8]) {
   let _ = FileSystem.write(at(&b, path), text, .stored, FileSystem.How(), stack(SystemErrors.Failure))
 }
 
-positional fn has(b: &Bench, path: [u8], text: [u8]) -> bool {
-  return (FileSystem.read(at(&b, path), 1024, &b.room, stack(SystemErrors.Failure)) else "") == text
-}
-
 positional fn is_absent(b: &Bench, path: [u8]) -> bool {
   return FileSystem.kind_of(at(&b, path), stack(SystemErrors.Failure)) == .absent
 }

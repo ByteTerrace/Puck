@@ -120,7 +120,7 @@ const handles_most: u64 = 4096
 const not_found: u64 = 0x800000000000000E
 
 /// How many devices are open at a time.
-export const most: u32 = 12
+const most: u32 = 12
 // How many interfaces are remembered that are not for us, so that they are not asked again each second.
 const refused_most: u32 = 64
 // The reports that the ring of a device holds, and the bytes of one: what the launcher's callback writes.
@@ -159,7 +159,7 @@ export enum Did: u8 { key = 0 button = 1 moved = 2 }
 /// of a mouse went [down] or up, or the mouse went by [x] and [y].
 export struct Told { did: Did = .key code: u16 = 0 down: bool = false x: i32 = 0 y: i32 = 0 time: u32 = 0 }
 /// How many of them one [pump] tells. What is more waits for the next one.
-export const told_most: u32 = 128
+const told_most: u32 = 128
 
 /// What this module keeps, in room that begins as zeros.
 export struct State {

@@ -1,0 +1,5 @@
+module Pick
+fn present(x: u32?) -> bool {
+  if let found: u32? = x { return true }  // says T032
+  return false
+}

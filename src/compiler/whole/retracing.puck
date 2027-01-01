@@ -38,7 +38,7 @@ import Worlds
 
 const nowhere: u32 = Pir.nowhere
 /// The address of the first byte of the arena.
-export const base: u64 = 4096
+const base: u64 = 4096
 // The bytes that the states between may take, and the steps of one call.
 const between: u64 = 32 << 20
 const most_steps: u64 = 1000000000
@@ -577,7 +577,7 @@ positional fn place_of(ask: Blueprints.Ask, nth: u32) -> u32 { return wrap(ask.o
 positional fn row_of(answer: Blueprints.Answer, nth: u32) -> u32 { return wrap(answer.offset + answer.stride * nth) }
 
 // What another world shows lies in a port behind the name of that world, the tick there, and a mark.
-export struct Shown { tag: u32 value: u32 }
+struct Shown { tag: u32 value: u32 }
 positional fn port_of(h: &History, port: Blueprints.Port) -> Shown {
   let v = stack(Layouts.Layout)
   let align = if h.layout_of(port.layout, &v) then max(v.align, 1) else 1
@@ -1184,7 +1184,7 @@ positional fn put_used(h: &History, at: u32) {
 }
 
 /// What the place called [name] holds now, or nothing where it has no name that can be asked for.
-export positional fn value_of(h: &History, name: [u8]) -> [u8] {
+positional fn value_of(h: &History, name: [u8]) -> [u8] {
   let found = stack(Located.Found)
   if not Located.find(&h.room, &h.map, name, &found) { return "" }
   let place = stack(Located.Location)

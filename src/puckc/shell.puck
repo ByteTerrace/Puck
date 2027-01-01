@@ -491,7 +491,7 @@ positional fn number_in(path: [u8]) -> u32 {
 
 /// Notes that a command takes the file at [path] from the cache, so that [unused] knows. The time of reading would not
 /// do, as many systems do not keep it.
-export positional fn mark(path: [u8]) {
+positional fn mark(path: [u8]) {
   if (unused(path) else 0) > mark_after { Os.mark(path = ended(path, stack([u8; 1024]))) }
 }
 

@@ -27,7 +27,7 @@ export struct Node {
 }
 
 /// What the store in [root] says of its console, or `false` if it has none that is open.
-export positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
+positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
   let text = m.read(m.room.joined([root, Consoles.notice_name])) else { return false }
   return Consoles.read_notice(text, &to)
 }

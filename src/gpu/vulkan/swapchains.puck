@@ -11,7 +11,7 @@ import Pacer
 import Vk
 
 /// Sentinel slot index indicating no swapchain.
-export const none: u32 = greatest(u32)
+const none: u32 = greatest(u32)
 const most_images: u32 = 8
 // The width of a surface that takes the extent of the swapchain, and the extent that it gets then.
 const own_extent: u32 = greatest(u32)

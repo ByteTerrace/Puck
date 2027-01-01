@@ -32,10 +32,10 @@ export struct Rows {
 }
 
 /// Where a value is needed first, and which region holds all of its uses.
-export struct Need { region: u32 = nowhere first: u32 = nowhere inner: u32 = 0 }
+struct Need { region: u32 = nowhere first: u32 = nowhere inner: u32 = 0 }
 
 /// What is found out before anything is written.
-export struct Pour {
+struct Pour {
   is_live: &[bool]             /// Of each node.
   nth: &[u32]                  /// Of each that an item or a region gives, which one of them it is.
   work: Lists.List(u32)
