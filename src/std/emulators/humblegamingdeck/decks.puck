@@ -151,8 +151,8 @@ export positional fn reset(deck: &Deck) {
 }
 
 /// Turns what was heard since the last call into so many samples as [to] has room for, however long that was. With
-/// `deck.tones.is_on` as it is at first nothing is heard, and that is a little faster.
-export positional fn hear(deck: &Deck, to: &[i16]) { deck.tones.take(deck.machine.now, &to) }
+/// `deck.tones.is_on` as it is at first nothing is heard. Returns false with silence if the changes did not fit.
+export positional fn hear(deck: &Deck, to: &[i16]) -> bool { return deck.tones.take(deck.machine.now, &to) }
 
 /// The memory that a battery keeps, or nothing. These bytes are what other machines have in a file `.sav`, and to put
 /// some back before the game looks for them is to have its saves again.

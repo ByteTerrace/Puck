@@ -43,7 +43,7 @@ if let why = Decks.insert(&deck, cartridge, DeckMachines.PowerOn()) { return }
 Decks.press(&deck, 0, .a | .right)                          // what the first player holds from now on
 Decks.run_tick(&deck, cartridge, rate)                      // the world's ticks per second
 let color = DeckColors.colors[deck.picture[y * Decks.wide + x] & 511]
-Decks.hear(&deck, &samples)                                 // as many samples as there is room for, if `deck.tones.is_on`
+if not Decks.hear(&deck, &samples) { return }               // the interval overflowed
 let save = Decks.kept(&deck)                                // the memory that the battery keeps
 ```
 
@@ -59,7 +59,8 @@ With `deck.tones.is_on = true`, call `Decks.hear` once each tick. At 60 Hz its 8
 Each call takes the processor cycles completed since the last one. A cycle still under way belongs to the next call,
 and a change of level that rings into the next tick carries over too. At 120 Hz give it 400 samples. Where the rate
 does not divide 48,000, choose a whole buffer size and the host resamples. Below 55 Hz, run and hear in shorter pieces
-so the 32,768 places for changes cannot fill, for example twice at 100 Hz for one tick at 50 Hz.
+so the 32,768 places for changes cannot fill, for example twice at 100 Hz for one tick at 50 Hz. If a change does
+not fit, `hear` returns false and fills the buffer with silence. The next interval starts at the last known level.
 
 A `Deck` holds no address. So `copy = deck` is a save of the whole machine at any tick, and as many decks as you like run
 beside each other. It does the same on every system, down to the last bit, and there is no float in it. For many small

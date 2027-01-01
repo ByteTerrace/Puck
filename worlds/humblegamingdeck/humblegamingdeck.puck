@@ -193,9 +193,12 @@ tick {
     }
   }
   if even { Decks.run_picture(&deck, cartridge) } else { Decks.run_tick(&deck, cartridge, rate) }
-  for i in 0..DeckPictures.pixels { picture[i] = DeckColors.colors[deck.picture[i] & 511] }
   let samples = stack([i16; heard])
-  if deck.is_on { Decks.hear(&deck, &samples) }
+  if deck.is_on and not Decks.hear(&deck, &samples) {
+    Views.fill(to = &deck.picture, value = paper)
+    write(&deck.picture, 6, "Sound buffer full.")
+  }
+  for i in 0..DeckPictures.pixels { picture[i] = DeckColors.colors[deck.picture[i] & 511] }
   for i in 0..heard { sound[i] = (samples[i], samples[i]) }
   let own_kept = Decks.kept(&deck)
   for i in 0..Decks.kept_most { kept[i] = own_kept[i] else 0 }

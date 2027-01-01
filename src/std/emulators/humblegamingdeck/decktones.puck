@@ -5,6 +5,7 @@
 /// that high tones do not come back as false low ones.
 module DeckTones
 import Angles
+import Views
 
 /// The mix with all channels at their loudest.
 export const loudest: u32 = 30000
@@ -22,6 +23,7 @@ export struct Tones {
   begun: u64 = 0                 // the cycle of the processor from which the changes count
   level: u32 in 0..=2 * loudest = 0               // the mix as it was last noted
   count: u32 in 0..=most_changes = 0
+  overflowed: bool = false       /// More changes arrived than this interval could hold.
   changes: [Change; most_changes]
   before: u32 in 0..=2 * loudest = 0              // The mix as the last samples had it,
   tail: [i32; reach]             // what is still to come of its last changes,
@@ -69,10 +71,29 @@ export positional fn mix_others(
 export positional fn change(t: &Tones, cycle: u64, level: u32 in 0..=2 * loudest) {
   if level == t.level { return }
   t.level = level
-  // Where nobody takes any for long, only the last one stays right.
-  let nth = min(t.count, most_changes - 1)
-  t.changes[nth] = Change(at = u32(min(sat(cycle - t.begun), 0xFFFFFFFF)), level = level)
-  t.count = nth + 1
+  if t.count == most_changes or cycle < t.begun or cycle - t.begun > greatest(u32) {
+    t.overflowed = true
+    return
+  }
+  t.changes[t.count] = Change(at = u32(cycle - t.begun), level = level)
+  t.count += 1
+}
+
+example {
+  let t = stack(Tones(is_on = true, count = most_changes - 1))
+  t.change(20, 1000)
+  t.change(21, 1000)
+  t.count == most_changes and not t.overflowed
+  t.change(22, 2000)
+  t.overflowed and t.changes[most_changes - 1].level == 1000
+  let out = stack([i16; 2])
+  out[0] = 1
+  not t.take(23 * ticks, &out)
+  out[0] == 0 and out[1] == 0
+  t.is_on and not t.overflowed and t.count == 0 and t.begun == 23 and t.before == 2000
+  t.change(23, 500)
+  t.take(24 * ticks, &out)
+  t.before == 500
 }
 
 // ---- The shape of a change
@@ -119,8 +140,14 @@ positional fn wave(part: i64 in -5000000..=5000000, turn: i64 in 1..=6400) -> i6
 // ---- The samples
 
 /// Turns what was noted up to the tick [now] into as many samples as [to] has room for, each up to 32,767 to both
-/// sides, and begins to note anew.
-export positional fn take(t: &Tones, now: u64, to: &[i16]) {
+/// sides, and begins to note anew. If the interval overflowed, returns false and gives silence. The next interval
+/// starts at the last known level, without a step from zero.
+export positional fn take(t: &Tones, now: u64, to: &[i16]) -> bool {
+  if t.overflowed {
+    Views.fill(to = &to, value = 0)
+    t = Tones(is_on = t.is_on, level = t.level, before = t.level, begun = now / ticks)
+    return false
+  }
   let cycles = max(sat(now / ticks - t.begun), 1)
   let count = min(length(to), 1 << 31)
   // The samples in a cycle, times 2^32.
@@ -162,6 +189,7 @@ export positional fn take(t: &Tones, now: u64, to: &[i16]) {
   for i in 0..reach { t.tail[i] = row[i] }
   t.count = 0
   t.begun = now / ticks
+  return true
 }
 
 const ticks: u64 = 12

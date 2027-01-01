@@ -396,8 +396,11 @@ positional fn agree(
     }
     plain.tones.is_on = true
     fast.tones.is_on = true
-    plain.tones.take(plain.deck.now, &stack([i16; 800]))
-    fast.tones.take(plain.deck.now, &stack([i16; 800]))
+    if not plain.tones.take(plain.deck.now, &stack([i16; 800]))
+        or not fast.tones.take(fast.deck.now, &stack([i16; 800])) {
+      Console.write_error("sound buffer overflow\n")
+      return false
+    }
     plain.keep(&kept)
     plain.step(ticks)
     fast.run(ticks)
@@ -599,7 +602,10 @@ positional fn speed(p: &Program.Program, words: [Environment.Argument], is_heard
       if i == pictures { began = Time.timer() }
       stand.deck.press(0, if i % 120 < 8 then .start else if i % 120 < 60 then .right | .a else .left | .b)
       stand.run(Stands.picture_ticks)
-      if is_heard { stand.tones.take(stand.deck.now, &samples) }
+      if is_heard and not stand.tones.take(stand.deck.now, &samples) {
+        Console.write_error("sound buffer overflow\n")
+        return false
+      }
     }
     let took = Time.timer().nanoseconds - began.nanoseconds else 1
     var hash: u64 = 0xCBF29CE484222325
@@ -628,7 +634,7 @@ positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
   for i in 0..min(ticks, 100000) {
     stand.deck.press(0, if i % 120 < 8 then .start else .none)
     stand.run(Decks.ticks_for(&clock, rate))
-    stand.tones.take(stand.deck.now, &samples)
+    if not stand.tones.take(stand.deck.now, &samples) { Console.write_error("sound buffer overflow\n") return false }
     unsafe { Console.write(view_from_pointer([u8], address(samples), heard * size(i16))) }
   }
   return true

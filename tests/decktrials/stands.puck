@@ -146,6 +146,7 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
   }
   if a.picture != b.picture { return "the picture" }
   if a.memory != b.memory { return "the memory of the board" }
+  if a.tones.overflowed or b.tones.overflowed { return "sound buffer overflow" }
   if a.tones.count != b.tones.count or a.tones.level != b.tones.level { return "what is heard" }
   for i in 0..a.tones.count { if a.tones.changes[i] != b.tones.changes[i] { return "what is heard" } }
   return ""
