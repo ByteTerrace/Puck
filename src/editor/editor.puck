@@ -2084,7 +2084,8 @@ positional fn sheet_of(model: Model) -> Sheet {
   let rows = model.desk.documents[n].folds.rows(lines)
   var numbers: u32 = 3
   for most in stack([u32(1000), 10000]) { if lines >= most { numbers += 1 } }
-  let marks: u32 = if model.desk.block_count > 0 then 3 else 1
+  // The server sends the test buttons later. Keep the text under the pointer when they arrive.
+  let marks: u32 = 3
   return Sheet(
     n = n,
     marks = marks,
@@ -2096,6 +2097,14 @@ positional fn sheet_of(model: Model) -> Sheet {
     end = min(sat(sat(model.top + model.lines) + model.lines / 2 + 2), rows),
     wide = widest(model, n),
   )
+}
+
+example {
+  let model = stack(Model)
+  let before = sheet_of(model)
+  model.desk.block_count = 1
+  let after = sheet_of(model)
+  before.gutter == after.gutter and before.marks == after.marks
 }
 
 export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
