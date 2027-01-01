@@ -55,7 +55,6 @@ export struct Work {
   exits: &[Behind]     // By the first result of a branch the way that leaves the loop around it ([plan_exits]).
   later: Lists.List(Later)  // The ways out of the loop that is being written, which stand behind it.
   calls: &[u32]        // By step how many calls stand in front of it,
-  stores: &[u32]       // how many writes,
   loops: &[u32]        // how many loops,
   timed: &[u32]        // and how many steps that take time.
 }
@@ -127,21 +126,17 @@ positional fn survey(w: &Work) {
   w.form = s.room.zeros(length(body.values))
   w.buffer = s.room.zeros(length(body.values))
   w.calls = s.room.zeros(length(body.steps) + 1)
-  w.stores = s.room.zeros(length(body.steps) + 1)
   w.loops = s.room.zeros(length(body.steps) + 1)
   w.timed = s.room.zeros(length(body.steps) + 1)
   if s.room.short { return }
   var calls: u32 = 0
-  var stores: u32 = 0
   var loops: u32 = 0
   var timed: u32 = 0
   for at in 0..length(body.steps) {
     let step = body.steps[at] else { break }
     if step.op == .call or step.op == .call_pointer { calls = sat(calls + 1) }
-    if step.op == .store { stores = sat(stores + 1) }
     if step.op == .loop { loops = sat(loops + 1) }
     w.calls[at + 1] = calls else { break }
-    w.stores[at + 1] = stores else { break }
     w.loops[at + 1] = loops else { break }
     if Scouting.takes_time(step.op) { timed = sat(timed + 1) }
     w.timed[at + 1] = timed else { break }
@@ -1286,11 +1281,10 @@ positional fn traps(w: &Work, number: u32) -> bool {
   return false
 }
 
-// In a loop a way that calls is taken for the rare one where the other way calls nobody and all that this one writes is
-// written behind the call too: what a list does where it has room, beside what it does to get some first. That both
-// come to the same says that the call only got what was missing. Of `if p(x) { f(x) } else { n += 1 }` nothing says
-// that `f` is rare, so it stays where it is. A way with a loop of its own is one that does the work, and behind the
-// body its loop would get what registers are left.
+// In a loop a way that seldom runs is laid out of the lines that a turn walks: one that ends the loop ([plan_exits])
+// behind that loop, and one that the passes marked ([Pir.seldom_of], which [Scouting] decides) behind the body of the
+// function. A way with a loop of its own is one that does the work, and behind the body its loop would get what
+// registers are left.
 //
 // That is a guess, and a wrong one costs two jumps in a turn. A right one leaves the call and what it needs out of the
 // lines that a turn walks, and out of what the registers are chosen by.
@@ -1314,69 +1308,9 @@ positional fn behind(w: &Work, step: Pir.Step) -> Behind {
   if out != .neither and w.in_region(w.loops, if out == .first then step.region else step.other) == 0 {
     return out
   }
-  if w.is_rare(step.other, step.region) { return .other }
-  if w.is_rare(step.region, step.other) { return .first }
-  return .neither
-}
-
-// How many writes the usual way may have. An element of a struct and the count of a list are some, and each is looked
-// for among all steps of the other way.
-const most_writes: u32 = 8
-
-// How many calls the rare way may have: a list asks for twice its room, and then for just enough. More are work that a
-// program does, as where balls meet each other and not a wall, which can be any turn's.
-const most_asked: u32 = 2
-
-// The step in [within] that makes [value].
-positional fn made_in(body: &Pir.Body, within: Pir.Region, value: u32) -> Pir.Step? {
-  return first(for it in (body.steps[within.first..within.end] else []) where it.results.count == 1
-      and it.results.at == value)
-}
-
-// Whether [place] and [moved], which are worked out in [own] and [other], are elements of the same number and size.
-positional fn is_element(body: &Pir.Body, own: Pir.Region, place: u32, other: Pir.Region, moved: u32) -> bool {
-  let one = made_in(&body, own, place) else { return false }
-  let two = made_in(&body, other, moved) else { return false }
-  return one.op == .index
-      and two.op == .index
-      and one.number == two.number
-      and unproved(&body, own, body.reads(one)[1] else 0) == unproved(&body, other, body.reads(two)[1] else 0)
-}
-
-// The value that [value] is, where a step in [within] only says more of it.
-positional fn unproved(body: &Pir.Body, within: Pir.Region, value: u32) -> u32 {
-  let step = made_in(&body, within, value) else { return value }
-  return (if step.op == .prove then body.reads(step)[0] else value) else value
-}
-
-positional fn is_rare(w: &Work, calling: u32, usual: u32) -> bool {
-  let writes = w.in_region(w.stores, usual)
-  let calls = w.in_region(w.calls, calling)
-  if calls == 0 or calls > most_asked or w.in_region(w.loops, calling) != 0 { return false }
-  if w.in_region(w.calls, usual) != 0 or writes == 0 or writes > most_writes { return false }
-  let body = &w.s.body
-  let own = body.regions[usual] else { return false }
-  let other = body.regions[calling] else { return false }
-  // At least one goes to the same place, or puts the same value into the element of the same number: where the list is
-  // in registers, nothing else is written, and the call moves the elements. Another may be the same value anywhere.
-  var is_there = false
-  for one in (body.steps[own.first..own.end] else []) {
-    if one.op != .store { continue }
-    var is_same = false
-    for two in (body.steps[other.first..other.end] else []) {
-      if two.op != .store { continue }
-      let place = body.reads(one)[1] else 0
-      let moved = body.reads(two)[1] else 0
-      let is_value = (body.reads(one)[0] else 0) == (body.reads(two)[0] else 0)
-      let is_place = place == moved and one.number == two.number
-      if is_place or (is_value and one.number == two.number and is_element(&body, own, place, other, moved)) {
-        is_there = true
-      }
-      if is_place or is_value { is_same = true }
-    }
-    if not is_same { return false }
-  }
-  return is_there
+  let seldom = Pir.seldom_of(step)
+  if seldom == .region { return .first }
+  return if seldom == .other and step.other != 0 then .other else .neither
 }
 
 positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {

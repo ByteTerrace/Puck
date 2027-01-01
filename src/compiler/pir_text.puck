@@ -801,6 +801,9 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
             else if s.has(" mostly", step.answers == .mostly) then .mostly
             else if s.has(" apart", step.answers == .apart) then .apart
             else .learnt
+        step.number = if s.has(" seldom", step.number == 1) then 1
+            else if s.has(" else-seldom", step.number == 2) then 2
+            else 0
       }
       loop { s.loop_head(&step, own) }
       ways { s.ways(&step) }
