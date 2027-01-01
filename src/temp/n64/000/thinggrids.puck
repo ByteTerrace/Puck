@@ -1,6 +1,6 @@
 /// What of a level comes into being once the player gets near: a grid of squares, four units wide, each with those that
 /// wait in it. The original has this in `level_objects.c`.
-module Grids
+module ThingGrids
 import Cartridges
 import Frames
 import Levels

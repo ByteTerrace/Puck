@@ -63,7 +63,7 @@ positional fn move(a: &Layer, by: i32, each: u32 in 1..=4) {
     for n in 0..4u32 {
       let to = if by < 0 then 3 - n else n
       let is_new = if by < 0 then to == 0 else to == 3
-      let from = if is_new then to else if by < 0 then sat(to - 1) else to + 1
+      let from = if is_new then to else if by < 0 then to - 1 else to + 1
       a.cells[(first + to * each) & 15] = if is_new then unknown else a.cells[(first + from * each) & 15]
     }
   }

@@ -1,0 +1,116 @@
+/// Places that are fixed to somebody and go along: what a missile aims at on something large. The original has them in
+/// `actor_mgr.c`.
+module Anchors
+import Actors
+import Crafts
+import Frames
+import Poses
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+
+const zero = Singles.zero
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const even: Frames.Point = Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one)
+
+/// How [on] stands seen from [of], as a frame that [carried] takes.
+export positional fn bind(of: Poses.Pose, on: Poses.Pose, to: &Frames.Frame) {
+  let m = stack(Frames.Frame)
+  let back = stack(Frames.Frame)
+  Poses.write_frame(of, even, &m)
+  for i in 9..12 { m.m[i] = zero }
+  Frames.inverse(m, &back)
+  Poses.write_frame(
+    Poses.Pose(
+      at = Frames.moved(back, on.at.difference(of.at)),
+      ahead = Frames.moved(back, on.ahead),
+      up = Frames.moved(back, on.up),
+    ),
+    even,
+    &to,
+  )
+}
+/// Where that is now that [of] stands so.
+export positional fn carried(of: Poses.Pose, by: Frames.Frame) -> Poses.Pose {
+  let m = stack(Frames.Frame)
+  let to = stack(Frames.Frame)
+  Poses.write_frame(of, even, &m)
+  Frames.product(m, by, &to)
+  let on = stack(of)
+  on.set_frame(to)
+  return on
+}
+
+/// Fixes a place to an actor, [by] away from where it is, or from one of its mounts. It gives the number of the place.
+export positional fn fix(
+  s: &Stages.Stage,
+  on: u32 in 0..most,
+  mount: u32 in 0..Crafts.mounts_most?,
+  by: Frames.Point,
+) -> u16 {
+  let slot = begin(&s, on, mount, by) else { return nothing }
+  update(&s, slot)
+  return s.pool.actors[slot].id
+}
+/// The same for a place that is where [at] says now.
+export positional fn fix_at(s: &Stages.Stage, on: u32 in 0..most, at: Poses.Pose) -> u16 {
+  let slot = begin(&s, on, none, nowhere) else { return nothing }
+  s.anchors[slot].is_bound = true
+  bind(s.pool.actors[on].on, at, &s.anchors[slot].onto)
+  update(&s, slot)
+  return s.pool.actors[slot].id
+}
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+positional fn begin(
+  s: &Stages.Stage,
+  on: u32 in 0..most,
+  mount: u32 in 0..Crafts.mounts_most?,
+  by: Frames.Point,
+) -> u32 in 0..most? {
+  let first = wrap(u8(s.pool.actors[on].first + 1))
+  let slot = Stages.make(&s, .fixed, .small, first) else { return none }
+  s.pool.actors[slot].has_pose = true
+  s.pool.actors[slot].on = s.pool.actors[on].on
+  Stages.join(&s, slot, .fixed_to_others)
+  let k = &s.anchors[slot]
+  k.who = s.pool.actors[on].id
+  k.mount = mount
+  k.by = by
+  k.is_bound = false
+  Stages.follow(&s, slot, s.pool.actors[on].id)
+  return slot
+}
+
+/// Moves one with whom it is fixed to. It goes with that one.
+export positional fn update(s: &Stages.Stage, slot: u32 in 0..most) {
+  let a = &s.anchors[slot]
+  let id = Stages.followed(s, slot)
+  let of = Stages.slot_of(s, id) else {
+    Stages.destroy(&s, s.pool.actors[slot].id)
+    return
+  }
+  if id != a.who {
+    Stages.destroy(&s, s.pool.actors[slot].id)
+    return
+  }
+  if a.is_bound {
+    s.pool.actors[slot].on = carried(s.pool.actors[of].on, a.onto)
+  } else if let mount = a.mount {
+    let on = stack(Stages.mounted(s, of, mount))
+    // The original takes the ways of the mount for the three sides.
+    on.at = Frames.Point(
+      x = on.at.x.plus(on.ahead.x.times(a.by.x)),
+      y = on.at.y.plus(on.ahead.y.times(a.by.y)),
+      z = on.at.z.plus(on.ahead.z.times(a.by.z)),
+    )
+    s.pool.actors[slot].on = on
+  } else {
+    let m = stack(Frames.Frame)
+    let on = s.pool.actors[of].on
+    Poses.write_frame(on, even, &m)
+    s.pool.actors[slot].on = Poses.Pose(at = Frames.moved(m, a.by), ahead = on.ahead, up = on.up)
+  }
+  s.pool.actors[slot].way = s.pool.actors[of].way
+}

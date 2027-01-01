@@ -1,8 +1,8 @@
 /// The guns of the player's crafts: what they aim at by themselves, when which of them fires, and how those that turn
 /// do. The original has this in the file of each craft.
 module Guns
+import CraftFlights
 import Doubles
-import Flights
 import Frames
 import Helms
 import Poses
@@ -131,7 +131,7 @@ struct Kind without == {
   leans_inside: Singles.Single = zero       // and with the camera in the cockpit.
 }
 
-const kinds: [Kind; Flights.Make] = [
+const kinds: [Kind; CraftFlights.Make] = [
   xwing = Kind(pause = n0_1, long_pause = n0_5, modes = 3, far = n9, least = n0_992, leans = n0_4, leans_inside = n0_8),
   ywing = Kind(pause = n0_25, long_pause = n0_5, far = n11, least = n0_965, lead = n10),
   awing = Kind(pause = n0_1, long_pause = n0_4, far = n10, least = n0_9659258, lead = n15, speed = n15),
@@ -194,7 +194,7 @@ export struct Volley without == { shots: [Shot; 4] count: u32 in 0..=4 = 0 }
 export flags Triggers: u8 { none = 0 fires = 0x1 changes = 0x2 }
 
 /// Moves a place on the craft to where the one who sits in it sees it.
-export positional fn seated(on: &Poses.Pose, by: Frames.Point, f: Flights.Flyer) {
+export positional fn seated(on: &Poses.Pose, by: Frames.Point, f: CraftFlights.Flyer) {
   let aside = Frames.cross(f.on.up, f.on.ahead)
   on.at = on.at.sum(aside.scaled(by.x).sum(f.on.up.scaled(by.y)).sum(f.on.ahead.scaled(by.z)))
 }
@@ -213,7 +213,7 @@ positional fn lean(on: &Poses.Pose, to: Frames.Point, part: Singles.Single) {
 
 positional fn fire(
   g: Guns,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   kit: Kit,
   gun: u32 in 0..4,
   spin: Singles.Single,
@@ -255,7 +255,7 @@ positional fn fire(
 }
 
 // Fires as many guns as the way to fire asks for.
-positional fn fire_all(g: &Guns, f: Flights.Flyer, kit: Kit, is_inside: bool, to: &Volley) {
+positional fn fire_all(g: &Guns, f: CraftFlights.Flyer, kit: Kit, is_inside: bool, to: &Volley) {
   let has = kinds[f.traits.make]
   let first = g.gun
   match f.traits.make {
@@ -314,8 +314,8 @@ positional fn cool(g: &Guns, time: Singles.Single) {
   g.heat = g.heat.minus(time.times(n20))
   if g.heat.less(zero) { g.heat = zero }
 }
-positional fn fire_hot(g: &Guns, f: Flights.Flyer, kit: Kit, is_inside: bool, time: Singles.Single, to: &Volley) {
-  let has = kinds[Flights.Make.vwing]
+positional fn fire_hot(g: &Guns, f: CraftFlights.Flyer, kit: Kit, is_inside: bool, time: Singles.Single, to: &Volley) {
+  let has = kinds[CraftFlights.Make.vwing]
   if g.is_hot and not g.heat.less(n30) {
     cool(&g, time)
     g.waits = true
@@ -351,7 +351,7 @@ positional fn moved_to(x: Singles.Single, to: Singles.Single, step: Singles.Sing
 // The sight of an A-wing: its guns go up and down together, and each knows how far aside the target is.
 positional fn follow_with_guns(
   g: &Guns,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   kit: Kit,
   at: Frames.Point,
   is_seen: bool,
@@ -390,7 +390,7 @@ positional fn follow_with_guns(
 // The turret of a Y-wing.
 positional fn follow_with_turret(
   g: &Guns,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   kit: Kit,
   at: Frames.Point,
   is_seen: bool,
@@ -435,8 +435,8 @@ positional fn turned_to(x: Singles.Single, to: Singles.Single, time: Singles.Sin
 }
 
 // The two turrets of a Millennium Falcon, one for each half of the sky.
-positional fn follow_with_both(g: &Guns, f: Flights.Flyer, kit: Kit, marks: [Mark], time: Singles.Single) {
-  let has = kinds[Flights.Make.falcon]
+positional fn follow_with_both(g: &Guns, f: CraftFlights.Flyer, kit: Kit, marks: [Mark], time: Singles.Single) {
+  let has = kinds[CraftFlights.Make.falcon]
   for i in 0..2 {
     let t = &g.turrets[i]
     let at = stack(Frames.Point)
@@ -469,7 +469,7 @@ positional fn follow_with_both(g: &Guns, f: Flights.Flyer, kit: Kit, marks: [Mar
 /// next tick. False if time stands still for its second weapon, which it does for a V-wing between two shots.
 export positional fn update(
   g: &Guns,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   h: Helms.Helm,
   kit: Kit,
   pressed: Triggers,

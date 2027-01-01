@@ -102,6 +102,12 @@ export enum Kind: u8 {
   power = 47
   yacht = 48
   giant = 49
+  strider = 50
+  shard = 51                                // A piece that a spray throws about,
+  gun = 52                                  // and what hangs on a World Devastator: its guns,
+  dynamo = 53                               // what its shields come from,
+  vortex = 54
+  panel = 55                                // and the shields.
 }
 
 /// How large the original keeps what belongs to one. Nothing depends on that but the marks that one can compare.
@@ -113,6 +119,7 @@ export flags Marks: u16 {
   ends = 0x8                                // It is to go once nobody is busy with it.
   dead = 0x10                               // It no longer counts among what stands.
   counts = 0x20
+  walks = 0xC0                              // It is the player on foot. Nobody asks for it.
   hidden = 0x100                            // Nothing aims at it.
   second_third = 0x200                      // Of a laser: in which tick it looks ahead.
   last_third = 0x400

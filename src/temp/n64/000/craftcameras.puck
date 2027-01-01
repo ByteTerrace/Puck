@@ -1,8 +1,8 @@
 /// The cameras of a flight: behind the craft at two distances, beside it, in the cockpit, one that stays where it is,
 /// and those that look on when it falls. Going from one to another takes a while, and that is a camera too.
-module Cameras
+module CraftCameras
+import CraftFlights
 import Doubles
-import Flights
 import Frames
 import Grounds
 import Hulls
@@ -30,7 +30,10 @@ const n5: Singles.Single = Singles.of("5")
 const n0_75: Singles.Single = Singles.of("0.75")
 const n0_046875: Singles.Single = Singles.of("0.046875")
 const n0_25: Singles.Single = Singles.of("0.25")
+const less7_5: Singles.Single = Singles.of("-7.5")
+const n3_5: Singles.Single = Singles.of("3.5")
 const n64: Singles.Single = Singles.of("64")
+const n6: Singles.Single = Singles.of("6")
 const n6_4: Singles.Single = Singles.of("6.4")
 const long_10: Doubles.Double = Doubles.of("10")
 const long_0_25: Doubles.Double = Doubles.of("0.25")
@@ -38,7 +41,6 @@ const n0_17777778: Singles.Single = Singles.of("0.17777778")
 const n1_0666667: Singles.Single = Singles.of("1.0666667")
 const n0_7111111: Singles.Single = Singles.of("0.7111111")
 const less0_125: Singles.Single = Singles.of("-0.125")
-const n6: Singles.Single = Singles.of("6")
 const n0_625: Singles.Single = Singles.of("0.625")
 const n21_333334: Singles.Single = Singles.of("21.333334")
 const less0_375: Singles.Single = Singles.of("-0.375")
@@ -77,7 +79,7 @@ export flags State: u16 {
 }
 
 /// Whose frame a camera hangs on or looks at.
-export enum Frame: u8 { nothing = 0 home = 1 craft = 2 }
+export enum Frame: u8 { nothing = 0 home = 1 craft = 2 prey = 3 tow = 4 }
 
 export struct Camera without == {
   state: State
@@ -123,15 +125,18 @@ const own: u32 = 6
 const changer: u32 = 6
 const onlooker: u32 = 7
 const outside: u32 = 5
+const tower: u32 = 9
 
 /// Whatever is watched, and how the player wants it.
 export struct Watched without == {
   frame: Frames.Frame                       // The craft,
+  prey: Frames.Frame                        // whoever it has on its cable, and a place beyond the craft for that.
+  tow: Frames.Frame
   angles: Frames.Point
-  make: Flights.Make = .xwing
-  state: Flights.State
+  make: CraftFlights.Make = .xwing
+  state: CraftFlights.State
   is_dying: bool                            // The game waits until it is over.
-  stick: Flights.Stick
+  stick: CraftFlights.Stick
   is_level: bool                            // The camera never leans.
   looks_back: bool                          // In the cockpit a look also goes back when the stick is let go.
   looks_down: bool                          // At the sight for bombs of a Y-wing.
@@ -154,6 +159,7 @@ export struct Cameras without == {
   view: View
   limits: Limits
   is_over: bool                             // A camera with [State.leaves] has shown all of it.
+  cuts: u32 = 0                             // How often it has jumped, and whoever hears through it along with it.
   hides_view: bool                          // The one that stays was picked, so nothing is drawn over the picture.
 }
 
@@ -182,7 +188,12 @@ positional fn up_of(m: Frames.Frame) -> Frames.Point { return Frames.Point(x = m
 positional fn is_nowhere(p: Frames.Point) -> bool { return p.x.same(zero) and p.y.same(zero) and p.z.same(zero) }
 
 positional fn frame_of(f: Frame, w: Watched, to: &Frames.Frame) {
-  if f == .craft { to.m = w.frame.m } else { Frames.set_scale(&to, one, one, one) }
+  match f {
+    craft { to.m = w.frame.m }
+    prey { to.m = w.prey.m }
+    tow { to.m = w.tow.m }
+    nothing, home { Frames.set_scale(&to, one, one, one) }
+  }
 }
 positional fn turn_to(m: &Frames.Frame, angles: Frames.Point) {
   let at = place_of(m)
@@ -340,6 +351,7 @@ positional fn go(c: &Cameras, i: u32 in 0..10, w: Watched, m: Grounds.Map, time:
         let from = place_of(c.all[it.from].frame)
         let to = place_of(c.all[it.to].frame)
         place(&it, Frames.reached(from, part_of(it), to.difference(from)))
+        if c.now == i { wrap(c.cuts += 1) }
       }
     }
   }
@@ -367,6 +379,7 @@ positional fn go(c: &Cameras, i: u32 in 0..10, w: Watched, m: Grounds.Map, time:
     if not is_nowhere(way) and way.length_of().at_least(n8_75) {
       it.frame.m = on.m
       it.at = place_of(on)
+      wrap(c.cuts += 1)
     }
   }
   stay_above(&c, i, w, m)
@@ -553,7 +566,15 @@ positional fn look_around(c: &Cameras, w: Watched, time: Singles.Single) {
 }
 
 // Gets away from what stands between it and the craft, if that stays there for half a second.
-positional fn seek(c: &Cameras, w: Watched, m: Grounds.Map, bodies: &[Hulls.Body], which: [u8], time: Singles.Single) {
+positional fn seek(
+  c: &Cameras,
+  w: Watched,
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
+  which: [u8],
+  time: Singles.Single,
+) {
   let i = c.now
   let it = &c.all[i]
   if w.is_space or it.looks_at == .nothing { return }
@@ -567,6 +588,7 @@ positional fn seek(c: &Cameras, w: Watched, m: Grounds.Map, bodies: &[Hulls.Body
     if it.hidden_for.above(half) {
       place(&it, ground.at)
       stay_above(&c, i, w, m)
+      wrap(c.cuts += 1)
       it.hidden_for = zero
     }
     return
@@ -574,13 +596,14 @@ positional fn seek(c: &Cameras, w: Watched, m: Grounds.Map, bodies: &[Hulls.Body
   let hit = stack(Hulls.Hit)
   for n in which {
     if n >= length(bodies) { break }
-    Hulls.keep_ball(&bodies[n])
+    Hulls.keep_ball(&bodies[n], &balls)
     if not Hulls.meets(bodies[n], to, way, &hit) { continue }
     it.hidden_for = it.hidden_for.plus(time)
     if it.hidden_for.above(half) {
       it.at.y = it.at.y.minus(time)
       it.frame.m[10] = it.at.y
       stay_above(&c, i, w, m)
+      wrap(c.cuts += 1)
     }
     return
   }
@@ -594,6 +617,7 @@ export positional fn update(
   w: Watched,
   m: Grounds.Map,
   bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   time: Singles.Single,
 ) {
@@ -614,7 +638,7 @@ export positional fn update(
     look(&c, i, w, time)
   }
   look_around(&c, w, time)
-  if c.all[c.now].state & .seeks != .none { seek(&c, w, m, &bodies, which, time) }
+  if c.all[c.now].state & .seeks != .none { seek(&c, w, m, &bodies, &balls, which, time) }
 }
 
 /// Says how far behind the craft the cameras stay, and how fast they get there. [is_calm] is that a Naboo fighter
@@ -683,6 +707,7 @@ positional fn cut_to(c: &Cameras, i: u32 in 0..10, w: Watched, m: Grounds.Map, k
   }
   go(&c, i, w, m, tick)
   look(&c, i, w, tick)
+  wrap(c.cuts += 1)
 }
 positional fn change_to(
   c: &Cameras,
@@ -711,6 +736,7 @@ positional fn change_to(
   c.all[to].speed = c.all[to].first_speed
   c.all[to].most = c.all[to].first_speed
   c.now = changer
+  wrap(c.cuts += 1)
 }
 
 /// A button for the camera.
@@ -740,6 +766,7 @@ export positional fn press(c: &Cameras, w: Watched, m: Grounds.Map, b: Button, f
         cut_to(&c, outside, w, m, false)
         c.hides_view = true
       }
+      wrap(c.cuts += 1)
     }
     next {
       if now.mode == .free { c.hides_view = false }
@@ -835,6 +862,40 @@ export positional fn begin(c: &Cameras, setups: [Setup; 6], w: Watched, m: Groun
   c.now = outside
   look(&c, outside, w, zero)
   change_to(&c, outside, c.chosen, .craft, one, one)
+}
+
+// ---- Somebody on a cable
+
+/// Whether a camera looks at whoever is on the cable.
+export positional fn looks_at_prey(c: Cameras) -> bool { return c.all[tower].state & .on != .none }
+/// Has one follow the craft and look at whoever it has on its cable.
+export positional fn watch_prey(c: &Cameras, w: Watched, m: Grounds.Map) {
+  let it = &c.all[tower]
+  reset(&it, .on | .level | .apart)
+  it.kind = .follows
+  it.mode = .near
+  it.follows = .tow
+  it.looks_at = .prey
+  it.aim = Frames.Point(x = zero, y = less7_5, z = zero)
+  it.aim_first = it.aim
+  it.last_time = zero
+  it.far = half
+  it.most = n3_5
+  it.first_speed = n3_5
+  take_view(&c, tower, c.now)
+  it.angles = Frames.euler_of(it.frame)
+  if c.all[c.now].kind == .changes {
+    cut_to(&c, tower, w, m, true)
+  } else {
+    change_to(&c, c.now, tower, .nothing, one, zero)
+  }
+}
+/// Goes back to the camera that the player has picked.
+export positional fn leave_prey(c: &Cameras, w: Watched, m: Grounds.Map) { cut_to(&c, c.chosen, w, m, true) }
+/// Whoever it looked at is gone, so that it stays where it is.
+export positional fn lose_prey(c: &Cameras) {
+  c.all[tower].kind = .fixed
+  c.all[tower].mode = .free
 }
 
 // ---- The end of a craft

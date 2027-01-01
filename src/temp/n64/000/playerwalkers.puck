@@ -1,0 +1,463 @@
+/// The player in a walker on two legs: it walks as the stick has it, stops with both feet down, turns its head and
+/// fires with it. The original has it in `atst.c`.
+module PlayerWalkers
+import Actors
+import Aims
+import Blasts
+import Bolts
+import CraftCameras
+import Crafts
+import Doubles
+import FlightPaths
+import Frames
+import Gaits
+import Hulls
+import Lenses
+import Pilots
+import Poses
+import Rosters
+import Scraps
+import Shadows
+import Singles
+import Stages
+import Waves
+
+// Numbers that the original writes out.
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_18: Singles.Single = Singles.of("0.18")
+const less0_08: Singles.Single = Singles.of("-0.08")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n6: Singles.Single = Singles.of("6")
+const n225: Singles.Single = Singles.of("225")
+const n100: Singles.Single = Singles.of("100")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n3: Singles.Single = Singles.of("3")
+const n0_01: Singles.Single = Singles.of("0.01")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n20: Singles.Single = Singles.of("20")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_12: Singles.Single = Singles.of("0.12")
+const n80: Singles.Single = Singles.of("80")
+const n8: Singles.Single = Singles.of("8")
+const less3: Singles.Single = Singles.of("-3")
+const less30: Singles.Single = Singles.of("-30")
+const n0_06: Singles.Single = Singles.of("0.06")
+const n5: Singles.Single = Singles.of("5")
+const n0_83: Singles.Single = Singles.of("0.83")
+const n0_36: Singles.Single = Singles.of("0.36")
+const n0_13: Singles.Single = Singles.of("0.13")
+const less2: Singles.Single = Singles.of("-2")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_53: Singles.Single = Singles.of("0.53")
+const n18: Singles.Single = Singles.of("18")
+const n16: Singles.Single = Singles.of("16")
+const n0_0176: Singles.Single = Singles.of("0.0176")
+const n0_16: Singles.Single = Singles.of("0.16")
+const n0_545: Singles.Single = Singles.of("0.545")
+const n0_625: Singles.Single = Singles.of("0.625")
+const n0_59: Singles.Single = Singles.of("0.59")
+const less1: Singles.Single = Singles.of("-1")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n1_25: Singles.Single = Singles.of("1.25")
+const n0_046875: Singles.Single = Singles.of("0.046875")
+const less0_1: Singles.Single = Singles.of("-0.1")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n24: Singles.Single = Singles.of("24")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n4: Singles.Single = Singles.of("4")
+const less0_05: Singles.Single = Singles.of("-0.05")
+const n180: Singles.Single = Singles.of("180")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const ten: Singles.Single = Singles.of("10")
+const radian: Singles.Single = Singles.of("0.017453292")
+const least_stick: Doubles.Double = Doubles.longer(Singles.of("0.1"))
+const least_speed: Doubles.Double = Doubles.longer(Singles.of("0.05"))
+
+export struct Walker without == {
+  on: Poses.Pose                              // Where it stands. The pilot has the same a little later,
+  way: Frames.Point
+  gait: Gaits.Gait
+  speed: Singles.Single                       // and below 0 it walks backward.
+  yaw: Singles.Single                         // Of its head, and where that turns to.
+  pitch: Singles.Single
+  to_yaw: Singles.Single
+  to_pitch: Singles.Single
+  fired: Singles.Single                       // How long ago, up to 1,
+  recoil: Singles.Single                      // and how far the gun is back for it.
+  until_next: Singles.Single
+  is_second: bool = false                     // Its other gun fires next.
+  rests: Singles.Single                       // The stick doesn't count so soon after its head has turned.
+  blocked_ahead: bool = false
+  blocked_behind: bool = false
+  steps_on: bool = false                      // It goes on by itself until both feet are down.
+  heard_first: bool = false                   // Which foot was heard last.
+  heard_second: bool = true
+  health: i32 = 40
+  head: u32 in 0..Crafts.parts_most = 0
+  gun: u32 in 0..Crafts.parts_most = 0
+  piece: u16 = nothing                        // Its head, once that has come off.
+}
+
+/// Has it stand where the pilot begins.
+export positional fn begin(s: &Stages.Stage, p: &Pilots.Pilot, w: &Walker, films: Gaits.Store) {
+  let slot = Stages.slot_of(s, p.id) else { return }
+  let shadow = &p.shadow
+  Shadows.begin(&shadow, Shadows.small_film, n0_18, n0_18)
+  shadow.high = one
+  shadow.lean = zero
+  shadow.ahead = less0_08
+  shadow.most = half
+  let scale = one.over(s.library.models[min(s.pool.actors[slot].model, Rosters.models_most - 1)].radius).times(n0_2)
+  w = Walker(
+    on = p.f.on,
+    way = p.f.way,
+    gait = Gaits.Gait(
+      now = zero,
+      shown = zero,
+      long = one,
+      often = one,
+      heard = zero,
+      step = zero,
+      wait = FlightPaths.Wait(left = zero),
+    ),
+    fired = one,
+    head = Stages.part_of(s, slot, "atst_hed"),
+    gun = Stages.part_of(s, slot, "atst_chn"),
+  )
+  w.speed = n0_1
+  Gaits.begin(&w.gait, films, .scout_walks, zero, half.over(scale), w.speed)
+  Gaits.stand(&w.gait)
+}
+
+// ---- Its guns
+
+positional fn aim(s: Stages.Stage, slot: u32 in 0..most, name: [u8]) -> Poses.Pose {
+  let mount = Stages.mount_of(s, slot, name, 0) else { return s.pool.actors[slot].on }
+  return Stages.mounted(s, slot, mount)
+}
+// The one it aims at: the nearest of those that are almost straight ahead.
+positional fn nearest(s: Stages.Stage, slot: u32 in 0..most, on: Poses.Pose) -> u32 in 0..most? {
+  var best: u32 in 0..most? = none
+  var least = zero
+  var count: u32 = 0
+  let widest = Waves.cosine(n6.times(radian))
+  let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+  var id = Actors.first_of(s.pool, u16(Actors.List.solid), &w)
+  while id != nothing and count < 32 bound most else { } {
+    let now = id
+    id = Actors.next_of(s.pool, &w)
+    let of = Stages.slot_of(s, now) else { continue }
+    if of == slot or not (s.pool.actors[of].has_body or s.pool.actors[of].has_pose) { continue }
+    let by = Stages.middle_of(s, of).difference(on.at)
+    let far2 = Frames.dot(by, by)
+    if not far2.at_most(n225) or not far2.at_least(zero) { continue }
+    let near = Frames.dot(on.ahead, by).over(by.length_of())
+    if not near.at_least(widest) { continue }
+    count += 1
+    let key = one.minus(near).times(n100).plus(far2.root())
+    if best == none or least.above(key) {
+      best = of
+      least = key
+    }
+  }
+  return best
+}
+positional fn fire(s: &Stages.Stage, w: &Walker, slot: u32 in 0..most) {
+  let on = stack(aim(s, slot, if w.is_second then "b" else "a"))
+  w.fired = zero
+  on.at = on.at.difference(on.ahead.scaled(n0_2))
+  if let of = nearest(s, slot, on) {
+    let a = &s.pool.actors[of]
+    Aims.turn_from(
+      &on,
+      Aims.Other(id = a.id, lists = .none, on = a.on, way = a.way, middle = Stages.middle_of(s, of)),
+      ten,
+      n3_5,
+      n0_01,
+    )
+  }
+  let _ = Bolts.fire(
+    &s,
+    Bolts.Order(
+      kind = .walker,
+      owner = s.player,
+      on = on,
+      speed = ten,
+      size = Frames.Point(x = one, y = one, z = n1_5),
+      is_lit = true,
+    ),
+  )
+  Stages.sound_at(&s, w.on.at, w.way, n20, n0_4, 0xC, 0x78, 0x28)
+}
+
+// ---- Its way
+
+positional fn is_blocked(s: &Stages.Stage, w: Walker, slot: u32 in 0..most) -> bool {
+  let ahead = w.on.ahead
+  let is_forward = w.speed.at_least(zero)
+  let x = w.on.at.x.plus(if is_forward then ahead.x else ahead.x.negated())
+  let z = w.on.at.z.plus(if is_forward then ahead.z else ahead.z.negated())
+  if Stages.height(s, x, z).less(n0_8) { return true }
+  let from = Frames.Point(x = w.on.at.x, y = w.on.at.y.minus(n0_12), z = w.on.at.z)
+  var by = ahead.scaled(n0_2)
+  if not is_forward { by = Frames.Point(x = by.x.negated(), y = by.y.negated(), z = by.z.negated()) }
+  let hit = stack(Hulls.Hit)
+  let walk = stack(Actors.Walk(now = 0, next = 0, last = 0))
+  var id = Actors.first_of(s.pool, u16(Actors.List.solid), &walk)
+  while id != nothing bound most else { } {
+    if let of = Stages.slot_of(s, id) {
+      if of != slot and s.pool.actors[of].has_body {
+        Stages.keep(&s, of)
+        if Hulls.meets(s.bodies[of], from, by, &hit) { return true }
+      }
+    }
+    id = Actors.next_of(s.pool, &walk)
+  }
+  return false
+}
+// Stops it where it can't go on.
+positional fn meet(s: &Stages.Stage, w: &Walker, slot: u32 in 0..most) {
+  let goes_ahead = w.speed.above(zero)
+  let goes_back = w.speed.less(zero)
+  if (w.blocked_ahead and goes_ahead) or (w.blocked_behind and goes_back) {
+    w.speed = zero
+  } else if goes_ahead {
+    w.blocked_behind = false
+  } else if goes_back {
+    w.blocked_ahead = false
+  }
+  if not is_blocked(&s, w, slot) { return }
+  if w.speed.above(zero) { w.blocked_ahead = true } else if w.speed.less(zero) { w.blocked_behind = true }
+  w.speed = zero
+}
+positional fn steer(s: &Stages.Stage, w: &Walker, pad: Pilots.Pad, slot: u32 in 0..most) {
+  if Pilots.is_on(pad, .brakes) {
+    meet(&s, &w, slot)
+    if w.steps_on { w.speed = zero }
+    w.to_yaw = pad.x.times(n80)
+    w.to_pitch = pad.y.times(less30)
+    w.rests = n0_06
+    return
+  }
+  var y = pad.y
+  if w.rests.same(zero) {
+    if Doubles.longer(y.size_of()).less(least_stick) { y = zero }
+    w.speed = y.times(if Pilots.is_on(pad, .thrusts) then n5 else n3)
+  } else {
+    w.rests = w.rests.minus(s.time)
+    if w.rests.less(zero) { w.rests = zero }
+  }
+  meet(&s, &w, slot)
+  if least_speed.less(Doubles.longer(w.speed.size_of())) {
+    let q = stack(Frames.Quat)
+    Frames.quat_around_unit(w.on.up, pad.x.times(y), &q)
+    w.on.ahead = Frames.quat_turned(q, w.on.ahead)
+    w.on.up = Frames.quat_turned(q, w.on.up)
+    Poses.straighten_clean(&w.on)
+  }
+  w.to_yaw = zero
+  w.to_pitch = zero
+}
+// When it is to stop, it takes the shortest way to where both of its feet are down.
+positional fn come_to_rest(w: &Walker) {
+  if not w.speed.same(zero) { return }
+  w.steps_on = false
+  w.rests = zero
+  let now = w.gait.now
+  let goes: Singles.Single = if now.above(n0_83) then two
+      else if now.less(n0_36) then if now.above(n0_13) then less2 else zero
+      else if now.above(n0_6) then less2
+      else if now.less(n0_53) then two
+      else zero
+  if goes.same(zero) { return }
+  w.speed = goes
+  w.steps_on = true
+}
+positional fn step(s: &Stages.Stage, w: &Walker, is_first: bool) {
+  if is_first {
+    Stages.sound_at(&s, w.on.at, w.way, n18, n0_6, 4, 0x78, 0x32)
+  } else {
+    Stages.sound_at(&s, w.on.at, w.way, n16, half, 5, 0x78, 0x32)
+  }
+  w.heard_first = is_first
+  w.heard_second = not is_first
+}
+positional fn hear_steps(s: &Stages.Stage, w: &Walker) {
+  let now = w.gait.now
+  if w.speed.above(half) {
+    let is_first = (now.at_least(n0_0176) and now.less(n0_16)) or (now.at_least(n0_545) and now.less(n0_625))
+    let is_second = (now.at_least(n0_16) and now.less(n0_545)) or (now.at_least(n0_625) and now.less(one))
+    if is_first and not w.heard_first {
+      step(&s, &w, true)
+    } else if is_second and not w.heard_second {
+      step(&s, &w, false)
+    }
+  } else if w.speed.less(half.negated()) {
+    let is_first = (now.less(n0_59) and now.above(n0_545)) or (now.less(n0_12) and now.above(n0_0176))
+    let is_second = (now.less(one) and now.above(n0_625)) or (now.less(n0_53) and now.above(n0_16))
+    if is_first and not w.heard_first {
+      step(&s, &w, true)
+    } else if is_second and not w.heard_second {
+      step(&s, &w, false)
+    }
+  }
+}
+positional fn walk(w: &Walker, time: Singles.Single) {
+  let g = &w.gait
+  if w.speed.above(zero) {
+    Gaits.set_speed(&g, w.speed)
+    g.now = g.now.plus(time.over(g.long))
+    if g.now.above(one) { g.now = g.now.minus(one) }
+  } else if w.speed.less(zero) {
+    g.long = less1.over(w.speed.times(g.often))
+    g.now = g.now.minus(time.over(g.long))
+    if g.now.less(zero) { g.now = g.now.plus(one) }
+  } else {
+    return
+  }
+  Gaits.stand(&g)
+}
+positional fn go_back(w: &Walker, time: Singles.Single) {
+  if not w.fired.less(one) { return }
+  w.fired = w.fired.plus(time.times(n5))
+  if w.fired.above(one) {
+    w.fired = one
+    w.recoil = zero
+    return
+  }
+  w.recoil = if w.fired.less(n0_2) then w.fired.times(n5) else one.minus(w.fired.minus(n0_2).times(n1_25))
+}
+positional fn go(s: &Stages.Stage, w: &Walker, pad: Pilots.Pad, slot: u32 in 0..most) {
+  steer(&s, &w, pad, slot)
+  come_to_rest(&w)
+  hear_steps(&s, &w)
+  if not w.yaw.same(w.to_yaw) { w.yaw = w.yaw.plus(w.to_yaw.minus(w.yaw).times(s.time).times(n3)) }
+  if not w.pitch.same(w.to_pitch) { w.pitch = w.pitch.plus(w.to_pitch.minus(w.pitch).times(s.time).times(n3)) }
+  walk(&w, s.time)
+  let a = w.on.ahead
+  w.way = Frames.Point(
+    x = a.x.times(w.speed).times(n0_1),
+    y = a.y.times(w.speed).times(n0_1),
+    z = a.z.times(w.speed).times(n0_1),
+  )
+  w.on.at.x = w.on.at.x.plus(w.way.x.times(s.time))
+  w.on.at.z = w.on.at.z.plus(w.way.z.times(s.time))
+  w.on.at.y = Stages.height(s, w.on.at.x, w.on.at.z)
+  if not w.until_next.same(zero) {
+    w.until_next = w.until_next.minus(s.time)
+    if w.until_next.less(zero) { w.until_next = zero }
+  }
+  if w.until_next.same(zero) and (Pilots.is_on(pad, .fires) or w.is_second) {
+    fire(&s, &w, slot)
+    w.is_second = not w.is_second
+    w.until_next = if w.is_second then n0_1 else n0_4
+  }
+  go_back(&w, s.time)
+}
+
+/// What of the pad counts: neither the keys for the cameras nor that which holds the roll of a craft.
+export positional fn take_pad(pad: &Pilots.Pad) {
+  pad.keys[u8(Pilots.Key.holds)] = 0
+  pad.buttons = pad.buttons & 0xF0FF
+}
+/// Lets a tick pass for it.
+export positional fn update(s: &Stages.Stage, p: &Pilots.Pilot, w: &Walker, pad: Pilots.Pad) {
+  let slot = Stages.slot_of(s, p.id) else { return }
+  if w.health > 0 { go(&s, &w, pad, slot) }
+  p.f.on = w.on
+  p.f.way = w.way
+  Pilots.stand(&s, p)
+  Pilots.watch(s, &p, pad)
+  CraftCameras.set_distance(&p.cams, p.watched, n0_046875, n0_046875, one, true, s.time)
+}
+
+// ---- Its end
+
+/// It is hit. True if that is its end.
+export positional fn hit(s: &Stages.Stage, w: &Walker, y: &Scraps.Yard, slot: u32 in 0..most, by: Stages.Blow) -> bool {
+  if by.has_place {
+    let at = by.at.difference(by.normal.scaled(less0_1))
+    Blasts.sparks(&s, at, n0_05, n0_2)
+    Blasts.explode(&s, at, n0_2)
+  }
+  var is_end = false
+  if w.health > 0 {
+    wrap(w.health -= i32(by.harm))
+    is_end = w.health <= 0
+  }
+  if is_end {
+    var middle = Stages.middle_of(s, slot)
+    middle.y = middle.y.minus(n0_12)
+    Blasts.light_up(&s, w.on.at, 0)
+    let _ = Blasts.cloud(&s, middle, nothing, n1_2, half, n0_6, ten)
+    Blasts.explode(&s, middle, n3)
+    Stages.sound_at(&s, w.on.at, w.way, n24, n0_7, 0x20, 0x7D, 0x50)
+    let way = Stages.throw_way_up(&s, 5, -15).scaled(less2)
+    w.piece = Scraps.throw_off(
+      &s,
+      &y,
+      slot,
+      w.head,
+      Scraps.Order(
+        way = way,
+        gravity = n4,
+        life = less3,
+        bounce = half,
+        offset = Frames.Point(x = zero, y = less0_05, z = zero),
+        spin = n180,
+      ),
+    )
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+  return is_end
+}
+
+// ---- What drawing does
+
+export positional fn draw(
+  s: &Stages.Stage,
+  p: &Pilots.Pilot,
+  w: Walker,
+  y: Scraps.Yard,
+  films: Gaits.Store,
+  slot: u32 in 0..most,
+) {
+  if w.health > 0 {
+    Gaits.show(&s, films, slot, .scout_walks, w.gait.shown)
+    let turn = stack(Frames.Frame)
+    Frames.set_turn(&turn, .x, w.pitch.negated())
+    Frames.turn_by(&turn, .y, w.yaw)
+    let was = stack(Frames.Frame)
+    was.m = s.crafts[slot].frames[w.head].m
+    let m = stack(Frames.Frame)
+    Frames.product(was, turn, &m)
+    Stages.set_part(&s, slot, w.head, m)
+    Stages.bend(&s, slot, w.gun, none, none, Frames.Point(x = zero, y = zero, z = w.recoil.times(n8)), false)
+  }
+  Poses.write_frame(p.f.on, Frames.Point(x = one, y = one, z = one), &p.f.frame)
+  Stages.stand(&s, slot, Frames.Point(x = n0_2, y = n0_2, z = n0_2))
+  Stages.let_ball_go(&s, slot)
+  if s.sight == .inside { return }
+  if Lenses.sees_ball(s.lens, p.f.on.at, one).is { Stages.show(&s, slot) }
+  if let of = Stages.slot_of(s, w.piece) { Scraps.show(&s, y, of) }
+  let _ = Shadows.throw(
+    &p.shadow,
+    s.ground,
+    p.f.on,
+    true,
+    s.night.sun_from,
+    s.lens,
+    Stages.eye_at(s),
+    s.ticks,
+    &s.asked,
+    &s.dice,
+  )
+}

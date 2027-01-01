@@ -1,0 +1,573 @@
+/// Shuttles of the Empire, light and heavy, the large one of Moff Seerdon, and the last craft that he flees with: they
+/// fly along a path, open their wings, and fire only once these are open. The original has them in `shuttle.c`.
+module Shuttles
+import Actors
+import Aims
+import Blasts
+import Bolts
+import Cartridges
+import Commons
+import Crafts
+import Doubles
+import FlightPaths
+import Frames
+import Levels
+import Minds
+import Moves
+import PathFiles
+import Poses
+import Rosters
+import Shots
+import Singles
+import Stages
+import Waves
+
+// Numbers that the original writes out.
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n110: Singles.Single = Singles.of("110")
+const n18: Singles.Single = Singles.of("18")
+const n14: Singles.Single = Singles.of("14")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n10: Singles.Single = Singles.of("10")
+const n15: Singles.Single = Singles.of("15")
+const n5: Singles.Single = Singles.of("5")
+const n50: Singles.Single = Singles.of("50")
+const n90: Singles.Single = Singles.of("90")
+const n70: Singles.Single = Singles.of("70")
+const n0_16666667: Singles.Single = Singles.of("0.16666667")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_3: Singles.Single = Singles.of("0.3")
+const less1: Singles.Single = Singles.of("-1")
+const n2: Singles.Single = Singles.of("2")
+const n2_2: Singles.Single = Singles.of("2.2")
+const n3: Singles.Single = Singles.of("3")
+const n4: Singles.Single = Singles.of("4")
+const long_4: Doubles.Double = Doubles.of("4")
+const long_40: Doubles.Double = Doubles.of("40")
+const n6_4: Singles.Single = Singles.of("6.4")
+const long_1: Doubles.Double = Doubles.of("1")
+const n128: Singles.Single = Singles.of("128")
+const n213_33333: Singles.Single = Singles.of("213.33333")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n20: Singles.Single = Singles.of("20")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n64: Singles.Single = Singles.of("64")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n16: Singles.Single = Singles.of("16")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const pi: Singles.Single = Singles.of("3.1415927")
+const loud: Singles.Single = Singles.of("24")
+
+// Where a record says what.
+const goes_far_at: u32 = 0x88
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const lift_at: u32 = 0x94
+const lift_roll_at: u32 = 0x98
+const after_at: u32 = 0x9C
+const over_ground_at: u32 = 0xA0
+const over_things_at: u32 = 0xA4
+const skill_at: u32 = 0xA8
+const turn_rate_at: u32 = 0xAC
+const is_open_at: u32 = 0xB0
+const stands_up_at: u32 = 0xB4
+const is_level_at: u32 = 0xB8
+const side_at: u32 = 0xBC
+const is_wanted_at: u32 = 0xC0
+const goal_at: u32 = 0xC4
+const cone_at: u32 = 0xC8                     // One for each difficulty,
+const far_at: u32 = 0xCC                      // though they lie across each other.
+const gun_at: u32 = 0xD0
+const lead_at: u32 = 0xE0
+// The large one has one more word before these, and a second gun.
+const other_goal_at: u32 = 0xC8
+const second_cone_at: u32 = 0xE8
+const second_far_at: u32 = 0xEC
+const second_gun_at: u32 = 0xF0
+const large_lead_at: u32 = 0x100
+
+export enum Make: u8 { light = 0 heavy = 1 large = 2 raptor = 3 }
+export positional fn make_of(kind: u32) -> Make? {
+  return match kind { 0x24 { .light } 0x2C { .heavy } 0x48 { .large } 0x4D { .raptor } else { none } }
+}
+const models: [[u8]; 4] = ["imp_shuttle", "v_hls_hi", "mshuttle", "raptor"]
+
+export enum State: u8 { waits = 0 flies = 1 falls = 2 is_down = 3 vanishes = 4 }
+export struct Shuttle without == {
+  make: Make = .light
+  state: State = .waits
+  reach: Singles.Single
+  scale: Singles.Single
+  angle: Singles.Single                       // How far its wings are open, in degrees,
+  phase: Singles.Single                       // and in parts of the whole.
+  rate: Singles.Single
+  wings: [u32 in 0..Crafts.parts_most; 2]
+  side: bool = false                          // Which wing fires next.
+  axis: Frames.Point                          // Around which it turns while it falls, and how fast.
+  spin: Singles.Single
+  strikes: bool = false
+  far: Commons.Away = Commons.Away(ticks = 0)
+  ranks: Commons.Ranks = Commons.Ranks()
+}
+export struct Dock {
+  all: [Shuttle; most]
+  shots: [Frames.Point; 3]
+}
+
+const shots_at: u32 = 0x800FC440
+const distances_at: u32 = 0x800FC464
+/// Reads from the cartridge how large their shots are, and from how far away they are drawn more coarsely.
+export positional fn read(rom: [u8], l: &Rosters.Library, q: &Dock) {
+  for i in 0..3u32 { q.shots[i] = Cartridges.point_at(rom, wrap(Cartridges.table_at(shots_at) + i * 12)) }
+  for name in models {
+    let n = Rosters.find(l, name)
+    if n >= Rosters.models_most { continue }
+    for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4)) }
+  }
+}
+
+/// Begins one, from its record alone or as [born] says.
+export positional fn begin(
+  s: &Stages.Stage,
+  q: &Dock,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  make: Make,
+  born: Minds.Born,
+) {
+  let t = &q.all[slot]
+  let size = stack(Commons.set_down(&s, slot, models[u8(make) & 3], true))
+  let name = stack([u8; 64])
+  var long = Commons.copy_text(s, slot, path_at, &name)
+  if born.maker != 0 {
+    s.pool.actors[slot].on.at = if born.on_path then born.at else Commons.nowhere
+    name[0] = '-'
+    if born.on_path { for k in 0..64 { name[k] = born.name[k] } }
+    long = if born.on_path then born.long else 1
+    Commons.lay(&s, slot, size, true)
+  }
+  s.pool.actors[slot].way = Commons.even(n0_0001)
+  s.bodies[slot].doubled = true
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  let is_open = Commons.word_of(s, slot, is_open_at) != 0
+  t = Shuttle(
+    make = make,
+    reach = s.library.models[model].reach.times(Commons.single_of(s, slot, Commons.scale_at)),
+    scale = size.scale,
+    angle = if is_open then n110 else zero,
+    phase = if is_open then one else zero,
+    rate = zero,
+    wings = [0, 0],
+    axis = Commons.nowhere,
+    spin = zero,
+  )
+  if make != .raptor {
+    t.wings[0] = Stages.part_of(s, slot, "wngrot_a")
+    t.wings[1] = Stages.part_of(s, slot, "wngrot_b")
+  }
+  let is_empire = Commons.word_of(s, slot, side_at) == 1
+  t.ranks = Commons.enlist(
+    &s,
+    slot,
+    if is_empire then .enemy_droids else .friendly_droids,
+    if is_empire then .enemies_in_air else .friends_in_air,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
+  )
+  think(&s, make, &c, slot, born.maker)
+  if long > 0 and name[0] == '+' {
+    chase(&s, &c, slot, name[1..max(long, 1)], Commons.single_of(s, slot, speed_at))
+  } else if long == 0 or name[0] != '-' {
+    if let n = PathFiles.named(s.things[..], name[0..long]) {
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = Commons.single_of(s, slot, speed_at),
+          after = Commons.single_of(s, slot, after_at),
+          lift = Commons.single_of(s, slot, lift_at),
+          lift_roll = Commons.single_of(s, slot, lift_roll_at),
+          leaning = half,
+        ),
+        false,
+      )
+      Moves.set_ways(
+        &c,
+        slot,
+        if Commons.word_of(s, slot, is_level_at) != 0 then .tells_start | .is_level else .tells_start,
+      )
+      if Commons.word_of(s, slot, stands_up_at) != 0 { FlightPaths.stand_up(&c.moves[slot].follower) }
+    }
+    t.state = .flies
+  }
+  let is_raptor = make == .raptor
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = if is_raptor then 0x52 else 0x38,
+      loudest = if is_raptor then 0x7F else 0x78,
+      softest = 0x28,
+      flags = 0xF,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = if is_raptor then n18 else n14,
+      bow = if is_raptor then n0_6 else n0_4,
+    ),
+  )
+  Stages.light_lamps(&s, slot)
+}
+positional fn begin_gun(
+  s: &Stages.Stage,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  gun: u32 in 0..2,
+  at: u32,
+  speed: Singles.Single,
+  far: Singles.Single,
+) {
+  Aims.begin_gun(
+    &c.all[slot].guns[gun],
+    Commons.single_of(s, slot, at),
+    Commons.single_of(s, slot, wrap(at + 4)),
+    Commons.single_of(s, slot, wrap(at + 8)),
+    Commons.single_of(s, slot, wrap(at + 12)),
+    speed,
+    far,
+    zero,
+  )
+}
+positional fn think(s: &Stages.Stage, make: Make, c: &Minds.Council, slot: u32 in 0..most, maker: u32) {
+  Minds.make(&s, &c, slot, maker)
+  let _ = Minds.begin_health(&s, &c, slot)
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
+  if make == .raptor { return }
+  let more: u32 = if make == .large then 4 else 0
+  let cone = Commons.single_of(s, slot, cone_at + more + s.difficulty * 4)
+  let far = Commons.single_of(s, slot, far_at + more + s.difficulty * 4)
+  Aims.begin_target(&c.all[slot].target, cone, far, cone, far, &s.dice)
+  begin_gun(&s, &c, slot, 0, gun_at + more, n10, n15)
+  if make == .large { begin_gun(&s, &c, slot, 1, second_gun_at, n5, n50) }
+}
+positional fn chase(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, area: [u8], speed: Singles.Single) {
+  Moves.begin_chase(
+    &s,
+    &c,
+    slot,
+    area,
+    speed,
+    Commons.single_of(s, slot, turn_rate_at),
+    Commons.whole_of(s, slot, skill_at),
+  )
+  Moves.set_ways(
+    &c,
+    slot,
+    (if Commons.word_of(s, slot, over_ground_at) != 0 then .over_ground else .none)
+        | (if Commons.word_of(s, slot, over_things_at) != 0 then .over_things else .none),
+  )
+}
+
+// ---- What it fires
+
+positional fn aim(
+  s: &Stages.Stage,
+  t: Shuttle,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  name: [u8],
+  i: u32,
+  speed: Singles.Single,
+) -> Poses.Pose {
+  let on = stack(s.pool.actors[slot].on)
+  if let mount = Stages.mount_of(s, slot, name, i) { on = Stages.mounted(s, slot, mount) }
+  let turn = Commons.single_of(s, slot, (if t.make == .large then large_lead_at else lead_at) + s.difficulty * 4)
+  if not turn.same(zero) { Minds.lead(&s, &c, slot, &on, speed, turn) }
+  return on
+}
+// Two shots from one wing, and the next two from the other one.
+positional fn fire(
+  s: &Stages.Stage,
+  t: &Shuttle,
+  shots: [Frames.Point; 3],
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  part: u32,
+) {
+  let is_light = t.make == .light
+  if t.angle.less(if is_light then n90 else n70) { return }
+  let name: [u8] = if t.side then (if is_light then "b_d" else "c_d") else if is_light then "a_c" else "a_b"
+  if part == 0 { Aims.follow_up(&c.all[slot].guns[0], n0_16666667) }
+  let on = stack(aim(&s, t, &c, slot, name, if part == 0 then 0 else 1, n10))
+  if part != 0 { t.side = not t.side }
+  if not Minds.is_free(&s, &c, slot, 0, on) { return }
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .green,
+      on = on,
+      size = shots[if is_light then 0 else 1],
+      speed = n10,
+      is_lit = true,
+      far = Minds.room_of(c, slot, 0),
+    ),
+  )
+  Commons.hear(&s, slot, n18, n0_3, 0x47, 0x6E, 0x28)
+}
+// Its missiles go after whom it aims at.
+positional fn launch(s: &Stages.Stage, t: &Shuttle, shots: [Frames.Point; 3], c: &Minds.Council, slot: u32 in 0..most) {
+  if t.angle.less(n70) { return }
+  let on = stack(aim(&s, t, &c, slot, "scnd", if t.side then 1 else 0, n5))
+  t.side = not t.side
+  if not Minds.is_free(&s, &c, slot, 1, on) { return }
+  let id = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(kind = .chaser, on = on, size = shots[2], speed = n5, far = Minds.room_of(c, slot, 1)),
+  )
+  Bolts.aim_missile(&s, id, c.all[slot].target.id, Shots.Aim(turn_rate = less1, most = zero, pause = zero, life = zero))
+  Commons.hear(&s, slot, n18, n0_3, 0x2F, 0x78, 0x50)
+}
+positional fn shoot(s: &Stages.Stage, t: &Shuttle, shots: [Frames.Point; 3], c: &Minds.Council, slot: u32 in 0..most) {
+  if t.make == .raptor { return }
+  let is_large = t.make == .large
+  Minds.look(
+    &s,
+    &c,
+    slot,
+    Commons.goal_of(s, slot, goal_at),
+    if is_large then Commons.goal_of(s, slot, other_goal_at) else .nothing,
+    s.time,
+  )
+  if Minds.sees_target(&s, &c, slot, s.pool.actors[slot].on, .player) {
+    if let part = Aims.pull(&c.all[slot].guns[0], s.time) {
+      fire(&s, &t, shots, &c, slot, u32(part))
+      Aims.finish(&c.all[slot].guns[0], &s.dice)
+    }
+  }
+  if not is_large { return }
+  let far = Commons.single_of(s, slot, second_far_at + s.difficulty * 4)
+  let cone = Commons.single_of(s, slot, second_cone_at + s.difficulty * 4)
+  if Minds.sees_within(&s, &c, slot, s.pool.actors[slot].on, far, cone) {
+    if Aims.pull(&c.all[slot].guns[1], s.time) != none {
+      launch(&s, &t, shots, &c, slot)
+      Aims.finish(&c.all[slot].guns[1], &s.dice)
+    }
+  }
+}
+
+// ---- What it does
+
+positional fn move_wings(t: &Shuttle, time: Singles.Single) {
+  if t.rate.same(zero) { return }
+  let opens = t.rate.above(zero)
+  t.phase = t.phase.plus(t.rate.times(time))
+  if (opens and t.phase.above(one)) or (not opens and t.phase.less(zero)) {
+    t.phase = if opens then one else zero
+    t.rate = zero
+  }
+  t.angle = one.minus(Waves.cosine(t.phase.times(pi)).plus(one).times(half)).times(n110)
+}
+
+const wing_note: u32 = 1
+// An event of its path can open or close its wings, and says how long that takes.
+positional fn read_note(s: &Stages.Stage, t: &Shuttle, slot: u32 in 0..most, note: u32) {
+  let things = s.things[..]
+  if Cartridges.word_at(things, note) != wing_note { return }
+  let opens = Cartridges.single_at(things, wrap(note + 4)).cut() != 0
+  t.rate = (if opens then one else less1).over(Cartridges.single_at(things, wrap(note + 8)))
+  if t.make != .raptor { Commons.hear(&s, slot, n10, n0_1, 0x4F, 0x78, 0x28) }
+}
+
+positional fn blow_of_ground() -> Stages.Blow {
+  return Stages.Blow(kind = .nothing, harm = 0xFFFF, at = Commons.nowhere, normal = Commons.nowhere, room = one)
+}
+
+/// The first part of a tick. It can fly into somebody, whom [Stages.Stage.struck] then says.
+export positional fn begin_tick(s: &Stages.Stage, q: &Dock, c: &Minds.Council, slot: u32 in 0..most, h: &Moves.Heard) {
+  let t = &q.all[slot]
+  Moves.pass_zones(&s, slot)
+  if t.state == .flies {
+    Moves.begin_step(&s, &c, slot, &h)
+    Moves.take_wait(&c, slot, h)
+    if h.has_note { read_note(&s, &t, slot, wrap(h.note + PathFiles.about_at)) }
+    if h.struck != nothing { s.struck = Stages.Struck(who = h.struck, harm = h.harm) }
+  } else if t.state == .falls {
+    let a = &s.pool.actors[slot]
+    a.on.at = Frames.reached(a.on.at, s.time, a.way)
+    let who = Bolts.first_near(&s, slot, s.time)
+    if who != nothing {
+      s.struck = Stages.Struck(who = who, by = s.pool.actors[slot].id, harm = 100)
+      t.strikes = true
+    }
+  }
+}
+
+positional fn fall(s: &Stages.Stage, t: &Shuttle, slot: u32 in 0..most) {
+  if t.strikes { t.state = .is_down }
+  let a = &s.pool.actors[slot]
+  a.way.y = a.way.y.plus(s.time.times(n2_2))
+  let ground = Stages.height(s, a.on.at.x, a.on.at.z)
+  if ground.less(a.on.at.y) {
+    a.on.at.y = ground
+    t.state = .is_down
+  }
+  let by = stack(Frames.Quat)
+  Frames.quat_around_unit(t.axis, t.spin.negated(), &by)
+  a.on.ahead = Frames.quat_turned(by, a.on.ahead)
+  a.on.up = Frames.quat_turned(by, a.on.up)
+}
+positional fn scatter(s: &Stages.Stage, t: Shuttle, slot: u32 in 0..most, cone: i32) {
+  let count = Stages.throw(&s) % 5 + 5
+  Commons.scatter(
+    &s,
+    s.pool.actors[slot].on.at,
+    count,
+    Commons.Pieces(
+      from = t.reach.times(half),
+      cone = cone,
+      slow = n3,
+      fast = n4,
+      rate = long_40,
+      rate_by = n6_4,
+      size = long_1,
+      size_by = n128,
+      life = Commons.long_of("0.3"),
+      life_by = n213_33333,
+    ),
+  )
+}
+positional fn fire_ring(s: &Stages.Stage, t: Shuttle, slot: u32 in 0..most) {
+  let wide = if t.make == .light then t.reach else t.reach.times(n0_6)
+  Blasts.ring_sized(
+    &s,
+    .fire,
+    s.pool.actors[slot].on,
+    Commons.even(wide),
+    t.reach.times(n0_8),
+    t.reach.times(n1_2),
+    half,
+  )
+}
+positional fn land(s: &Stages.Stage, t: Shuttle, slot: u32 in 0..most) {
+  let at = s.pool.actors[slot].on.at
+  if t.state == .is_down {
+    scatter(&s, t, slot, 90)
+    let _ = Blasts.cloud(&s, at, nothing, n2, n1_5, n1_2, n0_8)
+    Blasts.ring(&s, .wave, false, at, none, n0_0001, n2_5, one, one)
+    fire_ring(&s, t, slot)
+    Blasts.explode(&s, at, t.reach.times(n4))
+    let is_raptor = t.make == .raptor
+    Commons.hear(&s, slot, loud, if is_raptor then n0_8 else n0_3, 0x21, if is_raptor then 0x7F else 0x7D, 0x50)
+  }
+  Stages.destroy(&s, s.pool.actors[slot].id)
+}
+
+/// The rest of it.
+export positional fn end_tick(s: &Stages.Stage, q: &Dock, c: &Minds.Council, slot: u32 in 0..most, h: &Moves.Heard) {
+  let t = &q.all[slot]
+  match t.state {
+    waits { move_wings(&t, s.time) }
+    flies {
+      if h.has_crashed { hit(&s, &q, &c, slot, blow_of_ground()) }
+      Moves.push_step(&s, &c, slot, &h)
+      if h.is_down { hit(&s, &q, &c, slot, blow_of_ground()) }
+      Moves.end_step(&s, &c, slot, h)
+      if h.is_told { follow(&s, &c, slot, h.note) }
+      move_wings(&t, s.time)
+      shoot(&s, &t, q.shots, &c, slot)
+    }
+    falls { fall(&s, &t, slot) }
+    is_down, vanishes {
+      land(&s, t, slot)
+      return
+    }
+  }
+  if Commons.word_of(s, slot, goes_far_at) == 0 { t.far.ticks = 0 } else if Commons.leaves(&s, slot, &t.far) { return }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+// An event of its path has told it to leave that, and to go after the player.
+positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, note: u32) {
+  let name = Levels.text_of(s.things[..], note, PathFiles.about_at)
+  if (name[0] else 0) != '+' { return }
+  let area = stack([u8; 64])
+  let long = min(length(name), 64)
+  for i in 0..long { area[i] = name[i] }
+  chase(&s, &c, slot, area[1..max(long, 1)], Moves.speed_of(c, slot))
+}
+
+export positional fn draw(s: &Stages.Stage, q: Dock, slot: u32 in 0..most) {
+  if q.all[slot].make != .raptor {
+    Stages.swing(&s, slot, q.all[slot].wings[0], q.all[slot].angle)
+    Stages.swing(&s, slot, q.all[slot].wings[1], q.all[slot].angle.negated())
+  }
+  Stages.stand(&s, slot, Commons.even(q.all[slot].scale))
+  let _ = Stages.is_drawn(&s, slot, q.all[slot].reach)
+  Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x6E)
+}
+
+// ---- What is done to it
+
+/// Somebody flies into it, and it gets out of the way.
+export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, by: u16) {
+  Commons.push(s, &c, slot, by, n0_2)
+}
+/// It is hit.
+export positional fn hit(s: &Stages.Stage, q: &Dock, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
+  let t = &q.all[slot]
+  if Minds.health_of(s, c, slot) > 0 {
+    if by.has_place {
+      let at = by.at.difference(by.normal.scaled(n0_2))
+      if by.kind == .ion {
+        Blasts.flash_small(&s, at, n0_4)
+      } else {
+        Blasts.sparks(&s, at, n0_05, n0_2)
+        Blasts.explode(&s, at, n0_2)
+      }
+    }
+    let is_raptor = t.make == .raptor
+    Commons.hear(&s, slot, if is_raptor then n20 else n18, if is_raptor then n0_3 else n0_1, 0x4E, 0x78, 0x50)
+    if Minds.harm(&s, &c, slot, i32(by.harm)) <= 0 {
+      give_up(&s, &t, slot, by.kind == .ion)
+      Commons.fell(&s, slot, t.ranks)
+    }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
+// Ions only have it fall. Anything else bursts it at once.
+positional fn give_up(s: &Stages.Stage, t: &Shuttle, slot: u32 in 0..most, falls: bool) {
+  if falls {
+    t.state = .falls
+  } else {
+    let at = s.pool.actors[slot].on.at
+    t.state = .vanishes
+    Blasts.explode(&s, at, t.reach.times(n4))
+    fire_ring(&s, t, slot)
+    let _ = Blasts.cloud(&s, at, nothing, one, n0_7, n1_2, half)
+    scatter(&s, t, slot, 135)
+  }
+  t.axis = Commons.nowhere
+  while t.axis.length_of().same(zero) bound 64 else { } {
+    let x = Stages.around(&s).over(n64)
+    let y = Stages.around(&s).over(n64)
+    t.axis = Frames.Point(x = x, y = y, z = Stages.around(&s).over(n64))
+  }
+  t.axis = t.axis.unit()
+  t.spin = Stages.farther(&s, n16, long_4, one)
+}

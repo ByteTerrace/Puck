@@ -1,17 +1,17 @@
 /// The paths of a level and what is set off on them, as the file `dat` has them, for those who go along them.
-module Routes
+module PathFiles
 import Aims
 import Cartridges
 import Curves
+import FlightPaths
 import Levels
-import Paths
 import Singles
 
 export const paths_most: u32 = 96
 export const events_most: u32 = 128
 export struct Atlas without == {
-  paths: [Paths.Path; paths_most]
-  events: [Paths.Event; events_most]
+  paths: [FlightPaths.Path; paths_most]
+  events: [FlightPaths.Event; events_most]
   records: [u32; events_most]                 // Where the record of an event is, for whoever has to read more of it.
   count: u32 in 0..=paths_most = 0
 }
@@ -62,7 +62,7 @@ export positional fn read(things: [u8], a: &Atlas) {
     p.end_by = whole(things, wrap(at + ends_at + 4))
     p.end_flag = byte(things, wrap(at + ends_at + 8))
     p.end_to = byte(things, wrap(at + ends_at + 12))
-    for i in 0..Paths.branches_most { read_branch(things, at, wrap(at + branches_at + i * 16), &p.branches[i]) }
+    for i in 0..FlightPaths.branches_most { read_branch(things, at, wrap(at + branches_at + i * 16), &p.branches[i]) }
     let marks = wrap(at + word(things, wrap(at + marks_at + 4)))
     let links = wrap(at + links_at + word(things, wrap(at + links_at + 4)))
     p.events = used
@@ -80,34 +80,34 @@ export positional fn read(things: [u8], a: &Atlas) {
   }
 }
 
-const choices: [Paths.Choice; 8] = [.again, .laps, .flag, .counter, .any, .always, .end, .turn]
-positional fn read_branch(things: [u8], record: u32, at: u32, b: &Paths.Branch) {
+const choices: [FlightPaths.Choice; 8] = [.again, .laps, .flag, .counter, .any, .always, .end, .turn]
+positional fn read_branch(things: [u8], record: u32, at: u32, b: &FlightPaths.Branch) {
   let kind = word(things, at)
   b.choice = if kind < 8 then choices[kind] else .again
   b.a = number(things, wrap(at + 4)).cut()
   b.b = number(things, wrap(at + 8)).cut()
   b.time = number(things, wrap(at + 4))
   b.count = 1
-  for i in 0..Paths.ways_most { b.to[i] = nowhere }
+  for i in 0..FlightPaths.ways_most { b.to[i] = nowhere }
   if b.choice == .again or b.choice == .laps or b.choice == .end { return }
   // The number of names, and then these with a | between them.
   let names = Cartridges.name_at(things, wrap(record + word(things, wrap(at + 12)) + 1), 255)
   var from: u32 = 0
-  for i in 0..Paths.ways_most {
+  for i in 0..FlightPaths.ways_most {
     if from >= u32(length(names)) { break }
     var to = from
     while to < u32(length(names)) bound 256 else { } {
-      if (names[to] else 0) == '|' { break }
-      to = sat(to + 1)
+      if names[to] == '|' { break }
+      to = to + 1
     }
     if let n = named(things, names[from..max(to, from)]) { b.to[i] = u16(n & 0xFFFF) }
     b.count = i + 1
-    from = sat(to + 1)
+    from = to + 1
   }
 }
 const nowhere: u16 = 0xFFFF
 
-positional fn what_of(kind: u32) -> Paths.What {
+positional fn what_of(kind: u32) -> FlightPaths.What {
   return match kind {
     0x1B { .speed }
     0x1C { .swing }
@@ -119,11 +119,11 @@ positional fn what_of(kind: u32) -> Paths.What {
     else { .note }
   }
 }
-positional fn event_of(things: [u8], at: u32, when: Singles.Single) -> Paths.Event {
+positional fn event_of(things: [u8], at: u32, when: Singles.Single) -> FlightPaths.Event {
   let what = what_of(Cartridges.half_at(things, at))
   let more = wrap(at + about_at)
   let first = number(things, more)
-  return Paths.Event(
+  return FlightPaths.Event(
     when = when,
     what = what,
     need_flag = byte(things, wrap(at + needs_at)),
@@ -138,7 +138,7 @@ positional fn event_of(things: [u8], at: u32, when: Singles.Single) -> Paths.Eve
     time = number(things, wrap(more + (if what == .nose then 4 else 8))),
     is_up = first.bits != 0,
     is_done = first.bits != 0,
-    wait = Paths.Wait(
+    wait = FlightPaths.Wait(
       left = first,
       flag = byte(things, wrap(more + 4)),
       to = byte(things, wrap(more + 8)),

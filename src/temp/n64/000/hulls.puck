@@ -40,8 +40,13 @@ export struct Body without == {
   shapes: [Shape; shapes_most]
   count: u32 in 0..=shapes_most             // Without any shape the ball is the model.
   kept: Ball
-  keeps: bool = false                       // Its ball stays as it was, wherever it has gone since.
+  keeps: bool = false                       // Its ball stays as it was, wherever it has gone since,
+  stays: bool = false                       // and also when it is drawn.
 }
+
+/// For how many balls there is still room.
+export struct Balls { left: u32 in 0..=balls_most }
+export const balls_most: u32 = 128
 
 /// What the way meets first of the first shape that it meets.
 export struct Hit without == {
@@ -73,13 +78,21 @@ positional fn ball_of(b: Body) -> Ball {
   )
 }
 /// Keeps the ball of [b] as it is now. The original does so from the first time that something asks for a model until
-/// it draws it, so whoever moves in between is met at its old place.
-export positional fn keep_ball(b: &Body) {
-  if b.keeps { return }
+/// it draws it, so whoever moves in between is met at its old place. It has room for only so many: the ball of anybody
+/// else is where that one is.
+export positional fn keep_ball(b: &Body, all: &Balls) {
+  if b.keeps or all.left == 0 { return }
+  all.left -= 1
   b.kept = ball_of(b)
   b.keeps = true
 }
-export positional fn forget_ball(b: &Body) { b.keeps = false }
+/// Lets go of the ball of a body that is drawn.
+export positional fn let_go(b: &Body, all: &Balls) { if not b.stays { forget_ball(&b, &all) } }
+/// Lets go of the ball of a body that is no longer there.
+export positional fn forget_ball(b: &Body, all: &Balls) {
+  if b.keeps { all.left = min(all.left + 1, balls_most) }
+  b.keeps = false
+}
 
 /// The ball of [b], if the way from [from] by [by] meets it.
 export positional fn ball_met(b: Body, from: Frames.Point, by: Frames.Point) -> Ball? {

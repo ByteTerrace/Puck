@@ -13,9 +13,9 @@ import Grounds
 import Levels
 import Minds
 import Moves
+import PathFiles
 import Poses
 import Rosters
-import Routes
 import Shadows
 import Shots
 import Singles
@@ -58,6 +58,7 @@ const n5: Singles.Single = Singles.of("5")
 const n6_4: Singles.Single = Singles.of("6.4")
 const long_8: Doubles.Double = Doubles.of("8")
 
+const n2497_561: Singles.Single = Singles.of("2497.561")
 const zero = Singles.zero
 const one = Singles.one
 const nothing = Actors.nothing
@@ -121,6 +122,7 @@ export struct Tie without == {
   reach: Singles.Single
   axis: Frames.Point                          // Around which it turns while it falls, and how fast.
   spin: Singles.Single
+  pitch: u16 = 0x2000                         // How high its engine sounds, which gets higher as it falls.
   strikes: bool = false                       // While it falls it has met somebody.
   burns: bool = false                         // Pieces fly off when it comes down.
   far_for: u32 in 0..=21 = 0
@@ -225,7 +227,7 @@ export positional fn begin(
     chase(&s, &c, slot, name[1..max(long, 1)], speed)
     start_engine(&s, make, slot)
   } else if long == 0 or name[0] != '-' {
-    if let n = Routes.named(s.things[..], name[0..long]) {
+    if let n = PathFiles.named(s.things[..], name[0..long]) {
       Moves.attach(
         &s,
         &c,
@@ -246,7 +248,7 @@ export positional fn begin(
   }
   if make != .car {
     let shadow = &s.shadows[slot]
-    Shadows.begin(&shadow, shadow_wide[i % 4], shadow_long[i % 4])
+    Shadows.begin(&shadow, if make == .bomber then 13 else 9, shadow_wide[i % 4], shadow_long[i % 4])
     shadow.high = n7
     shadow.lean = one
   }
@@ -345,7 +347,7 @@ positional fn shoot(s: &Stages.Stage, t: Tie, c: &Minds.Council, slot: u32 in 0.
   }
   let is_pair = t.make == .interceptor
   let on = stack(aim(s, slot, if is_pair and part != 0 then "c_d" else "a_b", if is_pair or part == 0 then 0 else 1))
-  if Minds.is_free(s, &c, slot, 0, on) {
+  if Minds.is_free(&s, &c, slot, 0, on) {
     if t.make == .car {
       let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .laser, on = on, speed = ten, is_lit = true))
       hear(&s, slot, n15, n0_2, 0x30, 0x6E, 0x3C)
@@ -407,8 +409,8 @@ export positional fn begin_tick(
     Moves.begin_step(&s, &c, slot, &h)
     if h.has_note
         and t.make == .bomber
-        and Cartridges.word_at(s.things[..], wrap(h.note + Routes.about_at)) == user_note {
-      begin_bombs(s, &t, wrap(h.note + Routes.about_at))
+        and Cartridges.word_at(s.things[..], wrap(h.note + PathFiles.about_at)) == user_note {
+      begin_bombs(s, &t, wrap(h.note + PathFiles.about_at))
     }
     if h.struck != nothing { s.struck = Stages.Struck(who = h.struck, harm = h.harm) }
   } else if t.state == .falls {
@@ -444,6 +446,7 @@ positional fn fall(s: &Stages.Stage, t: &Tie, slot: u32 in 0..most) {
   Frames.quat_around_unit(t.axis, t.spin.negated(), &by)
   a.on.ahead = Frames.quat_turned(by, a.on.ahead)
   a.on.up = Frames.quat_turned(by, a.on.up)
+  t.pitch = min(wrap(t.pitch + u16(s.time.times(n2497_561).cut() & 0xFFFF)), 0x3FFF)
 }
 
 // Pieces that fly off, each as somebody likes it.
@@ -554,7 +557,7 @@ export positional fn end_tick(
 }
 // An event of its path has told it to leave that, and to go after the player.
 positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, note: u32) {
-  let name = Levels.text_of(s.things[..], note, Routes.about_at)
+  let name = Levels.text_of(s.things[..], note, PathFiles.about_at)
   if (name[0] else 0) != '+' { return }
   let area = stack([u8; 64])
   let long = min(length(name), 64)
@@ -567,6 +570,7 @@ export positional fn draw(s: &Stages.Stage, q: Squadron, slot: u32 in 0..most) {
     let scale = single_of(s, slot, scale_at)
     Stages.stand(&s, slot, Frames.Point(x = scale, y = scale, z = scale))
     Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x7F)
+    if q.all[slot].state == .falls { Stages.bend_sound(&s, slot, 0, q.all[slot].pitch) }
   }
   let _ = Stages.is_drawn(&s, slot, q.all[slot].reach)
   if q.all[slot].make != .car { Stages.shade(&s, slot) }
