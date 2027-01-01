@@ -1,0 +1,24 @@
+// The first reader uses the picture alone. Another also reads the palette, with one address word for each.
+// puckc compose --out out/own prints "GPU memory 4120"
+module Atlas
+export state { picture: [u32; 1024] palette: [u32; 4] }
+begin { picture[0] = 1 palette[1] = 17 }
+
+module RawPixels
+input atlas: Atlas
+pass pixel: compute(1) { kernel(i: element_index) -> u32 { latest(atlas.picture[i]) } }
+
+module Colours
+input atlas: Atlas
+pass colour: compute(1) {
+  kernel(i: element_index) -> u32 {
+    return latest(atlas.palette[latest(atlas.picture[i]) % 4])
+  }
+}
+world shared {
+  rate 60
+  a: Atlas()
+  RawPixels(atlas = a)
+  Colours(atlas = a)
+  budget { cpu 16 KiB, gpu 5 KiB }
+}

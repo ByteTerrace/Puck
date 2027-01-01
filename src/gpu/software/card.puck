@@ -17,8 +17,10 @@ import Bytes
 import Float32
 import FramePrograms
 import Os
+import Plans
 import PresentBuffers
 import Refusals
+import Scenes
 import Sorts
 import Texts
 
@@ -62,6 +64,7 @@ struct Program {
   program: ptr
   handle: u64                  // What the launcher mapped of its stages, or 0.
   passes: u32
+  kept: u32
   fields: u32
   schema: [u8; 32]
   depth: bool
@@ -299,6 +302,7 @@ export fn make(
   program: ptr,
   count: u64,
   fields: u32,
+  kept: u32,
   schema: [u8; 32],
   digest: [u8; 32],
 ) -> bool {
@@ -308,6 +312,7 @@ export fn make(
   if p.handle != 0 { host.unmap(handle = p.handle) }
   p.handle = 0
   p.fields = fields
+  p.kept = kept
   p.schema = schema
   let why = if program == null then "it is not in the store" else p.take(host, &b, which & 1, program, count, digest)
   if why == "" {
@@ -324,13 +329,19 @@ export fn make(
   return false
 }
 
+export fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
+  let p = &Block(card).programs[which & 1]
+  Plans.upload(state = state, fixed = fixed, to = p.shown, fields = p.fields)
+}
+
 // Has the launcher map the stages of the program at [program], and lays out its part of the pool. Returns why it
 // cannot be drawn, or nothing.
 positional fn take(p: &Program, host: Host, b: &Block, which: u32, program: ptr, count: u64, digest: [u8; 32]) -> [u8] {
   let needs = stack(FramePrograms.Needs)
-  let fault = FramePrograms.check(
+  let fault = Scenes.check(
     program = program,
-    length = count,
+    count = count,
+    kept = p.kept,
     target = .processor,
     fields = p.fields,
     to = &needs,
@@ -368,7 +379,7 @@ positional fn take(p: &Program, host: Host, b: &Block, which: u32, program: ptr,
     let most = sat(u64(pass.vertices / 3) * u64(pass.instances) * 4)
     triangles = sat(triangles + sat(most * u64(triangle_bytes(outputs))))
   }
-  let shown = pages(PresentBuffers.half_bytes(count = p.fields) + u64(p.fields) + 64)
+  let shown = pages(PresentBuffers.half_bytes(count = p.fields) * 2 + p.kept + 64)
   let words = pages(u64(needs.words) * 4 + 64)
   let all = sat(sat(shown + words) + pages(triangles))
   let own = b.rest + wrap(u64(which) * b.rest_bytes)
@@ -472,7 +483,7 @@ positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.C
   let is_whole = copy.read == .whole
   let half = PresentBuffers.half_bytes(count = p.fields)
   // A kernel whose words are missing leaves those of an earlier frame, which nobody is to draw.
-  let is_ready = not p.needs_words or p.fields == 0 or is_whole
+  let is_ready = not p.needs_words or (p.fields == 0 and p.kept == 0) or is_whole
   let head = &FramePrograms.Program(p.program)
   for i in 0..4 { b.clear[i] = wrap(u16(lane_of(head.clear[i]))) }
   b.has_depth = p.depth
@@ -487,11 +498,16 @@ positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.C
       let own = work
       if is_kernel { wrap(work += pass.vertices * pass.instances) }
       if is_kernel != kernels or not is_ready or (shows and not is_whole) { continue }
-      let now: u32 = if shows then wrap(u32((half + pass.shown) / 4)) else 0
+      let offsets = Scenes.words(
+        shown = pass.shown,
+        now = half,
+        half = if copy.previous then half else 0,
+        fixed = 2 * half,
+      )
       let record = Record(
         pushed = FramePrograms.Pushed(
-          now = now,
-          before = if not shows then 0 else if copy.previous then pass.shown / 4 else now,
+          now = offsets.x,
+          before = offsets.y,
           between = float32(alpha) / 65536.0,
           width = float32(b.width),
           height = float32(b.height),
@@ -594,7 +610,11 @@ export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 {
   b.render(host, &p, &copy, tick_steps)
   b.is_still = false
   b.snap(b.still)
-  b.told = b.tell_results(&p, b.still + u64(b.width) * u64(b.height) * 4, p.fields == 0 or copy.read == .whole)
+  b.told = b.tell_results(
+    &p,
+    b.still + u64(b.width) * u64(b.height) * 4,
+    (p.fields == 0 and p.kept == 0) or copy.read == .whole,
+  )
   return 1
 }
 
