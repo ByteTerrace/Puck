@@ -402,9 +402,8 @@ positional fn is_aside(w: &Walk, f: Fact) -> bool {
   return w.under != 0 and f.choice == w.under and f.value != w.under_value
 }
 
-positional fn learn(w: &Walk, f: Fact) {
-  if not any(for x in w.now.facts.used() where x == f) { w.room.push(&w.now.facts, f) }
-}
+// A fact can stand twice in what holds at hand: where two ways meet it is said once.
+positional fn learn(w: &Walk, f: Fact) { w.room.push(&w.now.facts, f) }
 
 // Says in [s] what the slot [place], of which it says nothing yet, shows: what lay there when the function began, if
 // it is a slot of what was handed in, and for an element of an array that is known also what was put at elements
@@ -438,10 +437,14 @@ positional fn begin_with(w: &Walk, s: &State, place: u32) {
 // was handed in that nobody wrote has what lay there.
 positional fn read(w: &Walk, place: u32, to: &Lists.List(Fact)) {
   var known = false
+  let had = to.count
   for f in w.now.facts.used() {
     if f.place != place { continue }
     known = true
-    if not w.is_aside(f) { w.room.push(&to, f) }
+    if w.is_aside(f) { continue }
+    var twice = false
+    for k in had..to.count { if (to.get(k) else f) == f and k < to.count { twice = true } }
+    if not twice { w.room.push(&to, f) }
   }
   if known { return }
   let first = w.now.facts.count
@@ -1358,6 +1361,32 @@ positional fn untag(w: &Walk, s: &State) {
   })
 }
 
+// Puts the facts of [s] in the order of their places, each once.
+positional fn tidy(w: &Walk, s: &State) {
+  let all = s.facts.used()
+  w.room.sort(items = &all, less = (a, b) {
+    if a.place != b.place {
+      a.place < b.place
+    } else if a.version != b.version {
+      a.version < b.version
+    } else if a.over != b.over {
+      b.over
+    } else if a.choice != b.choice {
+      a.choice < b.choice
+    } else {
+      b.value and not a.value
+    }
+  })
+  var kept: u32 = 0
+  for k in 0..length(all) {
+    let f = all[k] else { break }
+    if kept > 0 and (all[kept - 1] else f) == f { continue }
+    all[kept] = f else { break }
+    kept += 1
+  }
+  s.facts.truncate(kept)
+}
+
 // Has [into] hold what holds at hand too. Returns whether that is news there.
 positional fn meet(w: &Walk, into: &State) -> bool {
   var changed = false
@@ -1371,34 +1400,103 @@ positional fn meet(w: &Walk, into: &State) -> bool {
     into.ran = into.ran & from.ran
     changed = true
   }
+  // The facts in the order of their places, so that what is of one place stands together.
+  tidy(&w, &into)
+  tidy(&w, &from)
+  let was = stack(Lists.List(Fact))
+  w.room.push_all(&was, into.facts.used())
   // A slot that one way wrote and the other did not has on that one what it began with.
-  let theirs = into.facts.count
-  for k in 0..theirs {
-    let f = into.facts.get(k) else { break }
-    if f.place < first_inside or any(for x in from.facts.used() where x.place == f.place) { continue }
-    w.begin_with(&from, f.place)
+  let here_lacks = stack(Lists.List(u32))
+  let there_lacks = stack(Lists.List(u32))
+  var i: u32 = 0
+  var j: u32 = 0
+  while i < into.facts.count or j < from.facts.count bound greatest(u32) {
+    let a = (into.facts.get(i) else Fact(place = nowhere, version = 0)).place
+    let b = (from.facts.get(j) else Fact(place = nowhere, version = 0)).place
+    let place = min(a, b)
+    if a != b and place >= first_inside { w.room.push(if a < b then &there_lacks else &here_lacks, place) }
+    while i < into.facts.count and (into.facts.get(i) else Fact(place = nowhere, version = 0)).place == place bound greatest(u32) {
+      i += 1
+    }
+    while j < from.facts.count and (from.facts.get(j) else Fact(place = nowhere, version = 0)).place == place bound greatest(u32) {
+      j += 1
+    }
   }
-  let mine = from.facts.count
-  for k in 0..mine {
-    let f = from.facts.get(k) else { break }
-    if f.place < first_inside or any(for x in into.facts.used() where x.place == f.place) { continue }
-    let before = into.facts.count
-    w.begin_with(&into, f.place)
-    if into.facts.count != before { changed = true }
-  }
+  for place in there_lacks.used() { w.begin_with(&from, place) }
+  for place in here_lacks.used() { w.begin_with(&into, place) }
   if into.path != from.path or into.path_value != from.path_value {
     tag(&into)
     tag(&from)
   }
-  for f in from.facts.used() {
-    // What holds on all ways says what a fact of one outcome says too.
-    if not any(for x in into.facts.used() where x.place == f.place and x.version == f.version and x.over == f.over
-        and (x.choice == 0 or (x.choice == f.choice and x.value == f.value))) {
-      w.room.push(&into.facts, f)
-      changed = true
+  tidy(&w, &into)
+  tidy(&w, &from)
+  // Place by place: what either shows, and of what holds on both outcomes of a choice that it holds without it.
+  let all = stack(Lists.List(Fact))
+  i = 0
+  j = 0
+  while i < into.facts.count or j < from.facts.count bound greatest(u32) {
+    let a = (into.facts.get(i) else Fact(place = nowhere, version = 0)).place
+    let b = (from.facts.get(j) else Fact(place = nowhere, version = 0)).place
+    let place = min(a, b)
+    let first = all.count
+    while i < into.facts.count bound greatest(u32) {
+      let f = into.facts.get(i) else { break }
+      if f.place != place { break }
+      w.room.push(&all, f)
+      i += 1
+    }
+    while j < from.facts.count bound greatest(u32) {
+      let f = from.facts.get(j) else { break }
+      if f.place != place { break }
+      j += 1
+      // What holds on all ways says what a fact of one outcome says too.
+      var said = false
+      for k in first..all.count {
+        let x = all.get(k) else { break }
+        if x.version == f.version and x.over == f.over and (x.choice == 0 or (x.choice == f.choice and x.value == f.value)) {
+          said = true
+        }
+      }
+      if not said { w.room.push(&all, f) }
+    }
+    for k in first..all.count {
+      var f = all.get(k) else { break }
+      if f.choice == 0 or f.place == nowhere { continue }
+      var found = false
+      for n in first..all.count {
+        let other = all.get(n) else { break }
+        if n != k and other.place != nowhere and other.version == f.version and other.over == f.over
+            and other.choice == f.choice
+            and other.value != f.value {
+          let _ = all.set(index = n, item = Fact(place = nowhere, version = 0))
+          found = true
+        }
+      }
+      if not found { continue }
+      f.choice = 0
+      f.value = false
+      let _ = all.set(index = k, item = f)
+    }
+    for k in first..all.count {
+      let f = all.get(k) else { break }
+      if f.choice == 0 or f.place == nowhere { continue }
+      for n in first..all.count {
+        let other = all.get(n) else { break }
+        if other.place != nowhere and other.choice == 0 and other.version == f.version and other.over == f.over {
+          let _ = all.set(index = k, item = Fact(place = nowhere, version = 0))
+        }
+      }
     }
   }
-  untag(&w, &into)
+  let _ = all.remove_where(predicate = (it) { it.place == nowhere })
+  into.facts.clear()
+  w.room.push_all(&into.facts, all.used())
+  tidy(&w, &into)
+  if into.facts.count != was.count {
+    changed = true
+  } else {
+    for k in 0..was.count { if (was.get(k) else Fact(place = nowhere, version = 0)) != (into.facts.get(k) else Fact(place = nowhere, version = 1)) { changed = true } }
+  }
   for one in from.standings.used() {
     if not any(for x in into.standings.used() where x == one) {
       w.room.push(&into.standings, one)
@@ -2589,6 +2687,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
     }
     call {
       let f = m.functions.get(step.number) else { return next }
+      tidy(&w, &w.now)
       let entered = stack(State)
       if step.region != 0 or Callorder.handed_by(&t, &m, step) != 0 { copy_state(&w, &w.now, &entered) }
       if step.region != 0 {
