@@ -100,6 +100,7 @@ export enum Why: u8 {
   not_whole = 3  /// A block is resized or freed through what is not the whole block as its holder has it now.
   foreign = 4    /// A holder is reset to the mark of another opening.
   unfinished = 5  /// A graph could not be solved. No partial return is usable.
+  escaped = 6  /// A value leaving the function points into its frame.
 }
 
 /// A fault, and the place or the holder that it is about.
@@ -526,6 +527,19 @@ positional fn has_block(w: &World, version: u32, opening: u32) -> bool {
 positional fn ends_with(w: &World, version: u32, opening: u32) -> bool {
   let one = w.versions.get(version) else Version()
   return one.opening == opening or (one.beside == opening and one.surely_beside)
+}
+
+/// Checks an outgoing value against the holder representing this activation.
+export positional fn give(w: &World, s: &State, place: u32, frame_holder: u32) -> bool {
+  let opening = opening_of(&s, frame_holder) else { return false }
+  for f in s.facts.used() {
+    if f.place == place and not is_aside(&s, f) and has_block(&w, f.version, opening) {
+      fails(&s, .escaped, place)
+      return true
+    }
+  }
+  let _ = use(&s, place)
+  return true
 }
 
 /// Ends the buffer of a frame that [place] shows, as the frame does when its function returns. What lay over it is

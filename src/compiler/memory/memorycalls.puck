@@ -15,7 +15,9 @@
 /// reachable return lets the caller continue.
 module MemoryCalls
 import Arenas
+import Growable
 import Lists
+import Maps
 import Meanings
 import MemoryStates
 import Supplies
@@ -37,6 +39,7 @@ export enum Does: u8 {
   tests = 12     /// Tests the value in [Step.place], taking [Step.or_else] on false.
   changes = 13   /// Writes a new value into [Step.place], invalidating a test on that value.
   secret = 14  /// Does what [Step.meaning] says about the address in a secret.
+  gives = 15   /// Returns [Step.place] from the frame represented by [Step.holder].
 }
 
 /// A step of a function. [holder], [place] and [from] are roles: numbers of what a caller binds.
@@ -90,6 +93,7 @@ struct Point {
 struct Wait { entry: Entry caller: u32 }
 struct Walk {
   room: Supplies.Supply
+  known: Maps.Map(Key, u32)
   points: Lists.List(Point)
   todo: Lists.List(u32)
   waiting: Lists.List(Wait)
@@ -107,9 +111,8 @@ positional fn queue(q: &Walk, at: u32) {
 // A mark that differs between ways protects nothing at the join. The same slot can be
 // used again after the next mark. An absent slot on a reset means the whole holder.
 positional fn reach(q: &Walk, key: Key, s: &MemoryStates.State, marks: [u32?]) {
-  for k in 0..q.points.count {
-    let p = &q.points.used()[k] else { break }
-    if p.key != key { continue }
+  if let k = q.known.get(key) {
+    let p = &q.points.used()[k] else { q.room.mark_short() return }
     let prior = stack(MemoryStates.State)
     MemoryStates.borrow(&p.state, &prior, &q.room)
     var changed = MemoryStates.join(&prior, &s)
@@ -134,7 +137,9 @@ positional fn reach(q: &Walk, key: Key, s: &MemoryStates.State, marks: [u32?]) {
   if copy.room.short { q.room.mark_short() return }
   fresh.marks = q.room.copy(marks)
   let k = q.room.put(&q.points, fresh)
-  if not q.room.short { queue(&q, k) }
+  if q.room.short { return }
+  if not Growable.put(into = &q.known, key = key, value = k, from = &q.room.from) { q.room.mark_short() return }
+  queue(&q, k)
 }
 
 // Register before asking for the entry. The first return wakes every waiting call.
@@ -191,6 +196,11 @@ positional fn effect(
 ) -> bool {
   match one.does {
     secret { return secret(&w, &s, &given, one, site) }
+    gives {
+      let frame_holder = given.holders[one.holder] else { return false }
+      let place = given.places[one.place] else { return false }
+      return MemoryStates.give(&w, &s, place, frame_holder)
+    }
     takes {
       let holder = given.holders[one.holder] else { return false }
       let place = given.places[one.place] else { return false }
@@ -732,4 +742,16 @@ example {
   ]
   all(for one in bad { not secret(&t.w, &t.s, &call, one, 0) })
   secret(&t.w, &t.s, &call, Step(does = .secret, meaning = reads.first), 0)
+}
+
+// Returning the alias escapes the frame. Returning a view taken from another holder does not.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let _ = MemoryStates.opened(&t.w, &t.s, other_desk, none, none)
+  let run: [Step] = [Step(does = .takes), Step(does = .copies, place = 1), Step(does = .gives, holder = 1, place = 1)]
+  apply(&t.w, &t.s, run, &stack(Handed(places = stack([view, kept]), holders = stack([desk, other_desk]))))
+  t.s.faults.count == 0
+  apply(&t.w, &t.s, run, &stack(Handed(places = stack([view, kept]), holders = stack([desk, desk]))))
+  t.s.has(.escaped)
 }
