@@ -82,6 +82,7 @@ const reserved: [[u8]] = [
   "continue",
   "true",
   "false",
+  "unsafe",
   "null",
   "not",
   "and",
@@ -390,7 +391,7 @@ positional fn zero(
   one: Registry.Declared,
   type: [u8],
 ) -> [u8] {
-  if type == "ptr" { return " = null" }
+  if type == "ptr" { return " = unsafe { null }" }
   if one.count != 0 or not is_scalar(&r, one.type) { return "" }
   for it in b.choices.used() {
     if own(if r.is_bits(it.group) then r.flags(it.group) else it.group) != type { continue }
@@ -471,7 +472,7 @@ positional fn extensions(m: &Program.Program, b: &Bindings, r: &Registry.Registr
   for one in b.items {
     if one.kind != "extensions" { continue }
     if not r.has_extension(one.name) { r.fail("the registry has no extension `", one.name, "`") }
-    Phrases.add(&m, &s, ["export fn ", bare(one.name), "() -> ptr { return \"", one.name, "\" }\n"])
+    Phrases.add(&m, &s, ["export unsafe fn ", bare(one.name), "() -> ptr { return \"", one.name, "\" }\n"])
   }
 }
 
@@ -484,7 +485,7 @@ positional fn gives(m: &Program.Program, b: &Bindings, r: &Registry.Registry, re
 }
 
 const finding: [[u8]] = [
-  "}",
+  "} }",
   "",
   "// What a command gives. A number that has no name here is an error that nobody tells from the others.",
   "positional fn known(n: i32) -> Result { return Result(n) else .error_unknown }",
@@ -494,12 +495,12 @@ const finding: [[u8]] = [
   "",
   "// Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built. Before there is an",
   "// instance its handle is null, as the commands that need none want it.",
-  "positional fn find(i: &Instance, name: ptr) -> ptr { return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name) }",
+  "positional unsafe fn find(i: &Instance, name: ptr) -> ptr { return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name) }",
   "",
 ]
 
 const loading: [[u8]] = [
-  "export positional fn loadDevice(d: &Device, i: &Instance, device: ptr) {",
+  "export positional unsafe fn loadDevice(d: &Device, i: &Instance, device: ptr) {",
   "  d.handle = device",
   "  let get = i.find(\"vkGetDeviceProcAddr\")",
   "  for c in 0..length(commands) { d.at[c] = vkGetProcAddr(get, device, address(commands[c])) }",
@@ -509,7 +510,7 @@ const loading: [[u8]] = [
 
 positional fn commands(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   Phrases.add(&m, &s, [
-      "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n",
+      "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nunsafe { foreign c {\n",
       "  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n",
     ])
   foreign_commands(&m, &b, &r, &s, "instance")
@@ -585,11 +586,9 @@ positional fn wrapper(
   let c = stack(Registry.Command)
   Registry.command(&m, &r, name, &c)
   let read = first(for p in c.parameters where p.is_constant and is_reference(&b, &r, p)) else Registry.Declared()
-  Phrases.add(
-    &m,
-    &s,
-    ["export positional fn ", small_first(&m, name), "(", if is_instance then "i: &Instance" else "d: &Device"],
-  )
+  let params = stack(Lists.List(u8))
+  let result = gives(&m, &b, &r, c.result)
+  var contract = result == " -> ptr"
   let call = stack(Lists.List(u8))
   Phrases.add(&m, &call, [name, "(", from])
   for p in c.parameters {
@@ -598,7 +597,9 @@ positional fn wrapper(
     let is_count = read.length != "" and p.name == read.length
     let type = parameter_type(&m, &b, &r, p)
     if p.type != "VkAllocationCallbacks" and not is_owner and not is_count {
-      Phrases.add(&m, &s, [", ", word(&m, p.name), ": ", if is_read then own(r.settled(p.type)) else type])
+      let said = if is_read then own(r.settled(p.type)) else type
+      if said == "ptr" { contract = true }
+      Phrases.add(&m, &params, [", ", word(&m, p.name), ": ", said])
     }
     Phrases.add(
       &m,
@@ -614,12 +615,40 @@ positional fn wrapper(
       ],
     )
   }
-  Phrases.add(&m, &s, [")", gives(&m, &b, &r, c.result), " {\n"])
+  Phrases.add(
+    &m,
+    &s,
+    [
+      "export positional ",
+      if contract then "unsafe " else "",
+      "fn ",
+      small_first(&m, name),
+      "(",
+      if is_instance then "i: &Instance" else "d: &Device",
+      params.used(),
+      ")",
+      result,
+      " {\n"
+    ],
+  )
   if read.name != "" {
     Phrases.add(&m, &s, ["  let own = stack(", word(&m, read.name), ")\n"])
   }
-  let front = if c.result == "void" then "" else if c.result == outcome then "return known(" else "return "
-  Phrases.add(&m, &s, ["  ", front, call.used(), ")", if c.result == outcome then ")" else "", "\n}\n"])
+  Phrases.add(
+    &m,
+    &s,
+    [
+      "  ",
+      if c.result == "void" then "" else "return ",
+      if contract then "" else "unsafe { ",
+      if c.result == outcome then "known(" else "",
+      call.used(),
+      ")",
+      if c.result == outcome then ")" else "",
+      if contract then "" else " }",
+      "\n}\n"
+    ],
+  )
 }
 
 // `createInstance` for `vkCreateInstance`.
