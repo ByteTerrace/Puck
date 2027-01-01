@@ -1,0 +1,14 @@
+// Puck has no sign for a sum that is cut. No edit is written: `a + 0| b` would be another expression than was meant.
+module Cut
+fn f(a: u32, b: u32) -> u32 {
+  // says S002 no edit "There is no operator `+|`" "Write `sat(a + b)`"
+  let c = a +| b
+  // says S002 no edit "Write `wrap(a - b)`"
+  let d = a -% b
+  // says S002 no edit "Write `sat(a *= b)`"
+  let e = a *|= b
+  // says S001 no edit "Expected a value, found `|`"
+  let g = a + | b
+  // says S001 no edit "Expected a value, found `*`"
+  return a + * b
+}
