@@ -137,6 +137,9 @@ positional fn outbound(s: &Leaves.Work, step: Pir.Step, from: u32, convention: P
   return s.named(if slot then .import else .function, name.used(), 1)
 }
 
+// The library that a source names for a routine of its chip, as in `foreign c "chip" { .. as "wide switch" }`.
+const chip_library: [u8] = "chip"
+
 /// Calls the function that [step] names.
 export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
   let entry = s.names[step.symbol] else CodeNames.Entry()
@@ -149,6 +152,11 @@ export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) 
   if e.convention == .puck {
     let target = s.named(if s.executable then .function else .import, name, 1)
     send(&s, step, 0, Lir.Call(target = target, through = not s.executable), Lir.Arg.absent)
+    return
+  }
+  // Where no system is, what comes of the chip itself is a routine of the compiler.
+  if Chips.row(s.chip).is_alone and Pir.text(of = &m, symbol = e.library) == chip_library {
+    send(&s, step, 0, Lir.Call(target = s.named(.function, Pir.text(of = &m, symbol = e.symbol), 1)), Lir.Arg.absent)
     return
   }
   // An import has the convention of a platform, whatever the image does.

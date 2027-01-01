@@ -1,0 +1,56 @@
+/// Who has which pages of the memory beside the chip, 4 MiB less the stack where that lies there ([EspMemory]). It has no
+/// virtual addresses, so an address that somebody has takes memory. It is given in pieces of 64 KiB, the unit in which
+/// `Arenas` ask.
+module BoardMemory
+import Bytes
+import EspMemory
+import Integers
+
+const piece: u64 = 1 << 16
+const pieces: u32 = (EspMemory.outer_end - EspMemory.outer) >> 16
+
+// By piece how many pieces were given from there on, or 0. It has the 64 bytes that a cell has.
+struct Book { given: [u8; pieces] }
+unsafe { cell book }
+
+// Where the stack begins and the most that it takes, as the file of the program says.
+positional fn told(nth: u32) -> u32 { return unsafe { load(u32, ptr(EspMemory.stack_told_at + 4 * nth)) } }
+
+// How many pieces lie below the stack, or all.
+fn free_pieces() -> u32 {
+  if told(0) != EspMemory.outer_end { return pieces }
+  return sat(pieces - ((min(told(1), EspMemory.outer_end - EspMemory.outer) + (u32(piece) - 1)) >> 16))
+}
+
+/// Gives [bytes] bytes of zeros from an address on that is a multiple of 64 KiB, or `null` where no so many lie side by
+/// side.
+export positional unsafe fn take(bytes: u64) -> ptr {
+  let count = u32(min((max(bytes, 1) + (piece - 1)) >> 16, pieces + 1))
+  let all = &Book(address(book)).given
+  let most = free_pieces()
+  var from: u32 = 0
+  var at: u32 = 0
+  while at < most bound pieces + 1 {
+    let here = all[at] else { break }
+    if here != 0 {
+      at = at + here
+      from = at
+      continue
+    }
+    at = at + 1
+    if at - from == count {
+      all[from] = wrap(u8(count)) else { break }
+      let to = ptr(EspMemory.outer + (from << 16))
+      Bytes.fill(to = to, value = 0, count = u64(count) << 16)
+      return to
+    }
+  }
+  return null
+}
+
+/// Gives back what [take] gave. It does nothing for any other address.
+export positional unsafe fn give(at: ptr) {
+  let past = wrap(u64(at) - EspMemory.outer)
+  if past & (piece - 1) != 0 { return }
+  if let one = &Book(address(book)).given[past >> 16] { one = 0 }
+}

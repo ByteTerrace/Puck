@@ -1,0 +1,88 @@
+/// Files and folders of a program on the ODROID-GO ([Services.Disk]). It has none yet: the card beside the screen needs a
+/// file system first. So each of these says that the machine does not do it, by the number of Linux.
+module Disk
+import Services
+
+const holds: Services.Disk = Services.Disk(
+  kind_of = kind_of,
+  open = open,
+  create = create,
+  size_of = size_of,
+  read = read,
+  read_at = read_at,
+  write_at = write_at,
+  append = append,
+  flush = flush,
+  close = close,
+  flush_at = flush_at,
+  move = move,
+  remove = remove,
+  make_folder = make_folder,
+  remove_folder = remove_folder,
+  open_folder = open_folder,
+  next_in = next_in,
+  close_folder = close_folder,
+  may_run = may_run,
+  look = look_at,
+  make_link = make_link,
+  read_link = read_link,
+  let_run = let_run,
+  renew = renew,
+  lock = lock,
+  unlock = unlock,
+)
+
+// `ENOTSUP` of Linux.
+const not_supported: u32 = 95
+
+export fn kind_of(path: [u8], follows: bool) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn open(path: [u8], use: Services.Use) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn size_of(file: u64) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn read(file: u64, to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn append(file: u64, bytes: [u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn flush(file: u64) -> u32 { return not_supported }
+
+export fn close(file: u64) -> u32 { return not_supported }
+
+export fn flush_at(path: [u8]) -> u32 { return not_supported }
+
+export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn remove(path: [u8]) -> u32 { return not_supported }
+
+export fn make_folder(path: [u8]) -> u32 { return not_supported }
+
+export fn remove_folder(path: [u8]) -> u32 { return not_supported }
+
+export fn open_folder(path: [u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn next_in(folder: u64, to: &[u8]) -> Services.Found { return Services.Found(code = not_supported) }
+
+export fn close_folder(folder: u64) -> u32 { return not_supported }
+
+export fn may_run(path: [u8]) -> u32 { return not_supported }
+
+export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 { return not_supported }
+
+export fn make_link(path: [u8], target: [u8]) -> u32 { return not_supported }
+
+export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn let_run(path: [u8], runs: bool) -> u32 { return not_supported }
+
+export fn renew(path: [u8]) -> u32 { return not_supported }
+
+export fn lock(path: [u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+export fn unlock(file: u64) -> u32 { return not_supported }

@@ -21,6 +21,9 @@ const vectors: u32 = 4
 export const vectors_name: [u8] = "wide vectors"
 export const stopped_name: [u8] = "chip_stopped"
 
+/// The routine by which one thread goes on with another ([make_switch]).
+export const switch_name: [u8] = "wide switch"
+
 // No interrupt below the one that nothing masks, no windows, and no exception under way (§4.4.1, PS).
 const quiet: u32 = 15
 
@@ -79,6 +82,27 @@ export positional fn make_start(entry: u32, from: &Memory.Source, out: &Emitted.
   w.jump(stays)
   finish(&w, 4, &from, &out)
 }
+
+/// Makes the routine with which a thread lays itself down and another one goes on, into [out]: `(kept: ptr, next: ptr)`.
+/// What a call has to leave as it was lies on the stack of the thread from then on, and where that is goes to [kept]:
+/// where to go on, and the registers from 12 to 15. Whoever begins a thread puts the same five numbers on its stack.
+/// The first function of a thread takes what register 12 had.
+export positional fn make_switch(from: &Memory.Source, out: &Emitted.Code) {
+  let w = stack(XtensaMoves.Work)
+  w.n.room.open(&from)
+  w.add_number(XtensaMoves.sp, XtensaMoves.sp, -i64(switch_bytes), XtensaMoves.x)
+  for k in 0..5u32 { w.by_name("s32i", "tsi", [if k == 0 then XtensaInstructions.link_register else 11 + k, XtensaMoves.sp, k]) }
+  w.by_name("s32i", "tsi", [XtensaMoves.sp, 2, 0])
+  w.move(XtensaMoves.sp, 3)
+  for k in 0..5u32 { w.by_name("l32i", "tsi", [if k == 0 then XtensaInstructions.link_register else 11 + k, XtensaMoves.sp, k]) }
+  w.add_number(XtensaMoves.sp, XtensaMoves.sp, switch_bytes, XtensaMoves.x)
+  w.move(2, 12)
+  w.by_name("ret", "", [])
+  finish(&w, 4, &from, &out)
+}
+
+// What a thread that waits has on its stack, in whole lines of 16 bytes.
+const switch_bytes: u32 = 32
 
 /// Makes the code through which a call reaches [symbol] where that lies too far off, into [out]. It takes a register in
 /// which no call hands over anything.

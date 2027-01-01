@@ -1,0 +1,20 @@
+/// Threads on the ODROID-GO ([Services.Threads]). A program there has the one that it begins with, so [start] refuses, and
+/// nobody but the time ends a wait.
+module Threads
+import Chip
+import Services
+
+const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
+
+// `ENOTSUP` of Linux.
+const not_supported: u32 = 95
+
+export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 { return not_supported }
+
+export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
+  let end = sat(Chip.microseconds() + time / 1000)
+  while load_acquire(u32, at) == expected unbounded { if Chip.microseconds() >= end { return false } }
+  return true
+}
+
+export unsafe fn wake(at: ptr, count: u32) { }

@@ -1,0 +1,39 @@
+/// What a program on the ODROID-GO says and hears ([Services.Streams]): the serial port behind its USB socket, at 115,200
+/// bits a second. Output and errors are one there, and a line ends as a terminal wants it.
+module Streams
+import Chip
+import Services
+
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
+
+// The numbers of Linux (errno.h).
+const no_file_open: u32 = 9
+const not_supported: u32 = 95
+
+export fn standard(which: Services.Standard) -> u64 { return match which { input { 3 } output { 1 } error { 2 } } }
+
+/// Waits for the first byte, and gives with it what else has come.
+export fn read(stream: u64, to: &[u8]) -> Services.Answer {
+  if stream != standard(which = .input) { return Services.Answer(code = no_file_open) }
+  var count: u64 = 0
+  while count < length(to) unbounded {
+    let one = Chip.hear() else {
+      if count != 0 { break }
+      continue
+    }
+    to[count] = one
+    count = count + 1
+  }
+  return Services.Answer(value = count)
+}
+
+export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
+  if stream != 1 and stream != 2 { return Services.Answer(code = no_file_open) }
+  for one in bytes {
+    if one == '\n' { Chip.say('\r') }
+    Chip.say(one)
+  }
+  return Services.Answer(value = length(bytes))
+}
+
+export fn replace(which: Services.Standard, stream: u64) -> u32 { return not_supported }

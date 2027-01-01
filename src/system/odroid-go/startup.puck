@@ -1,0 +1,79 @@
+/// What a program for the ODROID-GO finds when it starts ([Services.Startup]). It has no command line, no variables and
+/// no folder but the root, and nobody tells it the date. Paths and the numbers of refusals follow Linux. Memory is what
+/// lies beside the chip ([BoardMemory]), and the clock is a timer of the chip, which begins with the program.
+module Startup
+import BoardMemory
+import Bytes
+import Chip
+import Pages
+import Paths
+import Services
+
+const holds: Services.Startup = Services.Startup(
+  rules = rules,
+  argument = argument,
+  variable = variable,
+  working_folder = working_folder,
+  own_path = own_path,
+  open_memory = open_memory,
+  random = random,
+  pause = pause,
+  now = now,
+  unix_nanoseconds = unix_nanoseconds,
+  minutes_ahead = minutes_ahead,
+)
+
+// Linux `errno.h` numbers, and the flags of `VirtualAlloc` and `VirtualFree`, which [Pages] calls.
+const no_entry: u32 = 2
+const not_supported: u32 = 95
+const mem_reserve: u32 = 0x2000
+const mem_release: u32 = 0x8000
+
+export fn rules() -> Paths.Rules { return .linux }
+
+export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word { return Services.Word() }
+
+export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+  return Services.Answer(code = no_entry)
+}
+
+export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+  if let first = &to[0] { first = '/' }
+  return Services.Answer(value = 1)
+}
+
+export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+
+unsafe {
+  foreign c {
+    fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+      return if kind & mem_reserve != 0 then BoardMemory.take(bytes) else at
+    }
+    fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
+      if kind & mem_release != 0 {
+        BoardMemory.give(at)
+      } else if at != null {
+        Bytes.fill(to = at, value = 0, count = bytes)
+      }
+      return 1
+    }
+  }
+}
+
+export unsafe fn open_memory(start: ptr, to: &Pages.System) {
+  Chip.start_timer()
+  to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
+  to.flat = true
+}
+
+/// The chip makes numbers that nobody can guess only while its radio or its analog parts give it noise, and nothing here
+/// turns these on. So it refuses, and whoever wants a key finds out.
+export fn random(to: &[u8]) -> u32 { return not_supported }
+
+export fn pause(milliseconds: u32) { Chip.pause(u64(milliseconds) * 1000) }
+
+export fn now() -> u64 { return sat(Chip.microseconds() * 1000) }
+
+export fn unix_nanoseconds() -> u64 { return 0 }
+
+export fn minutes_ahead(seconds: i64) -> i32 { return 0 }

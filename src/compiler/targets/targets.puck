@@ -230,7 +230,13 @@ export positional fn routine(which: Which, name: [u8], called: u32, from: &Memor
     arm64 { Arm64Routines.make(name, &from, &out) }
     // The others are written as steps ([steps_of]).
     xtensa {
-      if name == XtensaThunks.vectors_name { XtensaThunks.make_vectors(called, &from, &out) } else { out.fault = .instruction }
+      if name == XtensaThunks.vectors_name {
+        XtensaThunks.make_vectors(called, &from, &out)
+      } else if name == XtensaThunks.switch_name {
+        XtensaThunks.make_switch(&from, &out)
+      } else {
+        out.fault = .instruction
+      }
     }
   }
 }
