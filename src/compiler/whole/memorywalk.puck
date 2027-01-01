@@ -146,6 +146,9 @@ export struct Relation {
   /// If given, it is not the slot itself that shows the block but this slot of what the slot shows: an element of a
   /// list or of a row that lies there.
   deeper: u32 = nowhere
+  /// Whether the slot holds, in place of such a block, the address of the holder itself: a source that is a copy of
+  /// the holder's, so that what it gives the holder gives.
+  points: bool = false
 }
 
 /// The answers of the functions of one module, and the relations that its functions make.
@@ -360,12 +363,20 @@ positional fn learn(w: &Walk, f: Fact) {
 // that were not.
 positional fn begin_with(w: &Walk, s: &State, place: u32) {
   if place < first_inside { return }
-  if let had = w.lain(place) { w.room.push(&s.facts, Fact(place = place, version = had)) }
+  let own: u32? = w.lain(place)
   let lies = w.contents.get(place - first_inside) else { return }
-  if not is_row(lies.slot) or index_of(lies.slot) == any_index { return }
+  if not is_row(lies.slot) or index_of(lies.slot) == any_index {
+    if let had = own { w.room.push(&s.facts, Fact(place = place, version = had)) }
+    return
+  }
   let any = w.inside(lies.version, row(any_index, outer_of(lies.slot), inner_of(lies.slot)))
-  // What lay at an element that nobody knew is not what lay at this one.
+  // What lay at an element that nobody knew is not what lay at this one. But what ended what lay at every element
+  // ended what lay at this one.
   let apart = w.lain(any) else nowhere
+  if let had = own {
+    let gone = any(for f in s.facts.used() where f.place == any and f.version == apart and f.over)
+    w.room.push(&s.facts, Fact(place = place, version = had, over = gone))
+  }
   let count = s.facts.count
   for k in 0..count {
     var f = s.facts.get(k) else { break }
@@ -585,10 +596,11 @@ positional fn kind_of(t: &Types.Table, w: &Walk, version: u32) -> u32 {
   return type
 }
 
-// The struct inside [type] that holds both the slots [shown] and [holder], with where they lie in it.
+// The struct inside [type] that holds both the slots [shown] and [holder], with where they lie in it. The same element
+// of an array of structs is such a struct.
 positional fn innermost(t: &Types.Table, type: u32, shown: u32, holder: u32) -> Relation {
   var of = type
-  var a = if is_row(shown) then row(any_index, outer_of(shown), inner_of(shown)) else shown
+  var a = shown
   var b = holder
   for _ in 0..Types.most_deep {
     let row = t.row(of)
@@ -599,16 +611,27 @@ positional fn innermost(t: &Types.Table, type: u32, shown: u32, holder: u32) -> 
     for k in 0..length(parts) {
       let first = firsts[k] else 0
       let end = firsts[k + 1] else row.atom_count
-      if parts[k].type == 0 or outer_of(a) < first or outer_of(a) >= end or b < first or b >= end { continue }
-      if t.row(parts[k].type).is.form != .record or is_row(b) { continue }
-      of = parts[k].type
-      a = if is_row(a) then row(any_index, sat(outer_of(a) - first), inner_of(a)) else sat(a - first)
-      b = sat(b - first)
-      found = true
+      if parts[k].type == 0 or outer_of(a) < first or outer_of(a) >= end or outer_of(b) < first or outer_of(b) >= end {
+        continue
+      }
+      let part = t.row(parts[k].type).is
+      if part.form == .record {
+        of = parts[k].type
+        a = if is_row(a) then row(index_of(a), sat(outer_of(a) - first), inner_of(a)) else sat(a - first)
+        b = if is_row(b) then row(index_of(b), sat(outer_of(b) - first), inner_of(b)) else sat(b - first)
+        found = true
+      } else if part.form == .array and is_row(a) and is_row(b)
+          and (index_of(a) == index_of(b) or index_of(a) == any_index or index_of(b) == any_index) {
+        of = part.of
+        a = inner_of(a)
+        b = inner_of(b)
+        found = true
+      }
       break
     }
     if not found { break }
   }
+  if is_row(a) { a = row(any_index, outer_of(a), inner_of(a)) }
   return Relation(type = of, shown = a, holder = b)
 }
 
@@ -670,15 +693,30 @@ positional fn end_related(t: &Types.Table, w: &Walk, holder: u32) {
   leading(&t, &w, type, &w.atoms)
   let atoms = stack(Lists.List(u32))
   w.room.push_all(&atoms, w.atoms.used())
+  // The other members of the element that the holder lies in, if it lies in an array.
+  if is_row(lies.slot) {
+    leading(&t, &w, t.row(t.atoms(type)[outer_of(lies.slot)] else 0).is.of, &w.atoms)
+    for inner in w.atoms.used() { w.room.push(&atoms, row(index_of(lies.slot), outer_of(lies.slot), inner)) }
+  }
   for a in atoms.used() {
     let asked = innermost(&t, type, a, lies.slot)
     for r in w.relations.used() {
-      if r.type != asked.type or r.shown != asked.shown or r.holder != asked.holder { continue }
+      if r.points or r.type != asked.type or r.shown != asked.shown or r.holder != asked.holder { continue }
       let found = stack(Lists.List(Fact))
       w.read(w.inside(lies.version, a), &found)
       let first = w.lain(w.inside(lies.version, a)) else { continue }
       if r.deeper == nowhere {
         w.end(first)
+        // Of an element that nobody knows, each element that is known.
+        if is_row(a) and index_of(a) == any_index {
+          let known = w.contents.count
+          for k in 0..known {
+            let one = w.contents.get(k) else { break }
+            if one.version != lies.version or not is_row(one.slot) or index_of(one.slot) == any_index { continue }
+            if outer_of(one.slot) != outer_of(a) or inner_of(one.slot) != inner_of(a) { continue }
+            if let other = w.lain(sat(first_inside + k)) { w.end(other) }
+          }
+        }
       } else {
         let below = stack(Lists.List(Fact))
         w.read(w.inside(first, r.deeper), &below)
@@ -945,11 +983,13 @@ positional fn opening(w: &Walk, one: Opening) -> u32 {
 }
 
 // The holder that the source at the slot [source] gives from: the struct that its address of one leads to, if it has
-// one, and else itself. A copy of a source gives from where the source does.
-positional fn giver(w: &Walk, source: u32) -> u32 {
+// one, and else itself. A copy of a source gives from where the source does. Of a source that came in, some function
+// may have been seen to make it a copy of the source of a holder in the same struct.
+positional fn giver(t: &Types.Table, w: &Walk, source: u32) -> u32 {
   if w.of_slot == 0 { return source }
   let lies = w.contents.get(i64(sat(source - first_inside))) else { return source }
-  let at = w.inside(lies.version, add_slot(lies.slot, w.of_slot))
+  let at_slot = add_slot(lies.slot, w.of_slot)
+  let at = w.inside(lies.version, at_slot)
   var found = source
   var count: u32 = 0
   for f in w.now.facts.used() {
@@ -959,7 +999,43 @@ positional fn giver(w: &Walk, source: u32) -> u32 {
     found = w.inside(f.version, 0)
     count += 1
   }
-  return if count == 1 then found else source
+  if count == 1 { return found }
+  if count != 0 or not w.came_in(lies.version) { return source }
+  // Each struct around the slot, from the outermost in.
+  var of = kind_of(&t, &w, lies.version)
+  var slot = at_slot
+  var base: u32 = 0
+  for _ in 0..Types.most_deep {
+    let row = t.row(of)
+    if row.is.form != .record { break }
+    let asked = if is_row(slot) then row(any_index, outer_of(slot), inner_of(slot)) else slot
+    for r in w.relations.used() {
+      if r.points and r.type == of and r.shown == asked { return w.inside(lies.version, add_slot(base, r.holder)) }
+    }
+    let firsts = t.firsts(of)
+    let parts = t.parts(row.is.parts)
+    var went = false
+    for k in 0..length(parts) {
+      let first = firsts[k] else 0
+      let end = firsts[k + 1] else row.atom_count
+      if parts[k].type == 0 or outer_of(slot) < first or outer_of(slot) >= end { continue }
+      let part = t.row(parts[k].type).is
+      if part.form == .record {
+        of = parts[k].type
+        base = add_slot(base, first)
+        slot = if is_row(slot) then row(index_of(slot), sat(outer_of(slot) - first), inner_of(slot)) else sat(slot - first)
+        went = true
+      } else if part.form == .array and is_row(slot) {
+        of = part.of
+        base = add_slot(base, row(index_of(slot), outer_of(slot), 0))
+        slot = inner_of(slot)
+        went = true
+      }
+      break
+    }
+    if not went { break }
+  }
+  return source
 }
 
 // The openings by which [holder] can be open. One that came in is open as it came, until something says otherwise.
@@ -1422,7 +1498,7 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
         for j in first..end {
           let up = w.tied.get(j) else { break }
           if up.version == 0 or up.over { continue }
-          let holder = w.giver(w.inside(up.version, lies.slot))
+          let holder = giver(&t, &w, w.inside(up.version, lies.slot))
           let all = stack(Lists.List(u32))
           if by.site == nowhere {
             open_by(&w, holder, &all)
@@ -1633,7 +1709,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
       for j in (starts[lies.version] else 0)..(stops[lies.version] else 0) {
         let up = before.get(j) else { break }
         if up.version == 0 or up.over { continue }
-        let holder = w.giver(w.inside(up.version, lies.slot))
+        let holder = giver(&t, &w, w.inside(up.version, lies.slot))
         let by = stack(Lists.List(u32))
         open_by(&w, holder, &by)
         for o in by.used() {
@@ -1954,10 +2030,10 @@ positional fn declared(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, f
       if f2.version == 0 or f2.over { continue }
       for slot in holders.used() {
         let by = stack(Lists.List(u32))
-        open_by(&w, w.giver(w.inside(f2.version, slot)), &by)
+        open_by(&w, giver(&t, &w, w.inside(f2.version, slot)), &by)
         open_by(&w, w.inside(f2.version, slot), &by)
         for o in by.used() { let _ = w.end_blocks(o, none, .ends_all) }
-        end_related(&t, &w, w.giver(w.inside(f2.version, slot)))
+        end_related(&t, &w, giver(&t, &w, w.inside(f2.version, slot)))
         end_related(&t, &w, w.inside(f2.version, slot))
       }
       // What its views show.
@@ -2005,7 +2081,7 @@ positional fn givers(t: &Types.Table, w: &Walk, at: u32, v: u32, to: &Lists.List
   for f in through.used() {
     if f.version == 0 { continue }
     touch(&t, &w, at, f)
-    let holder = if made.op == .member then w.inside(f.version, of.slot) else w.giver(w.inside(f.version, of.slot))
+    let holder = if made.op == .member then w.inside(f.version, of.slot) else giver(&t, &w, w.inside(f.version, of.slot))
     if not any(for h in to.used() where h == holder) { w.room.push(&to, holder) }
   }
 }
@@ -2916,6 +2992,19 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     fact.choice = w.said_choice(fact.choice, operands)
     if fact.choice == 0 { fact.value = false }
     if not any(for x in facts.used() where x == fact) { w.room.push(&facts, fact) }
+  }
+  // A slot of a struct that was handed in, which has the address of a part of the same struct, is a relation: a
+  // source there gives from the holder that lies at that part.
+  for one in everything.used() {
+    if one.place < first_inside or one.over { continue }
+    let lies = w.contents.get(one.place - first_inside) else { continue }
+    let to = w.is(one.version)
+    if to.sort != .part or to.a != lies.version or not w.came_in(lies.version) { continue }
+    let type = kind_of(&t, &w, lies.version)
+    if type == 0 { continue }
+    var made = innermost(&t, type, lies.slot, to.b)
+    made.points = true
+    if not any(for r in w.relations.used() where r == made) { w.room.push(&w.relations, made) }
   }
   // A block that a holder handed in gave, put into a slot of the struct that the holder lies in, is a relation.
   for one in everything.used() {
