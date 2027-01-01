@@ -1,6 +1,6 @@
 /// What was said of a text: by a look at it alone, by the check of its program, or by a trial of its blocks. Each has
 /// memory of its own, since one goes while the others stay. And how the protocol has it.
-raw module Remarks
+module Remarks
 import Arenas
 import Excerpts
 import Lists
@@ -86,6 +86,18 @@ example {
 /// Puts what of [all] was said of the file [path] behind [f].
 export positional fn take_messages(f: &Facts, by: By, all: [Looks.Message], path: [u8]) {
   for one in all { if one.path == path { put_remark(&f, by, one) } }
+}
+
+/// Whether the byte [at] of [tree] lies in a world or a node, which only the check of the program looks at.
+export positional fn is_in_world(tree: &Grammar.Tree, at: u32) -> bool {
+  var k: u32 = 1
+  while k < tree.node(0).next bound greatest(u32) {
+    let kind = tree.kind(k)
+    let span = tree.span(k)
+    if at >= span.start and at <= span.end { return kind == .World or kind == .Node }
+    k = tree.node(k).next
+  }
+  return false
 }
 
 /// Writes all of [all], which were said of [text].

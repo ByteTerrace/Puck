@@ -1,5 +1,5 @@
 // Views and references that would outlive what they lead to. Each module is a program of its own, and has to be refused.
-raw module Outs1
+module Outs1
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -12,7 +12,7 @@ fn f(n: u8, d: bool) -> [u8] {
   }
   return "a"
 }
-raw module Outs2
+module Outs2
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -23,7 +23,7 @@ fn f(n: u8, d: bool) -> [u8] {
   // says E011 "The result may contain a view of a local buffer"
   return if n > 3 then own else "a"
 }
-raw module Outs3
+module Outs3
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -36,7 +36,7 @@ fn f(n: u8, b: &Box) {
     b.v = own
   }
 }
-raw module Outs4
+module Outs4
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -48,7 +48,7 @@ fn f(n: u8, b: &Box) {
     b.v = own[0..1]
   }
 }
-raw module Outs5
+module Outs5
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -63,7 +63,7 @@ fn total(part: Part, b: &Box) -> u32 {
   b.v = part.key
   return 1
 }
-raw module Outs6
+module Outs6
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -73,7 +73,7 @@ fn f(n: u8) -> Part {
   // says E011
   return Part(key = own)
 }
-raw module Outs7
+module Outs7
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -84,14 +84,14 @@ fn f(n: u8) -> Part? {
   // says E011
   return Part(key = own)
 }
-raw module Outs8
+module Outs8
 import Memory
 import Views
 struct Part { key: [u8] }
 struct Box { v: [u8] = "" }
 // says T022, A007
 fn f(n: u8) -> [u8] { stack([n, n]) }
-raw module Outs9
+module Outs9
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -107,7 +107,7 @@ fn f(n: u8, k: K) -> [u8] {
     }
   }
 }
-raw module Outs10
+module Outs10
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -119,7 +119,7 @@ fn f(n: u8) -> [u8] {
   // says E011
   return at
 }
-raw module Outs13
+module Outs13
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -127,7 +127,7 @@ struct Box { v: [u8] = "" }
 const cave: [[u8; 2]; 1] = ["ab"]
 // says T001
 struct W { map: [[u8; 3]; 1] = cave }
-raw module Outs14
+module Outs14
 import Memory
 import Views
 struct Part { key: [u8] }
@@ -135,7 +135,7 @@ struct Box { v: [u8] = "" }
 const cave: [[u8; 2]; 1] = ["ab"]
 // says T001
 state { map: [[u8; 2]; 2] = cave }
-raw module Outs15
+module Outs15
 import Memory
 import Views
 struct Part { key: [u8] }

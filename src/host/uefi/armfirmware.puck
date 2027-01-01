@@ -1,6 +1,6 @@
 /// AArch64 procedures of the UEFI host. The relative branches and literal loads are within a single page, with the
 /// vector table in its upper half. The addresses of the fault stack and handler are filled before publication.
-raw module ArmFirmware
+module ArmFirmware
 import Bytes
 import Faults
 
@@ -181,12 +181,14 @@ const code: [u32] = [
   0xD69F03E0                   // `eret`
 ]
 
-foreign puck {
-  fn change(saved: ptr, table: ptr)
-  fn sync(first: ptr, past: ptr)
+unsafe {
+  foreign puck {
+    fn change(saved: ptr, table: ptr)
+    fn sync(first: ptr, past: ptr)
+  }
 }
 
-export positional fn publish(routine: ptr, first: ptr, bytes: u64) {
+export positional unsafe fn publish(routine: ptr, first: ptr, bytes: u64) {
   sync(at = routine, first = first, past = first + bytes)
 }
 
@@ -203,7 +205,7 @@ example {
   (code[leave_at / 4] else 0) == 0xA9401C06
 }
 
-export positional fn write(page: ptr, stack_base: ptr, handler: ptr) {
+export positional unsafe fn write(page: ptr, stack_base: ptr, handler: ptr) {
   Bytes.copy(to = page, from = address(code), count = length(code) * size(u32))
   store(ptr, page + top_at, stack_base + emergency_bytes)
   store(ptr, page + handler_at, handler)
@@ -214,13 +216,13 @@ export positional fn write(page: ptr, stack_base: ptr, handler: ptr) {
   Faults.through(run = page + protect_at, tick = page + protect_at, leave = page + leave_at)
 }
 
-export positional fn interrupts(page: ptr, saved: ptr, off: bool) {
+export positional unsafe fn interrupts(page: ptr, saved: ptr, off: bool) {
   change(at = page + (if off then enter_at else restore_at), saved = saved, table = page + vectors_at)
 }
 
 const frame_bytes: u64 = 12 * size(ptr)
 
-export positional fn thread(page: ptr, high: ptr, start: ptr, given: ptr, ended: ptr, record: ptr) -> ptr {
+export positional unsafe fn thread(page: ptr, high: ptr, start: ptr, given: ptr, ended: ptr, record: ptr) -> ptr {
   let top = high - frame_bytes
   Bytes.fill(to = top, value = 0, count = frame_bytes)
   store(ptr, top, start)
@@ -232,12 +234,12 @@ export positional fn thread(page: ptr, high: ptr, start: ptr, given: ptr, ended:
 }
 
 example {
-  let page = stack(128)
-  let bytes = stack(96)
-  let top = thread(page, bytes + 96, page + 4, page + 8, page + 12, page + 16)
-  top == bytes and load(ptr, top) == page + 4 and load(ptr, top + 8) == page + 8
-  load(ptr, top + 16) == page + 12 and load(ptr, top + 24) == page + 16
-  load(ptr, top + 80) == null and load(ptr, top + 88) == page + 64
+  let page = unsafe { stack(128) }
+  let bytes = unsafe { stack(96) }
+  let top = unsafe { thread(page, bytes + 96, page + 4, page + 8, page + 12, page + 16) }
+  unsafe { top == bytes and load(ptr, top) == page + 4 and load(ptr, top + 8) == page + 8 }
+  unsafe { load(ptr, top + 16) == page + 12 and load(ptr, top + 24) == page + 16 }
+  unsafe { load(ptr, top + 80) == null and load(ptr, top + 88) == page + 64 }
 }
 
 // A stop has UDF #1 and the distance from the following word, or x16 if that word is zero (spec/arm64.md §4).
@@ -254,7 +256,7 @@ example {
 }
 
 // The first two words are the interrupted stack pointer and ELR. A protected call replaces both on return.
-export positional fn raised(frame: ptr, fault: &Faults.Call) -> bool {
+export positional unsafe fn raised(frame: ptr, fault: &Faults.Call) -> bool {
   let pc = load(ptr, frame + 8)
   let syndrome = load(u64, frame + 16) & 0xFFFFFFFF
   fault.instruction = pc

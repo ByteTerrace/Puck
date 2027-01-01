@@ -1,5 +1,5 @@
 /// A few threads for work whose parts need nothing of each other.
-raw module GitCrews
+module GitCrews
 import SystemErrors
 import Threads
 
@@ -8,11 +8,11 @@ export const most: u32 = 64
 
 const stack_bytes: u64 = 1 << 20
 
-foreign puck { fn work(given: ptr, nth: u32) -> u32 }
+unsafe { foreign puck { fn work(given: ptr, nth: u32) -> u32 } }
 
 struct Hand { task: ptr given: ptr nth: u32 is_done: u32 }
 
-fn run_hand(given: ptr) -> u32 {
+unsafe fn run_hand(given: ptr) -> u32 {
   let h = &Hand(given)
   let _ = work(at = h.task, given = h.given, nth = h.nth)
   store_release(u32, address(h.is_done), 1)
@@ -22,7 +22,7 @@ fn run_hand(given: ptr) -> u32 {
 
 /// Runs the function at [task], an `fn(given: ptr, nth: u32) -> u32`, with [given] and each number below [count], at
 /// the same time, and waits for all of them. Where the system gives no thread, the caller does that part itself.
-export fn run(count: u32, task: ptr, given: ptr) {
+export unsafe fn run(count: u32, task: ptr, given: ptr) {
   let hands = stack([Hand; most])
   let own = min(count, most)
   for i in 1..own {

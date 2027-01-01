@@ -74,7 +74,7 @@ export const night: u32 = 3600
 /// How long the morning is, once the egg is found.
 export const morning: u32 = 240
 /// How long the picture holds after somebody was caught.
-const held: u32 = 40
+export const held: u32 = 40
 
 /// All that a tick changes, but for the hands: whoever has a copy can play it on.
 export struct Game {
@@ -142,6 +142,9 @@ fn again(own: &Game) {
 // How fast a shadow goes while the light goes with a speed of 1: the other way.
 const drift: fixed64 = 1 - 1 / (1 - Canyon.share)
 
+/// Whether the light takes the hero for a stone.
+export fn is_stone(own: Game) -> bool { return own.hero.still >= stony }
+
 fn is_lit(own: &Game, up: fixed64) -> bool {
   let at = own.hero.now.at + (0, up)
   if abs(at.x - own.light) >= sight { return false }
@@ -149,7 +152,7 @@ fn is_lit(own: &Game, up: fixed64) -> bool {
 }
 
 /// Plays one tick. Nothing but the game and the wish decides it.
-fn advance(own: &Game, wish: Hero.Wish) {
+export fn advance(own: &Game, wish: Hero.Wish) {
   sat(own.ticks += 1)
   if own.rest > 0 {
     own.rest -= 1

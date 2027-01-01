@@ -1,0 +1,62 @@
+// The first test is false. The second sees what the first wrote.
+module Asked
+fn ask(f: fn() -> bool) -> bool { return f() }
+script go() -> u32 {
+  var x: u32 = 0
+  wait until ask(f = () { x = wrap(x + 1) x == 2 })
+  return x
+}
+begin { go() }
+example {
+  let own = stack(State)
+  for _ in 0..2 { tick(own = &own) }
+  own.go.running
+  tick(own = &own)
+  own.go.answer == 2
+}
+
+// Once on entry and once each tick of the wait. Keeping the writes must leave the deadline alone.
+module Timed
+struct Count { n: u32 = 0 by: u32 = 2 }
+script go() -> u32 {
+  var x: Count = Count()
+  until any(for _ in 0..1 { x.n = wrap(x.n + x.by) false }) { wait 3 }
+  return x.n
+}
+begin { go() }
+example {
+  let own = stack(State)
+  for _ in 0..3 { tick(own = &own) }
+  own.go.running
+  tick(own = &own)
+  own.go.answer == 8
+}
+
+// A loop that goes on to a fresh wait each turn already carries the write there.
+module Turns
+script go() -> u32 {
+  var x: u32 = 0
+  while any(for _ in 0..1 { x = wrap(x + 1) x < 3 }) { wait 1 }
+  return x
+}
+begin { go() }
+example {
+  let own = stack(State)
+  for _ in 0..3 { tick(own = &own) }
+  own.go.answer == 3
+}
+
+// The member that took its place has no script running.
+module Replaced
+struct Unit { n: u32 = 0 }
+state { units: [Unit; 1] }
+script go(u: &Unit) {
+  var x: u32 = 0
+  wait until any(for _ in 0..1 { x = wrap(x + 1) u = Unit(n = x) false })
+}
+begin { units[0].go() }
+example {
+  let own = stack(State)
+  for _ in 0..2 { tick(own = &own) }
+  own.units[0].n == 1 and not own.units[0].go.running
+}

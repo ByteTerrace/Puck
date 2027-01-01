@@ -302,7 +302,6 @@ export struct Lifetimes {
   kept: Lists.List(Kept)
   viewed: Lists.List(u32)  // The structs of which [end_views] ended what the views show.
   put_time: u32? = none   // When that was looked up which is put somewhere now, or `none` where nothing new is put.
-  is_raw: bool = false    /// Whether the module answers for its numbers itself.
   /// Whether the function is handed a block. Only then does somebody ask what moved ahead of a run of one.
   takes_blocks: bool = false
   /// Of each step whether it is a choice for which a state is kept by either answer.
@@ -459,7 +458,7 @@ positional fn found_at(l: &Lifetimes, types: &Types.Table, k: u32) -> u32 {
   }
   let type = Abodes.type_at(&types, base.type, one.path)
   let row = types.row(type)
-  // What lies at an address that lay in memory is for a raw module to know, and it answers for that itself. Only those of
+  // What lies at an address that lay in memory is for unsafe code to know, and it answers for that itself. Only those of
   // a source say something: which one it is.
   if (base.kind == .found or one.path != 0) and Givers.is_address(&types, type) {
     let around = if one.path == 0 then 0 else Abodes.type_at(&types, base.type, Abodes.popped(one.path))
@@ -3965,8 +3964,8 @@ positional fn numbered(
     if one >= Abodes.by_param and one < Abodes.by_param + 16 {
       let v = argument(&l, &types, &m, f, step, one - Abodes.by_param)
       one = if v == nowhere then Abodes.any_element else element_step(&l, &types, v)
-      // A raw module answers for its numbers itself. Of any other two values nobody says that they mean one element.
-      if one >= Abodes.by_value and not l.is_raw { one = Abodes.any_element }
+      // An unsafe call answers for its numbers. Of any other two values nobody says that they mean one element.
+      if one >= Abodes.by_value and step.flags & .answered == .none { one = Abodes.any_element }
     }
     made = Abodes.pushed(made, one)
   }
@@ -4387,9 +4386,9 @@ positional fn still_there(
 }
 
 // Whether the sentence [one] of a callee, that an element by the number of a parameter keeps what it had, says nothing
-// to a raw module: that answers for the number, so what the callee puts there it does put.
-positional fn is_answered(l: &Lifetimes, all: [Modules.Kept], one: Summaries.Said, which: u64, side: u64) -> bool {
-  if not l.is_raw or not Summaries.is_kept(one) { return false }
+// to an unsafe call: that answers for the number, so what the callee puts there it does put.
+positional fn is_answered(step: Core.Step, all: [Modules.Kept], one: Summaries.Said, which: u64, side: u64) -> bool {
+  if step.flags & .answered == .none or not Summaries.is_kept(one) { return false }
   let way = if one.what.rest & Summaries.shown != 0 then u128(Summaries.inner(one.what)) else one.what.outer
   let last = Abodes.last(way)
   if last < Abodes.by_param or last >= Abodes.held { return false }
@@ -4440,7 +4439,7 @@ positional fn puts(
   // type is not known to the callee, so such a value is looked up once more for each member, as it was then.
   for k in 0..count {
     let one = Summaries.said(all[k])
-    if not is_put(one, which, side) or Summaries.is_empty(one) or is_answered(&l, all, one, which, side) { continue }
+    if not is_put(one, which, side) or Summaries.is_empty(one) or is_answered(step, all, one, which, side) { continue }
     look(&l, any_time, empty)
     let shows = meant_since(&l, &types, &m, f, at, step, one.by, 0, &was, false, &stack(Ahead))
     let ahead = over_ahead(&l, &types, &m, f, at, step, &lies, one, 0, &at_call)
@@ -5917,7 +5916,12 @@ positional fn ends(
     if from != nowhere {
       mark = marked(&l, from)
       if value_of(&l, from).is == .param { since = value_of(&l, from).of + 1 }
-      if l.is_raw and mark == nowhere and since == 0 and (Nosmaller.number(&l.body, from) else 1) != 0 { return empty }
+      if step.flags & .answered != .none
+          and mark == nowhere
+          and since == 0
+          and (Nosmaller.number(&l.body, from) else 1) != 0 {
+        return empty
+      }
     }
   }
   let taken = if own == empty then empty else give_back(&l, &types, &facts, own, at, mark, 0, false)
@@ -8744,7 +8748,6 @@ export positional fn walk(
     l.reach[v] = places else { return false }
     l.times[v] = never else { return false }
   }
-  l.is_raw = m.is_raw
   l.takes_blocks = any(for n in 0..f.params.count {
     types.row((m.params.get((i64(f.params.at) + n)) else Modules.Param()).type).is.form == .behaviour
   })

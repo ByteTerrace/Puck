@@ -9,7 +9,7 @@ import UndoLogs
 import Rivers
 import Shores
 
-const across = Shores.across
+export const across = Shores.across
 const highest = Rivers.highest
 const deepest = Rivers.deepest
 /// The steps of a tide, from one low water to the next.
@@ -18,7 +18,7 @@ const falls_until = 330
 const low_until = 1330
 const rises_until = 1650
 /// More water than that wipes out a track.
-const wipes = 260
+export const wipes = 260
 // A look at the tracks after so many steps, a power of 2.
 const between = 8
 
@@ -85,6 +85,10 @@ export fn begin_coast(own: &Sea, seed: u32) {
 export fn tread(own: &Sea, court: u32 in 0..2, x: i32 in 0..across, y: i32 in 0..across) {
   own.trod[court][y][x >> 6] = own.trod[court][y][x >> 6] | (1u64 << (x & 63))
 }
+export fn is_trodden(own: Sea, court: u32 in 0..2, x: i32 in 0..across, y: i32 in 0..across) -> bool {
+  return (own.tracks[court][y][x >> 6] >> (x & 63)) & 1 != 0
+}
+
 fn run(own: &Sea, phase: u32 in 0..Rivers.phases, is_back: bool) {
   own.was_water = own.water
   Rivers.go(

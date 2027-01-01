@@ -3,7 +3,7 @@
 /// builds ([Kept]), which the caller reads in its own order, so that any number of cores gives the same bytes.
 ///
 /// A wave costs what its functions cost, and one step of a counter for each.
-raw module Waves
+module Waves
 import Traces
 import Arenas
 import Coding
@@ -46,7 +46,7 @@ export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
   let many = min(count, most_cores)
   let words: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
   let fits = u64(length(words)) * 8 >= u64(many) * size(Hand)
-  return view_from_pointer(&[Hand], address(words), if fits then many else 0)
+  return unsafe { view_from_pointer(&[Hand], address(words), if fits then many else 0) }
 }
 
 // What the cores share and none of them writes, but for the jobs that each takes and the counter.
@@ -84,7 +84,7 @@ export positional fn close(hand: &Hand) {
 /// Gives back the texts of the last wave, once whoever asked for it has read them.
 export positional fn forgets(hand: &Hand) { if hand.is_open { hand.kept.reset_keeping(to = 0, spare = 0) } }
 
-fn work(given: ptr) -> u32 {
+unsafe fn work(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let m = &view_from_pointer(&[Pir.Module], s.m, 1)[0]
@@ -132,25 +132,25 @@ export positional fn make(
   // A struct with a `ptr` is no data, so its room is taken as words.
   let words: &[u64] = room.zeros((size(Shared) + 7) / 8)
   if room.short { return }
-  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
-  s.m = address(m)
-  s.seen = address(seen)
-  s.names = address(names)
+  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
+  unsafe { s.m = address(m) }
+  unsafe { s.seen = address(seen) }
+  unsafe { s.names = address(names) }
   s.name_count = u32(min(length(names), most))
   s.platform = u8(goal.platform)
   s.executable = goal.executable
   s.wider = goal.wider
-  s.by = address(by)
+  unsafe { s.by = address(by) }
   s.trace = crew.trace
-  s.jobs = address(jobs)
+  unsafe { s.jobs = address(jobs) }
   s.count = count
   let cores = stack(Lists.List(u64))
   let many = min(max(crew.cores, 1), min(count, u32(min(length(hands), most_cores))))
   for k in 0..many {
     let hand = &hands[k] else { break }
-    hand.shared = address(s)
+    unsafe { hand.shared = address(s) }
     hand.kept.reset(0)
-    room.push(&cores, u64(address(hand)))
+    unsafe { room.push(&cores, u64(address(hand))) }
   }
-  Crews.try_run(crew, address(work), cores.used())
+  unsafe { Crews.try_run(crew, address(work), cores.used()) }
 }

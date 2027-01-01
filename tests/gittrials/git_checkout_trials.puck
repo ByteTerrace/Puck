@@ -1,7 +1,7 @@
 /// The ways in which a checkout could lose what the user has, each in the files of a repository of its own: a change
 /// that no commit has, a name that differs only in its letters, a link in the way, a program that was ended in the
 /// middle and one that is refused there, and what cannot be brought back then.
-raw module GitCheckoutTrials
+module GitCheckoutTrials
 import FileSystem
 import Git
 import GitCheckouts

@@ -220,12 +220,12 @@ example {
 // ---- The springs
 
 // The height of a tyre above its lowest point at some places along it, from 3/4 of its radius behind to 3/4 ahead.
-const rim: [fixed64; 7] = [0.992157, 1.299038, 1.452369, Cars.tyre, 1.452369, 1.299038, 0.992157]
+const rim: [fixed64; 7] = [0.992157, 1.299038, 1.452369, 1.5, 1.452369, 1.299038, 0.992157]
 const between: fixed64 = 0.375
 
 /// Lets a wheel down until some part of its tyre touches. A tyre is round, so it meets a boulder with its front and
 /// goes up before its hub is there. A curve through the highest place and both beside it says where it touches.
-fn touch(w: &Wheel, seed: u32) {
+export fn touch(w: &Wheel, seed: u32) {
   let high = stack([fixed64; 7])
   var best: u32 in 0..7 = 0
   for i in 0..7 {
@@ -245,7 +245,7 @@ fn touch(w: &Wheel, seed: u32) {
 }
 
 /// How high the frame is above the hubs at rest.
-const clear: fixed64 = 1.1
+export const clear: fixed64 = 1.1
 const longest_leg: fixed64 = 2.6       // farther down no arm goes
 const flattest: fixed64 = 0.4          // the rim of a wheel counts as no flatter, so that its slope stays a number
 const least_turn: fixed64 = 0.3        // two ways count as no more apart, so that what divides by it stays one
@@ -332,7 +332,7 @@ example {
   let w = stack(Wheel(at = (0, 0)))
   let waves = stack(Waves.Sheet(Waves.across))
   touch(w = &w, seed = 3)
-  let flat = w.stand - Cars.tyre
+  let flat = w.stand - 1.5
   flat >= Dunes.floor_at(3, (0, 0)) - 0.001
 }
 

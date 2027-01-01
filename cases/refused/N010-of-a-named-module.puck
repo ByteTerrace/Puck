@@ -2,4 +2,4 @@ module Main
 enum Phase { idle busy from working }
 // says N010 "does not export type `Shape`", N010
 struct Row { phase: Phase shape: Kinds.Shape uses: Kinds.Use size2: u64 from width retired old_size }
-raw module Kinds
+module Kinds

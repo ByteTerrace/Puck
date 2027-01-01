@@ -33,12 +33,13 @@ export const gap: fixed64 = 0.7              /// Between two couplers.
 // ---- What the picture knows
 
 /// What something is painted with. From `glows` on it gives light of its own.
-const cream: u32 = 0
-const steel: u32 = 1
-const dark: u32 = 2
-const own: u32 = 3            /// The colour of the kind,
+export const cream: u32 = 0
+export const steel: u32 = 1
+export const dark: u32 = 2
+export const own: u32 = 3            /// The colour of the kind,
 export const brass: u32 = 4
-const petal: u32 = 6
+export const leaf: u32 = 5
+export const petal: u32 = 6
 export const pane: u32 = 7           /// a window by day,
 export const water: u32 = 8
 export const glass: u32 = 9          /// and what one looks through.
@@ -72,7 +73,7 @@ export positional struct Box {
   at: float32x3
   half: float32x3
   top: float32x2 = (1, 1)
-  paint: u32 = cream
+  paint: u32 = 0
   moves: u32 = 0
 }
 /// A round thing along x (0), y (1) or z (2): its middle, half of its length, the radius at both ends, its paint, its
@@ -82,7 +83,7 @@ export positional struct Round {
   half: float32
   radius: float32x2
   along: u32 = 2
-  paint: u32 = cream
+  paint: u32 = 0
   shape: u32 = 0
   moves: u32 = 0
 }

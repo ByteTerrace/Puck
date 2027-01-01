@@ -1,0 +1,48 @@
+module MemoryContracts
+
+export unsafe fn read(at: ptr) -> u32 { return load(u32, at) }
+
+export fn checked(x: u32) -> u32 {
+  let a = stack([x])
+  unsafe { return read(at = address(a)) }
+}
+
+module Scoped
+import MemoryContracts
+
+fn plus_one(x: u32) -> u32 { return wrap(x + 1) }
+fn run(work: fn(x: u32) -> u32) -> u32 { return work(x = 41) }
+
+fn through(work: fn(at: ptr) -> u32) -> u32 {
+  let word = stack([42u32])
+  unsafe { return work(at = address(word)) }
+}
+
+fn round_trip(words: &[u32]) -> bool {
+  let bytes = view_as(&[u8], words)
+  if length(bytes) != 4 { return false }
+  bytes[0] = 9
+  let back = view_as(&[u32], bytes)
+  return length(back) == 1 and back[0] == 9
+}
+
+example {
+  let words = stack([u32; 1])
+  round_trip(words = &words)
+  words[0] == 9
+  MemoryContracts.checked(x = 42) == 42
+  let got = unsafe { MemoryContracts.read(at = address(words)) }
+  got == 9
+  run(work = function_entry(plus_one)) == 42
+  through(work = MemoryContracts.read) == 42
+}
+
+unsafe { cell shared }
+unsafe { foreign puck { fn invoke(x: u32) -> u32 } }
+
+fn by_entry() -> u32 {
+  unsafe { return invoke(at = function_entry(plus_one), x = 41) }
+}
+
+fn clock() -> u64 { return time_stamp() }
+fn cycles() -> u64 { return core_cycles() }

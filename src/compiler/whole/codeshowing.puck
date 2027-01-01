@@ -22,7 +22,7 @@
 /// that can stop behind each instruction, and else says that nothing ran. Each instruction takes some µs, and of each
 /// block the first [most_counted] are counted. Only the thread that runs a block is counted, so a world is refused. No
 /// cost is shown then.
-raw module CodeShowing
+module CodeShowing
 import CommandLines
 import Arenas
 import Assembling
@@ -84,7 +84,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let arm64 = CommandLines.given(&typed, CommandLine.opt_arm64)
   let steps = CommandLines.given(&typed, CommandLine.opt_steps)
   let ran = CommandLines.given(&typed, CommandLine.opt_ran)
-  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
   if ran {
     var can = false
     if Trapping.open(&host) { can = Faults.steps_alone() }
@@ -582,15 +582,15 @@ positional fn counts_in(
     for n in 0..length(report) { report[n] = 0 }
     ended.stack = sat(entry.stack + report_bytes)
     ended.steps = most_counted
-    ended.records = address(tape)
+    unsafe { ended.records = address(tape) }
     ended.recorded = 0
     ended.is_cut = false
     Hosting.run(host, spot, entry.offset, report, &ended)
-    ended.records = null
+    unsafe { ended.records = null }
     for i in 0..min(ended.recorded, most_counted) {
       let at = tape[i * u64(Twinning.record_words)] else { break }
       // What is not of the code is of whoever runs it.
-      let offset: u64 = at - u64(spot.at) else { continue }
+      let offset: u64 = unsafe { at - u64(spot.at) } else { continue }
       if offset >= length(counts) { continue }
       if let one = &counts[offset] { one = sat(one + 1) }
     }

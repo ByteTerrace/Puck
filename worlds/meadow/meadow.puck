@@ -45,16 +45,16 @@ export const words: u32 = marks / 64
 /// How many sheep can be on the grass of one pasture.
 export const room: u32 = 4096
 /// How many sheep can be asked about at one gate at a time.
-const lanes: u32 = 256
+export const lanes: u32 = 256
 /// Who can ask to come in: both neighbours, a rustler, and somebody at the console.
-const doors: u32 = 2 * lanes + 8
+export const doors: u32 = 2 * lanes + 8
 
 /// The grass goes from 0 to here. The gates are in the middle of the left and the right side.
-const size: fixed64x2 = (16, 9)
+export const size: fixed64x2 = (16, 9)
 const opening: fixed64 = 1.2            // half of the width of a gate, up to where the rock begins
 /// From one morning to the next, in sixtieths of a second as all times of a day, so that night falls everywhere at
 /// once.
-const day: u32 = 7200
+export const day: u32 = 7200
 const dusk: u32 = 5400               // when they begin to go in
 const curfew: u32 = 6900             // when all are in
 const way_home: u32 = curfew - dusk  // how long the longest way to the barn takes, in a crowd
@@ -222,7 +222,7 @@ export fn weight(mark: u32) -> u64 { return SplitMix64.at(seed = seed, index = m
 const seed: u64 = 0x6d6561646f77
 
 /// The same for all that is to stay as it is on the way through a gate, so that nobody comes out as somebody else.
-fn passport(of: Sheep) -> u64 {
+export fn passport(of: Sheep) -> u64 {
   var all = SplitMix64.at(seed = weight(mark = of.mark), index = (u64(of.hop) << 1) | (if of.is_double then 1 else 0))
   all = SplitMix64.at(seed = all, index = wrap(raw(of.at.y)))
   all = SplitMix64.at(seed = all, index = u64(raw(of.pace.x) + 65536))
@@ -238,7 +238,7 @@ fn summed() -> u64 {
 }
 
 /// Whether [held] has the sheep [mark], on its way to the left or to the right.
-fn is_held(held: [[u64; words]; 2], mark: u32 in 0..marks) -> bool {
+export fn is_held(held: [[u64; words]; 2], mark: u32 in 0..marks) -> bool {
   return BitWords.contains(of = held[0], number = mark) or BitWords.contains(of = held[1], number = mark)
 }
 
@@ -369,7 +369,7 @@ fn greet(own: &State) {
 
 /// Hits at [at], and says whether a double stood there. It is gone then as if it had never come: the sheep whose number
 /// it had is known here again as it was before.
-fn strike(own: &State, at: fixed64x2) -> bool {
+export fn strike(own: &State, at: fixed64x2) -> bool {
   for k in 0..most_doubles {
     let one = own.doubles[k] else { continue }
     let sheep = own.flock[one.id] else { continue }

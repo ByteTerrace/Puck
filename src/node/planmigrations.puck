@@ -1,6 +1,5 @@
-/// Runs a migration program ([Migrations.run]) for a plan of the node. Raw module because compiled `migrate` blocks
-/// take raw addresses.
-raw module PlanMigrations
+/// Runs a migration program ([Migrations.run]) for a plan of the node.
+module PlanMigrations
 import Layouts
 import Migrations
 import Plans
@@ -11,13 +10,13 @@ export struct Env { tick: u64 world: ptr reason: ptr length: u32 zero: u32 }
 
 const reason_most: u64 = 256
 
-foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 }
+unsafe { foreign puck { fn carry(before: ptr, after: ptr, env: ptr) -> u32 } }
 
 /// Runs [program] (previously validated by [Migrations.reads]) from [before] into [after], updating [p] step flags and
 /// writing clamping/truncation notes (up to 256 bytes) into [env.reason]. Returns `false` on failure with any refusal
 /// reason in [env.reason]; [before] is never modified.
 export fn run(program: [u8], before: [u8], after: &[u8], p: &Plans.Plan, env: &Env) -> bool {
-  let told = stack(Texts.Writer(to = view_from_pointer(&[u8], env.reason, reason_most)))
+  let told = unsafe { stack(Texts.Writer(to = view_from_pointer(&[u8], env.reason, reason_most))) }
   let done = Migrations.run(program = program, before = before, after = after, told = &told, rest = (act, block, from) {
     rest(p = &p, before = before, after = after, env = &env, act = act, block = block, from = from)
   })
@@ -35,11 +34,11 @@ fn rest(p: &Plans.Plan, before: [u8], after: &[u8], env: &Env, act: Migrations.A
   }
   let own = &after[one.offset..one.offset + one.bytes] else { return false }
   if act == .nullh {
-    let layout = view_from_pointer(&[Layouts.Layout], one.layout.view, 1)
+    let layout = unsafe { view_from_pointer(&[Layouts.Layout], one.layout.view, 1) }
     Layouts.forget(types = layout[0].types, text = layout[0].text, block = own)
     return true
   }
   let had = before[from..] else { return false }
   env.length = 0
-  return carry(at = one.carry, before = address(had), after = address(own), env = &env) == 0
+  return unsafe { carry(at = one.carry, before = address(had), after = address(own), env = &env) == 0 }
 }

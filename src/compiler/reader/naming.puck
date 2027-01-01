@@ -583,7 +583,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
     let from = c.s.part(own.node, sat(c.s.count(own.node) - 1))
     let text = c.s.tree.text_of(from)
     let is_there = c.s.kind(from) == .Element
-        or (c.s.m.is_raw and c.s.kind(from) == .Invoke and c.s.row(own.type).is.form == .record)
+        or (c.s.permits(from) and c.s.kind(from) == .Invoke and c.s.row(own.type).is.form == .record)
     let around = c.s.kind(c.s.tree.parent(own.node))
     if around == .If or around == .Conditional {
       c.s.tell(
@@ -682,14 +682,8 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
 
 /// Tells that what [found] is, which [node] names, cannot be written.
 export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.Found) {
-  if not c.s.m.is_raw and is_source_member(&c, found) {
-    c.s.tell(
-      .E012,
-      node,
-      "Changing a `Memory.Source` requires a `raw` module\nhelp: Copy the source as a whole or move the change into a `raw` module.",
-      "",
-      "",
-    )
+  if not c.s.permits(node) and is_source_member(&c, found) {
+    c.s.needs_unsafe(node, "Changing a `Memory.Source`")
     return
   }
   let root = root_of(&c.s, node)
@@ -733,7 +727,7 @@ export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.
   instead(&c.s, line, "\nplaceholder: ")
 }
 
-// Whether [found] is a member of a `Memory.Source`, which only a raw module may change.
+// Whether [found] is a member of a `Memory.Source`. Changing it can invalidate the allocator's promises.
 positional fn is_source_member(c: &Writing.Writer, found: Writing.Found) -> bool {
   var type: u32 = 0
   if found.is == .place {

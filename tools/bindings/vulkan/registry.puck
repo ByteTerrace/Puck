@@ -1,7 +1,6 @@
 /// What Khronos's registry of Vulkan (`vk.xml`) says of the types, values, constants, extensions and commands of a
-/// 64-bit desktop. The first thing that is missing or unknown is told, and [Registry.failed] says so from then on. The
-/// module is raw because Program is.
-raw module Registry
+/// 64-bit desktop. The first thing that is missing or unknown is told, and [Registry.failed] says so from then on.
+module Registry
 import Console
 import Integers
 import Lists

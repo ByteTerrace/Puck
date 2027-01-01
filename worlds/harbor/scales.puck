@@ -33,11 +33,14 @@ export flags Wrong: u32 {
 const seas_place: u32 = Tide.nets_most
 const cellars_place: u32 = Tide.nets_most + 1
 const quay_place: u32 = Tide.nets_most + 2
+/// How many places are looked at each time.
+export const places: u32 = Boats.crew + Boats.ships_most + 3
+
 /// What the scales say.
 export struct Reading {
   missing: i32 = 0         /// fish that nobody has, or that are there twice if it is below 0
   since: u32 = 0           /// the tick of the scales since when that is so
-  looked: u32 = 0          /// crew, ships and the three totals compared
+  looked: u32 = 0          /// places whose books were compared, which are [places]
   wrong: u32 = 0           /// those of them that do not agree
   first: u32 = Findings.nowhere    /// the first of these, a place as in [Tide.haul]
   kinds: Wrong = .none      /// what is wrong there

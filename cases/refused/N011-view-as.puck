@@ -1,0 +1,5 @@
+module ViewsOfWords
+fn change(words: [u32]) -> &[u8] {
+  // says N011
+  return view_as(&[u8], words)
+}

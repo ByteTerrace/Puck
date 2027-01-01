@@ -1,5 +1,5 @@
 /// Draws [{Name}] without a browser or a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
-raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Drawings
 import FontInks
@@ -46,7 +46,7 @@ struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Dra
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return p.end(1) }
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count == 0 { return p.end(2) }
   let given = words.used()
@@ -145,7 +145,7 @@ entry(start: ptr) -> u32 {
   to.write_number(count)
   to.write(" marks\n")
   Console.write(to.shortened())
-  let bytes = view_from_pointer([u8], address(pixels), length(pixels) * size(u32))
+  let bytes = view_as([u8], pixels)
   let file = Pngs.png(&p.room, bytes, wide, high, .red_first)
   if file == "" { Console.write_error("cannot encode the picture\n") return p.end(1) }
   if FileSystem.write(name, file, .stored, FileSystem.How(), &why) { return p.end(0) }

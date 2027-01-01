@@ -2,9 +2,8 @@
 /// request, and its answer goes to standard output, in the order of the lines. A line goes to the node as soon as it is
 /// read, so lines that come together are done one tick after the other, however long an answer takes to get here.
 ///
-/// The console of the node is opened with the first line. Without one nothing here does anything. The module is raw
-/// because the thread that asks is another one than that which reads, and has a [Shell] of its own.
-raw module LineChannel
+/// The console of the node is opened with the first line. Without one nothing here does anything.
+module LineChannel
 import Arenas
 import Consoles
 import Consoling
@@ -37,21 +36,23 @@ const line_most: u32 = 32768
 /// Begins to read lines for the worlds in [root], whose host holds [bond]. With [is_open] it opens the console by
 /// itself. [c] is all zeros. Returns `false` if the system gives no threads.
 export positional fn begin(c: &Channel, m: &Shell.Shell, root: [u8], bond: u64, is_open: bool, is_json: bool) -> bool {
-  c.start = m.start
-  c.root = address(root)
+  unsafe { c.start = m.start }
+  unsafe { c.root = address(root) }
   c.root_bytes = length(root)
   c.bond = bond
   c.is_open = is_open
   c.is_json = is_json
-  return InputLines.begin(&c.lines, line_most, &m.system)
-      and Os.thread(start = address(answer), given = address(c), stack = Shell.stack_bytes)
+  return unsafe {
+    InputLines.begin(&c.lines, line_most, &m.system)
+        and Os.thread(start = address(answer), given = address(c), stack = Shell.stack_bytes)
+  }
 }
 
 /// Waits until the answers to all lines are out, but not for long: the worlds have ended.
 export positional fn finish(c: &Channel) {
-  atomic_exchange(u32, address(c.is_over), 1)
+  unsafe { atomic_exchange(u32, address(c.is_over), 1) }
   let until = Os.timer().plus(Durations.seconds(5))
-  while atomic_add(u32, address(c.is_done), 0) == 0 and Os.timer().is_before(until) unbounded {
+  while unsafe { atomic_add(u32, address(c.is_done), 0) == 0 and Os.timer().is_before(until) } unbounded {
     Os.sleep_ms(milliseconds = 2)
   }
 }
@@ -73,7 +74,7 @@ struct Work {
   room: Supplies.Supply
 }
 
-fn answer(given: ptr) -> u32 {
+unsafe fn answer(given: ptr) -> u32 {
   let c = &Channel(given)
   let at = Os.reserve(bytes = size(Work))
   if at != null {
@@ -95,12 +96,12 @@ positional fn work(c: &Channel, w: &Work) {
   var is_closed = false
   var is_wished = c.is_open
   while true unbounded {
-    let is_over = atomic_add(u32, address(c.is_over), 0) != 0
+    let is_over = unsafe { atomic_add(u32, address(c.is_over), 0) != 0 }
     // Whoever writes faster than the node takes operations waits here, and the lines in the box.
     if w.count < asked_most {
       let letter = Letters.take(&c.lines.box)
       if letter != 0 {
-        let one = &Letters.read(letter)[0]
+        let one = unsafe { &Letters.read(letter)[0] }
         if one.sort == .closed {
           is_closed = true
         } else {
@@ -116,7 +117,7 @@ positional fn work(c: &Channel, w: &Work) {
           }
           w.m.arena.reset(mark)
         }
-        Letters.drop(letter)
+        unsafe { Letters.drop(letter) }
         continue
       }
     }
@@ -141,7 +142,7 @@ positional fn take(c: &Channel, w: &Work, line: [u8], is_over: bool) {
   // The host may still be starting, or just be opening the console.
   let until = Os.timer().plus(Durations.seconds(30))
   while Consoling.reach(&w.m, &w.place) != "" and Os.timer().is_before(until) unbounded {
-    if is_over or w.place.node.speaks != 0 or atomic_add(u32, address(c.is_over), 0) != 0 { break }
+    if unsafe { is_over or w.place.node.speaks != 0 or atomic_add(u32, address(c.is_over), 0) != 0 } { break }
     Os.sleep_ms(milliseconds = 2)
   }
   let id = stack([u8; Consoles.id_bytes])
