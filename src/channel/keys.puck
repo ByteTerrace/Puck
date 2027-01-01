@@ -79,7 +79,6 @@ fn with_cng(secret: [u8; secret_bytes], does: fn(key: ptr) -> bool) -> bool {
 // ---- Linux
 
 foreign c {
-  fn take_nothing() -> ptr
   fn take_number(n: i32) -> ptr
   fn take_one(a: ptr) -> ptr
   fn read_number(bytes: ptr, count: i32, to: ptr) -> ptr
