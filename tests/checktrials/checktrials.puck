@@ -143,6 +143,7 @@ fn command(start: ptr) -> u32 {
   try_unsettled(&r)
   try_link(&r)
   try_unreached(&r)
+  try_uses(&r)
   try_recall(&r)
   try_joined(&r)
   try_joined_through(&r)
@@ -1449,6 +1450,42 @@ positional fn try_unreached(r: &Run) {
     "  and names its entry but no unused arithmetic helper",
     Texts.find(text = bytes, part = "entry") != none and Texts.find(text = bytes, part = "float_s128") == none,
     "",
+  )
+}
+
+// The name shared by the two modules must not make both functions live.
+const unused: [u8] = """
+fn idle() -> u32 { return 1 }
+fn tried() -> u32 { return 2 }
+example { tried() == 2 }
+module Island
+export fn mixed() -> u32 { return 0 }
+"""
+
+positional fn try_uses(r: &Run) {
+  let file: [u8] = "uses/main.puck"
+  let words = stack(["check", "--unreached", path(&r, file)])
+  let entry = edited(
+    &r,
+    apart,
+    "return mixed(n = if start == null then 1 else 2)",
+    "return if start == address(mixed) then 1 else 2",
+  )
+  write(&r, file, entry)
+  says(&r, "an address reaches a function", words, true, "0 unreached")
+  write(&r, file, r.program.room.joined([entry, "\n", unused]))
+  let one = said_of(&r, words)
+  hold(
+    &r,
+    "the entry reaches neither the idle function nor the other module, and only the example reaches tried",
+    one.code == 1
+        and Texts.find(text = one.text, part = " Main.idle\n") != none
+        and Texts.find(text = one.text, part = " Island\n") != none
+        and Texts.find(text = one.text, part = " Island.mixed\n") != none
+        and Texts.find(text = one.text, part = " Main.mixed") == none
+        and Texts.find(text = one.text, part = "tests only: ") != none
+        and Texts.find(text = one.text, part = " Main.tried\n") != none,
+    one.text,
   )
 }
 

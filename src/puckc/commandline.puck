@@ -510,6 +510,10 @@ export const opt_links: CommandLines.Option = CommandLines.Option(
   name = "--links",
   says = "Check local links and headings in documents and source comments. Omit paths for the checkout. No network access. Accepts only paths and shared options.",
 )
+export const opt_unreached: CommandLines.Option = CommandLines.Option(
+  name = "--unreached",
+  says = "List declarations no program reaches. Omit paths for all checkout programs and worlds. Tests and library are marked separately.",
+)
 export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
   value = "<name>",
@@ -1028,11 +1032,11 @@ export positional fn with_command(
     let command = stack(CommandLines.Command(
       name = verb_check,
       operands = "[<path>...]",
-      summary = "Check sources and run their tests, or check links with --links.",
+      summary = "Check sources and run their tests, check links or find unreached code.",
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
-        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_links, opt_unreached, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check,
+        opt_unjudged, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1516,11 +1520,14 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   if CommandLines.given(&parsed, opt_root) and CommandLines.given(&parsed, opt_and) {
     return conflict(opt_root, opt_and)
   }
-  if name == verb_check and CommandLines.given(&parsed, opt_links) {
-    for o in command.options {
-      if o.name != opt_links.name and CommandLines.given(&parsed, o) { return conflict(opt_links, o) }
+  if name == verb_check {
+    for alone in stack([opt_links, opt_unreached]) {
+      if not CommandLines.given(&parsed, alone) { continue }
+      for o in command.options {
+        if o.name != alone.name and CommandLines.given(&parsed, o) { return conflict(alone, o) }
+      }
+      return CommandLines.Problem()
     }
-    return CommandLines.Problem()
   }
   if name == verb_help and n == 1 {
     let topic = CommandLines.operand(&parsed, 0) else ""
@@ -1799,6 +1806,10 @@ example {
   accepts("format", ["a", "--check"])
   accepts("build", ["a"])
   accepts("check", ["--links"])
+  accepts("check", ["--unreached"])
+  accepts("check", ["--unreached", "src", "--cores", "2"])
+  not accepts("check", ["--unreached", "--links"])
+  not accepts("check", ["--unreached", "--each"])
   accepts("check", ["--links", "README.md", "spec", "--cores", "2"])
   not accepts("check-links", [])
   not accepts("check", ["--links", "--fix", "src"])
