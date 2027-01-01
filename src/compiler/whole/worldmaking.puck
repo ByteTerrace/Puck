@@ -296,6 +296,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   }
   // The digest of the source asks what the names in it stand for.
   w.program.keeps_names = true
+  w.program.world = name
   if not read_for_code(&w, order) { return false }
   let homes = w.homes.used()
   let own = first_position(for home in homes where is_called(home, name)) else {

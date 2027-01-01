@@ -255,6 +255,16 @@ export positional fn add_beside(h: &Making, path: [u8], name: [u8], text: [u8], 
 }
 
 // Reads the sources and makes the code of what [order] asks of them into the versions, which are found right.
+positional fn fits_target(p: &Sourcing.Program, order: Order) -> bool {
+  if p.format == "" or order.examples or order.workloads or order.keeps_on { return true }
+  if p.format == "wasm" { return order.target == .web }
+  let chip: Targets.Which = if p.chip == "arm64" then .arm64 else if p.isa == "upper" then .x64_wide else .x64
+  if order.target != chip { return false }
+  if p.format == "elf" { return order.system == .linux }
+  if p.format == "pe_efi" { return order.system == .uefi }
+  return order.system == .windows and order.window == (p.format == "pe_gui")
+}
+
 positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writer) -> bool {
   let by = &system(&h)[0]
   h.image = []
@@ -270,6 +280,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
   Traces.phase(order.crew.trace, "open the steps")
   if p.wrong > 0 and not order.keeps_on { return false }
+  if not fits_target(&p, order) { return refuse(&h, "The requested output does not match the program target") }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
     return if p.wrong > 0 then false else refuse(&h, "no source module selected")
@@ -1028,6 +1039,7 @@ positional fn entry_of(m: &Modules.Module) -> u32? {
 positional fn root_of(h: &Making, order: Order) -> u32? {
   let p = &h.program
   let types = &Sourcing.table(&p)[0] else { return none }
+  if let entry = p.entry { return entry }
   var last: u32 = nowhere
   for k in 0..p.units.count {
     let unit = p.units.get(k) else { break }

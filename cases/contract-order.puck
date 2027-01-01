@@ -14,7 +14,8 @@ tick { closed = Way.closes() and Way.opens(key = 3) }
 
 world Gates {
   rate 60
-  Door()
+  depth = image Door()
+  bind Way = depth
   Hall()
   budget { cpu 32 KiB, gpu 1 MiB }
 }

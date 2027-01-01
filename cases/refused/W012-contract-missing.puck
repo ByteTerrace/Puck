@@ -1,0 +1,9 @@
+program Copy { entry Main }
+interface I { fn one() -> u32 pure }
+module A implements I
+export fn one() -> u32 { return 1 }
+// says W012 "Copy -> Main -> Middle -> I has no binding"
+module Middle
+export fn one() -> u32 { return I.one() }
+module Main
+entry(start: ptr) -> u32 { return Middle.one() }

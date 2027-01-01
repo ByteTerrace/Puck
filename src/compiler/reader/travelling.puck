@@ -14,7 +14,8 @@ const nowhere: u32 = Writing.nowhere
 /// Notes in [Modules.Module.stays] whether the bodies of the module [node] stay, and tells the first export that needs
 /// a body which its callers cannot have. Said once all bodies are read, and behind the modules that this one uses.
 export positional fn all(c: &Writing.Writer, node: u32) {
-  let is_cut_off = c.s.m.implements != 0 or c.s.m.cells.count > 0 or calls_one_that_stays(&c)
+  let separate = c.s.m.implements != 0 and not any(for one in c.s.others { one.provider == c.s.here })
+  let is_cut_off = separate or c.s.m.cells.count > 0 or calls_one_that_stays(&c)
   c.s.m.stays = is_cut_off
   // Only a raw module calls a raw one that leaves something open, and it gets the body for that.
   if not is_cut_off and not c.s.m.is_raw { return }
@@ -32,7 +33,7 @@ export positional fn all(c: &Writing.Writer, node: u32) {
     let is_right = if is_cut_off then not is_open and not takes_block else is_open or not takes_block
     if is_right { continue }
     let why: [u8] = if c.s.m.is_raw and not is_open then "this module is `raw`"
-        else if c.s.m.implements != 0 then "this module implements an interface"
+        else if separate then "this module implements an interface"
         else "this module or a dependency prevents inlining"
     c.s.tell_at(
       .T040,

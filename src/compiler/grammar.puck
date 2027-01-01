@@ -22,7 +22,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
-  Ends Rules Between SecretType Bits Id
+  Ends Rules Between SecretType Bits Id Program Target Selection Binding Image
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -494,7 +494,11 @@ positional fn closed(p: &Parser, back: u32) -> Made {
 // ---- what can begin here
 
 positional fn starts_raw(p: &Parser) -> bool { return p.word == "raw" and p.text(wrap(p.at + 1)) == "module" }
-positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) or p.starts_raw() }
+positional fn starts_top(p: &Parser) -> bool {
+  return Texts.has_word(tops, p.word)
+      or p.starts_raw()
+      or ((p.word == "program" or p.word == "target") and p.next == .Name and p.kind_at(wrap(p.at + 2)) == .OpenBrace)
+}
 
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if p.kind_at(i) != .Name or not p.begins_line(i) or p.column_of(i) != 0 { return false }
@@ -2644,7 +2648,13 @@ positional fn pass_block(p: &Parser) {
 positional fn instance(p: &Parser) {
   let from = p.mark()
   p.name("the instance", "Module")
-  if p.kind == .Assign {
+  if p.kind == .Assign and p.text(wrap(p.at + 1)) == "image" {
+    p.take()
+    let marker = p.mark()
+    p.take()
+    p.close(marker, .Image)
+    p.name("the module", "Module")
+  } else if p.kind == .Assign {
     let say = "Expected `:`, found `{}`\nhelp: `:` stands between the name of an instance and its module."
     p.tell(.S004, p.start, p.end, say, "", "")
     p.book.more(p.before, p.end, "\nsuggestion: :")
@@ -2716,6 +2726,10 @@ positional fn plan(p: &Parser) {
   while p.goes_on() and not p.starts_top() bound Views.most {
     p.resume(2)
     p.once()
+    if p.word == "bind" and p.next == .Name {
+      p.binding()
+      continue
+    }
     if not p.next_fresh and (p.next == .Name or p.next == .Number or p.next == .OpenBrace) {
       p.mean(Spellings.nearest(p.word, words), "a declaration or instance")
     }
@@ -2976,6 +2990,40 @@ positional fn interface_block(p: &Parser) {
   p.close(from, .Interface)
 }
 
+positional fn binding(p: &Parser) {
+  let one = p.mark()
+  p.take()
+  p.name("the interface", "Disk")
+  p.need(.Assign)
+  p.name("the implementation", "MemoryDisk")
+  p.close(one, .Binding)
+}
+
+positional fn composition(p: &Parser) {
+  let from = p.mark()
+  let target = p.word == "target"
+  p.take()
+  p.name(if target then "the target" else "the program", "Main")
+  p.need(.OpenBrace)
+  while p.goes_on() bound Views.most {
+    p.resume(2)
+    p.once()
+    let one = p.mark()
+    if p.word == "bind" {
+      p.binding()
+    } else if Texts.has_word(if target then "chip isa abi format entry" else "target entry", p.word) {
+      p.take()
+      p.name("the value", "Main")
+      p.close(one, .Selection)
+    } else {
+      p.stray_for(if target then "a target field or binding" else "a target, entry or binding")
+      p.close(one, .Error)
+    }
+  }
+  p.need(.CloseBrace)
+  p.close(from, if target then .Target else .Program)
+}
+
 // Goes over all tokens.
 positional fn parse_all(p: &Parser) {
   for one in p.book.mistakes.used() {
@@ -2994,6 +3042,8 @@ positional fn parse_all(p: &Parser) {
       p.plan()
     } else if p.word == "interface" {
       p.interface_block()
+    } else if p.word == "program" or p.word == "target" {
+      p.composition()
     } else if p.starts_top() {
       p.module_block()
     } else if is_item(p.word) {

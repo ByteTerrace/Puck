@@ -140,6 +140,14 @@ export struct Program {
   room: Supplies.Supply    /// What lasts as long as the program.
   types: ptr               /// The table of types, one for all.
   units: Lists.List(Unit)
+  compositions: Lists.List(Composition)
+  world: [u8] = ""
+  composition: [u8] = ""
+  entry: u32? = none
+  abi: [u8] = ""
+  format: [u8] = ""
+  chip: [u8] = ""
+  isa: [u8] = ""
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   finished: u32            // How many readings of a module are done.
@@ -428,6 +436,9 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
   var id: u32 = 1
   while id < end bound greatest(u32) {
     let kind = tree.kind(id)
+    if is_asked and (kind == .Program or kind == .Target or kind == .World or kind == .Node) {
+      p.room.push(&p.compositions, Composition(tree = tree, node = id, path = path, name = tree.own_name(id, 1)))
+    }
     if kind == .Module or kind == .Interface {
       let token = tree.name_token(id) else tree.node(id).first
       p.room.push(
@@ -606,6 +617,7 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
   // This stands behind all of it. Each part above says by itself that it was ended. This is for one that some day does
   // not: a function that nobody proved tells nothing, so its module would look right.
   if not Crews.goes_on(crew) { return false }
+  if is_read and p.wrong == 0 { if let entry = p.entry { reached(&p, entry) } }
   settle(&p)
   return is_read
 }
@@ -613,6 +625,214 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
 /// Whether [p] says what [one] does of the same line, as two readings of one source do.
 export positional fn has_told(p: &Program, one: Told) -> bool {
   return any(for had in p.told.used() { had.path == one.path and had.line == one.line and had.shown == one.shown })
+}
+
+// A composition is kept beside its modules. A program can have a file of its own with no module in it.
+export struct Composition { tree: Grammar.Tree node: u32 path: [u8] name: [u8] }
+
+positional fn problem(p: &Program, c: &Composition, id: u32, words: [u8]) {
+  tell(&p, c.path, c.tree.tokens.source, .W012, c.tree.span(id), "{a}", words, "", Grammar.Span(0, 0))
+}
+
+positional fn field(p: &Program, c: &Composition, key: [u8]) -> [u8] {
+  var value: [u8] = ""
+  let end = c.tree.node(c.node).next
+  for id in c.node..max(c.node, end) {
+    if c.tree.kind(id) != .Selection or c.tree.own_name(id, 0) != key { continue }
+    if value != "" { problem(&p, &c, id, p.room.joined([c.name, " declares ", key, " twice"])) }
+    value = c.tree.own_name(id, 1)
+  }
+  return value
+}
+
+positional fn target_fields(p: &Program, c: &Composition) {
+  let chip = field(&p, &c, "chip")
+  let isa = field(&p, &c, "isa")
+  let abi = field(&p, &c, "abi")
+  let format = field(&p, &c, "format")
+  let entry = field(&p, &c, "entry")
+  let x64 = chip == "x86_64" and (isa == "baseline" or isa == "upper")
+  let elf = abi == "sysv" and format == "elf" and entry == "exit"
+  let pe = abi == "win64" and (format == "pe_console" or format == "pe_gui") and entry == "exit"
+  let web = chip == "wasm32" and abi == "web" and format == "wasm" and entry == "return" and isa == "baseline"
+  let firmware = (chip == "x86_64" or chip == "arm64")
+      and isa == "baseline"
+      and abi == "win64"
+      and format == "pe_efi"
+      and entry == "return"
+  if (x64 and (elf or pe)) or web or firmware { return }
+  let why = p.room.joined([
+    "Unsupported target combination for ", c.name, ": ", chip, " ", isa, " ", abi, " ", format, " ", entry
+  ])
+  problem(&p, &c, c.node, why)
+}
+
+// A marker belongs to the instance, so it does not displace either of its two names.
+positional fn image_named(c: &Composition, name: [u8]) -> u32? {
+  let end = c.tree.node(c.node).next
+  for id in c.node..max(c.node, end) {
+    if c.tree.kind(id) == .Instance and c.tree.own_name(id, 0) == name and c.tree.child(id, .Image) != nowhere {
+      return id
+    }
+  }
+  return none
+}
+
+positional fn bindings(p: &Program, names: &Names, c: &Composition, defaults: bool) {
+  let t = &table(&p)[0] else { return }
+  let given = stack(Maps.Map(u32, u32))
+  let end = c.tree.node(c.node).next
+  for id in c.node..max(c.node, end) {
+    if c.tree.kind(id) != .Binding { continue }
+    let face = c.tree.own_name(id, 1)
+    let choice = c.tree.own_name(id, 2)
+    let at = names.interfaces.get(t.enter_run(face)) else {
+      problem(&p, &c, id, p.room.joined([c.name, " -> ", face, " is not an interface"]))
+      continue
+    }
+    if let had = given.get(at) {
+      let first = c.tree.own_name(had, 2)
+      problem(&p, &c, id, p.room.joined([c.name, " binds ", face, " twice, to ", first, " and ", choice]))
+      continue
+    }
+    entered(&p, &given, at, id)
+    let image: u32? = image_named(&c, choice)
+    let name = if let instance = image then c.tree.own_name(instance, 1) else choice
+    let provider = names.modules.get(t.enter_run(name)) else {
+      problem(&p, &c, id, p.room.joined([c.name, " -> ", face, " -> unknown module ", name]))
+      continue
+    }
+    let unit = p.units.get(provider) else { continue }
+    if unit.file == 0 { p.lacks_file = true continue }
+    let tree = &tree_of(unit)[0]
+    if tree.own_name(unit.node, 2) != "implements" or tree.own_name(unit.node, 3) != face {
+      problem(&p, &c, id, p.room.joined([c.name, " -> ", name, " does not implement ", face]))
+      continue
+    }
+    let shown = &p.shown.used()[at] else { continue }
+    if defaults and shown.provider != none { continue }
+    if image == none { shown.provider = provider }
+  }
+}
+
+positional fn select(p: &Program, names: &Names, c: &Composition) {
+  let t = &table(&p)[0] else { return }
+  if c.tree.kind(c.node) == .Program {
+    let entry = field(&p, &c, "entry")
+    let at = names.modules.get(t.enter_run(entry)) else {
+      problem(&p, &c, c.node, p.room.joined([c.name, " needs one entry module, found `", entry, "`"]))
+      return
+    }
+    let unit = p.units.get(at) else { return }
+    if unit.file == 0 { p.lacks_file = true return }
+    if tree_of(unit)[0].child(unit.node, .Entry) == nowhere {
+      problem(&p, &c, c.node, p.room.joined([c.name, " -> ", entry, " has no entry"]))
+      return
+    }
+    p.entry = at
+    p.composition = c.name
+  }
+  bindings(&p, &names, &c, false)
+  let target = field(&p, &c, "target")
+  if target == "" { return }
+  for k in 0..p.compositions.count {
+    let other = &p.compositions.used()[k] else { break }
+    if other.name != target or other.tree.kind(other.node) != .Target { continue }
+    p.abi = field(&p, &other, "abi")
+    p.format = field(&p, &other, "format")
+    p.chip = field(&p, &other, "chip")
+    p.isa = field(&p, &other, "isa")
+    bindings(&p, &names, &other, true)
+    return
+  }
+  problem(&p, &c, c.node, p.room.joined([c.name, " -> unknown target ", target]))
+}
+
+positional fn compose(p: &Program, names: &Names) {
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    let kind = c.tree.kind(c.node)
+    if kind == .Target {
+      target_fields(&p, &c)
+      for n in 0..k {
+        let other = &p.compositions.used()[n] else { break }
+        if other.name == c.name and other.tree.kind(other.node) == .Target {
+          problem(&p, &c, c.node, p.room.joined(["Duplicate target ", c.name]))
+        }
+      }
+    } else if kind == .Program and p.world == "" {
+      if p.entry != none { problem(&p, &c, c.node, "Choose one program") continue }
+      select(&p, &names, &c)
+    } else if p.world != "" and p.world == c.name and (kind == .World or kind == .Node) {
+      select(&p, &names, &c)
+    }
+  }
+}
+
+// Report a path only when something is missing. Keep one predecessor per reached module.
+positional fn broken(p: &Program, via: [u32], k: u32, why: [u8]) {
+  let unit = p.units.get(k) else { return }
+  let t = &table(&p)[0] else { return }
+  var path = why
+  var at = k
+  for i in 0..p.units.count {
+    let one = p.units.get(at) else { break }
+    path = p.room.joined([" -> ", t.run(one.name), path])
+    if p.entry == at { break }
+    at = via[at] else { break }
+  }
+  let tree = &tree_of(unit)[0]
+  tell(
+    &p,
+    unit.path,
+    tree.tokens.source,
+    .W012,
+    tree.span(unit.node),
+    "{a}",
+    p.room.joined([p.composition, path]),
+    "",
+    Grammar.Span(0, 0),
+  )
+}
+
+positional fn wrong_abi(p: &Program, k: u32) -> [u8] {
+  if p.abi == "" { return "" }
+  let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return "" }
+  for f in m.functions.used() {
+    if f.marks & .imported != .none { continue }
+    if f.convention == .win64 and p.abi != "win64" { return "win64" }
+    if f.convention == .sysv and p.abi != "sysv" { return "sysv" }
+  }
+  return ""
+}
+
+positional fn reached(p: &Program, entry: u32) {
+  let seen: &[bool] = p.room.zeros(p.units.count)
+  let via: &[u32] = p.room.zeros(p.units.count)
+  let pending = stack(Lists.List(u32))
+  seen[entry] = true else { return }
+  p.room.push(&pending, entry)
+  for next in 0..p.units.count {
+    let k = pending.get(next) else { break }
+    let unit = p.units.get(k) else { break }
+    let abi = wrong_abi(&p, k)
+    if abi != "" { broken(&p, via, k, p.room.joined([" uses foreign ", abi, " on target ABI ", p.abi])) }
+    if unit.job == 0 { continue }
+    let job = p.jobs.get(unit.job - 1) else { continue }
+    let edges = job.needs[job.relied..] else { continue }
+    for at in edges {
+      if (seen[at] else true) { continue }
+      let one = p.shown.get(at) else { continue }
+      if one.is_interface and one.provider == none {
+        let t = &table(&p)[0] else { return }
+        if tree_of(unit)[0].own_name(unit.node, 3) == t.run(one.name) { continue }
+        broken(&p, via, k, p.room.joined([" -> ", t.run(one.name), " has no binding"]))
+      }
+      via[at] = k else { return }
+      seen[at] = true else { return }
+      p.room.push(&pending, at)
+    }
+  }
 }
 
 positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
@@ -632,6 +852,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     elsewhere(&p, &given, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
+  compose(&p, &names)
   // Which units a reading takes: first all, and then those that [due] names.
   var takes: [bool] = []
   // Once more for what tests ask to be written, and once more for what that asks in turn.
@@ -1196,6 +1417,20 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       let other = p.units.get(at) else Unit()
       if other.closes and other.state == 3 and other.read == 0 { unit.closes = true }
       need(&p, &needs, at)
+      // A provider uses its own contract for its types. Only consumers need to wait for its code.
+      if kind != .Module and kind != .NamedType {
+        if let provider = (p.shown.get(at) else Modules.Shown(name = 0)).provider {
+          if provider != k {
+            if (p.units.get(provider) else Unit()).state == 1 {
+              cycle(&p, k, id, provider)
+              unit.closes = true
+            } else {
+              if not plan(&p, &names, provider, sat(deep + 1)) { return false }
+              need(&p, &needs, provider)
+            }
+          }
+        }
+      }
       // What is written behind this one calls that. It is not planned from within its own, as Json's faces are.
       let codecs = codecs_beside(&p, &names, &t, at)
       if codecs != nowhere and codecs != k and (p.units.get(codecs) else Unit()).state != 1 {
