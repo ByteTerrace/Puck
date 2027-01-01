@@ -1,4 +1,4 @@
-// puckc proofs --passes --out out/own prints "2 of 2 functions proved."
+// puckc proofs --passes --out out/own prints "2 PROVED, 0 DIFFERS, 0 NOT PROVED."
 // All possible arguments count, even without a test block.
 module BothWays
 

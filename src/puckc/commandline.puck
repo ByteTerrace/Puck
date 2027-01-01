@@ -1167,7 +1167,7 @@ export positional fn with_command(
       name = verb_proofs,
       operands = "<path>... or <rule>",
       summary = "Report proofs and costs of identities, prove an operator rule or check optimization passes.",
-      details = "Quote a rule such as x | 0 => x. With --passes, an open proof or a counterexample fails the command. --out writes DIMACS and LRAT files for the passes.",
+      details = "Quote a rule such as x | 0 => x. With --passes, a difference fails the command and unproved functions are counted by reason. --out writes DIMACS and LRAT files for the passes.",
       least = 1,
       options = [
         CommandLines.Option(name = "--passes", says = "Compare each function before and after the passes."),

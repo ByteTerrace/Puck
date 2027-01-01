@@ -13,6 +13,8 @@ import Grammar
 import Growable
 import Maps
 import Examining
+import Interners
+import Traces
 import Kinds
 import LineBooks
 import Lists
@@ -266,6 +268,7 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   let crew = Commands.deep_crew(&m)
   let order = Making.Order(is_library = true, crew = crew, all_functions = true, lines = true)
   if not Making.steps(&h, order) or not Making.lines_hold(&h, crew) { return false }
+  Traces.phase(crew.trace, "proof roots")
   let roots = stack(Lists.List(Root))
   let names = stack(Lists.List([u8]))
   let types = &Sourcing.table(&h.program)[0] else { return false }
@@ -289,12 +292,19 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   // polish takes its own rows. Keep the original module and index each by symbol only once.
   let before = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
   if h.room.short or not Making.polish(&h, names.used(), crew) or not Making.finish_branches(&h) { return false }
+  Traces.phase(crew.trace, "pass proofs")
+  Shell.warn(Swaps.kept_line(&h.room, h.kept_calls))
   Shell.warn(Polishing.untaken_words(&h.room, h.untaken))
   let after = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
   let desk = BitProofs.desk_for(&h.room)
   let arena = stack(Arenas.Arena)
   if h.room.short or not arena.open(by = &m.system, first = 1 << 20) { Shell.say("Out of memory.\n") return false }
+  let reasons = stack(Interners.Interner)
+  let counts: &[u32] = h.room.zeros(roots.count)
+  var failed = h.room.short
   var proved: u32 = 0
+  var differs: u32 = 0
+  var open: u32 = 0
   for k in 0..roots.count {
     let root = roots.get(k) else { break }
     arena.reset(to = 0)
@@ -303,14 +313,19 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
     let name = if folder == "" then "" else room.joined(["function-", room.decimal(k + 1)])
     let answer = PassProofs.compare(&before, &after, root.symbol, &room, desk, name)
     Shell.say(root.name)
-    if room.short {
-      Shell.say(" refused, out of memory\n")
-    } else if answer.why != "" {
-      Shell.say(" refused, ")
-      Shell.say(answer.why)
+    let why = if room.short then "out of memory" else answer.why
+    if why != "" {
+      Shell.say(" NOT PROVED, ")
+      Shell.say(why)
       Shell.say("\n")
+      open += 1
+      if room.short { failed = true }
+      let id = reasons.intern_copy(why, &h.room.from) else { failed = true break }
+      let n = &counts[i64(id.number) - 1] else { failed = true break }
+      n = sat(n + 1)
     } else if answer.differs {
-      Shell.say(" differs for ")
+      differs += 1
+      Shell.say(" DIFFERS for ")
       show_input(&before.code, before.rows, root, answer.input, &room)
     } else {
       var written = true
@@ -322,16 +337,33 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
           break
         }
       }
-      if not written { continue }
-      Shell.say(" proved for every input")
+      if not written { failed = true break }
+      Shell.say(" PROVED")
       if name != "" { Shell.say(" in ") Shell.say(name) }
       Shell.say("\n")
       proved += 1
     }
   }
   arena.close()
-  Shell.say(m.room.joined([m.room.decimal(proved), " of ", m.room.decimal(roots.count), " functions proved.\n"]))
-  return proved == roots.count and h.untaken == "" and not m.room.short
+  Traces.phase(crew.trace, "")
+  if failed or u64(proved) + differs + open != roots.count {
+    Shell.say("Could not finish the proof report.\n")
+    return false
+  }
+  for k in 0..reasons.texts.count {
+    let why = reasons.texts.get(k) else { return false }
+    let count = counts[k] else { return false }
+    Shell.say(m.room.joined([m.room.decimal(count), "  ", why, "\n"]))
+  }
+  Shell.say(m.room.joined([
+    m.room.decimal(proved),
+    " PROVED, ",
+    m.room.decimal(differs),
+    " DIFFERS, ",
+    m.room.decimal(open),
+    " NOT PROVED.\n"
+  ]))
+  return differs == 0 and not m.room.short and not h.room.short
 }
 
 positional fn show_input(code: &Pir.Module, rows: [u32], root: Root, input: [u256], room: &Supplies.Supply) {

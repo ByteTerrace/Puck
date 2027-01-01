@@ -536,9 +536,10 @@ export positional fn compare(
   for k in 0..a.params.count {
     let t = (before.code.values.get(u64(a.values.at) + k) else Pir.Value()).type
     let other = (after.code.values.get(u64(b.values.at) + k) else Pir.Value()).type
-    if t != other or t.lanes != 1 or (not t.kind.is_integer() and t.kind != .bool) {
-      return Answer(why = "requires matching scalar integer or bool arguments")
-    }
+    if t != other { return Answer(why = "changed parameter type") }
+    if t.lanes != 1 { return Answer(why = "vector parameter") }
+    if t.kind == .ptr { return Answer(why = "address parameter") }
+    if not t.kind.is_integer() and t.kind != .bool { return Answer(why = "non-integer parameter") }
     c.room.push(&p.params, Circuits.inputs(&c, t.kind.width()))
   }
   w.left = most_steps

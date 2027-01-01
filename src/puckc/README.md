@@ -860,8 +860,10 @@ without its property.
 Each comparison has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
 1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
 truth values, direct calls, bounded loops, branches and local buffers with constant byte offsets. An operation
-outside the model, such as reading through a pointer parameter, leaves the function open. A limit, an open function,
-a difference or no functions makes the command fail. `--out <folder>` writes the question of each proved function
+outside the model, such as reading through a pointer parameter, leaves the function open. Each function gets one verdict. `PROVED` means
+all inputs agree. `DIFFERS` prints a witness and exits with 1. `NOT PROVED` names the reason, including a
+work limit, and counts toward the totals without failing the command. Compare the named results between
+heads to detect lost proofs. No functions or an incomplete report fails the command. `--out <folder>` writes the question of each proved function
 as DIMACS (`.cnf`) and its LRAT proof (`.lrat`). The file's comments describe the inputs and assumptions.
 An outside checker can verify the clauses and proof. It still trusts the translation to gates.
 
