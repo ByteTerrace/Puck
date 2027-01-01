@@ -1354,7 +1354,7 @@ positional fn postfix(p: &Parser) {
     p.match_statement()
     return
   } else {
-    p.wants("a value", "0")
+    if precedence(kind = p.kind, word = p.word) > 0 { p.operator_for_value() } else { p.wants("a value", "0") }
     p.close(from, .Missing)
     return
   }
@@ -1381,6 +1381,28 @@ positional fn postfix(p: &Parser) {
       return
     }
   }
+}
+
+// Reports an operator where a value is read. No edit is written: a value put in front of it would make another
+// expression than was meant, as `a + 0| b` does of `a +| b`. Where the operator is the second half of a sign that other
+// languages have for a sum that is cut, the message names what Puck writes for it.
+positional fn operator_for_value(p: &Parser) {
+  let before = wrap(p.at - 1)
+  let sign = p.kind_at(before)
+  let cuts = p.kind == .Pipe or p.kind == .Percent
+  if cuts and p.joined(p.at) and (sign == .Plus or sign == .Minus or sign == .Star) {
+    p.book.c = if p.next == .Assign and p.joined(wrap(p.at + 1)) then "=" else ""
+    p.report(
+      .S002,
+      p.token(before).start,
+      p.end,
+      "There is no operator `{}`\nhelp: Write `{a}(a {b}{c} b)`.",
+      if p.kind == .Pipe then "sat" else "wrap",
+      p.text(before),
+    )
+    return
+  }
+  p.report(.S001, p.start, p.end, "Expected {a}, found `{}`", "a value", "")
 }
 
 // Whether an argument begins here, also on a new line.
@@ -3349,6 +3371,7 @@ example {
     93,
   )
   d1("module M\nfn f(a: u32) -> u32 { return a }\nfn g(x: u32) -> u32 { return f(a = f(a = x) }\n", .S001, 86)
+  d1("module M\nfn f(a: u32) -> u32 {\n  return a +| 1\n}\n", .S002, 42)
   d1("module M\nfn f(a: u32) {\n  var x = a\n  wrap(x = a - 1)\n}\n", .S002, 38)
   d1("module M\nbench walk() { }\n", .S004, 9)
   d1("module M\nfn f() -> u32 {\n  retrun 1\n}\n", .S004, 27)
