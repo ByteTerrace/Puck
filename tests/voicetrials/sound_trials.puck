@@ -10,7 +10,7 @@
 ///
 /// Says what is spoken over a made-up network to another device, whose clock runs faster by the number that is given,
 /// and writes what that hears. `raw` leaves out what is done against noise. With 0 minutes the file goes over it once.
-module SoundTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module SoundTrials
 import Arenas
 import Cleaners
 import Echoes

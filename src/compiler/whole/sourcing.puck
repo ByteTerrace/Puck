@@ -915,6 +915,32 @@ positional fn select(p: &Program, names: &Names, c: &Composition) {
   problem(&p, &c, c.node, p.room.joined([c.name, " -> unknown target ", target]))
 }
 
+// A derived node inherits the image boundaries of its base. Worlds selects the provider for each inherited slot.
+positional fn base_node(p: &Program, start: u32) -> u32? {
+  var at = start
+  for i in 0..p.compositions.count {
+    let c = &p.compositions.used()[at] else { return none }
+    if c.tree.own_name(c.node, 2) != "from" { return at }
+    let parent = c.tree.own_name(c.node, 3)
+    var found = false
+    for j in 0..p.compositions.count {
+      let other = &p.compositions.used()[j] else { break }
+      if other.name != parent or other.tree.kind(other.node) != .Node { continue }
+      at = j
+      found = true
+      break
+    }
+    if not found {
+      problem(&p, &c, c.node, p.room.joined([c.name, " -> unknown base node ", parent]))
+      return none
+    }
+  }
+  if let c = &p.compositions.used()[start] {
+    problem(&p, &c, c.node, p.room.joined(["Node inheritance cycle through ", c.name]))
+  }
+  return none
+}
+
 positional fn compose(p: &Program, names: &Names) {
   for k in 0..p.compositions.count {
     let c = &p.compositions.used()[k] else { break }
@@ -931,7 +957,12 @@ positional fn compose(p: &Program, names: &Names) {
       if p.entry != none { problem(&p, &c, c.node, "Choose one program") continue }
       select(&p, &names, &c)
       instances(&p, &names, &c)
-    } else if p.world != "" and p.world == c.name and (kind == .World or kind == .Node) {
+    } else if kind == .Node {
+      let base = base_node(&p, k) else { continue }
+      if p.world == c.name {
+        if let parent = &p.compositions.used()[base] { select(&p, &names, &parent) }
+      }
+    } else if p.world != "" and p.world == c.name and kind == .World {
       select(&p, &names, &c)
     }
   }

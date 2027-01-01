@@ -8,7 +8,7 @@
 /// parts are `messages`, `code`, `worlds`, `steps`, `rows`, `edits`, `again`, `late`, `looks`, `sessions`, `channels`,
 /// `replay`, `loss`, `ends` and `memory`. Without a part it tries all of them. With folders of their own, some can run
 /// beside others, but not `channels` beside `loss`.
-module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module ConsoleTrials
 import Children
 import Console
 import Consoles

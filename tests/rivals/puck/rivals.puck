@@ -5,7 +5,7 @@
 /// It prints a line for each row: the workload, its size, the least and the median nanoseconds for each operation, and
 /// the digest of the result, which the other two programs have to print too. `--quick` runs each operation once, for
 /// the digests alone.
-module Rivals takes Arenas, Console, Environment, Heaps, Memory, Pages, Program, Rivals, Startup, Time
+module Rivals
 import BigWords
 import Console
 import Crcs

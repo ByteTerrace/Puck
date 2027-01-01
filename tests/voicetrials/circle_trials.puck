@@ -4,7 +4,7 @@
 ///     circle_trials <a folder that is not there yet> [rounds] [seed]
 ///
 /// It ends with 0 if all held.
-module CircleTrials takes Arenas, Blocks, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module CircleTrials
 import Arenas
 import Blocks
 import CircleWire

@@ -422,7 +422,6 @@ export struct Module {
   implements: u32           /// The interface that it implements, or 0,
   slots: Lists.List(u32)    /// Its function rows in the order of that contract.
   is_interface: bool        /// or whether it is one itself,
-  is_platform: bool         /// and whether it describes the system.
   state: u32                /// The type of its state, or 0.
   is_state_exported: bool
   meanings: Lists.List(Meaning)  /// What each of its names stands for,

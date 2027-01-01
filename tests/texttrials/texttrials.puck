@@ -25,7 +25,7 @@
 /// To see that it notices: have `is_shown` in `opentexts.puck` return `came == .whole`, without `and not was_ended`.
 /// The cut check is then shown, and it fails. Or have `show_whole` not call `take_back`: what was said of a text that
 /// is gone, and of the other program's file, then stays, and both fail.
-module TextTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Errands, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Letters, Looks, Memory, OpenTexts, Os, Pages, Polishing, PresentBuffers, Remarks, Replies, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module TextTrials
 import Durations
 import Errands
 import Grammar

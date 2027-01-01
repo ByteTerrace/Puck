@@ -5,7 +5,7 @@
 ///     out/gittool log main~3..main
 ///
 /// On Windows take `src/host/win` and `--platform windows`.
-module GitTool takes Arenas, GitHub, Time, Credentials, Native, Jobs, Http, HttpRequests, Surroundings, Admissions, Net, Heaps, GitCrews, GitReceives, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module GitTool
 import Console
 import GitCommands
 import GitTroubles

@@ -10,7 +10,7 @@
 /// [keys.html](keys.html) runs it with the ciphers of a browser. For that link it with
 /// `src/voice/ways/web/native.puck`, `src/net/web` and `src/host/web/os.puck` for `--platform web`, and serve
 /// `key_trials.wasm`, `system.js` and `net.js` beside the page.
-module KeyTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, PageSide, Pages, Sockets, Surroundings, Tls
+module KeyTrials
 import Arenas
 import Hpke
 import MlsGroups

@@ -1,7 +1,7 @@
 /// The interface that a module implements, and whether the module does what that declares. Others call the module by
 /// the interface and prove what that says, so whatever the module asks beyond it nobody would prove.
 ///
-///     interface Os platform { fn windows() -> bool }
+///     interface Os { fn windows() -> bool }
 ///     module Headless implements Os
 ///     export fn windows() -> bool { return false }
 ///
@@ -22,10 +22,7 @@ const nowhere: u32 = Core.nowhere
 
 /// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name.
 export positional fn begin(s: &Subjects.Subject, node: u32) {
-  if s.m.is_interface {
-    s.m.is_platform = s.word(node, 2) == "platform"
-    return
-  }
+  if s.m.is_interface { return }
   if s.tree.tokens.text(header(&s, node, 2)) != "implements" { return }
   s.m.implements = s.run(s.tree.tokens.text(header(&s, node, 3)))
   if interface_at(&s) == nowhere { missing(&s, node) }

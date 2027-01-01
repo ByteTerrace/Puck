@@ -11,7 +11,7 @@
 ///
 /// To see that it notices, each of these makes it fail: take `h.way.reset()` out of [Making.end_way], or have
 /// [Making.program] copy the steps into the memory of the versions.
-module WayTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module WayTrials
 import Arenas
 import Commands
 import Crews

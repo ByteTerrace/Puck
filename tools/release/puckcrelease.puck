@@ -8,7 +8,7 @@
 ///
 /// `write` takes the folders of `spec/release.md` §1. Check in a private folder where nothing changes between listing
 /// and reading. Links and other files outside the list are refused. Empty directories do not count.
-module PuckcRelease takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, PuckcRelease, Services, Startup, Streams, Threads
+module PuckcRelease
 import CompilerReleases
 import Console
 import Environment

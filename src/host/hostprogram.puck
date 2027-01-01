@@ -21,7 +21,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the launcher).
-module HostProgram takes ArmFirmware, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Firmware, Gates, Heads, Host, Identities, Installs, Map, MemoryFiles, Os, Pages, PageSounds, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
+module HostProgram
 import ChannelDownloads
 import FileAccess
 import Heads

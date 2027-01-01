@@ -6,7 +6,7 @@
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Texts, Threads, TickEnvs, TraceTrials, Traces, TurnTrials, Views, WakeTrials
+module ThreadTrials
 import Console
 import Crews
 import Environment

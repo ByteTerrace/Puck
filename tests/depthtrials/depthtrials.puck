@@ -21,7 +21,7 @@
 ///
 ///     puckc link tests/depthtrials --platform windows --out-file out/depthtrials.exe
 ///     out/depthtrials.exe bootstrap/seed/puckc.exe out/depthtrials
-module DepthTrials takes Arenas, Bytes, Children, Console, DepthTrials, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module DepthTrials
 import Children
 import Console
 import Environment

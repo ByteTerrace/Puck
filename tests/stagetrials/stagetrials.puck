@@ -16,7 +16,7 @@
 /// 1 and not 0 to the mark that a pixel is kept. Then it says `WRONG: a pixel that was discarded is kept`.
 ///
 /// It says how large each image is, which is what a world pays for each build.
-module StageTrials takes Arenas, ContentStore, Console, Environment, FramePrograms, Map, Pool, Program, StorePaths, Worldmaking, Bytes, Memory, Pages, DurableFiles, FileAccess, FileErrors, Os, StoreLocks, Services, Startup, Streams, Disk, Floats, Cpu, Team, Terminal, Threads, CodeMaps, Crews, Files, Inspecting, Polishing, SourceDigests, Sourcing, Swaps, Upholding, Versions, Faults, Gates, Boots, Shortages, Derivation, PresentBuffers, Holders, Types, Reserves, Clocks, CodeKeys, Waves, Comments, Spreading, Vetting, Workers, Dividing, Establishing, TickEnvs
+module StageTrials
 import Arenas
 import ContentStore
 import Console

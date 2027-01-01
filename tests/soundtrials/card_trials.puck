@@ -8,7 +8,7 @@
 /// and for Linux with `linux` in the place of `win`. No device of the machine is opened. It says how long the samples
 /// of a world and those of a voice take from where they are made to the card, in microseconds, and ends with 1 if one
 /// thing does not hold.
-module CardTrials takes Arenas, Bytes, Cards, CardStand, Cpu, Faults, Gates, LinuxSounds, Memory, Os, Pages, SoundWays, WinSounds
+module CardTrials
 import Bytes
 import Cards
 import CardStand

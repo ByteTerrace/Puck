@@ -124,49 +124,18 @@ positional unsafe fn play_reading(
   return code
 }
 
-/// The sources of the node of the checkout at [home], without its window where the run has none.
-export positional fn node_sources(
-  m: &Shell.Shell,
-  home: [u8],
-  headless: bool,
-  system: Systems.System,
-  to: &Lists.List(Assembling.Source),
-) -> bool {
+/// The declarations are shared by all variants. Only the root of the composition changes.
+export positional fn node_sources(m: &Shell.Shell, home: [u8], to: &Lists.List(Assembling.Source)) -> bool {
   let paths = stack(Lists.List(Shell.Path))
   Systems.node(&m, home, &paths)
-  if not Assembling.gather(&m, paths.used(), &to) { return false }
-  if not headless or Systems.windows_of(system) == "" { return true }
-  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(system)]))
-  for k in 0..to.count {
-    let one = &to.used()[k] else { break }
-    if one.path == declared { one.text = Stores.without_window(&m, one.text, system) }
-  }
-  return true
+  return Assembling.gather(&m, paths.used(), &to)
 }
 
-// Has the node among [sources] draw with the card on the processors. Returns `false` once it said why that card cannot
-// be had.
-positional fn takes_software_card(
-  m: &Shell.Shell,
-  home: [u8],
-  system: Systems.System,
-  o: &Stores.Options,
-  sources: &Lists.List(Assembling.Source),
-) -> bool {
-  if not o.software { return true }
-  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(system)]))
-  for k in 0..sources.count {
-    let one = &sources.used()[k] else { break }
-    if one.path != declared { continue }
-    one.text = Stores.with_software_card(&m, one.text, system) else { break }
-    return true
-  }
-  let _ = Checkouts.refuse(
-    first = "`--card software` cannot be had: no window and `VulkanCard()` to take the place of in `",
-    second = declared,
-    third = "`",
-  )
-  return false
+export positional fn node_name(m: &Shell.Shell, system: Systems.System, headless: bool, software: bool) -> [u8] {
+  let base = Systems.node_of(system)
+  if system == .web { return base }
+  if software and system != .uefi { return m.room.joined([base, "Software"]) }
+  return if headless then m.room.joined([base, "Headless"]) else base
 }
 
 // The card on the processors draws with stages that are machine code, which a world of a run is made with only for it
@@ -181,20 +150,15 @@ example {
   arena.over(stack([u8; 65536]))
   let m = stack(Shell.Shell)
   m.room.open(&arena.source)
-  let path = m.whole(m.room.joined(["/c/", Systems.declared_of(.windows)]))
-  let text: [u8] = "node Windows {\n  Win()\n  VulkanCard()\n}\n"
-  let sources = stack(Lists.List(Assembling.Source))
-  m.room.push(&sources, Assembling.Source(path = path, text = text))
   let order = stack(Worldmaking.Order())
   let plain = stack(Stores.Options())
-  takes_software_card(&m, "/c", .windows, &plain, &sources)
   aims_card(&plain, &order)
-  not order.stages and (sources.used()[0] else Assembling.Source()).text == text
+  not order.stages and node_name(&m, .windows, false, false) == "Windows"
   let asked = stack(Stores.Options(software = true))
-  takes_software_card(&m, "/c", .windows, &asked, &sources)
   aims_card(&asked, &order)
-  order.stages
-  Texts.find(text = (sources.used()[0] else Assembling.Source()).text, part = "SoftwareCard()") != none
+  order.stages and node_name(&m, .windows, false, true) == "WindowsSoftware"
+  node_name(&m, .linux, true, false) == "LinuxHeadless"
+  node_name(&m, .web, true, false) == "Web"
 }
 
 /// The folder of a page that has the host and the node, which no page makes itself ([WebPages]).
@@ -528,8 +492,7 @@ positional fn node_drawn(
     if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
   }
   let sources = stack(Lists.List(Assembling.Source))
-  if not node_sources(&m, home, o.headless, system, &sources) { return "" }
-  if not takes_software_card(&m, home, system, &o, &sources) { return "" }
+  if not node_sources(&m, home, &sources) { return "" }
   let asked = stack(Assembling.Asked(
     out = p.root,
     target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
@@ -538,7 +501,7 @@ positional fn node_drawn(
     cache = s.folder,
   ))
   let made = stack(Assembling.Planned)
-  let one = stack(Assembling.Named(name = Systems.node_of(system), is_node = true))
+  let one = stack(Assembling.Named(name = node_name(&m, system, o.headless, o.software), is_node = true))
   // A node draws nothing of its own, so its plan is made without stages.
   let n = stack(Narrowing.Narrowed)
   Narrowing.open(&m, &n, sources.used(), false)

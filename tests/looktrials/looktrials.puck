@@ -35,7 +35,7 @@
 /// alone, by `nth != most`: then a check is whole and lacks the sum that no proof holds, which is the worst that can
 /// happen here. Leave out [Types.close] in [Sourcing.close]: each check keeps addresses. To take out the last look
 /// alone makes nothing fail, since each loop says too that it was ended.
-module LookTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module LookTrials
 import Arenas
 import BuildCaches
 import Commands

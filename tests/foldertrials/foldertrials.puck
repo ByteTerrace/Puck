@@ -5,7 +5,7 @@
 ///     puckc link tests/foldertrials src/puckc/shell.puck src/puckc/commandline.puck src/compiler/traces.puck src/compiler/purposes.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/foldertrials.exe
 ///
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
-module FolderTrials takes Arenas, Os, Shell
+module FolderTrials
 import Os
 import Shell
 

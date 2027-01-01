@@ -13,8 +13,6 @@ positional struct Row {
   name: [u8]           // and in the folders of the checkout, the keys and a release ([Os.system]).
   suffix: [u8]         // What the names of its programs end in.
   node: [u8]           // The name of its node,
-  windows: [u8]        // and what stands there for its windows, or nothing where a run says whether it draws.
-  declared: [u8]       // The file that declares that node.
   host: [u8]
   compiler: [u8]
 }
@@ -33,8 +31,6 @@ const all: [Row; System] = [
     "win",
     ".exe",
     "Windows",
-    "Win()",
-    "src/os/win/node.puck",
     "src/host/* !src/host/root.puck src/host/store src/host/win src/host/test-root src/system/win/stops.puck",
     "src/host/win"
   ),
@@ -43,8 +39,6 @@ const all: [Row; System] = [
     "linux",
     "",
     "Linux",
-    "Linux()",
-    "src/os/linux/node.puck",
     "src/host/* !src/host/root.puck src/host/store src/host/linux src/host/test-root src/system/linux/stops.puck",
     "src/host/linux"
   ),
@@ -54,8 +48,6 @@ const all: [Row; System] = [
     "web",
     ".wasm",
     "Web",
-    "",
-    "src/os/web/node.puck",
     "src/host/* !src/host/root.puck !src/host/map.puck src/host/store src/host/web/os.puck src/host/web/host src/host/test-root",
     "src/host/web/os.puck src/host/web/sampler.puck"
   ),
@@ -65,8 +57,6 @@ const all: [Row; System] = [
     "uefi",
     ".efi",
     "Uefi",
-    "Uefi()",
-    "src/os/uefi/node.puck",
     "src/host/* !src/host/root.puck src/host/store src/host/uefi src/host/test-root",
     ""
   )
@@ -94,9 +84,6 @@ export positional fn suffix_of(system: System) -> [u8] { return all[system].suff
 
 /// The name of its node, the instance in that which opens windows, or nothing, and the file that says both.
 export positional fn node_of(system: System) -> [u8] { return all[system].node }
-export positional fn windows_of(system: System) -> [u8] { return all[system].windows }
-export positional fn declared_of(system: System) -> [u8] { return all[system].declared }
-
 /// Puts the files of its host behind [to], from the checkout at [root].
 export positional fn host(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
   paths(&m, root, all[system].host, &to)

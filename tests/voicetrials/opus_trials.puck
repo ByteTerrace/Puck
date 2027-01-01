@@ -15,7 +15,7 @@
 /// which the file of losses has a `1`, one letter for each packet, and uses what the packet behind a missing one says
 /// of it if the last word is 1. The last one needs no file: it has the codec open what it packs itself ([OpusRounds]),
 /// 25 packets each time, whose bytes add up to the same on every machine, or as many as it is told and says their sums.
-module OpusTrials takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages
+module OpusTrials
 import Arenas
 import OpusDecoder
 import OpusEncoder

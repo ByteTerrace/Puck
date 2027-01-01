@@ -17,7 +17,7 @@
 /// Linux with `src/host/linux` and `--platform linux`:
 ///
 ///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/losstrials.exe
-module LossTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module LossTrials
 import Children
 import Console
 import Durations

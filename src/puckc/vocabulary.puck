@@ -356,7 +356,7 @@ export const words: [Word] = [
   ("win64", .inner, "foreign win64 \"library\" { ... }", "How functions are called on Windows."),
   ("c", .inner, "foreign c { ... }", "How C functions are called on the system that this is for."),
   ("puck", .inner, "foreign puck { ... }", "How exported functions of programs are called that are mapped later."),
-  ("takes", .inner, "module Name takes Other", "Which other modules a node can call for their node effects."),
+  ("takes", .inner, "node Main { takes Other }", "Which other modules a node can call for their node effects."),
   ("asker", .inner, "asker in 0..40", "Who asks: a number for each place that can ask at once."),
   ("_", .inner, "let _ = value", "No name, for what nobody needs."),
   (

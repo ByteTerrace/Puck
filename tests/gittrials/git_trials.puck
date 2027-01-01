@@ -1,5 +1,5 @@
 /// Works in repositories on the disk, in each form that they can have. See the README.
-module GitTrials takes Program, Console, Environment, Heaps, FileSystem, Memory
+module GitTrials
 import Arenas
 import Console
 import Deflates

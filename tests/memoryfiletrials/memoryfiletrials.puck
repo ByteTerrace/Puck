@@ -5,7 +5,7 @@
 ///     out/memoryfiletrials
 ///
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
-module MemoryFileTrials takes Bytes, Pages, Cpu, Faults, Gates, MemoryFiles, Os
+module MemoryFileTrials
 import Bytes
 import MemoryFiles
 import Os

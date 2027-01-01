@@ -1,6 +1,6 @@
 /// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan/vulkan.puck` from Khronos's registry and `engine.txt` beside this
 /// file. Without a path it takes the registry of an installed SDK that has the version of the list.
-module VulkanBindings takes Arenas, Bytes, Console, Disk, Environment, Files, Memory, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
+module VulkanBindings
 import Console
 import Environment
 import FileSystem

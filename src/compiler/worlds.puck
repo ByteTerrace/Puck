@@ -100,6 +100,7 @@ export struct Work {
   known: &[Known]
   book: Said.Book
   world: World
+  overrides: Lists.List(Override)
   own: u32             /// the number of the home that is checked
   tree: Grammar.Tree
   at: u32
@@ -110,6 +111,9 @@ export struct Work {
   keyed: [u8]
   unreadable: [u8]     /// The name of a module of [known] whose interface is not what the compiler writes, or nothing.
 }
+
+/// An implementation taking the place of a base node's image. Nearest declaration first.
+export struct Override { contract: [u8] module: [u8] }
 
 /// A name, and what has it.
 export struct Declared { name: [u8] what: [u8] at: u32 }
@@ -215,7 +219,15 @@ positional fn is_named(tree: &Grammar.Tree, id: u32) -> bool {
 /// The number of the module that the instance [id] is of, or [Blueprints.none].
 positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
   let named = tree.own_name(id, if is_named(&tree, id) then 1 else 0)
-  return first_position(for m in w.known where m.name == named) else Blueprints.none
+  let original = first_position(for m in w.known where m.name == named) else { return Blueprints.none }
+  if w.overrides.count == 0 or tree.child(id, .Image) == Grammar.nowhere { return original }
+  let contract = w.known[original].implements else { return original }
+  for one in w.overrides.used() {
+    if one.contract == contract {
+      return first_position(for m in w.known where m.name == one.module) else Blueprints.none
+    }
+  }
+  return original
 }
 
 /// The number of the module that the node says its `entry` is of, or [Blueprints.none]. A module with mistakes is no
@@ -1639,6 +1651,28 @@ export positional fn check(w: &Work, own: u32) -> bool {
   return fits and w.unreadable == ""
 }
 
+positional fn inherit(w: &Work) -> bool {
+  for level in 0..length(w.homes) {
+    if w.tree.own_name(w.at, 2) != "from" { return true }
+    let parent = w.tree.own_name(w.at, 3)
+    for id in w.parts(&w.tree, w.at, .Binding) {
+      w.book.supply.push(&w.overrides, Override(contract = w.tree.own_name(id, 1), module = w.tree.own_name(id, 2)))
+    }
+    var found = false
+    for i in 0..length(w.homes) {
+      let home = &w.homes[i] else { return false }
+      if home.tree.kind(home.at) != .Node or home.tree.own_name(home.at, 1) != parent { continue }
+      w.tree = home.tree
+      w.at = home.at
+      w.book.source = home.tree.tokens.source
+      found = true
+      break
+    }
+    if not found { return false }
+  }
+  return false
+}
+
 positional fn check_all(w: &Work, own: u32) {
   let homes = w.homes
   let known = w.known
@@ -1647,6 +1681,7 @@ positional fn check_all(w: &Work, own: u32) {
   w.tree = of.tree
   w.at = of.at
   w.book.source = of.tree.tokens.source
+  if w.tree.kind(w.at) == .Node and not w.inherit() { return }
   w.whole = not any(for i in 0..length(known) where known[i].bytes == "")
   for i in 0..length(homes) {
     let home = &homes[i]

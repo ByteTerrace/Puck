@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-module Voices takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxGamepads, LinuxSounds, Memory, Native, Os, OwnSounds, PageSide, PageSounds, Pages, Parcels, Pictures, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WebSounds, WinSounds, InputRequests
+module Voices
 import Arenas
 import Bindings
 import Circles

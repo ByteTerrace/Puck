@@ -9,7 +9,7 @@
 /// if they do not open, and ends. Ctrl+C ends it at any moment.
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks.
-module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module VoiceHost
 import Arenas
 import CircleWire
 import Doors

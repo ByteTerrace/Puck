@@ -15,7 +15,7 @@ export fn read(own: &State) -> u32 {
   return 1
 }
 
-module Sched takes Peeks, Keys
+module Sched
 import Keys
 import Peeks
 state { }
@@ -24,6 +24,7 @@ export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
 }
 
 node Windows {
+  takes Peeks, Keys
   os windows
   rate 60
   worlds 16

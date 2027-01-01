@@ -5,7 +5,7 @@
 ///     door_trials alone    as one is told that has no IPv6: a family that no system has is asked for first
 ///
 /// It ends with 0 if all held.
-module DoorTrials takes Bytes, Cpu, Curves, Doors, Faults, Gates, Native, Os, Pages, Sockets, Surroundings, Tls
+module DoorTrials
 import Doors
 import Durations
 import Native

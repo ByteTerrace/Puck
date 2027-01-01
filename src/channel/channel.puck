@@ -1,5 +1,5 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Children, CodeSigning, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Processes, Program, Publishing, ReachableSaves, Release, Services, Serving, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
+module Channel
 import Arenas
 import Blueprints
 import ChannelDownloads

@@ -9,7 +9,7 @@
 /// for a user who may read all.
 ///
 /// A loss of power is no trial: what is said of that rests on what the documentation says ([FileSystem]).
-module SystemTrials takes Arenas, Bytes, ChildPromises, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Promises, Services, Startup, Streams, SystemTrials, Threads, Time
+module SystemTrials
 import ChildPromises
 import Children
 import Console

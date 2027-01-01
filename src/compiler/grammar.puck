@@ -2912,6 +2912,8 @@ positional fn plan(p: &Parser) {
   let words = places[place].words
   p.take()
   p.name(if is_node then "the node" else "the world", "Main")
+  let derived = is_node and p.accept_word("from")
+  if derived { p.name("the base node", "Base") }
   // Not a keyword either.
   if not is_node and p.word == "by" {
     p.take()
@@ -2928,6 +2930,17 @@ positional fn plan(p: &Parser) {
     p.once()
     if p.word == "bind" and p.next == .Name {
       p.binding()
+      continue
+    }
+    if is_node and p.word == "takes" {
+      let clause = p.mark()
+      p.take()
+      p.names("a module", false, false)
+      p.close(clause, .Takes)
+      continue
+    }
+    if derived {
+      p.stray_for("a binding or review list")
       continue
     }
     if not p.next_fresh and (p.next == .Name or p.next == .Number or p.next == .OpenBrace) {
@@ -3186,11 +3199,6 @@ positional fn module_block(p: &Parser) {
   p.take()
   p.name("the module", "Main")
   if p.accept_word("implements") { p.name("the interface", "Os") }
-  let takes = p.mark()
-  if p.accept_word("takes") {
-    p.names("a module", false, false)
-    p.close(takes, .Takes)
-  }
   p.module_items()
   p.close(from, .Module)
 }
@@ -3199,7 +3207,6 @@ positional fn interface_block(p: &Parser) {
   let from = p.mark()
   p.take()
   p.name("the interface", "Os")
-  let _ = p.accept_word("platform")
   p.need(.OpenBrace)
   while p.goes_on() and not p.starts_top() bound Views.most {
     let one = p.mark()
@@ -3560,7 +3567,7 @@ const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .Behaviour
 
 example {
   holds(
-    "module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "module M\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  takes A\n  entry M() }\n",
     all_items,
   )
   holds(

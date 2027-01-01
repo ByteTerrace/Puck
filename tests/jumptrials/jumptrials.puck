@@ -9,7 +9,7 @@
 ///
 /// No `example` can ask this: the interpreter stops where a claim does not hold, so nothing is asked of the machine
 /// code there, so this one runs what was written.
-module JumpTrials takes Arenas, Bytes, Cpu, Faults, Gates, Heaps, Memory, Os, Pages, Native
+module JumpTrials
 import Os
 
 // A view says of what lies in memory that it is one of these, and nobody checks it.

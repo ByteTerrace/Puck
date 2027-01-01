@@ -14,7 +14,7 @@
 ///
 ///     puckc link tests/edittrials --platform linux --out-file out/edittrials
 ///     cp -r src out/edits && out/edittrials bootstrap/seed/puckc out/edits 1 40 --program puckc
-module EditTrials takes Arenas, Bytes, Children, Console, Disk, EditTrials, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
+module EditTrials
 import Children
 import Console
 import Environment
