@@ -6,6 +6,7 @@ import DeckBoards
 import DeckCartridges
 import DeckMachines
 import DeckPictures
+import DeckReports
 import Decks
 import Environment
 import FileSystem
@@ -255,16 +256,32 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
       stand.chips.unclaimed = &output
     }
     var status: u8? = none
+    let report = DeckReports.identify(image)
+    if report.kind == .nestest { status = DeckReports.nestest(&stand) }
+    var signed = false
     var resets_at: u32 = 0
     for picture in 0..4000u32 {
+      if report.kind == .nestest { break }
+      if report.kind == .buttons { DeckMachines.press(&stand.deck, 0, DeckReports.buttons(picture)) }
       stand.go(stand.frame_ticks())
       let has_signature = reported(&stand, 0x6001) == 0xDE
           and reported(&stand, 0x6002) == 0xB0
           and reported(&stand, 0x6003) == 0x61
       if not has_signature {
+        if not signed and report.kind != .unknown and stand.deck.picture.mask & 8 != 0 {
+          status = DeckReports.screen_result(
+            report,
+            stand.deck.picture.memory,
+            stand.peek(0xF0),
+            stand.peek(0xF8),
+            stand.deck.picture.is_pal,
+          )
+          if status != none { break }
+        }
         if picture >= 1800 { break }
         continue
       }
+      signed = true
       let value = reported(&stand, 0x6000)
       if value < 0x80 { status = value break }
       if value == 0x81 {
@@ -285,13 +302,32 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
       Console.write("failed ")
       Console.write_number(failure)
       Console.write(": ")
+      if not signed and report.kind == .nestest {
+        Console.write("$02 $03 = ")
+        hex(stand.peek(2), 2)
+        Console.write(" ")
+        hex(stand.peek(3), 2)
+        Console.write("\n")
+        continue
+      }
+    } else {
+      Console.write("no verdict: ")
+      if not signed and report.kind == .measurement {
+        if let n = DeckReports.measurement(stand.deck.picture.memory, report.title) {
+          Console.write(report.title)
+          Console.write_number(n)
+          Console.write("/1000\n")
+          continue
+        }
+      }
+    }
+    if signed and status != none {
       for i in 0..400u16 {
         let c = reported(&stand, 0x6004 + i)
         if c == 0 { break }
         write_letter(c)
       }
     } else {
-      Console.write("no verdict: ")
       // The font of most of them has its letters where ASCII has them.
       var was_blank = true
       for i in 0..960u32 {
@@ -339,26 +375,14 @@ positional fn write_letter(c: u8) { Console.write(stack([if c >= ' ' and c < 0x7
 
 // The PAL tests' validation.a writes the result to zero page and prints a final line. It never signs $6000.
 // console.a starts the title at $2082, and debug_newline skips two rows.
-const pal_cases: u32 = 10
+const pal_cases: u32 = u32(length(DeckReports.pal_titles))
 const pal_result: u16 = 0xF8
 const title_row: u32 = 4 * 32
 const result_row: u32 = title_row + 2 * 32
 
 positional fn pal_passed(title: [u8], line: [u8], result: u8, seen: &[bool; pal_cases]) -> bool {
-  let names = stack([
-    "APU LENGTH COUNTER",
-    "APU LENGTH TABLE",
-    "APU FRAME IRQ FLAG",
-    "APU CLOCK JITTER",
-    "APU MODE 0 LENGTH TIMING",
-    "APU MODE 1 LENGTH TIMING",
-    "APU FRAME IRQ FLAG TIMING",
-    "APU FRAME IRQ TIMING",
-    "APU LENGTH HALT TIMING",
-    "APU LENGTH RELOAD TIMING",
-  ])
   if result != 1 or line != "PASSED" { return false }
-  let index = first(for i in 0..pal_cases where names[i] == title) else { return false }
+  let index = first(for i in 0..pal_cases where DeckReports.pal_titles[i] == title) else { return false }
   if seen[index] { return false }
   seen[index] = true
   return true

@@ -37,7 +37,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 |---|---|---|
 | `steps <file>...` | takes each step and compares registers, memory and every cycle on the bus | the files in `nes6502/v1` of [SingleStepTests](https://github.com/SingleStepTests/65x02) (MIT) |
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
-| `verdicts <phase> [option] <cartridge>...` | runs until the cartridge says how it went at `$6000` | those of blargg |
+| `verdicts <phase> [option] <cartridge>...` | reads a signed report at `$6000` or a known cartridge's own result | blargg and `nestest` |
 | `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
@@ -58,6 +58,7 @@ each group that needs it. The same flags work with `verdicts-plain`.
     out/decktrials verdicts 0 mmc3_test_2/rom_singles/5-MMC3.nes
     out/decktrials verdicts 0 --mmc6 mmc3_test/6-MMC6.nes
     out/decktrials verdicts 0 --mmc3-alt mmc3_test_2/rom_singles/6-MMC3_alt.nes
+    out/decktrials verdicts 0 --mmc3-alt mmc3_irq_tests/5.MMC3_rev_A.nes
 
 MMC6 has no RAM at `$6000`. The trials observe the program's writes there, including its signature and status.
 The processor still reads the open bus. A missing status cannot count as success.
@@ -73,7 +74,27 @@ The PAL audio tests leave the region byte at zero. The dedicated command selects
 ten files in any order. In a shell that expands wildcards, run it from the collection directory with
 `out/decktrials pal-apu 0 pal_apu_tests/*.nes`, adjusting the executable path as needed. A repeated title,
 an unfinished screen or a result byte other than 1 fails the suite. For the broader collection,
-`verdicts 0 --pal` selects the same timing and keeps the usual `$6000` rule.
+`verdicts 0 --pal` selects the same timing and checks the title and both results for each known PAL test.
+
+[DeckReports](deckreports.puck) identifies the exact images in collection revision `95d8f621` by
+`MulCrc` of the file with seed zero. The digest selects how to run the test and read its answer.
+It cannot make a test pass. This keeps renamed files working and prevents a menu, a partial line or
+a different program with the same file name from supplying a verdict. A signed report takes precedence.
+
+| Images | Test | Evidence for success outside `$6000` |
+|---:|---|---|
+| 16 | 2005 APU and PPU tests | `$01` on row 5 and 1 at `$F0` |
+| 42 | Branch timing, MMC3 IRQ, sprite hit and overflow, VBL/NMI and PAL audio | Matching title and region, `PASSED` and 1 at `$F8` |
+| 6 | CPU dummy reads, three DMC DMA tests and two controller tests | The test name followed by `Passed`. For `test_buttons` press and release the eight buttons in order |
+| 2 | `dma_2007_read` and `double_2007_read` | A full set of rows and its corresponding checksum from the test source |
+| 2 | `blargg_nes_cpu_test5` | The completed eleven groups without a failed opcode |
+| 1 | `cpu_timing_test6` | Both heading lines and `PASSED` |
+| 1 | `nestest` | Start at `$C000` and check that `$02` and `$03` are zero at the final RTS at `$C66E` |
+
+To check the failure path, run `5.MMC3_rev_A.nes` on standard MMC3 and `6.MMC3_rev_B.nes` with
+`--mmc3-alt`. Expect failures 3 and 2 respectively. The two `read_joy3/count_errors` programs measure
+errors or conflicts in 1,000 reads. The command shows those counts and leaves the result unresolved.
+Other images without a recognized report get a best-effort dump of the first name table.
 
 An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
 AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as

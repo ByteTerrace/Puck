@@ -162,16 +162,16 @@ NTSC uses the RP2A03G and RP2C02G, PAL the RP2A07 and RP2C07. Where a real chip 
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
 [The collection](https://github.com/christopherpow/nes-test-roms) that includes nestest and blargg's tests has 290 cartridges.
-At phase zero, 114 report success at `$6000`, none report failure there, none are refused and 176 have no final verdict at
-that address. This run selects MMC6 for `6-MMC6` and alternate MMC3 for `6-MMC3_alt` and `5.MMC3_rev_A`.
-The last of those displays a pass on screen. The command `verdicts` prints what it can read of the screen and counts
-only the results at `$6000` as verdicts. A refusal or a missing verdict fails the command.
+At phase zero, 184 report success, 114 at `$6000` and 70 by [other results](../../../../tests/decktrials/README.md)
+on screen or in processor memory. None report failure, none are refused and 106 have no recognized verdict.
+This run selects MMC6 for `6-MMC6`, alternate MMC3 for `6-MMC3_alt` and `5.MMC3_rev_A`, and PAL for
+`pal_apu_tests`. A refusal or a missing verdict fails the command, including measurements without a pass threshold.
 
 - The separate `boards` and `boards-plain` commands check 15 of the cartridges without verdicts. They cover
   BNROM, Color Dreams, VRC2a, Action 53, MMC5, NROM-368, small AxROM pattern RAM and the damaged NROM header.
   Both commands match all 15 recorded states after 120 frame intervals.
-- The ten `pal_apu_tests` run on PAL. They print a result and store it at `$F8`, so they are among the
-  176 with no verdict at `$6000`. The separate `pal-apu` command checks both outputs.
+- The ten `pal_apu_tests` print a result and store it at `$F8`. Both commands that read these results check
+  both outputs. The separate `pal-apu` command also requires all ten distinct titles.
 
 [Holy Mapperel](https://github.com/pinobatch/holy-mapperel) (zlib) finds out on which board it is, and tries all of its
 banks and its memory. Of 320 cartridges made of it for NROM, MMC1, UxROM, CNROM, MMC3 and AxROM, 307 get a clean sheet. The other
