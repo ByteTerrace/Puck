@@ -1,0 +1,80 @@
+// Each function loops and calls the next from inside its loop, seventeen deep, and each of those loops could run on
+// several cores with the host under its steps.
+// puckc compose --out out/own fails "stack bytes but allows 524288"
+module Made
+
+state { cells: [u32; 64] }
+
+positional fn step1(own: &State) {
+  for _ in 0..4 { step2(&own) }
+}
+
+positional fn step2(own: &State) {
+  for _ in 0..4 { step3(&own) }
+}
+
+positional fn step3(own: &State) {
+  for _ in 0..4 { step4(&own) }
+}
+
+positional fn step4(own: &State) {
+  for _ in 0..4 { step5(&own) }
+}
+
+positional fn step5(own: &State) {
+  for _ in 0..4 { step6(&own) }
+}
+
+positional fn step6(own: &State) {
+  for _ in 0..4 { step7(&own) }
+}
+
+positional fn step7(own: &State) {
+  for _ in 0..4 { step8(&own) }
+}
+
+positional fn step8(own: &State) {
+  for _ in 0..4 { step9(&own) }
+}
+
+positional fn step9(own: &State) {
+  for _ in 0..4 { step10(&own) }
+}
+
+positional fn step10(own: &State) {
+  for _ in 0..4 { step11(&own) }
+}
+
+positional fn step11(own: &State) {
+  for _ in 0..4 { step12(&own) }
+}
+
+positional fn step12(own: &State) {
+  for _ in 0..4 { step13(&own) }
+}
+
+positional fn step13(own: &State) {
+  for _ in 0..4 { step14(&own) }
+}
+
+positional fn step14(own: &State) {
+  for _ in 0..4 { step15(&own) }
+}
+
+positional fn step15(own: &State) {
+  for _ in 0..4 { step16(&own) }
+}
+
+positional fn step16(own: &State) {
+  for _ in 0..4 { step17(&own) }
+}
+
+positional fn step17(own: &State) {
+  let cells = stack([u32; 130560])
+  for i in 0..length(cells) { cells[i] = i }
+  own.cells[0] = cells[own.cells[0] % 130560]
+}
+
+tick { step1(&state) }
+
+world made { rate 60 Made() budget { cpu 64 KiB, gpu 0 } }

@@ -1,0 +1,826 @@
+/// A real level: its ground with its pictures, its light, its water, its sky and its models, as the port has read them
+/// from the cartridge. `--data rom=file` names that, and `--text "words=6"` the level. With `--data views=file` the
+/// camera goes the way that a recording has, and otherwise it goes round over the middle of the map. The song of the
+/// level plays with it.
+module Tours
+import Crafts
+import Frames
+import Grounds
+import Halls
+import Jukeboxes
+import Lenses
+import Levels
+import Lights
+import Looks
+import Poses
+import Rosters
+import Scenes
+import Sights
+import Singles
+import Skies
+import Sprays
+import Texts
+import Textures
+import Vectors
+import Waters
+import Waves
+
+// Numbers that the original writes out.
+const n0_003: Singles.Single = Singles.of("0.003")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n4: Singles.Single = Singles.of("4")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n50: Singles.Single = Singles.of("50")
+const n0_125: Singles.Single = Singles.of("0.125")
+const n1_7777778: Singles.Single = Singles.of("1.7777778")
+const n0_016666667: Singles.Single = Singles.of("0.016666667")
+const n1_3333334: Singles.Single = Singles.of("1.3333334")
+const n0_008726646: Singles.Single = Singles.of("0.008726646")
+input rom: [u8]
+input words: [u8]
+input views: [u8]
+
+const zero = Singles.zero
+const one = Singles.one
+
+const tiles_drawn: u32 = 1024
+const points: u32 = 25
+// What is drawn: the sky, what one sees through, and all else.
+const skies_most: u32 = 256
+const clears_most: u32 = 2048
+const shapes_most: u32 = 8192
+const frames_most: u32 = 1024
+const sheet_most: u32 = 4194304
+
+export struct Patch {
+  column: i32 = 0
+  row: i32 = 0
+  x: i32 = 0
+  z: i32 = 0
+  sheet: u32                                  // Where its picture begins, or the highest number.
+  steps: [u32; 5]
+  parts: [u32; 5]
+  points: [u32; points]                       // The colours, red in the lowest byte, and in the highest the height.
+}
+
+/// A thing to draw, with all that the card needs to know of it.
+export struct Shape {
+  count: u32                                  // Its corners, or 1 for a picture around a spot. 0 is nothing.
+  frame: u32
+  marks: u32
+  wide: u32
+  high: u32
+  ink: u32
+  x: [u32; 4]                                 // Two numbers of 16 bits: x and y,
+  z: [u32; 4]                                 // z,
+  on: [u32; 4]                                // and the place on the texture.
+  inks: [u32; 4]
+}
+const two_sided: u32 = 1
+const has_places: u32 = 2
+const is_plain: u32 = 4                       // No fog.
+const is_picture: u32 = 8
+const is_cut: u32 = 16
+const on_ground: u32 = 32
+
+/// Where the picture of a texture lies, and how it goes on beyond its sides.
+export struct Sheet { first: u32 pitch: u32 wide: u32 deep: u32 marks: u32 }
+
+// So many samples come with each picture. That makes 22,080 in a second, and the game wants 22,047.
+const samples_each: u32 = 368
+
+export state {
+  is_read: bool = false
+  level: u32 in 0..Levels.levels_most = 0
+  time: u32 = 0
+  at: u32 = 0
+  works: Rosters.Works
+  library: Rosters.Library
+  roster: Rosters.Roster
+  crafts: [Crafts.Craft; Rosters.actors_most]
+  turns: Crafts.Turns = Crafts.Turns(even = 0, odd = 0)
+  things: [u8; 262144]
+  ground: Grounds.Map
+  night: Lights.Night
+  sea: Waters.Sea
+  sky: Skies.Sky
+  sight: Sights.View
+  picture: Scenes.Picture
+  album: Levels.Album
+  frame: Frames.Frame
+  failed: u32 = 0
+  hall: Halls.Hall
+  is_silent: bool = false                     // Something of the sound isn't there.
+  flags: [u8; 128]
+  counters: [i32; 128]
+  dice: u32 = 1
+  sound: [i16x2; samples_each]
+  // What the card needs.
+  colours: [u32; sheet_most]
+  colours_used: u32 in 0..=sheet_most = 0
+  page_of: [u32; Levels.pictures_most]        // Where each picture of the ground begins.
+  sheets: [Sheet; Textures.textures_most]
+  used: u32 in 0..=tiles_drawn = 0
+  patches: [Patch; tiles_drawn]
+  shapes: [Shape; shapes_most]
+  sheet_of: [u32; shapes_most]
+  sky_count: u32 in 0..=skies_most = 0
+  clear_count: u32 in 0..=clears_most = 0
+  solid_count: u32 in 0..=shapes_most = 0
+  rows: [fixed64x3; 3072]
+  places: [fixed64x3; frames_most]
+  high: fixed64 = 1                           // How high 256 steps of the ground are.
+  middle: fixed64x3 = (0, 0, 0)
+  eye: fixed64x3 = (0, 0, 0)
+  right: fixed64x3 = (1, 0, 0)
+  down: fixed64x3 = (0, 1, 0)
+  ahead: fixed64x3 = (0, 0, 1)
+  half: fixed64 = 1                           // The tangent of half the angle of the view.
+  haze: u32 = 0
+  haze_from: fixed64 = 1
+  haze_to: fixed64 = 2
+}
+
+const many: Singles.Single = Singles.of("65536")
+positional fn plain(x: Singles.Single) -> fixed64 { return fixed64(x.times(many).cut()) / 65536 }
+positional fn plain3(x: Singles.Single, y: Singles.Single, z: Singles.Single) -> fixed64x3 {
+  return (plain(x), plain(y), plain(z))
+}
+
+// ---- Reading
+
+// Writes the first picture of each texture with its own colours.
+positional fn unpack(own: &State) {
+  own.colours_used = 0
+  let s = &own.works.store
+  for i in 0..s.count {
+    let l = &s.textures[i].levels[0]
+    let to = &own.sheets[i]
+    let wide = min(s.textures[i].wide, 1024)
+    let deep = min(s.textures[i].deep, 1024)
+    to.first = own.colours_used
+    to.pitch = wide
+    to.wide = wide
+    to.deep = deep
+    to.marks = u32(s.textures[i].marks)
+    if own.colours_used + wide * deep > sheet_most { return }
+    let has_grey = s.textures[i].marks & (Textures.Marks.has_grey4 | .has_grey8) != .none
+    let is_index = s.textures[i].form == .index4 or s.textures[i].form == .index8
+    for y in 0..deep {
+      for x in 0..wide {
+        var c = s.texels[wrap(l.first + y * l.wide + x)] else 0
+        if is_index { c = s.inks[wrap(s.textures[i].inks + c)] else 0 }
+        if has_grey { c = (c & 0xFFFFFF) | (Textures.grey_at(s, s.textures[i], i32(x), i32(y)) << 24) }
+        if let place = &own.colours[own.colours_used + y * wide + x] { place = c }
+      }
+    }
+    own.colours_used = min(own.colours_used + wide * deep, sheet_most)
+  }
+}
+
+const page_size: u32 = 0x820
+positional fn five(c: u32) -> u32 { return ((c & 31) << 3) | ((c & 31) >> 2) }
+// Writes the pictures of the ground. Each odd row has its halves of eight bytes the other way round, as the console
+// wants them.
+positional fn read_pages(rom: [u8], own: &State) {
+  let f = Levels.file_of(rom, "level/tex")
+  for i in 0..own.album.count {
+    own.page_of[i] = greatest(u32)
+    let which = own.album.pictures[i]
+    let b = f[u32(which) * page_size..][0..page_size] else { continue }
+    if own.colours_used + 4096 > sheet_most { return }
+    own.page_of[i] = own.colours_used
+    for k in 0..4096u32 {
+      let y = k / 64
+      let x = k % 64
+      let byte = b[y * 32 + ((x / 2) ^ (if y & 1 != 0 then 4 else 0))]
+      let which_ink = u32(if x & 1 == 0 then byte >> 4 else byte & 15)
+      let c = (u32(b[2048 + which_ink * 2]) << 8) | u32(b[2049 + which_ink * 2])
+      own.colours[own.colours_used + k] = five(c >> 11) | (five(c >> 6) << 8) | (five(c >> 1) << 16) | 0xFF000000
+    }
+    own.colours_used = min(own.colours_used + 4096, sheet_most)
+  }
+}
+
+positional fn read_level(rom: [u8], own: &State) {
+  let light = stack(Levels.Light)
+  let n = own.level
+  let of_tiles = Levels.load(
+    rom,
+    n,
+    &own.works.desk,
+    &own.works.room,
+    &own.things,
+    &own.ground,
+    &own.night,
+    &light,
+    &own.sea,
+  )
+  let _ = of_tiles
+  Levels.read_album(
+    rom,
+    n,
+    &own.works.desk,
+    &own.works.room,
+    Levels.pages_of(rom, n, &own.works.desk, &own.works.room),
+    &own.album,
+  )
+  own.failed = Rosters.stock(rom, n, own.things[..], light, &own.works, &own.library)
+  Skies.read(rom, n, own.night, &own.sky, &own.works, &own.library)
+  Rosters.read_distances(rom, &own.library)
+  Rosters.read_actors(own.things[..], n, own.library, &own.roster)
+  for i in 0..own.roster.count {
+    Crafts.begin(&own.crafts[i], own.library.models[min(own.roster.actors[i].model, Rosters.models_most - 1)])
+    own.crafts[i].frames[0] = own.roster.actors[i].frame
+  }
+  own.is_silent = not Halls.begin(&own.hall, &own.works.desk, rom, n, own.things[..])
+  unpack(&own)
+  read_pages(rom, &own)
+  own.haze = Levels.table_of(rom, n).haze
+  own.high = plain(own.ground.height)
+}
+
+// ---- The camera
+
+positional fn word_at(b: [u8], at: u32) -> u32 { return if let w = b[at..][0..4] then load(u32, w) else 0 }
+
+// The camera of the next picture of the recording, which it holds the other way round.
+positional fn follow(views: [u8], own: &State, eye: &Lenses.Lens) -> bool {
+  while own.at < length(views) bound 4096 {
+    let at = own.at
+    let long = word_at(views, at)
+    if long == 0 { return false }
+    own.at = sat(at + min(long, 65536) * 4)
+    if word_at(views, wrap(at + 4)) != 3 { continue }
+    for i in 0..12u32 { eye.eye.m[i] = Singles.Single(bits = word_at(views, wrap(at + 12 + i * 4))) }
+    eye.degrees = Singles.Single(bits = word_at(views, wrap(at + 60)))
+    Frames.inverse(eye.eye, &own.frame)
+    return true
+  }
+  return false
+}
+
+// Round over the middle of the map.
+positional fn circle(own: &State, eye: &Lenses.Lens) {
+  let angle = Singles.whole(i32(min(own.time, 1000000))).times(n0_003)
+  let m = &own.ground
+  let half_of = n0_5
+  let wide = m.greatest_x.minus(m.least_x)
+  let deep = m.greatest_z.minus(m.least_z)
+  let radius = (if wide.less(deep) then wide else deep).times(n0_3)
+  let x = m.least_x.plus(wide.times(half_of)).plus(Waves.cosine(angle).times(radius))
+  let z = m.least_z.plus(deep.times(half_of)).plus(Waves.sine(angle).times(radius))
+  let floor = Grounds.height_at(m, x, z, &stack(Grounds.Hit))
+  let on = stack(Poses.Pose)
+  on.at = Frames.Point(x = x, y = floor.minus(n4), z = z)
+  on.ahead = Frames.Point(x = Waves.sine(angle).negated(), y = n0_25, z = Waves.cosine(angle))
+  on.up = Frames.Point(x = zero, y = one, z = zero)
+  Poses.straighten(&on)
+  Poses.write_frame(on, Frames.Point(x = one, y = one, z = one), &own.frame)
+  Frames.inverse(own.frame, &eye.eye)
+  eye.degrees = n50
+}
+
+// ---- What is drawn
+
+positional fn pair(a: i16, b: i16) -> u32 {
+  let low: u16 = wrap(a)
+  let high: u16 = wrap(b)
+  return u32(low) | (u32(high) << 16)
+}
+
+positional fn write_shape(own: &State, to: u32 in 0..shapes_most, d: u32 in 0..Scenes.drawn_most, frame: u32) {
+  let from = &own.picture.drawn[d]
+  let s = &own.shapes[to]
+  let look = &own.picture.looks[min(from.look, Scenes.looks_most - 1)]
+  s.count = from.count
+  s.frame = if frame == Scenes.no_frame then frames_most else min(frame, frames_most)
+  s.marks = (if from.is_two_sided then two_sided else 0)
+      | (if look.texture < Textures.textures_most then has_places else 0)
+      | (if look.has_fog then 0 else is_plain)
+      | (if look.is_cut then is_cut else 0)
+      | (u32(from.mirrors) << 8)
+      | (if look.blends & 2 != 0 then on_ground else 0)
+      | (if from.count == 1 then is_picture else 0)
+  s.wide = from.wide
+  s.high = from.high
+  s.ink = from.ink
+  own.sheet_of[to] = look.texture
+  for k in 0..4 {
+    s.x[k] = pair(from.spots[k].at[0], from.spots[k].at[1])
+    s.z[k] = pair(from.spots[k].at[2], 0)
+    s.on[k] = pair(from.spots[k].across, from.spots[k].down)
+    s.inks[k] = from.spots[k].ink
+  }
+}
+
+// Brings what is drawn into the three lists for the card. The sky has the first [skies] frames.
+positional fn sort(own: &State, skies: u32) {
+  own.sky_count = 0
+  own.clear_count = 0
+  own.solid_count = 0
+  for i in 0..min(own.picture.frame_count, frames_most) {
+    let m = &own.picture.frames[i]
+    for k in 0..3u32 { own.rows[i * 3 + k] = (plain(m.m[k]), plain(m.m[3 + k]), plain(m.m[6 + k])) }
+    own.places[i] = plain3(m.m[9], m.m[10], m.m[11])
+  }
+  for i in 0..own.picture.pass_count {
+    let first = own.picture.passes[i].first
+    let frame = u32(own.picture.passes[i].frame)
+    for k in 0..own.picture.passes[i].count {
+      let d = first + k
+      if d >= Scenes.drawn_most { break }
+      let look = own.picture.drawn[d].look
+      if look >= Scenes.looks_most { continue }
+      if frame < skies {
+        if own.sky_count >= skies_most { continue }
+        write_shape(&own, own.sky_count, d, frame)
+        own.sky_count = min(own.sky_count + 1, skies_most)
+      } else if own.picture.looks[look].is_seen_through {
+        if own.clear_count >= clears_most { continue }
+        write_shape(&own, skies_most + own.clear_count, d, frame)
+        own.clear_count = min(own.clear_count + 1, clears_most)
+      } else {
+        let to = skies_most + clears_most + own.solid_count
+        if to >= shapes_most { continue }
+        write_shape(&own, to, d, frame)
+        own.solid_count = min(own.solid_count + 1, shapes_most)
+      }
+    }
+  }
+}
+
+positional fn draw_ground(own: &State) {
+  own.used = 0
+  var n = own.sight.first
+  let colours = stack([[u8; 3]; 25])
+  let heights = stack([i8; 25])
+  while n != Sights.no_tile and own.used < tiles_drawn bound tiles_drawn else { } {
+    let t = &own.sight.tiles[n] else { break }
+    let p = &own.patches[own.used]
+    p.column = wrap(own.sight.column + t.column)
+    p.row = wrap(own.sight.row + t.row)
+    let on_x = u32(clamp(p.column, 0, max(i32(own.ground.wide), 1) - 1))
+    let on_z = u32(clamp(p.row, 0, max(i32(own.ground.deep), 1) - 1))
+    p.x = t.x
+    p.z = t.z
+    let cell = own.ground.cells[on_z * own.ground.wide + on_x]
+    let place = own.ground.tiles[cell & 0x1FFF].picture
+    let page = Levels.place_of(own.album, place)
+    p.sheet = own.page_of[page] else greatest(u32)
+    for i in 0..5 {
+      p.steps[i] = t.steps[i]
+      p.parts[i] = t.parts[i]
+    }
+    if let which = Lights.tile_at(&own.night, on_x, on_z, own.ground.wide) {
+      Lights.paint(
+        &own.night,
+        own.ground,
+        own.sea,
+        min(which, Lights.tiles_most - 1),
+        Waters.which(p.column, p.row),
+        min(t.steps[0], 2),
+        &colours,
+        &heights,
+      )
+      for k in 0..25 {
+        let h: u8 = wrap(heights[k])
+        p.points[k] = u32(colours[k][0]) | (u32(colours[k][1]) << 8) | (u32(colours[k][2]) << 16) | (u32(h) << 24)
+      }
+    }
+    own.used = own.used + 1
+    n = t.behind
+  }
+}
+
+tick {
+  if not is_read {
+    is_read = true
+    let wanted = u32(Texts.parse_u64(text = words) else 0) else 0
+    level = min(wanted, Levels.levels_most - 1)
+    read_level(rom, &state)
+  }
+  let v = stack(Scenes.View)
+  v.lens.near = n0_125
+  v.lens.wide = n1_7777778
+  let has_way = length(views) != 0
+  // A recording has 30 pictures in a second.
+  if has_way {
+    let goes_on = follow(views, &state, &v.lens)
+    if not goes_on { at = 0 }
+  } else {
+    circle(&state, &v.lens)
+  }
+  let step = n0_016666667
+  Waters.pass(&sea, step)
+  Lights.paint_sea(&night, ground, sea)
+  Levels.turn_pages(&album, step)
+
+  let own = stack(Sprays.Dice(word = dice))
+  let signs = Jukeboxes.Signs(flags = flags[..], counters = counters[..])
+  Halls.advance(&hall, &works.desk, rom, level, frame, signs, &own)
+  dice = own.word
+  Halls.play(&hall, rom, &sound)
+
+  let y = frame.m[10]
+  let reach = Levels.reach_of(level, y)
+  v.lens.far = Levels.end_of(reach)
+  v.projection = Lenses.projection_of(v.lens)
+  let how = stack(Sights.Detail(
+    wide = n1_3333334,
+    reach = reach,
+    bands = stack([zero, zero, zero, zero, zero]),
+    apart = zero,
+  ))
+  Levels.read_bands(rom, &how.bands)
+  Sights.look(&sight, ground, frame, v.lens.degrees, how)
+  if Lights.tiles_left(night) < tiles_drawn { Lights.forget_tiles(&night) }
+  draw_ground(&state)
+
+  let scene = &works.scene
+  let both = stack(turns)
+  scene.root = Scenes.nothing
+  let u = stack(Crafts.Used(nodes = 0, things = 0))
+  for i in 0..roster.count {
+    if roster.actors[i].waits { continue }
+    let model = min(roster.actors[i].model, Rosters.models_most - 1)
+    if not Crafts.is_drawn(
+      &crafts[i],
+      library.models[model],
+      v.lens,
+      roster.actors[i].on.at,
+      roster.actors[i].radius,
+      time,
+      &both,
+    ) {
+      continue
+    }
+    let _ = Crafts.put(&scene, &u, crafts[i], library.models[model])
+  }
+  turns = both
+  let on = stack(Poses.Pose)
+  Poses.set_frame(&on, frame)
+  Skies.draw(sky, on, library, &scene, &u)
+  let air = stack(Looks.Air)
+  air.has_fog = true
+  air.edges = 1
+  Scenes.draw(&picture, scene, works.store, air, v)
+  sort(&state, sky.count + 1)
+
+  middle = plain3(sight.middle.x, sight.middle.y, sight.middle.z)
+  eye = plain3(frame.m[9], frame.m[10], frame.m[11])
+  right = plain3(frame.m[0], frame.m[3], frame.m[6])
+  down = plain3(frame.m[1], frame.m[4], frame.m[7])
+  ahead = plain3(frame.m[2], frame.m[5], frame.m[8])
+  let angle = v.lens.degrees.times(n0_008726646)
+  half = plain(Waves.sine(angle).over(Waves.cosine(angle)))
+  haze_to = plain(v.lens.far)
+  haze_from = plain(Levels.haze_from(level, v.lens.far))
+  time = wrap(time + 1)
+}
+
+pass background: graphics(screen, depth, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1, 0, 1) }
+  fragment() -> color0 { (light(ink_of(latest(haze))), 1) }
+  draw 3
+}
+
+// The console's colours are those of a screen, which shows them darker in the middle.
+positional fn light(c: float32x3) -> float32x3 {
+  let p = (max(c.x, 0), max(c.y, 0), max(c.z, 0))
+  return (light1(p.x), light1(p.y), light1(p.z))
+}
+positional fn light1(c: float32) -> float32 { return if c <= 0.04045 then c / 12.92 else pow((c + 0.055) / 1.055, 2.4) }
+positional fn ink_of(h: u32) -> float32x3 {
+  return (float32((h >> 16) & 255), float32((h >> 8) & 255), float32(h & 255)) / 255
+}
+positional fn colour_of(word: u32) -> float32x4 {
+  return (float32(word & 255), float32((word >> 8) & 255), float32((word >> 16) & 255), float32(word >> 24)) / 255
+}
+// How much of the haze lies before something so far off: it grows as the depth in the picture does.
+positional fn haze_at(far: float32, from: float32, to: float32) -> float32 {
+  return clamp((1 / from - 1 / max(far, 0.01)) / (1 / from - 1 / to), 0, 1)
+}
+
+// ---- The ground, as in Flyover
+
+pass relief: compute(25600) {
+  kernel(i: element_index) -> float32x4 {
+    let n = min(u32(i) / points, tiles_drawn - 1)
+    if n >= latest(used) { return (0, 0, 0, 0) }
+    let c = latest(patches[n].points[u32(i) % points])
+    let h = i32(c >> 24)
+    let high = float32(if h >= 128 then h - 256 else h) * shown(high) / 256
+    return (high, float32(c & 255) / 255, float32((c >> 8) & 255) / 255, float32((c >> 16) & 255) / 255)
+  }
+}
+
+// The same at the points that a tile is drawn with, on their way to the next coarser kind.
+pass eased: compute(25600) {
+  kernel(i: element_index) -> float32x4 {
+    let n = min(u32(i) / points, tiles_drawn - 1)
+    let base = i32(n * points)
+    let own = relief[i]
+    let row = i32(u32(i) % points / 5)
+    let column = i32(u32(i) % points % 5)
+    let kind = latest(patches[n].steps[0])
+    if n >= latest(used) or kind >= 2 { return own }
+    let step = if kind == 0 then 1 else 2
+    if row % step != 0 or column % step != 0 { return own }
+    // Which side it lies on.
+    let place = if column == 0 then 1 else if column == 4 then 2 else if row == 0 then 3 else if row == 4 then 4 else 0
+    let is_coarser = latest(patches[n].steps[place]) > kind
+    let part = float32(latest(patches[n].parts[place])) / 65535
+    let is_odd_row = row / step % 2 != 0
+    let is_odd_column = column / step % 2 != 0
+    if not is_odd_row and not is_odd_column {
+      // The middle of a side of sixteen goes with the coarser neighbour, which is on its way itself.
+      if step != 1 or place == 0 or not is_coarser or (row != 2 and column != 2) { return own }
+      let a = relief[clamp(base + (if row == 2 then column else row * 5), 0, 25599)]
+      let b = relief[clamp(base + (if row == 2 then 20 + column else row * 5 + 4), 0, 25599)]
+      return own + ((a + b) * 0.5 - own) * part
+    }
+    let share = if place != 0 and is_coarser then 1 else part
+    let by = (if is_odd_row then step * 5 else 0) + (if is_odd_column then step else 0)
+    var ends_at: float32x4 = (0, 0, 0, 0)
+    for k in 0..2 {
+      let at = clamp(row * 5 + column + (if k == 0 then -by else by), 0, 24)
+      let r = at / 5
+      let c = at % 5
+      var value = relief[clamp(base + at, 0, 25599)]
+      let is_middle = step == 1 and is_coarser and place != 0 and (r == 2 or c == 2)
+      if is_middle {
+        let is_along = place <= 2
+        let a = relief[clamp(base + (if is_along then c else r * 5), 0, 25599)]
+        let b = relief[clamp(base + (if is_along then 20 + c else r * 5 + 4), 0, 25599)]
+        value = value + ((a + b) * 0.5 - value) * part
+      }
+      ends_at = ends_at + value * 0.5
+    }
+    return own + (ends_at - own) * share
+  }
+}
+
+// ---- The models
+
+pass corner_at: compute(32768) {
+  kernel(i: element_index) -> float32x4 {
+    let own = clamp(i / 4, 0, i32(shapes_most) - 1)
+    let k = u32(i) % 4
+    let count = latest(shapes[own].count)
+    if not is_there(u32(own), latest(sky_count), latest(clear_count), latest(solid_count)) or count == 0 {
+      return (0, 0, 0, 0)
+    }
+    let from = if count == 1 then 0 else if k < count then k else 2
+    let a = latest(shapes[own].x[from])
+    let x = part(a & 0xFFFF)
+    let y = part(a >> 16)
+    let z = part(latest(shapes[own].z[from]) & 0xFFFF)
+    let frame = latest(shapes[own].frame)
+    var at: float32x3 = (x, y, z)
+    if frame < frames_most {
+      let p = latest(places[frame])
+      let right_row = latest(rows[frame * 3])
+      let down_row = latest(rows[frame * 3 + 1])
+      let ahead_row = latest(rows[frame * 3 + 2])
+      at = (float32(p.x), float32(p.y), float32(p.z))
+      at = at + (float32(right_row.x), float32(right_row.y), float32(right_row.z)) * x
+      at = at + (float32(down_row.x), float32(down_row.y), float32(down_row.z)) * y
+      at = at + (float32(ahead_row.x), float32(ahead_row.y), float32(ahead_row.z)) * z
+    }
+    if count == 1 {
+      let wide = float32(latest(shapes[own].wide)) / 512
+      let high = float32(latest(shapes[own].high)) / 512
+      at = at + (if k == 1 or k == 2 then wide else -wide, if k >= 2 then high else -high, 0)
+    }
+    return (at, 1)
+  }
+}
+positional fn part(half: u32) -> float32 {
+  return float32(if half >= 32768 then i32(half & 0xFFFF) - 65536 else i32(half & 0xFFFF)) / 256
+}
+positional fn is_there(own: u32, skies: u32, clears: u32, solids: u32) -> bool {
+  if own < skies_most { return own < skies }
+  if own < skies_most + clears_most { return own - skies_most < clears }
+  return own - (skies_most + clears_most) < solids
+}
+
+pass corner_ink: compute(32768) {
+  kernel(i: element_index) -> float32x4 {
+    let own = clamp(i / 4, 0, i32(shapes_most) - 1)
+    let is_one = latest(shapes[own].marks) & is_picture != 0
+    return colour_of(if is_one then latest(shapes[own].ink) else latest(shapes[own].inks[i % 4]))
+  }
+}
+pass corner_on: compute(32768) {
+  kernel(i: element_index) -> float32x2 {
+    let own = clamp(i / 4, 0, i32(shapes_most) - 1)
+    let k = u32(i) % 4
+    let marks = latest(shapes[own].marks)
+    if marks & is_picture == 0 {
+      let on = latest(shapes[own].on[k])
+      return (part(on & 0xFFFF) / 16, part(on >> 16) / 16)
+    }
+    let mirrors = marks >> 8
+    let x: float32 = if (k == 1 or k == 2) != (mirrors & 1 != 0) then 1 else 0
+    let y: float32 = if (k >= 2) != (mirrors & 2 != 0) then 1 else 0
+    return if mirrors & 4 != 0 then (y, x) else (x, y)
+  }
+}
+// Where the texture of each begins, its row and its height, its width, and how it goes on.
+pass sheet: compute(8192) {
+  kernel(i: element_index) -> u32x4 {
+    let t = min(latest(sheet_of[clamp(i, 0, i32(shapes_most) - 1)]), Textures.textures_most - 1)
+    return (
+      latest(sheets[t].first),
+      latest(sheets[t].pitch) | (latest(sheets[t].deep) << 16),
+      latest(sheets[t].wide),
+      latest(sheets[t].marks)
+    )
+  }
+}
+
+// The point of a side that stands for a place on it, as the console finds it.
+positional fn side_at(x: i32, side: u32, repeats: bool, mirrors: bool) -> u32 {
+  let last = i32(min(max(side, 1), 1024)) - 1
+  if not repeats or side < 2 { return u32(clamp(x, 0, last)) }
+  let bits = clamp(32 - lzcnt(u32(last)), 0, 10)
+  let there = if mirrors and (x >> bits) & 1 != 0 then ~x else x
+  return u32(there & 0x7FFFFFFF) & ((1u32 << bits) - 1)
+}
+// One of the four points of a texture around a place, and how much of it is seen there.
+positional fn point_of(t: u32x4, at: float32x2, n: i32 in 0..4) -> u32 in 0..sheet_most {
+  let deep = t.y >> 16
+  let x = clamp(i32(sat(floor(at.x * (float32(t.z) - 1)))), -1000000, 1000000) + n % 2
+  let y = clamp(i32(sat(floor(at.y * (float32(deep) - 1)))), -1000000, 1000000) + n / 2
+  let across = side_at(x, t.z, t.w & 0x200 != 0, t.w & 0x80 != 0)
+  let down = side_at(y, deep, t.w & 0x100 != 0, t.w & 0x40 != 0)
+  return min(wrap(t.x + down * (t.y & 0xFFFF) + across), sheet_most - 1)
+}
+positional fn weight_of(t: u32x4, at: float32x2, n: i32 in 0..4) -> float32 {
+  let s = fract(at.x * (float32(t.z) - 1))
+  let r = fract(at.y * (float32(t.y >> 16) - 1))
+  return (if n % 2 == 0 then 1 - s else s) * (if n / 2 == 0 then 1 - r else r)
+}
+positional fn looks_away(a: float32x4, b: float32x4, c: float32x4) -> bool {
+  let from: float32x3 = (a.x, a.y, a.z)
+  let out = Vectors.cross3(a = (b.x, b.y, b.z) - from, b = (c.x, c.y, c.z) - from)
+  return Vectors.dot(a = out, b = from) >= 0
+}
+
+const order: [i32; 6] = [0, 1, 2, 0, 2, 3]
+const nowhere: float32x4 = (2, 2, 0, 1)
+
+const corners: [i32x2; 6] = [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
+
+pass skies: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, own: u32) {
+    let k = clamp(n, 0, i32(skies_most) - 1)
+    if u32(k) >= latest(sky_count) { return ((2, 2, 0, 1), (0, 0, 0), (0, 0, 0, 0), 0) }
+    let p = corner_at[k * 4 + order[i]]
+    let is_none = i >= 3 and latest(shapes[k].count) == 3
+    // It lies behind all else.
+    let at: float32x4 = if is_none then (2, 2, 0, 1)
+        else (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.0001, p.z)
+    (at, (corner_on[k * 4 + order[i]].x, corner_on[k * 4 + order[i]].y, p.z), corner_ink[k * 4 + order[i]], u32(k))
+  }
+  fragment(on: float32x3, ink: float32x4, own: u32) -> color0 {
+    var t: float32x4 = (1, 1, 1, 1)
+    if latest(shapes[min(own, shapes_most - 1)].marks) & has_places != 0 {
+      let from = sheet[min(own, shapes_most - 1)]
+      t = (0, 0, 0, 0)
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
+    }
+    let much = clamp(t.w * ink.w, 0, 1)
+    if much < 0.004 { discard }
+    (light((t.x * ink.x, t.y * ink.y, t.z * ink.z)) * much, much)
+  }
+  draw 6, instances = 256
+}
+
+pass land: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x3, page: u32) {
+    let k = min(u32(n), tiles_drawn - 1)
+    let kind = min(latest(patches[k].steps[0]), 2)
+    let cells = if kind == 0 then 4 else if kind == 1 then 2 else 1
+    let square = i / 6
+    let corner_at = corners[i % 6]
+    if k >= latest(used) or square >= cells * cells { return ((2, 2, 0, 1), (0, 0, 0), (0, 0, 0), 0) }
+    let step = 4 / cells
+    let column = (square % cells + corner_at.x) * step
+    let row = (square / cells + corner_at.y) * step
+    let e = eased[clamp(i32(k * points) + row * 5 + column, 0, 25599)]
+    let m = latest(middle)
+    let p: float32x3 = (float32(m.x), float32(m.y), float32(m.z))
+        + (
+          float32(latest(patches[k].x)) / 256 + float32(column) * 0.5,
+          e.x,
+          float32(latest(patches[k].z)) / 256 + float32(row) * 0.5
+        )
+    let d = p - shown(eye)
+    let w = Vectors.dot(a = d, b = shown(ahead))
+    let x = Vectors.dot(a = d, b = shown(right)) / shown(half) * screen_size.y / screen_size.x
+    let y = Vectors.dot(a = d, b = shown(down)) / shown(half)
+    // The picture stands on its head: its last row lies where the row of the tile begins.
+    ((x, y, 0.1, w), (float32(column) / 4, 1 - float32(row) / 4, w), (e.y, e.z, e.w), latest(patches[k].sheet))
+  }
+  fragment(on: float32x3, ink: float32x3, page: u32) -> color0 {
+    var t: float32x4 = (1, 1, 1, 1)
+    if page != 0xFFFFFFFF {
+      let from = (page, 64 | (64u32 << 16), 64u32, 0u32)
+      t = (0, 0, 0, 0)
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
+    }
+    let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
+    (light(c + (ink_of(latest(haze)) - c) * haze_at(on.z, shown(haze_from), shown(haze_to))), 1)
+  }
+  draw 96, instances = 1024
+}
+
+pass solids: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, own: u32) {
+    let k = clamp(n, 0, 5887) + 2304
+    let marks = latest(shapes[k].marks)
+    let away = marks & two_sided == 0 and looks_away(corner_at[k * 4], corner_at[k * 4 + 1], corner_at[k * 4 + 2])
+    if u32(k) - 2304 >= latest(solid_count) or away or (i >= 3 and latest(shapes[k].count) == 3) {
+      return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
+    }
+    let p = corner_at[k * 4 + order[i]]
+    let on = corner_on[k * 4 + order[i]]
+    (
+      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.1, p.z),
+      (on.x, on.y, p.z),
+      corner_ink[k * 4 + order[i]],
+      u32(k)
+    )
+  }
+  fragment(on: float32x3, ink: float32x4, own: u32) -> color0 {
+    let marks = latest(shapes[min(own, shapes_most - 1)].marks)
+    var t: float32x4 = (1, 1, 1, 1)
+    if marks & has_places != 0 {
+      let from = sheet[min(own, shapes_most - 1)]
+      t = (0, 0, 0, 0)
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
+    }
+    if marks & is_cut != 0 and t.w < 0.5 { discard }
+    let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
+    let gone = if marks & is_plain != 0 then 0 else haze_at(on.z, shown(haze_from), shown(haze_to))
+    (light(c + (ink_of(latest(haze)) - c) * gone), 1)
+  }
+  draw 6, instances = 5888
+}
+
+pass clears: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, own: u32) {
+    let k = clamp(n, 0, 2047) + 256
+    let marks = latest(shapes[k].marks)
+    let away = marks & two_sided == 0 and looks_away(corner_at[k * 4], corner_at[k * 4 + 1], corner_at[k * 4 + 2])
+    if u32(k) - 256 >= latest(clear_count) or away or (i >= 3 and latest(shapes[k].count) == 3) {
+      return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
+    }
+    let p = corner_at[k * 4 + order[i]]
+    let on = corner_on[k * 4 + order[i]]
+    // What lies on the ground is drawn a little nearer than it.
+    let near = if marks & on_ground != 0 then 0.1056 else 0.1
+    (
+      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), near, p.z),
+      (on.x, on.y, p.z),
+      corner_ink[k * 4 + order[i]],
+      u32(k)
+    )
+  }
+  fragment(on: float32x3, ink: float32x4, own: u32) -> color0 {
+    let marks = latest(shapes[min(own, shapes_most - 1)].marks)
+    var t: float32x4 = (1, 1, 1, 1)
+    if marks & has_places != 0 {
+      let from = sheet[min(own, shapes_most - 1)]
+      t = (0, 0, 0, 0)
+      for n in 0..4 {
+        t = t + colour_of(latest(colours[point_of(from, (on.x, on.y), n)])) * weight_of(from, (on.x, on.y), n)
+      }
+    }
+    let much = clamp(t.w * ink.w, 0, 1)
+    if much < 0.004 { discard }
+    let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
+    let gone = if marks & is_plain != 0 then 0 else haze_at(on.z, shown(haze_from), shown(haze_to))
+    (light(c + (ink_of(latest(haze)) - c) * gone) * much, much)
+  }
+  draw 6, instances = 2048
+}
+
+world tour {
+  rate 60
+  data rom
+  data words
+  data views
+  Tours(rom = rom, words = words, views = views)
+  export sound = Tours.sound
+  budget { cpu 192 MiB, gpu 160 MiB }
+}

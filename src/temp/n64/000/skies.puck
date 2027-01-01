@@ -1,0 +1,146 @@
+/// The sky of a level: a dome that goes along with the camera, and what hangs in it. The original has this in
+/// `sky_weather.c`.
+module Skies
+import Blueprints
+import Crafts
+import Frames
+import Levels
+import Lights
+import Looks
+import Poses
+import Rosters
+import Scenes
+import Singles
+
+// Numbers that the original writes out.
+const n1_8: Singles.Single = Singles.of("1.8")
+const n1_4: Singles.Single = Singles.of("1.4")
+const less10: Singles.Single = Singles.of("-10")
+const n15: Singles.Single = Singles.of("15")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n5: Singles.Single = Singles.of("5")
+const n30: Singles.Single = Singles.of("30")
+const n2: Singles.Single = Singles.of("2")
+const n13: Singles.Single = Singles.of("13")
+
+const zero = Singles.zero
+const one = Singles.one
+const dome_scale: Singles.Single = Singles.of("18")
+
+export const moons_most: u32 = 2
+export struct Moon without == { model: u16 = Rosters.nothing from: Frames.Point scale: Singles.Single }
+export struct Sky without == {
+  dome: u16 = Rosters.nothing
+  off: Singles.Single
+  by: Singles.Single
+  moons: [Moon; moons_most]
+  count: u32 in 0..=moons_most = 0
+  leans: bool = false                         // Its moons lean with the camera.
+}
+
+// Which sky a level has: some share one.
+positional fn sky_of(level: u32 in 0..Levels.levels_most) -> u32 in 0..Levels.levels_most {
+  return match level { 9 { 8 } 16 { 0 } 17 { 5 } 20 { 1 } else { level } }
+}
+
+// The way to something that stands over against the sun, or where the sun is.
+positional fn way_to(
+  sun: Frames.Point,
+  by: Singles.Single,
+  x: Singles.Single,
+  y: Singles.Single,
+  z: Singles.Single,
+) -> Frames.Point {
+  var way = Frames.Point(x = sun.x.negated(), y = zero, z = sun.z.negated())
+  if way.x.same(zero) { way.x = one }
+  way.y = way.x.times(way.x).plus(way.z.times(way.z)).root().negated().over(by)
+  let m = stack(Frames.Frame)
+  Frames.set_scale(&m, dome_scale, dome_scale, dome_scale)
+  Frames.turn_by(&m, .x, x)
+  Frames.turn_by(&m, .z, z)
+  Frames.turn_by(&m, .y, y)
+  return Frames.turned(m, Frames.unit(way))
+}
+
+positional fn hang(
+  rom: [u8],
+  path: [u8],
+  name: [u8],
+  from: Frames.Point,
+  scale: Singles.Single,
+  s: &Sky,
+  w: &Rosters.Works,
+  l: &Rosters.Library,
+) {
+  let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = Looks.Rules(0x170008)))
+  if Rosters.find(l, name) == Rosters.nothing and not Rosters.read_pair(rom, path, finish, &w, &l) { return }
+  let m = &s.moons[s.count] else { return }
+  m.model = Rosters.find(l, name)
+  m.from = from
+  m.scale = scale
+  s.count = min(s.count + 1, moons_most)
+}
+
+/// Reads the sky of a level.
+export positional fn read(
+  rom: [u8],
+  level: u32 in 0..Levels.levels_most,
+  n: Lights.Night,
+  s: &Sky,
+  w: &Rosters.Works,
+  l: &Rosters.Library,
+) {
+  let t = stack(Levels.table_of(rom, level))
+  let path = stack([u8; 11])
+  let form: [u8] = "level/sky_0"
+  for i in 0..11 { path[i] = form[i] }
+  path[10] = Levels.letter_of(sky_of(level))
+  let finish = stack(Blueprints.Finish(
+    tint = Frames.Point(x = one, y = one, z = one),
+    rules = Looks.Rules(t.dome | 0x3D0008),
+  ))
+  let _ = Rosters.read_pair(rom, path[..], finish, &w, &l)
+  s.dome = Rosters.find(l, "sky")
+  s.off = t.off
+  s.by = t.by
+  s.count = 0
+  s.leans = level == 0
+  let sun = n.sun_from
+  match level {
+    0, 16 {
+      hang(rom, "gnrc_stuff/tat_sun", "tat_sun", way_to(sun, n1_8, zero, zero, zero), n1_4, &s, &w, &l)
+      hang(rom, "gnrc_stuff/tat_sun", "tat_sun2", way_to(sun, n1_8, less10, n15, zero), n1_5, &s, &w, &l)
+    }
+    1 { hang(rom, "gnrc_stuff/bark_moon", "moon", way_to(sun, n1_8, n5, n30, zero), one, &s, &w, &l) }
+    5 { hang(rom, "gnrc_stuff/1ade_moon", "jade_moon", way_to(sun, n2, zero, zero, n13), n2, &s, &w, &l) }
+    else { }
+  }
+}
+
+positional fn put(model: u16, frame: Frames.Frame, l: Rosters.Library, s: &Scenes.Scene, u: &Crafts.Used) {
+  if model >= Rosters.models_most { return }
+  let c = stack(Crafts.Craft)
+  Crafts.begin(&c, l.models[model])
+  c.frames[0] = frame
+  let _ = Crafts.put(&s, &u, c, l.models[model])
+}
+
+/// Puts the sky into a scene in front of all that stands there. Its dome comes first when the scene is drawn.
+export positional fn draw(k: Sky, camera: Poses.Pose, l: Rosters.Library, s: &Scenes.Scene, u: &Crafts.Used) {
+  let middle = Frames.Point(x = camera.at.x, y = camera.at.y.over(k.by).plus(k.off), z = camera.at.z)
+  let m = stack(Frames.Frame)
+  for i in 0..k.count {
+    let on = stack(Poses.Pose)
+    on.at = middle.sum(k.moons[i].from)
+    on.ahead = camera.at.difference(on.at)
+    on.up = if k.leans then camera.up else Frames.Point(x = zero, y = one, z = zero)
+    Poses.straighten(&on)
+    Poses.write_frame(on, Frames.Point(x = k.moons[i].scale, y = k.moons[i].scale, z = k.moons[i].scale), &m)
+    put(k.moons[i].model, m, l, &s, &u)
+  }
+  Frames.set_scale(&m, dome_scale, dome_scale, dome_scale)
+  m.m[9] = middle.x
+  m.m[10] = middle.y
+  m.m[11] = middle.z
+  put(k.dome, m, l, &s, &u)
+}

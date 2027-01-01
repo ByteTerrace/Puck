@@ -1,0 +1,1128 @@
+/// How a craft flies: what the stick does to it, how it keeps within its level and off the ground, what happens when it
+/// touches something, and how it falls. The original has this in `craft_common.c` and `craft_collide.c`.
+///
+/// Sounds, speech, sparks and the shaking of the pad are told in [Flyer.did] and [Flyer.force], for others to make.
+module Flights
+import Doubles
+import Frames
+import Grounds
+import Hulls
+import Poses
+import Singles
+import Sprays
+import Waves
+
+// Numbers that the original writes out.
+const n0_125: Singles.Single = Singles.of("0.125")
+const n60: Singles.Single = Singles.of("60")
+const n6: Singles.Single = Singles.of("6")
+const n64: Singles.Single = Singles.of("64")
+const n0_01: Singles.Single = Singles.of("0.01")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n20: Singles.Single = Singles.of("20")
+const n0_9961946: Singles.Single = Singles.of("0.9961946")
+const n10: Singles.Single = Singles.of("10")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n0_35: Singles.Single = Singles.of("0.35")
+const less0_017453292: Singles.Single = Singles.of("-0.017453292")
+const less0_2: Singles.Single = Singles.of("-0.2")
+const n1_25: Singles.Single = Singles.of("1.25")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_4: Singles.Single = Singles.of("0.4")
+const less10: Singles.Single = Singles.of("-10")
+const n0_3: Singles.Single = Singles.of("0.3")
+const less8_2: Singles.Single = Singles.of("-8.2")
+const n15: Singles.Single = Singles.of("15")
+const n5: Singles.Single = Singles.of("5")
+const n8: Singles.Single = Singles.of("8")
+const n40: Singles.Single = Singles.of("40")
+const n0_02: Singles.Single = Singles.of("0.02")
+const n0_85: Singles.Single = Singles.of("0.85")
+const n1_2: Singles.Single = Singles.of("1.2")
+const long_2_5: Doubles.Double = Doubles.of("2.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n75: Singles.Single = Singles.of("75")
+const n45: Singles.Single = Singles.of("45")
+const long_45: Doubles.Double = Doubles.of("45")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_9659258: Singles.Single = Singles.of("0.9659258")
+const n1_01: Singles.Single = Singles.of("1.01")
+const n2: Singles.Single = Singles.of("2")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_025: Singles.Single = Singles.of("0.025")
+
+const zero = Singles.zero
+const one = Singles.one
+const minus_one: Singles.Single = Singles.of("-1")
+const half: Singles.Single = Singles.of("0.5")
+const ninety = Frames.ninety
+const half_turn = Frames.half_turn
+const turn = Frames.turn
+const radian = Frames.radian
+// The game has two numbers for the degrees of a radian, side by side.
+const other_radian: Singles.Single = Singles.of("57.2957763671875")
+const pi: Singles.Single = Singles.of("3.1415927")
+const down: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.of("-1"), z = Singles.zero)
+const up: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.one, z = Singles.zero)
+const plain: Frames.Point = Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one)
+
+/// The crafts of the game, in its order.
+export enum Make: u8 { xwing = 0 ywing = 1 awing = 2 vwing = 3 speeder = 4 falcon = 5 tie = 6 t16 = 7 naboo = 8 }
+
+/// What a craft is doing.
+export flags State: u16 {
+  none = 0
+  flies = 0x1
+  turns_back = 0x2                          // It has left the level and is brought back.
+  falls = 0x8
+  lies = 0x10
+  gone = 0x20
+  fresh = 0x40                              // It has just come back, and nothing hurts it.
+  no_shadow = 0x80
+  hidden = 0x100
+}
+
+/// What happened in a tick, for sounds and sparks.
+export flags Did: u16 {
+  none = 0
+  begins_to_scrape = 0x1
+  ends_scraping = 0x2
+  stirs_dust = 0x4
+  bumps = 0x8                               // Against a thing,
+  grazes = 0x10                             // and against the ground.
+  crashes = 0x20
+  burns_ground = 0x40
+  begins_to_fall = 0x80
+  explodes = 0x100
+  is_over = 0x200
+  strikes = 0x400                           // [Flyer.struck] is hurt by [Flyer.harm].
+  is_hurt = 0x800
+  flies_on = 0x1000                         // By its own power, to [Flyer.heads_for].
+}
+
+/// How the player wants it.
+export flags Wishes: u8 {
+  none = 0
+  levels_pitch = 0x1
+  levels_roll = 0x2
+  inverted = 0x4
+  even_stick = 0x8                          // The stick counts as it is, and not by its square.
+  banks = 0x10                              // The craft banks into a turn, unless [Stick.rolls] is held.
+  unharmed = 0x20
+}
+
+export struct Stick without == {
+  x: Singles.Single
+  y: Singles.Single
+  rolls: bool
+  holds: bool                               // The craft stays as it is, whatever the stick says.
+  wishes: Wishes
+  is_close: bool                            // The camera is close behind or in the cockpit, where the stick does less,
+  is_inside: bool                           // and here it is in the cockpit.
+}
+
+/// Where a craft can go.
+export struct Bounds without == {
+  least_x: Singles.Single
+  greatest_x: Singles.Single
+  least_z: Singles.Single
+  greatest_z: Singles.Single
+  middle: Frames.Point
+  top: Singles.Single                       // The least `y`, which is the highest place.
+  bottom: Singles.Single
+  is_space: bool                            // The level without a ground, where the craft comes up from below sooner.
+  heals: bool                               // Shields come back.
+}
+
+/// What of a craft hangs on its make, and stays.
+export struct Traits without == {
+  make: Make = .xwing
+  health: Singles.Single
+  faster: Singles.Single                    // How its speed can change in a tick.
+  slower: Singles.Single
+  bank_turn: Singles.Single
+  hover: Singles.Single                     // How high above the ground a low one can fly.
+  roll_gain: Singles.Single
+  pitch_gain: Singles.Single
+  bank_most: Singles.Single
+  climb_most: Singles.Single
+  dead_x: Singles.Single                    // How far the stick can lean without a meaning.
+  dead_y: Singles.Single
+  recovers: Singles.Single                  // How fast it comes back to a level nose,
+  levels: Singles.Single                    // and to level wings.
+  roll_kick: Singles.Single                 // What a hit does.
+  pitch_kick: Singles.Single
+  pitch_kick_falls: Singles.Single
+}
+
+export struct Flyer without == {
+  traits: Traits
+  on: Poses.Pose
+  frame: Frames.Frame                       // The same as a frame, which a tick begins from.
+  way: Frames.Point                         // How far it goes in a second.
+  yaw: Singles.Single
+  pitch: Singles.Single
+  roll: Singles.Single
+  yaw_rate: Singles.Single                  // In degrees, of the last tick.
+  pitch_rate: Singles.Single
+  roll_rate: Singles.Single
+  speed: Singles.Single
+  wanted: Singles.Single
+  turn_scale: Singles.Single
+  yaw_gain: Singles.Single
+  health: Singles.Single
+  grace: Singles.Single                     // While it is above 0, a hit does no harm.
+  roll_kick: Singles.Single
+  spin: Singles.Single                      // How fast a kick to the roll fades, or how fast it turns while it falls.
+  pitch_kick: Singles.Single
+  knock: Frames.Point                       // A push from outside.
+  state: State
+  left: Singles.Single                      // How long [State.fresh], [State.lies] or [State.gone] lasts,
+  falls_left: Singles.Single                // and [State.falls].
+  high: Singles.Single
+  under: [Frames.Point; 2]                  // The way up from the ground below and ahead, eased.
+  has_under: bool
+  near_pitch: Singles.Single                // How much a low craft follows the ground,
+  near_roll: Singles.Single
+  recovers: bool                            // Its nose is being brought level.
+  shields: bool                             // They still come back,
+  warned: u32 in 0..=2                      // and of a Y-wing also after the first two hits.
+  scrapes: bool
+  did: Did
+  force: u8                                 // The last wish for a shaking pad, or [no_force].
+  struck: u16
+  harm: u16
+  heads_for: Frames.Point                   // Where it would be now if nothing were in its way.
+  met_on: Poses.Pose                        // Where it was when it touched something,
+  met_way: Frames.Point
+  end_on: Poses.Pose                        // and when it exploded or began to fall.
+  end_way: Frames.Point
+  end_frame: Frames.Frame
+}
+
+export const no_force: u8 = 0xFF
+
+// ---- Small things
+
+positional fn lies_ahead(f: Flyer) -> Frames.Point {
+  return Frames.Point(x = f.frame.m[2], y = f.frame.m[5], z = f.frame.m[8])
+}
+positional fn lies_right(f: Flyer) -> Frames.Point {
+  return Frames.Point(x = f.frame.m[0], y = f.frame.m[3], z = f.frame.m[6])
+}
+
+positional fn asleep(size: Singles.Single) -> Singles.Single { return Frames.arc_sine(size).times(radian) }
+
+// How steep the frame points, in degrees and without a sign.
+positional fn steepness(f: Flyer) -> Singles.Single {
+  let ahead = lies_ahead(f)
+  let flat = Frames.safe_unit(Frames.Point(x = ahead.x, y = zero, z = ahead.z))
+  return ninety.minus(asleep(Frames.dot(flat, ahead)))
+}
+
+// How far the wings lean, in degrees.
+positional fn bank_of(f: Flyer) -> Singles.Single {
+  let ahead = lies_ahead(f)
+  let left = Frames.unit(Frames.cross(up, ahead))
+  let level = Frames.unit(Frames.cross(ahead, left))
+  return Frames.arc_sine(Frames.dot(lies_right(f), level)).negated().times(half_turn).over(pi)
+}
+
+// [x], brought nearer to [to] by [step].
+positional fn toward(x: Singles.Single, to: Singles.Single, step: Singles.Single) -> Singles.Single {
+  if x.less(to) {
+    let y = x.plus(step)
+    return if y.above(to) then to else y
+  }
+  if x.above(to) {
+    let y = x.minus(step)
+    return if y.less(to) then to else y
+  }
+  return x
+}
+
+positional fn wrapped(angle: Singles.Single) -> Singles.Single {
+  return Frames.rest_of(angle.plus(half_turn), turn).minus(half_turn)
+}
+
+positional fn stand(f: &Flyer) { Poses.write_frame(f.on, plain, &f.frame) }
+positional fn place(f: &Flyer) {
+  f.frame.m[9] = f.on.at.x
+  f.frame.m[10] = f.on.at.y
+  f.frame.m[11] = f.on.at.z
+}
+positional fn go_on(f: &Flyer) { f.way = Frames.scaled(f.on.ahead, f.speed) }
+
+// Turns both directions of the craft around an axis.
+positional fn turn_both(f: &Flyer, axis: Frames.Point, degrees: Singles.Single) {
+  let q = stack(Frames.Quat)
+  Frames.quat_around(axis, degrees, &q)
+  f.on.ahead = Frames.quat_turned(q, f.on.ahead)
+  f.on.up = Frames.quat_turned(q, f.on.up)
+}
+
+// Lifts the craft out of the ground.
+positional fn lift(f: &Flyer, m: Grounds.Map) {
+  let hit = stack(Grounds.Hit)
+  let _ = Grounds.height_at(m, f.on.at.x, f.on.at.z, &hit)
+  if hit.at.y.at_most(f.on.at.y) { f.on.at.y = hit.at.y.minus(n0_125) }
+}
+
+// ---- Scraping along the ground
+
+positional fn scrape(f: &Flyer) {
+  if f.scrapes or f.state & .flies == .none { return }
+  f.scrapes = true
+  f.did = f.did | .begins_to_scrape
+}
+positional fn end_scrape(f: &Flyer) {
+  if not f.scrapes { return }
+  f.scrapes = false
+  f.did = f.did | .ends_scraping
+}
+positional fn scrape_below(f: &Flyer, clear: Singles.Single, least: Singles.Single, is_inside: bool) {
+  if not clear.less(least) {
+    end_scrape(&f)
+    return
+  }
+  if not is_inside { f.did = f.did | .stirs_dust }
+  scrape(&f)
+}
+
+// ---- What ends a flight
+
+positional fn keep_end(f: &Flyer) {
+  f.end_on = f.on
+  f.end_way = f.way
+  f.end_frame = f.frame
+}
+/// Has the craft explode where it is.
+export positional fn explode(f: &Flyer, m: Grounds.Map) {
+  if f.state & (.lies | .gone) != .none { return }
+  lift(&f, m)
+  keep_end(&f)
+  f.way.y = zero
+  f.state = (f.state & ~(.flies | .falls)) | .lies | .no_shadow | .hidden
+  f.left = half
+  f.spin = zero
+  f.health = zero
+  end_scrape(&f)
+  f.did = f.did | .explodes
+  f.force = 12
+}
+
+/// Has the craft fall, or explode at once if it points at the ground. After [Did.begins_to_fall] it needs a
+/// [lean_over].
+export positional fn fall(f: &Flyer, m: Grounds.Map) {
+  if f.state & (.falls | .lies | .gone) != .none { return }
+  if steepness(f).above(n60) and f.frame.m[5].less(zero) {
+    explode(&f, m)
+    return
+  }
+  f.state = (f.state & ~.flies) | .falls
+  f.health = zero
+  keep_end(&f)
+  f.falls_left = n6
+  f.did = f.did | .begins_to_fall
+  f.force = 11
+  end_scrape(&f)
+}
+
+/// Says by chance to which side a craft spins that begins to fall. What the fall sets off comes later in the order of
+/// chance than what the craft has struck, so this is for whoever knows both.
+export positional fn lean_over(f: &Flyer, d: &Sprays.Dice) {
+  let side = Singles.whole(Sprays.next(&d) & 63).over(n64)
+  f.spin = Singles.whole(if side.less(half) then -60 else 60)
+}
+
+// Whether a hit does no harm. It ends when it is asked for the first time.
+positional fn has_grace(f: &Flyer) -> bool {
+  if not f.grace.above(zero) { return false }
+  if f.grace.same(one) { f.grace = f.grace.minus(n0_01) }
+  return true
+}
+
+// A craft that is badly hurt has shields that no longer come back.
+positional fn lose_shields(f: &Flyer) {
+  match f.traits.make {
+    ywing { if f.warned < 2 { f.warned = f.warned + 1 return } }
+    xwing, naboo { }
+    awing, vwing, speeder, falcon, tie, t16 { return }
+  }
+  if f.health.over(f.traits.health).less(n0_25) { f.shields = false }
+}
+
+/// Has a shot hit the craft: [from] is where it met it, if it did, and [harm] what it does.
+export positional fn hurt(f: &Flyer, m: Grounds.Map, wishes: Wishes, harm: u16, from: Frames.Point?) {
+  if wishes & .unharmed != .none or f.state & (.falls | .lies | .gone | .fresh) != .none { return }
+  let force = Singles.whole(harm)
+  f.health = f.health.minus(if has_grace(&f) then zero else force)
+  f.did = f.did | .is_hurt
+  if f.health.at_most(zero) { fall(&f, m) } else { lose_shields(&f) }
+  var part = force.over(n20)
+  if part.above(one) { part = one }
+  if part.less(zero) { part = zero }
+  f.force = 0
+  if let at = from {
+    let by = f.on.at.difference(at)
+    let pitch = f.traits.pitch_kick.times(part)
+    let is_over = (by.y.above(zero) and f.on.up.y.above(zero)) or (by.y.less(zero) and f.on.up.y.less(zero))
+    f.pitch_kick = if is_over then f.pitch_kick.plus(pitch) else f.pitch_kick.minus(pitch)
+    let roll = f.traits.roll_kick.times(part)
+    let is_behind = Frames.dot(Frames.safe_unit(by), f.on.ahead).above(zero)
+    f.roll_kick = if is_behind then f.roll_kick.plus(roll) else f.roll_kick.minus(roll)
+  }
+}
+
+// ---- Within the level
+
+positional fn turn_back(f: &Flyer, b: Bounds, time: Singles.Single) {
+  let at = f.on.at
+  var out = zero
+  if at.x.less(b.least_x) { out = b.least_x.minus(at.x) }
+  if at.x.above(b.greatest_x) { out = at.x.minus(b.greatest_x) }
+  if at.z.less(b.least_z) { out = b.least_z.minus(at.z) }
+  if at.z.above(b.greatest_z) { out = at.z.minus(b.greatest_z) }
+  if not out.above(zero) {
+    f.state = f.state & ~.turns_back
+    return
+  }
+  let lean = asleep(Frames.dot(lies_right(f), down)).size_of()
+  f.state = f.state | .turns_back
+  let home = Frames.safe_unit(Frames.Point(x = b.middle.x.minus(at.x), y = zero, z = b.middle.z.minus(at.z)))
+  let ahead = Frames.safe_unit(Frames.Point(x = f.on.ahead.x, y = zero, z = f.on.ahead.z))
+  let near = Frames.dot(ahead, home)
+  let side = home.x.times(ahead.z).minus(home.z.times(ahead.x))
+  if near.less(n0_9961946) and lean.less(n10) {
+    let by = ninety.minus(asleep(near)).times(time)
+    f.yaw_rate = if side.less(zero) then by else by.negated()
+  }
+}
+
+// Bends the way of a craft that nears its highest or lowest place, so that only [part] of its climb is left.
+positional fn bend(f: &Flyer, t: &Turning, part: Singles.Single, climbs: bool) {
+  let y = f.on.ahead.y
+  if not (if climbs then y.less(zero) else y.above(zero)) or not f.speed.above(zero) { return }
+  let was = f.on.ahead
+  let ahead = Frames.unit(Frames.Point(x = was.x, y = y.times(part), z = was.z))
+  let q = stack(Frames.Quat)
+  let angle = Frames.arc_cosine(Frames.dot(was, ahead)).times(other_radian)
+  Frames.quat_around(Frames.cross(was, ahead), angle, &q)
+  f.on.ahead = Frames.quat_turned(q, was)
+  f.on.up = Frames.quat_turned(q, f.on.up)
+  t.pitch = t.pitch.times(part)
+  let goes_on = if climbs then f.pitch_rate.less(zero) else f.pitch_rate.above(zero)
+  if goes_on { f.pitch_rate = f.pitch_rate.times(part) }
+}
+
+const band: Singles.Single = Singles.of("2.5")
+
+// What a tick works on before it is written back to the craft.
+struct Turning without == { yaw: Singles.Single pitch: Singles.Single roll: Singles.Single levels: bool }
+
+// Has a low craft follow the ground, the more the nearer it is.
+positional fn follow_ground(
+  f: &Flyer,
+  t: &Turning,
+  s: Stick,
+  time: Singles.Single,
+  below: [Frames.Point; 2],
+  above: Singles.Single,
+) {
+  let is_speeder = f.traits.make == .speeder
+  let far = if is_speeder then half else n0_7
+  let near = if is_speeder then n0_25 else n0_35
+  if not above.at_most(far) { return }
+  let part = if above.above(near) then far.minus(above).over(far.minus(near)) else one
+  if f.has_under {
+    let step = time.times(half)
+    for i in 0..2 {
+      let p = f.under[i]
+      f.under[i] = Frames.unit(Frames.Point(
+        x = toward(p.x, below[i].x, step),
+        y = toward(p.y, below[i].y, step),
+        z = toward(p.z, below[i].z, step),
+      ))
+    }
+  } else {
+    for i in 0..2 { f.under[i] = below[i] }
+    f.has_under = true
+  }
+  let angle = t.yaw.times(less0_017453292)
+  let ahead = Frames.Point(x = Waves.sine(angle), y = zero, z = Waves.cosine(angle))
+  let aside = Frames.Point(x = ahead.z, y = zero, z = ahead.x.negated())
+  let pitch = slope_along(f.under, ahead)
+  let roll = slope_along(f.under, aside).negated()
+
+  if f.pitch_rate.above(zero) { f.pitch_rate = zero }
+  if s.y.less(less0_2) {
+    f.near_pitch = zero
+  } else {
+    f.near_pitch = toward(f.near_pitch, part, time.times(n1_25))
+    f.recovers = false
+    t.pitch = one.minus(f.near_pitch).times(t.pitch).plus(pitch.times(f.near_pitch))
+  }
+  if s.x.size_of().above(n0_2) {
+    f.near_roll = zero
+  } else {
+    f.near_roll = toward(f.near_roll, part, time)
+    t.levels = false
+    t.roll = one.minus(f.near_roll).times(t.roll).plus(roll.times(f.near_roll))
+  }
+  if part.same(one) { f.on.at.y = f.on.at.y.minus(near.minus(above).times(half)) }
+}
+// How the ground goes down along a way, in degrees: more below the craft, less ahead of it.
+positional fn slope_along(under: [Frames.Point; 2], way: Frames.Point) -> Singles.Single {
+  let here = Frames.arc_sine(Frames.dot(under[0], way)).negated().times(other_radian)
+  let there = Frames.arc_sine(Frames.dot(under[1], way)).negated().times(other_radian)
+  return here.times(n0_6).plus(there.times(n0_4))
+}
+
+positional fn keep_height(f: &Flyer, t: &Turning, m: Grounds.Map, b: Bounds, s: Stick, time: Singles.Single) {
+  let hit = stack(Grounds.Hit)
+  let make = f.traits.make
+  let clear = Grounds.height_at(m, f.on.at.x, f.on.at.z, &hit).minus(f.on.at.y)
+  if make == .speeder {
+    scrape_below(&f, clear, n0_25, s.is_inside)
+    // The game asks again for the speeder as for all, with a height that it never has. So its scraping ends at once.
+    scrape_below(&f, clear, less10, s.is_inside)
+  } else {
+    let least = match make {
+      vwing { n0_3 }
+      falcon, t16 { n0_4 }
+      xwing, ywing, awing, speeder, tie, naboo { n0_2 }
+    }
+    scrape_below(&f, clear, least, s.is_inside)
+  }
+
+  let below = stack([Frames.Point; 2])
+  var ground = zero
+  var ceiling = b.top.negated()
+  let floor = b.bottom.negated()
+  let is_low = make == .vwing or make == .speeder
+  if is_low {
+    let near = Frames.reached(f.on.at, f.speed.times(time), f.on.ahead)
+    ground = Grounds.smooth_at(m, near.x, near.z, &hit).negated()
+    below[0] = hit.normal
+    ceiling = f.traits.hover.plus(ground)
+    if ceiling.above(b.top.negated()) { ceiling = b.top.negated() }
+    let far = Frames.reached(f.on.at, f.speed.times(time).times(n10), f.on.ahead)
+    let _ = Grounds.smooth_at(m, far.x, far.z, &hit)
+    below[1] = hit.normal
+  }
+  f.high = f.on.at.y.negated()
+
+  if f.high.at_least(ceiling.minus(band)) {
+    let part = if f.high.less(ceiling) then one.minus(f.high.minus(ceiling.minus(band)).over(band)) else zero
+    bend(&f, &t, part, true)
+    if part.same(zero) { f.on.at.y = f.on.at.y.plus(f.high.minus(ceiling).times(half)) }
+  } else if is_low {
+    follow_ground(&f, &t, s, time, below[..], ground.negated().minus(f.on.at.y))
+  } else if not b.is_space {
+    if f.high.less(floor.minus(band)) {
+      let part = if f.high.less(floor) then one.minus(floor.minus(f.high).over(band)) else zero
+      bend(&f, &t, part, false)
+      if part.same(zero) { f.on.at.y = f.on.at.y.minus(f.high.minus(floor).times(half)) }
+    }
+  } else if f.high.less(floor.plus(band)) {
+    let part = if f.high.above(floor) then f.high.minus(floor).over(band) else zero
+    bend(&f, &t, part, false)
+    if part.same(zero) { f.on.at.y = f.on.at.y.minus(floor.minus(f.high).times(half)) }
+  }
+  place(&f)
+}
+
+// ---- What it touches
+
+/// The five places on the craft that a tick asks for, besides its middle.
+export enum Spot: u8 { middle = 0 top = 1 bottom = 2 left = 3 right = 4 nose = 5 }
+
+enum Met: u8 { nothing = 0 glanced = 1 crashed = 2 }
+
+struct Contact without == {
+  spot: Spot = .middle
+  is_ground: bool
+  body: u16
+  part: Singles.Single
+  at: Frames.Point
+  normal: Frames.Point
+  size: Singles.Single                      // How much space the thing takes.
+}
+
+// Finds what the way [by] of the craft meets first. Of several things that one spot meets only the first counts, and
+// the ground is asked behind them.
+positional fn first_contact(
+  f: Flyer,
+  spots: [Poses.Pose; 5],
+  by: Frames.Point,
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  is_inside: bool,
+  to: &Contact,
+) -> bool {
+  let ways = stack([Frames.Point; 6])
+  ways[0] = f.on.at
+  for i in 0..5 { ways[i + 1] = spots[i].at }
+  if is_inside {
+    // From inside, the camera is what must not touch.
+    let y = match f.traits.make {
+      xwing { less8_2 }
+      vwing { minus_one }
+      ywing, awing, speeder, falcon, tie, t16, naboo { zero }
+    }
+    let nose = spots[4]
+    let side = Frames.cross(nose.up, nose.ahead)
+    ways[5] = nose.at.sum(side.scaled(zero).sum(nose.up.scaled(y)).sum(nose.ahead.scaled(zero)))
+  }
+  var is = false
+  let hit = stack(Hulls.Hit)
+  for i in 0..6 {
+    for k in 0..length(which) {
+      let n = which[k]
+      if n >= length(bodies) { break }
+      Hulls.keep_ball(&bodies[n])
+      if not Hulls.meets(bodies[n], ways[i], by, &hit) { continue }
+      if not is or to.part.above(hit.part) {
+        to.spot = Spot(u8(i))
+        to.is_ground = false
+        to.body = u16(min(k, 0xFFFF))
+        to.part = hit.part
+        to.at = hit.at
+        to.normal = hit.normal
+        to.size = hit.size
+      }
+      is = true
+      break
+    }
+  }
+  let ground = stack(Grounds.Hit)
+  for i in 0..6 {
+    if not Grounds.is_between(m, ways[i], by, &ground) { continue }
+    if not is or to.part.above(ground.part) {
+      to.spot = Spot(u8(i))
+      to.is_ground = true
+      to.part = ground.part
+      to.at = ground.at
+      to.normal = ground.normal
+    }
+    is = true
+  }
+  return is
+}
+
+const push: Singles.Single = Singles.of("180")
+const side_push: Singles.Single = Singles.of("120")
+
+// Turns the nose away from what it has met, up or down, and writes the turn to [by].
+positional fn nose_off(f: &Flyer, t: &Turning, time: Singles.Single, by: &Frames.Frame, goes_up: bool) {
+  let angle = time.times(push)
+  if goes_up {
+    Frames.set_turn(&by, .x, angle)
+    t.pitch = t.pitch.minus(angle)
+    if f.pitch_rate.above(zero) { f.pitch_rate = zero }
+  } else {
+    Frames.set_turn(&by, .x, time.times(push.negated()))
+    t.pitch = t.pitch.plus(angle)
+    if f.pitch_rate.less(zero) { f.pitch_rate = zero }
+  }
+}
+
+// Has the craft touch what lies in its way. It tries up to five times to turn out of it.
+positional fn touch(
+  f: &Flyer,
+  t: &Turning,
+  spots: [Poses.Pose; 5],
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  b: Bounds,
+  is_inside: bool,
+  time: Singles.Single,
+  last: &Contact,
+) -> Met {
+  if time.same(zero) { return .nothing }
+  var met: Met = .nothing
+  var by = f.way.scaled(time)
+  if not (by.x.same(zero) and by.y.same(zero) and by.z.same(zero)) {
+    let turned = stack(Frames.Frame)
+    let was = stack(Frames.Frame)
+    let hit = stack(Contact)
+    for _ in 0..5 {
+      if not first_contact(f, spots, by, m, &bodies, which, is_inside, &hit) { break }
+      last = hit
+      Frames.set_scale(&turned, one, one, one)
+      match hit.spot {
+        left {
+          Frames.set_turn(&turned, .y, time.times(side_push))
+          t.yaw = t.yaw.minus(time.times(side_push))
+          if f.yaw_rate.above(zero) { f.yaw_rate = zero }
+        }
+        right {
+          Frames.set_turn(&turned, .y, time.times(side_push.negated()))
+          t.yaw = t.yaw.plus(time.times(side_push))
+          if f.yaw_rate.less(zero) { f.yaw_rate = zero }
+        }
+        top { nose_off(&f, &t, time, &turned, hit.is_ground) }
+        bottom { nose_off(&f, &t, time, &turned, true) }
+        middle, nose {
+          let lean = Frames.arc_sine(Frames.dot(f.on.up, hit.normal)).times(other_radian)
+          let ahead = Frames.arc_cosine(Frames.dot(f.on.ahead, hit.normal)).times(other_radian)
+          let is_flat = lean.size_of().less(n15)
+          let is_small = not hit.is_ground and hit.size.less(n0_7)
+          if is_flat and ahead.less(ninety) and not is_small {
+            met = .crashed
+            f.on.at = hit.at
+            f.way = Frames.Point(x = zero, y = zero, z = zero)
+            f.speed = zero
+            break
+          }
+          if not is_flat or ahead.less(ninety) {
+            // The game also moves the craft to the ground and turns it, but takes both back from the frame below.
+            nose_off(&f, &t, time, &turned, hit.is_ground or not ahead.above(ninety))
+          }
+        }
+      }
+      was = f.frame
+      Frames.product(was, turned, &f.frame)
+      f.on.set_frame(f.frame)
+      go_on(&f)
+      by = f.way.scaled(time)
+      met = .glanced
+    }
+  }
+  if met != .crashed { stay_above(&f, m, b, by) }
+  if met != .nothing and not last.is_ground {
+    f.did = f.did | .strikes
+    f.struck = last.body
+    var harm = n5.minus(last.size).times(n8)
+    if harm.less(n6) { harm = n6 } else if harm.above(n40) { harm = n40 }
+    f.harm = if met == .crashed then 500 else u16(clamp(harm.cut(), 0, 40))
+  }
+  stand(&f)
+  return met
+}
+
+// Has a craft that would end below the ground go along it.
+positional fn stay_above(f: &Flyer, m: Grounds.Map, b: Bounds, by: Frames.Point) {
+  let hit = stack(Grounds.Hit)
+  let end = f.on.at.sum(by)
+  var ground = Grounds.height_at(m, end.x, end.z, &hit)
+  if ground.less(b.top) { ground = b.top }
+  if not ground.less(end.y) { return }
+  let off = hit.normal.scaled(n0_02)
+  let at = Frames.Point(x = end.x.minus(off.x), y = ground.minus(off.y), z = end.z.minus(off.z))
+  let way = Frames.unit(at.difference(f.on.at))
+  f.on.at = at
+  let angle = Frames.arc_cosine(Frames.dot(f.on.ahead, way)).times(other_radian)
+  turn_both(&f, Frames.cross(f.on.ahead, way), angle)
+  go_on(&f)
+}
+
+// ---- A tick
+
+positional fn knock_on(f: &Flyer, time: Singles.Single) {
+  let by = f.knock
+  f.on.at = f.on.at.reached(time, by)
+  if not (by.x.same(zero) and by.y.same(zero) and by.z.same(zero)) {
+    let long = by.length_of()
+    f.force = if long.less(n10) then 3 else if long.less(n20) then 2 else 1
+  }
+  f.knock = Frames.Point(x = zero, y = zero, z = zero)
+}
+
+// A wreck lies level on the ground.
+positional fn lie_flat(f: &Flyer) {
+  f.on.ahead.y = zero
+  f.on.ahead = f.on.ahead.unit()
+  f.on.up = up
+  f.on.straighten()
+  stand(&f)
+  f.did = f.did | .burns_ground
+}
+
+positional fn is_water(f: Flyer, m: Grounds.Map) -> bool { return Grounds.is_wet(m, f.on.at.x, f.on.at.z) }
+
+// How a kick fades.
+positional fn faded(kick: Singles.Single, by: Singles.Single) -> Singles.Single {
+  if kick.above(zero) {
+    let rest = kick.minus(by)
+    return if rest.less(zero) then zero else rest
+  }
+  let rest = kick.plus(by)
+  return if rest.above(zero) then zero else rest
+}
+
+// What is left of the stick without the part that has no meaning.
+positional fn beyond(
+  x: Singles.Single,
+  dead: Singles.Single,
+  right: Singles.Single,
+  left: Singles.Single,
+) -> Singles.Single {
+  if not dead.less(x.size_of()) { return zero }
+  return x.minus(if x.above(zero) then right else left.negated())
+}
+
+/// Lets a tick of [time] pass for the craft. [spots] are its five places in the world, in the order of [Spot] from the
+/// top on, and [which] says where in [bodies] stands what it can touch. [Flyer.struck] is a place in that list.
+export positional fn fly(
+  f: &Flyer,
+  s: Stick,
+  spots: [Poses.Pose; 5],
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  b: Bounds,
+  time: Singles.Single,
+) {
+  f.did = .none
+  f.force = no_force
+  if f.grace.above(zero) and f.grace.less(one) {
+    f.grace = f.grace.minus(time)
+    if f.grace.less(zero) { f.grace = zero }
+  }
+  if f.state & .falls != .none {
+    go_down(&f, spots, m, &bodies, which, b, s.is_inside, time)
+    return
+  }
+  if f.state & .lies != .none {
+    lie(&f, m, time)
+    return
+  }
+  if f.state & .gone != .none { return }
+  if f.state & .fresh != .none {
+    f.left = f.left.minus(time)
+    if f.left.at_most(zero) { f.state = .flies }
+  }
+  if b.heals and f.shields { heal(&f, time) }
+
+  let has = f.traits
+  let wishes = s.wishes
+  let banks = wishes & .banks != .none
+  let is_low = has.make == .vwing or has.make == .speeder
+  // The game takes the first of the two dead parts for both ways that go up.
+  var aside = beyond(s.x, has.dead_x, has.dead_x, has.dead_x)
+  var along = beyond(s.y, has.dead_y, has.dead_x, has.dead_y)
+  if s.is_close {
+    aside = aside.times(n0_85)
+    along = along.times(n0_85)
+  }
+  if wishes & .even_stick == .none and not is_low {
+    aside = aside.times(aside.size_of())
+    along = along.times(along.size_of())
+  }
+
+  let t = stack(Turning(yaw = f.yaw, pitch = f.pitch, roll = f.roll, levels = false))
+  let right_down = Frames.dot(lies_right(f), down).above(zero)
+  var yaw = zero
+  var roll = zero
+  var pulls = zero
+  let turn_by = aside.times(f.turn_scale)
+  if banks and s.rolls {
+    roll = turn_by.times(has.roll_gain).times(has.bank_turn)
+    if has.make == .xwing or has.make == .falcon { roll = roll.times(n1_2) }
+  } else {
+    roll = zero.minus(turn_by.negated().times(has.roll_gain).times(has.bank_turn))
+    yaw = zero.minus(turn_by.times(f.yaw_gain).times(f.turn_scale))
+    if not is_low {
+      let lean = Doubles.longer(bank_of(f).size_of()).over(Doubles.longer(has.bank_most))
+      if bank_of(f).size_of().at_least(has.bank_most) { yaw = yaw.times(half) }
+      pulls = yaw.size_of().times(time)
+      let share = Doubles.longer(aside.size_of()).times(long_2_5).times(lean)
+      pulls = Doubles.longer(pulls).times(share).shorter()
+    }
+    if yaw.less(zero) == right_down {
+      yaw = yaw.times(half)
+      roll = roll.times(n1_5)
+    }
+  }
+  if (right_down and aside.above(zero)) or (not right_down and aside.less(zero)) { pulls = zero }
+
+  var pitch = has.pitch_gain.times(f.turn_scale).times(along.times(f.turn_scale).negated())
+  if wishes & .inverted != .none { pitch = pitch.negated() }
+  pitch = zero.plus(pitch)
+
+  f.roll = f.roll.plus(f.roll_kick)
+  f.roll_kick = faded(f.roll_kick, f.spin)
+  f.pitch = f.pitch.plus(f.pitch_kick)
+  f.pitch_kick = faded(f.pitch_kick, has.pitch_kick_falls)
+  if f.state & .turns_back == .none {
+    f.yaw_rate = yaw
+    f.pitch_rate = pitch
+    f.roll_rate = roll
+  }
+  f.yaw_rate = f.yaw_rate.times(time)
+  f.pitch_rate = f.pitch_rate.times(time)
+  f.roll_rate = f.roll_rate.times(time)
+
+  let steep = steepness(f)
+  let is_free = along.same(zero) and aside.same(zero)
+  if wishes & .levels_pitch == .none or not is_free or s.rolls {
+    f.recovers = false
+  } else {
+    if steep.size_of().above(n60) and (f.frame.m[5].less(zero) or b.is_space) { f.recovers = true }
+    if steep.size_of().less(half) { f.recovers = false }
+  }
+  if banks { t.levels = wishes & .levels_roll != .none and is_free and not s.rolls } else { t.levels = is_free }
+  if steep.size_of().at_least(n75) { t.levels = false }
+  if steep.size_of().at_least(n60) { f.yaw_rate = zero }
+  if steep.size_of().at_least(n45) {
+    let part = Doubles.longer(steep.size_of()).minus(long_45).over(long_45)
+    pulls = Doubles.longer(pulls).times(Doubles.one.minus(part)).shorter()
+  }
+  f.pitch_rate = f.pitch_rate.minus(pulls)
+
+  turn_back(&f, b, time)
+  keep_height(&f, &t, m, b, s, time)
+  if f.state & .turns_back != .none {
+    f.recovers = true
+    t.levels = true
+  } else if s.holds {
+    f.yaw_rate = zero
+    f.pitch_rate = zero
+    f.roll_rate = zero
+  }
+  f.pitch_rate = f.pitch_rate.plus(f.pitch_kick)
+  f.roll_rate = f.roll_rate.plus(f.roll_kick)
+  let lean = bank_of(f)
+  knock_on(&f, time)
+  let before = f.on.ahead
+  let last = stack(Contact)
+  let met = touch(&f, &t, spots, m, &bodies, which, b, s.is_inside, time, &last)
+  if met != .nothing {
+    f.met_on = f.on
+    f.met_way = f.way
+    suffer(&f, m, wishes, met, last.is_ground, before)
+  }
+
+  let bank = level(&f, t.levels, lean, right_down, time)
+  lean_into(&f, s, aside, bank, right_down, t.levels, time)
+
+  let little = n0_1
+  if f.yaw_rate.size_of().less(little) { f.yaw_rate = zero }
+  if f.pitch_rate.size_of().less(little) { f.pitch_rate = zero }
+  if f.roll_rate.size_of().less(little) { f.roll_rate = zero }
+  f.yaw = wrapped(t.yaw.plus(f.yaw_rate))
+  f.pitch = wrapped(t.pitch.plus(f.pitch_rate))
+  f.roll = wrapped(t.roll.plus(f.roll_rate))
+  let climb = asleep(Frames.dot(lies_ahead(f), down))
+  if climb.above(has.climb_most) and f.pitch_rate.less(zero) {
+    f.pitch_rate = zero
+    f.pitch = t.pitch
+  }
+  if climb.less(has.climb_most.negated()) and f.pitch_rate.above(zero) {
+    f.pitch_rate = zero
+    f.pitch = t.pitch
+  }
+  move(&f, is_low, time)
+}
+
+positional fn heal(f: &Flyer, time: Singles.Single) {
+  if f.health.at_most(zero) or f.health.same(f.traits.health) { return }
+  match f.traits.make {
+    xwing, ywing, falcon, naboo {
+      f.health = f.health.plus(f.traits.health.over(half_turn).times(time))
+      if f.health.above(f.traits.health) { f.health = f.traits.health }
+    }
+    awing, vwing, speeder, tie, t16 { }
+  }
+}
+
+// What touching something does to the craft.
+positional fn suffer(f: &Flyer, m: Grounds.Map, wishes: Wishes, met: Met, is_ground: bool, before: Frames.Point) {
+  f.recovers = false
+  if met == .crashed { f.did = f.did | .crashes }
+  if wishes & .unharmed != .none or f.state & (.falls | .lies | .gone | .fresh) != .none { return }
+  if met == .crashed {
+    f.did = f.did | (if is_ground then .grazes else .bumps)
+    if is_ground and not is_water(f, m) { lie_flat(&f) }
+    explode(&f, m)
+    f.on.straighten()
+    return
+  }
+  f.health = f.health.minus(if has_grace(&f) then zero else n20)
+  if f.health.at_most(zero) {
+    if is_ground { fall(&f, m) } else { explode(&f, m) }
+  } else if is_ground {
+    f.did = f.did | .grazes
+    let near = Frames.dot(before, f.on.ahead)
+    f.force = if near.above(n0_9961946) then 4 else if near.above(n0_9659258) then 5 else 6
+  } else {
+    f.did = f.did | .bumps
+    f.force = 7
+  }
+}
+
+// Brings the wings level, and the nose. Gives how far the wings lean, also for a craft on its back.
+positional fn level(
+  f: &Flyer,
+  wants: bool,
+  lean: Singles.Single,
+  right_down: bool,
+  time: Singles.Single,
+) -> Singles.Single {
+  let over = if right_down then half_turn else half_turn.negated()
+  let bank = if f.on.up.y.less(zero) then over.minus(lean) else lean
+  let roll = bank.negated().times(f.traits.levels).times(time)
+  if (wants and bank.size_of().above(n0_1)) or f.state & .turns_back != .none { f.roll_rate = roll }
+  if not f.recovers { return bank }
+  let steep = steepness(f)
+  let by = if f.on.ahead.y.less(zero) then steep else steep.negated()
+  f.pitch_rate = by.times(f.traits.recovers).times(time)
+  return bank
+}
+
+// Has the wings lean as far as the turn asks for, and not farther than they can.
+positional fn lean_into(
+  f: &Flyer,
+  s: Stick,
+  aside: Singles.Single,
+  bank: Singles.Single,
+  right_down: bool,
+  levels: bool,
+  time: Singles.Single,
+) {
+  let has = f.traits
+  let banks = s.wishes & .banks != .none
+  let is_back = f.state & .turns_back != .none
+  let nose = f.frame.m[5].size_of()
+  var to = bank.plus(f.roll_rate)
+  if not s.rolls and banks and not is_back and not s.holds and nose.less(n0_4) and s.y.less(half) {
+    to = aside.negated().times(has.bank_most).times(has.bank_turn)
+    if not aside.same(zero) {
+      let step = to.minus(bank).size_of().times(time)
+      if f.roll_rate.size_of().above(step) { f.roll_rate = step }
+      f.roll_rate = f.roll_rate.size_of()
+      if bank.above(to) { f.roll_rate = f.roll_rate.negated() }
+    }
+  }
+  if banks and (is_back or s.rolls or levels) { return }
+  if not has.bank_most.at_most(to.size_of()) { return }
+  if not ((right_down and aside.less(zero)) or (not right_down and aside.above(zero))) { return }
+  if banks and not nose.less(n0_3) { return }
+  let rest = Doubles.longer(has.bank_most).minus(Doubles.longer(bank.size_of()))
+  let by = (if right_down then rest else rest.negated()).times(Doubles.longer(time))
+  f.roll_rate = by.shorter()
+}
+
+// Turns the craft by its rates and moves it on.
+positional fn move(f: &Flyer, is_low: bool, time: Singles.Single) {
+  let none = Frames.Point(x = zero, y = zero, z = zero)
+  let by = stack(Frames.Frame)
+  if is_low {
+    Frames.set_euler(&f.frame, none, Frames.Point(x = f.yaw, y = f.pitch, z = zero))
+    Frames.set_euler(&by, none, Frames.Point(x = zero, y = zero, z = f.roll))
+  } else {
+    Frames.set_euler(&by, none, Frames.Point(x = f.yaw_rate, y = f.pitch_rate, z = f.roll_rate))
+  }
+  Frames.product(f.frame, by, &f.frame)
+  f.on.ahead = Frames.safe_unit(lies_ahead(f))
+  go_on(&f)
+  f.heads_for = f.on.at.sum(f.way.scaled(time))
+  f.did = f.did | .flies_on
+  f.on.at = f.on.at.reached(time, f.way)
+  f.on.up = Frames.Point(x = f.frame.m[1], y = f.frame.m[4], z = f.frame.m[7])
+  place(&f)
+}
+
+// A craft without control goes down in a spin, until it meets something or its time is over.
+positional fn go_down(
+  f: &Flyer,
+  spots: [Poses.Pose; 5],
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  b: Bounds,
+  is_inside: bool,
+  time: Singles.Single,
+) {
+  let more = if f.on.ahead.y.less(zero) then half else n0_25
+  f.on.ahead.y = f.on.ahead.y.plus(time.times(more))
+  if f.on.ahead.y.above(half) { f.on.ahead.y = half }
+  f.on.ahead = f.on.ahead.safe_unit()
+  spin_up(&f, f.spin.times(time))
+  f.on.straighten()
+  stand(&f)
+  go_on(&f)
+  f.speed = f.speed.times(n1_01)
+  f.on.at = f.on.at.reached(time, f.way)
+  place(&f)
+  take_angles(&f)
+  f.on.set_frame(f.frame)
+  if f.falls_left.above(zero) {
+    f.falls_left = f.falls_left.minus(time)
+    if f.falls_left.less(zero) {
+      f.falls_left = zero
+      explode(&f, m)
+    }
+  }
+  knock_on(&f, time)
+  // Here the game hands over the yaw for the pitch and the pitch for the yaw.
+  let t = stack(Turning(yaw = f.pitch, pitch = f.yaw, roll = f.roll, levels = false))
+  let last = stack(Contact)
+  let met = touch(&f, &t, spots, m, &bodies, which, b, is_inside, time, &last)
+  f.pitch = t.yaw
+  f.yaw = t.pitch
+  if met == .nothing {
+    let faster = n2
+    if f.spin.above(zero) {
+      f.spin = f.spin.plus(faster)
+      if f.spin.above(half_turn) { f.spin = half_turn }
+    } else {
+      f.spin = f.spin.minus(faster)
+      if f.spin.less(half_turn.negated()) { f.spin = half_turn.negated() }
+    }
+  } else {
+    f.met_on = f.on
+    f.met_way = f.way
+    f.did = f.did | (if last.is_ground then .grazes else .bumps)
+    if last.is_ground and not is_water(f, m) { lie_flat(&f) }
+    explode(&f, m)
+    if met == .crashed { f.on.straighten() }
+  }
+  f.on.straighten()
+  stand(&f)
+  place(&f)
+}
+positional fn spin_up(f: &Flyer, degrees: Singles.Single) {
+  let q = stack(Frames.Quat)
+  Frames.quat_around(f.on.ahead, degrees, &q)
+  f.on.up = Frames.safe_unit(Frames.quat_turned(q, f.on.up))
+}
+positional fn take_angles(f: &Flyer) {
+  let angles = Frames.euler_of(f.frame)
+  f.yaw = angles.x
+  f.pitch = angles.y
+  f.roll = angles.z
+}
+
+// A wreck slides to a halt, and is gone after a while.
+positional fn lie(f: &Flyer, m: Grounds.Map, time: Singles.Single) {
+  f.left = f.left.minus(time)
+  if f.left.at_most(zero) {
+    f.state = ((f.state | .hidden) & ~(.flies | .falls | .lies)) | .gone
+    f.health = zero
+    f.left = n20
+    f.on.straighten()
+    lift(&f, m)
+    f.did = f.did | .is_over
+    return
+  }
+  if f.way.x.above(zero) or f.way.z.above(zero) {
+    f.on.at.x = f.on.at.x.plus(f.way.x.times(time))
+    f.on.at.z = f.on.at.z.plus(f.way.z.times(time))
+    f.way = f.way.scaled(n0_75)
+    if f.way.length_of().less(n0_025) {
+      f.way = Frames.Point(x = zero, y = zero, z = zero)
+      f.speed = zero
+    }
+  }
+  lift(&f, m)
+  f.on.ahead = f.on.ahead.safe_unit()
+  spin_up(&f, zero)
+  f.on.straighten()
+  stand(&f)
+  place(&f)
+}

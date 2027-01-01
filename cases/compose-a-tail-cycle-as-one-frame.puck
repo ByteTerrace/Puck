@@ -1,0 +1,14 @@
+// puckc compose --platform windows --out out/own prints "world deep plan"
+// puckc compose --platform linux --out out/own prints "world deep plan"
+// puckc compose --platform web --out out/own prints "world deep plan"
+module Deep
+state { index: u32 = 0 }
+
+fn dive(n: u32) -> u32 bound 4096 {
+  if n == 0 { return n }
+  return dive(n = n - 1)
+}
+
+tick { index = dive(n = index % 4000) }
+
+world deep { rate 60 Deep() budget { cpu 32 KiB, gpu 0 } }

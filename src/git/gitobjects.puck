@@ -547,6 +547,25 @@ example {
   not room.short
 }
 
+// A name that begins with `~` or with a letter that macOS leaves out is looked at as one that begins with a point.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let id = GitIds.parse("ce013625030ba8dba906f756967f9e9ca394464a", .sha1) else GitIds.Id()
+  let text = stack(Lists.List(u8))
+  put(&room, &text, &stack(Entry(mode = .tree, name = "~1000000", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "the name `.gitmodules` for what is no file"
+  text.truncate(0)
+  put(&room, &text, &stack(Entry(mode = .link, name = "\u{200C}.gitmodules", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "a link that may not be one"
+  text.truncate(0)
+  put(&room, &text, &stack(Entry(mode = .file, name = "\u{200C}git~1", id = id)), .sha1)
+  fault_of(.tree, text.used(), .sha1, false) == "a name that no file may have"
+  not room.short
+}
+
 example {
   let t = stack(Tag)
   let text = "object ce013625030ba8dba906f756967f9e9ca394464a\ntype commit\ntag v1\ntagger A <b> 5 +0000\n\nOne\n"

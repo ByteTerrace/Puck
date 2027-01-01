@@ -1,0 +1,209 @@
+/// Places in a level that notice who flies into them and out of them, and what a mission learns from that: 127 marks
+/// and as many counters. The original has this in `l3d_zones.c` and `worldobjects.c`.
+module Zones
+import Cartridges
+import Doubles
+import Frames
+import Levels
+import Poses
+import Singles
+
+// Numbers that the original writes out.
+const long_0_010000000000000002: Doubles.Double = Doubles.of("0.010000000000000002")
+
+export const zones_most: u32 = 64
+const nothing: u16 = 0xFFFF
+const trigger: u32 = 0x18
+const generator: u32 = 0x19
+
+// In the record of an actor.
+const own_zones: u32 = 0x34
+const own_marks: u32 = 0x4C
+/// Said of an actor that only a generator makes.
+export const only_generated: u32 = 0x4
+
+/// What a mission knows.
+export struct Memory { marks: [u8; 128] counters: [i32; 128] }
+
+export positional fn mark_of(m: Memory, n: u32) -> u8 { return m.marks[wrap(n - 1)] else 0 }
+export positional fn counter_of(m: Memory, n: u32) -> i32 { return m.counters[wrap(n - 1)] else 0 }
+
+/// Whether a mark is set, or is none, and a counter has got as far as [least], or is none.
+export positional fn allows(m: Memory, mark: u32, counter: u32, least: i32) -> bool {
+  return (mark == 0 or mark_of(m, mark) != 0) and (counter == 0 or counter_of(m, counter) >= least)
+}
+export positional fn count(m: &Memory, counter: u32, by: i32) {
+  if counter == 0 or counter > 128 { return }
+  wrap(m.counters[(counter - 1) & 127] += by)
+}
+export positional fn set(m: &Memory, mark: u32, to: u8) {
+  if mark == 0 or mark > 128 { return }
+  m.marks[(mark - 1) & 127] = to
+}
+
+/// How many kinds of records say how they begin: with the player near, at once, or never.
+export enum Begins: u8 { never = 0 near = 1 at_once = 2 }
+export positional fn begins(things: [u8], at: u32) -> Begins {
+  let place: u32 = match Cartridges.half_at(things, at) {
+    0x00, 0x14, 0x18, 0x4C, 0x52 { return .near }
+    0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E,
+        0x2F, 0x30, 0x31, 0x34, 0x35, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41, 0x42, 0x43, 0x46, 0x47, 0x48, 0x4A,
+        0x4D, 0x50 { 0x88 }
+    0x33, 0x36, 0x44, 0x4B, 0x4F, 0x32 { 0x6C }
+    0x19 { 0x40 }
+    else { return .never }
+  }
+  return if Cartridges.word_at(things, wrap(at + place)) != 0 then .near else .at_once
+}
+/// Whether the mission lets one begin.
+export positional fn may_begin(things: [u8], at: u32, m: Memory) -> bool {
+  let kind = Cartridges.half_at(things, at)
+  let place: u32 = match kind {
+    0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x14, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D,
+        0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x3B, 0x3C, 0x3D, 0x3E, 0x40, 0x41, 0x42, 0x43,
+        0x44, 0x46, 0x47, 0x48, 0x4A, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x52 { 0x60 }
+    generator { 0x34 }
+    else { return true }
+  }
+  return allows_at(things, wrap(at + place), m)
+}
+positional fn allows_at(things: [u8], at: u32, m: Memory) -> bool {
+  return allows(
+    m,
+    Cartridges.word_at(things, at),
+    Cartridges.word_at(things, wrap(at + 4)),
+    wrap(Cartridges.word_at(things, wrap(at + 8))),
+  )
+}
+
+// Adds a zone to a list that ends with [nothing], if there is room.
+positional fn add(to: &[u16], zone: u16) {
+  for i in 0..length(to) {
+    if to[i] != nothing { continue }
+    if i + 1 >= length(to) { return }
+    to[i] = zone
+    if let last = &to[i + 1] { last = nothing }
+    return
+  }
+}
+positional fn add_to_record(things: &[u8], at: u32, zone: u16) {
+  for i in 0..11u32 {
+    let place = wrap(at + own_zones + i * 2)
+    if Cartridges.half_at(things, place) != nothing { continue }
+    Cartridges.put_half(&things, place, zone)
+    Cartridges.put_half(&things, wrap(place + 2), nothing)
+    return
+  }
+}
+
+/// Has everybody know which zones look out for them: the player's go to [ours], those of others into their records.
+export positional fn link(things: &[u8], ours: &[u16; zones_most]) {
+  for i in 0..zones_most { ours[i] = nothing }
+  for i in 0..Levels.count_of(things, .actor) {
+    let at = Levels.record_at(things, .actor, i)
+    if Cartridges.word_at(things, wrap(at + Levels.name_place)) != 0 {
+      Cartridges.put_half(&things, wrap(at + own_zones), nothing)
+      Cartridges.put_word(&things, wrap(at + 0x54), 0x80000000)
+    }
+  }
+  for i in 0..Levels.count_of(things, .zone) {
+    let zone = Levels.record_at(things, .zone, i)
+    let kind = Cartridges.half_at(things, zone)
+    if kind != trigger and kind != generator { continue }
+    let place: u32 = if kind == trigger then 0x34 else 0x44
+    let is_flat = Cartridges.word_at(things, wrap(zone + place)) != 0
+    if kind == generator {
+      let name = Cartridges.name_at(things, wrap(zone + Cartridges.word_at(things, wrap(zone + 0x80))), 64)
+      if let who = Levels.find(things, name) {
+        let marks = wrap(who.at + own_marks)
+        Cartridges.put_word(&things, marks, Cartridges.word_at(things, marks) | only_generated)
+      }
+    }
+    if begins(things, zone) != .near { continue }
+    let id = u16(Cartridges.half_at(things, wrap(zone + 4))) | (if is_flat then flat else 0)
+    // Names, with a line between them. The first letter doesn't count.
+    let text = wrap(zone + Cartridges.word_at(things, wrap(zone + (if kind == trigger then 0x58 else 0x68))))
+    if Cartridges.byte_at(things, text) == 0 { continue }
+    var from = wrap(text + 1)
+    while Cartridges.byte_at(things, from) != 0 bound 64 else { } {
+      var long: u32 = 0
+      while Cartridges.byte_at(things, wrap(from + long)) != 0
+          and Cartridges.byte_at(things, wrap(from + long)) != u32('|') bound 256 else { } { long = sat(long + 1) }
+      let name = stack([u8; 64])
+      let count = min(long, 64)
+      for k in 0..count { name[k] = things[wrap(from + k)] else 0 }
+      if name[0..count] == "ply" {
+        add(&ours[..], id)
+      } else if let who = Levels.find(things, name[0..count]) {
+        add_to_record(&things, who.at, id)
+      }
+      if Cartridges.byte_at(things, wrap(from + long)) == 0 { break }
+      from = wrap(from + long + 1)
+    }
+  }
+}
+const inside: u16 = 0x8000
+const flat: u16 = 0x4000                      // One that is as high as the sky.
+
+// A little farther than its border.
+positional fn is_beyond(far: Singles.Single, wide: Singles.Single) -> bool {
+  return far.above(Doubles.longer(wide).plus(long_0_010000000000000002).shorter())
+}
+positional fn square(x: Singles.Single) -> Singles.Single { return x.times(x) }
+
+// Whoever it was has flown in or out, and the mission hears of it.
+positional fn tell(things: [u8], at: u32, m: &Memory, is_in: bool) {
+  let kind = Cartridges.half_at(things, at)
+  if kind != trigger and kind != generator { return }
+  if kind == trigger and not allows_at(things, wrap(at + 0x28), m) { return }
+  let first: u32 = if kind == trigger then 0x38 else 0x48
+  let place = wrap(at + first + (if is_in then 0 else 0x10))
+  count(&m, Cartridges.word_at(things, wrap(place + 0)), wrap(Cartridges.word_at(things, wrap(place + 4))))
+  let mark = Cartridges.word_at(things, wrap(place + 8))
+  if mark != 0 { set(&m, mark, wrap(u8(Cartridges.word_at(things, wrap(place + 12))))) }
+}
+
+// Looks at one of somebody's zones, and says how it is with that one from now on.
+positional fn look(things: [u8], m: &Memory, zone: u16, to: Frames.Point) -> u16 {
+  let n = u32(zone & 0xFFF)
+  if n >= Levels.count_of(things, .zone) { return zone }
+  let at = Levels.record_at(things, .zone, n)
+  let middle = Cartridges.point_at(things, wrap(at + 0x10))
+  var far = square(to.x.minus(middle.x))
+  if zone & flat == 0 { far = far.plus(square(to.y.minus(middle.y))) }
+  far = far.plus(square(to.z.minus(middle.z)))
+  let wide = square(Cartridges.single_at(things, wrap(at + 0x1C)))
+  if zone & inside != 0 {
+    if not is_beyond(far, wide) { return zone }
+    tell(things, at, &m, false)
+    return zone & ~inside
+  }
+  if not far.less(wide) { return zone }
+  tell(things, at, &m, true)
+  return zone | inside
+}
+
+/// Looks whether the player flies into a zone of [ours] or out of one in this tick, on the way to [to].
+export positional fn pass(things: [u8], m: &Memory, ours: &[u16; zones_most], to: Frames.Point) {
+  for i in 0..zones_most {
+    if ours[i] == nothing { return }
+    ours[i] = look(things, &m, ours[i], to)
+  }
+}
+/// The same for one that has a record in the level.
+export positional fn pass_record(
+  things: &[u8],
+  m: &Memory,
+  record: u32,
+  on: Poses.Pose,
+  way: Frames.Point,
+  time: Singles.Single,
+) {
+  let to = on.at.sum(way.scaled(time))
+  for i in 0..12u32 {
+    let place = wrap(record + own_zones + i * 2)
+    let zone = u16(Cartridges.half_at(things, place))
+    if zone == nothing { return }
+    Cartridges.put_half(&things, place, look(things, &m, zone, to))
+  }
+}

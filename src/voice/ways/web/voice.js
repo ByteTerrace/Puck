@@ -23,7 +23,7 @@ export function voice(program, canvas, field, files) {
   // ---- A world beside the circle
 
   let plays = [], frame = null, chords = new Map(), hot = 0;
-  fetch('worlds/plays').then(answer => answer.ok ? answer.text() : '').then(all => { plays = all.trim().split('\n').filter(line => line).map(line => line.split(' ')[0]); wake(); }).catch(() => {});
+  fetch('worlds/plays').then(answer => answer.ok ? answer.text() : '').then(all => { plays = all.trim().split('\n').filter(line => line).map(line => line.split(' ')[2]); wake(); }).catch(() => {});
   // The keys of the person count whoever has the hands: they are taken before the page or the world in the frame hears.
   const takes = event => {
     if (!event.ctrlKey || !event.altKey || event.repeat) return;

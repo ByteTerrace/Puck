@@ -1,0 +1,350 @@
+/// The ground of a level. It is a map of tiles, each two units wide, and a tile has five rows of five heights, of which
+/// the outer ones are those of its neighbours again. Each of its sixteen squares is two triangles.
+module Grounds
+import Frames
+import Singles
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const four: Singles.Single = Singles.of("4")
+const minus_one: Singles.Single = Singles.of("-1")
+const steps: Singles.Single = Singles.of("256")
+const step: Singles.Single = Singles.of("0.00390625")
+const a_little_below: Singles.Single = Singles.of("-0.001")
+const a_tenth: Singles.Single = Singles.of("0.1")
+
+/// The most tiles that a map has in it, and that it has of different ones.
+export const cells_most: u32 = 16384
+export const tiles_most: u32 = 8192
+
+export struct Tile {
+  picture: u16
+  flags: u8
+  least: i8
+  greatest: i8
+  heights: [i8; 25]   // Row after row.
+}
+
+export struct Map without == {
+  height: Singles.Single                    // What 256 steps of a height are.
+  origin: Frames.Point
+  least_x: Singles.Single
+  greatest_x: Singles.Single
+  least_z: Singles.Single
+  greatest_z: Singles.Single
+  wide: u32 in 0..=128
+  deep: u32 in 0..=128
+  water: i32                                // Up to this height a tile with water can be wet.
+  cells: [u16; cells_most]                  // The tile of each place in the lowest 13 bits, row after row.
+  tiles: [Tile; tiles_most]
+}
+
+/// What a look at the ground finds.
+export struct Hit without == {
+  at: Frames.Point
+  normal: Frames.Point
+  part: Singles.Single                      // How far along the way it lies,
+  far: Singles.Single                       // and how far that is.
+}
+
+// The tile that lies at this place of the map.
+positional fn tile_at(m: Map, x: i32, z: i32) -> u32 in 0..tiles_most {
+  let at = i64(z) * m.wide + x
+  let cell = m.cells[at] else { return 0 }
+  return min(cell & 0x1FFF, tiles_most - 1)
+}
+
+// A place along one side of the map: the tile, which of its four squares, and how far in that.
+struct Along without == { tile: i32 square: i32 in -3..=3 rest: Singles.Single }
+
+// Beyond an end the last two units come again.
+positional fn along(at: Singles.Single, least: Singles.Single, greatest: Singles.Single) -> Along {
+  var x = at.minus(least)
+  if x.less(zero) {
+    x = x.minus(Singles.whole(x.times(half).cut()).times(two)).plus(two)
+  } else if x.at_least(greatest) {
+    x = x.minus(Singles.whole(x.times(half).cut()).times(two))
+  }
+  x = x.times(two)
+  let whole = x.cut()
+  return Along(tile = whole / 4, square = whole % 4, rest = x.minus(Singles.whole(whole)))
+}
+
+positional fn is_inside(m: Map, x: i32, z: i32) -> bool {
+  return x >= 0 and x < i32(m.wide) and z >= 0 and z < i32(m.deep)
+}
+
+positional fn high(of: Tile, row: i32, column: i32) -> i32 in -128..=127 { return of.heights[row * 5 + column] else 0 }
+
+const up: Frames.Point = Frames.Point(x = zero, y = one, z = zero)
+
+/// The height of the ground at [x] and [z], and in [hit] what a look down finds there. Outside of the map it is 0.
+export positional fn height_at(m: Map, x: Singles.Single, z: Singles.Single, hit: &Hit) -> Singles.Single {
+  let a = along(x, m.least_x, m.greatest_x)
+  let b = along(z, m.least_z, m.greatest_z)
+  if not is_inside(m, a.tile, b.tile) {
+    hit.at = Frames.Point(x = x, y = zero, z = z)
+    hit.normal = up
+    return zero
+  }
+  let scale = m.height.times(step)
+  let t = tile_at(m, a.tile, b.tile)
+  let row = b.square
+  let column = a.square
+  var h = zero
+  var n = up
+  if a.rest.minus(b.rest).at_least(zero) {
+    let base = high(m.tiles[t], row, column + 1)
+    let dx = high(m.tiles[t], row, column) - base
+    let dz = high(m.tiles[t], row + 1, column + 1) - base
+    h = one.minus(a.rest).times(Singles.whole(dx)).plus(b.rest.times(Singles.whole(dz))).plus(Singles.whole(base))
+    n.x = Singles.whole(dx).times(scale)
+    n.z = Singles.whole(-dz).times(scale)
+  } else {
+    let base = high(m.tiles[t], row + 1, column)
+    let dx = high(m.tiles[t], row + 1, column + 1) - base
+    let dz = high(m.tiles[t], row, column) - base
+    h = a.rest.times(Singles.whole(dx)).plus(one.minus(b.rest).times(Singles.whole(dz))).plus(Singles.whole(base))
+    n.x = Singles.whole(-dx).times(scale)
+    n.z = Singles.whole(dz).times(scale)
+  }
+  h = h.times(scale).plus(m.origin.y)
+  hit.at = Frames.Point(x = x, y = h, z = z)
+  hit.normal = Frames.shared(n, n.x.times(n.x).plus(one).plus(n.z.times(n.z)).root())
+  return h
+}
+
+// The direction that stands on the ground where its height goes by [dx] and [dz] over two squares.
+positional fn slope(dx: i32, dz: i32, rise: Singles.Single) -> Frames.Point {
+  let x = Singles.whole(dx)
+  let z = Singles.whole(dz)
+  let long = x.times(x).plus(rise.times(rise)).plus(z.times(z)).root()
+  return Frames.Point(x = x.over(long), y = rise.over(long), z = z.over(long))
+}
+
+positional fn between(
+  a: Singles.Single,
+  b: Singles.Single,
+  p: Singles.Single,
+  c: Singles.Single,
+  q: Singles.Single,
+) -> Singles.Single {
+  return a.plus(b.minus(a).times(p)).plus(c.minus(a).times(q))
+}
+
+/// The same height, and a normal that goes over smoothly from one triangle to the next.
+export positional fn smooth_at(m: Map, x: Singles.Single, z: Singles.Single, hit: &Hit) -> Singles.Single {
+  let rise = steps.over(m.height)
+  let a = along(x, m.least_x, m.greatest_x)
+  let b = along(z, m.least_z, m.greatest_z)
+  if not is_inside(m, a.tile, b.tile) {
+    hit.at = Frames.Point(x = x, y = zero, z = z)
+    hit.normal = up
+    return zero
+  }
+  let t = tile_at(m, a.tile, b.tile)
+  let row = b.square
+  let column = a.square
+  // The square and those around it, from one before to one behind it both ways.
+  let h11 = high(m.tiles[t], row, column)
+  let h12 = high(m.tiles[t], row, column + 1)
+  let h21 = high(m.tiles[t], row + 1, column)
+  let h22 = high(m.tiles[t], row + 1, column + 1)
+  // At a side of the tile the game reads one row further into the neighbour than the shared one.
+  let before_x = if column == 0 and a.tile > 0 then tile_at(m, a.tile - 1, b.tile) else t
+  let behind_x = if column == 3 and a.tile < i32(m.wide) - 1 then tile_at(m, a.tile + 1, b.tile) else t
+  let before_z = if row == 0 and b.tile > 0 then tile_at(m, a.tile, b.tile - 1) else t
+  let behind_z = if row == 3 and b.tile < i32(m.deep) - 1 then tile_at(m, a.tile, b.tile + 1) else t
+  let left = if column == 0 then 2 else column - 1
+  let right = if column == 3 then 1 else column + 2
+  let top = if row == 0 then 2 else row - 1
+  let bottom = if row == 3 then 1 else row + 2
+  let h10 = high(m.tiles[before_x], row, left)
+  let h20 = high(m.tiles[before_x], row + 1, left)
+  let h13 = high(m.tiles[behind_x], row, right)
+  let h23 = high(m.tiles[behind_x], row + 1, right)
+  let h01 = high(m.tiles[before_z], top, column)
+  let h02 = high(m.tiles[before_z], top, column + 1)
+  let h31 = high(m.tiles[behind_z], bottom, column)
+  let h32 = high(m.tiles[behind_z], bottom, column + 1)
+
+  let n1 = slope(h10 - h12, h01 - h21, rise)
+  let n2 = slope(h21 - h23, h12 - h32, rise)
+  var h = zero
+  var n = up
+  if a.rest.minus(b.rest).at_least(zero) {
+    let w = one.minus(a.rest)
+    h = w.times(Singles.whole(h11 - h12)).plus(b.rest.times(Singles.whole(h22 - h12))).plus(Singles.whole(h12))
+    let n0 = slope(h11 - h13, h02 - h22, rise)
+    n = Frames.Point(
+      x = between(n0.x, n1.x, w, n2.x, b.rest),
+      y = between(n0.y, n1.y, w, n2.y, b.rest),
+      z = between(n0.z, n1.z, w, n2.z, b.rest),
+    )
+  } else {
+    let w = one.minus(b.rest)
+    h = a.rest.times(Singles.whole(h22 - h21)).plus(w.times(Singles.whole(h11 - h21))).plus(Singles.whole(h21))
+    let n0 = slope(h20 - h22, h11 - h31, rise)
+    n = Frames.Point(
+      x = between(n0.x, n2.x, a.rest, n1.x, w),
+      y = between(n0.y, n2.y, a.rest, n1.y, w),
+      z = between(n0.z, n2.z, a.rest, n1.z, w),
+    )
+  }
+  h = h.times(m.height.times(step)).plus(m.origin.y)
+  hit.at = Frames.Point(x = x, y = h, z = z)
+  hit.normal = Frames.scaled(n, one.over(Frames.length_of(n)))
+  return h
+}
+
+/// Whether the ground is wet there.
+export positional fn is_wet(m: Map, x: Singles.Single, z: Singles.Single) -> bool {
+  let a = along(x, m.least_x, m.greatest_x)
+  let b = along(z, m.least_z, m.greatest_z)
+  let t = tile_at(m, a.tile, b.tile)
+  return m.tiles[t].flags & 8 != 0 or (m.tiles[t].flags & 16 != 0 and high(m.tiles[t], b.square, a.square) >= m.water)
+}
+
+// The part of the way by [by] from [from] that lies above the ground of one tile, in squares and steps of a height.
+positional fn crossed(from: Frames.Point, by: Frames.Point, t: Tile) -> Singles.Single {
+  var p = from
+  if p.x.plus(by.x).less(a_little_below) { p.x = p.x.plus(four) }
+  if p.z.plus(by.z).less(a_little_below) { p.z = p.z.plus(four) }
+  var best = one
+  for row in 0i32..4 {
+    for column in 0i32..4 {
+      let h00 = high(t, row, column)
+      let h01 = high(t, row, column + 1)
+      let h10 = high(t, row + 1, column)
+      let h11 = high(t, row + 1, column + 1)
+      for side in 0..2 {
+        // Each triangle is a plane through one of its corners.
+        let is_far = side == 0
+        let nx = Singles.whole(if is_far then h10 - h11 else h00 - h01)
+        let nz = Singles.whole(if is_far then h01 - h11 else h00 - h10)
+        let base = Singles.whole(if is_far then h11 else h00)
+        let corner_x = if is_far then Singles.whole(column).plus(one) else Singles.whole(column)
+        let corner_z = if is_far then Singles.whole(row).plus(one) else Singles.whole(row)
+        let over = corner_x.minus(p.x).times(nx).plus(base.minus(p.y)).plus(corner_z.minus(p.z).times(nz))
+        let under = nx.times(by.x).plus(by.y).plus(nz.times(by.z))
+        if not (over.at_least(zero) and over.less(under)) { continue }
+        let part = over.over(under)
+        if not part.less(best) { continue }
+        if p.x.plus(by.x.times(part)).cut() == column and p.z.plus(by.z.times(part)).cut() == row { best = part }
+      }
+    }
+  }
+  return best
+}
+
+// How far it is to the next border of a tile, with the sign of the way.
+positional fn to_border(at: Singles.Single, by: Singles.Single) -> Singles.Single {
+  let whole = at.cut()
+  if at.less(zero) {
+    if by.less(zero) { return minus_one.minus(at.minus(Singles.whole(whole))) }
+    return one.minus(Singles.whole(whole)).minus(at)
+  }
+  let next = if by.less(zero) then Singles.whole(whole) else Singles.whole(wrap(whole + 1))
+  let far = next.minus(at)
+  return if far.same(zero) then minus_one else far
+}
+
+// A place in its tile, in squares.
+positional fn in_tile(at: Singles.Single) -> Singles.Single {
+  let from = if at.less(zero) then at.plus(one) else at
+  return from.minus(Singles.whole(at.cut())).times(four)
+}
+
+/// Whether the ground lies in the way from [from] by [by], and in [hit] where. It goes on tile by tile until the way is
+/// over.
+export positional fn is_between(m: Map, from: Frames.Point, by: Frames.Point, hit: &Hit) -> bool {
+  var x = from.x.minus(m.least_x).times(half)
+  if x.same(zero) { x = a_tenth }
+  var z = from.z.minus(m.least_z).times(half)
+  if z.same(zero) { z = a_tenth }
+  var dx = by.x.times(half)
+  var dz = by.z.times(half)
+  var dy = by.y.over(m.height).times(steps)
+  var y = from.y.minus(m.origin.y).over(m.height).times(steps)
+  let wide = Singles.whole(i32(m.wide))
+  let deep = Singles.whole(i32(m.deep))
+
+  // Outside of the map the way goes over the tiles at its border.
+  var is_out = false
+  var column: i32 = 0
+  if x.less(zero) {
+    is_out = true
+  } else if x.at_least(wide) {
+    is_out = true
+    column = i32(m.wide) - 1
+  } else {
+    column = x.cut()
+    if dx.less(zero) and x.minus(Singles.whole(column)).same(zero) { wrap(column -= 1) }
+  }
+  var row: i32 = 0
+  if z.at_least(deep) {
+    is_out = true
+    row = i32(m.deep) - 1
+  } else if z.less(zero) {
+    is_out = true
+  } else {
+    row = z.cut()
+    if dz.less(zero) and z.minus(Singles.whole(row)).same(zero) { wrap(row -= 1) }
+  }
+  let end_x = x.plus(dx)
+  let end_z = z.plus(dz)
+  if end_x.at_least(wide) or end_x.less(zero) or end_z.at_least(deep) or end_z.less(zero) { is_out = true }
+
+  var part = zero
+  while true bound 4096 else { return false } {
+    let step_x = to_border(x, dx)
+    let step_z = to_border(z, dz)
+    let tx = if dx.same(zero) then one else step_x.over(dx)
+    let tz = if dz.same(zero) then one else step_z.over(dz)
+    let t = tile_at(m, column, row)
+    let bottom = Singles.whole(m.tiles[t].least)
+    let is_last = tx.at_least(one) and tz.at_least(one)
+    if is_last and dx.same(zero) and dz.same(zero) { break }
+    let goes_x = tx.less(tz)
+    // What this tile has of the way.
+    let share = if is_last then one else if goes_x then tx else tz
+    let go = if is_last then Frames.Point(x = dx, y = dy, z = dz)
+        else if goes_x then Frames.Point(x = step_x, y = dy.times(share), z = dz.times(share))
+        else Frames.Point(x = dx.times(share), y = dy.times(share), z = step_z)
+    // A way that is below all of the tile comes from under the ground, and does not count.
+    if bottom.less(y) or bottom.less(y.plus(go.y)) {
+      let start = Frames.Point(x = in_tile(x), y = y, z = in_tile(z))
+      let found = crossed(start, Frames.Point(x = go.x.times(four), y = go.y, z = go.z.times(four)), m.tiles[t])
+      if is_last {
+        part = if found.at_least(one) then one else part.plus(found.minus(found.times(part)))
+      } else if found.less(one) {
+        part = part.plus(share.times(found).times(one.minus(part)))
+        break
+      }
+    } else if is_last {
+      part = one
+    }
+    if is_last { break }
+    part = part.plus(share.times(one.minus(part)))
+    x = x.plus(go.x)
+    z = z.plus(go.z)
+    dx = dx.minus(go.x)
+    dz = dz.minus(go.z)
+    y = y.plus(go.y)
+    dy = dy.minus(go.y)
+    if goes_x {
+      if not is_out or (x.cut() > 0 and x.cut() < i32(m.wide)) {
+        if dx.at_least(zero) { wrap(column += 1) } else { wrap(column -= 1) }
+      }
+    } else if not is_out or (z.cut() > 0 and z.cut() < i32(m.deep)) {
+      if dz.at_least(zero) { wrap(row += 1) } else { wrap(row -= 1) }
+    }
+  }
+  if not part.less(one) { return false }
+  let _ = height_at(m, from.x.plus(by.x.times(part)), from.z.plus(by.z.times(part)), &hit)
+  hit.part = part
+  hit.far = Frames.length_of(by).times(part)
+  return true
+}

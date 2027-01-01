@@ -1,0 +1,128 @@
+/// Rows in both directions, including walks which must carry a store into a later turn.
+// puckc ask OverlappingRows.down --code prints "vmovupd ymm"
+// puckc ask OverlappingRows.up --code prints "vmovupd ymm"
+// puckc ask OverlappingRows.down --code --isa upper prints "vmovdqu8 zmm"
+// puckc ask OverlappingRows.up --code --isa upper prints "vmovdqu8 zmm"
+// puckc ask OverlappingRows.pairs --code prints "vmovupd ymm"
+// puckc ask OverlappingRows.pairs --code --isa upper prints "vmovdqu64 zmm"
+// puckc ask OverlappingRows.repeat --code prints 1 time "cmp {..}, 31"
+// puckc ask OverlappingRows.repeat --code --isa upper prints 1 time "cmp {..}, 63"
+module OverlappingRows
+import Views
+
+/// The load leads the store by one, even in a block of 64 turns.
+export fn down(x: &[u8], n: u64) where n < length(x) {
+  for i in 0..n { x[i] = x[i + 1] }
+}
+
+/// The same, walking from the other end.
+export fn up(x: &[u8], n: u64) where n < length(x) {
+  for i in 0..n { x[n - i] = x[n - 1 - i] }
+}
+
+/// Two words that fit together in one lane.
+export struct Pair { a: u32 = 0 b: u32 = 0 }
+
+/// The whole pair moves as one element.
+export fn pairs(x: &[Pair], n: u64) where n < length(x) {
+  for i in 0..n { x[n - i] = x[n - 1 - i] }
+}
+
+/// Each turn writes the input of the turn [d] places ahead.
+export fn repeat(x: &[u8], n: u64, d: u64) where n <= length(x) and d <= length(x) - n {
+  for i in 0..n { x[i + d] = x[i] }
+}
+
+const widest: u32 = 64
+const longest: u32 = 2 * widest + 3
+const room: u32 = longest + widest + 1
+
+fn walk(to: &[T], from: [T], back: bool) where T in any where length(to) == length(from) {
+  let n = length(to)
+  if back {
+    for i in 0..n { to[n - 1 - i] = from[n - 1 - i] }
+  } else {
+    for i in 0..n { to[i] = from[i] }
+  }
+}
+
+// In the wrong direction each turn reads what the turn d places before it wrote.
+// Following these back to the first d turns gives the remainder, counted from that end.
+fn tried(was: [T; room], d: u32 in 1..=widest + 1, n: u32 in 0..=longest) -> bool where T in zeroed {
+  let row = stack([T; room])
+  for way in 0..4 {
+    let higher = way == 1 or way == 2
+    let back = way == 1 or way == 3
+    let to = if higher then d else 0
+    let from = if higher then 0 else d
+    Views.copy_items(to = &row, from = was)
+    walk(to = &row[to..to + n], from = row[from..from + n], back = back)
+    for j in 0..room {
+      var at = j
+      if j >= to and j < to + n {
+        let i = j - to
+        at = if way == 2 then i % d else if way == 3 then n + d - 1 - (n - 1 - i) % d else from + i
+      }
+      let want = was[at] else { return false }
+      if row[j] != want { return false }
+    }
+  }
+  return true
+}
+
+fn covers(was: [T; room]) -> bool where T in zeroed {
+  let width = size(T)
+  if width == 0 or width > 8 { return false }
+  for isa in 0..2 {
+    let lanes: u32 = (if isa == 0 then 32 else 64) / width
+    let distances: [u32 in 1..=widest + 1] = [1, 2, lanes - 1, lanes, lanes + 1]
+    let counts: [u32 in 0..=longest] = [0, 1, lanes - 1, lanes, 2 * lanes + 3]
+    for d in distances {
+      for n in counts {
+        if not tried(was = was, d = d, n = n) { return false }
+      }
+    }
+  }
+  return true
+}
+
+example {
+  let row = stack([u8; room])
+  for i in 0..room { row[i] = u8(i) }
+  covers(was = row)
+  down(x = &row, n = longest)
+  for i in 0..longest { row[i] == i + 1 }
+  up(x = &row, n = longest)
+  for i in 1..=longest { row[i] == i }
+  for d in 1..=widest + 1 {
+    for i in 0..room { row[i] = u8(i) }
+    repeat(x = &row, n = longest, d = d)
+    for i in 0..d + longest { row[i] == i % d }
+  }
+}
+
+example {
+  let row = stack([u16; room])
+  for i in 0..room { row[i] = u16(i) }
+  covers(was = row)
+}
+
+example {
+  let row = stack([u32; room])
+  for i in 0..room { row[i] = u32(i) }
+  covers(was = row)
+}
+
+example {
+  let row = stack([u64; room])
+  for i in 0..room { row[i] = u64(i) }
+  covers(was = row)
+}
+
+example {
+  let row = stack([Pair; room])
+  for i in 0..room { row[i] = Pair(a = u32(i), b = ~u32(i)) }
+  covers(was = row)
+  pairs(x = &row, n = longest)
+  for i in 0..longest { row[i + 1] == Pair(a = u32(i), b = ~u32(i)) }
+}

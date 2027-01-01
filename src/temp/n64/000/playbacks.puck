@@ -1,0 +1,168 @@
+/// Has the mixer do again what the original has asked of it, and compares each block with what the original has made of
+/// it. `asked` is the recording of the first, `said` what the voices got whose samples aren't in the cartridge, and
+/// `heard` the samples that came out.
+module Playbacks
+import Cartridges
+import Mixers
+import Texts
+input rom: [u8]
+input asked: [u8]
+input said: [u8]
+input heard: [u8]
+
+export state {
+  board: Mixers.Board
+  speech: [Mixers.Speech; Mixers.voices_most]
+  sound: Mixers.Sound
+  is_read: bool = false
+  is_over: bool = false
+  at: u32 = 0
+  said_at: u32 = 0
+  blocks: u32 = 0
+  played: u32 = 0
+  agreed: u32 = 0
+  was_right: [bool; 8]                        // Whether the last blocks agreed.
+  loudest: i32 = 0
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+positional fn word_at(b: [u8], n: u64) -> u32 {
+  let place = b[n * 4..][0..4] else { return 0 }
+  return load(u32, place)
+}
+
+const spoken_size: u32 = 1040
+const blocks_each: u32 = 64
+
+tick {
+  if not is_read {
+    is_read = true
+    Mixers.begin(&board, rom)
+  }
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  let words = length(asked) / 4
+  var done: u32 = 0
+  while at < words and done < blocks_each bound 65536 else { } {
+    let head = word_at(asked, at)
+    let kind = head >> 16
+    let long = head & 0xFFFF
+    let w = stack([u32; 9])
+    for i in 0..min(long, 9) { w[i] = word_at(asked, u64(at) + 1 + i) }
+    at = at + long + 1
+    let n = w[0] % Mixers.voices_most
+    match kind {
+      1 {
+        let form: Mixers.Form = if w[7] == 0 then .plain else .packed
+        Mixers.put(
+          &board,
+          n,
+          Mixers.Sample(
+            info = w[1],
+            address = w[2],
+            offset = w[3],
+            length = w[4],
+            loop = w[5],
+            loop_length = w[6],
+            form = form,
+          ),
+          w[8] != 0,
+        )
+      }
+      2 {
+        Mixers.set_shape(
+          &board,
+          n,
+          Mixers.Shape(rises = wrap(w[1]), falls = wrap(w[2]), stays = wrap(w[3]), fades = wrap(w[4])),
+        )
+      }
+      3 { Mixers.release(&board, n, w[1] != 0) }
+      4 { Mixers.start(&board, n) }
+      5 { Mixers.let_go(&board, n) }
+      6 { Mixers.set_pitch(&board, n, w[1]) }
+      7 { Mixers.set_volume(&board, n, w[1], w[2], w[3], w[4]) }
+      8 { Mixers.break_off(&board, n) }
+      9 { Mixers.end(&board, n) }
+      10 { Mixers.silence(&board, n) }
+      20 {
+        // What was said in this block, voice by voice.
+        var i: u32 = 0
+        while word_at(said, u64(said_at) * (spoken_size / 4)) == blocks
+            and u64(said_at) * spoken_size < length(said)
+            and i < Mixers.voices_most bound Mixers.voices_most else { } {
+          let from = said[u64(said_at) * spoken_size + 16..][0..1024] else { break }
+          for k in 0..512u32 { speech[i].samples[k] = load(i16, from[k * 2..][0..2]) }
+          said_at = said_at + 1
+          i = i + 1
+        }
+        Mixers.mix(&board, rom, speech[..], &sound)
+        let right = heard[u64(blocks) * 768..][0..768] else {
+          at = words
+          break
+        }
+        var wrong: u32 = 0
+        var first: u32 = 0
+        for k in 0..Mixers.block {
+          let l = load(i16, right[k * 4..][0..2])
+          let r = load(i16, right[k * 4 + 2..][0..2])
+          loudest = max(loudest, abs(i32(l)))
+          if l != sound.frames[k].x or r != sound.frames[k].y {
+            if wrong == 0 { first = k }
+            wrong = wrong + 1
+          }
+        }
+        if wrong == 0 {
+          agreed = sat(agreed + 1)
+        } else {
+          to.write_number(blocks)
+          to.write(" ")
+          to.write_number(wrong)
+          to.write(" differ from ")
+          to.write_number(first)
+          to.write(" on: ")
+          to.write_number(i32(sound.frames[first % Mixers.block].x))
+          to.write(" and ")
+          to.write_number(i32(load(i16, right[first % Mixers.block * 4..][0..2])))
+          for v in 0..Mixers.voices_most {
+            if board.voices[v].life == .silent { continue }
+            to.write(if board.voices[v].is_spoken then " s" else " v")
+            to.write_number(v)
+          }
+          to.write("\n")
+        }
+        was_right[blocks % 8] = wrong == 0
+        blocks = sat(blocks + 1)
+        done = done + 1
+      }
+      // It begins again, and what was put together and not played yet is gone.
+      21 {
+        Mixers.begin(&board, rom)
+        for k in played..max(blocks, played) { if was_right[k % 8] { agreed = sat(agreed - 1) } }
+        blocks = played
+      }
+      22 { played = sat(played + w[0]) }
+      else { }
+    }
+  }
+  if at >= words and not is_over {
+    is_over = true
+    to.write_number(agreed)
+    to.write(" of ")
+    to.write_number(blocks)
+    to.write(" blocks agree, the loudest sample is ")
+    to.write_number(loudest)
+    to.write("\n")
+  }
+  used = min(used + u32(min(to.used, 262144)), 262144)
+}
+
+world playbacks {
+  rate 60
+  data rom
+  data asked
+  data said
+  data heard
+  Playbacks(rom = rom, asked = asked, said = said, heard = heard)
+  export lines = Playbacks.lines
+  budget { cpu 4 MiB, gpu 1 MiB }
+}

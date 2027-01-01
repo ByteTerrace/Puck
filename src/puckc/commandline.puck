@@ -514,7 +514,7 @@ export const opt_program: CommandLines.Option = CommandLines.Option(
   name = "--program",
   value = "<name>",
   kind = .text,
-  says = "Check the files of this program of the checkout, beside the paths: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
+  says = "Take the files of this program of the checkout beside the paths. check checks them too, mutate only reads them: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
 )
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
@@ -574,6 +574,10 @@ export const opt_serve: CommandLines.Option = CommandLines.Option(
 export const opt_serve_existing: CommandLines.Option = CommandLines.Option(
   name = "--serve-existing",
   says = "Serve existing output without rebuilding.",
+)
+export const opt_compiler_sources: CommandLines.Option = CommandLines.Option(
+  name = "--compiler-sources",
+  says = "Put the compiler's sources in the page, so that the command `page` typed into it can build it again.",
 )
 export const opt_port: CommandLines.Option = CommandLines.Option(
   name = "--port",
@@ -1084,7 +1088,10 @@ export positional fn with_command(
       operands = "[<folder>...]",
       summary = "Build a browser page with worlds and a compiler.",
       details = "Includes the checkout worlds and any extra folders. Defaults to out/page. Serving binds 127.0.0.1. A port implies serving.",
-      options = [opt_out, opt_serve, opt_serve_existing, opt_port, opt_network],
+      options = [opt_out, opt_compiler_sources, opt_serve, opt_serve_existing, opt_port, opt_network],
+      rules = [
+        CommandLines.Rule(option = opt_compiler_sources.name, other = opt_serve_existing.name, relation = .excludes)
+      ],
       notes = [noted(opt_network, "Requires --serve, --serve-existing or --port.")],
     ))
     return does(command = command, shared = shared)
@@ -1230,7 +1237,7 @@ export positional fn with_command(
       summary = "Find mutations that examples, properties and identities miss.",
       details = "Tests one mutation at a time in memory. Exits with 1 if an input distinguishes a surviving mutant from the original.",
       least = 1,
-      options = [opt_only, opt_all],
+      options = [opt_program, opt_only, opt_all],
     ))
     return does(command = command, shared = shared)
   }
@@ -1798,6 +1805,7 @@ example {
   not accepts("check", ["--root", "a", "--links"])
   accepts("compose", ["a"])
   accepts("page", ["--serve-existing", "--port", "8080"])
+  accepts("page", ["--compiler-sources", "--serve"])
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
   accepts("link", ["a", "--platform", "uefi", "--arch", "arm64"])
   not accepts("link", ["a", "--platform", "linux", "--arch", "arm64"])
@@ -1949,6 +1957,7 @@ example {
   not accepts("why", ["a", "--compare-seed", "abc", "--compare-path", "b"])
   not accepts("check", ["a", "--cores", "0"])
   not accepts("page", ["a", "--serve-existing"])
+  not accepts("page", ["--compiler-sources", "--serve-existing"])
   not accepts("worktree", ["remove", "a"])
   not accepts("cache", ["--remove"])
   not accepts("ask", ["A", "--isa", "upper"])

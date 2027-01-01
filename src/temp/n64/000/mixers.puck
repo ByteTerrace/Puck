@@ -1,0 +1,505 @@
+/// The sound hardware of the game, as its library has it: 32 voices that each play one sample, faster or slower, louder
+/// or softer, and a mixer that puts 192 samples of each together at a time. The original has this in `hw_init.c` and
+/// `hw_pitch.c`, and the mixing itself in a program for the console's signal processor.
+///
+/// A sample lies in the cartridge, packed in 4 bits for each of its values, or it is speech, which somebody else hands
+/// over. The library has an echo too, which the menus ask for. But the game never gives it any room, so it stays silent
+/// and isn't here.
+module Mixers
+import Cartridges
+import Singles
+
+export const voices_most: u32 = 32
+/// So many samples for each ear are put together at a time.
+export const block: u32 = 192
+/// How many samples in a second the console makes of the 22,047 that the game wants.
+export const rate: u32 = 22047
+// So much of a sample is unpacked at a time.
+const window: u32 = 512
+const zero = Singles.zero
+const one = Singles.one
+const full: Singles.Single = Singles.of("65536")
+const highest: Singles.Single = Singles.of("32767")
+const soft: Singles.Single = Singles.of("0.7079")
+
+/// How a sample is packed.
+export enum Form: u8 { plain = 0 packed = 3 }
+/// What is known of a sample: where it lies, how long it is, and which part of it comes again and again.
+export struct Sample without == {
+  info: u32 = 0
+  address: u32 = 0
+  offset: u32 = 0
+  length: u32 = 0
+  loop: u32 = 0
+  loop_length: u32 = 0
+  form: Form = .packed
+}
+/// How the loudness of a voice comes and goes: until it is at its full, from there to [stays], and at the end, in units
+/// of 1/1000 of a second.
+export struct Shape { rises: u16 falls: u16 stays: u16 fades: u16 }
+
+export enum Phase: u8 { rising = 0 falling = 1 staying = 2 fading = 3 }
+/// Whether a voice plays: not at all, from this block on, or since an earlier one.
+export enum Life: u8 { silent = 0 begins = 1 goes_on = 2 }
+export struct Voice without == {
+  life: Life = .silent
+  is_held: bool = false
+  is_spoken: bool = false                     // The sample isn't in the cartridge.
+  form: Form = .packed
+  pitch: u16 = 0                              // 4096 for as fast as it was recorded.
+  at: u64 = 0                                 // Where it is, in 4096th parts of a sample.
+  was_at: u32 = 0
+  is_at: u32 = 0
+  address: u32 = 0
+  length: u32 = 0
+  loop: u32 = 0
+  loop_length: u32 = 0
+  loop_mode: u32 = 0
+  rises: u16 = 0
+  falls: u16 = 0
+  stays: Singles.Single
+  fades: u16 = 0
+  phase: Phase = .rising
+  phase_time: u16 = 0
+  phase_at: u32 = 0
+  level: Singles.Single
+  goal: Singles.Single
+  from: Singles.Single
+  loud: [i16; 4]                              // For the left, the right, behind and the echo: what it had,
+  wanted: [i16; 4]                            // and what it is to have, without its shape.
+  channel: u32 in 0..32 = 0
+  is_broken: bool = false
+}
+
+export struct Board without == {
+  voices: [Voice; voices_most]
+  rest: [i32; 4]                              // What broken voices leave behind, so that nothing clicks. It gets less.
+  last: [[i16; 4]; voices_most]               // The last sample of each voice in a block.
+  behind: [i16; block]                        // What comes from behind, one block late.
+  // The game's own tables: how loud a step is, how loud one side is, and how a sample between two others comes out.
+  steps: [Singles.Single; 130]
+  sides: [Singles.Single; 4]
+  between: [[i16; 4]; 64]
+}
+/// What comes out: a sample for the left and the right.
+export struct Sound { frames: [i16x2; block] }
+
+const steps_at: u32 = 0x80095450
+const sides_at: u32 = 0x80095654
+const between_at: u32 = 0x80095EC8
+
+/// Reads the tables, and leaves all voices silent.
+export positional fn begin(b: &Board, rom: [u8]) {
+  for i in 0..voices_most { b.voices[i] = Voice() }
+  for i in 0..4 { b.rest[i] = 0 }
+  for i in 0..voices_most { for k in 0..4 { b.last[i][k] = 0 } }
+  for i in 0..block { b.behind[i] = 0 }
+  for i in 0..130 { b.steps[i] = Cartridges.single_at(rom, Cartridges.table_at(steps_at + i * 4)) }
+  for i in 0..4 { b.sides[i] = Cartridges.single_at(rom, Cartridges.table_at(sides_at + i * 4)) }
+  for i in 0..64 {
+    for k in 0..4 {
+      b.between[i][k] = i16(Cartridges.signed_half_at(rom, Cartridges.table_at(between_at + i * 8 + k * 2)))
+    }
+  }
+}
+
+// ---- What voices are told
+
+/// Has the voice play a sample from now on. [is_plain] takes the shape that it had out.
+export positional fn put(b: &Board, n: u32 in 0..voices_most, s: Sample, is_plain: bool) {
+  let v = &b.voices[n]
+  v.life = .silent
+  v.pitch = 0x1000
+  v.is_held = true
+  for i in 0..4 {
+    v.loud[i] = 0
+    v.wanted[i] = 0
+  }
+  if is_plain { set_shape(&b, n, Shape(rises = 0, falls = 0, stays = 0x1000, fades = 20)) }
+  v.address = s.address
+  v.at = u64(s.offset) << 12
+  v.is_at = s.offset
+  v.was_at = s.offset
+  v.length = s.length
+  v.loop = s.loop
+  v.loop_length = s.loop_length
+  v.form = s.form
+  let left: u32 = wrap(s.length - wrap(s.loop + s.loop_length))
+  v.loop_mode = if s.loop_length == 0 or left < 10 then 0 else left
+  v.is_spoken = s.address & 0xF0000000 != 0xB0000000
+}
+export positional fn set_shape(b: &Board, n: u32 in 0..voices_most, s: Shape) {
+  let v = &b.voices[n]
+  v.rises = s.rises
+  v.falls = s.falls
+  v.stays = Singles.packed(0, -12, s.stays)
+  v.fades = s.fades
+}
+export positional fn start(b: &Board, n: u32 in 0..voices_most) {
+  let v = &b.voices[n]
+  v.phase = .rising
+  v.phase_at = 0
+  v.from = zero
+  v.level = zero
+  v.goal = one
+  v.life = .begins
+  v.phase_time = v.rises
+}
+positional fn fade(v: &Voice) {
+  v.phase = .fading
+  v.goal = zero
+  v.phase_at = 0
+  v.from = v.level
+  v.phase_time = v.fades
+}
+/// Has the voice fade soon once it is let go of, or right now.
+export positional fn release(b: &Board, n: u32 in 0..voices_most, is_now: bool) {
+  let v = &b.voices[n]
+  v.fades = 20
+  if is_now { fade(&v) }
+}
+export positional fn let_go(b: &Board, n: u32 in 0..voices_most) { b.voices[n].is_held = false }
+export positional fn set_pitch(b: &Board, n: u32 in 0..voices_most, pitch: u32) {
+  b.voices[n].pitch = u16(min(pitch, 0x2000))
+}
+/// Ends the voice at once. What it had for the last sample goes down slowly.
+export positional fn break_off(b: &Board, n: u32 in 0..voices_most) {
+  if b.voices[n].life == .silent { return }
+  b.voices[n].life = .silent
+  b.voices[n].is_broken = true
+}
+export positional fn end(b: &Board, n: u32 in 0..voices_most) {
+  let v = &b.voices[n]
+  if v.life == .silent { return }
+  v.fades = 20
+  if v.is_held { v.is_held = false } else { fade(&v) }
+}
+export positional fn is_playing(b: Board, n: u32 in 0..voices_most) -> bool { return b.voices[n].life != .silent }
+export positional fn silence(b: &Board, n: u32 in 0..voices_most) { b.voices[n].life = .silent }
+/// Where the voice was before the last blocks.
+export positional fn place_of(b: Board, n: u32 in 0..voices_most) -> u32 { return b.voices[n].was_at }
+
+// What a table has a part of the way between two of its places. [cut] bits of [at] are that part.
+positional fn looked_up(table: [Singles.Single], at: u32, cut: u32 in 1..32) -> Singles.Single {
+  let n = at >> cut
+  let t = Singles.packed(0, 0, at & ((1 << cut) - 1)).times(Singles.packed(0, -i32(cut), 1))
+  let a = table[n] else zero
+  let b = table[wrap(n + 1)] else zero
+  return one.minus(t).times(a).plus(t.times(b))
+}
+// How much is left for the other side. The original is off by a little at the very end.
+positional fn other(side: u32) -> u32 {
+  let rest: u32 = wrap(0x800000 - side)
+  return if rest > 0x7FFFFF then 0x7F0000 else rest
+}
+positional fn half_of(x: Singles.Single) -> i16 { return wrap(x.cut()) }
+
+/// Sets how loud a voice is and where it is heard, each in 65536th parts: [side] is 0 for left and 127 for right, and
+/// 128 for a sound from everywhere. [back] is 127 for all from behind, and [echo] how much of it echoes.
+export positional fn set_volume(b: &Board, n: u32 in 0..voices_most, loud: u32, side: u32, back: u32, echo: u32) {
+  let v = &b.voices[n]
+  var all = looked_up(b.steps[..], min(loud, 0x7F0000), 16)
+  v.wanted[2] = half_of(all.times(looked_up(b.sides[..], back, 22)).times(soft).times(highest))
+  all = all.times(looked_up(b.sides[..], other(back), 22))
+  if side == 0x800000 {
+    v.wanted[1] = half_of(all.times(soft).times(highest))
+    v.wanted[0] = half_of(all.times(soft.negated()).times(highest))
+  } else {
+    v.wanted[1] = half_of(all.times(looked_up(b.sides[..], side, 22)).times(highest))
+    v.wanted[0] = half_of(all.times(looked_up(b.sides[..], other(side), 22)).times(highest))
+  }
+  v.wanted[3] = half_of(looked_up(b.steps[..], min(echo, 0x7F0000), 16).times(soft).times(highest))
+}
+
+// ---- One block
+
+// Goes on with the shape of a voice. False once it has faded away.
+positional fn shape(v: &Voice) -> bool {
+  let step: u32 = (block * 32000 / rate) << 11
+  if not v.is_held and v.phase != .fading {
+    fade(&v)
+  } else if (v.phase_at >> 16) >= v.phase_time {
+    match v.phase {
+      rising {
+        v.phase = .falling
+        v.phase_at = 0
+        v.from = one
+        v.goal = v.stays
+        v.phase_time = v.falls
+      }
+      falling {
+        v.phase = .staying
+        v.from = v.stays
+        v.goal = v.stays
+        v.level = v.stays
+        return true
+      }
+      fading {
+        v.level = zero
+        return false
+      }
+      staying { }
+    }
+  }
+  let t = if v.phase_time == 0 then one
+      else Singles.packed(0, 0, v.phase_at).over(Singles.whole(v.phase_time).times(full))
+  v.level = v.goal.minus(v.from).times(t).plus(v.from)
+  v.phase_at = wrap(v.phase_at + step)
+  return true
+}
+
+positional fn go_on(v: &Voice) {
+  var by = u64(v.pitch) * block
+  let end = u64(wrap(v.loop + v.loop_length))
+  if v.loop_length != 0 and (v.is_held or v.loop_mode == 0) and end >= v.at >> 12 {
+    if wrap(v.at + by) < end << 12 {
+      v.at = wrap(v.at + by)
+      return
+    }
+    by = wrap(by - wrap((end << 12) - v.at))
+    v.at = wrap((u64(v.loop) << 12) + by % max(u64(v.loop_length) << 12, 1))
+    return
+  }
+  v.at = wrap(v.at + by)
+  if v.at >= u64(v.length) << 12 { v.at = u64(wrap(v.length - 1)) << 12 }
+}
+
+positional fn held(x: i32) -> i32 in -32768..=32767 { return clamp(x, -32768, 32767) }
+
+/// Unpacks 32 values of a sample, the [n]th 32 of it, to where [to] begins.
+export positional fn unpack(rom: [u8], address: u32, n: u32, to: &[i16; 32]) {
+  // Two times 32 of them have the first two values of each in front, and then their halves of bytes.
+  let base: u32 = wrap(address + 0x100 + n / 2 * 40)
+  let odd = n % 2
+  let first = wrap(base + odd * 4)
+  let from = rom[wrap(base + 8 + odd * 16)..][0..16] else { return }
+  let rough = stack([i32; 32])
+  let cut = u32(from[0]) & 15
+  for i in 1..16u32 {
+    let byte = u32(from[i])
+    let a: i16 = wrap(i32((byte & 0xF0) << 8))
+    let b: i16 = wrap(i32((byte & 0x0F) << 12))
+    rough[i * 2] = i32(a >> cut)
+    rough[i * 2 + 1] = i32(b >> cut)
+  }
+  // Which of the 8 ways of guessing a value from the two before it.
+  let book = stack([[i32; 8]; 2])
+  let shelf: u32 = wrap(address + (u32(from[0]) & 0x70) * 2)
+  for i in 0..8u32 {
+    book[0][i] = Cartridges.signed_half_at(rom, wrap(shelf + i * 2))
+    book[1][i] = Cartridges.signed_half_at(rom, wrap(shelf + 16 + i * 2))
+  }
+  to[0] = i16(Cartridges.signed_half_at(rom, first))
+  to[1] = i16(Cartridges.signed_half_at(rom, wrap(first + 2)))
+  var at: u32 in 0..=32 = 2
+  while at < 32 bound 4 {
+    let before = i32(to[at - 2])
+    let last = i32(to[at - 1])
+    let count = if at == 2 then 6u32 else 8
+    for i in 0..count {
+      let own = rough[at + i] else 0
+      var all: i32 = wrap(own << 11)
+      all = wrap(all + wrap(book[0][i] * before) + wrap(book[1][i] * last))
+      for k in 0..i { all = wrap(all + wrap(book[1][i - 1 - k] * (rough[at + k] else 0))) }
+      if let place = &to[at + i] { place = i16(held(all >> 11)) }
+    }
+    at = min(at + count, 32)
+  }
+}
+
+/// Speech that a voice says, whose [window] comes from outside.
+export struct Speech { samples: [i16; window] }
+
+// How many times 32 values a part of a packed sample takes.
+positional fn pieces_of(from: u32, count: u32) -> u32 in 0..=16 {
+  return min((wrap(count + (from & 31) + 31)) >> 5, window / 32)
+}
+// Unpacks them to the window from [first] on.
+positional fn fill(
+  rom: [u8],
+  v: Voice,
+  from: u32,
+  pieces: u32 in 0..=16,
+  first: u32 in 0..=window,
+  to: &[i16; window],
+) {
+  let own = stack([i16; 32])
+  for i in 0..pieces {
+    unpack(rom, v.address & 0xFFFFFFF, wrap((from >> 5) + i), &own)
+    for k in 0..32u32 { if let place = &to[first + i * 32 + k] { place = own[k] } }
+  }
+}
+
+// Which part of its sample a voice needs for a block, and where it goes on when that is over.
+struct Reach {
+  first: u32
+  count: u32
+  again: u32?                                 // So many samples from the loop on come behind the first part.
+  skips: u32
+  back: u32?                                  // Where the sample goes on, from the beginning of the first part.
+  is_last: bool
+}
+positional fn reach_of(v: Voice) -> Reach {
+  let need = ((u32(v.pitch) * block + 0xFFF) >> 12) + 6
+  let at: u32 = wrap(v.at >> 12)
+  let end: u32 = wrap(v.loop + v.loop_length)
+  var to = Reach(first = at, count = need - 6, again = none, skips = 0, back = none, is_last = false)
+  if v.loop_length != 0 and (v.is_held or v.loop_mode == 0) and at <= end {
+    if at + u64(need) <= end { return to }
+    if at <= v.loop {
+      to.count = wrap(wrap(v.loop - at) + v.loop_length)
+      to.back = wrap(v.loop - at)
+      return to
+    }
+    let left_of: u32 = wrap(end - at)
+    let more: u32 = wrap(need - left_of)
+    to.back = 0
+    if v.loop_length < more or more >= wrap(at - v.loop) {
+      to.skips = wrap(at - v.loop)
+      to.first = v.loop
+      to.count = v.loop_length
+    } else {
+      to.count = left_of
+      // Where the second part would be just those that come after a sample, the original forgets it. So the voice begins
+      // again where this block does.
+      if more != 6 { to.again = more }
+    }
+  } else if at + u64(need) >= v.length {
+    to.count = wrap(wrap(v.length - at) + 32)
+    to.is_last = true
+  }
+  return to
+}
+// How much of the window a part takes that isn't packed.
+positional fn plain_of(first: u32, count: u32) -> u32 in 0..=window {
+  return min(wrap(count + 6 + (first & 3) + 3) & ~3u32, window)
+}
+
+/// Fills the window of a voice that plays from a ring, whose first [size] samples go round.
+export positional fn read_ring(b: Board, n: u32 in 0..voices_most, ring: [i16], size: u32, to: &Speech) {
+  read_from(b.voices[n], ring, size, &to)
+}
+positional fn read_from(v: Voice, ring: [i16], size: u32, to: &Speech) {
+  let reach = reach_of(v)
+  let long = plain_of(reach.first, reach.count)
+  let from = reach.first & ~3u32
+  for k in 0..window { to.samples[k] = 0 }
+  for k in 0..long { to.samples[window - long + k] = around(ring, size, wrap(from + k)) }
+  if let more = reach.again {
+    let begins = v.loop & ~3u32
+    for k in 0..min(plain_of(v.loop, wrap(more - 6)), window - long) {
+      to.samples[k] = around(ring, size, wrap(begins + k))
+    }
+  }
+}
+positional fn around(ring: [i16], size: u32, n: u32) -> i16 {
+  return ring[if n >= size then wrap(n - size) else n] else 0
+}
+
+/// To be called before blocks are put together: [place_of] is one call behind.
+export positional fn note_places(b: &Board) {
+  for i in 0..voices_most {
+    let v = &b.voices[i]
+    if v.life == .silent { continue }
+    v.was_at = v.is_at
+    v.is_at = wrap(v.at >> 12)
+  }
+}
+
+/// Puts the next block together. [speech] has what the voices say whose sample isn't in the cartridge, by the order of
+/// those that play.
+export positional fn mix(b: &Board, rom: [u8], speech: [Speech], to: &Sound) {
+  let left = stack([[i32; block]; 4])
+  let samples = stack([i16; window])
+  var broken: u32 = 0
+  for i in 0..voices_most {
+    let v = &b.voices[i]
+    if not v.is_broken { continue }
+    v.is_broken = false
+    broken = broken | (1u32 << v.channel)
+  }
+  for i in 0..voices_most {
+    if (broken >> i) & 1 == 0 { continue }
+    for k in 0..4 { b.rest[k] = wrap(b.rest[k] + b.last[i][k]) }
+  }
+  for k in 0..4 {
+    b.rest[k] = i32(i64(b.rest[k]) * 0xF850 / 65536)
+    for i in 0..block { left[k][i] = held(b.rest[k]) }
+  }
+  var channel: u32 = 0
+  var spoken: u32 = 0
+  for i in 0..voices_most {
+    let v = &b.voices[i]
+    if v.life == .silent { continue }
+    v.channel = min(channel, voices_most - 1)
+
+    let reach = reach_of(v)
+    let first = reach.first
+    let count = reach.count
+    let skips = reach.skips
+    let is_last = reach.is_last
+    let skip = if v.form == .packed then first & 31 else first & 3
+    var begins: u32 in 0..=window = 0
+    if v.is_spoken {
+      for k in 0..window { samples[k] = speech[spoken].samples[k] else 0 }
+      spoken = min(spoken + 1, voices_most)
+      begins = window - plain_of(first, count)
+    } else {
+      for k in 0..window { samples[k] = 0 }
+      let pieces = pieces_of(first, wrap(count + 6))
+      begins = window - pieces * 32
+      fill(rom, v, first, pieces, begins, &samples)
+      // The second part comes to the front of the window.
+      if let more = reach.again { fill(rom, v, v.loop, min(pieces_of(v.loop, more), begins / 32), 0, &samples) }
+    }
+    let ends = if reach.again == none and reach.back == none and not is_last then 0x7FFFFFFF
+        else begins + ((skip + count) & 0xFFFF)
+    var goes_to = begins
+    if is_last { goes_to = begins + ((skip + count - 32) & 0x7FFF) }
+    if let more = reach.back { goes_to = begins + ((skip + more) & 0x7FFF) }
+    if reach.again != none { goes_to = if v.form == .packed then v.loop & 31 else v.loop & 3 }
+
+    let goes_on = shape(&v)
+    let loud = stack([i32; 4])
+    let by = stack([i32; 4])
+    for k in 0..4 {
+      let was = v.loud[k]
+      let now: i16 = wrap(Singles.whole(v.wanted[k]).times(v.level).cut())
+      v.loud[k] = now
+      if v.life == .begins {
+        loud[k] = i32(now) << 16
+        by[k] = 0
+      } else {
+        loud[k] = i32(was) << 16
+        by[k] = i32(wrap((i32(now) << 16) - loud[k])) / 192
+      }
+    }
+    var place: u32 = wrap(begins + skip + skips)
+    var part: u32 = wrap((v.at & 0xFFF) << 4)
+    for k in 0..block {
+      let ways = (part & 0xFC00) >> 10
+      place = wrap(place + (part >> 16))
+      part = (part & 0xFFFF) + (u32(v.pitch) << 4)
+      if i64(place) >= ends { place = wrap(goes_to + (place - u32(min(ends, 0x7FFFFFFF)))) }
+      var all: i32 = 0
+      for w in 0..4u32 {
+        let one_of = i32(samples[wrap(place + w)] else 0)
+        all = held(all + ((one_of * i32(b.between[ways & 63][w])) >> 15))
+      }
+      for w in 0..4u32 {
+        let own = (all * (loud[w] >> 16)) >> 15
+        left[w][k] = held(wrap(left[w][k] + own))
+        if k == block - 1 { b.last[v.channel][w] = i16(held(own)) }
+        loud[w] = wrap(loud[w] + by[w])
+      }
+    }
+    channel = min(channel + 1, voices_most)
+    go_on(&v)
+    v.life = if goes_on and not is_last then .goes_on else .silent
+  }
+  for i in 0..block {
+    let from = i32(b.behind[i])
+    to.frames[i] = (i16(held(wrap(left[0][i] + from))), i16(held(wrap(left[1][i] - from))))
+    b.behind[i] = i16(held(left[2][i]))
+  }
+}

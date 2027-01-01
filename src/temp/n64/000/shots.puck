@@ -1,0 +1,625 @@
+/// What the guns and the second weapons fire: lasers, bombs and missiles, from where they begin to where they end. A
+/// tick has two halves. The first one finds what a shot meets, and whoever that is says whether it stops the shot. The
+/// second one lets it go on or end.
+module Shots
+import Frames
+import Grounds
+import Guns
+import Hulls
+import Poses
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n2_5: Singles.Single = Singles.of("2.5")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n5: Singles.Single = Singles.of("5")
+const less0_17364810407161713: Singles.Single = Singles.of("-0.17364810407161713")
+const n65535: Singles.Single = Singles.of("65535")
+const n12: Singles.Single = Singles.of("12")
+const n4: Singles.Single = Singles.of("4")
+const n2: Singles.Single = Singles.of("2")
+const n0_000001: Singles.Single = Singles.of("0.000001")
+const n15: Singles.Single = Singles.of("15")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n0_34: Singles.Single = Singles.of("0.34")
+const n0_67: Singles.Single = Singles.of("0.67")
+const n100: Singles.Single = Singles.of("100")
+const n35: Singles.Single = Singles.of("35")
+const n6_25: Singles.Single = Singles.of("6.25")
+const n60: Singles.Single = Singles.of("60")
+
+const zero = Singles.zero
+const one = Singles.one
+const thirty: Singles.Single = Singles.of("30")
+const quarter: Singles.Single = Singles.of("0.25")
+const tenth: Singles.Single = Singles.of("0.1")
+const near_zero: Singles.Single = Singles.of("0.00001")
+const to_radians: Singles.Single = Singles.of("0.01745329238474369")
+const down: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.one, z = Singles.zero)
+
+/// Who fired, or what is hit, if that is no one.
+export const no_one: u16 = Guns.no_one
+
+export enum Kind: u8 {
+  laser = 0
+  homing = 1
+  green = 2
+  walker = 3
+  tie = 4
+  heavy = 5
+  trooper = 6
+  nothing = 7                               // A harm that no shot does.
+  bomb = 8
+  dropped = 9
+  missile = 10
+  chaser = 11                               // A missile of the enemy, which can be shot.
+  ion = 12
+  torpedo = 13
+  cluster = 14
+}
+export positional fn is_bomb(k: Kind) -> bool { return k == .bomb or k == .dropped }
+export positional fn is_missile(k: Kind) -> bool {
+  return match k { missile, chaser, torpedo, cluster { true } else { false } }
+}
+// The lasers that can turn after something.
+positional fn turns(k: Kind) -> bool { return k == .homing or k == .tie or k == .heavy }
+
+export flags State: u8 {
+  none = 0
+  flies = 0x1
+  homes = 0x2                               // It goes after its target,
+  has_target = 0x4                          // or will after a while.
+  burnt = 0x8                               // A missile without fuel, which only falls.
+  shuns_ground = 0x10
+  splits = 0x20                             // Into seven others when its fuel is gone,
+  passes_target = 0x40                      // which then go after what is ahead of it.
+  ghost = 0x80                              // A laser that goes through the ground.
+}
+
+/// What came of a tick.
+export flags Did: u8 {
+  none = 0
+  meets = 0x1                               // Something, which is asked whether it stops this.
+  ends = 0x2
+  bursts = 0x4                              // It blows up at [Shot.where],
+  lands = 0x8                               // or meets the ground there,
+  is_wet = 0x10                             // or water.
+  splits = 0x20
+}
+
+export struct Shot without == {
+  kind: Kind = .laser
+  state: State = .none
+  did: Did = .none
+  goes_off: bool = false                            // A laser that ends as if it met the ground, instead of getting shorter.
+  is_lit: bool = false                           // It shines on the ground.
+  id: u16 = no_one
+  owner: u16 = no_one
+  harm: u16 = 0
+  turn: u8                                  // A laser looks ahead only every third tick, and this says in which one.
+  on: Poses.Pose
+  way: Frames.Point                         // How far it goes in a second.
+  size: Frames.Point
+  tails: [Frames.Point; 2]                  // What follows a bomb.
+  age: Singles.Single
+  life: Singles.Single                      // For a missile how long its fuel lasts.
+  speed: Singles.Single
+  wide: Singles.Single                      // How far a bomb does harm.
+  first_way: Frames.Point                   // Where a laser went when it got its target, and how far it can turn away
+  least: Singles.Single                     // from there, as a cosine.
+  turn_rate: Singles.Single
+  gain: Singles.Single                      // How fast a missile gets faster, or falls.
+  most: Singles.Single                      // The highest speed of a missile.
+  waits: Singles.Single                     // How long it flies straight ahead first.
+  pause: Singles.Single                     // From one turn to the next.
+  left: Singles.Single
+  met: u16 = no_one                         // What it has met, and where.
+  where: Frames.Point
+  normal: Frames.Point                      // The way out of what it has met,
+  room: Singles.Single                      // and how much space that takes.
+}
+
+/// What a shot begins with.
+export struct Order without == {
+  kind: Kind = .laser
+  id: u16 = no_one
+  owner: u16 = no_one
+  is_own: bool                              // The player's, which goes on for a little longer.
+  is_lit: bool
+  on: Poses.Pose
+  way: Frames.Point                         // How the craft that drops a bomb moves.
+  speed: Singles.Single
+  size: Frames.Point = Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one)
+  harm: u16                                 // What this kind does at the level of difficulty,
+  strength: Singles.Single = Singles.one    // and how much of it.
+  ball: Singles.Single                      // The square of how large its model is.
+  turn: u32                                 // How many lasers there were before.
+}
+
+export positional fn begin(s: &Shot, o: Order) {
+  s = Shot(kind = o.kind, id = o.id, owner = o.owner, on = o.on, state = .flies, turn = u8(o.turn % 3))
+  s.harm = short(Singles.whole(i32(o.harm)).times(o.strength))
+  if is_bomb(o.kind) {
+    s.size = Frames.Point(x = tenth, y = tenth, z = tenth)
+    s.wide = n2_5
+    s.way = o.way
+    s.on.at = o.on.at.sum(o.way.shared(thirty))
+    s.tails[0] = s.on.at
+    s.tails[1] = s.on.at
+    return
+  }
+  let has_size = not is_missile(o.kind) or o.kind == .cluster
+  s.size = if has_size then o.size.scaled(quarter) else Frames.Point(x = quarter, y = quarter, z = quarter)
+  s.way = o.on.ahead.scaled(o.speed)
+  let reach = o.ball.root().times(s.size.z)
+  s.on.at = Frames.reached(o.on.at, reach, o.on.ahead).sum(s.way.shared(thirty))
+  if is_missile(o.kind) {
+    let splits = o.kind == .cluster
+    s.speed = s.way.length_of()
+    s.waits = n0_2
+    s.state = if splits then .flies | .shuns_ground | .splits else .flies | .shuns_ground
+    s.life = Singles.of(if splits then "0.2" else "3")
+    s.turn_rate = n5
+    s.most = n5
+    s.is_lit = true
+    return
+  }
+  s.speed = o.speed
+  s.life = Singles.of(if o.is_own then "1.875" else "1.5")
+  // One of the enemy that goes up steeply does not shine.
+  s.is_lit = o.is_lit and (o.is_own or not o.on.ahead.y.at_most(less0_17364810407161713))
+}
+
+positional fn short(x: Singles.Single) -> u16 { return u16(x.cut() & 0xFFFF) }
+
+/// Makes a shot do more or less harm.
+export positional fn strengthen(s: &Shot, by: Singles.Single) {
+  let more = Singles.whole(i32(s.harm)).times(by)
+  let most: Singles.Single = n65535
+  s.harm = short(if more.above(most) then most else more)
+}
+
+/// What a missile is told about its target.
+export struct Aim without == {
+  turn_rate: Singles.Single
+  most: Singles.Single                      // The highest speed, or 0 to leave it.
+  pause: Singles.Single
+  life: Singles.Single                      // How long the fuel lasts, or 0 for 12 seconds.
+  shuns_ground: bool = true
+}
+/// Gives a missile a target. One that splits only remembers that those from it get one.
+export positional fn send_missile(s: &Shot, a: Aim) {
+  if s.kind == .cluster {
+    s.state = s.state | .passes_target
+    return
+  }
+  s.state = (s.state & ~.shuns_ground) | .has_target | (if a.shuns_ground then .shuns_ground else .none)
+  s.pause = a.pause
+  s.life = if a.life.same(zero) then n12 else a.life
+  if a.most.above(zero) { s.most = a.most }
+  if a.turn_rate.at_least(zero) { s.turn_rate = a.turn_rate }
+}
+/// Gives a laser of the kinds that can turn a target, which it leaves alone once it has turned by [cone] degrees.
+export positional fn send_laser(s: &Shot, turn_rate: Singles.Single, cone: Singles.Single) {
+  if not turns(s.kind) { return }
+  s.state = s.state & ~.homes
+  if cone.same(zero) { return }
+  s.state = s.state | .homes
+  s.first_way = s.on.ahead
+  s.least = Waves.cosine(cone.times(to_radians))
+  s.turn_rate = turn_rate
+}
+/// How far a laser goes, or 0 to leave it, and what it does with the ground.
+export enum Reach: u8 { as_ever = 0 goes_off = 1 passes = 2 }
+export positional fn stretch(s: &Shot, far: Singles.Single, how: Reach) {
+  if not far.same(zero) { s.life = far.over(s.way.length_of()) }
+  if how != .as_ever { s.state = s.state | .ghost }
+  if how == .goes_off { s.goes_off = true }
+}
+
+positional fn turn_shot(s: &Shot, q: Frames.Quat) {
+  s.on.ahead = Frames.quat_turned(q, s.on.ahead)
+  s.on.up = Frames.quat_turned(q, s.on.up)
+  s.on.straighten()
+}
+positional fn between(x: Singles.Single, most: Singles.Single) -> Singles.Single {
+  if x.above(most) { return most }
+  let least = most.negated()
+  return if x.less(least) then least else x
+}
+// Turns a shot around [axis] toward [way], by [most] degrees at most.
+positional fn turn_toward(s: &Shot, axis: Frames.Point, way: Frames.Point, most: Singles.Single) {
+  let q = stack(Frames.Quat)
+  let angle = Frames.arc_cosine(Frames.dot(way, s.on.ahead)).times(Frames.radian)
+  Frames.quat_around(axis, between(angle, most), &q)
+  turn_shot(&s, q)
+}
+
+positional fn turn_laser(s: &Shot, to: Frames.Point, time: Singles.Single) {
+  let way = to.difference(s.on.at)
+  let axis = Frames.cross(s.on.ahead, way)
+  if axis.length_of().above(near_zero) {
+    turn_toward(&s, axis, way.unit(), s.turn_rate.times(thirty).times(time))
+    if Frames.dot(s.first_way, s.on.ahead).at_most(s.least) { s.state = s.state & ~.homes }
+  }
+  s.way = s.on.ahead.scaled(s.speed)
+}
+
+// How far ahead a missile looks for the ground, which gets less the faster it is.
+positional fn ahead_by(way: Singles.Single, thirds: Singles.Single) -> Singles.Single {
+  return if way.same(zero) then zero.times(thirds) else one.over(way).times(n4).times(thirds)
+}
+positional fn pull_up(s: &Shot, m: Grounds.Map, ticks: Singles.Single) {
+  let x = s.on.at.x.plus(ahead_by(s.way.x, ticks))
+  let z = s.on.at.z.plus(ahead_by(s.way.z, ticks))
+  let ground = Grounds.height_at(m, x, z, &stack(Grounds.Hit))
+  if not ground.minus(s.on.at.y).less(tenth) { return }
+  let pull = s.turn_rate.plus(n2).times(s.speed).times(ticks)
+  if pull.same(zero) { return }
+  let flat = Frames.Point(x = s.on.ahead.x, y = zero, z = s.on.ahead.z).unit()
+  let axis = Frames.cross(down, flat)
+  if not axis.length_of().above(n0_000001) { return }
+  let q = stack(Frames.Quat)
+  Frames.quat_around(axis, between(pull, n15), &q)
+  turn_shot(&s, q)
+}
+positional fn turn_missile(s: &Shot, m: Grounds.Map, to: Frames.Point, time: Singles.Single) {
+  s.left = s.left.minus(time)
+  if s.left.at_most(zero) {
+    s.left = s.pause
+    let far = to.difference(s.on.at)
+    if far.length_of().less(n4) { s.state = s.state & ~.shuns_ground }
+    let way = far.unit()
+    let axis = Frames.cross(s.on.ahead, way)
+    if axis.length_of().above(near_zero) { turn_toward(&s, axis, way, s.turn_rate.times(thirty).times(time)) }
+    if s.state & .shuns_ground != .none { pull_up(&s, m, time.times(thirty)) }
+  }
+  s.gain = s.gain.plus(n0_4)
+  s.speed = s.speed.plus(s.gain)
+  if s.speed.above(s.most) { s.speed = s.most }
+  s.way = s.on.ahead.scaled(s.speed)
+  s.on.at = Frames.reached(s.on.at, time, s.way)
+}
+// A missile without fuel turns down and falls.
+positional fn fall(s: &Shot, time: Singles.Single) {
+  let angle = Frames.arc_cosine(Frames.dot(down, s.on.ahead)).times(Frames.radian)
+  if angle.size_of().above(one) {
+    let axis = Frames.cross(s.on.ahead, down)
+    if axis.length_of().above(near_zero) {
+      let q = stack(Frames.Quat)
+      Frames.quat_around_unit(axis, between(angle, n15), &q)
+      turn_shot(&s, q)
+    }
+  }
+  s.way = s.on.ahead.scaled(s.speed)
+  s.gain = s.gain.plus(n0_4)
+  s.way.y = s.way.y.plus(s.gain)
+  s.on.at = Frames.reached(s.on.at, time, s.way)
+}
+
+// The nearest, though [hit] says where the last one is met that the way goes through.
+positional fn nearest(
+  s: Shot,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  ids: [u16],
+  skips_owner: bool,
+  by: Frames.Point,
+  hit: &Hulls.Hit,
+) -> u16 {
+  var best = no_one
+  var part: Singles.Single = n2
+  for i in 0..min(length(which), length(ids)) {
+    if skips_owner and s.owner != no_one and ids[i] == s.owner { continue }
+    let k = which[i]
+    if k >= length(bodies) { break }
+    Hulls.keep_ball(&bodies[k])
+    if not Hulls.meets(bodies[k], s.on.at, by, &hit) { continue }
+    if hit.part.less(part) {
+      part = hit.part
+      best = ids[i]
+    }
+  }
+  return best
+}
+// The first one in the list.
+positional fn first(
+  s: Shot,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  ids: [u16],
+  skips_owner: bool,
+  by: Frames.Point,
+  hit: &Hulls.Hit,
+) -> u16 {
+  for i in 0..min(length(which), length(ids)) {
+    if ids[i] == s.id or (skips_owner and s.owner != no_one and ids[i] == s.owner) { continue }
+    let k = which[i]
+    if k >= length(bodies) { break }
+    Hulls.keep_ball(&bodies[k])
+    if Hulls.meets(bodies[k], s.on.at, by, &hit) { return ids[i] }
+  }
+  return no_one
+}
+
+positional fn meet_laser(s: &Shot, bodies: &[Hulls.Body], which: [u8], ids: [u16], tick: u32, time: Singles.Single) {
+  if s.age.at_least(s.life) {
+    if s.goes_off { return }
+    s.is_lit = false
+    s.state = s.state & ~.ghost
+    s.size.z = s.size.z.minus(n0_2)
+    if s.harm > 1 { s.harm -= 1 }
+    if s.size.z.at_most(zero) {
+      s.did = .ends
+      return
+    }
+  }
+  if u32(s.turn) != tick % 3 { return }
+  let hit = stack(Hulls.Hit)
+  let by = s.way.scaled(time.times(n3_5))
+  let who = nearest(s, &bodies, which, ids, s.age.less(one), by, &hit)
+  if who == no_one { return }
+  if not hit.part.at_most(n0_34) {
+    // It gets there in one of the next two ticks.
+    s.turn = (s.turn + (if hit.part.at_most(n0_67) then 1 else 2)) % 3
+    return
+  }
+  s.met = who
+  s.where = hit.at
+  s.normal = hit.normal
+  s.room = hit.size
+  s.did = .meets
+}
+
+positional fn meet_bomb(s: &Shot, bodies: &[Hulls.Body], which: [u8], ids: [u16], time: Singles.Single) {
+  s.on.at = Frames.reached(s.on.at, time, s.way)
+  s.tails[0] = Frames.reached(s.on.at, tenth, s.tails[0].difference(s.on.at))
+  s.tails[1] = Frames.reached(s.tails[0], tenth, s.tails[1].difference(s.tails[0]))
+  s.way.y = s.way.y.plus(time.times(n12))
+  let hit = stack(Hulls.Hit)
+  // It never gets older, so it cannot hit the craft that dropped it.
+  let who = nearest(s, &bodies, which, ids, true, s.way.scaled(time), &hit)
+  if who == no_one { return }
+  s.met = who
+  s.where = hit.at
+  s.normal = hit.normal
+  s.room = hit.size
+  s.did = .meets
+}
+
+positional fn meet_missile(
+  s: &Shot,
+  m: Grounds.Map,
+  to: Frames.Point?,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  ids: [u16],
+  time: Singles.Single,
+) {
+  if s.age.at_least(s.waits) and s.state & .has_target != .none { s.state = s.state | .homes }
+  if s.state & .burnt != .none {
+    fall(&s, time)
+    return
+  }
+  if s.age.at_least(s.life) {
+    s.state = s.state | .burnt
+    s.gain = zero
+    if s.state & .splits != .none {
+      s.did = .ends | .splits
+      return
+    }
+  }
+  let homes = s.state & .homes != .none
+  if let at = to { if homes { turn_missile(&s, m, at, time) } }
+  if to == none { s.state = s.state & ~.homes }
+  if not homes or to == none { s.on.at = Frames.reached(s.on.at, time, s.way) }
+  let hit = stack(Hulls.Hit)
+  let who = first(s, &bodies, which, ids, s.age.less(one), s.way.scaled(time), &hit)
+  if who == no_one { return }
+  s.met = who
+  s.where = hit.at
+  s.normal = hit.normal
+  s.room = hit.size
+  s.did = .meets
+}
+
+/// Whether a missile looks for its target in a tick that lasts for [time], for one can hear that.
+export positional fn looks(s: Shot, time: Singles.Single) -> bool {
+  if s.state & .burnt != .none or not s.left.minus(time).at_most(zero) { return false }
+  let age = s.age.plus(time)
+  if age.at_least(s.life) and s.state & .splits != .none { return false }
+  return s.state & .homes != .none or (age.at_least(s.waits) and s.state & .has_target != .none)
+}
+
+/// The first half of a tick. [which] says where in [bodies] the one of each number stands, and [to] where the target
+/// is, if it is still there. With [Did.meets] the shot does [Shot.harm] to [Shot.met].
+export positional fn meet(
+  s: &Shot,
+  m: Grounds.Map,
+  to: Frames.Point?,
+  bodies: &[Hulls.Body],
+  which: [u8],
+  ids: [u16],
+  tick: u32,
+  time: Singles.Single,
+) {
+  s.did = .none
+  s.met = no_one
+  if is_bomb(s.kind) {
+    meet_bomb(&s, &bodies, which, ids, time)
+    return
+  }
+  s.age = s.age.plus(time)
+  if is_missile(s.kind) {
+    meet_missile(&s, m, to, &bodies, which, ids, time)
+  } else {
+    meet_laser(&s, &bodies, which, ids, tick, time)
+  }
+}
+
+/// The second half, unless the shot has ended. [is_stopped] says that what it met has stopped it.
+export positional fn go(s: &Shot, m: Grounds.Map, to: Frames.Point?, is_stopped: bool, time: Singles.Single) {
+  if s.did & .ends != .none { return }
+  let under = stack(Grounds.Hit)
+  if is_bomb(s.kind) {
+    let is_hit = s.met != no_one
+    let ground = Grounds.height_at(m, s.on.at.x, s.on.at.z, &under)
+    if not is_hit and not ground.at_most(s.on.at.y) { return }
+    if not is_hit {
+      s.on.at.y = ground
+      s.did = .lands
+      if Grounds.is_wet(m, s.on.at.x, s.on.at.z) { s.did = s.did | .is_wet }
+    }
+    s.where = s.on.at
+    s.did = s.did | .ends | .bursts
+    return
+  }
+  if is_missile(s.kind) {
+    if not is_stopped {
+      let ground = Grounds.height_at(m, s.on.at.x, s.on.at.z, &under)
+      if not ground.at_most(s.on.at.y) { return }
+      s.on.at.y = ground
+      s.did = s.did | .lands
+    }
+    s.where = s.on.at
+    s.did = s.did | .ends | .bursts
+    return
+  }
+  if is_stopped {
+    s.did = s.did | .ends | .bursts
+    return
+  }
+  let is_over = s.goes_off and s.age.at_least(s.life)
+  let is_down = is_over
+      or (s.state & .ghost == .none and Grounds.height_at(m, s.on.at.x, s.on.at.z, &under).at_most(s.on.at.y))
+  if is_down {
+    s.where = Frames.Point(
+      x = s.on.at.x.minus(s.way.x.times(time)),
+      y = s.on.at.y.minus(s.way.y.times(time)),
+      z = s.on.at.z.minus(s.way.z.times(time)),
+    )
+    s.did = s.did | .ends | .lands
+    if Grounds.is_wet(m, s.where.x, s.where.z) { s.did = s.did | .is_wet }
+    return
+  }
+  if turns(s.kind) and s.state & .homes != .none {
+    if let at = to { turn_laser(&s, at, time) } else { s.state = s.state & ~.homes }
+  }
+  s.on.at = Frames.reached(s.on.at, time, s.way)
+}
+
+/// What a bomb that has burst does to [b], which it did not hit itself, or nothing if that is too far away.
+export positional fn harm_near(s: Shot, b: Hulls.Body) -> u16? {
+  let to = Frames.moved(b.parts[0].frame, b.middle).difference(s.on.at)
+  let far2 = Frames.dot(to, to)
+  if not far2.at_most(s.wide.times(s.wide)) { return none }
+  let left = s.wide.minus(far2.root()).over(s.wide).root()
+  return short(Singles.whole(i32(s.harm)).times(left))
+}
+
+/// The most that [ahead] finds.
+export const found_most: u32 = 32
+export struct Found without == {
+  ids: [u16; found_most] keys: [Singles.Single; found_most] count: u32 in 0..=found_most
+}
+
+positional fn swap(f: &Found, a: u32 in 0..found_most, b: u32 in 0..found_most) {
+  let id = f.ids[a]
+  let key = f.keys[a]
+  f.ids[a] = f.ids[b]
+  f.keys[a] = f.keys[b]
+  f.ids[b] = id
+  f.keys[b] = key
+}
+/// Those with the same key come in the order that the game's own way of sorting leaves them in.
+export positional fn sort(f: &Found) {
+  if f.count == 0 { return }
+  let from = stack([u32; found_most])
+  let until = stack([u32; found_most])
+  var open: u32 in 0..=found_most = 1
+  until[0] = f.count
+  while open > 0 bound found_most * 2 else { } {
+    open -= 1
+    let low = min(from[open], found_most - 1)
+    let high = min(until[open], found_most)
+    if high < low + 2 { continue }
+    swap(&f, low, min((low + high - 1) / 2, found_most - 1))
+    var last = low
+    for i in low + 1..high {
+      if f.keys[i].less(f.keys[low]) {
+        last = min(last + 1, found_most - 1)
+        swap(&f, last, i)
+      }
+    }
+    swap(&f, low, last)
+    if open + 2 > found_most { continue }
+    from[open] = low
+    until[open] = last
+    from[open + 1] = last + 1
+    until[open + 1] = high
+    open += 2
+  }
+}
+
+/// Finds what lies within [cone] degrees of [way] seen from [from], and not nearer than [near] or farther than [far].
+/// What is nearest and straightest ahead comes first.
+export positional fn ahead(
+  from: Frames.Point,
+  way: Frames.Point,
+  marks: [Guns.Mark],
+  skipped: u16,
+  skips_hidden: bool,
+  cone: Singles.Single,
+  near: Singles.Single,
+  far: Singles.Single,
+  to: &Found,
+) {
+  let least = Waves.cosine(cone.times(to_radians))
+  to.count = 0
+  for m in marks {
+    if m.id == skipped or (skips_hidden and m.is_hidden) { continue }
+    let by = m.at.difference(from)
+    let far2 = Frames.dot(by, by)
+    if not far2.at_most(far.times(far)) or not far2.at_least(near.times(near)) { continue }
+    let near_way = Frames.dot(way, by).over(by.length_of())
+    if not near_way.at_least(least) { continue }
+    if to.count == found_most { break }
+    to.ids[to.count] = m.id
+    to.keys[to.count] = one.minus(near_way).times(n100).plus(far2.root())
+    to.count += 1
+  }
+  sort(&to)
+}
+
+/// Those that a missile splits into. Give each to [begin] and, if [Parts.has_targets], its target.
+export struct Parts without == { on: [Poses.Pose; 7] targets: [u16; 7] has_targets: bool }
+export positional fn split(s: Shot, marks: [Guns.Mark], to: &Parts) {
+  let found = stack(Found)
+  to.has_targets = false
+  if s.state & .passes_target != .none {
+    let wide: Singles.Single = n35
+    ahead(s.on.at, s.on.ahead, marks, no_one, true, wide, zero, wide, &found)
+    if found.count > 0 {
+      to.has_targets = true
+      for i in 0..7 { to.targets[i] = found.ids[i % found.count] }
+    }
+  }
+  let tilt = stack(Frames.Quat)
+  let spin = stack(Frames.Quat)
+  let both = stack(Frames.Quat)
+  to.on[0] = s.on
+  Frames.quat_around_unit(Frames.cross(s.on.up, s.on.ahead), n6_25, &tilt)
+  for i in 1..7 {
+    Frames.quat_around_unit(s.on.ahead, Singles.whole(i32(i)).times(n60), &spin)
+    Frames.quat_product(spin, tilt, &both)
+    to.on[i] = Poses.Pose(
+      at = s.on.at,
+      ahead = Frames.quat_turned(both, s.on.ahead),
+      up = Frames.quat_turned(both, s.on.up),
+    )
+  }
+}
+/// How those from a missile that split go after their targets.
+export const part_aim: Aim = Aim(turn_rate = Singles.of("7.5"), most = Singles.of("10"), life = Singles.of("15"))

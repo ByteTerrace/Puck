@@ -1,0 +1,906 @@
+--- a/decomp/src/math/math_lib.c
++++ b/decomp/src/math/math_lib.c
+@@ -241,2 +241,3 @@
+             right = ((f32)cam->width / (f32)cam->height) * ((f32)(u32)coldtbl_ptr.modeHeight / (f32)(u32)coldtbl_ptr.width) * coldtbl_ptr.aspect;
++            { extern f32 viewed_wide; viewed_wide = right; }
+             bottom = -1.0f;
+--- a/decomp/src/world/world_load.c
++++ b/decomp/src/world/world_load.c
+@@ -763,2 +763,4 @@
+ 
++#include "tracing_digest.h"
++#include "tracing_draw.h"
+ void *World_Draw(Vec3f *centre, F5_PTR_CELL(void) *nearList, f32 fovDeg) {
+@@ -812,2 +814,3 @@
+     World_LinkPatches(list, (F5_PTR_CELL(DrawPatch) *)nearList);
++    view_draw(list, centre, F5_PTR_GET(*(F5_PTR_CELL(DrawPatch) *)nearList, DrawPatch), fovDeg);
+     return &F5_PTR_GET(list->tile, TerrainTile)->patch;
+@@ -1100,2 +1103,3 @@
+         } else {
++            viewed_through = F5_PTR_GET(data->view, HalView);
+             patches = World_Draw(&centre, &wv->nearObj.prims, F5_PTR_GET(data->view, HalView)->fovDeg);
+@@ -1309,2 +1313,3 @@
+ 
++#include "tracing_level.h"
+ void World_Init(s32 maxTiles) {
+@@ -1340,2 +1345,3 @@
+     }
++    stock_level();
+     g_HalRenderDisableMask = 0;
+--- a/decomp/src/world/world_water.c
++++ b/decomp/src/world/world_water.c
+@@ -177,2 +177,4 @@
+ 
++#include "tracing_digest.h"
++#include "tracing_views.h"
+ void Water_Update(f32 dt) {
+@@ -189,2 +191,3 @@
+     }
++    if (view_begin(1)) { view_float(dt); view_end(); }
+ 
+@@ -195,3 +198,3 @@
+     g_WaterPhaseZ += (g_WaterRateZ * 3.1415927f) * dt;
+-#ifdef PC_PORT
++#if 0
+     /* PC_PORT: Wrap water sine phases across large frame deltas or long sessions
+--- a/decomp/src/gfx/hob_model.c
++++ b/decomp/src/gfx/hob_model.c
+@@ -178,2 +178,5 @@
+ 
++#include "tracing_files.h"
++#include "tracing_views.h"
++static void view_model(HobInst *inst, void *pos, f32 radius);
+ extern u16 g_hob_hash_tail_next;
+@@ -319,2 +322,3 @@
+ 
++    stock_materials(file, omat, table);
+     if (omat->numMaterials == 0) {
+@@ -340,2 +344,7 @@
+     }
++    if (stock_out() != NULL) {
++        f32 *c = colorScale; uint32_t w[3] = { 0, 0, 0 };
++        if (c != NULL) memcpy(w, c, 12);
++        fprintf(stock_out(), "load %s %x %x %x %x %x %x\n", file, flags, nodeFlags, c != NULL, w[0], w[1], w[2]);
++    }
+     size = drive_entry_stored_size(g_data_drive, file);
+@@ -424,2 +433,3 @@
+ 
++        stock_model(file, i, &opkg->model[i], mat_list);
+         if (compile) {
+@@ -973,2 +983,3 @@
+         }
++        view_model(inst, pos, radius);
+         return 1;
+@@ -1079,2 +1090,3 @@
+         }
++        view_model(inst, pose, -1.0f);
+         return 1;
+@@ -1700 +1712,12 @@
+ }
++
++static void view_model(HobInst *inst, void *pos, f32 radius) {
++    struct ViewedModel *m; ModelDef *def = F5_PTR_GET(inst->def, ModelDef); int i, parts;
++    if (viewed_count >= 512 || g_InFrontend) return;
++    m = &viewed_models[viewed_count++]; parts = def->flags & 1 ? 1 : F5_PTR_GET(def->skeleton, ModelSkeleton)->numNodes;
++    stock_digest = 2166136261u; stock_name(def->name, 16); m->name = stock_digest;
++    m->how = inst->lod | parts << 8 | (u32)inst->flags << 16;
++    memcpy(m->frame, inst->nodes[0].local.m, 48); memcpy(m->at, pos, 12); m->radius = radius;
++    stock_digest = 2166136261u; for (i = 1; i < parts; i++) stock_floats(inst->nodes[i].local.m, 12);
++    m->digest = stock_digest;
++}
+--- a/pc_port/CMakeLists.txt
++++ b/pc_port/CMakeLists.txt
+@@ -176,3 +176,3 @@
+   set(_COMPAT_DIR    "${CMAKE_CURRENT_SOURCE_DIR}/src/matched_compat")
+-  set(_DECOMP_PATCH_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/patches/decomp")
++  set(_DECOMP_PATCH_DIR   "${CMAKE_CURRENT_SOURCE_DIR}/patches/none")
+   set(_PATCHED_DECOMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/patched_decomp")
+@@ -328,2 +328,3 @@
+     src/loader/pc_asset_endian.c
++    src/trace.c src/tracing_moves.c src/game_sinf.c src/game_cosf.c
+   )
+@@ -337,3 +338,8 @@
+   endif()
++  target_compile_definitions(pc_port_boot PRIVATE PC_PORT=1 F5_HOST_PORT=1 F5_HOST_LP64=1 _LANGUAGE_C)
++  set(_D ${CMAKE_CURRENT_SOURCE_DIR}/../decomp)
++  set_source_files_properties(src/trace.c src/tracing_moves.c src/game_sinf.c src/game_cosf.c PROPERTIES COMPILE_OPTIONS
++    "-std=gnu99;-O2;-fno-strict-aliasing;-fwrapv;-w;-fno-pie;-mcmodel=large;-include;${CMAKE_CURRENT_SOURCE_DIR}/include/pc_compat_prefix.h;-I${_D}/include;-I${_D}/include/ultralib;-I${_D}/include/ultralib/PR;-I${_D}/include/ultralib/PRinternal;-I${_D}/include/ultralib/internal;-I${_D}/src/libultra/gu")
+   target_link_options(pc_port_boot PRIVATE
++    -Wl,--wrap=Craft_Fly -Wl,--wrap=AiMove_Update
+     -Wl,--wrap=overlay_load_by_id
+--- a/decomp/src/audio/songmgr.c
++++ b/decomp/src/audio/songmgr.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: audio/songmgr (26 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float); extern void speech_hold(void); extern void speech_let(void); extern unsigned sound_sum(const void *, unsigned);
+ #include "types.h"
+@@ -203,2 +204,43 @@
+ 
++extern unsigned s_rand_seed; extern s32 Actor_IsAlive(s32); extern char *getenv(const char *); extern int atoi(const char *);
++static u32 place_song(const char *n, s32 slot) { TriggerBox *b = Actor_Find(n); return b && slot >= 0 && slot < 4 ? (u32)b->songs[slot] : 0; }
++static u32 place_time(const char *n, s32 out) { TriggerBox *b = Actor_Find(n); return b ? sound_bits(out ? b->fadeOut : b->fadeIn) : 0; }
++extern u8 g_ScriptFlags[]; extern s32 g_GameCounters[];
++typedef struct { LevelActor base; Vec3f size; s32 flags; u32 pad38; s32 songs[4]; f32 inner, in1, out1, in2, out2, delay; s32 loops, maxLoops, countdown; f32 cooldown; s32 breaks; f32 other; u32 pad7C[2]; s32 f0, f1, c0, c1, flag, value, counter, count; } PlaceBox;
++s32 SongMgr_EnterBox(MusicBoxParams *params); void SongMgr_PlayJingle(u32 jingleIdx); s32 SongMgr_Restart(void); void SongMgr_FadeOutAll(f32);
++static u32 place_dice; static u32 roll(u32 n) { place_dice = place_dice * 1103515245u + 12345u; return (place_dice >> 12) % n; }
++extern s32 g_LoopMode;
++static void place_visit(void) {
++    static s32 wanted = -1, depth, last = -1; static s32 on[8]; PlaceBox *found[64]; u32 i, n = 0; MusicBoxParams p;
++    if (wanted < 0) { wanted = getenv("RS_PLACES") != NULL; if (wanted) place_dice = (u32)atoi(getenv("RS_PLACES")) * 7919u + 1u; }
++    if (depth > g_smStackPtr) depth = 0;
++    if (!wanted || g_LoopMode != 0) return;
++    if (last != g_CurrentLevelId || !g_smStarted) { last = g_CurrentLevelId; depth = 0; }
++    if (!g_smStarted) return;
++    if (roll(50) == 0) { u32 f = roll(4); g_ScriptFlags[100 + f] = (u8)roll(3); g_GameCounters[100 + f] = (s32)roll(6); }
++    { static s32 every; if (!every) every = getenv("RS_EVERY") ? atoi(getenv("RS_EVERY")) : 90; if (every > 90 ? (roll(every) != 0 || !(wanted = 2)) : roll(90) != 0) return; }
++    for (i = 0; i < F5_PTR_GET(g_TrigGrid, LevelActors)->numAreas && n < 64; i++) {
++        PlaceBox *b = F5_PTR_IDX_LOAD(F5_PTR_GET(g_TrigGrid, LevelActors)->areas, i, PlaceBox);
++        if (b->flags & 0x80) found[n++] = b;
++    }
++    if (wanted != 2 && roll(8) == 0) { SongMgr_PlayJingle(roll(5)); return; }
++    if (n == 0) return;
++    { PlaceBox *b; s32 enters = g_smStackPtr < 5 && (depth == 0 || roll(2)); u32 wild = wanted == 2 ? 0 : roll(3); if (!enters && depth == 0) return;
++      if (enters) { on[depth] = (s32)roll(n); b = found[on[depth]]; depth++; } else { depth--; b = found[on[depth] % n]; }
++      mem_fill_byte_fast(&p, 0, sizeof p);
++      p.enterSong = (u16)(enters ? b->songs[0] : b->songs[3]); p.choiceSong = (u16)b->songs[1]; p.fallbackSong = (u16)b->songs[2]; p.defaultFlag = 1;
++      p.fadeIn = (u16)((enters ? b->in1 : b->in2) * 1000.0f); p.fadeOut = (u16)((enters ? b->out1 : b->out2) * 1000.0f);
++      p.enterDelay = enters ? b->delay : 0.0f; p.loops = enters ? b->loops : 1; p.maxLoops = enters ? b->maxLoops : 1; p.interruptLoops = enters ? b->breaks : 0;
++      p.pushCurrent = enters; p.isEnterFlag = enters; p.choiceDelay = b->other; p.condFlagIdx = b->flag; p.condFlagVal = b->value; p.condCounterIdx = b->counter; p.condCounterVal = b->count;
++      if (wild == 0) {
++        s32 *a = found[roll(n)]->songs;
++        if (roll(2)) p.enterSong = (u16)a[roll(4)]; if (roll(2)) p.choiceSong = (u16)a[roll(4)]; if (roll(2)) p.fallbackSong = (u16)a[roll(4)];
++        p.enterDelay = wanted == 2 ? 0.0f : (f32)roll(5); p.choiceDelay = (f32)roll(4); p.loops = (s32)roll(4); p.maxLoops = 1 + (s32)roll(3); p.interruptLoops = (u8)roll(2); p.stopOld = (u8)roll(2);
++        p.condFlagIdx = roll(2) ? 101 + roll(4) : 0; p.condFlagVal = (u8)roll(3); p.condCounterIdx = roll(2) ? 101 + roll(4) : 0; p.condCounterVal = (s32)roll(8) - 4;
++        if (roll(2)) { p.fadeIn = (u16)roll(3000); p.fadeOut = (u16)roll(3000); }
++        if (roll(8) == 0) { extern void place_override(s32, f32, f32, u8); place_override(a[roll(4)], (f32)roll(3), (f32)roll(3), (u8)roll(2)); return; }
++      }
++      SongMgr_EnterBox(&p);
++    }
++}
+ void SongMgr_CacheCurrent(s32 paused) {
+@@ -856,3 +898,3 @@
+ 
+-s32 SongMgr_LoadJingles(void) {
++static s32 own_SongMgr_LoadJingles(void) {
+     SongMgr_Reset(1);
+@@ -889,4 +931,6 @@
+ }
++s32 SongMgr_LoadJingles(void) { s32 r; speech_hold(); if (!sound_inside) sound_note(150,1,(u32)g_CurrentLevelId); r=own_SongMgr_LoadJingles(); speech_let(); return r; }
++
+ 
+-void SongMgr_FadeOutAll(f32 fadeSec) {
++static void own_SongMgr_FadeOutAll(f32 fadeSec) {
+     s32 i;
+@@ -906,4 +950,6 @@
+ }
++void SongMgr_FadeOutAll(f32 fadeSec) { speech_hold(); if (!sound_inside) sound_note(155,1,sound_bits(fadeSec)); sound_inside++; own_SongMgr_FadeOutAll(fadeSec); sound_inside--; speech_let(); }
+ 
+-void SongMgr_Update(f32 dt) {
++
++static void own_SongMgr_Update(f32 dt) {
+     if (g_smStarted == 0) {
+@@ -956,4 +1002,6 @@
+ }
++void SongMgr_Update(f32 dt) { speech_hold(); place_visit(); { u32 a=g_smCondFlagIdx, b=g_smCondCounterIdx, c=g_smBoxInfo.condFlagIdx, d=g_smBoxInfo.condCounterIdx; sound_note(152,10,sound_bits(dt),s_rand_seed,a,a?(u32)g_ScriptFlags[a-1]:0,b,b?(u32)g_GameCounters[b-1]:0,c,c?(u32)g_ScriptFlags[c-1]:0,d,d?(u32)g_GameCounters[d-1]:0); } sound_inside++; own_SongMgr_Update(dt); sound_inside--; sound_note(160,12,(u32)g_smCurrentSong.sid,((u32)g_smCurrentSong.groupId<<16)|g_smCurrentSong.songId,(u32)(s32)g_smCurrentSong.songIndex,(u32)g_smCrossfading|(u32)g_smStopping<<1|(u32)g_smPlaying<<2|(u32)g_smJinglePlaying<<3|(u32)g_smJingleStarting<<4|(u32)g_smChoiceActive<<5|(u32)g_smDelayActive<<6|(u32)g_smLoopCounting<<7|(u32)g_smOverrideActive<<8|(u32)g_smChoiceEnabled<<9|(u32)g_smBoxEntering<<10,((u32)g_smPending.groupId<<16)|g_smPending.songId,((u32)g_smSaved.groupId<<16)|g_smSaved.songId,sound_bits(g_smDelayTimer),(u32)g_smLoopTarget,(u32)g_smLoopBase,(u32)g_smStackPtr,s_rand_seed,(u32)(u8)g_smCacheCount); speech_let(); }
++
+ 
+-s32 SongMgr_EnterBox(MusicBoxParams *params) {
++static s32 own_SongMgr_EnterBox(MusicBoxParams *params) {
+     if (g_LoopMode != 0) {
+@@ -1022,4 +1070,6 @@
+ }
++s32 SongMgr_EnterBox(MusicBoxParams *params) { s32 r; speech_hold(); if (!sound_inside) sound_note(153,21,(u32)g_LoopMode,sound_bits(params->enterDelay),sound_bits(params->choiceDelay),(u32)params->loops,(u32)params->maxLoops,(u32)params->enterSong,(u32)params->fallbackSong,(u32)params->choiceSong,(u32)params->fadeIn,(u32)params->fadeOut,(u32)params->pushCurrent,(u32)params->stopOld,(u32)params->interruptLoops,(u32)params->startMuted,(u32)params->condFlagIdx,(u32)params->condFlagVal,(u32)params->condCounterIdx,(u32)params->condCounterVal,0,0,0); sound_inside++; r=own_SongMgr_EnterBox(params); sound_inside--; speech_let(); return r; }
+ 
+-void SongMgr_QueueBoxSong(const char *boxName, s32 slot) {
++
++static void own_SongMgr_QueueBoxSong(const char *boxName, s32 slot) {
+ 
+@@ -1076,4 +1126,6 @@
+ }
++void SongMgr_QueueBoxSong(const char *boxName, s32 slot) { speech_hold(); if (!sound_inside) sound_note(154,5,(u32)g_LoopMode,0,place_song(boxName,slot),place_time(boxName,1),place_time(boxName,0)); sound_inside++; own_SongMgr_QueueBoxSong(boxName,slot); sound_inside--; speech_let(); }
++
+ 
+-void SongMgr_ForceBoxSong(const char *boxName, s32 slot) {
++static void own_SongMgr_ForceBoxSong(const char *boxName, s32 slot) {
+ 
+@@ -1127,4 +1179,6 @@
+ }
++void SongMgr_ForceBoxSong(const char *boxName, s32 slot) { speech_hold(); if (!sound_inside) sound_note(154,5,0,1,place_song(boxName,slot),place_time(boxName,1),place_time(boxName,0)); sound_inside++; own_SongMgr_ForceBoxSong(boxName,slot); sound_inside--; speech_let(); }
+ 
+-s32 SongMgr_Shutdown(void) {
++
++static s32 own_SongMgr_Shutdown(void) {
+     if (g_smCrossfading != 0) {
+@@ -1137,4 +1191,6 @@
+ }
++s32 SongMgr_Shutdown(void) { s32 r; speech_hold(); if (!sound_inside) sound_note(156,0); sound_inside++; r=own_SongMgr_Shutdown(); sound_inside--; speech_let(); return r; }
++
+ 
+-s32 SongMgr_LoadLevel(void) {
++static s32 own_SongMgr_LoadLevel(void) {
+     SongMgr_LoadLevelSongs();
+@@ -1142,4 +1198,6 @@
+ }
++s32 SongMgr_LoadLevel(void) { s32 r; speech_hold(); if (!sound_inside) sound_note(151,1,(u32)g_CurrentLevelId); r=own_SongMgr_LoadLevel(); speech_let(); return r; }
+ 
+-s32 SongMgr_Restart(void) {
++
++static s32 own_SongMgr_Restart(void) {
+     if (g_smStarted == 0) {
+@@ -1153,4 +1211,6 @@
+ }
++s32 SongMgr_Restart(void) { s32 r; speech_hold(); if (!sound_inside) sound_note(157,0); sound_inside++; r=own_SongMgr_Restart(); sound_inside--; speech_let(); return r; }
++
+ 
+-void SongMgr_PlayJingleSong(s16 groupId, s16 songId, s32 unused2, s32 unused3) {
++static void own_SongMgr_PlayJingleSong(s16 groupId, s16 songId, s32 unused2, s32 unused3) {
+     g_smJingle.songIndex = 1;
+@@ -1168,4 +1228,6 @@
+ }
++void SongMgr_PlayJingleSong(s16 groupId, s16 songId, s32 unused2, s32 unused3) { speech_hold(); if (!sound_inside) sound_note(158,2,(u32)groupId,(u32)songId); sound_inside++; own_SongMgr_PlayJingleSong(groupId,songId,unused2,unused3); sound_inside--; speech_let(); }
++
+ 
+-void SongMgr_PlayJingle(u32 jingleIdx) {
++static void own_SongMgr_PlayJingle(u32 jingleIdx) {
+     if (jingleIdx < 8U) {
+@@ -1187,2 +1249,4 @@
+ }
++void SongMgr_PlayJingle(u32 jingleIdx) { speech_hold(); if (!sound_inside) sound_note(159,1,jingleIdx); sound_inside++; own_SongMgr_PlayJingle(jingleIdx); sound_inside--; speech_let(); }
++
+ 
+@@ -1199 +1263,27 @@
+ }
++
++void place_override(s32 number, f32 out, f32 in, u8 force) { TriggerBox own, *box = &own; s32 idx = number - 2; speech_hold(); own.fadeOut = out; own.fadeIn = in; sound_note(154,5,0,(u32)force,(u32)number,sound_bits(out),sound_bits(in)); sound_inside++;
++    if (idx >= 0) {
++        u16 g, s;
++        s32 i = 0;
++        g_smOverride.sid = -1;
++        g = g_songTable[idx].groupId;
++        g_smOverride.groupId = g;
++        s = g_songTable[idx].songId;
++        g_smOverrideActive = 1;
++        g_smOverride.songId = s;
++        g_smOverride.volume = g_songTable[idx].volume;
++        while (g_songTable[i].songId != s && g_songTable[i].groupId != g) {
++            i++;
++        }
++        g_smOverride.songIndex = i + 2;
++        g_smOverride.stopOld = 0;
++        g_smOverride.muteOld = 0;
++        g_smOverride.resumeCached = 0;
++        g_smOverride.startMuted = 0;
++        g_smOverride.fadeOut = (u32)(box->fadeOut * 1000.0f);
++        g_smOverride.fadeIn = (u32)(box->fadeIn * 1000.0f);
++        if (force) SongMgr_ApplyOverride(1);
++    }
++
++sound_inside--; speech_let(); }
+--- a/decomp/src/audio/speech_mgr.c
++++ b/decomp/src/audio/speech_mgr.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: audio/speech_mgr (20 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float); extern void speech_hold(void); extern void speech_let(void); extern unsigned sound_sum(const void *, unsigned);
+ #include "types.h"
+@@ -50,3 +51,3 @@
+ 
+-u8 Speech_Init(s32 bankIdx, s32 volume) {
++static u8 own_Speech_Init(s32 bankIdx, s32 volume) {
+     f32 vol;
+@@ -85,4 +86,6 @@
+ }
++u8 Speech_Init(s32 bankIdx, s32 volume) { u8 r; speech_hold(); if (!sound_inside) sound_note(120,2,(u32)bankIdx,(u32)volume); sound_inside++; r=own_Speech_Init(bankIdx,volume); sound_inside--; speech_let(); return r; }
+ 
+-u8 speech_play_stream(u32 speechId, u8 volume) {
++
++static u8 own_speech_play_stream(u32 speechId, u8 volume) {
+     s32 res;
+@@ -109,2 +112,4 @@
+ }
++u8 speech_play_stream(u32 speechId, u8 volume) { u8 r; speech_hold(); if (!sound_inside) sound_note(121,2,speechId,(u32)volume); sound_inside++; r=own_speech_play_stream(speechId,volume); sound_inside--; if (!sound_inside) sound_note(99,1,(u32)r); speech_let(); return r; }
++
+ 
+@@ -117,3 +122,3 @@
+ 
+-void speech_set_volume_scale(f32 scale) {
++static void own_speech_set_volume_scale(f32 scale) {
+     u8 i;
+@@ -131,2 +136,4 @@
+ }
++void speech_set_volume_scale(f32 scale) { speech_hold(); if (!sound_inside) sound_note(122,1,sound_bits(scale)); sound_inside++; own_speech_set_volume_scale(scale); sound_inside--; speech_let(); }
++
+ 
+@@ -148,3 +155,3 @@
+ 
+-void Speech_Queue(s32 speechId, u8 volume, f32 delay, s16 flags) {
++static void own_Speech_Queue(s32 speechId, u8 volume, f32 delay, s16 flags) {
+     if ((speechId < 0x2F4) && (g_speech_disabled == 0) && ((g_speech_locked == 0) || (flags & 0x40)) && ((g_speech_q_free == 0x10) || !(flags & 8)) && !(g_GameInfoFlags & 8) && (speechId != 0x28C)) {
+@@ -178,4 +185,6 @@
+ }
++void Speech_Queue(s32 speechId, u8 volume, f32 delay, s16 flags) { speech_hold(); if (!sound_inside) sound_note(123,5,(u32)speechId,(u32)volume,sound_bits(delay),(u32)flags,(u32)g_GameInfoFlags); sound_inside++; own_Speech_Queue(speechId,volume,delay,flags); sound_inside--; speech_let(); }
+ 
+-void speech_queue_front(s32 speechId, s8 volume, f32 delay, s16 flags) {
++
++static void own_speech_queue_front(s32 speechId, s8 volume, f32 delay, s16 flags) {
+     if ((g_speech_disabled == 0) && ((g_speech_locked == 0) || (flags & 0x40)) && ((g_speech_q_free == 0x10) || !(flags & 8)) && !(g_GameInfoFlags & 8)) {
+@@ -208,2 +217,4 @@
+ }
++void speech_queue_front(s32 speechId, s8 volume, f32 delay, s16 flags) { speech_hold(); if (!sound_inside) sound_note(124,5,(u32)speechId,(u32)volume,sound_bits(delay),(u32)flags,(u32)g_GameInfoFlags); sound_inside++; own_speech_queue_front(speechId,volume,delay,flags); sound_inside--; speech_let(); }
++
+ 
+@@ -228,3 +239,3 @@
+ 
+-void speech_update(f32 dt) {
++static void own_speech_update(f32 dt) {
+     if (g_speech_q_tail != g_speech_q_head || g_speech_q_free != 0x10) {
+@@ -285,4 +296,6 @@
+ }
++void speech_update(f32 dt) { speech_hold(); if (!sound_inside) sound_note(125,2,sound_bits(dt),(u32)g_GameInfoFlags); sound_inside++; own_speech_update(dt); sound_inside--; sound_note(139,6,(u32)g_speech_active_slot,(u32)g_speech_q_free,sound_bits(g_speech_delay_timer),sound_bits(g_speech_fade_timer),(u32)g_speech_ducking_active,(u32)(u16)g_speech_active_id); speech_let(); }
+ 
+-void speech_stop_and_lock(void) {
++
++static void own_speech_stop_and_lock(void) {
+     stop_handle(g_speech_active_slot);
+@@ -296,4 +309,6 @@
+ }
++void speech_stop_and_lock(void) { speech_hold(); if (!sound_inside) sound_note(126,0); sound_inside++; own_speech_stop_and_lock(); sound_inside--; speech_let(); }
++
+ 
+-s32 speech_shutdown(void) {
++static s32 own_speech_shutdown(void) {
+     speech_player_exit();
+@@ -306,2 +321,4 @@
+ }
++s32 speech_shutdown(void) { s32 r; speech_hold(); sound_note(127,0); speech_let(); r=own_speech_shutdown(); sound_note(140,0); return r; }
++
+ 
+@@ -316,3 +333,3 @@
+ 
+-void speech_fade_out_and_lock(void) {
++static void own_speech_fade_out_and_lock(void) {
+     u8 cur = g_speech_active_slot;
+@@ -323,4 +340,6 @@
+ }
++void speech_fade_out_and_lock(void) { speech_hold(); if (!sound_inside) sound_note(128,0); sound_inside++; own_speech_fade_out_and_lock(); sound_inside--; speech_let(); }
+ 
+-void speech_resume(void) {
++
++static void own_speech_resume(void) {
+     g_speech_locked = 0;
+@@ -328,4 +347,6 @@
+ }
++void speech_resume(void) { speech_hold(); if (!sound_inside) sound_note(129,0); sound_inside++; own_speech_resume(); sound_inside--; speech_let(); }
++
+ 
+-void speech_pause(void) {
++static void own_speech_pause(void) {
+     g_speech_paused = 1;
+@@ -333,8 +354,12 @@
+ }
++void speech_pause(void) { speech_hold(); if (!sound_inside) sound_note(130,0); sound_inside++; own_speech_pause(); sound_inside--; speech_let(); }
+ 
+-void Speech_EndHold(void) {
++
++static void own_Speech_EndHold(void) {
+     g_speech_paused = 0;
+ }
++void Speech_EndHold(void) { speech_hold(); if (!sound_inside) sound_note(131,0); sound_inside++; own_Speech_EndHold(); sound_inside--; speech_let(); }
++
+ 
+-s32 speech_get_current_remaining(f32 *outRemaining) {
++static s32 own_speech_get_current_remaining(f32 *outRemaining) {
+     u8 playing;
+@@ -361,4 +386,6 @@
+ }
++s32 speech_get_current_remaining(f32 *outRemaining) { s32 r; speech_hold(); if (!sound_inside) sound_note(132,0); sound_inside++; r=own_speech_get_current_remaining(outRemaining); sound_inside--; if (!sound_inside) sound_note(99,1,(u32)r); speech_let(); return r; }
++
+ 
+-s32 speech_is_idle(void) {
++static s32 own_speech_is_idle(void) {
+     if (g_speech_q_tail == g_speech_q_head) {
+@@ -382,4 +409,6 @@
+ }
++s32 speech_is_idle(void) { s32 r; speech_hold(); if (!sound_inside) sound_note(133,0); sound_inside++; r=own_speech_is_idle(); sound_inside--; if (!sound_inside) sound_note(99,1,(u32)r); speech_let(); return r; }
+ 
+-void speech_set_master_volume(u32 volume) {
++
++static void own_speech_set_master_volume(u32 volume) {
+     g_speech_master_vol = (f32)(s32)(volume & 0xFF) / 127.0f;
+@@ -387,4 +416,6 @@
+ }
++void speech_set_master_volume(u32 volume) { speech_hold(); if (!sound_inside) sound_note(134,1,volume); sound_inside++; own_speech_set_master_volume(volume); sound_inside--; speech_let(); }
++
+ 
+-s32 speech_is_slot_active(u8 slot) {
++static s32 own_speech_is_slot_active(u8 slot) {
+     if (slot != 0) {
+@@ -397,4 +428,6 @@
+ }
++s32 speech_is_slot_active(u8 slot) { s32 r; speech_hold(); if (!sound_inside) sound_note(135,1,(u32)slot); sound_inside++; r=own_speech_is_slot_active(slot); sound_inside--; if (!sound_inside) sound_note(99,1,(u32)r); speech_let(); return r; }
+ 
+-void speech_stop_slot(u32 slot) {
++
++static void own_speech_stop_slot(u32 slot) {
+     slot -= 1;
+@@ -404,4 +437,6 @@
+ }
++void speech_stop_slot(u32 slot) { speech_hold(); if (!sound_inside) sound_note(136,1,slot); sound_inside++; own_speech_stop_slot(slot); sound_inside--; speech_let(); }
++
+ 
+-void Speech_StopAll(void) {
++static void own_Speech_StopAll(void) {
+     u8 i;
+@@ -417,4 +452,6 @@
+ }
++void Speech_StopAll(void) { speech_hold(); if (!sound_inside) sound_note(137,0); sound_inside++; own_Speech_StopAll(); sound_inside--; speech_let(); }
+ 
+-void Speech_StopLast(void) {
++
++static void own_Speech_StopLast(void) {
+ #ifdef PC_PORT
+@@ -437,2 +474,4 @@
+ }
++void Speech_StopLast(void) { speech_hold(); if (!sound_inside) sound_note(138,0); sound_inside++; own_Speech_StopLast(); sound_inside--; speech_let(); }
++
+ 
+--- a/decomp/src/audio/speech_player.c
++++ b/decomp/src/audio/speech_player.c
+@@ -1 +1,2 @@
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float); extern void speech_hold(void); extern void speech_let(void); extern unsigned sound_sum(const void *, unsigned);
+ #include "types.h"
+@@ -197,3 +198,3 @@
+ 
+-void speech_player_timer_tick(void) {
++static void own_speech_player_timer_tick(void) {
+     s32 i;
+@@ -255,2 +256,6 @@
+ }
++void speech_player_timer_tick(void) { speech_hold(); if (!sound_inside) sound_note(113,0); own_speech_player_timer_tick();
++    { SpeechSlot *s=&g_speechSlots[0]; u32 *w=(u32*)s; if (g_speechActive) sound_note(114,10,(u32)s->state,s->state?(u32)s->decState:0,s->state?(u32)s->framesLeft:0,s->state?*(u32*)((u8*)s+0x11D4):0,s->state?*(u32*)((u8*)s+0x11D8):0,s->state?(u32)s->streamId:0,s->state?s->samplesPlayed:0,s->state==2?sound_bits(s->durationSec):0,s->state?sound_sum(F5_PTR_GET(s->buffer,s16),s->bufferSamples*2):0,(u32)s->stopCountdown); }
++    speech_let(); }
++
+ 
+--- a/decomp/src/musyx/hw_init.c
++++ b/decomp/src/musyx/hw_init.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/hw_init (50 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float); extern void speech_hold(void); extern void speech_let(void); extern unsigned sound_sum(const void *, unsigned);
+ #include "types.h"
+@@ -5,2 +6,3 @@
+ #include "rs_globals.h"
++extern void sound_note(unsigned, int, ...);
+ 
+@@ -386,2 +388,3 @@
+     if (cnt != 0) {
++        sound_note(22, 1, (u32)cnt);
+         msx_hw_ostask.type = 2;
+@@ -933,2 +936,3 @@
+     u32 mask = 0;
++    sound_note(20, 1, (u32)voice_disp_countdown_w);
+ 
+@@ -982,4 +986,4 @@
+         voice_disp_countdown_w = voice_cycle_count_w; \
+-        seqHandle(); \
+-        synthHandle(); \
++        sound_note(101, 0); seqHandle(); \
++        sound_note(102, 0); synthHandle(); \
+     } \
+@@ -1047,2 +1051,3 @@
+     u16 off;
++    speech_hold();
+ 
+@@ -1056,3 +1061,3 @@
+     if (g_musyx_snd_active != 0) {
+-        s3dHandle();
++        sound_note(100, 0); s3dHandle();
+     }
+@@ -1069,3 +1074,3 @@
+             cnt = 0;
+-            hwSyncVoicePos();
++            sound_note(103, 0); hwSyncVoicePos();
+             if (mix_stopped_sentinel_h < end_pos) {
+@@ -1095,3 +1100,3 @@
+         if (g_musyx_snd_active != 0) {
+-            hwStreamUpdate();
++            sound_note(104, 0); hwStreamUpdate();
+         }
+@@ -1101,2 +1106,3 @@
+     hwIRQLeaveCritical();
++    speech_let();
+ }
+@@ -1118,2 +1124,3 @@
+     f32 t;
++    sound_note(21, 4, *frq, (u32)numVoices, (u32)rate, (u32)mode);
+     if (numVoices > 0x20) {
+@@ -1278,2 +1285,3 @@
+     u32 end;
++    sound_note(1, 9, v, smp->info, smp->addr, smp->offset, smp->length, smp->loop, smp->loopLength, (u32)smp->compType, (u32)set_defadsr);
+ 
+@@ -1374,2 +1382,3 @@
+ void hwRelease(u32 voice, u8 stopNow) {
++    sound_note(3, 2, voice, (u32)stopNow);
+     u32 base = msx_hw_voice_tbl_pp;
+@@ -1383,2 +1392,3 @@
+ void hwSetADSR(u32 voice, ADSR_N64 *adsr) {
++    sound_note(2, 5, voice, (u32)adsr->atime, (u32)adsr->dtime, (u32)adsr->slevel, (u32)adsr->rtime);
+     u32 base = msx_hw_voice_tbl_pp;
+@@ -1393,2 +1403,3 @@
+     HW_VOICE_RS *v;
++    sound_note(4, 1, (u32)voice);
+ 
+@@ -1405,2 +1416,3 @@
+ void hwKeyOff(s32 voice) {
++    sound_note(5, 1, voice);
+     F5_PTR(HW_VOICE_RS, msx_hw_voice_tbl_pp)[voice].keyOn = 0;
+@@ -1413,2 +1425,3 @@
+ void hwSetPitch(s32 voice, s16 pitch) {
++    sound_note(6, 2, voice, (u32)(u16)pitch);
+     if ((u32)(pitch & 0xFFFF) < 0x2001U) {
+@@ -1421,2 +1434,3 @@
+ void hwSetVolume(s32 voice, s32 vol, s32 pan, s32 span, s32 auxVol) {
++    sound_note(7, 5, voice, vol, pan, span, auxVol);
+     HW_VOICE_RS *v = &F5_PTR(HW_VOICE_RS, msx_hw_voice_tbl_pp)[voice];
+@@ -1427,2 +1441,3 @@
+ void hwBreak(u32 voice) {
++    sound_note(8, 1, voice);
+     if (F5_PTR(HW_VOICE_RS, msx_hw_voice_tbl_pp)[voice].active != 0) {
+@@ -1434,2 +1449,3 @@
+ void hwOff(u32 voice) {
++    sound_note(9, 1, voice);
+     u32 base = msx_hw_voice_tbl_pp;
+@@ -1451,2 +1467,3 @@
+ void hwDeactivateVoice(s32 voice) {
++    sound_note(10, 1, voice);
+     F5_PTR(HW_VOICE_RS, msx_hw_voice_tbl_pp)[voice].active = 0;
+@@ -1455,2 +1472,3 @@
+ void hwAddInput(STUDIO_IN_RS *in) {
++    { u32 *w = (u32 *)in; sound_note(11, 7, w[0], w[1], w[2], w[3], w[4], w[5], w[6]); }
+     hwAllocStudioBuf(in);
+@@ -1459,2 +1477,3 @@
+ void hwRemoveInput(void) {
++    sound_note(12, 0);
+     if (msx_hw_studio_buf != 0) {
+--- a/decomp/src/musyx/s_3d.c
++++ b/decomp/src/musyx/s_3d.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/s_3d (18 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "rs_constants.h"
+@@ -303,3 +304,3 @@
+ 
+-            if ((em->vid = synthFXStart(em->fxid, 127, 64)) == -1) {
++            em->vid = synthFXStart(em->fxid, 127, 64); sound_note(61,2,(u32)em,(u32)em->vid); if (em->vid == -1) {
+                 if (!(em->flags & 0x2)) {
+@@ -375,3 +376,3 @@
+                 } else {
+-                    if ((em->vid = synthFXStart(em->fxid, 127, 64)) == -1) {
++                    em->vid = synthFXStart(em->fxid, 127, 64); sound_note(61,2,(u32)em,(u32)em->vid); if (em->vid == -1) {
+                         if (!(em->flags & 2)) {
+@@ -535,3 +536,3 @@
+     if (sndActive) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(73,18,(u32)li,sound_bits(pos->x),sound_bits(pos->y),sound_bits(pos->z),sound_bits(dir->x),sound_bits(dir->y),sound_bits(dir->z),sound_bits(heading->x),sound_bits(heading->y),sound_bits(heading->z),sound_bits(up->x),sound_bits(up->y),sound_bits(up->z),sound_bits(front_sur),sound_bits(back_sur),sound_bits(soundSpeed),flags,(u32)vol);
+         if (F5_PTR_SET(li->next, S3dListener, F5_PTR_GET(s3dListenerRoot, S3dListener)) != NULL) {
+@@ -677,3 +678,3 @@
+     if (sndActive) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(74,14,(u32)li,sound_bits(pos->x),sound_bits(pos->y),sound_bits(pos->z),sound_bits(dir->x),sound_bits(dir->y),sound_bits(dir->z),sound_bits(heading->x),sound_bits(heading->y),sound_bits(heading->z),sound_bits(up->x),sound_bits(up->y),sound_bits(up->z),(u32)vol);
+         li->pos = *pos;
+@@ -698,3 +699,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(75,1,(u32)li);
+         next = F5_PTR_GET(li->next, S3dListener);
+@@ -746,3 +747,3 @@
+ 
+-    hwDisableIrq();
++    hwDisableIrq(); sound_note(70,14,(u32)em_buffer,sound_bits(pos->x),sound_bits(pos->y),sound_bits(pos->z),sound_bits(dir->x),sound_bits(dir->y),sound_bits(dir->z),sound_bits(maxDis),sound_bits(comp),flags,(u32)fxid,groupid,(u32)maxVol,(u32)minVol); sound_inside++;
+     em = em_buffer == NULL ? &tmp_em : em_buffer;
+@@ -762,3 +763,3 @@
+         if (cvol == 0.f) {
+-            hwEnableIrq();
++            sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+             return -1;
+@@ -767,3 +768,3 @@
+             if (em->vid == -1) {
+-                hwEnableIrq();
++                sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+                 return -1;
+@@ -771,3 +772,3 @@
+             SetFXParameters(em, cvol, xPan, yPan, zPan, pitch);
+-            hwEnableIrq();
++            sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+             return em->vid;
+@@ -786,3 +787,3 @@
+ 
+-    hwEnableIrq();
++    sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+     return -1;
+@@ -808,3 +809,3 @@
+ 
+-    hwDisableIrq();
++    hwDisableIrq(); sound_note(70,14,(u32)em_buffer,sound_bits(pos->x),sound_bits(pos->y),sound_bits(pos->z),sound_bits(dir->x),sound_bits(dir->y),sound_bits(dir->z),sound_bits(maxDis),sound_bits(comp),flags,(u32)fxid,groupid,(u32)maxVol,(u32)minVol); sound_inside++;
+     em = em_buffer == NULL ? &tmp_em : em_buffer;
+@@ -824,3 +825,3 @@
+         if (cvol == 0.f) {
+-            hwEnableIrq();
++            sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+             return -1;
+@@ -829,3 +830,3 @@
+             if (em->vid == -1) {
+-                hwEnableIrq();
++                sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+                 return -1;
+@@ -833,3 +834,3 @@
+             SetFXParameters(em, cvol, xPan, yPan, zPan, pitch);
+-            hwEnableIrq();
++            sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+             return em->vid;
+@@ -848,3 +849,3 @@
+ 
+-    hwEnableIrq();
++    sound_inside--; if (em_buffer==NULL) sound_note(99,1,cvol==0.f?(u32)-1:(u32)em->vid); hwEnableIrq();
+     return -1;
+@@ -866,3 +867,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(71,1,(u32)em);
+         next = F5_PTR_GET(em->next, S3dEmitter);
+@@ -890,3 +891,3 @@
+     if (sndActive) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(72,8,(u32)em,sound_bits(pos->x),sound_bits(pos->y),sound_bits(pos->z),sound_bits(dir->x),sound_bits(dir->y),sound_bits(dir->z),(u32)maxVol);
+         em->pos = *pos;
+--- a/decomp/src/musyx/s_data.c
++++ b/decomp/src/musyx/s_data.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/s_data (12 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "types.h"
+@@ -168,3 +169,3 @@
+             if (g->groupId == groupId) {
+-                F5_PTR_SET(cast_owner_record_ptr_tbl[cast_walk_depth_counter], GroupRS, g);
++                sound_note(40,1,(u32)groupId); F5_PTR_SET(cast_owner_record_ptr_tbl[cast_walk_depth_counter], GroupRS, g);
+                 InsertMacros(F5_PTR(u16, (u32)g->macroList + F5_PTR_ADDR(g) + 8), pool);
+@@ -226,3 +227,3 @@
+     if (g_musyx_snd_active != 0 && cast_walk_depth_counter != 0) {
+-        g = F5_PTR_GET(cast_owner_record_ptr_tbl[--cast_walk_depth_counter], GroupRS);
++        sound_note(41,0); g = F5_PTR_GET(cast_owner_record_ptr_tbl[--cast_walk_depth_counter], GroupRS);
+         RemoveMacros(F5_PTR(u16, (u32)g->macroList + F5_PTR_ADDR(g) + 8));
+@@ -264,5 +265,5 @@
+                     if (midiSetup->songId == sid) {
+-                        hwDisableIrq();
++                        hwDisableIrq(); if (!sound_inside) sound_note(42,3,(u32)sgid,(u32)sid,(u32)(para!=0));
+                         seqId = seqStartPlay(norm, drum, midiSetup, arrfile, para);
+-                        hwEnableIrq();
++                        if (!sound_inside) sound_note(99,1,(u32)seqId); hwEnableIrq();
+                         return seqId;
+--- a/decomp/src/musyx/seq.c
++++ b/decomp/src/musyx/seq.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/seq (31 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "musyx_types.h"
+@@ -1524,3 +1525,3 @@
+   if (sndActive != 0) {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(51,2,seqId,(u32)speedScale);
+     _seqSpeed_inline_u10(seqId, speedScale);
+@@ -3121,3 +3122,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(43,1,(u32)seqId);
+         seqStop(seqId);
+@@ -3129,3 +3130,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(44,1,(u32)seqId);
+         seqPause(seqId);
+@@ -3137,3 +3138,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(45,1,(u32)seqId);
+         seqContinue(seqId);
+@@ -3145,3 +3146,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(46,3,(u32)seqId,(u32)mask1,(u32)mask2);
+         seqMute(seqId, mask1, mask2);
+@@ -3818,3 +3819,3 @@
+ 
+-u32 sndSeqLoop(u32 seqId, u8 on) {
++u32 sndSeqLoop(u32 seqId, u8 on) { if (!sound_inside) sound_note(49,2,seqId,(u32)on);
+   if (cast_walk_enable_latch) {
+@@ -4193,3 +4194,3 @@
+   if (sndActive != 0) {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(47,4,(u32)passthru_a,(u32)passthru_b,passthru_c,(u32)passthru_d);
+     seqVolume(passthru_a,passthru_b,passthru_c,passthru_d);
+@@ -4865,3 +4866,3 @@
+ 
+-void sndSeqAssignVolGroup2Track(u32 seqId, u8 track, u8 vGroup) {
++void sndSeqAssignVolGroup2Track(u32 seqId, u8 track, u8 vGroup) { if (!sound_inside) sound_note(50,3,seqId,(u32)track,(u32)vGroup);
+   if (cast_walk_enable_latch) {
+@@ -4876,5 +4877,5 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(48,12,cf->seqId1,(u32)cf->time1,cf->seqId2,(u32)cf->time2,(u32)cf->gid2,(u32)cf->sid2,(u32)cf->vol2,(u32)cf->studio2,cf->trackMute2[0],cf->trackMute2[1],(u32)cf->speed2,(u32)cf->flags);
+         seqCrossFade(cf, newSeqId, 0);
+-        hwEnableIrq();
++        if (!sound_inside) sound_note(99,1,(u32)*newSeqId); hwEnableIrq();
+     }
+--- a/decomp/src/musyx/snd_fx_api.c
++++ b/decomp/src/musyx/snd_fx_api.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/snd_fx_api (14 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "musyx_types.h"
+@@ -99,5 +100,5 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(60,3,(u32)(fxId&0xFFFF),(u32)(vol&0xFF),(u32)(pan&0xFF));
+         voiceId = synthFXStart(fxId & 0xFFFF, vol & 0xFF, pan & 0xFF);
+-        hwEnableIrq();
++        if (!sound_inside) sound_note(99,1,(u32)voiceId); hwEnableIrq();
+     }
+@@ -135,3 +136,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(62,1,(u32)voiceId);
+         res = synthSendKeyOff(voiceId);
+@@ -163,3 +164,3 @@
+   if (sndActive != 0) {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(63,2,voiceIdWord,(u32)panByteValue);
+     val_u1 = synthFXPanning(voiceIdWord,panByteValue);
+@@ -191,3 +192,3 @@
+   if (sndActive != 0) {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(64,2,passthru_a,(u32)passthru_b);
+     calc_val_1 = synthFXSurroundPanning(passthru_a,passthru_b);
+@@ -219,3 +220,3 @@
+   if (sndActive != 0) {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(65,2,voiceIdWord,(u32)pitchBendWord);
+     val_u1 = synthFXPitchbend(voiceIdWord,pitchBendWord);
+@@ -245,3 +246,3 @@
+     if (sndActive != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(66,2,(u32)voiceIdWord,(u32)dopplerWord);
+         ret = synthFXDoppler(voiceIdWord, dopplerWord & 0xFFFF);
+@@ -273,3 +274,3 @@
+   if (sndActive != 0) {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(67,2,passthru_a,(u32)passthru_b);
+     calc_val_1 = synthFXVolume(passthru_a,passthru_b);
+@@ -297,3 +298,3 @@
+     if (sndActive != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(68,2,(u32)passthru_a,(u32)scalar_arg_2);
+         rec = dataGetFX(passthru_a);
+--- a/decomp/src/musyx/snd_midictrl.c
++++ b/decomp/src/musyx/snd_midictrl.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/snd_midictrl (29 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "types.h"
+@@ -31,3 +32,4 @@
+ 
+-s32 sndInit(s32 frq, u8 voiceNum, u8 maxMusic, u8 maxSFX, u16 flags, s32 hwArg) {
++extern s32 last_rnd;
++s32 sndInit(s32 frq, u8 voiceNum, u8 maxMusic, u8 maxSFX, u16 flags, s32 hwArg) { if (!sound_inside) sound_note(85,6,(u32)frq,(u32)voiceNum,(u32)maxMusic,(u32)maxSFX,(u32)flags,(u32)last_rnd);
+     s32 ret;
+@@ -35,3 +37,3 @@
+ 
+-    g_musyx_snd_active = 0;
++    g_musyx_snd_active = 0; sound_note(88,0);
+     if (voiceNum < 0x21U) {
+@@ -53,3 +55,3 @@
+         s3dInit();
+-        g_musyx_snd_active = 1;
++        g_musyx_snd_active = 1; sound_note(87,0);
+     }
+@@ -62,3 +64,3 @@
+         s3dExit();
+-        g_musyx_snd_active = 0;
++        g_musyx_snd_active = 0; sound_note(88,0);
+     }
+@@ -66,3 +68,3 @@
+ 
+-s32 snd_init_ai_freq_variant(s32 frq, u8 voiceNum, u8 maxMusic, u8 maxSFX, u16 flags, s32 hwArg) {
++s32 snd_init_ai_freq_variant(s32 frq, u8 voiceNum, u8 maxMusic, u8 maxSFX, u16 flags, s32 hwArg) { if (!sound_inside) sound_note(86,6,(u32)frq,(u32)voiceNum,(u32)maxMusic,(u32)maxSFX,(u32)flags,(u32)last_rnd);
+     s32 ret;
+@@ -70,3 +72,3 @@
+ 
+-    g_musyx_snd_active = 0;
++    g_musyx_snd_active = 0; sound_note(88,0);
+     if (voiceNum < 0x21U) {
+@@ -88,3 +90,3 @@
+         s3dInit();
+-        g_musyx_snd_active = 1;
++        g_musyx_snd_active = 1; sound_note(87,0);
+     }
+@@ -97,3 +99,3 @@
+         s3dExit();
+-        g_musyx_snd_active = 0;
++        g_musyx_snd_active = 0; sound_note(88,0);
+     }
+--- a/decomp/src/musyx/snd_volume_api.c
++++ b/decomp/src/musyx/snd_volume_api.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/snd_volume_api (7 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "types.h"
+@@ -69,3 +70,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(80,3,(u32)(volume&0xFF),(u32)(time&0xFFFF),(u32)(volGroup&0xFF));
+         synthVolume(volume & 0xFF, time & 0xFFFF, volGroup & 0xFF, 0, 0);
+@@ -77,3 +78,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(82,4,(u32)(volume&0xFF),(u32)(time&0xFFFF),(u32)(music&0xFF),(u32)(fx&0xFF));
+         if (music & 0xFF) {
+@@ -88,3 +89,3 @@
+ 
+-void sndOutputMode(u8 mono) {
++void sndOutputMode(u8 mono) { if (!sound_inside) sound_note(84,1,(u32)mono);
+     g_sndMonoOutput = mono;
+@@ -94,3 +95,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(81,3,(u32)(volume&0xFF),(u32)(time&0xFFFF),(u32)(volGroup&0xFF));
+         synthPauseVolume(volume & 0xFF, time & 0xFFFF, volGroup & 0xFF);
+@@ -102,3 +103,3 @@
+     if (g_musyx_snd_active != 0) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(83,0);
+         seqKillAllInstances();
+--- a/decomp/src/musyx/stream_core.c
++++ b/decomp/src/musyx/stream_core.c
+@@ -1,2 +1,3 @@
+ /* Merged Pure-C TU: musyx/stream_core (7 TUs, profile=gcc281_o2_nofix4300_asn64) */
++extern void sound_note(unsigned, int, ...); extern int sound_inside; extern unsigned sound_bits(float);
+ #include "types.h"
+@@ -75,3 +76,3 @@
+     if (g_musyx_snd_active) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(90,8,(u32)prio,(u32)buf,len,frq,(u32)vol,(u32)pan,(u32)span,(u32)fx);
+         if ((v = voiceBlock(prio)) != -1) {
+@@ -95,3 +96,3 @@
+         }
+-        hwEnableIrq();
++        if (!sound_inside) sound_note(99,1,(u32)v); hwEnableIrq();
+         return v;
+@@ -125,3 +126,3 @@
+   {
+-    hwDisableIrq();
++    hwDisableIrq(); if (!sound_inside) sound_note(92,1,(u32)rec_index);
+     if ((((volatile unsigned char *)msx_strm_voices))[rec_index * 0x18] == 1)
+@@ -138,3 +139,3 @@
+     if (g_musyx_snd_active != 0 && voiceId != -1) {
+-        hwDisableIrq();
++        hwDisableIrq(); if (!sound_inside) sound_note(91,5,(u32)voiceId,(u32)vol,(u32)pan,(u32)span,(u32)fx);
+         hwSetVolume(voiceId, vol << 16, pan << 16, span << 16, fx << 16);
+--- a/pc_port/src/hle/pc_hle_spdma.c
++++ b/pc_port/src/hle/pc_hle_spdma.c
+@@ -119,2 +119,3 @@
+ 
++#include "tracing_sound.h"
+ #define MSX_REC_BYTES       2576u /* RS64 MusyX v1 VOICE_REC_RS: 0x10 hdr + 32*0x50 */
+@@ -439,2 +440,3 @@
+ 
++static const uint8_t *spoken_first;
+ static void msx_load_samples_pcm16(const uint8_t *sub, int16_t *samples,
+@@ -454,2 +456,7 @@
+         msx_dma_cat16_le(samples, *segbase, sub + 0x30);
++    {
++        static FILE *f; static int tried; uint32_t w[4] = { s_msx_recs - 1, (uint32_t)((sub - spoken_first) / MSX_SUB_BYTES), *segbase, msx_u32(sub, 0x24) };
++        if (!tried) { tried = 1; if (getenv("RS_SPEECH")) f = fopen(getenv("RS_SPEECH"), "wb"); }
++        if (f) { fwrite(w, 4, 4, f); fwrite(samples, 2, MSX_SAMPLE_BUF_SIZE, f); fflush(f); }
++    }
+ }
+@@ -662,2 +669,3 @@
+     uint32_t output_ptr = 0;
++    spoken_first = voices;
+     for (unsigned i = 0; i < MSX_SUBS_MAX; ++i) {

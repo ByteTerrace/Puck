@@ -1,0 +1,523 @@
+/// The second weapon of a craft: missiles, torpedoes and clusters, those that first look for a target, bombs with a
+/// sight on the ground, and the shot that grows while its button is held. A Y-wing has two of them.
+module Launchers
+import Flights
+import Frames
+import Grounds
+import Guns
+import Poses
+import Shots
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n20: Singles.Single = Singles.of("20")
+const n0_985: Singles.Single = Singles.of("0.985")
+const n2: Singles.Single = Singles.of("2")
+const n5: Singles.Single = Singles.of("5")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n190: Singles.Single = Singles.of("190")
+const n0_42: Singles.Single = Singles.of("0.42")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n200: Singles.Single = Singles.of("200")
+const n0_008726646: Singles.Single = Singles.of("0.008726646")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n10: Singles.Single = Singles.of("10")
+const n3: Singles.Single = Singles.of("3")
+const n0_25: Singles.Single = Singles.of("0.25")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const tenth: Singles.Single = Singles.of("0.1")
+const four: Singles.Single = Singles.of("4")
+
+export enum Kind: u8 {
+  nothing = 0
+  charge = 1
+  missile = 2
+  homing_missile = 3
+  bomb = 4
+  torpedo = 5
+  cable = 6                                 // Which is not fired from here.
+  cluster = 7
+  homing_torpedo = 8
+  homing_cluster = 9
+}
+/// What the button does.
+export enum Way: u8 { nothing = 0 looks = 1 drops = 2 taps = 3 grows = 4 }
+export positional fn way_of(k: Kind) -> Way {
+  return match k {
+    nothing, cable { .nothing }
+    homing_missile, homing_torpedo { .looks }
+    bomb { .drops }
+    missile, torpedo, cluster, homing_cluster { .taps }
+    charge { .grows }
+  }
+}
+
+export enum State: u8 {
+  rests = 0
+  opens = 1                                 // The sight comes up. Of the shot that grows: it grows.
+  aims = 2
+  closes = 3
+  waits = 4                                 // Until the button is let go.
+}
+export flags Did: u8 {
+  none = 0
+  fires = 0x1
+  refuses = 0x2                             // There is nothing left, or the wings are in its way.
+  locks = 0x4
+}
+
+/// How many shots do not run out.
+export const endless: u8 = 0xFF
+
+export struct Launcher without == {
+  kind: Kind = .nothing
+  state: State = .rests
+  did: Did = .none
+  left: u8 = 0
+  on_release: bool                          // It fires when the button is let go, and otherwise with a second press.
+  was_let_go: bool
+  shown: u8 = 0                             // How much of the sight can be seen.
+  timer: Singles.Single
+  power: Singles.Single                     // 0 while the wings of an X-wing are folded.
+  target: u16 = Guns.no_one                 // What it looks at,
+  is_locked: bool                           // and will go after.
+  look_left: Singles.Single                 // How long until it does, or until it lets it go.
+  switches: Singles.Single                  // How long another one has been nearer.
+  held: Singles.Single
+  is_quick: bool                            // Fired before the sight was up, so it goes straight ahead.
+  at: Frames.Point                          // The target, or where a bomb would fall,
+  has_spot: bool                            // if it would on the ground.
+  charge: Singles.Single
+}
+
+export positional fn begin(l: &Launcher, kind: Kind, count: u8, on_release: bool, is_folded: bool) {
+  l.kind = kind
+  l.left = count
+  l.on_release = on_release
+  rest(&l, is_folded)
+}
+/// Leaves off whatever it does.
+export positional fn rest(l: &Launcher, is_folded: bool) {
+  let way = way_of(l.kind)
+  if way != .nothing and l.kind != .cluster and l.kind != .homing_cluster { l.state = .rests }
+  if way == .looks {
+    l.is_locked = false
+    l.is_quick = false
+  }
+  l.power = if is_folded then zero else one
+}
+
+// Finds what lies most nearly ahead. The one before stays for two seconds after another one is nearer.
+positional fn look(l: &Launcher, on: Poses.Pose, marks: [Guns.Mark], time: Singles.Single, at: &Frames.Point) -> u16 {
+  var best = Guns.no_one
+  var best_far = zero
+  var is_seen = false
+  let seen = stack(Frames.Point)
+  for m in marks {
+    if m.is_hidden { continue }
+    let to = m.at.difference(on.at)
+    let far = to.length_of()
+    if not far.above(zero) or not far.less(n20) { continue }
+    if not Frames.dot(to.shared(far), on.ahead).above(n0_985) { continue }
+    if m.id == l.target {
+      is_seen = true
+      seen = m.at
+    }
+    if best == Guns.no_one or not best_far.less(far) {
+      best = m.id
+      best_far = far
+      at = m.at
+    }
+  }
+  if is_seen and best != l.target {
+    l.switches = l.switches.plus(time)
+    if l.switches.less(n2) {
+      at = seen
+      return l.target
+    }
+  }
+  l.switches = zero
+  return best
+}
+
+// Where a bomb that is dropped now meets the ground.
+positional fn find_spot(l: &Launcher, from: Frames.Point, f: Flights.Flyer, m: Grounds.Map) {
+  var now = from
+  var way = way_of_bomb(f)
+  var time = zero
+  l.has_spot = false
+  while time.less(n5) bound 64 else { } {
+    let next = Frames.reached(now, tenth, way)
+    way.y = way.y.plus(n1_2)
+    let hit = stack(Grounds.Hit)
+    if Grounds.is_between(m, now, next.difference(now), &hit) {
+      l.at = hit.at
+      l.has_spot = true
+      return
+    }
+    now = next
+    time = time.plus(tenth)
+  }
+}
+positional fn way_of_bomb(f: Flights.Flyer) -> Frames.Point {
+  var way = f.on.ahead.scaled(four).sum(f.way)
+  way.y = way.y.plus(n2)
+  return way
+}
+
+// The second press, or that the button is let go, for a sight that is up.
+positional fn is_triggered(l: &Launcher, held: bool) -> bool {
+  if l.on_release { return not held }
+  if not held {
+    l.was_let_go = true
+    return false
+  }
+  if not l.was_let_go { return false }
+  l.was_let_go = false
+  return true
+}
+positional fn shown_at(most: Singles.Single, timer: Singles.Single) -> u8 {
+  return u8(most.times(timer).over(half).cut() & 255)
+}
+positional fn close(l: &Launcher, timer: Singles.Single) {
+  l.state = .closes
+  l.timer = timer
+}
+
+positional fn lose(l: &Launcher) {
+  l.is_locked = false
+  l.target = Guns.no_one
+}
+
+positional fn update_looking(
+  l: &Launcher,
+  f: Flights.Flyer,
+  held: bool,
+  is_folded: bool,
+  marks: [Guns.Mark],
+  now_at: Frames.Point?,
+  time: Singles.Single,
+) {
+  let most: Singles.Single = n190
+  match l.state {
+    rests {
+      if not held { return }
+      if l.left == 0 or is_folded {
+        l.did = .refuses
+        l.state = .waits
+        return
+      }
+      l.state = .opens
+      l.shown = 0
+      l.was_let_go = false
+      l.held = zero
+      l.timer = half
+    }
+    opens {
+      if not is_folded {
+        l.held = l.held.plus(time)
+        l.timer = l.timer.minus(time)
+        if not l.timer.above(zero) {
+          l.shown = 190
+          l.state = .aims
+          lose(&l)
+          return
+        }
+        l.shown = wrap(190 - shown_at(most, l.timer))
+        if not is_triggered(&l, held) { return }
+        if l.on_release {
+          l.was_let_go = true
+        } else if l.held.less(n0_42) {
+          l.did = .fires
+          l.is_quick = true
+        }
+      }
+      close(&l, half.minus(l.timer))
+    }
+    aims {
+      if is_folded {
+        lose(&l)
+        close(&l, half)
+        return
+      }
+      let at = stack(Frames.Point)
+      let found = look(&l, f.on, marks, time, &at)
+      if not l.is_locked {
+        if found == Guns.no_one or found != l.target {
+          l.target = found
+          l.look_left = n0_8
+        } else {
+          l.look_left = l.look_left.minus(time)
+          if l.look_left.less(zero) {
+            l.is_locked = true
+            l.at = at
+            l.look_left = n2_5
+            l.did = .locks
+          }
+        }
+      } else if found == l.target {
+        l.at = at
+        l.look_left = n2_5
+        if now_at == none {
+          l.look_left = n0_8
+          lose(&l)
+        }
+      } else {
+        l.look_left = l.look_left.minus(time)
+        if not l.look_left.at_least(zero) {
+          lose(&l)
+        } else if let near = now_at {
+          l.at = near
+        } else {
+          l.look_left = n0_8
+          lose(&l)
+        }
+      }
+      if not is_triggered(&l, held) { return }
+      if l.is_locked { l.did = l.did | .fires } else { l.target = Guns.no_one }
+      l.is_locked = false
+      close(&l, half)
+    }
+    closes {
+      l.timer = l.timer.minus(time)
+      if not l.timer.above(zero) {
+        l.shown = 0
+        l.state = .rests
+        return
+      }
+      l.shown = shown_at(most, l.timer)
+      if is_folded { return }
+      let is_again = if l.on_release then held else is_triggered(&l, held)
+      if is_again and l.left != 0 {
+        l.state = .opens
+        l.timer = half
+      }
+    }
+    waits { if not held { l.state = .rests } }
+  }
+}
+
+positional fn update_dropping(
+  l: &Launcher,
+  f: Flights.Flyer,
+  held: bool,
+  is_folded: bool,
+  from: Frames.Point,
+  m: Grounds.Map,
+  time: Singles.Single,
+) {
+  let most: Singles.Single = n200
+  let is_upright = f.on.up.y.above(zero)
+  match l.state {
+    rests {
+      if not held { return }
+      if l.left == 0 or is_folded {
+        l.did = .refuses
+        l.state = .waits
+      } else if is_upright {
+        l.state = .opens
+        l.shown = 0
+        l.was_let_go = false
+        l.timer = half
+      }
+    }
+    opens {
+      if not is_folded {
+        l.timer = l.timer.minus(time)
+        if l.timer.above(zero) {
+          l.shown = wrap(200 - shown_at(most, l.timer))
+        } else {
+          l.shown = 200
+          l.state = .aims
+        }
+        find_spot(&l, from, f, m)
+        if is_triggered(&l, held) { l.did = .fires } else if is_upright { return }
+      }
+      close(&l, half.minus(l.timer))
+    }
+    aims {
+      find_spot(&l, from, f, m)
+      if not is_folded {
+        if is_triggered(&l, held) { l.did = .fires } else if is_upright { return }
+      }
+      close(&l, half)
+    }
+    closes {
+      l.timer = l.timer.minus(time)
+      if l.timer.above(zero) {
+        l.shown = shown_at(most, l.timer)
+      } else {
+        l.shown = 0
+        l.state = if held then .waits else .rests
+      }
+      find_spot(&l, from, f, m)
+      if is_folded or l.left == 0 or not is_upright { return }
+      let is_again = if l.on_release then held else is_triggered(&l, held)
+      if is_again {
+        l.state = .opens
+        l.timer = half
+      }
+    }
+    waits { if not held { l.state = .rests } }
+  }
+}
+
+positional fn update_growing(l: &Launcher, held: bool, is_folded: bool, time: Singles.Single) {
+  match l.state {
+    rests {
+      if not held { return }
+      if l.left == 0 or is_folded {
+        l.did = .refuses
+        l.state = .aims
+        return
+      }
+      l.state = .opens
+      l.charge = zero
+    }
+    opens {
+      l.charge = l.charge.plus(time)
+      if held and not is_folded { return }
+      l.state = if is_folded then .aims else .rests
+      if not is_folded and l.charge.above(zero) { l.did = .fires }
+    }
+    // Here this only waits until the button is let go.
+    aims, closes, waits { if not held { l.state = .rests } }
+  }
+}
+
+/// Lets a tick pass. [held] is its button, [from] where bombs leave the craft, [marks] what it can go after and
+/// [now_at] where [Launcher.target] is, if it is still there. With [Did.fires] a shot is to [load].
+export positional fn update(
+  l: &Launcher,
+  f: Flights.Flyer,
+  held: bool,
+  is_folded: bool,
+  from: Frames.Point,
+  marks: [Guns.Mark],
+  now_at: Frames.Point?,
+  m: Grounds.Map,
+  time: Singles.Single,
+) {
+  l.did = .none
+  let step = time.times(four)
+  if is_folded {
+    if l.power.above(zero) {
+      l.power = l.power.minus(step)
+      if l.power.less(zero) { l.power = zero }
+    }
+  } else if l.power.less(one) {
+    l.power = l.power.plus(step)
+    if l.power.above(one) { l.power = one }
+  }
+  match way_of(l.kind) {
+    looks { update_looking(&l, f, held, is_folded, marks, now_at, time) }
+    drops { update_dropping(&l, f, held, is_folded, from, m, time) }
+    taps {
+      if not held {
+        l.state = .rests
+      } else if l.state == .rests {
+        l.did = if l.left != 0 and not is_folded then .fires else .refuses
+        l.state = .opens
+      }
+    }
+    grows { update_growing(&l, held, is_folded, time) }
+    nothing { }
+  }
+  if l.did & .fires != .none and l.left != endless and l.left != 0 { l.left -= 1 }
+}
+
+/// Where the target of a locked sight is on the screen, from -1 to 1. One that has left it is lost. [into] leads from
+/// the world to the camera, which sees [degrees] from top to bottom.
+export positional fn locked_place(l: &Launcher, into: Frames.Frame, degrees: Singles.Single) -> Frames.Point? {
+  if not l.is_locked or l.state == .rests { return none }
+  let turn = degrees.times(n0_008726646)
+  let deep = Waves.cosine(turn).over(Waves.sine(turn))
+  let to = Frames.moved(into, l.at)
+  if not to.z.less(tenth) {
+    let x = to.x.times(deep).over(to.z).times(n0_75)
+    let y = to.y.times(deep).over(to.z)
+    let edge: Singles.Single = n1_1
+    if not x.size_of().above(edge) and not y.size_of().above(edge) { return Frames.Point(x = x, y = y, z = to.z) }
+  }
+  lose(&l)
+  return none
+}
+
+/// How a kind flies, which is from the cartridge.
+export struct Load without == {
+  speed: Singles.Single
+  strength: Singles.Single
+  most: Singles.Single                      // How fast it gets after a target, and how fast it turns.
+  turn_rate: Singles.Single
+}
+
+/// What to begin with [Shots.begin] after [Did.fires]: [on] is the mount for this weapon, or for bombs, and [aim] says
+/// how it goes after its target if it has one.
+export positional fn load(
+  l: &Launcher,
+  f: Flights.Flyer,
+  on: Poses.Pose,
+  loads: [Load; 10],
+  seat: Frames.Point?,
+  to: &Shots.Order,
+  aim: &Shots.Aim,
+) -> bool {
+  to.on = on
+  to.size = Frames.Point(x = one, y = one, z = one)
+  to.is_lit = true
+  match way_of(l.kind) {
+    looks {
+      if l.is_quick {
+        // Without its sight a missile leaves as a torpedo.
+        l.is_quick = false
+        to.kind = .torpedo
+        to.speed = loads[5].speed
+        to.strength = loads[5].strength
+        return false
+      }
+      let is_missile = l.kind == .homing_missile
+      let own = loads[if is_missile then 3 else 8]
+      to.kind = if is_missile then .missile else .torpedo
+      to.speed = four
+      to.strength = own.strength
+      aim = Shots.Aim(turn_rate = own.turn_rate, most = own.most, pause = zero, life = n10, shuns_ground = false)
+      return true
+    }
+    drops {
+      to.kind = .bomb
+      to.way = way_of_bomb(f)
+      to.strength = loads[4].strength
+      to.speed = zero
+      to.is_lit = false
+    }
+    taps {
+      let own = loads[if l.kind == .missile then 2 else if l.kind == .torpedo then 5 else 7]
+      to.kind = if l.kind == .missile then .missile else if l.kind == .torpedo then .torpedo else .cluster
+      to.speed = own.speed
+      to.strength = own.strength
+      return l.kind == .homing_cluster
+    }
+    grows {
+      if let by = seat { Guns.seated(&to.on, by, f) }
+      let part = l.charge.over(n3)
+      var level = if part.above(one) then one else part
+      let least: Singles.Single = n0_25
+      let size = if level.less(least) then least else level
+      let wide = size.times(n3)
+      to.size = Frames.Point(x = wide, y = wide, z = size.times(n5))
+      level = level.plus(tenth)
+      if level.above(one) { level = one }
+      to.kind = .ion
+      to.speed = n10
+      to.strength = level.times(four)
+    }
+    nothing { }
+  }
+  return false
+}

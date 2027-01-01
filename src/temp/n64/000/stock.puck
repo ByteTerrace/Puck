@@ -1,0 +1,377 @@
+/// Everything that lies in the cartridge, read piece by piece, with a line for each piece that has its number and a
+/// digest of what came out. With `reference/tracing.patch` the original writes the same lines, so the two can be
+/// compared. `--data rom=file` names the cartridge, which is not here, and `--text "words=files"` says what is read:
+/// `files` is each file as it is, `levels` the ground of each level with its light and its water, and `models` those
+/// that `--data loads=file` lists, one to a line: the path, some flags, rules for all meshes, whether they are tinted,
+/// and by how much of red, green and blue.
+module Stock
+import Blueprints
+import Cartridges
+import Crafts
+import Draws
+import Frames
+import Grounds
+import Hulls
+import Inflates
+import Levels
+import Lights
+import Looks
+import Scenes
+import Singles
+import Texts
+import Textures
+import Waters
+input rom: [u8]
+input words: [u8]
+input loads: [u8]
+
+const room: u32 = 4194304
+
+export state {
+  desk: Inflates.Desk
+  file: [u8; room]
+  things: [u8; 262144]
+  scene: Scenes.Scene
+  textures: Textures.Store
+  model: Crafts.Model
+  body: Hulls.Body
+  ground: Grounds.Map
+  night: Lights.Night
+  n: u32 = 0
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+  trail: Trail
+}
+
+/// The path to an entry.
+export struct Trail {
+  ends: [u32; 8]                              // Where the folders around the next entry end,
+  names: [u32; 8]                             // and how long the path is before what lies in each.
+  deep: u32 in 0..=8 = 0
+  path: [u8; 128]
+}
+
+// The path of the entry [n], for which those before it have been asked.
+positional fn go_to(t: &Trail, n: u32, e: Cartridges.Entry) -> [u8] {
+  while t.deep > 0 and n >= t.ends[t.deep - 1] bound 8 { t.deep -= 1 }
+  var long: u32 in 0..=128 = if t.deep > 0 then min(t.names[t.deep - 1], 128) else 0
+  for letter in e.name {
+    if long < 128 {
+      t.path[long] = letter
+      long += 1
+    }
+  }
+  if e.is_file { return t.path[0..long] }
+  if long < 128 {
+    t.path[long] = '/'
+    long += 1
+  }
+  if t.deep < 8 {
+    t.ends[t.deep] = sat(n + e.count)
+    t.names[t.deep] = long
+    t.deep += 1
+  }
+  return ""
+}
+
+positional fn write_line(to: &Texts.Writer, name: [u8], digest: u32) {
+  to.write(name)
+  to.write(" ")
+  to.write(Texts.hexadecimal(value = digest, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+  to.write("\n")
+}
+
+// The bytes that a picture takes.
+positional fn long_of(t: Textures.Data, level: u32 in 0..Textures.levels_most) -> u32 {
+  let wide = t.wide >> level
+  let deep = t.deep >> level
+  let has_alpha = t.marks & .has_alpha != .none
+  return match t.form {
+    index4 { (wide + 1) / 2 * deep }
+    index8 { wide * deep }
+    colour16 { wide * deep * 2 }
+    colour32 { wide * deep * (if has_alpha then 4 else 3) }
+    grey4 { if has_alpha then wide * deep else (wide + 1) / 2 * deep }
+    grey8 { wide * deep * (if has_alpha then 2 else 1) }
+  }
+}
+positional fn note_texture(d: &Draws.Draw, b: [u8], at: u32) {
+  let t = stack(Textures.Data)
+  if not Blueprints.texture_at(b, at, 0, &t) { return }
+  Draws.note(&d, u32(u8(t.form)) | u32(t.marks))
+  Draws.note(&d, t.wide | (t.deep << 16))
+  Draws.note(&d, t.count | (t.grey_down << 8))
+  Draws.note_bytes(&d, t.key[..])
+  let name = stack([u8; 16])
+  Blueprints.letters(b, Cartridges.word_at(b, wrap(at + 0x24)), &name)
+  Draws.note_bytes(&d, name[..])
+  for i in 0..t.count { Draws.note_bytes(&d, b[t.pictures[i]..][0..long_of(t, i)] else "") }
+  let one: u32 = if t.marks & .has_alpha != .none then 4 else 3
+  if t.form == .index4 { Draws.note_bytes(&d, b[t.palette..][0..16 * one] else "") }
+  if t.form == .index8 { Draws.note_bytes(&d, b[t.palette..][0..256 * one] else "") }
+}
+positional fn note_materials(d: &Draws.Draw, b: [u8], s: Scenes.Scene) {
+  for i in 0..min(Cartridges.half_at(b, 0), Looks.materials_most) {
+    Draws.note_single(&d, Singles.Single(bits = s.materials[i].soft))
+    Draws.note_single(&d, Singles.Single(bits = s.materials[i].lit))
+    Draws.note(&d, s.materials[i].shine)
+    Draws.note(&d, s.materials[i].sharp)
+    let has_texture = s.materials[i].texture != Textures.nothing
+    Draws.note(&d, if has_texture then 1 else 0)
+    let of = Cartridges.half_at(b, 8 + i * 36 + 2)
+    if has_texture { note_texture(&d, b, wrap(Cartridges.word_at(b, 4) + 4 + of * 52)) }
+  }
+}
+
+positional fn note_mesh(d: &Draws.Draw, s: Scenes.Scene, m: Crafts.Model, mesh: u16, shelf: Blueprints.Shelf) {
+  if mesh >= Scenes.meshes_most { return }
+  // The points and the normals of a mesh end where those of the next one begin.
+  let is_last = mesh + 1 >= shelf.meshes
+  let points = sat((if is_last then shelf.points else s.meshes[mesh + 1].points) - s.meshes[mesh].points)
+  let normals = sat((if is_last then shelf.normals else s.meshes[mesh + 1].normals) - s.meshes[mesh].normals)
+  Draws.note(&d, u32(s.meshes[mesh].rules))
+  Draws.note(&d, points)
+  Draws.note(&d, normals)
+  for i in 0..points { if let p = s.points[s.meshes[mesh].points + i] { Draws.note_point(&d, p) } }
+  for i in 0..normals { if let p = s.normals[s.meshes[mesh].normals + i] { Draws.note_point(&d, p) } }
+  for i in 0..s.meshes[mesh].face_count {
+    let at = s.meshes[mesh].faces + i
+    if at >= Scenes.faces_most { break }
+    Draws.note(&d, u32(s.faces[at].side))
+    Draws.note(&d, s.faces[at].material)
+    for k in 0..4 {
+      Draws.note(&d, s.faces[at].corners[k].point)
+      Draws.note(&d, s.faces[at].corners[k].normal)
+      Draws.note(&d, s.faces[at].corners[k].ink)
+      let across: u16 = wrap(s.faces[at].corners[k].across)
+      let down: u16 = wrap(s.faces[at].corners[k].down)
+      Draws.note(&d, u32(across) | (u32(down) << 16))
+    }
+  }
+  Draws.note(&d, greatest(u32))
+  for i in 0..m.tag_count { if m.tags[i].mesh == mesh { Draws.note_bytes(&d, m.tags[i].name[..]) } }
+}
+
+positional fn note_model(
+  d: &Draws.Draw,
+  b: [u8],
+  n: u32,
+  s: Scenes.Scene,
+  m: Crafts.Model,
+  body: Hulls.Body,
+  shelf: Blueprints.Shelf,
+) {
+  let name = stack([u8; 16])
+  let own = Blueprints.name_of(b, n)
+  for i in 0..16 { name[i] = own[i] else 0 }
+  Draws.note_bytes(&d, name[..])
+  Draws.note_single(&d, m.radius)
+  Draws.note_point(&d, body.middle)
+  Draws.note_single(&d, body.wide)
+  Draws.note(&d, m.part_count)
+  Draws.note(&d, m.room)
+  for i in 0..m.part_count {
+    Draws.note(&d, m.parts[i].next)
+    Draws.note(&d, m.parts[i].under)
+    Draws.note(&d, m.parts[i].child)
+    for k in 0..12 { Draws.note_single(&d, m.parts[i].frame.m[k]) }
+  }
+  for i in 0..m.part_count {
+    if m.names[i][0] == 0 { continue }
+    Draws.note_bytes(&d, m.names[i][..])
+    Draws.note(&d, i)
+  }
+  for level in 0..Crafts.levels_most {
+    if level >= m.level_count {
+      Draws.note(&d, 0xFFFFFFFE)
+      continue
+    }
+    Draws.note(&d, m.levels[level].count)
+    var at: u32 = 0
+    for _ in 0..m.part_count {
+      while (m.levels[level].meshes[at] else Scenes.nothing) != Scenes.nothing bound 64 {
+        note_mesh(&d, s, m, m.levels[level].meshes[at], shelf)
+        at += 1
+      }
+      Draws.note(&d, 0xFFFFFFFD)
+      at += 1
+    }
+  }
+  for i in 0..m.set_count {
+    Draws.note_bytes(&d, m.sets[i].name[0..6])
+    Draws.note(&d, m.mounts[m.sets[i].first].part else 0)
+    Draws.note(&d, m.sets[i].count)
+    for k in 0..m.sets[i].count {
+      let mount = wrap(m.sets[i].first + k)
+      if mount >= Crafts.mounts_most { break }
+      Draws.note_point(&d, m.mounts[mount].at)
+      Draws.note_point(&d, m.mounts[mount].ahead)
+      Draws.note_point(&d, m.mounts[mount].up)
+    }
+  }
+  for i in 0..body.count {
+    Draws.note(&d, u8(body.shapes[i].kind))
+    Draws.note(&d, body.shapes[i].part)
+    Draws.note_point(&d, body.shapes[i].low)
+    Draws.note_point(&d, body.shapes[i].high)
+  }
+}
+
+positional fn number_at(line: [u8], place: u32) -> u32 {
+  return wrap(u32(Texts.parse_hexadecimal(text = Texts.nth_part(line, ' ', place)) else 0))
+}
+
+// The line for a part of a level.
+positional fn end_line(to: &Texts.Writer, d: &Draws.Draw, name: [u8], level: u32) {
+  to.write(name)
+  to.write(" ")
+  to.write_number(level)
+  write_line(&to, "", d.digest)
+  Draws.begin(&d)
+}
+
+positional fn note_ground(d: &Draws.Draw, to: &Texts.Writer, level: u32, m: Grounds.Map, tiles: u32) {
+  Draws.note_single(&d, m.height)
+  Draws.note_point(&d, m.origin)
+  Draws.note_single(&d, m.least_x)
+  Draws.note_single(&d, m.greatest_x)
+  Draws.note_single(&d, m.least_z)
+  Draws.note_single(&d, m.greatest_z)
+  Draws.note(&d, m.wide)
+  Draws.note(&d, m.deep)
+  end_line(&to, &d, "map", level)
+  for i in 0..m.wide * m.deep { Draws.note(&d, m.cells[i]) }
+  end_line(&to, &d, "cells", level)
+  for i in 0..min(tiles, Grounds.tiles_most) {
+    Draws.note(&d, m.tiles[i].picture)
+    Draws.note_byte(&d, m.tiles[i].flags)
+    Draws.note_byte(&d, wrap(m.tiles[i].least))
+    Draws.note_byte(&d, wrap(m.tiles[i].greatest))
+    for k in 0..25 { Draws.note_byte(&d, wrap(m.tiles[i].heights[k])) }
+  }
+  end_line(&to, &d, "tiles", level)
+}
+
+positional fn note_night(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  level: u32,
+  n: Lights.Night,
+  l: Levels.Light,
+  m: Grounds.Map,
+) {
+  Draws.note_point(&d, n.sky)
+  Draws.note_point(&d, l.things)
+  if l.has_sun {
+    Draws.note_point(&d, n.sun)
+    Draws.note_point(&d, n.sun_from)
+    Draws.note_point(&d, l.shine)
+  }
+  end_line(&to, &d, "light", level)
+  for i in 0..l.lamps {
+    Draws.note_point(&d, n.lamps[i].colour)
+    Draws.note_point(&d, n.lamps[i].at)
+    Draws.note_single(&d, n.lamps[i].wide)
+    Draws.note(&d, if n.lamps[i].is_box then 1 else 0)
+  }
+  end_line(&to, &d, "lamps", level)
+  for i in 0..m.wide * m.deep {
+    var node = n.heads[i]
+    while node != Lights.nothing bound Lights.nodes_most {
+      Draws.note(&d, n.nodes[node].of else 0)
+      node = n.nodes[node].behind else Lights.nothing
+    }
+    Draws.note(&d, greatest(u32))
+  }
+  end_line(&to, &d, "lit", level)
+}
+
+tick {
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  if words == "models" {
+    let line = Texts.nth_part(loads, '\n', n)
+    if let long: u32 in 4..=100 = u32(length(Texts.nth_part(line, ' ', 0))) {
+      // The two files of a path differ in the end: one is called _HMT and one _HOB.
+      let name = stack([u8; 128])
+      for i in 0..long { name[i] = line[i] else 0 }
+      name[long - 2] = 'M'
+      name[long - 1] = 'T'
+      let shelf = stack(Blueprints.Shelf)
+      let finish = stack(Blueprints.Finish)
+      finish.rules = Looks.Rules(number_at(line, 2))
+      finish.is_tinted = number_at(line, 3) != 0
+      finish.tint = Frames.Point(
+        x = Singles.Single(bits = number_at(line, 4)),
+        y = Singles.Single(bits = number_at(line, 5)),
+        z = Singles.Single(bits = number_at(line, 6)),
+      )
+      Textures.clear(&textures)
+      if let f = Cartridges.find(rom, name[0..long]) {
+        let is_read = Cartridges.read(&desk, rom, f, &file)
+        let d = stack(Draws.Draw)
+        if is_read and Blueprints.read_materials(file[0..f.long] else "", &scene, &textures, &shelf) {
+          note_materials(&d, file[0..f.long] else "", scene)
+        }
+        write_line(&to, name[0..long], d.digest)
+      }
+      name[long - 2] = 'O'
+      name[long - 1] = 'B'
+      if let f = Cartridges.find(rom, name[0..long]) {
+        let _ = Cartridges.read(&desk, rom, f, &file)
+        let b: [u8] = file[0..f.long] else ""
+        for i in 0..min(Blueprints.models_of(b), 256) {
+          let d = stack(Draws.Draw)
+          if Blueprints.read_model(b, i, &scene, &shelf, 0, finish, &model, &body) {
+            note_model(&d, b, i, scene, model, body, shelf)
+          }
+          to.write(name[0..long])
+          to.write("#")
+          to.write_number(i)
+          write_line(&to, "", d.digest)
+        }
+      }
+    }
+    n = sat(n + 1)
+  } else if words == "levels" {
+    if n < Levels.levels_most {
+      let water = stack(Waters.Sea)
+      let light = stack(Levels.Light)
+      let d = stack(Draws.Draw)
+      let tiles = Levels.load(rom, n, &desk, &file, &things, &ground, &night, &light, &water)
+      note_ground(&d, &to, n, ground, tiles)
+      note_night(&d, &to, n, night, light, ground)
+      Draws.note(&d, if water.is_there then 1 else 0)
+      if water.is_there {
+        Draws.note(&d, wrap(ground.water))
+        Draws.note_single(&d, water.swing)
+        Draws.note_single(&d, water.high)
+        Draws.note_single(&d, water.speed_x)
+        Draws.note_single(&d, water.speed_z)
+      }
+      end_line(&to, &d, "water", n)
+    }
+    n = sat(n + 1)
+  } else if n < Cartridges.entries_of(rom) {
+    let e = Cartridges.entry_at(rom, n)
+    let own = go_to(&trail, n, e)
+    if e.is_file {
+      let d = stack(Draws.Draw)
+      if let f = Cartridges.find(rom, own) {
+        if Cartridges.read(&desk, rom, f, &file) { Draws.note_bytes(&d, file[0..f.long] else "") }
+      }
+      write_line(&to, own, d.digest)
+    }
+    n = sat(n + 1)
+  }
+  used = u32(min(used + to.used, 262144))
+}
+
+world stock {
+  rate 60
+  data rom
+  data words
+  data loads
+  Stock(rom = rom, words = words, loads = loads)
+  export lines = Stock.lines
+  budget { cpu 64 MiB, gpu 1 MiB }
+}

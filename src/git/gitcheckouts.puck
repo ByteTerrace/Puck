@@ -65,6 +65,7 @@ export struct Checkout {
   text: Lists.List(u8)
   before: Lists.List(File)          // Of the last commit.
   files: Lists.List(File)           // Of the one to come.
+  sorted: [File] = []               // [files] in the order in which the disk tells names apart.
   olds: &[Old] = []                 // One for each entry of the index.
   steps: Lists.List(Step)
   treats: Lists.List(GitWorktrees.Given)     // The rules of the commit to come, once somebody has asked for them.
@@ -95,6 +96,12 @@ export struct File {
   // Of one that is there already, what it looked like before it was read.
   stat: GitIndexes.Stat = GitIndexes.Stat()
 }
+
+// Whether a link of the commit is still to be made, is being asked what it waits for, or neither.
+enum Wait { done waits asked }
+
+// A link that is made behind the files: its entry in the new index, and that of the old one, if it has one.
+struct Later { wait: Wait = .done next: u32 = 0 place: u64 = 0 }
 
 // What becomes of an entry of the index, and what its file looked like before anybody judged it.
 export struct Old { goes: bool = false was_there: bool = false seen: GitIndexes.Stat = GitIndexes.Stat() }
@@ -321,9 +328,9 @@ positional fn judge(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
   let entry = &entries[0]
   if entry.id.number == own.id.number and entry.mode == own.mode {
     // What the user did to it on the disk stays, unless it is to go.
-    if c.is_forced and c.change_of(&w, &r, &entry) != .none {
+    if (c.is_forced and c.change_of(&w, &r, &entry) != .none) or c.has_wrong_kind(&w, &r, &entry) {
       own.fate = .comes
-      olds[0] = Old(goes = true, was_there = w.kind_of(entry.path) != .absent)
+      olds[0] = Old(goes = true, was_there = w.kind_of(entry.path) != .absent, seen = seen_of(&w, entry.path))
     }
     return
   }
@@ -441,9 +448,11 @@ positional fn is_beside(c: &Checkout, path: [u8]) -> bool {
 positional fn is_on_disk(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository, one: &File) -> bool {
   if is_there(&w, &r, &one) { return true }
   if not c.has_treats {
-    for file in c.files.used() { c.push_treats(&c.treats, file) }
+    for file in c.files.used() { c.push_treats(&w, &c.treats, file) }
     for entry in w.index.entries.used() {
-      if find(c.files.used(), entry.path) == none { c.push_treats(&c.treats, File(path = entry.path, mode = .link)) }
+      if find(c.files.used(), entry.path) == none {
+        c.push_treats(&w, &c.treats, File(path = entry.path, mode = .link))
+      }
     }
     c.has_treats = true
   }
@@ -499,6 +508,7 @@ positional fn is_apart(c: &Checkout, all: [File], folds: bool, why: &GitTroubles
     }
     if is_twice { return GitTroubles.refuse(&why, .refused, "two files of the commit would lie in one place", path) }
   }
+  c.sorted = sorted
   return true
 }
 
@@ -557,12 +567,12 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
   let files = c.files.used()
   // How the files are treated is up to the commit that comes, and not to the one that goes.
   let treats = stack(Lists.List(GitWorktrees.Given))
-  for one in files { c.push_treats(&treats, one) }
+  for one in files { c.push_treats(&w, &treats, one) }
   // Where it has no such file, that of the commit that goes counts no more, though it lies there still.
   for i in 0..w.index.entries.count {
     let one = w.index.entries.used()[i] else { break }
     if (c.olds[i] else Old()).goes and find(files, one.path) == none {
-      c.push_treats(&treats, File(path = one.path, mode = .link))
+      c.push_treats(&w, &treats, File(path = one.path, mode = .link))
     }
   }
   c.give(&w, &treats)
@@ -586,8 +596,11 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
     if not c.remove(&w, &was[nth], state, nth, &why) { return false }
   }
   // The new index is made beside the old one, in the order of the paths.
+  let later: &[Later] = c.room.zeros(length(files))
+  if c.room.short { return no_memory(&why) }
   var at: u64 = 0
-  for one in files {
+  for nth in 0..length(files) {
+    let one = files[nth]
     while at < length(was) bound greatest(u32) {
       if not Views.is_less(a = was[at].path, b = one.path) { break }
       if not (c.olds[at] else Old()).goes { c.room.push(&next, was[at]) }
@@ -607,6 +620,12 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
     }
     let own = stack(GitIndexes.Entry(path = w.index.room.copy(one.path), id = one.id, mode = one.mode))
     own.is_skipped = before.is_skipped or one.fate == .is_skipped
+    if one.fate == .comes and one.mode == .link and is_typed(&w) {
+      later[nth] = Later(wait = .waits, next = next.count, place = place) else { return no_memory(&why) }
+      own.is_seen = true
+      c.room.push(&next, own)
+      continue
+    }
     if one.fate == .comes and not c.replace(&w, &r, one, &before, state, place, &own.stat, &why) { return false }
     if one.fate == .is_there { own.stat = one.stat }
     own.is_seen = true
@@ -617,6 +636,8 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
     at += 1
   }
   if c.room.short { return no_memory(&why) }
+  // Behind all files, so that what a link leads to is there.
+  for nth in 0..length(files) { if not c.link_up(&w, &r, later, &next, nth, &why) { return false } }
   if not w.is_sure(&why) { return false }
   w.index.entries.clear()
   w.index.settled.clear()
@@ -624,17 +645,207 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
   return not w.index.room.short or no_memory(&why)
 }
 
+// ---- Links of Windows
+//
+// Windows makes a link to a file and one to a folder, by what lies at the target when it is made. So the links of a
+// commit are made behind its files, each behind those that its target goes through or to. One that leads nowhere, or
+// round in a circle, is one to a file. One that stays as it is, is made anew where the commit to come has another kind
+// of thing at its target.
+
+// Whether links are made here that have to know what they lead to.
+positional fn is_typed(w: &GitWorktrees.Worktree) -> bool { return w.has_links and w.rules == .windows }
+
+// What the link with the blob [id] leads to, as that stands there, or nothing if nobody can read it.
+positional fn target_of(c: &Checkout, r: &Git.Repository, id: GitIds.Id) -> [u8] {
+  if not r.store.read_as(id, .blob, &c.text, &c.room, stack(GitTroubles.Trouble)) { return "" }
+  return c.room.copy(c.text.used())
+}
+
+// The path that a link at [path] with this [target] leads to, by its text, or nothing without one.
+positional fn leads_to(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], target: [u8]) -> [u8] {
+  if target == "" { return "" }
+  let at = c.room.copy(w.path_of(path))
+  return GitFiles.whole(&c.room, target, GitFiles.folder_of(at))
+}
+
+// The place in [Checkout.files] of what the disk takes [name] for, or `none`.
+positional fn listed_as(c: &Checkout, w: &GitWorktrees.Worktree, name: [u8]) -> u64? {
+  let folds = w.places.folds
+  let sorted = c.sorted
+  let place = Views.partition_point(items = sorted, before = (it) {
+    if folds then Texts.is_word_before(a = it.path, b = name) else Views.is_less(a = it.path, b = name)
+  })
+  let one = sorted[place] else { return none }
+  if not (if folds then Texts.is_same_word(a = one.path, b = name) else one.path == name) { return none }
+  let files = c.files.used()
+  return Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = one.path) })
+}
+
+// Whether a file of the commit to come lies in the folder [name].
+positional fn has_below(c: &Checkout, w: &GitWorktrees.Worktree, name: [u8]) -> bool {
+  let folds = w.places.folds
+  let under = c.room.joined(stack([name, "/"]))
+  let sorted = c.sorted
+  let place = Views.partition_point(items = sorted, before = (it) {
+    if folds then Texts.is_word_before(a = it.path, b = under) else Views.is_less(a = it.path, b = under)
+  })
+  let one = sorted[place] else { return false }
+  let front = one.path[0..length(under)] else { return false }
+  return if folds then Texts.is_same_word(a = front, b = under) else front == under
+}
+
+// What a link at [path] with this [target] leads to in the commit to come, as far as that says: a folder, a file, or
+// `absent`, also for what leads out of the worktree. Links of the commit on the way are gone through.
+positional fn kind_to_come(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  path: [u8],
+  target: [u8],
+) -> Services.Kind {
+  var full = c.leads_to(&w, path, target)
+  for _ in 0..=GitFiles.most_links {
+    let name = w.name_of(full) else { break }
+    var on: [u8] = ""
+    for end in 1..=length(name) {
+      if end != length(name) and name[end] != '/' { continue }
+      let nth = c.listed_as(&w, name[0..end]) else { continue }
+      let one = c.files.used()[nth] else { continue }
+      if one.mode != .link { continue }
+      let to = c.leads_to(&w, one.path, c.target_of(&r, one.id))
+      if to == "" { return .absent }
+      on = c.room.joined(stack([to, name[end..]]))
+      break
+    }
+    if on != "" {
+      full = on
+      continue
+    }
+    if name == "" or c.has_below(&w, name) { return .folder }
+    let nth = c.listed_as(&w, name) else { break }
+    let one = c.files.used()[nth] else { break }
+    return if one.mode == .module then .folder else .file
+  }
+  return .absent
+}
+
+// Whether the link of [entry], which the commit to come keeps, is of the wrong kind for what that has at its target.
+// Where the target stays a file, nobody can tell, and the link stays.
+positional fn has_wrong_kind(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  entry: &GitIndexes.Entry,
+) -> bool {
+  if entry.mode != .link or not is_typed(&w) { return false }
+  if w.kind_of(entry.path) != .link or c.change_of(&w, &r, &entry) != .none { return false }
+  let target = c.target_of(&r, entry.id)
+  let wanted = c.kind_to_come(&w, &r, entry.path, target)
+  if wanted == .absent { return false }
+  let there = GitFiles.real(&c.room, c.leads_to(&w, entry.path, target))
+  if (FileSystem.kind_behind(there, stack(SystemErrors.Failure)) else .other) != wanted { return true }
+  // The folder is there already. A link to a file that leads to it is not listed.
+  let all = stack(Lists.List(FileSystem.Entry))
+  let place = c.room.copy(w.path_of(entry.path))
+  return wanted == .folder and not FileSystem.list(place, &c.room, &all, stack(SystemErrors.Failure))
+}
+
+// Returns the link that is yet to be made and that the target of the file [nth] goes through or to, or `none`.
+positional fn waits_for(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  later: &[Later],
+  nth: u64,
+) -> u64? {
+  let first = c.files.used()[nth] else { return none }
+  var full = c.leads_to(&w, first.path, c.target_of(&r, first.id))
+  for _ in 0..=GitFiles.most_links {
+    let name = w.name_of(full) else { break }
+    var on: [u8] = ""
+    for end in 1..=length(name) {
+      if end != length(name) and name[end] != '/' { continue }
+      let front = name[0..end]
+      if let other = c.listed_as(&w, front) {
+        let wait = (later[other] else Later()).wait
+        if wait == .waits { return other }
+        // One that waits for this one is in a circle with it.
+        if wait == .asked { return none }
+      }
+      // One that stays or is made already says on the disk where it leads.
+      let place = c.room.copy(w.path_of(front))
+      let target = FileSystem.read_link(place, &c.room, stack(SystemErrors.Failure)) else { continue }
+      let to = c.leads_to(&w, front, target)
+      if to == "" { return none }
+      on = c.room.joined(stack([to, name[end..]]))
+      break
+    }
+    if on == "" { break }
+    full = on
+  }
+  return none
+}
+
+// Makes the link that is the file [first], if it waits, and ahead of it those that its target goes through or to.
+positional fn link_up(
+  c: &Checkout,
+  w: &GitWorktrees.Worktree,
+  r: &Git.Repository,
+  later: &[Later],
+  next: &Lists.List(GitIndexes.Entry),
+  first: u64,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if (later[first] else Later()).wait != .waits { return true }
+  let row = stack(Lists.List(u64))
+  var nth = first
+  while true bound greatest(u32) {
+    let own = &later[nth..] else { break }
+    if length(own) == 0 { break }
+    own[0].wait = .asked
+    if let other = c.waits_for(&w, &r, later, nth) {
+      c.room.push(&row, nth)
+      if c.room.short { return no_memory(&why) }
+      nth = other
+      continue
+    }
+    own[0].wait = .done
+    let one = c.files.used()[nth] else { break }
+    let place = own[0].place
+    let before = stack(c.was[place] else GitIndexes.Entry())
+    let entry = &next.used()[own[0].next..] else { break }
+    if length(entry) == 0 { break }
+    let state = c.olds[place] else Old()
+    if not c.replace(&w, &r, one, &before, state, place, &entry[0].stat, &why) { return false }
+    if row.count == 0 { break }
+    nth = row.used()[row.count - 1] else { break }
+    row.truncate(row.count - 1)
+  }
+  return true
+}
+
 // Notes the file [one] in [to] if it says how others are treated.
-positional fn push_treats(c: &Checkout, to: &Lists.List(GitWorktrees.Given), one: File) {
+positional fn push_treats(c: &Checkout, w: &GitWorktrees.Worktree, to: &Lists.List(GitWorktrees.Given), one: File) {
   let slash = Texts.last_position(one.path, '/') else greatest(u64)
   let folder = if slash == greatest(u64) then "" else one.path[0..=slash]
-  if one.path[length(folder)..] != ".gitattributes" { return }
+  // Once it lies on a disk that takes `A` for `a`, one in capitals is read too. So it holds for its commit from the
+  // start: else the files would come by other rules than they are looked at with.
+  let name = one.path[length(folder)..]
+  let is_one = if w.places.folds then Texts.is_same_word(a = name, b = ".gitattributes") else name == ".gitattributes"
+  if not is_one { return }
   // A link says nothing.
   c.room.push(&to, GitWorktrees.Given(folder = folder, id = if one.mode == .link then GitIds.Id() else one.id))
 }
 
 positional fn give(c: &Checkout, w: &GitWorktrees.Worktree, treats: &Lists.List(GitWorktrees.Given)) {
-  c.room.sort(items = treats.used(), less = (a, b) { Views.is_less(a = a.folder, b = b.folder) })
+  let folds = w.places.folds
+  // Where only the letters of its name change, the old one says nothing beside the new one.
+  c.room.sort(items = treats.used(), less = (a, b) {
+    GitWorktrees.is_ahead(a.folder, b.folder, folds)
+        or (GitIds.is_nothing(b.id)
+            and not GitIds.is_nothing(a.id)
+            and not GitWorktrees.is_ahead(b.folder, a.folder, folds))
+  })
   w.give(treats.used())
 }
 

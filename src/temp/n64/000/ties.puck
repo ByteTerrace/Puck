@@ -1,0 +1,667 @@
+/// TIE fighters of all kinds and the cars of the clouds: they fly along a path or go after the player, fire, drop
+/// bombs, and fall when they are shot. The original has them in `tie_fighter.c`.
+module Ties
+import Actors
+import Aims
+import Blasts
+import Bolts
+import Cartridges
+import Commons
+import Doubles
+import Frames
+import Grounds
+import Levels
+import Minds
+import Moves
+import Poses
+import Rosters
+import Routes
+import Shadows
+import Shots
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n7: Singles.Single = Singles.of("7")
+const n15: Singles.Single = Singles.of("15")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_16666667: Singles.Single = Singles.of("0.16666667")
+const n0_06666667: Singles.Single = Singles.of("0.06666667")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n14: Singles.Single = Singles.of("14")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n2_2: Singles.Single = Singles.of("2.2")
+const n12_8: Singles.Single = Singles.of("12.8")
+const n213_33333: Singles.Single = Singles.of("213.33333")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n27: Singles.Single = Singles.of("27")
+const n160: Singles.Single = Singles.of("160")
+const long_0_5: Doubles.Double = Doubles.of("0.5")
+const n24: Singles.Single = Singles.of("24")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n12: Singles.Single = Singles.of("12")
+const n64: Singles.Single = Singles.of("64")
+const long_1: Doubles.Double = Doubles.of("1")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n20: Singles.Single = Singles.of("20")
+const less0_9396926: Singles.Single = Singles.of("-0.9396926")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n0_15: Singles.Single = Singles.of("0.15")
+const n16: Singles.Single = Singles.of("16")
+const n106_666664: Singles.Single = Singles.of("106.666664")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n5: Singles.Single = Singles.of("5")
+const n6_4: Singles.Single = Singles.of("6.4")
+const long_8: Doubles.Double = Doubles.of("8")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const three: Singles.Single = Singles.of("3")
+const four: Singles.Single = Singles.of("4")
+const ten: Singles.Single = Singles.of("10")
+
+// Where a record says what.
+const place_at: u32 = 0x10
+const angles_at: u32 = 0x1C
+const scale_at: u32 = 0x28
+const gains_at: u32 = 0x70                    // What the mission learns when it falls.
+const goes_far_at: u32 = 0x88
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const swing_at: u32 = 0x94
+const lift_at: u32 = 0x98
+const lift_roll_at: u32 = 0x9C
+const after_at: u32 = 0xA0
+const over_ground_at: u32 = 0xA4
+const over_things_at: u32 = 0xA8
+const skill_at: u32 = 0xAC
+const turn_rate_at: u32 = 0xB0
+const side_at: u32 = 0xB4
+const is_wanted_at: u32 = 0xB8
+const goal_at: u32 = 0xBC
+const cone_at: u32 = 0xC0
+const far_at: u32 = 0xC4
+const player_cone_at: u32 = 0xC8
+const player_far_at: u32 = 0xCC
+const period_at: u32 = 0xD0
+const rests_at: u32 = 0xD4
+const shots_at: u32 = 0xD8
+const varies_at: u32 = 0xDC
+const shot_turn_at: u32 = 0xE0
+const bombs_at: u32 = 0xE4
+
+export enum Make: u8 { fighter = 0 interceptor = 1 bomber = 2 defender = 3 car = 4 }
+const models: [[u8]; 5] = ["tie_fighter", "tie_inter", "tie_bomber", "tie_d", "v_tcc_hi"]
+const shadow_wide: [Singles.Single; 4] = [
+  Singles.of("0.24"),
+  Singles.of("0.22"),
+  Singles.of("0.35"),
+  Singles.of("0.22")
+]
+const shadow_long: [Singles.Single; 4] = [
+  Singles.of("0.24"),
+  Singles.of("0.35"),
+  Singles.of("0.23"),
+  Singles.of("0.35")
+]
+
+export enum State: u8 { begins = 0 flies = 1 falls = 2 is_down = 3 is_in_water = 4 vanishes = 5 }
+
+export struct Tie without == {
+  make: Make = .fighter
+  state: State = .begins
+  reach: Singles.Single
+  axis: Frames.Point                          // Around which it turns while it falls, and how fast.
+  spin: Singles.Single
+  strikes: bool = false                       // While it falls it has met somebody.
+  burns: bool = false                         // Pieces fly off when it comes down.
+  far_for: u32 in 0..=21 = 0
+  // The bombs that it is dropping.
+  drops: bool = false
+  drops_straight: bool = false
+  bombs: i32 = 0
+  bomb_left: Singles.Single                   // Until the next one,
+  bomb_period: Singles.Single                 // and between two of them.
+  bomb_strength: Singles.Single
+  bomb_wide: Singles.Single
+  solid: u16 = nothing                        // Its nodes in the lists.
+  target: u16 = nothing
+  side: u16 = nothing
+  wanted: u16 = nothing
+}
+export struct Squadron { all: [Tie; most] }
+
+positional fn word_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> u32 {
+  return Cartridges.word_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn single_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Singles.Single {
+  return Singles.Single(bits = word_of(s, slot, at))
+}
+positional fn point_of(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> Frames.Point {
+  return Cartridges.point_at(s.things[..], wrap(s.records[slot] + at))
+}
+positional fn enter(s: &Stages.Stage, slot: u32 in 0..most, list: Actors.List) -> u16 {
+  return Actors.add(&s.pool, u16(list), slot)
+}
+
+// ---- The beginning
+
+/// Which one a record is of, if it is one of these.
+export positional fn make_of(kind: u32) -> Make? {
+  return match kind {
+    0x0C { .fighter }
+    0x12 { .interceptor }
+    0x13 { .bomber }
+    0x29 { .defender }
+    0x43 { .car }
+    else { none }
+  }
+}
+
+/// Begins one, from its record alone or as [born] says.
+export positional fn begin(
+  s: &Stages.Stage,
+  q: &Squadron,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  make: Make,
+  born: Minds.Born,
+) {
+  let t = &q.all[slot]
+  let i = u8(make) % 5
+  let scale = point_of(s, slot, scale_at)
+  let _ = Stages.dress(&s, slot, models[i])
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  t = Tie(
+    make = make,
+    reach = s.library.models[model].reach.times(scale.x),
+    axis = nowhere,
+    spin = zero,
+    bomb_left = zero,
+    bomb_period = zero,
+    bomb_strength = one,
+    bomb_wide = zero,
+  )
+  let a = &s.pool.actors[slot]
+  a.has_pose = true
+  // From where it comes: a generator says so, or its own record.
+  let name = stack([u8; 64])
+  var long = copy_text(s, slot, path_at, &name)
+  if born.maker == 0 {
+    a.on.at = point_of(s, slot, place_at)
+  } else if born.on_path {
+    a.on.at = born.at
+    long = born.long
+    for k in 0..64 { name[k] = born.name[k] }
+  } else if long > 0 and name[0] == '+' {
+    a.on.at = born.at
+  } else {
+    a.on.at = nowhere
+    name[0] = '-'
+    long = 1
+  }
+  a.on.set_angles(point_of(s, slot, angles_at))
+  let least: Singles.Single = n0_0001
+  a.way = Frames.Point(x = least, y = least, z = least)
+  Stages.stand(&s, slot, scale)
+  let is_empire = word_of(s, slot, side_at) == 1
+  t.solid = enter(&s, slot, .solid)
+  t.target = enter(&s, slot, if is_empire then .fifth_wanted else .fourth_wanted)
+  t.side = enter(&s, slot, if is_empire then .enemies_in_air else .friends_in_air)
+  if word_of(s, slot, is_wanted_at) != 0 {
+    t.wanted = enter(&s, slot, if is_empire then .marked_enemies else .marked_friends)
+  }
+  think(&s, &c, slot, born.maker)
+  let speed = single_of(s, slot, speed_at + s.difficulty * 4)
+  if long > 0 and name[0] == '+' {
+    chase(&s, &c, slot, name[1..max(long, 1)], speed)
+    start_engine(&s, make, slot)
+  } else if long == 0 or name[0] != '-' {
+    if let n = Routes.named(s.things[..], name[0..long]) {
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = speed,
+          after = single_of(s, slot, after_at),
+          lift = single_of(s, slot, lift_at),
+          lift_roll = single_of(s, slot, lift_roll_at),
+          leaning = two,
+        ),
+        false,
+      )
+      Moves.set_swing(&c, slot, single_of(s, slot, swing_at), two, ten)
+    }
+    start_engine(&s, make, slot)
+  }
+  if make != .car {
+    let shadow = &s.shadows[slot]
+    Shadows.begin(&shadow, shadow_wide[i % 4], shadow_long[i % 4])
+    shadow.high = n7
+    shadow.lean = one
+  }
+}
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+// A text of its record, and how long it is.
+positional fn copy_text(s: Stages.Stage, slot: u32 in 0..most, at: u32, to: &[u8; 64]) -> u32 in 0..=64 {
+  let from = Levels.text_of(s.things[..], s.records[slot], at)
+  let long = min(length(from), 64)
+  for i in 0..long { to[i] = from[i] }
+  return u32(long)
+}
+positional fn think(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, maker: u32) {
+  Minds.make(&s, &c, slot, maker)
+  let _ = Minds.begin_health(&s, &c, slot)
+  let d = s.difficulty * 4
+  Aims.begin_target(
+    &c.all[slot].target,
+    single_of(s, slot, cone_at + d),
+    single_of(s, slot, far_at + d),
+    single_of(s, slot, player_cone_at + d),
+    single_of(s, slot, player_far_at + d),
+    &s.dice,
+  )
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(word_of(s, slot, side_at) & 3)))
+  Aims.begin_gun(
+    &c.all[slot].guns[0],
+    single_of(s, slot, period_at),
+    single_of(s, slot, rests_at),
+    single_of(s, slot, shots_at),
+    single_of(s, slot, varies_at),
+    ten,
+    n15,
+    zero,
+  )
+}
+positional fn chase(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, area: [u8], speed: Singles.Single) {
+  let skill: i32 = wrap(word_of(s, slot, skill_at))
+  Moves.begin_chase(&s, &c, slot, area, speed, single_of(s, slot, turn_rate_at), skill)
+  Moves.set_ways(
+    &c,
+    slot,
+    (if word_of(s, slot, over_ground_at) != 0 then .over_ground else .none)
+        | (if word_of(s, slot, over_things_at) != 0 then .over_things else .none),
+  )
+}
+positional fn start_engine(s: &Stages.Stage, make: Make, slot: u32 in 0..most) {
+  let is_car = make == .car
+  Stages.begin_sound(
+    &s,
+    slot,
+    0,
+    Stages.Sound(
+      effect = if is_car then 0x50 else 6,
+      loudest = 0x7F,
+      softest = if is_car then 0x3C else 0x28,
+      flags = 0xF,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = Singles.of(if is_car then "12" else "21"),
+      bow = n0_6,
+    ),
+  )
+}
+
+// ---- What it fires
+
+positional fn aim(s: Stages.Stage, slot: u32 in 0..most, name: [u8], i: u32) -> Poses.Pose {
+  let mount = Stages.mount_of(s, slot, name, i) else { return s.pool.actors[slot].on }
+  return Stages.mounted(s, slot, mount)
+}
+positional fn hear(
+  s: &Stages.Stage,
+  slot: u32 in 0..most,
+  far: Singles.Single,
+  bow: Singles.Single,
+  effect: u16,
+  loudest: u8,
+  softest: u8,
+) {
+  Stages.sound_at(&s, s.pool.actors[slot].on.at, s.pool.actors[slot].way, far, bow, effect, loudest, softest)
+}
+positional fn send(s: &Stages.Stage, c: Minds.Council, slot: u32 in 0..most, on: Poses.Pose) {
+  let id = Minds.fire(&s, c, slot, Minds.Order(kind = .tie, on = on, speed = ten, is_lit = true))
+  Bolts.aim_laser(&s, id, c.all[slot].target.id, s.tie_turn, single_of(s, slot, shot_turn_at + s.difficulty * 4))
+}
+positional fn shoot(s: &Stages.Stage, t: Tie, c: &Minds.Council, slot: u32 in 0..most) {
+  let part = Aims.pull(&c.all[slot].guns[0], s.time) else { return }
+  if part == 0 {
+    Aims.follow_up(
+      &c.all[slot].guns[0],
+      match t.make { interceptor { n0_16666667 } car { n0_06666667 } else { Stages.first_time } },
+    )
+  }
+  let is_pair = t.make == .interceptor
+  let on = stack(aim(s, slot, if is_pair and part != 0 then "c_d" else "a_b", if is_pair or part == 0 then 0 else 1))
+  if Minds.is_free(s, &c, slot, 0, on) {
+    if t.make == .car {
+      let _ = Minds.fire(&s, c, slot, Minds.Order(kind = .laser, on = on, speed = ten, is_lit = true))
+      hear(&s, slot, n15, n0_2, 0x30, 0x6E, 0x3C)
+    } else {
+      send(&s, c, slot, on)
+      if is_pair { send(&s, c, slot, aim(s, slot, if part != 0 then "c_d" else "a_b", 1)) }
+      hear(&s, slot, ten, n0_4, 0xA, 0x6E, 0x3C)
+    }
+  }
+  Aims.finish(&c.all[slot].guns[0], &s.dice)
+}
+positional fn drop_bombs(s: &Stages.Stage, t: &Tie, c: &Minds.Council, slot: u32 in 0..most) {
+  if not t.drops { return }
+  t.bomb_left = t.bomb_left.minus(s.time)
+  if not t.bomb_left.at_most(zero) { return }
+  let at = wrap(s.records[slot] + bombs_at + s.difficulty * 4)
+  let left: i32 = wrap(Cartridges.word_at(s.things[..], at))
+  if left <= 0 {
+    t.drops = false
+    return
+  }
+  Minds.add(&s, at, -1)
+  t.bomb_left = t.bomb_period
+  let way = s.pool.actors[slot].way
+  let id = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(
+      kind = .dropped,
+      on = aim(s, slot, "c", 0),
+      speed = zero,
+      strength = t.bomb_strength,
+      way = if t.drops_straight then Frames.Point(x = zero, y = four, z = zero)
+          else Frames.Point(x = way.x, y = way.y.plus(four), z = way.z),
+    ),
+  )
+  Bolts.widen(&s, id, t.bomb_wide)
+  hear(&s, slot, n14, n0_8, 0x2F, 0x6E, 0x3C)
+  wrap(t.bombs -= 1)
+  if t.bombs <= 0 { t.drops = false }
+}
+
+// ---- What it does
+
+const user_note: u32 = 0
+/// The first part of a tick. It can fly into somebody, whom [Stages.Stage.struck] then says.
+export positional fn begin_tick(
+  s: &Stages.Stage,
+  q: &Squadron,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  h: &Moves.Heard,
+) {
+  let t = &q.all[slot]
+  Moves.pass_zones(&s, slot)
+  if t.state == .begins { t.state = .flies }
+  if t.state == .flies {
+    Moves.begin_step(&s, &c, slot, &h)
+    if h.has_note
+        and t.make == .bomber
+        and Cartridges.word_at(s.things[..], wrap(h.note + Routes.about_at)) == user_note {
+      begin_bombs(s, &t, wrap(h.note + Routes.about_at))
+    }
+    if h.struck != nothing { s.struck = Stages.Struck(who = h.struck, harm = h.harm) }
+  } else if t.state == .falls {
+    let a = &s.pool.actors[slot]
+    a.on.at = Frames.reached(a.on.at, s.time, a.way)
+    let who = Bolts.first_near(&s, slot, s.time)
+    if who != nothing {
+      s.struck = Stages.Struck(who = who, by = s.pool.actors[slot].id, harm = 100)
+      t.strikes = true
+    }
+  }
+}
+positional fn begin_bombs(s: Stages.Stage, t: &Tie, note: u32) {
+  let things = s.things[..]
+  t.drops = true
+  t.drops_straight = Cartridges.single_at(things, wrap(note + 12)).same(zero)
+  t.bomb_left = zero
+  t.bombs = Cartridges.single_at(things, wrap(note + 4)).cut()
+  t.bomb_period = Cartridges.single_at(things, wrap(note + 8))
+  t.bomb_strength = Cartridges.single_at(things, wrap(note + 16))
+  t.bomb_wide = Cartridges.single_at(things, wrap(note + 20))
+}
+
+positional fn fall(s: &Stages.Stage, t: &Tie, slot: u32 in 0..most) {
+  let a = &s.pool.actors[slot]
+  a.way.y = a.way.y.plus(s.time.times(n2_2))
+  let ground = Stages.height(s, a.on.at.x, a.on.at.z)
+  if ground.less(a.on.at.y) {
+    a.on.at.y = ground
+    t.state = if Stages.is_wet(s, a.on.at) then .is_in_water else .is_down
+  }
+  let by = stack(Frames.Quat)
+  Frames.quat_around_unit(t.axis, t.spin.negated(), &by)
+  a.on.ahead = Frames.quat_turned(by, a.on.ahead)
+  a.on.up = Frames.quat_turned(by, a.on.up)
+}
+
+// Pieces that fly off, each as somebody likes it.
+struct Pieces {
+  cone: i32 slow: Singles.Single fast: Singles.Single rate: Singles.Single size_by: Singles.Single size: Doubles.Double
+  life: Singles.Single drops: bool
+}
+positional fn scatter(s: &Stages.Stage, t: Tie, slot: u32 in 0..most, count: i32, p: Pieces) {
+  let at = s.pool.actors[slot].on.at
+  for _ in 0..count bound 8 {
+    let out = Stages.throw_way(&s, 0, p.cone, 0, 0)
+    let from = out.scaled(t.reach.times(half)).sum(at)
+    let way = Stages.throw_length(&s, out, p.slow, p.fast)
+    let rate = Stages.farther(&s, n12_8, Doubles.longer(p.rate), one)
+    let size = Stages.farther(&s, p.size_by, p.size, one)
+    let life = Stages.farther(&s, n213_33333, Doubles.longer(p.life), one)
+    Blasts.debris(&s, from, way, rate, size, life)
+    if p.drops { Blasts.sparks(&s, from, n0_1, n0_4) }
+  }
+}
+// It comes down on land or in water, and that is the end.
+positional fn land(s: &Stages.Stage, t: Tie, slot: u32 in 0..most) {
+  let at = s.pool.actors[slot].on.at
+  if t.state == .is_down {
+    if t.burns {
+      let count = Stages.throw(&s) % 2 + 3
+      scatter(
+        &s,
+        t,
+        slot,
+        count,
+        Pieces(
+          cone = 90,
+          slow = three,
+          fast = four,
+          rate = n27,
+          size_by = n160,
+          size = long_0_5,
+          life = n0_2,
+          drops = false,
+        ),
+      )
+    }
+    Blasts.ring(&s, .wave, false, at, none, n0_0001, one, one, one)
+    Blasts.explode(&s, at, t.reach.times(four))
+    Blasts.light_up(&s, at, 0)
+    hear(&s, slot, n24, n0_8, 0x20, 0x7F, 0x50)
+  } else if t.state == .is_in_water {
+    let count = Stages.throw(&s) % 3 + 5
+    scatter(
+      &s,
+      t,
+      slot,
+      count,
+      Pieces(cone = 80, slow = n1_5, fast = n3_5, rate = n12, size_by = n64, size = long_1, life = n0_3, drops = true),
+    )
+    Blasts.splash_at(&s, at, n0_2, two, two, four, one)
+    Blasts.light_up(&s, at, 0)
+    hear(&s, slot, n20, n0_8, 0x72, 0x7F, 0x50)
+  }
+  Stages.destroy(&s, s.pool.actors[slot].id)
+}
+
+const the_ground: u16 = 0xFFFF
+positional fn blow_of_ground() -> Stages.Blow {
+  return Stages.Blow(kind = .nothing, harm = the_ground, at = nowhere, normal = nowhere, room = one)
+}
+
+/// The rest of it.
+export positional fn end_tick(
+  s: &Stages.Stage,
+  q: &Squadron,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  h: &Moves.Heard,
+) {
+  let t = &q.all[slot]
+  match t.state {
+    begins, flies {
+      if h.has_crashed { hit(&s, &q, &c, slot, blow_of_ground()) }
+      Moves.push_step(&s, &c, slot, &h)
+      if h.is_down { hit(&s, &q, &c, slot, blow_of_ground()) }
+      Moves.end_step(&s, &c, slot, h)
+      if h.is_told { follow(&s, &c, slot, h.note) }
+      Minds.look(&s, &c, slot, Aims.Goal(u8(min(word_of(s, slot, goal_at), 10))), .nothing, s.time)
+      if Minds.sees_target(&s, &c, slot, s.pool.actors[slot].on, .player) { shoot(&s, t, &c, slot) }
+      drop_bombs(&s, &t, &c, slot)
+    }
+    falls {
+      if t.strikes { t.state = .is_down }
+      fall(&s, &t, slot)
+    }
+    is_down, is_in_water, vanishes {
+      land(&s, t, slot)
+      return
+    }
+  }
+  if word_of(s, slot, goes_far_at) == 0 or Stages.is_near(s, s.pool.actors[slot].on.at) {
+    t.far_for = 0
+  } else {
+    t.far_for = min(t.far_for + 1, 21)
+    if t.far_for > 20 {
+      Stages.destroy(&s, s.pool.actors[slot].id)
+      return
+    }
+  }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+// An event of its path has told it to leave that, and to go after the player.
+positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, note: u32) {
+  let name = Levels.text_of(s.things[..], note, Routes.about_at)
+  if (name[0] else 0) != '+' { return }
+  let area = stack([u8; 64])
+  let long = min(length(name), 64)
+  for i in 0..long { area[i] = name[i] }
+  chase(&s, &c, slot, area[1..max(long, 1)], Moves.speed_of(c, slot))
+}
+
+export positional fn draw(s: &Stages.Stage, q: Squadron, slot: u32 in 0..most) {
+  if q.all[slot].state != .is_down {
+    let scale = single_of(s, slot, scale_at)
+    Stages.stand(&s, slot, Frames.Point(x = scale, y = scale, z = scale))
+    Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x7F)
+  }
+  let _ = Stages.is_drawn(&s, slot, q.all[slot].reach)
+  if q.all[slot].make != .car { Stages.shade(&s, slot) }
+}
+
+// ---- What is done to it
+
+/// Somebody flies into it, and it gets out of the way.
+export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, by: u16) {
+  Commons.push(s, &c, slot, by, half)
+}
+
+/// It is hit.
+export positional fn hit(s: &Stages.Stage, q: &Squadron, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
+  let t = &q.all[slot]
+  if Minds.health_of(s, c, slot) > 0 {
+    Bolts.show_hit(&s, by)
+    let is_car = t.make == .car
+    hear(
+      &s,
+      slot,
+      Singles.of(if is_car then "12" else "24"),
+      half,
+      0x29,
+      if is_car then 0x6E else 0x7D,
+      if is_car then 0x50 else 0x5A,
+    )
+    if Minds.harm(&s, &c, slot, i32(by.harm)) <= 0 {
+      for node in stack([t.solid, t.target, t.side, t.wanted]) { Stages.leave(&s, slot, node) }
+      let _ = enter(&s, slot, .others)
+      give_up(&s, &t, slot, by)
+      Minds.tell_mission(&s, slot, gains_at)
+      Minds.count_kill(&s, slot)
+      s.pool.actors[slot].marks = s.pool.actors[slot].marks | .dead
+    }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
+// One that the player shoots close by and head on bursts at once. Others fall, most of them with smoke or fire.
+positional fn bursts_at_once(s: Stages.Stage, slot: u32 in 0..most, by: Stages.Blow) -> bool {
+  if by.kind != .laser or by.shooter != s.player { return false }
+  let of = Stages.slot_of(s, s.player) else { return false }
+  let shot = Stages.slot_of(s, by.from) else { return false }
+  if not s.pool.actors[of].on.at.difference(s.pool.actors[slot].on.at).length_of().less(three) { return false }
+  return Frames.dot(s.pool.actors[shot].on.ahead, s.pool.actors[slot].on.ahead).less(less0_9396926)
+}
+positional fn give_up(s: &Stages.Stage, t: &Tie, slot: u32 in 0..most, by: Stages.Blow) {
+  let on = s.pool.actors[slot].on
+  let id = s.pool.actors[slot].id
+  if bursts_at_once(s, slot, by) {
+    Blasts.explode(&s, on.at, t.reach.times(four))
+    let up = Stages.throw_way_up(&s, 0, 5)
+    Blasts.ring(&s, .second, false, on.at, up, n0_1, n0_7, n0_15, one)
+    t.state = .vanishes
+    if Stages.throw(&s) & 1 != 0 {
+      let count = Stages.throw(&s) % 2 + 3
+      scatter(
+        &s,
+        t,
+        slot,
+        count,
+        Pieces(
+          cone = 135,
+          slow = three,
+          fast = four,
+          rate = n16,
+          size_by = n106_666664,
+          size = Doubles.longer(n0_9),
+          life = n0_3,
+          drops = false,
+        ),
+      )
+    }
+  } else {
+    t.state = .falls
+    t.burns = true
+    if by.kind != .ion {
+      let pick = Stages.throw(&s) % 3
+      if pick == 0 {
+        let _ = Blasts.cloud(&s, on.at, id, two, n0_7, n1_2, n1_5)
+      } else if pick == 1 {
+        let _ = Blasts.smoke_behind(&s, id, on, n0_6, n20, three)
+      } else {
+        let _ = Blasts.burn(&s, on.at, id, one, half, zero, n5)
+      }
+    }
+  }
+  t.axis = nowhere
+  while t.axis.length_of().same(zero) bound 64 else { } {
+    let x = part(&s)
+    let y = part(&s)
+    t.axis = Frames.Point(x = x, y = y, z = part(&s))
+  }
+  t.axis = t.axis.unit()
+  t.spin = Stages.farther(&s, n6_4, long_8, one)
+  if t.make != .car and s.belongs[slot].sounds[0] { hear(&s, slot, n24, n0_8, 0, 0x7F, 0x50) }
+}
+positional fn part(s: &Stages.Stage) -> Singles.Single { return Stages.around(&s).over(n64) }

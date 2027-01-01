@@ -889,6 +889,8 @@ positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
   let want = if not is_alone then state.want
       else if state.is_placed then Settling.inner_of(&c, state.want)
       else state.ends
+  // The steps from here on are those of the call, not of the argument that was read last.
+  c.draft.node = state.node
   return Natives.made(&c, state.node, own, taken, want)
 }
 

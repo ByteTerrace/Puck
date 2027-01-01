@@ -20,6 +20,7 @@ import GitPushes
 import GitReceives
 import GitRefs
 import GitRevisions
+import GitRuleTrials
 import GitRuns
 import GitSends
 import GitServers
@@ -71,6 +72,7 @@ positional fn work(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
   GitCheckoutTrials.all(&t, shape, &from)
   GitLossTrials.all(&t, shape, &from)
   GitFindingTrials.all(&t, shape, &from)
+  GitRuleTrials.all(&t, shape, &from)
 }
 
 positional fn references(t: &GitRuns.Run, first: GitIds.Id, third: GitIds.Id) {

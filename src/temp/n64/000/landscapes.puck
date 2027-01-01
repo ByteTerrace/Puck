@@ -1,0 +1,132 @@
+/// A ground of this port's own, for as long as there is no level of the game: hills, or heights without any order.
+module Landscapes
+import Draws
+import Grounds
+import Singles
+
+// Numbers that the original writes out.
+const n16: Singles.Single = Singles.of("16")
+const less50: Singles.Single = Singles.of("-50")
+const n3_25: Singles.Single = Singles.of("3.25")
+const less30_5: Singles.Single = Singles.of("-30.5")
+const n96: Singles.Single = Singles.of("96")
+const n80: Singles.Single = Singles.of("80")
+
+export const wide: u32 = 48
+export const deep: u32 = 40
+
+positional fn corner(x: u32, z: u32) -> u32 in 0..=255 {
+  var h: u32 = wrap(x * 374761393 + z * 668265263 + 12345)
+  h = wrap((h ^ (h >> 13)) * 1274126177)
+  return (h ^ (h >> 16)) & 255
+}
+
+positional fn hills(x: u32 in 0..=255, z: u32 in 0..=255, shift: u32 in 1..=5) -> u32 in 0..=255 {
+  let n = 1u32 << shift
+  let fx = x & (n - 1)
+  let fz = z & (n - 1)
+  let cx = x >> shift
+  let cz = z >> shift
+  let near = corner(cx, cz) * (n - fx) + corner(cx + 1, cz) * fx
+  let far = corner(cx, cz + 1) * (n - fx) + corner(cx + 1, cz + 1) * fx
+  return min((near * (n - fz) + far * fz) >> (2 * shift), 255)
+}
+
+/// The height at a corner of the squares of the ground.
+export positional fn height_of(x: u32 in 0..=255, z: u32 in 0..=255) -> i32 in -128..=127 {
+  return i32((hills(x, z, 5) * 5 + hills(x, z, 4) * 2 + hills(x, z, 2)) / 8) - 128
+}
+
+/// Fills [m], with [rough] without any order.
+export positional fn make(m: &Grounds.Map, rough: bool) {
+  let d = stack(Draws.Draw)
+  Draws.begin_case(&d, if rough then 101 else 100, 0)
+  for z in 0..deep {
+    for x in 0..wide {
+      let t = &m.tiles[z * wide + x]
+      t.picture = 0
+      t.flags = u8(Draws.next(&d) & 0x18)
+      t.greatest = -128
+      t.least = 127
+      for i in 0..25 {
+        let h: i8 = if rough then i32(Draws.next(&d) & 255) - 128 else height_of(x * 4 + i % 5, z * 4 + i / 5)
+        t.heights[i] = h
+        t.greatest = max(t.greatest, h)
+        t.least = min(t.least, h)
+      }
+      m.cells[z * wide + x] = u16((z * wide + x) | (Draws.next(&d) & 0xE000))
+    }
+  }
+  m.height = n16
+  // The game compares a place from the corner of the map with where the map ends, which only goes for a map that begins
+  // at 0. The hills begin elsewhere, so that a question can find out.
+  m.origin.x = if rough then Singles.zero else less50
+  m.origin.y = n3_25
+  m.origin.z = if rough then Singles.zero else less30_5
+  set_ends(&m)
+  m.wide = wide
+  m.deep = deep
+  m.water = -20
+}
+
+positional fn set_ends(m: &Grounds.Map) {
+  m.least_x = m.origin.x
+  m.least_z = m.origin.z
+  m.greatest_x = m.least_x.plus(n96)
+  m.greatest_z = m.least_z.plus(n80)
+}
+
+/// Leaves only some of the tiles always coarse or always half.
+export positional fn fix_some(m: &Grounds.Map) {
+  let d = stack(Draws.Draw)
+  Draws.begin_case(&d, 102, 0)
+  for i in 0..wide * deep {
+    let r = Draws.next(&d)
+    m.cells[i] = u16(i) | (if r & 31 == 0 then 0x8000 else 0) | (if r & 0x1F00 == 0 then 0x4000 else 0)
+  }
+}
+
+/// Has the map begin at 0, as the game needs it.
+export positional fn begin_at_zero(m: &Grounds.Map) {
+  m.origin.x = Singles.zero
+  m.origin.z = Singles.zero
+  set_ends(&m)
+}
+
+/// Lets the ground go down to a plain at the border of the map. Outside of it the tiles of the border come again, and
+/// only level ones fit together there.
+export positional fn level_border(m: &Grounds.Map) {
+  for z in 0..deep {
+    for x in 0..wide {
+      let t = &m.tiles[z * wide + x]
+      t.greatest = -128
+      t.least = 127
+      for i in 0..25 {
+        let across = i32(x * 4 + i % 5)
+        let along = i32(z * 4 + i / 5)
+        let in_by = min(min(across, i32(wide) * 4 - across), min(along, i32(deep) * 4 - along))
+        let part = clamp(in_by - 4, 0, 20)
+        let h = i8(clamp((i32(t.heights[i]) * part - 48 * (20 - part)) / 20, -128, 127))
+        t.heights[i] = h
+        t.greatest = max(t.greatest, h)
+        t.least = min(t.least, h)
+      }
+    }
+  }
+}
+
+/// Lets no tile have water.
+export positional fn dry(m: &Grounds.Map) {
+  for i in 0..wide * deep { m.tiles[i].flags = 0 }
+}
+
+/// Makes hills of the valleys: in the world of the game a larger `y` is farther down.
+export positional fn turn_over(m: &Grounds.Map) {
+  for i in 0..wide * deep {
+    let t = &m.tiles[i]
+    let least = t.least
+    t.least = min(-t.greatest, 127)
+    t.greatest = min(-least, 127)
+    for k in 0..25 { t.heights[k] = min(-t.heights[k], 127) }
+  }
+}
