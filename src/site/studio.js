@@ -2,7 +2,7 @@
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
 import { Files, Program, unpack } from './system.js';
-import { desk, make, settings } from './desk.js';
+import { desk, make, menuKeys, settings } from './desk.js';
 import { toolchain } from './toolchain.js';
 export { page } from './site_workshop.js';
 
@@ -34,6 +34,9 @@ class Failed extends Error {}
 function folders(hear) {
   const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
   const scope = document.querySelector('.desk .scope'), opened = new Map();
+  // The native picker puts :focus-visible on its selected option even on a mouse press.
+  scope.addEventListener('pointerdown', () => scope.setAttribute('data-pointer', ''));
+  scope.addEventListener('keydown', () => scope.removeAttribute('data-pointer'));
   const restore = file => {
     const chosen = file?.replace(/^\/(worlds\/)?/, '');
     const searching = !!filter.value.trim();
@@ -121,6 +124,7 @@ function menus(at, browserMenu, save_as, manageWorlds) {
 
   const menu = make(document.body, 'div');
   menu.className = 'switch-menu';
+  menu.tabIndex = -1;
   menu.popover = 'auto';
   menu.id = 'workshop-menu';
   let anchor, closing;
@@ -151,14 +155,16 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     return button;
   };
   const section = text => make(menu, 'strong', text);
-  const open = (source, name, point) => {
+  const open = (source, name, kind, point) => {
     close();
     menu.replaceChildren();
     if (!source || (source === closing && !point)) { closing = null; return false; }
     anchor = source;
     anchor.setAttribute('aria-expanded', 'true');
     anchor.setAttribute('aria-controls', menu.id);
-    menu.setAttribute('role', source.matches('.world-button') ? 'dialog' : 'menu');
+    menu.dataset.kind = kind;
+    menu.toggleAttribute('data-pointer', !anchor.matches(':focus-visible'));
+    menu.setAttribute('role', kind === 'worlds' ? 'dialog' : 'menu');
     menu.setAttribute('aria-label', name);
     return true;
   };
@@ -171,12 +177,14 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     menu.style.top = Math.max(gap, y + menu.offsetHeight > innerHeight && above >= gap
       ? above : Math.min(y, innerHeight - menu.offsetHeight - gap)) + 'px';
     const search = menu.querySelector('input');
-    if (!search || matchMedia('(pointer: fine)').matches) {
-      (search ?? menu.querySelector('button:enabled'))?.focus({ preventScroll: true });
-    }
+    // A right-click can leave keyboard focus in the editor. Don't outline an arbitrary first action.
+    const focus = search ? (matchMedia('(pointer: fine)').matches ? search : menu)
+      : !point && anchor.matches(':focus-visible') ? menu.querySelector('button:enabled') : menu;
+    focus.focus({ preventScroll: true });
     menu.scrollTop = 0;
   };
   menu.addEventListener('keydown', event => {
+    menu.removeAttribute('data-pointer');
     if (event.key === 'Escape') { event.preventDefault(); const source = anchor; close(); source?.focus(); return; }
     if (event.key === 'Tab') {
       if (menu.getAttribute('role') === 'dialog') return;
@@ -185,21 +193,13 @@ function menus(at, browserMenu, save_as, manageWorlds) {
       source?.focus();
       return;
     }
-    const rows = [...menu.querySelectorAll('button:enabled:not([hidden])')], n = rows.indexOf(document.activeElement);
-    if (event.target.tagName === 'INPUT') {
-      if (event.key === 'Enter' && !event.isComposing) {
-        // Hiding the popover restores focus to its trigger. Do not activate that button as well.
-        event.preventDefault();
-        menu.querySelector('button.world:not([hidden])')?.click();
-        return;
-      }
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.target.type === 'search' && event.key === 'Enter' && !event.isComposing) {
+      // Hiding the popover restores focus to its trigger. Do not activate that button as well.
+      event.preventDefault();
+      menu.querySelector('button.world:not([hidden])')?.click();
+      return;
     }
-    if (!rows.length) return;
-    const index = { ArrowDown: n + 1, ArrowUp: n < 0 ? -1 : n - 1, Home: 0, End: rows.length - 1 }[event.key];
-    if (index === undefined) return;
-    event.preventDefault();
-    rows[(index + rows.length) % rows.length].focus();
+    menuKeys(menu, event);
   });
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) close();
@@ -209,15 +209,16 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     page.tell('manage', action, path);
   };
   const switchWorld = () => {
-    if (!open(document.querySelector('.world-button'), 'Switch world')) return;
+    if (!open(document.querySelector('.world-button'), 'Switch world', 'worlds')) return;
     const current = at.picked();
     const search = make(menu, 'input');
     search.type = 'search';
+    search.onpointerdown = () => menu.setAttribute('data-pointer', '');
     search.placeholder = 'Find a world';
     search.setAttribute('aria-label', search.placeholder);
     item('New world…', () => page.tell('new'));
     item('Import…', () => manage('import'));
-    item('Make a copy…', () => manage('copy'));
+    item('Duplicate world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
     for (const own of [true, false]) {
       const names = [...worlds.keys()].filter(name => !!worlds.get(name).own === own);
@@ -244,22 +245,22 @@ function menus(at, browserMenu, save_as, manageWorlds) {
   };
   const fileMenu = (path, source, row, point) => {
     const name = path.split('/').pop();
-    if (!open(source, 'File actions for ' + name, point)) return;
+    if (!open(source, 'File actions for ' + name, row ? 'actions' : 'files', point)) return;
     const files = at.sources(), here = files.includes(path);
     if (row) {
-      section(name);
       item('Open', () => row.click());
     } else {
-      item('Go to file…', () => editor.tell('picker', 'files'));
+      const go = item('Go to file…', () => editor.tell('picker', 'files'));
+      make(go, 'kbd', 'Ctrl+P');
       if (here) {
-        section('World files');
+        make(menu, 'hr');
         for (const file of files) item(file.split('/').pop(), () => {
           if (file !== path) at.show(file);
           editor.tell('focus');
         }, file === path);
       }
-      section(name);
     }
+    make(menu, 'hr');
     item('Copy path', async () => {
       try { await navigator.clipboard.writeText(path); page.tell('notice', 'Copied ' + path, false, false); }
       catch { page.tell('notice', 'The browser blocked clipboard access.', false, false); }
@@ -271,17 +272,18 @@ function menus(at, browserMenu, save_as, manageWorlds) {
         save_as(name, bytes);
       } catch (error) { page.tell('notice', error.message, false, false); }
     });
+    if (here) make(menu, 'hr');
     if (here && worlds.get(at.picked()).own) {
       item('Rename…', () => manage('rename', path));
       const remove = item('Delete…', () => manage('delete', path));
       remove.className = 'remove';
-      if (files.length === 1) { remove.disabled = true; make(menu, 'small', 'A world needs at least one file.'); }
+      if (files.length === 1) {
+        remove.disabled = true;
+        remove.title = 'A world needs at least one file.';
+        remove.setAttribute('aria-description', remove.title);
+      }
     } else if (here) {
-      item('Make a copy…', () => manage('copy'));
-      make(menu, 'small', 'Copy this built-in world to rename or delete files.');
-    }
-    if (row && !browserMenu.checked && matchMedia('(hover: hover) and (min-width: 56rem)').matches) {
-      make(menu, 'small', 'Shift + right-click for the browser menu');
+      item('Duplicate world…', () => manage('copy')).title = 'Make a copy to rename or delete files';
     }
     show(point);
   };
