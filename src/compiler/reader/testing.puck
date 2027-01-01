@@ -10,10 +10,13 @@
 /// is a secret, and behind a `reveal` of what differs the two runs for secrets compare nothing.
 module Testing
 import Writing
+import Calling
 import Comparing
 import Core
 import Kinds
+import Naming
 import Operators
+import Relied
 import Texts
 import Types
 
@@ -253,23 +256,37 @@ positional fn there(c: &Writing.Writer, at: u32, type: u32) -> u32 {
   return d.pure(Core.Step(op = .place_at, type = d.place_type(type, true)), stack([address]))
 }
 
+// Has the library copy [count] elements of [type], the first one at the place [from], to so many bytes behind the
+// beginning of the report.
+positional fn copy_items(c: &Writing.Writer, type: u32, at: u32, from: u32, count: u32) {
+  let d = &c.draft
+  if not Naming.relies_on(&c.s, Relied.views, d.node) { return }
+  let of = Calling.function_of(&c, c.s.run(Relied.views), "copy_items")
+  if of == nowhere { return }
+  let target = d.make(
+    c.s.typed(Types.Type(form = .view, marks = .writes, of = type)),
+    stack([there(&c, at, type), count]),
+  )
+  let source = d.make(c.s.typed(Types.Type(form = .view, of = type)), stack([from, count]))
+  let step = Core.Step(op = .call, node = d.node, number = of, other = c.s.list_of(stack([type])))
+  let _ = d.put(step, stack([target, source]))
+}
+
 // Writes [found] so many bytes behind the beginning of the report: a value as it lies in memory, and of a view its
 // length and as many of its first elements as there is room for.
 positional fn put_side(c: &Writing.Writer, found: Writing.Found, at: u32 in left_at..=right_at) {
   let d = &c.draft
   if Comparing.shows_elements(&c, found) {
     let shown = Comparing.shown(&c, found)
-    let of = Operators.bare(&c, shown.of)
     let long = c.s.plain(.u64)
-    let most = d.number(long, (side_bytes - elements_at) / max(c.s.row(of).bytes, 1))
+    let most = d.number(long, (side_bytes - elements_at) / max(c.s.row(shown.of).bytes, 1))
     let count = d.pure(Core.Step(op = .least, type = long), stack([shown.count, most]))
     write(&c, shown.count, at + length_at)
-    let to = there(&c, at + elements_at, of)
-    let _ = d.put(Core.Step(op = .move_elements, type = of), stack([to, shown.address, count]))
+    copy_items(&c, shown.of, at + elements_at, shown.address, count)
     return
   }
   if found.is == .place {
-    let _ = d.put(Core.Step(op = .copy, type = found.type), stack([there(&c, at, found.type), found.value]))
+    copy_items(&c, found.type, at, found.value, d.number(c.s.plain(.u64), 1))
     return
   }
   // A sum can be more than its type has.

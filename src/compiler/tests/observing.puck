@@ -51,15 +51,18 @@ positional fn writer_of(body: &Core.Body, at: u32, which: u32) -> u32? {
 struct Side { type: u32 is_run: bool }
 
 // The side at [at] of the report that the steps of [body] behind the step [from] write.
-positional fn side_of(body: &Core.Body, from: u32, at: u32) -> Side? {
+positional fn side_of(t: &Types.Table, body: &Core.Body, from: u32, at: u32) -> Side? {
   for k in from..wrap(u32(length(body.steps))) {
     let step = body.step(k)
-    let is_run = step.op == .move_elements
-    if step.op != .store and step.op != .copy and not is_run { continue }
-    let place = body.maker(body.read(step, 0))
+    if step.op != .store and step.op != .call { continue }
+    // A call of the library takes a view, which begins at its first element.
+    let first = body.maker(body.read(step, 0))
+    let place = if step.op == .call and first.op == .make then body.maker(body.read(first, 0)) else first
     if place.op != .place_at { continue }
     let there = offset_of(&body, body.read(place, 0)) else { continue }
-    if there == (if is_run then at + Testing.elements_at else at) { return Side(type = step.type, is_run = is_run) }
+    let type = t.row(place.type).is.of
+    if there == at { return Side(type = type, is_run = false) }
+    if there == at + Testing.elements_at { return Side(type = type, is_run = true) }
   }
   return none
 }
@@ -119,8 +122,8 @@ export positional fn put(
     if not Core.show(&m.core, of.code, &body) { return }
   }
   let from = writer_of(&body, Testing.which_at, which) else { return }
-  let left = side_of(&body, from, Testing.left_at) else { return }
-  let right = side_of(&body, from, Testing.right_at) else { return }
+  let left = side_of(&t, &body, from, Testing.left_at) else { return }
+  let right = side_of(&t, &body, from, Testing.right_at) else { return }
   let sign = Testing.signs_said[which % Testing.signs] else { return }
   room.push_all(&to, "Observed ")
   let one = put_side(&room, &t, report, left, Testing.left_at, &to)
