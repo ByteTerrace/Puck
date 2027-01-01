@@ -3,7 +3,7 @@
 ///
 /// [begin] reads a script, has the checker of the language try each question against the program of the worlds, and
 /// hands it to the node. [ask] says how far that is. Everything that the answer needs beside what the node keeps lies
-/// in the store, so any other process can ask too. The module is raw because a session is known by its address.
+/// in the store, so any other process can ask too.
 module Consoling
 import Arenas
 import Askings

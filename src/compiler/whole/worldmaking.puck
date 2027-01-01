@@ -136,7 +136,9 @@ export struct Steps { name: [u8] output: u64 roots: [[u8]] tick: u32 begin: u32 
 
 /// The module of [of].
 export positional fn module_of(of: Steps) -> &[Pir.Module] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Pir.Module], address(view_from_pointer(&[Output.Output], ptr(of.output), 1)[0].m), 1) }
+  return unsafe {
+    view_from_pointer(&[Pir.Module], address(view_from_pointer(&[Output.Output], ptr(of.output), 1)[0].m), 1)
+  }
 }
 
 /// Which of [Maker.steps] is the code of the instance [key].
@@ -339,11 +341,12 @@ positional fn is_called(home: Worlds.Home, name: [u8]) -> bool {
 positional fn calls_c(s: &Subjects.Subject) -> bool {
   var block = s.first(s.node)
   while block != nowhere bound nowhere {
-    if s.kind(block) == .Foreign and s.word(block, 1) == "c" {
-      var one = s.first(block)
+    let item = s.inside_scope(block)
+    if s.kind(item) == .Foreign and s.word(item, 1) == "c" {
+      var one = s.first(item)
       while one != nowhere bound nowhere {
         if s.kind(one) == .ForeignFunction and s.child(one, .Block) != nowhere { return true }
-        one = s.after(block, one)
+        one = s.after(item, one)
       }
     }
     block = s.after(s.node, block)
@@ -603,7 +606,7 @@ positional fn declaration(w: &Maker, known: &[Worlds.Known], own: u32) {
   let _ = held(&w, &work, own)
 }
 
-// Holds the world or node number [own] against its modules in [work], which also says what of a `raw` module its code
+// Holds the world or node number [own] against its modules in [work], which also says what node functions its code
 // would run, and tells what is wrong. Returns what `Worlds.Work.check` does.
 positional fn held(w: &Maker, work: &Worlds.Work, own: u32) -> bool {
   let is_checked = work.check(own)
@@ -623,18 +626,11 @@ positional fn held(w: &Maker, work: &Worlds.Work, own: u32) -> bool {
   return is_checked
 }
 
-// What of the `raw` module [raw] the instance at [at] of a world or a node runs and may not. [from] is the function of
-// the instance's image where the calls begin, [by] the first one that it calls on the way, and [to] the one of [raw].
-// All three are nothing where the instance is of [raw] itself.
-struct Barred { at: u32 raw: [u8] from: [u8] = "" by: [u8] = "" to: [u8] = "" }
+// The path from an image entry to a function of effect node that the plan cannot run.
+struct Barred { at: u32 home: [u8] from: [u8] = "" by: [u8] = "" to: [u8] = "" }
 
-// The first instance that runs code of a `raw` module (`W013`): a world can run none, and a node that of the module of
-// its `entry` and of those that this one takes. What counts is what the image of the instance calls, by any chain of
-// calls, and not what its module imports: a constant leaves only its numbers. The numbers of the modules that [work]
-// knows are those of the units.
+// W013 follows the calls left after specialization. A constant leaves only its value.
 positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
-  // Where no module that was read is `raw`, nothing is asked, taken or made here.
-  if not any(for k in 0..w.program.units.count { is_raw(&w, k) }) { return none }
   let is_node = work.tree.kind(work.at) == .Node
   var entry: u32 = nowhere
   // It is found by lists of [work], which its supply gives only while it runs.
@@ -650,18 +646,14 @@ positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
   let barred: &[bool] = w.room.zeros(w.program.units.count)
   for k in 0..w.program.units.count {
     let unit = w.program.units.get(k) else { break }
-    if not is_raw(&w, k) or k == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
+    if k == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
     barred[k] = true else { break }
   }
   // The modules whose images were asked already.
   let asked = stack(Lists.List(u32))
   for one in work.world.instances.used() {
-    let is_barred = barred[one.module] else false
-    if is_barred { return Barred(at = one.at, raw = name_of(&w, one.module)) }
     if any(for had in asked.used() { had == one.module }) { continue }
     w.room.push(&asked, one.module)
-    // Making code costs, so it is made only where there is something that it could call.
-    if not names_one(&w, one.module, barred) { continue }
     if let found = run_by(&w, one.module, barred) {
       var made = found
       made.at = one.at
@@ -669,27 +661,6 @@ positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
     }
   }
   return none
-}
-
-// Whether the module of the unit [k] was read and is `raw`.
-positional fn is_raw(w: &Maker, k: u32) -> bool {
-  let read = &Sourcing.read_of(&w.program, k)[0] else { return false }
-  return read.writer.s.m.is_raw
-}
-
-// Whether the module of the unit [k] names a module that [barred] marks, itself or by way of others.
-positional fn names_one(w: &Maker, k: u32, barred: [bool]) -> bool {
-  let reached = stack(Lists.List(u32))
-  bring(&w, k, &reached)
-  var next: u32 = 0
-  while next < reached.count bound greatest(u32) {
-    let at = reached.get(next) else { break }
-    next = wrap(next + 1)
-    let is_barred = barred[at] else false
-    if is_barred { return true }
-    bring_seen(&w, at, &reached)
-  }
-  return false
 }
 
 // The nearest function of a module that [barred] marks that the image of the module of the unit [k] calls, or `none`.
@@ -705,6 +676,11 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
   let starts = stack(Lists.List(u32))
   for at in entries_of(&w, &read.writer.s) { w.room.push(&starts, v.asked(k, at, 0)) }
   v.make()
+  if v.o.room.short or v.o.now.short or w.room.short or v.misses or v.differed != 0 {
+    let _ = refuse(&w, name_of(&w, k), "could not establish the effects of all entry points")
+    v.close()
+    return none
+  }
   let order = stack(Lists.List(u32))
   let came = reached_by(&w, &v, starts.used(), &order)
   // Of each symbol one more than the version that has it.
@@ -718,7 +694,8 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
     let row = rows[symbol] else 0
     if row == 0 { continue }
     let one = v.all.get(row - 1) else { continue }
-    if not (barred[one.home] else false) { continue }
+    if not (barred[one.home] else true) { continue }
+    if not needs_node(&v, symbol) { continue }
     // Back to where the calls begin, which is what came from itself.
     var from = symbol
     var second = symbol
@@ -730,7 +707,7 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
     }
     found = Barred(
       at = 0,
-      raw = name_of(&w, one.home),
+      home = name_of(&w, one.home),
       from = function_name(&w, &v, rows, from),
       by = function_name(&w, &v, rows, second),
       to = function_name(&w, &v, rows, symbol),
@@ -739,6 +716,17 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
   }
   v.close()
   return found
+}
+
+// Internal versions carry the settled effect. An external has only its declared contract.
+// A symbol with no contract cannot grant permission to run it in a world.
+positional fn needs_node(v: &Versions.Versions, symbol: u32) -> bool {
+  if let row = v.row_of(symbol) {
+    let f = v.o.m.functions.get(row) else { return true }
+    return f.effect == .node
+  }
+  for one in v.o.m.externals.used() { if one.name == symbol { return one.effect == .node } }
+  return true
 }
 
 // The functions of the module [s] at which whoever has its image can begin: what it shows, `begin`, `migrate` and the
@@ -778,35 +766,18 @@ positional fn function_name(w: &Maker, v: &Versions.Versions, rows: [u32], symbo
 // Tells what [found] says (`W013`), at the instance.
 positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
   let is_node = work.tree.kind(work.at) == .Node
-  let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`" else "World cannot run raw module `{b}`"
+  let say = if is_node then "Node entry `{a}` does not take `{b}`"
+      else "World reaches a function of effect `node` in `{b}`"
   var note: [u8] = ""
-  if found.to != "" {
+  if found.to != "" and found.from != found.to {
     let way: [u8] = if found.by == found.to then "" else w.room.joined([" by way of `", found.by, "`"])
     note = w.room.joined(["\nnote: `", found.from, "` calls `", found.to, "`", way, "."])
   }
   let help = if is_node then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the call."
-      else "\nhelp: Call it only where a constant is made, or call a safe module."
+      else "\nhelp: Move the operation to a node."
   let entry: [u8] = if is_node then name_of(&w, work.entry_of()) else ""
-  let named = stack([entry, found.raw])
+  let named = stack([entry, found.home])
   work.tell(.W013, work.name_span(found.at), work.text([say, note, help]), named)
-}
-
-// Puts the units of the modules that the module of the unit [k] names behind [to], each once, and no interfaces.
-positional fn bring_seen(w: &Maker, k: u32, to: &Lists.List(u32)) {
-  let t = &Sourcing.table(&w.program)[0] else { return }
-  let read = &Sourcing.read_of(&w.program, k)[0] else { return }
-  let s = &read.writer.s
-  for seen in s.m.sees.used() {
-    for n in 0..w.program.units.count {
-      let unit = w.program.units.get(n) else { break }
-      if not unit.is_interface and t.run(unit.name) == s.text(seen.name) { bring(&w, n, &to) }
-    }
-  }
-}
-
-positional fn bring(w: &Maker, k: u32, to: &Lists.List(u32)) {
-  if k >= w.program.units.count or any(for had in to.used() { had == k }) { return }
-  w.room.push(&to, k)
 }
 
 positional fn name_of(w: &Maker, k: u32) -> [u8] {
@@ -1422,14 +1393,16 @@ positional fn digest_of_sources(
       }
     }
     let named = referents[k] else []
-    unsafe { walk.add(SourceDigests.Module(
-      name = t.run(unit.name),
-      implements = implements,
-      tree = u64(address(file.tree)),
-      node = unit.node,
-      files = files.used(),
-      referents = named,
-    )) }
+    unsafe {
+      walk.add(SourceDigests.Module(
+        name = t.run(unit.name),
+        implements = implements,
+        tree = u64(address(file.tree)),
+        node = unit.node,
+        files = files.used(),
+        referents = named,
+      ))
+    }
   }
   for n in 0..length(instances) {
     let unit = w.program.units.get(instances[n].module) else { return "" }
@@ -1489,7 +1462,6 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
       sheet.binding = digest(&w, bytes.used())
     }
   }
-  sheet.raw = s.m.is_raw
   let uses = stack(Lists.List([u8]))
   for one in s.m.sees.used() { if one.is_imported { w.room.push(&uses, s.text(one.name)) } }
   sheet.uses = uses.used()
@@ -1579,6 +1551,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     let place = Sourcing.place_of(&w.program, one.home, one.node, 0)
     return refuse(&w, sheet.name, Versions.no_code(&w.room, one, name, place))
   }
+  sheet.needs_node = any(for symbol in roots.used() { needs_node(&v, symbol) })
   note_called(&w, &v, starts.used())
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.
   let aside = Upholding.ask_lines(&w.room, &w.program, &v)
@@ -1602,16 +1575,18 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     Merging.module(&own, &m)
     let shown: &[[u8]] = w.room.zeros(roots.count)
     for n in 0..length(shown) { shown[n] = w.room.copy(Pir.text(of = &m, symbol = roots.get(n) else 0)) }
-    unsafe { w.room.push(
-      &w.steps,
-      Steps(
-        name = w.room.copy(sheet.name),
-        output = u64(address(own)),
-        roots = shown,
-        tick = sheet.tick,
-        begin = sheet.begin,
-      ),
-    ) }
+    unsafe {
+      w.room.push(
+        &w.steps,
+        Steps(
+          name = w.room.copy(sheet.name),
+          output = u64(address(own)),
+          roots = shown,
+          tick = sheet.tick,
+          begin = sheet.begin,
+        ),
+      )
+    }
     sheet.kept = w.steps.count
   }
   sheet.entries = roots.count
@@ -2008,7 +1983,7 @@ positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order
     let _ = refuse(&w, module, w.room.joined([name, ": ", Texts.shortened(w = &told)]))
     return none
   }
-  let bytes: [u8] = unsafe { if text then made.text else view_from_pointer([u8], address(made.words), 4 * length(made.words)) }
+  let bytes: [u8] = if text then made.text else view_as([u8], made.words)
   let own = w.room.copy(bytes)
   let name_of = digest(&w, own)
   if not any(for one in w.images.used() { one.digest == name_of }) {
@@ -2385,7 +2360,7 @@ positional fn written(
   let by = &system(&w)[0]
   let face = stack(Modimage.Face)
   face.binding = sheet.binding
-  face.is_raw = sheet.raw
+  face.needs_node = sheet.needs_node
   face.others = others(&w, &m, sheet.name) else { return false }
   let made = stack(Modimage.Made)
   if not Modimage.make(&l, &m, roots, &face, &w.cache, &told, &by, &made) {

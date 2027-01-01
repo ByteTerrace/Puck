@@ -34,11 +34,10 @@ positional fn interface_at(s: &Subjects.Subject) -> u32 {
   return first_position(for one in s.others where one.is_interface and one.name == name) else nowhere
 }
 
-// The token [nth] of the head of the module [node], behind the word `raw` if it has that.
+// The token [nth] of the head of the module [node].
 positional fn header(s: &Subjects.Subject, node: u32, nth: u32 in 0..=3) -> u32 {
   let first = s.tree.node(node).first
-  let behind = if s.tree.tokens.text(first) == "raw" then nth + 1 else nth
-  return sat(first + behind)
+  return sat(first + nth)
 }
 
 positional fn missing(s: &Subjects.Subject, node: u32) {

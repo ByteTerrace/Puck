@@ -2,8 +2,7 @@
 /// pages that nothing lies behind, and then at the beginning of pages that nothing lies in front of. Several turns at
 /// once that read or write past the last number or before the first one end in a fault then, also where what they find
 /// there changes no answer. A trial has 136 numbers of each type, which are two blocks of 64 bytes and some behind them
-/// where they are bytes, and takes any part of these at either end. This module is raw since a block is given views to
-/// read alone, and some of the loops write.
+/// where they are bytes, and takes any part of these at either end.
 module LoopsWhereMemoryEnds
 import Views
 

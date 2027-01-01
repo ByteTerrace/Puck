@@ -516,10 +516,6 @@ export const opt_program: CommandLines.Option = CommandLines.Option(
   kind = .text,
   says = "Take the files of this program of the checkout beside the paths. check checks them too, mutate only reads them: puckc, channel, node, host-windows, host-linux, host-web, launcher, system-memory, net, net-page, tools, trials, worlds, worlds-fall, doom, humble-gaming-deck, voice-windows, voice-linux, voice-web, voice-host or voice-trials.",
 )
-export const opt_scopes: CommandLines.Option = CommandLines.Option(
-  name = "--scopes",
-  says = "List memory scope edits by source byte range.",
-)
 export const opt_fix: CommandLines.Option = CommandLines.Option(
   name = "--fix",
   says = "Apply automatic fixes in place before checking. Writes all changed files or none; unfixable errors remain.",
@@ -1035,7 +1031,7 @@ export positional fn with_command(
       summary = "Check sources and run their tests, or check links with --links.",
       details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_root, opt_program, opt_fix, opt_scopes, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
+        opt_links, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
         opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],

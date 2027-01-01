@@ -1,10 +1,8 @@
-// A version of a function goes into the image of its caller, and raw code goes into raw modules alone.
 module Flags
 export struct Few { words: [u64; (N + 63) / 64] } where N in 1..=640
 export fn is_set(of: &Few(N), at: u32 in 0..N) -> bool where N in 1..=640 {
   return unsafe { load_acquire(u64, address(of.words[at / 64])) & (1u64 << (at & 63)) != 0 }
 }
-module Wrong
+module Reads
 import Flags
-// says T040
-fn wrong(of: &Flags.Few(9)) -> bool { return of.is_set(3) }
+fn read(of: &Flags.Few(9)) -> bool { return of.is_set(3) }

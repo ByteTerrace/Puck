@@ -294,26 +294,30 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   let seconds = if o.has_seconds then o.seconds else if o.has_end then 0 else usual_seconds
   // How long one run may take, and how long one follows another.
   let most: Durations.Duration? = if seconds == 0 then none else Durations.seconds(min(seconds, Durations.most_seconds))
-  let p = unsafe { stack(Played(
-    shell = address(m),
-    options = address(o),
-    look = address(l),
-    // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
-    again = if o.has_replay and not o.has_end and not o.has_pace then most else none,
-    until = none,
-    rounds = 0,
-    is_told = false,
-  )) }
+  let p = unsafe {
+    stack(Played(
+      shell = address(m),
+      options = address(o),
+      look = address(l),
+      // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
+      again = if o.has_replay and not o.has_end and not o.has_pace then most else none,
+      until = none,
+      rounds = 0,
+      is_told = false,
+    ))
+  }
   var code: u32 = 0
   for round in 0..most_rounds {
-    let watcher = unsafe { stack(Stores.Watcher(
-      given = address(p),
-      begun = address(play_begun),
-      stopped = address(play_stopped),
-      ended = address(play_ended),
-      most = most,
-      quiet = round > 0,
-    )) }
+    let watcher = unsafe {
+      stack(Stores.Watcher(
+        given = address(p),
+        begun = address(play_begun),
+        stopped = address(play_stopped),
+        ended = address(play_ended),
+        most = most,
+        quiet = round > 0,
+      ))
+    }
     unsafe { code = Performing.play_watched(&m, o.words.used(), stack(Lists.List(u8)), address(watcher)) }
     // A run that did not come to its end said why.
     if p.is_told or p.rounds <= round { return code }
@@ -321,7 +325,9 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   return code
 }
 
-positional unsafe fn played(at: ptr) -> &[Played] where length(result) == 1 { return view_from_pointer(&[Played], at, 1) }
+positional unsafe fn played(at: ptr) -> &[Played] where length(result) == 1 {
+  return view_from_pointer(&[Played], at, 1)
+}
 
 unsafe fn play_begun(given: ptr, process: u32) {
   let p = &played(given)[0]
@@ -519,7 +525,9 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   if unsafe { not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) } {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  while unsafe { atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 } unbounded { pause() }
+  while unsafe { atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 } unbounded {
+    pause()
+  }
   let process = unsafe { atomic_add(u32, address(c.process), 0) }
   if process == 0 { return Checkouts.refuse(first = "cannot start `", second = path, third = "`") }
   let began = Os.timer()

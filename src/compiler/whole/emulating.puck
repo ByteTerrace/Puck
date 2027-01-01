@@ -60,8 +60,10 @@ export positional fn wrong(m: &Shell.Shell, sources: [Assembling.Source], words:
   let said = m.room.joined([path, ".txt"])
   Shell.remove(said)
   let log = unsafe { Os.open_append(path = address(m.room.joined([said, "\0"]))) }
-  let code = unsafe { Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log)
-      else not_started }
+  let code = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log)
+        else not_started
+  }
   if log != 0 { Os.close(file = log) }
   let text = m.read(said) else ""
   Shell.remove(said)

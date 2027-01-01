@@ -29,7 +29,6 @@ import Making
 import Polishing
 import ReaderHosting
 import Rooting
-import ScopeEdits
 import Shell
 import Sourcing
 import Supplies
@@ -91,7 +90,6 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let asked = stack(Asked())
   put_asked(&m, &typed, &asked)
   if let code = put_files(&m, &typed, &asked, &paths) { return code }
-  if CommandLines.given(&typed, CommandLine.opt_scopes) { return ScopeEdits.list(&m, paths.used(), asked.each) }
   if asked.update { return Casing.update(&m, paths.used(), asked.json, asked.tries) }
   if asked.each { return Eaching.check(&m, paths.used(), asked.json, asked.tries) }
   if asked.fix and not fix_all(&m, paths.used(), asked.json, asked.tries) { return misused }
