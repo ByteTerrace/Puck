@@ -88,6 +88,18 @@ export positional fn take_messages(f: &Facts, by: By, all: [Looks.Message], path
   for one in all { if one.path == path { put_remark(&f, by, one) } }
 }
 
+/// Whether the byte [at] of [tree] lies in a world or a node, which only the check of the program looks at.
+export positional fn is_in_world(tree: &Grammar.Tree, at: u32) -> bool {
+  var k: u32 = 1
+  while k < tree.node(0).next bound greatest(u32) {
+    let kind = tree.kind(k)
+    let span = tree.span(k)
+    if at >= span.start and at <= span.end { return kind == .World or kind == .Node }
+    k = tree.node(k).next
+  }
+  return false
+}
+
 /// Writes all of [all], which were said of [text].
 export positional fn write_remarks(r: &Replies.Reply, room: &Supplies.Supply, text: [u8], all: [Remark]) {
   var is_first = true
