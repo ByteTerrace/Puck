@@ -38,6 +38,16 @@ alone. Without a name the workshop goes on with the world that it had last. `?ne
 `workshop.html#world=<name>.<data>` carries a world: the data is a ZIP file of its sources in base64url. No server gets
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
 
+**Settings** in the top right controls how worlds and hover cards open in this browser. By default
+the workshop shows the first frame and waits for **Resume**, and hover cards open expanded.
+**Show less** and **Show more** affect just the current card. Standalone games start playing immediately.
+
+On wide screens, click a pane grip or the empty part of its header for docking options. Drag to the
+edge of another pane to dock beside it or to its center to swap. Escape cancels a drag.
+
+Use **Format** under the code or press **Shift+Alt+F** to format the current file with Puck.
+The command list calls it **Format Document**. One undo restores the previous formatting.
+
 World edits build as you type. **Build** → **Rebuild world** also works without an edit.
 Compiler and standard library edits stay in **Source drafts**. **Build** → **Build from source** builds both
 with the bundled compiler. **Use build** switches this tab to the result and rebuilds the world.

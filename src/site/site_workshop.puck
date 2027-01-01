@@ -651,7 +651,7 @@ export struct Model {
   catalog: Parts.Written(65536)
   filter: Parts.Written(256)
   shows_log: bool = false              /// Whether the log shows, and not the problems.
-  is_held: bool = false
+  is_held: bool = true
   is_building: bool = true
   /// Whether the problems are those of the text before the last edit.
   is_stale: bool = false
@@ -710,7 +710,6 @@ export fn hear_world(model: &Model, name: [u8]) {
   model.problem_count = 0
   model.is_stale = false
   model.is_building = true
-  model.is_held = false
 }
 export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model.panel, all = all) }
 export fn hear_file(model: &Model, name: [u8]) { Panel.hear_file(model = &model.panel, name = name) }
@@ -782,6 +781,20 @@ export fn hear_fell(model: &Model, code: u32) {
 }
 /// The page paused the world or let it go on.
 export fn hear_held(model: &Model, is: bool) { model.is_held = is }
+
+example {
+  let model = stack(Model)
+  model.is_held
+  update(model = &model, event = .hold, value = "")
+  not model.is_held
+  hear_held(model = &model, is = true)
+  hear_began(model = &model)
+  hear_rested(model = &model)
+  model.is_held
+  hear_held(model = &model, is = false)
+  hear_began(model = &model)
+  not model.is_held
+}
 /// The folders of the samples. A world of one's own cannot have their names, which are not all names of worlds.
 export fn hear_folders(model: &Model, all: [u8]) { model.folders.set(all) }
 /// What each sample is: a line with its name, a tab and a sentence.
@@ -1013,8 +1026,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     problems { model.shows_log = false model.area = .talk }
     log { model.shows_log = true model.area = .talk }
     hold { model.is_held = not model.is_held }
-    again { model.is_held = false }
-    step, fill, fix, play { }
+    again, step, fill, fix, play { }
     undo, dismiss { clear_notice(&model) }
     problem(n) {
       if n < model.problem_count {
@@ -1128,7 +1140,6 @@ example {
 
 positional fn go_to(model: &Model, name: [u8]) {
   hear_world(model = &model, name = name)
-  model.is_held = false
   if not model.undo_stays { clear_notice(&model) }
   model.dialog = .nothing
 }
@@ -1391,6 +1402,7 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     .ask(.export),
     Parts.Press(tip = "Export for Windows, Linux or the web, copy a link or save source files"),
   )
+  ui.place(.build, "settings")
   ui.place(.account, "account")
 }
 
@@ -1517,6 +1529,7 @@ example {
 }
 
 positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.place(.side, "move-code")
   ui.group(.side, () {
     let tip = if model.hides_files then "Show files" else "Hide files"
     ui.press_button(
@@ -1537,6 +1550,7 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
 }
 
 positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.place(.side, "move-game")
   let hold_tip = if model.is_held then "Resume (F6)" else "Pause and return to code (F6)"
   ui.press_button(
     if model.is_held then Class.held else Class.play,
@@ -1590,6 +1604,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let has_fixes = model.fix_count > 0 and not model.shows_log
   // A narrow screen has these two in its switch.
   ui.controls(if has_fixes then Class.strip else Class.strip_game, "What the compiler says", () {
+    ui.place(.side, "move-output")
     ui.group(.tabs, () {
       let title = stack(Texts.Writer(to = stack([u8; 32])))
       write_problems(&title, model)

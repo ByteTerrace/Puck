@@ -443,6 +443,7 @@ let card, player, kept;
 const store_path = root => `/settings/store${root}`;
 // Whether the author holds the time of the world that plays, and of one that takes its place.
 let is_held = false;
+const display_step = 1000 / 60;
 
 // What draws nothing, for a run without a picture.
 const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw', 'release'].map(name => [name, () => 0]));
@@ -468,11 +469,14 @@ class Player {
 
   start(words) {
     const drawn = this.shows ? card : undefined;
+    // The first scene needs a step to publish what it shows. Wait for the pipelines so
+    // a slow load cannot use up that step before the frame thread can draw.
+    const preview = is_held ? () => program.step(display_step) : undefined;
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
       datagrams: is_networked() ? datagrams : undefined,
-      imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
+      imports: { gpu: drawn ? drawn.calls(() => program, preview) : no_picture },
     });
     if (this.shows) {
       // The name of a world of one's own is that of its store, and the author can change it.
@@ -720,10 +724,18 @@ async function start() {
     });
   };
 
+  // Only opening or restarting a world uses the workshop preference. A rebuild or a
+  // replacement after device loss keeps the author's current choice of pause or play.
+  let pause_on_load = false;
+  const open_world = (next, fresh = false, anew = false) => {
+    is_held = pause_on_load;
+    note('held', is_held);
+    return play(next, fresh, false, anew);
+  };
+
   // With [anew] the compiler builds the world though no source is edited.
   const play = async (next, fresh = false, asks_data = false, anew = false) => {
     const mine = ++turn;
-    if (fresh || next !== world) is_held = false;
     // One that was asked for before, and did not come to its end, counts too.
     const rebuilds = '/settings/rebuild/' + next;
     if (tools?.active) anew = true;
@@ -799,7 +811,7 @@ async function start() {
       player.start(words).then(async () => {
         if (mine !== turn || own.stopped || session) return;
         await ask(`${name} has ended.`, [], 'Play again');
-        if (mine === turn) play(next).catch(say_error);
+        if (mine === turn) open_world(next).catch(say_error);
       });
     }
     let last = 0, before = performance.now();
@@ -838,7 +850,7 @@ async function start() {
   }
   await open_card();
   if (!only) await open_editor();
-  await play(first);
+  await open_world(first);
 
   // ---- What an author sees
 
@@ -917,7 +929,7 @@ async function start() {
       if (open.has(path)) give_editor('file', path, bytes); else editor.tell('changed', path);
     };
 
-    // The language server is `puckc` too, in a worker that goes on. It starts when somebody begins to write.
+    // The language server is `puckc` too, in a worker that starts on focus or the first hover.
     let server, program, known = [];
     let settings = decode((await kept.read('/settings/editor'))[0]?.[1] ?? new Uint8Array());
     const tell_files = () => {
@@ -1039,13 +1051,12 @@ async function start() {
     };
     const go = (name, anew = false) => {
       picked = name;
-      is_held = false;
       marks(name);
       page.tell('world', name);
       tools?.world();
       tell_edited();
       show();
-      play(name, false, false, anew).catch(say_error);
+      open_world(name, false, anew).catch(say_error);
     };
     hear('plays', ({ text }) => go(text));
     hear('shows', shown => {
@@ -1057,7 +1068,7 @@ async function start() {
         tools?.selected(file);
       }).catch(say_error);
     });
-    hear('fresh', () => play(picked, true).catch(say_error));
+    hear('fresh', () => open_world(picked, true).catch(say_error));
     hear('data', () => play(picked, false, true).catch(say_error));
     hear('fix', () => command(`check --fix /worlds/${worlds.get(picked).folder}`).catch(say_error));
     hear('command', ({ text }) => command(text.replace(/^puckc /, '')).catch(say_error));
@@ -1123,6 +1134,10 @@ async function start() {
     };
     tools = await studio?.({
       author_parts, tree_parts, version, keep, run_command, suspend_editing,
+      defaults: ({ pauseOnLoad, expandHovers }) => {
+        pause_on_load = pauseOnLoad;
+        editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') + '\n');
+      },
       compile: (words, inputs, changed, log, build) => puckc(words, inputs, null, changed, undefined, build, log),
       rebuild: () => {
         note('builds');
@@ -1146,7 +1161,7 @@ async function start() {
       show: path => { file = path; list(); give_editor('show', path, files.get(path)); },
       hold: is => { is_held = is; player?.program?.hold(is); },
       held: () => is_held,
-      program: () => player?.program,
+      step: () => player?.program?.step(display_step),
       picture_fault: () => picture_fault,
       canvas,
       is_played: () => document.activeElement === canvas || document.activeElement === writer,
