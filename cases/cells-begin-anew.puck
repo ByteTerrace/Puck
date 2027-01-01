@@ -1,13 +1,13 @@
 /// Counts how often it is called.
-raw module CountedCalls
+module CountedCalls
 
-cell calls
+unsafe { cell calls }
 
 /// How often it was called before.
-export fn next() -> u32 { return atomic_add(u32, address(calls), 1) }
+export fn next() -> u32 { return unsafe { atomic_add(u32, address(calls), 1) } }
 
 /// Each block begins with cells that are zeros, so what one leaves there no other one sees.
-raw module CellsBeginAnew
+module CellsBeginAnew
 import CountedCalls
 
 fn next() -> u32 { return CountedCalls.next() }

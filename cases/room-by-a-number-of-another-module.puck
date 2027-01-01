@@ -1,23 +1,23 @@
 // `stack` takes the number of bytes from a constant of another module as it does from one of its own.
 /// How large a thing of the system is.
-raw module Widths
+module Widths
 
 /// Bytes of a header.
 export const header_bytes = 24
 
-raw module Rooms
+module Rooms
 import Widths
 
 fn written() -> u32 {
-  let one = stack(Widths.header_bytes)
-  store(u32, one + Widths.header_bytes - 4, 7)
-  return load(u32, one + 20)
+  let one = unsafe { stack(Widths.header_bytes) }
+  unsafe { store(u32, one + Widths.header_bytes - 4, 7) }
+  return unsafe { load(u32, one + 20) }
 }
 
 fn written_twice() -> u32 {
-  let two = stack(2 * Widths.header_bytes + 8)
-  store(u32, two + 52, 9)
-  return load(u32, two + 2 * Widths.header_bytes + 4)
+  let two = unsafe { stack(2 * Widths.header_bytes + 8) }
+  unsafe { store(u32, two + 52, 9) }
+  return unsafe { load(u32, two + 2 * Widths.header_bytes + 4) }
 }
 
 example { written() == 7 and written_twice() == 9 }

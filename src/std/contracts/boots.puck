@@ -1,6 +1,6 @@
 /// Defines and validates the boot header, world entries, and scheduled switches. The host passes the node a pointer to
 /// the boot record (spec/abi.md §1), which stays read-only until the node returns.
-raw module Boots
+module Boots
 import GamepadSources
 import Identities
 import Views
@@ -73,20 +73,24 @@ export const given_most: u32 = 16
 
 /// Returns the world entries, capped so their byte size fits in [Views.most]. Only the host may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
-  return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
+  return unsafe {
+    view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
+  }
 }
 
 /// Returns the complete [Scheduled] records after the entries. Only the host may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
   let at = size(Boot) + boot.worlds * size(Entry)
   let behind = size(Given) * min(boot.given, given_most)
-  return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - (at + behind)) / size(Scheduled))
+  return unsafe {
+    view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - (at + behind)) / size(Scheduled))
+  }
 }
 
 /// Returns what data is given, behind the switches. Only the host may write during setup.
 export fn data(boot: &Boot) -> &[Given] {
   let count = min(boot.given, given_most)
-  return view_from_pointer(&[Given], address(boot) + sat(boot.bytes - size(Given) * count), count)
+  return unsafe { view_from_pointer(&[Given], address(boot) + sat(boot.bytes - size(Given) * count), count) }
 }
 
 /// Returns the slice of [Scheduled] switches for [entry] in [boot], or empty if out of bounds.
@@ -131,7 +135,7 @@ export fn is_valid(boot: &Boot) -> bool {
 // Two worlds, `a` with two switches and `b` with one, and data.
 const tried_bytes: u64 = size(Boot) + 2 * size(Entry) + 3 * size(Scheduled) + size(Given)
 fn try(room: &[u64; tried_bytes / size(u64)]) {
-  let boot = &Boot(address(room))
+  let boot = unsafe { &Boot(address(room)) }
   boot.version = version
   boot.reason = 1
   boot.worlds = 2
@@ -154,7 +158,7 @@ fn try(room: &[u64; tried_bytes / size(u64)]) {
 example {
   let room = stack([u64; tried_bytes / size(u64)])
   try(room = room)
-  let boot = &Boot(address(room))
+  let boot = unsafe { &Boot(address(room)) }
   boot.is_valid()
   let worlds = boot.entries()
   let all = boot.switches()
@@ -162,8 +166,8 @@ example {
   let a = &worlds[0] else { return false }
   let b = &worlds[1] else { return false }
   length(boot.switches_of(&a)) == 2 and length(boot.switches_of(&b)) == 1
-  address(boot.switches_of(&b)) == address(all[2..])
-  length(boot.data()) == 1 and address(boot.data()) == address(all) + 3 * size(Scheduled)
+  unsafe { address(boot.switches_of(&b)) == address(all[2..]) }
+  unsafe { length(boot.data()) == 1 and address(boot.data()) == address(all) + 3 * size(Scheduled) }
   boot.flags = records | following
   boot.is_valid() and boot.record() and boot.follow()
 }
@@ -172,7 +176,7 @@ example {
 property(kind: u32 in 0..=21) {
   let room = stack([u64; tried_bytes / size(u64)])
   try(room = room)
-  let boot = &Boot(address(room))
+  let boot = unsafe { &Boot(address(room)) }
   let a = &boot.entries()[0] else { return false }
   let b = &boot.entries()[1] else { return false }
   let first = &boot.switches()[0] else { return false }

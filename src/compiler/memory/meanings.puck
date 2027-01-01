@@ -1,8 +1,7 @@
 /// Meanings says what the operations of the library's allocators do to memory, in the words of the memory check. The
-/// allocators are `raw` modules, whose code makes views from addresses, so a check that reads their steps can only
-/// guess what they do from the shape of a type. Nothing is guessed here: each exported function of a module that this
-/// table speaks for ([speaks_for]) has its rows, and a function of such a module without one is a hole that the check
-/// has to tell ([of] gives `none`).
+/// allocators make views from addresses, so a check that reads their steps can only guess what they do from the shape
+/// of a type. Nothing is guessed here: each exported function of a module that this table speaks for ([speaks_for]) has
+/// its rows, and a function of such a module without one is a hole that the check has to tell ([of] gives `none`).
 ///
 ///     let rows = Meanings.of("Buffers", "over") else { return unjudged }
 ///     for one in rows { ... one.does, one.holder, one.other, one.when ... }

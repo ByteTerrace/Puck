@@ -1,5 +1,5 @@
-/// A constant table of a raw module, by an index and as a view.
-raw module RawTables
+/// A constant table of a module, by an index and as a view.
+module ConstantTables
 const edges: [u64; 8] = [0, 1, 0, 0, 3, 0, 1, 0]
 const steps: [u32; 4] = [10, 20, 30, 40]
 

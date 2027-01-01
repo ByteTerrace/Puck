@@ -1,5 +1,5 @@
 /// Says what a world holds: each value of its state by the names that lead to it, from a save (`spec/input.md` §4).
-raw module Holdings
+module Holdings
 import Blueprints
 import Fingerprints
 import Identities

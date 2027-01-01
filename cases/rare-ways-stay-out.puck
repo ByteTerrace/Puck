@@ -81,7 +81,7 @@ export fn settle(of: &Room, end: u64) -> bool { return of.move_mark(end) }
 export fn held(bytes: u64 in 0..=64) -> u64 {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))
-  let _ = arena.take(bytes)
+  let _ = unsafe { arena.take(bytes) }
   return arena.mark()
 }
 

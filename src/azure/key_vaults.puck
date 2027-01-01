@@ -11,7 +11,7 @@
 /// To recover a deleted secret, to purge one, and to set its dates or tags are left to the tools of whoever runs the
 /// vault. A page cannot reach a vault, since the service answers no request of another origin (CORS). Have a server
 /// read the secret.
-raw module KeyVaults
+module KeyVaults
 import Admissions
 import Credentials
 import EntraTenants

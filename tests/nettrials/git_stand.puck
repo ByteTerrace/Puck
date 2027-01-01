@@ -5,7 +5,7 @@
 ///
 /// What begins with `next` has one more commit behind that one, and sends it alone: it counts on the client to have the
 /// first one. A push it takes as `push-<what>` says.
-raw module GitStand
+module GitStand
 import Deflates
 import GitIds
 import GitLines

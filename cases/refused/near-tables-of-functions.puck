@@ -115,10 +115,10 @@ module AsANumber
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
 fn f() -> u32 { return rules[0] }  // says T045 "`rules[0]` contains a function"
-raw module AsAnAddress
+module AsAnAddress
 fn same(n: u32) -> u32 { return n }
 const rules: [fn(n: u32) -> u32; 1] = [same]
-fn f() -> ptr { return address(rules[0]) }  // says N008
+unsafe fn f() -> ptr { return address(rules[0]) }  // says N008
 
 // ---- What stands in a table
 

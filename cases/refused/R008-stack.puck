@@ -1,3 +1,3 @@
-raw module Rooms
+module Rooms
 // says R008 "The count must be in `1..=1048576`"
 fn a(n: u64) -> u64 { return u64(stack(n)) }

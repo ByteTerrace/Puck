@@ -2,8 +2,8 @@
 /// a world of its own that has a port for each and asks them all in its first tick. The checker reads it together with
 /// the sources of the worlds that run, so a wrong argument is told as in any source, and ranges and facts are proved.
 /// Then the interpreter plays that tick ([Retracing]), and what the ports hold is what goes to the node, byte for byte
-/// what a world would have asked. The module is raw because a history is known by its address.
-raw module Askings
+/// what a world would have asked.
+module Askings
 import Assembling
 import Blueprints
 import Commands
@@ -244,7 +244,7 @@ positional fn play(m: &Shell.Shell, w: &Worldmaking.Maker, asks: &[Ask], spots: 
   // It lies in the room of the command, as what follows keeps views of it.
   let shelf: &[u64] = m.room.zeros(size(Played) / 8 + 1)
   if length(shelf) == 0 { return false }
-  let all = &view_from_pointer(&[Played], address(shelf), 1)[0]
+  let all = unsafe { &view_from_pointer(&[Played], address(shelf), 1)[0] }
   let plan = &all.plan
   let h = &all.history
   all.pen.read(w.made.plan, &m.room.from)

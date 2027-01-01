@@ -1,8 +1,7 @@
 /// Makes a file or a folder one that cannot be read or written, and one that can be again, as the system does it: with
 /// a refusal for everybody on Windows, and with the modes on Linux. For trials of what a program does then. The root of
 /// a Linux is refused nothing, so [is_shut] has to be asked before a trial counts.
-// Raw: runs programs of the system.
-raw module Blocks
+module Blocks
 import Arenas
 import Children
 import FileSystem
@@ -96,13 +95,15 @@ export positional fn shut_folder(path: [u8], yes: bool) {
   }
 }
 
-foreign c { fn own_number() -> u32 }
+unsafe { foreign c { fn own_number() -> u32 } }
 
 /// Ends this program at once, as when somebody pulls the plug on it: nothing is written to its end and nothing let go.
 export positional fn die() {
-  let asks = if is_windows then Os.symbol(library = "kernel32.dll", name = "GetCurrentProcessId")
-      else Os.symbol(library = "libc.so.6", name = "getpid")
-  if asks != null { Os.end_process(process = own_number(at = asks)) }
+  let asks = unsafe {
+    if is_windows then Os.symbol(library = "kernel32.dll", name = "GetCurrentProcessId")
+        else Os.symbol(library = "libc.so.6", name = "getpid")
+  }
+  if unsafe { asks != null } { unsafe { Os.end_process(process = own_number(at = asks)) } }
 }
 
 /// Whether the file at [path], with a NUL behind it, is really one that this program cannot read.

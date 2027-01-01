@@ -1,5 +1,5 @@
 // A function that is handed over by its name runs too, also where another one hands it over.
-raw module Main
+module Main
 fn waits() -> u32 {
   var n: u32 = 0
   while n < 4 unbounded { n = n + 1 }

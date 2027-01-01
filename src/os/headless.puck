@@ -1,19 +1,19 @@
 /// Implements [Os] for servers and tests that run without a window, device input or audio output. All operations leave
 /// caller buffers untouched. A headless node can still use [DatagramSockets].
-raw module Headless implements Os
+module Headless implements Os
 import Refusals
 
 /// Returns `null` without trying to load Vulkan, even if a driver is installed.
-export fn vulkan(host: Host) -> ptr { return null }
+export unsafe fn vulkan(host: Host) -> ptr { return null }
 
 /// Returns an empty NUL-terminated string because no surface extension is needed.
-export fn surface_extension() -> ptr { return "" }
+export unsafe fn surface_extension() -> ptr { return "" }
 
 /// Returns `true` so the node skips window creation and rendering.
 export fn headless() -> bool { return true }
 
 /// Returns `no_window` even for a hidden window because this backend cannot open one.
-export fn open(
+export unsafe fn open(
   host: Host,
   window: &[u8; 65536],
   width: u32,
@@ -26,10 +26,10 @@ export fn open(
 }
 
 /// Returns `none` without calling the Vulkan entry point in [gipa].
-export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
 /// Returns `false` without adding events to [ring] or acting on [requests].
-export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
+export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
 
 /// Returns immediately, so a loop that calls [pump] and [wait_events] needs its own way to wait.
 export fn wait_events(host: Host, window: &[u8; 65536]) { }
@@ -50,4 +50,4 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
 /// Returns `false`: nothing is heard of a headless node.
-export fn sounds(host: Host, ways: ptr) -> bool { return false }
+export unsafe fn sounds(host: Host, ways: ptr) -> bool { return false }

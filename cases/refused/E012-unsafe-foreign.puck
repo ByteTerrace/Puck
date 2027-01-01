@@ -1,0 +1,9 @@
+// edits mend it
+module Contracts
+
+unsafe { foreign c "lib" { fn obtain() -> u32 } }
+
+fn run() -> u32 {
+  // says E012 fix
+  return obtain()
+}

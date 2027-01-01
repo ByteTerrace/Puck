@@ -1,7 +1,6 @@
 /// Reads the replays that a launch is to play (`spec/input.md` §10), checks them, and makes the entries of the boot
-/// record for their worlds. It checks all files before the host modifies the index. This module is raw because replays
-/// are accessed directly in pages of the system.
-raw module Replays
+/// record for their worlds. It checks all files before the host modifies the index.
+module Replays
 import Boots
 import ChannelDownloads
 import Codes
@@ -47,11 +46,11 @@ export enum Form { none bytes text }
 // here, so a replay that somebody gave the player never lies in the store.
 struct Lent { name: [u8; 32] at: ptr bytes: u64 }
 struct State { count: u32 in 0..=most_plays all: ptr }     // A Lent for each play, or null before the first.
-cell state
+unsafe { cell state }
 
 fn all_lent() -> &[Lent] {
-  let s = &State(address(state))
-  return view_from_pointer(&[Lent], s.all, if s.all == null then 0 else most_plays)[0..]
+  let s = unsafe { &State(address(state)) }
+  return unsafe { view_from_pointer(&[Lent], s.all, if s.all == null then 0 else most_plays)[0..] }
 }
 example { size(State) <= 64 }      // A cell has no more.
 
@@ -60,22 +59,24 @@ export fn lent(name: [u8; 32]) -> [u8] {
   let all = all_lent()
   for i in 0..length(all) {
     let one = &all[i]
-    if one.name == name and one.at != null { return view_from_pointer([u8], one.at, min(one.bytes, greatest(u32))) }
+    if unsafe { one.name == name and one.at != null } {
+      return unsafe { view_from_pointer([u8], one.at, min(one.bytes, greatest(u32))) }
+    }
   }
   return ""
 }
 
 /// Whether [view] is one that [lent] gave, which stays open.
-export fn is_lent(view: ptr) -> bool {
+export unsafe fn is_lent(view: ptr) -> bool {
   let all = all_lent()
   return view != null and any(for i in 0..length(all) { all[i].at == view })
 }
 
 fn lend(name: [u8; 32], bytes: [u8]) -> bool {
-  let s = &State(address(state))
-  if s.all == null { s.all = Os.reserve(bytes = most_plays * size(Lent)) }
+  let s = unsafe { &State(address(state)) }
+  if unsafe { s.all == null } { unsafe { s.all = Os.reserve(bytes = most_plays * size(Lent)) } }
   let one = &all_lent()[s.count] else { return false }
-  one = Lent(name = name, at = address(bytes), bytes = length(bytes))
+  unsafe { one = Lent(name = name, at = address(bytes), bytes = length(bytes)) }
   s.count = min(s.count + 1, most_plays)
   return true
 }
@@ -88,7 +89,9 @@ export fn open(play: &Play) -> Form {
   if length(named) == digest_digits and Texts.read_hex(text = named, to = play.replay) {
     if not open_kept(name = play.replay, to = &opened) { return .none }
   } else {
-    if FileAccess.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
+    if unsafe {
+      FileAccess.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good
+    } {
       Terminal.say(text = "refused: cannot read the replay ")
       Terminal.say(text = named)
       Terminal.say(text = "\n")
@@ -98,7 +101,7 @@ export fn open(play: &Play) -> Form {
   }
   var form: Form = .none
   if Identities.is_replay(bytes = opened.rest) {
-    play.family = Identities.ReplayHead(address(opened.rest)).identity.family
+    unsafe { play.family = Identities.ReplayHead(address(opened.rest)).identity.family }
     form = .bytes
   } else if says_text(text = opened.rest) {
     form = .text
@@ -284,7 +287,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
   if not Identities.is_replay(bytes = tape) {
     return refused("refused INP01: the replay does not start with its tag, puck.replay.v1\n")
   }
-  let head = &Identities.ReplayHead(address(tape))
+  let head = unsafe { &Identities.ReplayHead(address(tape)) }
   let identity = &head.identity
   let ours = stack([u8; 32])
   Heads.federation(to = ours)
@@ -333,7 +336,7 @@ fn resumable(checkpoint: [u8; 32], followed: bool, of: &Identities.Identity) -> 
   }
   let id = stack([u8; 32])
   of.world_id(id)
-  let saved = &Identities.Checkpoint(address(opened.rest))
+  let saved = unsafe { &Identities.Checkpoint(address(opened.rest)) }
   let names: [u8] = "refused: the checkpoint names plan "
   let good = if Identities.is_checkpoint(bytes = opened.rest, id = id)
       then (followed or is_vouched(names = names, of = &of, plan = saved.plan))

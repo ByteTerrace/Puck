@@ -27,6 +27,52 @@ const most_deep: u32 = 2400
 // Set in the number of a member of [Contents] for what a variant holds.
 const held_mark: u32 = 1 << 31
 
+/// Find roots that can already have a writer on a later visit to the start of a loop. The contract of an ordinary view
+/// excludes concurrent writers. A pointer or a call that can publish it gives no such guarantee. No two allocations of
+/// the frame alias. Where the origin is lost, include every root that could escape.
+export positional fn sharing(k: &Proof.Knowledge) {
+  for step in k.body.steps {
+    match step.op {
+      cell { k.c.separate = true }
+      call_at, call_host { k.c.exposed = true }
+      exchange, read_acquire, write_release {
+        let root = k.body.maker(k.body.base(k.body.read(step, 0))).op
+        if root == .cell or root == .stack or root == .stack_many {
+          k.c.separate = true
+        } else {
+          k.c.exposed = true
+        }
+      }
+      place_at, read, write {
+        // Testing.write and Testing.there address the runner's private report. No program value can name it.
+        if (step.op == .write or step.op == .place_at) and step.flags & .made != .none { continue }
+        let v = k.body.base(k.body.read(step, 0))
+        let is = Proof.row(&k, k.body.value(v).type).is
+        if v == nowhere or (is.form == .plain and is.kind == .ptr) { k.c.exposed = true }
+      }
+      call {
+        // An ordinary call, even one that reads a clock or allocates, keeps the contract of its views.
+        let callee = k.heads.functions[step.number] else Modules.Function(role = .foreign)
+        if callee.role == .foreign or callee.marks & .unsafe_call != .none {
+          k.c.exposed = true
+        }
+      }
+      else { }
+    }
+    if k.c.exposed { break }
+  }
+  if not k.c.exposed and not k.c.separate { return }
+  for step in k.body.steps {
+    if Core.stays_here(step.op) { continue }
+    let from: u64 = if step.op == .store or step.op == .write then 1 else 0
+    for arg in (k.body.reads(step)[from..] else []) {
+      let at = k.body.base(arg)
+      let op = k.body.maker(at).op
+      if op == .stack or op == .stack_many { k.c.lend(spot_of(&k, at)) }
+    }
+  }
+}
+
 // Notes that somebody else is given the places among the operands of the step [own]. Of a store that is what it stores.
 // A check that fails gives the second region of its attempt what this begins with.
 export positional fn gives_away(k: &Proof.Knowledge, own: Core.Step) {
@@ -293,7 +339,7 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32, is_b
   if not is_begun { facts_at(&k, spot) }
   let before = k.c.over.count
   written(&k, spot, runs_on(&k, spot, type))
-  if before < k.c.over.count and not k.c.is_raw { after_store(&k, before, spot, v, type) }
+  if before < k.c.over.count and not k.c.is_shared(spot) { after_store(&k, before, spot, v, type) }
   let of = k.body.value(v).type
   if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
     holds(&k, spot, v, type)
@@ -320,7 +366,7 @@ positional fn after_store(k: &Proof.Knowledge, before: u32, spot: u32, v: u32, t
   for nth in before..k.c.over.count {
     let row = k.c.over.get(nth) else { break }
     let had = k.c.held.get(row) else { break }
-    if had.spot == spot { continue }
+    if had.spot == spot or k.c.is_shared(had.spot) { continue }
     let own = k.c.show(had.spot)
     if own.is != .member { continue }
     let is = Proof.row(&k, own.type).is
