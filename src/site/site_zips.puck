@@ -30,7 +30,7 @@ export struct Making { to: Lists.List(u8) rows: Lists.List(u8) count: u32 in 0..
 
 /// Adds the file [name] with [bytes]. [is_packed] is false for bytes that do not get smaller, such as those of a PNG.
 /// [room] notes a shortage, and so does a file too many.
-export fn add(z: &Making, room: &Supplies.Supply, name: [u8], bytes: [u8], is_packed: bool) {
+export fn add(z: &Making, room: &Supplies.Supply, name: [u8], bytes: [u8], is_packed: bool, is_executable: bool) {
   if z.count >= most_files or length(name) > greatest(u16) { room.mark_short() return }
   let whole = if is_packed then deflated(&room, bytes) else ""
   let is_smaller = is_packed and length(whole) < length(bytes)
@@ -41,11 +41,12 @@ export fn add(z: &Making, room: &Supplies.Supply, name: [u8], bytes: [u8], is_pa
   room.push_all(&z.to, name)
   room.push_all(&z.to, body)
   room.push_bytes(&z.rows, row_sign)
-  room.push_bytes(&z.rows, 20u16)
+  // ZIP made by Unix, version 2.0, with a regular file mode of 0755 for a native program.
+  room.push_bytes(&z.rows, if is_executable then 0x0314u16 else 20u16)
   put_head(&room, &z.rows, name, bytes, length(body), is_smaller)
-  // No comment, the first disk, no attributes.
+  // No comment, the first disk, no internal attributes.
   for _ in 0..3 { room.push_bytes(&z.rows, 0u16) }
-  room.push_bytes(&z.rows, 0u32)
+  room.push_bytes(&z.rows, if is_executable then 0x81ed0000u32 else 0u32)
   room.push_bytes(&z.rows, at)
   room.push_all(&z.rows, name)
   z.count = min(z.count + 1, most_files)
@@ -162,9 +163,12 @@ example {
   room.open(&arena.source)
   let z = stack(Making)
   let long = "module Ice\nmodule Ice\nmodule Ice\nmodule Ice\nmodule Ice\nmodule Ice\nmodule Ice\n"
-  add(z = &z, room = &room, name = "ice/ice.puck", bytes = long, is_packed = true)
-  add(z = &z, room = &room, name = "a.png", bytes = "xyz", is_packed = true)
-  add(z = &z, room = &room, name = "none", bytes = "", is_packed = false)
+  add(z = &z, room = &room, name = "ice/ice.puck", bytes = long, is_packed = true, is_executable = true)
+  half(z.rows.used(), 4) == 0x0314 and word(z.rows.used(), 38) == 0x81ed0000
+  let second = z.rows.count
+  add(z = &z, room = &room, name = "a.png", bytes = "xyz", is_packed = true, is_executable = false)
+  add(z = &z, room = &room, name = "none", bytes = "", is_packed = false, is_executable = false)
+  word(z.rows.used(), second + 38) == 0
   let whole = end(z = &z, room = &room)
   let seen = stack([0u32])
   let is_read = read(zip = whole, room = &room, most = 1000, each = (name, bytes) {

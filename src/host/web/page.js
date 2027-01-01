@@ -7,7 +7,8 @@ import { Files, Program, Sound, isolated, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
 const { page, studio } = await import('./panel.js').catch(error => {
-  document.querySelector('[role=log]').textContent = String(error);
+  const log = document.querySelector('[role=log]') ?? document.body.appendChild(document.createElement('p'));
+  log.textContent = String(error) + ' Try reopening the workshop in a new tab.';
   throw error;
 });
 const canvas = document.createElement('canvas');
@@ -580,6 +581,10 @@ const seed_of = text => text.toLowerCase().replace(/0+$/, '');
 async function puckc(args, files, player, changed, rests, build, log = say) {
   const { module } = build ?? await author_parts();
   if (build) files = [...files, ...build.library];
+  return run_command(module, ['puckc', ...args], files, changed, log, player, rests);
+}
+
+function run_command(module, args, files, changed, log, player, rests) {
   const worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
   const play = async words => {
     const code = await (player.program && !player.over ? player.ended : player.start(words));
@@ -590,14 +595,22 @@ async function puckc(args, files, player, changed, rests, build, log = say) {
     worker.onmessage = ({ data }) => {
       if (data.text !== undefined) log(data.kind, data.text);
       else if (data.files) changed(data.files);
-      else if (data.run) play(data.run);
+      else if (data.run && player) play(data.run).catch(error => {
+        log(wrong, String(error) + '\n');
+        worker.postMessage({ ended: 1 });
+      });
+      else if (data.run) {
+        worker.terminate();
+        log(wrong, 'Unexpected request to run a game during a build.\n');
+        end(1);
+      }
       else if (data.rests) rests?.();
-      else if (data.end) player.program?.stop(data.end === 'hard');
+      else if (data.end) player?.program?.stop(data.end === 'hard');
       else if ('code' in data) { worker.terminate(); end(data.code); }
     };
     worker.onerror = event => { worker.terminate(); log(wrong, `${event.message}\n`); end(1); };
   });
-  worker.postMessage({ command: { module, args: ['puckc', ...args], files } });
+  worker.postMessage({ command: { module, args, files } });
   return { worker, done };
 }
 
@@ -695,8 +708,12 @@ async function start() {
     }, build);
     if (mine !== turn || one !== tries) { made.worker.terminate(); return; }
     session = made;
-    own.files.listeners.push(all => { if (session === made) made.worker.postMessage({ files: all }); });
+    const forward = all => { if (session === made) made.worker.postMessage({ files: all }); };
+    own.files.listeners.push(forward);
+    const detach = () => { own.files.listeners = own.files.listeners.filter(listener => listener !== forward); };
+    made.stop = () => { detach(); made.worker.terminate(); };
     made.done.then(code => {
+      detach();
       if (session !== made) return;
       session = undefined;
       note('built', code);
@@ -711,7 +728,7 @@ async function start() {
     const rebuilds = '/settings/rebuild/' + next;
     if (tools?.active) anew = true;
     if (anew) kept.write([[rebuilds, encode('yes')]]); else anew = (await kept.read(rebuilds)).length > 0;
-    session?.worker.terminate();
+    session?.stop();
     session = undefined;
     await player?.stop();
     if (mine !== turn) return;
@@ -1087,13 +1104,26 @@ async function start() {
     };
     const stop = async () => {
       turn++;
-      session?.worker.terminate();
+      session?.stop();
       session = undefined;
       await player?.stop();
     };
+    // The modal blocks editing. Reuse the editor workers' memory budget while the
+    // native compiler runs. The player keeps its own store and can keep playing.
+    const suspend_editing = () => {
+      const editing = !!server, compiling = !!session, mine = turn;
+      server?.terminate();
+      server = undefined;
+      session?.stop();
+      session = undefined;
+      return () => {
+        if (editing && !server) start_server();
+        if (compiling && !session && turn === mine) author().catch(say_error);
+      };
+    };
     tools = await studio?.({
-      author_parts, tree_parts, version, keep,
-      compile: (words, inputs, changed, log) => puckc(words, inputs, null, changed, undefined, undefined, log),
+      author_parts, tree_parts, version, keep, run_command, suspend_editing,
+      compile: (words, inputs, changed, log, build) => puckc(words, inputs, null, changed, undefined, build, log),
       rebuild: () => {
         note('builds');
         return play(picked, false, false, true);

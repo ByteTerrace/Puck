@@ -1,7 +1,7 @@
 // What the workshop does beside writing and playing: worlds and files of one's own, pausing, and taking a world out. The
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
-import { Files, Program } from './system.js';
+import { Files, Program, unpack } from './system.js';
 import { desk } from './desk.js';
 import { toolchain } from './toolchain.js';
 export { page } from './site_workshop.js';
@@ -29,37 +29,100 @@ const long_link = 8000;
 // What the dialog tells whoever asked. Anything else that goes wrong is a mistake of the page, for its console.
 class Failed extends Error {}
 
-// The browser can reuse a disclosure at the same position for a different directory. Remember the
-// path, including its source, rather than the element. Filtering reveals results temporarily.
+// Browsers can reuse a disclosure at the same position for a different directory.
+// Remember the path within its source list. Filtering only expands it temporarily.
 function folders(hear) {
   const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
-  const scope = document.querySelector('.desk .scope'), closed = new Set();
-  const key = folder => scope.value + '/' + folder.querySelector('summary').textContent.trim() + '/';
+  const scope = document.querySelector('.desk .scope'), opened = new Map();
   const restore = file => {
-    const chosen = file && scope.value + '/' + file.replace(/^\/(worlds\/)?/, '');
+    const chosen = file?.replace(/^\/(worlds\/)?/, '');
     const searching = !!filter.value.trim();
-    // The catalog groups descendants right after their parent. Keep nested closures on reopening it.
-    let parent;
     for (const folder of tree.querySelectorAll('details')) {
-      const path = key(folder);
-      if (chosen?.startsWith(path)) closed.delete(path);
-      if (parent && !path.startsWith(parent)) parent = undefined;
-      folder.hidden = !!parent;
-      folder.open = searching || !closed.has(path);
-      if (!parent && !folder.open) parent = path;
+      const summary = folder.firstElementChild, parent = folder.parentElement;
+      const path = (parent === tree ? '' : parent.dataset.path) + summary.textContent + '/';
+      folder.dataset.path = path;
+      const key = scope.value + '/' + path;
+      const count = folder.querySelectorAll('button').length;
+      summary.title = path + ' · ' + count + (count === 1 ? ' file' : ' files');
+      summary.dataset.count = String(count);
+      if (chosen?.startsWith(path)) opened.set(key, true);
+      folder.open = searching || (opened.get(key) ?? parent === tree);
     }
+    if (file) tree.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   };
   tree.addEventListener('toggle', ({ target }) => {
-    if (filter.value.trim() || target.tagName !== 'DETAILS') return;
-    const path = key(target);
-    if (target.open === !closed.has(path)) return;
-    if (target.open) closed.delete(path); else closed.add(path);
-    restore();
+    if (filter.value.trim() || target.tagName !== 'DETAILS' || !target.dataset.path) return;
+    opened.set(scope.value + '/' + target.dataset.path, target.open);
   }, true);
-  filter.addEventListener('input', () => restore());
+  tree.addEventListener('keydown', event => {
+    const row = event.target;
+    if (event.altKey || event.ctrlKey || event.metaKey || !row.matches('button, summary')) return;
+    const folder = row.closest('details');
+    if (!folder) return;
+    if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    const isFolder = row.tagName === 'SUMMARY';
+    // Closed details can still give their children layout boxes. Only the summary is reachable.
+    const rows = document.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT, node => {
+      if (node.tagName === 'SUMMARY') return NodeFilter.FILTER_ACCEPT;
+      if (node.parentElement !== tree && !node.parentElement.open) return NodeFilter.FILTER_REJECT;
+      if (node.tagName === 'DETAILS') return node.querySelector('button') ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
+      return node.tagName === 'BUTTON' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    });
+    rows.currentNode = row;
+    let next;
+    switch (event.key) {
+      case 'ArrowRight':
+        if (isFolder && !folder.open) folder.open = true;
+        else if (isFolder) next = rows.nextNode();
+        break;
+      case 'ArrowLeft':
+        if (isFolder && folder.open) folder.open = false;
+        else next = (isFolder ? folder.parentElement.closest('details') : folder)?.firstElementChild;
+        break;
+      case 'ArrowUp': next = rows.previousNode(); break;
+      case 'ArrowDown': next = rows.nextNode(); break;
+      case 'Home': rows.currentNode = tree; next = rows.firstChild(); break;
+      case 'End': rows.currentNode = tree; next = rows.lastChild(); break;
+      default: return;
+    }
+    event.preventDefault();
+    next?.focus();
+  });
+  filter.addEventListener('input', () => queueMicrotask(() => restore()));
+  // World files also change on initial load, rename, import and deletion.
+  new MutationObserver(() => restore()).observe(tree, { childList: true, subtree: true, characterData: true });
   hear('shows', ({ file }) => restore(file));
   hear('browses', () => restore());
   return restore;
+}
+
+// A portable store is rooted at the launcher. Keep the install records and their relative
+// paths together. A compiler that stopped after writing only some of them has no game to ship.
+async function desktop_files(name, platform, files) {
+  const windows = platform === 'windows', suffix = windows ? '.exe' : '';
+  const root = files.find(([path]) => path.endsWith('/launcher' + suffix))?.[0].split('/').slice(0, -1).join('/');
+  if (!root) throw new Failed('The compiler did not produce a launcher.');
+  const store = new Map(files.filter(([path]) => path.startsWith(root + '/'))
+    .map(([path, bytes]) => [path.slice(root.length + 1), bytes]));
+  const paths = [...store.keys()];
+  const host = paths.find(path => path.startsWith('hosts/') && path.endsWith('/puck' + suffix));
+  if (!host || !store.get('install-a')?.length || !paths.some(path => path.startsWith('objects/')) ||
+      !paths.some(path => path.startsWith('code/x86-64/'))) throw new Failed('The game store is incomplete.');
+  for (const path of [host, 'launcher' + suffix]) {
+    const bytes = store.get(path);
+    const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const pe = windows && bytes.length >= 64 && header.getUint16(0) === 0x4d5a ? header.getUint32(60, true) : -1;
+    const valid = windows ? pe >= 0 && pe + 6 <= bytes.length && header.getUint32(pe, true) === 0x4550 &&
+      header.getUint16(pe + 4, true) === 0x8664 : bytes.length >= 20 && header.getUint32(0) === 0x7f454c46 &&
+      bytes[4] === 2 && bytes[5] === 1 && header.getUint16(18, true) === 62;
+    if (!valid) throw new Failed('Unexpected executable format for ' + path + '.');
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', store.get(host)));
+  if (Array.from(digest, n => n.toString(16).padStart(2, '0')).join('') !== host.split('/')[1]) {
+    throw new Failed('The host does not match the build.');
+  }
+  return [...store].filter(([path]) => !['running', 'open', 'lock'].includes(path))
+    .map(([path, bytes]) => [`/pack/${name}/${path}`, bytes]);
 }
 
 export async function studio(at) {
@@ -212,7 +275,7 @@ export async function studio(at) {
 
   // ---- Out and in
 
-  const packed = async all => (await work(['pack'], all)).written.find(([path]) => path === '/packed.zip')[1];
+  const packed = async all => (await work(['pack'], all)).written.find(([path]) => path === '/out/packed.zip')[1];
   const packed_sources = name => packed(sources_of(name).map(([path, bytes]) => [`/pack/${name}/${last(path)}`, bytes]));
   does('packs', async () => save_as(`${at.picked()}.zip`, await packed_sources(at.picked())));
   does('links', async () => {
@@ -223,7 +286,82 @@ export async function studio(at) {
     const many = link.length > long_link ? ` It has ${link.length.toLocaleString('en')} characters, which some messengers cut. A ZIP file always arrives whole.` : '';
     tells(`Copied a link to ${name} as it is now.${many}`);
   });
-  does('exports', async () => {
+  let cancel_export, download;
+  const ready = (name, bytes) => {
+    download = { name, bytes };
+    page.tell('download', name);
+  };
+  hear('downloads', () => { if (download) save_as(download.name, download.bytes); });
+  hear('forgets_export', () => { download = null; });
+  hear('cancels_export', () => cancel_export?.());
+  const desktop = async platform => {
+    const name = at.picked(), folder = '/worlds/' + worlds.get(name).folder;
+    const sources = at.list().filter(([path]) => path.startsWith(folder + '/'));
+    const build = tools.active;
+    const resume = at.suspend_editing();
+    const started = performance.now();
+    let stage;
+    const status = step => {
+      stage = step;
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      page.tell('exporting', step + ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+    };
+    const clock = setInterval(() => status(stage), 1000);
+    let job, timer, transcript = '';
+    const stopped = new Promise((_, reject) => {
+      cancel_export = () => reject(new Failed('Build cancelled.'));
+      timer = setTimeout(() => reject(new Failed('The desktop build timed out.')), 10 * 60 * 1000);
+    });
+    const wait = task => Promise.race([task, stopped]);
+    try {
+      status('Loading desktop sources…');
+      const [{ files }, extra] = await wait(Promise.all([at.author_parts(), at.load('desktop').then(bytes => unpack(bytes))]))
+        .catch(error => { throw error instanceof Failed ? error : new Failed('Could not load desktop sources. Retry or reload the page.'); });
+      if (decode(extra.get('/web/desktop-of')) !== at.version) throw new Failed('Sources changed. Reload this page.');
+      const library = files.list().filter(([path]) => path.startsWith('/src/'));
+      const output = new Files(), out = '/out/package';
+      const args = ['package', folder, '--platform', platform, '--out', out, '--cache-read-only'];
+      status('Starting the compiler…');
+      job = await at.compile(args, [...library, ...extra.list(), ...sources], changes => {
+        output.take(changes.filter(([path]) => path.startsWith(out + '/run/')));
+      }, (kind, text) => {
+        transcript += text;
+        if (/^Building the (game|runtime node|native host|launcher)$/.test(text.trim())) status(text.trim() + '…');
+      }, build);
+      const result = await wait(job.done);
+      if (result) {
+        const lines = transcript.trim().split('\n');
+        const first = lines.find(line => /: error\b|^error\b|^refused|^RuntimeError|memory/i.test(line)) ?? lines.at(-1);
+        page.tell('tool_log', 2, transcript.slice(-4096));
+        if (/could not allocate memory|too little memory/i.test(transcript)) {
+          throw new Failed('The browser ran out of memory. Close unused tabs and reopen the workshop.');
+        }
+        throw new Failed(first || 'Desktop build failed. See Console.');
+      }
+      for (const line of new Set(transcript.split('\n').filter(line => line.includes('not judged whole')))) {
+        page.tell('tool_log', 2, line + '\n');
+      }
+      status('Checking the game files…');
+      const all = await wait(desktop_files(name, platform, output.list()));
+      status('Packing the ZIP…');
+      let bytes, problem = '';
+      job = at.run_command(await wait(code()), ['site_files', 'pack'], all, changes => {
+        for (const [path, data] of changes) if (path === '/out/packed.zip') bytes = data;
+      }, (_, text) => { problem += text; });
+      if (await wait(job.done) || !bytes?.length) throw new Failed(problem.trim() || 'Could not pack the game files.');
+      ready(`${name}_${platform}_x86-64.zip`, bytes);
+      page.tell('tool_log', at.own_word, `Packed ${all.length} files for ${platform} (${bytes.length} bytes).\n`);
+    } finally {
+      clearInterval(clock);
+      clearTimeout(timer);
+      job?.worker.terminate();
+      cancel_export = null;
+      resume();
+    }
+  };
+  does('exports', async ({ text }) => {
+    if (text) return desktop(text);
+    page.tell('exporting', 'Building the web game…');
     const name = at.picked(), store = await at.store_of();
     if (!store) throw new Failed('The world has an error. Put it right first.');
     const made = await work(['game', name, last(store.path)], store.files.map(([path, bytes]) => ['/store' + path.slice(store.path.length), bytes]));
@@ -232,7 +370,7 @@ export async function studio(at) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', made.written.find(([path]) => path === `/pack/play/${name}`)[1]));
     const release = [['/pack/version', encode([...digest].map(one => one.toString(16).padStart(2, '0')).join(''))]];
     const title = decode(await at.load('play.html')).replace(/<title>[^<]*/, () => `<title>${name}`).replace('<body', '<body data-alone');
-    save_as(`${name}_web.zip`, await packed([...made.written, ...parts, ...release, ['/pack/index.html', encode(title)]]));
+    ready(`${name}_web.zip`, await packed([...made.written, ...parts, ...release, ['/pack/index.html', encode(title)]]));
   });
   // A ZIP of sources, or one source.
   does('takes', async ({ file }) => {
@@ -283,5 +421,6 @@ export async function studio(at) {
   hear('steps', () => at.program()?.step(1000 / 60));
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => at.editor.tell('go', file, line, 1));
-  return toolchain({ ...at, save_as, restore_folders }, desk());
+  const tools = toolchain({ ...at, save_as, restore_folders }, desk());
+  return tools;
 }

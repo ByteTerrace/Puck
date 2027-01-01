@@ -7,7 +7,7 @@
 /// | `file <path>` | Writes a new source with its module. |
 /// | `module <path>` | Says the name of the module in that source. |
 /// | `game <name> <store>` | Puts the store under `/store` into `/pack`, as `puckc page` has the worlds of a page. |
-/// | `pack` | Makes `/packed.zip` of everything under `/pack`. |
+/// | `pack` | Makes `/out/packed.zip` of everything under `/pack`. |
 /// | `unpack <name>` | Takes the sources out of `/given.zip` into the folder of a new world. |
 /// | `single <name>` | Takes `/given.puck` in as such a folder. |
 /// | `tell <world> …` | Says for each world a line with its name, a tab and the first sentence of its source. |
@@ -165,10 +165,13 @@ positional fn packs(w: &Work) -> bool {
       room = &room,
       name = one.path[length("/pack/")..] else one.path,
       bytes = bytes,
+      is_executable = Texts.ends_with(text = one.path, end = "/launcher")
+          or Texts.ends_with(text = one.path, end = "/puck"),
       is_packed = not Texts.ends_with(text = one.path, end = ".png"),
     )
   }
-  return writes(&w, "/packed.zip", SiteZips.end(z = &z, room = &room))
+  return FileSystem.create_folders("/out", .visible, &w.why)
+      and writes(&w, "/out/packed.zip", SiteZips.end(z = &z, room = &room))
 }
 
 positional fn unpacks(w: &Work, name: [u8]) -> bool {
