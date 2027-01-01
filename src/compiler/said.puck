@@ -590,7 +590,10 @@ const rules: [[u8]; Code] = [
   N006 = "A type, constant or enum value cannot depend on itself, even indirectly.",
   N007 = "Use `old.field` only in `migrate` to read the previous value of a state field.",
   N008 = "A call needs a function, block or type that supports construction or conversion.",
-  N009 = "Pass state and inputs to functions as arguments.",
+  N009 = """
+  state: Pass state and inputs to functions as arguments.
+  snapshot: A function shared by stages takes a block that reads the snapshot in each stage.
+  """,
   N010 = """
   member: A type, module or `host` has no member, variant or function by that name.
   function: `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
