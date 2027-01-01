@@ -1,0 +1,19 @@
+// A void call puts a different allocation in the slot. The saved value still
+// shows the first block when the second arena is reset.
+module ABlockOfAnEarlierCall
+import Arenas
+
+struct Slot { words: [u32] }
+
+fn fill(s: &Slot, a: &Arenas.Arena) {
+  s.words = alloc([u32; 1], &a.source) else []
+}
+
+export fn first(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let slot = stack(Slot)
+  fill(s = &slot, a = &a)
+  let saved = slot.words
+  fill(s = &slot, a = &b)
+  b.reset(0)
+  return saved[0] else 0
+}

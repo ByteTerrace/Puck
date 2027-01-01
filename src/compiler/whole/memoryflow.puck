@@ -6,6 +6,7 @@ import Arenas
 import Callorder
 import Core
 import Givers
+import Graphs
 import Lists
 import Meanings
 import Modules
@@ -43,10 +44,11 @@ struct Graph {
   places: &[Place]
   holds: &[bool]
   reached: &[bool]
-  edges: &[Lists.List(u32)]
+  edges: Lists.List(Graphs.Edge)
+  paths: Graphs.Graph
+  repeats: &[bool]
   later: &[bool]
   arguments: Lists.List(Origin)
-  queue: Lists.List(u32)
   ends: Lists.List(End)
   effects: Lists.List(Effect)
   changed: bool
@@ -111,9 +113,23 @@ positional fn contents(g: &Graph, name: Origin) -> [Origin] {
   return p.holds.used()
 }
 
+// A call can put a fresh block in an argument even if it has no result.
+// Its extra place follows the SSA values and belongs to the call step.
+positional fn born(g: &Graph, v: u32) -> u32 {
+  let count = u32(length(g.body.values))
+  if v >= count { return v - count }
+  return g.body.value(v).of
+}
+
 positional fn load(g: &Graph, v: u32, from: Origin) {
   if not (g.holds[v] else false) { return }
-  for one in contents(&g, from) { give(&g, v, one) }
+  for one in contents(&g, from) {
+    // A later store cannot change a saved value. A loop can bring the
+    // later allocation back to the load on its next turn.
+    let at = g.body.value(v).of
+    if one.is == .block and born(&g, one.v) > at and not (g.repeats[at] else false) { continue }
+    give(&g, v, one)
+  }
 }
 
 positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
@@ -272,7 +288,7 @@ positional fn apply(g: &Graph, at: u32, answer: Answer) {
   for one in all.used() {
     let targets = names(&g, g.body.read(step, one.to.parameter))
     for origin in actual(&g, step, one.from) {
-      let site = if step.count == 0 then g.body.read(step, one.to.parameter) else step.value
+      let site = sat(u32(length(g.body.values)) + at)
       let name = if one.from.taken then take(&g, site, origin) else origin
       match one.does {
         returns { give(&g, step.value, name) }
@@ -318,7 +334,10 @@ positional fn answer(m: &Modules.Module, book: [Unit], own: u32, number: u32) ->
 
 positional fn edge(g: &Graph, at: u32, to: u32) {
   if to >= length(g.body.steps) { return }
-  if let all = &g.edges[at] { g.room.push(&all, to) }
+  g.room.push(&g.edges, Graphs.Edge(from = at, to = to))
+  if to <= at {
+    for i in to..sat(at + 1) { g.repeats[i] = true else { break } }
+  }
 }
 
 positional fn paths(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
@@ -369,24 +388,14 @@ positional fn paths(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit]
   }
 }
 
-positional fn visit(g: &Graph, seen: &[bool], at: u32) {
-  let had = &seen[at] else { return }
-  if had { return }
-  had = true
-  g.room.push(&g.queue, at)
-}
-
 positional fn reach(g: &Graph, seen: &[bool], after: u32?) {
   for k in 0..length(seen) { seen[k] = false }
   if let start = after {
-    if let edges = &g.edges[start] { for to in edges.used() { visit(&g, &seen, to) } }
-  } else {
-    visit(&g, &seen, 0)
+    for to in g.paths.outgoing(at = start) { seen[to] = true else { g.room.mark_short() return } }
+  } else if length(seen) != 0 {
+    seen[0] = true
   }
-  for _ in 0..length(seen) {
-    let v = g.queue.pop() else { break }
-    if let edges = &g.edges[v] { for to in edges.used() { visit(&g, &seen, to) } }
-  }
+  if not g.paths.mark_reachable(marks = seen, from = &g.room.from) { g.room.mark_short() }
 }
 
 positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32, at: u32) {
@@ -504,16 +513,16 @@ positional fn ends(g: &Graph, cut: End, name: Origin) -> bool {
   if name.is != .block { return false }
   let p = &g.places[name.v] else { return false }
   if not any(for of in p.sources.used() where of == cut.of) { return false }
-  let born = g.body.value(name.v).of
+  let began = born(&g, name.v)
   let mark = g.body.maker(cut.mark)
-  if mark.op == .call and born < g.body.value(cut.mark).of {
+  if mark.op == .call and began < g.body.value(cut.mark).of {
     for token in names(&g, cut.mark) {
       if token.is == .mark and any(for of in names(&g, g.body.read(mark, 0)) where of == cut.of) { return false }
     }
   }
   // A callee checks its own allocations against its releases in their actual
   // order. The returned block starts at the exit, after those releases.
-  return born < cut.at or ((g.later[born] else false) and (g.later[cut.at] else false))
+  return began < cut.at or ((g.later[began] else false) and (g.later[cut.at] else false))
 }
 
 // A use in the callee following an end of another formal is a requirement
@@ -598,11 +607,11 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
 }
 
 positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
-  g.places = g.room.zeros(length(g.body.values))
+  g.places = g.room.zeros(u64(length(g.body.values)) + length(g.body.steps))
   g.holds = g.room.zeros(length(g.body.values))
   g.reached = g.room.zeros(length(g.body.steps))
   g.later = g.room.zeros(length(g.body.steps))
-  g.edges = g.room.zeros(length(g.body.steps))
+  g.repeats = g.room.zeros(length(g.body.steps))
   if g.room.short { return }
   for i in 0..length(g.body.values) {
     let v = g.body.value(u32(i))
@@ -619,6 +628,10 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
     if carries and v.is == .param { give(&g, u32(i), Origin(is = .parameter, v = u32(i))) }
   }
   paths(&t, &m, &g, book, own)
+  if not g.paths.build(edges = g.edges.used(), count = u32(length(g.body.steps)), from = &g.room.from) {
+    g.room.mark_short()
+    return
+  }
   reach(&g, &g.reached, none)
   // Each new fact is a pair of a Core value and one of finitely many origins.
   // A loop reuses those rows. No path or depth is appended to a name.
