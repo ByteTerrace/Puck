@@ -129,6 +129,35 @@ export positional fn count(
   return if broken != 0 then "a case ends with a fault or takes more than ten million steps" else ""
 }
 
+/// Collect the direct calls before the linker changes the steps. A call through an address does not say which function
+/// it reached. Keep the unknown depth then.
+export positional fn visits(
+  r: &Supplies.Supply,
+  steps: &Pir.Module,
+  seen: [Interpreter.Seen],
+  names: [[u8]],
+  cases: u32,
+) -> [Costs.Visit] {
+  if not any(for f in steps.functions.used() { f.depth != 0 or f.calls != 0 }) { return [] }
+  let all = stack(Lists.List(Costs.Visit))
+  for name in names { r.push(&all, Costs.Visit(caller = "", callee = r.copy(name), times = cases)) }
+  for f in steps.functions.used() {
+    let body = f.steps.view(steps.steps.used()) else { return [] }
+    let counts_of = f.steps.view(seen) else { return [] }
+    for k in 0..length(body) {
+      let step = body[k]
+      let observation = counts_of[k] else { return [] }
+      if observation.whole == 0 { continue }
+      if step.op == .call_pointer or step.op == .split { return [] }
+      if step.op != .call { continue }
+      let caller = Pir.text(of = &steps, symbol = f.name)
+      let callee = Pir.text(of = &steps, symbol = step.symbol)
+      r.push(&all, Costs.Visit(caller = r.copy(caller), callee = r.copy(callee), times = observation.whole))
+    }
+  }
+  return if r.short then [] else all.used()
+}
+
 /// Says in the steps of [h] what [seen] counted, and takes from each branch what goes past it
 /// ([Regions.count_reached_in]). Behind all [count] and in front of [Making.program].
 export positional fn note(m: &Shell.Shell, h: &Making.Making, seen: [Interpreter.Seen]) {
@@ -178,13 +207,20 @@ positional fn asked(c: &Costs.Cost, place: u32, few: u64, turns: u64, asks: Cost
 }
 
 /// What the model says of the function [name] in the program that [Making.program] linked in [h], on [core].
-export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core: Cores.Core) -> Price {
+export positional fn price(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  name: [u8],
+  core: Cores.Core,
+  calls_made: [Costs.Visit],
+) -> Price {
   let symbol = Pir.find(of = &h.linked, name = name) else { return Price(mark = .no_time) }
   let c = stack(Costs.Cost)
   if not c.open(linked = &h.press.linked, m = &h.linked, core = core, by = &m.system) {
     return Price(mark = .no_time)
   }
   var made = Price(mark = .no_time)
+  Costs.tell(&c, &h.linked, calls_made)
   if let place = c.place_of(symbol) {
     made = asked(&c, place, 0, 0, .counted)
     if made.mark != .no_time and made.usual == greatest(u64) {
@@ -493,10 +529,14 @@ positional fn one_line(
     return none
   }
   var why = drawn.why
+  var calls_made: [Costs.Visit] = []
   if has_block and why == "" {
     let seen = counts(&m, &h)
     why = count(&r, &h, name, &drawn.cases, seen)
-    if why == "" { note(&m, &h, seen) }
+    if why == "" {
+      calls_made = visits(&r, &h.steps, seen, stack([name]), drawn.cases.stacks.count)
+      note(&m, &h, seen)
+    }
   }
   let image = stack(Binaries.Image)
   let entry = if isolated
@@ -513,7 +553,7 @@ positional fn one_line(
     if calls(&h.steps, choice.caller, choice.callee) == choice.inside { return none }
     return trial(&m, &h, name)
   }
-  let made = price(&m, &h, name, Cores.low)
+  let made = price(&m, &h, name, Cores.low, calls_made)
   m.room.push_all(&to, words(&r, made))
   if not has_block {
     m.room.push_all(&to, "; no `workload` says how its branches go")
