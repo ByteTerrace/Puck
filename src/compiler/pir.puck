@@ -130,6 +130,15 @@ export enum Answers: u8 {
   apart = 3
 }
 
+/// Which side of a [Op.branch] seldom runs, as [Scouting] tells it, in the [Step.number] of the branch. Whoever makes a
+/// branch anew says it again or leaves it out, and code generation lays that side behind the body of a loop.
+export enum Seldom: u8 { neither = 0 region = 1 other = 2 }
+
+/// What is told of the sides of the branch [step].
+export positional fn seldom_of(step: Step) -> Seldom {
+  return if step.number == 1 then .region else if step.number == 2 then .other else .neither
+}
+
 /// More that is said of a step.
 export flags Traits: u8 {
   none = 0
@@ -466,7 +475,7 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  /// The number that its [op] speaks of.
+  /// The number that its [op] speaks of. Of a [Op.branch] it is a [Seldom].
   number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
