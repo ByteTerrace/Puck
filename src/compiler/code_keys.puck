@@ -50,9 +50,6 @@ export positional fn forget(r: &Reader) {
   r.shaped.count = 0
 }
 
-/// The place of [symbol] in [Reader.met], from 1, or 0 if nothing named it.
-export positional fn place_of(r: &Reader, symbol: u32) -> u32 { return (r.symbols[symbol] else 0) / 8 }
-
 /// Puts [words] behind [to].
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), words: [u32]) {
   room.push_all(&to, view_from_pointer([u8], address(words), 4 * length(words)))

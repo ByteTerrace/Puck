@@ -17,12 +17,6 @@ export positional fn of(c: &Writing.Writer, type: u32) -> u32 {
   return if c.s.row(own).is.marks & .id != .none then own else 0
 }
 
-/// Whether [type] is what names a member of a population, or may be `none` of it.
-export positional fn names_member(c: &Writing.Writer, type: u32) -> bool {
-  let row = c.s.row(type)
-  return c.s.row(if row.is.form == .maybe then row.is.of else type).is.marks & .names != .none
-}
-
 /// Tells at [node] that the id type [type] takes part in no arithmetic.
 export positional fn no_arithmetic(c: &Writing.Writer, node: u32, type: u32) {
   c.s.tell(

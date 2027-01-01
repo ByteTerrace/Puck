@@ -95,9 +95,6 @@ export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
   return row
 }
 
-/// The name of the table with the bytes of the run [run].
-export positional fn text(m: &Machine, run: u32) -> u32 { return m.made.text_table(run) }
-
 /// Has all functions and tables that were made by now be there for the next run, which takes nothing yet. Returns
 /// `false` if there is no memory.
 export positional fn readies(m: &Machine) -> bool {

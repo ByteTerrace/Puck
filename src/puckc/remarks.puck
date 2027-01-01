@@ -3,8 +3,6 @@
 raw module Remarks
 import Arenas
 import Excerpts
-import Files
-import Grammar
 import Lists
 import Looks
 import NameTable
@@ -42,17 +40,6 @@ export struct Facts {
   names: [NameTable.Line]           /// What names stand for.
   remarks: Lists.List(Remark)
   is_right: bool                    /// Whether nothing is wrong.
-}
-
-/// Has the remarks of [f] go with a change of their text. Those in what changed go.
-export positional fn shift(f: &Facts, was: [u8], now: [u8]) {
-  let by = TextChanges.change_of(was, now)
-  let _ = f.remarks.remove_where(predicate = (it) { it.start < by.end and it.end > by.start })
-  for k in 0..f.remarks.count {
-    let one = &f.remarks.used()[k] else { break }
-    one.start = TextChanges.moved_start(by, one.start, one.end)
-    one.end = TextChanges.moved(by, one.end)
-  }
 }
 
 // The words of [run] in [words].
@@ -99,25 +86,6 @@ example {
 /// Puts what of [all] was said of the file [path] behind [f].
 export positional fn take_messages(f: &Facts, by: By, all: [Looks.Message], path: [u8]) {
   for one in all { if one.path == path { put_remark(&f, by, one) } }
-}
-
-/// Puts what the parser says of the text [own] behind [f].
-export positional fn put_grammar(f: &Facts, own: &Files.File) {
-  for x in own.mistakes {
-    put_remark(&f, .look, Looks.Message(path = "", said = x, words = own.words, edits = own.edits, is_remark = false))
-  }
-}
-
-/// Whether the byte [at] of [tree] lies in a world or a node, which only the check of the program looks at.
-export positional fn is_in_world(tree: &Grammar.Tree, at: u32) -> bool {
-  var k: u32 = 1
-  while k < tree.node(0).next bound greatest(u32) {
-    let kind = tree.kind(k)
-    let span = tree.span(k)
-    if at >= span.start and at <= span.end { return kind == .World or kind == .Node }
-    k = tree.node(k).next
-  }
-  return false
 }
 
 /// Writes all of [all], which were said of [text].

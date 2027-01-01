@@ -3,7 +3,7 @@
 ///
 ///     if not h.open(&m.system) { return }
 ///     Examining.add(&m, &h, "src/std/maths/Trig.puck", text, true)     // one for each file
-///     if Examining.check(&h, crew, &told, &m.system) { .. } else { say(h.program.messages.used()) }
+///     if Examining.check_coded(&h, crew, &told, host, &m.system) { .. } else { say(h.program.messages.used()) }
 ///     h.close()
 ///
 /// All modules are read once, in one program, on the cores of the crew, so the same files give the same messages on any
@@ -696,19 +696,7 @@ positional fn add_beside(m: &Shell.Shell, h: &Making.Making, path: [u8]) {
   }
 }
 
-/// Checks all asked modules of [h] and runs their blocks. Returns `false`, with what is wrong in the messages of
-/// [Making.program], if something does not hold.
-export positional fn check(h: &Making.Making, crew: Crews.Crew, told: &Told, by: &Pages.System) -> bool {
-  return check_coded(
-    &h,
-    crew,
-    &told,
-    Hosting.Host(place = null, release = null, call = null, enter = null, windows = false),
-    &by,
-  )
-}
-
-/// Does what [check] does, and runs the blocks as machine code with [host] too, where that can run code.
+/// Checks the asked modules of [h] and runs their blocks, also as machine code where [host] can run it.
 export positional fn check_coded(
   h: &Making.Making,
   crew: Crews.Crew,

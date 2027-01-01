@@ -913,9 +913,6 @@ export const mod_register: u8 = 0xC0
 export const with_sib: u8 = 4
 export const beside_code: u8 = 5
 
-/// The low three bits of the reg field, by which some opcodes name an operation.
-export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
-
 // Names that are asked for once for each instruction, as [Row.name] holds them. `$a` is the family of add.
 const arithmetic: u128 = letters("$a")
 const shared_arithmetic: u128 = letters("lock$a")

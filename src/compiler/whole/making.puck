@@ -1431,15 +1431,7 @@ export positional fn reveals(h: &Making) -> [u8] {
   return h.press.linked.reveals.used()
 }
 
-/// How many functions of all modules the check of lifetimes did not judge whole ([Auditing.halves]), each listed behind
-/// [names] as [Sourcing.halves_of] makes them.
-export positional fn halves(h: &Making, names: &Lists.List(u8)) -> u32 {
-  var count: u32 = 0
-  for n in 0..h.program.shown.count { count = sat(count + halves_of(&h, n, &names)) }
-  return count
-}
-
-/// The same for the unit [n] alone.
+/// How many functions of unit [n] the check of lifetimes did not judge whole, each listed behind [names].
 export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u32 {
   return Sourcing.halves_of(&h.program, n, &h.room, &names)
 }
