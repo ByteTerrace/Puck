@@ -1,0 +1,12 @@
+// edits mend it
+module Contract
+export unsafe fn identity_of(x: u32) -> u32 { return x }
+
+module Outside
+import Contract
+
+fn run() -> u32 {
+  unsafe { let _ = Contract.identity_of(x = 2) }
+  // says E012 fix
+  return Contract.identity_of(x = 3)
+}

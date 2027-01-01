@@ -3,7 +3,7 @@
 /// This compiler makes one of the sources in the checkout, and that one makes the next on one core and with another
 /// number for its tables to hash from. Only a program that comes out byte for byte the same takes the place of those in
 /// `bootstrap/seed`. So the seed makes itself, and neither a hash nor the order of threads decides anything in it.
-raw module Seeding
+module Seeding
 import Arenas
 import Assembling
 import Checkouts
@@ -93,11 +93,13 @@ positional fn is_clean(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   let log = m.room.joined([out, "/status.txt"])
   Shell.make_folders(log)
   Shell.remove(log)
-  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   if file == 0 { return Checkouts.cannot(&m, "write", log) == 0 }
   let words = m.room.joined(["-C\0", home, "\0status\0--porcelain\0--\0src\0tools\0"])
-  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
-      else CommandLine.failed
+  let code = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
+        else CommandLine.failed
+  }
   Os.close(file = file)
   let said = m.read(log) else ""
   if code == 0 and said == "" { return true }
@@ -130,7 +132,7 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8], alone: bool) -> u32
   let cores = if alone then "1" else m.room.decimal(Commands.cores(&m))
   // The compiler in [by] is made of these sources, so it knows every option that this one was told.
   let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0", m.held_places()])
-  let code = Os.run_program(path = address(program), arguments = arguments) else {
+  let code = unsafe { Os.run_program(path = address(program), arguments = arguments) } else {
     return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
   return CommandLine.child_result(code)

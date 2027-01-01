@@ -1,7 +1,7 @@
 /// What a program finds in memory in place of a system ([Services.Startup]), for examples. The address that a program
 /// starts with is that of a [Given]. There is no memory of a system, so that who opens it finds out what then happens,
 /// and no time goes by.
-raw module Startup
+module Startup
 import Pages
 import Paths
 import Services
@@ -38,7 +38,7 @@ export struct Given {
 const no_entry: u32 = 2
 const no_such_call: u32 = 38
 
-fn given(start: ptr) -> Given {
+unsafe fn given(start: ptr) -> Given {
   if start == null { return Given(code = no_such_call) }
   return view_from_pointer([Given], start, 1)[0]
 }
@@ -48,14 +48,14 @@ positional fn told(text: [u8], to: &[u8]) -> Services.Answer {
   return Services.Answer(value = length(text))
 }
 
-export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   let own = given(start = start)
   if own.code != 0 { return Services.Word(code = own.code) }
   let word = own.words[from] else { return Services.Word() }
   return Services.Word(count = told(word, &to).value, next = from + 1)
 }
 
-export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   let own = given(start = start)
   if own.code != 0 { return Services.Answer(code = own.code) }
   for one in own.variables {
@@ -66,17 +66,17 @@ export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   return Services.Answer(code = no_entry)
 }
 
-export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   let own = given(start = start)
   return if own.code != 0 then Services.Answer(code = own.code) else told(own.folder, &to)
 }
 
-export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   let own = given(start = start)
   return if own.code != 0 then Services.Answer(code = own.code) else told(own.path, &to)
 }
 
-export fn open_memory(start: ptr, to: &Pages.System) { }
+export unsafe fn open_memory(start: ptr, to: &Pages.System) { }
 
 /// Mixes what [to] holds, so that a run can be repeated. Who asks twice has to put something else there.
 export fn random(to: &[u8]) -> u32 {

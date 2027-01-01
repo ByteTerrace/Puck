@@ -253,7 +253,7 @@ positional fn there(c: &Writing.Writer, at: u32, type: u32) -> u32 {
   let d = &c.draft
   let offset = Core.Step(op = .offset, type = c.s.plain(.ptr))
   let address = d.pure(offset, stack([c.test.report, d.number(c.s.plain(.u64), at)]))
-  return d.pure(Core.Step(op = .place_at, type = d.place_type(type, true)), stack([address]))
+  return d.pure(Core.Step(op = .place_at, flags = .made, type = d.place_type(type, true)), stack([address]))
 }
 
 // Has the library copy [count] elements of [type], the first one at the place [from], to so many bytes behind the

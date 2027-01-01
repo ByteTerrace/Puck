@@ -1,13 +1,13 @@
-raw module Peeks
-export fn one() -> u32 { return 1 }
-raw module Pokes
-export fn two() -> u32 { return 2 }
+module Peeks
+export fn one() -> u32 { return wrap(time_stamp()) }
+module Pokes
+export fn two() -> u32 { return wrap(time_stamp()) }
 // The list allows one of the two.
-raw module Sched takes Peeks
+module Sched takes Peeks
 import Peeks
 import Pokes
 state { }
-export fn run(host: Host, node: &State, boot: ptr) -> u32 { return max(Peeks.one(), Pokes.two()) }
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 { return max(Peeks.one(), Pokes.two()) }
 node Windows {
   os windows
   rate 60

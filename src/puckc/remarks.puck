@@ -1,6 +1,6 @@
 /// What was said of a text: by a look at it alone, by the check of its program, or by a trial of its blocks. Each has
 /// memory of its own, since one goes while the others stay. And how the protocol has it.
-raw module Remarks
+module Remarks
 import Arenas
 import Excerpts
 import Lists

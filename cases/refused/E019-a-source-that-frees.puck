@@ -1,5 +1,5 @@
 // What a source does with the old place of a block says the struct around it, whatever the struct is called.
-raw module Pools
+module Pools
 import Buffers
 import Growable
 import Lists
@@ -7,7 +7,7 @@ import Memory
 
 struct Pool {
   before: u64
-  source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
+  source: Memory.Source = unsafe { Memory.Source(take = null, resize = null, of = null, frees = true) }
 }
 struct Rows { list: Lists.List(u32) pool: Pool buffer: Buffers.Buffer pools: [Pool; 2] }
 

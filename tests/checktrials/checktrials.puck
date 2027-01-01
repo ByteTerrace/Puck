@@ -65,7 +65,7 @@
 ///
 ///     puckc link tests/checktrials tools/fuzz/verdicts.puck --platform windows --out-file out/checktrials.exe
 ///     out/checktrials.exe bootstrap/seed/puckc.exe out/checktrials
-raw module CheckTrials takes Arenas, Bytes, CheckTrials, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time, Verdicts
+module CheckTrials takes Arenas, Bytes, CheckTrials, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time, Verdicts
 import Children
 import Console
 import Environment
@@ -77,7 +77,7 @@ import Texts
 import Time
 import Verdicts
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
 struct Run { program: Program.Program puckc: [u8] folder: [u8] good: u32 bad: u32 why: SystemErrors.Failure }
 
@@ -106,7 +106,7 @@ positional fn clear(r: &Run, folder: [u8]) -> bool {
   return true
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
   if not m.open(start, &r.why) { return m.end(1) }
@@ -595,7 +595,7 @@ positional fn try_known(r: &Run) {
 // ---- What one source learns of the types of another
 
 const shelf: [u8] = """
-raw module Shelf
+module Shelf
 import Arenas
 import Supplies
 export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
@@ -604,7 +604,7 @@ export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
 
 // The reading of this one learns that the room of a [shelf] lies in its arena.
 const filler: [u8] = """
-raw module Filler
+module Filler
 import Shelf
 fn is_filled() -> bool {
   let own = stack(Shelf.Rows)
@@ -616,7 +616,7 @@ fn is_filled() -> bool {
 """
 
 const reader: [u8] = """
-raw module Reader
+module Reader
 import Shelf
 fn first(own: &Shelf.Rows) -> u32 {
   let all: &[u32] = own.room.zeros(2)
@@ -632,7 +632,7 @@ positional fn try_learned(r: &Run) {
   let room = &r.program.room
   let words = stack(["check", path(&r, "learned"), "--cache-at", path(&r, "learned/kept"), "--cache-report"])
   let late = edited(&r, reader, "  return had", "  return all[0] else had")
-  let empty: [u8] = "raw module Filler\n"
+  let empty: [u8] = "module Filler\n"
   write(&r, "learned/shelf.puck", shelf)
   write(&r, "learned/filler.puck", filler)
   write(&r, "learned/reader.puck", reader)
@@ -759,7 +759,7 @@ positional fn try_wanting(r: &Run) {
 }
 
 const shelf_of_any: [u8] = """
-raw module Shelf
+module Shelf
 import Arenas
 import Supplies
 export struct Rows { arena: Arenas.Arena room: Supplies.Supply one: T } where T in any
@@ -767,7 +767,7 @@ export struct Rows { arena: Arenas.Arena room: Supplies.Supply one: T } where T 
 """
 
 const filler_of_one: [u8] = """
-raw module Filler
+module Filler
 import Shelf
 fn is_filled(own: &Shelf.Rows(u8)) -> bool {
   own.room.open(&own.arena.source)
@@ -1243,13 +1243,13 @@ const asked_again: [Unkept] = [
   (
     "a block without an instruction of the processor",
     "lacking",
-    "raw module Lacking\nconst base: u32 = 0\nexample {\n  let words = u32x4(base)\n  sha256_msg1(words = words, next = words) == words\n}\n",
+    "module Lacking\nconst base: u32 = 0\nexample {\n  let words = u32x4(base)\n  sha256_msg1(words = words, next = words) == words\n}\n",
     "for want of SHA instructions"
   ),
   (
     "a block that asks a counter of the processor",
     "ticked",
-    "raw module Ticked\nfn is_early() -> bool { return time_stamp() < greatest(u64) }\nexample { is_early() }\n",
+    "module Ticked\nfn is_early() -> bool { return time_stamp() < greatest(u64) }\nexample { is_early() }\n",
     "All checks passed"
   ),
   (
@@ -1412,18 +1412,18 @@ const found: [u8] = "the changed byte of a cached result was found"
 
 // A program with a function that is called once, and the same with its lines in the place of that call.
 const apart: [u8] = """
-raw module Main
+module Main
 fn mixed(n: u32) -> u32 {
   var x = n
   for i in 0..64 { x = wrap(x * 33) ^ (x >> 7) ^ i }
   return x
 }
-entry(start: ptr) -> u32 { return mixed(n = if start == null then 1 else 2) }
+entry(start: ptr) -> u32 { return unsafe { mixed(n = if start == null then 1 else 2) } }
 """
 const in_place: [u8] = """
-raw module Main
+module Main
 entry(start: ptr) -> u32 {
-  var x: u32 = if start == null then 1 else 2
+  var x: u32 = unsafe { if start == null then 1 else 2 }
   for i in 0..64 { x = wrap(x * 33) ^ (x >> 7) ^ i }
   return x
 }
@@ -1459,7 +1459,7 @@ fn bottom() -> u32 { return 1 }
 fn idle() -> u32 { return bottom() }
 fn tried() -> u32 { return 2 }
 example { tried() == 2 }
-foreign c { fn unused_call() -> u32 }
+unsafe { foreign c { fn unused_call() -> u32 } }
 module Island
 export fn mixed() -> u32 { return 0 }
 """
@@ -1467,12 +1467,7 @@ export fn mixed() -> u32 { return 0 }
 positional fn try_uses(r: &Run) {
   let file: [u8] = "uses/main.puck"
   let words = stack(["check", "--unreached", path(&r, file)])
-  let entry = edited(
-    &r,
-    apart,
-    "return mixed(n = if start == null then 1 else 2)",
-    "return if start == address(mixed) then 1 else 2",
-  )
+  let entry = edited(&r, apart, "mixed(n = if start == null then 1 else 2)", "if start == address(mixed) then 1 else 2")
   write(&r, file, entry)
   says(&r, "an address reaches a function", words, true, "0 unreached")
   let forms = edited(&r, entry, "then 1 else 2", "then if pick(n = 0unit64) == 0 then 1 else 0 else 2")
@@ -1589,7 +1584,7 @@ export fn first(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
 """
 
 const joined_above: [u8] = """
-raw module Upper
+module Upper
 import Arenas
 import Lower
 struct Desk { a: Arenas.Arena p: Lower.Pair }
@@ -1601,7 +1596,7 @@ fn last(d: &Desk) -> u8 {
 }
 entry(start: ptr) -> u32 {
   let d = stack(Desk)
-  return if start == null then last(d = &d) else 1
+  return unsafe { if start == null then last(d = &d) else 1 }
 }
 
 """
@@ -1637,7 +1632,7 @@ export fn both(p: &Lower.Pair, a: &Arenas.Arena) -> [u8] { return Lower.first(p 
 """
 
 const joined_top: [u8] = """
-raw module Top
+module Top
 import Arenas
 import Lower
 import Middle
@@ -1650,7 +1645,7 @@ fn last(d: &Desk) -> u8 {
 }
 entry(start: ptr) -> u32 {
   let d = stack(Desk)
-  return if start == null then last(d = &d) else 1
+  return unsafe { if start == null then last(d = &d) else 1 }
 }
 
 """
@@ -1891,7 +1886,7 @@ positional fn is_twice(code: u32, said: [u8], first: [u8], second: [u8]) -> bool
 // Two folders of systems with a module of one name each. The one of Linux has a mistake, which only a command that
 // reads it tells.
 positional fn try_systems(r: &Run) {
-  write(&r, "systems/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
+  write(&r, "systems/main.puck", "module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "systems/win/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
   write(&r, "systems/linux/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let folder = path(&r, "systems")
@@ -1902,7 +1897,7 @@ positional fn try_systems(r: &Run) {
   says(&r, "  and `--platform linux` reads that one", linux, false, "linux/pick.puck")
   let web = stack(["link", folder, "--platform", "web", "--out-file", out])
   says(&r, "  and a system that neither folder is for is refused", web, false, "` is declared in ")
-  write(&r, "nearest/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
+  write(&r, "nearest/main.puck", "module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "nearest/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
   write(&r, "nearest/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let shared = stack(["link", path(&r, "nearest"), "--platform", "windows", "--out-file", out])
@@ -2122,7 +2117,7 @@ positional fn try_choices(r: &Run) {
   let wrong: [u8] = "module A implements I\nexport fn one() -> u32 { return nothing }\n"
   let other: [u8] = "module B implements I\nexport fn one() -> u32 { return 2 }\n"
   let open: [u8] = "module Main\nimport I\nfn two() -> u32 { return I.one() }\n"
-  let said: [u8] = "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
+  let said: [u8] = "module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
 
   write_choices(&r, "choices/check", wrong, other, open)
   let checked = said_of(&r, rooted(&r, ["check"], "choices/check"))
@@ -2185,7 +2180,7 @@ positional fn try_named(r: &Run) {
   write(&r, "named/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
   write(&r, "named/all/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
   let all = path(&r, "named/all")
-  write(&r, "named/itself.puck", "raw module Main takes I\nimport I\nfn two() -> u32 { return I.one() }\n")
+  write(&r, "named/itself.puck", "module Main takes I\nimport I\nfn two() -> u32 { return I.one() }\n")
   let itself = said_of(&r, stack(["check", "--root", path(&r, "named/itself.puck"), all]))
   hold(&r, "a `takes` of the interface itself names no implementer", is_open(itself), itself.text)
   let linked = stack([
@@ -2207,7 +2202,7 @@ positional fn try_named(r: &Run) {
   write(&r, "named/systems/i.puck", "interface I {\n  fn one() -> u32\n}\n")
   write(&r, "named/systems/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
   write(&r, "named/systems/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
-  write(&r, "named/only.puck", "raw module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
+  write(&r, "named/only.puck", "module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
   let only = stack([
     "link",
     "--root",
@@ -2767,9 +2762,9 @@ positional fn stays_closed(r: &Run, what: [u8], words: [[u8]], file: [u8], close
 // Divisions take many times as long as what `cool` does. Both are called by their addresses, so that neither goes into
 // the entry.
 const hot: [u8] = """
-raw module Hot takes Hot
+module Hot takes Hot
 const rows: [u64; 8] = [3, 1, 4, 1, 5, 9, 2, 6]
-foreign puck { fn work(from: u64) -> u64 }
+unsafe { foreign puck { fn work(from: u64) -> u64 } }
 fn cool(from: u64) -> u64 {
   var x = from
   for k in 0..100000000u64 { x = wrap(x + rows[k & 7]) }
@@ -2783,8 +2778,8 @@ fn hot(from: u64) -> u64 {
   return x
 }
 entry(start: ptr) -> u32 {
-  var x = u64(start)
-  for _ in 0..4 { x = work(at = address(hot), from = work(at = address(cool), from = x)) }
+  var x = unsafe { u64(start) }
+  for _ in 0..4 { unsafe { x = work(at = address(hot), from = work(at = address(cool), from = x)) } }
   return if x == 1 then 1 else 0
 }
 

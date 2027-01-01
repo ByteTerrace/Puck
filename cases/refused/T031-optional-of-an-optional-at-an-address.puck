@@ -1,14 +1,14 @@
 // Zeros at an address are not the outer `none` of a `bool??` or of a `u32 in 1..=9??`, and nothing writes that there.
-raw module TwiceOptionalAtAnAddress
+module TwiceOptionalAtAnAddress
 
 fn truths() -> u64 {
   let bytes = stack([u8; 2])
-  let marks = view_from_pointer([bool??], address(bytes), 2)  // says T031
+  let marks = unsafe { view_from_pointer([bool??], address(bytes), 2) }  // says T031
   return length(marks)
 }
 
 fn numbers() -> u64 {
   let words = stack([u32; 2])
-  let marks = view_from_pointer([u32 in 1..=9??], address(words), 2)  // says T031
+  let marks = unsafe { view_from_pointer([u32 in 1..=9??], address(words), 2) }  // says T031
   return length(marks)
 }

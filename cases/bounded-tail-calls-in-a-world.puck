@@ -1,0 +1,15 @@
+// A call can make two calls in succession. The size of the tree saturates, but every other
+// turn of the merged loop spends one of the calls counted by the bound.
+module Tree
+state { value: u32 = 0 }
+
+fn branch(n: u32) -> u32 depth 64 bound 1000 {
+  if n == 0 { return 1 }
+  let left = child(n = n - 1)
+  return child(n = min(left, n - 1))
+}
+
+fn child(n: u32) -> u32 { return branch(n = n) }
+
+tick { value = branch(n = value) }
+world tree { rate 60 Tree() budget { cpu 64 KiB, gpu 0 } }

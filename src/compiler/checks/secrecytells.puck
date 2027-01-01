@@ -356,8 +356,10 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     place_at, read_acquire, stack_many, look_up, call_at { if any_hidden(&w, step) { find(&w, at, .address) } }
     alloc {
       if any_hidden(&w, step) { find(&w, at, .address) }
-      // What a source hands out may still be held by another name, as public bytes. A raw module answers for that.
-      if not m.is_raw and SecretShapes.behind(&types, step.type, w.given) != 0 { find(&w, at, .room) }
+      // What a source hands out may still be held by another name, as public bytes. An unsafe allocation answers for that.
+      if step.flags & .answered == .none and SecretShapes.behind(&types, step.type, w.given) != 0 {
+        find(&w, at, .room)
+      }
     }
     load, read { if hidden(&w, step, 0) { find(&w, at, .address) } }
     store, write, write_release, exchange {

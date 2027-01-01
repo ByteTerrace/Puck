@@ -1,15 +1,17 @@
 /// Implements [DatagramSockets] on Linux with a nonblocking IPv4 UDP socket from `libc.so.6`.
-raw module LinuxDatagramSockets implements DatagramSockets
+module LinuxDatagramSockets implements DatagramSockets
 import Datagrams
 import Udp
 
-foreign sysv {
-  fn libc_close(fd: i32) -> i32
-  fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
-  fn libc_bind(s: i32, place: ptr, length: u32) -> i32
-  fn libc_sendto(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: u32) -> i64
-  fn libc_recvfrom(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: ptr) -> i64
-  fn libc_errno() -> ptr
+unsafe {
+  foreign sysv {
+    fn libc_close(fd: i32) -> i32
+    fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
+    fn libc_bind(s: i32, place: ptr, length: u32) -> i32
+    fn libc_sendto(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: u32) -> i64
+    fn libc_recvfrom(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: ptr) -> i64
+    fn libc_errno() -> ptr
+  }
 }
 
 // The numbers of Linux (errno.h, socket.h, in.h).
@@ -32,13 +34,13 @@ const ipproto_udp: i32 = 17
 const msg_trunc: i32 = 0x20
 const address_bytes = size(Udp.SocketAddress)
 
-positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
+positional unsafe fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
 // Cache the calls used after the bind. File descriptor 0 is valid, so keep a separate open flag.
 struct Socket { sendto: ptr recvfrom: ptr close: ptr errno: ptr fd: i32 is_open: bool }
 
 // The error of the last call that failed on this thread.
-positional fn error(s: &Socket) -> i32 { return load(i32, libc_errno(at = s.errno)) }
+positional fn error(s: &Socket) -> i32 { return unsafe { load(i32, libc_errno(at = s.errno)) } }
 
 positional fn failure_of(code: i32) -> Udp.Failure {
   return match code {
@@ -56,27 +58,26 @@ example { size(Socket) <= 64 }
 /// Binds a nonblocking socket. SOCK_CLOEXEC keeps a child program from holding the port after the node exits.
 export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
   close(host = host, socket = &socket)
-  let s = &Socket(address(socket))
-  let make = libc(host, "socket")
-  let bind = libc(host, "bind")
-  s.sendto = libc(host, "sendto")
-  s.recvfrom = libc(host, "recvfrom")
-  s.close = libc(host, "close")
-  s.errno = libc(host, "__errno_location")
-  if make == null or bind == null or s.sendto == null or s.recvfrom == null or s.close == null or s.errno == null {
+  let s = unsafe { &Socket(address(socket)) }
+  let make = unsafe { libc(host, "socket") }
+  let bind = unsafe { libc(host, "bind") }
+  unsafe { s.sendto = libc(host, "sendto") }
+  unsafe { s.recvfrom = libc(host, "recvfrom") }
+  unsafe { s.close = libc(host, "close") }
+  unsafe { s.errno = libc(host, "__errno_location") }
+  if unsafe {
+    make == null or bind == null or s.sendto == null or s.recvfrom == null or s.close == null or s.errno == null
+  } {
     return u32(Udp.Failure.unavailable)
   }
-  let fd = libc_socket(
-    at = make,
-    family = af_inet,
-    kind = sock_dgram | sock_nonblock | sock_cloexec,
-    protocol = ipproto_udp,
-  )
+  let fd = unsafe {
+    libc_socket(at = make, family = af_inet, kind = sock_dgram | sock_nonblock | sock_cloexec, protocol = ipproto_udp)
+  }
   if fd < 0 { return u32(Udp.Failure.unavailable) }
   let place = stack(Udp.local(port, loopback))
-  if libc_bind(at = bind, s = fd, place = address(place), length = address_bytes) != 0 {
+  if unsafe { libc_bind(at = bind, s = fd, place = address(place), length = address_bytes) != 0 } {
     let failure = failure_of(s.error())
-    if libc_close(at = s.close, fd = fd) != 0 { report_close(host) }
+    if unsafe { libc_close(at = s.close, fd = fd) != 0 } { report_close(host) }
     return u32(failure)
   }
   s.fd = fd
@@ -85,7 +86,7 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
 }
 
 /// Sends from the bound port, in batch order.
-export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+export unsafe fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let s = &Socket(address(socket))
   if not s.is_open { return u32(Udp.Failure.closed) }
   let datagrams = &Datagrams.Batch(batch)
@@ -106,7 +107,7 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 }
 
 /// MSG_TRUNC reports the full length even when only the first 120 bytes fit.
-export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let came = &Datagrams.Batch(batch)
   let s = &Socket(address(socket))
   came = Datagrams.Batch()
@@ -139,13 +140,13 @@ export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 
 /// Releases the descriptor once. Retrying close could close a new socket with the same number.
 export fn close(host: Host, socket: &[u8; 64]) {
-  let s = &Socket(address(socket))
+  let s = unsafe { &Socket(address(socket)) }
   if not s.is_open { return }
-  if libc_close(at = s.close, fd = s.fd) != 0 { report_close(host) }
+  if unsafe { libc_close(at = s.close, fd = s.fd) != 0 } { report_close(host) }
   s.is_open = false
 }
 
 positional fn report_close(host: Host) {
   let text: [u8] = "datagrams: close failed"
-  host.log(text = address(text), length = length(text))
+  unsafe { host.log(text = address(text), length = length(text)) }
 }
