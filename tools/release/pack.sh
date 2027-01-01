@@ -23,7 +23,7 @@ for platform in linux-x64 win-x64; do
     --mtime="@$time" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
     --directory "out/stage/$platform" "puckc-$landing"
 done
-out/tools/puckc-release write vnext "$landing" out/tree out/release/puckc-release.txt
+out/tools/puckc-release write preview "$landing" out/tree out/release/puckc-release.txt
 mv out/tree/download/* out/release/
 echo
 (cd out/release && sha256sum -- * | sed 's/^/    /')

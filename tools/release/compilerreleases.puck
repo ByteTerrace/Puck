@@ -268,7 +268,7 @@ export positional fn put_file(room: &Supplies.Supply, one: &File, to: &Lists.Lis
 // What [read] says of the list of a small release in which the part [was] became [new].
 positional fn said_with(room: &Supplies.Supply, was: [u8], new: [u8], to: &Head) -> Refusal {
   let made = stack(Lists.List(u8))
-  put_head(&room, "vnext", VersionNumbers.VersionNumber(patch = 154), &made)
+  put_head(&room, "preview", VersionNumbers.VersionNumber(patch = 154), &made)
   let one = stack(File)
   for nth in 0..7 {
     one.platform = if nth < 2 then .all else if nth < 5 then .download else if nth == 5 then .linux_x64 else .win_x64
@@ -298,8 +298,8 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let head = stack(Head)
-  said_with(&room, "vnext", "vnext", &head) == .none
-  head.channel == "vnext" and head.version == VersionNumbers.VersionNumber(patch = 154) and head.name == "0.0.154"
+  said_with(&room, "preview", "preview", &head) == .none
+  head.channel == "preview" and head.version == VersionNumbers.VersionNumber(patch = 154) and head.name == "0.0.154"
   not head.has_signature
   let rest = stack(Texts.Cursor(rest = head.files))
   let one = stack(File)
@@ -317,9 +317,9 @@ example {
 
   // Each rule by a list that breaks it alone.
   said_with(&room, "release 1", "release 2", &head) == .form
-  said_with(&room, "channel vnext\n", "", &head) == .form
-  said_with(&room, "vnext", "vNext", &head) == .channel
-  said_with(&room, "vnext", "", &head) == .channel
+  said_with(&room, "channel preview\n", "", &head) == .form
+  said_with(&room, "preview", "Preview", &head) == .channel
+  said_with(&room, "preview", "", &head) == .channel
   for wrong in stack(["0.0.0", "", "154", "0.154", "0.0.0154", "0.0.-1", "0.0.154.1", "0.0.4294967296"]) {
     said_with(&room, "0.0.154", wrong, &head) == .number
   }

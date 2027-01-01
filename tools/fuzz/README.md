@@ -35,7 +35,7 @@ The model that knows the right answer is written in Puck, so `puckc` compiles it
 A fault of the compiler could make both wrong in the same way, and the program would
 pass. No reader can see that from the code. Three things stand against it:
 
-1. Build `fuzz` with the seed of `vnext`, and try another head with it.
+1. Build `fuzz` with the seed of `main`, and try another head with it.
 2. No model does wide arithmetic. That of whole structs [moves cells](wholeprograms.puck),
    and each cell holds the number of a drawn literal. That of [numbers](numberprograms.puck)
    works on [32-bit words](widenumbers.puck) in plain steps. That of [machines](machineprograms.puck)
