@@ -320,7 +320,9 @@ export positional fn unread(d: &Desk) {
 export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> bool {
   let own = &document(&d, at)[0] else { return false }
   let same = own.file != 0 and unsafe { text_at(own.file) } == text
-  let made = unsafe { if same then own.file else u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system)) }
+  let made = unsafe {
+    if same then own.file else u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
+  }
   if made == 0 { return false }
   own.next = .one
   let count = min(length(version), length(own.version_room))

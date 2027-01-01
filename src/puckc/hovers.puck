@@ -35,7 +35,7 @@ export positional fn worth_around(
   for k in 0..length(parts) {
     let part = parts[k]
     if part.path != own.path or part.name != name or not part.is_read or part.file == 0 { continue }
-    let by = TextChanges.change_of(unsafe { OpenTexts.text_at(part.file) }, unsafe { OpenTexts.unsafe { text_at(own.file) } })
+    let by = TextChanges.change_of(unsafe { OpenTexts.text_at(part.file) }, unsafe { OpenTexts.text_at(own.file) })
     let back = TextChanges.Change(start = by.start, end = by.now_end, now_end = by.end)
     if TextChanges.is_touched(back, start, end) { return Looks.Worth() }
     let had = TextChanges.place_before(by, start, end)
@@ -464,7 +464,7 @@ export positional fn highlight(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
     if not is_first { d.reply.write(",") }
     is_first = false
     d.reply.write("{\"range\":")
-    d.reply.write_range(unsafe { OpenTexts.unsafe { text_at(own.file) } }, one.start, one.end)
+    d.reply.write_range(unsafe { OpenTexts.text_at(own.file) }, one.start, one.end)
     d.reply.write("}")
   }
   d.reply.write("]")
@@ -499,7 +499,7 @@ positional fn is_right(d: &OpenTexts.Desk, of: u32) -> bool {
   let p = d.programs.get(own.program) else { return false }
   if p.held == 0 or p.is_stale or p.has_failed or not own.whole.is_right { return false }
   let from = &d.held(own.program)[0] else { return false }
-  let now = unsafe { OpenTexts.unsafe { text_at(own.file) } }
+  let now = unsafe { OpenTexts.text_at(own.file) }
   let is_read = any(for one in from.entries.used() {
     one.path == own.path and unsafe { OpenTexts.text_at(one.file) } == now
   })
@@ -638,7 +638,7 @@ export positional fn rename(d: &OpenTexts.Desk, of: u32, at: u32, now: [u8]) -> 
   d.reply.write(",\"result\":{\"changes\":{")
   d.reply.write_text(own.uri)
   d.reply.write(":[")
-  Remarks.write_edits(&d.reply, unsafe { OpenTexts.unsafe { text_at(own.file) } }, edits.used())
+  Remarks.write_edits(&d.reply, unsafe { OpenTexts.text_at(own.file) }, edits.used())
   d.reply.write("]}}")
   return true
 }

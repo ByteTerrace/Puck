@@ -221,10 +221,14 @@ example {
   let first = take_spare(s = &s)
   give(s = &s, want = 1, into = first)
   wanted(s = &s) == 0
-  unsafe { follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16, kept = 0) == .switched }
+  unsafe {
+    follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 16, kept = 0) == .switched
+  }
   s.drawing == first and s.number == 1 and s.held == 0
   not hold(s = &s) and not hold(s = &s) and hold(s = &s) and s.held == 1
-  unsafe { follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16, kept = 0) == .asked }
+  unsafe {
+    follow(s = &s, number = 2, region = ptr(128), schema = two, program = two, present = 16, kept = 0) == .asked
+  }
   let second = take_spare(s = &s)
   second != first and s.number == 1
   refuse(s = &s, want = 2)
@@ -240,8 +244,12 @@ example {
   unsafe { follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 0, kept = 64) == .asked }
   let first = take_spare(s = &s)
   give(s = &s, want = 1, into = first)
-  unsafe { follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 0, kept = 64) == .switched }
-  unsafe { follow(s = &s, number = 2, region = ptr(128), schema = one, program = one, present = 0, kept = 64) == .asked }
+  unsafe {
+    follow(s = &s, number = 1, region = ptr(64), schema = one, program = one, present = 0, kept = 64) == .switched
+  }
+  unsafe {
+    follow(s = &s, number = 2, region = ptr(128), schema = one, program = one, present = 0, kept = 64) == .asked
+  }
   s.number == 1 and s.drawing == first
   let _ = take_spare(s = &s)
   refuse(s = &s, want = 2)

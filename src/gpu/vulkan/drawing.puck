@@ -204,7 +204,15 @@ const most_storage = 128 * 1024 * 1024
 
 // Makes the buffer of a binding of set. Binding zero is written by the host at the address put at mapped, binding one
 // only by the card, and mapped is null.
-unsafe fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, to: &Buffer, mapped: ptr, fixed: bool) -> bool {
+unsafe fn make_buffer(
+  d: &Device.Block,
+  set: u64,
+  binding: u32,
+  bytes: u64,
+  to: &Buffer,
+  mapped: ptr,
+  fixed: bool,
+) -> bool {
   if bytes > most_storage { return false }
   let info = Vk.BufferCreateInfo(size = bytes, usage = .storage_buffer | .transfer_src)
   if not Device.created(d.vk.createBuffer(info, address(to.handle)), address(to.handle)) { return false }

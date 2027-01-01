@@ -156,10 +156,12 @@ example {
   r.ranges = stack([Long; 1])
   var asked: u64 = 0
   for bytes in stack([large, 8 * large]) {
-    let at = unsafe { allocate(of = &r, bytes = bytes, start = (_, _, first) {
-      asked = first
-      false
-    }) }
+    let at = unsafe {
+      allocate(of = &r, bytes = bytes, start = (_, _, first) {
+        asked = first
+        false
+      })
+    }
     unsafe { at == null and asked == max(bytes, 2 * large) }
   }
 }
