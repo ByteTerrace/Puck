@@ -16,7 +16,6 @@ import Lists
 import Matches
 import Modules
 import Naming
-import Operating
 import Opens
 import Operators
 import Shading
@@ -78,14 +77,6 @@ export positional fn begins(
   }
   if leads == 1 and length(taken) > 0 { taken[0] = Writing.Taken(node = led_node, found = led) }
   Lending.call(&c, node, args, if leads == 1 then led_node else nowhere)
-  // A method on a field of `tick` changes it through a reference. What lies in memory, as an input does, is read there.
-  if leads == 1
-      and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
-      and Operating.is_value_field(&c, led_node)
-      and (led.is != .place or Operating.root_of(&c, led_node).means != .input) {
-    let _ = Operating.no_reference(&c, node)
-    return c.broken()
-  }
   let decides = c.decides
   c.decides = false
   if want == 0 and not decides and Calling.is_said_by_place(&c, at, taken, leads) {
