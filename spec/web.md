@@ -363,3 +363,30 @@ editor can use the server.
 the page sends and ends the wait of the program that reads it. All threads of the server take turns in one worker (§3),
 so a check yields to the thread that reads, and typing never waits for the server. The browser limits the depth of calls:
 a source with more than about 100 nested blocks or parentheses can exceed it, which ends the server and not the editor.
+
+## 14. A panel of one's own
+
+`page.js` takes its view from `panel.js`, which exports `page`, an interface that hears and says what
+[`Panel`](../src/host/web/panel/panel.puck) does. The [website](../src/site/README.md) has another one, and the page looks
+at two more things.
+
+- **A page that only plays.** If nothing in it has the id `editor`, the page plays one world and loads no editor, as with
+  `play=`. With the attribute `data-alone` on `body` it also has no compiler: an author took the world out. Then `seed`
+  says nothing, a page with another `version` begins the world anew, and the database and the lock of §11 are
+  `puck <path>`, since such pages can stand side by side at one address.
+- **A studio.** If `panel.js` exports the function `studio` too, the page calls it once the editor is there, with functions
+  that change the sources, build a store and play a world ([`studio.js`](../src/site/studio.js) uses all of them). The
+  panel then hears this too:
+
+| Call | Meaning |
+|---|---|
+| `own` with names, one on each line | the worlds that somebody began in this browser. Each has its sources in `/worlds/<name>`, a file in `/settings/own` and its store under `/out/own/<name>/run`. If a later release has a sample of that name, the world gets another one. |
+| `folders` with names | the folders of the samples, whose names no such world can have |
+| `edited` with a word | whether the world has other sources than the page gave it |
+| `kept` with `saving`, `saved` or `lost` | what became of the last edit |
+| `builds`, `rested` | An edit went to the compiler, and nothing more comes of it. A worker says that once the compiler has slept 1.5 seconds since its last files, because it prints nothing for an edit that leaves the world as it was. |
+| `built` with an exit code | the compiler ended |
+| `began`, `fell` with an exit code | a world plays, or ended by a mistake |
+
+`Program.hold(is)` stops the clock of a program, and `step(ms)` moves it. The program still hears the page meanwhile, and its
+worlds take an edit with the next step or once they go on.

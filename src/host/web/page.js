@@ -6,7 +6,7 @@ import { Card } from './card.js';
 import { Files, Program, Sound, isolated, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
-const { page } = await import('./panel.js').catch(error => {
+const { page, studio } = await import('./panel.js').catch(error => {
   document.querySelector('[role=log]').textContent = String(error);
   throw error;
 });
@@ -18,11 +18,16 @@ document.getElementById('world').append(canvas);
 // What the panel says is an event of its own (`Panel.Saying`).
 const hear = (name, does) => document.addEventListener(name, ({ detail }) => does(detail));
 
-const asks = new URLSearchParams(location.search), only = asks.get('play');
+// A page without a place for the editor only plays, as one that a studio hands out does.
+const asks = new URLSearchParams(location.search), only = asks.has('play') || !document.getElementById('editor');
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 
 const report = 1, wrong = 2, own_word = 3;
 const say = (kind, text) => page.tell('line', kind, text);
+// A page that an author took out has one world and its store, and no compiler to build it anew.
+const has_sources = !('alone' in document.body.dataset);
+// What only the panel of a studio hears (`studio`).
+const note = (name, ...values) => { if (studio && !only) page.tell(name, ...values); };
 const say_error = error => say(wrong, `${error?.stack ?? error}\n`);
 
 // ---- What stays in the browser
@@ -41,15 +46,16 @@ class Kept {
   static async open() {
     const kept = new Kept();
     // Two pages of one game would write over each other's saves: the second one keeps nothing.
-    const { locks, storage } = navigator;
+    // Pages that authors took out can stand side by side at one address, and each has its own.
+    const { locks, storage } = navigator, name = has_sources ? 'puck' : `puck ${location.pathname}`;
     kept.mine = !locks || await new Promise(done => {
-      locks.request('puck', { ifAvailable: true }, lock => {
+      locks.request(name, { ifAvailable: true }, lock => {
         done(lock !== null);
         return lock && new Promise(() => {});
       });
     });
     try {
-      const ask = indexedDB.open('puck', 1);
+      const ask = indexedDB.open(name, 1);
       ask.onupgradeneeded = () => ask.result.createObjectStore('files');
       kept.base = await done_of(ask);
     } catch { kept.mine = false; }
@@ -422,6 +428,10 @@ const tree_parts = later(async () => {
 // ---- Playing
 
 let card, player, kept;
+// Where it stands which store under [root] a world of one's own had last.
+const store_path = root => `/settings/store${root}`;
+// Whether the author holds the time of the world that plays, and of one that takes its place.
+let is_held = false;
 
 // What draws nothing, for a run without a picture.
 const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw', 'release'].map(name => [name, () => 0]));
@@ -433,10 +443,10 @@ const is_passing = path => path.endsWith('/running') || path.endsWith('/log.txt'
 // The program that plays the store [name] under /out/run, whose files are [files]. The one that the page [shows] has
 // the picture, if there is one, hears the player, and is kept for the next visit.
 class Player {
-  constructor(name, files, shows) {
+  constructor(name, files, shows, root = '/out/run/' + name) {
     this.name = name;
     this.files = files;
-    this.root = '/out/run/' + name;
+    this.root = root;
     this.shows = shows;
     if (shows && !asks.has('replay')) {
       const lasting = all => all.filter(([path]) => !is_passing(path));
@@ -453,10 +463,19 @@ class Player {
       datagrams: is_networked() ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
+    if (this.shows) {
+      // The name of a world of one's own is that of its store, and the author can change it.
+      if (this.root.startsWith('/out/own/') && words[1]?.startsWith(this.root + '/')) kept.write([[store_path(this.root), encode(words[1])]]);
+      if (is_held) program.hold(true);
+      note('began');
+    }
     this.ended = host_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
     this.ended.then(code => {
       this.over = true;
-      if (code !== 0) say(wrong, `the world ended with ${code}\n`);
+      if (code !== 0) {
+        say(wrong, `the world ended with ${code}\n`);
+        if (this.shows && !this.stopped) note('fell', code);
+      }
     });
     return this.ended;
   }
@@ -547,8 +566,8 @@ const seed_of = text => text.toLowerCase().replace(/0+$/, '');
 // ---- Authoring
 
 // Runs `puckc` with [args] in a worker over [files], whose worlds [player] plays when it wants a run. [changed] hears
-// of the files that it wrote. Returns the worker and a promise of its exit code.
-async function puckc(args, files, player, changed) {
+// of the files that it wrote, and [rests] that nothing more comes of the last ones that it got. Returns the worker and a promise of its exit code.
+async function puckc(args, files, player, changed, rests) {
   const { module } = await author_parts();
   const worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
   const play = async words => {
@@ -561,6 +580,7 @@ async function puckc(args, files, player, changed) {
       if (data.text !== undefined) say(data.kind, data.text);
       else if (data.files) changed(data.files);
       else if (data.run) play(data.run);
+      else if (data.rests) rests?.();
       else if (data.end) player.program?.stop(data.end === 'hard');
       else if ('code' in data) { worker.terminate(); end(data.code); }
     };
@@ -582,17 +602,48 @@ async function start() {
 
   // What an older release kept of its work says nothing to this one. The saves stay.
   const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
+  let begins_anew = is_new && !has_sources;
   if (is_new) {
     kept.clear('/out/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
   const edits = new Map(await kept.read('/worlds/'));
-  let session, turn = 0, world, folder;
+  // What somebody began in this browser. Such a world is built here, and lies in a store apart from those of the page.
+  // `/settings/own` has a file for each, since a later release can bring a sample of its name.
+  const own_root = folder => `/out/own/${folder}/run/`;
+  const add_own = folder => {
+    worlds.set(folder, { folder, store: folder, own: true });
+    kept.write([['/settings/own/' + folder, encode('own')]]);
+  };
+  const drop_own = folder => {
+    worlds.delete(folder);
+    kept.write([['/settings/own/' + folder, null]]);
+  };
+  const folders = new Set([...worlds.values()].map(one => one.folder));
+  const begun = (await kept.read('/settings/own/')).map(([path]) => path), has_edits = name => [...edits.keys()].some(path => path.startsWith(`/worlds/${name}/`));
+  // A page that only plays has none of them, and leaves their sources out.
+  if (!studio) for (const path of begun) for (const one of edits.keys()) if (one.startsWith(`/worlds/${path.split('/').pop()}/`)) edits.delete(one);
+  for (const path of studio ? begun : []) {
+    const was = path.split('/').pop(), is_free = name => !folders.has(name) && !worlds.has(name) && !begun.includes('/settings/own/' + name) && !has_edits(name);
+    if (!folders.has(was) && !worlds.has(was)) { add_own(was); continue; }
+    let count = 2;
+    while (!is_free(`${was}_${count}`)) count++;
+    const now = `${was}_${count}`, moved = [];
+    const move = (front, to, all) => { for (const [one, bytes] of all) if (one.startsWith(front)) moved.push([one, null], [to + one.slice(front.length), bytes]); };
+    move(`/worlds/${was}/`, `/worlds/${now}/`, edits);
+    move(own_root(was), own_root(now), await kept.read(own_root(was)));
+    for (const [one, bytes] of moved) if (one.startsWith('/worlds/')) { if (bytes) edits.set(one, bytes); else edits.delete(one); }
+    kept.write([...moved, [path, null]]);
+    add_own(now);
+    say(report, `The page has a sample ${was} now, so your world of that name is ${now}.\n`);
+  }
+  let session, tries = 0, turn = 0, world, folder, picture_fault = '';
 
   const open_card = async () => {
     try { card = await Card.open(canvas, say); } catch (error) {
       card = undefined;
+      picture_fault = error.message;
       say(wrong, `${error.message}. The worlds go on without a picture.\n`);
       return;
     }
@@ -607,40 +658,64 @@ async function start() {
 
   // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
   const author = async (...more) => {
-    const mine = turn, own = player, { files } = await author_parts();
+    // An edit before the compiler is there has another one begin, over all edits.
+    const mine = turn, one = ++tries, own = player, { files } = await author_parts();
     const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/cache/')];
-    if (mine !== turn) return;
+    if (mine !== turn || one !== tries) return;
     // The worlds of a store that plays here take edits of what plays.
     if (own.program && !own.over) more.push('--joins');
     const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
-    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...how];
+    const out = worlds.get(world).own ? ['/out/own/' + folder, '--cache-at', '/out/cache'] : ['/out'];
+    const words = ['run', '/worlds/' + folder, '--out', ...out, ...more, ...how];
     const made = await puckc(words, all, own, changed => {
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
       kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
       kept.write(of_store.filter(([path]) => !path.endsWith('/running')));
+      // The world of an author can begin to take data, or has its store only now.
+      if (of_store.some(([path, bytes]) => /\/run\/[^/]+\/data$/.test(path) && bytes?.length)) page.tell('data', true);
+    }, () => {
+      if (mine !== turn || one !== tries) return;
+      kept.write([['/settings/rebuild/' + world, null]]);
+      note('rested');
     });
-    if (mine !== turn) { made.worker.terminate(); return; }
+    if (mine !== turn || one !== tries) { made.worker.terminate(); return; }
     session = made;
     own.files.listeners.push(all => { if (session === made) made.worker.postMessage({ files: all }); });
-    made.done.then(() => { if (session === made) session = undefined; });
+    made.done.then(code => {
+      if (session !== made) return;
+      session = undefined;
+      note('built', code);
+    });
   };
 
-  const play = async (next, fresh = false, asks_data = false) => {
+  // With [anew] the compiler builds the world though no source is edited.
+  const play = async (next, fresh = false, asks_data = false, anew = false) => {
     const mine = ++turn;
+    if (fresh || next !== world) is_held = false;
+    // One that was asked for before, and did not come to its end, counts too.
+    const rebuilds = '/settings/rebuild/' + next;
+    if (anew) kept.write([[rebuilds, encode('yes')]]); else anew = (await kept.read(rebuilds)).length > 0;
     session?.worker.terminate();
     session = undefined;
     await player?.stop();
     if (mine !== turn) return;
     world = next;
     folder = worlds.get(world).folder;
-    const name = worlds.get(world).store, root = `/out/run/${name}/`;
-    const files = unpack(await load(`play/${folder}`)), was_there = await kept.read(root);
+    const { store: name, own: is_own } = worlds.get(world), front = is_own ? own_root(folder) : `/out/run/${name}/`;
+    const files = is_own ? new Files() : unpack(await load(`play/${folder}`)), was_there = await kept.read(front);
+    // The compiler names the store of a world that was built here after what is in it.
+    const last_store = is_own ? decode((await kept.read(store_path(front.slice(0, -1))))[0]?.[1] ?? new Uint8Array()) + '/' : '';
+    const has_last = last_store !== '/' && was_there.some(([path]) => path.startsWith(last_store));
+    const root = !is_own ? front : has_last ? last_store : was_there.find(([path]) => path.endsWith('/install-a'))?.[0].slice(0, -9) ?? front;
+    // A save goes over to another build of its world by the sources alone, and a page without them begins anew.
+    if (begins_anew) fresh = true;
+    begins_anew = false;
     let saved = fresh ? [] : was_there;
-    if (fresh) kept.clear(root);
+    if (fresh) kept.clear(front);
     const replay = asks.get('replay'), took = pairs_of(was_there.find(([path]) => path === root + 'link')?.[1]);
     const has_save = saved.some(([path]) => path.startsWith(root + 'saves/'));
-    let seed = replay ? null : asks.get('seed');
+    let seed = replay || !has_sources ? null : asks.get('seed');
     if (seed && !is_seed(seed)) {
       say(wrong, `\`${seed}\` is no seed, which has 1 to 32 hexadecimal digits, so nothing begins again.\n`);
       seed = null;
@@ -678,12 +753,12 @@ async function start() {
     }
     if (mine !== turn) return;
     page.tell('data', names.length > 0);
-    const own = player = new Player(name, files, true);
+    const own = player = new Player(name, files, true, front.slice(0, -1));
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     // A replay plays apart from the world that the browser keeps, and leaves that as it is.
     const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
     if (seed) await author('--seed', seed);
-    else if (!replay && ((saved.length && is_new) || is_changed)) await author();
+    else if (!replay && has_sources && (is_own || anew || (saved.length && is_new) || is_changed)) await author();
     else {
       const how = replay ? ['--replay', `${root}replays/${replay}.replay`]
         : ['--follow', ...(is_networked() ? ['--network'] : [])];
@@ -721,10 +796,13 @@ async function start() {
   addEventListener('pagehide', leave);
 
   // The page begins with the world that stands first, unless the link names one.
-  const wanted = only ?? asks.get('world'), first = wanted ?? [...worlds.keys()][0];
-  if (!worlds.has(first)) {
-    say(wrong, `This page has no world ${JSON.stringify(first)}. It has ${[...worlds.keys()].join(', ')}.\n`);
-    return;
+  // A workshop goes on with the world that it had last.
+  const wanted = asks.get('play') || asks.get('world'), is_known = !wanted || worlds.has(wanted);
+  const last = studio && decode((await kept.read('/settings/world'))[0]?.[1] ?? new Uint8Array());
+  const first = wanted && is_known ? wanted : worlds.has(last) ? last : [...worlds.keys()][0];
+  if (!is_known) {
+    say(wrong, `This page has no world ${JSON.stringify(wanted)}.${studio ? '' : ` It has ${[...worlds.keys()].join(', ')}.`}\n`);
+    if (!studio) return;
   }
   await open_card();
   if (!only) await open_editor();
@@ -733,15 +811,20 @@ async function start() {
   // ---- What an author sees
 
   async function open_editor() {
-    const files = unpack(await load('worlds')), made_there = new Files();
+    const first_sources = await load('worlds'), files = unpack(first_sources), made_there = new Files();
     let picked = first, file;
     for (const [path, bytes] of edits) files.put(path, bytes);
-    page.tell('worlds', [...worlds.keys()].join('\n'));
+    const tell_worlds = () => {
+      page.tell('worlds', [...worlds.keys()].filter(name => !studio || !worlds.get(name).own).join('\n'));
+      note('own', [...worlds.keys()].filter(name => worlds.get(name).own).join('\n'));
+    };
+    tell_worlds();
+    note('folders', [...folders].join('\n'));
     // The editor comes with what an author needs, and not for a page that only plays.
     await import('./editor.js');
     const editor = document.createElement('puck-editor');
     // The page is by night only, and so is the editor in it.
-    editor.style.cssText = 'display:block;height:100%;color-scheme:dark';
+    editor.style.cssText = `display:block;height:100%;color-scheme:${getComputedStyle(document.body).colorScheme || 'dark'}`;
     document.getElementById('editor').append(editor);
     const on = (name, does) => editor.addEventListener(name, event => { event.stopPropagation(); does(event.detail); });
 
@@ -754,13 +837,15 @@ async function start() {
       // Only the worlds are the author's own.
       editor.tell(how, path, decode(bytes), !path.startsWith('/worlds/'));
     };
+    // Files that the author took away. The editor can still have their text.
+    const gone = new Set();
     const own_sources = () => {
       const front = `/worlds/${worlds.get(picked).folder}/`;
       return [...files.all.keys()].filter(path => path.startsWith(front) && path.endsWith('.puck')).sort();
     };
     // The editor can go to a file of the library, which the choice then has beside those of the world.
     const list = () => {
-      page.tell('files', [...new Set([...own_sources(), file])].join('\n'));
+      page.tell('files', [...new Set([...own_sources(), file])].filter(path => path).join('\n'));
       page.tell('file', file);
     };
     const show = () => {
@@ -773,10 +858,18 @@ async function start() {
     // An edit goes on to the world that plays, a moment after the last key.
     let waiting;
     const soon = work => { clearTimeout(waiting); waiting = setTimeout(work); };
+    const keep = all => {
+      note('kept', kept.mine ? 'saving' : 'lost');
+      kept.write(all, () => note('kept', 'saved'), () => note('kept', 'lost'));
+    };
+    // Whether the world has sources that are not those of the page.
+    const tell_edited = () => note('edited', [...edits.keys()].some(path => path.startsWith(`/worlds/${worlds.get(picked).folder}/`)));
     const edit = (path, bytes) => {
       files.put(path, bytes);
       edits.set(path, bytes);
-      kept.write([[path, bytes]]);
+      keep([[path, bytes]]);
+      note('builds');
+      tell_edited();
       server?.postMessage({ files: [[path, bytes]] });
       if (session) session.worker.postMessage({ files: [[path, bytes]] }); else soon(() => author().catch(say_error));
     };
@@ -812,7 +905,7 @@ async function start() {
     };
     on('starts', () => serve().catch(error => { say_error(error); editor.tell('down', 'The language server did not start'); }));
     on('server', ({ text }) => server?.postMessage({ input: text }));
-    on('edited', ({ file, text }) => edit(file, encode(open.get(file)?.has_returns ? text.replaceAll('\n', '\r\n') : text)));
+    on('edited', ({ file, text }) => gone.has(file) || edit(file, encode(open.get(file)?.has_returns ? text.replaceAll('\n', '\r\n') : text)));
     on('wants', ({ file }) => bytes_of(file).then(bytes => {
       if (bytes) give_editor('file', file, bytes); else editor.tell('missing', file);
     }).catch(say_error));
@@ -824,6 +917,8 @@ async function start() {
     // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
     // the next one. A run plays without a picture.
     const command = async line => {
+      // What somebody types while it runs is newer than what it writes.
+      const stamp_of = path => files.all.get(path)?.stamp, before = new Map([...files.all.keys()].map(path => [path, stamp_of(path)]));
       say(own_word, `puckc ${line}\n`);
       const words = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, ''));
       // The one word that is no command of `puckc`: it shows a file that one wrote.
@@ -848,7 +943,11 @@ async function start() {
         own.files.take(changed.filter(([path]) => path.startsWith('/out/')));
         for (const [path, bytes] of changed) {
           const is_source = path.startsWith('/worlds/') && bytes;
-          if (is_source && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit_outside(path, bytes);
+          if (!is_source || decode(bytes) === decode(files.get(path) ?? new Uint8Array())) continue;
+          if (stamp_of(path) === before.get(path)) {
+            edit_outside(path, bytes);
+            before.set(path, stamp_of(path));
+          } else say(own_word, `${path} has a newer text, which stays\n`);
         }
       });
       own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
@@ -857,13 +956,91 @@ async function start() {
       if (code !== 0) say(own_word, `ended with ${code}\n`);
     };
 
-    hear('plays', ({ text }) => { picked = text; show(); play(picked).catch(say_error); });
+    // The address leads to the world that shows, so that a reload and a link do too.
+    const marks = name => {
+      if (!studio) return;
+      kept.write([['/settings/world', encode(name)]]);
+      for (const one of ['new', 'worlds']) asks.delete(one);
+      asks.set('world', name);
+      history.replaceState(null, '', `?${asks}`);
+    };
+    const go = (name, anew = false) => {
+      picked = name;
+      is_held = false;
+      marks(name);
+      page.tell('world', name);
+      tell_edited();
+      show();
+      play(name, false, false, anew).catch(say_error);
+    };
+    hear('plays', ({ text }) => go(text));
     hear('shows', shown => { file = shown.file; bytes_of(file).then(bytes => give_editor('show', file, bytes)).catch(say_error); });
     hear('fresh', () => play(picked, true).catch(say_error));
     hear('data', () => play(picked, false, true).catch(say_error));
     hear('fix', () => command(`check --fix /worlds/${worlds.get(picked).folder}`).catch(say_error));
     hear('command', ({ text }) => command(text.replace(/^puckc /, '')).catch(say_error));
+    marks(picked);
     page.tell('world', picked);
+    tell_edited();
+    note('kept', kept.mine ? 'saved' : 'lost');
+
+    // Makes the store of the world that is picked anew, as `puckc page` makes one, and plays nothing of it. Resolves to its
+    // path and its files, or to null if the sources have a mistake.
+    const store_of = async () => {
+      const own = new Player('', new Files(), false, '/out/new');
+      let path = null;
+      own.start = async words => { path = words[1]; return 0; };
+      const all = [...(await author_parts()).files.list(), ...edits, ...await kept.read('/out/cache/')];
+      const words = ['run', `/worlds/${worlds.get(picked).folder}`, '--out', '/out/new', '--cache-at', '/out/cache'];
+      const made = await puckc(words, all, own, changed => own.files.take(changed));
+      await made.done;
+      return path && { path, files: own.files.list().filter(([name]) => name.startsWith(path + '/') && !is_passing(name)) };
+    };
+    // Takes files of the author away, or brings new ones, for the editor, the language server and the browser alike.
+    // Without a compiler at work it begins one, unless the world [begins] anyway.
+    const change = (all, begins = false) => {
+      note('builds');
+      for (const [path, bytes] of all) {
+        if (bytes) { gone.delete(path); files.put(path, bytes); edits.set(path, bytes); } else { gone.add(path); files.all.delete(path); edits.delete(path); open.delete(path); }
+      }
+      keep(all);
+      server?.postMessage({ files: all });
+      if (session) session.worker.postMessage({ files: all });
+      else if (!begins) soon(() => author().catch(say_error));
+      for (const [path, bytes] of all) {
+        if (!bytes) continue;
+        if (open.has(path)) give_editor('file', path, bytes); else editor.tell('changed', path);
+      }
+      editor.tell('files', [...files.all.keys()].filter(path => path.endsWith('.puck')).sort().join('\n'));
+    };
+    // Puts the sources of the page back, which the browser then need not keep.
+    const restore = all => {
+      change(all, true);
+      for (const [path] of all) { edits.delete(path); open.delete(path); }
+      keep(all.map(([path]) => [path, null]));
+    };
+    const stop = async () => {
+      turn++;
+      session?.worker.terminate();
+      session = undefined;
+      await player?.stop();
+    };
+    await studio?.({
+      page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, store_of, tell_worlds, own_root, add_own, drop_own, own_word,
+      first_sources: () => unpack(first_sources),
+      list: () => files.list(),
+      picked: () => picked,
+      is_edited: path => edits.has(path),
+      sources: own_sources,
+      show: path => { file = path; list(); give_editor('show', path, files.get(path)); },
+      hold: is => { is_held = is; player?.program?.hold(is); },
+      held: () => is_held,
+      program: () => player?.program,
+      picture_fault: () => picture_fault,
+      canvas,
+      is_played: () => document.activeElement === canvas || document.activeElement === writer,
+      focus,
+    });
     show();
   }
 }

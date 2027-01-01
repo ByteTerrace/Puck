@@ -1,32 +1,86 @@
-/// What the pages of the website share in their looks: the bar at the top, the buttons and the links. The colors are
-/// those of [Styles.Theme], by day and by night.
+/// What the pages of the website share in their looks: the colors and fonts of Puck, the bar at the top, the buttons
+/// and the dialogs.
+///
+/// The colors are a violet gray for the ground, rose for what somebody is meant to press and for the place where they
+/// are, and jade for what is well. An error has an orange of its own, so that nobody takes the rose for one.
 module SiteLooks
 import Styles
 
+const sans: [u8] = "system-ui, -apple-system, \"Segoe UI Variable Text\", \"Segoe UI\", Roboto, sans-serif"
+const mono: [u8] = "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+const serif: [u8] = "Lora, Georgia, \"Iowan Old Style\", \"Palatino Linotype\", serif"
+
+/// The theme of the workshop. Its [Styles.Paint.surface] is that of code, of the log and around a world.
+export const theme: Styles.Theme = Styles.Theme(
+  page = Styles.Shade(0xE7E4ED, 0x1B1924),
+  surface = Styles.Shade(0xF6F5F9, 0x15131C),
+  raised = Styles.Shade(0xFDFCFE, 0x262231),
+  text = Styles.Shade(0x2B2736, 0xEBE7F2),
+  quiet = Styles.Shade(0x5A5470, 0xB5AEC3),
+  line = Styles.Shade(0xD0CBDC, 0x363145),
+  accent = Styles.Shade(0xAD3A53, 0xF2879A),
+  accent_strong = Styles.Shade(0x8E2D42, 0xFFA3B3),
+  on_accent = Styles.Shade(0xFFFFFF, 0x2A0D14),
+  soft = Styles.Shade(0xF6DDE4, 0x3D2A3A),
+  danger = Styles.Shade(0x9A3412, 0xFFA574),
+  on_danger = Styles.Shade(0xFFFFFF, 0x2A1206),
+  good = Styles.Shade(0x0B6B5B, 0x4FD0B4),
+  text_font = sans,
+  code_font = mono,
+)
+/// The theme of a page to read, which has the serif of the brand.
+export const reading: Styles.Theme = Styles.Theme(
+  page = theme.page,
+  surface = theme.surface,
+  raised = theme.raised,
+  text = theme.text,
+  quiet = theme.quiet,
+  line = theme.line,
+  accent = theme.accent,
+  accent_strong = theme.accent_strong,
+  on_accent = theme.on_accent,
+  soft = theme.soft,
+  danger = theme.danger,
+  on_danger = theme.on_danger,
+  good = theme.good,
+  text_font = serif,
+  code_font = mono,
+)
+/// Where the source of Puck is, and in it what there is to read about the language.
+export const code: [u8] = "https://github.com/ByteTerrace/Puck/tree/vnext-0.0.1"
+export const guide: [u8] = "https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/author.md"
+export const language: [u8] = "https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/lang.md"
+
+/// The edge of a field or a choice, which stands out more than a line between two areas.
+export const edge: Styles.Paint = .pair(Styles.Shade(0x877F99, 0x746C86))
+
 /// The height of a button and of the bar, so that nothing moves when the account shows something else.
-export const control: Styles.Length = .rem(2.5)
-export const bar_high: Styles.Length = .rem(3.5)
-export const round: Styles.Length = .px(8)
+export const control: Styles.Length = .rem(2.25)
+/// The height of a control for somebody with a mouse.
+export const control_small: Styles.Length = .rem(1.875)
+export const bar_high: Styles.Length = .rem(3.25)
+export const round: Styles.Length = .px(6)
 
 /// The bar at the top of a page.
 export const bar: Styles.Style = Styles.Style(
   flow = .row,
   align = .center,
-  gap = .rem(1),
+  gap = .rem(0.75),
   is_rigid = true,
   least_height = bar_high,
-  padding = Styles.sides(.rem(0.5), .rem(1)),
-  background = .surface,
+  padding = Styles.sides(.rem(0.375), .rem(1)),
 )
 /// The name of the website in the bar, which leads to the first page.
 export const brand: Styles.Style = Styles.Style(
   is_rigid = true,
-  size = .rem(1.25),
+  size = .rem(1.125),
   weight = .bold,
   color = .text,
   underlined = false,
   hover = Styles.Look(color = .accent),
 )
+/// The mark before it.
+export const mark: Styles.Style = Styles.Style(is_rigid = true, width = .px(28), height = .px(28), round = .px(6))
 /// A link in the bar.
 export const way: Styles.Style = Styles.Style(
   is_rigid = true,
@@ -37,11 +91,12 @@ export const way: Styles.Style = Styles.Style(
   chosen = Styles.Look(color = .accent),
 )
 /// Where the element of the account stands. An element measures itself, so it needs its width from here.
-export const account: Styles.Style = Styles.Style(grows = 1, least_width = .rem(9), height = control)
+export const account: Styles.Style = Styles.Style(is_rigid = true, width = .rem(9), height = control)
 /// The button or link that a page is about.
 export const first: Styles.Style = Styles.Style(
+  is_rigid = true,
   height = control,
-  padding = Styles.sides(.rem(0.4), .rem(1.125)),
+  padding = Styles.sides(.rem(0.375), .rem(1)),
   weight = .semibold,
   color = .on_accent,
   background = .accent,
@@ -53,12 +108,13 @@ export const first: Styles.Style = Styles.Style(
 )
 /// A button or link beside it.
 export const second: Styles.Style = Styles.Style(
+  is_rigid = true,
   height = control,
-  padding = Styles.sides(.rem(0.4), .rem(1.125)),
+  padding = Styles.sides(.rem(0.3125), .rem(1)),
   weight = .medium,
   color = .text,
   background = .raised,
-  border = .line,
+  border = edge,
   border_width = 1,
   round = round,
   underlined = false,
@@ -66,14 +122,54 @@ export const second: Styles.Style = Styles.Style(
   disabled = Styles.Look(opacity = 0.5),
   motion = .quick,
 )
+/// A button that is only its words until the pointer is on it.
+export const plain: Styles.Style = Styles.Style(
+  is_rigid = true,
+  height = control,
+  padding = Styles.sides(.rem(0.375), .rem(0.625)),
+  weight = .medium,
+  color = .quiet,
+  round = round,
+  hover = Styles.Look(color = .text, background = .raised),
+  chosen = Styles.Look(color = .text, background = .surface),
+  disabled = Styles.Look(opacity = 0.5),
+  motion = .quick,
+)
+/// A button for what cannot be taken back.
+export const risky: Styles.Style = Styles.Style(
+  is_rigid = true,
+  height = control,
+  padding = Styles.sides(.rem(0.3125), .rem(1)),
+  weight = .medium,
+  color = .danger,
+  background = .raised,
+  border = .danger,
+  border_width = 1,
+  round = round,
+  hover = Styles.Look(color = .on_danger, background = .danger),
+  motion = .quick,
+)
 /// A question or a notice over the page.
 export const dialog: Styles.Style = Styles.Style(
   width = .percent(100),
   most_width = .rem(28),
-  padding = Styles.all(.rem(1.5)),
-  background = .surface,
+  padding = Styles.all(.rem(1.25)),
+  background = .page,
   border = .line,
   border_width = 1,
-  round = .px(12),
+  round = .px(10),
   shadow = .high,
+)
+/// The headline of one.
+export const headline: Styles.Style = Styles.Style(size = .rem(1.125), weight = .semibold)
+/// A field of one.
+export const field: Styles.Style = Styles.Style(
+  width = .percent(100),
+  height = control,
+  padding = Styles.sides(.rem(0.3125), .rem(0.625)),
+  face = .code,
+  background = .raised,
+  border = edge,
+  border_width = 1,
+  round = round,
 )

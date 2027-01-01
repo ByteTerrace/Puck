@@ -1,13 +1,16 @@
-/// The workshop of the website: the editor, the world that plays, and what the compiler says.
+/// The workshop of the website: the sources of a world beside the world that plays, and what the compiler says of them.
 ///
-/// The page is the one that `puckc page` makes ([page.js](../host/web/page.js)), with another view: this module shows
-/// what [Panel] knows, hands it each event, and says to the page what it says. So the two pages do the same.
+/// The page is the one that `puckc page` makes ([page.js](../host/web/page.js)) with another view, and with worlds of
+/// one's own, files, pausing and ways in and out besides, which [studio.js](studio.js) does. [Panel] keeps what the two
+/// pages share: the worlds, the log, the command line and the questions of a world.
 module SiteWorkshop
 import HtmlTexts
 import Logs
 import Panel
 import Parts
 import SiteLooks
+import SiteNames
+import SiteProblems
 import Styles
 import Texts
 
@@ -15,212 +18,952 @@ export const page = HtmlTexts.Document(
   title = "Puck workshop",
   language = "en",
   description = "Write a world in Puck and play it while you write, in your browser.",
-  icon = "puck-32.png",
+  icon = "puck-48.png",
   script = "workshop.js",
 )
-/// By night only, as the editor in this page and most of the worlds are.
-export const theme = Styles.Theme(times = .night)
+export const theme = SiteLooks.theme
 
 export enum Class: u8 {
   page = 0
-  alone = 1
-  bar = 2
+  bar = 1
+  mark = 2
   brand = 3
   title = 4
-  account = 5
-  tools = 6
-  picker = 7
-  tool = 8
-  frames = 9
-  desk = 10
-  written = 11
-  written_wide = 12
-  editor = 13
-  played = 14
-  world = 15
-  foot = 16
-  log = 17
-  own = 18
-  wrong = 19
-  command = 20
-  over = 21
-  question = 22
-  form = 23
-  row = 24
-  name = 25
-  half = 26
-  first = 27
-  second = 28
-  whole = 29
-  back = 30
+  world_button = 5
+  kept = 6
+  account = 7
+  first = 8
+  second = 9
+  plain = 10
+  risky = 11
+  switches = 12
+  switch = 13
+  desk = 14
+  written = 15
+  written_off = 16
+  written_wide = 17
+  strip = 18
+  files = 19
+  tab = 20
+  tab_wrong = 21
+  editor = 22
+  played = 23
+  played_off = 24
+  play = 25
+  state = 26
+  state_good = 27
+  state_wrong = 28
+  frames = 29
+  world = 30
+  foot = 31
+  foot_off = 32
+  log = 33
+  own = 34
+  wrong = 35
+  command = 36
+  problems = 37
+  problem = 38
+  strip_game = 39
+  none_wrong = 40
+  dialog = 41
+  dialog_wide = 42
+  headline = 43
+  form = 44
+  buttons = 45
+  field = 46
+  label = 47
+  quiet = 48
+  kicker = 49
+  worlds = 50
+  world_row = 51
+  ways = 52
+  act = 53
+  row = 54
+  name = 55
+  half = 56
+  end = 57
+  side = 58
+  headline_side = 59
+  held = 60
+  notice = 61
+  notice_text = 62
+  tabs = 63
+  narrow = 64
+  command_row = 65
+  key = 66
+  link = 67
+  stage = 68
+  stage_off = 69
+  start = 70
+  notice_off = 71
+  problem_row = 72
+  place_wrong = 73
+  place_quiet = 74
+  world_line = 75
+  world_says = 76
+  part = 77
+  list = 78
+  pane = 79
+  start_at = 80
 }
 
+// From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
 const wide: Styles.Length = .rem(56)
-const tool_pad: Styles.Edges = Styles.sides(.rem(0.25), .rem(0.75))
-const pick_pad: Styles.Edges = Styles.Edges(
-  top = .rem(0.25),
-  right = .rem(1.75),
-  bottom = .rem(0.25),
-  left = .rem(0.75),
-)
-const tool_high: Styles.Length = .rem(2.25)
+const small: Styles.Length = .rem(0.8125)
+const strip_high: Styles.Length = .rem(2.5)
 
 export const styles: [Styles.Style; Class] = [
-  page = Styles.Style(flow = .column, height = .window(100)),
-  alone = Styles.Style(flow = .layers, height = .window(100)),
+  page = Styles.Style(flow = .column, height = .window(100), size = .rem(0.875)),
   bar = SiteLooks.bar,
-  brand = SiteLooks.brand,
-  title = Styles.Style(is_rigid = true, weight = .medium, color = .quiet),
-  account = SiteLooks.account,
-  tools = Styles.Style(
+  mark = SiteLooks.mark,
+  brand = Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    size = .rem(1.0625),
+    weight = .bold,
+    color = .text,
+    underlined = false,
+    hover = Styles.Look(color = .accent),
+    wide = Styles.Change(from = .rem(30), flow = .stack),
+  ),
+  title = Styles.Style(flow = .row, align = .center, gap = .rem(0.5), grows = 1, width = .px(0), least_width = .px(0)),
+  world_button = Styles.Style(
+    least_width = .px(0),
+    height = SiteLooks.control,
+    padding = Styles.sides(.rem(0.375), .rem(0.75)),
+    overflow = .cut,
+    weight = .semibold,
+    face = .code,
+    blanks = .whole,
+    background = .raised,
+    border = SiteLooks.edge,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .accent),
+    motion = .quick,
+  ),
+  kept = Styles.Style(
+    flow = .gone,
+    size = small,
+    blanks = .whole,
+    color = .quiet,
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  account = Styles.Style(
+    is_rigid = true,
+    width = .rem(5),
+    height = SiteLooks.control,
+    wide = Styles.Change(from = wide, width = .rem(9)),
+  ),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  plain = SiteLooks.plain,
+  risky = SiteLooks.risky,
+  switches = Styles.Style(
     flow = .row,
-    wraps = true,
+    gap = .rem(0.25),
+    is_rigid = true,
+    padding = Styles.sides(.px(0), .rem(0.75)),
+    wide = Styles.Change(from = wide, flow = .gone),
+  ),
+  switch = Styles.Style(
+    grows = 1,
+    height = .rem(2.75),
+    weight = .medium,
+    lean = .center,
+    color = .quiet,
+    round = SiteLooks.round,
+    chosen = Styles.Look(color = .text, underlined = true),
+  ),
+  // The ground shows between the two columns as a line.
+  desk = Styles.Style(
+    flow = .column,
+    gap = .px(1),
+    grows = 1,
+    height = .px(0),
+    background = .line,
+    wide = Styles.Change(from = wide, flow = .row),
+  ),
+  written = area(11),
+  written_off = hidden_area(11),
+  written_wide = area(27),
+  strip = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.25),
+    is_rigid = true,
+    least_height = strip_high,
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+  ),
+  files = Styles.Style(
+    flow = .row,
+    gap = .rem(0.125),
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    overflow = .panned,
+  ),
+  tab = tab_of(.quiet, .code),
+  tab_wrong = tab_of(.danger, .code),
+  pane = tab_of(.quiet, .text),
+  editor = Styles.Style(grows = 1, height = .px(0), background = .surface),
+  played = area(9),
+  played_off = hidden_area(9),
+  // It leads only while the world waits for it.
+  play = Styles.Style(
+    is_rigid = true,
+    width = .rem(5.5),
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.1875), .rem(0.5)),
+    weight = .semibold,
+    lean = .center,
+    color = .text,
+    background = .raised,
+    border = SiteLooks.edge,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .accent),
+    motion = .quick,
+    wide = Styles.Change(from = wide, height = SiteLooks.control_small),
+  ),
+  held = Styles.Style(
+    is_rigid = true,
+    width = .rem(5.5),
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    weight = .semibold,
+    lean = .center,
+    color = .on_accent,
+    background = .accent,
+    round = SiteLooks.round,
+    hover = Styles.Look(background = .accent_strong),
+    motion = .quick,
+    wide = Styles.Change(from = wide, height = SiteLooks.control_small),
+  ),
+  act = act_of(.rem(2.75)),
+  state = state_of(.quiet),
+  state_good = state_of(.good),
+  state_wrong = state_of(.danger),
+  frames = Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    padding = Styles.sides(.px(0), .rem(0.25)),
+    size = small,
+    face = .code,
+    blanks = .whole,
+    color = .quiet,
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  // It gets what the area below leaves, and more than that one.
+  stage = Styles.Style(
+    flow = .layers,
+    grows = 1,
+    height = .px(0),
+    least_height = .rem(6),
+    background = .rgb(0x0B0A10),
+    wide = Styles.Change(from = wide, height = .window(34)),
+  ),
+  world = Styles.Style(height = .percent(100)),
+  // It stands over the game until the game has the keys.
+  // A finger on the game plays it, so a narrow screen has none.
+  start_at = Styles.Style(
+    flow = .gone,
+    own = .center,
+    own_down = .end,
+    padding = Styles.all(.rem(0.75)),
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  start = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.1875), .rem(1)),
+    size = small,
+    weight = .medium,
+    color = .rgb(0xEBE7F2),
+    background = .rgb(0x262231),
+    border = .rgb(0xB5AEC3),
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .rgb(0xF2879A)),
+  ),
+  strip_game = strip_off(),
+  stage_off = Styles.Style(
+    flow = .gone,
+    grows = 1,
+    height = .px(0),
+    least_height = .rem(6),
+    background = .rgb(0x0B0A10),
+    wide = Styles.Change(from = wide, flow = .layers, height = .window(34)),
+  ),
+  tabs = Styles.Style(flow = .gone, gap = .rem(0.125), is_rigid = true, wide = Styles.Change(from = wide, flow = .row)),
+  narrow = Styles.Style(flow = .stack, is_rigid = true, wide = Styles.Change(from = wide, flow = .gone)),
+  notice = Styles.Style(
+    flow = .row,
     align = .center,
     gap = .rem(0.5),
     is_rigid = true,
-    padding = Styles.sides(.rem(0.5), .rem(1)),
-  ),
-  picker = Styles.Style(
-    width = .rem(9.5),
-    height = tool_high,
-    padding = pick_pad,
+    padding = Styles.sides(.rem(0.25), .rem(1)),
     background = .raised,
-    border = .line,
+  ),
+  // Empty, it takes no room, and whoever hears the page hears what comes into it.
+  notice_off = Styles.Style(flow = .row),
+  notice_text = Styles.Style(grows = 1, width = .px(0), least_width = .px(0)),
+  command_row = Styles.Style(flow = .row, is_rigid = true, padding = Styles.all(.rem(0.5)), background = .surface),
+  command = Styles.Style(
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    height = .rem(2.25),
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    size = small,
+    face = .code,
+    background = .raised,
+    border = SiteLooks.edge,
     border_width = 1,
     round = SiteLooks.round,
   ),
-  tool = Styles.Style(
+  label = Styles.Style(flow = .column, gap = .rem(0.25), weight = .medium),
+  key = Styles.Style(is_rigid = true, width = .rem(6), face = .code, color = .quiet),
+  link = Styles.Style(color = .accent, hover = Styles.Look(color = .text)),
+  foot = Styles.Style(flow = .column, grows = 1, height = .px(0)),
+  foot_off = Styles.Style(flow = .gone, grows = 1, height = .px(0), wide = Styles.Change(from = wide, flow = .column)),
+  log = Styles.Style(
+    grows = 1,
+    height = .px(0),
+    padding = Styles.sides(.rem(0.5), .rem(0.75)),
+    overflow = .scrolled,
+    size = small,
+    face = .code,
+    blanks = .kept,
+    background = .surface,
+  ),
+  own = Styles.Style(color = .quiet),
+  wrong = Styles.Style(color = .danger),
+  problems = Styles.Style(
+    flow = .column,
+    grows = 1,
+    height = .px(0),
+    padding = Styles.all(.rem(0.25)),
+    overflow = .scrolled,
+    background = .surface,
+  ),
+  problem_row = Styles.Style(flow = .row, align = .start, gap = .rem(0.25)),
+  problem = Styles.Style(
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    padding = Styles.sides(.rem(0.3125), .rem(0.5)),
+    size = small,
+    lean = .start,
+    color = .text,
+    round = SiteLooks.round,
+    hover = Styles.Look(background = .soft),
+  ),
+  place_wrong = place_of(.danger),
+  place_quiet = place_of(.quiet),
+  none_wrong = Styles.Style(padding = Styles.all(.rem(0.5)), color = .quiet),
+  dialog = SiteLooks.dialog,
+  dialog_wide = Styles.Style(
+    width = .percent(100),
+    most_width = .rem(44),
+    most_height = .window(86),
+    padding = Styles.all(.rem(1.25)),
+    overflow = .scrolled,
+    background = .page,
+    border = .line,
+    border_width = 1,
+    round = .px(10),
+    shadow = .high,
+  ),
+  headline = SiteLooks.headline,
+  form = Styles.Style(flow = .column, gap = .rem(0.875)),
+  list = Styles.Style(flow = .column, gap = .rem(1.5)),
+  buttons = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.5)),
+  field = SiteLooks.field,
+  quiet = Styles.Style(color = .quiet),
+  // What a list has above it.
+  kicker = Styles.Style(size = .rem(0.75), weight = .semibold, tracking = 0.06, face = .code, color = .quiet),
+  worlds = Styles.Style(flow = .column, gap = .rem(0.375)),
+  world_line = Styles.Style(
+    flow = .column,
+    gap = .rem(0.25),
+    wide = Styles.Change(from = .rem(40), flow = .row, gap = .rem(0.75), align = .center),
+  ),
+  world_says = Styles.Style(
+    grows = 1,
+    least_width = .px(0),
+    size = small,
+    color = .quiet,
+    wide = Styles.Change(from = .rem(40), width = .px(0)),
+  ),
+  part = Styles.Style(flow = .column, gap = .rem(0.5)),
+  world_row = Styles.Style(
     is_rigid = true,
-    height = tool_high,
-    padding = tool_pad,
+    least_height = .rem(2.25),
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    face = .code,
+    lean = .start,
+    color = .text,
     background = .raised,
     border = .line,
     border_width = 1,
     round = SiteLooks.round,
     hover = Styles.Look(border = .accent),
-    chosen = Styles.Look(color = .on_accent, background = .accent, border = .accent),
-    motion = .quick,
+    chosen = Styles.Look(background = .surface, border = .text),
+    wide = Styles.Change(from = .rem(40), width = .rem(11)),
   ),
-  frames = Styles.Style(
-    flow = .gone,
-    grows = 1,
-    size = .rem(0.875),
-    lean = .end,
-    blanks = .whole,
-    color = .quiet,
-    wide = Styles.Change(from = wide, flow = .stack),
-  ),
-  // On a narrow screen the sources stand above the world, else beside it.
-  desk = Styles.Style(flow = .column, grows = 1, height = .px(0), wide = Styles.Change(from = wide, flow = .row)),
-  written = Styles.Style(
-    flow = .column,
-    grows = 11,
-    least_width = .px(0),
-    height = .px(0),
-    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
-  ),
-  written_wide = Styles.Style(
-    flow = .column,
-    grows = 27,
-    least_width = .px(0),
-    height = .px(0),
-    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
-  ),
-  editor = Styles.Style(grows = 1, height = .px(0), border = .line, border_width = 1),
-  played = Styles.Style(
-    flow = .column,
-    grows = 9,
-    least_width = .px(0),
-    height = .px(0),
-    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
-  ),
-  world = Styles.Style(grows = 1, height = .px(0), least_height = .rem(6), background = .rgb(0)),
-  foot = Styles.Style(
-    flow = .column,
-    is_rigid = true,
-    height = .window(16),
-    wide = Styles.Change(from = wide, height = .window(28)),
-  ),
-  log = Styles.Style(
-    grows = 1,
-    height = .px(0),
-    padding = tool_pad,
-    overflow = .scrolled,
-    size = .rem(0.8125),
-    face = .code,
-    blanks = .kept,
-  ),
-  own = Styles.Style(color = .accent),
-  wrong = Styles.Style(color = .danger),
-  command = Styles.Style(
-    width = .percent(100),
-    height = tool_high,
-    padding = tool_pad,
-    size = .rem(0.8125),
-    face = .code,
-    background = .raised,
-    border = .line,
-    border_width = 1,
-  ),
-  over = Styles.Style(flow = .column, own = .stretch, own_down = .end, height = .percent(40), background = .page),
-  question = SiteLooks.dialog,
-  form = Styles.Style(flow = .column, gap = .rem(1)),
+  ways = Styles.Style(flow = .column, gap = .rem(0.5)),
   row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.75)),
   name = Styles.Style(is_rigid = true, width = .rem(5)),
   half = Styles.Style(grows = 1, width = .rem(8), least_width = .px(0)),
-  first = SiteLooks.first,
-  second = SiteLooks.second,
-  whole = Styles.Style(height = .percent(100)),
-  // The way back to the first page, over a corner of the world that has the window.
-  back = Styles.Style(
-    own = .start,
-    own_down = .start,
-    padding = Styles.sides(.rem(0.125), .rem(0.625)),
-    weight = .semibold,
+  end = Styles.Style(flow = .row, spread = .end, grows = 1),
+  // What only a wide screen has room for.
+  side = Styles.Style(flow = .gone, is_rigid = true, wide = Styles.Change(from = wide, flow = .stack)),
+  headline_side = Styles.Style(
+    flow = .gone,
+    is_rigid = true,
     color = .quiet,
-    background = .page,
-    round = SiteLooks.round,
-    underlined = false,
-    hover = Styles.Look(color = .text),
-    motion = .quick,
+    wide = Styles.Change(from = wide, flow = .stack),
   )
 ]
 
-const command_hint: [u8] = "A command, such as: check worlds/pinball, or explain T011"
+// One of the two columns, which has the whole width on a narrow screen.
+positional fn area(grows: fixed64 in 0..=1000) -> Styles.Style {
+  return Styles.Style(
+    flow = .column,
+    grows = grows,
+    least_width = .px(0),
+    height = .px(0),
+    background = .page,
+    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
+  )
+}
+positional fn hidden_area(grows: fixed64 in 0..=1000) -> Styles.Style {
+  return Styles.Style(
+    flow = .gone,
+    grows = grows,
+    least_width = .px(0),
+    height = .px(0),
+    background = .page,
+    wide = Styles.Change(from = wide, flow = .column, width = .px(0), height = .auto),
+  )
+}
+positional fn tab_of(color: Styles.Paint, face: Styles.Face) -> Styles.Style {
+  let chosen: Styles.Paint = if color == .danger then .danger else .text
+  return Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.1875), .rem(0.625)),
+    size = small,
+    face = face,
+    blanks = .whole,
+    color = color,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(color = chosen, background = .raised),
+    chosen = Styles.Look(color = chosen, background = .surface, border = chosen),
+    wide = Styles.Change(from = wide, height = .rem(2)),
+  )
+}
+// A button for what can be done with an area. Its words are as dark as text, and those of a state are not.
+positional fn act_of(high: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    height = high,
+    padding = Styles.sides(.rem(0.1875), .rem(0.625)),
+    size = small,
+    weight = .medium,
+    blanks = .whole,
+    color = .text,
+    background = .raised,
+    border = SiteLooks.edge,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .accent),
+    chosen = Styles.Look(background = .surface, border = .text),
+    wide = Styles.Change(from = wide, height = SiteLooks.control_small),
+  )
+}
+positional fn place_of(color: Styles.Paint) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    least_width = .rem(6.5),
+    padding = Styles.sides(.rem(0.3125), .rem(0.25)),
+    size = small,
+    face = .code,
+    blanks = .whole,
+    color = color,
+  )
+}
+positional fn strip_off() -> Styles.Style {
+  return Styles.Style(
+    flow = .gone,
+    align = .center,
+    gap = .rem(0.25),
+    is_rigid = true,
+    least_height = strip_high,
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    wide = Styles.Change(from = wide, flow = .row),
+  )
+}
+positional fn state_of(color: Styles.Paint) -> Styles.Style {
+  return Styles.Style(
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    padding = Styles.sides(.px(0), .rem(0.375)),
+    overflow = .cut,
+    size = small,
+    weight = .medium,
+    lean = .end,
+    blanks = .whole,
+    color = color,
+  )
+}
 
-/// What [Panel] keeps is all there is.
-export struct Model { panel: Panel.Model }
+// ---- The model
 
-export enum Event { panel(Panel.Event) }
+const most_problems: u32 = 100
+
+/// A problem that the compiler told last.
+export struct Problem {
+  file: Parts.Written(128)
+  line: u32 = 0
+  weight: SiteProblems.Weight = .error
+  code: Parts.Written(16)
+  text: Parts.Written(256)
+  has_fix: bool = false
+}
+
+/// What a dialog asks.
+export enum Dialog: u8 {
+  nothing = 0 worlds = 1 create = 2 copy = 3 name_world = 4 delete_world = 5 restore = 6 add_file = 7 name_file = 8
+  delete_file = 9 export = 10 take = 11 bring = 12 help = 13
+}
+/// Which area a narrow screen shows.
+export enum Area: u8 { code = 0 game = 1 talk = 2 }
+/// Whether the browser has the last edit.
+export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
+
+export struct Model {
+  panel: Panel.Model
+  own: Parts.Written(4096)             /// The worlds that the author made, one on a line.
+  is_edited: bool = false              /// Whether a world of the page has other sources than the page gave it.
+  kept: Kept = .saved
+  area: Area = .code
+  shows_log: bool = false              /// Whether the log shows, and not the problems.
+  is_held: bool = false
+  is_building: bool = true
+  /// Whether the problems are those of the text before the last edit.
+  is_stale: bool = false
+  problems: [Problem; most_problems]
+  problem_count: u32 in 0..=most_problems = 0
+  told_last: u32 in 0..=most_problems = 0    /// The problem that the compiler tells more of.
+  fix_count: u32 = 0                   /// How many edits the compiler offers for them.
+  is_played: bool = false              /// Whether the keys go to the world.
+  notice: Parts.Written(256)           /// What happened last.
+  can_undo: bool = false
+  undo_stays: bool = false             /// Whether that stands also after an edit.
+  needs_restart: bool = false          /// Whether the world cannot take the last edit while it plays.
+  has_begun: bool = false              /// Whether a version of the world plays or played.
+  has_fallen: bool = false             /// Whether the world ended by a mistake.
+  folders: Parts.Written(4096)
+  about: Parts.Written(16384)
+  dialog: Dialog = .nothing
+  name: Parts.Written(64)
+  wrong: SiteNames.Wrong? = none
+  /// Whether the page is at work for a dialog, and why it could not do that.
+  is_busy: bool = false
+  failed: Parts.Written(256)
+  // What goes to the page with the event.
+  from: Parts.Written(256)
+  to: Parts.Written(256)
+  old_module: Parts.Written(64)
+  new_module: Parts.Written(64)
+  line: u32 = 0
+  is_sent: bool = false
+}
+
+export enum Event {
+  panel(Panel.Event)
+  world(u32) own_world(u32) file(u32)
+  show(Area) problems log
+  hold step again fill
+  problem(u32) fix
+  ask(Dialog) name send close
+  game_out sources_out link_out
+  undo dismiss play
+}
 
 // ---- What the page tells
 
 export fn hear_worlds(model: &Model, all: [u8]) { Panel.hear_worlds(model = &model.panel, all = all) }
-export fn hear_world(model: &Model, name: [u8]) { Panel.hear_world(model = &model.panel, name = name) }
+export fn hear_own(model: &Model, all: [u8]) { model.own.set(all) }
+export fn hear_world(model: &Model, name: [u8]) {
+  Panel.hear_world(model = &model.panel, name = name)
+  model.has_begun = false
+  model.problem_count = 0
+  model.is_stale = false
+  model.is_building = true
+  model.is_held = false
+}
 export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model.panel, all = all) }
 export fn hear_file(model: &Model, name: [u8]) { Panel.hear_file(model = &model.panel, name = name) }
 export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
 export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
-export fn hear_line(model: &Model, kind: u32, text: [u8]) {
-  Panel.hear_line(model = &model.panel, kind = kind, text = text)
-}
-export fn hear_alone(model: &Model) { Panel.hear_alone(model = &model.panel) }
+/// The page shows no world alone here: `play.html` does.
+export fn hear_alone(model: &Model) { }
 export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
   Panel.hear_ask(model = &model.panel, text = text, yes = yes, no = no)
 }
 export fn hear_field(model: &Model, name: [u8], words: [u8]) {
   Panel.hear_field(model = &model.panel, name = name, words = words)
 }
+export fn hear_played(model: &Model, is: bool) { model.is_played = is }
+/// What happened, whether it can be taken back, and whether that stands also after an edit.
+export fn hear_notice(model: &Model, text: [u8], can_undo: bool, stays: bool) {
+  model.notice.set(text)
+  model.can_undo = can_undo
+  model.undo_stays = stays
+}
+/// A link brought the world [name].
+export fn hear_brought(model: &Model, name: [u8]) {
+  open(&model, .bring)
+  take_name(&model, name)
+  if model.wrong != none {
+    model.wrong = none
+    put_free_name(&model, name)
+  }
+}
+/// Somebody came to begin a world.
+export fn hear_new(model: &Model) { open(&model, .create) }
+export fn hear_edited(model: &Model, is: bool) { model.is_edited = is }
+export fn hear_kept(model: &Model, how: [u8]) {
+  model.kept = if how == "saving" then .saving else if how == "lost" then .lost else .saved
+}
+/// An edit went to the compiler.
+export fn hear_builds(model: &Model) {
+  model.is_building = true
+  model.is_stale = true
+  // To take back what was before the edit would lose the edit, but for a deletion.
+  if not model.undo_stays { clear_notice(&model) }
+}
+/// Nothing more comes of the last edit. The compiler says nothing of one that leaves the world as it was.
+export fn hear_rested(model: &Model) {
+  if model.is_building { forget_stale(&model) }
+  model.is_building = false
+}
+/// The world plays, or ended by a mistake.
+export fn hear_began(model: &Model) {
+  model.has_fallen = false
+  model.needs_restart = false
+  model.has_begun = true
+}
+export fn hear_fell(model: &Model, code: u32) {
+  model.has_fallen = true
+  model.is_building = false
+}
+/// The page paused the world or let it go on.
+export fn hear_held(model: &Model, is: bool) { model.is_held = is }
+/// The folders of the samples. A world of one's own cannot have their names, which are not all names of worlds.
+export fn hear_folders(model: &Model, all: [u8]) { model.folders.set(all) }
+/// What each sample is: a line with its name, a tab and a sentence.
+export fn hear_about(model: &Model, all: [u8]) { model.about.set(all) }
+/// Somebody came to see all worlds.
+export fn hear_all(model: &Model) { open(&model, .worlds) }
+export fn hear_built(model: &Model, code: u32) {
+  model.is_building = false
+  if code == 0 { forget_stale(&model) }
+}
+/// What was asked for in a dialog is over.
+export fn hear_done(model: &Model, name: [u8]) {
+  model.is_busy = false
+  if model.failed.count == 0 { model.dialog = .nothing }
+}
+export fn hear_failed(model: &Model, why: [u8]) { model.failed.set(why) }
+
+/// What a program says: 2 for what is wrong, and 3 for the page itself.
+export fn hear_line(model: &Model, kind: u32, text: [u8]) {
+  Panel.hear_line(model = &model.panel, kind = kind, text = text)
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_line()
+    if model.problem_count > 0 and Texts.starts_with(text = line, front = "  fix:") {
+      model.fix_count = sat(model.fix_count + 1)
+      if model.told_last < most_problems { model.problems[model.told_last].has_fix = true }
+    }
+    if let problem = SiteProblems.read(line) { take_problem(&model, problem) }
+    // The store that plays has no place for another world, or for one of another name.
+    if kind != 3 and has(line, "NOD35") { model.needs_restart = true }
+    // The world took the edit, or began.
+    if kind == 1
+        and Texts.starts_with(text = line, front = "world ")
+        and has(line, ": plan ")
+        and has(line, " accepted ") {
+      forget_stale(&model)
+      model.is_building = false
+    }
+  }
+}
+
+positional fn clear_notice(model: &Model) {
+  model.notice.set("")
+  model.can_undo = false
+  model.undo_stays = false
+}
+
+positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+positional fn forget_stale(model: &Model) {
+  if model.is_stale { model.problem_count = 0 model.fix_count = 0 }
+  model.is_stale = false
+}
+
+positional fn take_problem(model: &Model, told: SiteProblems.Problem) {
+  forget_stale(&model)
+  if told.weight == .error { model.is_building = false }
+  // A check and the build tell the same one.
+  for n in 0..model.problem_count {
+    let other = &model.problems[n]
+    if other.line == told.line and other.code.shown() == told.code and other.file.shown() == told.file {
+      model.told_last = n
+      return
+    }
+  }
+  if model.problem_count >= most_problems { return }
+  let one = &model.problems[model.problem_count]
+  one.file.set(told.file)
+  one.line = told.line
+  one.weight = told.weight
+  one.code.set(told.code)
+  one.text.set(told.text)
+  one.has_fix = false
+  model.told_last = model.problem_count
+  model.problem_count += 1
+}
+
+positional fn error_count(model: Model) -> u32 {
+  return count(for n in 0..model.problem_count where model.problems[n].weight == .error)
+}
+
+example {
+  let model = stack(Model)
+  let wrong = "/worlds/ice/ice.puck:3:1: error T011: No\n    3 | let\n/worlds/ice/ice.puck:4:1: info T019: So\n"
+  hear_line(model = &model, kind = 2, text = wrong)
+  hear_line(model = &model, kind = 2, text = wrong)
+  model.problem_count == 2 and error_count(model) == 1 and not model.is_building
+  hear_builds(model = &model)
+  model.is_building and model.problem_count == 2
+  hear_line(model = &model, kind = 1, text = "world ice 1e86cbc4: plan ff5bcb88 accepted 548\n")
+  model.problem_count == 0 and not model.is_building
+}
+
+// ---- What the user does
+
+positional fn is_own(model: Model) -> bool { return SiteNames.has_line(model.own.shown(), model.panel.world.shown()) }
+
+// Whether the file that shows is one of this world. The editor goes to files of other worlds and of the library too.
+positional fn has_own_file(model: Model) -> bool {
+  let r = stack(Texts.Cursor(rest = model.panel.file.shown()))
+  return is_own(model)
+      and r.consume_prefix("/worlds/")
+      and r.consume_prefix(model.panel.world.shown())
+      and r.consume_prefix("/")
+}
+
+positional fn nth_line(all: [u8], n: u32) -> [u8] { return Texts.nth_part(all, '\n', n) }
+
+positional fn take_name(model: &Model, text: [u8]) {
+  let name = Texts.without_end(text = text, end = ".puck") else text
+  model.name.set(name)
+  model.wrong = SiteNames.wrong_in(model.name.shown())
+  if model.wrong != none { return }
+  let is_taken = match model.dialog {
+    add_file, name_file { has_file(model, model.name.shown()) }
+    else {
+      SiteNames.has_line(model.own.shown(), model.name.shown())
+          or SiteNames.has_line(model.panel.worlds.shown(), model.name.shown())
+          or SiteNames.has_line(model.folders.shown(), model.name.shown())
+    }
+  }
+  if is_taken { model.wrong = .taken }
+}
+
+positional fn has_file(model: Model, name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = model.panel.files.shown()))
+  while r.rest != "" bound 4096 { if SiteNames.file_name(r.read_part('\n')) == name { return true } }
+  return false
+}
+
+// Opens a dialog with a name that does, where it asks for one.
+positional fn open(model: &Model, what: Dialog) {
+  // Only a world of one's own has files that come and go. Another one is copied first.
+  model.dialog = if (what == .add_file or what == .name_file) and not is_own(model) then .copy else what
+  model.failed.set("")
+  model.wrong = none
+  let world = model.panel.world.shown()
+  let all = stack(Parts.Written(8192))
+  all.set(model.own.shown())
+  match model.dialog {
+    create, take { put_free_name(&model, "my_world") }
+    copy { put_free_name(&model, world) }
+    name_world { model.name.set(world) }
+    add_file { model.name.set("") }
+    name_file { model.name.set(SiteNames.file_name(model.panel.file.shown())) }
+    else { }
+  }
+}
+
+positional fn put_free_name(model: &Model, name: [u8]) {
+  let both = stack(Texts.Writer(to = stack([u8; 16384])))
+  for part in stack([model.own.shown(), "\n", model.panel.worlds.shown(), "\n", model.folders.shown()]) {
+    both.write(part)
+  }
+  SiteNames.put_free(&model.name, if SiteNames.wrong_in(name) == none then name else "my_world", both.shortened())
+}
+
+// Whether the dialog can go on, and then what goes to the page.
+positional fn can_send(model: &Model) -> bool {
+  let name = model.name.shown()
+  match model.dialog {
+    create, copy, name_world, add_file, name_file, take, bring {
+      if model.wrong == none and name != "" {
+      } else {
+        if name == "" { model.wrong = .empty }
+        return false
+      }
+    }
+    else { }
+  }
+  let path = stack(Texts.Writer(to = stack([u8; 256])))
+  for part in stack(["/worlds/", model.panel.world.shown(), "/", name, ".puck"]) { path.write(part) }
+  match model.dialog {
+    copy { model.from.set(model.panel.world.shown()) }
+    create { model.from.set("") }
+    add_file { model.to.set(path.shortened()) }
+    name_file {
+      if name == SiteNames.file_name(model.panel.file.shown()) { model.dialog = .nothing return false }
+      model.from.set(model.panel.file.shown())
+      model.to.set(path.shortened())
+      SiteNames.put_module(&model.old_module, SiteNames.file_name(model.panel.file.shown()))
+      SiteNames.put_module(&model.new_module, name)
+    }
+    name_world { if name == model.panel.world.shown() { model.dialog = .nothing return false } }
+    else { }
+  }
+  return true
+}
 
 export fn update(model: &Model, event: Event, value: [u8]) {
-  match event { panel(own) { Panel.update(model = &model.panel, event = own, value = value) } }
+  model.is_sent = false
+  match event {
+    panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
+    world(n) { go_to(&model, nth_line(model.panel.worlds.shown(), n)) }
+    own_world(n) { go_to(&model, nth_line(model.own.shown(), n)) }
+    file(n) { model.panel.file.set(nth_line(model.panel.files.shown(), n)) }
+    show(area) { model.area = area }
+    problems { model.shows_log = false model.area = .talk }
+    log { model.shows_log = true model.area = .talk }
+    hold { model.is_held = not model.is_held }
+    again { model.is_held = false }
+    step, fill, fix, play { }
+    undo, dismiss { clear_notice(&model) }
+    problem(n) {
+      if n < model.problem_count {
+        model.from.set(model.problems[n].file.shown())
+        model.line = model.problems[n].line
+      }
+      model.area = .code
+    }
+    ask(what) { open(&model, what) }
+    name { take_name(&model, value) }
+    send {
+      model.is_sent = not model.is_busy and can_send(&model)
+      if model.is_sent { model.is_busy = true model.failed.set("") }
+    }
+    game_out, sources_out, link_out {
+      model.is_sent = not model.is_busy
+      model.is_busy = true
+      model.failed.set("")
+    }
+    close { if not model.is_busy { model.dialog = .nothing } }
+  }
+}
+
+positional fn go_to(model: &Model, name: [u8]) {
+  hear_world(model = &model, name = name)
+  model.is_held = false
+  if not model.undo_stays { clear_notice(&model) }
+  model.dialog = .nothing
+}
+
+example {
+  let model = stack(Model)
+  hear_worlds(model = &model, all = "cells\ncourt")
+  hear_world(model = &model, name = "cells")
+  // A file for a sample begins with a copy of it.
+  update(model = &model, event = .ask(.add_file), value = "")
+  model.dialog == .copy and model.name.shown() == "cells_2"
+  update(model = &model, event = .name, value = "court")
+  update(model = &model, event = .send, value = "")
+  model.wrong == SiteNames.Wrong.taken and not model.is_sent
+  update(model = &model, event = .name, value = "mine")
+  update(model = &model, event = .send, value = "")
+  model.is_sent and model.is_busy and model.from.shown() == "cells"
+  hear_done(model = &model, name = "makes")
+  model.dialog == .nothing and not model.is_busy
+  hear_own(model = &model, all = "mine")
+  hear_world(model = &model, name = "mine")
+  hear_files(model = &model, all = "/worlds/mine/mine.puck")
+  hear_file(model = &model, name = "/worlds/mine/mine.puck")
+  update(model = &model, event = .ask(.name_file), value = "")
+  update(model = &model, event = .name, value = "ice_rink.puck")
+  update(model = &model, event = .send, value = "")
+  model.to.shown() == "/worlds/mine/ice_rink.puck" and model.new_module.shown() == "IceRink"
+  model.old_module.shown() == "Mine" and model.is_sent
 }
 
 // ---- What the page hears
 
-/// The same events as those of [Panel.Saying].
-export enum Saying { plays shows command fix data fresh words answer }
-export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool = false }
+/// The first ones are those of [Panel.Saying], and `studio.js` hears the others.
+export enum Saying {
+  plays shows command fix data fresh words answer
+  /// Makes the world `file`, as a copy of `text` if that is not "".
+  makes
+  /// Gives the world the name `text`.
+  names
+  deletes restores
+  /// Makes the source `file`.
+  adds
+  /// Gives the source `file` the path `text`, and its module `was` the name `name`.
+  moves
+  drops exports packs
+  /// Takes the chosen file in as the world `file`.
+  takes
+  /// Takes the world of the link in as the world `file`.
+  brings
+  /// Copies a link that carries the world.
+  links
+  undoes
+  /// Gives the keys to the game.
+  focuses
+  /// Wants to know what the worlds are ([hear_about]).
+  lists
+  /// The file that was chosen before does not count.
+  forgets
+  holds steps fills
+  /// Shows the line `line` of `file`.
+  goes
+}
+export struct Said {
+  what: Saying
+  file: [u8] = ""
+  text: [u8] = ""
+  was: [u8] = ""
+  name: [u8] = ""
+  line: u32 = 0
+  is_yes: bool = false
+}
 
 positional fn of_panel(what: Panel.Saying) -> Saying {
   return match what {
@@ -236,85 +979,330 @@ positional fn of_panel(what: Panel.Saying) -> Saying {
 }
 
 export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  let file = model.panel.file.shown()
   match event {
     panel(own) {
       Panel.says(event = own, model = model.panel, say = (one) {
         say(said = Said(what = of_panel(one.what), file = one.file, text = one.text, is_yes = one.is_yes))
       })
     }
+    world, own_world { say(said = Said(what = .plays, text = model.panel.world.shown())) }
+    file { say(said = Said(what = .shows, file = file)) }
+    hold { say(said = Said(what = .holds, is_yes = model.is_held)) }
+    step { say(said = Said(what = .steps)) }
+    again { say(said = Said(what = .fresh)) }
+    fill { say(said = Said(what = .fills)) }
+    fix { say(said = Said(what = .fix)) }
+    problem { say(said = Said(what = .goes, file = model.from.shown(), line = model.line)) }
+    game_out { if model.is_sent { say(said = Said(what = .exports)) } }
+    sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
+    link_out { if model.is_sent { say(said = Said(what = .links)) } }
+    undo { say(said = Said(what = .undoes)) }
+    play { say(said = Said(what = .focuses)) }
+    ask(what) {
+      if what == .worlds { say(said = Said(what = .lists)) }
+      if what == .take { say(said = Said(what = .forgets)) }
+    }
+    send {
+      if model.is_sent {
+        let name = model.name.shown()
+        say(said = match model.dialog {
+          create, copy { Said(what = .makes, file = name, text = model.from.shown()) }
+          name_world { Said(what = .names, text = name) }
+          delete_world { Said(what = .deletes) }
+          restore { Said(what = .restores) }
+          add_file { Said(what = .adds, file = model.to.shown()) }
+          name_file {
+            Said(
+              what = .moves,
+              file = model.from.shown(),
+              text = model.to.shown(),
+              was = model.old_module.shown(),
+              name = model.new_module.shown(),
+            )
+          }
+          delete_file { Said(what = .drops, file = file) }
+          take { Said(what = .takes, file = name) }
+          bring { Said(what = .brings, file = name) }
+          nothing, worlds, export, help { Said(what = .packs) }
+        })
+      }
+    }
+    show, problems, log, name, close, dismiss { }
   }
-}
-
-example {
-  let model = stack(Model)
-  hear_world(model = &model, name = "cells")
-  update(model = &model, event = .panel(.world), value = "court")
-  var said: u32 = 0
-  says(event = .panel(.world), model = model, say = (one) {
-    if one.what == .plays and one.text == "court" { said = 1 }
-  })
-  said == 1
 }
 
 // ---- The view
 
-export fn view(ui: &Parts.Ui(Class, Event, 2240, 425984), model: Model) { view_of(&ui, model.panel) }
-
-positional fn view_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
-  ui.page(if own.is_alone then Class.alone else Class.page, () {
-    if own.is_alone {
-      ui.main(.whole, () { ui.place(.whole, "world") })
-      ui.link(.back, "Puck", "./", false)
-      if own.has_wrong { ui.group(.over, () { log_of(&ui, own) }) }
-    } else {
-      ui.header(.bar, () {
-        ui.link(.brand, "Puck", "./", false)
-        ui.heading(.title, 1, "Workshop")
-        ui.place(.account, "account")
+export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.page(.page, () {
+    ui.header(.bar, () { bar_of(&ui, model) })
+    ui.controls(.switches, "Area", () {
+      let is_talk = model.area == .talk
+      let title = stack(Texts.Writer(to = stack([u8; 32])))
+      write_problems(&title, model)
+      ui.press_button(.switch, "Code", .show(.code), Parts.Press(is_chosen = model.area == .code))
+      ui.press_button(.switch, "Game", .show(.game), Parts.Press(is_chosen = model.area == .game))
+      ui.press_button(.switch, title.shortened(), .problems, Parts.Press(is_chosen = is_talk and not model.shows_log))
+      ui.press_button(.switch, "Console", .log, Parts.Press(is_chosen = is_talk and model.shows_log))
+    })
+    notice_of(&ui, model)
+    ui.main(.desk, () {
+      let written: Class = if model.area != .code then .written_off
+          else if model.panel.is_wide then .written_wide
+          else .written
+      ui.section(written, () {
+        ui.group(.strip, () { files_of(&ui, model) })
+        ui.place(.editor, "editor")
       })
-      tools_of(&ui, own)
-      ui.main(.desk, () {
-        ui.section(if own.is_wide then Class.written_wide else Class.written, () { ui.place(.editor, "editor") })
-        ui.section(.played, () {
-          ui.place(.world, "world")
-          ui.group(.foot, () {
-            log_of(&ui, own)
-            let how = Parts.Field(
-              value = own.command.shown(),
-              entry = .code,
-              hint = command_hint,
-              label = "A command of the compiler",
-            )
-            ui.field(.command, .panel(.command), how)
-            ui.on_key(.enter, .panel(.send))
-            ui.on_key(.up, .panel(.recall))
-          })
+      ui.section(if model.area == .code then Class.played_off else Class.played, () {
+        ui.controls(if model.area == .talk then Class.strip_game else Class.strip, "The world that plays", () {
+          play_of(&ui, model)
         })
+        ui.group(if model.area == .talk then Class.stage_off else .stage, () {
+          ui.place(.world, "world")
+          if not model.is_played and not model.is_held and not model.has_fallen {
+            ui.group(.start_at, () { ui.button(.start, "Click to play", .play) })
+          }
+        })
+        ui.group(if model.area == .talk then Class.foot else Class.foot_off, () { talk_of(&ui, model) })
+      })
+    })
+    if model.panel.is_asked { question_of(&ui, model.panel) } else if model.dialog != .nothing { dialog_of(&ui, model) }
+  })
+  ui.on_key(.f6, .hold)
+}
+
+positional fn kept_in(model: Model) -> [u8] {
+  return match model.kept {
+    saving { "Saving\u{2026}" }
+    lost { "Not saved" }
+    saved {
+      if is_own(model) then "Saved in this browser"
+          else if model.is_edited then "Sample, changed and saved"
+          else "Sample"
+    }
+  }
+}
+
+positional fn write_problems(to: &Texts.Writer, model: Model) {
+  to.write("Problems")
+  if model.problem_count > 0 { to.write(" ") to.write_number(model.problem_count) }
+}
+
+positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  let is_told = model.notice.shown() != ""
+  let is_lost = model.kept == .lost
+  ui.group(if is_told or is_lost then Class.notice else .notice_off, () {
+    ui.status(
+      .notice_text,
+      if is_told then model.notice.shown()
+          else if is_lost
+          then "Your changes are not saved: another tab has the workshop open, or this browser keeps nothing."
+          else "",
+    )
+    if is_told {
+      if model.can_undo { ui.button(.act, "Undo", .undo) }
+      ui.press_button(.act, "\u{D7}", .dismiss, Parts.Press(label = "Dismiss"))
+    }
+  })
+}
+
+positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.image(.mark, "puck-48.png", "", 48, 48)
+  ui.link(.brand, "Puck", "./", false)
+  ui.heading(.headline_side, 1, "Workshop")
+  ui.group(.title, () {
+    let title = stack(Texts.Writer(to = stack([u8; 80])))
+    title.write(model.panel.world.shown())
+    title.write(" \u{25BE}")
+    let label = stack(Texts.Writer(to = stack([u8; 96])))
+    for part in stack(["Worlds. This is ", model.panel.world.shown()]) { label.write(part) }
+    ui.press_button(
+      .world_button,
+      title.shortened(),
+      .ask(.worlds),
+      Parts.Press(label = label.shortened(), tip = "Open, make, name or copy a world"),
+    )
+    ui.text(.kept, kept_in(model))
+    if model.is_edited and not is_own(model) {
+      ui.group(.side, () {
+        ui.press_button(.act, "Reset", .ask(.restore), Parts.Press(tip = "Back to the sample as it was"))
       })
     }
-    if own.is_asked { question_of(&ui, own) }
   })
+  ui.group(.side, () { ui.press_button(.second, "Help", .ask(.help), Parts.Press(tip = "Keys, and the language")) })
+  ui.press_button(
+    .second,
+    "Export",
+    .ask(.export),
+    Parts.Press(tip = "Take the world out: a link, a web page, its files"),
+  )
+  ui.place(.account, "account")
 }
 
-positional fn tools_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
-  ui.controls(.tools, "The world", () {
-    pick_of(&ui, .panel(.world), "World", own.worlds.shown(), own.world.shown())
-    pick_of(&ui, .panel(.file), "File", own.files.shown(), own.file.shown())
-    let fix_tip = "Takes the edits that the compiler suggests"
-    ui.press_button(.tool, "Apply fixes", .panel(.fix), Parts.Press(tip = fix_tip))
-    if own.has_data {
-      let data_tip = "Gives the world a file or words, and begins it again"
-      ui.press_button(.tool, "Data", .panel(.data), Parts.Press(tip = data_tip))
+positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.controls(.files, "Files", () {
+    let r = stack(Texts.Cursor(rest = model.panel.files.shown()))
+    var n: u32 = 0
+    while r.rest != "" bound 1024 {
+      let path = r.read_part('\n')
+      var wrong: u32 = 0
+      for k in 0..model.problem_count {
+        if model.problems[k].weight == .error and model.problems[k].file.shown() == path { wrong += 1 }
+      }
+      // The one that shows leads to what can be done with it.
+      let shows = path == model.panel.file.shown()
+      let can_name = shows and (has_own_file(model) or not is_own(model))
+      let file = Texts.last_part(path, '/')
+      let name = stack(Texts.Writer(to = stack([u8; 80])))
+      let label = stack(Texts.Writer(to = stack([u8; 120])))
+      name.write(file)
+      label.write(file)
+      if wrong > 0 {
+        name.write(" ")
+        name.write_number(wrong)
+        label.write(", errors: ")
+        label.write_number(wrong)
+      }
+      if can_name { name.write(" \u{25BE}") label.write(". Rename or delete") }
+      ui.press_button(
+        if wrong > 0 then Class.tab_wrong else Class.tab,
+        name.shortened(),
+        if can_name then Event.ask(.name_file) else .file(n),
+        Parts.Press(
+          is_chosen = shows,
+          label = label.shortened(),
+          tip = if can_name then "Rename or delete this file" else "",
+        ),
+      )
+      n += 1
     }
-    let fresh_tip = "Begins the world again, without its save"
-    ui.press_button(.tool, "Begin again", .panel(.fresh), Parts.Press(tip = fresh_tip))
-    let wide_tip = "Gives the sources more room than the world"
-    ui.press_button(.tool, "Wide editor", .panel(.wide), Parts.Press(is_chosen = own.is_wide, tip = wide_tip))
-    ui.text(.frames, own.frames.shown())
+    ui.press_button(.tab, "+", .ask(.add_file), Parts.Press(label = "New file", tip = "New file"))
+  })
+  ui.group(.side, () {
+    ui.press_button(
+      .act,
+      "Wider code",
+      .panel(.wide),
+      Parts.Press(is_chosen = model.panel.is_wide, label = "More room for the code", tip = "More room for the code"),
+    )
   })
 }
 
-positional fn log_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
+positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  let hold_tip = if model.is_held then "Go on (F6)" else "Hold the world still (F6)"
+  ui.press_button(
+    if model.is_held then Class.held else Class.play,
+    if model.is_held then "Resume" else "Pause",
+    .hold,
+    Parts.Press(tip = hold_tip),
+  )
+  ui.press_button(.act, "Restart", .again, Parts.Press(tip = "Start over. What you played of it is gone then"))
+  if model.is_held { ui.press_button(.act, "Step", .step, Parts.Press(tip = "Let a sixtieth of a second pass")) }
+  if model.panel.has_data {
+    ui.press_button(
+      .act,
+      "Data",
+      .panel(.data),
+      Parts.Press(tip = "Give the world a file or words, and start it again"),
+    )
+  }
+  let errors = error_count(model)
+  let is_wrong = errors > 0 or model.has_fallen or model.needs_restart
+  let is_live = not is_wrong and not model.is_building and not model.is_held
+  if is_live and model.is_played { ui.group(.side, () { ui.text(.frames, "F6: back to the code") }) }
+  ui.status(
+    if is_wrong then Class.state_wrong else if is_live then .state_good else .state,
+    if model.has_fallen then "Stopped. Press Restart"
+        else if model.needs_restart then "Press Restart to take the change"
+        else if errors > 0
+        then if model.has_begun then "Errors. Playing the last good version" else "Errors. Nothing plays yet"
+        else if model.is_held then "Paused"
+        else if model.is_building then "Building\u{2026}"
+        else "Live",
+  )
+  let rate = stack(Texts.Writer(to = stack([u8; 16])))
+  rate.write(rate_in(model.panel.frames.shown()))
+  rate.write(" fps")
+  ui.text(.frames, if model.is_held or rate.used < 5 then "" else rate.shortened())
+  ui.press_button(.act, "Full screen", .fill, Parts.Press(tip = "Full screen"))
+}
+
+// The number in `cells: 60 frames a second`.
+positional fn rate_in(text: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = text))
+  let _ = r.read_until(':')
+  let number = Texts.nth_part(Texts.trimmed(r.rest), ' ', 0)
+  return if length(number) > 3 then "" else number
+}
+
+example {
+  rate_in("cells: 60 frames a second") == "60" and rate_in("") == ""
+}
+
+positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  let has_fixes = model.fix_count > 0 and not model.shows_log
+  // A narrow screen has these two in its switch.
+  ui.controls(if has_fixes then Class.strip else Class.strip_game, "What the compiler says", () {
+    ui.group(.tabs, () {
+      let title = stack(Texts.Writer(to = stack([u8; 32])))
+      write_problems(&title, model)
+      ui.press_button(.pane, title.shortened(), .problems, Parts.Press(is_chosen = not model.shows_log))
+      ui.press_button(.pane, "Console", .log, Parts.Press(is_chosen = model.shows_log))
+    })
+    ui.text(.state, "")
+    if has_fixes {
+      let title = stack(Texts.Writer(to = stack([u8; 32])))
+      title.write("Apply ")
+      title.write_number(model.fix_count)
+      title.write(if model.fix_count == 1 then " fix" else " fixes")
+      ui.press_button(.act, title.shortened(), .fix, Parts.Press(tip = "The edits that the compiler is sure of"))
+    }
+  })
+  if model.shows_log {
+    log_of(&ui, model.panel)
+    let how = Parts.Field(
+      value = model.panel.command.shown(),
+      entry = .code,
+      hint = "Type a command, such as help or check",
+      label = "A command of the compiler",
+    )
+    ui.group(.command_row, () {
+      ui.field(.command, .panel(.command), how)
+      ui.on_key(.enter, .panel(.send))
+      ui.on_key(.up, .panel(.recall))
+    })
+  } else {
+    ui.group(.problems, () {
+      if model.problem_count == 0 {
+        ui.paragraph(.none_wrong, "No problems. Changes go into the game as you type.")
+      }
+      for n in 0..model.problem_count { problem_of(&ui, model.problems[n], n) }
+    })
+  }
+}
+
+positional fn problem_of(ui: &Parts.Ui(Class, Event, 3000, 458752), one: Problem, n: u32) {
+  let place = stack(Texts.Writer(to = stack([u8; 128])))
+  place.write(Texts.last_part(one.file.shown(), '/'))
+  place.write(":")
+  place.write_number(one.line)
+  let text = stack(Texts.Writer(to = stack([u8; 512])))
+  text.write(match one.weight { error { "" } warning { "Warning: " } hint { "Hint: " } })
+  // The compiler puts code between backticks.
+  text.write_replaced(text = one.text.shown(), part = "`", with = "")
+  let label = stack(Texts.Writer(to = stack([u8; 700])))
+  for part in stack([text.shortened(), ". Go to ", place.shortened()]) { label.write(part) }
+  ui.group(.problem_row, () {
+    ui.text(if one.weight == .error then Class.place_wrong else .place_quiet, place.shortened())
+    let how = Parts.Press(label = label.shortened(), tip = one.code.shown())
+    ui.press_button(.problem, text.shortened(), .problem(n), how)
+    if one.has_fix { ui.text(.place_quiet, "has a fix") }
+  })
+}
+
+positional fn log_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
   ui.log(.log, "What the compiler and the world say", () {
     for n in 0..own.said.count {
       let class: Class? = match Logs.kind_at(own.said, n) { own { .own } wrong { .wrong } else { none } }
@@ -323,22 +1311,268 @@ positional fn log_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model
   })
 }
 
-// A choice of the lines of [all].
-positional fn pick_of(ui: &Parts.Ui(Class, Event, 2240, 425984), event: Event, label: [u8], all: [u8], now: [u8]) {
-  ui.pick(.picker, event, "", label, () {
-    var rest = all
-    while rest != "" bound 1024 {
-      let one = rest[0..Texts.end_of_part(rest, '\n')]
-      rest = rest[length(one) + 1..] else ""
-      ui.option(Texts.last_part(one, '/'), one, one == now)
+// ---- The dialogs
+
+positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  match model.dialog {
+    nothing { }
+    worlds { ui.dialog(.dialog_wide, "Worlds", .close, () { worlds_of(&ui, model) }) }
+    export { ui.dialog(.dialog, "Export", .close, () { ways_out(&ui, model) }) }
+    help { ui.dialog(.dialog, "Help", .close, () { help_of(&ui) }) }
+    bring {
+      name_form(
+        &ui,
+        model,
+        "Open the world of this link?",
+        "It becomes a world of your own. Whoever sent it does not see what you change.",
+        "Open",
+      )
     }
+    create { name_form(&ui, model, "New world", "It begins with a puck on ice that you can push around.", "Create") }
+    copy {
+      name_form(
+        &ui,
+        model,
+        "Make a copy",
+        if is_own(model) then "The copy begins with the files as they are now."
+            else "A sample keeps its files. In a copy of your own you can add, rename and delete them.",
+        "Copy",
+      )
+    }
+    name_world { name_form(&ui, model, "Rename the world", "What you played of it stays.", "Rename") }
+    add_file {
+      name_form(
+        &ui,
+        model,
+        "New file",
+        "A file is a module. Another one takes it in with a line such as: import IceRink",
+        "Create",
+      )
+    }
+    name_file {
+      name_form(
+        &ui,
+        model,
+        title_of("Rename ", model, &stack(Parts.Written(96))),
+        "Every file that uses its module gets the new name too.",
+        "Rename",
+      )
+    }
+    take { name_form(&ui, model, "Import a world", "A ZIP file that you exported, or a single Puck file.", "Import") }
+    delete_world {
+      sure(
+        &ui,
+        model,
+        "Delete this world?",
+        "Its files and what you played of it go. Undo brings them back, until your next step here.",
+        "Delete",
+      )
+    }
+    delete_file { sure(&ui, model, "Delete this file?", "Undo brings it back, until your next step here.", "Delete") }
+    restore {
+      sure(&ui, model, "Reset the sample?", "Your changes to it go. Make a copy first to keep them.", "Reset")
+    }
+  }
+}
+
+positional fn head_of(ui: &Parts.Ui(Class, Event, 3000, 458752), title: [u8], is_busy: bool) {
+  ui.group(.row, () {
+    ui.heading(.headline, 2, title)
+    ui.group(.end, () { ui.press_button(.second, "Close", .close, Parts.Press(is_disabled = is_busy)) })
   })
 }
 
-positional fn question_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
+positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.group(.list, () {
+    head_of(&ui, "Worlds", false)
+    ui.group(.buttons, () {
+      ui.press_button(.first, "New world", .ask(.create), Parts.Press(is_first = true))
+      ui.button(.second, "Import", .ask(.take))
+      ui.group(.narrow, () { ui.button(.second, "Help", .ask(.help)) })
+    })
+    ui.group(.part, () {
+      let title = stack(Texts.Writer(to = stack([u8; 96])))
+      title.write("THIS WORLD: ")
+      title.write(model.panel.world.shown())
+      ui.text(.kicker, title.shortened())
+      ui.paragraph(.quiet, kept_in(model))
+      ui.group(.buttons, () {
+        ui.button(.second, "Make a copy", .ask(.copy))
+        if is_own(model) {
+          ui.button(.second, "Rename", .ask(.name_world))
+          ui.group(.end, () { ui.button(.risky, "Delete", .ask(.delete_world)) })
+        } else if model.is_edited {
+          ui.button(.risky, "Reset the sample", .ask(.restore))
+        }
+      })
+    })
+    if model.own.shown() != "" {
+      ui.group(.part, () {
+        ui.text(.kicker, "YOURS")
+        ui.list(.worlds, () {
+          let r = stack(Texts.Cursor(rest = model.own.shown()))
+          var n: u32 = 0
+          while r.rest != "" bound 1024 { world_row(&ui, model, r.read_part('\n'), .own_world(n)) n += 1 }
+        })
+      })
+    }
+    ui.group(.part, () {
+      ui.text(.kicker, "SAMPLES")
+      ui.list(.worlds, () {
+        let r = stack(Texts.Cursor(rest = model.panel.worlds.shown()))
+        var n: u32 = 0
+        while r.rest != "" bound 1024 { world_row(&ui, model, r.read_part('\n'), .world(n)) n += 1 }
+      })
+    })
+  })
+}
+
+positional fn world_row(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, name: [u8], event: Event) {
+  ui.item(.world_line, 0, () {
+    ui.press_button(.world_row, name, event, Parts.Press(is_chosen = name == model.panel.world.shown()))
+    ui.text(.world_says, said_of(model.about.shown(), name))
+  })
+}
+
+// What stands behind the name in the lines [all].
+positional fn said_of(all: [u8], name: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = all))
+  while r.rest != "" bound 1024 {
+    let line = stack(Texts.Cursor(rest = r.read_part('\n')))
+    if line.consume_prefix(name) and line.consume_prefix("\t") { return line.rest }
+  }
+  return ""
+}
+
+example {
+  said_of("ice\tA puck\nsnow\tA globe\n", "snow") == "A globe"
+      and said_of("icy\tNo", "ice") == ""
+      and said_of("", "ice") == ""
+}
+
+positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  let has_error = error_count(model) > 0
+  let how = Parts.Press(is_disabled = model.is_busy)
+  ui.group(.form, () {
+    head_of(&ui, "Export", model.is_busy)
+    ui.group(.ways, () {
+      ui.press_button(.first, "Copy a link", .link_out, how)
+      ui.paragraph(.quiet, "The link holds your code. Whoever opens it gets a copy to play and to change.")
+    })
+    ui.group(.ways, () {
+      let can = Parts.Press(is_disabled = model.is_busy or has_error)
+      ui.press_button(.second, "Download as a web page", .game_out, can)
+      ui.paragraph(
+        .quiet,
+        if has_error then "Put the error right first."
+            else "A ZIP file with the game alone. Upload it to a web host. It does not run by opening the file.",
+      )
+    })
+    ui.group(.ways, () {
+      ui.press_button(.second, "Download the source files", .sources_out, how)
+      ui.paragraph(.quiet, "A ZIP file to keep. To open it again, here or elsewhere, choose Worlds, then Import.")
+    })
+    news_of(&ui, model, "One moment\u{2026}")
+  })
+}
+
+// The keys that nobody finds by looking, and where the language is told.
+const keys: [[[u8]; 2]] = [
+  ["F1", "All editor commands"],
+  ["F2", "Rename a symbol in all files"],
+  ["Ctrl+Space", "Complete the word"],
+  ["Ctrl+P", "Go to a file"],
+  ["Ctrl+F", "Find, and Ctrl+H to replace"],
+  ["F8", "Go to the next problem"],
+  ["F6", "Pause or resume. From the game it also leads back to the code"],
+]
+
+positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
+  ui.group(.form, () {
+    head_of(&ui, "Help", false)
+    ui.paragraph(.quiet, "Changes go into the game as you type, and it keeps its state. Press Restart to start over.")
+    ui.group(.ways, () {
+      for n in 0..length(keys) {
+        ui.group(.row, () {
+          ui.text(.key, keys[n][0])
+          ui.text(.half, keys[n][1])
+        })
+      }
+    })
+    ui.group(.row, () {
+      ui.link(.link, "How to make a world", SiteLooks.guide, false)
+      ui.link(.link, "Language reference", SiteLooks.language, false)
+    })
+  })
+}
+
+positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8] {
+  let text = stack(Texts.Writer(to = stack([u8; 96])))
+  text.write(front)
+  text.write(Texts.last_part(model.panel.file.shown(), '/'))
+  to.set(text.shortened())
+  return to.shown()
+}
+
+positional fn news_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, busy: [u8]) {
+  if model.is_busy {
+    ui.status(.quiet, busy)
+  } else if model.failed.shown() != "" {
+    ui.status(.wrong, model.failed.shown())
+  }
+}
+
+positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, title: [u8], says: [u8], yes: [u8]) {
+  ui.dialog(.dialog, title, .close, () {
+    ui.form(.form, "", .send, () {
+      ui.heading(.headline, 2, title)
+      ui.paragraph(.quiet, says)
+      if model.dialog == .take { ui.file(none, none, "source", "The file", ".zip, .puck") }
+      let how = Parts.Field(
+        value = model.name.shown(),
+        entry = .code,
+        name = "name",
+        hint = "ice_rink",
+        label = "Name",
+        is_first = true,
+      )
+      ui.label(.label, () {
+        ui.text(none, "Name")
+        ui.field(.field, .name, how)
+      })
+      if let wrong = model.wrong { ui.status(.wrong, SiteNames.told(wrong)) }
+      news_of(&ui, model, "One moment\u{2026}")
+      ui.group(.buttons, () {
+        ui.press_send(.first, yes, Parts.Press(is_disabled = model.is_busy or model.wrong != none))
+        ui.button(.second, "Cancel", .close)
+        if model.dialog == .name_file and has(model.panel.files.shown(), "\n") {
+          ui.group(.end, () { ui.button(.risky, "Delete", .ask(.delete_file)) })
+        }
+      })
+    })
+  })
+}
+
+positional fn sure(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, title: [u8], says: [u8], yes: [u8]) {
+  ui.dialog(.dialog, title, .close, () {
+    ui.form(.form, "", .send, () {
+      ui.heading(.headline, 2, title)
+      ui.paragraph(.quiet, says)
+      news_of(&ui, model, "One moment\u{2026}")
+      ui.group(.buttons, () {
+        ui.press_send(.risky, yes, Parts.Press(is_disabled = model.is_busy))
+        // Enter presses the one that changes nothing.
+        ui.press_button(.second, "Cancel", .close, Parts.Press(is_first = true))
+      })
+    })
+  })
+}
+
+// What a world takes before it begins.
+positional fn question_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
   let has_no = own.no.shown() != ""
   // Escape says nothing, so whoever is asked has to answer.
-  ui.dialog(.question, "Before the world begins", .panel(.nothing), () {
+  ui.dialog(.dialog, "Before the world begins", .panel(.nothing), () {
     ui.form(.form, "", .panel(.answer), () {
       ui.paragraph(none, own.question.shown())
       for n in 0..own.field_count {
@@ -350,7 +1584,7 @@ positional fn question_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.
           ui.field(.half, .panel(.words(n)), words)
         })
       }
-      ui.group(.row, () {
+      ui.group(.buttons, () {
         ui.press_send(.first, own.yes.shown(), Parts.Press(is_first = not has_no))
         // Enter presses the one that changes nothing.
         if has_no { ui.press_button(.second, own.no.shown(), .panel(.refuse), Parts.Press(is_first = true)) }

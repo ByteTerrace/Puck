@@ -29,17 +29,6 @@ struct Work {
   more: Lists.List([u8])           // The options that go to each call of the compiler.
 }
 
-// What the program of the sign-in is linked of.
-const session_parts: [[u8]] = [
-  "src/site/site_lines.puck",
-  "src/site/site_onboarding.puck",
-  "src/site/site_session.puck",
-  "src/azure",
-  "src/net/web",
-  "src/host/gates.puck",
-  "src/host/faults.puck",
-  "src/host/web/os.puck",
-]
 const most_file: u64 = 1 << 28
 const most_ms: u32 = 30 * 60 * 1000
 
@@ -110,12 +99,18 @@ positional fn makes(w: &Work) -> bool {
   w.tool = room.joined([w.made, "/interfaces", Environment.program_end()])
   let here: [u8] = if Environment.is_windows() then "windows" else "linux"
   let worlds = room.joined([w.made, "/page"])
+  let panel = "src/host/web/panel/panel.puck"
   return compiles(&w, ["link", "tools/interfaces/interfaces.puck", "--platform", here, "--out-file", w.tool])
       and compiles(&w, ["page", "--out", worlds])
       and has_the_cards(&w, worlds)
       and copies_page(&w, worlds)
       and draws(&w, "site_home", [])
-      and draws(&w, "site_workshop", ["--with", "src/host/web/panel/panel.puck"])
+      and draws(
+        &w,
+        "site_workshop",
+        ["--with", panel, "--with", "src/site/site_names.puck", "--with", "src/site/site_problems.puck"],
+      )
+      and draws(&w, "site_game", ["--with", panel])
       and draws(&w, "site_account", ["--with", "src/site/site_lines.puck", "--tag", "puck-account"])
       and copies_from(&w, room.joined([w.made, "/site_home"]), ["index.html", "site_home.css"])
       and copies(&w, room.joined([w.made, "/site_workshop/index.html"]), "workshop.html")
@@ -124,16 +119,50 @@ positional fn makes(w: &Work) -> bool {
         room.joined([w.made, "/site_workshop"]),
         ["site_workshop.css", "site_workshop.js", "site_workshop.wasm"],
       )
+      and copies(&w, room.joined([w.made, "/site_game/index.html"]), "play.html")
+      and copies_from(&w, room.joined([w.made, "/site_game"]), ["site_game.css", "site_game.js", "site_game.wasm"])
+      and copies(&w, "src/site/starter/starter.puck", "starter.puck")
       and copies_from(
         &w,
         room.joined([w.made, "/site_account"]),
         ["site_account.css", "site_account.js", "site_account.wasm"],
       )
-      and links_session(&w)
-      and copies_from(&w, w.made, ["site_session.wasm"])
+      and links(&w, "site_session", [
+          "src/site/site_lines.puck",
+          "src/site/site_onboarding.puck",
+          "src/site/site_session.puck",
+          "src/azure",
+          "src/net/web",
+          "src/host/gates.puck",
+          "src/host/faults.puck",
+          "src/host/web/os.puck",
+        ])
+      and links(&w, "site_files", [
+          "src/site/site_files.puck",
+          "src/site/site_home.puck",
+          "src/site/site_looks.puck",
+          "src/site/site_names.puck",
+          "src/site/site_zips.puck",
+        ])
       and copies_from(&w, "src/net/web", ["net.js"])
-      and copies_from(&w, "src/site", ["account.js", "workshop.js", "panel.js"])
+      and copies_from(&w, "src/site", ["account.js", "workshop.js", "panel.js", "studio.js"])
       and copies_all(&w, "src/site/pictures", "", [])
+      and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
+      and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
+      and has_base(&w, ["site_home.css", "site_workshop.css"])
+}
+
+// Puts the rules of the fonts before the sheets [names] of the website. An interface names its fonts and has no files
+// of its own.
+positional fn has_base(w: &Work, names: [[u8]]) -> bool {
+  let room = &w.p.room
+  let base = FileSystem.read("src/site/base.css", most_file, &room, &w.why) else { return false }
+  for name in names {
+    let path = room.joined([w.out, "/", name])
+    let sheet = FileSystem.read(path, most_file, &room, &w.why) else { return false }
+    if not FileSystem.write(path, room.joined([base, sheet]), .stored, FileSystem.How(), &w.why) { return false }
+  }
+  return true
 }
 
 // ---- The programs
@@ -165,15 +194,15 @@ positional fn draws(w: &Work, name: [u8], more: [[u8]]) -> bool {
   return runs(&w, w.tool, all.used())
 }
 
-positional fn links_session(w: &Work) -> bool {
+// Links the program [name] of a page of [parts].
+positional fn links(w: &Work, name: [u8], parts: [[u8]]) -> bool {
   let room = &w.p.room
+  let file = room.joined([name, ".wasm"])
   let all = stack(Lists.List([u8]))
   room.push(&all, "link")
-  for part in session_parts { room.push(&all, part) }
-  for word in stack(["--platform", "web", "--out-file", room.joined([w.made, "/site_session.wasm"])]) {
-    room.push(&all, word)
-  }
-  return compiles(&w, all.used())
+  for part in parts { room.push(&all, part) }
+  for word in stack(["--platform", "web", "--out-file", room.joined([w.made, "/", file])]) { room.push(&all, word) }
+  return compiles(&w, all.used()) and copies_from(&w, w.made, [file])
 }
 
 // Runs a program and shows what it says only if it fails.

@@ -1,0 +1,279 @@
+/// What the workshop does with files, as a program that `studio.js` starts over the files of one turn:
+///
+/// | Words | What it does |
+/// |---|---|
+/// | `new <name>` | Writes the folder `/worlds/<name>` of a new world from `/starter.puck`. |
+/// | `copy <from> <to>` | Copies the sources of the world `<from>` into a folder of its own. |
+/// | `file <path>` | Writes a new source with its module. |
+/// | `module <path>` | Says the name of the module in that source. |
+/// | `game <name> <store>` | Puts the store under `/store` into `/pack`, as `puckc page` has the worlds of a page. |
+/// | `pack` | Makes `/packed.zip` of everything under `/pack`. |
+/// | `unpack <name>` | Takes the sources out of `/given.zip` into the folder of a new world. |
+/// | `single <name>` | Takes `/given.puck` in as such a folder. |
+/// | `tell <world> …` | Says for each world a line with its name, a tab and the first sentence of its source. |
+module SiteFiles takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, SiteFiles, Startup, Streams
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import SiteHome
+import SiteNames
+import SiteZips
+import SystemErrors
+import Texts
+
+struct Work { p: Program.Program why: SystemErrors.Failure }
+
+const most_file: u64 = 1 << 28
+const most_source: u64 = 1 << 20
+// What the editor can open.
+const most_edited: u64 = 1 << 19
+const most_unpacked: u64 = 1 << 24
+
+entry(start: ptr) -> u32 {
+  let w = stack(Work)
+  if unsafe { not w.p.open(start, &w.why) } { return w.p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
+  let what = words.used()
+  let a = what[1].text else ""
+  let b = what[2].text else ""
+  let first = what[0].text else ""
+  let is_done = if first == "new" then begins(&w, a)
+      else if first == "copy" then copies(&w, a, b)
+      else if first == "file" then writes_file(&w, a)
+      else if first == "module" then says_module(&w, a)
+      else if first == "game" then puts_game(&w, a, b)
+      else if first == "pack" then packs(&w)
+      else if first == "unpack" then unpacks(&w, a)
+      else if first == "single" then takes_one(&w, a)
+      else if first == "tell" then tells(&w, what)
+      else false
+  if is_done and not w.p.room.short { return w.p.end(0) }
+  if w.why.path != "" {
+    for part in stack([w.why.path, ": ", w.p.reason(&w.why), "\n"]) { Console.write_error(part) }
+  }
+  return w.p.end(1)
+}
+
+positional fn writes(w: &Work, path: [u8], bytes: [u8]) -> bool {
+  return FileSystem.write(path, bytes, .visible, FileSystem.How(), &w.why)
+}
+
+positional fn writes_source(w: &Work, folder: [u8], name: [u8], bytes: [u8]) -> bool {
+  let to = w.p.room.joined(["/worlds/", folder])
+  return FileSystem.create_folders(to, .visible, &w.why) and writes(&w, w.p.room.joined([to, "/", name]), bytes)
+}
+
+// The starter has `Starter` for its module and `starter` for its world.
+positional fn begins(w: &Work, name: [u8]) -> bool {
+  let text = FileSystem.read("/starter.puck", most_source, &w.p.room, &w.why) else { return false }
+  let module_name = stack(Texts.Writer(to = stack([u8; 64])))
+  SiteNames.write_module(&module_name, name)
+  let one = stack(Texts.Writer(to = w.p.room.zeros(length(text) + 4096)))
+  one.write_replaced(text = text, part = "Starter", with = module_name.shortened())
+  let two = stack(Texts.Writer(to = w.p.room.zeros(length(text) + 4096)))
+  two.write_replaced(text = one.shortened(), part = "starter", with = name)
+  return writes_source(&w, name, w.p.room.joined([name, ".puck"]), two.shortened())
+}
+
+positional fn copies(w: &Work, from: [u8], to: [u8]) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(w.p.room.joined(["/worlds/", from]), &w.p.room, &all, &w.why) { return false }
+  for one in all.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    let bytes = FileSystem.read(one.path, most_source, &w.p.room, &w.why) else { return false }
+    if not writes_source(&w, to, Texts.last_part(one.path, '/'), bytes) { return false }
+  }
+  return true
+}
+
+positional fn writes_file(w: &Work, path: [u8]) -> bool {
+  let text = stack(Texts.Writer(to = stack([u8; 512])))
+  let name = stack(Texts.Writer(to = stack([u8; 64])))
+  SiteNames.write_module(&name, SiteNames.file_name(path))
+  for part in stack([
+    "/// What this module is for. Another file takes it in with `import ",
+    name.shortened(),
+    "`, and then uses `",
+    name.shortened(),
+    ".half`.\nmodule ",
+    name.shortened(),
+    "\n\nexport const half: fixed64 = 0.5\n"
+  ]) {
+    text.write(part)
+  }
+  return writes(&w, path, text.shortened())
+}
+
+positional fn says_module(w: &Work, path: [u8]) -> bool {
+  let text = FileSystem.read(path, most_source, &w.p.room, &w.why) else { return false }
+  return Console.write(module_in(text))
+}
+
+// The name behind `module` at the beginning of a line.
+positional fn module_in(text: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = r.read_line()))
+    if not line.consume_prefix("module ") { continue }
+    let name = Texts.trimmed(line.rest)
+    var count: u64 = 0
+    while count < length(name) and Texts.is_name_byte(c = name[count]) bound greatest(u32) { count += 1 }
+    return name[0..count]
+  }
+  return ""
+}
+
+example {
+  module_in("/// module no\nmodule Ice\nimport Snow\n") == "Ice"
+  module_in("module  Ice takes Snow\n") == "Ice" and module_in("modules\n") == ""
+}
+
+// ---- What goes out and comes in
+
+// A bundle has for each file a line with its path and its size, and then its bytes (`spec/web.md` §1).
+positional fn puts_game(w: &Work, name: [u8], store: [u8]) -> bool {
+  let room = &w.p.room
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all("/store", &room, &all, &w.why) { return false }
+  let to = stack(Lists.List(u8))
+  for one in all.used() {
+    if one.kind != .file { continue }
+    let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
+    let path = one.path[length("/store")..] else { continue }
+    for part in stack(["/out/run/", store, path, " ", room.decimal(length(bytes)), "\n", bytes]) {
+      room.push_all(&to, part)
+    }
+  }
+  return FileSystem.create_folders("/pack/play", .visible, &w.why)
+      and writes(&w, room.joined(["/pack/play/", name]), to.used())
+      and writes(&w, "/pack/plays", room.joined([name, " ", store, " ", name, "\n"]))
+}
+
+positional fn packs(w: &Work) -> bool {
+  let room = &w.p.room
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all("/pack", &room, &all, &w.why) { return false }
+  let z = stack(SiteZips.Making)
+  for one in all.used() {
+    if one.kind != .file { continue }
+    let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
+    SiteZips.add(
+      z = &z,
+      room = &room,
+      name = one.path[length("/pack/")..] else one.path,
+      bytes = bytes,
+      is_packed = not Texts.ends_with(text = one.path, end = ".png"),
+    )
+  }
+  return writes(&w, "/packed.zip", SiteZips.end(z = &z, room = &room))
+}
+
+positional fn unpacks(w: &Work, name: [u8]) -> bool {
+  let zip = FileSystem.read("/given.zip", most_file, &w.p.room, &w.why) else { return false }
+  let count = stack([0u32])
+  let bad = stack(Texts.Writer(to = stack([u8; 300])))
+  let seen = stack(Lists.List([u8]))
+  let is_read = SiteZips.read(zip = zip, room = &w.p.room, most = most_unpacked, each = (path, bytes) {
+    // The folders in the file do not count: a world has one folder.
+    let file = Texts.last_part(path, '/')
+    if Texts.ends_with(text = file, end = ".puck") {
+      let is_double = any(for other in seen.used() where other == file)
+      w.p.room.push(&seen, file)
+      if bad.used > 0 {
+      } else if is_double {
+        bad.write("It has two files of the name ")
+        bad.write(file)
+      } else if SiteNames.wrong_in(SiteNames.file_name(file)) != none {
+        bad.write("The name of this file needs small letters, digits and _: ")
+        bad.write(file)
+      } else if length(bytes) > most_edited {
+        count[0] = count[0] | 2
+      } else if writes_source(&w, name, file, bytes) {
+        count[0] = count[0] | 1
+      }
+    }
+  })
+  if not is_read { Console.write_error("This is not a whole ZIP file.\n") return false }
+  if count[0] & 2 != 0 { return says_long() }
+  if bad.used > 0 { Console.write_error(bad.shortened()) return false }
+  if count[0] == 0 { Console.write_error("There is no Puck source in this file.\n") return false }
+  return true
+}
+
+fn says_long() -> bool {
+  Console.write_error("A source in it has more than 512 KiB, which the editor does not open.\n")
+  return false
+}
+
+positional fn takes_one(w: &Work, name: [u8]) -> bool {
+  let text = FileSystem.read("/given.puck", most_file, &w.p.room, &w.why) else { return false }
+  if length(text) > most_edited { return says_long() }
+  return writes_source(&w, name, w.p.room.joined([name, ".puck"]), text)
+}
+
+// ---- What a world is
+
+positional fn tells(w: &Work, words: [Environment.Argument]) -> bool {
+  let room = &w.p.room
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all("/worlds", &room, &all, &w.why) { return false }
+  let to = stack(Lists.List(u8))
+  for one in all.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    let text = FileSystem.read(one.path, most_source, &room, &w.why) else { return false }
+    for n in 1..length(words) {
+      let name = words[n].text
+      if not has_world(text, name) { continue }
+      let said = stack(Texts.Writer(to = stack([u8; 160])))
+      // The first page says it better of the worlds that it has.
+      if name == SiteHome.first.name { said.write(SiteHome.first.says) }
+      for k in 0..length(SiteHome.cards) { if SiteHome.cards[k].name == name { said.write(SiteHome.cards[k].says) } }
+      if said.used == 0 { write_sentence(&said, text) }
+      for part in stack([name, "\t", short_of(said.shortened()), "\n"]) { room.push_all(&to, part) }
+    }
+  }
+  return Console.write(to.used())
+}
+
+// Whether the source begins the world [name]: `world name {` at the beginning of a line.
+positional fn has_world(text: [u8], name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = r.read_line()))
+    if line.consume_prefix("world ") and line.consume_prefix(name) and line.consume_prefix(" ") { return true }
+  }
+  return false
+}
+
+// As much of a sentence as a line or two of the list have room for, up to a comma or a colon.
+positional fn short_of(text: [u8]) -> [u8] {
+  if length(text) <= 130 { return text }
+  var end: u64 = 130
+  while end > 30 and text[end] != ',' and text[end] != ':' bound 130 { end -= 1 }
+  return if end > 30 then text[0..end] else text
+}
+
+// The first sentence of the comment at the beginning of the source.
+positional fn write_sentence(to: &Texts.Writer, text: [u8]) {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound 64 {
+    let line = stack(Texts.Cursor(rest = Texts.trimmed(r.read_line())))
+    if not line.consume_prefix("///") and not line.consume_prefix("//") { return }
+    let words = Texts.trimmed(line.rest)
+    if words == "" { return }
+    if to.used > 0 { to.write(" ") }
+    if let end = Texts.find(text = words, part = ". ") { to.write(words[0..end]) return }
+    if Texts.without_end(text = words, end = ".") != none { to.write(words[0..length(words) - 1]) return }
+    to.write(words)
+  }
+}
+
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 64])))
+  write_sentence(&to, "/// A puck on\n/// ice. Push it.\nmodule Ice\n")
+  to.shortened() == "A puck on ice"
+  has_world("module Ice\nworld ice {\n", "ice") and not has_world("world icy {\n", "ice") and not has_world("", "ice")
+}

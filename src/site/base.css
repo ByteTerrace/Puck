@@ -1,0 +1,28 @@
+/* What stands before the sheet of each page: an interface names its fonts and has no files of its own. */
+@font-face {
+  font-family: "Lora";
+  font-weight: 400;
+  font-display: swap;
+  src: url("lora-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Lora";
+  font-weight: 600;
+  font-display: swap;
+  src: url("lora-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("jetbrains-mono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 500;
+  font-display: swap;
+  src: url("jetbrains-mono-500.woff2") format("woff2");
+}
+* { scrollbar-width: thin; }
+/* Who has the keys. */
+canvas:focus { outline: 2px solid var(--good); outline-offset: -2px; }

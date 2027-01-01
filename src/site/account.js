@@ -5,6 +5,11 @@ import { Files, Program } from './system.js';
 import { net } from './net.js';
 import './site_account.js';
 
+// The first page says before anybody presses something that a browser cannot run a world.
+const cannot = document.getElementById('cannot');
+const lacks = [['WebGPU', 'gpu' in navigator], ['JavaScript Promise Integration', 'Suspending' in WebAssembly]].filter(([, has]) => !has);
+if (cannot && lacks.length) cannot.textContent = `This browser cannot play worlds yet: it has no ${lacks.map(([name]) => name).join(' and no ')}.`;
+
 const element = document.createElement('puck-account');
 document.getElementById('account').append(element);
 
