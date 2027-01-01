@@ -224,6 +224,19 @@ const reached_slots: u32 = 1 << reached_bits
 
 const large_call: u32 = 64
 
+/// What one argument contributes to a lookup, before following the path in the sentence. Only during the read or source
+/// pass of one call, while the values, their times and their sharing stay the same.
+export struct Watched {
+  at: u32 = nowhere
+  nth: u32 = nowhere
+  value: u32 = nowhere
+  form: Types.Form = .none
+  places: u32 = empty
+  time: u32 = any_time
+  share: u32 = empty
+  no_share: u32 = empty
+}
+
 /// What is known of one function.
 export struct Lifetimes {
   body: Core.Body
@@ -302,6 +315,7 @@ export struct Lifetimes {
   when: u64 = 0           /// When what the function gives was looked up, or 0 if it ran no block ([Summaries.at_call]).
   when_quiet: u64 = 0     // The same of where it came back without having run one.
   news: u32 = empty       // What was looked up behind a block and read ([doubt_news]).
+  watched: Watched = Watched()
   watches: bool = false   // Whether somebody asks at what time that is looked up which [meant] or [loaded] find,
   time: u32 = any_time    // and what is known of that so far.
   also: u32 = empty       // What [meant] finds in place of a view beside what lies there now,
@@ -4085,23 +4099,51 @@ positional fn meant(
     return if l.answer < several then value_at(&l, &types, l.answer, more) else l.given
   }
   let nth = Summaries.param(of)
-  let v = argument(&l, &types, &m, f, step, nth)
-  if v == nowhere { return empty }
-  if l.watches {
-    l.time = one_time(l.time, time_of(&l, &types, v))
-    let known = l.shared[whole_of(&l, v)] else empty
-    l.share = both(&l, l.share, known)
-    l.no_share = both(&l, l.no_share, SetPools.without(&l.sets, bases_of(&l, leads(&l, &types, v)), known))
+  var v = nowhere
+  var form = Types.Form.none
+  let had = l.watched
+  let reused = l.watches and had.at == at and had.nth == nth
+  if reused {
+    v = had.value
+    form = had.form
+    l.time = one_time(l.time, had.time)
+    l.share = both(&l, l.share, had.share)
+    l.no_share = both(&l, l.no_share, had.no_share)
+  } else {
+    v = argument(&l, &types, &m, f, step, nth)
+    if v == nowhere { return empty }
+    let param = m.params.get((i64(f.params.at) + nth)) else Modules.Param()
+    form = types.row(param.type).is.form
+    if l.watches {
+      let time = time_of(&l, &types, v)
+      l.time = one_time(l.time, time)
+      let known = l.shared[whole_of(&l, v)] else empty
+      l.share = both(&l, l.share, known)
+      let places = leads(&l, &types, v)
+      let other = SetPools.without(&l.sets, bases_of(&l, places), known)
+      l.no_share = both(&l, l.no_share, other)
+      // An atom or a value made from other values can refine a place and change what was spared.
+      if had.at != nowhere and had.at == at and value_of(&l, v).is != .atom and l.body.maker(v).op != .make {
+        l.watched = Watched(
+          at = at,
+          nth = nth,
+          value = v,
+          form = form,
+          places = places,
+          time = time,
+          share = known,
+          no_share = other,
+        )
+      }
+    }
   }
-  let param = m.params.get((i64(f.params.at) + nth)) else Modules.Param()
-  let form = types.row(param.type).is.form
   let way = numbered(&l, &types, &m, f, step, of.outer)
   let is_shown = of.rest & Summaries.shown != 0
   let is_deep = of.rest & Summaries.deep != 0
   let inner = numbered(&l, &types, &m, f, step, u128(Summaries.inner(of)))
   var made = empty
   if form == .view or form == .reference {
-    made = leads(&l, &types, v)
+    made = if reused then had.places else leads(&l, &types, v)
     let is_last = is_shown and not is_deep and inner == 0
     made = behind(&l, made, way, form != .view)
     if not is_shown { return made }
@@ -4129,6 +4171,65 @@ positional fn meant(
     on = 0
   }
   return contents(&l, &types, behind(&l, behind(&l, made, on, false), more, true))
+}
+
+example {
+  let l = stack(Lifetimes)
+  let types = stack(Types.Table)
+  let m = stack(Modules.Module)
+  let f = stack(Modules.Function)
+  let step = stack(Core.Step)
+  let view = Types.Row(is = Types.Type(form = .reference), traits = .addressed)
+  let block = Types.Row(is = Types.Type(form = .behaviour))
+  types.rows = Lists.List(memory = stack([block, view]), count = 2)
+  m.params = Lists.List(memory = stack([Modules.Param(), Modules.Param(type = 1), Modules.Param(type = 1)]), count = 3)
+  f.params.count = 3
+  step.operands.count = 2
+  l.body.operands = stack([0u32, 1])
+  let value = Core.Value(is = .param, type = 1)
+  l.body.values = stack([value, value])
+  l.g.all = Lists.List(
+    memory = stack([Abodes.Abode(), Abodes.Abode(kind = .found, base = 1), Abodes.Abode(kind = .found, base = 2)]),
+    count = 3,
+  )
+  let a = SetPools.one(1)
+  let b = SetPools.one(2)
+  l.reach = stack([a, b])
+  l.shared = stack([a, empty])
+  l.times = stack([a, b])
+  let first = Summaries.Entry(rest = 1)
+  l.watched = Watched(at = 3)
+  look(&l, any_time, empty)
+  meant(&l, &types, &m, f, 3, step, first, 0) == a
+  looked(&l) == a
+  l.watched.nth == 1
+  look(&l, b, empty)
+  meant(&l, &types, &m, f, 3, step, first, 0) == a
+  looked(&l) == empty
+  shared_now(&l) == a
+  // The argument still names the same place when a write changes what it shows.
+  l.maps.all = Lists.List(memory = stack([u32; 8 * SharedMaps.fan]))
+  l.g.shapes = Lists.List(memory = stack([Grounds.Shape; 1]), count = 1)
+  l.g.todo = Lists.List(memory = stack([u32; 1]))
+  l.desk = Lists.List(memory = stack([u32; 1]))
+  let shown = Summaries.Entry(rest = 1 | Summaries.shown)
+  hold(&l, &l.now, 1, b, true)
+  look(&l, any_time, empty)
+  meant(&l, &types, &m, f, 3, step, shown, 0) == b
+  let _ = looked(&l)
+  hold(&l, &l.now, 1, empty, true)
+  look(&l, any_time, empty)
+  meant(&l, &types, &m, f, 3, step, shown, 0) == empty
+  let _ = looked(&l)
+  look(&l, any_time, empty)
+  meant(&l, &types, &m, f, 3, step, Summaries.Entry(rest = 2), 0) == b
+  looked(&l) == b
+  l.no_share == b
+  look(&l, any_time, b)
+  meant(&l, &types, &m, f, 3, step, Summaries.Entry(rest = 2), 0) == b
+  looked(&l) == b
+  shared_now(&l) == empty
+  meant(&l, &types, &m, f, 3, step, Summaries.Entry(), 0) == empty
 }
 
 // The step that gave the mark that the value [v] is, if a call of this function did, or [nowhere].
@@ -4515,6 +4616,7 @@ positional fn puts(
   if not with_result { was = at_call }
   // What is put is what lay there before the call; so all of that is found first. The way behind a value of an open
   // type is not known to the callee, so such a value is looked up once more for each member, as it was then.
+  l.watched = Watched(at = at)
   for k in 0..count {
     let one = Summaries.said(all, k)
     if not is_put(one, which, side) or Summaries.is_empty(one) or is_answered(step, all, one, which, side) { continue }
@@ -4527,12 +4629,14 @@ positional fn puts(
     note(&l, times + k, if is_given_by_block(one.by) then empty else its_time)
     if is_given(one, true) {
       time = one_time(time, its_time)
-      shared = both(&l, shared, shared_now(&l))
-      no_share = both(&l, no_share, SetPools.without(&l.sets, bases_of(&l, its), shared_now(&l)))
+      let found = shared_now(&l)
+      shared = both(&l, shared, found)
+      no_share = both(&l, no_share, SetPools.without(&l.sets, bases_of(&l, its), found))
     }
     if one.by.rest & Summaries.outside == 0 and not Summaries.is_kept(one) { see(&l, its) }
     note(&l, what + k, its)
   }
+  l.watched = Watched()
   let gives = with_result and step.count > 0 and Summaries.leads(&types, value_of(&l, step.value).type)
   let type = value_of(&l, step.value).type
   if gives {
@@ -5197,6 +5301,7 @@ positional fn calls(
   var has_growth = false
   var has_sides = false
   var splits = false
+  l.watched = Watched(at = at)
   for k in 0..count {
     let one = Summaries.said(all, k)
     let verb = Summaries.verb(one.what)
@@ -5227,6 +5332,7 @@ positional fn calls(
       note_read(&l, there, since(&l, time), shared_now(&l))
     }
   }
+  l.watched = Watched()
   // What lies in the places that it writes only behind the last run of a block is what was there before the call.
   let while_run = if meanwhile != nowhere then meanwhile else frame(&l, count)
   if has_later {
