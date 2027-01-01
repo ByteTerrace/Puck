@@ -104,6 +104,9 @@ export struct Event {
   at: u32 = 0  /// The step at which it happens.
   way: u32 = 0  /// In what a function says, on which of its ways out it happened.
   since: u32 = 0  /// A bit for each of its blocks ahead of whose every run it happened.
+  /// Of a block that is freed as it grows: the slot of the source that it grows in. Where that source keeps the old
+  /// place of a block that moves, the block is not freed.
+  keeper: u32 = nowhere
 }
 
 // The version [version], which was handed in, is used behind the event [event].
@@ -606,6 +609,53 @@ positional fn free(w: &Walk, gone: u32) -> u32? {
   w.end(gone)
   if not w.came_in(gone) { return none }
   return w.happened(Event(does = .frees, block = w.whole_of(gone), choice = w.under, value = w.under_value))
+}
+
+// As [free], for a block that moved as it grew in the source at the slot [keeper].
+positional fn free_unless(w: &Walk, gone: u32, keeper: u32) -> u32? {
+  w.end(gone)
+  if not w.came_in(gone) { return none }
+  return w.happened(Event(
+    does = .frees,
+    block = w.whole_of(gone),
+    choice = w.under,
+    value = w.under_value,
+    keeper = keeper,
+  ))
+}
+
+// Whether the struct that gives memory at the slot [holder] keeps the old place of a block that moves as it grows:
+// an arena does, and a source whose struct says so.
+positional fn keeps_at(t: &Types.Table, w: &Walk, holder: u32) -> bool {
+  let lies = w.contents.get(i64(sat(holder - first_inside))) else { return false }
+  let home = w.is(lies.version)
+  var of: u32 = 0
+  if home.sort == .frame {
+    of = Givers.within(&t, w.body.value(w.body.step(home.a).value).type)
+  } else {
+    of = kind_of(&t, &w, lies.version)
+  }
+  var slot = lies.slot
+  for _ in 0..Types.most_deep {
+    let row = t.row(of)
+    if row.is.form != .record or is_row(slot) { return false }
+    if let known = Meanings.kind(t.run(row.is.home), t.run(row.is.name)) { return known.before == .kept }
+    let firsts = t.firsts(of)
+    let parts = t.parts(row.is.parts)
+    var went = false
+    for k in 0..length(parts) {
+      let first = firsts[k] else 0
+      let end = firsts[k + 1] else row.atom_count
+      if parts[k].type == 0 or slot < first or slot >= end { continue }
+      if Givers.is_source(&t, parts[k].type) { return slot == first and Givers.says(&t, t.place(of, false), sat(u32(k) + 1)) == .keeps }
+      of = parts[k].type
+      slot = slot - first
+      went = true
+      break
+    }
+    if not went { return false }
+  }
+  return false
 }
 
 // ---- Types
@@ -1957,10 +2007,23 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     w.under = how.choice
     w.under_value = how.value
     if one.does == .frees {
+      // Where the source that the block grew in keeps old places, it is still there.
+      var keeper = nowhere
+      var kept = false
+      if one.keeper != nowhere {
+        let lies = said.contents[sat(one.keeper - first_inside)] else Content(version = 0, slot = 0)
+        for j in (starts[lies.version] else 0)..(stops[lies.version] else 0) {
+          let up = before.get(j) else { break }
+          if up.version == 0 or up.over { continue }
+          keeper = giver(&t, &w, w.inside(up.version, lies.slot))
+          if keeps_at(&t, &w, keeper) { kept = true }
+        }
+      }
+      if kept { continue }
       for j in (starts[one.block] else 0)..(stops[one.block] else 0) {
         let gone = before.get(j) else { break }
         if gone.version == 0 or gone.over { continue }
-        let mine: u32? = w.free(gone.version)
+        let mine: u32? = w.free_unless(gone.version, keeper)
         for need in said.needs {
           if need.event != i and need.event != nowhere { continue }
           for n in (starts[need.version] else 0)..(stops[need.version] else 0) {
@@ -2703,14 +2766,17 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         let prior = stack(Lists.List(Fact))
         show(&t, &w, w.body.read(step, 2), 0, &prior)
         // A block that grows in a holder that keeps old places can still be read where it was.
-        let stays = keeps_old(&t, &w, first) and grows(&t, &w, at, second, w.body.read(step, 3))
+        let grown = grows(&t, &w, at, second, w.body.read(step, 3))
+        let stays = grown and keeps_old(&t, &w, first)
+        // Of a source that was handed in, the caller knows whether it keeps.
+        let keeper = if grown and w.body.maker(first).op != .member then (from.get(0) else nowhere) else nowhere
         w.under = given
         w.under_value = true
         for f in prior.used() {
           if f.version == 0 { continue }
           touch(&t, &w, at, f)
           if stays { continue }
-          let _ = w.free(f.version)
+          let _ = w.free_unless(f.version, keeper)
         }
         w.under = 0
       }
@@ -3682,6 +3748,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   for one in events.used() {
     if one.does == .leaves { continue }
     if one.holder != nowhere { slots[sat(one.holder - first_inside)] = true else { continue } }
+    if one.keeper != nowhere { slots[sat(one.keeper - first_inside)] = true else { continue } }
     if one.block != nowhere { keep[one.block] = true else { continue } }
     if one.mark != nowhere { keep[one.mark] = true else { continue } }
   }
@@ -3767,6 +3834,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     var one = events.get(k) else { break }
     if one.does != .leaves {
       if one.holder != nowhere { one.holder = sat(first_inside + (to_slot[sat(one.holder - first_inside)] else 0)) }
+      if one.keeper != nowhere { one.keeper = sat(first_inside + (to_slot[sat(one.keeper - first_inside)] else 0)) }
       if one.block != nowhere { one.block = to_version[one.block] else 0 }
       if one.mark != nowhere { one.mark = to_version[one.mark] else 0 }
     }
