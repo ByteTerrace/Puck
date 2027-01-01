@@ -189,6 +189,7 @@ export struct Maker {
   universal: bool  // A world needs all forms. Nodes and standalone modules need their requested target.
   rooted: Lists.List(Rooted)     // What the digest of the world begins with,
   called: Lists.List(Called)     // and what the code of that reaches, which the digest may not leave out.
+  crew: Crews.Crew               // Whom [declarations] lets go on while it makes the code of a world.
   blocks: u64                    // How many blocks the running plan has.
   kept_calls: u32                /// The calls of all modules that stay since `Swaps` came to a limit.
   untaken: [u8]                  /// The functions that the passes could not finish ([Polishing.Polish.untaken]).
@@ -506,6 +507,7 @@ positional fn unread(w: &Maker, name: [u8]) -> [u8] {
 /// Reads all that was added and holds each world and node of an asked file against its modules, without making any plan
 /// or code. Returns `false`, with what is wrong in the messages of [Maker.program], if something does not hold.
 export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
+  w.crew = Crews.alone_of(crew)
   let by = &system(&w)[0]
   // The modules of a world need not be asked for, and no other module has to name them.
   for own in 0..w.homes.count {
@@ -675,6 +677,7 @@ positional fn run_by(w: &Maker, k: u32, barred: [bool]) -> Barred? {
     w.room.mark_short()
     return none
   }
+  v.crew = w.crew
   let starts = stack(Lists.List(u32))
   for at in entries_of(&w, &read.writer.s) { w.room.push(&starts, v.asked(k, at, 0)) }
   v.make()
