@@ -38,6 +38,55 @@ positional fn simple(steps: [Pir.Step]) -> bool {
   })
 }
 
+// If the caller feeds the same procedure several views of known length, the
+// stores from one call can settle the room test of the next. Price all the
+// calls together. The trial still has to remove every call to the procedure.
+positional fn parts(m: &Pir.Module, caller: Pir.Function, order: Polishing.Order, rows: [u32]) -> u32? {
+  if caller.effect != .sim
+      or caller.steps.count > order.leaf
+      or caller.stage != .none
+      or caller.depth != 0
+      or caller.calls != 0
+      or caller.inbound != .puck
+      or caller.takes.count != 0
+      or caller.holds
+      or caller.regions.count != 1 {
+    return none
+  }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = caller, to = &body) { return none }
+  var target: u32? = none
+  for step in body.steps {
+    if step.op != .call or step.symbol == caller.name { continue }
+    let row = rows[step.symbol] else { continue }
+    if row == 0 { continue }
+    let f = m.functions.get(row - 1) else { continue }
+    if f.effect != .sim
+        or f.discrete
+        or f.depth != 0
+        or f.calls != 0
+        or f.steps.count > order.known
+        or f.steps.count <= order.most
+        or f.gives.count != 0 {
+      continue
+    }
+    let params = f.params.view(m.params.used()) else { continue }
+    let index = first(for p in params where p.times != Pir.nowhere { p.times }) else { continue }
+    let reads = Pir.reads(of = &body, step = step)
+    let at = reads[index] else { continue }
+    let value = body.values[at] else { continue }
+    if (body.steps[value.step] else Pir.Step()).op != .constant { continue }
+    if target == step.symbol {
+      if any(for root in order.roots { root == step.symbol }) or any(for root in order.apart { root == step.symbol }) {
+        return none
+      }
+      return step.symbol
+    }
+    target = step.symbol
+  }
+  return none
+}
+
 positional fn candidate(
   m: &Pir.Module,
   caller: Pir.Function,
@@ -81,7 +130,7 @@ positional fn choices(
   let wins = stack(Lists.List(Rewriting.Placement))
   var tried: u32 = 0
   for f in m.functions.used() {
-    let target = candidate(&m, f, how, rows, calls) else { continue }
+    let target = candidate(&m, f, how, rows, calls) else parts(&m, f, how, rows) else { continue }
     if tried == most_pairs {
       if how.tells_prices { r.push_all(&lines, "Trial limit reached. Other calls keep the size rules.\n") }
       break
@@ -89,10 +138,17 @@ positional fn choices(
     tried += 1
     let times = stack([u64; 2])
     var priced = true
+    var guessed = false
     for k in 0..2 {
       let choice = Rewriting.Placement(caller = f.name, callee = target, inside = k == 0)
       match Weighed.placement(&by, &m, choice) {
         price(ps) { times[k] = ps }
+        guess(ps) {
+          // Only a fully counted result can displace an estimate.
+          if k == 0 { priced = false }
+          guessed = true
+          times[k] = ps
+        }
         no_room { return false }
         else { priced = false }
       }
@@ -110,6 +166,7 @@ positional fn choices(
           ": ",
           if priced then r.joined(["inside ", r.decimal(times[0]), " ps, apart ", r.decimal(times[1]), " ps"])
               else "no comparable price",
+          if guessed and priced then " (guess apart)" else "",
           if win then ", invite inside\n" else ", keep size rules\n"
         ]),
       )
