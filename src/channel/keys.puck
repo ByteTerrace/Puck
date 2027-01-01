@@ -5,7 +5,6 @@ raw module Keys
 import Bytes
 import Os
 import P384
-import Sha256
 import Sha384
 import Views
 
@@ -258,6 +257,3 @@ export positional fn has_test_root(bytes: [u8]) -> bool {
   }
   return false
 }
-
-/// The name of a key or of any other bytes: their SHA-256.
-export positional fn name_of(bytes: [u8], to: &[u8; 32]) { Sha256.hash(data = bytes, out = to) }
