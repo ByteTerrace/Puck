@@ -1,0 +1,79 @@
+/// What the pages of the website share in their looks: the bar at the top, the buttons and the links. The colors are
+/// those of [Styles.Theme], by day and by night.
+module SiteLooks
+import Styles
+
+/// The height of a button and of the bar, so that nothing moves when the account shows something else.
+export const control: Styles.Length = .rem(2.5)
+export const bar_high: Styles.Length = .rem(3.5)
+export const round: Styles.Length = .px(8)
+
+/// The bar at the top of a page.
+export const bar: Styles.Style = Styles.Style(
+  flow = .row,
+  align = .center,
+  gap = .rem(1),
+  is_rigid = true,
+  least_height = bar_high,
+  padding = Styles.sides(.rem(0.5), .rem(1)),
+  background = .surface,
+)
+/// The name of the website in the bar, which leads to the first page.
+export const brand: Styles.Style = Styles.Style(
+  is_rigid = true,
+  size = .rem(1.25),
+  weight = .bold,
+  color = .text,
+  underlined = false,
+  hover = Styles.Look(color = .accent),
+)
+/// A link in the bar.
+export const way: Styles.Style = Styles.Style(
+  is_rigid = true,
+  weight = .medium,
+  color = .quiet,
+  underlined = false,
+  hover = Styles.Look(color = .text),
+  chosen = Styles.Look(color = .accent),
+)
+/// Where the element of the account stands. An element measures itself, so it needs its width from here.
+export const account: Styles.Style = Styles.Style(grows = 1, least_width = .rem(9), height = control)
+/// The button or link that a page is about.
+export const first: Styles.Style = Styles.Style(
+  height = control,
+  padding = Styles.sides(.rem(0.4), .rem(1.125)),
+  weight = .semibold,
+  color = .on_accent,
+  background = .accent,
+  round = round,
+  underlined = false,
+  hover = Styles.Look(background = .accent_strong),
+  disabled = Styles.Look(opacity = 0.5),
+  motion = .quick,
+)
+/// A button or link beside it.
+export const second: Styles.Style = Styles.Style(
+  height = control,
+  padding = Styles.sides(.rem(0.4), .rem(1.125)),
+  weight = .medium,
+  color = .text,
+  background = .raised,
+  border = .line,
+  border_width = 1,
+  round = round,
+  underlined = false,
+  hover = Styles.Look(border = .accent),
+  disabled = Styles.Look(opacity = 0.5),
+  motion = .quick,
+)
+/// A question or a notice over the page.
+export const dialog: Styles.Style = Styles.Style(
+  width = .percent(100),
+  most_width = .rem(28),
+  padding = Styles.all(.rem(1.5)),
+  background = .surface,
+  border = .line,
+  border_width = 1,
+  round = .px(12),
+  shadow = .high,
+)

@@ -1,0 +1,360 @@
+/// The workshop of the website: the editor, the world that plays, and what the compiler says.
+///
+/// The page is the one that `puckc page` makes ([page.js](../host/web/page.js)), with another view: this module shows
+/// what [Panel] knows, hands it each event, and says to the page what it says. So the two pages do the same.
+module SiteWorkshop
+import HtmlTexts
+import Logs
+import Panel
+import Parts
+import SiteLooks
+import Styles
+import Texts
+
+export const page = HtmlTexts.Document(
+  title = "Puck workshop",
+  language = "en",
+  description = "Write a world in Puck and play it while you write, in your browser.",
+  icon = "puck-32.png",
+  script = "workshop.js",
+)
+/// By night only, as the editor in this page and most of the worlds are.
+export const theme = Styles.Theme(times = .night)
+
+export enum Class: u8 {
+  page = 0
+  alone = 1
+  bar = 2
+  brand = 3
+  title = 4
+  account = 5
+  tools = 6
+  picker = 7
+  tool = 8
+  frames = 9
+  desk = 10
+  written = 11
+  written_wide = 12
+  editor = 13
+  played = 14
+  world = 15
+  foot = 16
+  log = 17
+  own = 18
+  wrong = 19
+  command = 20
+  over = 21
+  question = 22
+  form = 23
+  row = 24
+  name = 25
+  half = 26
+  first = 27
+  second = 28
+  whole = 29
+  back = 30
+}
+
+const wide: Styles.Length = .rem(56)
+const tool_pad: Styles.Edges = Styles.sides(.rem(0.25), .rem(0.75))
+const pick_pad: Styles.Edges = Styles.Edges(
+  top = .rem(0.25),
+  right = .rem(1.75),
+  bottom = .rem(0.25),
+  left = .rem(0.75),
+)
+const tool_high: Styles.Length = .rem(2.25)
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column, height = .window(100)),
+  alone = Styles.Style(flow = .layers, height = .window(100)),
+  bar = SiteLooks.bar,
+  brand = SiteLooks.brand,
+  title = Styles.Style(is_rigid = true, weight = .medium, color = .quiet),
+  account = SiteLooks.account,
+  tools = Styles.Style(
+    flow = .row,
+    wraps = true,
+    align = .center,
+    gap = .rem(0.5),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.5), .rem(1)),
+  ),
+  picker = Styles.Style(
+    width = .rem(9.5),
+    height = tool_high,
+    padding = pick_pad,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = SiteLooks.round,
+  ),
+  tool = Styles.Style(
+    is_rigid = true,
+    height = tool_high,
+    padding = tool_pad,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .accent),
+    chosen = Styles.Look(color = .on_accent, background = .accent, border = .accent),
+    motion = .quick,
+  ),
+  frames = Styles.Style(
+    flow = .gone,
+    grows = 1,
+    size = .rem(0.875),
+    lean = .end,
+    blanks = .whole,
+    color = .quiet,
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  // On a narrow screen the sources stand above the world, else beside it.
+  desk = Styles.Style(flow = .column, grows = 1, height = .px(0), wide = Styles.Change(from = wide, flow = .row)),
+  written = Styles.Style(
+    flow = .column,
+    grows = 11,
+    least_width = .px(0),
+    height = .px(0),
+    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
+  ),
+  written_wide = Styles.Style(
+    flow = .column,
+    grows = 27,
+    least_width = .px(0),
+    height = .px(0),
+    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
+  ),
+  editor = Styles.Style(grows = 1, height = .px(0), border = .line, border_width = 1),
+  played = Styles.Style(
+    flow = .column,
+    grows = 9,
+    least_width = .px(0),
+    height = .px(0),
+    wide = Styles.Change(from = wide, width = .px(0), height = .auto),
+  ),
+  world = Styles.Style(grows = 1, height = .px(0), least_height = .rem(6), background = .rgb(0)),
+  foot = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    height = .window(16),
+    wide = Styles.Change(from = wide, height = .window(28)),
+  ),
+  log = Styles.Style(
+    grows = 1,
+    height = .px(0),
+    padding = tool_pad,
+    overflow = .scrolled,
+    size = .rem(0.8125),
+    face = .code,
+    blanks = .kept,
+  ),
+  own = Styles.Style(color = .accent),
+  wrong = Styles.Style(color = .danger),
+  command = Styles.Style(
+    width = .percent(100),
+    height = tool_high,
+    padding = tool_pad,
+    size = .rem(0.8125),
+    face = .code,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+  ),
+  over = Styles.Style(flow = .column, own = .stretch, own_down = .end, height = .percent(40), background = .page),
+  question = SiteLooks.dialog,
+  form = Styles.Style(flow = .column, gap = .rem(1)),
+  row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.75)),
+  name = Styles.Style(is_rigid = true, width = .rem(5)),
+  half = Styles.Style(grows = 1, width = .rem(8), least_width = .px(0)),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  whole = Styles.Style(height = .percent(100)),
+  // The way back to the first page, over a corner of the world that has the window.
+  back = Styles.Style(
+    own = .start,
+    own_down = .start,
+    padding = Styles.sides(.rem(0.125), .rem(0.625)),
+    weight = .semibold,
+    color = .quiet,
+    background = .page,
+    round = SiteLooks.round,
+    underlined = false,
+    hover = Styles.Look(color = .text),
+    motion = .quick,
+  )
+]
+
+const command_hint: [u8] = "A command, such as: check worlds/pinball, or explain T011"
+
+/// What [Panel] keeps is all there is.
+export struct Model { panel: Panel.Model }
+
+export enum Event { panel(Panel.Event) }
+
+// ---- What the page tells
+
+export fn hear_worlds(model: &Model, all: [u8]) { Panel.hear_worlds(model = &model.panel, all = all) }
+export fn hear_world(model: &Model, name: [u8]) { Panel.hear_world(model = &model.panel, name = name) }
+export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model.panel, all = all) }
+export fn hear_file(model: &Model, name: [u8]) { Panel.hear_file(model = &model.panel, name = name) }
+export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
+export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
+export fn hear_line(model: &Model, kind: u32, text: [u8]) {
+  Panel.hear_line(model = &model.panel, kind = kind, text = text)
+}
+export fn hear_alone(model: &Model) { Panel.hear_alone(model = &model.panel) }
+export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
+  Panel.hear_ask(model = &model.panel, text = text, yes = yes, no = no)
+}
+export fn hear_field(model: &Model, name: [u8], words: [u8]) {
+  Panel.hear_field(model = &model.panel, name = name, words = words)
+}
+
+export fn update(model: &Model, event: Event, value: [u8]) {
+  match event { panel(own) { Panel.update(model = &model.panel, event = own, value = value) } }
+}
+
+// ---- What the page hears
+
+/// The same events as those of [Panel.Saying].
+export enum Saying { plays shows command fix data fresh words answer }
+export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool = false }
+
+positional fn of_panel(what: Panel.Saying) -> Saying {
+  return match what {
+    plays { .plays }
+    shows { .shows }
+    command { .command }
+    fix { .fix }
+    data { .data }
+    fresh { .fresh }
+    words { .words }
+    answer { .answer }
+  }
+}
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  match event {
+    panel(own) {
+      Panel.says(event = own, model = model.panel, say = (one) {
+        say(said = Said(what = of_panel(one.what), file = one.file, text = one.text, is_yes = one.is_yes))
+      })
+    }
+  }
+}
+
+example {
+  let model = stack(Model)
+  hear_world(model = &model, name = "cells")
+  update(model = &model, event = .panel(.world), value = "court")
+  var said: u32 = 0
+  says(event = .panel(.world), model = model, say = (one) {
+    if one.what == .plays and one.text == "court" { said = 1 }
+  })
+  said == 1
+}
+
+// ---- The view
+
+export fn view(ui: &Parts.Ui(Class, Event, 2240, 425984), model: Model) { view_of(&ui, model.panel) }
+
+positional fn view_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
+  ui.page(if own.is_alone then Class.alone else Class.page, () {
+    if own.is_alone {
+      ui.main(.whole, () { ui.place(.whole, "world") })
+      ui.link(.back, "Puck", "./", false)
+      if own.has_wrong { ui.group(.over, () { log_of(&ui, own) }) }
+    } else {
+      ui.header(.bar, () {
+        ui.link(.brand, "Puck", "./", false)
+        ui.heading(.title, 1, "Workshop")
+        ui.place(.account, "account")
+      })
+      tools_of(&ui, own)
+      ui.main(.desk, () {
+        ui.section(if own.is_wide then Class.written_wide else Class.written, () { ui.place(.editor, "editor") })
+        ui.section(.played, () {
+          ui.place(.world, "world")
+          ui.group(.foot, () {
+            log_of(&ui, own)
+            let how = Parts.Field(
+              value = own.command.shown(),
+              entry = .code,
+              hint = command_hint,
+              label = "A command of the compiler",
+            )
+            ui.field(.command, .panel(.command), how)
+            ui.on_key(.enter, .panel(.send))
+            ui.on_key(.up, .panel(.recall))
+          })
+        })
+      })
+    }
+    if own.is_asked { question_of(&ui, own) }
+  })
+}
+
+positional fn tools_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
+  ui.controls(.tools, "The world", () {
+    pick_of(&ui, .panel(.world), "World", own.worlds.shown(), own.world.shown())
+    pick_of(&ui, .panel(.file), "File", own.files.shown(), own.file.shown())
+    let fix_tip = "Takes the edits that the compiler suggests"
+    ui.press_button(.tool, "Apply fixes", .panel(.fix), Parts.Press(tip = fix_tip))
+    if own.has_data {
+      let data_tip = "Gives the world a file or words, and begins it again"
+      ui.press_button(.tool, "Data", .panel(.data), Parts.Press(tip = data_tip))
+    }
+    let fresh_tip = "Begins the world again, without its save"
+    ui.press_button(.tool, "Begin again", .panel(.fresh), Parts.Press(tip = fresh_tip))
+    let wide_tip = "Gives the sources more room than the world"
+    ui.press_button(.tool, "Wide editor", .panel(.wide), Parts.Press(is_chosen = own.is_wide, tip = wide_tip))
+    ui.text(.frames, own.frames.shown())
+  })
+}
+
+positional fn log_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
+  ui.log(.log, "What the compiler and the world say", () {
+    for n in 0..own.said.count {
+      let class: Class? = match Logs.kind_at(own.said, n) { own { .own } wrong { .wrong } else { none } }
+      ui.line(class, Logs.key_at(own.said, n), Logs.text_at(own.said, n))
+    }
+  })
+}
+
+// A choice of the lines of [all].
+positional fn pick_of(ui: &Parts.Ui(Class, Event, 2240, 425984), event: Event, label: [u8], all: [u8], now: [u8]) {
+  ui.pick(.picker, event, "", label, () {
+    var rest = all
+    while rest != "" bound 1024 {
+      let one = rest[0..Texts.end_of_part(rest, '\n')]
+      rest = rest[length(one) + 1..] else ""
+      ui.option(Texts.last_part(one, '/'), one, one == now)
+    }
+  })
+}
+
+positional fn question_of(ui: &Parts.Ui(Class, Event, 2240, 425984), own: Panel.Model) {
+  let has_no = own.no.shown() != ""
+  // Escape says nothing, so whoever is asked has to answer.
+  ui.dialog(.question, "Before the world begins", .panel(.nothing), () {
+    ui.form(.form, "", .panel(.answer), () {
+      ui.paragraph(none, own.question.shown())
+      for n in 0..own.field_count {
+        let name = own.fields[n].name.shown()
+        ui.group(.row, () {
+          ui.text(.name, name)
+          ui.file(.half, none, name, name, "")
+          let words = Parts.Field(value = own.fields[n].words.shown(), hint = "or words", label = name)
+          ui.field(.half, .panel(.words(n)), words)
+        })
+      }
+      ui.group(.row, () {
+        ui.press_send(.first, own.yes.shown(), Parts.Press(is_first = not has_no))
+        // Enter presses the one that changes nothing.
+        if has_no { ui.press_button(.second, own.no.shown(), .panel(.refuse), Parts.Press(is_first = true)) }
+      })
+    })
+  })
+}

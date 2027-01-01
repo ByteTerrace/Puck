@@ -1,0 +1,200 @@
+/// The sign-in of the website, as a program that `account.js` starts with one word:
+///
+/// | Word | What it does |
+/// |---|---|
+/// | `look` | Goes on with the sign-in of this window, if there is one, and sets up the account. Asks nobody. |
+/// | `in` | Leaves for the sign-in of Microsoft. The page that comes back then does `look`. |
+/// | `out` | Forgets the user here and leaves for the sign-out of Microsoft. |
+///
+/// The sign-in lasts as long as the window, also when the page is loaded again. The variable `ORIGIN` is the address of
+/// the website without a path, which is the redirect that the application has registered, and `HERE` is the whole
+/// address of this page. The sign-in comes back to `ORIGIN`, and the program then returns to the page where it began.
+module SiteSession takes Arenas, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, Memory, Os, PageSide, Pages, Pkce, Secrets, Services, SiteSession, Startup, Streams, Surroundings
+import Admissions
+import Credentials
+import Entra
+import EntraTenants
+import EntraTokens
+import Http
+import HttpRequests
+import Jobs
+import JsonTrees
+import Jwts
+import Lists
+import Os
+import PageSide
+import Secrets
+import SiteLines
+import SiteOnboarding
+import Surroundings
+import Texts
+
+// The application of ByteTerrace, its directory, and the right to call its functions as the user. None is a secret.
+const tenant: [u8] = "e09734be-ca09-41ec-b70d-98f5536fb774"
+const client: [u8] = "e6a7ab9f-19af-4eb0-b23f-a5bde0f90eb7"
+const scope: [u8] = "https://api.byteterrace.com/user_impersonation"
+
+// What the window keeps: the tokens, and the page to return to.
+const kept_tokens: [u8] = "site-account"
+const kept_page: [u8] = "site-page\0"
+const most_address: u32 = 4096
+const line_bytes: u32 = 2048
+const answer_bytes: u64 = 1 << 16
+const ms_of_second = 1000
+
+struct Session { who: Credentials.Credential want: Credentials.Want origin: [u8] here: [u8] }
+
+entry(start: ptr) -> u32 {
+  PageSide.begin()
+  let base = &Jobs.open_base()[0] else { return 2 }
+  let j = &Jobs.open(&base)[0] else { return 2 }
+  let one = stack([u8; 64])
+  let word = unsafe { base.room.copy(Os.argument(start = start, index = 0, to = &one) else "") }
+  // They outlive the memory of the job, which each question to the service begins anew.
+  let s = stack(Session(origin = base.room.copy(j.variable("ORIGIN")), here = base.room.copy(j.variable("HERE"))))
+  s.want = Credentials.Want(scope = scope, origin = s.origin, is_quiet = word != "in")
+  let options = stack(Entra.Options(lasts = true, redirect = s.origin, by_redirect = true))
+  let is_open = Credentials.keep_in(&j, kept_tokens, false) and Entra.browser(&j, &s.who, tenant, client, &options)
+  if not is_open {
+    tell(.refused, j.reason(), "")
+    return 1
+  }
+  if word == "out" { return if leave(&j, &s) then 0 else 1 }
+  return if stay(&j, &s, word == "in") and set_up(&base, &s) then 0 else 1
+}
+
+positional fn tell(what: SiteLines.Told, a: [u8], b: [u8]) {
+  let to = stack(Texts.Writer(to = stack([u8; line_bytes])))
+  SiteLines.write(&to, SiteLines.Line(what = what, a = a, b = b))
+  Surroundings.say(to.shortened())
+}
+
+// Returns whether [address] is a page of this website.
+positional fn is_ours(address: [u8], origin: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = address))
+  return origin != ""
+      and r.consume_prefix(origin)
+      and r.consume_prefix("/")
+      and not Texts.starts_with(text = r.rest, front = "/")
+}
+
+example {
+  is_ours("https://a.example/workshop.html?world=cells", "https://a.example")
+  not is_ours("https://a.example.net/", "https://a.example")
+  not is_ours("https://b.example/", "https://a.example")
+  not is_ours("https://a.example", "https://a.example")
+  not is_ours("/workshop.html", "")
+}
+
+// Signs in if [asks], and otherwise only goes on with what there is. Returns whether the user is signed in and the page
+// stays.
+positional fn stay(j: &Jobs.Job, s: &Session, asks: bool) -> bool {
+  if asks { let _ = Surroundings.keep_text(kept_page, if is_ours(s.here, s.origin) then s.here else "") }
+  let grant = stack(Admissions.Grant)
+  let is_in = Credentials.get(&j, &s.who, &s.want, &grant)
+  let back = page_to_return_to(&j)
+  if not is_in {
+    // Without a kept sign-in the browser was never asked, and that is no failure.
+    let is_nobody = j.why == .signed_out and Jobs.code(&j) == ""
+    if is_nobody { tell(.signed_out, "", "") } else { tell(.refused, j.reason(), "") }
+    return false
+  }
+  if is_ours(back, s.origin) and back != s.here {
+    let _ = Surroundings.visit(.leave, back, s.origin, &j.room.zeros(1), 0)
+    return false
+  }
+  tell_user(&j, &grant)
+  return true
+}
+
+// Takes the page to return to out of the store of the window. It counts once: whoever gave up the sign-in and comes
+// here later stays here.
+positional fn page_to_return_to(j: &Jobs.Job) -> [u8] {
+  let to: &[u8] = j.room.zeros(most_address)
+  let count = Surroundings.kept_text(kept_page, &to) else { return "" }
+  let _ = Surroundings.keep_text(kept_page, "")
+  return to[0..count] else ""
+}
+
+// The token is for the functions of this same application, so the page may read who it is about.
+positional fn tell_user(j: &Jobs.Job, grant: &Admissions.Grant) {
+  let claims = stack(JsonTrees.Tree)
+  let _ = Jwts.claims(&j, Secrets.disclosed(grant.value), &claims)
+  let user = first(for name in stack(["preferred_username", "upn", "unique_name"]) where (claims.text_of(name)
+      else "") != "" {
+    claims.text_of(name) else ""
+  })
+      else ""
+  let name = claims.text_of("name") else ""
+  tell(.signed_in, if name != "" then name else if user != "" then user else "Account", user)
+}
+
+// ---- The account
+
+positional fn set_up(b: &Jobs.Base, s: &Session) -> bool {
+  tell(.sets_up, "", "")
+  for turn in 0..=SiteOnboarding.most_polls {
+    if turn > 0 { Surroundings.sleep(SiteOnboarding.pause_ms) }
+    var what = ask_apart(&b, &s, turn == 0, turn == 0) else { return false }
+    // An account that the service knows nothing of is begun in the same turn.
+    if what == .begin { what = ask_apart(&b, &s, true, false) else { return false } }
+    if what == .ready {
+      tell(.ready, "", "")
+      return true
+    }
+  }
+  tell(.failed, "Your account was not ready in time. Try again in a few minutes.", "")
+  return false
+}
+
+// Asks once, in a job of its own, since the page can ask for minutes and each answer takes memory. Returns `none` once
+// it has said why there is no use in asking again.
+positional fn ask_apart(b: &Jobs.Base, s: &Session, posts: bool, is_first: bool) -> SiteOnboarding.Next? {
+  let j = &Jobs.open(&b)[0] else {
+    tell(.failed, "There is no memory.", "")
+    return none
+  }
+  let what: SiteOnboarding.Next? = ask(&j, &s, posts, is_first)
+  if what == none { tell(.failed, j.reason(), "") }
+  j.close()
+  return what
+}
+
+// Returns `none`, with the reason in the job, if no answer came or one that ends it.
+positional fn ask(j: &Jobs.Job, s: &Session, posts: bool, is_first: bool) -> SiteOnboarding.Next? {
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(
+      method = if posts then "POST" else "GET",
+      url = j.room.joined([s.origin, SiteOnboarding.path]),
+      sends_zero_length = posts,
+    ),
+    headers = j.room.copy(stack([Http.Header(name = "Accept", value = "application/json")])),
+    most = answer_bytes,
+    tries = 1,
+  ))
+  let response = stack(HttpRequests.Response)
+  if not Credentials.send(&j, &s.who, &s.want, &request, &response) { return none }
+  let what = SiteOnboarding.next(response.status, SiteOnboarding.state_of(&j, response.body), is_first)
+  if what != .rejected and what != .broken { return what }
+  let said: [u8] = if what == .rejected then "The service turned the account down"
+      else "The service could not set up the account"
+  let _ = j.fail(.failed, [said, " (HTTP ", j.room.decimal(response.status), ")."])
+  return none
+}
+
+// ---- The end
+
+// Forgets the user and leaves for the sign-out of Microsoft, which comes back to the website.
+positional fn leave(j: &Jobs.Job, s: &Session) -> bool {
+  if not Entra.sign_out(&j, &s.who) {
+    tell(.refused, j.reason(), "")
+    return false
+  }
+  tell(.signed_out, "", "")
+  let authority = EntraTenants.authority_of(&j, "")
+  let query = stack(Lists.List(u8))
+  EntraTokens.put(&j, &query, "post_logout_redirect_uri", s.origin)
+  let address = j.room.joined([authority, "/", tenant, "/oauth2/v2.0/logout?", query.used()])
+  let _ = Surroundings.visit(.leave, address, s.origin, &j.room.zeros(1), 0)
+  return true
+}
