@@ -406,7 +406,9 @@ example {
   let drawn = stack(Cases)
   gather(&i, &m, &room, 2, 0, "block", 1, 0, false, &drawn)
   drawn.stacks.count == 1 and drawn.given.get(0) == 3
-  drawn.literals == [Pir.Ends(is_said = true, low = 3, high = 3)]
+  length(drawn.literals) == 1
+  let last = drawn.literals[0] else Pir.Ends()
+  last.is_said and last.low == 3 and last.high == 3
 }
 
 /// Runs the function [f] of [m] for all cases of [from], and puts into [took] the steps of each. Returns how many did
