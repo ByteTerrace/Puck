@@ -1,10 +1,11 @@
 /// The Puck side of the comparison with C++ and C#. [The rules and the commands](../README.md).
 ///
-///     rivals [--quick] [--only <start of a workload's name>]
+///     rivals [--quick] [--clock] [--only <start of a workload's name>]
 ///
 /// It prints a line for each row: the workload, its size, the least and the median nanoseconds for each operation, and
 /// the digest of the result, which the other two programs have to print too. `--quick` runs each operation once, for
-/// the digests alone.
+/// the digests alone. `--clock` adds a line behind each row that takes the clock around every call: what the clock and
+/// an empty call come to there.
 module Rivals
 import BigWords
 import Console
@@ -73,10 +74,14 @@ struct Row {
 
 struct Harness {
   quick: bool
+  clock: bool
   only: [u8]
 }
 
 // ---- Measuring
+
+// What stands in for the operation of a row where only the clock is asked for.
+unsafe fn run_nothing(given: ptr) -> u64 { return 0 }
 
 positional fn measure(h: &Harness, row: &Row) {
   let name = row.name
@@ -97,6 +102,7 @@ positional fn measure(h: &Harness, row: &Row) {
   let least = if h.quick then 0 else least_repeat
   let count: u32 = if h.quick then 1 else repeats
   let samples = stack([u64; repeats])
+  let calls = stack([u64; repeats])
   for r in 0..count {
     var total: u64 = 0
     var done: u64 = 0
@@ -116,16 +122,37 @@ positional fn measure(h: &Harness, row: &Row) {
     }
     // In ten-thousandths of a nanosecond for each operation.
     samples[r] = wrap(total * 10000) / max(wrap(done * row.operations), 1)
+    calls[r] = done
   }
-  Sorts.sort(items = samples[0..count], scratch = stack([u64; repeats])) else { return }
-  let digest = unsafe { digested(at = row.digest, context = context, last = last) }
-  Console.write(name)
+  write_row(&row, "", samples[0..count], unsafe { digested(at = row.digest, context = context, last = last) })
+  if not h.clock or unsafe { restore == null } { return }
+  // The same calls again with an operation that does nothing.
+  let nothing = unsafe { address(run_nothing) }
+  for r in 0..count {
+    var total: u64 = 0
+    for _ in 0..min(calls[r], 1 << 30) {
+      let _ = unsafe { operation(at = restore, context = context) }
+      let from = Time.timer()
+      unsafe { last = operation(at = nothing, context = context) }
+      wrap(total += Time.timer().since(from).nanoseconds)
+    }
+    samples[r] = wrap(total * 10000) / max(wrap(calls[r] * row.operations), 1)
+  }
+  write_row(&row, "_clock", samples[0..count], folded(digest_start, last))
+}
+
+positional fn write_row(row: &Row, behind: [u8], samples: &[u64], digest: u64) where length(samples) <= repeats {
+  Sorts.sort(items = samples, scratch = stack([u64; repeats])) else { return }
+  let least = samples[0] else { return }
+  let median = samples[length(samples) / 2] else { return }
+  Console.write(row.name)
+  Console.write(behind)
   Console.write(" ")
   Console.write(row.size)
   Console.write(" ")
-  write_time(samples[0])
+  write_time(least)
   Console.write(" ")
-  write_time(samples[count / 2])
+  write_time(median)
   Console.write(" ")
   Console.write(Texts.hexadecimal(value = digest, least = 16, capitals = false, to = stack([u8; Texts.longest_number])))
   Console.write("\n")
@@ -636,18 +663,20 @@ positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sour
   let lone = stack(Appended)
   lone.values = few
   lone.source = source
-  offer(
-    &h,
-    &stack(Row(
-      name = "list_first",
-      size = "8B",
-      operations = 1,
-      context = address(lone),
-      run = address(run_append),
-      restore = null,
-      digest = address(digest_append),
-    )),
-  )
+  unsafe {
+    offer(
+      &h,
+      &stack(Row(
+        name = "list_first",
+        size = "8B",
+        operations = 1,
+        context = address(lone),
+        run = address(run_append),
+        restore = null,
+        digest = address(digest_append),
+      )),
+    )
+  }
   Growable.free(of = &lone.list, from = &lone.source)
   for s in 0..3 {
     let before = scratch.mark()
@@ -891,17 +920,19 @@ unsafe fn command(start: ptr) -> u32 {
   if not p.open(start, &why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
-  let h = stack(Harness(quick = false, only = ""))
+  let h = stack(Harness(quick = false, clock = false, only = ""))
   var i: u64 = 0
   while i < words.count bound 16 {
     let word = (words.used()[i] else Environment.Argument()).text
     if word == "--quick" {
       h.quick = true
+    } else if word == "--clock" {
+      h.clock = true
     } else if word == "--only" {
       i += 1
       h.only = (words.used()[i] else Environment.Argument()).text
     } else {
-      Console.write_error("rivals [--quick] [--only <start of a name>]\n")
+      Console.write_error("rivals [--quick] [--clock] [--only <start of a name>]\n")
       return p.end(2)
     }
     i += 1

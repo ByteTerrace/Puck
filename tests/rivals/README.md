@@ -62,7 +62,7 @@ All three do the same. A row first runs for 0.2 s, and once at least, for nothin
 has replaced its first code. Then come 7 repeats of 0.2 s at least. A row whose operation changes its input (the sorts,
 `list_pop`, `map_remove`) restores it outside the timed part and takes the clock around each call, whose cost is in the
 number. The others take it around chunks of calls of about a millisecond. Every call goes through a pointer or a
-delegate. C# collects garbage before each row.
+delegate, but in C++ to a lambda that the compiler may inline. C# collects garbage before each row.
 
 Inputs come from SplitMix64, written the same in the three. The state before the first draw is the number of the stream:
 1 for SHA-256, 2 for CRC-32, 3 and 4 for the text and its pattern, 100 and 200 plus the number of words for the big
@@ -110,6 +110,8 @@ To check the Puck program without linking it, on Windows, in a shell that expand
 ## Run
 
 Every program takes `--quick`, which runs each operation once, for the digests alone, and `--only <start of a name>`.
+With `--clock` a row that takes the clock around each call has a second line, with `_clock` behind its name: the same
+number of calls with nothing between the two readings, by the same measure. That much of the row is the clock's.
 The rows of 64 MiB take several times that in memory.
 
 Pin Puck, C++ and Native AOT to one fast core, and leave the other thread of that core and the machine idle. On the Steam
