@@ -1484,7 +1484,6 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       ui.option("World files", "world", scope == "")
       ui.option("Compiler", "compiler", scope == "compiler")
       ui.option("Standard library", "std", scope == "std")
-      ui.option("Source drafts", "drafts", scope == "drafts")
     })
     if scope == "" {
       ui.press_button(.add, "+", .ask(.add_file), Parts.Press(label = "New file", tip = "New file"))
@@ -1524,6 +1523,7 @@ example {
   let files = stack(Parts.Ui(Class, Event, 3000, 458752))
   files_of(&files, model)
   not files.short and not files.misplaced
+  count(for i in 0..files.count where files.parts[i].kind == .option) == 3
   count(for i in 0..files.count where files.parts[i].kind == .place
       and files.text_of(files.parts[i].name) == "build") == 0
   count(for i in 0..files.count where files.parts[i].kind == .place

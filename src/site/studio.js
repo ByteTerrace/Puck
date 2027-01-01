@@ -3,7 +3,9 @@
 
 import { Files, Program, unpack } from './system.js';
 import { desk, make, menuKeys, settings } from './desk.js';
-import { toolchain } from './toolchain.js';
+import { make, menuKeys, settings } from './desk.js';
+import { sameSource, toolchain } from './toolchain.js';
+import { comparison } from './diff.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
@@ -100,9 +102,155 @@ function folders(hear) {
   return restore;
 }
 
+// Autosave is independent of the comparison. A file leaves Changes when it has
+// its original bytes again, even if the browser still has an edit for it.
+function fileViews(at, fileMenu, diff) {
+  const tree = document.querySelector('.desk .files'), sidebar = tree.parentElement;
+  const filter = sidebar.querySelector('.filter'), originals = at.originals;
+  const panel = make(sidebar, 'div'), tabs = make(sidebar, 'div');
+  panel.className = 'changes';
+  tabs.className = 'file-tabs';
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'File browser');
+  const files = make(tabs, 'button', 'Files'), changes = make(tabs, 'button', 'Changes');
+  const badge = make(changes, 'span');
+  badge.setAttribute('aria-hidden', 'true');
+  for (const [tab, view, id] of [[files, tree, 'files'], [changes, panel, 'changes']]) {
+    tab.id = id + '-tab';
+    view.id = id + '-panel';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', view.id);
+    view.setAttribute('role', 'tabpanel');
+    view.setAttribute('aria-labelledby', tab.id);
+    tab.onclick = () => select(tab);
+  }
+  const worldChanges = new Map();
+  let scope = '', drafts, current, shownFilter;
+  const highlight = () => {
+    for (const button of panel.querySelectorAll('button.source')) {
+      button.setAttribute('aria-pressed', String(button.title === (diff.path ?? current)));
+    }
+  };
+  const draw = () => {
+    const world = at.worlds.get(at.picked());
+    if (!world) return;
+    const prefix = '/worlds/' + world.folder + '/';
+    const paths = scope ? drafts : [...worldChanges.keys()].filter(path => path.startsWith(prefix)).sort();
+    const count = paths?.length ?? 0;
+    badge.hidden = !count;
+    badge.textContent = String(count);
+    changes.setAttribute('aria-label', count ? 'Changes (' + count + ')' : 'Changes');
+    if (panel.hidden) return;
+    panel.replaceChildren();
+    if (!paths) return; // The source picker reports loading and errors.
+    shownFilter = filter.value;
+    const query = shownFilter.trim().toLowerCase();
+    const visible = query ? paths.filter(path => (scope ? path : path.slice(prefix.length)).toLowerCase().includes(query)) : paths;
+    const note = make(panel, 'p', scope ? 'Compared with bundled sources' : world.own
+      ? 'Changes made in this tab' : 'Compared with the built-in world');
+    note.className = 'comparison';
+    if (!visible.length) {
+      const empty = make(panel, 'div');
+      empty.className = 'changes-empty';
+      empty.setAttribute('role', 'status');
+      make(empty, 'strong', count ? 'No matching changes' : 'No changes');
+      make(empty, 'span', count ? 'Try a different file name.' : 'Edited files will appear here.');
+      return;
+    }
+    for (const path of visible) {
+      const state = scope ? 'Modified' : worldChanges.get(path);
+      const row = make(panel, 'div'), name = path.split('/').pop();
+      row.className = 'file-row';
+      row.dataset.change = state;
+      const button = make(row, 'button');
+      button.className = 'source';
+      button.title = path;
+      button.setAttribute('aria-description', state);
+      make(button, 'span', name);
+      if (scope) make(button, 'small', path.slice(1, path.lastIndexOf('/')));
+      const mark = make(row, 'abbr', state[0]);
+      mark.title = state;
+      button.onclick = () => diff.show(path);
+      const more = make(row, 'button', '⋯');
+      more.className = 'more';
+      more.setAttribute('aria-label', 'Actions for ' + name);
+      more.onclick = () => fileMenu(path, more, button);
+    }
+    highlight();
+  };
+  const select = tab => {
+    if (tab === files) diff.close();
+    for (const [button, view] of [[files, tree], [changes, panel]]) {
+      button.setAttribute('aria-selected', String(tab === button));
+      button.tabIndex = tab === button ? 0 : -1;
+      view.hidden = tab !== button;
+    }
+    draw();
+  };
+  tabs.onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? files : event.key === 'End' ? changes : event.target === files ? changes : files;
+    select(next);
+    next.focus();
+  };
+  panel.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || !event.target.matches('.source')) return;
+    const rows = [...panel.querySelectorAll('.source:enabled')], index = rows.indexOf(event.target);
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    rows[next]?.focus();
+  };
+  filter.addEventListener('input', () => { if (!panel.hidden) draw(); });
+  const changed = all => {
+    let dirty = false;
+    for (const [path, bytes] of all) {
+      if (!path.endsWith('.puck')) continue;
+      diff.updated(path);
+      const old = originals.get(path);
+      let state;
+      if (old && !bytes) state = 'Deleted';
+      else if (!old && bytes) state = 'Added';
+      else if (old && !sameSource(bytes, old)) state = 'Modified';
+      if (worldChanges.get(path) === state) continue;
+      if (state) worldChanges.set(path, state); else worldChanges.delete(path);
+      dirty = true;
+    }
+    if (dirty && !scope) draw();
+  };
+  select(files);
+  changed(at.edits);
+  diff.onchange = highlight;
+  return {
+    changed,
+    selected(path) {
+      diff.close();
+      current = path;
+      if (panel.hidden) return;
+      // Opening a file clears the filter in the page model without an input event.
+      if (shownFilter !== filter.value) draw();
+      else highlight();
+    },
+    browse(name, paths) {
+      if (name !== scope || !name) diff.close();
+      scope = name;
+      drafts = paths;
+      draw();
+    },
+    // New and imported worlds start clean. A move carries the original snapshot with it.
+    begin(name, sources) {
+      const prefix = '/worlds/' + name + '/';
+      for (const path of originals.keys()) if (path.startsWith(prefix)) originals.delete(path);
+      for (const path of worldChanges.keys()) if (path.startsWith(prefix)) worldChanges.delete(path);
+      for (const [path, bytes] of sources) originals.set(path, bytes);
+    },
+  };
+}
+
 // One transient menu for the two switchers and the file tree. A context click never
 // opens a different document just to set the target of a destructive operation.
-function menus(at, browserMenu, save_as, manageWorlds) {
+function menus(at, browserMenu, save_as, manageWorlds, diff) {
   const { page, editor, hear, worlds } = at;
   const tree = document.querySelector('.desk .files');
   const command = make(document.getElementById('commands'), 'button');
@@ -111,6 +259,7 @@ function menus(at, browserMenu, save_as, manageWorlds) {
   command.setAttribute('aria-label', 'Command palette');
   command.title = 'Command palette (F1 or Ctrl+Shift+P)';
   command.onclick = () => {
+    diff.close();
     page.tell('code');
     editor.tell('picker', 'commands');
   };
@@ -146,7 +295,7 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     if (width !== innerWidth) close();
     width = innerWidth;
   });
-  tree.addEventListener('scroll', close);
+  tree.parentElement.addEventListener('scroll', close, true);
   const item = (label, run, chosen = false) => {
     const button = make(menu, 'button', label);
     if (menu.getAttribute('role') === 'menu') button.setAttribute('role', 'menuitem');
@@ -247,7 +396,16 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     const name = path.split('/').pop();
     if (!open(source, 'File actions for ' + name, row ? 'actions' : 'files', point)) return;
     const files = at.sources(), here = files.includes(path);
-    if (row) {
+    const state = row?.closest('[data-change]')?.dataset.change;
+    if (state) {
+      item('Show changes', () => diff.show(path));
+      if (state !== 'Deleted') item('Open file', () => {
+        diff.close();
+        page.tell('code');
+        editor.tell('go', path, 1, 1);
+      });
+      item('Revert changes…', () => diff.ask(path)).className = 'remove';
+    } else if (row) {
       item('Open', () => row.click());
     } else {
       const go = item('Go to file…', () => editor.tell('picker', 'files'));
@@ -265,7 +423,7 @@ function menus(at, browserMenu, save_as, manageWorlds) {
       try { await navigator.clipboard.writeText(path); page.tell('notice', 'Copied ' + path, false, false); }
       catch { page.tell('notice', 'The browser blocked clipboard access.', false, false); }
     });
-    item('Download file', async () => {
+    if (state !== 'Deleted') item('Download file', async () => {
       try {
         const bytes = await at.bytes_of(path);
         if (!bytes) throw new Failed('This file is no longer available.');
@@ -293,9 +451,9 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     const row = tree.querySelector('button[title="' + CSS.escape(file) + '"]');
     if (row) fileMenu(file, row.nextElementSibling, row);
   });
-  tree.addEventListener('contextmenu', event => {
+  tree.parentElement.addEventListener('contextmenu', event => {
     const row = event.target.closest('.source, .source-wrong');
-    if (!row || !row.title || browserMenu.checked || event.shiftKey) return;
+    if (!row || row.disabled || !row.title || browserMenu.checked || event.shiftKey) return;
     event.preventDefault();
     fileMenu(row.title, row, row, event.clientX || event.clientY ? event : undefined);
   });
@@ -399,6 +557,7 @@ export async function studio(at) {
   });
   const take = (name, made) => {
     at.add_own(name);
+    views.begin(name, made.written);
     at.change(made.written, true);
     at.tell_worlds();
     at.go(name);
@@ -442,6 +601,8 @@ export async function studio(at) {
     const own = sources_of(name), saves = await kept.read(root);
     at.drop_own(name);
     at.add_own(text);
+    views.begin(text, [...at.originals].filter(([path]) => path.startsWith(from))
+      .map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes]));
     at.change([...own.map(([path]) => [path, null]), ...own.map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes])], true);
     kept.write([...saves.map(([path]) => [path, null]), ...saves.map(([path, bytes]) => [at.own_root(text) + path.slice(root.length), bytes])]);
     at.tell_worlds();
@@ -461,7 +622,7 @@ export async function studio(at) {
   // The sources as the page has them take the place of the edits.
   does('restores', async () => {
     const front = `/worlds/${worlds.get(at.picked()).folder}/`;
-    const first = at.first_sources().list().filter(([path]) => path.startsWith(front));
+    const first = [...at.originals].filter(([path]) => path.startsWith(front));
     const gone = sources_of(at.picked()).filter(([path]) => !first.some(([other]) => other === path)).map(([path]) => [path, null]);
     const undo = stand(true);
     at.restore([...gone, ...first]);
@@ -636,7 +797,25 @@ export async function studio(at) {
   };
   hear('lists', describe);
   const manageWorlds = () => { page.tell('all'); describe(); };
-  menus(at, native, save_as, manageWorlds);
+  const diff = comparison(at, path => {
+    const world = worlds.get(at.picked()), source = tools.sources.has(path);
+    if (!source && !path.startsWith('/worlds/' + world.folder + '/')) return;
+    const before = at.originals.get(path);
+    const after = source ? tools.sources.get(path) : at.edits.get(path);
+    if (!after && (!before || at.sources().includes(path))) return;
+    if (before && after && sameSource(before, after)) return;
+    return { before, after, label: source ? 'Bundled' : world.own ? 'Original' : 'Built-in' };
+  }, (path, original) => {
+    if (tools.sources.has(path)) {
+      tools.edit(path, original);
+      at.refresh(new Map([[path, original]]));
+    } else if (!at.revert_world_file(path, original)) {
+      tells('A world needs at least one file. Restore another file first.');
+      return;
+    }
+    tells('Reverted ' + last(path) + '.');
+  });
+  const views = fileViews(at, menus(at, native, save_as, manageWorlds, diff), diff);
   hear('forgets', () => page.files.clear());
   const fault = at.picture_fault();
   if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
@@ -663,7 +842,7 @@ export async function studio(at) {
   }, true);
   hear('steps', at.step);
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
-  hear('goes', ({ file, line }) => at.editor.tell('go', file, line, 1));
-  const tools = toolchain({ ...at, save_as, restore_folders }, layout);
+  hear('goes', ({ file, line }) => { diff.close(); at.editor.tell('go', file, line, 1); });
+  const tools = toolchain({ ...at, save_as, restore_folders, views, diff }, layout);
   return tools;
 }

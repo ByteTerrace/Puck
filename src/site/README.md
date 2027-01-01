@@ -40,8 +40,22 @@ what stands behind `#`. The workshop asks first, and makes a world of the visito
 
 The world name switches worlds. **Manage worlds** opens the full list with descriptions and options
 to rename, reset or delete a world. The file name switches files. Right-click a file or tap **⋯** to
-manage it. To rename or delete files in a built-in world, make a copy first. Shift + right-click
-opens the browser menu. **Settings** can make that the default.
+manage it. To rename or delete files in a built-in world, make a copy first.
+
+Use **Files** and **Changes** at the bottom of the sidebar to switch between the whole tree and
+changed files in the selected source list. The count includes added (A), modified (M) and deleted (D)
+paths, even when filtered. A rename removes one path and adds another. Built-in worlds, the compiler
+and the standard library are compared with their bundled sources. Personal worlds are compared with
+their contents when this tab opened or when you created or imported them. Autosave keeps the comparison
+intact. Reloading starts a new comparison for personal worlds.
+
+Select a file in **Changes** to compare it in the code pane. Narrow panes show a single column.
+Use **F7** and **Shift+F7** to move between changes, then **Open file** to edit at that line.
+**Revert** asks before replacing a file, restoring a deletion or removing a newly added file.
+Escape closes the comparison and returns to the editor.
+
+Right-click a name in the code to go to its definition, find references or **Rename symbol** (F2).
+Shift + right-click opens the browser menu. **Settings** can make that the default for code and files.
 
 Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
 move the selection, Enter runs it and Escape closes the palette. **Toggle minimap** and **Show minimap**
@@ -58,9 +72,10 @@ Use **Format** under the code or press **Shift+Alt+F** to format the current fil
 The command list calls it **Format Document**. One undo restores the previous formatting.
 
 World edits build as you type. **Build** → **Rebuild world** also works without an edit.
-Compiler and standard library edits stay in **Source drafts**. **Build** → **Build from source** builds both
+Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
+**Build** → **Build from source** builds both
 with the bundled compiler. **Use build** switches this tab to the result and rebuilds the world.
-**Use bundled** switches back without discarding drafts.
+**Use bundled** switches back without discarding edits.
 
 ## What a world that is taken out needs
 

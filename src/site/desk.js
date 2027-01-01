@@ -11,7 +11,6 @@ const presets = [
 const key = 'puck.workshop.layout';
 const vertical = side => side === 'left' || side === 'right';
 const earlier = side => side === 'left' || side === 'top';
-const wide = matchMedia('(min-width: 56rem)');
 const valid = ([side, order, ...sizes]) => ['left','right','top','bottom'].includes(side)
   && typeof order === 'string' && ['cg','cgo'].includes([...order].sort().join(''))
   && sizes.length === 2 && sizes.every(n => Number.isFinite(n) && n >= 0 && n <= 100);
@@ -132,6 +131,7 @@ export function settings(at) {
 }
 
 export function desk() {
+  const wide = matchMedia('(min-width: 56rem)');
   const host = document.getElementById('layout'), layer = document.getElementById('dividers');
   const grid = layer.parentElement, names = { c: 'Code', g: 'Game', o: 'Output' };
   const panes = Object.fromEntries([...grid.querySelectorAll(':scope > section')].map((node, i) => ['cgo'[i], node]));

@@ -862,7 +862,14 @@ async function start() {
   async function open_editor() {
     const first_sources = await load('worlds'), files = unpack(first_sources), made_there = new Files();
     let picked = first, file;
-    for (const [path, bytes] of edits) files.put(path, bytes);
+    // Files.put replaces its byte array. Keep references to the bundled sources and
+    // the opening versions of personal worlds without copying their contents.
+    const originals = new Map();
+    if (studio) for (const path of files.all.keys()) originals.set(path, files.get(path));
+    for (const [path, bytes] of edits) {
+      if (studio && !folders.has(path.split('/')[2])) originals.set(path, bytes);
+      files.put(path, bytes);
+    }
     const tell_worlds = () => {
       page.tell('worlds', [...worlds.keys()].filter(name => !studio || !worlds.get(name).own).join('\n'));
       note('own', [...worlds.keys()].filter(name => worlds.get(name).own).join('\n'));
@@ -934,6 +941,7 @@ async function start() {
       }
       files.put(path, bytes);
       edits.set(path, bytes);
+      tools?.changed?.([[path, bytes]]);
       keep([[path, bytes]]);
       note('builds');
       tell_edited();
@@ -1111,12 +1119,14 @@ async function start() {
     };
     // Takes files of the author away, or brings new ones, for the editor, the language server and the browser alike.
     // Without a compiler at work it begins one, unless the world [begins] anyway.
-    const change = (all, begins = false) => {
+    const change = (all, begins = false, bundled = false) => {
       note('builds');
       for (const [path, bytes] of all) {
         if (bytes) { gone.delete(path); files.put(path, bytes); edits.set(path, bytes); } else { gone.add(path); files.all.delete(path); edits.delete(path); open.delete(path); }
       }
-      keep(all);
+      if (bundled) for (const [path] of all) edits.delete(path);
+      tools?.changed?.(all);
+      keep(bundled ? all.map(([path]) => [path, null]) : all);
       server?.postMessage({ files: all });
       if (session) session.worker.postMessage({ files: all });
       else if (!begins) soon(() => author().catch(say_error));
@@ -1127,11 +1137,7 @@ async function start() {
       tell_files();
     };
     // Puts the sources of the page back, which the browser then need not keep.
-    const restore = all => {
-      change(all, true);
-      for (const [path] of all) { edits.delete(path); open.delete(path); }
-      keep(all.map(([path]) => [path, null]));
-    };
+    const restore = all => change(all, true, true);
     const stop = async () => {
       turn++;
       session?.stop();
@@ -1177,12 +1183,21 @@ async function start() {
         for (const path of open.keys()) if (sources.has(path)) give_editor('file', path, sources.get(path));
       },
       page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, store_of, tell_worlds, own_root, add_own, drop_own, own_word,
-      first_sources: () => unpack(first_sources),
+      originals, edits,
       list: () => files.list(),
       picked: () => picked,
       is_edited: path => edits.has(path),
       sources: own_sources,
       show: show_source,
+      revert_world_file(path, original) {
+        const others = own_sources().filter(other => other !== path);
+        if (!original && !others.length) return false;
+        change([[path, original ?? null]], false, !worlds.get(picked).own);
+        if (!original && file === path) show_source(others[0]); else list();
+        if (!original) editor.tell('gone', path);
+        tell_edited();
+        return true;
+      },
       removed: (path, replacement) => {
         // A context action on another row must leave the current selection and scroll position alone.
         if (file === path) show_source(replacement);

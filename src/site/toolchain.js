@@ -2,6 +2,9 @@
 // this tab. In particular the worker that builds the compiler always runs the bundled compiler.
 import { make, popover } from './desk.js';
 
+export const sameSource = (bytes, original) => bytes === original ||
+  (bytes.length === original.length && bytes.every((b, i) => b === original[i]));
+
 export function toolchain(at, desk) {
   const { page } = at, status = document.getElementById('source-status');
   status.setAttribute('role', 'status');
@@ -20,7 +23,9 @@ export function toolchain(at, desk) {
     inputs = decode(tree.get('/programs/compiler/Web.sources')).trim().split(/\s+/).map(path => '/' + path);
     for (const path of [...base.files.all.keys(), ...tree.all.keys()]) {
       if (path.endsWith('.puck') && (library(path) || inputs.some(root => path === root || path.startsWith(root + '/')))) {
-        sources.set(path, tree.get(path) ?? base.files.get(path));
+        const original = tree.get(path) ?? base.files.get(path);
+        at.originals.set(path, original);
+        sources.set(path, original);
       }
     }
     for (const [key, bytes] of saved) {
@@ -31,8 +36,11 @@ export function toolchain(at, desk) {
     ready = true;
   };
   const ensureSources = () => loading ??= load().catch(error => { loading = null; throw error; });
+  const inScope = path => library(path) === (scope === 'std');
+  const showDrafts = () => at.views.browse(scope, [...drafts.keys()].filter(inScope).sort());
   const browse = async name => {
     scope = name;
+    at.views.browse(scope, null);
     if (!scope) {
       status.textContent = '';
       draw();
@@ -43,8 +51,7 @@ export function toolchain(at, desk) {
     try {
       await ensureSources();
       if (name !== scope) return;
-      const files = scope === 'drafts' ? [...drafts.keys()].sort()
-        : [...sources.keys()].filter(path => library(path) === (scope === 'std')).sort();
+      const files = [...sources.keys()].filter(inScope).sort();
       // Put a directory's own files after its subdirectories. The nested view consumes the list
       // once, so every subtree must be contiguous, including paths with a shared prefix.
       const groups = Map.groupBy(files, path => path.slice(0, path.lastIndexOf('/') + 1));
@@ -55,11 +62,12 @@ export function toolchain(at, desk) {
         return a < b ? -1 : 1;
       });
       const list = folders.flatMap(folder => groups.get(folder)).join('\n');
-      if ((!files.length && scope !== 'drafts') || files.length > 1024 || new TextEncoder().encode(list).length > 65536) {
+      if (!files.length || files.length > 1024 || new TextEncoder().encode(list).length > 65536) {
         throw new Error('Cannot display the complete source list.');
       }
-      status.textContent = files.length ? '' : 'No source drafts';
+      status.textContent = '';
       page.tell('catalog', name, list);
+      showDrafts();
       at.restore_folders(current);
     } catch (error) { if (name === scope) status.textContent = error.message; }
     draw();
@@ -128,8 +136,8 @@ export function toolchain(at, desk) {
     rebuild();
   };
   const edit = (path, bytes) => {
-    const original = tree.get(path) ?? base.files.get(path);
-    const same = bytes.length === original.length && bytes.every((b, i) => b === original[i]);
+    const original = at.originals.get(path);
+    const same = sameSource(bytes, original);
     const was = drafts.size;
     sources.set(path, bytes);
     if (same) drafts.delete(path); else drafts.set(path, bytes);
@@ -138,8 +146,9 @@ export function toolchain(at, desk) {
     built = null;
     transcript = '';
     message = '';
-    if (scope === 'drafts' && was !== drafts.size) browse(scope);
-    else draw();
+    if (scope && was !== drafts.size && inScope(path)) showDrafts();
+    at.diff.updated(path);
+    draw();
   };
   const section = (kind, label) => {
     const group = make(menu, 'section');
@@ -174,12 +183,6 @@ export function toolchain(at, desk) {
   save.onclick = () => at.save_as('puckc.wasm', built.bytes);
   const saveLog = make(files, 'button', 'Save build log');
   saveLog.onclick = () => at.save_as('puckc.log', transcript);
-  const revert = make(files, 'button');
-  revert.onclick = () => {
-    const bytes = tree.get(current) ?? base.files.get(current);
-    edit(current, bytes);
-    at.refresh(new Map([[current, bytes]]));
-  };
   function draw() {
     world.title.textContent = at.picked() || 'World';
     compiler.badge.textContent = active ? 'Custom' : 'Bundled';
@@ -188,7 +191,7 @@ export function toolchain(at, desk) {
       : built && built !== active ? 'Use this build to recompile the world in this tab.'
       : active && active === built ? 'This tab is using your build.'
       : count ? 'The next build will include ' + count + (count === 1 ? ' edited file.' : ' edited files.')
-      : 'Build your drafts together, then choose when to switch compilers.';
+      : 'Build from source, then choose when to switch compilers.';
     result.textContent = message;
     compile.hidden = !!cancel;
     stop.hidden = !cancel;
@@ -196,20 +199,17 @@ export function toolchain(at, desk) {
     reset.hidden = !active;
     save.hidden = !built;
     saveLog.hidden = !!cancel || !transcript;
-    revert.hidden = !!cancel || !drafts.has(current);
-    revert.textContent = revert.hidden ? '' : 'Revert ' + current.split('/').pop();
-    files.hidden = save.hidden && saveLog.hidden && revert.hidden;
+    files.hidden = save.hidden && saveLog.hidden;
     trigger.dataset.state = cancel || compile.disabled ? 'building' : built && built !== active ? 'ready'
       : count && !built ? 'draft' : active ? 'custom' : '';
     trigger.title = message || compiler.badge.textContent + ' compiler' + (count ? ' · ' + count + ' edited' : '');
   }
   draw();
   return {
-    sources, edit, world: () => browse(''), get active() { return active; },
+    sources, edit, changed: at.views.changed, world: () => browse(''), get active() { return active; },
     selected(path) {
-      if (current === path) return;
+      at.views.selected(path);
       current = path;
-      draw();
     },
   };
 }
