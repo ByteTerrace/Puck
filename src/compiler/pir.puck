@@ -143,7 +143,8 @@ export flags Traits: u8 {
   /// thread has to do with these bytes meanwhile, so those that lie beside each other have no order.
   loose = 32
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
-  /// thread has to do with what it reads and writes while it runs, as none has while that function does.
+  /// thread has to do with what it reads and writes while it runs, as none has while that function does. [Wider] marks
+  /// a loop of a node that only reads too, since another thread cannot tell in which order that was.
   quiet = 64
   /// The [Op.branch] is an `if`, an `and` or an `or` that the source wrote, and no question of a `match` or one that
   /// the compiler made. [Forks] leaves such a question in front of a `match` where it is.

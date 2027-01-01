@@ -59,8 +59,8 @@
 ///
 /// Who calls gives it no function that has to do with secrets. What it makes would keep their time and addresses all
 /// the same: a mask comes from how many turns there are, and a choice by the value of a lane is a blend and no jump. Of
-/// code of a node it takes only the loops that were taken in from other code ([Pir.Traits.quiet]), since other threads
-/// may look at the order of what the others write.
+/// code of a node it takes only the loops that were taken in from other code or that only read ([Pir.Traits.quiet]),
+/// since other threads may look at the order of what the others write.
 ///
 /// Costs one walk over the steps of a function, and one over each loop that stands in no other's way.
 module Lanewise
