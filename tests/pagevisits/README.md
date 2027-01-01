@@ -35,7 +35,8 @@ node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --pic
 against the file of the page, byte for byte, but for the folder `work`, in which `puckc` builds. The page is one that
 `puckc page --compiler-sources` made of the checkout, without further folders of worlds. It ends with 1 and names what differs, what was not
 made and what only the page made, and it has failed if `puckc.wasm` was not compared. With one word the compiler runs
-under node, and with `puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
+under node, with each folder listed in reverse, since a page must not hang on the order in which a disk lists files. With
+`puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
 minutes and about 4 GiB.
 
 ```

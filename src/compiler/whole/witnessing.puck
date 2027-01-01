@@ -148,7 +148,6 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   let there = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([home, "/worlds"]), true, &there) { return 1 }
-  m.sort_paths(&there.used())
   for folder in there.used() {
     let name = Paths.name_of(folder.text)
     if names.count != 0 and not any(for one in names.used() { one.text == name }) { continue }

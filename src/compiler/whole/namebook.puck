@@ -185,9 +185,8 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
   }
   let worlds = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([root, "/worlds"]), true, &worlds) { return false }
-  let sorted = &worlds.used()
-  m.sort_paths(&sorted)
-  for k in 0..length(sorted) { m.room.push(&to, Listed(files = sorted[k..k + 1])) }
+  let all = worlds.used()
+  for k in 0..length(all) { m.room.push(&to, Listed(files = all[k..k + 1])) }
   return true
 }
 

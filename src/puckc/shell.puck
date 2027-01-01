@@ -995,9 +995,13 @@ fn put_name(given: ptr, name: ptr) {
 // What a folder is asked for.
 enum Sought { files folders links }
 
-// Puts the paths of what is [sought] right in [folder] behind [to]. Returns `false` once it said that the folder cannot
-// be read. One that is not there has nothing in it.
+// Puts the paths of what is [sought] right in [folder] behind [to], sorted. Returns `false` once it said that the folder
+// cannot be read. One that is not there has nothing in it.
+//
+// Every listing of a command comes from here, and each system and each disk names the entries in an order of its own. What
+// is made of them, as the files of a page, has to be the same on all of them.
 positional fn seek(m: &Shell, folder: [u8], sought: Sought, to: &Lists.List(Path)) -> bool {
+  let from = to.count
   let named = stack([Path; 1])
   named[0] = Path(text = folder)
   let n = stack(Names)
@@ -1012,6 +1016,7 @@ positional fn seek(m: &Shell, folder: [u8], sought: Sought, to: &Lists.List(Path
     links { Os.each_link(path = at, given = address(n), visit = address(put_name)) }
   }
   m.heed()
+  if let found = &to.used()[from..to.count] { sort_paths(&m, &found) }
   // Windows says of a path that is too long only that it leads nowhere, and counts from the root on.
   let is_long = length(folder) > longest or (Os.absent() and length(m.whole(folder)) + 2 > Os.longest_path)
   if is_long { m.refused = Os.too_long }
@@ -1037,10 +1042,11 @@ positional fn say_listed(m: &Shell, first: [u8], path: [u8], last: [u8]) {
   warn(text)
 }
 
-/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to]. The marker
-/// and the lock of a folder ([claim]) are never among the files. A link to another folder is none of both, and with
-/// [folders] this says that it met one. A folder that is not there has nothing in it. Returns `false` once it said that
-/// it cannot read all of the names: then nobody knows what lies there.
+/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to], in the
+/// order of their paths whatever the order of the disk. The marker and the lock of a folder ([claim]) are never among
+/// the files. A link to another folder is none of both, and with [folders] this says that it met one. A folder that is
+/// not there has nothing in it. Returns `false` once it said that it cannot read all of the names: then nobody knows
+/// what lies there.
 export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) -> bool {
   if not folders { return m.seek(folder, .files, &to) }
   let links = stack(Lists.List(Path))
