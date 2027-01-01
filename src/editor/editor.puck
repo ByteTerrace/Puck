@@ -1883,3 +1883,125 @@ positional fn show_question(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mo
     })
   })
 }
+
+// ---- Examples
+
+// Has [event] come, with no regard for what the editor wants to come later.
+positional fn does(model: &Model, event: Event, value: [u8]) {
+  update(model = &model, event = event, value = value, do = stack(Requests.Wants(Event)))
+}
+positional fn goes_on(model: &Model) { does(&model, .go_on, "") }
+
+// Gives the editor a message of the server, with its length in front.
+positional fn hear_body(model: &Model, body: [u8], do: &Requests.Wants(Event)) {
+  let w = stack(Texts.Writer(to = stack([u8; 2048])))
+  w.write("Content-Length: ")
+  w.write_number(length(body))
+  w.write("\r\n\r\n")
+  w.write(body)
+  hear_server(model = &model, piece = w.shortened(), do = &do)
+}
+
+// Returns whether the page hears [what] with this text in it.
+positional fn is_said(model: Model, what: Saying, part: [u8]) -> bool {
+  var found = false
+  says(event = .go_on, model = model, say = (said) {
+    if said.what == what and Texts.find(text = said.text, part = part) != none { found = true }
+  })
+  return found
+}
+
+// The server starts with the first focus. The page hears of an edit once the user rests, and of a save after the edit.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "module A\n", fixed = false, do = &do)
+  goes_on(&model)
+  not model.starts
+  does(&model, .selected, "0 0")
+  model.starts
+  hear_up(model = &model, do = &do)
+  goes_on(&model)
+  is_said(model, .server, "\"method\":\"initialize\"") and not model.starts
+  hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
+  goes_on(&model)
+  model.desk.server == .ready and is_said(model, .server, "\"text\":\"module A\\n\"")
+
+  does(&model, .typed, "xmodule A\n")
+  not is_said(model, .edited, "")
+  let first = model.edits
+  does(&model, .typed, "xymodule A\n")
+  does(&model, .settle(first), "")
+  not is_said(model, .edited, "")
+  does(&model, .settle(model.edits), "")
+  is_said(model, .edited, "xymodule A\n")
+  goes_on(&model)
+  not is_said(model, .edited, "")
+  does(&model, .act(.undo), "")
+  model.desk.documents[0].text.shown() == "module A\n"
+
+  // The text goes into form before it is saved, or is saved as it is when no answer comes.
+  does(&model, .act(.save), "")
+  not model.saves and is_said(model, .server, "textDocument/formatting")
+  does(&model, .save_late(model.saves_asked), "")
+  model.saves and is_said(model, .edited, "module A\n") and is_said(model, .server, "textDocument/didSave")
+}
+
+// What the page tells between two events is said with the next one, and nothing is said twice.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_settings(model = &model, all = "tries no\nlater something\nprogram /worlds/my\n")
+  not model.desk.tries_on_save and model.desk.programs.shown() == "/worlds/my\n"
+  does(&model, .act(.tries), "")
+  is_said(model, .sets, "tries yes\nprogram /worlds/my\n")
+  goes_on(&model)
+  not model.sets
+  hear_up(model = &model, do = &do)
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = true, do = &do)
+  do.count == 1
+  goes_on(&model)
+  is_said(model, .server, "\"programs\":[\"/worlds/my\"]")
+  // A file that can only be read takes no edit.
+  does(&model, .typed, "ab")
+  model.desk.documents[0].text.shown() == "a" and model.aids.note.shown() == "This file can only be read"
+}
+
+// A place in a file that is not open yet is asked of the page, and shown once the page brings it.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a\n", fixed = false, do = &do)
+  hear_go(model = &model, file = "/b.puck", line = 2, column = 3, do = &do)
+  goes_on(&model)
+  model.wants.shown() == "/b.puck"
+  goes_on(&model)
+  model.wants.count == 0
+  hear_file(model = &model, file = "/b.puck", text = "one\ntwo\n", fixed = false, do = &do)
+  goes_on(&model)
+  model.shows_file and model.desk.now == 1
+  model.desk.documents[1].text.selection.caret == 6
+  hear_go(model = &model, file = "/c.puck", line = 1, column = 1, do = &do)
+  hear_missing(model = &model, file = "/c.puck")
+  model.aids.note.shown() == "There is no file /c.puck" and not model.aids.jump.is_on
+}
+
+// Every place that is found changes in one step, which one step takes back.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "cat Cat cats\n", fixed = false, do = &do)
+  does(&model, .act(.replace), "")
+  does(&model, .seek, "cat")
+  model.finder.count == 3
+  does(&model, .seek_exact, "")
+  model.finder.count == 2
+  does(&model, .seek_word, "")
+  model.finder.count == 1
+  does(&model, .seek_word, "")
+  does(&model, .seek_with, "cow")
+  does(&model, .change_all, "")
+  model.desk.documents[0].text.shown() == "cow Cat cows\n"
+  does(&model, .act(.undo), "")
+  model.desk.documents[0].text.shown() == "cat Cat cats\n"
+}
