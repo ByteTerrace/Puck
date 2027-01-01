@@ -90,7 +90,7 @@ export positional fn judge(
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let ordered = f.effect == .node
-  if hides or not takes_turns(&body, ordered) {
+  if hides or not takes_turns(&c, ordered) {
     let why: Lanewise.Stays = if hides then .secret else .node
     for at in c.order(0) { if c.step(at).op == .loop { room.push(&to, Lanewise.Judged(stays = why)) } }
   } else {
@@ -108,11 +108,39 @@ export positional fn judge(
 
 positional fn loops_of(c: &Edited.Code) -> u32 { return count(for at in c.order(0) where c.step(at).op == .loop) }
 
-// Whether a loop of [body] may run several turns at once. Other threads may look at what [ordered] code, that of a
-// node, writes, one word after the other, but not at what a loop does that was taken in from other code
-// ([Pir.Traits.quiet]).
-positional fn takes_turns(body: &Pir.Body, ordered: bool) -> bool {
-  return any(for step in body.steps { step.op == .loop and (not ordered or step.traits & .quiet != .none) })
+// Whether a loop of [c] may run several turns at once. Other threads may look at what [ordered] code, that of a node,
+// writes, one word after the other, but not at what a loop does that was taken in from other code
+// ([Pir.Traits.quiet]). One that only reads gets that mark here: plain loads have no order for another thread
+// (`spec/pir.md` §3.4).
+positional fn takes_turns(c: &Edited.Code, ordered: bool) -> bool {
+  var is_any = false
+  for at in c.order(0) {
+    let step = c.step(at)
+    if step.op != .loop { continue }
+    if ordered and step.traits & .quiet == .none {
+      if not only_reads(&c, step.region) { continue }
+      if let own = &c.steps.used()[at] { own.traits = own.traits | .quiet }
+    }
+    is_any = true
+  }
+  return is_any
+}
+
+// Whether the turns of the loop over [body] do nothing to memory but plain reads, and nothing that gives reads an order.
+// A step that is not known here counts as one that does.
+positional fn only_reads(c: &Edited.Code, body: u32) -> bool {
+  return all(for at in c.order(body) {
+    let op = c.step(at).op
+    Edited.is_expression(op)
+        or op == .load
+        or op == .prove
+        or op == .branch
+        or op == .loop
+        or op == .fault
+        or op == .yield
+        or op == .next
+        or op == .leave
+  })
 }
 
 /// Has [body], which shows the code of [f], move as much at once as a processor with [features] can if it [widens], and
@@ -130,7 +158,6 @@ export positional fn run(
   t.differs = false
   if hides { return true }
   let stores = widens and any(for step in body.steps { step.op == .store })
-  let turns = widens and takes_turns(&body, f.effect == .node)
   let paces = Paces.may_run(&body)
   // A vector that a source makes of four words can be one read, where nothing is stored too.
   let vectors = widens and any(for step in body.steps { step.op == .vector })
@@ -141,6 +168,7 @@ export positional fn run(
   Edited.renew(&c, &t.written)
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
+  let turns = widens and takes_turns(&c, f.effect == .node)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
   // Ahead of all else, which would find a loop of a few turns to take apart.
   if turns and Positions.may_run(&body) {
