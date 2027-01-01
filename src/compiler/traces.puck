@@ -46,10 +46,12 @@ export enum Stage: u8 {
   wait = 15    /// A thread has nothing to do.
   face = 16    /// The interface and the layout of a module are written as a world has them.
   stay = 17    /// Memory of a module that was read stays, as something may still lead into it.
+  call = 18    /// A call whose arguments are all known was worked out while the steps of a function were made better,
+  given_up = 19  /// or a run of it had no answer, and it stays.
 }
 
 /// One more than the largest number of a [Stage].
-export const stages: u32 = 18
+export const stages: u32 = 20
 
 /// How the file says [stage].
 export positional fn word(stage: Stage) -> [u8] {
@@ -72,15 +74,17 @@ export positional fn word(stage: Stage) -> [u8] {
     wait { "wait" }
     face { "face" }
     stay { "stay" }
+    call { "call" }
+    given_up { "call given up" }
   }
 }
 
-// What [Piece.amount] counts, or nothing where a stage has no amount.
-positional fn unit(stage: Stage) -> [u8] {
+/// What [Piece.amount] counts, or nothing where a stage has no amount.
+export positional fn unit(stage: Stage) -> [u8] {
   return match stage {
     file, code, face { "bytes" }
     module { "nodes" }
-    body, passes, block { "steps" }
+    body, passes, block, call, given_up { "steps" }
     stay { "word" }
     else { "" }
   }
@@ -100,6 +104,7 @@ export struct Piece {
 export struct Count {
   made: u64 = 0
   kept: u64 = 0
+  amount: u64 = 0     /// The sum of [Piece.amount].
   time: u64 = 0       /// The nanoseconds of all of them.
   longest: u64 = 0    /// Those of the longest one,
   name_at: u32 = 0    // whose name stands in [Lane.names].
@@ -365,6 +370,7 @@ positional fn counted(own: &Lane, what: Piece, took: u64) {
   let k = u32(what.stage)
   let c = &own.counts[k] else { return }
   if what.is_kept { sat(c.kept += 1) } else { sat(c.made += 1) }
+  sat(c.amount += what.amount)
   sat(c.time += took)
   if took <= c.longest { return }
   c.longest = took
@@ -446,10 +452,10 @@ positional fn starts(b: &Book) {
 }
 
 // Whether a piece of [stage] lies in another piece of its thread, which tells its time: a phase holds all of them, and
-// a module is read with its bodies, its summary and its proofs.
+// a module is read with its bodies, its summary and its proofs, and calls are run where a function is made better.
 positional fn lies_within(stage: Stage) -> bool {
   return match stage {
-    command, phase, body, summary, proof { true }
+    command, phase, body, summary, proof, call, given_up { true }
     else { false }
   }
 }
@@ -608,6 +614,7 @@ export positional fn total(t: Trace, stage: Stage, to: &[u8; 80]) -> Count {
     let one = all[k].counts[n] else { break }
     sum.made = sat(sum.made + one.made)
     sum.kept = sat(sum.kept + one.kept)
+    sum.amount = sat(sum.amount + one.amount)
     sum.time = sat(sum.time + one.time)
     if one.longest <= sum.longest { continue }
     sum.longest = one.longest
