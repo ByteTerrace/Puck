@@ -1057,7 +1057,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       // The server knows more names than the list has room for, so it looks for them itself.
       if model.aids.pick == .all_symbols { ask_symbols(&model, false) }
     }
-    close { model.aids.pick = .none model.aids.question = .none }
+    close { model.aids.pick = .none model.aids.question = .none hear_focus(model = &model) }
     answer { model.aids.answer.set(value) }
     send { send(&model) }
     seek { model.finder.query.text.set(value) seek(&model, true) }
