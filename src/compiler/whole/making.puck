@@ -804,7 +804,7 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
 
 // Has [steps] be what the WebAssembly of the functions [names] is written of: what they reach alone. [kept] gets those
 // of the names that are functions, and [roots] their symbols, in the same order.
-positional fn toward_web(
+export positional fn toward_web(
   h: &Making,
   names: [[u8]],
   kept: &Lists.List([u8]),
@@ -1057,7 +1057,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
   if may_hear(order) { asked.hear = asks_of(&h, StopWords.hearer, Hearing.hears) }
   if order.all_functions {
     asks_all(&h)
-    return
+    if not order.callers { return }
   }
   if order.examples or order.workloads {
     for k in 0..p.units.count {

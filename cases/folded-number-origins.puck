@@ -1,0 +1,27 @@
+// puckc ask Units.block prints "Scaled.caller  {..}shr {..}12{..}Units.block = 4096"
+// puckc ask Units.block prints "Scaled.under  {..}cmp {..}Units.block = 4096"
+// puckc ask Scaled.times --code prints "lea {..}; a * Units.factor, Units.factor = 5"
+// puckc ask Scaled.under --code prints "cmp {..}; a <= mask, mask = page - 1, page = Units.block, Units.block = 4096"
+// puckc ask Scaled.both --steps prints "4095{..}mask = page - 1{..}other = 4095"
+// puckc ask Scaled.mixed --code prints 1 time "; mask ="
+// puckc ask Scaled.separate --code lacks "255  ;"
+// puckc ask Scaled.caller --code prints "shr {..}12  ; a / page, page = Units.block, Units.block = 4096"
+// puckc ask Scaled.folded --code prints "mov {..}; page + 4, page = Units.block, Units.block = 4096"
+module Units
+export const block: u32 = 4096
+export const factor: u32 = 5
+
+module Scaled
+import Units
+const page: u32 = Units.block
+const mask: u32 = page - 1
+const other: u32 = 4095
+
+export fn times(a: u32) -> u32 { return wrap(a * Units.factor) }
+export fn under(a: u32) -> bool { return a <= mask }
+export fn both(a: u32, b: u32) -> u32 { return (a & mask) ^ (b & other) }
+export fn mixed(a: u32, b: u32) -> u32 { return (a & mask) ^ (b & 4095) }
+export fn separate(a: u32, b: u32) -> u32 { return (a & mask) ^ (b & 255) }
+export fn quotient(a: u32) -> u32 { return a / page }
+export fn caller(a: u32) -> u32 { return quotient(a = a) }
+export fn folded() -> u32 { return page + 4 }

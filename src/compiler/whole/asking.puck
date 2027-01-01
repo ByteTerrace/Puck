@@ -6,6 +6,8 @@
 raw module Asking
 import Alike
 import BitProofs
+import Binaries
+import CodeMaps
 import CommandLines
 import Alterations
 import Checkouts
@@ -17,7 +19,9 @@ import Documents
 import Edges
 import Excerpts
 import Grammar
+import Graphs
 import Lists
+import Making
 import Literals
 import Mentions
 import NameBook
@@ -25,6 +29,7 @@ import Numbered
 import Pages
 import Passages
 import Paths
+import Pir
 import Pricing
 import Shell
 import Similar
@@ -33,6 +38,7 @@ import Spans
 import Spreading
 import Spellings
 import Symbols
+import Systems
 import Texts
 import TwinFunctions
 import Views
@@ -648,6 +654,9 @@ positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
       a.say("\n")
     }
     tell(&a, &m, n)
+    if n.member == "" and a.book.now.table.tree(page(&a, n.page).source)[0].tree.kind(n.item) == .Constant {
+      if not destinations(&a, &m, n) { return CommandLine.failed }
+    }
   }
   return 0
 }
@@ -1290,6 +1299,74 @@ positional fn say_through(a: &Answer, m: &Shell.Shell, n: Symbols.Name, pages: [
       a.say("\n")
     }
   }
+}
+
+// Compile one program at a time. Ask for all functions so that an exported function without
+// callers and a copy in another function are both visible.
+positional fn destinations(a: &Answer, m: &Shell.Shell, n: Symbols.Name) -> bool {
+  let e = &a.book.now
+  let t = &e.table
+  let own = page(&a, n.page)
+  let wanted = text_of(&a, n)
+  if looked(&a, &m, Commands.deep_crew(&m), n.page, n.of).worth == "" { return true }
+  if length(picked(&a, n, .reads)) == 0 { return true }
+  let by = &view_from_pointer(&[Pages.System], t.by, 1)[0]
+  a.say("  In the baseline code:\n")
+  let before = a.text.text.count
+  for k in 0..t.programs.count {
+    let files = (t.programs.get(k) else Symbols.Program()).files
+    if not any(for at in files { at == own.source }) { continue }
+    let group = &e.groups[k] else { return false }
+    let imports = stack(Graphs.Graph(ways = group.leads, ends = group.ways.used()))
+    let callers = stack(Graphs.Graph)
+    let asked: &[bool] = m.room.zeros(t.sources.count)
+    asked[own.source] = true else { return false }
+    if not callers.reverse(of = &imports, from = &m.room.from)
+        or not callers.mark_reachable(marks = asked, from = &m.room.from) {
+      return false
+    }
+    let first = stack(Lists.List(u32))
+    for at in files { if (asked[at] else false) { m.room.push(&first, at) } }
+    let marks: &[bool] = m.room.zeros(t.sources.count)
+    NameBook.mark_needed(&e, k, first.used(), marks)
+    NameBook.mark_linked(&e, k, first.used(), marks)
+    let h = stack(Making.Making)
+    if not Making.open(&h, &by) { return false }
+    h.program.keeps_names = true
+    NameBook.add_all(&m, &e, k, marks, asked, &h.program, stack(Lists.List(u32)))
+    let ok = list_destinations(&a, &h, Commands.deep_crew(&m), wanted)
+    if not ok {
+      a.say("    Could not finish the listing.\n")
+      a.say(h.program.messages.used())
+    }
+    NameBook.detach(&h.program)
+    Making.close(&h)
+    if not ok { return false }
+  }
+  if a.text.text.count == before { a.say("    No instruction holds a number from this constant.\n") }
+  return true
+}
+
+positional fn list_destinations(a: &Answer, h: &Making.Making, crew: Crews.Crew, wanted: [u8]) -> bool {
+  let order = Making.Order(
+    system = if Systems.own == .windows then .windows else .linux,
+    examples = true,
+    crew = crew,
+    callers = true,
+    all_functions = true,
+    tells = true,
+    lines = true,
+  )
+  // Empty roots keep all functions without forcing each caller to make an out-of-line call.
+  if not Making.steps(&h, order) or not Making.polish(&h, [], crew) { return false }
+  let roots = stack(Lists.List([u8]))
+  for f in h.steps.functions.used() { h.room.push(&roots, h.room.copy(Pir.text(of = &h.steps, symbol = f.name))) }
+  if not Making.append(&h, "module begins\n", roots.used()) or not Making.program(&h, order, stack(Binaries.Image)) {
+    return false
+  }
+  let map = CodeMaps.listing(&h.room, &h.linked, &h.press.linked)
+  let root = Pir.text(of = &h.steps, symbol = h.steps.name)
+  return CodeMaps.uses(&a.text, map, &h.program, root, wanted)
 }
 
 // ---- What the module says of itself

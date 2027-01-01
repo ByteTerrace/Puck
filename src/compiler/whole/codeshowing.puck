@@ -37,9 +37,11 @@ import Excerpts
 import Expectations
 import Faults
 import Hosting
+import Inspecting
 import Kinds
 import LineBooks
 import Lists
+import Literals
 import Making
 import Merged
 import Modules
@@ -48,6 +50,7 @@ import Pir
 import PirText
 import Polishing
 import Pricing
+import Readers
 import Purposes
 import Shell
 import Supplies
@@ -59,6 +62,10 @@ import Trapping
 import Trying
 import Twinning
 import Types
+import Views
+import WebBytes
+import WebRules
+import WebTarget
 
 // So many instructions of each block are counted at most. At some µs each a block that has more takes a second or two,
 // and a case has some blocks.
@@ -74,6 +81,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let asked = CommandLines.operand(&typed, 0) else ""
   let upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
   let arm64 = CommandLines.given(&typed, CommandLine.opt_arm64)
+  let web = CommandLines.given(&typed, CommandLine.opt_platform)
   let steps = CommandLines.given(&typed, CommandLine.opt_steps)
   let ran = CommandLines.given(&typed, CommandLine.opt_ran)
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
@@ -112,10 +120,11 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   h.program.lines_known = LineBooks.of(&m)
+  h.program.keeps_names = true
   let n = stack(Narrowing.Narrowed)
   Narrowing.open(&m, &n, sources.used(), true)
   Narrowing.add(&m, &n, &h, false)
-  let which: Targets.Which = if arm64 then .arm64 else if upper then .x64_wide else .x64
+  let which: Targets.Which = if web then .web else if arm64 then .arm64 else if upper then .x64_wide else .x64
   let order = stack(Making.Order(
     target = which,
     system = if not arm64 and Systems.own == .windows then .windows else .linux,
@@ -140,7 +149,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   }
   // The estimate is of the code of x86-64, which is not what `--arm64` shows. Its program is made of the same steps
   // where nothing changed them for this one.
-  let is_priced = not steps and not arm64 and not ran
+  let is_priced = not steps and not arm64 and not ran and not web
   let is_shared = is_priced and not upper and not shares
   if not Making.steps(&h, order) or (is_shared and not Making.lines_hold(&h, order.crew)) {
     Shell.say(h.program.messages.used())
@@ -253,7 +262,39 @@ positional fn shown(
   }
   if steps {
     let text = stack(Lists.List(u8))
-    if not PirText.write(to = &text, of = &h.steps, from = &h.room.from) {
+    let notes: &[[u8]] = m.room.zeros(h.steps.steps.count)
+    let trail = stack(CodeMaps.Trail)
+    trail.modules = m.room.zeros(h.program.units.count)
+    trail.home = Texts.nth_part(plain, '.', 0)
+    for f in h.steps.functions.used() {
+      if not any(for name in left.used() { name == Pir.text(of = &h.steps, symbol = f.name) }) { continue }
+      let body = stack(Pir.Body)
+      if not Pir.show(of = &h.steps, function = f, to = &body) { return CommandLine.failed }
+      for k in 0..length(body.steps) {
+        let one = body.steps[k] else { break }
+        if one.op == .constant {
+          let value = body.numbers[one.extra.at] else { continue }
+          let note = CodeMaps.note(&m.room, &h.program, &trail, one.mark, value)
+          notes[f.steps.at + k] = note else { return CommandLine.failed }
+          continue
+        }
+        // Two uses can share one constant step after common subexpression elimination.
+        // Keep both names, without making the optimizer distinguish equal numbers.
+        for v in body.reads(one) {
+          let source = body.values[v] else { continue }
+          let made = body.steps[source.step] else { continue }
+          if made.op != .constant or made.mark == one.mark { continue }
+          let value = body.numbers[made.extra.at] else { continue }
+          let note = CodeMaps.note(&m.room, &h.program, &trail, one.mark, value)
+          let index = u64(f.steps.at) + source.step
+          let had = notes[index] else { return CommandLine.failed }
+          if note != "" and Texts.find(text = had, part = note) == none {
+            notes[index] = if had == "" then note else m.room.joined([had, ", ", note])
+          }
+        }
+      }
+    }
+    if m.lacks() or not PirText.annotated(to = &text, of = &h.steps, from = &h.room.from, notes = notes) {
       return Checkouts.refuse(first = "out of memory", second = "", third = "")
     }
     for name in left.used() {
@@ -262,12 +303,13 @@ positional fn shown(
     }
     return CommandLine.success
   }
+  if order.target == .web { return show_web(&m, &h, left.used(), plain, upper) }
   if not Making.append(&h, if upper then guard else "module begins\n", left.used())
       or not Making.program(&h, order, &image) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
   }
-  let map = CodeMaps.of(&m.room, "", &h.linked, &h.press.linked)
+  let map = CodeMaps.listing(&m.room, &h.linked, &h.press.linked)
   // By the offset in the code how often the instruction there ran.
   var counts: &[u32] = []
   if ran {
@@ -321,6 +363,126 @@ positional fn shown(
   }
   Shell.say(p.text.used())
   p.arena.close()
+  return CommandLine.success
+}
+
+// Read the actual bytes behind local folding. The positions returned with the part count from
+// the local declarations, after the size field.
+positional fn show_web(m: &Shell.Shell, h: &Making.Making, names: [[u8]], plain: [u8], upper: bool) -> u32 {
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  if not Making.toward_web(
+    &h,
+    names,
+    stack(Lists.List([u8])),
+    stack(Lists.List(u32)),
+    stack(Inspecting.Origins),
+    &told,
+  ) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  let plan = stack(WebTarget.Plan)
+  WebTarget.apart_by_arguments(&h.room, &h.steps)
+  if not WebTarget.plan(&h.room, &h.steps, WebTarget.Order(is_wide = upper), &plan) {
+    return Checkouts.refuse(first = "out of memory listing WebAssembly", second = "", third = "")
+  }
+  plan.desk.listing = true
+  let trail = stack(CodeMaps.Trail)
+  trail.modules = m.room.zeros(h.program.units.count)
+  trail.home = Texts.nth_part(plain, '.', 0)
+  let out = stack(Lists.List(u8))
+  for name in names {
+    let row = first_position(for f in h.steps.functions.used() where Pir.text(
+      of = &h.steps,
+      symbol = f.name,
+    ) == name) else {
+      return Checkouts.refuse(first = "no WebAssembly for ", second = name, third = "")
+    }
+    let part = stack(WebTarget.Part)
+    WebTarget.make(&plan, &h.steps, row, &h.room, &m.room, &part)
+    if part.short or part.refusal != "" {
+      return Checkouts.refuse(first = "cannot list WebAssembly for ", second = name, third = part.refusal)
+    }
+    let reader = stack(Readers.Reader(rest = part.code))
+    let code = WebBytes.text_of(&reader)
+    let b = stack(Readers.Reader(rest = code))
+    let locals = b.leb(32)
+    for _ in 0..locals bound greatest(u32) {
+      let _ = b.leb(32)
+      let _ = b.byte()
+      if b.cut { break }
+    }
+    let r = &m.room
+    r.push_all(&out, r.joined(["(func $", name, "\n"]))
+    var nth: u64 = 0
+    while b.rest != "" bound greatest(u32) {
+      let at = sat(length(code) - length(b.rest))
+      let one = stack(WebRules.Next)
+      WebRules.next(&b, &one)
+      if b.cut or not one.known {
+        return Checkouts.refuse(first = "unreadable WebAssembly in ", second = name, third = "")
+      }
+      r.push_all(&out, "  ")
+      r.push_all(&out, WebRules.name_of(one.op))
+      match WebRules.form_of(one.op) {
+        plain, block { }
+        word, long {
+          r.push(&out, ' ')
+          r.push_number(&out, wrap(i64(one.number)))
+        }
+        number, lane {
+          r.push(&out, ' ')
+          r.push_number(&out, one.number)
+        }
+        real {
+          r.push(&out, ' ')
+          r.push_all(&out, Literals.text(bits = one.number, kind = .float32, to = stack([u8; Literals.longest_text])))
+        }
+        place {
+          r.push_all(&out, " offset=")
+          r.push_number(&out, one.more)
+          r.push_all(&out, " align=")
+          r.push_number(&out, 1u64 << min(one.number, 63))
+        }
+        two {
+          r.push(&out, ' ')
+          r.push_number(&out, one.more)
+          r.push_all(&out, " (type ")
+          r.push_number(&out, one.number)
+          r.push(&out, ')')
+        }
+        labels {
+          let labels = stack(Readers.Reader(rest = one.bytes))
+          for _ in 0..one.more bound greatest(u32) {
+            r.push(&out, ' ')
+            r.push_number(&out, labels.leb(32))
+          }
+          r.push(&out, ' ')
+          r.push_number(&out, one.number)
+        }
+        bytes {
+          if one.op == .v128_const { r.push_all(&out, " i8x16") }
+          for byte in one.bytes {
+            r.push(&out, ' ')
+            r.push_number(&out, byte)
+          }
+        }
+      }
+      if (part.hints[nth] else Pir.nowhere) == at {
+        let mark = part.origins[nth] else { return CommandLine.failed }
+        let value: u128 = if one.op == .v128_const then Views.read_number(one.bytes, 0, 16, 0u128) else one.number
+        let note = CodeMaps.note(&r, &h.program, &trail, mark, value)
+        if note != "" { r.push_all(&out, r.joined(["  ;; ", note])) }
+        nth += 1
+      }
+      r.push(&out, '\n')
+    }
+    if reader.cut or b.cut or nth != length(part.origins) or r.short {
+      return Checkouts.refuse(first = "incomplete WebAssembly listing of ", second = name, third = "")
+    }
+    r.push_all(&out, ")\n")
+  }
+  Shell.say(out.used())
   return CommandLine.success
 }
 

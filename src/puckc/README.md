@@ -263,6 +263,11 @@ chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
 them: those come behind, in front of the choosing of instructions, and show in `--code`.
 
+Use `--code --arm64` for ARM64 or `--code --platform web` for WebAssembly text. Beside a number the listing and the
+steps name the constants read there and follow their definitions. A division by a page can leave a shift by 12,
+marked `at / page, page = 4096`. A literal alone gets no name. Ask the other way with `puckc ask Module.page` to see
+which instructions of the baseline code still have a number from it, including in callers.
+
 A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
 never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of
 those files that come to the function, one instruction at a time, and shows in front of each instruction how often it

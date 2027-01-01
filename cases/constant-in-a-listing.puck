@@ -1,0 +1,10 @@
+// puckc ask Aliases.offset --code --platform web prints "i32.const 4095  ;; in_page = page - 1, page = 4096"
+// puckc ask Aliases.offset --code prints "and {..}4095{..}; in_page = page - 1, page = 4096"
+// puckc ask Aliases.offset --code --arm64 prints "movz {..}#0xfff{..}; in_page = page - 1, page = 4096"
+// puckc ask Aliases.offset --steps prints "4095{..}; in_page = page - 1, page = 4096"
+// puckc ask Aliases.literal --code lacks "; in_page"
+module Aliases
+const page: u32 = 4096
+const in_page: u32 = page - 1
+export fn offset(at: u32) -> u32 { return at & in_page }
+export fn literal(at: u32) -> u32 { return at & 4095 }

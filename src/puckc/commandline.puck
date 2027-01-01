@@ -549,6 +549,12 @@ export const opt_arm64: CommandLines.Option = CommandLines.Option(
   says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
 // `ask` takes the same word, and no program behind it.
+const web_code: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "web",
+  kind = .choice,
+  says = "List the WebAssembly instructions.",
+)
 const arm64_code: CommandLines.Option = CommandLines.Option(
   name = opt_arm64.name,
   says = "Show the ARM64 code of Linux.",
@@ -1185,10 +1191,13 @@ export positional fn with_command(
       summary = "Show a declaration, its uses, similar functions or its machine code.",
       details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
+      options = [opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code, web_code],
       rules = [
         wants(opt_isa, opt_code),
         wants(arm64_code, opt_code),
+        wants(web_code, opt_code),
+        CommandLines.Rule(option = web_code.name, other = arm64_code.name, relation = .excludes),
+        CommandLines.Rule(option = web_code.name, other = opt_ran.name, relation = .excludes),
         wants(opt_ran, opt_code),
         CommandLines.Rule(option = opt_ran.name, other = opt_steps.name, relation = .excludes),
         CommandLines.Rule(option = opt_ran.name, other = arm64_code.name, relation = .excludes),
