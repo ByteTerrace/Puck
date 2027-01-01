@@ -2,7 +2,7 @@
 /// pipeline runs it (`.github/workflows/package.yml`), on Linux to write and on each system to check.
 ///
 ///     bootstrap/seed/puckc link tools/release --platform linux --out-file out/puckc-release
-///     out/puckc-release write vnext 154 out/tree out/puckc-release.txt
+///     out/puckc-release write preview 154 out/tree out/puckc-release.txt
 ///     out/puckc-release check out/puckc-release.txt download out/tree/download
 ///     out/puckc-release check out/puckc-release.txt linux-x64 out/unpacked
 ///

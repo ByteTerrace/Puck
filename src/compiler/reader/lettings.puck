@@ -128,7 +128,8 @@ export positional fn names(
   var own = found
   if own.is == .broken {
     // The value not fitting and the type not being the simulation's are two things to mend.
-    if c.plays and type != 0 and Operators.kind_of(&c, type).is_float() {
+    // A shader names the state as a tick does, and computes in floats.
+    if c.plays and not c.shades and type != 0 and Operators.kind_of(&c, type).is_float() {
       c.s.tell(
         .E001,
         c.s.first(node),

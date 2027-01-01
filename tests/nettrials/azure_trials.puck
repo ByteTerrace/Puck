@@ -1217,12 +1217,13 @@ positional fn vaults(r: &TrialRuns.Run) {
   let place = TrialRuns.origin(&r, .vault)
   make_app(&r, &j, &app)
   if not Entra.client_credentials(&j, &who, &app, &stack(Entra.Options)) { return }
+  let unasked = TrialRuns.count(&r, "vault asked")
   var is_set = true
   for name in stack(["first", "second", "third"]) {
     is_set = is_set and KeyVaults.put(&j, place, &who, name, Secrets.lying("a \"word\"\n"), "text/plain")
   }
   TrialRuns.works(&r, &j, "set, with the tenant and the scope of its challenge", is_set)
-  TrialRuns.hold(&r, "and asks for that once for all of them", TrialRuns.count(&r, "vault asked") == 1, "")
+  TrialRuns.hold(&r, "and asks for that once for all of them", TrialRuns.count(&r, "vault asked") == unasked + 1, "")
   let got = KeyVaults.get(&j, place, &who, "second", "")
   TrialRuns.works(&r, &j, "get", Secrets.disclosed(got) == "a \"word\"\n")
   let page = stack(KeyVaults.Page)

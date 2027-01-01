@@ -1,19 +1,19 @@
 name: Check puckc
 
 # The designated PC decides what lands. See src/puckc/README.md, “Landing”.
-# One build serves all groups. Only a successful group on vnext leaves comparison data.
+# One build serves all groups. Only a successful group on main leaves comparison data.
 
 on:
   push:
-    branches: [vnext, "ci/**"]
+    branches: [main, "ci/**"]
   pull_request:
-    branches: [vnext]
+    branches: [main]
 
 permissions: {}
 
 concurrency:
-  group: check-puckc-${{ github.ref == 'refs/heads/vnext' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/vnext' }}
+  group: check-puckc-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
@@ -32,9 +32,9 @@ jobs:
             echo '- Skipped `hold` and `kept` (local inputs), `worlds-counted` (hardware counters) and timings (dedicated machines).'
             echo '- `library` runs web passes without the second ISA required by `std-web`.'
             if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-              echo '- Packaging and baseline saves run only on pushes (baseline saves only on `vnext` seed commits).'
-            elif [[ "$GITHUB_REF" != refs/heads/vnext ]]; then
-              echo '- Baseline saves run only on `vnext` seed commits.'
+              echo '- Packaging and baseline saves run only on pushes (baseline saves only on `main` seed commits).'
+            elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo '- Baseline saves run only on `main` seed commits.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check out the sources
@@ -185,7 +185,7 @@ jobs:
             out/tnow-only/compose/*.log
           retention-days: 14
       - name: Save this group's results for the next landing
-        if: github.event_name == 'push' && github.ref == 'refs/heads/vnext' && steps.before.outputs.is_seed == 'true' && matrix.groups != 'states'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.before.outputs.is_seed == 'true' && matrix.groups != 'states'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ env.BASELINE }}-${{ github.sha }}

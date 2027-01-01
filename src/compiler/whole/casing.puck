@@ -668,7 +668,7 @@ export positional fn together(
 // ---- Commands that a case asks for
 
 // Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
-// where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
+// where the copy differs then from the file `NAME.after.puck`, or without one from what was written to it. Each is made by a process, as it is for an author, so
 // that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process
 // caches of it would be of no use to anyone, so it caches nothing.
 positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked: [u8], to: &Lists.List(u8)) {
@@ -687,8 +687,11 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     m.room.push_all(&rest, line)
     if lines.rest != "" or Texts.ends_with(text = text, end = "\n") { m.room.push(&rest, '\n') }
   }
+  // `check --fix` leaves a case as it is, so its copy says nothing of what is wrong with it.
+  let fixes = any(for one in asked.used() { Texts.starts_with(text = one, front = "check --fix") })
+  let written: [u8] = if fixes then plain(&m, text, marked) else rest.used()
   Shell.make_folders(copy)
-  if not m.write(copy, rest.used(), false) {
+  if not m.write(copy, written, false) {
     m.room.push_all(&to, m.room.joined(["cannot write `", copy, "` for its edits: ", m.why(), "\n"]))
     return
   }
@@ -723,7 +726,8 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     let _ = Expectations.judged(&m, asks, code, said, &to)
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
-  let wanted = stack(Texts.Cursor(rest = m.read(after) else rest.used()))
+  let is_kept = Shell.is_file(after)
+  let wanted = stack(Texts.Cursor(rest = m.read(after) else written))
   let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
   var number: u32 = 0
   while wanted.rest != "" or made.rest != "" bound greatest(u32) {
@@ -734,9 +738,9 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     m.room.push_all(
       &to,
       m.room.joined([
-        "`",
+        if is_kept then "`" else "the commands change the program, which no `",
         m.shown(after),
-        "` says something else than the edits make, in ",
+        if is_kept then "` says something else than the edits make, in " else "` says they do, in ",
         copy,
         ":",
         m.room.decimal(number),

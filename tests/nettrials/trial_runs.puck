@@ -24,6 +24,7 @@ export struct Run {
   is_small: bool = false         /// Whether large things are smaller, as in a page.
   spoken: Lists.List([u8])       /// What must stand in no message.
   names: Lists.List([u8])        /// The names of a real account, which a run shows as `<account>`.
+  mark: [u8] = ""                /// The agent of each job, by which the stand-ins know the run ([Stands.Stand]).
 }
 
 /// The job of the run itself.
@@ -121,6 +122,8 @@ export positional fn new_job(r: &Run) -> &[Jobs.Job] {
   let b = &base[0]
   b.is_alone = true
   b.ahead = r.ahead
+  // A run without stand-ins of its own has none, and its jobs keep the agent that they have.
+  if r.mark != "" { b.agent = r.mark }
   Jobs.set(&b, "AZURE_AUTHORITY_HOST", origin(&r, .entra))
   // A port at which nobody waits, for a trial that has no machine.
   Jobs.set(&b, "AZURE_POD_IDENTITY_AUTHORITY_HOST", "http://127.0.0.1:9")

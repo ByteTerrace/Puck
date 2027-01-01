@@ -87,6 +87,8 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+  [GitRules](text/gitrules.puck) says what the `.gitignore` files of a repository ignore, by the
+  [patterns](text/gitpatterns.puck) of Git.
 - [Fonts](text/fonts.puck) for the metrics of a font as a table of numbers: the glyph of a scalar, its advance and its
   places, and the kerning of two glyphs. `sealed` checks a table that is part of a program, and `checked` one that is
   loaded, once. A tick and a shader can read it.
@@ -288,6 +290,9 @@ Which of two neighbours to take:
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. [Inflates](pictures/inflates.puck) unpacks what anybody packed so, a stranger too, and
   stays within the room that it gets. [Adler32](hashing/adler32.puck) is the checksum of both.
+- [Decks](emulators/humblegamingdeck/decks.puck) for a machine that plays the cartridges of the Nintendo Entertainment
+  System, cycle by cycle: a `Deck` is a value without an address, so a copy of it is a save. [Its page](emulators/humblegamingdeck/README.md)
+  says how to play one and what it is made of.
 - [Dates](time/dates.puck) counts calendar days in years 1 through 9999. Use `date.plus_days(1)` for tomorrow and
   `date.days_since(earlier)` for a signed count. [TimesOfDay](time/timesofday.puck) gives the time on a 24-hour clock.
   [Instants](time/instants.puck) combines a date and time in UTC to the nanosecond. `Instants.from_unix` takes whole

@@ -19,7 +19,7 @@ fn pair(n: u32) -> u32 {
 fn ends(n: u32) -> bool { if n == 1 { return true } }  // says A007 placeholder "`ends` can end without a result"
 fn takes(p: Pair, on: bool) -> u32 { return if on then p.left else 0 }
 fn calls() -> u32 { return takes(p = Pair(left = 1, right = .closed)) }  // says T018 placeholder "an argument for `on`"
-fn makes() -> u32 { return takes(p = Pair(), on = true) }  // says T021 placeholder "an initial value for `left`"
-fn rows() -> bool { return Row(true).a }  // says T021 placeholder "an initial value for `b`"
+fn makes() -> u32 { return takes(p = Pair(), on = true) }  // says T021 placeholder "initial values for `left` and `right`"
+fn rows() -> bool { return Row(true).a }  // says T021 placeholder "initial values for `b` and `c`"
 fn holds() -> Held { return .some }  // says T039 placeholder "This variant needs a value"
 // edits mend it

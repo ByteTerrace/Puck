@@ -393,14 +393,22 @@ export fn allocate(
   rather_not: Vk.MemoryPropertyFlags,
   out: ptr,
 ) -> bool {
-  let kind = d.memory_type(among = needs.memoryTypeBits, wants = wants, rather_not = rather_not)
+  let all = stack(Vk.PhysicalDeviceMemoryProperties)
+  d.instance.getPhysicalDeviceMemoryProperties(d.physical, &all)
+  let kind = memory_type(all = &all, among = needs.memoryTypeBits, wants = wants, rather_not = rather_not) else {
+    store(u64, out, 0)
+    return false
+  }
   let info = Vk.MemoryAllocateInfo(allocationSize = needs.size, memoryTypeIndex = kind)
   return created(d.vk.allocateMemory(info, out), out)
 }
 
-fn memory_type(d: &Block, among: u32, wants: Vk.MemoryPropertyFlags, rather_not: Vk.MemoryPropertyFlags) -> u32 {
-  let all = stack(Vk.PhysicalDeviceMemoryProperties)
-  d.instance.getPhysicalDeviceMemoryProperties(d.physical, &all)
+fn memory_type(
+  all: &Vk.PhysicalDeviceMemoryProperties,
+  among: u32,
+  wants: Vk.MemoryPropertyFlags,
+  rather_not: Vk.MemoryPropertyFlags,
+) -> u32? {
   var fits: u32? = none
   for i in 0..min(all.memoryTypeCount, 32) {
     let kind = all.memoryTypes[i].propertyFlags
@@ -408,5 +416,16 @@ fn memory_type(d: &Block, among: u32, wants: Vk.MemoryPropertyFlags, rather_not:
     if kind & rather_not == .none { return i }
     fits = fits else i
   }
-  return fits else 0
+  return fits
+}
+
+example {
+  let all = stack(Vk.PhysicalDeviceMemoryProperties)
+  all.memoryTypeCount = 2
+  let mapped = Vk.MemoryPropertyFlags.host_visible | .host_coherent
+  all.memoryTypes[0].propertyFlags = mapped
+  all.memoryTypes[1].propertyFlags = mapped | .device_local
+  memory_type(all = &all, among = 3, wants = mapped | .device_local, rather_not = .none) == 1
+  memory_type(all = &all, among = 1, wants = mapped | .device_local, rather_not = .none) == none
+  memory_type(all = &all, among = 1, wants = mapped, rather_not = .device_local) == 0
 }

@@ -62,7 +62,7 @@ export positional fn files(
     let path = m.whole(one.text)
     let found = stack(Lists.List(Shell.Path))
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".puck", &found) { return none }
+      if not m.list_kept(path, ".puck", &found) { return none }
     } else if Shell.is_file(path) {
       m.room.push(&found, Shell.Path(text = path))
     } else {

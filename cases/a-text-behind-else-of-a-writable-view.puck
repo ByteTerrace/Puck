@@ -1,0 +1,17 @@
+module Fallbacks
+
+state { file: [u8; 16] }
+
+fn first(own: &State, n: u32) -> u8 {
+  // The two are met as the ways of an `if` are, in a view that is only read.
+  let t = own.file[0..n] else "ab"
+  let u = own.file[0..n] else ("")
+  return (t[0] else 0) + (u[0] else 0) else 0
+}
+
+example {
+  let own = stack(State)
+  own.file[0] = 'x'
+  first(own = &own, n = 1) == 'x' + 'x'
+  first(own = &own, n = 17) == 'a'
+}

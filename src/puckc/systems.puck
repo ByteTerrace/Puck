@@ -178,14 +178,14 @@ export enum Program: u8 {
   interfaces = 20
   system_uefi = 21
   host_uefi = 22
-  deck = 23
+  humble_gaming_deck = 23
 }
 
 /// All of them, by their numbers.
 export const programs: [Program] = [
   .puckc, .channel, .node, .host_windows, .host_linux, .host_web, .launcher, .system_memory, .net, .net_page, .tools,
   .trials, .worlds, .worlds_fall, .doom, .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials,
-  .interfaces, .system_uefi, .host_uefi, .deck
+  .interfaces, .system_uefi, .host_uefi, .humble_gaming_deck
 ]
 
 // What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
@@ -265,7 +265,7 @@ const wholes: [Whole; Program] = [
   system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
   host_uefi = ("host-uefi", "src/std"),
   // A console with its trials, which are a program for a terminal.
-  deck = ("deck", "src/deck tests/decktrials src/std")
+  humble_gaming_deck = ("humble-gaming-deck", "tests/decktrials src/std")
 ]
 
 /// What `--program` calls it.
@@ -275,6 +275,19 @@ export positional fn program_word(which: Program) -> [u8] { return wholes[which]
 export positional fn program_named(word: [u8]) -> Program? {
   for which in programs { if wholes[which].word == word { return which } }
   return none
+}
+
+// What stands between two names of a list, and before its last.
+const between: [u8] = ", "
+const before_last: [u8] = " or "
+
+/// Writes the names of all programs into [to], as a sentence lists them.
+export positional fn list_programs(to: &Texts.Writer) {
+  for i in 0..length(programs) {
+    if i != 0 { to.write(if i == length(programs) - 1 then before_last else between) }
+    let which = programs[i] else { return }
+    to.write(program_word(which))
+  }
 }
 
 /// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with
@@ -290,7 +303,9 @@ export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &L
     host_linux { hosted(&m, root, .linux, &to) }
     host_web { hosted(&m, root, .web, &to) }
     host_uefi { host(&m, root, .uefi, &to) }
-    launcher, net, tools, trials, voice_windows, voice_host, voice_trials, deck { services(&m, root, .windows, &to) }
+    launcher, net, tools, trials, voice_windows, voice_host, voice_trials, humble_gaming_deck {
+      services(&m, root, .windows, &to)
+    }
     voice_linux { services(&m, root, .linux, &to) }
     net_page, voice_web { services(&m, root, .web, &to) }
     system_uefi { services(&m, root, .uefi, &to) }

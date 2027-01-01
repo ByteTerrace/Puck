@@ -1,0 +1,13 @@
+module Rows
+
+const rows: [[u8; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]
+
+fn copied(at: u32 in 0..2) -> u8 {
+  let row = rows[at]  // says T011 placeholder "as in `rows[at][0..]`"
+  return row[0]
+}
+
+fn borrowed(at: u32 in 0..2) -> u8 {
+  let row = &rows[at]  // says N011 placeholder "Take its view without `&`, as in `rows[at][0..]`"
+  return row[0]
+}
