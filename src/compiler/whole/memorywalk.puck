@@ -263,6 +263,10 @@ struct Walk {
   theirs: &[u32]
   wrote: Lists.List(Wrote)
   at: u32
+  // The value that each place of a value is of, and the last step that reads each value: behind it nothing is kept
+  // of what the value shows.
+  owner: &[u32]
+  last: &[u32]
   // How deep what lay in what lay in something is told apart. Deeper, one version stands for all that lies below.
   deep: u32
   // Where in a source of memory the address of the holder that it gives from lies, or 0 if no program has one.
@@ -1421,6 +1425,11 @@ positional fn meet(w: &Walk, into: &State) -> bool {
 // Has the point [to] hold what holds at hand too. It is walked again if that is news there.
 positional fn arrive(w: &Walk, to: u32) {
   if to >= length(w.ins) { return }
+  // What a value shows that no step from here on reads is of no use.
+  let _ = w.now.facts.remove_where(predicate = (it) {
+    let of = w.owner[it.place] else 0
+    it.place < handed_at and (w.last[of] else nowhere) < to
+  })
   let into = &w.ins[to] else { return }
   if not (w.has[to] else true) {
     w.has[to] = true else { return }
@@ -1767,6 +1776,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     // What it uses behind a run of a block that this function was handed itself and hands on, this function uses
     // behind such a run too.
     for need in said.needs {
+      if need.event == nowhere { continue }
       let ran = said.events[need.event] else Event()
       if ran.does != .leaves { continue }
       let handed = w.body.handed[sat(step.extra + ran.holder)] else { continue }
@@ -1786,7 +1796,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
   } else {
     // What it uses behind a run of a block has to be there behind this one.
     for need in said.needs {
-      if (said.events[need.event] else Event()).does != .leaves { continue }
+      if need.event != nowhere and (said.events[need.event] else Event()).does != .leaves { continue }
       for j in (starts[need.version] else 0)..(stops[need.version] else 0) {
         let f = before.get(j) else { break }
         if f.version == 0 { continue }
@@ -1838,7 +1848,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
         if gone.version == 0 or gone.over { continue }
         let mine: u32? = w.free(gone.version)
         for need in said.needs {
-          if need.event != i { continue }
+          if need.event != i and need.event != nowhere { continue }
           for n in (starts[need.version] else 0)..(stops[need.version] else 0) {
             let used = before.get(n) else { break }
             if w.whole_of(used.version) == w.whole_of(gone.version) and used.version != 0 {
@@ -1870,7 +1880,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
             }
           }
           for need in said.needs {
-            if need.event != i { continue }
+            if need.event != i and need.event != nowhere { continue }
             for n in (starts[need.version] else 0)..(stops[need.version] else 0) {
               let used = before.get(n) else { break }
               let block = w.is(w.whole_of(used.version))
@@ -1887,7 +1897,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
           if kept == none and one.mark == nowhere { w.room.push(&gave_back, holder) }
           if let event = mine {
             for need in said.needs {
-              if need.event != i { continue }
+              if need.event != i and need.event != nowhere { continue }
               for n in (starts[need.version] else 0)..(stops[need.version] else 0) {
                 let used = before.get(n) else { break }
                 if not w.came_in(used.version) or w.whole_of(used.version) == w.whole_of(up.version) { continue }
@@ -3010,9 +3020,62 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     w.base[i] = places else { return Said() }
     places = sat(places + max(t.row(v.type).atom_count, 1))
   }
-  if places >= result_at {
+  if places >= handed_at {
     w.fail(0, "refuse", "split the function", none)
     return Said()
+  }
+  // The last step that reads each value. One that a loop or a block of a call reads, and that was made ahead of
+  // it, is read until that ends, since the next turn reads it again.
+  w.owner = w.room.zeros(places)
+  w.last = w.room.zeros(length(w.body.values))
+  let within: &[u32] = w.room.zeros(count)
+  for r in 0..length(w.body.regions) {
+    let region = w.body.regions[r] else { break }
+    for k in region.first..region.end { within[k] = u32(r) else { break } }
+  }
+  for i in 0..length(w.body.values) {
+    let v = w.body.value(u32(i))
+    if v.is == .atom { continue }
+    let first = w.base[i] else 0
+    for n in 0..max(t.row(v.type).atom_count, 1) { w.owner[sat(first + n)] = u32(i) else { break } }
+  }
+  for k in 0..count {
+    let one = w.body.step(u32(k))
+    // A place that a step finds in another one is read through that one, so who reads it reads that.
+    let todo = stack(Lists.List(u32))
+    w.room.push_all(&todo, w.body.reads(one))
+    var nth: u32 = 0
+    while nth < todo.count bound greatest(u32) {
+      var v = todo.get(nth) else { break }
+      nth += 1
+      for _ in 0..Types.most_deep {
+        let value = w.body.value(v)
+        if value.is != .atom { break }
+        v = value.of
+      }
+      let made = w.body.value(v)
+      if made.is == .result and finds(w.body.maker(v).op) and todo.count < 4096 {
+        for below in w.body.reads(w.body.maker(v)) { w.room.push(&todo, below) }
+      }
+      let born: u32 = if made.is == .result then made.of else if made.is == .carried then (w.body.regions[made.region] else Core.Region()).first else 0
+      // What a call is handed it is handed until its last block has answered.
+      var until = if one.op == .call and one.region != 0 then max(u32(k), w.body.behind(u32(k))) else u32(k)
+      var r = within[k] else 0
+      for _ in 0..length(w.body.regions) {
+        if r == 0 { break }
+        let region = w.body.regions[r] else { break }
+        let owner = w.body.step(region.owner).op
+        if (owner == .loop or owner == .call) and born < region.first and region.end > 0 { until = max(until, region.end - 1) }
+        r = region.parent
+      }
+      if (w.last[v] else nowhere) < until { w.last[v] = until else { break } }
+    }
+    // What a step gives is there while its regions run, whose ways out give it.
+    for n in 0..one.count {
+      let given = sat(one.value + n)
+      let behind = w.body.behind(u32(k))
+      if (w.last[given] else nowhere) < behind { w.last[given] = behind else { break } }
+    }
   }
   let _ = w.version(Version())
   // What a parameter shows when the function begins. The operands of a call are its parameters but for the blocks.
@@ -3533,6 +3596,16 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
         w.room.push(&needs, Need(version = to_version[one.version] else 0, event = k))
       }
     }
+  }
+  // Where it uses very much behind very many ends, it says only what it uses behind some end.
+  if needs.count > 256 {
+    let some = stack(Lists.List(Need))
+    for one in needs.used() {
+      let any = Need(version = one.version, event = nowhere)
+      if not any(for x in some.used() where x == any) { w.room.push(&some, any) }
+    }
+    needs.clear()
+    w.room.push_all(&needs, some.used())
   }
   let uses = stack(Lists.List(u32))
   for one in w.uses.used() { w.room.push(&uses, to_version[one] else 0) }
