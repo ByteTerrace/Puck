@@ -265,7 +265,7 @@ const wholes: [Whole; Program] = [
   system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
   host_uefi = ("host-uefi", "src/std"),
   // A console with its trials, which are a program for a terminal.
-  humble_gaming_deck = ("humble-gaming-deck", "src/humblegamingdeck tests/decktrials src/std")
+  humble_gaming_deck = ("humble-gaming-deck", "tests/decktrials src/std")
 ]
 
 /// What `--program` calls it.

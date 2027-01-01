@@ -1,6 +1,6 @@
 # Trials of the Humble Gaming Deck
 
-[`src/humblegamingdeck`](../../src/humblegamingdeck/README.md) against others: against itself, and against what others
+[`src/std/emulators/humblegamingdeck`](../../src/std/emulators/humblegamingdeck/README.md) against others: against itself, and against what others
 published about the real machine.
 
 ## Without any file
@@ -19,7 +19,7 @@ The interpreter gives these up for their length. Machine code and WebAssembly ru
 
 No cartridge of anybody is in the checkout. The program takes them by path:
 
-    puckc link tests/decktrials src/humblegamingdeck --platform linux --out-file out/decktrials
+    puckc link tests/decktrials src/std/emulators/humblegamingdeck --platform linux --out-file out/decktrials
     out/decktrials coin 0 AccuracyCoin.nes
 
 | Command | What it does | With |

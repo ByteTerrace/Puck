@@ -1,5 +1,5 @@
-/// Runs the machine of `src/humblegamingdeck` against what others have published about the real one. No file of theirs
-/// is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
+/// Runs the machine of `src/std/emulators/humblegamingdeck` against what others have published about the real one. No
+/// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
 raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
 import Console
 import DeckMachines

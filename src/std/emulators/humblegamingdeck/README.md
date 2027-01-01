@@ -6,8 +6,8 @@ it. No game is here.
 
 ## Playing
 
-    puckc run src/humblegamingdeck --data cartridge=game.nes
-    puckc page src/humblegamingdeck --serve
+    puckc run src/std/emulators/humblegamingdeck --data cartridge=game.nes
+    puckc page src/std/emulators/humblegamingdeck --serve
 
 The second command gives a page at `http://127.0.0.1:8080/?play=humblegamingdeck` that asks for the file.
 
@@ -72,7 +72,7 @@ real one goes there first. `DeckRunners.run` ends at the same state, bit for bit
 - A program that only waits, in a loop or for a flag of the picture, is not run round by round.
 - Whatever does not fit goes cycle by cycle, by the code of the plain way.
 
-No shortcut knows a game, and none is right only most of the time. [The trials](../../tests/decktrials/README.md) hold the
+No shortcut knows a game, and none is right only most of the time. [The trials](../../../../tests/decktrials/README.md) hold the
 two against each other, with cartridges that they make by chance and with real ones.
 
 ## How right it is
