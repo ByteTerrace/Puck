@@ -47,12 +47,14 @@ export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reaso
 export struct Answer {
   verdict: Verdict
   returns: bool
+  incomplete: bool
   effects: Lists.List(Effect)
 }
 export struct Unit { name: u32 own: u32 answers: &[Answer] = [] }
 
 struct End { at: u32 does: Does of: Origin mark: u32 = Core.nowhere }
 struct Store { to: Role name: Origin }
+struct Binding { role: Role releasing: bool values: Lists.List(Origin) }
 struct Graph {
   room: Supplies.Supply
   body: Core.Body
@@ -63,7 +65,11 @@ struct Graph {
   paths: Graphs.Graph
   repeats: &[bool]
   later: &[bool]
-  arguments: Lists.List(Origin)
+  arguments: Sets.Set(Origin)
+  bindings: Lists.List(Binding)
+  bound_count: u32
+  work: u64
+  incomplete: bool
   exposed: Lists.List(Origin)
   ends: Sets.Set(End)
   effects: Sets.Set(Effect)
@@ -431,16 +437,45 @@ positional fn library(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, r
   }
 }
 
+// Count graph edges examined in expansions and products, including later
+// sweeps. A partial summary is never available as evidence to a caller.
+const most_edges: u64 = 1 << 20
+positional fn visit(g: &Graph, at: u32, count: u64) -> bool {
+  if g.incomplete { return false }
+  if count > most_edges - g.work {
+    g.incomplete = true
+    g.verdict = Verdict(
+      code = "refuse",
+      at = at,
+      reason = "separate the stores through nested arguments into smaller calls",
+    )
+    return false
+  }
+  g.work += count
+  return true
+}
+
+example {
+  let g = stack(Graph)
+  visit(&g, 2, most_edges) and not g.incomplete
+  not visit(&g, 3, 1) and g.incomplete and g.verdict.at == 3 and g.verdict.code == "refuse"
+  not visit(&g, 4, 0) and g.verdict.at == 3
+}
+
+positional fn include(g: &Graph, name: Origin) {
+  if Growable.add(to = &g.arguments, key = name, from = &g.room.from) == none { g.room.mark_short() }
+}
+
 // Continue through nested views until every reachable origin was visited.
 // A cycle adds no further origin. These are scratch bindings, not new facts.
-positional fn nested(g: &Graph) {
+positional fn nested(g: &Graph, site: u32) {
   var at: u32 = 0
-  while at < g.arguments.count bound greatest(u32) {
-    let origin = g.arguments.get(at) else { g.room.mark_short() return }
+  while at < g.arguments.count() bound greatest(u32) {
+    let origin = g.arguments.used()[at] else { g.room.mark_short() return }
     wrap(at += 1)
-    for item in contents(&g, origin) {
-      if not any(for had in g.arguments.used() where had == item) { g.room.push(&g.arguments, item) }
-    }
+    let items = contents(&g, origin)
+    if not visit(&g, site, length(items)) { return }
+    for item in items { include(&g, item) }
   }
 }
 
@@ -450,17 +485,17 @@ positional fn actual(g: &Graph, at: u32, one: Role, releasing: bool) -> [Origin]
   let step = g.body.step(at)
   let v = g.body.read(step, one.parameter)
   if not one.inside { return names(&g, v) }
-  g.arguments.count = 0
+  g.arguments.clear()
   for origin in names(&g, v) {
     for item in contents(&g, project(&g, v, origin, one.member)) {
       if not releasing and item.is == .block and born(&g, item.v) == at {
-        g.room.push(&g.arguments, item)
+        include(&g, item)
       } else if let had = incoming(&g, at, item) {
-        g.room.push(&g.arguments, had)
+        include(&g, had)
       }
     }
   }
-  if one.deep { nested(&g) }
+  if one.deep { nested(&g, at) }
   return g.arguments.used()
 }
 
@@ -475,16 +510,16 @@ positional fn answers(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, p
     if t.row(params[n].type).is.form != .behaviour { continue }
     if n != param { wrap(k += 1) continue }
     let work = g.body.handed[k] else { break }
-    g.arguments.count = 0
+    g.arguments.clear()
     match work.is {
       nothing { return [] }
-      param { g.room.push(&g.arguments, Origin(is = .callback, v = work.number)) }
+      param { include(&g, Origin(is = .callback, v = work.number)) }
       block {
         let region = g.body.regions[work.number] else { break }
         for i in region.first..region.end {
           let out = g.body.step(i)
           if out.op == .answer and out.to == at {
-            g.room.push_all(&g.arguments, names(&g, g.body.read(out, 0)))
+            for name in names(&g, g.body.read(out, 0)) { include(&g, name) }
           }
         }
       }
@@ -496,17 +531,51 @@ positional fn answers(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, p
   return []
 }
 
+// Two effects with the same input share its closure for one application.
+// A store learned during this application forces a new sweep and rebinds it.
+positional fn expanded(g: &Graph, at: u32, one: Role, releasing: bool) -> [Origin] {
+  if not one.inside { return actual(&g, at, one, releasing) }
+  var key = one
+  key.taken = false
+  for i in 0..g.bound_count {
+    let b = &g.bindings.used()[i] else { g.room.mark_short() return [] }
+    if b.role == key and b.releasing == releasing { return b.values.used() }
+  }
+  let i = g.bound_count
+  if i == g.bindings.count { g.room.extend_zeroed(&g.bindings, u64(i) + 1) }
+  let b = &g.bindings.used()[i] else { g.room.mark_short() return [] }
+  wrap(g.bound_count += 1)
+  b.role = key
+  b.releasing = releasing
+  b.values.count = 0
+  let items = actual(&g, at, key, releasing)
+  g.room.push_all(&b.values, items)
+  return b.values.used()
+}
+
 positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, answer: Answer) {
+  if g.incomplete { return }
+  if answer.incomplete {
+    g.incomplete = true
+    g.verdict = Verdict(
+      code = "refuse",
+      at = at,
+      reason = "simplify the called function whose memory summary did not finish",
+    )
+    return
+  }
   let step = g.body.step(at)
   let all = stack(answer.effects)
   let site = sat(u32(length(g.body.values)) + at)
   g.stores.clear()
   g.taken.clear()
+  g.bound_count = 0
   for one in all.used() {
     let dest = g.body.read(step, one.to.parameter)
     let targets = names(&g, dest)
     let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
-        else actual(&g, at, one.from, one.does == .grows or one.does == .frees)
+        else expanded(&g, at, one.from, one.does == .grows or one.does == .frees)
+    if not visit(&g, at, length(inputs)) { return }
     for origin in inputs {
       var name = origin
       if one.from.taken {
@@ -528,7 +597,9 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
             // Writing an element through a view leaves the view itself
             // alone. The element can be in a block made by this very call.
             if one.to.inside {
-              for slot in contents(&g, to) { put(&t, &g, slot, name, at) }
+              let slots = contents(&g, to)
+              if not visit(&g, at, length(slots)) { return }
+              for slot in slots { put(&t, &g, slot, name, at) }
             } else {
               put(&t, &g, to, name, at)
             }
@@ -766,9 +837,10 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
             let dest = sat(region.params.at + n)
             if not (g.holds[dest] else false) { continue }
             for v in g.body.reads(step) {
-              g.arguments.count = 0
-              g.room.push_all(&g.arguments, names(&g, v))
-              nested(&g)
+              g.arguments.clear()
+              for name in names(&g, v) { include(&g, name) }
+              nested(&g, at)
+              if g.incomplete { return }
               for name in g.arguments.used() { give(&g, dest, name) }
             }
           }
@@ -905,6 +977,7 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
           for one in all.used() {
             if one.does != .reads or not one.from.inside { continue }
             for name in actual(&g, at, one.from, false) { add(&g, &reads.names, name) }
+            if g.incomplete { return }
           }
         }
         for name in reads.names.used() { use(&g, cut, name, at) }
@@ -1008,10 +1081,11 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
     }
     for i in 0..length(g.body.steps) {
       if (g.reached[i] else false) { transfer(&t, &m, &g, book, own, u32(i)) }
-      if g.room.short { return }
+      if g.room.short or g.incomplete { return }
     }
     if not g.changed {
       losses(&t, &m, &g, book, own)
+      if g.incomplete { return }
       // A block that leaves the function takes its stored views with it.
       // Publish the reachable contents only, including cycles of blocks.
       var k: u32 = 0
@@ -1025,7 +1099,8 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
       return
     }
   }
-  fail(&g, 0, "refuse", "separate the cyclic stores into smaller functions", none)
+  g.incomplete = true
+  g.verdict = Verdict(code = "refuse", at = 0, reason = "separate the cyclic stores into smaller functions")
 }
 
 // A function returning a fresh view or the empty view supplies a new
@@ -1070,6 +1145,7 @@ export positional fn solve(
         if not Callorder.has_code(&m, n) { continue }
         let f = m.functions.get(n) else { ok = false break }
         let result = &local.answers[n] else { ok = false break }
+        if result.incomplete { continue }
         arena.reset(0)
         let g = stack(Graph)
         g.verdict = Verdict(code = "pass")
@@ -1077,6 +1153,14 @@ export positional fn solve(
         if not Core.show(&m.core, f.code, &g.body) { ok = false break }
         run(&t, &m, &g, book, own)
         if arena.lacks or g.room.short { ok = false break }
+        if g.incomplete {
+          result.incomplete = true
+          result.verdict = g.verdict
+          result.effects.count = 0
+          result.returns = true
+          changed = true
+          continue
+        }
         if length(group) == 1 and not any(for target in order.callees(n) where target == n) {
           let plan = &plans[n] else { ok = false break }
           plan.takes = producer(&t, f, &g)
