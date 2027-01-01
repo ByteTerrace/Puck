@@ -2658,7 +2658,10 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
   // A loop over a single element may disappear altogether. A rare call in the
   // callee (such as comparing two empty views) should not hide that opportunity.
+  // A procedure that also takes a destination may still check room and write on every turn.
   if w.loops.count != 0
+      and step.results.count != 0
+      and step.operands.count == 2  // Just the view and its length.
       and one.has_loops
       and one.size <= w.order.leaf
       and one.buffers == 0
