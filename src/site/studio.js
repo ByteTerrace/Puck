@@ -2,6 +2,8 @@
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
 import { Files, Program } from './system.js';
+import { desk } from './desk.js';
+import { toolchain } from './toolchain.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
@@ -27,8 +29,42 @@ const long_link = 8000;
 // What the dialog tells whoever asked. Anything else that goes wrong is a mistake of the page, for its console.
 class Failed extends Error {}
 
+// The browser can reuse a disclosure at the same position for a different directory. Remember the
+// path, including its source, rather than the element. Filtering reveals results temporarily.
+function folders(hear) {
+  const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
+  const scope = document.querySelector('.desk .scope'), closed = new Set();
+  const key = folder => scope.value + '/' + folder.querySelector('summary').textContent.trim() + '/';
+  const restore = file => {
+    const chosen = file && scope.value + '/' + file.replace(/^\/(worlds\/)?/, '');
+    const searching = !!filter.value.trim();
+    // The catalog groups descendants right after their parent. Keep nested closures on reopening it.
+    let parent;
+    for (const folder of tree.querySelectorAll('details')) {
+      const path = key(folder);
+      if (chosen?.startsWith(path)) closed.delete(path);
+      if (parent && !path.startsWith(parent)) parent = undefined;
+      folder.hidden = !!parent;
+      folder.open = searching || !closed.has(path);
+      if (!parent && !folder.open) parent = path;
+    }
+  };
+  tree.addEventListener('toggle', ({ target }) => {
+    if (filter.value.trim() || target.tagName !== 'DETAILS') return;
+    const path = key(target);
+    if (target.open === !closed.has(path)) return;
+    if (target.open) closed.delete(path); else closed.add(path);
+    restore();
+  }, true);
+  filter.addEventListener('input', () => restore());
+  hear('shows', ({ file }) => restore(file));
+  hear('browses', () => restore());
+  return restore;
+}
+
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
+  const restore_folders = folders(hear);
   // One that did not come is asked for again.
   const code = () => studio.code ??= WebAssembly.compileStreaming(fetch('site_files.wasm')).catch(error => { studio.code = undefined; throw error; });
 
@@ -247,4 +283,5 @@ export async function studio(at) {
   hear('steps', () => at.program()?.step(1000 / 60));
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => at.editor.tell('go', file, line, 1));
+  return toolchain({ ...at, save_as, restore_folders }, desk());
 }
