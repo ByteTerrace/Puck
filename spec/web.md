@@ -353,6 +353,7 @@ The page calls `editor.tell(name, …)`:
 | `down` with a reason, or "" | The server ended. The editor asks for it again after the next edit, at most five times in three minutes, and the user can start it at any time. |
 | `go` with file, line and column from 1 | goes to the place of a message |
 | `settings` with the stored text | gives the settings back |
+| `picker` with `commands` or `files` | opens the command palette or the file list |
 | `focus` | moves the focus into the text |
 
 **Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of

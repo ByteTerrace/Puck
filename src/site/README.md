@@ -38,6 +38,15 @@ alone. Without a name the workshop goes on with the world that it had last. `?ne
 `workshop.html#world=<name>.<data>` carries a world: the data is a ZIP file of its sources in base64url. No server gets
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
 
+The world name switches worlds. **Manage worlds** opens the full list with descriptions and options
+to rename, reset or delete a world. The file name switches files. Right-click a file or tap **⋯** to
+manage it. To rename or delete files in a built-in world, make a copy first. Shift + right-click
+opens the browser menu. **Settings** can make that the default.
+
+Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
+move the selection, Enter runs it and Escape closes the palette. **Toggle minimap** and **Show minimap**
+in **Settings** share one preference. The minimap appears only when there is room beside the code.
+
 **Settings** in the top right controls how worlds and hover cards open in this browser. By default
 the workshop shows the first frame and waits for **Resume**, and hover cards open expanded.
 **Show less** and **Show more** affect just the current card. Standalone games start playing immediately.

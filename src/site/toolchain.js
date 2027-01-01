@@ -15,19 +15,19 @@ export function toolchain(at, desk) {
     const [parts, extra, saved] = await Promise.all([at.author_parts(), at.tree_parts(), at.kept.read(prefix + '/')]);
     if (!extra) throw new Error('This site has no compiler sources.');
     if (decode(extra.get('/web/tree-of')) !== at.version) throw new Error('Sources changed. Reload this page.');
-    base = parts.files;
+    base = parts;
     tree = extra;
     inputs = decode(tree.get('/programs/compiler/Web.sources')).trim().split(/\s+/).map(path => '/' + path);
-    for (const path of [...base.all.keys(), ...tree.all.keys()]) {
+    for (const path of [...base.files.all.keys(), ...tree.all.keys()]) {
       if (path.endsWith('.puck') && (library(path) || inputs.some(root => path === root || path.startsWith(root + '/')))) {
-        sources.set(path, tree.get(path) ?? base.get(path));
+        sources.set(path, tree.get(path) ?? base.files.get(path));
       }
     }
     for (const [key, bytes] of saved) {
       const path = key.slice(prefix.length);
       if (sources.has(path)) { drafts.set(path, bytes); sources.set(path, bytes); }
     }
-    at.refresh(sources, base.all.keys(), inputs);
+    at.refresh(sources, base.files.all.keys(), inputs);
     ready = true;
   };
   const ensureSources = () => loading ??= load().catch(error => { loading = null; throw error; });
@@ -90,7 +90,7 @@ export function toolchain(at, desk) {
     page.tell('console');
     log(at.own_word, 'Building puckc.wasm with the bundled compiler…\n');
     try {
-      job = await at.compile(args, [...base.list(), ...tree.list(), ...drafts], changed => {
+      job = at.compile(base, args, [...base.files.list(), ...tree.list(), ...drafts], changed => {
         for (const [path, data] of changed) if (path === output) bytes = data;
       }, (kind, text) => {
         transcript += text;
@@ -128,7 +128,7 @@ export function toolchain(at, desk) {
     rebuild();
   };
   const edit = (path, bytes) => {
-    const original = tree.get(path) ?? base.get(path);
+    const original = tree.get(path) ?? base.files.get(path);
     const same = bytes.length === original.length && bytes.every((b, i) => b === original[i]);
     const was = drafts.size;
     sources.set(path, bytes);
@@ -176,7 +176,7 @@ export function toolchain(at, desk) {
   saveLog.onclick = () => at.save_as('puckc.log', transcript);
   const revert = make(files, 'button');
   revert.onclick = () => {
-    const bytes = tree.get(current) ?? base.get(current);
+    const bytes = tree.get(current) ?? base.files.get(current);
     edit(current, bytes);
     at.refresh(new Map([[current, bytes]]));
   };
