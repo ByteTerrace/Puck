@@ -234,7 +234,7 @@ The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, nat
 | CSS | 6,800 | 1,900 |
 | Program | 48,117 | 19,300 |
 | `interface.js`, not minified | 34,608 | 11,900 |
-| Canvas program, with its font | 362,326 | 140,800 |
+| Canvas program, with its font | 363,654 | 141,500 |
 
 The page of the web player loads about 39 KB compressed (100 KB raw across `index.html`, `panel.css`, `panel.js`,
 `panel.wasm` and `interface.js`), beside a compiler of 13 MB. Its interface is a [module](../src/host/web/panel/panel.puck)
