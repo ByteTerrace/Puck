@@ -1,8 +1,0 @@
-// `--fix` leaves a file as it is where its fixes would leave a text that does not parse, here for the second mistake,
-// which no edit mends.
-module Half
-fn f(a: u32) -> bool {
-  let b = a == 1 && a == 2
-  let c = (a a)
-  return b and c == a
-}
