@@ -405,6 +405,26 @@ positional fn reach(g: &Graph, seen: &[bool], after: u32?) {
   if not g.paths.mark_reachable(marks = seen, from = &g.room.from) { g.room.mark_short() }
 }
 
+positional fn carries(t: &Types.Table, type: u32) -> bool {
+  let row = t.row(type)
+  return row.traits & (.addressed | .holds_view | .holds_address | .open) != .none
+      or row.is.form == .reference
+      or row.is.kind == .ptr
+      or t.run(row.is.home) == "Secrets"
+}
+
+// The bytes of a Secret include a numeric address. An enclosing record or
+// array need not have the ordinary address trait. Keep unknown copies.
+positional fn copied(t: &Types.Table, type: u32, left: u32) -> bool depth Types.most_deep + 1 bound greatest(u32) {
+  if left == 0 or type == 0 or carries(&t, type) { return true }
+  let row = t.row(type)
+  return match row.is.form {
+    array, maybe, population { copied(&t, row.is.of, left - 1) }
+    record, choice { any(for part in t.parts(row.is.parts) where part.type != 0 and copied(&t, part.type, left - 1)) }
+    else { false }
+  }
+}
+
 positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32, at: u32) {
   let step = g.body.step(at)
   let first = g.body.read(step, 0)
@@ -436,9 +456,13 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       }
     }
     store, write, fill, copy, move_elements, pack {
+      // The source place may also hold other fields. Only the copied type
+      // can carry their memory across. The read itself still counts in losses.
+      let bulk = step.op == .copy or step.op == .move_elements or step.op == .pack
+      if bulk and not copied(&t, if step.op == .pack then step.other else step.type, Types.most_deep) { return }
       for to in names(&g, first) {
         for origin in names(&g, second) {
-          if step.op == .copy or step.op == .move_elements or step.op == .pack {
+          if bulk {
             for one in contents(&g, origin) { put(&g, to, one, at) }
           } else {
             put(&g, to, origin, at)
@@ -688,17 +712,13 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
   if g.room.short { return }
   for i in 0..length(g.body.values) {
     let v = g.body.value(u32(i))
-    let row = t.row(v.type)
-    let carries = row.traits & (.addressed | .holds_view | .holds_address | .open) != .none
-        or row.is.form == .reference
-        or row.is.kind == .ptr
-        or t.run(row.is.home) == "Secrets"
-    g.holds[i] = carries else { g.room.mark_short() return }
-    if carries {
+    let held = carries(&t, v.type)
+    g.holds[i] = held else { g.room.mark_short() return }
+    if held {
       let place = &g.places[i] else { g.room.mark_short() return }
       place.source = Givers.has_source(&t, Givers.within(&t, v.type))
     }
-    if carries and v.is == .param { give(&g, u32(i), Origin(is = .parameter, v = u32(i))) }
+    if held and v.is == .param { give(&g, u32(i), Origin(is = .parameter, v = u32(i))) }
   }
   paths(&t, &m, &g, book, own)
   if not g.paths.build(edges = g.edges.used(), count = u32(length(g.body.steps)), from = &g.room.from) {

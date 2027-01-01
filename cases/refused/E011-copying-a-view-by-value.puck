@@ -1,0 +1,16 @@
+// Copying the array copies a view of the frame into the caller's slot.
+module CopyingAViewByValue
+
+struct Box { views: [[u8]; 1] }
+
+fn whole(to: &Box) {
+  let box = stack(Box)
+  box.views[0] = stack([u8; 1])
+  to.views = box.views  // says E011
+}
+
+fn part(to: &Box) {
+  let box = stack(Box)
+  box.views[0] = stack([u8; 1])
+  to.views = box.views[0..1]  // says E011
+}

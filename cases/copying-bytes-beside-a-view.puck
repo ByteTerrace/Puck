@@ -1,0 +1,23 @@
+// An array of bytes does not take the view stored in the next field with it.
+module CopyingBytesBesideAView
+
+struct Pair { bytes: [u8; 32] other: [u8] }
+struct Digest { all: [u8; 32] }
+
+fn whole(to: &Digest) {
+  let pair = stack(Pair)
+  pair.other = stack([u8; 1])
+  to.all = pair.bytes
+}
+
+fn part(to: &Digest) {
+  let pair = stack(Pair)
+  pair.other = stack([u8; 1])
+  to.all = pair.bytes[0..32]
+}
+
+fn selected(to: &Digest, which: u32) -> u32 {
+  let pair = stack(Pair)
+  pair.other = stack([u8; 1])
+  return pack(&to.all, pair.bytes, which)
+}
