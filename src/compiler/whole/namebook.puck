@@ -406,6 +406,22 @@ positional fn add_home(t: &Symbols.Table, g: &Group, text: [u8], at: u32, place:
   t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = own))
 }
 
+// Build the complete index before following any edge. A contract can precede all of its providers.
+positional fn index_homes(e: &Edition, g: &Group, files: [u32]) {
+  let t = &e.table
+  for nth in 0..length(files) {
+    let at = files[nth]
+    for page in (e.facts[at] else SourceFacts.Facts()).pages {
+      let place = sat(u32(nth))
+      add_home(&t, &g, page.name, at, place, true)
+      if page.implements != "" { add_home(&t, &g, page.implements, at, place, false) }
+    }
+  }
+  t.room.sort(items = &g.homes.used(), less = (a, b) {
+    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.nth < b.nth)
+  })
+}
+
 // Finds by the facts which source of each program leads to which.
 positional fn connect(e: &Edition) {
   let t = &e.table
@@ -416,17 +432,7 @@ positional fn connect(e: &Edition) {
     let files = (t.programs.get(k) else Symbols.Program()).files
     g.leads = t.room.zeros(t.sources.count)
     g.parts = t.room.zeros(t.sources.count)
-    for nth in 0..length(files) {
-      let at = files[nth]
-      for page in (e.facts[at] else SourceFacts.Facts()).pages {
-        let place = sat(u32(nth))
-        add_home(&t, &g, page.name, at, place, true)
-        if page.implements != "" { add_home(&t, &g, page.implements, at, place, false) }
-      }
-    }
-    t.room.sort(items = &g.homes.used(), less = (a, b) {
-      order_of(a.name) < order_of(b.name) or (a.name == b.name and a.nth < b.nth)
-    })
+    index_homes(&e, &g, files)
     for at in files {
       let facts = e.facts[at] else { continue }
       // A binding can be in a file without a module. Its name need not occur in any caller.
