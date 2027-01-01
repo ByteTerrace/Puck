@@ -1,0 +1,9 @@
+// puckc proofs --passes prints "Through.double PROVED"
+module Through
+
+unsafe { foreign puck { fn read(x: u32) -> u32 } }
+
+unsafe fn double(entry: ptr, x: u32) -> u32 {
+  let a = read(at = entry, x = x)
+  return wrap(a * 2)
+}

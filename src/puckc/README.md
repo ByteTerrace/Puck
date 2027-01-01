@@ -867,6 +867,71 @@ every world as that, and so do `run --platform web` and, for browsers with wide 
 as machine code and what passed as WebAssembly is cached apart, so a change of
 one back end tries only that.
 
+Use `puckc proofs <path>...` to see how each identity line was decided and the estimated time and size
+of both sides where they were weighed. For each function the lines call, the report counts the original
+calls that disappeared and those that stayed in the named sources. `--calls` lists their locations.
+It compares callee and source position before and after rewriting, before inlining. A call can disappear
+with its reader. The counts cannot assign it to a particular line or explain why a call stayed.
+Asking about sources without identity lines fails.
+
+Give one operator rule in quotes, as in `puckc proofs "x + 0 => x when exact(x)"`, to ask about every
+choice of types that it allows. A rule that allows none, stays open or has a counterexample fails.
+
+Use `puckc proofs --passes <path>...` to compare each plain function that gets steps in the named sources,
+including versions made for callers. A function that needs a type or a block from a caller has no steps by itself.
+Use `--program puckc` to supply the compiler's imports when asking about `src/compiler src/puckc`.
+Each function stays a root through the rewrites, optimization and final branch pass. The comparison ends at PIR,
+before changing the calling convention or choosing machine instructions.
+
+For a body that names no other code or data, equal steps, operands, values and contracts suffice.
+Otherwise the two walks share input bits. A claim in the original code restricts the inputs where its path runs.
+The second walk has to establish each of its claims and give the same results. Every byte of a local stack buffer
+that the passes leave uncleared may have any value until a store reaches it. A difference prints a call to try
+in the module. For instance, asking about `cases/a-chosen-buffer-keeps-its-zeros.puck` checks both choices even
+without its property.
+
+Each attempt has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
+1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
+truth values, direct calls, branches and local buffers with constant byte offsets. Overlapping slices
+of a buffer share the same bytes, including stores through either view. Passing one to a function
+checks its promised byte count, multiplied by the view length when the contract says so.
+Loops within the step budget run turn by turn. For larger bounds or no declared bound, the walks
+must agree on entry and on one arbitrary turn including the decision to continue. Each nested loop
+has its own proof. Loop state includes the bytes of live stack allocations. A new stack allocation
+or slice during an inductive turn leaves the proof open. The walks share an arbitrary exit state.
+A difference on a state that may be unreachable leaves the proof open.
+
+Both walks must reach a fault under the same conditions with the same message address.
+The command visits callees before callers. Where walking through calls left a function open it can
+use the proofs already in hand. An indirect call treats the supplied function as part of the input.
+Calls must agree in order, target, convention, argument and result types, arguments and guard.
+Both walks get the same arbitrary results. A local pointer passed to an opaque call leaves the proof open.
+
+When expansion fills the gates, a second attempt uses induction for shorter loops too and can
+match variable products of 32 bits or more by operands, type, overflow mode and guard.
+Each operation matched this way gets a shared arbitrary result. A difference still needs a concrete input.
+For a bounded loop the prover can use the bound on a carried counter once the original gates
+show that it starts at zero and goes up by one on every turn.
+For unsigned division by a power of two a shift and mask give the quotient and remainder.
+For signed division or a width above 32 bits the walks can also match operations with the same
+operands, signs and guards. The prover checks the divisor and overflow claims and shares an arbitrary
+result across the two operations. If that leaves room for a difference the proof stays open.
+
+For references and views the walks must touch the same addresses in the same order under the same conditions, store the same bits
+and agree on the claimed readable sizes. Each load gets arbitrary bits shared between the two walks.
+This covers aliases without assuming that references are disjoint. A sequence of such reads may be
+impossible in real memory, so a mismatch there leaves the proof open. A local buffer number is distinct
+from any caller address. A choice between the two leaves the proof open. The walks share symbolic
+addresses and elements of immutable tables only after the types, lengths and bytes agree.
+
+Each function gets one verdict. `PROVED` means all inputs agree. `DIFFERS` prints a witness and exits with 1. `NOT PROVED` names the reason, including a
+work limit, and counts toward the totals without failing the command. Compare the named results between
+heads to detect lost proofs. No functions or an incomplete report fails the command.
+
+`--out <folder>` writes the question of each proved function
+as DIMACS (`.cnf`) and its LRAT proof (`.lrat`). The file's comments describe the inputs and assumptions.
+An outside checker can verify the clauses and proof. It still trusts the translation to gates.
+
 `check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
 with the calls that they put into others, for both targets. It is for changes of the passes: a claim that a jump rests on
 and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.

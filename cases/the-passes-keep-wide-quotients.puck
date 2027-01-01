@@ -1,0 +1,8 @@
+// puckc proofs --passes prints "3 PROVED, 0 DIFFERS, 0 NOT PROVED."
+module WideQuotients
+
+fn blocks(n: u64) -> u64 { return n / 64 }
+
+fn tail(n: u64) -> u64 { return n % 64 }
+
+fn parts(x: i64, y: i64) -> i64 { return x / y else 0 }

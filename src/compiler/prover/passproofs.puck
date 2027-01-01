@@ -1,0 +1,1183 @@
+/// The same input bits go through the steps as written and through those left by the passes. Each claim is guarded by
+/// the path to its step. Only the first walk can restrict the inputs. A byte left uncleared gets fresh bits, so the
+/// second walk must work for every prior stack contents.
+module PassProofs
+import Arenas
+import BitProofs
+import Bits
+import Circuits
+import Kinds
+import Lists
+import Merged
+import Pir
+import PirText
+import Texts
+import Questions
+import Spans
+import Steps
+import Supplies
+import Ways
+
+const no: u32 = Circuits.no
+const yes: u32 = Circuits.yes
+const nowhere: u32 = Pir.nowhere
+const most_steps: u32 = 4096
+const most_depth: u32 = 32
+const most_bytes: u32 = 1024
+// Keep local buffer numbers distinct from all 64-bit caller addresses, even a null
+// address or a view into another argument. No stack number may escape or be cast.
+const local_bits: u32 = bits(u32)
+const most_gates: u32 = 32768
+const search: u64 = 100000
+
+// The entries live for the whole command. Only addresses mentioned in the current
+// circuit need clearing before the next comparison.
+export struct Table { same: bool word: Spans.Span next: u32? }
+export struct Side { code: Pir.Module rows: [u32] known: [bool] = [] tables: &[Table] = [] }
+
+export struct Answer {
+  why: [u8] = ""
+  differs: bool = false
+  input: [u256] = []
+  files: [Questions.File] = []
+}
+
+struct Frame { body: Pir.Body words: &[Spans.Span] }
+// Each load can see arbitrary bytes. Sharing them between the walks is justified only once the
+// addresses, guards and every preceding store agree. This includes overlapping views.
+struct Touch { reads: bool path: u32 address_bits: Spans.Span word: Spans.Span op: Pir.Op holds: u32 gap: u8 }
+
+// The entry, one arbitrary turn and the shared exit of a loop. Its claims belong to
+// the turn, never to code following it, where that particular turn need not have run.
+struct Turn {
+  bound_: i64
+  traits: Pir.Traits
+  path: u32
+  first: [Spans.Span]
+  index: Spans.Span
+  state: [Spans.Span]
+  next: [Spans.Span]
+  exit_: [Spans.Span]
+  valid: u32
+  start: u32
+  end: u32
+  stopped: u32
+  children_end: u32
+  memory: [Spans.Span]
+  during: [Spans.Span]
+  stored: [Spans.Span]
+  after: [Spans.Span]
+}
+
+struct Walk {
+  tables: &[Table]
+  last: u32?
+  used_call: bool
+  used_division: bool
+  expanded: bool
+  compact: bool
+  used_product: bool
+  turns: Lists.List(Turn)
+  done: u32
+  in_turn: bool
+  stopped: u32
+  owed: u32
+  outside: bool
+  behind: bool
+  touches: Lists.List(Touch)
+  seen: u32
+  proof: BitProofs.Walk
+  valid: u32
+  left: u32
+  buffers: Lists.List(&[Spans.Span])
+  allocations: Lists.List(&[Spans.Span])
+  bytes: u32
+  why: [u8]
+}
+
+positional fn fail(w: &Walk, why: [u8]) -> bool {
+  w.why = why
+  return false
+}
+
+positional fn require(w: &Walk, path: u32, bit: u32) {
+  let c = &w.proof.c
+  // A claim after a fault cannot rule out an input on which the fault fired.
+  let guard = if w.behind then path else Circuits.both(&c, path, w.stopped ^ 1)
+  w.valid = Circuits.both(&c, w.valid, Circuits.either(&c, guard ^ 1, bit))
+}
+
+positional fn kind(f: &Frame, v: u32) -> Kinds.Kind { return (f.body.values[v] else Pir.Value()).type.kind }
+
+positional fn between(c: &Circuits.Circuit, word: Spans.Span, signed: bool, low: u128, high: u128) -> u32 {
+  let below = Circuits.less(&c, word, Circuits.number(&c, low, word.count), signed)
+  let above = Circuits.less(&c, Circuits.number(&c, high, word.count), word, signed)
+  return Circuits.either(&c, below, above) ^ 1
+}
+
+// One more bit than two 64-bit numbers and their signed difference can need.
+positional fn ordered(c: &Circuits.Circuit, f: &Frame, a: u32, b: u32, less: i64) -> u32? {
+  let x = f.words[a] else { return none }
+  let y = f.words[b] else { return none }
+  if max(x.count, y.count) > 64 { return none }
+  let first = Circuits.wide(&c, x, 66, kind(&f, a).has_sign())
+  let second = Circuits.wide(&c, y, 66, kind(&f, b).has_sign())
+  let sum = Circuits.sum(&c, first, Circuits.number(&c, wrap(u256(less)), 66), no)
+  return Circuits.less(&c, second, sum, true) ^ 1
+}
+
+// A local argument carries the number of its byte view. Prove the extent promised
+// to the callee for each buffer the caller can select, including a slice of another.
+positional fn local_argument(w: &Walk, p: Pir.Param, args: [Spans.Span], id: Spans.Span, path: u32) -> bool {
+  if p.holds == 0 { return true }
+  let c = &w.proof.c
+  let times = if p.times == nowhere then Circuits.number(&c, 1, 64) else args[p.times] else { return false }
+  if times.count != 64 { return fail(&w, "view length type") }
+  var fits = no
+  for k in 0..w.buffers.count {
+    let bytes = w.buffers.get(k) else { return false }
+    let here = Circuits.same(&c, id, Circuits.number(&c, k, id.count))
+    if here == no { continue }
+    let limit = Circuits.number(&c, length(bytes) / p.holds, times.count)
+    let enough = Circuits.less(&c, limit, times, false) ^ 1
+    fits = Circuits.either(&c, fits, Circuits.both(&c, here, enough))
+  }
+  require(&w, path, fits)
+  return true
+}
+
+positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> bool {
+  let c = &w.proof.c
+  if length(args) != length(f.body.params) { return fail(&w, "different parameters") }
+  for k in 0..length(args) {
+    let value = f.body.values[k] else { return false }
+    if value.type.lanes != 1 { return fail(&w, "vector argument") }
+    if value.type.kind == .ptr and args[k].count == local_bits {
+      let p = f.body.params[k] else { return false }
+      if not local_argument(&w, p, args, args[k], path) { return false }
+    } else if value.type.kind.width() != args[k].count {
+      return fail(&w, "parameter type")
+    }
+    f.words[k] = args[k] else { return false }
+  }
+  for k in 0..length(args) {
+    let p = f.body.params[k] else { return false }
+    let at = wrap(u32(k))
+    if p.ends.is_said { require(&w, path, between(&c, args[k], kind(&f, at).has_sign(), p.ends.low, p.ends.high)) }
+    for top in stack([p.top, p.second_top]) {
+      if top.of == nowhere { continue }
+      let holds = ordered(&c, &f, at, top.of, top.less) else { return fail(&w, "parameter relation") }
+      require(&w, path, holds)
+    }
+  }
+  return true
+}
+
+// For memory supplied by a caller we compare an ordered sequence of effects. A load can see
+// different bits even at the same address on two visits. That overapproximation can disprove
+// only the match, never the program. Include the size of a claimed readable extent.
+positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spans.Span, wide: u32) -> Spans.Span? {
+  let c = &w.proof.c
+  let reads = s.op == .divide
+      or s.op == .multiply
+      or s.op == .remainder
+      or s.op == .load
+      or s.op == .lookup
+      or ((s.op == .call or s.op == .call_pointer) and value.count == 0)
+  if not w.behind {
+    let word = if reads then Circuits.inputs(&c, wide) else value
+    c.room.push(
+      &w.touches,
+      Touch(reads = reads, path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap),
+    )
+    return word
+  }
+  let prior = w.touches.get(w.seen) else { w.why = "additional memory access" return none }
+  w.seen += 1 else { return none }
+  if prior.reads != reads
+      or prior.op != s.op
+      or prior.word.count != wide
+      or prior.holds != s.holds
+      or prior.gap != s.gap {
+    w.why = "different memory operations"
+    return none
+  }
+  require(&w, prior.path, path)
+  require(&w, path, prior.path)
+  if prior.address_bits.count != at.count { return none }
+  require(&w, path, Circuits.same(&c, prior.address_bits, at))
+  if not reads { require(&w, path, Circuits.same(&c, prior.word, value)) }
+  return prior.word
+}
+
+positional fn moved(c: &Circuits.Circuit, base: Spans.Span, bytes: i64) -> Spans.Span {
+  if bytes == 0 { return base }
+  return Circuits.sum(&c, base, Circuits.number(&c, wrap(u64(bytes)), base.count), no)
+}
+
+positional fn address_of(w: &Walk, s: Pir.Step, x: Spans.Span, y: Spans.Span, path: u32) -> Spans.Span? {
+  let c = &w.proof.c
+  if s.extra.count != 0 or s.shape != 0 { return none }
+  if s.op == .index {
+    if s.number <= 0 { return none }
+    let by = Circuits.wide(&c, y, x.count, false)
+    let offset = if s.number == 1 then by
+        else Circuits.product(&c, by, Circuits.number(&c, u64(s.number), x.count), x.count)
+    return Circuits.sum(&c, x, offset, no)
+  }
+  let at = moved(&c, x, s.number)
+  if s.holds != 0 and touch(&w, s, path, at, y, y.count) == none { return none }
+  return at
+}
+
+// Slice the existing view of byte gates. Copying its entries would let a store through
+// the old view leave the new one unchanged. Claims of readable space count at the new base.
+positional fn slice(w: &Walk, s: Pir.Step, base: Spans.Span, by: Spans.Span, path: u32) -> Spans.Span? {
+  if s.extra.count != 0 or s.shape != 0 or s.number < 0 { return none }
+  let c = &w.proof.c
+  let id = Circuits.known(&c, base) else { w.why = "offset from a chosen buffer" return none }
+  let slot: u32 = id else { return none }
+  let bytes = w.buffers.get(slot) else { return none }
+  var offset = u64(s.number)
+  if s.op == .index {
+    let i = Circuits.known(&c, by) else { w.why = "variable stack index" return none }
+    offset = offset * u64(i) else { return none }
+  }
+  let rest = &bytes[offset..] else { return none }
+  if s.holds != 0 {
+    if by.count == 0 or s.op == .index {
+      if length(rest) < s.holds { return none }
+    } else {
+      if by.count != 64 { return none }
+      let limit = Circuits.number(&c, length(rest) / s.holds, by.count)
+      require(&w, path, Circuits.less(&c, limit, by, false) ^ 1)
+    }
+  }
+  if offset == 0 { return base }
+  if w.in_turn { w.why = "new stack slice in an inductive turn" return none }
+  let number = w.buffers.count
+  c.room.push(&w.buffers, &rest)
+  return Circuits.number(&c, number, local_bits)
+}
+
+// A choice of local buffer numbers goes through the same gates as any other choice.
+// Every live read and write must fit in its selected buffer.
+positional fn buffer(w: &Walk, s: Pir.Step, count: Spans.Span, path: u32) -> Spans.Span? {
+  if s.extra.count != 0 or s.number < 0 or s.number > i64(sat(most_bytes - w.bytes)) { return none }
+  let c = &w.proof.c
+  let size = u32(s.number)
+  let bytes: &[Spans.Span] = c.room.zeros(size)
+  sat(w.bytes += size)
+  let zero = Circuits.number(&c, 0, 8)
+  if count.count != 0 {
+    if count.count != 64 { return none }
+    require(&w, path, Circuits.less(&c, Circuits.number(&c, size, 64), count, false) ^ 1)
+  }
+  for k in 0..length(bytes) {
+    let clear = if count.count == 0 then yes else Circuits.less(&c, Circuits.number(&c, k, 64), count, false)
+    bytes[k] = if clear == yes then zero else Circuits.chosen(&c, clear, zero, Circuits.inputs(&c, 8))
+  }
+  let id = w.buffers.count
+  c.room.push(&w.buffers, bytes)
+  c.room.push(&w.allocations, bytes)
+  return Circuits.number(&c, id, local_bits)
+}
+
+positional fn access(
+  w: &Walk,
+  path: u32,
+  s: Pir.Step,
+  pointer: Spans.Span,
+  value: Spans.Span,
+  wide: u32,
+) -> Spans.Span? {
+  if s.extra.count != 0 or s.number < 0 or wide == 0 or wide % 8 != 0 { return none }
+  let c = &w.proof.c
+  if pointer.count != local_bits {
+    if not w.outside or pointer.count != Kinds.Kind.ptr.width() { return none }
+    return touch(&w, s, path, moved(&c, pointer, s.number), value, wide)
+  }
+  var result = Circuits.number(&c, 0, wide)
+  var fits = no
+  var from: u32 = 0
+  var end = w.buffers.count
+  if let single = Circuits.known(&c, pointer) {
+    from = u32(single) else { return none }
+    if from >= end { return none }
+    end = from + 1
+  }
+  for k in from..end {
+    let bytes = w.buffers.get(k) else { return none }
+    if u64(s.number) + wide / 8 > length(bytes) { continue }
+    let here = Circuits.same(&c, pointer, Circuits.number(&c, k, pointer.count))
+    if here == no { continue }
+    fits = Circuits.either(&c, fits, here)
+    var read = Spans.Span()
+    for i in 0..(wide / 8) {
+      let at = u64(s.number) + i
+      let byte = bytes[at] else { return none }
+      if s.op == .store {
+        let part = Circuits.part(value, i * 8, 8)
+        bytes[at] = Circuits.chosen(&c, Circuits.both(&c, path, here), part, byte) else { return none }
+      } else {
+        read = Circuits.joined(&c, read, byte)
+      }
+    }
+    if s.op == .load { result = Circuits.chosen(&c, here, read, result) }
+  }
+  require(&w, path, fits)
+  return result
+}
+
+// Widen before testing a claim of no overflow. The high bits must all extend the retained sign or be zero.
+positional fn fits(c: &Circuits.Circuit, full: Spans.Span, to: Kinds.Kind) -> u32 {
+  let low = Circuits.part(full, 0, to.width())
+  return Circuits.same(&c, full, Circuits.wide(&c, low, full.count, to.has_sign()))
+}
+
+// An address can be shared only for the same immutable data. A cell, a function
+// or a table with different bytes has no entry. The placement itself is arbitrary.
+positional fn table_word(w: &Walk, s: Pir.Step, index: Spans.Span, path: u32, wide: u32) -> Spans.Span? {
+  let table = w.tables[s.symbol] else { return none }
+  if not table.same { w.why = "unknown or changed table" return none }
+  w.outside = true
+  let c = &w.proof.c
+  if s.op == .lookup {
+    let key = Circuits.joined(&c, index, Circuits.number(&c, s.symbol, 32))
+    return touch(&w, s, path, key, Spans.Span(), wide)
+  }
+  let entry = &w.tables[s.symbol] else { return none }
+  if entry.word.count == 0 {
+    entry.next = w.last
+    w.last = s.symbol
+    entry.word = Circuits.inputs(&c, wide)
+  }
+  return entry.word
+}
+
+// Use shifts and masks for powers of two. Beyond a small divider, match the
+// operations on equal inputs. Their shared result can be any word of that width.
+positional fn divided(w: &Walk, s: Pir.Step, path: u32, x: Spans.Span, y: Spans.Span, signed: bool) -> Spans.Span? {
+  let c = &w.proof.c
+  let wide = x.count
+  if wide == 0 or wide != y.count { return none }
+  require(&w, path, Circuits.any_of(&c, y))
+  if signed {
+    let low = Circuits.number(&c, 1u256 << ((wide - 1) & 255), wide)
+    let minus_one = Circuits.number(&c, greatest(u256), wide)
+    require(&w, path, Circuits.both(&c, Circuits.same(&c, x, low), Circuits.same(&c, y, minus_one)) ^ 1)
+  } else {
+    if let by = Circuits.known(&c, y) {
+      if Bits.is_power_of_two(x = by) {
+        if s.op == .divide { return Circuits.shifted(&c, x, Circuits.number(&c, tzcnt(by), 8), .down) }
+        return Circuits.paired(&c, .both, x, Circuits.number(&c, wrap(by - 1), wide))
+      }
+    }
+    if wide <= 32 and not w.compact {
+      w.expanded = true
+      let parts = Circuits.divided(&c, x, y)
+      return if s.op == .divide then parts.quotient else parts.left
+    }
+  }
+  let sign = Circuits.number(&c, if signed then 1 else 0, 1)
+  let key = Circuits.joined(&c, Circuits.joined(&c, x, y), sign)
+  w.used_division = true
+  return touch(&w, s, path, key, Spans.Span(), wide)
+}
+
+// On the second attempt, avoid the quadratic circuit for two variable factors.
+// Matching the mode and sign preserves the overflow obligation as well.
+positional fn multiplied(
+  w: &Walk,
+  s: Pir.Step,
+  path: u32,
+  x: Spans.Span,
+  y: Spans.Span,
+  to: Kinds.Kind,
+) -> Spans.Span? {
+  let c = &w.proof.c
+  let wide = to.width()
+  if x.count != wide or y.count != wide { return none }
+  if wide >= bits(u32) and Circuits.known(&c, y) == none and Circuits.known(&c, x) == none {
+    w.expanded = true
+    if w.compact {
+      w.used_product = true
+      let tag = Circuits.joined(&c, Circuits.number(&c, u8(to), 8), Circuits.number(&c, u8(s.mode), 8))
+      let key = Circuits.joined(&c, Circuits.joined(&c, x, y), tag)
+      return touch(&w, s, path, key, Spans.Span(), wide)
+    }
+  }
+  let signed = to.has_sign()
+  let n = if s.mode == .proved then 2 * wide else wide
+  let full = Circuits.product(&c, Circuits.wide(&c, x, n, signed), Circuits.wide(&c, y, n, signed), n)
+  if s.mode == .proved { require(&w, path, fits(&c, full, to)) }
+  return Circuits.part(full, 0, wide)
+}
+
+positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, to: Kinds.Kind) -> Spans.Span? {
+  let c = &w.proof.c
+  let op = s.op
+  let a = args[0] else nowhere
+  let b = args[1] else nowhere
+  let x = f.words[a] else Spans.Span()
+  let y = f.words[b] else Spans.Span()
+  let z = f.words[(args[2] else nowhere)] else Spans.Span()
+  let wide = to.width()
+  let from = kind(&f, a)
+  let by = kind(&f, b)
+  if op == .address or op == .lookup { return table_word(&w, s, x, path, wide) }
+  if op == .convert and ((from == .ptr and to == .u64) or (from == .u64 and to == .ptr)) {
+    if x.count != Kinds.Kind.ptr.width() { w.why = "numeric address of a stack buffer" return none }
+    w.outside = true
+    return x
+  }
+  if w.in_turn and op == .stack { w.why = "stack in an inductive turn" return none }
+  if x.count == local_bits and (op == .offset or op == .index) { return slice(&w, s, x, y, path) }
+  if w.outside and x.count == Kinds.Kind.ptr.width() and (op == .offset or op == .index) {
+    return address_of(&w, s, x, y, path)
+  }
+  if w.outside and op == .constant and to == .ptr { return Circuits.number(&c, 0, wide) }
+  if op == .load and to == .bool {
+    let byte = access(&w, path, s, x, Spans.Span(), 8) else { return none }
+    return Circuits.part(byte, 0, 1)
+  }
+  if w.outside and op == .load { return access(&w, path, s, x, Spans.Span(), wide) }
+  if op == .stack { return buffer(&w, s, x, path) }
+  if op == .select and y.count != z.count { w.why = "choice between stack and caller memory" return none }
+  if op == .select { return Circuits.chosen(&c, Circuits.at(&c, x, 0), y, z) }
+  if not to.is_integer() and to != .bool { return none }
+  if op == .load { return access(&w, path, s, x, Spans.Span(), wide) }
+  if op == .constant {
+    let n = f.body.numbers[s.extra.at] else { return none }
+    return Circuits.number(&c, n, wide)
+  }
+  if not from.is_integer() and from != .bool { return none }
+  let signed = from.has_sign()
+  if op == .prove {
+    let bounds = s.extra.view(f.body.numbers) else { return none }
+    let low = bounds[0] else { return none }
+    let high = bounds[1] else { return none }
+    require(&w, path, between(&c, x, signed, low, high))
+    if s.traits & .nonzero != .none { require(&w, path, Circuits.any_of(&c, x)) }
+    if length(args) > 1 {
+      let holds = ordered(&c, &f, a, b, s.number) else { return none }
+      require(&w, path, holds)
+    }
+    return x
+  }
+  if op == .reveal { return x }
+  if op == .divide or op == .remainder {
+    return divided(&w, s, path, x, y, signed)
+  }
+  if op == .multiply and s.mode != .saturate {
+    return multiplied(&w, s, path, x, y, to)
+  }
+  if op == .multiply or op == .multiply_wide or op == .whole_root { return none }
+  if op == .shift_left or op == .shift_right {
+    require(&w, path, Circuits.less(&c, y, Circuits.number(&c, wide, y.count), false))
+    if op == .shift_left and s.mode == .proved {
+      let full = Circuits.shifted(&c, Circuits.wide(&c, x, 2 * wide, signed), y, .up)
+      require(&w, path, fits(&c, full, to))
+    }
+  }
+  if (op == .add or op == .subtract) and s.mode == .proved {
+    let left = Circuits.wide(&c, x, wide + 1, signed)
+    let right = Circuits.wide(&c, y, wide + 1, signed)
+    let full = if op == .add then Circuits.sum(&c, left, right, no) else Circuits.difference(&c, left, right)
+    require(&w, path, fits(&c, full, to))
+  }
+  if op == .convert or op == .negate or op == .absolute {
+    let n = max(wide, from.width()) + 1
+    let full = Circuits.wide(&c, x, n, signed)
+    if op == .convert {
+      require(&w, path, fits(&c, full, to))
+    } else if signed {
+      require(&w, path, fits(&c, Circuits.difference(&c, Circuits.number(&c, 0, n), full), to))
+    } else if op == .negate {
+      return none
+    }
+  }
+  let lane = BitProofs.Lane(x = x, y = y, z = z, from = from, by = by, to = to)
+  return BitProofs.one_lane(&w.proof, s, lane)
+}
+
+positional fn function(side: &Side, symbol: u32) -> Pir.Function? {
+  let row = side.rows[symbol] else { return none }
+  return side.code.functions.get(i64(row) - 1)
+}
+
+positional fn run(w: &Walk, side: &Side, symbol: u32, args: [Spans.Span], path: u32, depth: u32) -> [Spans.Span]? {
+  let fnc = function(&side, symbol) else { w.why = "no body for call" return none }
+  if fnc.takes.count != 0 or fnc.depth != 0 { w.why = "open or recursive function" return none }
+  let f = stack(Frame)
+  if not Pir.show(of = &side.code, function = fnc, to = &f.body) { return none }
+  f.words = w.proof.c.room.zeros(length(f.body.values))
+  if not parameters(&w, &f, args, path) { return none }
+  return region(&w, &side, &f, 0, path, depth) else none
+}
+
+positional fn values(w: &Walk, f: &Frame, args: [u32]) -> [Spans.Span]? {
+  let words = stack(Lists.List(Spans.Span))
+  for v in args {
+    let word = f.words[v] else { return none }
+    if word.count == 0 { return none }
+    w.proof.c.room.push(&words, word)
+  }
+  return words.used()
+}
+
+positional fn assign(f: &Frame, results: Spans.Span, words: [Spans.Span]) -> bool {
+  if results.count != length(words) { return false }
+  for k in 0..length(words) { f.words[u64(results.at) + k] = words[k] else { return false } }
+  return true
+}
+
+positional fn receive(
+  f: &Frame,
+  c: &Circuits.Circuit,
+  results: Spans.Span,
+  words: [Spans.Span],
+  test: u32,
+  previous: bool,
+) -> bool {
+  for k in 0..results.count {
+    let at = u64(results.at) + k
+    let word = words[k] else { return false }
+    let had = f.words[at] else { return false }
+    if previous and had.count != word.count { return false }
+    f.words[at] = (if previous then Circuits.chosen(&c, test, word, had) else word) else { return false }
+  }
+  return true
+}
+
+positional fn switch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Span, path: u32, depth: u32) -> bool {
+  let c = &w.proof.c
+  let table = s.extra.view(f.body.numbers) else { return false }
+  if length(table) > w.left { w.why = "switch exceeds step limit" return false }
+  w.left -= u32(length(table))
+  let arms: &[u32] = c.room.zeros(length(f.body.regions))
+  var past = yes
+  for i in 0..length(table) {
+    let arm: u32 = table[i] else { return false }
+    let hit = Circuits.same(&c, x, Circuits.number(&c, i, x.count))
+    let previous = arms[arm] else { return false }
+    arms[arm] = Circuits.either(&c, previous, hit) else { return false }
+    past = Circuits.both(&c, past, hit ^ 1)
+  }
+  var arm = s.region
+  var index: u32 = 0
+  var any_arm = false
+  while arm != 0 bound Pir.most_ways else { return false } {
+    var test = arms[index] else { return false }
+    if arm == s.other { test = Circuits.either(&c, test, past) }
+    let on = Circuits.both(&c, path, test)
+    if on != no {
+      let result = region(&w, &side, &f, arm, on, depth) else { return false }
+      if not receive(&f, &c, s.results, result, test, any_arm) { return false }
+      any_arm = true
+    }
+    arm = (f.body.regions[arm] else Pir.Region()).beside
+    index += 1
+  }
+  if not any_arm { return false }
+  return true
+}
+
+// Finished paths keep their results while the other paths run another turn.
+positional fn carried_on(c: &Circuits.Circuit, now: [Spans.Span], next: [Spans.Span], active: u32) -> [Spans.Span]? {
+  let kept = stack(Lists.List(Spans.Span))
+  for k in 0..length(now) {
+    let word = next[k] else { return none }
+    if now[k].count != word.count { return none }
+    c.room.push(&kept, Circuits.chosen(&c, active, word, now[k]))
+  }
+  return kept.used()
+}
+
+positional fn arbitrary(c: &Circuits.Circuit, like: [Spans.Span]) -> [Spans.Span] {
+  let out = stack(Lists.List(Spans.Span))
+  for word in like { c.room.push(&out, Circuits.inputs(&c, word.count)) }
+  return out.used()
+}
+
+positional fn equal_words(c: &Circuits.Circuit, a: [Spans.Span], b: [Spans.Span]) -> u32 {
+  if length(a) != length(b) { return no }
+  var holds = yes
+  for k in 0..length(a) {
+    let other = b[k] else { return no }
+    if a[k].count != other.count { return no }
+    holds = Circuits.both(&c, holds, Circuits.same(&c, a[k], other))
+  }
+  return holds
+}
+
+// Save the bytes once per allocation. Installing a state in place keeps every slice
+// pointing at its own bytes, including two slices that overlap.
+positional fn saved(w: &Walk) -> [Spans.Span] {
+  let words = stack(Lists.List(Spans.Span))
+  for bytes in w.allocations.used() { w.proof.c.room.push_all(&words, bytes) }
+  return words.used()
+}
+
+positional fn install(w: &Walk, words: [Spans.Span]) -> bool {
+  var at: u64 = 0
+  for bytes in w.allocations.used() {
+    for k in 0..length(bytes) {
+      bytes[k] = words[at] else { return false }
+      at += 1
+    }
+  }
+  return at == length(words)
+}
+
+// A counter starting at zero and increased by one on every turn is below
+// the declared bound. Check the recurrence on the original gates before
+// restricting the arbitrary turn. The optimized body still owes that update.
+positional fn counters(w: &Walk, t: &Turn) {
+  let turns: u32 = t.bound_ else { return }
+  if turns == 0 { return }
+  let c = &w.proof.c
+  let state = t.state
+  for k in 0..length(state) {
+    let first = t.first[k] else { return }
+    let next = t.next[k] else { return }
+    let now = state[k]
+    if now.count < bits(u32) or now.count != next.count { continue }
+    if (Circuits.known(&c, first) else 1) != 0 { continue }
+    let one = Circuits.number(&c, 1, now.count)
+    if Circuits.same(&c, next, Circuits.sum(&c, now, one, no)) == yes {
+      let limit = Circuits.number(&c, turns, now.count)
+      require(&w, yes, Circuits.less(&c, now, limit, false))
+    }
+  }
+}
+
+// Equal initial states and equal next states (including the decision to continue) keep
+// the loops together for every turn. A shared arbitrary exit forgets what the loop did.
+// A countermodel involving such an exit is not a concrete input.
+positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  // Reserve the parent's position before its children. The end checks prevent a
+  // nested turn from matching a sibling with the same bound and no memory effects.
+  let slot = w.turns.count
+  let entry = saved(&w)
+  let enclosing = w.in_turn
+  let c = &w.proof.c
+  let initial = values(&w, &f, args) else { return false }
+  let t = stack(Turn)
+  let params = (f.body.regions[s.region] else Pir.Region()).params
+  let indexed = s.traits & .indexed != .none
+  if w.behind {
+    t = w.turns.get(w.done) else { return fail(&w, "additional loop") }
+    if t.bound_ != s.number or t.traits != s.traits or t.start != w.seen {
+      return fail(&w, "changed loop bound or position")
+    }
+    w.done += 1 else { return false }
+    require(&w, path, t.path)
+    require(&w, t.path, path)
+    if length(t.first) != length(initial) { return fail(&w, "changed loop state") }
+    require(&w, path, equal_words(&c, t.first, initial))
+    if length(t.memory) != w.bytes { return fail(&w, "different stack at loop entry") }
+    require(&w, path, equal_words(&c, t.memory, entry))
+  } else {
+    c.room.push(&w.turns, t)
+    t.memory = entry
+    t.during = arbitrary(&c, t.memory)
+    t.after = arbitrary(&c, t.memory)
+    t.start = w.touches.count
+    t.bound_ = s.number
+    t.traits = s.traits
+    t.path = path
+    t.first = initial
+    t.state = arbitrary(&c, initial)
+    t.exit_ = arbitrary(&c, initial)
+    if indexed { t.index = Circuits.inputs(&c, kind(&f, params.at).width()) }
+  }
+  let outer = w.valid
+  let stopped = w.stopped
+  w.stopped = no
+  w.valid = yes
+  var first = params.at
+  if indexed {
+    f.words[first] = t.index else { return false }
+    first += 1 else { return false }
+    if s.number > 0 and s.number <= greatest(u32) {
+      require(&w, yes, Circuits.less(&c, t.index, Circuits.number(&c, u32(s.number), t.index.count), false))
+    }
+  }
+  if not assign(&f, Spans.Span(at = first, count = s.results.count), t.state) { return false }
+  if not install(&w, t.during) { return false }
+  w.in_turn = true
+  let next = region(&w, &side, &f, s.region, yes, depth) else { return false }
+  w.in_turn = enclosing
+  if w.behind {
+    if t.end != w.seen { return fail(&w, "changed loop memory accesses") }
+    if t.children_end != w.done { return fail(&w, "changed loop nesting") }
+    require(&w, t.stopped, w.stopped)
+    require(&w, w.stopped, t.stopped)
+    require(&w, t.stopped ^ 1, equal_words(&c, t.stored, saved(&w)))
+    let holds = Circuits.both(&c, w.valid, Circuits.either(&c, t.stopped, equal_words(&c, t.next, next)))
+    w.owed = Circuits.both(&c, w.owed, Circuits.either(&c, t.valid ^ 1, holds))
+  } else {
+    t.stopped = w.stopped
+    t.end = w.touches.count
+    t.next = next
+    if w.compact { counters(&w, &t) }
+    t.valid = w.valid
+    t.stored = saved(&w)
+    t.children_end = w.turns.count
+    if not w.turns.set(index = slot, item = t) { return false }
+  }
+  w.valid = outer
+  w.stopped = stopped
+  let exited = carried_on(&c, entry, t.after, path) else { return false }
+  if not install(&w, exited) { return false }
+  return assign(&f, s.results, t.exit_)
+}
+
+positional fn loop(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  if s.number <= 0 or s.number > most_steps or (w.compact and s.number > 1) {
+    return induct(&w, &side, &f, s, args, path, depth)
+  }
+  if s.number > 1 { w.expanded = true }
+  return unroll(&w, &side, &f, s, args, path, depth)
+}
+
+positional fn continues(c: &Circuits.Circuit, active: u32, next: [Spans.Span], at: u64, last: bool) -> u32 {
+  if let test = next[at] { return Circuits.both(&c, active, Circuits.at(&c, test, 0)) }
+  return if last then no else active
+}
+
+positional fn start_turn(c: &Circuits.Circuit, f: &Frame, s: Pir.Step, now: [Spans.Span], turn: u32) -> bool {
+  let params = (f.body.regions[s.region] else Pir.Region()).params
+  var first = params.at
+  if s.traits & .indexed != .none {
+    f.words[first] = Circuits.number(&c, turn, kind(&f, first).width()) else { return false }
+    first += 1 else { return false }
+  }
+  return assign(&f, Spans.Span(at = first, count = s.results.count), now)
+}
+
+positional fn unroll(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  let c = &w.proof.c
+  var now = values(&w, &f, args) else { return false }
+  var active = path
+  let bound_: u32 = s.number else { return false }
+  for turn in 0..bound_ {
+    if active == no { break }
+    if not start_turn(&c, &f, s, now, turn) { return false }
+    let next = region(&w, &side, &f, s.region, active, depth) else { return false }
+    now = carried_on(&c, now, next, active) else { return false }
+    active = continues(&c, active, next, length(now), turn + 1 == bound_)
+  }
+  if s.traits & .ends != .none { require(&w, path, active ^ 1) }
+  if not assign(&f, s.results, now) { return false }
+  return true
+}
+
+positional fn branch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Span, path: u32, depth: u32) -> bool {
+  let c = &w.proof.c
+  let test = Circuits.at(&c, x, 0)
+  let left = Circuits.both(&c, path, test)
+  let right = Circuits.both(&c, path, test ^ 1)
+  var first: [Spans.Span] = []
+  var second: [Spans.Span] = []
+  if left != no { first = region(&w, &side, &f, s.region, left, depth) else { return false } }
+  if right != no and s.other != 0 { second = region(&w, &side, &f, s.other, right, depth) else { return false } }
+  for k in 0..s.results.count {
+    let l = first[k] else second[k] else { return false }
+    let r = second[k] else first[k] else { return false }
+    if l.count != r.count { return false }
+    f.words[u64(s.results.at) + k] = Circuits.chosen(&c, test, l, r) else { return false }
+  }
+  return true
+}
+
+positional fn write(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
+  let pointer = f.words[(args[1] else nowhere)] else { return false }
+  let a = args[0] else { return false }
+  let x = f.words[a] else { return false }
+  let stored = kind(&f, a)
+  if stored == .ptr and x.count == local_bits { return fail(&w, "escaping stack pointer") }
+  let data = if stored == .bool then Circuits.wide(&w.proof.c, x, 8, false) else x
+  if (not w.outside and not stored.is_integer() and stored != .bool)
+      or access(&w, path, s, pointer, data, data.count) == none {
+    if w.why == "" { w.why = "unsupported store" }
+    return false
+  }
+  return true
+}
+
+positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
+  let v = s.results.at
+  let target = (f.body.values[v] else Pir.Value()).type
+  if s.results.count != 1 or target.lanes != 1 or s.region != 0 { return fail(&w, Steps.word_of(s.op)) }
+  let word = scalar(&w, &f, s, args, path, target.kind) else {
+    if w.why == "" { w.why = Steps.word_of(s.op) }
+    return false
+  }
+  let local = target.kind == .ptr and word.count == local_bits
+  if not local and word.count != target.kind.width() { return fail(&w, "wrong result width") }
+  f.words[v] = word else { return false }
+  return true
+}
+
+// A proved callee or the same opaque callback must agree on equal inputs. Match
+// the target, calling convention, argument and result types in effect order.
+// A local buffer number cannot stand for the address visible to a callback.
+positional fn reuse(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
+  let c = &w.proof.c
+  let symbol = Circuits.number(&c, s.symbol, 32)
+  let counts = Circuits.joined(&c, Circuits.number(&c, length(args), 32), Circuits.number(&c, s.results.count, 32))
+  let abi = Circuits.joined(&c, Circuits.number(&c, u8(s.convention), 8), Circuits.number(&c, u8(s.traits), 8))
+  let signature = Circuits.joined(&c, counts, abi)
+  if touch(&w, s, path, signature, symbol, symbol.count) == none { return false }
+  for a in args {
+    let word = f.words[a] else { return false }
+    let v = f.body.values[a] else { return false }
+    if v.type.kind == .ptr and word.count == local_bits { return fail(&w, "stack argument to an opaque call") }
+    if v.type.lanes != 1 or word.count != v.type.kind.width() { return fail(&w, "call argument type") }
+    let tag = Circuits.number(&c, u8(v.type.kind), 8)
+    if touch(&w, s, path, tag, word, word.count) == none { return false }
+  }
+  for k in 0..s.results.count {
+    let at = s.results.at + k else { return false }
+    let v = f.body.values[at] else { return false }
+    if v.type.lanes != 1 or (not w.outside and v.type.kind == .ptr) { return false }
+    let tag = Circuits.number(&c, u8(v.type.kind), 8)
+    let result = touch(&w, s, path, tag, Spans.Span(), v.type.kind.width()) else { return false }
+    f.words[at] = result else { return false }
+  }
+  w.used_call = true
+  return true
+}
+
+positional fn step(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  let op = s.op
+  let a = args[0] else nowhere
+  let x = f.words[a] else Spans.Span()
+  if op == .branch {
+    if not branch(&w, &side, &f, s, x, path, depth) { return false }
+  } else if op == .switch {
+    if not switch(&w, &side, &f, s, x, path, depth) { return false }
+  } else if op == .call_pointer and s.extra.count == 0 {
+    if length(args) == 0 or kind(&f, a) != .ptr { return fail(&w, "missing callback address") }
+    w.outside = true
+    return reuse(&w, &f, s, args, path)
+  } else if op == .call and s.extra.count == 0 {
+    let proved = side.known[s.symbol] else false
+    if proved { return reuse(&w, &f, s, args, path) }
+    let given = values(&w, &f, args) else { return false }
+    let result = run(&w, &side, s.symbol, given, path, depth) else { return false }
+    if not assign(&f, s.results, result) { return false }
+  } else if op == .loop {
+    if not loop(&w, &side, &f, s, args, path, depth) { return false }
+  } else if op == .fault {
+    let message = f.words[a] else { return false }
+    if message.count != Kinds.Kind.ptr.width() { return fail(&w, "local fault message") }
+    // The message address is observable, as are all effects before the stop.
+    if touch(&w, s, path, message, message, message.count) == none { return false }
+    w.stopped = Circuits.either(&w.proof.c, w.stopped, path)
+  } else if op == .store {
+    if not write(&w, &f, s, args, path) { return false }
+  } else if not result_of(&w, &f, s, args, path) {
+    return false
+  }
+  return true
+}
+
+positional fn region(
+  w: &Walk,
+  side: &Side,
+  f: &Frame,
+  nth: u32,
+  path: u32,
+  depth: u32,
+) -> [Spans.Span]? depth most_depth + 1 bound nowhere {
+  if depth >= most_depth { w.why = "32 nested regions or calls" return none }
+  let own = f.body.regions[nth] else { return none }
+  var at = own.first
+  while at < own.end bound nowhere {
+    if w.left == 0 { w.why = "4096 steps" return none }
+    w.left -= 1
+    if BitProofs.is_short(&w.proof) { return none }
+    let s = f.body.steps[at] else { return none }
+    let args = Pir.reads(of = &f.body, step = s)
+    let op = s.op
+    if op == .leave or op == .yield or op == .next { return values(&w, &f, args) }
+    let live = Circuits.both(&w.proof.c, path, w.stopped ^ 1)
+    if not step(&w, &side, &f, s, args, live, depth + 1) { return none }
+    at = Pir.after(of = &f.body, at = at)
+  }
+  return none
+}
+
+positional fn refused(w: &Walk) -> Answer {
+  if w.proof.c.is_full { return Answer(why = "32768 gates") }
+  if BitProofs.is_short(&w.proof) { return Answer(why = "incomplete circuit or out of memory") }
+  return Answer(why = if w.why == "" then "incomplete steps" else w.why)
+}
+
+// Equal local instructions are enough even where their operands cannot be represented as gates.
+// A call or a reference to module data could change under an identical instruction.
+positional fn unchanged(before: &Side, after: &Side, a: Pir.Function, b: Pir.Function) -> bool {
+  if a.steps.count == 0
+      or a.steps.count != b.steps.count
+      or a.takes.count != 0
+      or b.takes.count != 0
+      or a.effect != b.effect
+      or a.stage != b.stage
+      or a.depth != b.depth
+      or a.counted != b.counted {
+    return false
+  }
+  let left = stack(Pir.Body)
+  let right = stack(Pir.Body)
+  if not Pir.show(of = &before.code, function = a, to = &left)
+      or not Pir.show(of = &after.code, function = b, to = &right) {
+    return false
+  }
+  // Parameter records have padding, which is not part of the contract.
+  for k in 0..length(left.params) {
+    let other = right.params[k] else { return false }
+    if left.params[k] != other { return false }
+  }
+  if left.operands != right.operands
+      or left.numbers != right.numbers
+      or left.regions != right.regions
+      or length(left.values) != length(right.values)
+      or length(left.distances) != 0
+      or length(right.distances) != 0 {
+    return false
+  }
+  for k in 0..length(left.values) {
+    let other = right.values[k] else { return false }
+    if left.values[k].type != other.type { return false }
+  }
+  for k in 0..length(left.steps) {
+    var x = left.steps[k]
+    var y = right.steps[k] else { return false }
+    if x.op == .call and x.extra.count == 0 and (before.known[x.symbol] else false) {
+      x.mark = 0
+      y.mark = 0
+      if x != y { return false }
+      continue
+    }
+    if x.symbol != 0
+        or x.shape != 0
+        or x.op == .call
+        or x.op == .call_pointer
+        or x.op == .split
+        or x.op == .lookup
+        or x.op == .address
+        or x.op == .push {
+      return false
+    }
+    x.mark = 0
+    y.mark = 0
+    if x != y { return false }
+  }
+  return true
+}
+
+// With no closed gates the short query proves the whole question. It withholds a
+// positive answer. Only retry a possible witness, and insist on an explicit result
+// within the same budget. An unfinished search supplies no evidence either way.
+positional fn ask(p: &BitProofs.Walk, bit: u32) -> BitProofs.Asked {
+  let short = BitProofs.ask_closed(&p, bit, [])
+  if short.answer == .never or short.steps >= search or p.numbers.count != p.params.count { return short }
+  p.numbers.clear()
+  let checked = BitProofs.decide(&p, bit)
+  return if checked.steps <= search then checked else short
+}
+
+positional fn settle(p: &BitProofs.Walk, code: &Pir.Module, name: [u8], different: u32) -> Answer {
+  let c = &p.c
+  p.about = Questions.About(what = .passes)
+  let asked = ask(&p, different)
+  if BitProofs.is_short(&p) { return Answer(why = "incomplete proof") }
+  if asked.answer == .found and p.numbers.count == p.params.count {
+    return Answer(differs = true, input = p.numbers.used())
+  }
+  if asked.answer != .never { return Answer(why = "no checked proof within 100000 search steps or solver memory") }
+  if p.tells and p.files.count == 0 {
+    // No search when one root is already false. Write that contradiction too.
+    let roots = stack(Lists.List(u32))
+    c.room.push(&roots, different)
+    c.room.push_all(&roots, p.here.facts.used())
+    if not any(for bit in roots.used() { bit == no }) { return Answer(why = "missing certificate") }
+    Questions.put(
+      &c.room,
+      &p.files,
+      name,
+      p.about,
+      &code,
+      &c,
+      &p.here,
+      &p.unknowns,
+      p.params.used(),
+      p.taken.used(),
+      [],
+      roots.used(),
+      [],
+    )
+  }
+  if BitProofs.is_short(&p) or (p.tells and p.files.count != 2) { return Answer(why = "incomplete proof") }
+  return Answer(files = p.files.used())
+}
+
+/// Tests the disjunction of every changed result and every broken claim in the optimized body.
+export positional fn compare(
+  before: &Side,
+  after: &Side,
+  symbol: u32,
+  room: &Supplies.Supply,
+  desk: &[u8],
+  name: [u8],
+) -> Answer {
+  let w = stack(Walk)
+  let answer = attempt(&w, &before, &after, symbol, &room, desk, name)
+  if w.proof.c.is_full and w.expanded and not room.short {
+    let small = stack(Walk)
+    small.compact = true
+    let again = attempt(&small, &before, &after, symbol, &room, desk, name)
+    return again
+  }
+  return answer
+}
+
+positional fn attempt(
+  w: &Walk,
+  before: &Side,
+  after: &Side,
+  symbol: u32,
+  room: &Supplies.Supply,
+  desk: &[u8],
+  name: [u8],
+) -> Answer {
+  w.tables = before.tables
+  let answer = walked(&w, &before, &after, symbol, &room, desk, name)
+  while true bound nowhere {
+    let k = w.last else { break }
+    let t = &w.tables[k] else { return Answer(why = "missing table") }
+    w.last = t.next
+    t.word = Spans.Span()
+  }
+  return answer
+}
+
+positional fn walked(
+  w: &Walk,
+  before: &Side,
+  after: &Side,
+  symbol: u32,
+  room: &Supplies.Supply,
+  desk: &[u8],
+  name: [u8],
+) -> Answer {
+  let p = &w.proof
+  let c = &p.c
+  let a = function(&before, symbol) else { return Answer(why = "missing original") }
+  let b = function(&after, symbol) else { return Answer(why = "missing after passes") }
+  if a.params.count != b.params.count or a.gives.count != b.gives.count { return Answer(why = "changed signature") }
+  var has_address = false
+  for k in 0..a.gives.count {
+    let one = before.code.outcomes.get(u64(a.gives.at) + k) else { return refused(&w) }
+    let other = after.code.outcomes.get(u64(b.gives.at) + k) else { return refused(&w) }
+    if one.type != other.type { return Answer(why = "changed result type") }
+    if one.type.kind == .ptr { has_address = true }
+  }
+  BitProofs.begin_at(&p, &room, BitProofs.Most(gates = most_gates, quick = search), desk)
+  p.tells = name != ""
+  p.called = name
+  if unchanged(&before, &after, a, b) { return settle(&p, &before.code, name, no) }
+  w.outside = has_address
+  for k in 0..a.params.count {
+    let t = (before.code.values.get(u64(a.values.at) + k) else Pir.Value()).type
+    let other = (after.code.values.get(u64(b.values.at) + k) else Pir.Value()).type
+    if t != other { return Answer(why = "changed parameter type") }
+    if t.lanes != 1 { return Answer(why = "vector parameter") }
+    if t.kind == .ptr {
+      w.outside = true
+      let was = before.code.params.get(u64(a.params.at) + k) else { return refused(&w) }
+      let now = after.code.params.get(u64(b.params.at) + k) else { return refused(&w) }
+      if was != now { return Answer(why = "changed memory contract") }
+    } else if not t.kind.is_integer() and t.kind != .bool {
+      return Answer(why = "non-integer parameter")
+    }
+    c.room.push(&p.params, Circuits.inputs(&c, t.kind.width()))
+  }
+  w.owed = yes
+  w.left = most_steps
+  w.valid = yes
+  let first = run(&w, &before, symbol, p.params.used(), yes, 0) else { return refused(&w) }
+  let premise = w.valid
+  // Ask for a witness for the premises of the turns too. An impossible turn cannot
+  // establish that the transitions agree. Its claims never constrain the exit.
+  var possible = premise
+  for t in w.turns.used() { possible = Circuits.both(&c, possible, t.valid) }
+  if possible != yes {
+    let witness = ask(&p, possible)
+    if witness.answer != .found or BitProofs.is_short(&p) { return Answer(why = "no valid input established") }
+    p.numbers.clear()
+    if w.turns.count == 0 { Ways.say(&p.here, &c, .types, w.valid) }
+  }
+  w.valid = yes
+  let stopped = w.stopped
+  w.stopped = no
+  w.behind = true
+  w.buffers.clear()
+  w.allocations.clear()
+  w.bytes = 0
+  let last = run(&w, &after, symbol, p.params.used(), yes, 0) else { return refused(&w) }
+  require(&w, stopped, w.stopped)
+  require(&w, w.stopped, stopped)
+  if w.done != w.turns.count { return Answer(why = "fewer loops") }
+  if w.seen != w.touches.count { return Answer(why = "fewer memory accesses") }
+  if length(first) != length(last) or length(first) != a.gives.count { return refused(&w) }
+  for k in 0..length(first) {
+    let other = last[k] else { return refused(&w) }
+    let result = before.code.outcomes.get(u64(a.gives.at) + k) else { return refused(&w) }
+    if first[k].count != other.count or first[k].count != result.type.kind.width() { return refused(&w) }
+    require(&w, stopped ^ 1, Circuits.same(&c, first[k], other))
+  }
+  if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
+  // Without induction the premise is already a root of the SAT question. Repeating it
+  // inside the circuit changes the search order and can exhaust the budget.
+  let differs = if w.turns.count == 0 then w.valid ^ 1
+      else Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
+  let answer = settle(&p, &before.code, name, differs)
+  if answer.differs and w.used_product { return Answer(why = "unconfirmed difference with abstract product") }
+  if answer.differs and w.used_division { return Answer(why = "unconfirmed difference with abstract division") }
+  if answer.differs and w.used_call { return Answer(why = "unconfirmed difference with abstract call results") }
+  if answer.differs and w.turns.count != 0 { return Answer(why = "loop induction did not hold") }
+  if answer.differs and w.outside { return Answer(why = "unconfirmed difference with symbolic memory") }
+  return answer
+}
+
+// Changing just the mode breaks a claim on one input, even though every low bit still agrees.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let desk = stack([u8; 1 << 18])
+  let a = stack(Side)
+  let b = stack(Side)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let head = "module m\nfn @f(%x: u8) -> (u8) effect pure {\n%one = const u8 1\n%r = "
+  let tail = " %x, %one\nreturn %r\n}\n"
+  if not PirText.read(source = room.joined([head, "add.wrap", tail]), to = &a.code, told = &told, from = &room.from) {
+    return false
+  }
+  if not PirText.read(source = room.joined([head, "add", tail]), to = &b.code, told = &told, from = &room.from) {
+    return false
+  }
+  a.rows = Merged.by_symbol(&room, &a.code)
+  b.rows = Merged.by_symbol(&room, &b.code)
+  let symbol = Pir.find(of = &a.code, name = "f") else { return false }
+  let bad = compare(&a, &b, symbol, &room, desk, "")
+  bad.differs and bad.input == [255u256]
+  let good = compare(&b, &a, symbol, &room, desk, "claim")
+  not good.differs and good.why == "" and length(good.files) == 2
+  not room.short
+}

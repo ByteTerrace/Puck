@@ -1,0 +1,22 @@
+// puckc proofs --passes prints "Nested.sum PROVED"
+// puckc proofs --passes prints "Nested.buffer PROVED"
+module Nested
+
+fn sum(n: u32, m: u32, x: u8) -> u8 {
+  var a = x
+  for i in 0..n {
+    for k in 0..m { a = wrap(a * 2 + u8(k)) }
+  }
+  return a
+}
+
+fn buffer(n: u32, x: u8, first: bool) -> u8 {
+  let a = stack([u8; 2])
+  let b = stack([u8; 2])
+  let chosen = if first then &a else &b
+  chosen[0] = x
+  for i in 0..n {
+    chosen[0] = wrap(u8(i) * 2 + x)
+  }
+  return a[0]
+}

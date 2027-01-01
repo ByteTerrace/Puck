@@ -31,6 +31,7 @@ import Planmaking
 import Renaming
 import Reviewing
 import Mutating
+import Proving
 import Profiling
 import Replaying
 import Seeding
@@ -131,6 +132,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
         else Measuring.measure(&m, &typed)
     return Checkouts.unless_short(&m, code)
   }
+  if word == CommandLine.verb_proofs { return Proving.proofs(&m, &typed) }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)

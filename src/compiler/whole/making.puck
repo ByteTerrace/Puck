@@ -440,6 +440,12 @@ positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
   return verified(&h, &told)
 }
 
+/// Finishes the branch pass for a comparison that keeps the original calling convention.
+export positional fn finish_branches(h: &Making) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
+  return branched(&h, &told)
+}
+
 // What stands between the steps and the code of a processor, for a file ([make]) and for code that runs here
 // ([program]).
 positional fn shaped(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.Writer) -> bool {

@@ -1,0 +1,14 @@
+// puckc proofs --passes prints "TableAddresses.name PROVED"
+// puckc proofs --passes prints "TableAddresses.choose PROVED"
+module TableAddresses
+
+fn choose(row: &[u8; 2], first: bool) -> u8 {
+  let a = stack([u8; 2])
+  let b = stack([u8; 2])
+  a[1] = row[0]
+  b[1] = row[1]
+  let p = if first then &a else &b
+  return wrap(p[1] * 2)
+}
+
+fn name(one: bool) -> [u8] { return if one then "first" else "second" }
