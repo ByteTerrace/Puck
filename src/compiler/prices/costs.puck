@@ -312,6 +312,10 @@ positional fn begin_lists(c: &Cost) {
   c.room.push(&c.flips, Flip(number = 0, before = 0))
 }
 
+/// Whether [c] had too little memory since [open]. No answer behind that says anything, also where [Cost.is_wrong] does
+/// not say so, and that there is none does not mean that an instruction has no price.
+export positional fn is_short(c: &Cost) -> bool { return c.room.short or c.work.short }
+
 /// Gives back what [open] took.
 export fn close(c: &Cost) {
   c.work_arena.close()
@@ -396,6 +400,7 @@ positional fn take(c: &Cost) -> u32 {
   let block = c.given / block_states
   if length(c.states[block]) == 0 {
     c.states[block] = alloc([Pipelines.State; block_states], &c.room.from) else {
+      c.room.mark_short()
       c.is_wrong = true
       return 0
     }
@@ -545,7 +550,7 @@ positional fn graph(c: &Cost, place: u32) -> Graph {
     if c.lacks == 0 { c.lacks = made.lacks }
   }
   // What was made without enough memory is not whole.
-  if c.room.short or c.work.short { c.is_wrong = true }
+  if is_short(&c) { c.is_wrong = true }
   return made
 }
 
@@ -2373,6 +2378,35 @@ example {
   }
   each[0] > 0 and each[1] > 2 * each[0]
 }
+
+// What a loop costs in [room] bytes and [work] bytes for what it works in, or 0 if it says that it was short. With
+// [lends] the first states lie elsewhere. 1 stands for a price that is missing for no reason.
+positional fn cramped(room: u64 in 0..=1 << 20, work: u64 in 0..=1 << 16, lends: bool) -> u64 {
+  // xor eax, eax; and again: imul rcx, rdx; add eax, 1; cmp eax, 64; jb; ret
+  let code: [u8] = [0x31, 0xC0, 0x48, 0x0F, 0xAF, 0xCA, 0x83, 0xC0, 0x01, 0x83, 0xF8, 0x40, 0x72, 0xF4, 0xC3]
+  let arena = stack(Arenas.Arena)
+  let whole = stack([u8; 1 << 20])
+  arena.over(&whole[0..room])
+  let c = stack(Cost)
+  let rest = stack([u8; 1 << 16])
+  c.work_arena.over(&rest[0..work])
+  if lends { c.states[0] = stack([Pipelines.State; 16]) }
+  let placed = stack([Linked.Placed; 1])
+  placed[0].piece.bytes = code
+  c.open_over(&arena, code, placed)
+  c.renew(elements = 8, turns = 8)
+  let time = c.time(0, false)
+  if c.is_short() { return 0 }
+  return if c.is_wrong then 1 else time
+}
+
+// Too little memory is said as that, and never as an instruction without a price or as another price.
+property(room: u64 in 0..=1024, work: u64 in 0..=1024, lends: bool) {
+  let time = cramped(room * 1024, min(work * 64, 1 << 16), lends)
+  time == 0 or (time != 1 and time == cramped(1 << 20, 1 << 16, true))
+}
+
+example { cramped(1 << 20, 1 << 16, true) > 1 }
 
 // A function without a price takes that from itself alone, and at each question again.
 example {

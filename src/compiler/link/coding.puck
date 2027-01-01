@@ -106,6 +106,9 @@ positional fn tell_frame(told: &Texts.Writer, name: [u8], which: Targets.Which, 
   return begins(&told, "`) on ", Targets.row(which).name, ". Report with the smallest failing program")
 }
 
+/// How the words begin for a function that there was no memory to compile.
+export const no_memory: [u8] = "room Out of memory compiling `"
+
 // Says why there is no code of the function [name] for [which].
 positional fn tell_fault(
   told: &Texts.Writer,
@@ -180,7 +183,7 @@ positional fn tell_fault(
     return begins(&told, "", target, ". Move large buffers off the stack")
   }
   if chosen == .room or made == .room {
-    return begins(&told, "room Out of memory compiling `", name, "`")
+    return begins(&told, no_memory, name, "`")
   }
   told.write("room puckc bug generating code for `")
   told.write(name)

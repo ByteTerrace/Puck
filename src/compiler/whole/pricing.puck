@@ -153,7 +153,11 @@ export enum Mark: u8 {
   elements = 2   /// A loop has no limit that anybody knows, so it is taken with [Costs.few] elements.
   depth = 3      /// A function calls itself, and nobody says how often.
   no_time = 4    /// The model has no price, or ran as many instructions as it takes.
+  no_memory = 5  /// There was too little memory to ask the model.
 }
+
+/// Whether [of] has times to read.
+export positional fn is_timed(of: Price) -> bool { return of.mark != .no_time and of.mark != .no_memory }
 
 /// What a call usually takes and at the longest, in picoseconds of the processor that was asked for.
 export struct Price { usual: u64 = 0 longest: u64 = 0 mark: Mark = .counted }
@@ -166,6 +170,7 @@ positional fn asked(c: &Costs.Cost, place: u32, few: u64, turns: u64, asks: Cost
     c.asks = asks
     c.patience = patience
     times[k] = c.time(place, k == 1)
+    if Costs.is_short(&c) { return Price(mark = .no_memory) }
     if c.is_tired or c.is_wrong { return Price(mark = .no_time) }
   }
   let mark: Mark = if c.is_deep then .depth else if c.is_unknown then .guess else .counted
@@ -177,14 +182,14 @@ export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core:
   let symbol = Pir.find(of = &h.linked, name = name) else { return Price(mark = .no_time) }
   let c = stack(Costs.Cost)
   if not c.open(linked = &h.press.linked, m = &h.linked, core = core, by = &m.system) {
-    return Price(mark = .no_time)
+    return Price(mark = .no_memory)
   }
   var made = Price(mark = .no_time)
   if let place = c.place_of(symbol) {
     made = asked(&c, place, 0, 0, .counted)
-    if made.mark != .no_time and made.usual == greatest(u64) {
+    if is_timed(made) and made.usual == greatest(u64) {
       made = asked(&c, place, Costs.few, some_turns, .time)
-      if made.mark != .no_time { made.mark = .elements }
+      if is_timed(made) { made.mark = .elements }
     }
   }
   c.close()
@@ -201,6 +206,7 @@ positional fn ns(r: &Supplies.Supply, time: u64) -> [u8] {
 /// [of] in words, such as "1.20 ns, longest 4.00 ns".
 export positional fn words(r: &Supplies.Supply, of: Price) -> [u8] {
   if of.mark == .no_time { return "no time that is known" }
+  if of.mark == .no_memory { return "no time: out of memory asking the price model" }
   return r.joined([
     if of.mark == .depth then "depth not known" else ns(&r, of.usual),
     if of.mark == .depth or of.usual == greatest(u64) then "" else " ns",
@@ -221,6 +227,7 @@ example {
   words(&r, Price(usual = 1204, longest = 4000)) == "1.20 ns, longest 4.00 ns"
   words(&r, Price(usual = 900, longest = 900, mark = .elements)) == "0.90 ns, longest 0.90 ns (for 100 elements)"
   words(&r, Price(mark = .no_time)) == "no time that is known"
+  words(&r, Price(mark = .no_memory)) == "no time: out of memory asking the price model"
 }
 
 // The `workload` blocks of [module].[function] in the program of [h].
