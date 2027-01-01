@@ -21,7 +21,7 @@ import JobTrials
 import Jobs
 import Lists
 import LiveTrials
-import Native
+import Network
 import Os
 import PageStand
 import Program
@@ -109,7 +109,7 @@ positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
 
 positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   let _ = Os.hear_faults()
-  Native.begin()
+  Network.begin()
   let base = &Jobs.open_base()[0] else { return 2 }
   let side = &Jobs.open(&base)[0] else { return 2 }
   let first = word(words, 0)

@@ -9,4 +9,5 @@ target Windows {
   bind Processes = WinProcesses
   bind Streams = WinStreams
   bind Threads = WinThreads
+  bind Network = Native
 }

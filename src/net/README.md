@@ -5,17 +5,15 @@
 [`web`](web/page_side.puck) gives them what a page has, with [`net.js`](web/net.js) beside
 [`system.js`](../host/web/system.js) and [`back.html`](web/back.html) where sign-ins come back to.
 
-A program calls `Native.begin()` or `PageSide.begin()` first. It is linked with one of the two folders, never both, and
-with the host of its system:
+A program calls `Network.begin()` first. The [contract](network.puck) has a binding in the target.
+Windows and Linux use Native, and Web uses PageSide. Each program also needs the host of its system.
 
 ```
-puckc link src/azure src/net/native mine src/host/gates.puck src/host/faults.puck src/host/win --platform windows
-puckc link src/azure src/net/web mine src/host/gates.puck src/host/faults.puck src/host/web/os.puck --platform web
+puckc link src/azure mine src/host/gates.puck src/host/faults.puck src/host/win --target Windows
+puckc link src/azure mine src/host/gates.puck src/host/faults.puck src/host/web/os.puck --target Web
 ```
 
-Both go over the files and the console of [`src/system`](../system/README.md), which `puckc link` finds by itself. So the
-`takes` of the program names `Console`, `Disk`, `Services`, `Startup` and `Streams` too, and `puckc check` gets the paths
-of these ([Files, arguments and output](../../spec/system.md)).
+Both use the files and console of [the system library](../../spec/system.md).
 
 Linux needs `libssl.so.3` and `libcrypto.so.3`, and for sealed files `libsecret-1.so.0` with a keyring that is open.
 A page needs what [threads that take turns](../../spec/web.md#3-threads) need, and an origin that is secure.

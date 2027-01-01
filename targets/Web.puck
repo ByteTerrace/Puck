@@ -9,4 +9,5 @@ target Web {
   bind Processes = WebProcesses
   bind Streams = WebStreams
   bind Threads = WebThreads
+  bind Network = PageSide
 }

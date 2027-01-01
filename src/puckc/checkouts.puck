@@ -33,6 +33,7 @@ const shader_math: [u8] = "/src/compiler/shader_math.puck"
 /// folder cannot be read. A file of the list that is not there is for who reads it to say.
 export positional fn list_library(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Path)) -> bool {
   if not m.list_all(m.room.joined([root, "/src/std"]), ".puck", &to) { return false }
+  if not m.list_all(m.room.joined([root, "/src/net"]), ".puck", &to) { return false }
   let library = stack(Lists.List(Shell.Path))
   if not m.list_all(m.room.joined([root, "/src/system"]), ".puck", &library) { return false }
   for one in library.used() {

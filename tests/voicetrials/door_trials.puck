@@ -9,6 +9,7 @@ module DoorTrials
 import Doors
 import Durations
 import Native
+import Network
 import Os
 import Surroundings
 import SystemErrors
@@ -91,7 +92,7 @@ positional fn connects(c: &Count, near: bool) {
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let c = stack(Count)
   let is_alone = unsafe { Os.argument(start = start, index = 1, to = &stack([u8; 16])) == "alone" }
   let ports = stack([[u32; 1]; 3])

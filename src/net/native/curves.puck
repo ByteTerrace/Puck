@@ -2,7 +2,7 @@
 /// CNG on Windows and libcrypto on Linux. A private key is a number of 32 bytes with the highest first, a public one
 /// the 65 bytes of SEC 1 §2.3.3 that begin with a 4. The libraries refuse a point that is not on the curve.
 ///
-module Curves
+module NetCurves
 import Bytes
 import Os
 

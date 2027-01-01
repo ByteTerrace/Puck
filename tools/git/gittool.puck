@@ -10,7 +10,7 @@ import Console
 import GitCommands
 import GitTroubles
 import Heaps
-import Native
+import Network
 import Program
 import SystemErrors
 
@@ -23,7 +23,7 @@ unsafe fn command(start: ptr) -> u32 {
   let disk = stack(SystemErrors.Failure)
   if not p.open(start, &disk) { return p.end(1) }
   let t = stack(GitCommands.Tool)
-  Native.begin()
+  Network.begin()
   if not p.environment.arguments(&p.room, &t.words, &disk) { return p.end(1) }
   let here = p.environment.working_folder(&p.room, &disk) else { return p.end(1) }
   let why = stack(GitTroubles.Trouble)

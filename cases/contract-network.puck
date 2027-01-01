@@ -1,0 +1,4 @@
+module Client
+import Network
+
+export fn begin() { Network.begin() }

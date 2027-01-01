@@ -5,13 +5,13 @@ import AzureTrials
 import Jobs
 import Lists
 import Os
-import PageSide
+import Network
 import Stands
 import Surroundings
 import TrialRuns
 
 entry(start: ptr) -> u32 {
-  PageSide.begin()
+  Network.begin()
   let base = &Jobs.open_base()[0] else { return 2 }
   let side = &Jobs.open(&base)[0] else { return 2 }
   let word = stack([u8; 1024])

@@ -21,7 +21,7 @@ import Guests
 import Instants
 import Invitations
 import Keeps
-import Native
+import Network
 import Neighbors
 import Os
 import Pages
@@ -91,7 +91,7 @@ const pixels_most: u64 = 3840 * 2160
 unsafe { cell current }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
