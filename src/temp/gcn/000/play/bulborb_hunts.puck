@@ -1,0 +1,314 @@
+/// What a large Bulborb does by itself: it sleeps at its home until somebody touches it, turns to who is near, runs
+/// after them, bites and swallows, shakes off who hangs on it, and goes home to sleep. From `chappyState.cpp` of the
+/// original.
+module BulborbHunts
+import Bearings
+import Bulborbs
+import Captains
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Points
+import Pikis
+import Poses
+import Senses
+import Settings
+
+const n60: Gekkos.Single = Gekkos.of("60")
+const n180: Gekkos.Single = Gekkos.of("180")
+
+const backward: Gekkos.Single = Gekkos.of("-1000")
+positional fn is_flowery(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.foes[f].id == Bulborbs.flowery
+}
+// `flickAttackBomb`.
+positional fn thump(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not is_flowery(c, f) { return }
+  Senses.shake_off(&c, f, backward)
+  Casts.shake(&c, 28, Senses.at_of(c, f))
+}
+// `createSmokeEffect`.
+positional fn burst(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not is_flowery(c, f) { return }
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  if Foes.move_of(c, f) == Bulborbs.miss {
+    let facing = c.bodies[b].w.facing
+    Casts.shake(
+      &c,
+      3,
+      Points.Point(
+        x = at.x.minus(Bearings.sine(facing).times(n60)),
+        y = at.y,
+        z = at.z.minus(Bearings.cosine(facing).times(n60)),
+      ),
+    )
+  } else if Foes.move_of(c, f) == Bulborbs.sleep {
+    c.bodies[b].is_solid = true
+    let far = Foes.set(c, f, Settings.enemy_private_radius)
+    let knock = Foes.set(c, f, Settings.enemy_shake_knockback)
+    Senses.shake_pikmin(&c, f, far, knock, backward)
+    Senses.shake_captains(&c, f, far, knock, Foes.set(c, f, Settings.enemy_shake_damage), backward)
+  }
+}
+// `isWakeup`.
+positional fn is_woken(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if is_flowery(c, f) { return Senses.is_any_near(c, f, Foes.set(c, f, Settings.enemy_private_radius)) }
+  if c.foes[f].id != Bulborbs.orange { return Foes.has(c, f, Casts.was_hurt | Casts.was_met) }
+  let far = Foes.rest(c, f, Bulborbs.wake_radius)
+  for b in 0..Casts.first_foe {
+    if not c.bodies[b].is_alive { continue }
+    let off = Points.minus(Senses.at_of(c, f), Casts.place_of(c, u16(b)))
+    if Gekkos.fused(off.x, off.x, off.z.times(off.z)).less(far.times(far)) { return true }
+  }
+  return false
+}
+// `cautionProc`: with somebody near it looks all around, and for a while after that. The angle in which it sees them.
+positional fn look_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let near = if c.foes[f].id == Bulborbs.orange then Foes.rest(c, f, Bulborbs.wake_radius)
+      else Foes.set(c, f, Settings.enemy_private_radius)
+  if Senses.is_any_near(c, f, near) or c.foes[f].health.less(Foes.set(c, f, Settings.enemy_life_before_alert)) {
+    c.foes[f].alert = Gekkos.zero
+  }
+  if not c.foes[f].alert.less(Foes.set(c, f, Settings.enemy_alert_duration)) { return false }
+  c.foes[f].alert = c.foes[f].alert.plus(c.world.time)
+  return true
+}
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most, all_around: bool) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(
+    c,
+    f,
+    if all_around then n180 else Foes.set(c, f, Settings.enemy_search_angle),
+    Foes.set(c, f, Settings.enemy_search_distance),
+  )
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].cue == Poses.ended { if let next = c.foes[f].next { Bulborbs.change(&c, f, next) } }
+}
+// `turnToTarget`: it turns the more slowly the more Pikmin are at its feet.
+positional fn turn_to(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) -> bool {
+  let many = min(Senses.count_near(c, f, Foes.rest(c, f, Bulborbs.foot_range)), 10)
+  let part = Gekkos.one.minus(Gekkos.of("0.9").times(Gekkos.whole(many)).over(Gekkos.of("10")))
+  let off = Senses.turn_within(
+    &c,
+    f,
+    to,
+    Foes.set(c, f, Settings.enemy_turn_speed),
+    part.times(Foes.set(c, f, Settings.enemy_max_turn_angle)),
+  )
+  return Senses.is_within(off, Foes.set(c, f, Settings.enemy_max_attack_angle))
+}
+
+positional fn sleep(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  if Foes.move_of(c, f) == Bulborbs.rest {
+    if cue != Poses.ended { return }
+    if Foes.has(c, f, Casts.was_hurt) {
+      Bulborbs.change(&c, f, Bulborbs.turns)
+    } else {
+      Foes.start_motion(&c, f, Bulborbs.sleep)
+    }
+    return
+  }
+  if not Foes.ends(c, f) and is_woken(c, f) {
+    Bulborbs.set_pace(&c, f, n60)
+    end_for(&c, f, Bulborbs.turns)
+  }
+  if cue == 4 { burst(&c, f) }
+  go_to_next(&c, f)
+}
+positional fn turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let all_around = look_out(&c, f)
+  if Foes.ends(c, f) {
+    go_to_next(&c, f)
+    return
+  }
+  if let prey = look(c, f, all_around) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) {
+      end_for(&c, f, Bulborbs.attacks)
+      Bulborbs.set_pace(&c, f, n60)
+    } else if Senses.has_lost(c, f, prey, if all_around then n180 else Foes.set(c, f, Settings.enemy_view_angle)) {
+      end_for(&c, f, Bulborbs.turns_home)
+    } else if turn_to(&c, f, Casts.place_of(c, prey)) {
+      end_for(&c, f, Bulborbs.walks)
+    }
+  } else {
+    end_for(&c, f, Bulborbs.turns_home)
+  }
+  if Senses.begins_to_shake(&c, f) { Bulborbs.change(&c, f, Bulborbs.shakes) }
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let all_around = look_out(&c, f)
+  if Foes.ends(c, f) {
+    go_to_next(&c, f)
+    return
+  }
+  if let prey = look(c, f, all_around) {
+    c.foes[f].prey = prey
+    let off = Senses.off_by(c, f, Casts.place_of(c, prey))
+    if Senses.can_attack_off(c, f, prey, off) {
+      end_for(&c, f, Bulborbs.attacks)
+      Foes.stand_still(&c, f)
+      Bulborbs.set_pace(&c, f, n60)
+    } else if Senses.has_lost_at(
+      c,
+      f,
+      prey,
+      off,
+      if all_around then n180 else Foes.set(c, f, Settings.enemy_view_angle),
+    ) {
+      end_for(&c, f, Bulborbs.turns_home)
+      Foes.stand_still(&c, f)
+    } else if Senses.is_within(off, Foes.set(c, f, Settings.enemy_view_angle)) {
+      Senses.walk_to(&c, f, Casts.place_of(c, prey))
+    } else {
+      end_for(&c, f, Bulborbs.turns)
+      Foes.stand_still(&c, f)
+    }
+  } else {
+    end_for(&c, f, Bulborbs.turns_home)
+  }
+  if Senses.distance_to(c, f, c.foes[f].home).above(Foes.set(c, f, Settings.enemy_territory_radius)) {
+    end_for(&c, f, Bulborbs.turns_home)
+    Foes.stand_still(&c, f)
+  }
+  if Senses.begins_to_shake(&c, f) { Bulborbs.change(&c, f, Bulborbs.shakes) }
+}
+// `transitState`.
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, all_around: bool) {
+  let prey = look(c, f, all_around) else {
+    Bulborbs.change(&c, f, Bulborbs.turns_home)
+    return
+  }
+  c.foes[f].prey = prey
+  Bulborbs.change(&c, f, if Senses.can_attack(c, f, prey) then Bulborbs.attacks else Bulborbs.turns)
+}
+positional fn attack(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let all_around = look_out(&c, f)
+  let cue = c.foes[f].cue else { return }
+  match Foes.move_of(c, f) {
+    Bulborbs.bite {
+      match cue {
+        2 {
+          let bitten = Senses.bite_any_captain(&c, f)
+          let eaten = if is_flowery(c, f) then Senses.eat_any(&c, f) else Senses.eat(&c, f)
+          if bitten == 0 and eaten == 0 { Foes.start_motion(&c, f, Bulborbs.miss) }
+          if not is_flowery(c, f) { Senses.shake_off(&c, f, c.bodies[Casts.foe_body(f)].w.facing) }
+        }
+        3 { Senses.swallow(&c, f, Foes.rest(c, f, Bulborbs.poison_damage)) }
+        4, Poses.ended { go_on(&c, f, all_around) }
+        else { }
+      }
+    }
+    Bulborbs.miss {
+      if cue == 2 {
+        thump(&c, f)
+      } else if cue == 3 {
+        burst(&c, f)
+      } else if cue == Poses.ended {
+        go_on(&c, f, all_around)
+      }
+    }
+    else { go_on(&c, f, all_around) }
+  }
+}
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let _ = look_out(&c, f)
+  let cue = c.foes[f].cue else { return }
+  if cue == 2 {
+    Senses.shake_all(&c, f, if is_flowery(c, f) then backward else c.bodies[Casts.foe_body(f)].w.facing)
+    c.foes[f].itch = Gekkos.zero
+  }
+  if cue == Poses.ended { Bulborbs.change(&c, f, c.foes[f].before) }
+}
+positional fn turn_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let all_around = look_out(&c, f)
+  if Foes.move_of(c, f) == Bulborbs.rest {
+    if c.foes[f].cue != Poses.ended { return }
+    if Foes.has(c, f, Casts.was_hurt) {
+      Bulborbs.change(&c, f, Bulborbs.turns)
+    } else {
+      Foes.start_motion(&c, f, Bulborbs.turn)
+    }
+    return
+  }
+  if Senses.begins_to_shake(&c, f) {
+    end_for(&c, f, Bulborbs.shakes)
+    return
+  }
+  if turn_to(&c, f, c.foes[f].home) {
+    end_for(&c, f, Bulborbs.goes_home)
+  } else if let prey = look(c, f, all_around) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) {
+      end_for(&c, f, Bulborbs.attacks)
+      Bulborbs.set_pace(&c, f, n60)
+    }
+  } else if Foes.has(c, f, Casts.was_hurt) {
+    end_for(&c, f, Bulborbs.turns)
+  }
+  go_to_next(&c, f)
+}
+positional fn go_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let all_around = look_out(&c, f)
+  if Senses.begins_to_shake(&c, f) {
+    Bulborbs.change(&c, f, Bulborbs.shakes)
+    return
+  }
+  Senses.walk_to(&c, f, c.foes[f].home)
+  if Senses.distance_to(c, f, c.foes[f].home).less(Foes.set(c, f, Settings.enemy_home_radius)) {
+    end_for(&c, f, Bulborbs.sleeps)
+    Foes.stand_still(&c, f)
+  }
+  if let prey = look(c, f, all_around) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) {
+      end_for(&c, f, Bulborbs.attacks)
+      Foes.stand_still(&c, f)
+      Bulborbs.set_pace(&c, f, n60)
+    } else {
+      end_for(&c, f, Bulborbs.walks)
+    }
+  } else if Foes.has(c, f, Casts.was_hurt) {
+    end_for(&c, f, Bulborbs.turns)
+  }
+  go_to_next(&c, f)
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let was = c.foes[f].state
+  match c.foes[f].state {
+    Bulborbs.sleeps { sleep(&c, f) }
+    Bulborbs.turns { turn(&c, f) }
+    Bulborbs.walks { walk(&c, f) }
+    Bulborbs.attacks { attack(&c, f) }
+    Bulborbs.shakes { shake(&c, f) }
+    Bulborbs.turns_home { turn_home(&c, f) }
+    Bulborbs.goes_home { go_home(&c, f) }
+    Bulborbs.dies {
+      if c.foes[f].cue == 2 { thump(&c, f) } else if c.foes[f].cue == Poses.ended { Falls.kill(&c, f) }
+      return
+    }
+    else { return }
+  }
+  // `setUnderGround`.
+  if is_flowery(c, f) and was != Bulborbs.sleeps and c.foes[f].state == Bulborbs.sleeps {
+    Senses.shake_off(&c, f, backward)
+  }
+  if Foes.is_dead(c, f) { Bulborbs.change(&c, f, Bulborbs.dies) }
+}
+/// `collisionCallback` of the one that burns: whoever touches it catches fire.
+export positional fn scorch(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  if c.notes[f].k[Bulborbs.burns] == 0 or who >= Casts.first_foe or not c.bodies[who].is_alive { return }
+  set_on_fire(&c, who, Foes.set(c, f, Settings.enemy_attack_damage))
+}
+/// `InteractFire`.
+positional fn set_on_fire(c: &Casts.Cast, who: u16 in 0..Casts.bodies_most, by: Gekkos.Single) {
+  if who < 2 { Captains.hit(&c, u32(who), by) } else if let i = Casts.piki_of(who) { let _ = Pikis.scare(&c, i, .fire) }
+}

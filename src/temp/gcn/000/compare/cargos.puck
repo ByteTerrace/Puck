@@ -1,0 +1,242 @@
+/// What there is to carry on a floor, treasures and beaten enemies, and how the game's lists describe each of them: the
+/// makes of `pelletConfig.cpp` of the original, and what its `Pellet` remembers.
+module Cargos
+import Bearings
+import Gekkos
+import Loads
+import Points
+import Scripts
+import Stiffs
+import Texts
+
+export const beads_most: u32 = 32
+
+/// Whether it rolls as a stiff body: always, where somebody sees it from near, or never.
+export enum Manner: u8 { rolls = 0 rolls_near = 1 slides = 2 }
+export struct Make without == {
+  height: Gekkos.Single
+  radius: Gekkos.Single
+  grip: Gekkos.Single
+  ease: Gekkos.Single                   // `inertiascaling`.
+  beads: u32 in 0..=beads_most = 0
+  is_simple: bool = false               // How its beads lie around it: `particletype`.
+  manner: Manner = .rolls
+  least: i32 = 0
+  most: i32 = 0
+  money: i32 = 0
+  births: i32 = 0                       // `pikicountmin`: sprouts out of an Onyon of another color, and then out of one of its own.
+  own_births: i32 = 0
+  kind: u32 = 0                         // `code`.
+  moves: bool = false                   // It has movements: `animmgr`.
+  deep: Gekkos.Single                   // How deep it lies, out of how much at most, and how wide the heap above it is then.
+  deepest: Gekkos.Single
+  wide_low: Gekkos.Single = Gekkos.of("10")
+  wide_half: Gekkos.Single = Gekkos.of("20")
+  wide_high: Gekkos.Single = Gekkos.of("30")
+  wide_out: Gekkos.Single = Gekkos.of("40")
+}
+/// `PelletConfigList::getPelletConfig`: the first of a list whose name begins with the name, and its number there.
+export struct Found without == { make: Make number: u32 = 0 }
+export positional fn find(list: [u8], name: [u8]) -> Found? {
+  let s = stack(Scripts.Script(text = list))
+  for i in 0..min(u32(Scripts.whole(&s)) else 0, 1000) {
+    let m = stack(Make)
+    let is_it = read(&s, name, &m)
+    if is_it { return Found(make = m, number = i) }
+  }
+  return none
+}
+/// The one with a [number].
+export positional fn nth(list: [u8], number: u32) -> Make? {
+  let s = stack(Scripts.Script(text = list))
+  for i in 0..min(u32(Scripts.whole(&s)) else 0, 1000) {
+    let m = stack(Make)
+    let _ = read(&s, "", &m)
+    if i == number { return m }
+  }
+  return none
+}
+/// What stands behind a [key] of the one with a [number], such as the name of a file.
+export positional fn word_of(list: [u8], number: u32, key: [u8]) -> [u8] {
+  let s = stack(Scripts.Script(text = list))
+  let _ = Scripts.whole(&s)
+  var at: u32 = 0
+  while true bound 200000 {
+    let word = Scripts.word(&s)
+    if word == "" { return "" }
+    if word == "end" { at = min(at + 1, 100000) }
+    if at == number and word == key { return Scripts.word(&s) }
+    if at > number { return "" }
+  }
+  return ""
+}
+// `TagParameters::read`: up to its `end`.
+positional fn read(s: &Scripts.Script, name: [u8], m: &Make) -> bool {
+  var is_it = false
+  for _ in 0..200 {
+    let key = Scripts.word(&s)
+    if key == "end" or key == "" { break }
+    if key == "name" {
+      let text = Scripts.word(&s)
+      is_it = Texts.is_same_word(a = text[0..length(name)] else "", b = name)
+    } else if key == "height" {
+      m.height = Scripts.single(&s)
+    } else if key == "radius" {
+      m.radius = Scripts.single(&s)
+    } else if key == "p_radius" {
+      m.grip = Scripts.single(&s)
+    } else if key == "inertiascaling" {
+      m.ease = Scripts.single(&s)
+    } else if key == "numparticles" {
+      m.beads = min(u32(Scripts.whole(&s)) else 0, beads_most - 1)
+    } else if key == "particletype" {
+      m.is_simple = Scripts.word(&s) == "simple"
+    } else if key == "dynamics" {
+      let how = Scripts.word(&s)
+      m.manner = if how == "never" then .slides else if how == "lod" then .rolls_near else .rolls
+    } else if key == "min" {
+      m.least = Scripts.whole(&s)
+    } else if key == "max" {
+      m.most = Scripts.whole(&s)
+    } else if key == "pikicountmin" {
+      m.births = Scripts.whole(&s)
+    } else if key == "pikicountmax" {
+      m.own_births = Scripts.whole(&s)
+    } else if key == "money" {
+      m.money = Scripts.whole(&s)
+    } else if key == "animmgr" {
+      m.moves = Scripts.word(&s) != ""
+    } else if key == "depth" {
+      m.deep = Scripts.single(&s)
+    } else if key == "depth_max" {
+      m.deepest = Scripts.single(&s)
+    } else if key == "depth_a" {
+      m.wide_low = Scripts.single(&s)
+    } else if key == "depth_b" {
+      m.wide_half = Scripts.single(&s)
+    } else if key == "depth_c" {
+      m.wide_high = Scripts.single(&s)
+    } else if key == "depth_d" {
+      m.wide_out = Scripts.single(&s)
+    } else if key == "code" {
+      m.kind = u32(Scripts.whole(&s)) else 0
+    }
+  }
+  return is_it
+}
+
+/// The original takes the beads out of one box for all loads and puts them back as they are, so a new load starts with
+/// what its beads touched last, on another one.
+export const box_size: u32 = 512
+export struct Spare without == { is_out: bool = false touches: bool = false way: Points.Point }
+/// `DynParticle`: one of the balls by which a load touches the ground.
+export struct Bead without == {
+  off: Points.Point                     // Where it is on the load.
+  radius: Gekkos.Single
+  at: Points.Point
+  touches: bool = false
+  way: Points.Point                     // Which way that looks which it touches.
+  spare: u32 in 0..box_size? = none     // Its number in the box.
+}
+/// It lies or is carried, it has come to the pod, or it goes into it.
+export enum State: u8 { lies = 0 has_come = 7 goes_in = 1 grows = 5 }
+/// `PelletScaleAppearState`: how it swells up when it comes out of an enemy.
+export struct Swelling {
+  time: Gekkos.Single
+  angle: Gekkos.Single
+  speed: Gekkos.Single
+  first: Gekkos.Single                  // How long it grows, and then how long it still trembles.
+  rest: Gekkos.Single
+  most: Gekkos.Single = Gekkos.one
+}
+export struct Haul without == {
+  seed: u32? = none                     // Which seed of a ground level has brought it.
+  is_there: bool = false
+  is_treasure: bool = false
+  make: Make
+  number: u32 = 0                       // Of its make in the list, for a treasure.
+  unseen_for: u32 = 0                   // `mDiscoverDisable`: for so many ticks nobody goes to take it.
+  is_prisoner: bool = false             // `FLAG_LOOZY`: nobody takes it up right after it was let go.
+  color: u32 = 0                        // Of a pellet with a number.
+  stays_for: bool = false               // An enemy holds it, and it comes out later: `setFromTeki`.
+  is_unseen: bool = false               // It has come since everything was last looked at, so its ball has no end yet.
+  reach: Gekkos.Single                  // As how large a ball it is looked for in the picture.
+  foe: u32 in 0..160? = none             // Whose body it is.
+  load: Loads.Load
+  stiff: Stiffs.Stiff
+  beads: [Bead; beads_most]
+  bead_count: u32 in 0..=beads_most = 0
+  pivot: Points.Point                   // `mRotation`: the middle of its beads, and where that is.
+  pivot_at: Points.Point
+  has_hit: bool = false
+  state: State = .lies
+  scale: Gekkos.Single = Gekkos.one
+  swelling: Swelling
+  is_held: bool = false                 // `mCaptureMatrix`: below a heap, or on the back of somebody.
+  // On its way into the pod, or into what stands on a level above.
+  home: u32 = 0                         // The color of the Onyon, or this for the ship and the pod.
+  has_to_wait: bool = false             // Until the hatch of the ship has closed once more.
+  from: Points.Point
+  part: Gekkos.Single
+  pace: Gekkos.Single
+  far: Gekkos.Single
+  delay: Gekkos.Single
+  sets_out: bool = false
+}
+
+const ten: Gekkos.Single = Gekkos.of("10")
+const tall: Gekkos.Single = Gekkos.of("2")
+positional fn add_bead(h: &Haul, off: Points.Point, radius: Gekkos.Single) {
+  if h.bead_count >= beads_most { return }
+  h.pivot = Points.plus(h.pivot, off)
+  h.beads[h.bead_count] = Bead(off = off, radius = radius)
+  h.bead_count += 1
+}
+/// `setupParticles`: its beads in a ring, and with other types one more in the middle.
+export positional fn string(h: &Haul, box: &[Spare]) {
+  thread(&h)
+  // The last one that was taken out comes first.
+  for n in 0..h.bead_count {
+    let i: u32 in 0..beads_most = u32(i32(h.bead_count) - 1 - i32(n)) else { continue }
+    for s in 0..box_size {
+      if s >= length(box) or box[s].is_out { continue }
+      box[s].is_out = true
+      h.beads[i].spare = s
+      h.beads[i].touches = box[s].touches
+      h.beads[i].way = box[s].way
+      break
+    }
+  }
+}
+/// `releaseParticles`.
+export positional fn unstring(h: &Haul, box: &[Spare]) {
+  for i in 0..h.bead_count {
+    let s = h.beads[i].spare else { continue }
+    if s < length(box) { box[s] = Spare(touches = h.beads[i].touches, way = h.beads[i].way) }
+  }
+}
+positional fn thread(h: &Haul) {
+  h.bead_count = 0
+  h.pivot = Points.nowhere
+  let m = h.make
+  if m.beads == 0 or m.manner == .slides { return }
+  let middle = m.height.times(Gekkos.half)
+  let is_tall = m.is_simple and tall.times(Gekkos.half.times(m.height)).above(m.radius)
+  let radius = if is_tall and middle.above(ten) then ten else middle
+  let low = if is_tall then middle.minus(radius).negated() else Gekkos.zero
+  let step = Bearings.turn.over(Gekkos.whole(i32(m.beads)))
+  let wide = m.radius.minus(radius)
+  for i in 0..m.beads {
+    let angle = step.times(Gekkos.whole(i32(i)))
+    add_bead(
+      &h,
+      Points.Point(x = wide.times(Bearings.sine(angle)), y = low, z = wide.times(Bearings.cosine(angle))),
+      radius,
+    )
+  }
+  if not m.is_simple {
+    h.make.manner = .rolls
+    add_bead(&h, Points.nowhere, m.height.times(Gekkos.half))
+  }
+  h.pivot = Points.times(h.pivot, Gekkos.one.over(Gekkos.whole(i32(h.bead_count))))
+}

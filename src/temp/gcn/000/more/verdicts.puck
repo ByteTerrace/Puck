@@ -1,0 +1,115 @@
+/// Holds the lines of the port about the game's own floors against those of `reference real`, and tells where they
+/// part. What it writes has counts, names of cave files and names of stages, and nothing else of the game.
+module Verdicts
+import Texts
+
+export struct Verdict {
+  agree: u32 = 0
+  differ: u32 = 0
+  too_large: u32 = 0
+  no_parts: u32 = 0
+  missing: u32 = 0       // Lines of the original that the port has none for.
+  floors: u32 = 0        // Behind the lines that agree.
+  through: u32 = 0       // Those of them that come as far as the furthest of their line.
+  stopped: u32 = 0       // Lines that agree of which no floor comes to the end.
+}
+// What [Mockups.fold_floor] notes a stage after.
+const stages: [[u8]; 12] = [
+  "the kinds of parts",
+  "the parts laid",
+  "the first scores",
+  "the ways out",
+  "the creatures",
+  "the second scores",
+  "the plants",
+  "the treasures",
+  "the dead ends",
+  "the gates",
+  "the holders of treasures",
+  "what falls and the dice",
+]
+
+// The first three words of a line: a cave, a floor and a mode.
+positional fn name_of(line: [u8]) -> [u8] {
+  var at: u64 = 0
+  for _ in 0..3 { at = min(sat(at + Texts.end_of_part(line[at..] else "", ' ')) + 1, length(line)) }
+  return line[0..at] else ""
+}
+positional fn find(lines: [u8], name: [u8]) -> [u8]? {
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound 100000 {
+    let line = r.read_part('\n')
+    if name_of(line) == name { return line }
+  }
+  return none
+}
+
+/// Compares [mine] with [original], both the lines of [each] floors for each question.
+export positional fn judge(mine: [u8], original: [u8], each: u32, to: &Texts.Writer) -> Verdict {
+  let v = stack(Verdict)
+  let r = stack(Texts.Cursor(rest = original))
+  while r.rest != "" bound 100000 {
+    let theirs = Texts.trimmed_end(r.read_part('\n'))
+    if theirs == "" { continue }
+    let name = name_of(theirs)
+    let line = find(mine, name) else {
+      wrap(v.missing += 1)
+      tell(&to, "missing", name, "")
+      continue
+    }
+    let answer = theirs[length(name)..] else ""
+    if line == theirs {
+      wrap(v.agree += 1)
+      if answer == "no parts" {
+        wrap(v.no_parts += 1)
+        tell(&to, "no parts", name, "")
+        continue
+      }
+      wrap(v.floors += each)
+      let through = Texts.parse_u64(text = Texts.nth_part(answer, ' ', 0)) else 0
+      wrap(v.through += min(through, each))
+      if Texts.nth_part(answer, ' ', length(stages)) == "" { wrap(v.stopped += 1) }
+      continue
+    }
+    if Texts.ends_with(text = line, end = "too large") {
+      wrap(v.too_large += 1)
+      tell(&to, "too large", name, "")
+      continue
+    }
+    wrap(v.differ += 1)
+    let ours = line[length(name)..] else ""
+    var stage: [u8] = "how many come through"
+    for i in 0..length(stages) {
+      if Texts.nth_part(answer, ' ', i + 1) != Texts.nth_part(ours, ' ', i + 1) {
+        stage = stages[i]
+        break
+      }
+    }
+    tell(&to, "differs", name, stage)
+  }
+  return v
+}
+positional fn tell(to: &Texts.Writer, what: [u8], name: [u8], stage: [u8]) {
+  to.write(what)
+  to.write(": ")
+  to.write(name)
+  to.write(stage)
+  to.write("\n")
+}
+
+example {
+  let room = stack([u8; 200])
+  let to = stack(Texts.Writer(to = &room))
+  let v = judge(
+    "a.txt 0 0 2 01 02\nb.txt 0 0 2 03 04\n",
+    "a.txt 0 0 2 01 02\nb.txt 0 0 2 03 05\nc.txt 0 1 2 07\n",
+    2,
+    &to,
+  )
+  let told = Texts.written(w = &to) else ""
+  v.agree == 1
+      and v.differ == 1
+      and v.missing == 1
+      and v.floors == 2
+      and told == "differs: b.txt 0 0 the parts laid\nmissing: c.txt 0 1 \n"
+}

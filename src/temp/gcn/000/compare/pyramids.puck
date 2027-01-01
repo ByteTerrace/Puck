@@ -1,0 +1,597 @@
+/// Who is near whom: layers of squares over the ground, each layer's twice as wide as those of the one below, from
+/// `cellPyramid.cpp` and `cellIterator.cpp` of the original. A body stands in up to four squares of the layer that fits
+/// its size, and meets those in its squares and in all squares above them.
+module Pyramids
+import Gekkos
+import Points
+
+export const bodies_most: u32 = 742
+const legs_most: u32 = bodies_most * 4
+const cells_most: u32 = 32768
+export const layers_most: u32 = 9
+export const known_most: u32 = 8
+
+export struct Cell {
+  leg: i32 in -1..legs_most = -1
+  before: i32 in -2..cells_most = -1       // In the list of its layer. -2 is the head of the list, and -1 is that it isn't in it.
+  behind: i32 in -1..cells_most = -1
+  walkers: u16 = 0                         // Pikmin and captains here.
+  walkers_below: u16 = 0
+  bodies: u16 = 0                          // All bodies here and below.
+}
+export struct Leg {
+  before: i32 in -1..legs_most = -1 behind: i32 in -1..legs_most = -1 cell: i32 in -1..cells_most = -1
+  layer: u32 in 0..layers_most = 0
+}
+/// A body that another one has met, and how far they were from each other.
+export struct Known without == { who: u16 in 0..bodies_most = 0 distance: Gekkos.Single }
+export struct Body without == {
+  pass: u32 = 0
+  is_piki: bool = false
+  is_walker: bool = false        // A Pikmin or a captain.
+  prefers_others: bool = false   // It keeps those that are no Pikmin before those that are: `deferPikiCollision`.
+  is_due: bool = false           // It looks for others in this tick, and else goes by those that it knows.
+  known: [Known; known_most]
+  known_count: u32 in 0..=known_most = 0
+}
+export struct Layer { wide: i32 = 0 deep: i32 = 0 first: u32 = 0 head: i32 in -1..cells_most = -1 }
+export struct Pyramid without == {
+  layers: [Layer; layers_most]
+  layer_count: u32 in 0..=layers_most = 0
+  scale: Gekkos.Single
+  inverse: Gekkos.Single
+  left: Gekkos.Single
+  near: Gekkos.Single
+  pass: u32 = 0
+  cells: [Cell; cells_most]
+  legs: [Leg; legs_most]
+  bodies: [Body; bodies_most]
+}
+/// The squares of a layer that something is over.
+export struct Extent { layer: u32 in 0..layers_most = 0 left: i32 = 0 near: i32 = 0 right: i32 = 0 far: i32 = 0 }
+
+// The largest number of which the original finds that its logarithm to the base 2 is not above 0, 1, 2 and so on.
+const powers: [u32; layers_most] = [
+  0x3F800000, 0x40000000, 0x40800001, 0x41000001, 0x41800002, 0x42000003, 0x42800003, 0x43000001, 0x43800004
+]
+
+positional fn layers_for(n: i32) -> u32 in 0..=16 {
+  var k: u32 in 0..=16 = 0
+  while (1u32 << k) < n bound 16 { if k < 16 { k += 1 } }
+  return k
+}
+positional fn round_up(a: Gekkos.Single) -> i32 {
+  let n = a.cut()
+  return if Gekkos.whole(n).less(a) then sat(n + 1) else n
+}
+/// `create`: false where it would need more squares than there is room for.
+export positional fn create(
+  p: &Pyramid,
+  left: Gekkos.Single,
+  near: Gekkos.Single,
+  right: Gekkos.Single,
+  far: Gekkos.Single,
+  scale: Gekkos.Single,
+) -> bool {
+  p.left = left
+  p.near = near
+  let across = Gekkos.size_of(right.minus(left))
+  let along = Gekkos.size_of(far.minus(near))
+  p.scale = scale
+  p.inverse = Gekkos.one.over(scale)
+  var wide = round_up(across.times(p.inverse))
+  var deep = round_up(along.times(p.inverse))
+  if wide > 200 or deep > 200 {
+    p.scale = scale.times(Gekkos.one.plus(Gekkos.half))
+    p.inverse = Gekkos.one.over(p.scale)
+    wide = round_up(across.times(p.inverse))
+    deep = round_up(along.times(p.inverse))
+  }
+  let count = layers_for(max(wide, deep)) + 1
+  if count > layers_most { return false }
+  p.layer_count = count
+  var first: u32 = 0
+  for i in 0..count {
+    p.layers[i] = Layer(wide = wide, deep = deep, first = first, head = -1)
+    wrap(first += u32(clamp(wide, 0, 300) * clamp(deep, 0, 300)))
+    wide = sat(wide + 1) / 2
+    deep = sat(deep + 1) / 2
+  }
+  if first > cells_most { return false }
+  for i in 0..min(first, cells_most) { p.cells[i] = Cell() }
+  for i in 0..legs_most { p.legs[i] = Leg() }
+  p.pass = 0
+  return true
+}
+positional fn cell_at(l: Layer, x: i32, y: i32) -> u32 in 0..cells_most? {
+  if x < 0 or y < 0 or x >= l.wide or y >= l.deep { return none }
+  let at: u32 in 0..cells_most = u32(i64(l.first) + x + i64(y) * l.wide) else { return none }
+  return at
+}
+// The square above one.
+positional fn above(p: Pyramid, layer: u32 in 0..layers_most, cell: u32 in 0..cells_most) -> u32 in 0..cells_most? {
+  if layer + 1 >= p.layer_count or layer + 1 >= layers_most { return none }
+  let l = p.layers[layer]
+  let n = i32(max(cell, l.first) - l.first)
+  let wide = max(l.wide, 1)
+  return cell_at(p.layers[layer + 1], (n % wide) / 2, (n / wide) / 2)
+}
+positional fn next_pass(p: &Pyramid) {
+  wrap(p.pass += 1)
+  if p.pass >= 0x4000000 { p.pass = 0 }
+}
+
+// ---- To enter and to leave
+
+positional fn over(p: Pyramid, layer: u32 in 0..layers_most, at: Points.Point, radius: Gekkos.Single) -> Extent {
+  let scale = Gekkos.one.over(Gekkos.whole(1i32 << layer).times(p.scale))
+  return Extent(
+    layer = layer,
+    left = at.x.minus(radius).minus(p.left).times(scale).cut(),
+    near = at.z.minus(radius).minus(p.near).times(scale).cut(),
+    right = at.x.plus(radius).minus(p.left).times(scale).cut(),
+    far = at.z.plus(radius).minus(p.near).times(scale).cut(),
+  )
+}
+/// `calcExtent`.
+export positional fn extent_of(p: Pyramid, at: Points.Point, radius: Gekkos.Single) -> Extent {
+  let size = radius.plus(radius).times(p.inverse)
+  var layer: u32 in 0..=layers_most = 0
+  while layer < layers_most bound layers_most {
+    if size.at_most(Gekkos.Single(bits = powers[layer])) { break }
+    layer += 1
+  }
+  return over(p, min(layer, min(max(p.layer_count, 1) - 1, layers_most - 1)), at, radius)
+}
+
+positional fn drop_leg(p: &Pyramid, n: u32 in 0..legs_most, is_walker: bool, is_listed: bool) {
+  let cell: u32 in 0..cells_most = u32(p.legs[n].cell) else { return }
+  let layer = p.legs[n].layer
+  let before = p.legs[n].before
+  let behind = p.legs[n].behind
+  if p.cells[cell].leg == n { p.cells[cell].leg = behind }
+  let walks = is_walker and p.cells[cell].walkers != 0
+  if walks { p.cells[cell].walkers = wrap(p.cells[cell].walkers - 1) }
+  p.cells[cell].bodies = wrap(p.cells[cell].bodies - 1)
+  var up = cell
+  for k in layer..layers_most {
+    up = above(p, k, up) else { break }
+    if walks { p.cells[up].walkers_below = wrap(p.cells[up].walkers_below - 1) }
+    p.cells[up].bodies = wrap(p.cells[up].bodies - 1)
+  }
+  if let b = u32(before) { p.legs[b].behind = behind }
+  if let b = u32(behind) { p.legs[b].before = before }
+  p.legs[n] = Leg()
+  // Out of the list of the layer. A body that leaves on its own leaves an empty square in it.
+  if p.cells[cell].leg != -1 or not is_listed { return }
+  let last = p.cells[cell].before
+  let next = p.cells[cell].behind
+  if last == -2 { p.layers[layer].head = next }
+  if let b = u32(last) { p.cells[b].behind = next }
+  if last != -1 { if let b = u32(next) { p.cells[b].before = last } }
+  p.cells[cell].before = -1
+  p.cells[cell].behind = -1
+}
+positional fn add_leg(
+  p: &Pyramid,
+  n: u32 in 0..legs_most,
+  layer: u32 in 0..layers_most,
+  cell: u32 in 0..cells_most,
+  is_walker: bool,
+) {
+  // The first of a square stays the first, and the newest comes right behind it.
+  if let first = u32(p.cells[cell].leg) {
+    let next = p.legs[first].behind
+    p.legs[first].behind = i32(n)
+    p.legs[n].behind = next
+    p.legs[n].before = i32(first)
+    if let b = u32(next) { p.legs[b].before = i32(n) }
+  } else {
+    p.cells[cell].leg = i32(n)
+    p.legs[n].behind = -1
+    p.legs[n].before = -1
+  }
+  p.legs[n].cell = i32(cell)
+  p.legs[n].layer = layer
+  if is_walker { p.cells[cell].walkers = wrap(p.cells[cell].walkers + 1) }
+  p.cells[cell].bodies = wrap(p.cells[cell].bodies + 1)
+  var up = cell
+  for k in layer..layers_most {
+    up = above(p, k, up) else { break }
+    if is_walker { p.cells[up].walkers_below = wrap(p.cells[up].walkers_below + 1) }
+    p.cells[up].bodies = wrap(p.cells[up].bodies + 1)
+  }
+  if p.cells[cell].before == -1 {
+    let head = p.layers[layer].head
+    p.cells[cell].behind = head
+    p.cells[cell].before = -2
+    if let b = u32(head) { p.cells[b].before = i32(cell) }
+    p.layers[layer].head = i32(cell)
+  }
+}
+/// `exitCell`.
+export positional fn leave(p: &Pyramid, who: u16 in 0..bodies_most) {
+  for k in 0..4 { drop_leg(&p, u32(who) * 4 + k, p.bodies[who].is_walker, false) }
+}
+/// The same for who is killed: a square that is empty then leaves its list too.
+export positional fn lose(p: &Pyramid, who: u16 in 0..bodies_most) {
+  for k in 0..4 { drop_leg(&p, u32(who) * 4 + k, p.bodies[who].is_walker, true) }
+}
+/// `entry`: puts a body where it is now, and returns which squares it is over.
+export positional fn enter(p: &Pyramid, who: u16 in 0..bodies_most, at: Points.Point, radius: Gekkos.Single) -> Extent {
+  let e = extent_of(p, at, radius)
+  let walks = p.bodies[who].is_walker
+  for k in 0..4 { drop_leg(&p, u32(who) * 4 + k, walks, true) }
+  if (i64(e.right) - e.left) * (i64(e.far) - e.near) > 10 { return e }
+  var k: u32 = 0
+  for x in e.left..=min(e.right, sat(e.left + 1000)) {
+    for y in e.near..=min(e.far, sat(e.near + 1000)) {
+      if let cell = cell_at(p.layers[e.layer], x, y) {
+        if k >= 4 { return e }
+        add_leg(&p, u32(who) * 4 + k, e.layer, cell, walks)
+      }
+      wrap(k += 1)
+    }
+  }
+  return e
+}
+/// `getPikiCount`: how many Pikmin and captains are in these squares and below them.
+export positional fn walkers_in(p: Pyramid, e: Extent) -> u32 {
+  var sum: u32 = 0
+  for x in e.left..=min(e.right, sat(e.left + 20)) {
+    for y in e.near..=min(e.far, sat(e.near + 20)) {
+      let cell = cell_at(p.layers[e.layer], x, y) else { continue }
+      wrap(sum += u32(p.cells[cell].walkers) + p.cells[cell].walkers_below)
+    }
+  }
+  return sum
+}
+
+// ---- To meet
+
+/// Two bodies whose `checkCollision` is due, in this order. Where it [is_noted], the first one keeps the second in mind
+/// after that, with the distance that the two then have.
+export struct Meeting { a: u16 in 0..bodies_most = 0 b: u16 in 0..bodies_most = 0 is_noted: bool = false }
+export const meetings_most: u32 = 65536
+export struct Meetings { all: [Meeting; meetings_most] count: u32 in 0..=meetings_most = 0 lost: u32 = 0 }
+
+positional fn add(m: &Meetings, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most, is_noted: bool) {
+  let n = m.count
+  if n >= meetings_most {
+    wrap(m.lost += 1)
+    return
+  }
+  m.all[n] = Meeting(a = a, b = b, is_noted = is_noted)
+  m.count = n + 1
+}
+// What marks a body as met by the body [who]. The numbers of passes stay below.
+positional fn mark(who: u16 in 0..bodies_most) -> u32 { return 0x80000000 | u32(who) }
+
+/// Where [next_meeting] is: which square, whose turn it is there, and whom they met last. Who comes next is looked up
+/// only once a meeting is over, as the original does: where one of the two is killed in it, nobody comes next in that
+/// square.
+export struct Round without == {
+  layer: u32 in 0..=layers_most = 0
+  cell: i32 in -1..cells_most = -1        // The square to go on from, or the next one where it hasn't begun.
+  is_in_cell: bool = false
+  has_leg: bool = false
+  has_other: bool = false
+  here: u32 in 0..cells_most = 0
+  leg: i32 in -1..legs_most = -1          // Whose turn it is, or the next one.
+  who: u16 in 0..bodies_most = 0
+  goes: bool = false                      // [who] looks for others: in this square, and in those above it.
+  recalls: bool = false                   // [who] goes by those that it knows.
+  up: u32 in 0..layers_most = 0
+  above: u32 in 0..cells_most = 0
+  other: i32 in -1..legs_most = -1
+  known: u32 = 0
+  is_first: bool = false
+}
+/// `resolveCollision`: who meets whom in this tick. In the first tick, [is_first], everyone looks for others and notes
+/// nobody. What comes of a meeting can change who looks for others after it, so each is carried out before the next
+/// one.
+export positional fn begin_round(r: &Round, p: &Pyramid, is_first: bool) {
+  r.layer = 0
+  r.cell = p.layers[0].head
+  r.is_in_cell = false
+  r.has_leg = false
+  r.has_other = false
+  r.leg = -1
+  r.goes = false
+  r.recalls = false
+  r.is_first = is_first
+  next_pass(&p)
+}
+export positional fn next_meeting(r: &Round, p: &Pyramid) -> Meeting? {
+  while true bound 4194304 {
+    if r.recalls {
+      if r.known < p.bodies[r.who].known_count and r.known < known_most {
+        let other = p.bodies[r.who].known[r.known].who
+        r.known += 1
+        return Meeting(a = r.who, b = other)
+      }
+      r.recalls = false
+      p.bodies[r.who].pass = p.pass
+    }
+    if r.goes {
+      if r.has_other { if let n = u32(r.other) { r.other = p.legs[n].behind } }
+      r.has_other = false
+      if let n = u32(r.other) {
+        r.has_other = true
+        if is_met(&p, r.who, u16(n / 4), r.is_first) {
+          return Meeting(a = r.who, b = u16(n / 4), is_noted = not r.is_first)
+        }
+        continue
+      }
+      if let up = above(p, r.up, r.above) {
+        r.above = up
+        r.other = p.cells[up].leg
+        r.has_other = false
+        if r.up + 1 < layers_most { r.up += 1 } else { r.goes = false }
+        continue
+      }
+      r.goes = false
+    }
+    if r.has_leg { if let n = u32(r.leg) { r.leg = p.legs[n].behind } }
+    r.has_leg = false
+    if let n = u32(r.leg) {
+      r.has_leg = true
+      r.who = u16(n / 4)
+      if r.is_first or p.bodies[r.who].is_due {
+        r.goes = true
+        r.other = r.leg
+        r.has_other = true
+        r.up = min(r.layer, layers_most - 1)
+        r.above = r.here
+      } else if p.bodies[r.who].pass != p.pass {
+        r.recalls = true
+        r.known = 0
+      }
+      continue
+    }
+    if r.is_in_cell { if let c = u32(r.cell) { r.cell = p.cells[c].behind } }
+    r.is_in_cell = false
+    if let c = u32(r.cell) {
+      r.is_in_cell = true
+      r.here = c
+      r.leg = if p.cells[c].bodies == 0 then -1 else p.cells[c].leg
+      continue
+    }
+    if r.layer + 1 >= p.layer_count or r.layer + 1 >= layers_most { return none }
+    r.layer += 1
+    r.cell = p.layers[r.layer].head
+  }
+  return none
+}
+// The original remembers in the first tick with each other body who met it last, and later with each body whom it met last.
+// Bodies that share several squares so meet more than once later on.
+positional fn is_met(p: &Pyramid, who: u16 in 0..bodies_most, other: u16 in 0..bodies_most, is_first: bool) -> bool {
+  if other == who { return false }
+  if is_first {
+    if p.bodies[other].pass == mark(who) { return false }
+    p.bodies[other].pass = mark(who)
+  } else {
+    if p.bodies[who].pass == mark(other) { return false }
+    p.bodies[who].pass = mark(other)
+  }
+  return true
+}
+/// All of a round at once, for bodies that a meeting doesn't change.
+export positional fn meet(p: &Pyramid, m: &Meetings, is_first: bool) {
+  m.count = 0
+  m.lost = 0
+  let r = stack(Round)
+  begin_round(&r, &p, is_first)
+  while true bound 4194304 {
+    let one = next_meeting(&r, &p) else { break }
+    add(&m, one.a, one.b, one.is_noted)
+  }
+}
+/// Who stands over each square of a [layer], for [Outings.tell]: the square, how many, and who.
+export positional fn list(p: Pyramid, layer: u32 in 0..layers_most, to: &[u32]) -> u32 {
+  var n: u32 = 0
+  var cell = p.layers[layer].head
+  while true bound cells_most {
+    let c = u32(cell) else { break }
+    if n + 2 > length(to) { break }
+    to[n] = max(c, p.layers[layer].first) - p.layers[layer].first
+    to[n + 1] = 0x10000 + p.cells[c].bodies
+    n = min(n + 2, 100000)
+    var leg = p.cells[c].leg
+    while true bound legs_most {
+      let g = u32(leg) else { break }
+      if n >= length(to) { break }
+      to[n] = if g / 4 < 486 then g / 4 else 999
+      n = min(n + 1, 100000)
+      leg = p.legs[g].behind
+    }
+    cell = p.cells[c].behind
+  }
+  return n
+}
+/// `CollisionBuffer::insert`: the nearest come first, and with [Body.prefers_others] all that are no Pikmin before
+/// those.
+export positional fn note(
+  p: &Pyramid,
+  who: u16 in 0..bodies_most,
+  other: u16 in 0..bodies_most,
+  distance: Gekkos.Single,
+) {
+  let count = p.bodies[who].known_count
+  for i in 0..count { if p.bodies[who].known[i].who == other { return } }
+  var at = count
+  while at > 0 bound known_most {
+    let last = p.bodies[who].known[at - 1]
+    let is_farther = last.distance.above(distance)
+    let is_piki = p.bodies[last.who].is_piki
+    let moves = if not p.bodies[who].prefers_others then is_farther
+        else if p.bodies[other].is_piki then is_farther and is_piki
+        else is_farther or is_piki
+    if not moves { break }
+    if at < known_most { p.bodies[who].known[at] = last }
+    at -= 1
+  }
+  if at >= known_most { return }
+  p.bodies[who].known[at] = Known(who = other, distance = distance)
+  p.bodies[who].known_count = min(count + 1, known_most)
+}
+/// `clearAllCollBuffer`.
+export positional fn forget(p: &Pyramid, who: u16 in 0..bodies_most) { p.bodies[who].known_count = 0 }
+
+// ---- To look around
+
+/// `CellIterator`: goes through the bodies whose circles on the ground touch the one asked for, once each.
+export struct Search without == {
+  at: Points.Point
+  radius: Gekkos.Single
+  in_squares: bool = false        // `mOptimise`: any body in the same squares.
+  pass: u32 = 0
+  extent: Extent
+  x: i32 = 0
+  y: i32 = 0
+  leg: i32 in -1..legs_most = -1
+  has_leg: bool = false           // [leg] was given already. Who comes behind is looked up only then, so a body that is gone ends its square.
+}
+/// `first`. After it, [next_near] gives one body after the other.
+export positional fn begin(s: &Search, p: &Pyramid) {
+  next_pass(&p)
+  s.pass = p.pass
+  begin_layer(&s, p, 0)
+}
+positional fn begin_layer(s: &Search, p: Pyramid, layer: u32 in 0..layers_most) {
+  s.extent = over(p, layer, s.at, s.radius)
+  s.x = s.extent.left
+  s.y = s.extent.near
+  s.leg = first_leg(s, p)
+}
+positional fn first_leg(s: Search, p: Pyramid) -> i32 in -1..legs_most {
+  let cell = cell_at(p.layers[s.extent.layer], s.x, s.y) else { return -1 }
+  return p.cells[cell].leg
+}
+/// The next body in the squares, or none behind the last. Ask [touches] with where it is, unless [Search.in_squares].
+export positional fn next_near(s: &Search, p: Pyramid) -> u16 in 0..bodies_most? {
+  for _ in 0..1000000 {
+    if s.has_leg { if let n = u32(s.leg) { s.leg = p.legs[n].behind } }
+    s.has_leg = false
+    if let n = u32(s.leg) {
+      s.has_leg = true
+      let who = u16(n / 4)
+      if p.bodies[who].pass != s.pass { return who }
+      continue
+    }
+    wrap(s.y += 1)
+    if s.y > s.extent.far {
+      s.y = s.extent.near
+      wrap(s.x += 1)
+      if s.x > s.extent.right {
+        let layer = s.extent.layer + 1
+        if layer >= p.layer_count or layer >= layers_most { return none }
+        begin_layer(&s, p, layer)
+        continue
+      }
+    }
+    s.leg = first_leg(s, p)
+  }
+  return none
+}
+/// Whether a body that [next_near] gave is near enough. If so it is not given again.
+export positional fn touches(
+  s: Search,
+  p: &Pyramid,
+  who: u16 in 0..bodies_most,
+  at: Points.Point,
+  radius: Gekkos.Single,
+) -> bool {
+  if not s.in_squares {
+    let off = Points.minus(at, s.at)
+    let reach = s.radius.plus(radius)
+    if Gekkos.fused(off.x, off.x, off.z.times(off.z)).above(reach.times(reach)) { return false }
+  }
+  p.bodies[who].pass = s.pass
+  return true
+}
+
+/// `mapSearch`: all bodies in the squares round a place, in those above them and in those below, each once. How many
+/// they are.
+export positional fn list_near(
+  p: &Pyramid,
+  at: Points.Point,
+  radius: Gekkos.Single,
+  to: &[u16 in 0..bodies_most; bodies_most],
+) -> u32 in 0..=bodies_most {
+  next_pass(&p)
+  let e = extent_of(p, at, radius)
+  var count: u32 in 0..=bodies_most = 0
+  if e.right - e.left > 1000 or e.far - e.near > 1000 { return 0 }
+  for x in e.left..=e.right {
+    for y in e.near..=e.far {
+      let cell = cell_at(p.layers[e.layer], x, y) else { continue }
+      count = list_cell(&p, cell, &to, count)
+      var layer: u32 in 0..layers_most = e.layer
+      var up = cell
+      for _ in 0..layers_most {
+        let next = above(p, layer, up) else { break }
+        up = next
+        count = list_cell(&p, up, &to, count)
+        if layer + 1 >= layers_most { break }
+        layer += 1
+      }
+      count = list_below(&p, e.layer, x, y, &to, count)
+    }
+  }
+  return count
+}
+positional fn list_cell(
+  p: &Pyramid,
+  cell: u32 in 0..cells_most,
+  to: &[u16 in 0..bodies_most; bodies_most],
+  count: u32 in 0..=bodies_most,
+) -> u32 in 0..=bodies_most {
+  var n: u32 in 0..=bodies_most = count
+  var leg: i32 in -1..legs_most = p.cells[cell].leg
+  for _ in 0..legs_most {
+    let g: u32 in 0..legs_most = u32(leg) else { break }
+    let who = u16(g / 4)
+    if p.bodies[who].pass != p.pass and n < bodies_most {
+      p.bodies[who].pass = p.pass
+      to[n] = who
+      n += 1
+    }
+    leg = p.legs[g].behind
+  }
+  return n
+}
+struct Square { layer: u32 in 0..layers_most = 0 x: i32 = 0 y: i32 = 0 }
+positional fn list_below(
+  p: &Pyramid,
+  layer: u32 in 0..layers_most,
+  x: i32,
+  y: i32,
+  to: &[u16 in 0..bodies_most; bodies_most],
+  count: u32 in 0..=bodies_most,
+) -> u32 in 0..=bodies_most {
+  var n: u32 in 0..=bodies_most = count
+  let todo = stack([Square; 64])
+  var left: u32 in 0..=64 = 1
+  var is_top = true
+  todo[0] = Square(layer = layer, x = x, y = y)
+  while left > 0 bound 1000000 {
+    left -= 1
+    let s = todo[left]
+    if not is_top {
+      let cell = cell_at(p.layers[s.layer], s.x, s.y) else { continue }
+      n = list_cell(&p, cell, &to, n)
+    }
+    is_top = false
+    if s.layer == 0 or left > 59 { continue }
+    // The last one put down is taken first.
+    for k in 0..4i32 {
+      let side = 3 - k
+      if left < 64 {
+        todo[left] = Square(layer = s.layer - 1, x = wrap(s.x * 2 + side % 2), y = wrap(s.y * 2 + side / 2))
+        left += 1
+      }
+    }
+  }
+  return n
+}

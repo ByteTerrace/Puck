@@ -1,0 +1,476 @@
+/// The Snitchbugs: they fly about, come down on a Pikmin, carry it up and throw it into the ground. The other kind does
+/// the same with captains. From `Sarai.cpp`, its states and `Demon.cpp` of the original.
+module Snatchers
+import Bearings
+import Captains
+import Casts
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Sites
+import Terrains
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const falls: u32 = 1
+export const struggles: u32 = 2
+export const takes_off: u32 = 3
+export const shakes: u32 = 4
+export const waits: u32 = 5
+export const moves: u32 = 6
+export const attacks: u32 = 7
+export const fails: u32 = 8
+export const carries: u32 = 9
+export const throws: u32 = 10
+/// The one that takes captains.
+export const bold: u32 = 32
+
+/// What its file has besides.
+const high: u32 = 0
+const high_with_prey: u32 = 1
+const high_enough: u32 = 2
+const speed: u32 = 3
+const speed_with_prey: u32 = 4
+const wait_time: u32 = 5
+const climb_alone: u32 = 6
+const climb_with_five: u32 = 7
+const shake_by_one: u32 = 8
+const shake_by_five: u32 = 9
+const struggle_time: u32 = 10
+const plunge: u32 = 11
+const calms_down: u32 = 12
+const throw_speed: u32 = 13
+/// What it notes: where it goes, and how long ago the bold one has thrown somebody.
+const goal: u32 = 0
+const since: u32 = 0
+
+const one: Gekkos.Single = Gekkos.one
+const two: Gekkos.Single = Gekkos.of("2")
+const three: Gekkos.Single = Gekkos.of("3")
+const four: Gekkos.Single = Gekkos.of("4")
+const five: Gekkos.Single = Gekkos.of("5")
+const ten: Gekkos.Single = Gekkos.of("10")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n625: Gekkos.Single = Gekkos.of("625")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+
+positional fn at_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point { return Senses.at_of(c, f) }
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+// `getCatchTargetNum`.
+positional fn caught(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  var count: i32 = 0
+  for m in 0..c.breeds[c.foes[f].breed].mouth_count { if c.notes[f].mouths[m] != none { wrap(count += 1) } }
+  return count
+}
+// `getStickPikminNum`.
+positional fn riders(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  return if c.foes[f].id == bold then c.foes[f].stuck else wrap(c.foes[f].stuck - caught(c, f))
+}
+// `flickStickTarget`.
+positional fn let_go(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  for m in 0..c.breeds[c.foes[f].breed].mouth_count {
+    let who: u16 in 0..Casts.bodies_most? = c.notes[f].mouths[m]
+    let b = who else { continue }
+    if let i = Casts.piki_of(b) {
+      Pikis.fling(&c, i, ten, backward)
+    } else if b < 2 {
+      Captains.fling(&c, if b == 0 then 0 else 1, ten, backward, Gekkos.zero, Casts.foe_body(f))
+    }
+  }
+}
+// `setHeightVelocity`: how high it is over the ground. Who hangs on it slows it.
+positional fn climb(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  let b = Casts.foe_body(f)
+  let weight = Gekkos.whole(min(max(c.foes[f].stuck, 0), 5))
+  let factor = Gekkos.fused(
+    five.minus(weight).over(five),
+    Foes.rest(c, f, climb_alone),
+    weight.over(five).times(Foes.rest(c, f, climb_with_five)),
+  )
+  let at = at_of(c, f)
+  let ground = Sites.ground_at(c.site, at)
+  let up = Foes.rest(c, f, if caught(c, f) != 0 then high_with_prey else high)
+  c.bodies[b].w.velocity.y = factor.times(ground.plus(up).minus(at.y))
+  return at.y.minus(ground)
+}
+// `setRandTarget`.
+positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let far = if caught(c, f) != 0 then Casts.chance(&c).times(general(c, f, Settings.enemy_home_radius))
+      else n50.plus(Casts.chance(&c).times(n50))
+  let home = c.foes[f].home
+  let at = at_of(c, f)
+  let way = Bearings.angle(at.x.minus(home.x), at.z.minus(home.z))
+  let angle = Bearings.quarter_turn.plus(way.plus(Casts.chance(&c).times(Bearings.half_turn)))
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(angle), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(angle), home.z),
+  )
+}
+// `getAttackableTarget`.
+positional fn look(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  let b = Casts.foe_body(f)
+  let is_bold = c.foes[f].id == bold
+  if is_bold {
+    c.notes[f].n[since] = c.notes[f].n[since].plus(c.world.time)
+    if not c.notes[f].n[since].above(three) { return none }
+  }
+  let at = at_of(c, f)
+  let home = c.foes[f].home
+  let wide = general(c, f, Settings.enemy_territory_radius)
+  if not Points.ground_square(at, home).less(wide.times(wide)) { return none }
+  let far = general(c, f, Settings.enemy_sight_radius)
+  let first: u32 = if is_bold then 0 else Casts.first_piki
+  let end: u32 = if is_bold then 2 else Casts.first_piki + Casts.pikis_most
+  for n in first..end {
+    let who: u16 in 0..Casts.bodies_most = u16(n) else { break }
+    if not Senses.can_be_seen(c, who) { continue }
+    if not is_bold and (c.bodies[who].stuck_to == b or not c.bodies[who].w.stands) { continue }
+    let there = Casts.place_of(c, who)
+    if not Senses.is_within(Senses.off_by(c, f, there), general(c, f, Settings.enemy_view_angle)) { continue }
+    if Points.ground_square(at, there).less(far.times(far)) { return who }
+  }
+  return none
+}
+// `catchTarget`.
+positional fn snatch(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id != bold {
+    let _ = Senses.eat(&c, f)
+    return
+  }
+  let b = Casts.foe_body(f)
+  let own = &c.breeds[c.foes[f].breed]
+  for n in 0..2u32 {
+    if not Senses.can_be_seen(c, u16(n)) { continue }
+    for m in 0..own.mouth_count {
+      if c.notes[f].mouths[m] != none { continue }
+      let mouth = Frames.place_in(c.stances[b].frames[own.mouths[m].joint])
+      if not Points.distance(mouth, Casts.place_of(c, u16(n))).less(own.mouths[m].reach) { continue }
+      Captains.be_snatched(&c, n, f, m)
+      break
+    }
+  }
+}
+// `fallMeckGround`.
+positional fn throw_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let down = Points.Point(x = Gekkos.zero, y = Gekkos.zero.minus(Foes.rest(c, f, throw_speed)), z = Gekkos.zero)
+  let all = stack([u16 in 0..Casts.bodies_most; Casts.mouths_most])
+  var count: u32 in 0..=Casts.mouths_most = 0
+  var next: u16 in 0..Casts.bodies_most? = c.bodies[Casts.foe_body(f)].newest
+  for _ in 0..Casts.bodies_most {
+    let b = next else { break }
+    if c.bodies[b].in_mouth and count < Casts.mouths_most {
+      all[count] = b
+      count += 1
+    }
+    next = c.bodies[b].older
+  }
+  for k in 0..count {
+    let b = all[k]
+    if let i = Casts.piki_of(b) {
+      if not Pikis.be_thrown_down(&c, i) { continue }
+    } else if b < 2 {
+      Captains.be_thrown_down(&c, if b == 0 then 0 else 1, general(c, f, Settings.enemy_attack_damage))
+    }
+    c.bodies[b].w.velocity = down
+  }
+}
+// `getNextStateOnHeight`.
+positional fn next_up_there(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32? {
+  if Foes.is_dead(c, f) { return falls }
+  let count = riders(c, f)
+  if count == 0 { return none }
+  let all = stack([u32; Casts.pikis_most])
+  let hanging = Pikis.list_on(c, Casts.foe_body(f), &all)
+  for k in 0..hanging {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    if c.members[i].color == 3 { return falls }
+  }
+  let more = Gekkos.whole(min(max(wrap(count - 1), 0), 4))
+  let risk = Gekkos.fused(
+    four.minus(more).over(four),
+    Foes.rest(c, f, shake_by_one),
+    more.over(four).times(Foes.rest(c, f, shake_by_five)),
+  )
+  return if Casts.chance(&c).less(risk) then shakes else falls
+}
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  match now {
+    falls, struggles, takes_off, carries { c.foes[f].is_excited = false }
+    shakes {
+      Foes.clear(&c, f, Casts.wont_stop)
+      c.foes[f].is_excited = false
+    }
+    attacks {
+      Foes.mark(&c, f, Casts.may_sleep)
+      Foes.clear(&c, f, Casts.wont_stop)
+      c.foes[f].prey = none
+      c.foes[f].is_excited = false
+    }
+    fails {
+      Foes.mark(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = false
+    }
+    throws {
+      Foes.clear(&c, f, Casts.wont_stop)
+      c.notes[f].n[since] = Gekkos.zero
+      c.foes[f].is_excited = false
+    }
+    else { }
+  }
+}
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  let is_low = to == dies or to == falls or to == struggles
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.stand_still(&c, f)
+      Foes.clear(&c, f, Casts.is_up)
+      let_go(&c, f)
+      Foes.start_motion(&c, f, 10)
+    }
+    falls, struggles {
+      c.foes[f].time = Gekkos.zero
+      Foes.stand_still(&c, f)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, if to == falls then 6 else 7)
+      let_go(&c, f)
+    }
+    takes_off {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 8)
+    }
+    shakes {
+      Foes.mark(&c, f, Casts.wont_stop)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 5)
+    }
+    waits {
+      c.foes[f].time = Gekkos.zero
+      Foes.stand_still(&c, f)
+      c.foes[f].prey = none
+      Foes.start_motion(&c, f, if Casts.chance(&c).less(Gekkos.half) then 0 else 1)
+    }
+    moves, carries {
+      c.foes[f].time = Gekkos.zero
+      choose(&c, f)
+      c.foes[f].prey = none
+      if to == carries { c.foes[f].is_excited = true }
+      Foes.start_motion(&c, f, if to == moves then 1 else 3)
+    }
+    attacks {
+      c.foes[f].time = Gekkos.zero
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.stand_still(&c, f)
+      Foes.mark(&c, f, Casts.wont_stop)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 2)
+    }
+    fails {
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 9)
+    }
+    throws {
+      Foes.clear(&c, f, Casts.wont_stop)
+      c.foes[f].prey = none
+      Foes.stand_still(&c, f)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 4)
+    }
+    else { }
+  }
+  if is_low { Foes.clear(&c, f, Casts.is_up) } else { Foes.mark(&c, f, Casts.is_up) }
+}
+/// To go from one thing to the next.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].time = Gekkos.zero
+  c.notes[f].n[since] = Gekkos.of("12800")
+  begin(&c, f, moves)
+}
+/// `doStartStoneState`.
+export positional fn stiffen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { let_go(&c, f) }
+/// `doFinishStoneState`.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  if was_stone and c.foes[f].state >= takes_off { change(&c, f, takes_off) }
+}
+
+positional fn pass_time(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].time = c.foes[f].time.plus(c.world.time)
+}
+positional fn slow_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let _ = climb(&c, f)
+  c.bodies[b].w.target = Points.times(c.bodies[b].w.target, Foes.rest(c, f, calms_down))
+}
+positional fn go_on_with(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  change(&c, f, if caught(c, f) != 0 then carries else moves)
+}
+// Whether what hangs on it makes it do something else, once it is [up] high enough.
+positional fn is_stopped(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, up: Gekkos.Single) -> bool {
+  if not up.above(Foes.rest(c, f, high_enough)) and not c.foes[f].time.above(three) { return false }
+  let next = next_up_there(&c, f) else { return false }
+  change(&c, f, next)
+  return true
+}
+// Whether it has arrived, and otherwise a step of the way.
+positional fn fly(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, pace: Gekkos.Single, stops: bool) {
+  let to = c.notes[f].p[goal]
+  if stops or c.foes[f].time.above(ten) or Points.ground_square(at_of(c, f), to).less(n625) {
+    Foes.stand_still(&c, f)
+    Foes.let_end(&c, f)
+    return
+  }
+  let _ = Senses.turn_to(&c, f, to)
+  Senses.go_ahead(&c, f, pace)
+}
+positional fn strike(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let b = Casts.foe_body(f)
+  let prey: u16 in 0..Casts.bodies_most? = c.foes[f].prey
+  let who = prey else {
+    change(&c, f, moves)
+    return
+  }
+  let now = Foes.frame_of(c, f)
+  if now.at_most(ten) {
+    let _ = climb(&c, f)
+    let _ = Senses.turn_to(&c, f, Casts.place_of(c, who))
+  } else if now.at_most(n30) {
+    if c.bodies[b].w.floor != Terrains.no_face { c.foes[f].time = n30 }
+    if c.foes[f].time.less(n30) {
+      let to = Casts.place_of(c, who).y.plus(Gekkos.of("17.5"))
+      let pull = to.minus(at_of(c, f).y).over(c.world.time).times(Foes.rest(c, f, plunge))
+      c.bodies[b].w.velocity.y = if pull.less(Gekkos.of("-2500")) then Gekkos.of("-2500")
+          else if pull.above(Gekkos.of("1000")) then Gekkos.of("1000")
+          else pull
+      if now.above(Gekkos.of("16")) { snatch(&c, f) }
+      let _ = Senses.turn_to(&c, f, Casts.place_of(c, who))
+    }
+  } else {
+    slow_down(&c, f)
+  }
+  if cue == 2 {
+    var off = Points.minus(Casts.place_of(c, who), at_of(c, f))
+    off = Points.minus(off, Points.times(Points.way_of(off), Gekkos.of("25")))
+    off.y = Gekkos.zero
+    off = Points.times(off, Gekkos.of("0.06666667").over(c.world.time))
+    c.bodies[b].w.velocity = off
+    c.bodies[b].w.target = off
+  } else if cue == 3 {
+    Foes.clear(&c, f, Casts.wont_stop)
+  } else if cue == 4 {
+    if caught(c, f) == 0 { change(&c, f, fails) }
+  } else if cue == Poses.ended {
+    go_on_with(&c, f)
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let b = Casts.foe_body(f)
+  match c.foes[f].state {
+    dies {
+      if is_over {
+        for n in 0..2u32 { if c.bodies[n].stuck_to == b { Captains.let_loose(&c, n) } }
+        Falls.kill(&c, f)
+      }
+    }
+    falls {
+      if at_of(c, f).y.minus(Sites.ground_at(c.site, at_of(c, f))).less(ten) or c.foes[f].time.above(one) {
+        Foes.let_end(&c, f)
+      }
+      if not Foes.ends(c, f) { c.bodies[b].w.facing = Bearings.rounded(c.bodies[b].w.facing.minus(Gekkos.of("0.275"))) }
+      pass_time(&c, f)
+      if is_over { change(&c, f, if Foes.is_dead(c, f) then dies else struggles) }
+    }
+    struggles {
+      if Foes.is_dead(c, f) or c.foes[f].time.above(Foes.rest(c, f, struggle_time)) or riders(c, f) == 0 {
+        Foes.let_end(&c, f)
+      }
+      pass_time(&c, f)
+      if is_over { change(&c, f, if Foes.is_dead(c, f) then dies else takes_off) }
+    }
+    takes_off {
+      let up = climb(&c, f)
+      if Foes.is_dead(c, f) or up.above(Foes.rest(c, f, high_enough)) { Foes.let_end(&c, f) }
+      if is_over { if let next = next_up_there(&c, f) { change(&c, f, next) } else { go_on_with(&c, f) } }
+    }
+    shakes {
+      let _ = climb(&c, f)
+      if cue == 2 {
+        Senses.shake_off(&c, f, backward)
+        c.foes[f].itch = Gekkos.zero
+      } else if is_over {
+        if Foes.is_dead(c, f) { change(&c, f, falls) } else { go_on_with(&c, f) }
+      }
+    }
+    waits, moves {
+      let now = c.foes[f].state
+      let up = climb(&c, f)
+      let prey: u16 in 0..Casts.bodies_most? = look(&c, f)
+      if now == moves {
+        fly(&c, f, Foes.rest(c, f, speed), prey != none)
+      } else if prey != none or c.foes[f].time.above(Foes.rest(c, f, wait_time)) {
+        Foes.let_end(&c, f)
+      }
+      if is_stopped(&c, f, up) { return }
+      pass_time(&c, f)
+      if not is_over { return }
+      if prey != none {
+        c.foes[f].prey = prey
+        change(&c, f, attacks)
+      } else {
+        change(&c, f, if now == moves then waits else moves)
+      }
+    }
+    attacks { strike(&c, f, cue) }
+    fails {
+      slow_down(&c, f)
+      if is_over { go_on_with(&c, f) }
+    }
+    carries {
+      let up = climb(&c, f)
+      fly(&c, f, Foes.rest(c, f, speed_with_prey), false)
+      if caught(c, f) == 0 {
+        change(&c, f, moves)
+        return
+      }
+      if is_stopped(&c, f, up) { return }
+      pass_time(&c, f)
+      if is_over { change(&c, f, throws) }
+    }
+    throws {
+      let _ = climb(&c, f)
+      if cue == 2 {
+        Foes.mark(&c, f, Casts.wont_stop)
+      } else if cue == 3 {
+        throw_down(&c, f)
+      } else if cue == 4 {
+        Foes.clear(&c, f, Casts.wont_stop)
+      } else if is_over {
+        change(&c, f, moves)
+      }
+    }
+    else { }
+  }
+}

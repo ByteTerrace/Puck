@@ -1,0 +1,3407 @@
+/// The Pikmin: how each of them falls into the cave, follows a captain, is thrown, plays and sits while nobody calls,
+/// and where it looks. From `piki.cpp`, `pikiState.cpp`, `pikiAI.cpp`, `aiFormation.cpp`, `aiFree.cpp`, `aiBore.cpp`
+/// and `interactPiki.cpp` of the original.
+module Pikis
+import Barrels
+import Bearings
+import Boards
+import Casts
+import Errands
+import Floorplans
+import Foes
+import Followers
+import Frames
+import Gates
+import Gekkos
+import Hauls
+import Homes
+import Honeys
+import Loads
+import Mites
+import Mounds
+import Parts
+import Points
+import Poses
+import Pyramids
+import Seers
+import Settings
+import Sites
+import Sprouts
+import Squads
+import Tempers
+import Terrains
+import Trails
+import Walkers
+import Whistlers
+
+const part100: Gekkos.Single = Gekkos.of("0.01")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const fifth: Gekkos.Single = Gekkos.of("0.2")
+const part3: Gekkos.Single = Gekkos.of("0.3")
+const two: Gekkos.Single = Gekkos.of("2")
+const three: Gekkos.Single = Gekkos.of("3")
+const four: Gekkos.Single = Gekkos.of("4")
+const five: Gekkos.Single = Gekkos.of("5")
+const six: Gekkos.Single = Gekkos.of("6")
+const seven: Gekkos.Single = Gekkos.of("7")
+const eight: Gekkos.Single = Gekkos.of("8")
+const ten: Gekkos.Single = Gekkos.of("10")
+const n15: Gekkos.Single = Gekkos.of("15")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n40: Gekkos.Single = Gekkos.of("40")
+const n60: Gekkos.Single = Gekkos.of("60")
+const n100: Gekkos.Single = Gekkos.of("100")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n140: Gekkos.Single = Gekkos.of("140")
+const n250: Gekkos.Single = Gekkos.of("250")
+const n110: Gekkos.Single = Gekkos.of("110")
+const n200: Gekkos.Single = Gekkos.of("200")
+const n300: Gekkos.Single = Gekkos.of("300")
+
+// The colors. The numbers are those of the original.
+const blue: u32 = 0
+const red: u32 = 1
+const yellow: u32 = 2
+const purple: u32 = 3
+const white: u32 = 4
+const bulbmin: u32 = 5
+const bud: u32 = 1
+const flower: u32 = 2
+
+/// How a rule ends a tick.
+enum End: u8 { done = 0 goes_on = 1 gives_up = 2 }
+
+positional fn no_one() -> Points.Point { return Points.nowhere }
+positional fn at_of(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> Points.Point {
+  return c.bodies[Casts.body_of(i)].w.at
+}
+positional fn aim(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, to: Points.Point) {
+  c.bodies[Casts.body_of(i)].w.target = to
+}
+
+// ---- Movements
+
+// `Piki::startMotion`.
+positional fn start_motion(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, move: i32, ears: Casts.Ears?) {
+  if move == Casts.jump { let _ = Casts.chance(&c) }
+  if let who = ears { c.pikis[i].ears = who }
+  Casts.start_motion(&c, Casts.body_of(i), move, move, ears != none, false)
+  if not looks_about(move) { look_away(&c, i) }
+}
+// In which movements it may turn its head.
+positional fn looks_about(move: i32) -> bool {
+  return move == Casts.iraira
+      or move == Casts.nigeru
+      or move == Casts.run2
+      or move == Casts.walk
+      or move == Casts.wait
+      or move == Casts.suwaru
+}
+positional fn is_moving(c: Casts.Cast, i: u32 in 0..Casts.pikis_most, move: i32) -> bool {
+  return c.bodies[Casts.body_of(i)].own.move == move
+}
+// `finishMotion`.
+positional fn let_end(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.bodies[Casts.body_of(i)].own.finishes = true
+  c.bodies[Casts.body_of(i)].legs.finishes = true
+}
+positional fn go_to(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, kind: u32) {
+  Poses.go_to(&c.bodies[Casts.body_of(i)].own, c.poses, kind)
+  Poses.go_to(&c.bodies[Casts.body_of(i)].legs, c.poses, kind)
+}
+
+// ---- Where it looks
+
+// `finishLook`.
+positional fn look_away(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.pikis[i].watches = none
+  c.pikis[i].watch_left = 10
+}
+// `updateLook`: the head turns toward what it watches, or back.
+positional fn turn_head(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let side = c.pikis[i].neck_side
+  let up = c.pikis[i].neck_up
+  let who = c.pikis[i].watches else {
+    let s = Bearings.rounded(Gekkos.fused(Bearings.between(Gekkos.zero, side), fifth, side))
+    let u = Bearings.rounded(Gekkos.fused(Bearings.between(Gekkos.zero, up), fifth, up))
+    let is_back = Gekkos.size_of(s).less(tenth) and Gekkos.size_of(u).less(tenth)
+    c.pikis[i].neck_side = if is_back then Gekkos.zero else s
+    c.pikis[i].neck_up = if is_back then Gekkos.zero else u
+    if is_back { c.pikis[i].watch_left = 0 }
+    return
+  }
+  let ball: u32 in 0..Parts.balls_most = min(c.pikis[i].watches_ball, Parts.balls_most - 1)
+  let off = Points.minus(c.bodies[who].balls.at[ball], at_of(c, i))
+  let facing = c.bodies[Casts.body_of(i)].w.facing
+  let to = Bearings.angle(off.x, off.z)
+  let high = Bearings.angle(off.y, Points.ground_length(off))
+  let now = Bearings.rounded(side.plus(facing))
+  let rest = Bearings.rounded(to.minus(facing))
+  var by = Gekkos.zero
+  if rest.less(Bearings.half_turn) {
+    by = if side.above(Bearings.half_turn) then Bearings.turn.minus(side.minus(rest)) else Bearings.between(to, now)
+  } else if side.at_most(Bearings.half_turn) {
+    by = Bearings.turn.minus(side.minus(rest)).times(Gekkos.one.negated())
+  } else {
+    by = Bearings.between(to, now)
+  }
+  let s = Bearings.rounded(side.plus(slowly(by)))
+  c.pikis[i].neck_side = if s.above(side_most) and s.less(Bearings.half_turn) then side_most
+      else if s.less(side_least) and s.at_least(Bearings.half_turn) then side_least
+      else s
+  let u = Bearings.rounded(up.plus(slowly(Bearings.between(high, up))))
+  c.pikis[i].neck_up = if u.above(up_most) and u.less(Bearings.half_turn) then up_most
+      else if u.less(up_least) and u.at_least(Bearings.half_turn) then up_least
+      else u
+}
+const side_most: Gekkos.Single = Gekkos.of("2.0943952")
+const side_least: Gekkos.Single = Gekkos.of("4.1887903")
+const up_most: Gekkos.Single = Gekkos.of("1.0471976")
+const up_least: Gekkos.Single = Gekkos.of("5.2359877")
+const turn20: Gekkos.Single = Gekkos.of("0.15707964")
+const turn10: Gekkos.Single = Gekkos.of("0.31415927")
+const head_speed: Gekkos.Single = Gekkos.of("0.05")
+positional fn slowly(by: Gekkos.Single) -> Gekkos.Single {
+  let step = if Gekkos.size_of(by).less(turn20) then Gekkos.zero.times(head_speed) else by.times(head_speed)
+  if not Gekkos.size_of(step).above(turn10) { return step }
+  return if step.above(Gekkos.zero) then turn10 else turn10.negated()
+}
+// `updateLookCreature`: once in a while it finds somebody new to look at.
+positional fn look_about(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if let who = c.pikis[i].watches {
+    if not c.bodies[who].is_alive { look_away(&c, i) }
+  }
+  let at = at_of(c, i)
+  if let who = c.pikis[i].watches {
+    c.pikis[i].watch_time = c.pikis[i].watch_time.minus(c.world.time)
+    if c.pikis[i].watch_time.above(Gekkos.zero) {
+      if Points.distance(Casts.place_of(c, who), at).above(n200) { look_away(&c, i) }
+      return
+    }
+  }
+  if not is_turn(c, i) { return }
+  if not looks_about(c.bodies[Casts.body_of(i)].own.move) {
+    look_away(&c, i)
+    return
+  }
+  let s = stack(Pyramids.Search(at = at, radius = n200))
+  var count: i32 in 0..=256 = 0
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    if Casts.is_near(&c, s, who) and c.bodies[who].kind != .piki { count = min(count + 1, 256) }
+  }
+  if count == 0 { return }
+  var left = Gekkos.whole(count)
+  var found: u16 in 0..Casts.bodies_most? = none
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    if not Casts.is_near(&c, s, who) or c.bodies[who].kind == .piki { continue }
+    if Casts.chance(&c).at_most(Gekkos.one.over(left)) {
+      found = who
+      break
+    }
+    left = left.minus(Gekkos.one)
+  }
+  let who = found else { return }
+  let tree = c.bodies[who].tree
+  if c.trees[tree].count == 0 {
+    look_away(&c, i)
+  } else {
+    c.pikis[i].watches_ball = Parts.any(c.trees[tree], &c.dice)
+    c.pikis[i].watches = who
+    c.pikis[i].watch_left = 0
+  }
+  c.pikis[i].watch_time = Gekkos.fused(three, Casts.chance(&c), three)
+}
+// Each looks for something to do in one tick of ten.
+positional fn is_turn(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  return c.pikis[i].turn == i32(c.piki_turn)
+}
+
+// ---- To begin and to end what it does
+
+const gathers: u32 = 1
+const is_bored: u32 = 2
+// `Brain::start`, in short for each of what it can have in mind.
+positional fn drop(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  match c.pikis[i].act {
+    Casts.in_squad {
+      let n = c.pikis[i].plate
+      c.bodies[Casts.body_of(i)].w.turns = true
+      c.pikis[i].gas_guard = 0
+      c.world.followers = wrap(c.world.followers - 1)
+      if let slot = u32(c.members[i].slot) { Squads.leave(&c.captains[n].squad, &c.members, min(slot, 100)) }
+      c.members[i].slot = -1
+    }
+    Casts.fights {
+      aim(&c, i, no_one())
+      if c.pikis[i].fight == .strikes { let_loose(&c, i) }
+    }
+    Casts.digs, Casts.breaks { if c.pikis[i].is_there_to_dig { let_loose(&c, i) } }
+    Casts.hauls {
+      if c.pikis[i].leads { Errands.stop(&c.errands[i], &c.hauls[c.pikis[i].load].load) }
+      let_loose(&c, i)
+    }
+    Casts.goes_in {
+      let_loose(&c, i)
+      c.bodies[Casts.body_of(i)].is_solid = true
+      c.bodies[Casts.body_of(i)].scale = size_of_color(c.members[i].color)
+    }
+    Casts.comes_out {
+      let part = c.bodies[Casts.body_of(i)].hold.y
+      c.bodies[Casts.body_of(i)].scale = size_of_color(c.members[i].color)
+      let_loose(&c, i)
+      c.bodies[Casts.body_of(i)].w.turns = true
+      let high = Gekkos.fused(Gekkos.of("60"), Casts.chance(&c), Gekkos.of("240"))
+      c.bodies[Casts.body_of(i)].w.velocity = Points.Point(x = Gekkos.zero, y = high.times(part), z = Gekkos.zero)
+    }
+    else { }
+  }
+  c.pikis[i].act = Casts.none_such
+}
+/// `ActFree::init`. With a [goal] it first goes there.
+export positional fn set_free(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  goal: Points.Point?,
+  reach: Gekkos.Single,
+) {
+  drop(&c, i)
+  c.pikis[i].act = Casts.is_free
+  c.pikis[i].captain = none
+  c.pikis[i].delay = 0
+  if let to = goal {
+    c.pikis[i].mood = gathers
+    c.pikis[i].goal = to
+    start_motion(&c, i, Casts.walk, none)
+    c.pikis[i].goal_time = five
+    c.pikis[i].goal_reach = reach.times(Gekkos.of("0.6"))
+    return
+  }
+  c.pikis[i].mood = 0
+  start_motion(&c, i, Casts.wait, none)
+  aim(&c, i, no_one())
+}
+// `ActFormation::init`.
+positional fn join(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, n: u32 in 0..Casts.captains, was_called: bool) {
+  drop(&c, i)
+  c.pikis[i].act = Casts.in_squad
+  c.pikis[i].plate = n
+  c.pikis[i].goes_back = false
+  c.world.followers = wrap(c.world.followers + 1)
+  c.pikis[i].order = Followers.Follower(
+    is_in = true,
+    touch_wait = if was_called then 45 else 0,
+    wall_time = c.pikis[i].order.wall_time,
+    lost = c.pikis[i].order.lost,
+  )
+  c.members[i].slot = -1
+  if c.captains[n].squad.count < 100 { Squads.join(&c.captains[n].squad, &c.members, u8(i)) }
+  start_motion(&c, i, Casts.run2, none)
+}
+
+// ---- To hang on somebody
+
+/// `Creature::startStick`: it holds on to a ball of an enemy, or is in its mouth.
+export positional fn hang_on(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+  in_mouth: bool,
+) -> bool {
+  let b = Casts.body_of(i)
+  if c.bodies[b].stuck_to != none {
+    if c.bodies[b].in_mouth or not in_mouth { return false }
+    let_loose(&c, i)
+  }
+  c.bodies[b].stuck_ball = ball
+  c.bodies[b].in_mouth = in_mouth
+  link(&c, b, who)
+  if let f = Casts.foe_of(who) {
+    if in_mouth {
+      let m: u32 in 0..Casts.mouths_most = ball else { return false }
+      c.notes[f].mouths[m] = b
+      c.bodies[b].slot = i32(m)
+    }
+    wrap(c.foes[f].stuck += 1)
+  }
+  if in_mouth { return true }
+  if Parts.is_tube(c.trees[c.bodies[who].tree], ball) {
+    c.bodies[b].hold.y = Parts.along(c.trees[c.bodies[who].tree], c.bodies[who].balls, ball, c.bodies[b].w.at)
+    return true
+  }
+  // `calcStickLocal`: where on the ball.
+  let here = stack(Frames.Frame)
+  let back = stack(Frames.Frame)
+  ball_frame(c, who, ball, &here)
+  let _ = Frames.undone(here, &back)
+  let x = here.rows[0][0]
+  let y = here.rows[0][1]
+  let z = here.rows[0][2]
+  let long = Points.rough_root(x.times(x).plus(y.times(y)).plus(z.times(z)))
+  c.bodies[b].hold = if Gekkos.size_of(long).less(part1000) then Points.nowhere
+      else Points.times(
+        Points.way_of(Frames.placed(back, c.bodies[b].w.at)),
+        c.trees[c.bodies[who].tree].balls[ball].radius.times(c.bodies[who].ball_scale).times(Gekkos.one.over(long)),
+      )
+  return true
+}
+// It is the newest of all who hang there.
+export positional fn link(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most, who: u16 in 0..Casts.bodies_most) {
+  c.bodies[b].stuck_to = who
+  let last: u16 in 0..Casts.bodies_most? = c.bodies[who].newest
+  c.bodies[who].newest = b
+  c.bodies[b].newer = none
+  c.bodies[b].older = last
+  if let o = last { c.bodies[o].newer = b }
+}
+/// The same for a place around a load.
+positional fn hold(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, k: u32 in 0..Casts.loads_most, slot: i32) {
+  let b = Casts.body_of(i)
+  if c.bodies[b].stuck_to != none or not Loads.take(&c.hauls[k].load, u8(i), c.members[i], slot) { return }
+  c.bodies[b].in_mouth = false
+  c.bodies[b].slot = slot
+  link(&c, b, Casts.load_body(k))
+}
+const part1000: Gekkos.Single = Gekkos.of("0.001")
+// `makeMatrixTo`.
+positional fn ball_frame(
+  c: Casts.Cast,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+  to: &Frames.Frame,
+) {
+  let tree = c.bodies[who].tree
+  let off = c.trees[tree].balls[ball].offset
+  let by = stack(Frames.Frame)
+  Frames.moved(&by, off.x, off.y, off.z)
+  Frames.joined(c.stances[who].frames[c.trees[tree].balls[ball].joint], by, &to)
+}
+/// `Creature::endStick`. It doesn't end up below the ground.
+export positional fn let_loose(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let who = c.bodies[b].stuck_to else { return }
+  let at = c.bodies[b].w.at
+  let low = Sites.look(c.site, at).low
+  if at.y.less(low) { put(&c, i, Points.Point(x = at.x, y = low, z = at.z)) }
+  if let f = Casts.foe_of(who) {
+    wrap(c.foes[f].stuck -= 1)
+    if c.bodies[b].in_mouth {
+      if let m: u32 in 0..Casts.mouths_most = u32(c.bodies[b].slot) { c.notes[f].mouths[m] = none }
+    }
+    c.bodies[b].slot = -1
+  }
+  if let k = Casts.load_of(who) {
+    Loads.leave(&c.hauls[k].load, u8(i), c.members[i], c.bodies[b].slot)
+    c.bodies[b].slot = -1
+  }
+  unlink(&c, b, who)
+}
+/// It hangs there no longer, and those that came before and after it are next to each other.
+export positional fn unlink(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most, who: u16 in 0..Casts.bodies_most) {
+  let newer: u16 in 0..Casts.bodies_most? = c.bodies[b].newer
+  let older: u16 in 0..Casts.bodies_most? = c.bodies[b].older
+  if let n = newer { c.bodies[n].older = older } else { c.bodies[who].newest = older }
+  if let o = older { c.bodies[o].newer = newer }
+  c.bodies[b].left_ball = if newer != none and Casts.foe_of(who) != none then c.bodies[b].stuck_ball else none
+  c.bodies[b].stuck_to = none
+  c.bodies[b].newer = none
+  c.bodies[b].older = none
+}
+/// Who hangs on a body, the last one first: `Stickers`.
+export positional fn list_on(
+  c: Casts.Cast,
+  who: u16 in 0..Casts.bodies_most,
+  to: &[u32; Casts.pikis_most],
+) -> u32 in 0..=Casts.pikis_most {
+  var count: u32 in 0..=Casts.pikis_most = 0
+  var next: u16 in 0..Casts.bodies_most? = c.bodies[who].newest
+  for _ in 0..Casts.pikis_most {
+    let b = next else { break }
+    if let i = Casts.piki_of(b) {
+      if count < Casts.pikis_most {
+        to[count] = i
+        count += 1
+      }
+    }
+    next = c.bodies[b].older
+  }
+  return count
+}
+/// `updateStick`: it goes where that goes on which it hangs.
+export positional fn cling(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let who = c.bodies[b].stuck_to else { return }
+  c.bodies[b].w.velocity = no_one()
+  let here = stack(Frames.Frame)
+  if c.bodies[b].in_mouth {
+    let round = stack(Frames.Frame)
+    let ones = Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one)
+    Frames.scale_and_turn(&round, ones, Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Bearings.quarter_turn))
+    Frames.joined(c.stances[who].frames[mouth_of(c, who, c.bodies[b].slot)], round, &c.bodies[b].frame)
+    c.bodies[b].w.at = Frames.place_in(c.bodies[b].frame)
+    c.bodies[b].w.center = c.bodies[b].w.at
+    return
+  }
+  if let k = Casts.load_of(who) {
+    let at = Loads.place(c.hauls[k].load, c.bodies[b].slot)
+    let way = Points.way_of(Points.minus(c.bodies[who].w.at, at))
+    Frames.standing(
+      &c.bodies[b].frame,
+      Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one),
+      Bearings.angle(way.x, way.z),
+      at,
+    )
+    c.bodies[b].w.at = at
+    c.bodies[b].w.center = at
+    return
+  }
+  if Parts.is_tube(c.trees[c.bodies[who].tree], c.bodies[b].stuck_ball) {
+    climb(&c, b, who)
+    return
+  }
+  ball_frame(c, who, c.bodies[b].stuck_ball, &here)
+  let at = Frames.placed(here, c.bodies[b].hold)
+  let off = Points.minus(Frames.place_in(here), at)
+  let way = if Points.length_of(off).same(Gekkos.zero)
+      then Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Gekkos.one)
+      else Points.way_of(off)
+  let side = Points.way_of(Points.cross(Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero), way))
+  let up = Points.cross(way, side)
+  let s = c.bodies[b].scale
+  c.bodies[b].frame.rows[0] = [side.x.times(s), up.x.times(s), way.x.times(s), at.x]
+  c.bodies[b].frame.rows[1] = [side.y.times(s), up.y.times(s), way.y.times(s), at.y]
+  c.bodies[b].frame.rows[2] = [side.z.times(s), up.z.times(s), way.z.times(s), at.z]
+  c.bodies[b].w.at = at
+  c.bodies[b].w.center = at
+}
+
+// The same on a tube: `calcStickGlobal`, `calcPoseMatrix` and `makeNaturalPosture`.
+positional fn climb(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most, who: u16 in 0..Casts.bodies_most) {
+  let tree = &c.trees[c.bodies[who].tree]
+  let ball = c.bodies[b].stuck_ball
+  let part = Parts.along(tree, c.bodies[who].balls, ball, c.bodies[b].w.at)
+  c.bodies[b].hold.y = part
+  let at = Parts.place_along(tree, c.bodies[who].balls, ball, part)
+  let up = Points.way_of(Parts.way_along(tree, c.bodies[who].balls, ball, part))
+  let way = c.bodies[b].w.facing
+  var side = Points.nowhere
+  var ahead = Points.nowhere
+  if Gekkos.size_of(up.x).above(Gekkos.size_of(up.z)) {
+    side = Points.way_of(Points.cross(
+      up,
+      Points.Point(x = Bearings.sine(way), y = Gekkos.zero, z = Bearings.cosine(way)),
+    ))
+    ahead = Points.way_of(Points.cross(side, up))
+  } else {
+    let round = way.plus(Bearings.quarter_turn)
+    ahead = Points.way_of(Points.cross(
+      Points.Point(x = Bearings.sine(round), y = Gekkos.zero, z = Bearings.cosine(round)),
+      up,
+    ))
+    side = Points.way_of(Points.cross(up, ahead))
+  }
+  var whole_up = up
+  if tree.balls[ball].kind == 1 {
+    // The leg of an Onyon is straight, and who climbs it faces the middle of the world or looks away from it.
+    let end: u32 in 0..Parts.balls_most = u32(tree.balls[ball].child) else 0
+    let axis = Points.way_of(Points.minus(c.bodies[who].balls.at[end], c.bodies[who].balls.at[ball]))
+    whole_up = Points.Point(x = axis.x.negated(), y = axis.y.negated(), z = axis.z.negated())
+    side = Points.way_of(Points.cross(at, whole_up))
+    ahead = Points.way_of(Points.cross(side, whole_up))
+  }
+  let s = c.bodies[b].scale
+  c.bodies[b].frame.rows[0] = [side.x.times(s), whole_up.x.times(s), ahead.x.times(s), at.x]
+  c.bodies[b].frame.rows[1] = [side.y.times(s), whole_up.y.times(s), ahead.y.times(s), at.y]
+  c.bodies[b].frame.rows[2] = [side.z.times(s), whole_up.z.times(s), ahead.z.times(s), at.z]
+  c.bodies[b].w.at = at
+  c.bodies[b].w.center = at
+}
+
+// ---- To fight: `aiAttack.cpp` and two of `aiPrimitives.cpp`
+
+/// `ActAttack::init`. False where the enemy stands too high or too low: `applicable`.
+export positional fn fight(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, foe: u16 in 0..Casts.bodies_most) -> bool {
+  let b = Casts.body_of(i)
+  if not c.bodies[b].is_alive {
+    c.pikis[i].act = Casts.none_such
+    return false
+  }
+  drop(&c, i)
+  c.pikis[i].act = Casts.fights
+  c.pikis[i].foe = foe
+  if c.bodies[b].stuck_to != none {
+    begin_to_strike(&c, i)
+    return true
+  }
+  if Casts.chance(&c).above(Gekkos.one.minus(fifth)) { go_near(&c, i, true) } else { go_near(&c, i, false) }
+  return not Gekkos.size_of(c.pikis[i].near_at.y.minus(at_of(c, i).y)).above(n20)
+}
+positional fn begin_to_strike(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let color = c.members[i].color
+  c.pikis[i].harm = c.piki_set[if color == 1 then Settings.piki_red_attack_damage
+      else if color == yellow then Settings.piki_yellow_attack_damage
+      else if color == purple then Settings.piki_purple_attack_damage
+      else if color == white then Settings.piki_white_attack_damage
+      else Settings.piki_blue_attack_damage]
+  if c.members[i].is_hot { c.pikis[i].harm = c.piki_set[Settings.piki_dope_attack_damage] }
+  c.pikis[i].hung_on = c.bodies[Casts.body_of(i)].stuck_to != none
+  c.pikis[i].strike_move = if c.pikis[i].hung_on then Casts.kuttuku
+      else if c.pikis[i].act == Casts.digs then (if c.pikis[i].clears_hole then Casts.kuttuku else Casts.horu)
+      else if c.pikis[i].act != Casts.breaks then Casts.attack1
+      else if c.pikis[i].is_on_top then Casts.job2
+      else Casts.kuttuku
+  start_motion(&c, i, c.pikis[i].strike_move, .strike)
+  c.pikis[i].is_ready = false
+  c.pikis[i].has_struck = false
+  c.pikis[i].has_hit = false
+  c.pikis[i].hits_gate = c.pikis[i].act == Casts.breaks
+  c.pikis[i].strike_ends = false
+  aim(&c, i, no_one())
+  c.pikis[i].fight = .strikes
+}
+// `getBodyRadius`.
+positional fn reach_of(c: Casts.Cast, who: u16 in 0..Casts.bodies_most) -> Gekkos.Single {
+  let f = Casts.foe_of(who) else { return Gekkos.zero }
+  let wide = Foes.set(c, f, Settings.enemy_pikmin_damage_radius)
+  if c.foes[f].id == 71 or c.foes[f].id == 101 {
+    return if not Foes.has(c, f, Casts.is_stone) then Gekkos.zero
+        else if c.foes[f].id == 101 then Gekkos.of("50")
+        else Gekkos.of("100")
+  }
+  return if c.foes[f].id == 53 then c.foes[f].size.times(wide) else wide
+}
+positional fn mouth_of(c: Casts.Cast, who: u16 in 0..Casts.bodies_most, n: i32) -> u32 in 0..Poses.joints_most {
+  let f = Casts.foe_of(who) else { return 0 }
+  let m: u32 in 0..Casts.mouths_most = u32(n) else { return 0 }
+  return c.breeds[c.foes[f].breed].mouths[m].joint
+}
+// `calcAttackPos`: what it goes for, and how large that is. Of those on long legs it takes the ball that is nearest.
+struct Spot { at: Points.Point radius: Gekkos.Single }
+positional fn spot_of(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> Spot {
+  let foe = c.pikis[i].foe
+  var best = Spot(at = c.bodies[foe].w.at, radius = reach_of(c, foe))
+  let f = Casts.foe_of(foe) else { return best }
+  if c.foes[f].id != 56 and c.foes[f].id != 66 and c.foes[f].id != 69 { return best }
+  var least = Gekkos.of("128000")
+  let t = c.bodies[foe].tree
+  for k in 0..c.trees[t].count {
+    if c.trees[t].balls[k].child != -1 { continue }
+    let radius = c.trees[t].balls[k].radius.times(c.bodies[foe].ball_scale)
+    let off = Points.minus(c.bodies[Casts.body_of(i)].w.center, c.bodies[foe].balls.at[k])
+    let far = Points.squares(off.x, off.y, off.z).minus(radius.times(radius))
+    if far.less(least) {
+      least = far
+      best = Spot(at = c.bodies[foe].balls.at[k], radius = radius)
+    }
+  }
+  return best
+}
+positional fn go_near(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, to_jump: bool) {
+  let spot = spot_of(c, i)
+  c.pikis[i].near_at = spot.at
+  c.pikis[i].near_reach = ten.plus(spot.radius)
+  c.pikis[i].near_limit = if to_jump then two else Gekkos.one.negated()
+  c.pikis[i].near_time = Gekkos.zero
+  c.pikis[i].near_is_flat = false
+  c.pikis[i].fight = if to_jump then .nears_to_jump else .nears
+  start_motion(&c, i, Casts.walk, none)
+}
+// `ActApproachPos::exec`.
+positional fn come_near(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let b = Casts.body_of(i)
+  let off = Points.minus(c.pikis[i].near_at, c.bodies[b].w.at)
+  let far = Points.ground_length(off)
+  let way = Points.way_of(off)
+  let turn = Bearings.between(Bearings.angle(way.x, way.z), c.bodies[b].w.facing)
+  if c.pikis[i].near_limit.above(Gekkos.zero) {
+    c.pikis[i].near_time = c.pikis[i].near_time.plus(c.world.time)
+    if c.pikis[i].near_time.at_least(c.pikis[i].near_limit) { return .done }
+  }
+  let is_flat = c.pikis[i].near_is_flat
+  if not is_flat and Gekkos.size_of(off.y).above(n20) { return .gives_up }
+  let reach = c.pikis[i].near_reach
+  if far.less(reach) {
+    // Too near: it goes back, and no further than that.
+    c.bodies[b].w.turns = false
+    let speed = speed_of(c, i, Gekkos.half)
+    let most = if speed.times(c.world.time).less(far) then speed else far.over(c.world.time)
+    aim(&c, i, Points.times(way, most.negated()))
+  } else if far.above(reach.plus(six)) {
+    c.bodies[b].w.turns = true
+    let part = part100.times(far)
+    walk_to(
+      &c,
+      i,
+      way,
+      if is_flat then Gekkos.half
+          else (if part.above(Gekkos.one) then Gekkos.one else part).times(Gekkos.half).plus(Gekkos.half),
+    )
+  } else {
+    c.bodies[b].w.velocity = no_one()
+    if Gekkos.size_of(turn).less(turn10) {
+      return if not is_flat and Gekkos.size_of(way.y).above(ten) then .goes_on else .done
+    }
+    c.bodies[b].w.facing = Bearings.rounded(Gekkos.fused(fifth, turn, c.bodies[b].w.facing))
+  }
+  return .goes_on
+}
+// `mStuckCollPart`.
+positional fn ball_under(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> u32 in 0..Parts.balls_most? {
+  let b = Casts.body_of(i)
+  return if c.bodies[b].stuck_to != none then c.bodies[b].stuck_ball else c.bodies[b].left_ball
+}
+// `ActStickAttack::exec`.
+positional fn strike(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  if c.pikis[i].strike_ends or not is_moving(c, i, c.pikis[i].strike_move) { return .gives_up }
+  if c.pikis[i].hung_on and c.bodies[Casts.body_of(i)].stuck_to == none { return .gives_up }
+  if c.pikis[i].is_ready and not c.pikis[i].has_struck {
+    c.pikis[i].has_struck = true
+    if c.pikis[i].act == Casts.digs and c.pikis[i].clears_hole {
+      Barrels.hit(&c, c.pikis[i].harm)
+    } else if c.pikis[i].act == Casts.digs {
+      Mounds.dig(&c, c.pikis[i].mound, c.pikis[i].harm)
+    } else if c.pikis[i].act == Casts.breaks {
+      Gates.hit(&c, c.pikis[i].gate, c.pikis[i].harm)
+      c.pikis[i].has_hit = true
+    } else if let f = Casts.foe_of(c.pikis[i].foe) {
+      let _ = Tempers.attack(&c, f, Casts.body_of(i), c.pikis[i].harm, ball_under(c, i))
+      if Mites.startles(c, f, i) { let _ = scare(&c, i, .fright) }
+    }
+  }
+  return .goes_on
+}
+// `ActAttack::exec`.
+positional fn go_fighting(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let b = Casts.body_of(i)
+  let foe = c.pikis[i].foe
+  if not c.bodies[foe].is_alive { return .done }
+  if c.pikis[i].fight != .searches and c.bodies[b].stuck_to == none and Casts.is_out_of_reach(c, foe) {
+    // It wonders where that has gone.
+    c.pikis[i].fight = .searches
+    c.pikis[i].strike_move = if Casts.chance(&c).above(Gekkos.half) then Casts.sagasu else Casts.sagasu1
+    start_motion(&c, i, c.pikis[i].strike_move, .strike)
+    c.pikis[i].strike_ends = false
+  }
+  match c.pikis[i].fight {
+    strikes { if strike(&c, i) == .gives_up and c.bodies[b].stuck_to == none { go_near(&c, i, true) } }
+    nears, nears_to_jump {
+      c.pikis[i].near_at = spot_of(c, i).at
+      match come_near(&c, i) {
+        done {
+          if c.pikis[i].fight == .nears {
+            begin_to_strike(&c, i)
+          } else {
+            c.pikis[i].fight = .jumps
+            let way = Points.way_of(Points.minus(c.pikis[i].near_at, at_of(c, i)))
+            c.bodies[b].w.velocity = Points.Point(x = way.x.times(n100), y = n200, z = way.z.times(n100))
+          }
+        }
+        gives_up { return .gives_up }
+        goes_on { }
+      }
+    }
+    jumps { if c.bodies[b].w.floor != Terrains.no_face { go_near(&c, i, false) } }
+    searches {
+      if not is_moving(c, i, c.pikis[i].strike_move) { c.pikis[i].strike_ends = true }
+      aim(&c, i, no_one())
+      if c.pikis[i].strike_ends { return .gives_up }
+    }
+  }
+  return .goes_on
+}
+/// What it does after a jump at an enemy that ends on the ground, or at the enemy.
+export positional fn end_jump(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most?,
+  ball: u32 in 0..Parts.balls_most?,
+) {
+  if c.pikis[i].act != Casts.fights or c.pikis[i].fight != .jumps { return }
+  let foe = who else {
+    go_near(&c, i, false)
+    return
+  }
+  let k = ball else { return }
+  if foe != c.pikis[i].foe { return }
+  let _ = hang_on(&c, i, foe, k, false)
+  begin_to_strike(&c, i)
+}
+
+// ---- To dig: `aiBreakRock.cpp`
+
+positional fn go_digging(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, m: u32 in 0..Casts.mounds_most) -> bool {
+  if not c.bodies[Casts.body_of(i)].is_alive {
+    c.pikis[i].act = Casts.none_such
+    return false
+  }
+  drop(&c, i)
+  c.pikis[i].act = Casts.digs
+  c.pikis[i].mound = m
+  c.pikis[i].clears_hole = false
+  c.pikis[i].is_there_to_dig = false
+  start_motion(&c, i, Casts.walk, none)
+  return true
+}
+positional fn go_clearing(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  let goes = go_digging(&c, i, 0)
+  if goes { c.pikis[i].clears_hole = true }
+  return goes
+}
+/// It has come to what it means to dig out, if that is [who], or stands on something.
+export positional fn begin_to_dig(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, who: u16 in 0..Casts.bodies_most?) {
+  if c.pikis[i].act != Casts.digs or c.pikis[i].is_there_to_dig { return }
+  if let w = who {
+    if c.pikis[i].clears_hole {
+      if w != Casts.barrel_body { return }
+    } else if Casts.mound_of(w) != c.pikis[i].mound {
+      return
+    }
+  }
+  c.pikis[i].is_there_to_dig = true
+  begin_to_strike(&c, i)
+}
+positional fn dig(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let m = c.pikis[i].mound
+  let on = c.pikis[i].clears_hole
+  let is_over = if on then not c.barrel.stands else c.mounds[m].is_open
+  if is_over { return .done }
+  let here = c.bodies[Casts.body_of(i)].w.center
+  walk_to(&c, i, if on then Barrels.way_to(c, here) else Mounds.way_to(c, m, here), Gekkos.one)
+  if c.pikis[i].is_there_to_dig and strike(&c, i) != .goes_on { begin_to_strike(&c, i) }
+  return .goes_on
+}
+
+// ---- To break down a gate: `aiBreakGate.cpp`
+
+positional fn go_breaking(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, g: u32 in 0..Casts.gates_most) -> bool {
+  if not c.bodies[Casts.body_of(i)].is_alive {
+    c.pikis[i].act = Casts.none_such
+    return false
+  }
+  drop(&c, i)
+  c.pikis[i].act = Casts.breaks
+  c.pikis[i].gate = g
+  c.pikis[i].is_on_top = false
+  c.pikis[i].is_there_to_dig = false
+  start_motion(&c, i, Casts.walk, none)
+  return true
+}
+positional fn break_down(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let g = c.pikis[i].gate
+  let b = Casts.body_of(i)
+  if not c.bodies[Casts.gate_body(g)].is_alive { return .done }
+  walk_to(&c, i, Gates.way_to(c, g, c.bodies[b].w.center, c.bodies[b].w.radius), Gekkos.one)
+  if c.pikis[i].is_there_to_dig and strike(&c, i) != .goes_on { begin_to_strike(&c, i) }
+  return .goes_on
+}
+/// `platCallback`: it has run into a [board], or stands on it.
+export positional fn touch_board(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  board: u32 in 0..Boards.boards_most,
+  way: Points.Point,
+) {
+  match c.pikis[i].act {
+    Casts.in_squad {
+      let n = c.pikis[i].captain else { return }
+      let name = c.boards.boards[board].name
+      if not c.captains[n].moves_squad or (name != Parts.letters("gate") and name != Gates.live) { return }
+      if let g = Casts.gate_of(c.boards.boards[board].item) {
+        if not Gates.is_guarded(c, g) { let _ = go_breaking(&c, i, g) }
+      }
+    }
+    Casts.digs { begin_to_dig(&c, i, none) }
+    Casts.breaks {
+      c.pikis[i].is_on_top = way.y.above(Gekkos.of("0.7"))
+      if c.pikis[i].is_there_to_dig { return }
+      c.pikis[i].is_there_to_dig = true
+      begin_to_strike(&c, i)
+    }
+    else { }
+  }
+}
+
+// ---- To carry: `aiTransport.cpp` and `ActGotoSlot` of `aiPrimitives.cpp`
+
+// `ActTransport::init`: it goes to the nearest place around a load.
+positional fn carry(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, k: u32 in 0..Casts.loads_most) -> bool {
+  if not c.bodies[Casts.body_of(i)].is_alive {
+    c.pikis[i].act = Casts.none_such
+    return false
+  }
+  drop(&c, i)
+  c.pikis[i].act = Casts.hauls
+  c.pikis[i].load = k
+  start_motion(&c, i, Casts.wait, none)
+  aim(&c, i, no_one())
+  c.pikis[i].haul = .goes
+  start_motion(&c, i, Casts.walk, none)
+  c.pikis[i].place = Loads.nearest_place(c.hauls[k].load, at_of(c, i))
+  if Loads.count_of(c.hauls[k].load) == 0 {
+    c.pikis[i].place = 0
+    c.pikis[i].is_first = true
+  }
+  begin_waiting(&c, i)
+  c.pikis[i].has_lifted = false
+  c.pikis[i].leads = false
+  c.pikis[i].has_led = false
+  return true
+}
+positional fn begin_waiting(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.pikis[i].waits = 0
+  c.pikis[i].patience = three
+}
+positional fn has_waited(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  wrap(c.pikis[i].waits += 1)
+  return c.pikis[i].waits >= 60
+}
+positional fn find_place(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.pikis[i].place = Loads.nearest_place(c.hauls[c.pikis[i].load].load, at_of(c, i))
+}
+// `ActGotoSlot::exec`.
+positional fn go_to_place(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let k = c.pikis[i].load
+  if c.pikis[i].place == -1 { return .gives_up }
+  let at = at_of(c, i)
+  if c.pikis[i].is_first {
+    if Loads.count_of(c.hauls[k].load) == 0 { return go_anywhere(&c, i) }
+    c.pikis[i].is_first = false
+    find_place(&c, i)
+    if c.pikis[i].place == -1 { return .gives_up }
+    begin_waiting(&c, i)
+    return .goes_on
+  }
+  let to = Points.minus(Loads.place(c.hauls[k].load, c.pikis[i].place), at)
+  let far = Points.ground_length(to)
+  let way = Points.way_of(to)
+  if far.less(n100) and has_waited(&c, i) {
+    let before = c.pikis[i].place
+    find_place(&c, i)
+    if c.hauls[k].load.claims < 10 { c.hauls[k].load.claims += 1 }
+    if c.pikis[i].place == before or c.pikis[i].place == -1 { return .gives_up }
+    begin_waiting(&c, i)
+    return .goes_on
+  }
+  if far.above(six) {
+    walk_to(&c, i, way, Gekkos.one)
+    return .goes_on
+  }
+  if far.less(six) and Gekkos.size_of(to.y).less(n20) {
+    let slot = u32(c.pikis[i].place) else 0
+    if c.hauls[k].load.taken[min(slot, Loads.slots_most - 1)] {
+      find_place(&c, i)
+      begin_waiting(&c, i)
+      return .goes_on
+    }
+    hold(&c, i, k, c.pikis[i].place)
+    return .done
+  }
+  // It stands above or below its place, and goes around the load where it is under it.
+  let middle = Points.minus(c.hauls[k].load.body.at, at)
+  if Points.ground_length(middle).less(far) {
+    let inward = Points.way_of(middle)
+    walk_to(&c, i, Points.way_of(Points.Point(x = inward.z.negated(), y = Gekkos.zero, z = inward.x)), fifth)
+    c.pikis[i].patience = c.pikis[i].patience.minus(c.world.time)
+    if c.pikis[i].patience.less(Gekkos.zero) {
+      find_place(&c, i)
+      begin_waiting(&c, i)
+    }
+    return .goes_on
+  }
+  walk_to(&c, i, way, fifth)
+  return .goes_on
+}
+// The first one turns the places so that one is where it stands.
+positional fn go_anywhere(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let k = c.pikis[i].load
+  let at = at_of(c, i)
+  var middle = c.hauls[k].load.body.at
+  middle.y = Gekkos.less_fused(middle.y, Gekkos.half, c.hauls[k].load.height)
+  let to = Points.minus(middle, at)
+  let way = Points.way_of(Points.Point(x = to.x, y = Gekkos.zero, z = to.z))
+  let rest = Points.minus(Points.minus(middle, Points.times(way, c.hauls[k].load.grip)), at)
+  let far = Points.ground_length(rest)
+  if far.above(six) {
+    walk_to(&c, i, way, Gekkos.one)
+    if far.less(n40) and has_waited(&c, i) {
+      begin_waiting(&c, i)
+      return .gives_up
+    }
+    return .goes_on
+  }
+  if Gekkos.size_of(rest.y).less(n20) {
+    let first = Points.way_of(Points.minus(Loads.place(c.hauls[k].load, 0), middle))
+    let out = Points.times(way, Gekkos.one.negated())
+    let turned = Gekkos.fused_less(first.z, out.x, first.x.times(out.z))
+    let cosine = Points.dot(first, out)
+    let angle = Bearings.arccosine(if cosine.at_least(Gekkos.one) then Gekkos.one
+        else if cosine.at_most(Gekkos.one.negated()) then Gekkos.one.negated()
+        else cosine)
+    c.hauls[k].load.turn = if turned.above(Gekkos.zero) then angle else Bearings.rounded(angle.negated())
+    hold(&c, i, k, c.pikis[i].place)
+    return .done
+  }
+  if has_waited(&c, i) {
+    begin_waiting(&c, i)
+    return .gives_up
+  }
+  walk_to(&c, i, way, fifth)
+  return .goes_on
+}
+positional fn begin_to_lift(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.pikis[i].haul = .lifts
+  start_motion(&c, i, Casts.pickloop, .haul)
+  c.pikis[i].has_lifted = false
+  c.pikis[i].lifts_left = Gekkos.fused(Casts.chance(&c), three, five).cut()
+}
+positional fn leads(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  return Loads.leads(c.hauls[c.pikis[i].load].load, u8(i))
+}
+// `execLift`.
+positional fn lift(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  if not is_moving(c, i, Casts.pickloop) { return .gives_up }
+  let k = c.pikis[i].load
+  var all: i32 = 0
+  for n in 0..c.hauls[k].load.holder_count {
+    let other = min(u32(c.hauls[k].load.holders[n]), Casts.pikis_most - 1)
+    if c.pikis[other].act == Casts.hauls and c.pikis[other].has_lifted {
+      wrap(all += Loads.strength_of(c.members[other].color))
+    }
+  }
+  if not c.pikis[i].has_lifted or all < c.hauls[k].load.least { return .goes_on }
+  let b = Casts.body_of(i)
+  start_motion(&c, i, Casts.pick_put, .haul)
+  Casts.blend(&c, b)
+  Poses.set_time(&c.bodies[b].own, c.poses, Gekkos.whole(11))
+  Poses.set_time(&c.bodies[b].legs, c.poses, Gekkos.whole(11))
+  c.pikis[i].haul = .carries
+  if leads(c, i) {
+    Hauls.pick_up(&c, k)
+    begin_errand(&c, i)
+  }
+  return .goes_on
+}
+positional fn look_where(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  c.hauls[k].load.room = Sites.room_at(&c.site, c.hauls[k].load.body.at)
+}
+positional fn begin_errand(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let k = c.pikis[i].load
+  look_where(&c, k)
+  Errands.begin(&c.errands[i], &c.hauls[k].load, c.site.trail, c.goals, &c.dice)
+  c.pikis[i].leads = true
+}
+positional fn carry_on(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let k = c.pikis[i].load
+  let l = &c.hauls[k].load
+  if Loads.strength(l) < l.least {
+    Hauls.put_down(&c, k, false)
+    l.body.velocity = Points.nowhere
+    return .gives_up
+  }
+  if leads(c, i) {
+    if not c.pikis[i].leads { begin_errand(&c, i) }
+    look_where(&c, k)
+    let outcome = Errands.go_on(&c.errands[i], &l, c.site.trail, c.goals, c.world, &c.dice)
+    c.pikis[i].has_led = true
+    if outcome != .done { return .goes_on }
+    let_end(&c, i)
+    let_loose(&c, i)
+    for _ in 0..Casts.pikis_most {
+      let b = c.bodies[Casts.load_body(k)].newest else { break }
+      let other = Casts.piki_of(b) else { break }
+      let_loose(&c, other)
+    }
+    Hauls.put_down(&c, k, true)
+    Hauls.hand_in(&c, k, c.errands[i].home)
+    return .done
+  }
+  if c.bodies[Casts.body_of(i)].stuck_to == none {
+    if c.pikis[i].has_led {
+      Errands.stop(&c.errands[i], &l)
+      c.pikis[i].has_led = false
+    }
+    let_end(&c, i)
+    return .done
+  }
+  if c.pikis[i].leads {
+    Errands.stop(&c.errands[i], &l)
+    c.pikis[i].leads = false
+  }
+  return .goes_on
+}
+// `ActTransport::exec`.
+positional fn haul(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let k = c.pikis[i].load
+  if not c.bodies[Casts.load_body(k)].is_alive { return .done }
+  let was_held = c.pikis[i].load_was_held
+  c.pikis[i].load_was_held = c.hauls[k].is_held
+  if c.hauls[k].is_held {
+    // Somebody else has it now.
+    if c.pikis[i].haul == .goes { return .gives_up }
+    if c.pikis[i].haul == .lifts or c.bodies[Casts.body_of(i)].stuck_to != none { return .goes_on }
+    if c.pikis[i].has_led {
+      Errands.stop(&c.errands[i], &c.hauls[k].load)
+      c.pikis[i].has_led = false
+    }
+    let_end(&c, i)
+    return .done
+  }
+  if was_held and c.pikis[i].haul == .carries and c.pikis[i].leads {
+    Errands.stop(&c.errands[i], &c.hauls[k].load)
+    c.pikis[i].leads = false
+  }
+  match c.pikis[i].haul {
+    goes {
+      let end = go_to_place(&c, i)
+      if end == .gives_up { return .gives_up }
+      if end == .done { begin_to_lift(&c, i) }
+    }
+    lifts { return lift(&c, i) }
+    carries { return carry_on(&c, i) }
+  }
+  return .goes_on
+}
+
+// ---- To be hurt
+
+/// `dead` of its state: nothing more can be done for it.
+positional fn is_lost(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  let state = c.pikis[i].state
+  return state == Casts.piki_is_eaten
+      or state == Casts.piki_presses
+      or state == Casts.piki_shocks
+      or state == Casts.piki_dies
+      or state == Casts.piki_is_dead
+}
+// Whether what it does now leaves it time to panic or to be shocked: `transittable`.
+positional fn can_be_harmed(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  return c.pikis[i].is_there and (c.pikis[i].state == Casts.piki_is_eaten or not is_lost(c, i))
+}
+/// `InteractFlick` and what begins with it: an enemy shakes it off. Without an [angle], that is one below -10, it flies
+/// backward.
+export positional fn fling(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  strength: Gekkos.Single,
+  angle: Gekkos.Single,
+) {
+  let b = Casts.body_of(i)
+  if not c.pikis[i].is_there { return }
+  // One in a mouth gets out of it.
+  let_loose(&c, i)
+  if is_lost(c, i) or c.pikis[i].state == Casts.piki_panics { return }
+  let way = if angle.less(ten.negated()) then c.bodies[b].w.facing else angle
+  let cos = Bearings.cosine(way).negated()
+  let sin = Bearings.sine(way).negated()
+  let speed = Gekkos.fused(strength.times(tenth), Casts.chance(&c), strength)
+  let up = Gekkos.fused(Gekkos.of("50"), Casts.chance(&c), n100)
+  let _ = tumble_off(&c, i, Points.Point(x = sin.times(speed), y = up, z = cos.times(speed)), tenth, false, 1)
+}
+// `PikiBlowState::init`, unless it is beyond that: [marks] say what happens when it lies there.
+positional fn tumble_off(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  flight: Points.Point,
+  leaf_risk: Gekkos.Single,
+  is_blasted: bool,
+  marks: u32,
+) -> bool {
+  let b = Casts.body_of(i)
+  if c.pikis[i].state == Casts.piki_panics
+      or c.pikis[i].state == Casts.piki_drowns
+      or c.pikis[i].state == Casts.piki_is_plucked {
+    return true
+  }
+  change(&c, i, Casts.piki_tumbles)
+  c.pikis[i].flight = flight
+  c.pikis[i].leaf_risk = leaf_risk
+  c.pikis[i].is_blasted = is_blasted
+  c.pikis[i].fall_marks = marks
+  c.pikis[i].was_called = false
+  start_motion(&c, i, Casts.jhit, .itself)
+  c.pikis[i].step = 0
+  c.bodies[b].w.velocity.y = flight.y.times(Gekkos.fused(tenth, Casts.chance(&c), Gekkos.one))
+  c.bodies[b].w.facing = Bearings.rounded(Bearings.angle(flight.x, flight.z).plus(Bearings.half_turn))
+  if marks & loses_leaf != 0 and c.members[i].leaf >= bud { c.members[i].leaf = 0 }
+  let_loose(&c, i)
+  return true
+}
+const loses_leaf: u32 = 4
+/// `InteractWind`: it is blown off with the speed of [flight]. Purple ones stay.
+export positional fn blow_off(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, flight: Points.Point) -> bool {
+  if not c.pikis[i].is_there or c.members[i].color == purple or c.pikis[i].state == Casts.piki_lies or is_lost(c, i) {
+    return false
+  }
+  return tumble_off(&c, i, flight, Gekkos.zero, false, gets_free)
+}
+/// `InteractHanaChirashi`: the same, and it loses its bud or flower. A purple one loses that too, and stays.
+export positional fn strip(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, flight: Points.Point) -> bool {
+  if not c.pikis[i].is_there { return false }
+  if c.members[i].color == purple {
+    if c.members[i].leaf >= bud { c.members[i].leaf = 0 }
+    return false
+  }
+  if is_lost(c, i) { return false }
+  return tumble_off(&c, i, flight, Gekkos.one, false, loses_leaf | gets_free)
+}
+/// `InteractBomb`: it flies off, and is dead when it comes down.
+export positional fn blast(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, flight: Points.Point) -> bool {
+  if not c.pikis[i].is_there or not c.is_active or is_lost(c, i) { return false }
+  return tumble_off(&c, i, flight, Gekkos.zero, true, gets_free)
+}
+/// `InteractFire`, `InteractBubble`, `InteractGas` and `InteractAstonish`: it runs about, and dies if nobody calls it
+/// in time, but for one that is only startled.
+export positional fn scare(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, why: Casts.Panic) -> bool {
+  if why == .gas and c.pikis[i].gas_guard != 0 { return false }
+  let color = c.members[i].color
+  let is_proof = match why {
+    fire { color == red or color == bulbmin }
+    water { color == blue or color == bulbmin }
+    gas { color == white or color == bulbmin }
+    fright { color == purple }
+  }
+  if is_proof or not can_be_harmed(c, i) { return false }
+  if c.pikis[i].state == Casts.piki_panics
+      or c.pikis[i].state == Casts.piki_drowns
+      or c.pikis[i].state == Casts.piki_is_plucked {
+    return true
+  }
+  begin_panic(&c, i, why)
+  return true
+}
+positional fn begin_panic(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, why: Casts.Panic) {
+  let b = Casts.body_of(i)
+  change(&c, i, Casts.piki_panics)
+  c.pikis[i].panic = why
+  c.pikis[i].has_landed = true
+  c.pikis[i].time = c.piki_set[Settings.piki_panic_max_time].times(Gekkos.fused(tenth, Casts.chance(&c), Gekkos.one))
+  c.pikis[i].cry_time = tenth
+  c.pikis[i].run_angle = c.bodies[b].w.facing
+  c.pikis[i].run_part = Gekkos.one
+  c.bodies[b].w.turns = true
+  let_loose(&c, i)
+  match why {
+    fire { start_motion(&c, i, Casts.walk, none) }
+    water { start_motion(&c, i, Casts.walk, none) }
+    gas {
+      start_motion(&c, i, Casts.gasdead, none)
+      c.bodies[b].w.turns = false
+    }
+    fright {
+      c.pikis[i].panic_step = 0
+      c.pikis[i].cry_time = part3.times(Casts.chance(&c))
+    }
+  }
+}
+/// `InteractDenki`. Yellow ones don't feel it.
+export positional fn shock(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  if c.members[i].color == yellow or c.members[i].color == bulbmin or not can_be_harmed(c, i) { return false }
+  if c.pikis[i].state == Casts.piki_drowns or c.pikis[i].state == Casts.piki_is_plucked { return true }
+  change(&c, i, Casts.piki_shocks)
+  start_motion(&c, i, Casts.dead, .itself)
+  c.pikis[i].time = part3
+  aim(&c, i, no_one())
+  c.bodies[Casts.body_of(i)].w.velocity = no_one()
+  return true
+}
+/// `InteractPress`: something heavy comes down on it.
+export positional fn crush(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  let state = c.pikis[i].state
+  if not c.is_active or not can_be_harmed(c, i) or state == Casts.piki_tumbles { return false }
+  if state == Casts.piki_is_plucked { return true }
+  change(&c, i, Casts.piki_presses)
+  c.pikis[i].time = Gekkos.of("1.5")
+  lie_flat(&c, i)
+  return true
+}
+positional fn lie_flat(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let wide = c.piki_set[Settings.piki_pressed_scale]
+  var at = c.bodies[b].w.at
+  at.y = at.y.plus(two)
+  c.bodies[b].keeps_frame = true
+  Frames.placed_and_turned(
+    &c.bodies[b].frame,
+    Points.Point(x = wide, y = wide, z = part100),
+    Points.Point(x = Bearings.quarter_turn.negated(), y = c.bodies[b].w.facing, z = Gekkos.zero),
+    at,
+  )
+}
+// `PikiPanicState::exec`.
+positional fn panic(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.pikis[i].panic == .fright {
+    aim(&c, i, no_one())
+    if c.pikis[i].panic_step == 0 {
+      c.pikis[i].cry_time = c.pikis[i].cry_time.minus(c.world.time)
+      if c.pikis[i].cry_time.at_most(Gekkos.zero) {
+        c.pikis[i].panic_step = 1
+        start_motion(&c, i, Casts.kizuku, .itself)
+      }
+      return
+    }
+    if c.pikis[i].panic_step == 1 {
+      if not is_moving(c, i, Casts.kizuku) { c.pikis[i].panic_step = 2 }
+      return
+    }
+  }
+  if c.pikis[i].panic == .gas { jump_about(&c, i) } else { run_about(&c, i) }
+}
+positional fn run_about(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let angle = c.pikis[i].run_angle
+  let way = Points.Point(x = Bearings.sine(angle), y = Gekkos.zero, z = Bearings.cosine(angle))
+  aim(&c, i, Points.times(way, speed_of(c, i, c.pikis[i].run_part)))
+  c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+  c.pikis[i].cry_time = c.pikis[i].cry_time.minus(c.world.time)
+  if c.pikis[i].time.less(Gekkos.zero) {
+    if c.pikis[i].panic == .fright { change(&c, i, Casts.piki_walks) } else { begin_to_die(&c, i, Casts.dead) }
+    return
+  }
+  if not c.pikis[i].cry_time.less(Gekkos.zero) { return }
+  c.pikis[i].cry_time = Gekkos.fused(fifth, Casts.chance(&c), fifth)
+  let off = part180.times(Gekkos.fused(n15, Casts.chance(&c), n30)).times(Bearings.half_turn)
+  c.pikis[i].run_angle = Bearings.rounded(angle.plus(if i % 2 == 1 then off.negated() else off))
+  c.pikis[i].run_part = c.pikis[i].run_part.times(Gekkos.of("0.99"))
+}
+const part180: Gekkos.Single = Gekkos.of("0.0055555557")
+// `panicLobster`.
+positional fn jump_about(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  if c.pikis[i].has_landed {
+    c.pikis[i].has_landed = false
+    let off = part180.times(Gekkos.fused(n15, Casts.chance(&c), ten)).times(Bearings.half_turn)
+    let to = Bearings.rounded(c.bodies[b].w.facing.plus(if i % 2 == 1 then off.negated() else off))
+    let far = Gekkos.fused(n20, Casts.chance(&c), Gekkos.of("120"))
+    let up = Gekkos.fused(Gekkos.of("80"), Casts.chance(&c), n100)
+    c.bodies[b].w.facing = to
+    c.bodies[b].w.velocity = Points.Point(x = far.times(Bearings.sine(to)), y = up, z = far.times(Bearings.cosine(to)))
+  }
+  c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+  if c.pikis[i].time.less(Gekkos.zero) { begin_to_die(&c, i, Casts.gdead) }
+}
+// `PikiDyingState::init`.
+positional fn begin_to_die(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, move: i32) {
+  change(&c, i, Casts.piki_dies)
+  start_motion(&c, i, move, .itself)
+  aim(&c, i, no_one())
+  Casts.sound(&c, Casts.body_of(i), Casts.s_dies)
+}
+const is_called_back: u32 = 0x8000
+const gets_free: u32 = 2
+/// It comes down, `PikiBlowState::bounceCallback`, and lies there for a while. It may lose its bud or flower.
+export positional fn fall_down(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if Casts.chance(&c).less(c.pikis[i].leaf_risk) { if c.members[i].leaf >= bud { c.members[i].leaf = 0 } }
+  if c.pikis[i].is_blasted {
+    die(&c, i)
+    c.pikis[i].state = Casts.piki_is_dead
+    return
+  }
+  let marks = c.pikis[i].fall_marks | (if c.pikis[i].was_called then is_called_back else 0)
+  change(&c, i, Casts.piki_lies)
+  c.pikis[i].time = Gekkos.one
+  c.pikis[i].fall_marks = marks
+  start_motion(&c, i, Casts.jkoke, .itself)
+  c.pikis[i].step = 0
+}
+positional fn tumble(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let_loose(&c, i)
+  if c.pikis[i].step == 0 {
+    c.bodies[b].w.velocity.x = c.pikis[i].flight.x
+    c.bodies[b].w.velocity.z = c.pikis[i].flight.z
+    if not is_moving(c, i, Casts.jhit) {
+      c.pikis[i].step = 1
+      start_motion(&c, i, Casts.jkoke, .itself)
+    }
+    return
+  }
+  c.bodies[b].w.velocity.x = c.bodies[b].w.velocity.x.times(Gekkos.of("0.9"))
+  c.bodies[b].w.velocity.z = c.bodies[b].w.velocity.z.times(Gekkos.of("0.9"))
+  if not is_moving(c, i, Casts.jkoke) {
+    change(&c, i, Casts.piki_walks)
+  } else if c.bodies[b].w.stands {
+    fall_down(&c, i)
+  }
+}
+positional fn lie(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  aim(&c, i, no_one())
+  c.bodies[Casts.body_of(i)].w.velocity = no_one()
+  if c.pikis[i].step == 1 {
+    c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+    if c.pikis[i].time.at_most(Gekkos.zero) {
+      start_motion(&c, i, Casts.getup, .itself)
+      c.pikis[i].step = 2
+    }
+  }
+  if c.pikis[i].step == 0 and not is_moving(c, i, Casts.jkoke) {
+    c.pikis[i].step = 1
+    return
+  }
+  if c.pikis[i].step == 2 and not is_moving(c, i, Casts.getup) { change(&c, i, Casts.piki_walks) }
+}
+/// `InteractSwallow`: it is in the mouth of an enemy.
+export positional fn be_eaten(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most,
+  mouth: u32 in 0..Casts.mouths_most,
+) -> bool {
+  if not c.bodies[Casts.body_of(i)].is_alive or c.pikis[i].state == Casts.piki_is_eaten { return false }
+  let _ = hang_on(&c, i, who, mouth, true)
+  change(&c, i, Casts.piki_is_eaten)
+  return true
+}
+/// The same of who is pierced.
+export positional fn be_pierced(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most,
+  mouth: u32 in 0..Casts.mouths_most,
+) -> bool {
+  if not be_eaten(&c, i, who, mouth) { return false }
+  if c.pikis[i].state == Casts.piki_is_eaten { start_motion(&c, i, Casts.suwareru, none) }
+  return true
+}
+/// `InteractSuikomi_Test`: a Jellyfloat, the body [who], sucks it up.
+export positional fn be_sucked(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most,
+) -> bool {
+  if not c.pikis[i].is_there { return false }
+  if c.pikis[i].state == Casts.piki_is_plucked { return true }
+  change(&c, i, Casts.piki_is_sucked)
+  c.pikis[i].maw = who
+  c.pikis[i].step = 0
+  c.bodies[Casts.body_of(i)].w.is_thrown = true
+  let_loose(&c, i)
+  return true
+}
+const maw_ball: u32 = 0x7375636B      // `suck`.
+// How wide the room in a Jellyfloat is.
+positional fn maw_width(c: Casts.Cast, who: u16 in 0..Casts.bodies_most) -> Gekkos.Single {
+  let t = c.bodies[who].tree
+  for k in 0..c.trees[t].count {
+    if c.trees[t].balls[k].id == maw_ball { return c.trees[t].balls[k].radius.times(c.bodies[who].ball_scale) }
+  }
+  return Gekkos.zero
+}
+// `PikiSuikomiState::exec`: up to its mouth, and then it is inside until it is gone.
+positional fn go_inside(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let who = c.pikis[i].maw
+  let whole = if c.members[i].color == purple then Gekkos.of("1.2")
+      else if c.members[i].color == white then part8
+      else Gekkos.one
+  if not c.bodies[who].is_alive {
+    c.bodies[b].scale = whole
+    start_motion(&c, i, Casts.run2, none)
+    change(&c, i, Casts.piki_walks)
+    return
+  }
+  if c.pikis[i].step == 0 {
+    var to = Casts.ball_named(c, who, maw_ball)
+    to.y = to.y.minus(maw_width(c, who))
+    let off = Points.minus(to, at_of(c, i))
+    if not Points.length_of(off).less(ten) {
+      c.bodies[b].w.velocity = Points.times(Points.way_of(off), Gekkos.of("600"))
+      return
+    }
+    c.bodies[b].w.is_thrown = false
+    c.pikis[i].is_inside = true
+    c.pikis[i].step = 2
+    start_motion(&c, i, Casts.esa, .itself)
+    c.pikis[i].time = c.piki_set[Settings.piki_kurage_kill_time]
+    return
+  }
+  if let f = Casts.foe_of(who) {
+    if c.foes[f].signs & Casts.is_stone == 0 and c.foes[f].health.above(Gekkos.zero) {
+      c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+    }
+  }
+  if c.pikis[i].step == 3 {
+    c.bodies[b].scale = c.pikis[i].time.over(Gekkos.half).times(whole)
+    if c.pikis[i].time.at_most(Gekkos.zero) { die(&c, i) }
+  } else if c.pikis[i].time.at_most(Gekkos.zero) {
+    c.pikis[i].step = 3
+    c.pikis[i].time = Gekkos.half
+  }
+}
+/// `updateStomach`: it stays in there.
+export positional fn stay_inside(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let w = &c.bodies[b].w
+  w.at = Points.plus(w.at, Points.times(w.velocity, c.world.time))
+  let middle = Casts.ball_named(c, c.pikis[i].maw, maw_ball)
+  let off = Points.minus(w.at, middle)
+  let way = Points.way_of(off)
+  let wide = maw_width(c, c.pikis[i].maw).minus(Gekkos.of("8.5"))
+  if Points.length_of(off).above(wide) {
+    w.at = Points.plus(middle, Points.times(way, wide))
+    w.velocity = Points.minus(w.velocity, Points.times(way, Gekkos.of("1.1").times(Points.dot(w.velocity, way))))
+  }
+  w.center = w.at
+}
+/// `InteractFueFuki`: an enemy has whistled, and it goes after it.
+export positional fn be_lured(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, f: u32 in 0..Casts.foes_most) {
+  let state = c.pikis[i].state
+  if state != Casts.piki_walks and state != Casts.piki_goes and state != Casts.piki_cheers { return }
+  drop(&c, i)
+  c.pikis[i].act = Casts.goes_after
+  c.pikis[i].foe = Casts.foe_body(f)
+  c.pikis[i].mark = none
+  c.pikis[i].is_on_its_way = false
+  c.pikis[i].mark_time = Gekkos.zero
+  c.pikis[i].mark_speed = Gekkos.zero
+  start_motion(&c, i, Casts.walk, none)
+}
+// `makeTarget`: the oldest of its marks that is nearer to it than the last one was.
+positional fn choose_mark(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, f: u32 in 0..Casts.foes_most) {
+  let to = c.bodies[c.pikis[i].foe].w.at
+  let far = Points.distance(to, at_of(c, i))
+  let mark: u32 in 0..10? = c.pikis[i].mark
+  let least = if let k = mark then Points.distance(to, Whistlers.mark(c, f, k)) else Gekkos.of("12800")
+  var found: u32 in 0..10? = Whistlers.mark_at(c, f, 0)
+  for n in 0..10u32 {
+    let k = Whistlers.mark_at(c, f, 9 - n) else { continue }
+    let near = Points.distance(to, Whistlers.mark(c, f, k))
+    if least.above(near) and near.less(n100) {
+      found = k
+      break
+    }
+  }
+  c.pikis[i].mark = found
+  if found == none { return }
+  c.pikis[i].is_on_its_way = true
+  c.pikis[i].mark_speed = if far.above(n100) then Gekkos.one
+      else Gekkos.fused(Gekkos.half, Casts.chance(&c), Gekkos.half)
+}
+// `ActTeki::exec`.
+positional fn go_after(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let foe = c.pikis[i].foe
+  let f = Casts.foe_of(foe) else { return .goes_on }
+  if not c.bodies[foe].is_alive {
+    begin_panic(&c, i, .fright)
+    return .goes_on
+  }
+  if c.foes[f].signs & (Casts.is_up | Casts.is_stone) != 0 { return .done }
+  c.notes[f].n[Whistlers.led] = five
+  let mark: u32 in 0..10? = c.pikis[i].mark
+  if c.pikis[i].is_on_its_way {
+    if let k = mark {
+      let off = Points.minus(Whistlers.mark(c, f, k), at_of(c, i))
+      let far = Points.length_of(off)
+      let way = Points.way_of(off)
+      if far.above(n100) {
+        choose_mark(&c, i, f)
+      } else if far.less(Gekkos.of("50")) {
+        aim(&c, i, no_one())
+        c.pikis[i].is_on_its_way = false
+        let weight = if Points.distance(c.bodies[foe].w.at, at_of(c, i)).less(n100) then part3 else tenth
+        c.pikis[i].mark_time = weight.times(Gekkos.fused(Gekkos.half, Casts.chance(&c), Gekkos.one))
+        return .goes_on
+      }
+      walk_to(&c, i, way, c.pikis[i].mark_speed)
+      return .goes_on
+    }
+  }
+  let far = Points.distance(c.bodies[foe].w.at, at_of(c, i))
+  c.pikis[i].mark_time = c.pikis[i].mark_time.minus(c.world.time)
+  aim(&c, i, no_one())
+  if c.pikis[i].mark_time.at_most(Gekkos.zero) or far.above(n100) { choose_mark(&c, i, f) }
+  return .goes_on
+}
+/// `InteractFallMeck`: who has carried it up throws it down.
+export positional fn be_thrown_down(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  if not can_be_harmed(c, i) { return false }
+  change(&c, i, Casts.piki_is_thrown_down)
+  return true
+}
+/// `InteractBury`: it is beaten into the ground, and comes up with a flower. Where nothing grows it only forgets what
+/// it was doing.
+export positional fn be_buried(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if not can_be_harmed(c, i) or c.sprout_count >= 99 { return }
+  let b = Casts.body_of(i)
+  let w = c.bodies[b].w
+  var may = true
+  if w.floor != Terrains.no_face and w.floor_way.y.above(Gekkos.of("0.6")) {
+    if let t: u32 in 0..Terrains.faces_most = u32(w.floor) { may = not c.site.ground.faces[t].is_bald }
+  } else {
+    let l = Sites.look(c.site, w.at)
+    may = l.is_there and not l.is_bald
+  }
+  if may and may_be_buried(c, i) and become_sprout(&c, i, flower) { return }
+  change(&c, i, Casts.piki_walks)
+}
+/// `PikiFallMeckState::bounceCallback`: it is in the ground now, unless nothing grows [there]: -1 and below are no
+/// faces.
+export positional fn hit_ground(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, there: i32) {
+  let is_bald = if let t: u32 in 0..Terrains.faces_most = u32(there) then c.site.ground.faces[t].is_bald else false
+  if not is_bald and may_be_buried(c, i) and c.sprout_count < 99 and become_sprout(&c, i, 0) { return }
+  change(&c, i, Casts.piki_walks)
+}
+// `might_bury`: nothing is buried near a way out. `becomePikihead` has the rest.
+positional fn may_be_buried(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  for k in 0..c.thing_count {
+    if (c.things[k].role == .hole or c.things[k].role == .fountain)
+        and Points.distance(c.things[k].at, at_of(c, i)).less(n100) {
+      return false
+    }
+  }
+  return true
+}
+/// `becomePikihead`: it is a sprout where it is, with this [leaf]. False where there are 100.
+export positional fn become_sprout(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  leaf: u32 in 0..Squads.leaves,
+) -> bool {
+  let at = at_of(c, i)
+  let there = Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z)
+  if Sprouts.put(&c, c.members[i].color, leaf, there, no_one(), false) == none { return false }
+  die(&c, i)
+  return true
+}
+/// The Pikmin that comes out of a sprout: `PikiMgr::birth` in its forced way and `Piki::onInit`. None where there are
+/// 100.
+positional fn come_up(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most) -> u32 in 0..Casts.pikis_most? {
+  let i = first(for i in 0..Casts.pikis_most where not c.pikis[i].is_there { i }) else { return none }
+  enlist(&c, i, c.sprouts[s].color, c.sprouts[s].leaf, c.bodies[Casts.sprout_body(s)].w.at)
+  Sprouts.remove(&c, s)
+  return i
+}
+// What the place keeps from the one before stays: the original begins with what that one left.
+positional fn enlist(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  color: u32 in 0..Squads.colors,
+  leaf: u32 in 0..Squads.leaves,
+  at: Points.Point,
+) {
+  let b = Casts.body_of(i)
+  let sight = c.bodies[b].sight
+  let speed = c.bodies[b].speed
+  let wants = c.bodies[b].wants
+  let wanted = c.bodies[b].wanted
+  Casts.bring(&c, b, .piki)
+  c.bodies[b].sight = sight
+  c.bodies[b].speed = speed
+  c.bodies[b].wants = wants
+  c.bodies[b].wanted = wanted
+  c.bodies[b].tree = c.piki_tree
+  c.bodies[b].own.first = c.piki_moves
+  c.bodies[b].legs.first = c.piki_moves
+  c.bodies[b].rig = c.piki_rigs[color]
+  c.pikis[i].is_there = true
+  c.pikis[i].state = Casts.piki_walks
+  c.pikis[i].act = Casts.none_such
+  c.pikis[i].captain = none
+  c.pikis[i].gas_guard = 0
+  c.pikis[i].hot_time = Gekkos.zero
+  c.members[i] = Squads.Member()
+  start_motion(&c, i, Casts.wait, none)
+  set_free(&c, i, none, Gekkos.zero)
+  change(&c, i, Casts.piki_walks)
+  take_place(&c, i)
+  c.members[i].color = color
+  c.members[i].leaf = leaf
+  c.bodies[b].w.radius = if color == bulbmin then seven else four
+  c.bodies[b].w.reach = four
+  c.bodies[b].scale = if color == purple then Gekkos.of("1.2") else if color == white then part8 else Gekkos.one
+  put(&c, i, at)
+}
+// `mPikiUpdateContext.init`.
+positional fn take_place(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  var turn: u32 in 0..10 = 0
+  for k in 1..10 { if c.piki_turns[k] < c.piki_turns[turn] { turn = k } }
+  c.pikis[i].turn = i32(turn)
+  wrap(c.piki_turns[turn] += 1)
+}
+/// `PikiNukareState::init`: the captain [n] plucks the sprout [s]. With [goes_on] it isn't the first one. False where
+/// there is no room for its Pikmin.
+export positional fn be_plucked(
+  c: &Casts.Cast,
+  s: u32 in 0..Casts.sprouts_most,
+  n: u32 in 0..Casts.captains,
+  goes_on: bool,
+) -> bool {
+  let i: u32 in 0..Casts.pikis_most = come_up(&c, s) else { return false }
+  change(&c, i, Casts.piki_is_plucked)
+  aim(&c, i, no_one())
+  c.bodies[Casts.body_of(i)].w.facing = c.bodies[n].w.facing
+  c.pikis[i].captain = n
+  c.pikis[i].pluck_act = if goes_on then Casts.nukare3 else Casts.nukareru
+  start_motion(&c, i, c.pikis[i].pluck_act, .itself)
+  c.pikis[i].is_out_of_ground = false
+  return true
+}
+/// `Item::interactFue`: with the right tool a whistle is enough.
+export positional fn call_out(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most, n: u32 in 0..Casts.captains) {
+  if not c.has_noisemaker or not c.sprouts[s].is_there or not Sprouts.can_be_plucked(c, s) { return }
+  let i: u32 in 0..Casts.pikis_most = come_up(&c, s) else { return }
+  c.pikis[i].captain = n
+  change(&c, i, Casts.piki_gets_out)
+  let _ = Casts.chance(&c)
+  start_motion(&c, i, Casts.kaifuku2, .itself)
+  c.pikis[i].step = 1
+}
+// `Piki::update`: whoever can't swim goes under.
+positional fn go_under(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let state = c.pikis[i].state
+  if c.bodies[b].water == none
+      or not c.bodies[b].is_alive
+      or c.is_filming
+      or can_swim(c, i)
+      or c.bodies[b].w.velocity.y.above(tenth) {
+    return
+  }
+  if state == Casts.piki_is_plucked
+      or state == Casts.piki_is_pulled
+      or state == Casts.piki_drowns
+      or state == Casts.piki_dies
+      or state == Casts.piki_shocks
+      or state == Casts.piki_presses
+      or state == Casts.piki_is_eaten {
+    return
+  }
+  change(&c, i, Casts.piki_drowns)
+  set_free(&c, i, none, Gekkos.zero)
+  c.pikis[i].step = 0
+  start_motion(&c, i, Casts.plops, .itself)
+  c.pikis[i].trips_left = wrap(Floorplans.pick(&c.dice, 2) + 6)
+  aim(&c, i, no_one())
+  let_loose(&c, i)
+  c.pikis[i].was_called = false
+  c.pikis[i].is_up = false
+  c.pikis[i].is_out = false
+  c.pikis[i].caller = none
+}
+positional fn can_swim(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  return c.members[i].color == 0 or c.members[i].color == 5
+}
+positional fn sink(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.pikis[i].step = 2
+  start_motion(&c, i, Casts.sinks, .itself)
+}
+// `PikiDrownState::exec`.
+positional fn drown(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let caller: u32 in 0..Casts.captains? = c.pikis[i].caller
+  if c.pikis[i].is_out {
+    if let n = caller {
+      let off = Points.minus(c.bodies[n].w.at, c.bodies[b].w.at)
+      c.bodies[b].w.facing = Bearings.angle(off.x, off.z)
+    }
+    let way = c.bodies[b].w.facing
+    c.bodies[b].w.velocity = Points.Point(
+      x = n100.times(Bearings.sine(way)),
+      y = Gekkos.of("160"),
+      z = n100.times(Bearings.cosine(way)),
+    )
+    change(&c, i, Casts.piki_cheers)
+    c.pikis[i].cheer = Casts.shakes_dry
+    start_motion(&c, i, Casts.shakes_dry, .itself)
+    return
+  }
+  let w = &c.bodies[b].w
+  if let sea = c.bodies[b].water {
+    let level = c.site.waters[sea].most.y.minus(five)
+    if c.pikis[i].step == 0 {
+      w.velocity.x = Gekkos.zero
+      w.velocity.z = Gekkos.zero
+      if c.pikis[i].is_up {
+        w.velocity.y = Gekkos.of("60")
+      } else if w.velocity.y.less(Gekkos.of("60")) {
+        w.velocity.y = Gekkos.fused(Gekkos.of("500"), c.world.time, w.velocity.y)
+      }
+      w.target = w.velocity
+      if c.pikis[i].is_up and w.at.y.at_least(level) {
+        w.at.y = level
+        c.pikis[i].step = 1
+        start_motion(&c, i, Casts.struggles, .itself)
+      }
+    } else if c.pikis[i].step == 2 {
+      w.velocity = Points.Point(x = Gekkos.zero, y = five.negated(), z = Gekkos.zero)
+      w.target = w.velocity
+    } else {
+      if w.at.y.less(level) { w.at.y = level }
+      w.velocity.y = Gekkos.zero
+      w.target.y = Gekkos.zero
+    }
+  }
+  if c.pikis[i].step == 1 and not is_moving(c, i, Casts.struggles) {
+    sink(&c, i)
+  } else if c.pikis[i].step == 2 and not is_moving(c, i, Casts.sinks) {
+    die(&c, i)
+    return
+  }
+  if c.pikis[i].step != 1 { return }
+  let n = caller else {
+    w.target.x = Gekkos.zero
+    w.target.z = Gekkos.zero
+    w.velocity.x = Gekkos.zero
+    w.velocity.z = Gekkos.zero
+    return
+  }
+  let goal = Points.times(Points.way_of(Points.minus(c.bodies[n].w.at, w.at)), speed_of(c, i, Gekkos.half))
+  let more = Points.minus(goal, w.target)
+  let size = Points.length_of(more)
+  let way = Points.way_of(more)
+  let step = Gekkos.of("30")
+  w.target = Points.plus(
+    w.target,
+    if size.above(step.times(c.world.time)) then Points.times(Points.times(way, step), c.world.time)
+        else Points.times(way, c.world.time),
+  )
+  w.velocity = w.target
+}
+// `PikiEmotionState::init` for who has won.
+positional fn cheer(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  change(&c, i, Casts.piki_cheers)
+  let x = Casts.chance(&c)
+  let third = Gekkos.of("0.33")
+  let move = if x.less(third) then Casts.jumpb1 else if x.less(third.plus(third)) then Casts.jump else Casts.jumpr1
+  c.pikis[i].cheer = move
+  start_motion(&c, i, move, .itself)
+}
+// The same for who has lost the one that it went after.
+positional fn wonder(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  change(&c, i, Casts.piki_cheers)
+  let move = if Casts.chance(&c).less(Gekkos.half) then Casts.sagasu1 else Casts.sagasu
+  c.pikis[i].cheer = move
+  start_motion(&c, i, move, .itself)
+}
+
+// ---- What it has in mind
+
+// `Piki::getSpeed`.
+positional fn speed_of(c: Casts.Cast, i: u32 in 0..Casts.pikis_most, part: Gekkos.Single) -> Gekkos.Single {
+  if c.members[i].is_hot { return c.piki_set[Settings.piki_dope_run_speed] }
+  let leaf = c.members[i].leaf
+  let most = c.piki_set[if leaf == flower then Settings.piki_flower_run_speed
+      else if leaf == bud then Settings.piki_bud_run_speed
+      else Settings.piki_run_speed]
+  let least = c.piki_set[Settings.piki_walk_speed]
+  let speed = Gekkos.fused(part, most.minus(least), least)
+  let color = c.members[i].color
+  return if color == white then speed.times(c.piki_set[Settings.piki_white_run_speed_multiplier])
+      else if color == purple then speed.times(c.piki_set[Settings.piki_purple_run_speed_multiplier])
+      else speed
+}
+positional fn walk_to(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, way: Points.Point, part: Gekkos.Single) {
+  aim(&c, i, Points.times(way, speed_of(c, i, part)))
+}
+positional fn stand_and_look(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, to: Points.Point) {
+  aim(&c, i, no_one())
+  let b = Casts.body_of(i)
+  let off = Points.minus(to, c.bodies[b].w.at)
+  c.bodies[b].w.turns = false
+  c.bodies[b].w.facing = Gekkos.fused(
+    part3,
+    Bearings.between(Bearings.angle(off.x, off.z), c.bodies[b].w.facing),
+    c.bodies[b].w.facing,
+  )
+}
+// Those who would run through the captain go around them, half of them on each side.
+positional fn go_around(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, n: u32 in 0..Casts.captains, slot: u32) {
+  let b = Casts.body_of(i)
+  let captain = Casts.place_of(c, u16(n))
+  let off = Points.minus(c.bodies[b].w.at, captain)
+  if not Points.dot(
+    Points.way_of(Points.minus(captain, c.captains[c.pikis[i].plate].squad.furthest)),
+    off,
+  ).above(Gekkos.zero) {
+    return
+  }
+  let side = if slot & 1 != 0 then Points.Point(x = off.z.negated(), y = Gekkos.zero, z = off.x)
+      else Points.Point(x = off.z, y = Gekkos.zero, z = off.x.negated())
+  let uses_stick = not Points.length_of(c.captains[n].stick).at_most(c.navi_set[Settings.navi_neutral_stick_threshold])
+  let way = if uses_stick then Points.nowhere else Points.way_of(side)
+  let speed = Points.length_of(c.bodies[b].w.target)
+  let both = Points.plus(c.bodies[b].w.target, Points.times(way, speed_of(c, i, Gekkos.half)))
+  aim(&c, i, Points.times(Points.way_of(both), speed))
+}
+const seldom: Gekkos.Single = Gekkos.of("0.99")
+const often: Gekkos.Single = Gekkos.of("0.7")
+
+// `ActFormation::exec`.
+positional fn follow(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let b = Casts.body_of(i)
+  if c.pikis[i].order.touch_wait != 0 { c.pikis[i].order.touch_wait -= 1 }
+  let slot: u32 in 0..Squads.slots_most = u32(c.members[i].slot) else { return .gives_up }
+  let n = c.pikis[i].plate
+  if not c.bodies[n].is_alive or c.captains[n].state == Casts.lies_dead { return .gives_up }
+  if not c.captains[n].leads and c.captains[n].state == Casts.follows {
+    c.pikis[i].goes_back = true
+    return .gives_up
+  }
+  c.bodies[b].w.turns = true
+  let band_before = c.pikis[i].order.band
+  c.pikis[i].order.band = 5
+  let was_bored = c.pikis[i].order.is_bored
+  let at = c.bodies[b].w.at
+  let captain = Casts.place_of(c, u16(n))
+  let way = Points.minus(Squads.place(c.captains[n].squad, slot), at)
+  if c.captains[n].moves_squad {
+    c.pikis[i].order.wall_count = 0
+    c.pikis[i].order.mark_time = -1
+  } else if Followers.ticks_between(c.time, c.pikis[i].order.wall_time) < 50 and Points.length_of(way).above(n60) {
+    if c.pikis[i].order.wall_count > 3 {
+      if let mark = Followers.nearest(c.captains[n].marks, at, c.pikis[i].order.mark_time) {
+        let there = Points.minus(mark.at, at)
+        if Points.length_of(there).less(n20) { c.pikis[i].order.mark_time = wrap(i32(mark.time)) }
+        walk_to(&c, i, Points.way_of(there), Gekkos.one)
+        return .goes_on
+      }
+    }
+  } else {
+    c.pikis[i].order.wall_count = 0
+    c.pikis[i].order.mark_time = -1
+  }
+
+  let walked = c.pikis[i].order.walked.plus(Points.length_of(Points.minus(c.bodies[b].w.before, at)))
+  c.pikis[i].order.walked = walked
+  if c.members[i].color != bulbmin and walked.at_least(n100) and Points.length_of(c.bodies[b].w.velocity).above(n110) {
+    c.pikis[i].order.walked = Gekkos.zero
+    if Casts.chance(&c).at_least(seldom) and Casts.chance(&c).above(often) {
+      if c.pikis[i].state == Casts.piki_walks { change(&c, i, Casts.piki_trips) }
+      return .goes_on
+    }
+  }
+
+  let far = Points.ground_length(way)
+  let there = Points.way_of(way)
+  if far.less(n60) and c.captains[n].rests and c.pikis[i].order.order != .sorting {
+    if not was_bored
+        and Gekkos.less_fused(
+          c.captains[n].still,
+          two,
+          Casts.chance(&c),
+        ).at_least(c.navi_set[Settings.navi_piki_lose_numbness_time]) {
+      c.pikis[i].order.is_bored = true
+      return .goes_on
+    }
+    if c.pikis[i].order.order == .none {
+      c.pikis[i].order.band = 0
+      c.pikis[i].order.is_bored = false
+      let off = Points.minus(captain, at)
+      if Points.ground_length(off).at_most(n40) {
+        c.pikis[i].order.order = .formed
+      } else {
+        walk_to(&c, i, Points.way_of(off), Gekkos.one)
+        if was_bored { start_motion(&c, i, Casts.walk, none) }
+      }
+      return .goes_on
+    }
+    c.pikis[i].order.band = 1
+    stand_and_look(&c, i, captain)
+    return .goes_on
+  }
+
+  var waits: u16 = 0
+  if far.above(seven) and far.less(n15) {
+    waits = min(c.pikis[i].order.waits + 1, 6)
+    if band_before == 2 and c.captains[n].still.above(tenth) { waits = 0 }
+  }
+  c.pikis[i].order.waits = waits
+  if far.at_most(seven) or (waits < 6 and far.at_most(n15)) {
+    c.pikis[i].order.band = 2
+    stand_and_look(&c, i, captain)
+    c.pikis[i].order.order = .formed
+  } else {
+    if far.less(n15) {
+      c.pikis[i].order.band = 3
+      c.bodies[b].w.turns = false
+      // From how fast it can stop.
+      let brake = ten.over(c.piki_own[Settings.creature_accel])
+      let whole = speed_of(c, i, Gekkos.one)
+      let speed = Points.length_of(c.bodies[b].w.velocity)
+      if far.less(way_to_stop(speed, brake)) {
+        stand_and_look(&c, i, captain)
+      } else if far.less(way_to_stop(whole, brake)) {
+        let square = Gekkos.fused(speed, speed, eight.times(brake).times(far))
+        let root = if square.above(Gekkos.zero) then square.root() else Gekkos.zero
+        aim(&c, i, Points.times(there, Gekkos.fused(Gekkos.half, root, speed)))
+      } else {
+        walk_to(&c, i, there, Gekkos.one)
+      }
+    } else {
+      c.pikis[i].order.band = 4
+      walk_to(&c, i, there, Gekkos.one)
+    }
+    go_around(&c, i, n, slot)
+  }
+
+  if far.less(c.piki_set[Settings.piki_white_distance]) {
+    c.pikis[i].order.lost = Gekkos.zero
+    c.pikis[i].order.was_far = false
+  } else if far.less(c.piki_set[Settings.piki_gray_distance]) {
+    c.pikis[i].order.lost = c.pikis[i].order.lost.plus(c.world.time)
+    if not c.pikis[i].order.was_far {
+      // It moves to the end of the squad.
+      Squads.leave(&c.captains[n].squad, &c.members, slot)
+      if c.captains[n].squad.count >= 100 {
+        c.members[i].slot = -1
+      } else {
+        Squads.join(&c.captains[n].squad, &c.members, u8(i))
+      }
+      c.pikis[i].order.was_far = true
+    }
+    if c.members[i].slot == -1 or c.pikis[i].order.lost.above(c.piki_set[Settings.piki_lost_child_time]) {
+      return .gives_up
+    }
+  } else {
+    return .gives_up
+  }
+  if was_bored and not c.pikis[i].order.is_bored { start_motion(&c, i, Casts.walk, none) }
+  return .goes_on
+}
+positional fn way_to_stop(speed: Gekkos.Single, brake: Gekkos.Single) -> Gekkos.Single {
+  return Gekkos.half.times(speed.over(brake)).times(speed)
+}
+
+// `ActFree::exec`.
+positional fn idle(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  match c.pikis[i].mood {
+    gathers {
+      let off = Points.minus(c.pikis[i].goal, at_of(c, i))
+      c.pikis[i].goal_time = c.pikis[i].goal_time.minus(c.world.time)
+      if Points.length_of(off).less(c.pikis[i].goal_reach) or c.pikis[i].goal_time.at_most(Gekkos.zero) {
+        aim(&c, i, no_one())
+        c.pikis[i].mood = 0
+        c.pikis[i].delay = (u32(n30.times(Casts.chance(&c)).cut()) else 0) % 1000 + 150
+      } else {
+        walk_to(&c, i, Points.way_of(off), Gekkos.of("0.6"))
+      }
+    }
+    is_bored {
+      let end = play(&c, i)
+      if is_turn(c, i) and seek(&c, i, true) { stop_game(&c, i) }
+      if end != .goes_on {
+        c.pikis[i].mood = 0
+        c.pikis[i].delay = 90
+      }
+    }
+    else {
+      aim(&c, i, no_one())
+      if is_turn(c, i) and seek(&c, i, false) { return .done }
+      if c.pikis[i].delay != 0 {
+        c.pikis[i].delay -= 1
+      } else if Casts.chance(&c).above(Gekkos.half) {
+        // `ActBore::init`.
+        c.pikis[i].game = u32(two.times(Casts.chance(&c)).cut()) else 0
+        c.pikis[i].game_time = Gekkos.zero
+        begin_game(&c, i)
+        c.pikis[i].game_ends = false
+        c.pikis[i].mood = is_bored
+      }
+    }
+  }
+  return .goes_on
+}
+
+// ---- To play and to rest: `aiBore.cpp`
+
+const rests: u32 = 0
+const has_played: u32 = 1
+const is_stopped: u32 = 2
+const sits: u32 = 1
+const sleeps: u32 = 3
+const gets_up: u32 = 1
+const is_up: u32 = 2
+const must_end: u32 = 4
+positional fn begin_game(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.pikis[i].game_time.less(two) { c.pikis[i].game = 1 }
+  if c.pikis[i].game == rests {
+    c.pikis[i].rest_step = 0
+    sit_down(&c, i)
+    c.pikis[i].rest_time = Gekkos.fused(Casts.chance(&c), four, five)
+    c.pikis[i].rest_marks = 0
+    c.bodies[Casts.body_of(i)].speed = n30
+  } else {
+    let x = Casts.chance(&c)
+    let a = Gekkos.of("0.05")
+    let b = a.plus(Gekkos.of("0.35"))
+    let move = if x.less(a) then Casts.akubi
+        else if x.less(b) then Casts.chatting
+        else if x.less(b.plus(Gekkos.of("0.4"))) then Casts.sagasu
+        else Casts.iraira
+    c.pikis[i].play_act = move
+    start_motion(&c, i, move, .play)
+    c.pikis[i].play_ends = 0
+  }
+  c.pikis[i].game_left = Gekkos.fused(Casts.chance(&c), six, six)
+}
+// `finish` of the game that it plays.
+positional fn end_game(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.bodies[Casts.body_of(i)].speed = n60
+  if c.pikis[i].game == rests {
+    c.pikis[i].rest_marks = c.pikis[i].rest_marks | must_end
+  } else {
+    let_end(&c, i)
+    c.pikis[i].play_ends = c.pikis[i].play_ends | is_stopped
+  }
+}
+positional fn stop_game(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  end_game(&c, i)
+  c.pikis[i].game_ends = true
+}
+// `ActBore::exec`.
+positional fn play(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  if c.pikis[i].game_time.less(two) { c.pikis[i].game_time = c.pikis[i].game_time.plus(c.world.time) }
+  let end = if c.pikis[i].game == rests then rest(&c, i) else play_once(&c, i)
+  if end != .goes_on {
+    if c.pikis[i].game_ends { return .done }
+    c.pikis[i].game = u32(two.times(Casts.chance(&c)).cut()) else 0
+    begin_game(&c, i)
+  } else {
+    c.pikis[i].game_left = c.pikis[i].game_left.minus(c.world.time)
+    if c.pikis[i].game_left.at_most(Gekkos.zero) { end_game(&c, i) }
+  }
+  return .goes_on
+}
+positional fn play_once(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  aim(&c, i, no_one())
+  if c.pikis[i].play_ends != 0 { return .done }
+  return if is_moving(c, i, c.pikis[i].play_act) then .goes_on else .gives_up
+}
+positional fn sit_down(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.pikis[i].rest_step == 0 {
+    start_motion(&c, i, Casts.suwaru, .rest)
+    c.pikis[i].rest_step = sits
+  } else if c.pikis[i].rest_step == sits {
+    start_motion(&c, i, Casts.neru, .rest)
+    c.pikis[i].rest_step = sleeps
+  }
+}
+positional fn stand_up(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.pikis[i].rest_step == 0 { return }
+  let_end(&c, i)
+  c.pikis[i].rest_marks = c.pikis[i].rest_marks | gets_up
+}
+// It wakes up, and sits.
+positional fn wake_up(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  c.pikis[i].rest_step = sits
+  start_motion(&c, i, Casts.suwaru, .rest)
+  go_to(&c, i, Poses.begins_again)
+}
+// `ActRest::exec`.
+positional fn rest(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  if c.pikis[i].rest_marks & is_up != 0 { return .done }
+  aim(&c, i, no_one())
+  let b = Casts.body_of(i)
+  if Gekkos.same(c.bodies[b].speed, Gekkos.zero) { c.bodies[b].speed = n30 }
+  if not is_moving(c, i, Casts.neru) and not is_moving(c, i, Casts.suwaru) { return .gives_up }
+  if c.pikis[i].rest_marks & must_end != 0 {
+    if c.pikis[i].rest_marks & gets_up == 0 {
+      if c.pikis[i].rest_step == 0 { return .done }
+      stand_up(&c, i)
+      return .goes_on
+    }
+    if c.bodies[b].own.has_ended {
+      c.pikis[i].rest_marks = c.pikis[i].rest_marks & ~gets_up
+      if c.pikis[i].rest_step == sleeps { wake_up(&c, i) }
+    }
+    return .goes_on
+  }
+  c.pikis[i].rest_time = c.pikis[i].rest_time.minus(c.world.time)
+  if c.pikis[i].rest_marks & gets_up == 0 and c.pikis[i].rest_time.less(Gekkos.zero) {
+    if c.pikis[i].rest_step <= sits and Casts.chance(&c).above(Gekkos.half) {
+      sit_down(&c, i)
+    } else if c.pikis[i].rest_step >= sits {
+      stand_up(&c, i)
+    }
+    c.pikis[i].rest_time = Gekkos.fused(two, Casts.chance(&c), three)
+  }
+  return .goes_on
+}
+
+// ---- Something to do
+
+// `checkInvokeAI`: what lies or stands about for it to carry or to fight. True where it begins with that, or where it
+// [only_looks] and there is something.
+positional fn seek(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, only_looks: bool) -> bool {
+  if c.is_filming { return false }
+  let b = Casts.body_of(i)
+  let at = c.bodies[b].w.at
+  let s = stack(Pyramids.Search(at = at, radius = n300, in_squares = true))
+  var least = Gekkos.of("400")
+  var found: u16 in 0..Casts.bodies_most? = none
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if not c.bodies[who].is_alive { continue }
+    if c.bodies[who].kind == .piki {
+      let p = Casts.piki_of(who) else { continue }
+      if c.members[i].color != 0 or c.pikis[p].state != Casts.piki_drowns { continue }
+      let far = Casts.gap(c, who, b)
+      if far.less(least) and far.less(n140) {
+        least = far
+        found = who
+      }
+      continue
+    }
+    if c.bodies[who].water != none and not can_swim(c, i) { continue }
+    if let k = Casts.load_of(who) {
+      if c.hauls[k].unseen_for == 0 and not c.hauls[k].is_held and Loads.has_place(c.hauls[k].load) {
+        let far = Casts.gap(c, who, b)
+        if far.less(least) and far.less(c.piki_set[Settings.piki_pellet_search_range]) {
+          least = far
+          found = who
+        }
+      }
+      continue
+    }
+    if let g = Casts.gate_of(who) {
+      if Gates.is_guarded(c, g) { continue }
+      let far = Gates.distance_to(c, g, c.bodies[b].w.center, c.bodies[b].w.radius)
+      if far.less(least) and far.less(c.piki_set[Settings.piki_gate_search_range]) {
+        least = far
+        found = who
+      }
+      continue
+    }
+    if who == Casts.barrel_body {
+      let far = Barrels.distance_to(c, c.bodies[b].w.center)
+      if far.less(least) and far.less(c.piki_set[Settings.piki_clog_search_range]) {
+        least = far
+        found = who
+      }
+      continue
+    }
+    if let m = Casts.mound_of(who) {
+      if c.members[i].color != white and not Mounds.shows(c, m) { continue }
+      let far = Mounds.distance_to(c, m, c.bodies[b].w.center)
+      if far.less(least) and far.less(c.piki_set[Settings.piki_buried_treasure_search_range]) {
+        least = far
+        found = who
+      }
+      continue
+    }
+    if not Casts.is_prey(c, who) or Casts.flies(c, who) { continue }
+    let far = Casts.gap(c, who, b)
+    let high = Gekkos.size_of(c.bodies[who].w.center.y.minus(at.y)).minus(c.bodies[who].w.radius.plus(c.bodies[b].w.radius))
+    if far.less(least) and far.less(c.piki_set[Settings.piki_enemy_search_range]) and high.less(n30) {
+      least = far
+      found = who
+    }
+  }
+  let thing = found else { return false }
+  if only_looks { return true }
+  if c.bodies[thing].kind == .piki { if let p = Casts.piki_of(thing) { return go_saving(&c, i, p) } }
+  if let k = Casts.load_of(thing) { return carry(&c, i, k) }
+  if thing == Casts.barrel_body { return go_clearing(&c, i) }
+  if let m = Casts.mound_of(thing) { return go_digging(&c, i, m) }
+  if let g = Casts.gate_of(thing) { return go_breaking(&c, i, g) }
+  return fight(&c, i, thing)
+}
+/// `invokeAI` for somebody whom it touched: it fights an enemy, and carries a load. With [on_its_own] it has run into
+/// them, or its captain sent it.
+export positional fn take_on(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most,
+  on_its_own: bool,
+) -> bool {
+  if let h = Casts.honey_of(who) {
+    if c.members[i].leaf == flower or c.honeys[h].kind != Honeys.sweet or not Honeys.can_be_drunk(c, h) { return false }
+    c.pikis[i].drop = h
+    change(&c, i, Casts.piki_drinks)
+    return true
+  }
+  if let k = Casts.load_of(who) {
+    return on_its_own
+        and c.bodies[who].is_alive
+        and c.hauls[k].unseen_for == 0
+        and Loads.count_of(c.hauls[k].load) < i32(c.hauls[k].load.most)
+        and carry(&c, i, k)
+  }
+  if who == Casts.barrel_body { return on_its_own and go_clearing(&c, i) }
+  if let m = Casts.mound_of(who) {
+    // A white one digs wherever it comes upon something, once it has found its place in the squad.
+    let is_settled = c.pikis[i].act != Casts.in_squad or c.pikis[i].order.order == .formed
+    return (if c.members[i].color == white then on_its_own or is_settled else on_its_own and Mounds.shows(c, m))
+        and go_digging(&c, i, m)
+  }
+  return on_its_own and Casts.is_prey(c, who) and fight(&c, i, who)
+}
+
+// ---- A blue one saves who drowns: `ActRescue`
+
+positional fn go_saving(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, who: u32 in 0..Casts.pikis_most) -> bool {
+  if not c.bodies[Casts.body_of(i)].is_alive {
+    c.pikis[i].act = Casts.none_such
+    return false
+  }
+  drop(&c, i)
+  c.pikis[i].act = Casts.saves
+  c.pikis[i].saved = who
+  c.pikis[i].save_stop = none
+  c.pikis[i].save_marks = 0
+  c.pikis[i].save = .nears
+  come_flat(&c, i, at_of(c, who), ten)
+  return true
+}
+positional fn come_flat(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, to: Points.Point, reach: Gekkos.Single) {
+  c.pikis[i].near_at = to
+  c.pikis[i].near_reach = reach
+  c.pikis[i].near_limit = Gekkos.one.negated()
+  c.pikis[i].near_time = Gekkos.zero
+  c.pikis[i].near_is_flat = true
+  start_motion(&c, i, Casts.walk, none)
+}
+// `checkPikmin`.
+positional fn can_be_saved(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let who = c.pikis[i].saved
+  let b = Casts.body_of(who)
+  if not c.bodies[b].is_alive or not c.pikis[who].is_there { return .gives_up }
+  let state = c.pikis[who].state
+  if state != Casts.piki_is_pulled and state != Casts.piki_drowns and c.bodies[b].water == none { return .done }
+  return if state == Casts.piki_is_pulled and c.pikis[who].saver != i then .done else .goes_on
+}
+positional fn save(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let who = c.pikis[i].saved
+  if c.pikis[i].save != .throws {
+    let can = can_be_saved(c, i)
+    if can != .goes_on { return can }
+  }
+  match c.pikis[i].save {
+    nears {
+      c.pikis[i].near_at = at_of(c, who)
+      let end = come_near(&c, i)
+      if end == .gives_up { return end }
+      if end == .goes_on { return end }
+      c.pikis[i].save = .pulls
+      c.pikis[i].save_stop = Trails.nearest(c.site.trail, at_of(c, who), true)
+      if let stop_there = c.pikis[i].save_stop {
+        come_flat(&c, i, c.site.trail.stops[stop_there].at, n250)
+        c.pikis[who].saver = i
+        change(&c, who, Casts.piki_is_pulled)
+      }
+      c.pikis[i].save_left = 100
+    }
+    pulls {
+      if c.pikis[i].save_stop == none { return .gives_up }
+      let end = come_near(&c, i)
+      c.pikis[i].save_left = wrap(c.pikis[i].save_left - 1)
+      if c.pikis[i].save_left == 0 or end == .done {
+        c.pikis[i].save = .throws
+        start_motion(&c, i, Casts.throw, .save)
+        c.pikis[i].save_marks = 0
+      } else if end == .gives_up {
+        return end
+      }
+      let b = Casts.body_of(i)
+      put(
+        &c,
+        who,
+        Frames.placed(
+          c.stances[b].frames[c.piki_hands[c.members[i].color]],
+          Points.Point(x = three, y = Gekkos.zero, z = Gekkos.zero),
+        ),
+      )
+    }
+    throws {
+      if not is_moving(c, i, Casts.throw) { return .gives_up }
+      if c.pikis[i].save_marks & 1 != 0 {
+        c.pikis[i].save_marks = 0
+        throw_out(&c, i, who)
+      } else if c.pikis[i].save_marks & 2 != 0 {
+        return .done
+      }
+    }
+  }
+  return .goes_on
+}
+positional fn throw_out(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, who: u32 in 0..Casts.pikis_most) {
+  set_free(&c, who, none, Gekkos.zero)
+  change(&c, who, Casts.piki_flies)
+  let stop_there = c.pikis[i].save_stop else { return }
+  let off = Points.minus(c.site.trail.stops[stop_there].at, at_of(c, i))
+  let far = Points.rough_root(Gekkos.fused(off.x, off.x, off.z.times(off.z)))
+  let angle = Bearings.angle(off.x, off.z)
+  let b = Casts.body_of(who)
+  c.bodies[b].w.facing = Bearings.rounded(angle)
+  let high = Gekkos.size_of(off.y).plus(n50)
+  let part = if c.members[who].color == purple then Gekkos.half.times(Gekkos.half) else Gekkos.half
+  let up = Gekkos.fused(part, Gekkos.half.times(c.world.gravity), high.over(part))
+  let along = far.over(two.times(part))
+  c.bodies[b].w.velocity = Points.Point(
+    x = Bearings.sine(angle).times(along),
+    y = up,
+    z = Bearings.cosine(angle).times(along),
+  )
+  c.bodies[b].w.target = c.bodies[b].w.velocity
+}
+// `Brain::searchOrima`.
+positional fn find_captain(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> u32 in 0..Casts.captains? {
+  let at = at_of(c, i)
+  let s = stack(Pyramids.Search(at = at, radius = n300))
+  var least = n300
+  var found: u32 in 0..Casts.captains? = none
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    if not Casts.is_near(&c, s, who) or c.bodies[who].kind != .captain or not c.bodies[who].is_alive { continue }
+    let far = Points.distance(at, Casts.place_of(c, who))
+    let n: u32 in 0..Casts.captains = min(u32(who), 1)
+    if far.less(least) and (c.captains[n].leads or c.holder == n) {
+      least = far
+      found = n
+    }
+  }
+  return found
+}
+// `Brain::exec`.
+positional fn think(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let act = c.pikis[i].act
+  let end: End = if act == Casts.in_squad then follow(&c, i)
+      else if act == Casts.is_free then idle(&c, i)
+      else if act == Casts.fights then go_fighting(&c, i)
+      else if act == Casts.hauls then haul(&c, i)
+      else if act == Casts.digs then dig(&c, i)
+      else if act == Casts.breaks then break_down(&c, i)
+      else if act == Casts.goes_after then go_after(&c, i)
+      else if act == Casts.saves then save(&c, i)
+      else if act == Casts.goes_in then go_in(&c, i)
+      else if act == Casts.comes_out then come_out(&c, i)
+      else .goes_on
+  if end == .goes_on or not c.pikis[i].is_there { return }
+  // Who was free has nothing that follows (`ActFree::getNextAIType` names neither), so it stays with what it began.
+  let found = seek(&c, i, false)
+  if not found and act != Casts.is_free {
+    find_next(
+      &c,
+      i,
+      act == Casts.hauls
+          or act == Casts.digs
+          or act == Casts.breaks
+          or act == Casts.comes_out
+          or (act == Casts.in_squad and c.pikis[i].goes_back),
+    )
+  }
+  if end == .done and (act == Casts.fights or act == Casts.hauls or act == Casts.breaks) {
+    cheer(&c, i)
+  } else if end == .done and act == Casts.goes_after {
+    wonder(&c, i)
+  }
+}
+positional fn find_next(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, to_captain: bool) {
+  if to_captain {
+    if let n = find_captain(&c, i) {
+      c.pikis[i].captain = n
+      join(&c, i, n, false)
+      return
+    }
+  }
+  set_free(&c, i, none, Gekkos.zero)
+}
+
+// ---- What it is doing
+
+positional fn stop(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  match c.pikis[i].state {
+    Casts.piki_falls { c.bodies[b].gives_way = true }
+    Casts.piki_goes { c.bodies[b].gives_way = true }
+    Casts.piki_hangs, Casts.piki_is_pulled { c.bodies[b].is_solid = true }
+    Casts.piki_flies {
+      Casts.set_eager(&c, b, false)
+      c.bodies[b].w.is_thrown = false
+    }
+    Casts.piki_drops { Casts.set_eager(&c, b, false) }
+    Casts.piki_lies {
+      if c.bodies[b].is_alive {
+        if c.pikis[i].fall_marks & is_called_back != 0 {
+          if let n = c.pikis[i].captain { join(&c, i, n, true) }
+        } else if c.pikis[i].fall_marks & gets_free != 0 and c.members[i].color != bulbmin {
+          set_free(&c, i, none, Gekkos.zero)
+        }
+      }
+    }
+    Casts.piki_is_eaten {
+      let_loose(&c, i)
+      set_free(&c, i, none, Gekkos.zero)
+    }
+    Casts.piki_is_sucked {
+      c.pikis[i].is_inside = false
+      c.bodies[b].w.is_thrown = false
+    }
+    Casts.piki_panics { c.bodies[b].w.turns = true }
+    Casts.piki_is_plucked { c.bodies[b].is_pulled = false }
+    Casts.piki_presses { c.bodies[b].keeps_frame = false }
+    else { }
+  }
+}
+// `soft_transittable` of who goes under: it does nothing else but get out, lie flat or be pulled.
+positional fn keeps_drowning(c: Casts.Cast, i: u32 in 0..Casts.pikis_most, to: u32) -> bool {
+  // Who is plucked does nothing else before it walks.
+  if c.pikis[i].state == Casts.piki_is_plucked { return to != Casts.piki_walks }
+  return c.pikis[i].state == Casts.piki_drowns
+      and to != Casts.piki_cheers
+      and to != Casts.piki_presses
+      and to != Casts.piki_is_pulled
+}
+/// `PikiFSM::transit`.
+export positional fn change(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, to: u32) {
+  if keeps_drowning(c, i, to) { return }
+  stop(&c, i)
+  c.pikis[i].state = to
+  let b = Casts.body_of(i)
+  c.bodies[b].is_alive = not is_lost(c, i)
+  match to {
+    Casts.piki_walks { start_motion(&c, i, Casts.wait, none) }
+    Casts.piki_looks {
+      c.pikis[i].time = part3.times(Casts.chance(&c))
+      c.pikis[i].look_step = 0
+      Casts.sound(&c, b, Casts.s_called)
+    }
+    Casts.piki_goes {
+      start_motion(&c, i, Casts.run2, none)
+      c.bodies[b].gives_way = false
+    }
+    Casts.piki_hangs {
+      start_motion(&c, i, Casts.hang, .hang)
+      Casts.sound(&c, b, Casts.s_hangs)
+      if c.pikis[i].captain != none { Casts.sound(&c, b, Casts.s_waits_in_hand) }
+      c.bodies[b].w.velocity = no_one()
+      aim(&c, i, no_one())
+      c.bodies[b].is_solid = false
+    }
+    Casts.piki_is_pulled {
+      Casts.sound(&c, b, Casts.s_hangs)
+      start_motion(&c, i, Casts.hang, .hang)
+      c.bodies[b].w.velocity = no_one()
+      aim(&c, i, no_one())
+      c.bodies[b].is_solid = false
+    }
+    Casts.piki_flies {
+      start_motion(&c, i, Casts.roll, none)
+      Casts.sound(&c, b, Casts.s_flies)
+      c.pikis[i].glides = false
+      c.pikis[i].ticks = 0
+      c.bodies[b].w.is_thrown = true
+      Casts.set_eager(&c, b, true)
+    }
+    Casts.piki_drops {
+      c.bodies[b].w.velocity = no_one()
+      c.pikis[i].step = 0
+      c.pikis[i].time = Gekkos.of("0.25")
+      Casts.set_eager(&c, b, true)
+    }
+    Casts.piki_falls {
+      start_motion(&c, i, Casts.hang, none)
+      let drag = Gekkos.less_fused(ten, Gekkos.half, Casts.chance(&c))
+      c.pikis[i].drag_along = fifth.times(drag)
+      c.pikis[i].drag_down = drag.times(Gekkos.of("0.25"))
+      c.bodies[b].gives_way = false
+    }
+    Casts.piki_is_eaten {
+      start_motion(&c, i, Casts.esa, none)
+      let who: u16 in 0..Casts.bodies_most? = c.bodies[b].stuck_to
+      let mouth: u32 in 0..Casts.mouths_most = u32(c.bodies[b].slot) else 0
+      if c.pikis[i].act != Casts.none_such { drop(&c, i) }
+      if let w = who { let _ = hang_on(&c, i, w, mouth, true) }
+    }
+    Casts.piki_drinks {
+      start_motion(&c, i, Casts.mizunomi, .itself)
+      c.pikis[i].step = 0
+      c.pikis[i].has_drunk = false
+      c.pikis[i].ticks = 0
+      let off = Points.minus(c.bodies[Casts.honey_body(c.pikis[i].drop)].w.at, at_of(c, i))
+      if not off.z.same(Gekkos.zero) { c.bodies[b].w.facing = Bearings.rounded(Bearings.angle(off.x, off.z)) }
+    }
+    Casts.piki_grows {
+      c.pikis[i].cheer = if Casts.chance(&c).above(Gekkos.half) then Casts.growup1 else Casts.growup2
+      start_motion(&c, i, c.pikis[i].cheer, .itself)
+    }
+    Casts.piki_heats {
+      c.pikis[i].time = part3.times(Casts.chance(&c))
+      c.pikis[i].step = 0
+      c.pikis[i].calls_back = none
+      aim(&c, i, no_one())
+    }
+    Casts.piki_is_thrown_down {
+      start_motion(&c, i, Casts.fall, none)
+      let_loose(&c, i)
+    }
+    Casts.piki_trips {
+      start_motion(&c, i, if Casts.chance(&c).less(seldom) then Casts.korobu2 else Casts.korobu, .itself)
+      c.pikis[i].trips_left = Gekkos.fused(four, Casts.chance(&c), three).cut()
+    }
+    else { }
+  }
+}
+// `PikiAbsorbState::exec`.
+positional fn go_drinking(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  c.bodies[b].w.velocity.x = Gekkos.zero
+  c.bodies[b].w.velocity.z = Gekkos.zero
+  aim(&c, i, no_one())
+  let h = c.pikis[i].drop
+  if c.pikis[i].step == 1 and not c.pikis[i].has_drunk and c.bodies[Casts.honey_body(h)].is_alive {
+    Honeys.drink(&c, h)
+    c.pikis[i].has_drunk = true
+  }
+  if not c.pikis[i].has_drunk {
+    wrap(c.pikis[i].ticks += 1)
+    if c.pikis[i].ticks > 180 { c.pikis[i].has_drunk = true }
+  }
+  if not is_moving(c, i, Casts.mizunomi) {
+    change(&c, i, if c.pikis[i].has_drunk then Casts.piki_grows else Casts.piki_walks)
+  }
+}
+positional fn end_heating(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if let n = c.pikis[i].calls_back {
+    c.pikis[i].captain = n
+    join(&c, i, n, false)
+  }
+  change(&c, i, Casts.piki_walks)
+}
+// `onKeyEvent` of these.
+positional fn answer_drinking(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, kind: u32) {
+  let h = c.pikis[i].drop
+  match c.pikis[i].state {
+    Casts.piki_drinks {
+      if kind == Poses.begins_again {
+        c.pikis[i].step = 1
+      } else if kind == Poses.goes_back {
+        if c.bodies[Casts.honey_body(h)].is_alive and not c.pikis[i].has_drunk and Honeys.is_drunk(c, h) { return }
+        c.pikis[i].step = 2
+        let_end(&c, i)
+      } else if kind == Poses.ended {
+        change(&c, i, if c.pikis[i].has_drunk then Casts.piki_grows else Casts.piki_walks)
+      }
+    }
+    Casts.piki_grows {
+      if kind == Poses.ended {
+        change(&c, i, Casts.piki_walks)
+      } else if kind == 2 and c.members[i].leaf != flower {
+        c.members[i].leaf = flower
+        if c.pikis[i].act != Casts.in_squad { return }
+        let n = c.pikis[i].captain else c.holder
+        c.pikis[i].captain = n
+        Squads.grow(&c.captains[n].squad, c.members, u8(i))
+      }
+    }
+    Casts.piki_heats {
+      if kind == 2 {
+        if not c.members[i].is_hot {
+          c.members[i].is_hot = true
+          stay_hot(&c, i)
+        }
+      } else if kind == Poses.ended {
+        end_heating(&c, i)
+      }
+    }
+    else { }
+  }
+}
+positional fn exec(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  match c.pikis[i].state {
+    Casts.piki_walks { think(&c, i) }
+    Casts.piki_looks { look_up(&c, i) }
+    Casts.piki_goes { go_to_hand(&c, i) }
+    Casts.piki_hangs {
+      if let n = c.pikis[i].captain { if c.captains[n].state != Casts.holds { change(&c, i, Casts.piki_walks) } }
+    }
+    Casts.piki_is_pulled {
+      let by = c.pikis[i].saver
+      if c.pikis[by].act != Casts.saves or c.pikis[by].state != Casts.piki_walks { change(&c, i, Casts.piki_walks) }
+    }
+    Casts.piki_flies { fly(&c, i) }
+    Casts.piki_drops { come_down(&c, i) }
+    Casts.piki_is_thrown_down { if c.bodies[b].w.stands { hit_ground(&c, i, c.bodies[b].w.floor) } }
+    Casts.piki_falls {
+      // `applyAirDrag`.
+      let v = c.bodies[b].w.velocity
+      let along = c.world.time.times(c.pikis[i].drag_along)
+      c.bodies[b].w.velocity = Points.Point(
+        x = Gekkos.less_fused(v.x, v.x, along),
+        y = Gekkos.less_fused(v.y, c.pikis[i].drag_down, c.world.time.times(v.y)),
+        z = Gekkos.less_fused(v.z, v.z, along),
+      )
+    }
+    Casts.piki_tumbles { tumble(&c, i) }
+    Casts.piki_lies { lie(&c, i) }
+    Casts.piki_panics { panic(&c, i) }
+    Casts.piki_dies { aim(&c, i, no_one()) }
+    Casts.piki_drowns { drown(&c, i) }
+    Casts.piki_shocks {
+      aim(&c, i, no_one())
+      c.bodies[b].w.velocity = no_one()
+      c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+      if c.pikis[i].time.at_most(Gekkos.zero) { die(&c, i) }
+    }
+    Casts.piki_presses {
+      lie_flat(&c, i)
+      c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+      if c.pikis[i].time.at_most(Gekkos.zero) { die(&c, i) }
+      c.bodies[b].w.velocity = no_one()
+      aim(&c, i, no_one())
+    }
+    Casts.piki_is_eaten {
+      if c.bodies[b].stuck_to == none or not c.bodies[b].in_mouth { change(&c, i, Casts.piki_walks) }
+    }
+    Casts.piki_is_sucked { go_inside(&c, i) }
+    Casts.piki_cheers {
+      aim(&c, i, no_one())
+      if not is_moving(c, i, c.pikis[i].cheer) { change(&c, i, Casts.piki_walks) }
+    }
+    Casts.piki_is_plucked {
+      if not is_moving(c, i, c.pikis[i].pluck_act) { c.pikis[i].is_out_of_ground = true }
+      if not c.pikis[i].is_out_of_ground { return }
+      let at = c.bodies[b].balls.at[0]
+      change(&c, i, Casts.piki_walks)
+      put(&c, i, Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z))
+      if let n = c.pikis[i].captain { join(&c, i, n, false) }
+    }
+    Casts.piki_gets_out {
+      if c.pikis[i].step == 1 {
+        if not is_moving(c, i, Casts.kaifuku2) { c.pikis[i].step = 2 }
+      } else {
+        if let n = c.pikis[i].captain { join(&c, i, n, true) } else { set_free(&c, i, none, Gekkos.zero) }
+        change(&c, i, Casts.piki_walks)
+      }
+    }
+    Casts.piki_drinks { go_drinking(&c, i) }
+    Casts.piki_grows {
+      aim(&c, i, no_one())
+      if not is_moving(c, i, c.pikis[i].cheer) { change(&c, i, Casts.piki_walks) }
+    }
+    Casts.piki_heats {
+      if c.pikis[i].step == 0 {
+        c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+        if c.pikis[i].time.at_most(Gekkos.zero) {
+          c.pikis[i].step = 1
+          let _ = Casts.chance(&c)
+          start_motion(&c, i, Casts.growup1, .itself)
+        }
+      } else if not is_moving(c, i, Casts.growup1) {
+        end_heating(&c, i)
+      }
+    }
+    Casts.piki_trips {
+      if not is_moving(c, i, Casts.korobu) and not is_moving(c, i, Casts.korobu2) { change(&c, i, Casts.piki_walks) }
+      aim(&c, i, Points.times(c.bodies[b].w.target, Gekkos.of("0.955")))
+    }
+    else { }
+  }
+}
+// `PikiLookAtState::exec`.
+positional fn look_up(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  aim(&c, i, no_one())
+  if c.pikis[i].look_step == 0 {
+    c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+    if c.pikis[i].time.less(Gekkos.zero) {
+      c.pikis[i].time = Gekkos.zero
+      start_motion(&c, i, Casts.kizuku, .look)
+      c.pikis[i].look_step = 1
+    }
+  } else if c.pikis[i].look_step == 1 {
+    if not is_moving(c, i, Casts.kizuku) { c.pikis[i].look_step = 2 }
+  } else {
+    if let n = c.pikis[i].captain { join(&c, i, n, true) }
+    change(&c, i, Casts.piki_walks)
+  }
+}
+positional fn go_to_hand(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let n = c.pikis[i].captain else {
+    change(&c, i, Casts.piki_walks)
+    return
+  }
+  let off = Points.minus(Casts.ball_named(c, u16(n), hand), at_of(c, i))
+  let quick = if Points.length_of(off).above(two.times(c.navi_set[Settings.navi_grab_piki_range])) then two
+      else Gekkos.one
+  let speed = quick.times(c.piki_set[Settings.piki_run_speed]).plus(Points.length_of(c.bodies[n].w.velocity))
+  aim(&c, i, Points.times(Points.way_of(off), speed))
+  if c.captains[n].state != Casts.holds { change(&c, i, Casts.piki_walks) }
+}
+/// The ball at a captain's right hand.
+export const hand: u32 = 0x72686E64
+const part8: Gekkos.Single = Gekkos.of("0.8")
+const glide_long: Gekkos.Single = Gekkos.of("0.15")
+// `PikiFlyingState::exec`. With a flower it glides down.
+positional fn fly(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  c.pikis[i].ticks = min(c.pikis[i].ticks + 1, 1000)
+  if c.pikis[i].ticks >= 240 {
+    land(&c, i)
+    return
+  }
+  let falls = c.bodies[b].w.velocity.y.at_most(Gekkos.zero)
+  if c.members[i].color == purple and falls {
+    change(&c, i, Casts.piki_drops)
+    return
+  }
+  let quick = c.world.gravity.times(part8)
+  let slow = c.world.gravity.times(c.piki_set[Settings.piki_flower_piki_gravity])
+  let less = quick.minus(slow)
+  if not c.pikis[i].glides and c.members[i].leaf == flower and falls {
+    c.pikis[i].glides = true
+    start_motion(&c, i, Casts.hang, none)
+    let first = Gekkos.fused_less(quick, glide_long, Gekkos.of("0.075").times(less))
+    let fall = Gekkos.less_fused(first, slow, glide_long)
+    let high = c.navi_set[if c.members[i].color == yellow then Settings.navi_throw_height_yellow
+        else Settings.navi_throw_height_max]
+    let root = Points.rough_root(Gekkos.fused(fall, fall, high.times(two).times(slow)))
+    let long = fall.negated().plus(root)
+    let by = c.navi_set[Settings.navi_landing_time].times(Gekkos.half).over(long.over(slow))
+    c.bodies[b].w.velocity.x = c.bodies[b].w.velocity.x.times(by)
+    c.bodies[b].w.velocity.z = c.bodies[b].w.velocity.z.times(by)
+    c.bodies[b].w.velocity.y = Gekkos.zero
+    aim(&c, i, c.bodies[b].w.velocity)
+    c.pikis[i].glide_time = Gekkos.zero
+  } else if c.pikis[i].glides {
+    c.bodies[b].w.facing = Bearings.rounded(c.bodies[b].w.facing.plus(Bearings.half_turn.times(c.world.time).over(Gekkos.of("0.42"))))
+    c.pikis[i].glide_time = c.pikis[i].glide_time.plus(c.world.time)
+    let shaky = Casts.chance(&c).minus(Gekkos.half).times(Gekkos.of("0.01"))
+    let time = c.pikis[i].glide_time
+    let fall = if time.less(glide_long) then Gekkos.less_fused(quick, time, less.over(glide_long)) else slow
+    let lift = Gekkos.one.plus(shaky).times(c.world.gravity.minus(fall))
+    c.bodies[b].w.velocity.y = Gekkos.fused(lift, c.world.time, c.bodies[b].w.velocity.y)
+  }
+}
+// `PikiHipDropState::exec`: a purple one stops in the air, and comes down on whoever is below.
+positional fn come_down(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  if c.pikis[i].step == 1 {
+    c.bodies[b].w.facing = Bearings.rounded(c.bodies[b].w.facing.plus(c.world.time.times(Bearings.half_turn).over(fifth)))
+    return
+  }
+  if c.pikis[i].step == 0 { c.bodies[b].w.velocity.y = Gekkos.zero } else { aim(&c, i, no_one()) }
+  c.pikis[i].time = c.pikis[i].time.minus(c.world.time)
+  if not c.pikis[i].time.at_most(Gekkos.zero) { return }
+  if c.pikis[i].step != 0 {
+    change(&c, i, Casts.piki_walks)
+    begin_work(&c, i)
+    return
+  }
+  c.bodies[b].w.velocity.y = c.world.gravity.negated().times(Gekkos.half)
+  let at = at_of(c, i)
+  let s = stack(Pyramids.Search(at = at, radius = Gekkos.of("50")))
+  var least = Gekkos.of("12800")
+  var found: u16 in 0..Casts.bodies_most? = none
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    if not Casts.is_near(&c, s, who) or not Casts.is_prey(c, who) { continue }
+    let far = Points.distance(Casts.place_of(c, who), at)
+    if far.less(least) {
+      least = far
+      found = who
+    }
+  }
+  if let who = found {
+    let off = Points.minus(c.bodies[who].w.at, at)
+    let far = Points.rough_root(Gekkos.fused(off.x, off.x, off.z.times(off.z)))
+    if far.above(Gekkos.zero) {
+      let by = Gekkos.of("120").times(Gekkos.one.over(far))
+      c.bodies[b].w.velocity.x = off.x.times(by)
+      c.bodies[b].w.velocity.z = off.z.times(by)
+    }
+  }
+  c.pikis[i].step = 1
+  start_motion(&c, i, Casts.fall, none)
+}
+// `invokeAI`, and free where there is nothing to do.
+positional fn begin_work(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  // The original says it twice.
+  if seek(&c, i, false) { return }
+  set_free(&c, i, none, Gekkos.zero)
+  set_free(&c, i, none, Gekkos.zero)
+}
+/// A throw ends on the ground.
+export positional fn land(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  change(&c, i, Casts.piki_walks)
+  begin_work(&c, i)
+}
+/// `InteractFue::actPiki`: a captain calls. With [takes_over] it leaves the squad of the other one for it.
+export positional fn hear(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  n: u32 in 0..Casts.captains,
+  takes_over: bool,
+) -> bool {
+  let state = c.pikis[i].state
+  if not c.bodies[Casts.body_of(i)].is_alive { return false }
+  if c.pikis[i].act == Casts.goes_after {
+    if state != Casts.piki_panics { return false }
+    drop(&c, i)
+    c.pikis[i].captain = n
+    change(&c, i, Casts.piki_looks)
+    return true
+  }
+  if state == Casts.piki_trips {
+    c.pikis[i].trips_left = 0
+  } else if state == Casts.piki_tumbles {
+    c.pikis[i].was_called = true
+    c.pikis[i].captain = n
+  } else if state == Casts.piki_drowns {
+    c.pikis[i].caller = n
+  } else if state == Casts.piki_lies {
+    c.pikis[i].fall_marks = c.pikis[i].fall_marks | is_called_back
+    c.pikis[i].time = Gekkos.zero
+    c.pikis[i].captain = n
+  } else if state == Casts.piki_panics {
+    if c.pikis[i].panic == .gas { c.pikis[i].gas_guard = 90 }
+    change(&c, i, Casts.piki_walks)
+    return false
+  }
+  if state == Casts.piki_heats { c.pikis[i].calls_back = n }
+  if state != Casts.piki_walks and state != Casts.piki_goes and state != Casts.piki_cheers { return false }
+  if c.pikis[i].act == Casts.in_squad and state != Casts.piki_cheers and not (takes_over and c.pikis[i].captain != n) {
+    return false
+  }
+  drop(&c, i)
+  c.pikis[i].captain = n
+  change(&c, i, Casts.piki_looks)
+  return true
+}
+
+// `onKeyEvent` of whoever listens.
+positional fn answer(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, ears: Casts.Ears, e: Poses.Event) {
+  if ears == .itself {
+    // Whatever that movement comes upon.
+    if c.pikis[i].state == Casts.piki_dies {
+      die(&c, i)
+      return
+    }
+    if c.pikis[i].state == Casts.piki_panics {
+      c.pikis[i].panic_step = 2
+      start_motion(&c, i, Casts.walk, none)
+      return
+    }
+  }
+  match ears {
+    look { if e.kind == Poses.ended { c.pikis[i].look_step = 2 } }
+    hang { }
+    save { c.pikis[i].save_marks = c.pikis[i].save_marks | (if e.kind == 2 then 1 else 2) }
+    play { if e.kind == Poses.ended { c.pikis[i].play_ends = c.pikis[i].play_ends | has_played } }
+    rest {
+      if e.kind != Poses.ended or c.pikis[i].rest_marks & gets_up == 0 { return }
+      if c.pikis[i].rest_step == sits {
+        c.pikis[i].rest_marks = (c.pikis[i].rest_marks & ~gets_up) | is_up
+        c.pikis[i].rest_step = 0
+      } else if c.pikis[i].rest_step == sleeps {
+        c.pikis[i].rest_marks = c.pikis[i].rest_marks & ~gets_up
+        wake_up(&c, i)
+      }
+    }
+    haul {
+      // Also when it has let go in between, as the movement goes on and so does who listens to it.
+      if e.kind == 2 {
+        if is_moving(c, i, Casts.pickloop) { c.pikis[i].has_lifted = true }
+      } else if c.pikis[i].haul != .lifts {
+        return
+      } else if e.kind == Poses.goes_back {
+        let l = &c.hauls[c.pikis[i].load].load
+        if Loads.strength(l) >= l.least { return }
+        wrap(c.pikis[i].lifts_left -= 1)
+        if c.pikis[i].lifts_left < 0 { let_end(&c, i) }
+      } else if e.kind == Poses.ended {
+        begin_to_lift(&c, i)
+      }
+    }
+    strike {
+      if e.kind == 2 {
+        c.pikis[i].is_ready = true
+      } else if e.kind == 3 {
+        c.pikis[i].is_ready = false
+        c.pikis[i].has_struck = false
+      } else if e.kind == Poses.ended {
+        c.pikis[i].strike_ends = true
+      } else if e.kind == 100 and c.pikis[i].has_hit and c.pikis[i].hits_gate {
+        Gates.chip(&c, c.pikis[i].gate)
+      }
+    }
+    itself {
+      if c.pikis[i].state == Casts.piki_drinks
+          or c.pikis[i].state == Casts.piki_grows
+          or c.pikis[i].state == Casts.piki_heats {
+        answer_drinking(&c, i, e.kind)
+        return
+      }
+      if c.pikis[i].state == Casts.piki_is_plucked {
+        if e.kind == 2 {
+          c.bodies[Casts.body_of(i)].is_pulled = true
+        } else if e.kind == Poses.ended {
+          c.pikis[i].is_out_of_ground = true
+        }
+        return
+      }
+      if c.pikis[i].state == Casts.piki_gets_out {
+        if e.kind == Poses.ended { c.pikis[i].step = 2 }
+        return
+      }
+      if c.pikis[i].state == Casts.piki_drowns {
+        if e.kind == 2 and c.pikis[i].step == 0 { c.pikis[i].is_up = true }
+        if e.kind == Poses.goes_back and c.pikis[i].step == 1 {
+          wrap(c.pikis[i].trips_left -= 1)
+          if c.pikis[i].trips_left == 0 { sink(&c, i) }
+        }
+      }
+      if e.kind == Poses.ended {
+        match c.pikis[i].state {
+          Casts.piki_tumbles {
+            if c.pikis[i].step == 0 {
+              c.pikis[i].step = 1
+              start_motion(&c, i, Casts.jkoke, none)
+            }
+          }
+          Casts.piki_lies {
+            if c.pikis[i].step == 0 {
+              c.pikis[i].step = 1
+            } else if c.pikis[i].step == 2 {
+              change(&c, i, Casts.piki_walks)
+            }
+          }
+          Casts.piki_cheers { change(&c, i, Casts.piki_walks) }
+          Casts.piki_drowns { if c.pikis[i].step == 2 { die(&c, i) } }
+          else { }
+        }
+      }
+      if c.pikis[i].state != Casts.piki_trips { return }
+      let b = Casts.body_of(i)
+      if e.kind == 2 {
+        c.bodies[b].w.velocity = no_one()
+        aim(&c, i, no_one())
+      } else if e.kind == Poses.goes_back {
+        wrap(c.pikis[i].trips_left -= 1)
+        if c.pikis[i].trips_left <= 0 { let_end(&c, i) }
+      } else if e.kind == Poses.ended {
+        change(&c, i, Casts.piki_walks)
+      }
+    }
+  }
+}
+
+// ---- The tick
+
+const part111: Gekkos.Single = Gekkos.of("0.009")
+// `updateArrayAt`.
+positional fn act(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  c.bodies[b].faced = c.bodies[b].w.facing
+  if c.pikis[i].gas_guard > 0 { c.pikis[i].gas_guard -= 1 }
+  turn_head(&c, i)
+  look_about(&c, i)
+  exec(&c, i)
+  if not c.pikis[i].is_there { return }
+  go_under(&c, i)
+  Casts.enter(&c, b, at_of(c, i), c.bodies[b].w.radius)
+  Casts.look_at(&c, b, at_of(c, i), n15, part100, part111)
+  let even = c.bodies[b].speed.times(c.world.time)
+  let by = if c.members[i].is_hot then even.times(two) else even
+  Poses.run(&c.bodies[b].own, by)
+  for _ in 0..64 {
+    let e = Poses.next_event(&c.bodies[b].own, &c.poses) else { break }
+    answer(&c, i, c.pikis[i].ears, e)
+    if not c.pikis[i].is_there {
+      leave_mark(&c, b)
+      return
+    }
+  }
+  Poses.run(&c.bodies[b].legs, by)
+  for _ in 0..64 {
+    let e = Poses.next_event(&c.bodies[b].legs, &c.poses) else { break }
+    answer(&c, i, .itself, e)
+    if not c.pikis[i].is_there {
+      leave_mark(&c, b)
+      return
+    }
+  }
+  c.leads[c.bodies[b].rig] = if c.bodies[b].sight & (Casts.is_middling | Casts.is_far) != 0 then Poses.Leads()
+      else Poses.Leads(first = Poses.lead_of(c.bodies[b].legs), second = Poses.lead_of(c.bodies[b].own))
+  let w = &c.bodies[b].w
+  w.before = w.at
+  if w.stands {
+    if not w.is_thrown or w.floor == Terrains.no_face { Walkers.speed_up(&w, c.world) }
+    if w.turns { Walkers.turn(&w, c.world) }
+  }
+  let was_dry = c.bodies[b].water == none
+  if Casts.feel_water(&c, b, c.bodies[b].w.center, c.bodies[b].w.radius) and c.pikis[i].state == Casts.piki_drowns {
+    c.pikis[i].is_out = true
+  }
+  // `inWaterCallback`.
+  if was_dry { go_under(&c, i) }
+  Walkers.pull_down(&w, c.world)
+  Casts.stand(&c, b)
+  pose(&c, i)
+  // `updateDope`.
+  if c.members[i].is_hot and c.pikis[i].hot_time.above(Gekkos.zero) {
+    c.pikis[i].hot_time = c.pikis[i].hot_time.minus(c.world.time)
+    if c.pikis[i].hot_time.at_most(Gekkos.zero) {
+      c.members[i].is_hot = false
+      c.pikis[i].hot_time = Gekkos.zero
+    }
+  }
+}
+/// `InteractDope` of a hot spray.
+export positional fn heat(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.members[i].is_hot {
+    stay_hot(&c, i)
+  } else if c.pikis[i].state == Casts.piki_walks {
+    change(&c, i, Casts.piki_heats)
+  }
+}
+/// `extendDopeTime`, which a bitter cloud does too.
+export positional fn stay_hot(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.members[i].is_hot { c.pikis[i].hot_time = c.piki_set[Settings.piki_dope_max_duration] }
+}
+// `sNeckCallback` turns the head.
+positional fn pose(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let neck = stack(Poses.Neck)
+  neck.is_there = true
+  neck.joint = c.piki_necks[c.members[i].color]
+  let up = c.pikis[i].neck_up.negated()
+  let sin_up = Bearings.sine(up)
+  let cos_up = Bearings.cosine(up)
+  let sin = Bearings.sine(c.pikis[i].neck_side)
+  let cos = Bearings.cosine(c.pikis[i].neck_side)
+  neck.frame.rows[0] = [cos_up, cos.times(sin_up), sin.times(sin_up), Gekkos.zero]
+  neck.frame.rows[1] = [sin_up.negated(), cos.times(cos_up), sin.times(cos_up), Gekkos.zero]
+  neck.frame.rows[2] = [Gekkos.zero, sin.negated(), cos, Gekkos.zero]
+  Casts.pose(&c, Casts.body_of(i), neck)
+}
+/// `PikiMgr::doAnimation`.
+export positional fn begin_turns(c: &Casts.Cast) { c.piki_turn = (c.piki_turn + 1) % 10 }
+/// What each does in it. Whoever asks for this looks after each what it has broken.
+export positional fn take_turn(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) { if c.pikis[i].is_there { act(&c, i) } }
+/// `Piki::onKill`.
+export positional fn die(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let_loose(&c, i)
+  Casts.take_away(&c, Casts.body_of(i))
+  c.members[i].is_hot = false
+  c.pikis[i].hot_time = Gekkos.zero
+  drop(&c, i)
+  if let t: u32 in 0..10 = u32(c.pikis[i].turn) { c.piki_turns[t] = wrap(c.piki_turns[t] - 1) }
+  c.pikis[i].turn = -1
+  c.pikis[i].is_there = false
+  c.pikis[i].captain = none
+}
+// ---- To come
+
+/// `setPosition`: it is there at once, with all its joints.
+export positional fn put(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, at: Points.Point) {
+  let b = Casts.body_of(i)
+  c.bodies[b].w.at = at
+  c.bodies[b].w.center = at
+  Casts.stand(&c, b)
+  pose(&c, i)
+}
+// Who dies of its own movement still has its place noted in that tick, for whoever is born into it.
+positional fn leave_mark(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most) { c.bodies[b].w.before = c.bodies[b].w.at }
+positional fn size_of_color(color: u32) -> Gekkos.Single {
+  return if color == purple then Gekkos.of("1.2") else if color == white then part8 else Gekkos.one
+}
+// `PikiMgr::birth` and `Piki::init`: one more, who is free and stands nowhere yet.
+positional fn begin_one(c: &Casts.Cast) -> u32 in 0..Casts.pikis_most? {
+  let free = first(for i in 0..Casts.pikis_most where not c.pikis[i].is_there { i }) else { return none }
+  let i: u32 in 0..Casts.pikis_most = free
+  let b = Casts.body_of(i)
+  // What nobody sets anew is as the one before in this place has left it.
+  let sight = c.bodies[b].sight
+  let wants = c.bodies[b].wants
+  let before = c.bodies[b].w.before
+  let wanted = c.bodies[b].wanted
+  let side = c.pikis[i].neck_side
+  let up = c.pikis[i].neck_up
+  let wall_time = c.pikis[i].order.wall_time
+  let lost = c.pikis[i].order.lost
+  Casts.bring(&c, b, .piki)
+  c.bodies[b].sight = sight
+  c.bodies[b].wants = wants
+  c.bodies[b].w.before = before
+  c.bodies[b].wanted = wanted
+  c.bodies[b].w.radius = four
+  c.bodies[b].w.reach = four
+  c.bodies[b].tree = c.piki_tree
+  c.bodies[b].rig = c.piki_rigs[0]
+  c.bodies[b].own.first = c.piki_moves
+  c.bodies[b].legs.first = c.piki_moves
+  c.pikis[i] = Casts.Piki(is_there = true, neck_side = side, neck_up = up)
+  c.pikis[i].order.wall_time = wall_time
+  c.pikis[i].order.lost = lost
+  c.members[i] = Squads.Member()
+  start_motion(&c, i, Casts.wait, none)
+  set_free(&c, i, none, Gekkos.zero)
+  return i
+}
+// `changeShape` and `changeHappa`.
+positional fn dress(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  color: u32 in 0..Squads.colors,
+  leaf: u32 in 0..Squads.leaves,
+) {
+  let b = Casts.body_of(i)
+  c.members[i].color = color
+  c.members[i].leaf = leaf
+  c.bodies[b].rig = c.piki_rigs[color]
+  c.leads[c.bodies[b].rig] = Poses.Leads()
+  c.bodies[b].w.radius = if color == bulbmin then seven else four
+  c.bodies[b].scale = size_of_color(color)
+}
+/// `createFallPikmins`: one more falls into the cave, near [origin].
+export positional fn drop_in(
+  c: &Casts.Cast,
+  origin: Points.Point,
+  color: u32 in 0..Squads.colors,
+  leaf: u32 in 0..Squads.leaves,
+) {
+  let far = Gekkos.fused(n40, Casts.chance(&c), n15)
+  let angle = Bearings.turn.times(Casts.chance(&c))
+  let high = Gekkos.of("770").plus(Gekkos.fused(Gekkos.of("120"), Casts.chance(&c), Gekkos.of("850")))
+  let off = Points.Point(x = far.times(Bearings.sine(angle)), y = high, z = far.times(Bearings.cosine(angle)))
+  let i: u32 in 0..Casts.pikis_most = begin_one(&c) else {
+    c.is_whole = false
+    return
+  }
+  let b = Casts.body_of(i)
+  change(&c, i, Casts.piki_falls)
+  take_place(&c, i)
+  put(&c, i, Points.plus(off, origin))
+  c.bodies[b].w.facing = Casts.chance(&c).times(Bearings.turn)
+  dress(&c, i, color, leaf)
+  c.bodies[b].w.velocity = Points.Point(
+    x = Gekkos.zero,
+    y = Gekkos.fused(Casts.chance(&c), Gekkos.of("150"), Gekkos.of("2700")).negated(),
+    z = Gekkos.zero,
+  )
+}
+
+// ---- Into the Onyons and the ship, and out of them: `aiEnter.cpp`
+
+// `ActClimb::exec`: along the leg, up or down, as the ground lets it.
+positional fn go_along_leg(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  c.bodies[b].w.velocity = c.pikis[i].entry.way
+  let m = stack(Terrains.Move)
+  let h = stack(Boards.Hits)
+  let _ = Casts.step_over_ground(&c, b, &m)
+  Casts.stand_on_ground(&c, b, m)
+  let _ = Casts.step_over_boards(&c, b, &m, &h)
+  Casts.stand_on_board(&c, b, h)
+  Casts.arrive(&c, b, m)
+  // Until all have gone on, others take it to be where the ball is that it went with.
+  c.bodies[b].w.center = m.at
+}
+positional fn grip_leg(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, goes_up: bool) {
+  let n = Homes.body_of(c.pikis[i].entry.home)
+  let top = Homes.leg_of(c, c.pikis[i].entry.home, c.pikis[i].entry.leg, false)
+  let foot = Homes.leg_of(c, c.pikis[i].entry.home, c.pikis[i].entry.leg, true)
+  let _ = hang_on(&c, i, n, top, false)
+  start_motion(&c, i, Casts.hnoboru, none)
+  let axis = Points.way_of(Points.minus(c.bodies[n].balls.at[foot], c.bodies[n].balls.at[top]))
+  let way = Points.times(
+    Points.Point(x = axis.x.negated(), y = axis.y.negated(), z = axis.z.negated()),
+    if goes_up then Gekkos.of("50") else n100,
+  )
+  c.pikis[i].entry.way = if goes_up then way else Points.times(way, Gekkos.one.negated())
+}
+/// `ActEnter::init`.
+export positional fn send_in(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, h: u32 in 0..Casts.homes_most) {
+  drop(&c, i)
+  c.pikis[i].act = Casts.goes_in
+  start_motion(&c, i, Casts.walk, none)
+  aim(&c, i, no_one())
+  c.pikis[i].entry = Casts.Entry(home = h)
+  if c.homes[h].what == Homes.ship {
+    let from = Homes.before_hatch(c, h)
+    let far = Gekkos.of("34").times(Casts.chance(&c))
+    let angle = Bearings.turn.times(Casts.chance(&c))
+    c.pikis[i].entry.to = Points.plus(
+      from,
+      Points.Point(x = Bearings.sine(angle).times(far), y = Gekkos.zero, z = Bearings.cosine(angle).times(far)),
+    )
+    c.pikis[i].entry.step = .nears_hatch
+  } else {
+    c.pikis[i].entry.leg = min(Floorplans.pick_one(&c.dice, 3), 2)
+    c.pikis[i].entry.to = c.bodies[Homes.body_of(h)].balls.at[Homes.leg_of(c, h, c.pikis[i].entry.leg, true)]
+  }
+  start_motion(&c, i, Casts.walk, none)
+}
+// `ActGotoPos::exec`.
+positional fn is_there_yet(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  to: Points.Point,
+  near: Gekkos.Single,
+) -> bool {
+  let off = Points.minus(to, at_of(c, i))
+  if Points.length_of(off).at_most(near) { return true }
+  walk_to(&c, i, Points.way_of(off), Gekkos.one)
+  return false
+}
+const quarter: Gekkos.Single = Gekkos.of("0.25")
+positional fn shrink(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let b = Casts.body_of(i)
+  let part = c.bodies[b].hold.y
+  if part.less(quarter) { c.bodies[b].scale = size_of_color(c.members[i].color).times(part.over(quarter)) }
+}
+positional fn go_in(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let b = Casts.body_of(i)
+  let h = c.pikis[i].entry.home
+  match c.pikis[i].entry.step {
+    nears_foot {
+      if is_there_yet(
+        &c,
+        i,
+        c.bodies[Homes.body_of(h)].balls.at[Homes.leg_of(c, h, c.pikis[i].entry.leg, true)],
+        Gekkos.of("10"),
+      ) {
+        grip_leg(&c, i, true)
+        c.pikis[i].entry.step = .climbs
+      }
+    }
+    climbs {
+      go_along_leg(&c, i)
+      shrink(&c, i)
+      if c.bodies[b].hold.y.less(Gekkos.zero) {
+        let_loose(&c, i)
+        return go_home(&c, i)
+      }
+    }
+    nears_hatch {
+      if is_there_yet(&c, i, c.pikis[i].entry.to, n20) {
+        c.pikis[i].entry.step = .waits
+        c.pikis[i].entry.time = Gekkos.of("1.3")
+        let off = Points.minus(Homes.hatch_in(c, h), at_of(c, i))
+        if not off.z.same(Gekkos.zero) { c.bodies[b].w.facing = Bearings.rounded(Bearings.angle(off.x, off.z)) }
+        c.bodies[b].w.turns = false
+      }
+    }
+    waits {
+      c.pikis[i].entry.time = c.pikis[i].entry.time.minus(c.world.time)
+      aim(&c, i, no_one())
+      if not c.pikis[i].entry.time.at_most(Gekkos.zero) { return .goes_on }
+      // `initSuck`.
+      c.pikis[i].entry.step = .flies_in
+      let at = at_of(c, i)
+      var to = Homes.hatch_in(c, h)
+      to.y = to.y.minus(Gekkos.of("3"))
+      let off = Points.Point(x = to.x.minus(at.x), y = Gekkos.zero, z = to.z.minus(at.z))
+      c.pikis[i].entry.far = Points.length_of(off)
+      c.pikis[i].entry.way = Points.way_of(off)
+      c.pikis[i].entry.high = Gekkos.size_of(to.y.minus(at.y))
+      to.y = at.y
+      c.pikis[i].entry.to = to
+      c.pikis[i].entry.time = c.pikis[i].entry.far.negated()
+      c.pikis[i].entry.size = Gekkos.one
+      start_motion(&c, i, Casts.roll, none)
+    }
+    flies_in {
+      let e = &c.pikis[i].entry
+      let up = Gekkos.fused(e.high.negated().over(e.far.times(e.far)), e.time.times(e.time), e.high)
+      var to = Points.plus(e.to, Points.times(e.way, e.time))
+      to.y = to.y.plus(up)
+      put(&c, i, to)
+      c.bodies[b].scale = e.size
+      e.time = Gekkos.fused(c.world.time, Gekkos.of("110"), e.time)
+      if e.time.at_least(Gekkos.zero) { return go_home(&c, i) }
+      let part = e.time.negated().over(e.far)
+      e.size = Points.rough_root(if part.less(Gekkos.zero) then Gekkos.zero else part)
+      if e.size.less(Gekkos.of("0.05")) { e.size = Gekkos.of("0.05") }
+    }
+  }
+  return .goes_on
+}
+// `enterPiki`.
+positional fn go_home(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  let h = c.pikis[i].entry.home
+  let color = c.members[i].color
+  let leaf = c.members[i].leaf
+  die(&c, i)
+  Homes.house(&c, h, color, leaf)
+  return .done
+}
+positional fn come_out(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) -> End {
+  go_along_leg(&c, i)
+  shrink(&c, i)
+  return if c.bodies[Casts.body_of(i)].hold.y.at_least(Gekkos.one) then .done else .goes_on
+}
+/// The end of `Onyon::makeTrMatrix`: one of those who shall come out does, every now and then.
+export positional fn let_out(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  if c.is_filming or not c.homes[h].leaves { return }
+  if c.homes[h].leave_time.above(Gekkos.zero) {
+    c.homes[h].leave_time = c.homes[h].leave_time.minus(c.world.time)
+    return
+  }
+  if not let_one_out(&c, h) {
+    c.homes[h].leaving = 0
+    c.homes[h].leaves = false
+    return
+  }
+  wrap(c.homes[h].leaving -= 1)
+  if c.homes[h].leaving <= 0 { c.homes[h].leaves = false }
+  c.homes[h].leave_time = Gekkos.fused(Casts.chance(&c), Gekkos.of("0.1"), Gekkos.of("0.2")).times(Gekkos.of("0.05"))
+}
+// `exitPiki`.
+positional fn let_one_out(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) -> bool {
+  if not c.is_active { return false }
+  let what = c.homes[h].what
+  let color: u32 in 0..5 = if what != Homes.ship then min(what, 2) else if c.homes[h].white > 0 then 4 else 3
+  if Homes.stored(c, color) <= 0 { return false }
+  let leaf: u32 in 0..3 = if c.stored[color][2] > 0 then 2 else if c.stored[color][1] > 0 then 1 else 0
+  let i: u32 in 0..Casts.pikis_most = begin_one(&c) else {
+    c.homes[h].leaving = 0
+    c.homes[h].white = 0
+    c.homes[h].purple = 0
+    c.homes[h].leaves = false
+    return false
+  }
+  if color == 4 { wrap(c.homes[h].white -= 1) } else if color == 3 { wrap(c.homes[h].purple -= 1) }
+  wrap(c.stored[color][leaf] -= 1)
+  take_place(&c, i)
+  dress(&c, i, color, leaf)
+  let b = Casts.body_of(i)
+  c.bodies[b].gives_way = true
+  if what == Homes.ship {
+    let from = Homes.hatch_out(c, h)
+    let way = Points.way_of(Points.minus(from, c.homes[h].at))
+    let fast = Gekkos.fused(Casts.chance(&c), n30, n100)
+    put(&c, i, from)
+    c.bodies[b].w.velocity = Points.times(way, fast)
+    c.bodies[b].w.facing = c.bodies[Homes.body_of(h)].w.facing
+    find_next(&c, i, true)
+    if Homes.stored(c, 3) + Homes.stored(c, 4) == 0 { c.homes[h].speeds[1] = Gekkos.zero }
+    return true
+  }
+  // `ActExit::init`.
+  drop(&c, i)
+  c.pikis[i].act = Casts.comes_out
+  start_motion(&c, i, Casts.walk, none)
+  aim(&c, i, no_one())
+  c.pikis[i].entry = Casts.Entry(home = h)
+  c.pikis[i].entry.leg = min(Floorplans.pick_one(&c.dice, 3), 2)
+  put(&c, i, c.bodies[Homes.body_of(h)].balls.at[Homes.leg_of(c, h, c.pikis[i].entry.leg, false)])
+  grip_leg(&c, i, false)
+  c.bodies[b].scale = Gekkos.zero
+  return true
+}
+/// When the film of the landing ends, all stand on the ground.
+export positional fn ground_all(c: &Casts.Cast) {
+  for i in 0..Casts.pikis_most {
+    if not c.pikis[i].is_there { continue }
+    let at = at_of(c, i)
+    put(&c, i, Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z))
+  }
+}
+/// The same where they come to rest: the film of a landing in a cave is over.
+export positional fn land_all(c: &Casts.Cast) {
+  for i in 0..Casts.pikis_most {
+    if not c.pikis[i].is_there { continue }
+    let at = at_of(c, i)
+    put(&c, i, Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z))
+    c.bodies[Casts.body_of(i)].w.velocity = no_one()
+    aim(&c, i, no_one())
+  }
+}

@@ -1,0 +1,44 @@
+/// The kinds of plants that grow on cave floors, as the cave files and the folders of the copy name them.
+module Herbals
+import Texts
+
+/// In the order in which the original goes through them, after the Bulborbs.
+export const kinds: u32 = 17
+export const ids: [u32; kinds] = [46, 81, 47, 48, 49, 91, 50, 92, 51, 52, 80, 85, 86, 87, 88, 89, 90]
+export const names: [[u8]; kinds] = [
+  "Tanpopo",
+  "Watage",
+  "Clover",
+  "HikariKinoko",
+  "Ooinu_s",
+  "KareOoinu_s",
+  "Ooinu_l",
+  "KareOoinu_l",
+  "Wakame_s",
+  "Wakame_l",
+  "Tukushi",
+  "DaiodoRed",
+  "DaiodoGreen",
+  "Magaret",
+  "Nekojarashi",
+  "Chiyogami",
+  "Zenmai",
+]
+/// Who looks whether it is in sight takes it for a post there, and else for a ball.
+export const is_post: [bool; kinds] = [
+  false, false, false, true, false, false, false, false, true, true, true, true, true, false, true, true, true
+]
+/// Which kind a creature of a cave file is, if it is a plant.
+export positional fn row_of(id: u32) -> u32 in 0..kinds? {
+  for i in 0..kinds { if ids[i] == id { return i } }
+  return none
+}
+/// Whether a file of the copy belongs to one of these kinds.
+export positional fn is_file_of(id: u32, path: [u8]) -> bool {
+  let row = row_of(id) else { return false }
+  let what = Texts.nth_part(path, '/', 3)
+  return Texts.is_same_word(a = Texts.nth_part(path, '/', 0), b = "enemy")
+      and Texts.is_same_word(a = Texts.nth_part(path, '/', 1), b = "data")
+      and Texts.is_same_word(a = Texts.nth_part(path, '/', 2), b = names[row])
+      and (Texts.is_same_word(a = what, b = "model.szs") or Texts.is_same_word(a = what, b = "anim.szs"))
+}

@@ -1,0 +1,133 @@
+/// The five dweevils, that carry treasures about: with fire, water, gas, electricity, and one with a bomb rock. How
+/// each goes from one thing that it does to the next, and what it makes of what others do to it. From
+/// `OtakaraBase.cpp`, `OtakaraBaseState.cpp` and the files of the five in the original.
+module Dweevils
+import Bombs
+import Casts
+import Foes
+import Gekkos
+import Points
+
+export const fire: u32 = 59
+export const water: u32 = 60
+export const gas: u32 = 61
+export const sparks: u32 = 62
+export const bomber: u32 = 93
+/// What it is doing. The numbers are those of the original. Those from 6 to 10 are with a treasure, and the last three
+/// with a bomb rock.
+export const dies: u32 = 0
+export const attacks: u32 = 1
+export const waits: u32 = 2
+export const walks: u32 = 3
+export const turns: u32 = 4
+export const takes: u32 = 5
+export const waits_laden: u32 = 6
+export const walks_laden: u32 = 7
+export const turns_laden: u32 = 8
+export const attacks_laden: u32 = 9
+export const drops: u32 = 10
+export const waits_armed: u32 = 11
+export const walks_armed: u32 = 12
+export const turns_armed: u32 = 13
+
+/// What its file has besides: how much a treasure that it carries bears, for how long it gathers its strength without
+/// one and with one, and how long it leaves treasures alone after it has lost one.
+export const treasure_life: u32 = 0
+export const attack_time: u32 = 1
+export const laden_time: u32 = 2
+export const catch_time: u32 = 3
+/// Among the notes: for how long it has gathered its strength, since when it strikes, what its treasure still bears,
+/// since when it has lost one, how high it holds it, and how large it is for others to find; where it goes; its
+/// treasure, counted from 1.
+export const wait_time: u32 = 0
+export const strike_time: u32 = 1
+export const treasure_health: u32 = 2
+export const search_time: u32 = 3
+export const held_high: u32 = 4
+export const cell: u32 = 5
+export const goal: u32 = 0
+export const treasure: u32 = 0
+export const long_ago: Gekkos.Single = Gekkos.of("12800")
+
+export positional fn is_one(id: u32) -> bool { return (id >= fire and id <= sparks) or id == bomber }
+/// What it carries on its back.
+export positional fn treasure_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.loads_most? {
+  let k: u32 in 0..Casts.loads_most = u32(c.notes[f].k[treasure] - 1) else { return none }
+  return k
+}
+// How it moves in each of them.
+positional fn move_in(state: u32) -> i32 {
+  return match state {
+    dies { 10 }
+    attacks { 3 }
+    waits { 0 }
+    walks { 1 }
+    turns { 2 }
+    takes { 4 }
+    waits_laden, waits_armed { 5 }
+    walks_laden, walks_armed { 6 }
+    turns_laden, turns_armed { 7 }
+    attacks_laden { 8 }
+    else { 9 }
+  }
+}
+/// Begins with [to], without an end of what came before it.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to != dies { c.foes[f].next = none }
+  if to != walks and to != walks_laden and to != walks_armed and to != takes { Foes.stand_still(&c, f) }
+  if to == waits { c.foes[f].prey = none }
+  if to == attacks or to == attacks_laden { c.notes[f].n[wait_time] = Gekkos.zero }
+  if to == waits_armed { c.notes[f].n[search_time] = Gekkos.zero }
+  if to == dies {
+    Foes.die(&c, f)
+    Foes.clear(&c, f, Casts.may_sleep)
+  }
+  Foes.start_motion(&c, f, move_in(to))
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].before = c.foes[f].state
+  if c.foes[f].state == drops { c.notes[f].n[search_time] = Gekkos.zero }
+  begin(&c, f, to)
+}
+/// `damageTreasure`: its treasure bears it, if it has one.
+export positional fn bear(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single) {
+  if c.notes[f].k[treasure] == 0 {
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return
+  }
+  let rest = c.notes[f].n[treasure_health].minus(by)
+  c.notes[f].n[treasure_health] = if rest.less(Gekkos.zero) then Gekkos.zero else rest
+}
+/// The same with as much as a treasure bears at most.
+export positional fn lose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[treasure] != 0 { bear(&c, f, Foes.rest(c, f, treasure_life)) }
+}
+/// `isDropTreasure`.
+export positional fn must_drop(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return not c.notes[f].n[treasure_health].above(Gekkos.zero)
+}
+/// What hurts one with a bomb rock makes that go off.
+export positional fn jolt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_blow: bool) -> bool {
+  let who = c.foes[f].prey else { return false }
+  let k = Casts.foe_of(who) else { return false }
+  if not c.bodies[who].is_alive { return false }
+  if is_blow and Foes.has(c, f, Casts.is_stone) { let _ = Bombs.hurt(&c, k) } else { Bombs.set_off(&c, k) }
+  return true
+}
+/// `damageCallBack`. [by_ball] says whether it is known which of its balls that hit: a blow that hits none does
+/// nothing.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single, by_ball: bool) -> bool {
+  if c.foes[f].id == bomber { return jolt(&c, f, true) }
+  if not by_ball { return false }
+  bear(&c, f, by)
+  return true
+}
+/// `hipdropCallBack`.
+export positional fn pound(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single, by_ball: bool) -> bool {
+  if c.foes[f].id == bomber { return jolt(&c, f, true) }
+  if by_ball { bear(&c, f, if c.notes[f].k[treasure] != 0 then Foes.rest(c, f, treasure_life) else by) }
+  Foes.pound(&c, f)
+  return false
+}

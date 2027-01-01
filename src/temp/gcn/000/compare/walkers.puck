@@ -1,0 +1,229 @@
+/// How a Pikmin or a captain moves in a tick: `fakePiki.cpp` of the original, and what `creature.cpp` does where two of
+/// them touch. A tick is [steer] for each, [bump] for each two that meet, and then [walk] for each.
+module Walkers
+import Bearings
+import Floorplans
+import Gekkos
+import Points
+import Terrains
+
+export struct Walker without == {
+  at: Points.Point
+  before: Points.Point          // Where it was a tick ago.
+  velocity: Points.Point
+  target: Points.Point          // The velocity that it wants.
+  push: Points.Point            // From those who touch it, for one tick.
+  drift: Points.Point           // What carries it along besides.
+  facing: Gekkos.Single
+  turns: bool = true            // It looks where it wants to go.
+  floor: i32 = -1               // As [Terrains.Move.floor] has it.
+  floor_way: Points.Point
+  slip: u32 in 0..4 = 0         // Of the floor, as [Terrains.Face.slip] has it.
+  stands: bool = false          // On a floor that is flat enough.
+  room: i32 = -1
+  center: Points.Point          // The ball that others bump into.
+  radius: Gekkos.Single = Gekkos.of("4")
+  reach: Gekkos.Single = Gekkos.of("4")      // How far around it others are looked for.
+  mass: Gekkos.Single = Gekkos.of("100")
+  is_captain: bool = false
+  is_other: bool = false        // Neither a captain nor a Pikmin.
+  is_thrown: bool = false       // It doesn't steer itself while it is in the air.
+  is_still: bool = false        // Whoever bumps into it finds it standing, however it moves.
+  rolls: bool = false           // Or finds it moving as [there] says, which is how fast it is where they touch.
+  there: Points.Point
+  is_firm: bool = false         // Running into it changes nothing about how it moves: an empty `applyImpulse`.
+}
+/// What holds for all in a tick. The original reads [gravity] from the disc.
+export struct World without == { time: Gekkos.Single gravity: Gekkos.Single followers: i32 = 0 }
+
+const n2_5: Gekkos.Single = Gekkos.of("2.5")
+const n8_5: Gekkos.Single = Gekkos.of("8.5")
+const n10: Gekkos.Single = Gekkos.of("10")
+const n100: Gekkos.Single = Gekkos.of("100")
+const n200: Gekkos.Single = Gekkos.of("200")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const most_turn: Gekkos.Single = Gekkos.of("0.8")
+const puff_least: Gekkos.Single = Gekkos.of("0.033333335")
+const puff_fall: Gekkos.Single = Gekkos.of("-0.025000002")
+
+/// What is left of [v] along a floor that looks [way].
+export positional fn along(v: Points.Point, way: Points.Point) -> Points.Point {
+  return Points.minus(v, Points.times(way, Points.dot(v, way)))
+}
+/// By how much gravity speeds up what falls in a tick.
+export positional fn fall(world: World) -> Points.Point {
+  return Points.Point(x = Gekkos.zero, y = world.gravity.times(world.time).negated(), z = Gekkos.zero)
+}
+/// `moveVelocity`.
+export positional fn speed_up(w: &Walker, world: World) {
+  var wanted = w.target
+  var slide = Points.nowhere
+  if w.floor != Terrains.no_face {
+    let speed = Points.length_of(wanted)
+    wanted = Points.times(Points.way_of(along(wanted, w.floor_way)), speed)
+    if w.slip != 0 {
+      let down = Points.way_of(along(fall(world), w.floor_way))
+      let pull = Points.times(Points.times(down, world.gravity), world.time)
+      slide = Points.times(pull, if w.slip == 2 then n2_5 else Gekkos.one)
+    } else if speed.less(tenth) {
+      // It stands, and the floor holds it.
+      slide = Points.times(along(fall(world), w.floor_way), Gekkos.one.negated())
+    }
+  }
+  let change = Points.minus(Points.plus(wanted, w.drift), w.velocity)
+  w.velocity = Points.plus(Points.plus(w.velocity, Points.times(change, world.time.over(tenth))), slide)
+}
+/// `moveRotation`: it looks where it wants to go, a little more each tick.
+export positional fn turn(w: &Walker, world: World) {
+  if not Gekkos.fused(w.target.x, w.target.x, w.target.z.times(w.target.z)).above(Gekkos.one) { return }
+  let off = Bearings.between(Bearings.angle(w.target.x, w.target.z), w.facing)
+  w.facing = Bearings.rounded(Gekkos.fused(world.time.times(off.times(most_turn)), n10, w.facing))
+}
+/// Gravity, for a tick.
+export positional fn pull_down(w: &Walker, world: World) {
+  w.velocity.y = Gekkos.fused_less(world.time, world.gravity, w.velocity.y).negated()
+}
+/// `FakePiki::doAnimation`: the new velocity, and where it looks.
+export positional fn steer(w: &Walker, world: World) {
+  w.before = w.at
+  if w.stands {
+    speed_up(&w, world)
+    if w.turns { turn(&w, world) }
+  }
+  pull_down(&w, world)
+  w.center = w.at
+}
+
+/// Two that touch: how to get [a] out of [b], or none. `Sphere::intersect`.
+export positional fn overlap(a: Walker, b: Walker) -> Points.Point? {
+  let off = Points.minus(b.center, a.center)
+  let gap = Points.length_of(off).minus(b.radius.plus(a.radius))
+  if gap.above(Gekkos.zero) { return none }
+  return Points.times(Points.way_of(off), gap)
+}
+// `setCollisionAcceleration`: nothing pushes up.
+positional fn pushed(way: Points.Point, share: Gekkos.Single, time: Gekkos.Single) -> Points.Point {
+  let by = Gekkos.half.times(Gekkos.one.over(time)).times(share)
+  return Points.Point(x = way.x.times(by), y = Gekkos.zero, z = way.z.times(by))
+}
+positional fn capped(push: Points.Point) -> Points.Point {
+  let size = Points.length_of(push)
+  return if size.above(n200) then Points.times(push, n200.times(Gekkos.one.over(size))) else push
+}
+// `setVelocity`: a captain takes it for what it wants.
+positional fn give(w: &Walker, velocity: Points.Point) {
+  if w.is_captain { w.target = velocity } else { w.velocity = velocity }
+}
+/// Which way the first of two is pushed who touch each other, from what [overlap] gave for them.
+export positional fn normal_of(way: Points.Point) -> Points.Point {
+  let back = Points.times(way, Gekkos.one.negated())
+  let size = Points.length_of(back)
+  return if size.above(Gekkos.zero) then Points.times(back, Gekkos.one.over(size))
+      else Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Gekkos.one)
+}
+/// What [press] found out for [bounce]: how fast the two go at each other, and along which way.
+export struct Meeting without == { speed: Gekkos.Single normal: Points.Point }
+/// The first half of `Creature::resolveOneColl`, with what [overlap] gave for the two: they push each other apart.
+export positional fn press(a: &Walker, b: &Walker, way: Points.Point, time: Gekkos.Single, gives_way: bool) -> Meeting {
+  let back = Points.times(way, Gekkos.one.negated())
+  let normal = normal_of(way)
+  let mass = a.mass.plus(b.mass)
+  let share = if mass.above(Gekkos.zero) then a.mass.over(mass) else Gekkos.half
+  let other = if mass.above(Gekkos.zero) then Gekkos.one.minus(share) else Gekkos.half
+  // A Pikmin doesn't push a captain. Where something else meets a captain, its push comes on top if the captain looks first.
+  if not a.is_captain or b.is_captain {
+    a.push = pushed(way, share, time)
+  } else if b.is_other {
+    let by = Gekkos.half.times(Gekkos.one.over(time)).times(share)
+    a.push.x = Gekkos.fused(way.x, by, a.push.x)
+    a.push.z = Gekkos.fused(way.z, by, a.push.z)
+  }
+  if not b.is_captain or a.is_captain or a.is_other { b.push = pushed(back, other, time) }
+  a.push = if gives_way then capped(a.push) else Points.nowhere
+  b.push = if gives_way then capped(b.push) else Points.nowhere
+  return Meeting(speed = Points.dot(Points.minus(pace(a), pace(b)), normal), normal = normal)
+}
+positional fn pace(w: Walker) -> Points.Point {
+  return if w.is_still then Points.nowhere else if w.rolls then w.there else w.velocity
+}
+/// The second half, after both have answered to it: they bounce off each other.
+export positional fn bounce(a: &Walker, b: &Walker, m: Meeting, gives_way: bool) {
+  if m.speed.at_most(Gekkos.zero) or not gives_way { return }
+  let mass = a.mass.plus(b.mass)
+  let back = if a.is_captain or b.is_captain then Gekkos.zero else tenth
+  let is_light = Gekkos.same(mass, Gekkos.zero)
+  let by = Gekkos.one.plus(back).negated().times(m.speed).over(if is_light then Gekkos.whole(2) else mass)
+  let mine = Points.times(m.normal, by)
+  let theirs = Points.times(m.normal, by.negated())
+  if not a.is_firm { give(&a, Points.plus(a.velocity, if is_light then mine else Points.times(mine, a.mass))) }
+  if not b.is_firm { give(&b, Points.plus(b.velocity, if is_light then theirs else Points.times(theirs, b.mass))) }
+}
+/// Both halves at once, for two who don't answer.
+export positional fn bump(a: &Walker, b: &Walker, way: Points.Point, time: Gekkos.Single) {
+  let m = press(&a, &b, way, time, true)
+  bounce(&a, &b, m, true)
+}
+
+/// The ball that stands for it where it goes over the ground, on its way.
+export positional fn set_out(w: &Walker, m: &Terrains.Move, radius: Gekkos.Single) {
+  m.at = Points.Point(x = w.at.x, y = w.at.y.plus(radius), z = w.at.z)
+  m.radius = radius
+  w.push.y = Gekkos.zero
+  m.velocity = Points.plus(w.velocity, w.push)
+}
+/// Where [Walker.floor] is none of the ground but a thing on it.
+export const on_board: i32 = -3
+/// What it stands on then: a face of the ground, the bare floor or nothing.
+export positional fn stand_on(w: &Walker, t: Terrains.Terrain, floor: i32, way: Points.Point) {
+  w.floor = floor
+  w.floor_way = way
+  w.slip = if let n = u32(floor) then t.faces[min(n, Terrains.faces_most - 1)].slip else 0
+}
+/// Whether it may leave a cloud of dust behind.
+export positional fn puffs_up(w: Walker, world: World, dice: &Floorplans.Dice) -> bool {
+  if w.floor == Terrains.no_face or not Points.distance(w.before, w.at).above(Gekkos.one) { return false }
+  let chance = if w.is_captain then puff_least
+      else Gekkos.fused(puff_fall, Gekkos.whole(world.followers).over(n100), puff_least)
+  return Floorplans.part(&dice).at_most(chance)
+}
+/// Whoever is pushed slows down by as much.
+export positional fn slow_down(w: &Walker) {
+  let speed = Points.length_of(w.velocity)
+  let way = Points.way_of(w.velocity)
+  let push = Points.length_of(w.push)
+  w.velocity = Points.times(way, if speed.above(push) then speed.minus(push) else speed)
+  w.push = Points.nowhere
+}
+/// What [walk] came upon.
+export struct Step { hits_wall: bool = false puffs: bool = false }
+/// `FakePiki::move` and the rest of `doSimulation`: a step over the ground.
+export positional fn walk(w: &Walker, t: Terrains.Terrain, world: World, dice: &Floorplans.Dice) -> Step {
+  let m = stack(Terrains.Move)
+  set_out(&w, &m, n8_5)
+  Terrains.trace(&m, t, world.time)
+  w.velocity = m.velocity
+  if m.room != -1 { w.room = m.room }
+  stand_on(&w, t, m.floor, m.floor_way)
+  w.stands = m.floor != Terrains.no_face and is_flat(t, m.floor)
+  w.at = Points.Point(x = m.at.x, y = m.at.y.minus(n8_5), z = m.at.z)
+  if t.has_floor { w.at = kept_inside(t, w.at, n8_5) }
+  w.reach = n8_5
+  let puffs = puffs_up(w, world, &dice)
+  slow_down(&w)
+  return Step(hits_wall = m.wall != Terrains.no_face, puffs = puffs)
+}
+export positional fn is_flat(t: Terrains.Terrain, face: i32) -> bool {
+  let n = u32(face) else { return face == Terrains.bare_floor }
+  return t.faces[min(n, Terrains.faces_most - 1)].plane.way.y.above(least_flat)
+}
+const least_flat: Gekkos.Single = Gekkos.of("0.6")
+/// `constraintBoundBox`: a ball stays over the ground.
+export positional fn kept_inside(t: Terrains.Terrain, at: Points.Point, radius: Gekkos.Single) -> Points.Point {
+  let x = if at.x.minus(radius).at_most(t.left) then t.left.plus(radius)
+      else if at.x.plus(radius).at_least(t.right) then t.right.minus(radius)
+      else at.x
+  let z = if at.z.minus(radius).at_most(t.near) then t.near.plus(radius)
+      else if at.z.plus(radius).at_least(t.far) then t.far.minus(radius)
+      else at.z
+  return Points.Point(x = x, y = at.y, z = z)
+}

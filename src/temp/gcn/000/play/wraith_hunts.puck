@@ -1,0 +1,706 @@
+/// What the Waterwraith does by itself: it comes down when its time has come, rolls along the ways of the map after
+/// whoever it hears, and runs away when its rollers are gone. From `blackMan.cpp` and `blackManState.cpp` of the
+/// original.
+module WraithHunts
+import Bearings
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Frames
+import Gekkos
+import Pikis
+import Points
+import Poses
+import RollerHunts
+import Rollers
+import Senses
+import Settings
+import Sites
+import Trails
+import Walkers
+import Wraiths
+
+const zero: Gekkos.Single = Gekkos.zero
+const one: Gekkos.Single = Gekkos.one
+const n100: Gekkos.Single = Gekkos.of("100")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const high_up: Gekkos.Single = Gekkos.of("1100")
+const ones: Points.Point = Points.Point(x = one, y = one, z = one)
+const purple: u32 = 3
+
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn leader(c: Casts.Cast) -> u16 in 0..Casts.bodies_most? {
+  return if c.captains[0].leads then 0 else if c.captains[1].leads then 1 else none
+}
+/// The cave in which it has lost its rollers from the first.
+export positional fn is_on_foot(c: Casts.Cast) -> bool { return c.cave == Casts.first_isle }
+/// `onInit`. [rollers] are there already.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, rollers: u32 in 0..Casts.foes_most?) {
+  let b = Casts.foe_body(f)
+  Foes.clear(&c, f, Casts.may_sleep | Casts.leaves_remains | Casts.ends_loudly)
+  c.notes[f] = Casts.Notes()
+  Wraiths.open(&c, f, false)
+  if let r = rollers {
+    c.notes[f].who[Wraiths.ridden] = Casts.foe_body(r)
+    c.notes[r].who[Rollers.rider] = b
+  }
+  if is_on_foot(c) {
+    Wraiths.begin(&c, f, Wraiths.walks)
+    c.notes[f].k[Wraiths.has_fled] = 1
+  } else {
+    Wraiths.begin(&c, f, Wraiths.falls)
+  }
+  if let r = rollers {
+    c.bodies[b].w.at.y = c.bodies[b].w.at.y.plus(high_up)
+    c.bodies[Casts.foe_body(r)].w.at = c.bodies[b].w.at
+  }
+  let at = c.bodies[b].w.at
+  let stop = i32(if let n = Trails.nearest(c.site.trail, at, false) then n else 0)
+  c.notes[f].k[Wraiths.stop_now] = stop
+  c.notes[f].k[Wraiths.stop_before] = stop
+  c.notes[f].k[Wraiths.stop_first] = stop
+  c.foes[f].home = at
+  c.notes[f].p[Wraiths.goal] = at
+  c.notes[f].p[Wraiths.old_place] = at
+  c.notes[f].n[Wraiths.fall_time] = Gekkos.of("10")
+}
+
+// `flick`.
+positional fn shake_off(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.shake_off(&c, f, backward)
+  c.foes[f].itch = zero
+}
+positional fn close(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Wraiths.open(&c, f, false)
+  shake_off(&c, f)
+}
+// `recoverFlick`: whoever hangs on it or stands near it is thrown behind it.
+positional fn shake_all(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let facing = c.bodies[Casts.foe_body(f)].w.facing
+  let chance = Foes.set(c, f, Settings.enemy_shake_chance)
+  let knock = Foes.set(c, f, Settings.enemy_shake_knockback)
+  let far = Foes.set(c, f, Settings.enemy_shake_range)
+  if let r = Wraiths.rollers(c, f) { Senses.shake_off_by(&c, r, chance, Gekkos.of("2").times(knock), facing) }
+  Senses.shake_off_by(&c, f, chance, knock, facing)
+  Senses.shake_pikmin(&c, f, far, knock, facing)
+  Senses.shake_captains(&c, f, far, knock, Foes.set(c, f, Settings.enemy_shake_damage), facing)
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let now = c.foes[f].state
+  if now == Wraiths.freezes or now == Wraiths.bends { close(&c, f) }
+  Wraiths.begin(&c, f, to)
+  if to == Wraiths.gets_off { shake_off(&c, f) } else if to == Wraiths.recovers { shake_all(&c, f) }
+}
+/// `doFinishStoneState`.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state != Wraiths.freezes and c.foes[f].state != Wraiths.bends { Wraiths.open(&c, f, false) }
+  Wraiths.hide(&c, f)
+  shake_off(&c, f)
+}
+
+// ---- Where it goes
+
+positional fn stop_of(n: i32) -> u32 in 0..Trails.stops_most { return min(u32(n) else 0, Trails.stops_most - 1) }
+positional fn ways_from(m: Trails.Map, n: u32 in 0..Trails.stops_most) -> u32 {
+  return count(for w in m.stops[n].ways where w != -1)
+}
+// `findNextRoutePoint`.
+positional fn choose_stop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let m = &c.site.trail
+  if c.notes[f].k[Wraiths.look_ticks] > 0 {
+    if c.notes[f].k[Wraiths.stop_before] == c.notes[f].k[Wraiths.stop_now]
+        and c.notes[f].k[Wraiths.stop_now] == c.notes[f].k[Wraiths.stop_first] {
+      c.notes[f].p[Wraiths.goal] = c.foes[f].home
+      return
+    }
+    c.notes[f].k[Wraiths.look_ticks] = 0
+    if turn_back(&c, f) { return }
+  }
+  let now = c.notes[f].k[Wraiths.stop_now]
+  let here = stop_of(now)
+  let all = stack([i32; 16])
+  var many: u32 in 0..=16 = 0
+  for round in 0..2u32 {
+    if many != 0 { break }
+    for k in 0..16u32 {
+      let to = if k < 8 then m.stops[here].ways[k] else m.stops[here].back[k - 8]
+      let n: u32 in 0..Trails.stops_most = u32(to) else { continue }
+      if m.stops[n].is_closed or (round == 0 and ways_from(m, n) + m.stops[n].back_count <= 1) { continue }
+      if many < 16 {
+        all[many] = to
+        many += 1
+      }
+    }
+  }
+  if many != 0 {
+    let n = min(choose_way(&c, f, all, many), many - 1)
+    let to = all[min(n, 15)]
+    let before = c.notes[f].k[Wraiths.stop_before]
+    if many == 1 or to != before {
+      c.notes[f].k[Wraiths.goes_back] = if to == before then 1 else 0
+      c.notes[f].k[Wraiths.stop_before] = now
+      c.notes[f].k[Wraiths.stop_now] = to
+    }
+  }
+  c.notes[f].p[Wraiths.goal] = m.stops[stop_of(c.notes[f].k[Wraiths.stop_now])].at
+}
+// It is held up: it goes back to one end of the way on which it is.
+positional fn turn_back(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let m = &c.site.trail
+  let b = Casts.foe_body(f)
+  let look = stack(Trails.Look(at = c.bodies[b].w.at))
+  let edge = Trails.nearest_edge(m, look) else { return false }
+  let now = c.notes[f].k[Wraiths.stop_now]
+  let before = c.notes[f].k[Wraiths.stop_before]
+  var to = now
+  var from = now
+  if not m.stops[edge.from].is_closed {
+    if ways_from(m, edge.from) == 1 and not m.stops[edge.to].is_closed {
+      to = i32(edge.to)
+    } else {
+      to = i32(edge.from)
+      from = if ways_from(m, edge.to) > 1 and not m.stops[edge.to].is_closed then i32(edge.to) else to
+    }
+  } else {
+    to = i32(edge.to)
+    from = if ways_from(m, edge.from) > 1 and not m.stops[edge.from].is_closed then i32(edge.from) else to
+  }
+  c.notes[f].k[Wraiths.stop_now] = to
+  c.notes[f].k[Wraiths.stop_before] = from
+  if to == now and from == before {
+    let at = c.bodies[b].w.at
+    let facing = c.bodies[b].w.facing
+    c.notes[f].p[Wraiths.goal] = Points.Point(
+      x = Gekkos.fused_less(n100, Bearings.sine(facing), at.x).negated(),
+      y = at.y,
+      z = Gekkos.fused_less(n100, Bearings.cosine(facing), at.z).negated(),
+    )
+    return true
+  }
+  c.notes[f].k[Wraiths.stop_before] = to
+  c.notes[f].p[Wraiths.goal] = m.stops[stop_of(to)].at
+  return true
+}
+positional fn choose_way(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, all: [i32; 16], many: u32 in 1..=16) -> u32 {
+  let m = &c.site.trail
+  let before = c.notes[f].k[Wraiths.stop_before]
+  var best: u32? = none
+  if c.notes[f].k[Wraiths.has_fled] == 0 {
+    // After whoever hangs on something, or the captain who leads.
+    let far = general(c, f, Settings.enemy_search_distance)
+    var least = far.times(far)
+    for i in 0..many {
+      if all[i] == before { continue }
+      let there = m.stops[stop_of(all[i])].at
+      for p in Casts.first_piki..Casts.first_foe {
+        if not c.bodies[p].is_alive or c.bodies[p].stuck_to == none { continue }
+        let off = Points.ground_square(c.bodies[p].w.at, there)
+        if off.less(least) {
+          least = off
+          best = i
+        }
+      }
+      if let who = leader(c) {
+        if c.bodies[who].is_alive {
+          let off = Points.ground_square(Casts.place_of(c, who), there)
+          if off.less(least) {
+            least = off
+            best = i
+          }
+        }
+      }
+    }
+    if let i = best { return i }
+    var n: u32 = 0
+    for _ in 0..100 {
+      n = Floorplans.pick_one(&c.dice, many)
+      if all[min(n, 15)] != before { break }
+    }
+    return n
+  }
+  var least = Gekkos.of("1000000")
+  for i in 0..many {
+    if all[i] == before { continue }
+    let who = leader(c) else { continue }
+    let off = Senses.square(Casts.place_of(c, who), m.stops[stop_of(all[i])].at)
+    if off.less(least) {
+      least = off
+      best = i
+    }
+  }
+  let nearest = best else { return Floorplans.pick_one(&c.dice, many) }
+  if many <= 2 { return Floorplans.pick_one(&c.dice, many) }
+  for _ in 0..10 {
+    let n = Floorplans.pick_one(&c.dice, many)
+    if n != nearest { return n }
+  }
+  return nearest
+}
+
+// ---- How it walks
+
+positional fn move_to(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, move: i32, is_over: bool) {
+  if Foes.move_of(c, f) != move { Foes.let_end(&c, f) }
+  if is_over { Foes.start_motion(&c, f, move) }
+}
+// How fast it runs away.
+positional fn flee(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_over: bool) -> Gekkos.Single {
+  let b = Casts.foe_body(f)
+  if let who = leader(c) {
+    let off = Points.ground_square(c.bodies[b].w.at, Casts.place_of(c, who))
+    if off.above(Gekkos.of("640000")) {
+      c.notes[f].k[Wraiths.run_ticks] = 0
+      move_to(&c, f, Wraiths.in_wait, is_over)
+    } else if off.above(Gekkos.of("160000")) {
+      c.notes[f].k[Wraiths.run_ticks] = 0
+      move_to(&c, f, Wraiths.in_walk, is_over)
+    } else {
+      c.notes[f].k[Wraiths.run_ticks] = wrap(c.notes[f].k[Wraiths.run_ticks] + 1)
+      let is_tired = c.notes[f].k[Wraiths.run_ticks] > Foes.rest(c, f, Wraiths.flight_ticks).cut()
+      if is_tired or Foes.move_of(c, f) != Wraiths.in_run { Foes.let_end(&c, f) }
+      if is_over {
+        if is_tired {
+          c.notes[f].k[Wraiths.run_ticks] = 0
+          change(&c, f, Wraiths.tires)
+        } else {
+          Foes.start_motion(&c, f, Wraiths.in_run)
+        }
+      }
+    }
+  }
+  let move = Foes.move_of(c, f)
+  let wanted = if move == Wraiths.in_wait then zero
+      else if move == Wraiths.in_walk then Foes.rest(c, f, Wraiths.walk_speed)
+      else Foes.rest(c, f, Wraiths.flight_speed)
+  let pace = Gekkos.fused(wanted.minus(c.notes[f].n[Wraiths.pace]), Gekkos.of("0.2"), c.notes[f].n[Wraiths.pace])
+  c.notes[f].n[Wraiths.pace] = pace
+  return pace
+}
+// `walkFunc`.
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let rollers: u32 in 0..Casts.foes_most? = Wraiths.rollers(c, f)
+  if let r = rollers {
+    if Foes.has(c, r, Casts.is_stone) { return }
+    if Rollers.is_still(c, r) {
+      change(&c, f, Wraiths.bends)
+      c.notes[f].k[Wraiths.still] = 0
+      return
+    }
+  }
+  if Wraiths.rides(c, f) {
+    let health = c.foes[f].health.plus(Gekkos.of("5"))
+    c.foes[f].health = if health.above(c.foes[f].health_most) then c.foes[f].health_most else health
+  }
+  var speed = general(c, f, Settings.enemy_move_speed)
+  var most = general(c, f, Settings.enemy_max_turn_angle)
+  var turn = general(c, f, Settings.enemy_turn_speed)
+  c.notes[f].k[Wraiths.step_ticks] = wrap(c.notes[f].k[Wraiths.step_ticks] + 1)
+  if c.notes[f].k[Wraiths.is_fast] == 0 {
+    if c.notes[f].k[Wraiths.step_ticks] > Foes.rest(c, f, Wraiths.fast_after).cut() {
+      c.notes[f].k[Wraiths.is_fast] = 1
+      c.notes[f].k[Wraiths.step_ticks] = 0
+    }
+  } else {
+    speed = Foes.rest(c, f, Wraiths.fast_speed)
+    most = Foes.rest(c, f, Wraiths.fast_most)
+    turn = Foes.rest(c, f, Wraiths.fast_turn)
+  }
+  let is_over = c.foes[f].cue == Poses.ended
+  if c.notes[f].k[Wraiths.has_fled] != 0 {
+    speed = flee(&c, f, is_over)
+    most = Foes.rest(c, f, Wraiths.flight_most)
+    turn = Foes.rest(c, f, Wraiths.flight_turn)
+  } else if c.goals.pod.is_there {
+    // It makes itself small where it goes past the pod.
+    let is_near = Points.ground_square(c.bodies[b].w.at, c.goals.pod.at).less(Gekkos.of("10000"))
+    if Foes.move_of(c, f) == (if is_near then Wraiths.in_move else Wraiths.in_passing) { Foes.let_end(&c, f) }
+    if is_over { Foes.start_motion(&c, f, if is_near then Wraiths.in_passing else Wraiths.in_move) }
+  }
+  let facing = c.bodies[b].w.facing
+  if let r = rollers { c.notes[r].n[Rollers.old_facing] = facing }
+  let goal = c.notes[f].p[Wraiths.goal]
+  let _ = Senses.turn_within(&c, f, goal, turn, most)
+  Senses.go_ahead(&c, f, speed)
+  if let r = rollers {
+    let far = Points.ground_length(Points.minus(c.bodies[b].w.at, c.notes[r].p[Rollers.rider_at]))
+    c.notes[r].n[Rollers.rolled] = far.over(Gekkos.of("44").times(Bearings.half_turn))
+    c.bodies[Casts.foe_body(r)].w.facing = c.bodies[b].w.facing
+  }
+  if c.notes[f].k[Wraiths.look_ticks] == 0 {
+    c.notes[f].k[Wraiths.stuck_ticks] = wrap(c.notes[f].k[Wraiths.stuck_ticks] + 1)
+    if c.notes[f].k[Wraiths.stuck_ticks] > 60 {
+      if Points.ground_square(c.bodies[b].w.at, c.notes[f].p[Wraiths.old_place]).less(n100) {
+        c.notes[f].k[Wraiths.look_ticks] = 120
+        choose_stop(&c, f)
+      }
+      c.notes[f].p[Wraiths.old_place] = c.bodies[b].w.at
+      c.notes[f].k[Wraiths.stuck_ticks] = 0
+    }
+  }
+  let is_turning = Senses.off_by(c, f, c.notes[f].p[Wraiths.goal]).above(Gekkos.of("0.25"))
+      or Gekkos.size_of(facing.minus(c.bodies[b].w.facing)).above(Gekkos.of("0.05"))
+  if is_turning {
+    c.bodies[b].w.velocity.x = c.bodies[b].w.velocity.x.times(Gekkos.half)
+    c.bodies[b].w.velocity.z = c.bodies[b].w.velocity.z.times(Gekkos.half)
+  }
+}
+
+// ---- What it does
+
+// `isTyreDead`.
+positional fn has_lost_them(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let r = Wraiths.rollers(c, f) else { return false }
+  if not Foes.is_dead(c, r) { return false }
+  if c.bodies[Casts.foe_body(f)].own.has_ended {
+    Foes.mark(&c, r, Casts.is_proof)
+    c.notes[f].who[Wraiths.ridden] = none
+    c.notes[f].k[Wraiths.has_fled] = 1
+    return true
+  }
+  Foes.let_end(&c, f)
+  return false
+}
+positional fn jolt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, kind: u32 in 0..29) {
+  Casts.shake(&c, kind, Senses.at_of(c, f))
+}
+// `recover`: it lifts the front roller.
+positional fn lift(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let r = Wraiths.rollers(c, f) else { return }
+  if not Foes.has(c, f, Casts.is_stone) and Foes.has(c, r, Casts.is_stone) {
+    if Foes.frame_of(c, f).at_least(Gekkos.of("5")) {
+      Foes.set_pace(&c, f, Gekkos.of("-15"))
+    } else if Foes.frame_of(c, f).less(one) {
+      Foes.set_pace(&c, f, Gekkos.of("30"))
+    }
+  } else {
+    Foes.set_pace(&c, f, Gekkos.of("30"))
+  }
+  c.notes[r].k[Rollers.is_held] = 1
+  let both = Points.plus(
+    Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 1)]),
+    Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 2)]),
+  )
+  c.notes[r].p[Rollers.held_at] = Points.times(both, Gekkos.half)
+  c.notes[r].n[Rollers.bend] = c.notes[r].n[Rollers.bend].times(Gekkos.of("0.8"))
+}
+// `moveRestart`.
+positional fn set_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let r = Wraiths.rollers(c, f) else { return }
+  RollerHunts.set_out(&c, r)
+  c.notes[r].k[Rollers.is_held] = 0
+  Senses.shake_off_by(
+    &c,
+    r,
+    general(c, f, Settings.enemy_shake_chance),
+    general(c, f, Settings.enemy_shake_knockback),
+    backward,
+  )
+}
+positional fn must_shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) -> bool {
+  if not Senses.would_shake(c, f) { return false }
+  c.notes[f].k[Wraiths.after_shake] = i32(min(next, 8))
+  change(&c, f, Wraiths.shakes)
+  return true
+}
+positional fn act(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let is_over = c.foes[f].cue == Poses.ended
+  let cue: u32? = c.foes[f].cue
+  match c.foes[f].state {
+    Wraiths.walks {
+      walk(&c, f)
+      if Foes.is_dead(c, f) {
+        change(&c, f, Wraiths.dies)
+        return
+      }
+      if has_lost_them(&c, f) {
+        change(&c, f, Wraiths.gets_off)
+        return
+      }
+      if must_shake(&c, f, Wraiths.walks) { return }
+      if Points.ground_square(c.bodies[b].w.at, c.notes[f].p[Wraiths.goal]).less(Gekkos.of("2500")) {
+        choose_stop(&c, f)
+        return
+      }
+      if cue == 2 or cue == 3 {
+        if Foes.move_of(c, f) == Wraiths.in_walk { jolt(&c, f, 3) }
+        if Foes.move_of(c, f) == Wraiths.in_run { jolt(&c, f, 6) }
+      }
+    }
+    Wraiths.dies {
+      if cue == 2 or cue == 3 or cue == 4 {
+        jolt(&c, f, 12)
+      } else if cue == 5 {
+        Foes.throw_up(&c, f)
+      } else if is_over {
+        jolt(&c, f, 17)
+        Falls.kill(&c, f)
+      }
+    }
+    Wraiths.freezes {
+      c.notes[f].k[Wraiths.still] = wrap(c.notes[f].k[Wraiths.still] + 1)
+      if Foes.is_dead(c, f) {
+        change(&c, f, Wraiths.dies)
+        return
+      }
+      if must_shake(&c, f, Wraiths.freezes) { return }
+      if cue != none {
+        if cue == 2 {
+          jolt(&c, f, 12)
+        } else if is_over {
+          change(&c, f, Wraiths.walks)
+          close(&c, f)
+        }
+      } else if c.notes[f].k[Wraiths.still] > Foes.rest(c, f, Wraiths.freeze_ticks).cut() {
+        Foes.let_end(&c, f)
+      }
+    }
+    Wraiths.bends {
+      if Foes.is_dead(c, f) {
+        change(&c, f, Wraiths.dies)
+        return
+      }
+      if has_lost_them(&c, f) {
+        change(&c, f, Wraiths.gets_off)
+        return
+      }
+      if must_shake(&c, f, Wraiths.bends) { return }
+      if cue != none {
+        if cue == 2 {
+          jolt(&c, f, 12)
+        } else if is_over {
+          close(&c, f)
+          change(&c, f, if has_lost_them(&c, f) then Wraiths.gets_off else Wraiths.recovers)
+        }
+      } else {
+        c.notes[f].k[Wraiths.still] = wrap(c.notes[f].k[Wraiths.still] + 1)
+        if c.notes[f].k[Wraiths.still] > Foes.rest(c, f, Wraiths.bend_ticks).cut() { Foes.let_end(&c, f) }
+      }
+    }
+    Wraiths.gets_off {
+      if cue == 2 {
+        shake_off(&c, f)
+      } else if cue == 3 or cue == 4 or cue == 5 {
+        jolt(&c, f, 17)
+      } else if is_over {
+        change(&c, f, Wraiths.walks)
+      }
+    }
+    Wraiths.falls {
+      if cue == 2 {
+        jolt(&c, f, 17)
+      } else if is_over {
+        // `isFallEnd`.
+        var is_down = c.bodies[b].w.floor != Casts.no_floor
+        if let r = Wraiths.rollers(c, f) {
+          if Rollers.is_still(c, r) or c.notes[r].k[Rollers.has_load] != 0 { is_down = true }
+        }
+        if is_down {
+          Foes.clear(&c, f, Casts.wont_stop)
+          change(&c, f, Wraiths.recovers)
+        }
+      }
+      let at = c.bodies[b].w.at
+      let low = Sites.look(c.site, Points.Point(x = at.x, y = at.y.plus(Gekkos.of("20")), z = at.z)).low
+      if at.y.less(Gekkos.of("10").plus(low)) { Foes.let_end(&c, f) }
+    }
+    Wraiths.recovers {
+      lift(&c, f)
+      if has_lost_them(&c, f) {
+        change(&c, f, Wraiths.gets_off)
+        return
+      }
+      if cue == 2 {
+        shake_off(&c, f)
+      } else if cue == 3 {
+        shake_off(&c, f)
+        if let r = Wraiths.rollers(c, f) { RollerHunts.stamp(&c, r) }
+      } else if is_over {
+        set_out(&c, f)
+        change(&c, f, Wraiths.walks)
+      }
+    }
+    Wraiths.shakes {
+      if has_lost_them(&c, f) {
+        change(&c, f, Wraiths.gets_off)
+        return
+      }
+      if cue == 2 { shake_off(&c, f) } else if is_over { change(&c, f, u32(c.notes[f].k[Wraiths.after_shake]) else 0) }
+    }
+    else {
+      c.bodies[b].w.target = Points.nowhere
+      c.bodies[b].w.velocity = Points.nowhere
+      if cue != none {
+        if is_over {
+          shake_off(&c, f)
+          change(&c, f, Wraiths.walks)
+        }
+        return
+      }
+      c.notes[f].k[Wraiths.waited] = wrap(c.notes[f].k[Wraiths.waited] + 1)
+      if c.notes[f].k[Wraiths.waited] > Foes.rest(c, f, Wraiths.rest_ticks).cut() { Foes.let_end(&c, f) }
+    }
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  act(&c, f)
+  let time = c.notes[f].n[Wraiths.fall_time].minus(c.world.time)
+  c.notes[f].n[Wraiths.fall_time] = time
+  if c.foes[f].state != Wraiths.falls or not Foes.has(c, f, Casts.is_fixed) { return }
+  let rollers: u32 in 0..Casts.foes_most? = Wraiths.rollers(c, f)
+  if rollers == none or time.less(Gekkos.of("-1.25")) {
+    Foes.unfix(&c, f)
+  } else if c.notes[f].k[Wraiths.begins_to_fall] == 0 and time.less(one) {
+    if let who = leader(c) {
+      if c.bodies[who].is_alive {
+        let off = Points.ground_square(Casts.place_of(c, who), c.bodies[Casts.foe_body(f)].w.at)
+        let comes = if c.cave == Casts.fourth_isle and not c.sends_off then off.less(Gekkos.of("90000"))
+            else off.above(Gekkos.of("10000"))
+        if comes { c.notes[f].k[Wraiths.begins_to_fall] = 1 }
+      }
+    }
+    if c.notes[f].k[Wraiths.begins_to_fall] == 0 { c.notes[f].n[Wraiths.fall_time] = one }
+  }
+  if let r = rollers {
+    if Foes.has(c, r, Casts.is_fixed) and c.notes[f].n[Wraiths.fall_time].less(zero) { Foes.unfix(&c, r) }
+  }
+}
+/// `collisionCallback`: whether it also counts what touches it as all do.
+export positional fn meet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) -> bool {
+  let now = c.foes[f].state
+  if now != Wraiths.bends and now != Wraiths.freezes and not Foes.has(c, f, Casts.is_stone) {
+    if let i = Casts.piki_of(who) {
+      if c.bodies[who].kind == .piki {
+        if c.members[i].color != purple {
+          Pikis.fling(&c, i, general(c, f, Settings.enemy_shake_knockback), backward)
+        } else if now == Wraiths.walks or now == Wraiths.tires {
+          if let r = Wraiths.rollers(c, f) { Rollers.quake(&c, r) }
+        }
+      }
+    }
+  }
+  if c.bodies[who].kind == .foe {
+    if let k = Casts.foe_of(who) {
+      if c.foes[k].id == Rollers.id { c.bodies[Casts.foe_body(f)].w.push = Points.nowhere }
+    }
+  }
+  return c.notes[f].k[Wraiths.has_fled] == 0
+}
+/// `doSimulation`, before and after what all do there.
+export positional fn rest(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let r = Wraiths.rollers(c, f) { c.notes[r].p[Rollers.rider_at] = c.bodies[Casts.foe_body(f)].w.at }
+  c.notes[f].k[Wraiths.look_ticks] = max(wrap(c.notes[f].k[Wraiths.look_ticks] - 1), 0)
+}
+export positional fn follow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let r = Wraiths.rollers(c, f) else { return }
+  let k = Casts.foe_body(r)
+  let at = c.bodies[k].w.at
+  let now = c.foes[f].state
+  if now == Wraiths.falls and not Foes.ends(c, f) {
+    c.bodies[b].w.at.x = at.x.plus(Gekkos.of("0.01"))
+    c.bodies[b].w.at.z = at.z.plus(Gekkos.of("0.01"))
+  } else {
+    c.bodies[b].w.at = at
+  }
+  if now == Wraiths.bends or now == Wraiths.recovers or now == Wraiths.shakes or now == Wraiths.falls { return }
+  c.bodies[k].w.velocity = c.bodies[b].w.velocity
+  c.bodies[k].w.target = c.bodies[b].w.target
+}
+
+// ---- How it sits on them
+
+/// The model, whose hands and feet go round with the rollers. Its frame is there already.
+export positional fn stand(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let neck = stack(Poses.Neck)
+  let r = Wraiths.rollers(c, f) else {
+    Casts.pose(&c, b, neck)
+    return
+  }
+  c.foes[r].is_hidden = c.foes[f].is_hidden
+  let now = c.foes[f].state
+  if now == Wraiths.falls {
+    Casts.pose(&c, b, neck)
+    return
+  }
+  let k = Casts.foe_body(r)
+  let bend = c.notes[r].n[Rollers.bend]
+  let sine = Bearings.sine(bend)
+  let much = Gekkos.size_of(sine)
+  // `bodyMtxCalc`.
+  let side = Points.way_of(Points.minus(
+    Frames.place_in(c.stances[k].frames[Foes.joint(c, r, if bend.above(zero) then 2 else 3)]),
+    c.bodies[b].w.at,
+  ))
+  let chest = &neck.twists[0]
+  let n5 = Gekkos.of("5")
+  chest.joint = Foes.joint(c, f, 0)
+  chest.is_moved = true
+  chest.by = Points.Point(x = n5.times(side.x), y = zero, z = n5.times(side.z))
+  chest.share = much
+  chest.turns = 1
+  Frames.standing(&chest.first, ones, sine.negated(), Points.nowhere)
+  neck.twist_count = 1
+  Casts.pose(&c, b, neck)
+  let keeps_arms = (now == Wraiths.shakes or now == Wraiths.recovers)
+      and (Foes.has(c, f, Casts.is_stone) or not Foes.has(c, r, Casts.is_stone))
+  let off = stack([Points.Point; 4])
+  for i in 0..4u32 {
+    if i < 2 and keeps_arms { continue }
+    let wheel = &c.stances[k].frames[Foes.joint(c, r, i + 2)]
+    let size = if i < 2 or c.notes[f].k[Wraiths.is_fast] == 0 then zero else Gekkos.of("15")
+    let wide = if i % 2 != 0 then size.negated() else size
+    let to = Points.Point(
+      x = Gekkos.fused(wheel.rows[0][1], wide, wheel.rows[0][3]),
+      y = Gekkos.fused(wheel.rows[1][1], wide, wheel.rows[1][3]),
+      z = Gekkos.fused(wheel.rows[2][1], wide, wheel.rows[2][3]),
+    )
+    let j = Foes.joint(c, f, i + 1)
+    off[i] = Points.minus(to, Frames.place_in(c.stances[b].frames[j]))
+    let n: u32 in 0..Poses.twists_most = i + 1
+    neck.twists[n].joint = j
+    neck.twists[n].is_put = true
+    neck.twists[n].to = to
+  }
+  neck.twist_count = 5
+  for i in 0..2u32 { if keeps_arms { neck.twists[i + 1].joint = Poses.joints_most - 1 } }
+  Casts.pose(&c, b, neck)
+  for i in 0..4u32 {
+    if i < 2 and keeps_arms { continue }
+    var arm = Points.times(off[i], Gekkos.of("0.6"))
+    var shoulder = Points.times(off[i], Gekkos.of("0.2"))
+    if i < 2 {
+      let wide = Gekkos.of("20").times(much)
+      let high = Gekkos.of("-10").times(much)
+      let wheel = &c.stances[k].frames[Foes.joint(c, r, i + 2)]
+      var x = zero
+      var z = zero
+      if bend.less(zero) {
+        if i == 0 {
+          x = wheel.rows[0][0].times(wide)
+          z = wheel.rows[2][0].times(wide)
+        }
+      } else if i == 1 {
+        x = wheel.rows[0][0].negated().times(wide)
+        z = wheel.rows[2][0].negated().times(wide)
+      }
+      arm = Points.Point(x = x, y = high, z = z)
+      shoulder = Points.times(arm, Gekkos.of("0.2"))
+    }
+    push(&c, b, Foes.joint(c, f, i + 5), Points.times(off[i], Gekkos.of("0.9")))
+    push(&c, b, Foes.joint(c, f, i + 9), arm)
+    push(&c, b, Foes.joint(c, f, i + 13), shoulder)
+  }
+  Casts.place_balls(&c, b)
+}
+positional fn push(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most, j: u32 in 0..Poses.joints_most, by: Points.Point) {
+  let frame = &c.stances[b].frames[j]
+  Frames.put_to(&frame, Points.plus(Frames.place_in(frame), by))
+}

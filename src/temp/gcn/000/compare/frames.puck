@@ -1,0 +1,330 @@
+/// The turns and places of things as tables of three rows, from `matMath.cpp` and `mtxvec.c` of the original.
+module Frames
+import Bearings
+import Gekkos
+import Points
+
+export struct Frame without == { rows: [[Gekkos.Single; 4]; 3] }
+
+/// `makeSR`: turned by the three angles of [turn] and [scale] times as large.
+export positional fn scale_and_turn(f: &Frame, scale: Points.Point, turn: Points.Point) {
+  let sin_x = Bearings.sine(turn.x)
+  let sin_y = Bearings.sine(turn.y)
+  let sin_z = Bearings.sine(turn.z)
+  let cos_x = Bearings.cosine(turn.x)
+  let cos_y = Bearings.cosine(turn.y)
+  let cos_z = Bearings.cosine(turn.z)
+  let cos_cos = cos_x.times(cos_z)
+  let sin_sin = sin_x.times(sin_y)
+  let cos_sin = cos_x.times(sin_z)
+  f.rows[0][0] = cos_y.times(cos_z).times(scale.x)
+  f.rows[1][0] = cos_y.times(sin_z).times(scale.x)
+  f.rows[2][0] = scale.x.times(sin_y.negated())
+  f.rows[0][1] = Gekkos.fused_less(sin_sin, cos_z, cos_sin).times(scale.y)
+  f.rows[1][1] = Gekkos.fused(sin_sin, sin_z, cos_cos).times(scale.y)
+  f.rows[2][1] = sin_x.times(cos_y).times(scale.y)
+  f.rows[0][2] = Gekkos.fused(cos_cos, sin_y, sin_x.times(sin_z)).times(scale.z)
+  f.rows[1][2] = Gekkos.fused_less(cos_sin, sin_y, sin_x.times(cos_z)).times(scale.z)
+  f.rows[2][2] = cos_x.times(cos_y).times(scale.z)
+  for i in 0..3 { f.rows[i][3] = Gekkos.zero }
+}
+/// `PSMTXMultVec`, with its order: two sums, and then their sum.
+export positional fn placed(f: Frame, p: Points.Point) -> Points.Point {
+  return Points.Point(x = along(f.rows[0], p), y = along(f.rows[1], p), z = along(f.rows[2], p))
+}
+positional fn along(row: [Gekkos.Single; 4], p: Points.Point) -> Gekkos.Single {
+  let first = Gekkos.fused(row[2], p.z, row[0].times(p.x))
+  return first.plus(Gekkos.fused(row[3], Gekkos.one, row[1].times(p.y)))
+}
+
+/// `PSMTXConcat`: what [b] does and then what [a] does.
+export positional fn joined(a: Frame, b: Frame, to: &Frame) {
+  let m = stack(Frame)
+  for i in 0..3 {
+    for j in 0..4 {
+      let first = a.rows[i][0].times(b.rows[0][j])
+      let sum = Gekkos.fused(a.rows[i][2], b.rows[2][j], Gekkos.fused(a.rows[i][1], b.rows[1][j], first))
+      // The console does the last two columns at once, and so the third one gets 0 times a place, which can tell in the sign of a 0.
+      m.rows[i][j] = if j == 3 then sum.plus(a.rows[i][3])
+          else if j == 2 then Gekkos.fused(Gekkos.zero, a.rows[i][3], sum)
+          else sum
+    }
+  }
+  to.rows = m.rows
+}
+/// `PSMTXInverse`: what undoes [f], or false where nothing does.
+export positional fn undone(f: Frame, to: &Frame) -> bool {
+  let a = small(f, 1, 2)
+  let b = small(f, 2, 0)
+  let c = small(f, 0, 1)
+  let whole = Gekkos.fused(f.rows[2][0], a.z, Gekkos.fused(f.rows[1][0], a.y, f.rows[0][0].times(a.x)))
+  if whole.same(Gekkos.zero) { return false }
+  let guess = Gekkos.guess_over(whole)
+  let by = Gekkos.less_fused(guess.plus(guess), whole, guess.times(guess))
+  let all = stack([Points.Point; 3])
+  all[0] = Points.times(a, by)
+  all[1] = Points.times(b, by)
+  all[2] = Points.times(c, by)
+  for i in 0..3 {
+    to.rows[i][0] = all[i].x
+    to.rows[i][1] = all[i].y
+    to.rows[i][2] = all[i].z
+    to.rows[i][3] = Gekkos.fused(
+      all[i].z,
+      f.rows[2][3],
+      Gekkos.fused(all[i].y, f.rows[1][3], all[i].x.times(f.rows[0][3])),
+    ).negated()
+  }
+  return true
+}
+// What two columns leave for the third one of the inverse: for each row the two others, turned round.
+positional fn small(f: Frame, i: u32 in 0..3, j: u32 in 0..3) -> Points.Point {
+  return Points.Point(
+    x = Gekkos.fused_less(f.rows[1][i], f.rows[2][j], f.rows[2][i].times(f.rows[1][j])),
+    y = Gekkos.fused_less(f.rows[2][i], f.rows[0][j], f.rows[0][i].times(f.rows[2][j])),
+    z = Gekkos.fused_less(f.rows[0][i], f.rows[1][j], f.rows[1][i].times(f.rows[0][j])),
+  )
+}
+/// `Matrixf::multTranspose`: as the rows of [f] stand, without its place.
+export positional fn turned_back(f: Frame, p: Points.Point) -> Points.Point {
+  return Points.Point(x = column(f, 0, p), y = column(f, 1, p), z = column(f, 2, p))
+}
+positional fn column(f: Frame, i: u32 in 0..3, p: Points.Point) -> Gekkos.Single {
+  return Gekkos.fused(p.z, f.rows[2][i], Gekkos.fused(p.x, f.rows[0][i], p.y.times(f.rows[1][i])))
+}
+/// `makeTR` and `makeSRT` where things only turn round the axis that points up.
+export positional fn standing(f: &Frame, scale: Points.Point, way: Gekkos.Single, at: Points.Point) {
+  scale_and_turn(&f, scale, Points.Point(x = Gekkos.zero, y = way, z = Gekkos.zero))
+  f.rows[0][3] = at.x
+  f.rows[1][3] = at.y
+  f.rows[2][3] = at.z
+}
+/// `makeSRT`.
+export positional fn placed_and_turned(f: &Frame, scale: Points.Point, turn: Points.Point, at: Points.Point) {
+  scale_and_turn(&f, scale, turn)
+  f.rows[0][3] = at.x
+  f.rows[1][3] = at.y
+  f.rows[2][3] = at.z
+}
+export positional fn place_in(f: Frame) -> Points.Point {
+  return Points.Point(x = f.rows[0][3], y = f.rows[1][3], z = f.rows[2][3])
+}
+
+/// The place in the tables that an angle has, `sinShort` and `cosShort`: 65,536 of them are a turn.
+positional fn place_of(angle: u32) -> u32 in 0..2048 { return (angle & 0xFFFF) >> 5 }
+/// `J3DMtxProjConcat`: what the four rows of [b] do and then what [a] does.
+export positional fn joined_whole(a: Frame, b: [[Gekkos.Single; 4]; 4], to: &Frame) {
+  let m = stack(Frame)
+  for i in 0..3 {
+    for j in 0..4 {
+      let two = Gekkos.fused(a.rows[i][1], b[1][j], a.rows[i][0].times(b[0][j]))
+      m.rows[i][j] = Gekkos.fused(a.rows[i][3], b[3][j], Gekkos.fused(a.rows[i][2], b[2][j], two))
+    }
+  }
+  to.rows = m.rows
+}
+export positional fn sine_and_cosine(angle: u32, to: &[Gekkos.Single; 4]) {
+  Bearings.table_places(place_of(angle), &to)
+}
+/// `J3DGetTranslateRotateMtx`: turned by [x], [y] and [z], of which 65,536 are a turn, and moved to [at].
+export positional fn turned_to(f: &Frame, x: u32, y: u32, z: u32, at: Points.Point) {
+  let t = stack([Gekkos.Single; 4])
+  Bearings.table_places(place_of(x), &t)
+  let sin_x = t[0]
+  let cos_x = t[1]
+  Bearings.table_places(place_of(y), &t)
+  let sin_y = t[0]
+  let cos_y = t[1]
+  Bearings.table_places(place_of(z), &t)
+  let sin_z = t[0]
+  let cos_z = t[1]
+  f.rows[2][0] = sin_y.negated()
+  f.rows[0][0] = cos_z.times(cos_y)
+  f.rows[1][0] = sin_z.times(cos_y)
+  f.rows[2][1] = cos_y.times(sin_x)
+  f.rows[2][2] = cos_y.times(cos_x)
+  let cos_sin = cos_x.times(sin_z)
+  let sin_cos = sin_x.times(cos_z)
+  f.rows[0][1] = Gekkos.fused_less(sin_cos, sin_y, cos_sin)
+  f.rows[1][2] = Gekkos.fused_less(cos_sin, sin_y, sin_cos)
+  let sin_sin = sin_x.times(sin_z)
+  let cos_cos = cos_x.times(cos_z)
+  f.rows[0][2] = Gekkos.fused(cos_cos, sin_y, sin_sin)
+  f.rows[1][1] = Gekkos.fused(sin_sin, sin_y, cos_cos)
+  f.rows[0][3] = at.x
+  f.rows[1][3] = at.y
+  f.rows[2][3] = at.z
+}
+/// `JMAMTXApplyScale`: first [by] times as large.
+export positional fn scale_first(f: &Frame, by: Points.Point) {
+  for i in 0..3 {
+    f.rows[i][0] = f.rows[i][0].times(by.x)
+    f.rows[i][1] = f.rows[i][1].times(by.y)
+    f.rows[i][2] = f.rows[i][2].times(by.z)
+  }
+}
+/// Where a place is that hangs on [f], by way of [joined].
+export positional fn placed_by_join(f: Frame, p: Points.Point) -> Points.Point {
+  return Points.Point(x = hung(f, 0, p), y = hung(f, 1, p), z = hung(f, 2, p))
+}
+positional fn hung(f: Frame, i: u32 in 0..3, p: Points.Point) -> Gekkos.Single {
+  return Gekkos.fused(f.rows[i][2], p.z, Gekkos.fused(f.rows[i][1], p.y, f.rows[i][0].times(p.x))).plus(f.rows[i][3])
+}
+/// `PSMTXRotAxisRad`: turned by [angle], up to a turn to either side, round [axis].
+export positional fn turned_round(f: &Frame, axis: Points.Point, angle: Gekkos.Single) {
+  let s = Bearings.any_sine(angle)
+  let c = Bearings.any_cosine(angle)
+  let by = Gekkos.one_over_length(Gekkos.fused(axis.z, axis.z, axis.x.times(axis.x)).plus(axis.y.times(axis.y)))
+  let x = axis.x.times(by)
+  let y = axis.y.times(by)
+  let z = axis.z.times(by)
+  let left = Gekkos.one.minus(c)
+  let wide = x.times(left)
+  let high = y.times(left)
+  let xy = wide.times(y)
+  let xz = wide.times(z)
+  let yz = high.times(z)
+  let xs = x.times(s)
+  let ys = y.times(s)
+  f.rows[0][0] = wide.times(x).plus(c)
+  f.rows[0][1] = Gekkos.fused_less(z, s, xy).negated()
+  f.rows[0][2] = xz.plus(ys)
+  f.rows[1][0] = Gekkos.fused(z, s, xy)
+  f.rows[1][1] = c.plus(high.times(y))
+  f.rows[1][2] = xs.negated().plus(yz)
+  f.rows[2][0] = xz.minus(ys)
+  f.rows[2][1] = xs.plus(yz)
+  f.rows[2][2] = z.times(left).times(z).plus(c)
+  for i in 0..3 { f.rows[i][3] = Gekkos.zero }
+}
+/// `PSMTXRotRad` round the axis that goes to the side, up or ahead: 0, 1 or 2.
+export positional fn turned_on(f: &Frame, axis: u32 in 0..3, angle: Gekkos.Single) {
+  let s = Bearings.any_sine(angle)
+  let c = Bearings.any_cosine(angle)
+  let i = (axis + 1) % 3
+  let j = (axis + 2) % 3
+  for r in 0..3 { for k in 0..4 { f.rows[r][k] = Gekkos.zero } }
+  f.rows[axis][axis] = Gekkos.one
+  f.rows[i][i] = c
+  f.rows[j][j] = c
+  f.rows[i][j] = s.negated()
+  f.rows[j][i] = s
+}
+/// Makes a frame that only moves.
+export positional fn moved(f: &Frame, x: Gekkos.Single, y: Gekkos.Single, z: Gekkos.Single) {
+  level(&f)
+  f.rows[0][3] = x
+  f.rows[1][3] = y
+  f.rows[2][3] = z
+}
+/// Makes a frame that changes nothing.
+export positional fn level(f: &Frame) {
+  for i in 0..3 { for j in 0..4 { f.rows[i][j] = if i == j then Gekkos.one else Gekkos.zero } }
+}
+/// Where a normal points behind [f], with the length 1: `J3DPSCalcInverseTranspose` and then what the graphics chip
+/// does with it. A surface that is stretched one way leans the other.
+export positional fn leaned(f: Frame, n: Points.Point) -> Points.Point {
+  let a = row_of(f, 0)
+  let b = row_of(f, 1)
+  let c = row_of(f, 2)
+  let first = Points.cross(b, c)
+  let p = Points.Point(
+    x = Points.dot(first, n),
+    y = Points.dot(Points.cross(c, a), n),
+    z = Points.dot(Points.cross(a, b), n),
+  )
+  let square = Points.squares(p.x, p.y, p.z)
+  if not Gekkos.zero.less(square) { return p }
+  // The root of the game is an estimate, and one more step makes it a good one.
+  let rough = square.root()
+  let long = rough.plus(square.over(rough)).times(Gekkos.half)
+  let by = Gekkos.one.over(long)
+  return Points.times(p, if Points.dot(a, first).less(Gekkos.zero) then by.negated() else by)
+}
+positional fn row_of(f: Frame, i: u32 in 0..3) -> Points.Point {
+  return Points.Point(x = f.rows[i][0], y = f.rows[i][1], z = f.rows[i][2])
+}
+
+// ---- Turns as four numbers
+
+export struct Four { x: Gekkos.Single y: Gekkos.Single z: Gekkos.Single w: Gekkos.Single }
+positional fn half_of(angle: u32) -> u32 {
+  let a = angle & 0xFFFF
+  return if a < 0x8000 then a / 2 else 0x10000 - (0x10000 - a) / 2
+}
+/// `JMAEulerToQuat`.
+export positional fn four_of(x: u32, y: u32, z: u32) -> Four {
+  let t = stack([Gekkos.Single; 4])
+  Bearings.table_places(place_of(half_of(x)), &t)
+  let sin_x = t[0]
+  let cos_x = t[1]
+  Bearings.table_places(place_of(half_of(y)), &t)
+  let sin_y = t[0]
+  let cos_y = t[1]
+  Bearings.table_places(place_of(half_of(z)), &t)
+  let sin_z = t[0]
+  let cos_z = t[1]
+  let cos_yz = cos_y.times(cos_z)
+  let sin_yz = sin_y.times(sin_z)
+  return Four(
+    w = Gekkos.fused(cos_x, cos_yz, sin_x.times(sin_yz)),
+    x = Gekkos.fused_less(sin_x, cos_yz, cos_x.times(sin_yz)),
+    y = Gekkos.fused(cos_z, cos_x.times(sin_y), sin_z.times(sin_x.times(cos_y))),
+    z = Gekkos.fused_less(sin_z, cos_x.times(cos_y), cos_z.times(sin_x.times(sin_y))),
+  )
+}
+/// `JMAQuatLerp`: [part] of the way from [p] to [q], the short way round.
+export positional fn between(p: Four, q: Four, part: Gekkos.Single) -> Four {
+  let with = Gekkos.fused(p.z, q.z, p.x.times(q.x)).plus(Gekkos.fused(p.w, q.w, p.y.times(q.y)))
+  let by = part.negated()
+  let is_back = with.less(Gekkos.zero)
+  return Four(
+    x = nearer(p.x, q.x, by, is_back),
+    y = nearer(p.y, q.y, by, is_back),
+    z = nearer(p.z, q.z, by, is_back),
+    w = nearer(p.w, q.w, by, is_back),
+  )
+}
+positional fn nearer(p: Gekkos.Single, q: Gekkos.Single, by: Gekkos.Single, is_back: bool) -> Gekkos.Single {
+  return Gekkos.fused(by, if is_back then p.plus(q) else p.minus(q), p)
+}
+/// `PSMTXQuat`.
+export positional fn turned_by(f: &Frame, q: Four) {
+  let two = Gekkos.of("2")
+  let minus = Gekkos.one.negated()
+  let xx = q.x.times(q.x)
+  let yy = q.y.times(q.y)
+  let zzxx = Gekkos.fused(q.z, q.z, xx)
+  let all = zzxx.plus(Gekkos.fused(q.w, q.w, yy))
+  let guess = Gekkos.guess_over(all)
+  let by = guess.times(Gekkos.fused_less(all, guess, two).negated()).times(two)
+  let yw = q.y.times(q.w)
+  let xw = q.x.times(q.w)
+  let zw = q.z.times(q.w)
+  let side = Gekkos.fused(q.x, q.z, yw)
+  let high = Gekkos.fused(q.y, q.z, xw)
+  f.rows[0] = [
+    Gekkos.fused(q.z.times(q.z).plus(yy), by, minus).negated(),
+    Gekkos.fused_less(q.x, q.y, zw).times(by),
+    side.times(by),
+    Gekkos.zero
+  ]
+  f.rows[1] = [
+    Gekkos.fused(q.x, q.y, zw).times(by),
+    Gekkos.fused(zzxx, by, minus).negated(),
+    Gekkos.fused_less(xw, two, high).negated().times(by),
+    Gekkos.zero
+  ]
+  f.rows[2] = [
+    Gekkos.fused_less(yw, two, side).negated().times(by),
+    high.times(by),
+    Gekkos.fused(xx.plus(yy), by, minus).negated(),
+    Gekkos.zero
+  ]
+}
+/// `MTXSetPosition`.
+export positional fn put_to(f: &Frame, at: Points.Point) {
+  f.rows[0][3] = at.x
+  f.rows[1][3] = at.y
+  f.rows[2][3] = at.z
+}

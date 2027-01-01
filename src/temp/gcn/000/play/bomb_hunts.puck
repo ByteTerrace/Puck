@@ -1,0 +1,138 @@
+/// What a bomb rock does by itself: it waits, glows, and blows up. From `bomb.cpp` and `bombState.cpp` of the original.
+module BombHunts
+import Bombs
+import Captains
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+import Sites
+import Tempers
+
+// What goes up with it: enemies, and Pikmin and captains, who fly off.
+positional fn blow_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let at = Senses.at_of(c, f)
+  let middle = Points.plus(at, c.foes[f].offset)
+  Casts.shake(
+    &c,
+    12,
+    Points.Point(
+      x = middle.x,
+      y = middle.y.plus(Foes.set(c, f, Settings.enemy_height_offset_from_floor)),
+      z = middle.z,
+    ),
+  )
+  let high = Foes.rest(c, f, Bombs.reach_height)
+  let top = at.y.plus(high)
+  let low = at.y.minus(high)
+  let s = stack(Pyramids.Search(at = at, radius = Foes.set(c, f, Settings.enemy_attack_radius)))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    if not Casts.is_near(&c, s, who) or who == b or not c.bodies[who].is_alive { continue }
+    let there = Casts.place_of(c, who)
+    if there.y.above(top) or there.y.less(low) { continue }
+    if c.bodies[who].kind == .foe {
+      if let k = Casts.foe_of(who) { let _ = Tempers.blast(&c, k, b, Foes.rest(c, f, Bombs.harm_to_foes)) }
+      continue
+    }
+    if who >= Casts.first_foe { continue }
+    let weight = if who < Casts.captains then Gekkos.of("100") else Gekkos.of("200")
+    let way = Points.way_of(Points.minus(there, at))
+    let flight = Points.Point(x = way.x.times(weight), y = weight, z = way.z.times(weight))
+    if who < Casts.captains {
+      let by = c.notes[f].who[Bombs.carrier] else b
+      Captains.throw_back(&c, min(u32(who), 1), flight, Foes.set(c, f, Settings.enemy_attack_damage), by)
+    } else if let i = Casts.piki_of(who) {
+      let _ = Pikis.blast(&c, i, flight)
+    }
+  }
+  end(&c, f)
+}
+/// `kill`. Who carries it has nothing more to carry.
+export positional fn end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let who = c.notes[f].who[Bombs.carrier] {
+    if let k = Casts.foe_of(who) { if c.foes[k].id == 93 { c.foes[k].prey = none } }
+  }
+  c.foes[f].held_by = none
+  Falls.kill(&c, f)
+}
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[Bombs.was_held] != 0 and c.foes[f].held_by == none {
+    c.notes[f].k[Bombs.loose_ticks] = wrap(c.notes[f].k[Bombs.loose_ticks] + 1)
+    if c.notes[f].k[Bombs.loose_ticks] > 200 { end(&c, f) }
+  }
+  if not c.foes[f].is_halted {
+    Foes.hurt(&c, f, c.world.time, Gekkos.one)
+  } else if Bombs.is_lit(&c, f) {
+    Foes.mark(&c, f, Casts.wont_stop)
+    Foes.move_on(&c, f)
+    Foes.clear(&c, f, Casts.may_sleep)
+  }
+  let cue = c.foes[f].cue else { return }
+  if cue == 2 { Foes.clear(&c, f, Casts.wont_stop) } else if cue == Poses.ended { Bombs.change(&c, f, Bombs.burns) }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let w = &c.bodies[Casts.foe_body(f)].w
+  if c.notes[f].k[Bombs.is_slowed] != 0 {
+    let by = Gekkos.of("0.9")
+    w.push = Points.times(w.push, by)
+    w.velocity.x = w.velocity.x.times(by)
+    if w.velocity.y.above(Gekkos.zero) { w.velocity.y = w.velocity.y.times(by) }
+    w.velocity.z = w.velocity.z.times(by)
+  }
+  w.target = if w.floor != Casts.no_floor then Points.nowhere else w.velocity
+  if c.foes[f].state == Bombs.waits {
+    wait(&c, f)
+    return
+  }
+  Foes.hurt(&c, f, c.world.time, Gekkos.one)
+  if not Foes.is_dead(c, f) { return }
+  c.notes[f].k[Bombs.end_ticks] = wrap(c.notes[f].k[Bombs.end_ticks] + 1)
+  if c.notes[f].k[Bombs.end_ticks] >= 10 { blow_up(&c, f) }
+}
+/// `onInit`. Hunts puts it where it belongs then.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Foes.clear(&c, f, Casts.leaves_remains | Casts.shows_hurt | Casts.ends_loudly)
+  Bombs.begin(&c, f, Bombs.waits)
+  if c.foes[f].drop != 0 { return }
+  Foes.mark(&c, f, Casts.stands_fast)
+  let at = c.bodies[b].w.at
+  c.bodies[b].w.at.y = Sites.ground_at(c.site, Points.Point(x = at.x, y = at.y.plus(Gekkos.of("20")), z = at.z))
+}
+/// `bounceCallback`: one that comes from above goes off where it lands.
+export positional fn land(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[Bombs.was_held] == 0 and c.foes[f].drop != 0 { Bombs.set_off(&c, f) }
+}
+/// `collisionCallback`: or where it hits somebody who is no enemy.
+export positional fn meet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  if c.foes[f].drop == 0
+      or c.bodies[who].kind == .foe
+      or c.bodies[who].kind == .plant
+      or c.foes[f].state != Bombs.waits {
+    return
+  }
+  Bombs.set_off(&c, f)
+  c.notes[f].k[Bombs.is_slowed] = 1
+}
+/// `doFinishStoneState`.
+export positional fn soften(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state == Bombs.waits and Foes.frame_of(c, f).same(Gekkos.zero) and c.notes[f].k[Bombs.was_held] == 0 {
+    Foes.halt(&c, f)
+  }
+  Foes.clear(&c, f, Casts.is_proof)
+  Foes.stand_still(&c, f)
+}
+/// Whether it breaks as a stone.
+export positional fn is_smashed(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.notes[f].k[Bombs.stone_blows] > 4
+}

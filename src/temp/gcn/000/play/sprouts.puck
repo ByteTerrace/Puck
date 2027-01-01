@@ -1,0 +1,262 @@
+/// Sprouts: each falls, buries itself, comes up, grows from leaf to flower and back, and waits to be plucked. From
+/// `itemPikihead.cpp` of the original.
+module Sprouts
+import Boards
+import Casts
+import Floorplans
+import Frames
+import Gekkos
+import Parts
+import Points
+import Poses
+import Settings
+import Squads
+import Stocks
+import Terrains
+
+/// What a sprout is doing. The numbers are those of the original.
+export const falls: u32 = 0
+export const is_buried: u32 = 1
+export const waits: u32 = 2
+const lies: u32 = 3
+export const comes_up: u32 = 4
+const grows: u32 = 5
+const withers: u32 = 6
+const flower: u32 = 2
+const two: Gekkos.Single = Gekkos.of("2")
+const four: Gekkos.Single = Gekkos.of("4")
+const ten: Gekkos.Single = Gekkos.of("10")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n100: Gekkos.Single = Gekkos.of("100")
+const fifth: Gekkos.Single = Gekkos.of("0.2")
+const arc = "user/Kando/objects/pikihead/arc.szs"
+
+/// The file of their model.
+export positional fn model_of(files: Stocks.Stock) -> [u8] { return Stocks.member(files, arc, "pikihead.bmd") }
+/// What all of them share.
+export positional fn read(c: &Casts.Cast, files: Stocks.Stock) {
+  let rig = Poses.take_rig(&c.poses, model_of(files))
+  let tree = Casts.take_tree(&c, "")
+  c.trees[tree].count = 1
+  c.trees[tree].balls[0] = Parts.Ball(radius = four, id = Parts.letters("root"))
+  c.leads[rig] = Poses.Leads()
+  c.sprout_rig = rig
+  c.sprout_tree = tree
+  c.sprout_moves = Poses.take_moves(
+    &c.poses,
+    Stocks.member(files, "user/Kando/objects/pikihead/texts.szs", "pikiheadAnimMgr.txt"),
+    files,
+    arc,
+  )
+}
+/// How many there are, as the original counts them: one that a board stops twice at once counts as two that are gone.
+export positional fn head_count(c: Casts.Cast) -> i32 { return c.sprout_count }
+/// How many more Pikmin and sprouts there may be than there are.
+export positional fn has_room(c: Casts.Cast) -> bool {
+  return wrap(i32(count(for i in 0..Casts.pikis_most where c.pikis[i].is_there)) + c.sprout_count) < 100
+}
+positional fn pose(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most, is_new: bool) {
+  let n = Casts.sprout_body(s)
+  let at = c.bodies[n].w.at
+  let speed = c.bodies[n].w.velocity
+  Frames.moved(&c.bodies[n].frame, at.x, at.y, at.z)
+  if c.sprouts[s].state == falls and Points.length_of(speed).above(Gekkos.zero) {
+    let y = Points.times(Points.way_of(speed), Gekkos.one.negated())
+    let x = Points.way_of(Points.cross(y, Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Gekkos.one)))
+    let z = Points.way_of(Points.cross(x, y))
+    c.bodies[n].frame.rows[0] = [x.x, y.x, z.x, at.x]
+    c.bodies[n].frame.rows[1] = [x.y, y.y, z.y, at.y]
+    c.bodies[n].frame.rows[2] = [x.z, y.z, z.z, at.z]
+  }
+  // Its ball stays where it was put.
+  let there = c.bodies[n].balls.at[0]
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+  if not is_new { c.bodies[n].balls.at[0] = there }
+}
+/// A new one, as `Mgr::birth` in its forced way and `Item::onInit` make it. [flies] says whether it falls with
+/// [velocity] or is in the ground already. None where there are 100.
+export positional fn put(
+  c: &Casts.Cast,
+  color: u32 in 0..Squads.colors,
+  leaf: u32 in 0..Squads.leaves,
+  at: Points.Point,
+  velocity: Points.Point,
+  flies: bool,
+) -> u32 in 0..Casts.sprouts_most? {
+  let s = first(for i in 0..Casts.sprouts_most where not c.sprouts[i].is_there { i }) else { return none }
+  let n = Casts.sprout_body(s)
+  let sight = c.bodies[n].sight
+  Casts.bring(&c, n, .thing)
+  c.bodies[n].sight = sight
+  let has_ground = c.sprouts[s].has_ground
+  let is_old = c.sprouts[s].is_old
+  c.sprouts[s] = Casts.Sprout(is_there = true, color = color, leaf = leaf, has_ground = has_ground, is_old = is_old)
+  c.sprout_count = wrap(c.sprout_count + 1)
+  c.bodies[n].rig = c.sprout_rig
+  c.bodies[n].tree = c.sprout_tree
+  c.bodies[n].own.first = c.sprout_moves
+  Poses.start(&c.bodies[n].own, c.poses, 0, false)
+  c.bodies[n].speed = n30
+  c.bodies[n].is_solid = false
+  c.bodies[n].w.velocity = velocity
+  change(&c, s, if flies then falls else comes_up)
+  c.bodies[n].w.at = at
+  // A new model stands still until its first tick.
+  c.leads[c.sprout_rig] = Poses.Leads()
+  pose(&c, s, true)
+  return s
+}
+/// The same where `Mgr::birth` goes its normal way: none where there are 100 Pikmin and sprouts.
+export positional fn throw(
+  c: &Casts.Cast,
+  color: u32 in 0..Squads.colors,
+  leaf: u32 in 0..Squads.leaves,
+  at: Points.Point,
+  velocity: Points.Point,
+) -> u32 in 0..Casts.sprouts_most? {
+  if not has_room(c) { return none }
+  return put(&c, color, leaf, at, velocity, true)
+}
+/// `Item::onKill`.
+export positional fn remove(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most) {
+  Casts.take_away(&c, Casts.sprout_body(s))
+  c.sprouts[s].is_there = false
+  c.sprout_count = wrap(c.sprout_count - 1)
+}
+/// `canPullout`.
+export positional fn can_be_plucked(c: Casts.Cast, s: u32 in 0..Casts.sprouts_most) -> bool {
+  return c.sprouts[s].state == waits
+}
+positional fn change(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most, to: u32) {
+  let n = Casts.sprout_body(s)
+  c.sprouts[s].state = to
+  if to == falls {
+    let drag = Gekkos.less_fused(ten, Casts.chance(&c), Gekkos.half)
+    c.sprouts[s].drag_down = drag
+    c.sprouts[s].drag_along = drag.times(fifth)
+  }
+  Poses.start(
+    &c.bodies[n].own,
+    c.poses,
+    if to == falls then 4
+        else if to == is_buried then 3
+        else if to == waits then 0
+        else if to == lies then 5
+        else if to == comes_up then 1
+        else if to == grows then 6
+        else 2,
+    to != falls,
+  )
+  if to == falls or to == comes_up or to == grows { return }
+  c.sprouts[s].is_told = false
+  let long = if to == is_buried then Settings.piki_buried_seed_wait_time
+      else if to == lies then Settings.piki_unpluckable_time
+      else if to == withers then Settings.piki_withered_hide_time
+      else if c.sprouts[s].leaf == flower then Settings.piki_wither_from_flower_time
+      else Settings.piki_grow_up_to_flower_time
+  c.sprouts[s].time = Gekkos.fused(Casts.chance(&c), two, c.piki_set[long])
+}
+positional fn hear(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most, kind: u32) {
+  let state = c.sprouts[s].state
+  if state == is_buried or state == lies {
+    c.sprouts[s].is_told = true
+  } else if state == comes_up {
+    change(&c, s, waits)
+  } else if state == waits {
+    Poses.start(&c.bodies[Casts.sprout_body(s)].own, c.poses, 0, true)
+  } else if state == grows {
+    if kind == 2 { c.sprouts[s].leaf = (c.sprouts[s].leaf + 1) % Squads.leaves } else { change(&c, s, waits) }
+  } else if state == withers {
+    c.sprouts[s].leaf = 0
+    c.sprouts[s].is_told = true
+  }
+}
+positional fn exec(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most) {
+  let state = c.sprouts[s].state
+  let n = Casts.sprout_body(s)
+  if state == falls {
+    let v = c.bodies[n].w.velocity
+    let along = c.world.time.times(c.sprouts[s].drag_along)
+    c.bodies[n].w.velocity = Points.Point(
+      x = Gekkos.fused(v.x.negated(), along, v.x),
+      y = Gekkos.less_fused(v.y, c.sprouts[s].drag_down, c.world.time.times(v.y)),
+      z = Gekkos.fused(v.z.negated(), along, v.z),
+    )
+    return
+  }
+  if state == comes_up or state == grows { return }
+  if state == waits {
+    if not c.is_filming { c.sprouts[s].time = c.sprouts[s].time.minus(c.world.time) }
+  } else {
+    if not c.sprouts[s].is_told { return }
+    c.sprouts[s].time = c.sprouts[s].time.minus(c.world.time)
+  }
+  if not c.sprouts[s].time.at_most(Gekkos.zero) { return }
+  change(
+    &c,
+    s,
+    if state == withers then is_buried
+        else if state != waits then comes_up
+        else if c.sprouts[s].leaf == flower then withers
+        else grows,
+  )
+}
+positional fn act(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most) {
+  let n = Casts.sprout_body(s)
+  Poses.run(&c.bodies[n].own, c.bodies[n].speed.times(c.world.time))
+  for _ in 0..64 {
+    let e = Poses.next_event(&c.bodies[n].own, &c.poses) else { break }
+    hear(&c, s, e.kind)
+  }
+  let lead = Poses.lead_of(c.bodies[n].own)
+  c.leads[c.sprout_rig] = Poses.Leads(first = lead, second = lead)
+  pose(&c, s, false)
+  exec(&c, s)
+  c.sprouts[s].is_old = true
+  c.bodies[n].w.center = c.bodies[n].w.at
+  c.bodies[n].w.radius = four
+  Casts.enter(&c, n, c.bodies[n].w.at, four)
+  Casts.look_at(&c, n, c.bodies[n].w.at, n20, Gekkos.of("0.07"), Gekkos.of("0.02"))
+}
+/// `doAnimation` of the manager.
+export positional fn act_all(c: &Casts.Cast) {
+  for s in 0..Casts.sprouts_most { if c.sprouts[s].is_there { act(&c, s) } }
+}
+
+// `FallState::onBounce`: nothing grows on bald ground and near a way out.
+positional fn land(c: &Casts.Cast, s: u32 in 0..Casts.sprouts_most, floor: i32) {
+  let is_bald = if let t: u32 in 0..Terrains.faces_most = u32(floor) then c.site.ground.faces[t].is_bald else false
+  let at = c.bodies[Casts.sprout_body(s)].w.at
+  let is_near = any(for k in 0..c.thing_count {
+    c.things[k].role != .pod and Points.distance(c.things[k].at, at).at_most(n100)
+  })
+  if is_bald or is_near { remove(&c, s) } else { change(&c, s, is_buried) }
+}
+/// `doSimulation`.
+export positional fn go_on(c: &Casts.Cast) {
+  for s in 0..Casts.sprouts_most {
+    if not c.sprouts[s].is_there or c.sprouts[s].state != falls { continue }
+    let n = Casts.sprout_body(s)
+    c.bodies[n].w.velocity.y = Gekkos.less_fused(c.bodies[n].w.velocity.y, c.world.time, c.world.gravity)
+    let m = stack(Terrains.Move)
+    let h = stack(Boards.Hits)
+    let at = c.bodies[n].w.at
+    // Its ball is small until its first tick, in a place where no sprout was before.
+    let radius = if c.sprouts[s].is_old then four else Gekkos.one
+    m.at = Points.Point(x = at.x, y = at.y.plus(radius), z = at.z)
+    m.radius = radius
+    m.velocity = c.bodies[n].w.velocity
+    m.bounce = Gekkos.one
+    Terrains.trace(&m, c.site.ground, c.world.time)
+    let floor = m.floor
+    Boards.trace(&c.boards, &m, &h)
+    c.bodies[n].w.velocity = m.velocity
+    for _ in 0..h.count { remove(&c, s) }
+    let touches = floor != Terrains.no_face or h.floor != Boards.no_hit
+    if touches and not c.sprouts[s].has_ground and h.count == 0 { land(&c, s, floor) }
+    c.sprouts[s].has_ground = touches and not c.sprouts[s].has_ground
+    c.bodies[n].w.at = Points.Point(x = m.at.x, y = m.at.y.minus(radius), z = m.at.z)
+  }
+}

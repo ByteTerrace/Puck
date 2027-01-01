@@ -1,0 +1,98 @@
+/// Made-up squads and what is done to them: `reference/squads.h` does the same to the original's.
+module Parades
+import Draws
+import Gekkos
+import Points
+import Squads
+import Texts
+
+const members_most: u32 = 101
+export struct Parade without == { squad: Squads.Squad members: [Squads.Member; members_most] }
+
+const eighth: Gekkos.Single = Gekkos.of("0.125")
+const hundredth: Gekkos.Single = Gekkos.of("0.01")
+
+positional fn spread(d: &Draws.Draw, most: i32 in 0..=5000) -> Gekkos.Single {
+  return Gekkos.whole(Draws.from(&d, 0, most * 2) - most).times(eighth)
+}
+positional fn spot(d: &Draws.Draw, most: i32 in 0..=5000) -> Points.Point {
+  let x = spread(&d, most)
+  let y = spread(&d, most)
+  return Points.Point(x = x, y = y, z = spread(&d, most))
+}
+positional fn fold_point(d: &Draws.Draw, to: &Texts.Writer, p: Points.Point) {
+  Draws.fold_plain(&d, &to, p.x)
+  Draws.fold_plain(&d, &to, p.y)
+  Draws.fold_plain(&d, &to, p.z)
+}
+positional fn is_in(p: Parade, who: u8) -> bool {
+  let slot = p.members[who].slot else { return false }
+  return slot >= 0 and slot < p.squad.count and p.squad.slots[min(u32(slot) else 0, 100)].who == who
+}
+
+export positional fn ask(p: &Parade, d: &Draws.Draw, to: &Texts.Writer) {
+  p.squad = Squads.Squad()
+  let count = min(u32(Draws.from(&d, 1, 100)) else 1, 100)
+  let colors = Draws.from(&d, 1, 7)
+  for i in 0..count {
+    let color = u32(Draws.from(&d, 0, clamp(colors - 1, 0, 6))) else 0
+    p.members[i].color = min(color, 6)
+    p.members[i].leaf = min(u32(Draws.from(&d, 0, 2)) else 0, 2)
+    p.members[i].at = spot(&d, 2000)
+    p.members[i].slot = -1
+  }
+  let last: i32 in 0..=99 = max(i32(count), 1) - 1
+  for _ in 0..10 {
+    let what = Draws.from(&d, 0, 9)
+    let who: u8 in 0..=99 = u8(Draws.from(&d, 0, last)) else 0
+    if what < 3 {
+      // Several join at once.
+      let more = u32(Draws.from(&d, 1, 30)) else 0
+      for k in 0..more {
+        let one = u8((u32(who) + k) % count) else 0
+        if not is_in(p, one) and p.squad.count < 100 { Squads.join(&p.squad, &p.members, one) }
+      }
+    } else if what == 3 {
+      if is_in(p, who) { Squads.leave(&p.squad, &p.members, min(u32(p.members[who].slot) else 0, 100)) }
+    } else if what == 4 {
+      if is_in(p, who) {
+        p.members[who].leaf = (p.members[who].leaf + 1) % 3
+        Squads.grow(&p.squad, p.members, who)
+      }
+    } else if what == 5 {
+      let kind = Draws.from(&d, 0, 3)
+      Squads.sort(&p.squad, &p.members, who, if kind == 0 then none else min(u32(kind - 1) else 0, 2))
+    } else if what == 6 {
+      Squads.rearrange(&p.squad, &p.members, spot(&d, 2000))
+    } else if what == 7 {
+      Squads.shrink(&p.squad)
+    } else if what == 8 {
+      for i in 0..count { p.members[i].at = spot(&d, 2000) }
+    } else {
+      for _ in 0..4 { Squads.update(&p.squad) }
+    }
+    let at = spot(&d, 2000)
+    let angle = spread(&d, 50)
+    let velocity = spot(&d, 40)
+    let scale = Gekkos.whole(Draws.from(&d, 0, 100)).times(hundredth)
+    Squads.move(&p.squad, at, angle, velocity, scale, Draws.from(&d, 0, 4) == 0)
+    let is_whole = Draws.from(&d, 0, 3) != 0
+    let all = clamp(p.squad.count, 0, 100)
+    let strength = Gekkos.whole(Draws.from(&d, 0, 130) - 10).times(hundredth)
+    Squads.refresh(&p.squad, if is_whole then all else min(Draws.from(&d, 0, all), 100), strength)
+
+    Draws.fold_whole(&d, &to, p.squad.count)
+    Draws.fold_whole(&d, &to, p.squad.active)
+    for n in p.squad.leaf_counts { Draws.fold_whole(&d, &to, n) }
+    Draws.fold_plain(&d, &to, p.squad.long)
+    Draws.fold_plain(&d, &to, p.squad.wide)
+    Draws.fold_plain(&d, &to, p.squad.greatest)
+    fold_point(&d, &to, p.squad.furthest)
+    for i in 0..count { Draws.fold_whole(&d, &to, p.members[i].slot) }
+    for i in 0..min(u32(max(p.squad.count, 0)) else 0, 100) {
+      Draws.fold(&d, &to, p.squad.slots[i].who)
+      fold_point(&d, &to, p.squad.slots[i].beside)
+      fold_point(&d, &to, Squads.place(p.squad, i))
+    }
+  }
+}

@@ -1,0 +1,162 @@
+/// What vents and poles do by themselves: they wait, and then hurt whoever is near. From `HibaState.cpp`,
+/// `GasHibaState.cpp` and `ElecHibaState.cpp` of the original.
+module VentHunts
+import Bearings
+import Captains
+import Casts
+import Floorplans
+import Foes
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+import Sites
+import Vents
+
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+// `interactFireAttack` and `interactGasAttack`: everybody around it, as far up and down as it reaches.
+positional fn spit(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let top = at.y.plus(setting(c, f, Settings.enemy_max_attack_range))
+  let low = at.y.minus(setting(c, f, Settings.enemy_max_attack_angle))
+  let radius = setting(c, f, Settings.enemy_attack_radius)
+  let s = stack(Pyramids.Search(at = at, radius = radius, in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let there = Casts.place_of(c, who)
+    if not top.above(there.y)
+        or not low.less(there.y)
+        or not Points.ground_square(at, there).less(radius.times(radius)) {
+      continue
+    }
+    if who < Casts.captains {
+      if c.foes[f].id == Vents.fire { Captains.hit(&c, min(u32(who), 1), setting(c, f, Settings.enemy_attack_damage)) }
+    } else if let i = Casts.piki_of(who) {
+      let _ = Pikis.scare(&c, i, if c.foes[f].id == Vents.fire then .fire else .gas)
+    }
+  }
+}
+// `interactDenkiAttack`: everybody between the two poles and a little beyond them.
+positional fn strike(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, k: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let end = Senses.at_of(c, k)
+  let middle = Points.Point(
+    x = Gekkos.half.times(end.x.plus(at.x)),
+    y = Gekkos.half.times(end.y.plus(at.y)),
+    z = Gekkos.half.times(end.z.plus(at.z)),
+  )
+  let facing = c.bodies[Casts.foe_body(f)].w.facing
+  let ahead = Points.Point(x = Bearings.sine(facing), y = Gekkos.zero, z = Bearings.cosine(facing))
+  let along = Points.way_of(Points.minus(end, at))
+  let up = Points.way_of(Points.cross(ahead, along))
+  let far = Points.distance(end, at)
+  let beyond = setting(c, f, Settings.enemy_max_attack_range)
+  let from = Points.Point(x = at.x, y = at.y.plus(setting(c, f, Settings.enemy_max_attack_angle)), z = at.z)
+  let most = far.plus(beyond)
+  let least = beyond.negated()
+  let z = ahead.z.times(setting(c, f, Settings.enemy_search_distance))
+  let x = ahead.x.times(setting(c, f, Settings.enemy_search_distance))
+  let s = stack(Pyramids.Search(at = middle, radius = Gekkos.half.times(most.minus(least)), in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let off = Points.minus(Casts.place_of(c, who), from)
+    let side = Points.dot(ahead, off)
+    let size = Gekkos.size_of(side)
+    if not size.less(setting(c, f, Settings.enemy_attack_radius)) { continue }
+    let long = Points.dot(along, off)
+    if not long.less(most) or not long.above(least) { continue }
+    if not Gekkos.size_of(Points.dot(up, off)).less(setting(c, f, Settings.enemy_attack_hit_angle)) { continue }
+    if who < Casts.captains {
+      let way = side.over(size)
+      let flight = Points.Point(x = way.times(x), y = Gekkos.zero, z = way.times(z))
+      Captains.throw_back(&c, min(u32(who), 1), flight, setting(c, f, Settings.enemy_attack_damage), Casts.foe_body(f))
+    } else if let i = Casts.piki_of(who) {
+      let _ = Pikis.shock(&c, i)
+    }
+  }
+}
+positional fn has_passed(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Casts.rest_most) -> bool {
+  return c.notes[f].n[Vents.timer].above(Foes.rest(c, f, n))
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Vents.timer] = c.notes[f].n[Vents.timer].plus(c.world.time)
+}
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  go_on(&c, f)
+  // One with gas is no prey before its first tick, in case it stands at a gate.
+  if c.foes[f].id == Vents.gas { c.foes[f].is_living = true }
+  if Foes.is_dead(c, f) {
+    Vents.change(&c, f, Vents.is_broken)
+  } else if has_passed(c, f, Vents.wait_time) {
+    Vents.change(&c, f, if c.foes[f].id == Vents.sparks then Vents.warns else Vents.spits)
+  }
+}
+positional fn go_spitting(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_gas = c.foes[f].id == Vents.gas
+  // One with gas that never waits never stops.
+  let may_end = not is_gas or Foes.rest(c, f, Vents.wait_time).above(Gekkos.zero)
+  if Foes.is_dead(c, f) or (may_end and has_passed(c, f, Vents.active_time)) { Foes.let_end(&c, f) }
+  go_on(&c, f)
+  if not is_gas or has_passed(c, f, Vents.begin_time) { spit(&c, f) }
+  if c.foes[f].cue == Poses.ended { Vents.change(&c, f, if Foes.is_dead(c, f) then Vents.is_broken else Vents.waits) }
+}
+/// `doUpdate`. Of two poles the first thinks for both.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_pole = c.foes[f].id == Vents.sparks
+  if is_pole and Vents.mate_of(c, f) == none { return }
+  let state = c.foes[f].state
+  if state == Vents.is_broken { return }
+  if state == Vents.waits {
+    wait(&c, f)
+    return
+  }
+  if not is_pole {
+    go_spitting(&c, f)
+    return
+  }
+  go_on(&c, f)
+  if Foes.is_dead(c, f) {
+    Vents.change(&c, f, Vents.is_broken)
+  } else if state == Vents.warns {
+    if has_passed(c, f, Vents.warning_time) { Vents.change(&c, f, Vents.strikes) }
+  } else if has_passed(c, f, Vents.active_time) {
+    Vents.change(&c, f, Vents.waits)
+  }
+  if state == Vents.strikes { if let k = Vents.mate_of(c, f) { strike(&c, f, k) } }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.meets_boards | Casts.leaves_remains | Casts.ends_loudly)
+  Foes.fix(&c, f)
+  Foes.mark(&c, f, Casts.no_stone)
+  c.foes[f].is_calm = true
+  c.foes[f].is_living = c.foes[f].id != Vents.gas
+  let time = Floorplans.share(&c.dice, Foes.rest(c, f, Vents.wait_time))
+  Vents.begin(&c, f, Vents.waits)
+  c.notes[f].n[Vents.timer] = time
+}
+/// `setElecHibaPosition`: where a pole stands, to one [side] of the place of both.
+export positional fn stand_apart(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, side: Gekkos.Single) {
+  let b = Casts.foe_body(f)
+  let way = Bearings.quarter_turn.plus(c.bodies[b].w.facing)
+  let far = side.times(Gekkos.of("50"))
+  let at = c.bodies[b].w.at
+  var to = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), at.x),
+    y = at.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), at.z),
+  )
+  to.y = Sites.ground_at(c.site, to)
+  c.bodies[b].w.at = to
+}

@@ -1,0 +1,210 @@
+/// The Waterwraith: what it notes, how it goes from one thing to the next, and what hurts it. It rides two rollers,
+/// which are a creature of their own, until those are broken. From `blackMan.cpp` and `blackManState.cpp` of the
+/// original.
+module Wraiths
+import Casts
+import Foes
+import Gekkos
+import Parts
+import Points
+import Rollers
+
+export const id: u32 = 99
+/// What it is doing. The numbers are those of the original.
+export const walks: u32 = 0
+export const dies: u32 = 1
+export const freezes: u32 = 2
+export const bends: u32 = 3
+export const gets_off: u32 = 4
+export const falls: u32 = 5
+export const shakes: u32 = 6
+export const recovers: u32 = 7
+export const tires: u32 = 8
+
+/// Its movements.
+export const in_bend: i32 = 0
+export const in_freeze: i32 = 1
+export const in_shake: i32 = 3
+export const in_other_shake: i32 = 4
+export const in_move: i32 = 6
+export const in_run: i32 = 8
+export const in_wait: i32 = 9
+export const in_rest: i32 = 10
+export const in_walk: i32 = 11
+export const in_passing: i32 = 12
+
+/// What its file has besides.
+export const flight_speed: u32 = 1
+export const flight_turn: u32 = 2
+export const flight_most: u32 = 3
+export const fast_speed: u32 = 4
+export const fast_turn: u32 = 5
+export const fast_most: u32 = 6
+export const walk_speed: u32 = 7
+export const fast_after: u32 = 8
+export const bend_ticks: u32 = 9
+export const freeze_ticks: u32 = 10
+export const flight_ticks: u32 = 11
+export const rest_ticks: u32 = 12
+
+/// What it notes.
+export const fall_time: u32 = 0
+export const pace: u32 = 1
+export const still: u32 = 0
+export const after_shake: u32 = 1
+export const has_fled: u32 = 2               // `mEscapePhase` is 2: it goes away from the captain who leads.
+export const look_ticks: u32 = 3
+export const step_ticks: u32 = 4
+export const is_fast: u32 = 5
+export const run_ticks: u32 = 6
+export const stuck_ticks: u32 = 7
+export const goes_back: u32 = 8
+export const begins_to_fall: u32 = 9
+export const stop_now: u32 = 10
+export const stop_before: u32 = 11
+export const stop_first: u32 = 12
+export const waited: u32 = 13
+export const goal: u32 = 0
+export const old_place: u32 = 1
+export const ridden: u32 = 0
+
+const zero: Gekkos.Single = Gekkos.zero
+const one: Gekkos.Single = Gekkos.one
+const purple: u32 = 3
+
+/// What it rides, if it still does.
+export positional fn rollers(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.foes_most? {
+  let who = c.notes[f].who[ridden] else { return none }
+  return Casts.foe_of(who)
+}
+export positional fn rides(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.notes[f].who[ridden] != none and c.notes[f].k[has_fled] == 0
+}
+/// `isUnderground`.
+export positional fn hide(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].is_hidden = not (now == freezes or now == bends or now == tires or Foes.has(c, f, Casts.is_stone))
+}
+/// `collisionStOn` and `collisionStOff`: whether Pikmin can hang on it.
+export positional fn open(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_open: bool) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  for i in 0..c.trees[t].count {
+    let name = c.trees[t].balls[i].id
+    if name == Parts.letters("kosi") or name == Parts.letters("mune") or name == Parts.letters("head") {
+      c.trees[t].balls[i].other = Parts.letters(if is_open then "st__" else "____")
+    }
+  }
+}
+positional fn stop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.bodies[Casts.foe_body(f)].w.velocity = Points.nowhere
+  c.bodies[Casts.foe_body(f)].w.target = Points.nowhere
+}
+/// What begins. Who is shaken off then is for WraithHunts.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  let was = Foes.move_of(c, f)
+  c.foes[f].before = c.foes[f].state
+  c.foes[f].state = to
+  hide(&c, f)
+  match to {
+    walks { Foes.start_motion(&c, f, if rides(c, f) then in_move else in_run) }
+    dies {
+      stop(&c, f)
+      Foes.start_motion(&c, f, 2)
+      Foes.die(&c, f)
+    }
+    freezes {
+      open(&c, f, true)
+      Foes.start_motion(&c, f, in_freeze)
+      if was == in_other_shake { set_time(&c, f, Gekkos.of("3")) }
+      stop(&c, f)
+    }
+    bends {
+      open(&c, f, true)
+      Foes.start_motion(&c, f, in_bend)
+      if was == in_shake { set_time(&c, f, Gekkos.of("5")) }
+    }
+    gets_off {
+      Foes.start_motion(&c, f, 5)
+      open(&c, f, false)
+    }
+    falls {
+      Foes.start_motion(&c, f, 13)
+      Foes.fix(&c, f)
+      Foes.mark(&c, f, Casts.wont_stop)
+    }
+    shakes { Foes.start_motion(&c, f, if rides(c, f) then in_shake else in_other_shake) }
+    recovers { Foes.start_motion(&c, f, 7) }
+    else {
+      Foes.start_motion(&c, f, in_rest)
+      c.bodies[b].w.target = Points.nowhere
+      c.notes[f].k[waited] = 0
+    }
+  }
+}
+positional fn set_time(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, time: Gekkos.Single) {
+  Foes.set_frame(&c, f, time)
+}
+/// `damageCallBack`.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+) -> bool {
+  let now = c.foes[f].state
+  if now == tires {
+    if let i = Casts.piki_of(who) {
+      if c.members[i].color == purple and c.bodies[who].w.floor == Casts.no_floor {
+        c.notes[f].k[still] = 0
+        begin(&c, f, freezes)
+        Foes.hurt(&c, f, by, one)
+        return true
+      }
+    }
+  }
+  if (now != freezes and now != bends) or Foes.has(c, f, Casts.is_stone) { return false }
+  if let r = rollers(c, f) {
+    Foes.hurt(&c, f, zero, one)
+    return Rollers.hurt(&c, r, by)
+  }
+  Foes.hurt(&c, f, by, one)
+  return true
+}
+/// `hipdropCallBack`: a purple one falls on it.
+export positional fn pound(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single) {
+  let now = c.foes[f].state
+  if now == tires {
+    c.notes[f].k[still] = 0
+    begin(&c, f, freezes)
+    Foes.pound(&c, f)
+    return
+  }
+  let is_stone = Foes.has(c, f, Casts.is_stone)
+  if now != freezes and now != bends and not is_stone { return }
+  let r = rollers(c, f) else {
+    Foes.pound(&c, f)
+    return
+  }
+  Foes.hurt(&c, r, if c.foes[r].health.less(one) then zero else if is_stone then Gekkos.of("0.1") else by, one)
+  Foes.mark(&c, f, Casts.is_flat)
+  Foes.hurt(&c, f, zero, one)
+}
+/// `earthquakeCallBack`, before what all do then.
+export positional fn quake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let r = rollers(c, f) {
+    Rollers.quake(&c, r)
+    return
+  }
+  if c.foes[f].state != walks and c.foes[f].state != tires { return }
+  c.notes[f].k[still] = 0
+  c.notes[f].k[run_ticks] = 0
+  begin(&c, f, freezes)
+}
+/// `doStartStoneState`.
+export positional fn stiffen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state != falls { stop(&c, f) }
+  if let r = rollers(c, f) { c.notes[r].n[Rollers.rolled] = zero }
+  open(&c, f, true)
+  hide(&c, f)
+}

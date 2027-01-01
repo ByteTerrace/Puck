@@ -1,0 +1,194 @@
+/// Tells what the port makes of made-up flat screens, for the original's own library to be held against it: see
+/// `reference/screens.cpp`, which says the same in the same order. `--data screens=file` is a file of
+/// `fake/screens.py`, and `--text "words=3"` writes each word of the third screen instead.
+module Blotters
+import Discs
+import Draws
+import Gekkos
+import Layouts
+import Sheets
+import Stirs
+import Tallies
+import Texts
+
+input words: [u8]
+input screens: [u8]
+
+const lines_most: u32 = 4194304
+export state {
+  n: u32 = 0
+  at: u64 = 4
+  layout: Layouts.Layout
+  shelf: Layouts.Shelf
+  sheet: Sheets.Sheet
+  lines: [u8; lines_most]
+  used: u32 in 0..=lines_most = 0
+}
+positional fn pair(a: i16, b: i16) -> u32 { return u32(i32(a) & 0xFFFF) | (u32(i32(b) & 0xFFFF) << 16) }
+positional fn fold_look(d: &Draws.Draw, to: &Texts.Writer, l: Layouts.Layout, n: u32 in 0..Layouts.looks_most) {
+  if d.shows {
+    to.write("material ")
+    to.write_number(n)
+    to.write("\n")
+  }
+  Draws.fold(
+    &d,
+    &to,
+    l.looks[n].takes_alpha
+        | (l.looks[n].hides << 8)
+        | (l.looks[n].channel_count << 16)
+        | (l.looks[n].place_count << 24),
+  )
+  for i in 0..2 { Draws.fold(&d, &to, l.looks[n].inks[i]) }
+  for i in 0..4 { Draws.fold(&d, &to, l.looks[n].sources[i]) }
+  for i in 0..8 { Draws.fold(&d, &to, l.looks[n].places[i]) }
+  for i in 0..8 {
+    Draws.fold(&d, &to, if l.looks[n].turns[i].is_there then 1 else 0)
+    if not l.looks[n].turns[i].is_there { continue }
+    Draws.fold(&d, &to, l.looks[n].turns[i].kind | (l.looks[n].turns[i].way << 8))
+    for k in 0..12 { Draws.fold_plain(&d, &to, l.looks[n].turns[i].frame.rows[k / 4][k % 4]) }
+  }
+  Draws.fold(&d, &to, u32(l.looks[n].most) | (l.looks[n].step_count << 8))
+  for i in 0..min(l.looks[n].most, 8) {
+    Draws.fold(&d, &to, l.looks[n].numbers[i])
+    Draws.fold(&d, &to, if let k = l.looks[n].pictures[i] then u32(k) else 0xFFFF)
+  }
+  Draws.fold(&d, &to, l.looks[n].font_number)
+  for i in 0..min(l.looks[n].most, 16) {
+    Draws.fold(&d, &to, l.looks[n].steps[i].order)
+    Draws.fold(&d, &to, l.looks[n].steps[i].colour)
+    Draws.fold(&d, &to, l.looks[n].steps[i].alpha)
+    Draws.fold(&d, &to, l.looks[n].steps[i].steady)
+  }
+  for i in 0..4 {
+    Draws.fold(&d, &to, pair(l.looks[n].registers[i][0], l.looks[n].registers[i][1]))
+    Draws.fold(&d, &to, pair(l.looks[n].registers[i][2], l.looks[n].registers[i][3]))
+  }
+  for i in 0..4 { Draws.fold(&d, &to, l.looks[n].steadies[i]) }
+  for i in 0..4 { Draws.fold(&d, &to, l.looks[n].swaps[i]) }
+  Draws.fold(&d, &to, l.looks[n].test)
+  Draws.fold(&d, &to, l.looks[n].blend)
+  Draws.fold(&d, &to, l.looks[n].dither)
+}
+positional fn single(b: [u8], at: u64) -> Gekkos.Single { return Gekkos.Single(bits = Discs.word_at(b, at)) }
+positional fn act(
+  l: &Layouts.Layout,
+  c: [u8],
+  b: [u8],
+  shelf: Layouts.Shelf,
+  n: u32 in 0..Layouts.panes_most,
+  what: u32,
+  at: u64,
+) {
+  let a0 = single(c, at)
+  let a1 = single(c, sat(at + 4))
+  let w0 = Discs.word_at(c, sat(at + 16))
+  let w1 = Discs.word_at(c, sat(at + 20))
+  match what {
+    0 { Layouts.set_alpha(&l, n, w0 & 255) }
+    1 { l.panes[n].is_shown = w0 != 0 }
+    2 { Layouts.set_size(&l.panes[n], a0, a1) }
+    3 { Layouts.turn_round(&l.panes[n], a0, a1, Discs.word_at(c, sat(at + 24)) % 3, single(c, sat(at + 12))) }
+    4 { Layouts.set_place(&l.panes[n], a0, a1) }
+    5 { Layouts.shift(&l.panes[n], a0, a1) }
+    6 { Layouts.move_to(&l, n, a0, a1) }
+    7 { Layouts.resize(&l, n, a0, a1) }
+    8 { Layouts.set_base(&l.panes[n], w0 % 9) }
+    9 { Layouts.take_alpha(&l, n, w0 != 0, w1 != 0) }
+    10 { Layouts.set_picture(&l, n, w0 % Layouts.shelf_most) }
+    11 { Layouts.set_black_white(&l, b, shelf, n, w0, w1) }
+    12 { for i in 0..4u32 { l.panes[n].inks[i] = Discs.word_at(c, sat(at + 16 + i * 4)) } }
+    13 { Layouts.set_angle(&l.panes[n], a0) }
+    else { }
+  }
+}
+positional fn tell_all(
+  to: &Texts.Writer,
+  d: &Draws.Draw,
+  l: &Layouts.Layout,
+  shelf: &Layouts.Shelf,
+  sheet: &Sheets.Sheet,
+  c: [u8],
+  n: u32,
+) {
+  let b = c[sat(u64(Discs.word_at(c, 0)) * 4 + 4)..] else ""
+  let moves = Discs.word_at(c, 16)
+  var at: u64 = 20
+  let first = at
+  at = sat(at + u64(moves) * 12)
+  shelf.count = min(Discs.word_at(c, at), Layouts.shelf_most)
+  at = sat(at + 4)
+  for i in 0..shelf.count {
+    let name = Discs.word_at(c, at)
+    for k in 0..16u32 { shelf.names[i][k] = b[u64(name) + k] else 0 }
+    shelf.at[i] = Discs.word_at(c, sat(at + 4))
+    at = sat(at + 8)
+  }
+  Layouts.read(&l, b, shelf, Discs.word_at(c, 8), (Discs.word_at(c, 4) >> 16) & 31)
+  for i in 0..min(moves, 64) {
+    let own = sat(first + i * 12)
+    let tag = (u64(Discs.word_at(c, own)) << 32) | Discs.word_at(c, sat(own + 4))
+    let pane = Layouts.find(l, tag) else 0
+    let _ = Stirs.put_on(&l, b, Discs.word_at(c, sat(own + 8)), pane)
+  }
+  let times = Discs.word_at(c, at)
+  at = sat(at + 4)
+  for t in 0..min(times, 64) {
+    for i in 0..min(moves, Layouts.moves_most) {
+      l.moves[i].now = single(c, at)
+      at = sat(at + 4)
+    }
+    Stirs.stir(&l, b, shelf)
+    let acts = Discs.word_at(c, at)
+    at = sat(at + 4)
+    for _ in 0..min(acts, 64) {
+      let p = wrap(Discs.word_at(c, sat(at + 4)) + 1)
+      act(&l, c, b, shelf, if p < l.count then min(p, Layouts.panes_most - 1) else 0, Discs.word_at(c, at), sat(at + 8))
+      at = sat(at + 40)
+    }
+    to.write_number(n)
+    to.write(" ")
+    to.write_number(t)
+    to.write(if l.faults == .none then " good " else " bad ")
+    to.write_number(l.count)
+    Draws.begin(&d)
+    Tallies.title(&to, d, "")
+    for i in 0..l.count { Tallies.fold_pane(&d, &to, l, i) }
+    Tallies.tell(&to, &d, " panes ")
+    Tallies.title(&to, d, "")
+    for i in 0..l.look_count { fold_look(&d, &to, l, i) }
+    Tallies.tell(&to, &d, " materials ")
+    Tallies.title(&to, d, "")
+    Sheets.draw(&sheet, &l, b, shelf, Gekkos.zero, Gekkos.zero)
+    for i in 0..sheet.count { Tallies.fold_quad(&d, &to, l, sheet, i) }
+    Tallies.tell(&to, &d, " drawn ")
+    Tallies.title(&to, d, "")
+    for i in 0..l.count {
+      Tallies.title(&to, d, "after")
+      Tallies.fold_after(&d, &to, l, i)
+    }
+    Tallies.tell(&to, &d, " after ")
+    to.write("\n")
+  }
+}
+tick {
+  if n >= Discs.word_at(screens, 0) { return }
+  let size = Discs.word_at(screens, at)
+  let c = screens[sat(at + 4)..][0..size] else ""
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  let only = Texts.parse_u64(text = words) else Gekkos.one.bits
+  let d = stack(Draws.Draw(shows = words != ""))
+  if words == "" or only == n { tell_all(&to, &d, &layout, &shelf, &sheet, c, n) }
+  used = u32(min(used + to.used, lines_most))
+  at = sat(at + 4 + size)
+  wrap(n += 1)
+}
+
+world blotter {
+  rate 60
+  data words
+  data screens
+  Blotters(words = words, screens = screens)
+  export lines = Blotters.lines
+  budget { cpu 128 MiB, gpu 1 MiB }
+}

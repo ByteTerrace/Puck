@@ -1,0 +1,191 @@
+/// What a beetle does by itself: it wanders round its home, and now and then it sparks with another one, and hurts all
+/// who are between them. From `ElecBug.cpp` and `ElecBugState.cpp` of the original.
+module BeetleHunts
+import Bearings
+import Beetles
+import Captains
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+const flip_time: u32 = 0
+const wait_time: u32 = 1
+const spark_time: u32 = 2
+const n15: Gekkos.Single = Gekkos.of("15")
+
+positional fn has_passed(c: Casts.Cast, f: u32 in 0..Casts.foes_most, time: Gekkos.Single) -> bool {
+  return c.notes[f].n[Beetles.timer].above(time)
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Beetles.timer] = c.notes[f].n[Beetles.timer].plus(c.world.time)
+}
+positional fn is_restless(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.notes[f].n[Beetles.idle].above(n15)
+}
+// `checkInteract`: everybody between the two.
+positional fn strike(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, k: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let end = Senses.at_of(c, k)
+  let along = Points.way_of(Points.minus(end, at))
+  let side = Points.way_of(Points.cross(Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero), along))
+  let up = Points.way_of(Points.cross(along, side))
+  let far = Points.distance(at, end)
+  let strong = setting(c, f, Settings.enemy_search_distance)
+  let high = setting(c, f, Settings.enemy_search_height)
+  let middle = Points.Point(
+    x = Gekkos.half.times(at.x.plus(end.x)),
+    y = Gekkos.half.times(at.y.plus(end.y)),
+    z = Gekkos.half.times(at.z.plus(end.z)),
+  )
+  let s = stack(Pyramids.Search(at = middle, radius = far, in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let off = Points.minus(Casts.place_of(c, who), at)
+    let beside = Points.dot(side, off)
+    let size = Gekkos.size_of(beside)
+    if not size.less(Gekkos.of("10")) { continue }
+    let ahead = Points.dot(along, off)
+    if not ahead.less(far) or not ahead.above(Gekkos.zero) { continue }
+    if not Gekkos.size_of(Points.dot(up, off)).less(n15) { continue }
+    if who < Casts.captains {
+      let way = beside.over(size)
+      let flight = Points.Point(x = way.times(side.x.times(strong)), y = high, z = way.times(side.z.times(strong)))
+      Captains.throw_back(&c, min(u32(who), 1), flight, setting(c, f, Settings.enemy_attack_damage), Casts.foe_body(f))
+    } else if let i = Casts.piki_of(who) {
+      let _ = Pikis.shock(&c, i)
+    }
+  }
+}
+// It turns its back to the other one.
+positional fn turn_away(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, k: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let _ = Senses.turn_by(&c, f, Points.plus(Points.minus(at, Senses.at_of(c, k)), at), Gekkos.of("0.15"))
+}
+positional fn look_for_mate(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let all = stack([u32 in 0..Casts.foes_most; 32])
+  var found: u32 in 0..=32 = 0
+  let k = c.foes[f].breed
+  for i in 0..c.breeds[k].room {
+    let other = min(c.breeds[k].first + i, Casts.foes_most - 1)
+    if other == f or not c.foes[other].is_there or not Beetles.is_free(c, other) { continue }
+    if not Points.distance(at, Senses.at_of(c, other)).less(Gekkos.of("300")) or found >= 32 { continue }
+    all[found] = other
+    found += 1
+  }
+  if found == 0 { return }
+  let mate = all[min(Floorplans.pick_one(&c.dice, found), 31)]
+  c.notes[f].who[Beetles.mate] = Casts.foe_body(mate)
+  c.notes[mate].who[Beetles.mate] = Casts.foe_body(f)
+  Beetles.change(&c, mate, Beetles.warns_too)
+  Foes.clear(&c, f, Casts.may_sleep)
+}
+positional fn warn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, most: Gekkos.Single, next: u32) {
+  var after = Beetles.turns
+  if let k = Beetles.mate_of(c, f) {
+    turn_away(&c, f, k)
+    after = next
+  }
+  if has_passed(c, f, most) { Beetles.change(&c, f, after) }
+  go_on(&c, f)
+}
+positional fn go_sparking(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, leads: bool) {
+  if let k = Beetles.mate_of(c, f) { if leads { strike(&c, f, k) } } else { Foes.let_end(&c, f) }
+  if has_passed(c, f, Foes.rest(c, f, spark_time)) { Foes.let_end(&c, f) }
+  if c.foes[f].cue == Poses.ended { Beetles.change(&c, f, if leads then Beetles.turns else Beetles.waits) }
+  go_on(&c, f)
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Beetles.idle] = c.notes[f].n[Beetles.idle].plus(c.world.time)
+  let is_over = c.foes[f].cue == Poses.ended
+  match c.foes[f].state {
+    Beetles.dies { if is_over { end(&c, f) } }
+    Beetles.waits {
+      if has_passed(c, f, Foes.rest(c, f, wait_time)) { Foes.let_end(&c, f) }
+      if is_over { Beetles.change(&c, f, Beetles.turns) }
+      go_on(&c, f)
+    }
+    Beetles.turns {
+      if Senses.is_within(Senses.turn_to(&c, f, c.notes[f].p[Beetles.goal]), Gekkos.of("30")) or is_restless(c, f) {
+        Foes.let_end(&c, f)
+      }
+      if is_over { Beetles.change(&c, f, if is_restless(c, f) then Beetles.warns else Beetles.walks) }
+    }
+    Beetles.walks {
+      let goal = c.notes[f].p[Beetles.goal]
+      if Points.ground_square(Senses.at_of(c, f), goal).above(Gekkos.of("625")) {
+        Senses.walk_to(&c, f, goal)
+      } else {
+        Foes.let_end(&c, f)
+      }
+      if is_restless(c, f) { Foes.let_end(&c, f) }
+      if is_over { Beetles.change(&c, f, if is_restless(c, f) then Beetles.warns else Beetles.waits) }
+    }
+    Beetles.warns {
+      if c.notes[f].k[Beetles.has_looked] == 0 and has_passed(c, f, Gekkos.of("2")) {
+        c.notes[f].k[Beetles.has_looked] = 1
+        look_for_mate(&c, f)
+      }
+      warn(&c, f, Gekkos.of("3"), Beetles.strikes)
+    }
+    Beetles.warns_too { warn(&c, f, Gekkos.one, Beetles.strikes_too) }
+    Beetles.strikes { go_sparking(&c, f, true) }
+    Beetles.strikes_too { go_sparking(&c, f, false) }
+    Beetles.lies {
+      if has_passed(c, f, Foes.rest(c, f, flip_time)) { Foes.let_end(&c, f) }
+      if Foes.is_dead(c, f) {
+        Beetles.change(&c, f, Beetles.dies)
+        return
+      }
+      go_on(&c, f)
+      if is_over { Beetles.change(&c, f, Beetles.rises) }
+    }
+    Beetles.rises { if is_over { Beetles.change(&c, f, Beetles.turns) } }
+    else { }
+  }
+}
+positional fn end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Beetles.part(&c, f)
+  Falls.kill(&c, f)
+}
+/// `collisionCallback`: who touches it while it sparks feels that.
+export positional fn touch(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  let state = c.foes[f].state
+  if Foes.has(c, f, Casts.is_stone) or (state != Beetles.strikes and state != Beetles.strikes_too) { return }
+  if let i = Casts.piki_of(who) {
+    let _ = Pikis.shock(&c, i)
+    return
+  }
+  if who >= Casts.captains { return }
+  let off = Points.minus(Casts.place_of(c, who), c.bodies[Casts.foe_body(f)].w.at)
+  let way = Points.way_of(Points.Point(x = off.x, y = Gekkos.zero, z = off.z))
+  let far = Foes.set(c, f, Settings.enemy_search_distance)
+  Captains.throw_back(
+    &c,
+    min(u32(who), 1),
+    Points.Point(x = way.x.times(far), y = Gekkos.zero, z = way.z.times(far)),
+    Foes.set(c, f, Settings.enemy_attack_damage),
+    Casts.foe_body(f),
+  )
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.is_proof)
+  c.notes[f].n[Beetles.idle] = Floorplans.share(&c.dice, Gekkos.of("10"))
+  Beetles.begin(&c, f, Beetles.turns)
+}

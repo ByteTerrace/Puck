@@ -1,0 +1,84 @@
+/// Points of the game's space, and how it measures between them: with the guess of a root that [Gekkos.root] is. Where
+/// the original adds products, the first two make one step and the third one more.
+module Points
+import Gekkos
+
+export struct Point without == { x: Gekkos.Single y: Gekkos.Single z: Gekkos.Single }
+export const nowhere: Point = Point(x = Gekkos.zero, y = Gekkos.zero, z = Gekkos.zero)
+
+export positional fn plus(a: Point, b: Point) -> Point {
+  return Point(x = a.x.plus(b.x), y = a.y.plus(b.y), z = a.z.plus(b.z))
+}
+export positional fn minus(a: Point, b: Point) -> Point {
+  return Point(x = a.x.minus(b.x), y = a.y.minus(b.y), z = a.z.minus(b.z))
+}
+export positional fn times(a: Point, by: Gekkos.Single) -> Point {
+  return Point(x = a.x.times(by), y = a.y.times(by), z = a.z.times(by))
+}
+
+/// `a * a + b * b + c * c` as the original's compiler makes it: the middle square first, then a step for each other
+/// one.
+export positional fn squares(a: Gekkos.Single, b: Gekkos.Single, c: Gekkos.Single) -> Gekkos.Single {
+  return Gekkos.fused(c, c, Gekkos.fused(a, a, b.times(b)))
+}
+/// `Vector3f::dot`.
+export positional fn dot(a: Point, b: Point) -> Gekkos.Single {
+  return Gekkos.fused(a.z, b.z, Gekkos.fused(a.x, b.x, a.y.times(b.y)))
+}
+/// `Vector3f::CP`.
+export positional fn cross(a: Point, b: Point) -> Point {
+  return Point(
+    x = Gekkos.fused_less(a.y, b.z, a.z.times(b.y)),
+    y = Gekkos.fused_less(a.z, b.x, a.x.times(b.z)),
+    z = Gekkos.fused_less(a.x, b.y, a.y.times(b.x)),
+  )
+}
+/// `PSVECCrossProduct`, which rounds two of the three the other way round.
+export positional fn cross_paired(a: Point, b: Point) -> Point {
+  return Point(
+    x = Gekkos.fused_less(a.y, b.z, a.z.times(b.y)),
+    y = Gekkos.fused_less(a.x, b.z, a.z.times(b.x)).negated(),
+    z = Gekkos.fused_less(a.y, b.x, a.x.times(b.y)).negated(),
+  )
+}
+/// `Vector3f::length`.
+export positional fn length_of(a: Point) -> Gekkos.Single {
+  let square = squares(a.x, a.y, a.z)
+  return if square.above(Gekkos.zero) then square.root() else Gekkos.zero
+}
+/// `Vector3f::length2D`: along the ground.
+export positional fn ground_length(a: Point) -> Gekkos.Single {
+  let square = Gekkos.fused(a.x, a.x, a.z.times(a.z))
+  return if square.above(Gekkos.zero) then square.root() else Gekkos.zero
+}
+/// `Vector3f::distance`.
+export positional fn distance(a: Point, b: Point) -> Gekkos.Single { return length_of(minus(a, b)) }
+/// `Vector3f::sqrDistance2D`: the square of how far apart they are on the ground.
+export positional fn ground_square(a: Point, b: Point) -> Gekkos.Single {
+  let x = a.x.minus(b.x)
+  let z = a.z.minus(b.z)
+  return Gekkos.fused(x, x, z.times(z))
+}
+/// `Vector3f::normalise`: the same way with the length 1, or as it is where it has none.
+export positional fn way_of(a: Point) -> Point {
+  let long = length_of(a)
+  return if long.above(Gekkos.zero) then times(a, Gekkos.one.over(long)) else a
+}
+/// The other `Vector3f::normalise`, the one that is asked of no point but given one. It adds the squares in another
+/// way.
+export positional fn way_along(a: Point) -> Point {
+  let square = Gekkos.fused(a.x, a.x, a.y.times(a.y)).plus(a.z.times(a.z))
+  return if square.above(Gekkos.zero) then times(a, Gekkos.one.over(square.root())) else a
+}
+/// `pikmin2_sqrtf` of a square.
+export positional fn rough_root(square: Gekkos.Single) -> Gekkos.Single {
+  return if square.above(Gekkos.zero) then square.root() else square
+}
+/// The other way.
+export positional fn back(a: Point) -> Point { return Point(x = a.x.negated(), y = a.y.negated(), z = a.z.negated()) }
+
+example {
+  let p = Point(x = Gekkos.of("3"), y = Gekkos.zero, z = Gekkos.of("4"))
+  // The game takes this for a little less than 5.
+  p.length_of().less(Gekkos.of("5")) and p.length_of().above(Gekkos.of("4.999"))
+}

@@ -1,0 +1,127 @@
+/// Made-up throngs of bodies that move and meet: `reference/throngs.h` moves the original's the same way.
+module Throngs
+import Draws
+import Gekkos
+import Points
+import Pyramids
+import Texts
+
+const bodies: u32 = 120
+export struct Throng without == {
+  pyramid: Pyramids.Pyramid
+  meetings: Pyramids.Meetings
+  places: [Points.Point; bodies]
+  sizes: [Gekkos.Single; bodies]
+}
+const quarter: Gekkos.Single = Gekkos.of("0.25")
+
+positional fn quarters(
+  d: &Draws.Draw,
+  least: i32 in 0..=10000,
+  most: i32 in 0..=10000,
+) -> Gekkos.Single where least <= most {
+  return Gekkos.whole(Draws.from(&d, least, most)).times(quarter)
+}
+positional fn distance(
+  t: Throng,
+  a: u16 in 0..Pyramids.bodies_most,
+  b: u16 in 0..Pyramids.bodies_most,
+) -> Gekkos.Single {
+  let mine = t.places[a] else { return Gekkos.zero }
+  let other = t.places[b] else { return Gekkos.zero }
+  let way = Points.minus(mine, other)
+  return Points.length_of(way).minus((t.sizes[a] else Gekkos.zero).plus(t.sizes[b] else Gekkos.zero))
+}
+
+export positional fn ask(t: &Throng, d: &Draws.Draw, to: &Texts.Writer) {
+  let left = quarters(&d, 0, 4000).negated()
+  let near = quarters(&d, 0, 4000).negated()
+  let wide: i32 in 0..=10000 = min(Draws.from(&d, 200, 6000), 6000)
+  let deep: i32 in 0..=10000 = min(Draws.from(&d, 200, 6000), 6000)
+  let far = near.plus(Gekkos.whole(deep).times(quarter))
+  let right = left.plus(Gekkos.whole(wide).times(quarter))
+  let is_even = Draws.from(&d, 0, 2) == 0
+  let scale = if is_even then Gekkos.whole(1i32 << min(u32(Draws.from(&d, 4, 6)) else 4, 6)) else quarters(&d, 40, 400)
+  let has_room = Pyramids.create(&t.pyramid, left, near, right, far, scale)
+  Draws.fold(&d, &to, if has_room then t.pyramid.layer_count else 99)
+  if not has_room { return }
+  if is_even {
+    // Sizes at the edge from one layer to the next.
+    for _ in 0..8 {
+      let edge = Gekkos.whole(1i32 << min(u32(Draws.from(&d, 0, 8)) else 0, 8)).times(scale).times(Gekkos.half)
+      let size = Gekkos.Single(bits = wrap(edge.bits + u32(Draws.from(&d, 0, 12)) - 6))
+      let e = Pyramids.extent_of(t.pyramid, Points.nowhere, size)
+      Draws.fold(&d, &to, e.layer)
+      Draws.fold_whole(&d, &to, e.right)
+    }
+  }
+  let count: u32 in 1..=120 = clamp(u32(Draws.from(&d, 2, 120)) else 2, 1, 120)
+  // How close together they stand.
+  let crowd = clamp(Draws.from(&d, 1, 4), 1, 4)
+  let shifts = clamp(u32(Draws.from(&d, 1, 4)) else 1, 1, 4)
+  for i in 0..count {
+    let kind = Draws.from(&d, 0, 9)
+    t.pyramid.bodies[i] = Pyramids.Body(
+      is_piki = kind < 7,
+      is_walker = kind < 8,
+      prefers_others = kind < 7 or kind == 9,
+    )
+  }
+  for tick in 0..6 {
+    for i in 0..count {
+      let who = u16(i)
+      let what = Draws.from(&d, 0, 19)
+      if tick == 0 or what < 14 {
+        t.places[i] = Points.Point(
+          x = left.plus(quarters(&d, 0, wide / crowd)),
+          y = quarters(&d, 0, 40),
+          z = near.plus(quarters(&d, 0, deep / crowd)),
+        )
+        t.sizes[i] = quarters(&d, 4, if what == 0 then 600 else if what < 4 then 160 else 40)
+      }
+      if what == 19 {
+        Pyramids.leave(&t.pyramid, who)
+      } else {
+        let e = Pyramids.enter(&t.pyramid, who, t.places[i], t.sizes[i])
+        Draws.fold(&d, &to, e.layer)
+        Draws.fold_whole(&d, &to, e.left)
+        Draws.fold_whole(&d, &to, e.near)
+        Draws.fold_whole(&d, &to, e.right)
+        Draws.fold_whole(&d, &to, e.far)
+        Draws.fold(&d, &to, Pyramids.walkers_in(t.pyramid, e))
+      }
+      t.pyramid.bodies[i].is_due = (i + tick) % shifts == 0
+      if t.pyramid.bodies[i].is_due and Draws.from(&d, 0, 1) == 0 { Pyramids.forget(&t.pyramid, who) }
+    }
+    Pyramids.meet(&t.pyramid, &t.meetings, tick == 0)
+    Draws.fold(&d, &to, t.meetings.lost)
+    for i in 0..t.meetings.count {
+      let m = t.meetings.all[i]
+      Draws.fold(&d, &to, (u32(m.a) << 8) | m.b)
+      // Each meeting moves the first a little, so the distances depend on the order.
+      let a = min(m.a, 119)
+      t.places[a].x = t.places[a].x.plus(quarter)
+      if m.is_noted { Pyramids.note(&t.pyramid, m.a, m.b, distance(t, m.a, m.b)) }
+    }
+    for i in 0..count {
+      Draws.fold(&d, &to, t.pyramid.bodies[i].known_count)
+      for k in 0..t.pyramid.bodies[i].known_count {
+        Draws.fold(&d, &to, t.pyramid.bodies[i].known[k].who)
+        Draws.fold_plain(&d, &to, t.pyramid.bodies[i].known[k].distance)
+      }
+    }
+    for _ in 0..4 {
+      let s = stack(Pyramids.Search)
+      s.at = Points.Point(x = left.plus(quarters(&d, 0, wide)), y = Gekkos.zero, z = near.plus(quarters(&d, 0, deep)))
+      s.radius = quarters(&d, 0, 800)
+      s.in_squares = Draws.from(&d, 0, 3) == 0
+      Pyramids.begin(&s, &t.pyramid)
+      for _ in 0..100000 {
+        let who = Pyramids.next_near(&s, t.pyramid) else { break }
+        let i = min(who, 119)
+        if Pyramids.touches(s, &t.pyramid, who, t.places[i], t.sizes[i]) { Draws.fold(&d, &to, who) }
+      }
+      Draws.fold(&d, &to, 0xFFFF)
+    }
+  }
+}

@@ -1,0 +1,462 @@
+/// The Dwarf Bulborb, and with it how an enemy finds its way: it sees who is near, turns, runs after them, bites,
+/// shakes off who hits it, and goes home when they are gone or it has come too far. `kochappyState.cpp` of the
+/// original, with `enemyBase.cpp` and `enemyAction.cpp`, on which most of its enemies stand. Not in here: how it dies
+/// and what it does with Pikmin in its mouth.
+module Grubs
+import Bearings
+import Floorplans
+import Gekkos
+import Points
+import Terrains
+import Walkers
+
+/// What a kind of enemy is like: `EnemyParmsBase`, as the original's code has it. A file on the disc says otherwise for
+/// each kind. Angles are in degrees.
+export struct Traits without == {
+  health: Gekkos.Single = Gekkos.of("100")
+  heals: Gekkos.Single = Gekkos.of("0.01")
+  alert_health: Gekkos.Single = Gekkos.of("30")
+  height: Gekkos.Single = Gekkos.of("40")           // Of the ball that it moves over the ground.
+  speed: Gekkos.Single = Gekkos.of("80")
+  turns: Gekkos.Single = Gekkos.of("0.1")
+  turn_most: Gekkos.Single = Gekkos.of("10")
+  turn_end: Gekkos.Single = Gekkos.of("90")
+  territory: Gekkos.Single = Gekkos.of("200")
+  home: Gekkos.Single = Gekkos.of("15")
+  near: Gekkos.Single = Gekkos.of("70")             // Who comes so near alerts it.
+  sight: Gekkos.Single = Gekkos.of("200")
+  sight_height: Gekkos.Single = Gekkos.of("50")
+  view: Gekkos.Single = Gekkos.of("90")
+  search: Gekkos.Single = Gekkos.of("200")
+  search_angle: Gekkos.Single = Gekkos.of("120")
+  shake: Gekkos.Single = Gekkos.of("120")
+  attack: Gekkos.Single = Gekkos.of("70")
+  attack_angle: Gekkos.Single = Gekkos.of("15")
+  hit: Gekkos.Single = Gekkos.of("70")
+  hit_angle: Gekkos.Single = Gekkos.of("15")
+  alert_time: Gekkos.Single = Gekkos.of("15")
+  accelerates: Gekkos.Single = Gekkos.of("0.1")
+  bounce: Gekkos.Single = Gekkos.of("0.5")
+}
+
+export enum State: u8 { waits = 0 dies = 1 turns = 2 walks = 3 attacks = 4 shakes = 5 turns_home = 6 goes_home = 7 }
+/// What the movement of its body has come to in a tick.
+export enum Cue: u8 { none = 0 acts = 2 swallows = 3 ends = 4 }
+export struct Grub without == {
+  body: Walkers.Walker
+  offset: Points.Point            // From where it stands to its jaw, by which it moves.
+  home: Points.Point
+  state: State = .waits
+  next: State? = none
+  before: State = .waits
+  prey: u32? = none               // Among those that it sees, with the captain as 0.
+  alert: Gekkos.Single            // For how long nobody has been near.
+  health: Gekkos.Single
+  harm: Gekkos.Single
+  is_hurt: bool = false
+  itch: Gekkos.Single             // `mFlickTimer`: how much it has been hit since it last shook.
+  stuck: i32 = 0
+  can_itch: bool = true
+  holds: bool = false             // It stands still, and nothing moves it but a push.
+  is_pushed: bool = false
+  is_ending: bool = false         // Its movement is to end: `finishMotion`.
+  pace: Gekkos.Single             // Of its movement.
+  // What it has done in this tick.
+  hits: u32 = 0
+  shaken: u32 = 0
+}
+
+const n0_5: Gekkos.Single = Gekkos.half
+const n10: Gekkos.Single = Gekkos.of("10")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n40: Gekkos.Single = Gekkos.of("40")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n60: Gekkos.Single = Gekkos.of("60")
+const n180: Gekkos.Single = Gekkos.of("180")
+const degree: Gekkos.Single = Gekkos.one.over(n180)
+
+// ---- To see
+
+positional fn radians(degrees: Gekkos.Single) -> Gekkos.Single {
+  return Bearings.half_turn.times(degree.times(degrees))
+}
+positional fn is_within(angle: Gekkos.Single, degrees: Gekkos.Single) -> bool {
+  return Gekkos.size_of(angle).at_most(radians(degrees))
+}
+/// `getAngDist`: how far it must turn to look at a place.
+export positional fn off_by(g: Grub, to: Points.Point) -> Gekkos.Single {
+  let way = Bearings.rounded(Bearings.angle(to.x.minus(g.body.at.x), to.z.minus(g.body.at.z)))
+  return Bearings.between(way, g.body.facing)
+}
+positional fn square(a: Points.Point, b: Points.Point) -> Gekkos.Single {
+  let off = Points.minus(a, b)
+  return Points.squares(off.x, off.y, off.z)
+}
+positional fn place(all: [Walkers.Walker], n: u32) -> Points.Point? {
+  let w = all[n] else { return none }
+  return w.at
+}
+/// `getNearestPikminOrNavi`: the nearest Pikmin that it sees, or the captain if none is nearer.
+export positional fn nearest(g: Grub, all: [Walkers.Walker], degrees: Gekkos.Single, far: Gekkos.Single) -> u32? {
+  var best: u32? = none
+  var least = far.times(far)
+  for i in 0..length(all) {
+    let at = place(all, i) else { break }
+    if not Gekkos.size_of(off_by(g, at)).at_most(radians(degrees)) { continue }
+    let near = Points.ground_square(at, g.body.at)
+    if near.less(least) {
+      least = near
+      best = u32(i)
+    }
+  }
+  return best
+}
+positional fn is_any_near(g: Grub, all: [Walkers.Walker], far: Gekkos.Single) -> bool {
+  let most = far.times(far)
+  return any(for w in all { square(w.at, g.body.at).less(most) })
+}
+positional fn can_attack(g: Grub, at: Points.Point, t: Traits) -> bool {
+  return square(at, g.body.at).less(t.attack.times(t.attack)) and is_within(off_by(g, at), t.attack_angle)
+}
+// `isTargetOutOfRange`.
+positional fn has_lost(g: Grub, at: Points.Point, t: Traits, degrees: Gekkos.Single) -> bool {
+  let off = Points.minus(at, g.body.at)
+  let far = Gekkos.fused(off.x, off.x, off.z.times(off.z))
+  return (far.above(t.near.times(t.near))
+      and far.above(t.sight.times(t.sight))
+      and Gekkos.size_of(off.y).less(t.sight_height))
+      or not is_within(off_by(g, at), degrees)
+}
+
+// ---- To turn and to walk
+
+/// `turnToTarget`: a step of the way round, and how far it was off.
+export positional fn turn_to(g: &Grub, to: Points.Point, t: Traits) -> Gekkos.Single {
+  let off = off_by(g, to)
+  let wanted = off.times(t.turns)
+  let most = radians(t.turn_most)
+  let step = if not Gekkos.size_of(wanted).above(most) then wanted
+      else if wanted.above(Gekkos.zero) then most
+      else most.negated()
+  g.body.facing = Bearings.rounded(step.plus(g.body.facing))
+  return off
+}
+/// `walkToTarget`.
+export positional fn walk_to(g: &Grub, to: Points.Point, t: Traits) {
+  let _ = turn_to(&g, to, t)
+  g.body.target.x = t.speed.times(Bearings.true_sine(g.body.facing))
+  g.body.target.z = t.speed.times(Bearings.true_cosine(g.body.facing))
+}
+
+// ---- What it does
+
+// `isStartFlick`: it shakes when it has been hit often enough, for how many hold on to it.
+positional fn begins_to_shake(g: &Grub) -> bool {
+  let hits = (if g.itch.at_least(Gekkos.zero) then g.itch.plus(n0_5) else g.itch.minus(n0_5)).cut() & 255
+  let most = if g.stuck < 3 then 3 else if g.stuck < 5 then 8 else if g.stuck < 10 then 15 else 30
+  if hits <= most { return false }
+  g.itch = Gekkos.zero
+  return true
+}
+positional fn leave(g: &Grub) {
+  g.before = g.state
+  match g.state {
+    waits { g.holds = false }
+    walks, goes_home {
+      g.pace = n30
+      g.body.target = Points.nowhere
+    }
+    shakes { g.can_itch = true }
+    dies, turns, attacks, turns_home { }
+  }
+}
+positional fn begin_motion(g: &Grub) { g.is_ending = false }
+/// `transit`: from what it does to something else.
+export positional fn change(g: &Grub, to: State, t: Traits) {
+  leave(&g)
+  enter(&g, to, none, t)
+}
+positional fn enter(g: &Grub, to: State, after: State?, t: Traits) {
+  g.state = to
+  match to {
+    waits {
+      begin_motion(&g)
+      g.prey = none
+      g.pace = n30
+      g.holds = true
+    }
+    turns {
+      begin_motion(&g)
+      g.next = none
+    }
+    walks {
+      g.pace = n40.times(t.speed.over(n50))
+      begin_motion(&g)
+      g.next = none
+    }
+    attacks {
+      begin_motion(&g)
+      g.pace = n30
+    }
+    shakes {
+      g.next = after
+      begin_motion(&g)
+      g.can_itch = false
+    }
+    turns_home {
+      g.body.target = Points.nowhere
+      if Points.distance(g.body.at, g.home).less(t.home) {
+        g.before = .turns_home
+        g.state = .waits
+        begin_motion(&g)
+        g.prey = none
+        g.pace = n30
+        g.holds = true
+      } else {
+        begin_motion(&g)
+      }
+    }
+    goes_home {
+      g.pace = n40
+      begin_motion(&g)
+      g.next = none
+    }
+    dies { begin_motion(&g) }
+  }
+}
+/// `birth`: it waits at its home.
+export positional fn begin(g: &Grub, t: Traits, dice: &Floorplans.Dice) {
+  enter(&g, .waits, none, t)
+  let _ = Floorplans.part(&dice)       // Where in its movement it begins.
+}
+positional fn end_for(g: &Grub, next: State) {
+  g.next = next
+  g.is_ending = true
+}
+// `mAlertTime`: with somebody near it looks all around, and for a while after that.
+positional fn is_alert(g: &Grub, all: [Walkers.Walker], t: Traits, time: Gekkos.Single) -> bool {
+  if is_any_near(g, all, t.near) or g.health.less(t.alert_health) { g.alert = Gekkos.zero }
+  if not g.alert.less(t.alert_time) { return false }
+  g.alert = g.alert.plus(time)
+  return true
+}
+
+positional fn wait(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue) {
+  if begins_to_shake(&g) {
+    leave(&g)
+    enter(&g, .shakes, .turns, t)
+    return
+  }
+  if g.prey == none {
+    if let seen = nearest(g, all, n180, t.sight) {
+      g.prey = seen
+      g.is_ending = true
+    }
+  }
+  if cue != .ends { return }
+  let prey = g.prey else { return }
+  let at = place(all, prey) else { return }
+  change(&g, if is_within(turn_to(&g, at, t), t.turn_end) then .walks else .turns, t)
+}
+positional fn turn(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue, time: Gekkos.Single) {
+  if begins_to_shake(&g) {
+    change(&g, .shakes, t)
+    return
+  }
+  let looks_around = is_alert(&g, all, t, time)
+  let seen: u32? = nearest(g, all, if looks_around then n180 else t.search_angle, t.search)
+  if seen == none { end_for(&g, .turns_home) }
+  if let prey = seen {
+    g.prey = prey
+    let at = place(all, prey) else { return }
+    if can_attack(g, at, t) {
+      end_for(&g, .attacks)
+      g.pace = n60
+    } else if has_lost(g, at, t, if looks_around then n180 else t.view) {
+      end_for(&g, .turns_home)
+    } else if is_within(turn_to(&g, at, t), t.turn_end) {
+      end_for(&g, .walks)
+      g.pace = n60
+    }
+  }
+  go_to_next(&g, t, cue)
+}
+positional fn go_to_next(g: &Grub, t: Traits, cue: Cue) {
+  if cue != .ends { return }
+  let next = g.next else { return }
+  change(&g, next, t)
+}
+positional fn walk(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue, time: Gekkos.Single) {
+  if begins_to_shake(&g) {
+    change(&g, .shakes, t)
+    return
+  }
+  let looks_around = is_alert(&g, all, t, time)
+  let seen: u32? = nearest(g, all, if looks_around then n180 else t.search_angle, t.search)
+  if seen == none { end_for(&g, if g.itch.same(Gekkos.zero) then .turns_home else .shakes) }
+  if let prey = seen {
+    g.prey = prey
+    let at = place(all, prey) else { return }
+    if can_attack(g, at, t) {
+      end_for(&g, .attacks)
+      g.body.target = Points.nowhere
+      g.pace = n60
+    } else if has_lost(g, at, t, t.view) {
+      end_for(&g, .turns_home)
+      g.body.target = Points.nowhere
+    } else {
+      walk_to(&g, at, t)
+    }
+  }
+  if Points.distance(g.body.at, g.home).above(t.territory) {
+    end_for(&g, .turns_home)
+    g.body.target = Points.nowhere
+  }
+  go_to_next(&g, t, cue)
+}
+positional fn attack(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue) {
+  match cue {
+    acts {
+      // `attackNavi`. No Pikmin gets into its mouth here, so it goes on with another movement.
+      if let captain = all[0] {
+        if Gekkos.size_of(off_by(g, captain.at)).less(radians(t.hit_angle))
+            and Points.distance(g.body.at, captain.at).less(t.hit) {
+          wrap(g.hits += 1)
+        }
+      }
+      begin_motion(&g)
+    }
+    ends {
+      let seen: u32? = nearest(g, all, t.search_angle, t.search)
+      var next = State.turns_home
+      if let prey = seen {
+        g.prey = prey
+        let at = place(all, prey) else { return }
+        next = if can_attack(g, at, t) then .attacks else .turns
+      }
+      change(&g, next, t)
+    }
+    none, swallows { }
+  }
+}
+positional fn shake(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue) {
+  match cue {
+    acts {
+      let most = t.shake.times(t.shake)
+      for w in all { if square(g.body.at, w.at).less(most) { wrap(g.shaken += 1) } }
+      g.itch = Gekkos.zero
+    }
+    ends { change(&g, g.next else g.before, t) }
+    none, swallows { }
+  }
+}
+positional fn turn_home(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue) {
+  if begins_to_shake(&g) {
+    change(&g, .shakes, t)
+    return
+  }
+  if is_within(turn_to(&g, g.home, t), t.attack_angle) { g.is_ending = true }
+  if cue == .ends { change(&g, .goes_home, t) }
+  if let prey = nearest(g, all, t.search_angle, t.search) {
+    g.prey = prey
+    let at = place(all, prey) else { return }
+    if can_attack(g, at, t) { change(&g, .attacks, t) }
+  }
+}
+positional fn go_home(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue) {
+  if begins_to_shake(&g) {
+    change(&g, .shakes, t)
+    return
+  }
+  walk_to(&g, g.home, t)
+  if Points.distance(g.body.at, g.home).less(t.home) {
+    end_for(&g, .waits)
+    g.body.target = Points.nowhere
+  }
+  if let prey = nearest(g, all, t.search_angle, t.search) {
+    g.prey = prey
+    let at = place(all, prey) else { return }
+    if can_attack(g, at, t) {
+      end_for(&g, .attacks)
+      g.pace = n60
+    } else {
+      end_for(&g, .walks)
+    }
+  }
+  go_to_next(&g, t, cue)
+}
+
+/// `addDamage`.
+export positional fn hurt(g: &Grub, by: Gekkos.Single, itches: Gekkos.Single) {
+  g.harm = g.harm.plus(by)
+  if g.can_itch { g.itch = g.itch.plus(itches) }
+  g.is_hurt = true
+}
+/// `LivingState::update`: what it wants in this tick. [all] are those whom it can see, the captain first.
+export positional fn think(g: &Grub, all: [Walkers.Walker], t: Traits, cue: Cue, world: Walkers.World) {
+  g.hits = 0
+  g.shaken = 0
+  match g.state {
+    waits { wait(&g, all, t, cue) }
+    turns { turn(&g, all, t, cue, world.time) }
+    walks { walk(&g, all, t, cue, world.time) }
+    attacks { attack(&g, all, t, cue) }
+    shakes { shake(&g, all, t, cue) }
+    turns_home { turn_home(&g, all, t, cue) }
+    goes_home { go_home(&g, all, t, cue) }
+    dies { }
+  }
+  if g.health.at_most(Gekkos.zero) {
+    if g.state != .dies { change(&g, .dies, t) }
+    return
+  }
+  g.health = Gekkos.fused(t.health, t.heals, g.health)
+  if g.health.above(t.health) { g.health = t.health }
+  if g.is_hurt {
+    g.health = g.health.minus(g.harm)
+    if g.health.less(Gekkos.zero) { g.health = Gekkos.zero }
+    g.harm = Gekkos.zero
+    g.is_hurt = false
+  }
+}
+
+/// `LivingState::simulation`: a step over the ground.
+export positional fn go_on(g: &Grub, ground: Terrains.Terrain, t: Traits, world: Walkers.World) {
+  if g.holds {
+    if not g.body.push.x.same(Gekkos.zero) or not g.body.push.z.same(Gekkos.zero) {
+      g.is_pushed = true
+    } else if g.body.floor != Terrains.no_face {
+      g.is_pushed = false
+    }
+    if not g.is_pushed { return }
+  }
+  // `collisionMapAndPlat`.
+  let wanted = Points.Point(x = g.body.target.x, y = g.body.velocity.y, z = g.body.target.z)
+  let change = Points.minus(wanted, g.body.velocity)
+  g.body.velocity = Points.plus(g.body.velocity, Points.times(change, world.time.over(t.accelerates)))
+  g.body.velocity.y = Gekkos.fused_less(world.time, world.gravity, g.body.velocity.y).negated()
+  let m = stack(Terrains.Move)
+  m.at = Points.plus(g.body.at, g.offset)
+  m.at.y = m.at.y.plus(t.height)
+  m.radius = t.height
+  m.bounce = t.bounce
+  g.body.push.y = Gekkos.zero
+  m.velocity = Points.plus(g.body.velocity, g.body.push)
+  Terrains.trace(&m, ground, world.time)
+  let speed = Points.length_of(m.velocity)
+  let push = Points.length_of(g.body.push)
+  g.body.velocity = Points.times(Points.way_of(m.velocity), if speed.above(push) then speed.minus(push) else speed)
+  g.body.push = Points.nowhere
+  if g.body.floor == Terrains.no_face and m.floor != Terrains.no_face {
+    if g.state == .waits { g.holds = true }
+    g.is_pushed = false
+  }
+  g.body.floor = m.floor
+  g.body.floor_way = m.floor_way
+  if ground.has_floor { m.at = Walkers.kept_inside(ground, m.at, t.height) }
+  g.body.at = Points.Point(
+    x = m.at.x.minus(g.offset.x),
+    y = m.at.y.minus(g.offset.y).minus(t.height),
+    z = m.at.z.minus(g.offset.z),
+  )
+}

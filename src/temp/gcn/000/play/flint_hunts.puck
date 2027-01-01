@@ -1,0 +1,250 @@
+/// What a flint beetle does by itself. From `KoganeState.cpp`, `Koganemushi.cpp`, `Wealthy.cpp` and `Fart.cpp` of the
+/// original.
+module FlintHunts
+import Bearings
+import Flints
+import Casts
+import Floorplans
+import Honeys
+import Falls
+import Foes
+import Gekkos
+import Hauls
+import Mounds
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+
+const ten: Gekkos.Single = Gekkos.of("10")
+
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.is_proof)
+  Foes.clear(&c, f, Casts.leaves_remains | Casts.ends_loudly)
+  c.foes[f].is_calm = true
+  Flints.grow_to(&c, f, Flints.smallest)
+  c.notes[f].k[Flints.hits] = 0
+  Flints.wind(&c, f, Flints.out, Flints.least_out, Flints.most_out)
+  // `resetMoveTimer` of no time takes a die too.
+  let _ = Casts.chance(&c)
+  c.notes[f].n[Flints.timer] = Gekkos.zero
+  c.notes[f].n[Flints.gas] = Gekkos.of("2.5")
+  c.notes[f].p[Flints.cloud] = Senses.at_of(c, f)
+  Flints.begin(&c, f, Flints.hides)
+}
+// `koganeScaleUp`.
+positional fn grow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let most = Foes.rest(c, f, Flints.full_size)
+  var now = c.notes[f].n[Flints.size]
+  if not now.less(most) { return }
+  now = Gekkos.fused(c.world.time, ten, now)
+  if now.at_least(most) {
+    now = most
+    Foes.clear(&c, f, Casts.wont_stop)
+  }
+  Flints.grow_to(&c, f, now)
+}
+// `koganeScaleDown`.
+positional fn shrink(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let was = c.notes[f].n[Flints.size]
+  if not was.above(Flints.smallest) { return false }
+  var now = was.plus(c.world.time.times(ten).negated())
+  let is_over = now.at_most(Flints.smallest)
+  if is_over { now = Flints.smallest }
+  Flints.grow_to(&c, f, now)
+  return is_over
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, which: u32 in 0..Casts.notes_most) {
+  c.notes[f].n[which] = c.notes[f].n[which].plus(c.world.time)
+}
+
+// `createItem`.
+positional fn let_fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let hits = c.notes[f].k[Flints.hits]
+  // `createTreasureItem`.
+  if hits == 0 and c.foes[f].treasure != none {
+    let up = Points.Point(x = Gekkos.zero, y = Gekkos.of("250"), z = Gekkos.zero)
+    if let k: u32 in 0..Casts.loads_most = Hauls.throw_out(&c, f, Flints.middle(c, f), up) {
+      if c.hauls[k].is_held { Mounds.cover(&c, k, c.hauls[k].load.body.at) }
+      c.foes[f].treasure = none
+      c.notes[f].n[Flints.out] = Flints.enough
+      c.notes[f].k[Flints.hits] = 12800
+      return
+    }
+  }
+  // In a cave it is nectar, or what the sprays are made of once one was made of berries.
+  let id = c.foes[f].id
+  let late = if id == common then 2 else 1
+  let kind: u32 in 0..3 = if hits < late then Honeys.sweet
+      else if id == smelly then (if c.has_made[1] then Honeys.bitter else Honeys.sweet)
+      else if c.has_made[0] then Honeys.hot
+      else Honeys.sweet
+  let many: u32 = if hits > 2 then 0
+      else if kind != Honeys.sweet then 1
+      else if id == common and hits < 2 then (if hits == 0 then 1 else 2)
+      else 3
+  if hits == 2 { c.notes[f].n[Flints.out] = Flints.enough }
+  drop_gifts(&c, f, kind, many)
+  c.notes[f].k[Flints.hits] = wrap(hits + 1)
+}
+const common: u32 = 9
+const smelly: u32 = 11
+const third: Gekkos.Single = Gekkos.of("2.0943952")
+/// `createDoping`: so many drops of a [kind] fly out around it, from its middle.
+export positional fn drop_gifts(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, kind: u32 in 0..3, many: u32) {
+  var angle = c.bodies[Casts.foe_body(f)].w.facing.plus(third)
+  let by = third.over(Gekkos.whole(i32(min(many, 100)) + 1))
+  let from = Flints.middle(c, f)
+  for _ in 0..many {
+    let next = angle.plus(by)
+    let flight = Points.Point(
+      x = Gekkos.of("50").times(Bearings.sine(next)),
+      y = Gekkos.of("250"),
+      z = Gekkos.of("50").times(Bearings.cosine(next)),
+    )
+    if Honeys.drop(&c, kind, from, flight) != none { angle = next }
+  }
+}
+
+/// `doUpdate`. Says whether it began anew at another place.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  var is_anew = false
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  match c.foes[f].state {
+    Flints.hides {
+      if Senses.is_any_near(c, f, Foes.set(c, f, Settings.enemy_sight_radius)) { Flints.change(&c, f, Flints.runs) }
+    }
+    Flints.leaves {
+      if shrink(&c, f) {
+        if stays(&c, f) {
+          come(&c, f)
+          is_anew = true
+        } else {
+          Falls.kill(&c, f)
+        }
+      }
+    }
+    Flints.runs {
+      grow(&c, f)
+      Senses.walk_to(&c, f, c.notes[f].p[Flints.goal])
+      if c.notes[f].n[Flints.out].above(Foes.rest(c, f, Flints.most_out))
+          or c.notes[f].n[Flints.timer].above(Foes.rest(c, f, Flints.most_run)) {
+        Foes.let_end(&c, f)
+      }
+      go_on(&c, f, Flints.out)
+      go_on(&c, f, Flints.timer)
+      if is_over {
+        Flints.change(
+          &c,
+          f,
+          if c.notes[f].n[Flints.out].above(Foes.rest(c, f, Flints.most_out)) then Flints.leaves else Flints.stops,
+        )
+      }
+    }
+    Flints.stops {
+      grow(&c, f)
+      if c.notes[f].n[Flints.timer].above(Foes.rest(c, f, Flints.most_stop)) { Foes.let_end(&c, f) }
+      go_on(&c, f, Flints.out)
+      go_on(&c, f, Flints.timer)
+      if is_over { Flints.change(&c, f, Flints.runs) }
+    }
+    Flints.is_hit {
+      grow(&c, f)
+      go_on(&c, f, Flints.out)
+      if cue == 2 {
+        Foes.mark(&c, f, Casts.wont_stop)
+      } else if cue == 3 {
+        let_fall(&c, f)
+      } else if cue == 4 {
+        Foes.clear(&c, f, Casts.wont_stop)
+      } else if is_over {
+        Flints.change(&c, f, if c.notes[f].n[Flints.out].above(Flints.enough) then Flints.leaves else Flints.runs)
+      }
+    }
+    else { }
+  }
+  return is_anew
+}
+// `transitDisappear`: one that still has its treasure comes back at another place that the floor has for an enemy, rather one
+// that is far off.
+positional fn stays(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.notes[f].k[Flints.hits] != 0 or c.foes[f].treasure == none { return false }
+  let b = Casts.foe_body(f)
+  let was = c.bodies[b].w.at
+  // First what isn't on the map yet, then what is, in the order in which it got there.
+  let order = stack([u16; Casts.perches_most])
+  var n: u32 in 0..=Casts.perches_most = 0
+  for turn in 0..=min(c.seen_count, Floorplans.tiles_most) {
+    for h in 0..c.hall_count {
+      if c.halls[h].seen != turn { continue }
+      for p in c.halls[h].first..c.halls[h].end {
+        if n >= Casts.perches_most { break }
+        order[n] = u16(p)
+        n += 1
+      }
+    }
+  }
+  var all = Gekkos.zero
+  for p in order[0..n] { all = all.plus(Points.distance(was, c.perches[min(u32(p), Casts.perches_most - 1)].at)) }
+  if n > 0 {
+    let where = Floorplans.share(&c.dice, all)
+    var sum = Gekkos.zero
+    for i in 0..n {
+      let p = min(u32(order[i]), Casts.perches_most - 1)
+      sum = sum.plus(Points.distance(was, c.perches[p].at))
+      if sum.above(where) {
+        c.bodies[b].w.at = c.perches[p].at
+        c.bodies[b].w.facing = c.perches[p].facing
+        break
+      }
+    }
+  }
+  c.foes[f].home = c.bodies[b].w.at
+  // `Creature::init` and `EnemyBase::onInit`.
+  Casts.take_lane(&c, b, .foe)
+  c.bodies[b].is_solid = true
+  c.bodies[b].gives_way = true
+  c.bodies[b].w.push = Points.nowhere
+  c.bodies[b].w.floor = Casts.no_floor
+  c.bodies[b].w.floor_way = Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero)
+  c.bodies[b].water = none
+  c.foes[f].harm = Gekkos.zero
+  c.foes[f].itch = Gekkos.zero
+  c.foes[f].stone_time = Gekkos.zero
+  c.foes[f].cue = none
+  c.foes[f].signs = Casts.is_alive
+      | Casts.shows_hurt
+      | Casts.itches
+      | Casts.may_sleep
+      | Casts.leaves_remains
+      | Casts.ends_loudly
+      | Casts.shows_health
+      | Casts.meets_boards
+      | Casts.is_moving
+  c.foes[f].more = 0
+  c.foes[f].life = .lives
+  return true
+}
+
+/// `interactFartGasAttack`: whoever is in its cloud.
+export positional fn spread(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not c.notes[f].n[Flints.gas].less(Gekkos.of("2.5")) { return }
+  go_on(&c, f, Flints.gas)
+  let at = c.notes[f].p[Flints.cloud]
+  let far = Foes.set(c, f, Settings.enemy_attack_radius)
+  let s = stack(Pyramids.Search(at = at, radius = far, in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let there = Casts.place_of(c, who)
+    if not there.y.less(at.y.plus(far)) or not there.y.above(at.y.minus(far)) { continue }
+    if not Points.ground_square(there, at).less(far.times(far)) { continue }
+    if let i = Casts.piki_of(who) { let _ = Pikis.scare(&c, i, .gas) }
+  }
+}

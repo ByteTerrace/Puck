@@ -1,0 +1,428 @@
+/// What the Segmented Crawbster does by itself. From `DangoMushi.cpp` and `DangoMushiState.cpp` of the original.
+module CrabHunts
+import Bearings
+import Captains
+import Casts
+import Crabs
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Parts
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Sites
+import Tempers
+
+const one: Gekkos.Single = Gekkos.one
+const zero: Gekkos.Single = Gekkos.zero
+const n10: Gekkos.Single = Gekkos.of("10")
+const n15: Gekkos.Single = Gekkos.of("15")
+const n100: Gekkos.Single = Gekkos.of("100")
+const n180: Gekkos.Single = Gekkos.of("180")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const purple: u32 = 3
+
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  match now {
+    Crabs.appears {
+      Foes.clear(&c, f, Casts.no_stone)
+      Foes.unfix(&c, f)
+    }
+    Crabs.attacks {
+      Foes.clear(&c, f, Casts.no_stone)
+      c.foes[f].is_excited = false
+      c.notes[f].k[Crabs.rolls] = 0
+      c.notes[f].k[Crabs.is_ball] = 0
+    }
+    Crabs.lies {
+      Senses.shake_off_by(&c, f, one, n10, backward)
+      Foes.mark(&c, f, Casts.is_proof)
+      Foes.clear(&c, f, Casts.wont_stop)
+      close(&c, f)
+    }
+    Crabs.sweeps {
+      c.notes[f].k[Crabs.sweeps_now] = 0
+      c.foes[f].is_excited = false
+    }
+    else { }
+  }
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32, blends: bool) {
+  leave(&c, f)
+  begin(&c, f, to, blends)
+}
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32, blends: bool) {
+  c.foes[f].state = to
+  c.notes[f].k[Crabs.is_ball] = if to == Crabs.attacks then 1 else 0
+  if to != Crabs.dies {
+    c.foes[f].next = none
+    c.notes[f].n[Crabs.timer] = zero
+  }
+  match to {
+    Crabs.dies {
+      Foes.die(&c, f)
+      c.foes[f].is_excited = false
+    }
+    Crabs.stays {
+      Foes.mark(&c, f, Casts.is_proof | Casts.no_stone | Casts.is_unseen)
+      Foes.fix(&c, f)
+    }
+    Crabs.appears {
+      Foes.mark(&c, f, Casts.is_proof | Casts.no_stone)
+      Foes.fix(&c, f)
+      Foes.clear(&c, f, Casts.is_unseen)
+    }
+    Crabs.waits {
+      Crabs.choose_goal(&c, f)
+      Foes.mark(&c, f, Casts.is_proof)
+    }
+    Crabs.walks { Foes.mark(&c, f, Casts.is_proof) }
+    Crabs.attacks {
+      c.notes[f].k[Crabs.rolls] = 0
+      Foes.mark(&c, f, Casts.is_proof | Casts.no_stone)
+      c.foes[f].is_excited = true
+    }
+    Crabs.lies { Foes.mark(&c, f, Casts.is_proof | Casts.wont_stop) }
+    Crabs.sweeps {
+      c.notes[f].k[Crabs.sweeps_now] = 0
+      c.foes[f].is_excited = true
+    }
+    else { }
+  }
+  Foes.stand_still(&c, f)
+  let move: i32 = match to {
+    Crabs.dies { 7 }
+    Crabs.stays, Crabs.appears { 0 }
+    Crabs.waits { 1 }
+    Crabs.walks { 2 }
+    Crabs.attacks { 3 }
+    Crabs.lies { 5 }
+    Crabs.rises { 6 }
+    else { 4 }
+  }
+  if blends { Crabs.go_over(&c, f, move) } else { Foes.start_motion(&c, f, move) }
+  if to == Crabs.stays { Foes.halt(&c, f) }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.is_proof)
+  Foes.clear(&c, f, Casts.may_sleep)
+  c.notes[f] = Casts.Notes()
+  Crabs.open(&c, f, true)
+  c.breeds[c.foes[f].breed].set[Settings.enemy_height_offset_from_floor] = Gekkos.of("120")
+  begin(&c, f, Crabs.stays, false)
+}
+// `setBodyCollision`, when its soft side is turned away: who still hangs there is thrown off.
+positional fn close(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Crabs.open(&c, f, false)
+  if c.foes[f].stuck == 0 or Foes.is_dead(c, f) { return }
+  let b = Casts.foe_body(f)
+  let facing = c.bodies[b].w.facing
+  let n150 = Gekkos.of("150")
+  let flight = Points.Point(x = n150.times(Bearings.sine(facing)), y = n150, z = n150.times(Bearings.cosine(facing)))
+  let angle = Bearings.half_turn.plus(facing)
+  let all = stack([u32; Casts.pikis_most])
+  let many = Pikis.list_on(c, b, &all)
+  for k in 0..many {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    if c.members[i].color == purple {
+      Pikis.fling(&c, i, general(c, f, Settings.enemy_shake_knockback), angle)
+    } else {
+      let _ = Pikis.strip(&c, i, flight)
+    }
+  }
+}
+/// `wallCallback`: whether it has run into a wall so fast that it falls over.
+export positional fn hit_wall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, way: Points.Point) -> bool {
+  if c.notes[f].k[Crabs.rolls] == 0 { return false }
+  let fast = c.notes[f].p[Crabs.roll]
+  if not Points.length_of(fast).above(n100) or not Points.dot(Points.way_of(fast), way).less(Gekkos.half.negated()) {
+    return false
+  }
+  change(&c, f, Crabs.lies, false)
+  return true
+}
+/// `collisionCallback`.
+export positional fn meet(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+) {
+  if Foes.has(c, f, Casts.is_stone) { return }
+  if c.notes[f].k[Crabs.rolls] != 0 and c.bodies[who].w.floor != Casts.no_floor {
+    let by = general(c, f, Settings.enemy_attack_damage)
+    if who < Casts.captains {
+      let _ = Captains.crush(&c, min(u32(who), 1), by)
+    } else if let i = Casts.piki_of(who) {
+      let _ = Pikis.crush(&c, i)
+    } else if c.bodies[who].kind == .foe {
+      if let k = Casts.foe_of(who) { let _ = Tempers.crush(&c, k, Casts.foe_body(f), by, none) }
+    }
+    return
+  }
+  if c.notes[f].k[Crabs.sweeps_now] == 0 or c.trees[c.bodies[Casts.foe_body(f)].tree].balls[ball].id >> 8 != hand {
+    return
+  }
+  // `flickHandCollision`.
+  let at = Senses.at_of(c, f)
+  let there = Casts.place_of(c, who)
+  let to = Points.way_of(Points.Point(x = there.x.minus(at.x), y = zero, z = there.z.minus(at.z)))
+  let n300 = Gekkos.of("300")
+  let flight = Points.Point(x = to.x.times(n300), y = n300, z = to.z.times(n300))
+  if who < Casts.captains {
+    Captains.blow_off(&c, min(u32(who), 1), flight, general(c, f, Settings.enemy_attack_damage), Casts.foe_body(f))
+  } else if let i = Casts.piki_of(who) {
+    if c.members[i].color == purple {
+      Pikis.fling(
+        &c,
+        i,
+        general(c, f, Settings.enemy_shake_knockback),
+        Bearings.angle(at.x.minus(there.x), at.z.minus(there.z)),
+      )
+    } else {
+      let _ = Pikis.strip(&c, i, flight)
+    }
+  }
+}
+const hand: u32 = 0x686152         // `haR*`.
+/// `doFinishStoneState`.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.shake_off_by(&c, f, one, n10, backward)
+  if c.foes[f].state != Crabs.lies or Crabs.is_closed(c, f) { Foes.mark(&c, f, Casts.is_proof) }
+}
+/// `doUpdateCommon`.
+export positional fn note_speed(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let fast = c.bodies[Casts.foe_body(f)].w.velocity
+  c.notes[f].p[Crabs.roll] = Points.Point(x = fast.x, y = zero, z = fast.z)
+}
+/// `getActiveNavi`.
+export positional fn leader(c: Casts.Cast) -> u16 in 0..Casts.bodies_most? {
+  return if c.captains[0].leads then 0 else if c.captains[1].leads then 1 else none
+}
+// `rollingMove`.
+positional fn roll_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  var who: u16 in 0..Casts.bodies_most? = leader(c)
+  if who == none { who = Senses.nearest(c, f, n180, general(c, f, Settings.enemy_sight_radius)) }
+  let to = if let prey = who then Casts.place_of(c, prey) else Points.plus(c.bodies[b].w.at, c.bodies[b].w.target)
+  let _ = Senses.turn_within(&c, f, to, Foes.rest(c, f, Crabs.roll_turn), Foes.rest(c, f, Crabs.roll_most))
+  Senses.go_ahead(&c, f, Foes.rest(c, f, Crabs.roll_speed))
+  let time = c.notes[f].n[Crabs.timer]
+  if not c.foes[f].at_wall {
+    c.notes[f].n[Crabs.timer] = time.plus(c.world.time)
+    return
+  }
+  let fast = c.bodies[b].w.velocity
+  let is_slow = Points.length_of(Points.Point(x = fast.x, y = zero, z = fast.z)).less(n100)
+  c.notes[f].n[Crabs.timer] = Gekkos.fused(Gekkos.of(if is_slow then "5" else "3"), c.world.time, time)
+}
+// `flickHandCollision`: whether its hand is in the ground or the wall.
+positional fn hand_strikes(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.notes[f].k[Crabs.sweeps_now] == 0 { return false }
+  let arm = &c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 0)]
+  var at = Frames.place_in(arm)
+  let x = Points.way_of(Points.Point(x = arm.rows[0][0], y = arm.rows[1][0], z = arm.rows[2][0]))
+  let y = Points.way_of(Points.Point(x = arm.rows[0][1], y = arm.rows[1][1], z = arm.rows[2][1]))
+  let z = Points.way_of(Points.Point(x = arm.rows[0][2], y = arm.rows[1][2], z = arm.rows[2][2]))
+  for i in 0..2u32 {
+    at = Points.plus(at, Points.times(x, Gekkos.of(if i == 0 then "-15" else "70")))
+    at = Points.plus(at, Points.times(y, Gekkos.of(if i == 0 then "-20" else "-40")))
+    at = Points.plus(at, Points.times(z, n15))
+    let ground = Sites.look(c.site, at)
+    if not ground.is_there or ground.low.above(at.y) { return true }
+  }
+  return false
+}
+positional fn add_shadow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].n[Crabs.shadow].less(one) {
+    c.notes[f].n[Crabs.shadow] = Gekkos.fused(Gekkos.of("0.6"), c.world.time, c.notes[f].n[Crabs.shadow])
+    if c.notes[f].n[Crabs.shadow].less(one) { return }
+    c.notes[f].n[Crabs.shadow] = one
+  }
+  change(&c, f, Crabs.appears, false)
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn count_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Crabs.timer] = c.notes[f].n[Crabs.timer].plus(c.world.time)
+}
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, kind: u32 in 0..29) {
+  Casts.shake(&c, kind, Senses.at_of(c, f))
+}
+positional fn seen(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(c, f, general(c, f, Settings.enemy_view_angle), general(c, f, Settings.enemy_sight_radius))
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  act(&c, f)
+  Crabs.settle(&c, f)
+}
+positional fn act(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  match c.foes[f].state {
+    Crabs.dies {
+      if Foes.frame_of(c, f).above(Gekkos.of("50")) { shake(&c, f, 6) }
+      if cue == 3 { shake(&c, f, 26) } else if is_over { Falls.kill(&c, f) }
+    }
+    Crabs.stays {
+      if c.notes[f].n[Crabs.shadow].above(zero)
+          or Senses.is_any_near(c, f, general(c, f, Settings.enemy_private_radius)) {
+        add_shadow(&c, f)
+      }
+      return
+    }
+    Crabs.appears {
+      if cue == 2 {
+        shake(&c, f, 27)
+      } else if cue == 4 {
+        shake(&c, f, 15)
+      } else if is_over {
+        if let prey = seen(c, f) {
+          if Senses.can_attack(c, f, prey) {
+            change(&c, f, Crabs.attacks, false)
+          } else {
+            Crabs.choose_goal(&c, f)
+            change(&c, f, Crabs.walks, false)
+          }
+        } else {
+          change(&c, f, Crabs.waits, false)
+        }
+      }
+    }
+    Crabs.waits {
+      if Foes.is_dead(c, f) {
+        change(&c, f, Crabs.dies, true)
+        return
+      }
+      if let prey = seen(c, f) {
+        end_for(&c, f, if Senses.can_attack(c, f, prey) then Crabs.attacks else Crabs.walks)
+      } else if c.notes[f].n[Crabs.timer].above(Gekkos.of("3")) {
+        end_for(&c, f, Crabs.walks)
+      }
+      count_on(&c, f)
+      go_on(&c, f, is_over)
+    }
+    Crabs.walks {
+      if Foes.is_dead(c, f) {
+        change(&c, f, Crabs.dies, true)
+        return
+      }
+      walk(&c, f)
+      if cue == 2 { shake(&c, f, 3) }
+      go_on(&c, f, is_over)
+    }
+    Crabs.attacks {
+      if c.notes[f].n[Crabs.timer].above(n15) { end_for(&c, f, Crabs.waits) }
+      if c.notes[f].k[Crabs.rolls] != 0 {
+        roll_on(&c, f)
+        shake(&c, f, 25)
+      } else {
+        Foes.stand_still(&c, f)
+      }
+      if cue == 3 {
+        shake(&c, f, 15)
+      } else if cue == 4 {
+        c.notes[f].k[Crabs.rolls] = 1
+      } else if cue == 1 {
+        if Foes.ends(c, f) {
+          c.notes[f].k[Crabs.rolls] = 0
+          c.notes[f].k[Crabs.is_ball] = 0
+        }
+      } else if cue == 5 {
+        shake(&c, f, 25)
+      }
+      go_on(&c, f, is_over)
+    }
+    Crabs.lies {
+      if Foes.is_dead(c, f) {
+        end_for(&c, f, Crabs.dies)
+      } else if c.notes[f].n[Crabs.timer].above(Foes.rest(c, f, Crabs.lie_time)) {
+        end_for(&c, f, Crabs.rises)
+      }
+      count_on(&c, f)
+      if cue == 2 {
+        shake(&c, f, 21)
+      } else if cue == 0 {
+        if Foes.has(c, f, Casts.is_proof) {
+          Foes.clear(&c, f, Casts.wont_stop | Casts.is_proof)
+          Crabs.open(&c, f, true)
+        }
+      } else if cue == 3 {
+        Foes.mark(&c, f, Casts.is_proof)
+        close(&c, f)
+        shake(&c, f, 15)
+      } else if cue == 4 {
+        shake(&c, f, 25)
+      }
+      go_on(&c, f, is_over)
+    }
+    Crabs.rises {
+      if cue == 2 {
+        shake(&c, f, 15)
+      } else if is_over {
+        let b = Casts.foe_body(f)
+        c.bodies[b].w.facing = c.bodies[b].w.facing.plus(Bearings.half_turn)
+        change(&c, f, Crabs.sweeps, false)
+      }
+    }
+    Crabs.sweeps {
+      if hand_strikes(&c, f) {
+        shake(&c, f, 25)
+        change(&c, f, Crabs.waits, true)
+        return
+      }
+      if cue == 2 {
+        c.notes[f].k[Crabs.sweeps_now] = 1
+      } else if cue == 3 {
+        c.notes[f].k[Crabs.sweeps_now] = 0
+        shake(&c, f, 15)
+      } else if is_over {
+        change(&c, f, Crabs.waits, false)
+      }
+    }
+    else { }
+  }
+  if cue == Foes.has_come { Foes.end_blend(&c, f) }
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_over: bool) {
+  if is_over { if let next = c.foes[f].next { change(&c, f, next, false) } }
+}
+// `StateMove::exec`.
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let speed = general(c, f, Settings.enemy_move_speed)
+  if let prey = seen(c, f) {
+    let there = Casts.place_of(c, prey)
+    let off = Senses.off_by(c, f, there)
+    if Senses.can_attack_off(c, f, prey, off) {
+      end_for(&c, f, Crabs.attacks)
+    } else {
+      let _ = Senses.turn_to(&c, f, there)
+      if Senses.is_within(off, general(c, f, Settings.enemy_max_attack_angle)) {
+        Senses.go_ahead(&c, f, speed)
+      } else {
+        Foes.stand_still(&c, f)
+      }
+    }
+  } else if Points.ground_square(Senses.at_of(c, f), c.notes[f].p[Crabs.goal]).less(Gekkos.of("625"))
+      or c.notes[f].n[Crabs.timer].above(n10) {
+    end_for(&c, f, Crabs.waits)
+  } else {
+    let off = Senses.turn_to(&c, f, c.notes[f].p[Crabs.goal])
+    if Senses.is_within(off, Gekkos.of("30")) { Senses.go_ahead(&c, f, speed) } else { Foes.stand_still(&c, f) }
+  }
+  if Foes.ends(c, f) { Foes.stand_still(&c, f) }
+  count_on(&c, f)
+}

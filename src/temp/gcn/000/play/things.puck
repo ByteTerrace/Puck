@@ -1,0 +1,442 @@
+/// The pod, the hole and the fountain of a floor: where they stand, and what of them is in the way. From
+/// `onyonMgr.cpp`, `itemHole.cpp`, `itemBigFountain.cpp` and `itemMgr.cpp` of the original.
+module Things
+import Barrels
+import Bearings
+import Boards
+import Breeds
+import Casts
+import Courses
+import Errands
+import Floorplans
+import Gates
+import Gekkos
+import Hauls
+import Herbals
+import Homes
+import Honeys
+import Hunts
+import Mounds
+import Parts
+import Pikis
+import Plants
+import Points
+import Poses
+import Sites
+import Sprouts
+import Stocks
+import Trails
+import TitanHunts
+import Titans
+import Wraiths
+
+const n50: Gekkos.Single = Gekkos.of("50")
+const n65: Gekkos.Single = Gekkos.of("65")
+const n75: Gekkos.Single = Gekkos.of("75")
+
+positional fn arc_of(role: Casts.Role) -> [u8] {
+  return match role {
+    pod { "user/Kando/pod/arc.szs" }
+    hole, cave { "user/Kando/objects/dungeon_hole/arc.szs" }
+    fountain { "user/Kando/objects/kanketusen/arc.szs" }
+  }
+}
+/// The file of the model of such a thing.
+export positional fn model_of(files: Stocks.Stock, role: Casts.Role) -> [u8] {
+  return Stocks.member(
+    files,
+    arc_of(role),
+    match role { pod { "pot.bmd" } hole, cave { "dungeon_hole.bmd" } fountain { "kanketusen.bmd" } },
+  )
+}
+positional fn put(c: &Casts.Cast, files: Stocks.Stock, role: Casts.Role, place: Points.Point, facing: Gekkos.Single) {
+  let k = c.thing_count
+  // Above ground the ship and the Onyons have the first numbers.
+  let before = if role == .cave then Casts.homes_most else 0
+  if k + before >= Casts.things_most {
+    c.is_whole = false
+    return
+  }
+  let n: u16 in 0..Casts.bodies_most = u16(Casts.first_thing + k + before)
+  c.thing_count = k + 1
+  Casts.bring(&c, n, .thing)
+  // The pod is set up twice.
+  if role == .pod { Casts.bring(&c, n, .thing) }
+  c.things[k] = Casts.Thing(
+    role = role,
+    at = Points.Point(x = place.x, y = if role == .cave then place.y else Sites.ground_at(c.site, place), z = place.z),
+    facing = facing,
+    body = n,
+  )
+  if role == .pod {
+    if let stop = Trails.nearest(c.site.trail, c.things[k].at, false) {
+      c.goals.pod = Errands.Goal(is_there = true, at = c.things[k].at, stop = stop)
+    }
+  }
+  c.bodies[n].w.at = c.things[k].at
+  c.bodies[n].w.facing = facing
+  c.bodies[n].w.is_still = true
+  Casts.stand(&c, n)
+  let texts = match role {
+    pod { "user/Kando/pod/texts.szs" }
+    hole, cave { "user/Kando/objects/dungeon_hole/texts.szs" }
+    fountain { "user/Kando/objects/kanketusen/texts.szs" }
+  }
+  let arc = arc_of(role)
+  let rig = Poses.take_rig(&c.poses, model_of(files, role))
+  c.bodies[n].rig = rig
+  c.leads[rig] = Poses.Leads()
+  let neck = stack(Poses.Neck)
+  let none_yet = Gekkos.zero
+  match role {
+    pod {
+      c.bodies[n].tree = Casts.take_tree(&c, Stocks.member(files, texts, "coll.txt"))
+      c.bodies[n].w.mass = Gekkos.zero
+      c.bodies[n].own.first = Poses.take_moves(&c.poses, Stocks.member(files, texts, "animMgr.txt"), files, arc)
+      Poses.start(&c.bodies[n].own, c.poses, 0, false)
+      Casts.pose(&c, n, neck)
+    }
+    hole, cave {
+      c.bodies[n].tree = Casts.take_tree(&c, "")
+      c.trees[c.bodies[n].tree].count = 0
+      c.bodies[n].w.center = c.things[k].at
+      c.bodies[n].w.radius = n50
+      Casts.pose(&c, n, neck)
+      let lid = Boards.take_shape(&c.boards, Stocks.member(files, texts, "cap_platform.bin"))
+      let side = Boards.take_shape(&c.boards, Stocks.member(files, texts, "side_platform.bin"))
+      let _ = Boards.add(&c.boards, lid, c.stances[n].frames[0], n, Parts.letters("futa"), 2, n75)
+      let _ = Boards.add(
+        &c.boards,
+        side,
+        c.stances[n].frames[0],
+        n,
+        Parts.letters("side"),
+        if role == .cave then 0 else 1,
+        n75,
+      )
+    }
+    fountain {
+      let t = Casts.take_tree(&c, "")
+      c.trees[t].count = 1
+      c.trees[t].balls[0] = Parts.Ball(radius = n65, id = Parts.letters("root"))
+      c.bodies[n].tree = t
+      c.bodies[n].w.mass = Gekkos.zero
+      c.bodies[n].w.radius = n65
+      c.bodies[n].gives_way = false
+      // It is open from the start, and nobody bumps into its water.
+      c.bodies[n].is_alive = false
+      Casts.pose(&c, n, neck)
+      let _ = Boards.add(
+        &c.boards,
+        Boards.take_shape(&c.boards, Stocks.member(files, texts, "platform.bin")),
+        c.stances[n].frames[0],
+        n,
+        Parts.letters("foun"),
+        0,
+        none_yet,
+      )
+    }
+  }
+}
+// What `getBaseGenData` and `radarMapPartsOpen` go through.
+positional fn list_halls(c: &Casts.Cast, f: Floorplans.Floor) {
+  c.hall_count = f.stands.count
+  for i in 0..f.stands.count {
+    let id = f.stands.items[i]
+    let t = Floorplans.try_of(f, Floorplans.at(id))
+    c.halls[i] = Casts.Hall(
+      west = Gekkos.whole(t.x),
+      north = Gekkos.whole(t.y),
+      east = Gekkos.whole(wrap(t.x + Floorplans.wide_of(f, t.shape))),
+      south = Gekkos.whole(wrap(t.y + Floorplans.deep_of(f, t.shape))),
+      is_cap = f.parts[t.shape.part].kind == .cap,
+      first = c.perch_count,
+    )
+    for d in 0..Floorplans.doors_of(f, t.shape) {
+      if d >= Floorplans.doors_most { break }
+      let way = f.tiles[Floorplans.at(id)].ways[d] else { continue }
+      for k in 0..f.stands.count { if f.stands.items[k] == way.tile { c.halls[i].ways[d] = k } }
+    }
+    for s in 0..f.parts[t.shape.part].spot_count {
+      let use = f.parts[t.shape.part].spots[s].use
+      let n = c.perch_count
+      if (use != .easy and use != .hard) or n >= Casts.perches_most { continue }
+      c.perches[n] = Casts.Perch(at = Floorplans.spot_point(f, id, u8(s)), facing = Floorplans.spot_way(f, id, u8(s)))
+      c.perch_count = n + 1
+    }
+    c.halls[i].end = c.perch_count
+  }
+}
+/// `radarMapPartsOpen`: the room that the captain in hand is in opens on the map, and with it the dead ends behind its
+/// doors. What is open counts after what isn't where the original goes through the rooms.
+export positional fn open_hall(c: &Casts.Cast) {
+  if not c.captains[0].leads and not c.captains[1].leads { return }
+  let n: u32 in 0..Casts.captains = if c.captains[0].leads then 0 else 1
+  let n170 = Gekkos.of("170")
+  let x = c.bodies[n].w.at.x.over(n170)
+  let y = c.bodies[n].w.at.z.over(n170)
+  for h in 0..c.hall_count {
+    if c.halls[h].seen != 0
+        or not x.above(c.halls[h].west)
+        or not y.above(c.halls[h].north)
+        or not x.less(c.halls[h].east)
+        or not y.less(c.halls[h].south) {
+      continue
+    }
+    see(&c, h)
+    for d in 0..Floorplans.doors_most {
+      if let k = c.halls[h].ways[d] { if c.halls[k].is_cap and c.halls[k].seen == 0 { see(&c, k) } }
+    }
+    return
+  }
+}
+positional fn see(c: &Casts.Cast, h: u32 in 0..Floorplans.tiles_most) {
+  wrap(c.seen_count += 1)
+  c.halls[h].seen = c.seen_count
+}
+struct Holder { foe: u32 in 0..Casts.foes_most? = none item: u32 = 0 }
+/// `MapRoom::placeObjects` for the enemies and these three, room by room.
+export positional fn place(c: &Casts.Cast, files: Stocks.Stock, f: Floorplans.Floor) {
+  let beds = stack(Plants.Beds)
+  Honeys.read(&c, files)
+  Sprouts.read(&c, files)
+  Mounds.read_lives(&c, files)
+  list_halls(&c, f)
+  let census = stack(Hunts.Census)
+  for k in 0..f.creature_count {
+    if let kind = Floorplans.kind_of(f, f.creatures[k]) {
+      if let row = Breeds.row_of(kind.id) { Hunts.count_in(&census, row) }
+    }
+  }
+  Hunts.make_room(&c, files, census)
+  // `countItems` has drawn a color for each treasure before anything is there.
+  for _ in 0..f.treasure_count { let _ = Floorplans.pick(&c.dice, 3) }
+  let holders = stack([Holder; Floorplans.gifts_most])
+  var held: u32 in 0..=Floorplans.gifts_most = 0
+  for i in 0..f.stands.count {
+    let id = f.stands.items[i]
+    for k in 0..f.creature_count {
+      if f.creatures[k].tile != id { continue }
+      let kind = Floorplans.kind_of(f, f.creatures[k]) else { continue }
+      let there = f.creatures[k].at
+      let who: u32 in 0..Casts.foes_most? = Hunts.bring(
+        &c,
+        kind.id,
+        Points.Point(x = there.x, y = Sites.ground_at(c.site, there), z = there.z),
+        f.creatures[k].way,
+        kind.drop,
+      )
+      // `setupTreasure`.
+      if let w = who { if c.foes[w].id == Titans.id { TitanHunts.take_treasures(&c, files, w) } }
+      // `setTimer`.
+      if let w = who { if c.foes[w].id == Wraiths.id { c.notes[w].n[Wraiths.fall_time] = f.wishes.wraith_time } }
+      if kind.item != 0 and held < Floorplans.gifts_most {
+        holders[held] = Holder(foe = who, item = kind.item)
+        held += 1
+      }
+      if let row = Herbals.row_of(kind.id) { Plants.grow(&c, &beds, files, row, f.creatures[k].at, f.creatures[k].way) }
+    }
+    for k in 0..f.treasure_count {
+      if f.treasures[k].tile != id { continue }
+      if let n = Hauls.lay(
+        &c,
+        files,
+        Floorplans.treasure_name(f, f.treasures[k].what),
+        f.treasures[k].at,
+        f.treasures[k].way,
+      ) {
+        if c.hauls[n].is_held { Mounds.cover(&c, n, c.hauls[n].load.body.at) }
+      }
+    }
+    for k in 0..f.gate_count {
+      if f.gates[k].tile == id { Gates.put(&c, files, f, min(i, Sites.rooms_most - 1), f.gates[k]) }
+    }
+    for r in 0..3u32 {
+      let role = if r == 0 then Casts.Role.hole else (if r == 1 then Casts.Role.pod else Casts.Role.fountain)
+      let mark = match role { pod { f.marks[0] } hole, cave { f.marks[1] } fountain { f.marks[2] } }
+      if mark.tile != id { continue }
+      let at = Floorplans.spot_point(f, mark.tile, mark.spot)
+      put(&c, files, role, at, Floorplans.spot_way(f, mark.tile, mark.spot))
+      if role == .hole and f.wishes.is_clogged { Barrels.put(&c, files, at) }
+    }
+  }
+  for n in 0..held {
+    let k: u32 in 0..Casts.loads_most? = Hauls.hold_back(&c, files, Floorplans.gift_name(f, holders[n].item))
+    if let who = holders[n].foe { c.foes[who].treasure = k }
+  }
+}
+
+// ---- A ground level
+
+// `TORADIANS`.
+positional fn turned(degrees: Gekkos.Single) -> Gekkos.Single {
+  return Bearings.half_turn.times(Gekkos.of("0.0055555557").times(degrees))
+}
+positional fn way_of(g: Courses.Seed) -> Points.Point {
+  return Points.Point(x = turned(g.way.x), y = turned(g.way.y), z = turned(g.way.z))
+}
+// `GenObjectEnemy::generate`: where each of them comes, first anywhere round the place and then pushed off the others.
+positional fn scatter(c: &Casts.Cast, g: Courses.Seed, many: u32 in 0..=10, to: &[Points.Point; 10]) {
+  let middle = Points.plus(g.at, g.off)
+  for i in 0..many {
+    if not g.is_scattered {
+      to[i] = middle
+      continue
+    }
+    let angle = Bearings.turn.times(Casts.chance(&c))
+    let far = g.spread.times(Casts.chance(&c))
+    to[i] = Points.plus(
+      Points.Point(x = far.times(Bearings.sine(angle)), y = Gekkos.zero, z = far.times(Bearings.cosine(angle))),
+      middle,
+    )
+  }
+  let room = if g.room.above(Gekkos.zero) then g.room else Gekkos.of("35")
+  for _ in 0..5 {
+    let by = stack([Points.Point; 10])
+    for i in 0..many {
+      for k in i + 1..many {
+        let off = Points.minus(to[i], to[k])
+        let far = Points.length_of(off)
+        if not far.less(room) { continue }
+        let way = if far.above(Gekkos.zero) then Points.times(off, Gekkos.one.over(far)) else off
+        let push = Points.times(way, room.minus(far).times(Gekkos.half))
+        by[i] = Points.plus(by[i], push)
+        by[k] = Points.minus(by[k], push)
+      }
+    }
+    for i in 0..many { to[i] = Points.plus(to[i], by[i]) }
+  }
+}
+/// `initGenerators`, once its lists are read: all that the seeds of a day bring, in their order.
+export positional fn sow(c: &Casts.Cast, files: Stocks.Stock, p: Courses.Plan) {
+  let beds = stack(Plants.Beds)
+  Honeys.read(&c, files)
+  Mounds.read_lives(&c, files)
+  let census = stack(Hunts.Census)
+  for n in 0..p.count {
+    if p.seeds[n].what != .foe or Courses.is_over(p.seeds[n], c.day) { continue }
+    if let row = Breeds.row_of(p.seeds[n].id) {
+      for _ in 0..min(u32(max(p.seeds[n].many, 0)), 255) { Hunts.count_in(&census, row) }
+    }
+  }
+  Hunts.make_room(&c, files, census)
+  let holders = stack([u32 in 0..Courses.seeds_most?; Casts.foes_most])
+  for n in 0..p.count {
+    if not Courses.is_over(p.seeds[n], c.day) { sow_one(&c, files, p.seeds[n], n, &beds, &holders) }
+  }
+  for n in 0..p.count {
+    if p.seeds[n].what != .foe or p.seeds[n].held == 0 { continue }
+    let k: u32 in 0..Casts.loads_most? = Hauls.hold_back(&c, files, Courses.name_of(files, p.seeds[n].held))
+    for f in 0..Casts.foes_most { if let at = holders[f] { if at == n { c.foes[f].treasure = k } } }
+  }
+}
+positional fn sow_one(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  g: Courses.Seed,
+  n: u32 in 0..Courses.seeds_most,
+  beds: &Plants.Beds,
+  holders: &[u32 in 0..Courses.seeds_most?; Casts.foes_most],
+) {
+  let at = Points.plus(g.at, g.off)
+  match g.what {
+    foe {
+      let places = stack([Points.Point; 10])
+      let many: u32 in 0..=10 = clamp(u32(max(wrap(g.many - g.dead), 0)), 0, 10)
+      scatter(&c, g, many, &places)
+      for i in 0..many {
+        let there = Points.Point(x = places[i].x, y = Sites.ground_at(c.site, places[i]), z = places[i].z)
+        if let row = Herbals.row_of(g.id) {
+          Plants.grow(&c, &beds, files, row, there, turned(g.way.y))
+          continue
+        }
+        let who: u32 in 0..Casts.foes_most = Hunts.bring(&c, g.id, there, turned(g.way.y), g.drop) else { continue }
+        c.foes[who].seed = n
+        if g.held != 0 { holders[who] = n }
+      }
+    }
+    item { put_thing(&c, files, g, at) }
+    load {
+      if g.id == 0 {
+        if let k = Hauls.lay_number(&c, files, Hauls.number_of(g.n[1]), u32(max(g.n[0], 0)), at, way_of(g)) {
+          c.hauls[k].seed = n
+        }
+      } else if g.id == 3 or g.id == 4 {
+        if let k = Hauls.lay_out(&c, files, Hauls.name_at(files, g.id == 4, u32(max(g.n[0], 0))), at, way_of(g)) {
+          c.hauls[k].seed = n
+          if c.hauls[k].is_held { Mounds.cover(&c, k, c.hauls[k].load.body.at) }
+        }
+      } else {
+        c.is_whole = false
+      }
+    }
+    else { }
+  }
+}
+// What a seed puts there that is no creature and nothing to carry.
+positional fn put_thing(c: &Casts.Cast, files: Stocks.Stock, g: Courses.Seed, at: Points.Point) {
+  if g.id == Parts.letters("onyn") {
+    Homes.put(&c, files, u32(max(g.n[0], 0)), at, turned(g.way.y))
+  } else if g.id == Parts.letters("gate") or g.id == Parts.letters("dgat") {
+    // `ItemGate::onInit` gives it a way of its own first.
+    let _ = Casts.chance(&c)
+    Gates.raise(&c, files, at, Bearings.rounded(turned(g.way.y)), g.s[0], g.id == Parts.letters("dgat"))
+  } else if g.id == Parts.letters("cave") {
+    put(&c, files, .cave, at, turned(g.way.y))
+  } else {
+    c.is_whole = false
+  }
+}
+
+positional fn act(c: &Casts.Cast, k: u32 in 0..Casts.things_most) {
+  let n = c.things[k].body
+  let neck = stack(Poses.Neck)
+  match c.things[k].role {
+    pod {
+      Poses.run(&c.bodies[n].own, c.bodies[n].speed.times(c.world.time))
+      for _ in 0..8 {
+        let e = Poses.next_event(&c.bodies[n].own, &c.poses) else { break }
+        if e.kind == Poses.ended { Poses.start(&c.bodies[n].own, c.poses, 0, false) }
+      }
+      c.leads[c.bodies[n].rig] = Poses.Leads(
+        first = Poses.lead_of(c.bodies[n].own),
+        second = Poses.lead_of(c.bodies[n].own),
+      )
+      // The balls go where the joints were a tick ago.
+      let last = c.bodies[n].tree
+      Parts.update(c.trees[last], c.stances[n], &c.bodies[n].balls)
+      c.bodies[n].w.center = c.bodies[n].balls.at[0]
+      c.bodies[n].w.radius = c.trees[last].balls[0].radius
+      let here = stack(Parts.Places)
+      here.at = c.bodies[n].balls.at
+      Casts.pose(&c, n, neck)
+      c.bodies[n].balls.at = here.at
+    }
+    hole, cave { }
+    fountain { c.bodies[n].w.center = c.bodies[n].balls.at[0] }
+  }
+  Casts.enter(&c, n, c.things[k].at, c.bodies[n].w.radius)
+}
+/// What the managers of things do in a tick, each for its own.
+export positional fn act_all(c: &Casts.Cast) {
+  Barrels.act_all(&c)
+  Mounds.act_all(&c)
+  Sprouts.act_all(&c)
+  Honeys.act_all(&c)
+  for h in 0..c.home_count {
+    Homes.act(&c, h)
+    Pikis.let_out(&c, h)
+    Homes.go_on(&c, h)
+  }
+  for r in 0..4u32 {
+    let role = if r == 0 then Casts.Role.pod
+        else (if r == 1 then Casts.Role.hole else if r == 2 then Casts.Role.cave else Casts.Role.fountain)
+    for k in 0..c.thing_count { if c.things[k].role == role { act(&c, k) } }
+  }
+  Gates.act_all(&c)
+}
+/// `doSimulation` of those managers.
+export positional fn go_on(c: &Casts.Cast) {
+  Sprouts.go_on(&c)
+  Honeys.go_on(&c)
+}

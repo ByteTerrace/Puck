@@ -1,0 +1,108 @@
+/// What stands in the panes of a flat screen and what it draws, folded word by word as `reference/screens.cpp` does it.
+module Tallies
+import Draws
+import Gekkos
+import Layouts
+import Sheets
+import Texts
+
+export positional fn tell(to: &Texts.Writer, d: &Draws.Draw, name: [u8]) {
+  to.write(name)
+  to.write(Texts.hexadecimal(value = d.digest, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+  Draws.begin(&d)
+}
+export positional fn title(to: &Texts.Writer, d: Draws.Draw, name: [u8]) {
+  if not d.shows { return }
+  to.write(name)
+  to.write("\n")
+}
+const kinds: [u32; 5] = [0x50414E31, 0x50414E32, 0x50494332, 0x57494E32, 0x54425832]
+export positional fn fold_pane(d: &Draws.Draw, to: &Texts.Writer, l: Layouts.Layout, n: u32 in 0..Layouts.panes_most) {
+  if d.shows {
+    to.write("pane ")
+    to.write_number(u32(l.panes[n].tag & 0xFFFF))
+    to.write("\n")
+  }
+  Draws.fold(&d, &to, kinds[if l.panes[n].is_made and l.panes[n].kind == .pane then 0 else u32(l.panes[n].kind)] else 0)
+  Draws.fold(
+    &d,
+    &to,
+    (if l.panes[n].is_shown then 1 else 0)
+        | (l.panes[n].alpha << 8)
+        | (u32(l.panes[n].base) << 16)
+        | (if l.panes[n].takes_alpha then 0x1000000 else 0),
+  )
+  Draws.fold(&d, &to, u32(l.panes[n].tag & 0xFFFFFFFF))
+  Draws.fold(&d, &to, u32(l.panes[n].tag >> 32))
+  fold_box(&d, &to, l.panes[n].box)
+  Draws.fold_plain(&d, &to, l.panes[n].x)
+  Draws.fold_plain(&d, &to, l.panes[n].y)
+  Draws.fold_plain(&d, &to, l.panes[n].size_x)
+  Draws.fold_plain(&d, &to, l.panes[n].size_y)
+  for i in 0..3 { Draws.fold_plain(&d, &to, l.panes[n].turns[i]) }
+  Draws.fold_plain(&d, &to, l.panes[n].pivot_x)
+  Draws.fold_plain(&d, &to, l.panes[n].pivot_y)
+  for i in 0..12 { Draws.fold_plain(&d, &to, l.panes[n].frame.rows[i / 4][i % 4]) }
+  if l.panes[n].kind == .picture {
+    for i in 0..4 {
+      Draws.fold(&d, &to, l.panes[n].inks[i])
+      Draws.fold(&d, &to, l.panes[n].on[i][0] | (l.panes[n].on[i][1] << 16))
+    }
+  }
+  if l.panes[n].kind == .window { for i in 0..4 { Draws.fold(&d, &to, l.panes[n].inks[i]) } }
+}
+export positional fn fold_box(d: &Draws.Draw, to: &Texts.Writer, b: Layouts.Box) {
+  Draws.fold_plain(&d, &to, b.left)
+  Draws.fold_plain(&d, &to, b.top)
+  Draws.fold_plain(&d, &to, b.right)
+  Draws.fold_plain(&d, &to, b.bottom)
+}
+export positional fn fold_after(d: &Draws.Draw, to: &Texts.Writer, l: Layouts.Layout, n: u32 in 0..Layouts.panes_most) {
+  Draws.fold(&d, &to, l.panes[n].seen_alpha)
+  fold_box(&d, &to, l.panes[n].seen_box)
+  for i in 0..12 { Draws.fold_plain(&d, &to, l.panes[n].seen_frame.rows[i / 4][i % 4]) }
+  for i in 0..4u32 {
+    let p = Layouts.corner(l.panes[n], i)
+    Draws.fold_plain(&d, &to, p.x)
+    Draws.fold_plain(&d, &to, p.y)
+    Draws.fold_plain(&d, &to, p.z)
+  }
+}
+const corners: [u32 in 0..4; 4] = [0, 1, 3, 2]
+export positional fn fold_quad(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  l: Layouts.Layout,
+  s: Sheets.Sheet,
+  n: u32 in 0..Sheets.quads_most,
+) {
+  title(&to, d, "corners")
+  let p = s.quads[n].pane
+  for i in 0..12 {
+    Draws.fold_plain(
+      &d,
+      &to,
+      if s.quads[n].is_flat then if i % 5 == 0 then Gekkos.one else Gekkos.zero
+          else if s.quads[n].is_own then l.panes[p].frame.rows[i / 4][i % 4]
+          else l.panes[p].seen_frame.rows[i / 4][i % 4],
+    )
+  }
+  Draws.fold(&d, &to, s.quads[n].places)
+  Draws.fold(&d, &to, s.quads[n].alpha)
+  for c in corners {
+    Draws.fold_plain(&d, &to, s.quads[n].x[c % 2])
+    Draws.fold_plain(&d, &to, s.quads[n].y[c / 2])
+    Draws.fold(&d, &to, 0)
+    Draws.fold(&d, &to, s.quads[n].inks[c])
+    if s.quads[n].kind == .nowhere { continue }
+    for k in 0..2 {
+      Draws.fold(
+        &d,
+        &to,
+        if s.quads[n].kind == .parts then s.quads[n].on[c][k] & 0xFFFF
+            else if s.quads[n].on[c][k] == 0x80000000 then 0
+            else s.quads[n].on[c][k],
+      )
+    }
+  }
+}

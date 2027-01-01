@@ -1,0 +1,214 @@
+/// What others do to an enemy, and what each kind makes of it: the callbacks of `EnemyBase` in the original, with what
+/// its kinds have in their place. `who` does it, and `ball` is the one of its own that they hit, if the original names
+/// one.
+module Tempers
+import Babies
+import Beetles
+import Bloysters
+import Bombs
+import Bears
+import Emperors
+import Flints
+import Buds
+import Bulborbs
+import Casts
+import Crabs
+import Crawlers
+import Cubs
+import Dwarfs
+import Dweevils
+import Foes
+import Gekkos
+import Mites
+import Queens
+import Snakes
+import Parts
+import Rocks
+import Rollers
+import Settings
+import Skulkers
+import Whistlers
+import Vents
+import Wisps
+import Titans
+import Wraiths
+
+/// `damageCallBack`: whether it can be hurt like that now.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  match c.foes[f].id {
+    59, 60, 61, 62, 93 { return Dweevils.hurt(&c, f, by, ball != none) }
+    2, 42, 43, 33, 84 { Bulborbs.hurt(&c, f, by, ball != none) }
+    78, 97 { Foes.hurt(&c, f, if ball != none then by else by.over(Gekkos.of("4")), Gekkos.one) }
+    56, 66, 69 {
+      // Only Pikmin that hang on it do it harm.
+      if ball == none or Casts.piki_of(who) == none or c.bodies[who].stuck_to == none { return false }
+      Foes.hurt(
+        &c,
+        f,
+        if c.foes[f].id == 66 and c.foes[f].state == 2 then by.times(Gekkos.of("0.25")) else by,
+        Gekkos.one,
+      )
+    }
+    35, 67 { Bears.hurt(&c, f, by, ball != none) }
+    15 { return Crawlers.hurt(&c, f, by, ball) }
+    20, 21, 22 { return Vents.hurt(&c, f, who, by) }
+    36 { return Bombs.hurt(&c, f) }
+    57, 72 {
+      if ball == none { return false }
+      Foes.hurt(&c, f, by, Gekkos.one)
+    }
+    68 { return Mites.hurt(&c, f) }
+    30 { return Queens.hurt(&c, f, who, by, ball != none) }
+    34, 70 { return Snakes.hurt(&c, f, who, by, ball != none) }
+    71, 101 { return Bloysters.hurt(&c, f, who, by, ball != none) }
+    99 { return Wraiths.hurt(&c, f, who, by) }
+    98 { return Rollers.hurt(&c, f, by) }
+    94 { return Crabs.hurt(&c, f, who, by, ball) }
+    73 { return Titans.hurt(&c, f, who, by, ball) }
+    53 { return Emperors.hurt(&c, f, who, by, ball != none) }
+    else { Foes.hurt(&c, f, by, Gekkos.one) }
+  }
+  return true
+}
+// `getDamageCoeStoneState`.
+positional fn stone_part(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return match c.foes[f].id {
+    30, 34, 56, 66, 69, 70 { Gekkos.of("0.25") }
+    94 { Gekkos.of("0.2") }
+    73 { Gekkos.half }
+    71, 101 { Foes.rest(c, f, Bloysters.harm_part) }
+    else { Gekkos.of("1.5") }
+  }
+}
+/// `InteractAttack` of a Pikmin or a captain. A captain can hit it once in a tick.
+export positional fn attack(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  if Foes.has(c, f, Casts.is_proof) { return false }
+  if who < Casts.captains {
+    let sign = if who == 0 then Casts.hit_by_first else Casts.hit_by_other
+    if Foes.has(c, f, sign) { return false }
+    Foes.mark(&c, f, sign)
+  }
+  return hurt(&c, f, who, if Foes.has(c, f, Casts.is_stone) then by.times(stone_part(c, f)) else by, ball)
+}
+/// `pressCallBack`: somebody falls on it, and may crush it. [by] is how much that hurts.
+export positional fn crush(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  match c.foes[f].id {
+    1, 44, 45 { return Dwarfs.press(&c, f) }
+    28 { return Beetles.press(&c, f, who) }
+    68 { return Mites.press(&c, f, who) }
+    31 { return Babies.press(&c, f) }
+    53 {
+      let _ = Emperors.hurt(&c, f, who, by, ball != none)
+      return false
+    }
+    76 { return Cubs.press(&c, f) }
+    26 {
+      Foes.hurt(&c, f, by, Gekkos.one)
+      return false
+    }
+    41 { return Whistlers.lets_crush(&c, f) }
+    3, 4, 5, 6, 7, 8 {
+      let n = ball else { return false }
+      return Buds.press(&c, f, who, c.trees[c.bodies[Casts.foe_body(f)].tree].balls[n].id)
+    }
+    79 { return if Casts.piki_of(who) != none then Skulkers.press(&c, f) else false }
+    12, 13, 14 { return if Casts.piki_of(who) != none then Crawlers.press(&c, f) else false }
+    9, 10, 11 { return if Casts.piki_of(who) != none then Flints.strike(&c, f, by) else false }
+    20, 21, 22 {
+      let _ = Vents.hurt(&c, f, who, by)
+      return true
+    }
+    else { return false }
+  }
+}
+/// The same where a Pikmin falls on it.
+export positional fn press(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  return crush(&c, f, who, Gekkos.of("10"), ball)
+}
+/// `InteractFlyCollision`: one that is thrown flies against it, and neither crushes it nor lands on it.
+export positional fn knock(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  match c.foes[f].id {
+    14 { return Crawlers.knock(&c, f) }
+    Wisps.id { return Wisps.knock(&c, f) }
+    else { return false }
+  }
+}
+/// `InteractHipdrop`: a purple one falls on it.
+export positional fn pound(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  let by = c.piki_set[Settings.piki_pound_damage]
+  if crush(&c, f, who, by, ball) { return true }
+  match c.foes[f].id {
+    19, 74 { return Rocks.pound(&c, f) }
+    28 { }
+    59, 60, 61, 62, 93 { return Dweevils.pound(&c, f, by, ball != none) }
+    3, 4, 5, 6, 7, 8, 76, 9, 10, 11, 12, 13, 14, 79, 41, 68, 31, 98 { }
+    99 { Wraiths.pound(&c, f, by) }
+    73 { return not Titans.hurt(&c, f, who, by, ball) }
+    27 {
+      if not Foes.lives(c, f) or Foes.has(c, f, Casts.is_stone) { return false }
+      Foes.hurt(&c, f, c.foes[f].health, Gekkos.one)
+      return true
+    }
+    15 { return Crawlers.pound(&c, f, ball) }
+    else { Foes.pound(&c, f) }
+  }
+  return false
+}
+/// `InteractBomb`: something blows up near it. What still waits above feels nothing.
+export positional fn blast(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+) -> bool {
+  let life = c.foes[f].life
+  if life == .waits
+      or life == .waits_for_pikmin
+      or life == .waits_for_captains
+      or life == .waits_for_treasure
+      or life == .waits_for_quake {
+    return false
+  }
+  match c.foes[f].id {
+    20, 21, 22 { let _ = Vents.hurt(&c, f, who, by) }
+    36 { return Bombs.catch_fire(&c, f, who) }
+    59, 60, 61, 62 { Dweevils.bear(&c, f, by) }
+    93 { return Dweevils.jolt(&c, f, true) }
+    98, 99 { return false }
+    58 {
+      if c.bodies[Casts.foe_body(f)].w.floor == Casts.no_floor { return false }
+      Foes.hurt(&c, f, by, Gekkos.one)
+    }
+    53 { Foes.hurt(&c, f, by.times(Gekkos.of("0.25")), Gekkos.one) }
+    else { Foes.hurt(&c, f, by, Gekkos.one) }
+  }
+  return true
+}
