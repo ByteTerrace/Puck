@@ -383,9 +383,16 @@ static IEnumerable<string> OtherAddresses(JsonNode route, string[] hosts) => rou
     .Select(selector: name => $"https://{name.Replace(newChar: '.', oldChar: '-')}/")
     .Concat(second: hosts.Select(selector: host => $"https://{host}/official/stable/manifest.json"));
 async Task<Answer> AnswerAsync(string address) {
-    using var response = await http.GetAsync(requestUri: address);
+    try {
+        using var response = await http.GetAsync(requestUri: address);
 
-    return new Answer(Address: address, Sha256: Convert.ToHexStringLower(inArray: SHA256.HashData(source: await response.Content.ReadAsByteArrayAsync())), Status: ((int)response.StatusCode));
+        return new Answer(Address: address, Sha256: Convert.ToHexStringLower(inArray: SHA256.HashData(source: await response.Content.ReadAsByteArrayAsync())), Status: ((int)response.StatusCode));
+    } catch (HttpRequestException error) {
+        // An address that answers nobody, as one with an expired certificate, is none of this website's. It is said, and
+        // held to stay as it is.
+        Console.WriteLine(value: $"{address} does not answer: {error.HttpRequestError}.");
+        return new Answer(Address: address, Sha256: error.HttpRequestError.ToString().PadRight(totalWidth: 8), Status: 0);
+    }
 }
 static string[] RuleSets(JsonNode route) => [.. (route["ruleSets"]?.AsArray() ?? []).Select(selector: set => Text(node: set!["id"]))];
 static string Names(IEnumerable<string> ids) => string.Join(separator: " + ", values: ids.Select(selector: id => id.Split(separator: '/')[^1]));
