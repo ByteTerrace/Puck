@@ -735,6 +735,8 @@ export positional fn list_problems(desk: &EditorDesks.Desk, aids: &Aids) {
     w.write(Texts.last_part(desk.path_of(one), '/'))
     w.write(":")
     w.write_number(u64(line) + 1)
+    w.write(":")
+    w.write_number(u64(unit) + 1)
     let words = desk.words_of(one)
     aids.rows.add(
       words[0..Texts.end_of_part(words, '\n')],

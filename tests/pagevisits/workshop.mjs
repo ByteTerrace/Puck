@@ -12,6 +12,17 @@ try {
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 1261, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the file browser', () => look(`Boolean(${source}?.value && document.querySelector('button.source[title$="/field.puck"]'))`));
+  const trigger = id => `document.querySelector('#${id} > button')`;
+  for (const id of ['build', 'export', 'layout', 'help', 'settings']) {
+    const button = trigger(id), menu = `${button}.popoverTargetElement`;
+    assert.equal(await look(`getComputedStyle(${button}).backgroundColor`),
+      await look(`getComputedStyle(${trigger('build')}).backgroundColor`), id + ' has the same resting state as Build');
+    await look(`${button}.click()`);
+    await until(id + ' panel', () => look(`${menu}.matches(':popover-open') && ${menu}.querySelector('h2')?.textContent.toLowerCase() === '${id}'`));
+    await look(`${menu}.querySelector('.sheet-close').click()`);
+    await until(id + ' closed', () => look(`!${menu}.matches(':popover-open')`));
+  }
+  console.log('Each toolbar button opens a named panel with a working close control');
   await look(`document.querySelector('button.source[title$="/field.puck"]').click()`);
   await until('Field', () => look(`${source}.value.includes('module Field')`));
   const line = await look(`${source}.value.split('\\n').findIndex(row => row.includes('Returns [v],') && row.includes('[most]')) + 1`);
@@ -30,6 +41,11 @@ try {
   console.log('Go to a line cancels on a backdrop click and preserves the caret');
 
   await look(`${lineButton}.click()`);
+  await command('Input.insertText', { text: '0' });
+  assert.equal(await look(`Boolean(${dialog}.querySelector('.invalid') && ${dialog}.querySelector('.submit').disabled)`), true);
+  await look(`${dialog}.querySelector('form').requestSubmit()`);
+  assert.equal(await look(`Boolean(${dialog}) && ${source}.selectionStart === ${before}`), true);
+  await look(`${dialog}.querySelector('input').select()`);
   await command('Input.insertText', { text: String(line) });
   await look(`${dialog}.querySelector('form').requestSubmit()`);
   await until('the comment in view', () => look(`${source}.value.slice(${source}.selectionStart).startsWith('/// Returns [v]')`));

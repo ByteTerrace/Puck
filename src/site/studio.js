@@ -272,9 +272,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
     ['help', 'Help', 'Keyboard shortcuts and language help'],
   ]) {
     const host = document.getElementById(id);
-    const { menu, trigger } = popover(host, label, title, host.nextElementSibling);
-    trigger.className = id === 'export' ? 'first' : 'plain';
-    menu.setAttribute('role', 'dialog');
+    const { menu } = popover(host, label, title, host.nextElementSibling);
     menu.addEventListener('beforetoggle', event => page.tell('sheet', id, event.newState === 'open'));
   }
   const command = make(document.getElementById('commands'), 'button');

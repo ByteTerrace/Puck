@@ -121,7 +121,7 @@ export enum Class: u8 {
   add = 94
   dividers = 95
   export_sheet = 96
-  export_close = 97
+  sheet_close = 97
   export_targets = 98
   for_windows = 99
   for_linux = 100
@@ -237,7 +237,7 @@ export const styles: [Styles.Style; Class] = [
   panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
   dividers = Styles.Style(),
   export_sheet = SiteLooks.dialog,
-  export_close = tool,
+  sheet_close = tool,
   export_targets = Styles.Style(flow = .row),
   for_windows = SiteLooks.second,
   for_linux = SiteLooks.second,
@@ -2030,7 +2030,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       .export_world,
       if running or model.download.count > 0 then model.export_world.shown() else model.panel.world.shown(),
     )
-    ui.button(.export_close, "Close", .close_sheet)
+    ui.button(.sheet_close, "Close", .close_sheet)
   })
   if model.download.count > 0 {
     ui.group(.export_ready, () {
@@ -2165,35 +2165,37 @@ example {
 
 // The keys that nobody finds by looking, and where the language is told.
 const keys: [[[u8]; 2]] = [
-  ["F1", "All editor commands"],
+  ["F1", "Command palette"],
   ["F2", "Rename a symbol in all files"],
   ["Ctrl+Space", "Complete the word"],
   ["Ctrl+P", "Go to a file"],
-  ["Ctrl+F", "Find, and Ctrl+Shift+F in all files"],
+  ["Ctrl+G", "Go to a line"],
+  ["Ctrl+F", "Find in file"],
+  ["Ctrl+Shift+F", "Find in all files"],
+  ["Ctrl+Shift+M", "Show problems"],
   ["F8", "Go to the next problem"],
-  ["F6", "Pause or resume. From the game it also leads back to the code"],
+  ["F6", "Pause or resume and return to code"],
 ]
 
 positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
-  ui.group(.form, () {
-    ui.group(.row, () {
-      ui.heading(.headline, 2, "Help")
-      ui.button(.export_close, "Close", .close_sheet)
-    })
-    ui.paragraph(.quiet, "Changes go into the game as you type, and it keeps its state. Press Restart to start over.")
-    ui.group(.ways, () {
-      for n in 0..length(keys) {
-        ui.group(.row, () {
-          ui.text(.key, keys[n][0])
-          ui.text(.half, keys[n][1])
-        })
-      }
-    })
-    ui.group(.row, () {
-      ui.link(.link, "How to make a world", SiteLooks.guide, false)
-      ui.link(.link, "Language reference", SiteLooks.language, false)
-    })
+  ui.group(.row, () {
+    ui.heading(.headline, 2, "Help")
+    ui.button(.sheet_close, "Close", .close_sheet)
   })
+  ui.group(.ways, () {
+    ui.link(.link, "How to make a world", SiteLooks.guide, false)
+    ui.link(.link, "Language reference", SiteLooks.language, false)
+  })
+  ui.group(.ways, () {
+    ui.heading(.headline, 3, "Keyboard shortcuts")
+    for n in 0..length(keys) {
+      ui.group(.row, () {
+        ui.text(.half, keys[n][1])
+        ui.text(.key, keys[n][0])
+      })
+    }
+  })
+  ui.paragraph(.quiet, "Your game keeps its state as you edit. Use Restart to start over.")
 }
 
 positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8] {

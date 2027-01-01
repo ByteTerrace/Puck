@@ -19,18 +19,22 @@
   background: var(--surface); border: 1px solid var(--line); border-radius: .25rem;
 }
 .bar #commands button:hover { color: var(--text); border-color: var(--quiet); }
-.bar :is(.build, .side) > button {
+.bar :is(.build, .side):not(#commands) > button {
   display: flex; align-items: center; justify-content: center; gap: .5rem; height: 2.25rem;
+  width: 100%; padding-inline: .25rem; position: relative;
+  border-radius: .375rem; color: var(--text); font-size: .875rem; font-weight: 500;
+  background: transparent; border: 1px solid transparent;
 }
-.bar #help > button { color: var(--text); }
+.bar :is(.build, .side):not(#commands) > button:hover { background: var(--menu-hover); }
+.bar :is(.build, .side):not(#commands):has(> :popover-open, + :popover-open) > button {
+  color: var(--accent-strong); background: var(--soft);
+}
 /* These mounts belong to the bar even while the commands are loading. */
 .bar #settings { width: 6.625rem; }
 .bar #layout { width: 6.5rem; padding-left: .5rem; border-left: 1px solid var(--line); }
 .bar #build { width: 5.25rem; }
 .bar #export { width: 6.125rem; }
 .bar #help { width: 5rem; }
-.bar :is(.build, .side) > button { width: 100%; padding-inline: .25rem; font-weight: 500; position: relative; }
-.bar #export > button { font-weight: 600; }
 .bar > :is(.export-sheet, .dialog):not(:popover-open) { display: none; }
 @media (width >= 88rem) {
   .bar #commands { position: absolute; left: 50%; transform: translateX(-50%); width: min(22vw, 24rem); }
@@ -78,12 +82,12 @@
   border: 1px solid var(--menu-line); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
 }
 .page [popover] hr { margin: .25rem 0; border: 0; border-top: 1px solid var(--menu-line); }
-.page [popover]:where(:not(.bar > *)) button, .desk .scope option {
+.page [popover]:where(:not(.bar > *)) button:where(:not(.sheet-close)), .desk .scope option {
   width: 100%; min-height: var(--menu-row); padding: .25rem var(--menu-pad);
   color: var(--text); background: transparent; border: none; border-radius: .25rem;
   text-align: left; font: var(--menu-font); cursor: pointer; overflow-wrap: anywhere;
 }
-.page [popover]:where(:not(.bar > *)) button:not([hidden]) { display: flex; align-items: center; gap: .625rem; }
+.page [popover]:where(:not(.bar > *)) button:not([hidden], .sheet-close) { display: flex; align-items: center; gap: .625rem; }
 .page [popover] button:disabled { opacity: .5; cursor: default; }
 .page [popover]:where(:not(.bar > *)) button:enabled:is(:hover, :focus-visible), .desk .scope option:hover,
 .desk .scope:not([data-pointer]) option:focus-visible,
@@ -105,7 +109,7 @@
 }
 @media (pointer: coarse) { .switch-menu input { font-size: 1rem; } }
 .switch-menu[data-kind=worlds] button { scroll-margin-top: calc(var(--menu-row) + .5rem); }
-.switch-menu strong, #settings h3, .desk .dock-options legend {
+.switch-menu strong, .desk .dock-options legend {
   font-size: .75rem; font-weight: 600; color: var(--quiet); padding: .375rem var(--menu-pad) .25rem;
 }
 .switch-menu strong:not([hidden]) {
@@ -404,10 +408,6 @@ dialog.confirm-revert {
   .desk .file-tabs button { height: 2.875rem; }
 }
 #source-status:not(:empty) { padding: .6rem .75rem; font-size: .8rem; color: var(--quiet); }
-#build > button, #layout > button, #settings > button {
-  border-radius: .375rem; color: var(--text); font-size: .875rem; border: 1px solid transparent;
-  background: transparent; position: relative;
-}
 .bar :is(#build, #layout, #settings, #export, #help) > button::before, #build strong::before {
   content: ""; display: inline-block; flex: none; width: 1.125rem; height: 1.125rem;
   background: currentColor; mask: var(--icon) center / contain no-repeat;
@@ -437,23 +437,49 @@ dialog.confirm-revert {
 #help > button {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'%3E%3Ccircle cx='12' cy='12' r='9.5'/%3E%3Cpath d='M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14m0 3v.1'/%3E%3C/svg%3E");
 }
-.bar [popover] {
-  --width: 15rem;
+.page .bar [popover] {
+  --width: 24rem; --gutter: 1rem; --menu-pad: .625rem;
+  --menu-row: 2.25rem; --menu-font: 400 .875rem/1.45 system-ui, sans-serif;
+  padding: 0; border-radius: .75rem; box-shadow: var(--shadow-high);
+  scroll-padding-top: 3.25rem;
   right: clamp(.5rem, var(--right), 100vw - var(--width) - .5rem);
 }
+@media (pointer: coarse), (width < 56rem) {
+  .page .bar [popover] { --menu-row: 2.75rem; }
+}
+.bar [popover] > .row:first-child {
+  position: sticky; top: 0; z-index: 1; background: var(--menu-bg);
+  padding: .375rem var(--gutter); gap: .75rem; flex-wrap: nowrap;
+  border-bottom: 1px solid var(--menu-line);
+}
+.bar [popover] h2.headline { font: 600 1rem/1.5 system-ui, sans-serif; }
+#settings h3, #layout h3, .bar .dialog[popover] h3.headline {
+  font-size: .8125rem; color: var(--quiet); font-weight: 600;
+  padding: .625rem var(--menu-pad) .25rem;
+}
+.bar [popover] :is(button,a) { scroll-margin-block: .25rem; }
+#layout [popover] > div, #build section, #build footer {
+  padding: .5rem calc(var(--gutter) - var(--menu-pad));
+}
+#layout [popover] { --width: 20rem; }
+#layout [popover] > button {
+  margin: .375rem; width: calc(100% - .75rem); color: var(--quiet);
+}
+#layout [popover] hr { margin: 0; }
+#layout [popover] button[aria-pressed=true] { background: var(--soft); color: var(--accent-strong); }
+#layout [popover] button + h3 { margin-top: .375rem; border-top: 1px solid var(--menu-line); }
 #settings > button {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linejoin='round' stroke-width='1.7'%3E%3Cpath d='M10 2h4l.6 2.5 2.1 1.2 2.5-.7 2 3.5-1.9 1.8v3.4l1.9 1.8-2 3.5-2.5-.7-2.1 1.2L14 22h-4l-.6-2.5-2.1-1.2-2.5.7-2-3.5 1.9-1.8v-3.4L2.8 8.5l2-3.5 2.5.7 2.1-1.2z'/%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3C/svg%3E");
 }
-#settings [popover] { --width: 21rem; }
-#settings [popover] > strong { display: block; padding: .5rem var(--menu-pad); font-weight: 600; }
-#settings h3 { margin-top: .25rem; border-top: 1px solid var(--menu-line); padding-top: .5rem; }
+#settings h3 { padding-inline: var(--gutter); }
+#settings label + h3 { margin-top: .375rem; border-top: 1px solid var(--menu-line); }
 #settings label, #settings [popover] > div {
   display: flex; align-items: center; justify-content: space-between; gap: .75rem;
   padding: .375rem var(--menu-pad);
 }
-#settings label { cursor: pointer; border-radius: .25rem; }
+#settings label { cursor: pointer; border-radius: .375rem; margin-inline: calc(var(--gutter) - var(--menu-pad)); }
 #settings label strong { display: block; margin-bottom: .125rem; font-weight: 500; }
-#settings small { display: block; font-size: .75rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }
+#settings small { display: block; font-size: .8125rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }
 #settings input[role=switch] {
   appearance: none; flex: none; display: flex; align-items: center; width: 2.375rem; height: 1.375rem;
   cursor: pointer; border: 1px solid var(--quiet); border-radius: 1rem; padding: 0 .1875rem;
@@ -465,14 +491,13 @@ dialog.confirm-revert {
 #settings input[role=switch]:checked {
   justify-content: flex-end; background: var(--accent); color: var(--on-accent); border-color: var(--accent);
 }
-#settings [popover] > div { margin-top: .25rem; padding: .25rem 0 0 var(--menu-pad); border-top: 1px solid var(--menu-line); }
-#settings [popover] button { width: auto; flex: none; }
+#settings [popover] > div { margin-top: .5rem; padding: .375rem .375rem .375rem var(--gutter); border-top: 1px solid var(--menu-line); }
+#settings [popover] > div button { width: auto; flex: none; }
 @media (width < 24rem) {
   .bar:has(#settings) { gap: .2rem; padding-inline: .25rem; }
   .bar:has(#settings) .mark { display: none; }
 }
-#build [popover] { --width: 18rem; }
-#build section + section, #build footer { border-top: 1px solid var(--menu-line); margin-top: .25rem; padding-top: .25rem; }
+#build section + section, #build footer { border-top: 1px solid var(--menu-line); }
 #build section > div:first-child {
   display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .375rem var(--menu-pad);
 }
@@ -487,11 +512,14 @@ dialog.confirm-revert {
   font-size: .75rem; color: var(--quiet); padding: .125rem .5rem; border-radius: 1rem; background: var(--surface);
 }
 #build .world-build span { color: var(--good); }
-#build p:not(:empty) { padding: 0 var(--menu-pad) .375rem; font-size: .75rem; color: var(--quiet); overflow-wrap: anywhere; }
-#build button.activate { color: var(--accent-strong); }
-.bar :is(.build, .side):has(> :popover-open, + :popover-open) > button {
-  color: var(--accent-strong); background: var(--soft);
+#build p:not(:empty) { padding: 0 var(--menu-pad) .625rem; font-size: .8125rem; color: var(--quiet); overflow-wrap: anywhere; }
+#build section > p + div { padding-inline: var(--menu-pad); }
+#build section button:first-child:not([hidden]) {
+  justify-content: center; background: var(--raised); border: 1px solid var(--menu-line);
+  border-radius: .375rem; font-weight: 500;
 }
+#build section button:first-child:not([hidden]):hover { background: var(--menu-hover); }
+#build button.activate { color: var(--accent-strong); }
 #layout [popover] button span:first-child {
   display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px;
   width: 1.375rem; height: 1rem; flex: none;
@@ -499,7 +527,6 @@ dialog.confirm-revert {
 #layout i { border-radius: 2px; background: var(--quiet); }
 #layout [data-pane=g] { background: var(--good); }
 #layout [data-pane=o] { background: var(--accent); }
-#layout > button:hover, #build > button:hover, #settings > button:hover { background: var(--menu-hover); }
 .desk .panes { position: relative; overflow: hidden; }
 .desk #dividers { display: none; }
 @media (min-width: 56rem) {
@@ -567,18 +594,23 @@ dialog.confirm-revert {
 }
 
 /* Pick a game platform before building. Sharing and source backups do not depend on it. */
-.bar > .export-sheet[popover] {
-  --gutter: 1rem; --width: 29rem;
-  max-width: none; padding: 0; font-size: .875rem;
+.page .bar > .export-sheet[popover] { --width: 29rem; max-width: none; }
+.bar > .dialog[popover] .ways { padding: .5rem .375rem; gap: 0; }
+.bar > .dialog[popover] .ways + .ways, .bar > .dialog[popover] .quiet {
+  border-top: 1px solid var(--menu-line);
 }
-.bar > .dialog[popover] { --width: 25rem; padding: .75rem 1rem 1rem; font-size: .875rem; }
-.export-sheet > .row {
-  padding: .375rem var(--gutter);
-  border-bottom: 1px solid var(--line);
-  gap: .75rem;
-  flex-wrap: nowrap;
+.bar > .dialog[popover] .link {
+  display: flex; align-items: center; justify-content: space-between; min-height: var(--menu-row);
+  padding: .25rem var(--menu-pad); border-radius: .375rem; text-decoration: none; color: var(--text);
 }
-.bar > [popover] h2.headline { font-size: 1rem; }
+.bar > .dialog[popover] .link::after { content: "→"; color: var(--quiet); font-size: 1rem; }
+.bar > .dialog[popover] .link:hover { background: var(--menu-hover); }
+.bar > .dialog[popover] .ways .row { padding: .25rem var(--menu-pad); flex-wrap: nowrap; }
+.bar > .dialog[popover] .key {
+  width: auto; padding: .125rem .375rem; border-radius: .25rem; border: 1px solid var(--menu-line);
+  background: var(--surface); font-size: .75rem;
+}
+.bar > .dialog[popover] .quiet { padding: .75rem var(--gutter); font-size: .8125rem; }
 .export-sheet .export-world {
   font: 500 .8125rem "JetBrains Mono", monospace;
   background: var(--raised);
@@ -589,7 +621,7 @@ dialog.confirm-revert {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bar .export-close {
+.bar .sheet-close {
   margin-left: auto;
   margin-right: -.375rem;
   display: grid;
@@ -598,8 +630,8 @@ dialog.confirm-revert {
   font-size: 0;
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='1.8' stroke-linecap='round'><path d='M6 6l12 12M6 18 18 6'/></svg>");
 }
-.bar .export-close::before { grid-area: 1 / 1; }
-.bar .export-close::before, .export-sheet :is(.export-targets button,.first,.export-link,.export-source,.export-ready)::before {
+.bar .sheet-close::before { grid-area: 1 / 1; }
+.bar .sheet-close::before, .export-sheet :is(.export-targets button,.first,.export-link,.export-source,.export-ready)::before {
   content: "";
   display: block;
   flex: none;
