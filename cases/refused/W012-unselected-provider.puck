@@ -3,7 +3,11 @@ module Door
 export fn open() -> bool { return true }
 
 target Dock {
-  chip x86_64 isa baseline abi sysv format elf entry exit
+  chip x86_64
+  isa baseline
+  abi sysv
+  format elf
+  entry exit
   // says W012 "Dock -> Door does not implement Way"
   bind Way = Door
 }

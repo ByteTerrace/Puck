@@ -1,5 +1,9 @@
 target Dock {
-  chip x86_64 isa baseline abi sysv format elf entry exit
+  chip x86_64
+  isa baseline
+  abi sysv
+  format elf
+  entry exit
   const slash: bool = true
 }
 program Copy { target Dock entry Main }

@@ -769,8 +769,7 @@ positional fn function_name(w: &Maker, v: &Versions.Versions, rows: [u32], symbo
 // Tells what [found] says (`W013`), at the instance.
 positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
   let is_node = work.tree.kind(work.at) == .Node
-  let say = if is_node then "Node `{a}` does not take `{b}`"
-      else "World reaches a function of effect `node` in `{b}`"
+  let say = if is_node then "Node `{a}` does not take `{b}`" else "World reaches a function of effect `node` in `{b}`"
   var note: [u8] = ""
   if found.to != "" and found.from == found.to {
     note = w.room.joined(["\nnote: The entry `", found.to, "` has this effect."])

@@ -1,6 +1,6 @@
-/// Trial of duplicate computations. Link tests/twins/twins.puck with its compiler sources. Give
-/// program names from Systems, or paths after "files". "source" reads just the declarations of a snapshot. Each group
-/// is evidence for review. Only a proof answers for every argument, and only for the lowered values.
+/// Trial of duplicate computations. Link tests/twins/twins.puck with its compiler sources. Give program names from
+/// Systems, or paths after "files". "source" reads just the declarations of a snapshot. Each group is evidence for
+/// review. Only a proof answers for every argument, and only for the lowered values.
 module TwinTrial
 import Arenas
 import Assembling

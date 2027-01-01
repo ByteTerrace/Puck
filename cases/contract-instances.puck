@@ -1,8 +1,8 @@
 program Compare {
   entry Main
   bind Disk = Local
-  mem = FileSystem(Disk = Memory)
-  again = FileSystem(Disk = Memory)
+  mem = FileSystem (Disk = Memory)
+  again = FileSystem (Disk = Memory)
 }
 interface Disk { fn size() -> u32 pure }
 module Memory implements Disk
