@@ -1,0 +1,31 @@
+/// Asks whether a drawer still draws what it was written to draw. A chance that went to nothing would leave a shape out
+/// of every program, and no run says so.
+module Shapes
+import Texts
+
+/// Which of [shapes] stood in some program. Only the first 32 can.
+export struct Seen { shapes: [[u8]] found: u32 = 0 }
+
+/// Notes the shapes that stand in the program [text].
+export positional fn look(seen: &Seen, text: [u8]) {
+  for i: u32 in 0..u32(min(length(seen.shapes), bits(u32))) {
+    let own = 1u32 << i
+    if seen.found & own == 0 and Texts.find(text = text, part = seen.shapes[i]) != none {
+      seen.found = seen.found | own
+    }
+  }
+}
+
+/// Whether each shape stood in some program. It is false for no shapes, and for more than 32.
+export positional fn has_all(seen: &Seen) -> bool {
+  return length(seen.shapes) > 0 and popcount(seen.found) == length(seen.shapes)
+}
+
+example {
+  let seen = stack(Seen(shapes = ["ab", "c"]))
+  look(&seen, "xaby")
+  not has_all(&seen)
+  look(&seen, "xcy")
+  has_all(&seen)
+  not has_all(&stack(Seen(shapes = [])))
+}

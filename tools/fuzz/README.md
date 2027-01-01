@@ -28,6 +28,18 @@ written. Take it before a merge.
 | `closing` | Go up with one count and down with another, of 8 to 64 bits, until they meet, over two rows that often lie over each other. They begin anywhere: at the ends of a row, around each other, at the ends of their type. The question adds something to one of them, and it and the steps go over an end by `wrap`, stay there by `sat`, or are plain |
 | `floats` | Compare floating-point numbers, vectors of them and whole numbers, join that by `and`, `or` and `not`, and choose numbers, lanes and branches by it. Names of truth values are asked again and again, also in questions that stand in each other with nothing between, and some numbers are none. All of them are halves, and nothing is worked out with them |
 | `beliefs` | Rest on what the checker believes: a bound on one lane or on all, a `where` over two to four members, defaults at the ends of types of 8 to 256 bits, enums whose cases carry the same type or others, as defaults and in tables, and counts just past a power of two. About one in five breaks one limit and says `// Must be refused:`, with the code if one is known. A compiler that takes it is wrong, whatever another one says |
+| `chained` | Hand one block on through up to five steps, which let it grow, cut it, give it on as it is, or do two of these at once or one only sometimes, by functions and in lines of their own, over an arena, a reserve and a heap. Then one view from along the chain is read, most often the first. A block that grows in an arena or a reserve leaves the views before it, and all else ends them: that line says `E019`. A program has twelve chains, so `check --each` tells of each by its line, while the rate of `fuzz` counts programs |
+| `positions` | Ask a question of each of 8 to 64 elements and take the answers as the bits of a word, for whole numbers of 8 to 64 bits: comparisons, tables, sums that are cut, held or exact in a wider type, bits, choices, and elements further on in the row. The rows hold the numbers of the question and those beside them. Of 259 such functions, 187 had code that takes the word from lanes. The rest are asked one after the other or need no row |
+| `resets` | Hand a struct on to functions that reset an arena, set a member anew, empty it or return early, each on a condition of its own, and that call each other and may say which way they went. Then read a member, or a view that was held, which is over if one way leads there. No program is run. An arena can give back to a mark that was taken before, and a call can stand in a loop or in a block that a function runs never, once, twice or on a condition |
+| `lent` | Lend memory to an arena, buffer, supply, reserve, shortage or a source of their own, and write it by its first name: under a block of the allocator, ahead of the first one, or in a block of code that runs again |
+| `twice` | Take from one arena and give back to it by two names in one call, up to three calls deep, all of it or back to a mark |
+| `outlived` | Open something that stays, or one of several in a row, on an arena of a function, a block, a turn or a run of a block |
+| `again` | Run a block of code that reads what it was given and gives it back, once or more than once, all of it or back to a mark |
+| `dirty` | Lend an allocator memory that has other bytes in it, by the program or by another arena. Which code is due is open, so any counts |
+| `freed` | Free, grow or cut one block of a heap, or free it twice, and read it by its name, by another, or by a second one in a call |
+| `referred` | Hand a struct by reference to a function that shows what was given back: a block or a list behind a reset, a view of a list that grew, a block that was freed |
+| `addressed` | The programs of `referred`, one by one, where the function is handed the address of the struct as a number |
+| `ranges` | Work small whole numbers out on several ways, behind questions, early returns and loops, in variables of several types, in members and through calls with a `where`. Three in four programs then claim something of one that is false by one at an end, and the others compare what they give for every input. Two in five programs work [`fixed64` numbers](fixedprograms.puck) out instead, by formulas with `unit64` and whole numbers, roots and quotients. There a false claim is false for a call that was tried, and a true one follows from the ranges of the parts |
 
 ## A model that shares a fault with the compiler
 
@@ -42,11 +54,34 @@ pass. No reader can see that from the code. Three things stand against it:
    adds and shifts one bit after the other, and works no flag out in a way that the programs have.
 3. Answers of Python stay as examples of those steps.
 
+A truth that runs the text of a drawn program itself, instead of drawing the answer along with it, is not written in
+Puck. It is worth something because it is not the compiler, and an interpreter in Puck would be made by the compiler
+that it judges.
+
 ## Programs that have to be refused
 
 A program that runs and gives the right number says nothing of a check that is missing. So `beliefs` breaks a limit on
 purpose: it asks another lane than the one that it reads, lets one more through, or leaves a question out. The rule
 decides there and not the other compiler, since both can lack the same check.
+
+The kinds from `lent` to `addressed`, without `ranges`, break a promise of memory in one of two programs, and say only
+that some line has to be refused with `E011` or `E019`. Which one is the compiler's to choose: the write, the call that
+hands both names over, or the read. The other half keeps the promise by nearly the same lines, has to be taken and has
+to run right.
+Of `resets` about one program in ten is right and refused, mostly by a function that says how it ended or by
+a loop or a block whose turns are not counted.
+Of `ranges` about one program in 200 is right and refused, by a product or a quotient that is asked
+again behind a question.
+
+The heap of `freed` is one of the program, since a real one needs the system.
+
+## Kinds that find much today
+
+Each of these draws a wrong program about half of the time. Of 100 programs of seed 1 the seed of `puckc` from 1 January 2027
+took nearly every wrong one: 52 of `lent`, 42 of `twice`, 51 of `outlived`, 15 of `again`, 52 of `dirty` and 52 of `addressed`.
+That is known, so a find there is none that is new. In `addressed` an `unsafe` stands in front of what is wrong, which may have
+to answer for it. `freed`, `referred`, `positions` and `ranges` had none wrong, and `resets` and `chained` had 7 and 3, most of
+them right programs that are refused.
 
 ## Decisions
 
@@ -310,6 +345,21 @@ turn then. In 3,000 programs it finds:
 | Two addresses into one buffer are not asked about, or a row is touched outside of the neighbours that a turn stores | No |
 
 It does not move elements together into a row, and all rows of a loop have the same size.
+
+`positions` was made after a look-up in some turns claimed for all lanes what held in these. It found another fault, in 8
+of 1,900 programs: `~b` of an unsigned element turned all bits of a lane that is wider than the element, as the lanes of
+a block shorter than a vector are. It has no rows of `bool` or `fixed64`, no loop of its own that gathers the bits, and
+one such question to a function.
+
+`resets` was made after the memory check refused a right read behind a function that returns early or sets a member anew. In
+700 programs with 2,550 wrong reads it found that the same join takes 58 of these: a member that was over ahead of such a
+call counted as good behind it.
+
+No kind reaches the fault that `sent_on` in [KnownWays](../../src/compiler/native/knownways.puck) is an example of: a
+loop would end at the moves that its last jump takes along. Going by that example, the shape is a loop that goes on
+while a value holds and gives it that value in every turn, so that the way back passes the question at its head. A side
+in the middle of the turn then gives a number, and the end of the turn asks for just that number. In 2,800 drawn
+programs and 11 written ones the compiler never came there.
 
 `choices` was made for two faults that people found: a way that was not taken read an element or
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong

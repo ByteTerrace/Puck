@@ -6,6 +6,7 @@ module Fuzz
 import Arenas
 import BeliefPrograms
 import Binomial
+import ChainPrograms
 import ChoicePrograms
 import ClosingPrograms
 import Console
@@ -14,13 +15,18 @@ import EdgePrograms
 import Environment
 import FieldPrograms
 import FileSystem
+import FixedPrograms
 import FloatPrograms
+import HolderPrograms
 import Lists
 import MachinePrograms
 import NumberPrograms
 import OrderPrograms
 import Paths
+import PlacePrograms
 import Program
+import ResetPrograms
+import RangePrograms
 import RowPrograms
 import SharedPrograms
 import Smaller
@@ -60,6 +66,18 @@ orders    Loops whose turns store several things one after the other and read wh
 closing   Loops with one count up and one down that begin anywhere in their type.
 floats    Comparisons of floating-point numbers and their vectors, joined with others, and what they choose between.
 beliefs   What the checker believes of lanes, structs, defaults, enums and counts. One in four breaks a limit.
+chained   Blocks that grow, shrink and move through chains of functions, and views from before that are read behind them.
+positions Questions of each element of a block, whose answers are the bits of a word, by sums, tables and comparisons.
+resets    Functions that reset an arena on some ways and return early on others, and members that show its memory.
+lent      Memory that an allocator was lent and that is written by its first name. One in two only seems to.
+twice     One allocator by two names in a call: what one gives back the other took. One in two only seems to.
+outlived  What a frame, a turn or a block made and something keeps that stays longer. One in two only seems to.
+again     A block of code that finds what its own run before gave back. One in two only seems to.
+dirty     Memory that is lent to an allocator with other bytes in it. One in two only seems to.
+freed     One block of a heap that is freed, grown or cut. One in two reads another.
+ranges    Small whole and fixed-point numbers worked out on several ways, and a claim that is false by one step.
+referred  A struct that is handed by reference and shows what was given back. One in two reads another.
+addressed The programs of `referred`, one by one, where the struct is handed as an address.
 """
 
 enum Kind: u8 {
@@ -72,6 +90,18 @@ enum Kind: u8 {
   closing = 15
   floats = 16
   beliefs = 17
+  chained = 18
+  positions = 19
+  resets = 20
+  lent = 21
+  twice = 22
+  outlived = 23
+  again = 24
+  dirty = 25
+  freed = 26
+  ranges = 27
+  referred = 28
+  addressed = 29
 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
@@ -92,7 +122,19 @@ const kinds: [Named] = [
   Named(kind = .orders, name = "orders", front = "o"),
   Named(kind = .closing, name = "closing", front = "l"),
   Named(kind = .floats, name = "floats", front = "v"),
-  Named(kind = .beliefs, name = "beliefs", front = "k")
+  Named(kind = .beliefs, name = "beliefs", front = "k"),
+  Named(kind = .chained, name = "chained", front = "j"),
+  Named(kind = .positions, name = "positions", front = "i"),
+  Named(kind = .resets, name = "resets", front = "d"),
+  Named(kind = .lent, name = "lent", front = "q"),
+  Named(kind = .twice, name = "twice", front = "u"),
+  Named(kind = .outlived, name = "outlived", front = "x"),
+  Named(kind = .again, name = "again", front = "y"),
+  Named(kind = .dirty, name = "dirty", front = "z"),
+  Named(kind = .freed, name = "freed", front = "zf"),
+  Named(kind = .ranges, name = "ranges", front = "zr"),
+  Named(kind = .referred, name = "referred", front = "zb"),
+  Named(kind = .addressed, name = "addressed", front = "za")
 ]
 
 struct Wish {
@@ -206,6 +248,20 @@ struct Desk {
   belief: BeliefPrograms.Program
   choice: ChoicePrograms.Program
   step: StepPrograms.Program
+  chain: Lists.List(u8)
+}
+
+// The promise that the programs of [kind] are about, if they are about one.
+positional fn promise_of(kind: Kind) -> HolderPrograms.Promise? {
+  return if kind == .lent then .lent
+      else if kind == .twice then .twice
+      else if kind == .outlived then .outlived
+      else if kind == .again then .again
+      else if kind == .dirty then .dirty
+      else if kind == .freed then .freed
+      else if kind == .referred then .referred
+      else if kind == .addressed then .addressed
+      else none
 }
 
 // Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
@@ -276,6 +332,35 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.belief.draw(desk.room)
     desk.drawn = desk.belief.drawn
     return desk.belief.sheet.used()
+  }
+  if let promise = promise_of(kind) {
+    desk.chain = Lists.List(memory = [])
+    HolderPrograms.draw(&desk.drawn, promise, &desk.room, &desk.chain)
+    return desk.chain.used()
+  }
+  if kind == .ranges {
+    desk.chain = Lists.List(memory = [])
+    if desk.drawn.is_so(40) {
+      FixedPrograms.draw(&desk.drawn, &desk.room, &desk.chain, RangePrograms.functions)
+    } else {
+      RangePrograms.draw(&desk.drawn, &desk.room, &desk.chain, RangePrograms.functions, RangePrograms.widest)
+    }
+    return desk.chain.used()
+  }
+  if kind == .resets {
+    desk.chain = Lists.List(memory = [])
+    ResetPrograms.draw(&desk.drawn, &desk.room, &desk.chain)
+    return desk.chain.used()
+  }
+  if kind == .positions {
+    desk.chain = Lists.List(memory = [])
+    PlacePrograms.draw(&desk.drawn, &desk.room, &desk.chain)
+    return desk.chain.used()
+  }
+  if kind == .chained {
+    desk.chain = Lists.List(memory = [])
+    ChainPrograms.draw(&desk.drawn, &desk.room, &desk.chain)
+    return desk.chain.used()
   }
   if kind == .rows {
     desk.row.drawn = desk.drawn
@@ -381,7 +466,8 @@ positional fn is_foreseen(text: [u8], word: [u8]) -> bool {
   if not has_to_fail(text) { return Verdicts.may_say(text, word) }
   let rest = stack(Texts.Cursor(rest = text[length(BeliefPrograms.must)..] else ""))
   let due = Texts.trimmed(rest.read_part('\n'))
-  return word != "" and word != "X004" and (due == "" or due == word)
+  // It can name several, with a space between.
+  return word != "" and word != "X004" and (due == "" or Texts.has_word(due, word))
 }
 
 // Tells of a program that the compiler took, though it breaks a limit.
@@ -433,7 +519,7 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
       sample = false
       wrong = 1
     }
-    if wish.kind.kind == .beliefs {
+    if wish.kind.kind == .beliefs or promise_of(wish.kind.kind) != none {
       for k in first..end {
         let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
         if not has_to_fail(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")

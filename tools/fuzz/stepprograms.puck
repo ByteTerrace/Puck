@@ -226,8 +226,8 @@ positional fn draw_divisor(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 
     - level bound 100000 {
   let q = p.drawn.below(8)
   let own = if p.drawn.is_so(25) and level < 4 then draw(&p, kind, level + 1) else draw_name(&p, kind)
-  // An `else` stands for a name that is 0, and not for a formula or a lane that is.
-  if q < 3 and p.lanes == 1 { return draw_name(&p, kind) }
+  // An `else` stands for a name or a formula that is 0, and not for a lane that is.
+  if q < 3 and p.lanes == 1 { return own }
   let least = numbered(&p, kind, true)
   let guard = if q < 5 then joined(&p, .greater, single(&p, .size, own), least)
       else if q < 7 then joined(&p, .greater, own, least)
@@ -335,7 +335,7 @@ positional fn drawn(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 2
     return whole
   }
   if q < 19 {
-    // The numerator is exact, and the divisor rounds first.
+    // Both sides are exact, and the quotient rounds once.
     if kind == .unit and p.drawn.is_so(30) { return held_quotient(&p, one) }
     let by = draw_divisor(&p, kind, level)
     let whole = over_name(&p, kind, one, by)
@@ -468,7 +468,16 @@ positional fn draw_stored(p: &Program) -> u32 {
 positional fn over_name(p: &Program, kind: Kind, a: u32, by: u32) -> u32 {
   let from = node(&p, a)
   if from.bits + 2 * fraction_of(kind) > most_bits + from.frac or from.bits > 180 { return nowhere }
+  if not fits_quotient(from, node(&p, by), fraction_of(kind)) { return nowhere }
   return rounded(&p, .quotient, kind, a, by)
+}
+
+// Whether [work_quotient] can hold both sides of a quotient in steps of 1 / 2^[step], with the bit for a sign and the one
+// for twice as much.
+positional fn fits_quotient(above: Node, below: Node, step: u32 in 0..=62) -> bool {
+  let most = WideNumbers.words * 32 - 2
+  return above.bits + sat(below.frac + step - above.frac) + bits_of(below.over) <= most
+      and below.bits + sat(above.frac - (below.frac + step)) + bits_of(above.over) <= most
 }
 
 // The root of [all] as a [kind], or [all] where that gets too large.
@@ -871,7 +880,7 @@ positional fn make_size(p: &Program) -> bool {
 }
 
 // Divides [WideNumbers.Desk.to], which is not below 0, by [by] bit for bit. Returns whether something is left.
-positional fn divide(p: &Program, by: u64) -> bool {
+positional fn divide(p: &Program, by: u32) -> bool {
   var rest: u64 = 0
   for back in 0..256u32 {
     let bit = 255 - back
@@ -885,12 +894,72 @@ positional fn divide(p: &Program, by: u64) -> bool {
   return rest != 0
 }
 
+// Puts the quotient [one] into [WideNumbers.Desk.to], in the steps of its type: that of both numbers as they are, which
+// rounds once. Returns `false` if the divisor is 0. [fits_quotient] says that nothing gets too large here.
+positional fn work_quotient(p: &Program, one: Node) -> bool {
+  let above = node(&p, one.a)
+  let below = node(&p, one.b)
+  let step = fraction_of(one.kind)
+  // Each side takes over what the other is a fraction of.
+  load(&p, one.b, below)
+  let is_below = make_size(&p)
+  take(&p)
+  p.desk.up(sat(above.frac - (below.frac + step)), exact)
+  take(&p)
+  times(&p, above.over)
+  let by = stack([u32; 8])
+  for i in 0..8 { by[i] = p.desk.to[i] }
+  if not any(for i in 0..8 { by[i] != 0 }) { return false }
+  load(&p, one.a, above)
+  let is_above = make_size(&p)
+  take(&p)
+  p.desk.up(sat(below.frac + step - above.frac), exact)
+  take(&p)
+  times(&p, below.over)
+  let whole = stack([u32; 8])
+  for i in 0..8 { whole[i] = p.desk.to[i] }
+  let rest = stack([u32; 8])
+  for back in 0..256u32 {
+    let bit = 255 - back
+    let mask = 1u32 << (bit % 32)
+    let word = whole[bit / 32]
+    whole[bit / 32] = if take_twice(&p, &rest, by, if word & mask != 0 then 1 else 0) then word | mask else word & ~mask
+  }
+  // What is left says on which side of the middle it lies. It is asked for one bit more, and then for the rest of it.
+  let is_half = take_twice(&p, &rest, by, 0)
+  let is_more = any(for i in 0..8 { rest[i] != 0 })
+  for i in 0..8 {
+    p.desk.a[i] = whole[i]
+    p.desk.b[i] = if i == 0 and is_half and (is_more or whole[0] & 1 == 1) then 1 else 0
+  }
+  p.desk.work(.sum, exact)
+  if is_above == is_below { return true }
+  for i in 0..8 {
+    p.desk.b[i] = p.desk.to[i]
+    p.desk.a[i] = 0
+  }
+  p.desk.work(.difference, exact)
+  return true
+}
+
+// Makes [rest] twice as much and [bit], and takes [by] away from that if it is not less. Returns whether it did.
+positional fn take_twice(p: &Program, rest: &[u32; 8], by: [u32; 8], bit: u32 in 0..=1) -> bool {
+  for i in 0..8 { p.desk.a[i] = rest[i] }
+  p.desk.up(1, exact)
+  p.desk.to[0] = p.desk.to[0] | bit
+  take(&p)
+  for i in 0..8 { p.desk.b[i] = by[i] }
+  let is_taken = not p.desk.is_less(exact)
+  if is_taken { p.desk.work(.difference, exact) }
+  for i in 0..8 { rest[i] = if is_taken then p.desk.to[i] else p.desk.a[i] }
+  return is_taken
+}
+
 enum Rounds: u8 { nearest = 0 down = 1 }
 
-// Rounds [WideNumbers.Desk.to], a number of 1 / (2^[frac] * [over] * [by]), to one of 1 / 2^[to]. A negative [by] is one of
-// [is_other].
-positional fn round_to(p: &Program, frac: u32, over: u32, by: u64, is_other: bool, to: u32 in 0..=62, rounds: Rounds) {
-  let is_under = make_size(&p) != is_other
+// Rounds [WideNumbers.Desk.to], a number of 1 / (2^[frac] * [over]), to one of 1 / 2^[to].
+positional fn round_to(p: &Program, frac: u32, over: u32, to: u32 in 0..=62, rounds: Rounds) {
+  let is_under = make_size(&p)
   // Twice as much, so that the last bit says whether there is half a step.
   take(&p)
   p.desk.up(sat(to + 1 - frac), exact)
@@ -907,7 +976,6 @@ positional fn round_to(p: &Program, frac: u32, over: u32, by: u64, is_other: boo
   take(&p)
   p.desk.down(down, exact)
   if divide(&p, over) { is_more = true }
-  if divide(&p, by) { is_more = true }
   let is_half = p.desk.to[0] & 1 == 1
   let is_odd = p.desk.to[0] & 2 == 2
   take(&p)
@@ -1050,27 +1118,7 @@ positional fn run_one(p: &Program, one: Node) -> bool {
       times(&p, (divisors[one.b] else Constant()).over)
     }
     quotient {
-      let by = node(&p, one.b)
-      load(&p, one.b, by)
-      let step = fraction_of(one.kind)
-      round_to(&p, by.frac, by.over, 1, false, step, .nearest)
-      let divisor = stopped(&p, one.kind)
-      if divisor == 0 { return false }
-      let is_other = divisor >> 63 == 1
-      load(&p, one.a, from)
-      // A divisor of so many steps is a fraction itself, which the dividend takes over.
-      let up: u32 = sat(step - from.frac)
-      take(&p)
-      p.desk.up(up, exact)
-      round_to(
-        &p,
-        sat(from.frac - step),
-        from.over,
-        if is_other then wrap(0 - divisor) else divisor,
-        is_other,
-        step,
-        .nearest,
-      )
+      if not work_quotient(&p, one) { return false }
       if not one.is_open { spread(&p.desk.to, stopped(&p, one.kind)) }
     }
     root {
@@ -1081,12 +1129,12 @@ positional fn run_one(p: &Program, one: Node) -> bool {
     turned {
       // The `unit64` rounds once, to a step of the other.
       load(&p, one.a, from)
-      round_to(&p, from.frac, from.over, 1, false, 16, .nearest)
+      round_to(&p, from.frac, from.over, 16, .nearest)
       spread(&p.desk.to, stopped(&p, .fixed))
     }
     stored {
       load(&p, one.a, from)
-      round_to(&p, from.frac, from.over, 1, false, 62, .nearest)
+      round_to(&p, from.frac, from.over, 62, .nearest)
       if not one.is_open { spread(&p.desk.to, stopped(&p, .unit)) }
     }
     name, constant, choice { }
@@ -1117,8 +1165,6 @@ positional fn answer(p: &Program, whole: u32) -> u64? {
     &p,
     one.frac,
     one.over,
-    1,
-    false,
     if is_number then 0 else fraction_of(p.kind),
     if p.form == .under then .down else .nearest,
   )

@@ -1,0 +1,329 @@
+/// Has a compiler judge programs in several orders of what stands in them, and tells where it says something in one
+/// order and not in another. No answer has to be known for that. See the [README](README.md).
+module Judged
+import Arenas
+import Console
+import Decisions
+import FileSystem
+import Growable
+import Interners
+import Json
+import JsonSupplies
+import Lists
+import Orders
+import Paths
+import Program
+import Sets
+import Supplies
+import SystemErrors
+import Texts
+import Verdicts
+
+/// What to judge.
+export struct Work {
+  folder: [u8]        /// The programs, in the files `.puck` below it.
+  out: [u8]           /// Where each order gets a folder of its own.
+  puckc: [u8]
+  seed: u64
+  is_one: bool        /// Whether the files are one program.
+  beside: [[u8]]      /// What else is handed to the compiler then, as it is.
+}
+
+const orders: u32 = 4
+const names: [[u8]; orders] = ["as it is", "functions back", "functions drawn", "modules back"]
+const folders: [[u8]; orders] = ["as_it_is", "functions_back", "functions_drawn", "modules_back"]
+
+// A message of the compiler, as `--json` writes it.
+struct Message { code: [u8] = "" path: [u8] = "" line: u32 = 0 }
+
+// Where a message stands, by the program as it was.
+struct Found {
+  file: u32   // Its number, or [nowhere] if that is none of the programs.
+  path: Interners.Name?  // The file as the compiler names it.
+  item: u32   // The item that it is in, or [nowhere] if it has no place.
+  line: u32
+  code: Interners.Name?
+}
+
+struct File { path: [u8] = "" text: [u8] = "" items: [Orders.Item] = [] }
+// The numbers of the items of a file in one order.
+struct Places { order: [u32] = [] }
+struct Order { found: Sets.Set(Found) places: Lists.List(Places) }
+struct Table { files: Lists.List(File) words: Interners.Interner }
+
+const nowhere: u32 = greatest(u32)
+
+positional fn folder_of(k: u32) -> [u8] { return folders[min(k, orders - 1)] }
+
+/// Judges [work] and tells what it finds. Returns whether all orders say the same, or `none` if it did not come to an
+/// end, and then [why] says why where the system did.
+export positional fn judge(m: &Program.Program, work: &Work, why: &SystemErrors.Failure) -> bool? {
+  let table = stack(Table)
+  if not read_all(&m, &work, &table, &why) { return none }
+  let all = stack([Order; orders])
+  for k in 0..orders {
+    if not write_all(&m, &work, &table, k, &all[k], &why) { return none }
+  }
+  var is_whole = true
+  for k in 0..orders { if not told(&m, &work, &table, k, &all[k]) { is_whole = false } }
+  if not is_whole { return none }
+  return compared(&m, &table, &all)
+}
+
+positional fn read_all(m: &Program.Program, work: &Work, table: &Table, why: &SystemErrors.Failure) -> bool {
+  let found = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(work.folder, &m.room, &found, &why) { return false }
+  for one in found.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    let text = FileSystem.read_whole(one.path, &m.room, &why) else { return false }
+    // Behind the folder and the sign that parts it from what lies in it.
+    let path = one.path[length(work.folder) + 1..] else ""
+    let items = stack(Lists.List(Orders.Item))
+    Orders.read(&m.room, text, &items)
+    m.room.push(&table.files, File(path = path, text = text, items = items.used()))
+  }
+  if table.files.count > 0 { return true }
+  why.path = work.folder
+  return false
+}
+
+// The path of the program [path] in the order [k].
+positional fn path_in(m: &Program.Program, work: &Work, k: u32, path: [u8]) -> [u8] {
+  return m.room.joined([work.out, "/", folder_of(k), "/", path])
+}
+
+positional fn write_all(
+  m: &Program.Program,
+  work: &Work,
+  table: &Table,
+  k: u32,
+  to: &Order,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let d = stack(Decisions.Decisions)
+  for n: u32 in 0..table.files.count {
+    let file = &table.files.used()[n] else { return false }
+    let places = stack(Lists.List(u32))
+    d.begin(m.room, work.seed, n)
+    Orders.arrange(&d, &m.room, file.items, Orders.Order(min(k, orders - 1)), &places)
+    m.room.push(&to.places, Places(order = places.used()))
+    let path = path_in(&m, &work, k, file.path)
+    if not FileSystem.create_folders(Paths.folder_of(path), .visible, &why) { return false }
+    let text = Orders.joined(&m.room, file.items, places.used())
+    if not FileSystem.write(path, text, .visible, FileSystem.How(), &why) { return false }
+  }
+  return true
+}
+
+// Has the compiler judge the order [k], and puts what it says into [to]. Returns whether it came to its end.
+positional fn told(m: &Program.Program, work: &Work, table: &Table, k: u32, to: &Order) -> bool {
+  let words = stack(Lists.List([u8]))
+  var last = m.room.joined([work.out, "/", folder_of(k)])
+  m.room.push(&words, "--json")
+  if work.is_one {
+    for one in work.beside { m.room.push(&words, one) }
+    // The order of the files is one of those that may not matter.
+    for n in 0..table.files.count {
+      let at = if k == u32(Orders.Order.modules_back) then sat(table.files.count - 1 - n) else n
+      let path = path_in(&m, &work, k, (table.files.used()[at] else File()).path)
+      if n + 1 == table.files.count { last = path } else { m.room.push(&words, path) }
+    }
+  } else {
+    m.room.push(&words, "--each")
+  }
+  let verdict = stack(Verdicts.Verdict)
+  let _ = Verdicts.check(&m, work.puckc, words.used(), last, &verdict)
+  Console.write(names[min(k, orders - 1)])
+  if not Verdicts.is_whole(&verdict) {
+    Console.write(": the compiler did not come to its end\n")
+    Console.write(verdict.line)
+    Console.write("\n")
+    Console.write(last_part(verdict.said))
+    return false
+  }
+  let front = m.room.joined([folder_of(k), "/"])
+  let others = stack(Lists.List([u8]))
+  let lines = stack(Texts.Cursor(rest = verdict.said))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if line == "" { continue }
+    if not Texts.starts_with(text = line, front = "{") {
+      m.room.push(&others, line)
+      continue
+    }
+    let one = stack(Message)
+    let r = stack(Json.Reader(text = line, allows = .unknown_names))
+    if not JsonSupplies.read_in(r = &r, to = &one, more = &m.room) {
+      Console.write(": a message that cannot be read: ")
+      Console.write(line)
+      Console.write("\n")
+      return false
+    }
+    let found = place(&m, &table, to.places.used(), &one, front) else { return false }
+    let _ = Growable.add(to = &to.found, key = found, from = &m.room.from) else { return false }
+  }
+  Console.write(": ")
+  Console.write_number(to.found.count())
+  Console.write(" messages\n")
+  // What it says beside its messages, such as what it left unjudged. Of many of the same, one.
+  for n in 0..others.count {
+    let line = others.used()[n] else { break }
+    if Texts.starts_with(text = line, front = " ") { continue }
+    if any(for e in 0..n { (others.used()[e] else "") == line }) { continue }
+    Console.write("  ")
+    Console.write(line)
+    Console.write("\n")
+  }
+  return true
+}
+
+// The end of [text], which is where a compiler says why it stopped.
+positional fn last_part(text: [u8]) -> [u8] { return text[sat(length(text) - 2000)..] else text }
+
+// Where [one] stands, or `none` for want of memory. A file that is none of ours has the line that it was told with.
+positional fn place(m: &Program.Program, table: &Table, places: [Places], one: &Message, front: [u8]) -> Found? {
+  let code = table.words.intern(one.code, &m.room.from) else { return none }
+  let at = Texts.find(text = one.path, part = front) else greatest(u64)
+  let path = one.path[sat(at + length(front))..] else one.path
+  let named = table.words.intern(path, &m.room.from) else { return none }
+  let own = if at == greatest(u64) then nowhere else (file_at(&table, path) else nowhere)
+  if own == nowhere { return Found(file = nowhere, path = named, item = nowhere, line = one.line, code = code) }
+  let file = table.files.get(i64(own)) else File()
+  let went = Orders.place(file.items, (places[own] else Places()).order, one.line) else {
+    return Found(file = own, path = named, item = nowhere, line = 0, code = code)
+  }
+  return Found(file = own, path = named, item = went.item, line = went.line, code = code)
+}
+
+// The number of the file [path], whose paths are in the order of their bytes.
+positional fn file_at(table: &Table, path: [u8]) -> u32? {
+  for n: u32 in 0..table.files.count { if (table.files.used()[n] else File()).path == path { return n } }
+  return none
+}
+
+// Whether an order lacks [one].
+positional fn differs(all: &[Order; orders], one: Found) -> bool {
+  return any(for k in 0..orders { not all[k].found.contains(one) })
+}
+
+// How many messages of the code of [one] an order has in its file.
+positional fn count_like(order: &Order, one: Found) -> u64 {
+  return count(for other in order.found.used() where other.file == one.file
+      and other.path == one.path
+      and other.code == one.code)
+}
+
+// Whether each order that lacks [one] says the same as often in that file, only at another place. Of functions that call
+// each other in a circle it names one.
+positional fn is_elsewhere(all: &[Order; orders], one: Found) -> bool {
+  var most: u64 = 0
+  for k in 0..orders { most = max(most, count_like(&all[k], one)) }
+  return all(for k in 0..orders { all[k].found.contains(one) or count_like(&all[k], one) == most })
+}
+
+// Tells what not every order says, and returns whether there is nothing of that kind.
+positional fn compared(m: &Program.Program, table: &Table, all: &[Order; orders]) -> bool {
+  var differing: u32 = 0
+  var silent: u32 = 0
+  var moved: u32 = 0
+  for k in 0..orders {
+    for one in all[k].found.used() {
+      // What an earlier order has too was told there.
+      if any(for earlier in 0..k { all[earlier].found.contains(one) }) { continue }
+      if not differs(&all, one) { continue }
+      differing = sat(differing + 1)
+      let is_moved = is_elsewhere(&all, one)
+      if is_moved { moved = sat(moved + 1) }
+      if is_due(&table, one) { silent = sat(silent + 1) }
+      write_found(&table, one)
+      if is_moved { Console.write(" (elsewhere in the others)") }
+      Console.write(", told only: ")
+      var is_first = true
+      for other in 0..orders {
+        if not all[other].found.contains(one) { continue }
+        if not is_first { Console.write(", ") }
+        Console.write(names[other])
+        is_first = false
+      }
+      Console.write("\n")
+    }
+  }
+  Console.write_number(table.files.count)
+  Console.write(" files, ")
+  Console.write_number(differing)
+  Console.write(" messages that hang on the order. Of these ")
+  Console.write_number(moved)
+  Console.write(" have as many of their code elsewhere in the other orders, and in ")
+  Console.write_number(silent)
+  Console.write(" an order is silent where the program says that something is due\n")
+  return differing == 0
+}
+
+positional fn write_found(table: &Table, one: Found) {
+  let file = table.files.get(i64(one.file)) else File(path = word(&table, one.path))
+  let item = file.items[one.item] else Orders.Item()
+  Console.write(file.path)
+  Console.write(":")
+  Console.write_number(u64(item.first) + one.line + 1)
+  Console.write(" ")
+  Console.write(item.name)
+  Console.write(" ")
+  Console.write(word(&table, one.code))
+  if is_due(&table, one) { Console.write(" (due)") }
+}
+
+// Whether the program says in a comment that it expects the message [one]: in its line, or in one of its own ahead.
+positional fn is_due(table: &Table, one: Found) -> bool {
+  let file = table.files.get(i64(one.file)) else { return false }
+  let item = file.items[one.item] else { return false }
+  let line = sat(item.first + one.line)
+  let code = word(&table, one.code)
+  if says(Texts.nth_part(file.text, '\n', line), code) { return true }
+  let ahead = Texts.trimmed(if line > 0 then Texts.nth_part(file.text, '\n', line - 1) else "")
+  return Texts.starts_with(text = ahead, front = "// says ") and says(ahead, code)
+}
+
+positional fn says(line: [u8], code: [u8]) -> bool {
+  let at = Texts.find(text = line, part = "// says ") else { return false }
+  return Texts.find(text = line[at..], part = code) != none
+}
+
+// The text of [name], which is one of [table].
+positional fn word(table: &Table, name: Interners.Name?) -> [u8] {
+  let own = name else { return "" }
+  return table.words.text(own) else ""
+}
+
+example {
+  let bytes = stack([u8; 1 << 16])
+  let arena = stack(Arenas.Arena)
+  arena.over(bytes)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = "module A\nfn a() { }  // says E019\n// says E004\nfn b() { }\n"
+  let items = stack(Lists.List(Orders.Item))
+  Orders.read(&room, text, &items)
+  let table = stack(Table)
+  room.push(&table.files, File(path = "a.puck", text = text, items = items.used()))
+  let code = table.words.intern("E019", &arena.source) else { return false }
+  let other = table.words.intern("E004", &arena.source) else { return false }
+  let a = Found(file = 0, path = none, item = 1, line = 0, code = code)
+  let b = Found(file = 0, path = none, item = 2, line = 0, code = other)
+  is_due(&table, a) and is_due(&table, b)
+  // Neither function expects what the other one does.
+  not is_due(&table, Found(file = 0, path = none, item = 2, line = 0, code = code))
+  let all = stack([Order; orders])
+  for k in 0..orders { Growable.add(to = &all[k].found, key = a, from = &arena.source) == true }
+  differs(&all, a) == false
+  // One order has it in another function.
+  all[2].found.remove(a)
+  Growable.add(
+    to = &all[2].found,
+    key = Found(file = 0, path = none, item = 2, line = 0, code = code),
+    from = &arena.source,
+  ) == true
+  differs(&all, a) and is_elsewhere(&all, a)
+  // One order says nothing.
+  all[2].found.clear()
+  differs(&all, a) and not is_elsewhere(&all, a)
+}

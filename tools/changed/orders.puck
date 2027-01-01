@@ -1,0 +1,290 @@
+/// The same program in another order of what stands in it, and where a line of it went. What a module means does not
+/// hang on the order of its functions, its imports or the modules of a file, so what a compiler says of it may not
+/// either.
+///
+/// A function moves with the tests behind it. All else stays in its place: the functions change places with each other,
+/// and so do the imports. Comments are left out, and their lines stay, so that a line has the number that it had.
+module Orders
+import Arenas
+import Changes
+import Decisions
+import Lists
+import Supplies
+import Texts
+
+/// How a program is turned.
+export enum Order: u8 {
+  as_it_is = 0
+  functions_back = 1   /// The last function of each module comes first.
+  functions_drawn = 2  /// They come in an order that chance makes.
+  modules_back = 3     /// The last module of the file comes first, and in each the last import.
+}
+
+/// What an item is, as far as it can move.
+export enum Kind: u8 { other = 0 function = 1 import_line = 2 }
+
+/// Something at the top of a module, with the tests behind it.
+export struct Item {
+  text: [u8] = ""
+  name: [u8] = ""         /// The name of a function, or the word that the item begins with.
+  first: u32 = 0          /// Its first line in the program as it was, counted from 0.
+  lines: u32 = 0
+  part: u32 = 0           // The module of the file that it stands in.
+  kind: Kind = .other
+  has_identity: bool = false  // Whether an `identity` is among its tests.
+}
+
+/// A line of an item.
+export struct Place { item: u32 = 0 line: u32 = 0 }
+
+// The words that begin a test, which belongs to what stands ahead of it.
+const tests: [[u8]] = ["example", "property", "identity", "workload"]
+
+/// Cuts the program [text] into its [items], in memory of [room].
+export positional fn read(room: &Supplies.Supply, text: [u8], items: &Lists.List(Item)) {
+  let pieces = stack(Lists.List(Changes.Piece))
+  Changes.split(&room, text, &pieces)
+  let all = pieces.used()
+  var from: u32 = 0
+  var depth: u32 = 0
+  var begins_line = true
+  var has_begun = false  // Blank lines ahead of the first item belong to it.
+  for k: u32 in 0..u32(length(all)) {
+    let one = all[k]
+    // A word at the front of a line, in no bracket, begins what stands there.
+    if begins_line and depth == 0 and one.kind == .word and has_begun {
+      put(&room, &items, all[from..k] else [])
+      from = k
+      has_begun = false
+    }
+    if one.kind == .sign and is_open(one.text) { depth = sat(depth + 1) }
+    if one.kind == .sign and is_close(one.text) { depth = sat(depth - 1) }
+    begins_line = one.text == "\n"
+    has_begun = has_begun or one.kind != .space
+  }
+  put(&room, &items, all[from..] else [])
+}
+
+positional fn is_open(text: [u8]) -> bool { return text == "(" or text == "[" or text == "{" }
+positional fn is_close(text: [u8]) -> bool { return text == ")" or text == "]" or text == "}" }
+
+// Puts what [pieces] make behind [items]: as one of its own, or behind the last one if it is a test.
+positional fn put(room: &Supplies.Supply, items: &Lists.List(Item), pieces: [Changes.Piece]) {
+  if length(pieces) == 0 { return }
+  let made = stack(Lists.List(u8))
+  for one in pieces { room.push_all(&made, one.text) }
+  // Something can come to stand behind the last line.
+  if not Texts.ends_with(text = made.used(), end = "\n") { room.push(&made, '\n') }
+  let text = made.used()
+  let lines = sat(u32(Texts.count_of(text, "\n")))
+  let word = nth_word(pieces, 0)
+  let name = function_name(pieces)
+  let is_test = any(for test in tests { test == word })
+  // A function for floating-point numbers has to follow the one of its name for fixed-point numbers.
+  let is_overload = name != "" and name == (items.get(i64(items.count) - 1) else Item()).name
+  if (is_test or is_overload) and items.count > 0 {
+    if let last = &items.used()[items.count - 1] {
+      last.text = room.joined([last.text, text])
+      last.lines = sat(last.lines + lines)
+      last.has_identity = last.has_identity or word == "identity"
+    }
+  } else {
+    let is_module = word == "module" or (word == "raw" and nth_word(pieces, 1) == "module")
+    let last = items.get(i64(items.count) - 1) else Item()
+    room.push(
+      &items,
+      Item(
+        text = text,
+        name = if name != "" then name else word,
+        first = sat(last.first + last.lines),
+        lines = lines,
+        part = if is_module and items.count > 0 then sat(last.part + 1) else last.part,
+        kind = if name != "" then .function else if word == "import" then .import_line else .other,
+      ),
+    )
+  }
+}
+
+// The word [nth] of [pieces], counted from 0, or nothing.
+positional fn nth_word(pieces: [Changes.Piece], nth: u64) -> [u8] {
+  var left = nth
+  for one in pieces {
+    if one.kind != .word { continue }
+    if left == 0 { return one.text }
+    left -= 1
+  }
+  return ""
+}
+
+// The name of the function that [pieces] make, or nothing if they make none.
+positional fn function_name(pieces: [Changes.Piece]) -> [u8] {
+  var is_next = false
+  for one in pieces {
+    if one.kind == .space { continue }
+    if one.kind != .word { return "" }
+    if is_next { return one.text }
+    is_next = one.text == "fn"
+  }
+  return ""
+}
+
+/// Puts the numbers of [items] into [to] as they stand in the order [order], of which chance is from [d].
+export positional fn arrange(
+  d: &Decisions.Decisions,
+  room: &Supplies.Supply,
+  items: [Item],
+  order: Order,
+  to: &Lists.List(u32),
+) {
+  let count = min(u32(min(length(items), greatest(u32))), greatest(u32))
+  let parts: u32 = sat((if count == 0 then 0 else items[count - 1].part) + 1)
+  for p in 0..parts {
+    let part = if order == .modules_back then parts - 1 - p else p
+    let from = to.count
+    for k in 0..count { if items[k].part == part { room.push(&to, k) } }
+    let own = to.used()[from..] else []
+    // The functions of an interface stand as that has them, and an `identity` may only lead to one ahead of its own.
+    let stays = any(for k in own { is_bound(items, k) })
+    if stays and order != .modules_back { continue }
+    if order == .functions_back { turn(own, items, .function) }
+    if order == .modules_back { turn(own, items, .import_line) }
+    if order == .functions_drawn { shuffle(&d, own, items) }
+  }
+}
+
+// Whether the order of the functions means something in the module of the item [k], as far as that item says it.
+positional fn is_bound(items: [Item], k: u32) -> bool {
+  let one = items[k] else { return false }
+  return one.has_identity
+      or ((one.name == "module" or one.name == "raw")
+          and Texts.find_word(text = one.text, word = "implements", from = 0) != none)
+}
+
+// Turns the items of [kind] in [own] round, and leaves the others where they are.
+positional fn turn(own: &[u32], items: [Item], kind: Kind) {
+  var low: u64 = 0
+  var high = length(own)
+  while low < high bound greatest(u32) {
+    high -= 1
+    if not is_kind(own, items, low, kind) {
+      low += 1
+      high += 1
+      continue
+    }
+    if not is_kind(own, items, high, kind) { continue }
+    swap(own, low, high)
+    low += 1
+  }
+}
+
+// Puts the functions in [own] into an order that [d] draws, each of which is as likely.
+positional fn shuffle(d: &Decisions.Decisions, own: &[u32], items: [Item]) {
+  var left = u32(min(count(for k in 0..length(own) where is_kind(own, items, k, .function)), greatest(u32)))
+  for at in 0..length(own) {
+    if left == 0 { return }
+    if not is_kind(own, items, at, .function) { continue }
+    var skip = d.below(left)
+    left -= 1
+    for other in at..length(own) {
+      if not is_kind(own, items, other, .function) { continue }
+      if skip == 0 {
+        swap(own, at, other)
+        break
+      }
+      skip -= 1
+    }
+  }
+}
+
+positional fn is_kind(own: [u32], items: [Item], at: u64, kind: Kind) -> bool {
+  let one = own[at] else { return false }
+  return (items[one] else Item()).kind == kind
+}
+
+positional fn swap(own: &[u32], a: u64, b: u64) {
+  let first = own[a] else { return }
+  let second = own[b] else { return }
+  own[a] = second else { return }
+  own[b] = first else { return }
+}
+
+/// The program of [items] in the order [order], in memory of [room].
+export positional fn joined(room: &Supplies.Supply, items: [Item], order: [u32]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  for k in order { room.push_all(&made, (items[k] else Item()).text) }
+  return made.used()
+}
+
+/// Where the line [line], counted from 1, of the program in the order [order] stands. A line behind the last one, and
+/// 0, belong to nothing.
+export positional fn place(items: [Item], order: [u32], line: u32) -> Place? {
+  if line == 0 { return none }
+  var left = line - 1
+  for k in order {
+    let one = items[k] else { return none }
+    if left < one.lines { return Place(item = k, line = left) }
+    left -= one.lines
+  }
+  return none
+}
+
+// The program [text] with its last function first.
+positional fn turned(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  let items = stack(Lists.List(Item))
+  read(&room, text, &items)
+  let order = stack(Lists.List(u32))
+  arrange(stack(Decisions.Decisions), &room, items.used(), .functions_back, &order)
+  return joined(&room, items.used(), order.used())
+}
+
+example {
+  let bytes = stack([u8; 1 << 16])
+  let arena = stack(Arenas.Arena)
+  arena.over(bytes)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Decisions.Decisions)
+  d.begin(room, 1, 1)
+  let text = "/// Two.\nmodule A\nimport B\nimport C\nconst n: u32 = 1\nfn a() {\n}\nexample { n == 1 }\nexport fn b() { }\n\nmodule D\nfn c() { }"
+  let items = stack(Lists.List(Item))
+  read(&room, text, &items)
+  items.count == 8
+  let order = stack(Lists.List(u32))
+  arrange(&d, &room, items.used(), .as_it_is, &order)
+  joined(
+    &room,
+    items.used(),
+    order.used(),
+  ) == "\nmodule A\nimport B\nimport C\nconst n: u32 = 1\nfn a() {\n}\nexample { n == 1 }\nexport fn b() { }\n\nmodule D\nfn c() { }\n"
+  order.clear()
+  arrange(&d, &room, items.used(), .functions_back, &order)
+  joined(
+    &room,
+    items.used(),
+    order.used(),
+  ) == "\nmodule A\nimport B\nimport C\nconst n: u32 = 1\nexport fn b() { }\n\nfn a() {\n}\nexample { n == 1 }\nmodule D\nfn c() { }\n"
+  // The test went along with its function, from line 8 to line 10.
+  let went = place(items.used(), order.used(), 10) else Place()
+  let own = items.get(i64(went.item)) else Item()
+  own.name == "a" and own.first + went.line == 7
+  place(items.used(), order.used(), 13) == none and place(items.used(), order.used(), 0) == none
+  order.clear()
+  arrange(&d, &room, items.used(), .modules_back, &order)
+  joined(
+    &room,
+    items.used(),
+    order.used(),
+  ) == "module D\nfn c() { }\n\nmodule A\nimport C\nimport B\nconst n: u32 = 1\nfn a() {\n}\nexample { n == 1 }\nexport fn b() { }\n\n"
+  order.clear()
+  arrange(&d, &room, items.used(), .functions_drawn, &order)
+  order.count == 8 and all(for k: u32 in 0..8 { any(for one in order.used() { one == k }) })
+  // An overload stays behind its function, and where an order has a meaning no function moves.
+  turned(
+    &room,
+    "module A\nfn a(x: fixed64) { }\nfn a(x: float32) { }\nfn b() { }\n",
+  ) == "module A\nfn b() { }\nfn a(x: fixed64) { }\nfn a(x: float32) { }\n"
+  let tied = "module A\nfn a() { }\nfn b() { }\nidentity { b() => a() }\n"
+  turned(&room, tied) == tied
+  let tied_too = "raw module A implements B\nfn a() { }\nfn b() { }\n"
+  turned(&room, tied_too) == tied_too
+}

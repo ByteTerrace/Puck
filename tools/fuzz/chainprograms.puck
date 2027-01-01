@@ -1,0 +1,184 @@
+/// Programs that hand one block on through a chain of functions, which let it grow, cut it, give it back or do nothing
+/// to it, and read a view from somewhere along the chain at the end. Whoever checks this has to carry what each step
+/// did to every view before it, through functions that do two things at once or one of them only sometimes. A view that
+/// is over says `E019` on its line, and each function reads one, so that no message hides another.
+module ChainPrograms
+import Decisions
+import Lists
+import Supplies
+
+enum Kind: u8 { reserve = 0 arena = 1 heap = 2 }
+
+const kinds: [[u8]; 3] = ["Reserves.Reserve", "Arenas.Arena", "Heaps.Heap"]
+const imports: [[u8]; 3] = ["import Reserves\n", "import Arenas\n", "import Heaps\n"]
+
+// The functions of a program, and the most steps of a chain.
+const chains: u32 = 12
+const most_steps: u32 = 5
+
+// The elements that a chain begins with, and how many a step adds to them.
+const first_items: u32 = 24
+const more_items: u32 = 8
+
+// What a step does to the block, by a function of the program or in its own line.
+enum Step: u8 {
+  longer = 0      // A function lets it grow.
+  cut = 1         // One cuts it to the number that it is given.
+  same = 2        // One gives it on as it is.
+  written = 3     // It grows in the line itself.
+  twice = 4       // A function lets it grow two times.
+  there_and_back = 5  // One lets it grow and cuts it then to fewer than it had.
+  sometimes = 6   // One cuts it if a number says so.
+  shorter = 7     // The line itself cuts it.
+}
+const all_steps: u32 = 8
+
+const world_text: [u8] = """
+import Memory
+fn longer(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; length(block) + 8], &from, block) else { return none }
+  return made
+}
+fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; count], &from, block) else { return none }
+  return made
+}
+fn same(block: &[u32]) -> &[u32] { return block }
+fn twice(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let one = longer(block = block, from = &from) else { return none }
+  return longer(block = one, from = &from)
+}
+fn there_and_back(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
+  let one = longer(block = block, from = &from) else { return none }
+  return cut(block = one, count = count, from = &from)
+}
+fn sometimes(block: &[u32], count: u32 in 0..=64, n: u32, from: &Memory.Source) -> &[u32]? {
+  if n == 0 { return block }
+  return cut(block = block, count = count, from = &from)
+}
+"""
+
+// What a step leaves of the views before it, and of the block.
+struct View {
+  count: u32 = 0         // Its elements.
+  is_sure: bool = false  // Whether it is proved that there is a first one.
+  is_over: bool = false
+}
+
+struct Program {
+  room: Supplies.Supply
+  views: [View; most_steps + 1]
+  count: u32 in 0..=most_steps + 1
+  kind: Kind
+}
+
+/// Draws a program from [d], and writes it to [to], in memory of [room].
+export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let p = stack(Program)
+  p.room = room
+  p.kind = Kind(d.below(3))
+  p.room.push_all(&to, "/// Drawn by tools/fuzz.\nmodule Made\n")
+  p.room.push_all(&to, imports[u8(p.kind)])
+  p.room.push_all(&to, world_text)
+  p.room.push_all(&to, "\n")
+  for k in 0..chains {
+    let group = d.open()
+    if k == 0 or d.is_so(90) { draw_chain(&p, &d, &to, k) }
+    d.close(group)
+  }
+}
+
+// Writes the function [k]: a chain, and what it reads behind it.
+positional fn draw_chain(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
+  p.count = 0
+  p.room.push_all(&to, "fn work")
+  p.room.push_number(&to, k)
+  p.room.push_all(&to, "(kept: &")
+  p.room.push_all(&to, kinds[u8(p.kind)])
+  p.room.push_all(&to, ", n: u32) -> u32 {\n  let v0 = alloc([u32; ")
+  p.room.push_number(&to, first_items)
+  p.room.push_all(&to, "], &kept.source) else { return 1000 }\n")
+  add(&p, View(count = first_items, is_sure = true))
+  for _ in 0..most_steps {
+    let group = d.open()
+    let is_last = p.count > 1 and d.is_so(20)
+    if not is_last { draw_step(&p, &d, &to) }
+    d.close(group)
+    if is_last { break }
+  }
+  // The first view has gone through all of it, so it is asked for the most.
+  let at = if d.is_so(50) then d.below(max(p.count, 1)) else 0
+  let one = p.views[at] else View()
+  p.room.push_all(&to, if one.is_sure then "  return v" else "  return (v")
+  p.room.push_number(&to, at)
+  p.room.push_all(&to, if one.is_sure then "[0]" else "[0] else 1000)")
+  // In one piece the text would make a case of this file.
+  if one.is_over {
+    p.room.push_all(&to, "  // ")
+    p.room.push_all(&to, "says E019")
+  }
+  p.room.push_all(&to, "\n}\n")
+}
+
+positional fn add(p: &Program, one: View) {
+  p.views[p.count] = one else { return }
+  p.count = min(p.count + 1, most_steps + 1)
+}
+
+// Writes the call of a function named [name] on the last view, up to its other arguments.
+positional fn call(p: &Program, to: &Lists.List(u8), name: [u8]) {
+  p.room.push_all(&to, name)
+  p.room.push_all(&to, "(block = v")
+  p.room.push_number(&to, sat(p.count - 1))
+}
+
+positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let last = p.count - 1 else { return }
+  let was = p.views[last] else { return }
+  let drawn = Step(d.below(all_steps))
+  // A block of one element cannot be cut to one with fewer that still has a first one.
+  let step: Step = if was.count < 2 then .longer else drawn
+  let fewer = 1 + d.below(max(was.count / 2, 1))
+  let grown = min(was.count + (if step == .twice then 2 * more_items else more_items), 2 * first_items)
+  p.room.push_all(&to, "  let v")
+  p.room.push_number(&to, p.count)
+  p.room.push_all(&to, " = ")
+  match step {
+    longer { call(&p, &to, "longer") }
+    twice { call(&p, &to, "twice") }
+    cut { call(&p, &to, "cut") }
+    same { call(&p, &to, "same") }
+    there_and_back { call(&p, &to, "there_and_back") }
+    sometimes { call(&p, &to, "sometimes") }
+    written {
+      p.room.push_all(&to, "resize([u32; length(v")
+      p.room.push_number(&to, last)
+      p.room.push_all(&to, ") + 8], &kept.source, v")
+      p.room.push_number(&to, last)
+    }
+    shorter {
+      p.room.push_all(&to, "resize([u32; ")
+      p.room.push_number(&to, fewer)
+      p.room.push_all(&to, "], &kept.source, v")
+      p.room.push_number(&to, last)
+    }
+  }
+  if step == .cut or step == .there_and_back or step == .sometimes {
+    p.room.push_all(&to, ", count = ")
+    p.room.push_number(&to, fewer)
+  }
+  if step == .sometimes { p.room.push_all(&to, ", n = n") }
+  if step == .same {
+    p.room.push_all(&to, ")\n")
+    // Nobody is told how long the view is that comes back.
+    add(&p, View(count = was.count))
+    return
+  }
+  if step != .written and step != .shorter { p.room.push_all(&to, ", from = &kept.source") }
+  p.room.push_all(&to, ") else { return 1000 }\n")
+  let grows = step == .longer or step == .twice or step == .written
+  // A heap can lay a block that grows elsewhere. The others keep it where it is, or leave the old place alone.
+  if not grows or p.kind == .heap { for k in 0..p.count { p.views[k].is_over = true } }
+  let count = if grows then grown else fewer
+  add(&p, View(count = count, is_sure = step == .written or step == .shorter))
+}
