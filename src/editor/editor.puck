@@ -325,7 +325,7 @@ const ways: [Way] = [
   (.unfold, "Unfold here", "Ctrl+Alt+Right", .right, 0, .command | .alt),
   (.fold_all, "Fold everything", "", .none, 0, .none),
   (.unfold_all, "Unfold everything", "", .none, 0, .none),
-  (.restart, "Start the language server again", "", .none, 0, .none),
+  (.restart, "Restart the language server", "", .none, 0, .none),
   (.home, "", "", .home, 0, .none),
   (.select_home, "", "", .home, 0, .shift),
   (.page_up, "", "", .page_up, 0, .none),
@@ -922,6 +922,7 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
   if what == .restart {
     desk.server = .starts
     model.starts = true
+    aids.say("")
     return
   }
   let one = &shown(&model)[0] else { return }
