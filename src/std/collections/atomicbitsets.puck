@@ -46,8 +46,7 @@
 ///
 /// A set of up to 512 numbers has no summary because its words fit in one cache line, which a walk loads in any case.
 ///
-/// Use [BitSets] for a set that one thread changes at a time. It is faster, and `==` compares two of its sets. This
-/// module is `raw` because threads share its storage.
+/// Use [BitSets] for a set that one thread changes at a time. It is faster, and `==` compares two of its sets.
 module AtomicBitSets
 import BitSets
 import BitWords
@@ -108,8 +107,9 @@ fn used_word(of: &Set(N), from: u32 in 0..=words_of(N)) -> u32 in 0..=words_of(N
   if length(blocks) == 0 { return from }
   let first = u64(from) / word_bits
   for block in first..length(blocks) {
-    let some = unsafe { load_acquire(u64, address(blocks[block]))
-        & (if block == first then BitWords.from_bit(from) else all_bits) }
+    let some = unsafe {
+      load_acquire(u64, address(blocks[block])) & (if block == first then BitWords.from_bit(from) else all_bits)
+    }
     if some != 0 {
       // Only a word of the set has a bit, so this is the first one that a walk has to read.
       return min(word_bits * block + tzcnt(some), words_of(N))

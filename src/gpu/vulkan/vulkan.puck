@@ -128,12 +128,14 @@ export struct ClearColorValue { float32: [float32; 4] }
 export struct PipelineExecutableStatisticValueKHR { u64: u64 = 0 }
 
 export struct ApplicationInfo {
-  sType: StructureType = .application_info pNext: ptr = unsafe { null } pApplicationName: ptr = unsafe { null } applicationVersion: u32 = 0
+  sType: StructureType = .application_info pNext: ptr = unsafe { null } pApplicationName: ptr = unsafe { null }
+  applicationVersion: u32 = 0
   pEngineName: ptr = unsafe { null } engineVersion: u32 = 0 apiVersion: u32 = 0
 }
 
 export struct InstanceCreateInfo {
-  sType: StructureType = .instance_create_info pNext: ptr = unsafe { null } flags: u32 = 0 pApplicationInfo: ptr = unsafe { null }
+  sType: StructureType = .instance_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  pApplicationInfo: ptr = unsafe { null }
   enabledLayerCount: u32 = 0 ppEnabledLayerNames: ptr = unsafe { null } enabledExtensionCount: u32 = 0
   ppEnabledExtensionNames: ptr = unsafe { null }
 }
@@ -226,15 +228,18 @@ export struct PhysicalDeviceSurfaceInfo2KHR {
 }
 
 export struct SurfaceCapabilities2KHR {
-  sType: StructureType = .surface_capabilities_2_khr pNext: ptr = unsafe { null } surfaceCapabilities: SurfaceCapabilitiesKHR
+  sType: StructureType = .surface_capabilities_2_khr pNext: ptr = unsafe { null }
+  surfaceCapabilities: SurfaceCapabilitiesKHR
 }
 
 export struct SurfaceCapabilitiesPresentId2KHR {
-  sType: StructureType = .surface_capabilities_present_id_2_khr pNext: ptr = unsafe { null } presentId2Supported: u32 = 0
+  sType: StructureType = .surface_capabilities_present_id_2_khr pNext: ptr = unsafe { null }
+  presentId2Supported: u32 = 0
 }
 
 export struct SurfaceCapabilitiesPresentWait2KHR {
-  sType: StructureType = .surface_capabilities_present_wait_2_khr pNext: ptr = unsafe { null } presentWait2Supported: u32 = 0
+  sType: StructureType = .surface_capabilities_present_wait_2_khr pNext: ptr = unsafe { null }
+  presentWait2Supported: u32 = 0
 }
 
 export struct DeviceQueueCreateInfo {
@@ -297,7 +302,9 @@ export struct CommandBufferBeginInfo {
   pInheritanceInfo: ptr = unsafe { null }
 }
 
-export struct SemaphoreCreateInfo { sType: StructureType = .semaphore_create_info pNext: ptr = unsafe { null } flags: u32 = 0 }
+export struct SemaphoreCreateInfo {
+  sType: StructureType = .semaphore_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+}
 
 export struct FenceCreateInfo {
   sType: StructureType = .fence_create_info pNext: ptr = unsafe { null } flags: FenceCreateFlags = .none
@@ -331,7 +338,8 @@ export struct DescriptorSetLayoutBinding {
 }
 
 export struct DescriptorSetLayoutCreateInfo {
-  sType: StructureType = .descriptor_set_layout_create_info pNext: ptr = unsafe { null } flags: u32 = 0 bindingCount: u32 = 0
+  sType: StructureType = .descriptor_set_layout_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  bindingCount: u32 = 0
   pBindings: ptr = unsafe { null }
 }
 
@@ -351,7 +359,8 @@ export positional struct DescriptorBufferInfo { buffer: u64 = 0 offset: u64 = 0 
 
 export struct WriteDescriptorSet {
   sType: StructureType = .write_descriptor_set pNext: ptr = unsafe { null } dstSet: u64 = 0 dstBinding: u32 = 0
-  dstArrayElement: u32 = 0 descriptorCount: u32 = 0 descriptorType: DescriptorType = .sampler pImageInfo: ptr = unsafe { null }
+  dstArrayElement: u32 = 0 descriptorCount: u32 = 0 descriptorType: DescriptorType = .sampler
+  pImageInfo: ptr = unsafe { null }
   pBufferInfo: ptr = unsafe { null } pTexelBufferView: ptr = unsafe { null }
 }
 
@@ -365,12 +374,14 @@ export struct PhysicalDeviceMemoryProperties {
 export positional struct MemoryRequirements { size: u64 = 0 alignment: u64 = 0 memoryTypeBits: u32 = 0 }
 
 export struct MemoryAllocateInfo {
-  sType: StructureType = .memory_allocate_info pNext: ptr = unsafe { null } allocationSize: u64 = 0 memoryTypeIndex: u32 = 0
+  sType: StructureType = .memory_allocate_info pNext: ptr = unsafe { null } allocationSize: u64 = 0
+  memoryTypeIndex: u32 = 0
 }
 
 export struct BufferCreateInfo {
   sType: StructureType = .buffer_create_info pNext: ptr = unsafe { null } flags: u32 = 0 size: u64 = 0
-  usage: BufferUsageFlags = .none sharingMode: i32 = 0 queueFamilyIndexCount: u32 = 0 pQueueFamilyIndices: ptr = unsafe { null }
+  usage: BufferUsageFlags = .none sharingMode: i32 = 0 queueFamilyIndexCount: u32 = 0
+  pQueueFamilyIndices: ptr = unsafe { null }
 }
 
 export struct ImageCreateInfo {
@@ -381,7 +392,8 @@ export struct ImageCreateInfo {
 }
 
 export struct QueryPoolCreateInfo {
-  sType: StructureType = .query_pool_create_info pNext: ptr = unsafe { null } flags: u32 = 0 queryType: QueryType = .occlusion
+  sType: StructureType = .query_pool_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  queryType: QueryType = .occlusion
   queryCount: u32 = 0 pipelineStatistics: u32 = 0
 }
 
@@ -409,24 +421,28 @@ export struct MemoryBarrier2 {
 }
 
 export struct ShaderModuleCreateInfo {
-  sType: StructureType = .shader_module_create_info pNext: ptr = unsafe { null } flags: u32 = 0 codeSize: u64 = 0 pCode: ptr = unsafe { null }
+  sType: StructureType = .shader_module_create_info pNext: ptr = unsafe { null } flags: u32 = 0 codeSize: u64 = 0
+  pCode: ptr = unsafe { null }
 }
 
 export positional struct PushConstantRange { stageFlags: ShaderStageFlags = .none offset: u32 = 0 size: u32 = 0 }
 
 export struct PipelineLayoutCreateInfo {
-  sType: StructureType = .pipeline_layout_create_info pNext: ptr = unsafe { null } flags: u32 = 0 setLayoutCount: u32 = 0
+  sType: StructureType = .pipeline_layout_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  setLayoutCount: u32 = 0
   pSetLayouts: ptr = unsafe { null } pushConstantRangeCount: u32 = 0 pPushConstantRanges: ptr = unsafe { null }
 }
 
 export struct PipelineShaderStageCreateInfo {
   sType: StructureType = .pipeline_shader_stage_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  stage: ShaderStageFlags = .none module: u64 = 0 pName: ptr = unsafe { null } pSpecializationInfo: ptr = unsafe { null }
+  stage: ShaderStageFlags = .none module: u64 = 0 pName: ptr = unsafe { null }
+  pSpecializationInfo: ptr = unsafe { null }
 }
 
 export struct PipelineVertexInputStateCreateInfo {
   sType: StructureType = .pipeline_vertex_input_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  vertexBindingDescriptionCount: u32 = 0 pVertexBindingDescriptions: ptr = unsafe { null } vertexAttributeDescriptionCount: u32 = 0
+  vertexBindingDescriptionCount: u32 = 0 pVertexBindingDescriptions: ptr = unsafe { null }
+  vertexAttributeDescriptionCount: u32 = 0
   pVertexAttributeDescriptions: ptr = unsafe { null }
 }
 
@@ -436,7 +452,8 @@ export struct PipelineInputAssemblyStateCreateInfo {
 }
 
 export struct PipelineViewportStateCreateInfo {
-  sType: StructureType = .pipeline_viewport_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0 viewportCount: u32 = 0
+  sType: StructureType = .pipeline_viewport_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  viewportCount: u32 = 0
   pViewports: ptr = unsafe { null } scissorCount: u32 = 0 pScissors: ptr = unsafe { null }
 }
 
@@ -467,37 +484,47 @@ export struct PipelineColorBlendAttachmentState {
 }
 
 export struct PipelineColorBlendStateCreateInfo {
-  sType: StructureType = .pipeline_color_blend_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0 logicOpEnable: u32 = 0
+  sType: StructureType = .pipeline_color_blend_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  logicOpEnable: u32 = 0
   logicOp: i32 = 0 attachmentCount: u32 = 0 pAttachments: ptr = unsafe { null } blendConstants: [float32; 4]
 }
 
 export struct PipelineDynamicStateCreateInfo {
-  sType: StructureType = .pipeline_dynamic_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0 dynamicStateCount: u32 = 0
+  sType: StructureType = .pipeline_dynamic_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
+  dynamicStateCount: u32 = 0
   pDynamicStates: ptr = unsafe { null }
 }
 
 export struct PipelineRenderingCreateInfo {
   sType: StructureType = .pipeline_rendering_create_info pNext: ptr = unsafe { null } viewMask: u32 = 0
-  colorAttachmentCount: u32 = 0 pColorAttachmentFormats: ptr = unsafe { null } depthAttachmentFormat: Format = .undefined
+  colorAttachmentCount: u32 = 0 pColorAttachmentFormats: ptr = unsafe { null }
+  depthAttachmentFormat: Format = .undefined
   stencilAttachmentFormat: Format = .undefined
 }
 
 export struct GraphicsPipelineCreateInfo {
   sType: StructureType = .graphics_pipeline_create_info pNext: ptr = unsafe { null } flags: PipelineCreateFlags = .none
-  stageCount: u32 = 0 pStages: ptr = unsafe { null } pVertexInputState: ptr = unsafe { null } pInputAssemblyState: ptr = unsafe { null }
-  pTessellationState: ptr = unsafe { null } pViewportState: ptr = unsafe { null } pRasterizationState: ptr = unsafe { null }
-  pMultisampleState: ptr = unsafe { null } pDepthStencilState: ptr = unsafe { null } pColorBlendState: ptr = unsafe { null } pDynamicState: ptr = unsafe { null }
+  stageCount: u32 = 0 pStages: ptr = unsafe { null } pVertexInputState: ptr = unsafe { null }
+  pInputAssemblyState: ptr = unsafe { null }
+  pTessellationState: ptr = unsafe { null } pViewportState: ptr = unsafe { null }
+  pRasterizationState: ptr = unsafe { null }
+  pMultisampleState: ptr = unsafe { null } pDepthStencilState: ptr = unsafe { null }
+  pColorBlendState: ptr = unsafe { null } pDynamicState: ptr = unsafe { null }
   layout: u64 = 0 renderPass: u64 = 0 subpass: u32 = 0 basePipelineHandle: u64 = 0 basePipelineIndex: i32 = 0
 }
 
-export struct PipelineInfoKHR { sType: StructureType = .pipeline_info_khr pNext: ptr = unsafe { null } pipeline: u64 = 0 }
+export struct PipelineInfoKHR {
+  sType: StructureType = .pipeline_info_khr pNext: ptr = unsafe { null } pipeline: u64 = 0
+}
 
 export struct PipelineExecutableInfoKHR {
-  sType: StructureType = .pipeline_executable_info_khr pNext: ptr = unsafe { null } pipeline: u64 = 0 executableIndex: u32 = 0
+  sType: StructureType = .pipeline_executable_info_khr pNext: ptr = unsafe { null } pipeline: u64 = 0
+  executableIndex: u32 = 0
 }
 
 export struct PipelineExecutableStatisticKHR {
-  sType: StructureType = .pipeline_executable_statistic_khr pNext: ptr = unsafe { null } name: [u8; 256] description: [u8; 256]
+  sType: StructureType = .pipeline_executable_statistic_khr pNext: ptr = unsafe { null } name: [u8; 256]
+  description: [u8; 256]
   format: i32 = 0 value: PipelineExecutableStatisticValueKHR
 }
 
@@ -509,7 +536,8 @@ export struct ImageMemoryBarrier2 {
 }
 
 export struct DependencyInfo {
-  sType: StructureType = .dependency_info pNext: ptr = unsafe { null } dependencyFlags: u32 = 0 memoryBarrierCount: u32 = 0
+  sType: StructureType = .dependency_info pNext: ptr = unsafe { null } dependencyFlags: u32 = 0
+  memoryBarrierCount: u32 = 0
   pMemoryBarriers: ptr = unsafe { null } bufferMemoryBarrierCount: u32 = 0 pBufferMemoryBarriers: ptr = unsafe { null }
   imageMemoryBarrierCount: u32 = 0 pImageMemoryBarriers: ptr = unsafe { null }
 }
@@ -522,8 +550,10 @@ export struct RenderingAttachmentInfo {
 }
 
 export struct RenderingInfo {
-  sType: StructureType = .rendering_info pNext: ptr = unsafe { null } flags: u32 = 0 renderArea: Rect2D layerCount: u32 = 0
-  viewMask: u32 = 0 colorAttachmentCount: u32 = 0 pColorAttachments: ptr = unsafe { null } pDepthAttachment: ptr = unsafe { null }
+  sType: StructureType = .rendering_info pNext: ptr = unsafe { null } flags: u32 = 0 renderArea: Rect2D
+  layerCount: u32 = 0
+  viewMask: u32 = 0 colorAttachmentCount: u32 = 0 pColorAttachments: ptr = unsafe { null }
+  pDepthAttachment: ptr = unsafe { null }
   pStencilAttachment: ptr = unsafe { null }
 }
 
@@ -533,7 +563,8 @@ export struct SemaphoreSubmitInfo {
 }
 
 export struct CommandBufferSubmitInfo {
-  sType: StructureType = .command_buffer_submit_info pNext: ptr = unsafe { null } commandBuffer: ptr = unsafe { null } deviceMask: u32 = 0
+  sType: StructureType = .command_buffer_submit_info pNext: ptr = unsafe { null } commandBuffer: ptr = unsafe { null }
+  deviceMask: u32 = 0
 }
 
 export struct SubmitInfo2 {
@@ -543,12 +574,15 @@ export struct SubmitInfo2 {
 }
 
 export struct PresentInfoKHR {
-  sType: StructureType = .present_info_khr pNext: ptr = unsafe { null } waitSemaphoreCount: u32 = 0 pWaitSemaphores: ptr = unsafe { null }
-  swapchainCount: u32 = 0 pSwapchains: ptr = unsafe { null } pImageIndices: ptr = unsafe { null } pResults: ptr = unsafe { null }
+  sType: StructureType = .present_info_khr pNext: ptr = unsafe { null } waitSemaphoreCount: u32 = 0
+  pWaitSemaphores: ptr = unsafe { null }
+  swapchainCount: u32 = 0 pSwapchains: ptr = unsafe { null } pImageIndices: ptr = unsafe { null }
+  pResults: ptr = unsafe { null }
 }
 
 export struct PresentId2KHR {
-  sType: StructureType = .present_id_2_khr pNext: ptr = unsafe { null } swapchainCount: u32 = 0 pPresentIds: ptr = unsafe { null }
+  sType: StructureType = .present_id_2_khr pNext: ptr = unsafe { null } swapchainCount: u32 = 0
+  pPresentIds: ptr = unsafe { null }
 }
 
 export struct PresentWait2InfoKHR {
@@ -567,267 +601,274 @@ export unsafe fn KHR_pipeline_executable_properties() -> ptr { return "VK_KHR_pi
 // ---- commands
 
 // The first argument of each is its address. No allocator is ever given.
-unsafe { foreign c {
-  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr
-  positional fn vkEnumerateInstanceExtensionProperties(pLayerName: ptr, pPropertyCount: ptr, pProperties: ptr) -> i32
-  positional fn vkCreateInstance(pCreateInfo: &InstanceCreateInfo, pAllocator: ptr, pInstance: ptr) -> i32
-  positional fn vkDestroyInstance(instance: ptr, pAllocator: ptr)
-  positional fn vkEnumeratePhysicalDevices(instance: ptr, pPhysicalDeviceCount: ptr, pPhysicalDevices: ptr) -> i32
-  positional fn vkGetPhysicalDeviceFeatures(physicalDevice: ptr, pFeatures: &PhysicalDeviceFeatures)
-  positional fn vkGetPhysicalDeviceProperties(physicalDevice: ptr, pProperties: &PhysicalDeviceProperties)
-  positional fn vkGetPhysicalDeviceMemoryProperties(
-    physicalDevice: ptr,
-    pMemoryProperties: &PhysicalDeviceMemoryProperties,
-  )
-  positional fn vkGetPhysicalDeviceQueueFamilyProperties(
-    physicalDevice: ptr,
-    pQueueFamilyPropertyCount: ptr,
-    pQueueFamilyProperties: ptr,
-  )
-  positional fn vkGetPhysicalDeviceSurfaceSupportKHR(
-    physicalDevice: ptr,
-    queueFamilyIndex: u32,
-    surface: u64,
-    pSupported: ptr,
-  ) -> i32
-  positional fn vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
-    physicalDevice: ptr,
-    surface: u64,
-    pSurfaceCapabilities: &SurfaceCapabilitiesKHR,
-  ) -> i32
-  positional fn vkGetPhysicalDeviceSurfaceCapabilities2KHR(
-    physicalDevice: ptr,
-    pSurfaceInfo: &PhysicalDeviceSurfaceInfo2KHR,
-    pSurfaceCapabilities: &SurfaceCapabilities2KHR,
-  ) -> i32
-  positional fn vkGetPhysicalDeviceSurfaceFormatsKHR(
-    physicalDevice: ptr,
-    surface: u64,
-    pSurfaceFormatCount: ptr,
-    pSurfaceFormats: ptr,
-  ) -> i32
-  positional fn vkGetPhysicalDeviceSurfacePresentModesKHR(
-    physicalDevice: ptr,
-    surface: u64,
-    pPresentModeCount: ptr,
-    pPresentModes: ptr,
-  ) -> i32
-  positional fn vkEnumerateDeviceExtensionProperties(
-    physicalDevice: ptr,
-    pLayerName: ptr,
-    pPropertyCount: ptr,
-    pProperties: ptr,
-  ) -> i32
-  positional fn vkCreateDevice(
-    physicalDevice: ptr,
-    pCreateInfo: &DeviceCreateInfo,
-    pAllocator: ptr,
-    pDevice: ptr,
-  ) -> i32
-  positional fn vkDestroyDevice(device: ptr, pAllocator: ptr)
-  positional fn vkDestroySurfaceKHR(instance: ptr, surface: u64, pAllocator: ptr)
-  positional fn vkCreateSwapchainKHR(
-    device: ptr,
-    pCreateInfo: &SwapchainCreateInfoKHR,
-    pAllocator: ptr,
-    pSwapchain: ptr,
-  ) -> i32
-  positional fn vkDestroySwapchainKHR(device: ptr, swapchain: u64, pAllocator: ptr)
-  positional fn vkGetSwapchainImagesKHR(
-    device: ptr,
-    swapchain: u64,
-    pSwapchainImageCount: ptr,
-    pSwapchainImages: ptr,
-  ) -> i32
-  positional fn vkCreateImageView(device: ptr, pCreateInfo: &ImageViewCreateInfo, pAllocator: ptr, pView: ptr) -> i32
-  positional fn vkDestroyImageView(device: ptr, imageView: u64, pAllocator: ptr)
-  positional fn vkCreateSemaphore(
-    device: ptr,
-    pCreateInfo: &SemaphoreCreateInfo,
-    pAllocator: ptr,
-    pSemaphore: ptr,
-  ) -> i32
-  positional fn vkDestroySemaphore(device: ptr, semaphore: u64, pAllocator: ptr)
-  positional fn vkCreateFence(device: ptr, pCreateInfo: &FenceCreateInfo, pAllocator: ptr, pFence: ptr) -> i32
-  positional fn vkDestroyFence(device: ptr, fence: u64, pAllocator: ptr)
-  positional fn vkWaitForFences(device: ptr, fenceCount: u32, pFences: ptr, waitAll: u32, timeout: u64) -> i32
-  positional fn vkResetFences(device: ptr, fenceCount: u32, pFences: ptr) -> i32
-  positional fn vkAcquireNextImageKHR(
-    device: ptr,
-    swapchain: u64,
-    timeout: u64,
-    semaphore: u64,
-    fence: u64,
-    pImageIndex: ptr,
-  ) -> i32
-  positional fn vkQueuePresentKHR(queue: ptr, pPresentInfo: &PresentInfoKHR) -> i32
-  positional fn vkWaitForPresent2KHR(device: ptr, swapchain: u64, pPresentWait2Info: &PresentWait2InfoKHR) -> i32
-  positional fn vkQueueSubmit2(queue: ptr, submitCount: u32, pSubmits: &SubmitInfo2, fence: u64) -> i32
-  positional fn vkCmdPipelineBarrier2(commandBuffer: ptr, pDependencyInfo: &DependencyInfo)
-  positional fn vkCmdBeginRendering(commandBuffer: ptr, pRenderingInfo: &RenderingInfo)
-  positional fn vkCmdEndRendering(commandBuffer: ptr)
-  positional fn vkBeginCommandBuffer(commandBuffer: ptr, pBeginInfo: &CommandBufferBeginInfo) -> i32
-  positional fn vkEndCommandBuffer(commandBuffer: ptr) -> i32
-  positional fn vkResetCommandBuffer(commandBuffer: ptr, flags: u32) -> i32
-  positional fn vkCreateCommandPool(
-    device: ptr,
-    pCreateInfo: &CommandPoolCreateInfo,
-    pAllocator: ptr,
-    pCommandPool: ptr,
-  ) -> i32
-  positional fn vkDestroyCommandPool(device: ptr, commandPool: u64, pAllocator: ptr)
-  positional fn vkAllocateCommandBuffers(
-    device: ptr,
-    pAllocateInfo: &CommandBufferAllocateInfo,
-    pCommandBuffers: ptr,
-  ) -> i32
-  positional fn vkCreateComputePipelines(
-    device: ptr,
-    pipelineCache: u64,
-    createInfoCount: u32,
-    pCreateInfos: &ComputePipelineCreateInfo,
-    pAllocator: ptr,
-    pPipelines: ptr,
-  ) -> i32
-  positional fn vkCmdDispatch(commandBuffer: ptr, groupCountX: u32, groupCountY: u32, groupCountZ: u32)
-  positional fn vkCmdBindPipeline(commandBuffer: ptr, pipelineBindPoint: PipelineBindPoint, pipeline: u64)
-  positional fn vkCmdSetViewport(commandBuffer: ptr, firstViewport: u32, viewportCount: u32, pViewports: &Viewport)
-  positional fn vkCmdSetScissor(commandBuffer: ptr, firstScissor: u32, scissorCount: u32, pScissors: &Rect2D)
-  positional fn vkCmdPushConstants(
-    commandBuffer: ptr,
-    layout: u64,
-    stageFlags: ShaderStageFlags,
-    offset: u32,
-    size: u32,
-    pValues: ptr,
-  )
-  positional fn vkCmdDraw(
-    commandBuffer: ptr,
-    vertexCount: u32,
-    instanceCount: u32,
-    firstVertex: u32,
-    firstInstance: u32,
-  )
-  positional fn vkCreateShaderModule(
-    device: ptr,
-    pCreateInfo: &ShaderModuleCreateInfo,
-    pAllocator: ptr,
-    pShaderModule: ptr,
-  ) -> i32
-  positional fn vkDestroyShaderModule(device: ptr, shaderModule: u64, pAllocator: ptr)
-  positional fn vkCreatePipelineLayout(
-    device: ptr,
-    pCreateInfo: &PipelineLayoutCreateInfo,
-    pAllocator: ptr,
-    pPipelineLayout: ptr,
-  ) -> i32
-  positional fn vkDestroyPipelineLayout(device: ptr, pipelineLayout: u64, pAllocator: ptr)
-  positional fn vkCreateGraphicsPipelines(
-    device: ptr,
-    pipelineCache: u64,
-    createInfoCount: u32,
-    pCreateInfos: &GraphicsPipelineCreateInfo,
-    pAllocator: ptr,
-    pPipelines: ptr,
-  ) -> i32
-  positional fn vkDestroyPipeline(device: ptr, pipeline: u64, pAllocator: ptr)
-  positional fn vkGetPipelineExecutablePropertiesKHR(
-    device: ptr,
-    pPipelineInfo: &PipelineInfoKHR,
-    pExecutableCount: ptr,
-    pProperties: ptr,
-  ) -> i32
-  positional fn vkGetPipelineExecutableStatisticsKHR(
-    device: ptr,
-    pExecutableInfo: &PipelineExecutableInfoKHR,
-    pStatisticCount: ptr,
-    pStatistics: ptr,
-  ) -> i32
-  positional fn vkDeviceWaitIdle(device: ptr) -> i32
-  positional fn vkQueueWaitIdle(queue: ptr) -> i32
-  positional fn vkGetDeviceQueue(device: ptr, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr)
-  positional fn vkCreateBuffer(device: ptr, pCreateInfo: &BufferCreateInfo, pAllocator: ptr, pBuffer: ptr) -> i32
-  positional fn vkDestroyBuffer(device: ptr, buffer: u64, pAllocator: ptr)
-  positional fn vkGetBufferMemoryRequirements(device: ptr, buffer: u64, pMemoryRequirements: &MemoryRequirements)
-  positional fn vkAllocateMemory(device: ptr, pAllocateInfo: &MemoryAllocateInfo, pAllocator: ptr, pMemory: ptr) -> i32
-  positional fn vkFreeMemory(device: ptr, memory: u64, pAllocator: ptr)
-  positional fn vkBindBufferMemory(device: ptr, buffer: u64, memory: u64, memoryOffset: u64) -> i32
-  positional fn vkMapMemory(device: ptr, memory: u64, offset: u64, size: u64, flags: u32, ppData: ptr) -> i32
-  positional fn vkCreateImage(device: ptr, pCreateInfo: &ImageCreateInfo, pAllocator: ptr, pImage: ptr) -> i32
-  positional fn vkDestroyImage(device: ptr, image: u64, pAllocator: ptr)
-  positional fn vkGetImageMemoryRequirements(device: ptr, image: u64, pMemoryRequirements: &MemoryRequirements)
-  positional fn vkBindImageMemory(device: ptr, image: u64, memory: u64, memoryOffset: u64) -> i32
-  positional fn vkCmdCopyImageToBuffer(
-    commandBuffer: ptr,
-    srcImage: u64,
-    srcImageLayout: ImageLayout,
-    dstBuffer: u64,
-    regionCount: u32,
-    pRegions: &BufferImageCopy,
-  )
-  positional fn vkCmdCopyBuffer(
-    commandBuffer: ptr,
-    srcBuffer: u64,
-    dstBuffer: u64,
-    regionCount: u32,
-    pRegions: &BufferCopy,
-  )
-  positional fn vkCreateDescriptorSetLayout(
-    device: ptr,
-    pCreateInfo: &DescriptorSetLayoutCreateInfo,
-    pAllocator: ptr,
-    pSetLayout: ptr,
-  ) -> i32
-  positional fn vkDestroyDescriptorSetLayout(device: ptr, descriptorSetLayout: u64, pAllocator: ptr)
-  positional fn vkCreateDescriptorPool(
-    device: ptr,
-    pCreateInfo: &DescriptorPoolCreateInfo,
-    pAllocator: ptr,
-    pDescriptorPool: ptr,
-  ) -> i32
-  positional fn vkDestroyDescriptorPool(device: ptr, descriptorPool: u64, pAllocator: ptr)
-  positional fn vkAllocateDescriptorSets(
-    device: ptr,
-    pAllocateInfo: &DescriptorSetAllocateInfo,
-    pDescriptorSets: ptr,
-  ) -> i32
-  positional fn vkUpdateDescriptorSets(
-    device: ptr,
-    descriptorWriteCount: u32,
-    pDescriptorWrites: &WriteDescriptorSet,
-    descriptorCopyCount: u32,
-    pDescriptorCopies: ptr,
-  )
-  positional fn vkCmdBindDescriptorSets(
-    commandBuffer: ptr,
-    pipelineBindPoint: PipelineBindPoint,
-    layout: u64,
-    firstSet: u32,
-    descriptorSetCount: u32,
-    pDescriptorSets: ptr,
-    dynamicOffsetCount: u32,
-    pDynamicOffsets: ptr,
-  )
-  positional fn vkCreateQueryPool(
-    device: ptr,
-    pCreateInfo: &QueryPoolCreateInfo,
-    pAllocator: ptr,
-    pQueryPool: ptr,
-  ) -> i32
-  positional fn vkDestroyQueryPool(device: ptr, queryPool: u64, pAllocator: ptr)
-  positional fn vkCmdResetQueryPool(commandBuffer: ptr, queryPool: u64, firstQuery: u32, queryCount: u32)
-  positional fn vkCmdWriteTimestamp2(commandBuffer: ptr, stage: PipelineStageFlags2, queryPool: u64, query: u32)
-  positional fn vkGetQueryPoolResults(
-    device: ptr,
-    queryPool: u64,
-    firstQuery: u32,
-    queryCount: u32,
-    dataSize: u64,
-    pData: ptr,
-    stride: u64,
-    flags: QueryResultFlags,
-  ) -> i32
-} }
+unsafe {
+  foreign c {
+    positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr
+    positional fn vkEnumerateInstanceExtensionProperties(pLayerName: ptr, pPropertyCount: ptr, pProperties: ptr) -> i32
+    positional fn vkCreateInstance(pCreateInfo: &InstanceCreateInfo, pAllocator: ptr, pInstance: ptr) -> i32
+    positional fn vkDestroyInstance(instance: ptr, pAllocator: ptr)
+    positional fn vkEnumeratePhysicalDevices(instance: ptr, pPhysicalDeviceCount: ptr, pPhysicalDevices: ptr) -> i32
+    positional fn vkGetPhysicalDeviceFeatures(physicalDevice: ptr, pFeatures: &PhysicalDeviceFeatures)
+    positional fn vkGetPhysicalDeviceProperties(physicalDevice: ptr, pProperties: &PhysicalDeviceProperties)
+    positional fn vkGetPhysicalDeviceMemoryProperties(
+      physicalDevice: ptr,
+      pMemoryProperties: &PhysicalDeviceMemoryProperties,
+    )
+    positional fn vkGetPhysicalDeviceQueueFamilyProperties(
+      physicalDevice: ptr,
+      pQueueFamilyPropertyCount: ptr,
+      pQueueFamilyProperties: ptr,
+    )
+    positional fn vkGetPhysicalDeviceSurfaceSupportKHR(
+      physicalDevice: ptr,
+      queueFamilyIndex: u32,
+      surface: u64,
+      pSupported: ptr,
+    ) -> i32
+    positional fn vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+      physicalDevice: ptr,
+      surface: u64,
+      pSurfaceCapabilities: &SurfaceCapabilitiesKHR,
+    ) -> i32
+    positional fn vkGetPhysicalDeviceSurfaceCapabilities2KHR(
+      physicalDevice: ptr,
+      pSurfaceInfo: &PhysicalDeviceSurfaceInfo2KHR,
+      pSurfaceCapabilities: &SurfaceCapabilities2KHR,
+    ) -> i32
+    positional fn vkGetPhysicalDeviceSurfaceFormatsKHR(
+      physicalDevice: ptr,
+      surface: u64,
+      pSurfaceFormatCount: ptr,
+      pSurfaceFormats: ptr,
+    ) -> i32
+    positional fn vkGetPhysicalDeviceSurfacePresentModesKHR(
+      physicalDevice: ptr,
+      surface: u64,
+      pPresentModeCount: ptr,
+      pPresentModes: ptr,
+    ) -> i32
+    positional fn vkEnumerateDeviceExtensionProperties(
+      physicalDevice: ptr,
+      pLayerName: ptr,
+      pPropertyCount: ptr,
+      pProperties: ptr,
+    ) -> i32
+    positional fn vkCreateDevice(
+      physicalDevice: ptr,
+      pCreateInfo: &DeviceCreateInfo,
+      pAllocator: ptr,
+      pDevice: ptr,
+    ) -> i32
+    positional fn vkDestroyDevice(device: ptr, pAllocator: ptr)
+    positional fn vkDestroySurfaceKHR(instance: ptr, surface: u64, pAllocator: ptr)
+    positional fn vkCreateSwapchainKHR(
+      device: ptr,
+      pCreateInfo: &SwapchainCreateInfoKHR,
+      pAllocator: ptr,
+      pSwapchain: ptr,
+    ) -> i32
+    positional fn vkDestroySwapchainKHR(device: ptr, swapchain: u64, pAllocator: ptr)
+    positional fn vkGetSwapchainImagesKHR(
+      device: ptr,
+      swapchain: u64,
+      pSwapchainImageCount: ptr,
+      pSwapchainImages: ptr,
+    ) -> i32
+    positional fn vkCreateImageView(device: ptr, pCreateInfo: &ImageViewCreateInfo, pAllocator: ptr, pView: ptr) -> i32
+    positional fn vkDestroyImageView(device: ptr, imageView: u64, pAllocator: ptr)
+    positional fn vkCreateSemaphore(
+      device: ptr,
+      pCreateInfo: &SemaphoreCreateInfo,
+      pAllocator: ptr,
+      pSemaphore: ptr,
+    ) -> i32
+    positional fn vkDestroySemaphore(device: ptr, semaphore: u64, pAllocator: ptr)
+    positional fn vkCreateFence(device: ptr, pCreateInfo: &FenceCreateInfo, pAllocator: ptr, pFence: ptr) -> i32
+    positional fn vkDestroyFence(device: ptr, fence: u64, pAllocator: ptr)
+    positional fn vkWaitForFences(device: ptr, fenceCount: u32, pFences: ptr, waitAll: u32, timeout: u64) -> i32
+    positional fn vkResetFences(device: ptr, fenceCount: u32, pFences: ptr) -> i32
+    positional fn vkAcquireNextImageKHR(
+      device: ptr,
+      swapchain: u64,
+      timeout: u64,
+      semaphore: u64,
+      fence: u64,
+      pImageIndex: ptr,
+    ) -> i32
+    positional fn vkQueuePresentKHR(queue: ptr, pPresentInfo: &PresentInfoKHR) -> i32
+    positional fn vkWaitForPresent2KHR(device: ptr, swapchain: u64, pPresentWait2Info: &PresentWait2InfoKHR) -> i32
+    positional fn vkQueueSubmit2(queue: ptr, submitCount: u32, pSubmits: &SubmitInfo2, fence: u64) -> i32
+    positional fn vkCmdPipelineBarrier2(commandBuffer: ptr, pDependencyInfo: &DependencyInfo)
+    positional fn vkCmdBeginRendering(commandBuffer: ptr, pRenderingInfo: &RenderingInfo)
+    positional fn vkCmdEndRendering(commandBuffer: ptr)
+    positional fn vkBeginCommandBuffer(commandBuffer: ptr, pBeginInfo: &CommandBufferBeginInfo) -> i32
+    positional fn vkEndCommandBuffer(commandBuffer: ptr) -> i32
+    positional fn vkResetCommandBuffer(commandBuffer: ptr, flags: u32) -> i32
+    positional fn vkCreateCommandPool(
+      device: ptr,
+      pCreateInfo: &CommandPoolCreateInfo,
+      pAllocator: ptr,
+      pCommandPool: ptr,
+    ) -> i32
+    positional fn vkDestroyCommandPool(device: ptr, commandPool: u64, pAllocator: ptr)
+    positional fn vkAllocateCommandBuffers(
+      device: ptr,
+      pAllocateInfo: &CommandBufferAllocateInfo,
+      pCommandBuffers: ptr,
+    ) -> i32
+    positional fn vkCreateComputePipelines(
+      device: ptr,
+      pipelineCache: u64,
+      createInfoCount: u32,
+      pCreateInfos: &ComputePipelineCreateInfo,
+      pAllocator: ptr,
+      pPipelines: ptr,
+    ) -> i32
+    positional fn vkCmdDispatch(commandBuffer: ptr, groupCountX: u32, groupCountY: u32, groupCountZ: u32)
+    positional fn vkCmdBindPipeline(commandBuffer: ptr, pipelineBindPoint: PipelineBindPoint, pipeline: u64)
+    positional fn vkCmdSetViewport(commandBuffer: ptr, firstViewport: u32, viewportCount: u32, pViewports: &Viewport)
+    positional fn vkCmdSetScissor(commandBuffer: ptr, firstScissor: u32, scissorCount: u32, pScissors: &Rect2D)
+    positional fn vkCmdPushConstants(
+      commandBuffer: ptr,
+      layout: u64,
+      stageFlags: ShaderStageFlags,
+      offset: u32,
+      size: u32,
+      pValues: ptr,
+    )
+    positional fn vkCmdDraw(
+      commandBuffer: ptr,
+      vertexCount: u32,
+      instanceCount: u32,
+      firstVertex: u32,
+      firstInstance: u32,
+    )
+    positional fn vkCreateShaderModule(
+      device: ptr,
+      pCreateInfo: &ShaderModuleCreateInfo,
+      pAllocator: ptr,
+      pShaderModule: ptr,
+    ) -> i32
+    positional fn vkDestroyShaderModule(device: ptr, shaderModule: u64, pAllocator: ptr)
+    positional fn vkCreatePipelineLayout(
+      device: ptr,
+      pCreateInfo: &PipelineLayoutCreateInfo,
+      pAllocator: ptr,
+      pPipelineLayout: ptr,
+    ) -> i32
+    positional fn vkDestroyPipelineLayout(device: ptr, pipelineLayout: u64, pAllocator: ptr)
+    positional fn vkCreateGraphicsPipelines(
+      device: ptr,
+      pipelineCache: u64,
+      createInfoCount: u32,
+      pCreateInfos: &GraphicsPipelineCreateInfo,
+      pAllocator: ptr,
+      pPipelines: ptr,
+    ) -> i32
+    positional fn vkDestroyPipeline(device: ptr, pipeline: u64, pAllocator: ptr)
+    positional fn vkGetPipelineExecutablePropertiesKHR(
+      device: ptr,
+      pPipelineInfo: &PipelineInfoKHR,
+      pExecutableCount: ptr,
+      pProperties: ptr,
+    ) -> i32
+    positional fn vkGetPipelineExecutableStatisticsKHR(
+      device: ptr,
+      pExecutableInfo: &PipelineExecutableInfoKHR,
+      pStatisticCount: ptr,
+      pStatistics: ptr,
+    ) -> i32
+    positional fn vkDeviceWaitIdle(device: ptr) -> i32
+    positional fn vkQueueWaitIdle(queue: ptr) -> i32
+    positional fn vkGetDeviceQueue(device: ptr, queueFamilyIndex: u32, queueIndex: u32, pQueue: ptr)
+    positional fn vkCreateBuffer(device: ptr, pCreateInfo: &BufferCreateInfo, pAllocator: ptr, pBuffer: ptr) -> i32
+    positional fn vkDestroyBuffer(device: ptr, buffer: u64, pAllocator: ptr)
+    positional fn vkGetBufferMemoryRequirements(device: ptr, buffer: u64, pMemoryRequirements: &MemoryRequirements)
+    positional fn vkAllocateMemory(
+      device: ptr,
+      pAllocateInfo: &MemoryAllocateInfo,
+      pAllocator: ptr,
+      pMemory: ptr,
+    ) -> i32
+    positional fn vkFreeMemory(device: ptr, memory: u64, pAllocator: ptr)
+    positional fn vkBindBufferMemory(device: ptr, buffer: u64, memory: u64, memoryOffset: u64) -> i32
+    positional fn vkMapMemory(device: ptr, memory: u64, offset: u64, size: u64, flags: u32, ppData: ptr) -> i32
+    positional fn vkCreateImage(device: ptr, pCreateInfo: &ImageCreateInfo, pAllocator: ptr, pImage: ptr) -> i32
+    positional fn vkDestroyImage(device: ptr, image: u64, pAllocator: ptr)
+    positional fn vkGetImageMemoryRequirements(device: ptr, image: u64, pMemoryRequirements: &MemoryRequirements)
+    positional fn vkBindImageMemory(device: ptr, image: u64, memory: u64, memoryOffset: u64) -> i32
+    positional fn vkCmdCopyImageToBuffer(
+      commandBuffer: ptr,
+      srcImage: u64,
+      srcImageLayout: ImageLayout,
+      dstBuffer: u64,
+      regionCount: u32,
+      pRegions: &BufferImageCopy,
+    )
+    positional fn vkCmdCopyBuffer(
+      commandBuffer: ptr,
+      srcBuffer: u64,
+      dstBuffer: u64,
+      regionCount: u32,
+      pRegions: &BufferCopy,
+    )
+    positional fn vkCreateDescriptorSetLayout(
+      device: ptr,
+      pCreateInfo: &DescriptorSetLayoutCreateInfo,
+      pAllocator: ptr,
+      pSetLayout: ptr,
+    ) -> i32
+    positional fn vkDestroyDescriptorSetLayout(device: ptr, descriptorSetLayout: u64, pAllocator: ptr)
+    positional fn vkCreateDescriptorPool(
+      device: ptr,
+      pCreateInfo: &DescriptorPoolCreateInfo,
+      pAllocator: ptr,
+      pDescriptorPool: ptr,
+    ) -> i32
+    positional fn vkDestroyDescriptorPool(device: ptr, descriptorPool: u64, pAllocator: ptr)
+    positional fn vkAllocateDescriptorSets(
+      device: ptr,
+      pAllocateInfo: &DescriptorSetAllocateInfo,
+      pDescriptorSets: ptr,
+    ) -> i32
+    positional fn vkUpdateDescriptorSets(
+      device: ptr,
+      descriptorWriteCount: u32,
+      pDescriptorWrites: &WriteDescriptorSet,
+      descriptorCopyCount: u32,
+      pDescriptorCopies: ptr,
+    )
+    positional fn vkCmdBindDescriptorSets(
+      commandBuffer: ptr,
+      pipelineBindPoint: PipelineBindPoint,
+      layout: u64,
+      firstSet: u32,
+      descriptorSetCount: u32,
+      pDescriptorSets: ptr,
+      dynamicOffsetCount: u32,
+      pDynamicOffsets: ptr,
+    )
+    positional fn vkCreateQueryPool(
+      device: ptr,
+      pCreateInfo: &QueryPoolCreateInfo,
+      pAllocator: ptr,
+      pQueryPool: ptr,
+    ) -> i32
+    positional fn vkDestroyQueryPool(device: ptr, queryPool: u64, pAllocator: ptr)
+    positional fn vkCmdResetQueryPool(commandBuffer: ptr, queryPool: u64, firstQuery: u32, queryCount: u32)
+    positional fn vkCmdWriteTimestamp2(commandBuffer: ptr, stage: PipelineStageFlags2, queryPool: u64, query: u32)
+    positional fn vkGetQueryPoolResults(
+      device: ptr,
+      queryPool: u64,
+      firstQuery: u32,
+      queryCount: u32,
+      dataSize: u64,
+      pData: ptr,
+      stride: u64,
+      flags: QueryResultFlags,
+    ) -> i32
+  }
+}
 
 // What a command gives. A number that has no name here is an error that nobody tells from the others.
 positional fn known(n: i32) -> Result { return Result(n) else .error_unknown }
@@ -837,7 +878,9 @@ export struct Instance { handle: ptr getInstanceProcAddr: ptr }
 
 // Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built. Before there is an
 // instance its handle is null, as the commands that need none want it.
-positional unsafe fn find(i: &Instance, name: ptr) -> ptr { return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name) }
+positional unsafe fn find(i: &Instance, name: ptr) -> ptr {
+  return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name)
+}
 
 export positional unsafe fn enumerateInstanceExtensionProperties(
   i: &Instance,
@@ -871,7 +914,11 @@ export positional unsafe fn enumeratePhysicalDevices(
     pPhysicalDevices,
   ))
 }
-export positional unsafe fn getPhysicalDeviceFeatures(i: &Instance, physicalDevice: ptr, pFeatures: &PhysicalDeviceFeatures) {
+export positional unsafe fn getPhysicalDeviceFeatures(
+  i: &Instance,
+  physicalDevice: ptr,
+  pFeatures: &PhysicalDeviceFeatures,
+) {
   vkGetPhysicalDeviceFeatures(i.find("vkGetPhysicalDeviceFeatures"), physicalDevice, &pFeatures)
 }
 export positional unsafe fn getPhysicalDeviceProperties(
@@ -1084,7 +1131,11 @@ export positional unsafe fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   for c in 0..length(commands) { d.at[c] = vkGetProcAddr(get, device, address(commands[c])) }
 }
 
-export positional unsafe fn createSwapchainKHR(d: &Device, pCreateInfo: SwapchainCreateInfoKHR, pSwapchain: ptr) -> Result {
+export positional unsafe fn createSwapchainKHR(
+  d: &Device,
+  pCreateInfo: SwapchainCreateInfoKHR,
+  pSwapchain: ptr,
+) -> Result {
   let own = stack(pCreateInfo)
   return known(vkCreateSwapchainKHR(d.at[0], d.handle, &own, null, pSwapchain))
 }
@@ -1120,7 +1171,13 @@ export positional unsafe fn createFence(d: &Device, pCreateInfo: FenceCreateInfo
 export positional fn destroyFence(d: &Device, fence: u64) {
   unsafe { vkDestroyFence(d.at[8], d.handle, fence, null) }
 }
-export positional unsafe fn waitForFences(d: &Device, fenceCount: u32, pFences: ptr, waitAll: u32, timeout: u64) -> Result {
+export positional unsafe fn waitForFences(
+  d: &Device,
+  fenceCount: u32,
+  pFences: ptr,
+  waitAll: u32,
+  timeout: u64,
+) -> Result {
   return known(vkWaitForFences(d.at[9], d.handle, fenceCount, pFences, waitAll, timeout))
 }
 export positional unsafe fn resetFences(d: &Device, fenceCount: u32, pFences: ptr) -> Result {
@@ -1159,7 +1216,11 @@ export positional unsafe fn cmdBeginRendering(d: &Device, commandBuffer: ptr, pR
 export positional unsafe fn cmdEndRendering(d: &Device, commandBuffer: ptr) {
   vkCmdEndRendering(d.at[17], commandBuffer)
 }
-export positional unsafe fn beginCommandBuffer(d: &Device, commandBuffer: ptr, pBeginInfo: CommandBufferBeginInfo) -> Result {
+export positional unsafe fn beginCommandBuffer(
+  d: &Device,
+  commandBuffer: ptr,
+  pBeginInfo: CommandBufferBeginInfo,
+) -> Result {
   let own = stack(pBeginInfo)
   return known(vkBeginCommandBuffer(d.at[18], commandBuffer, &own))
 }
@@ -1169,7 +1230,11 @@ export positional unsafe fn endCommandBuffer(d: &Device, commandBuffer: ptr) -> 
 export positional unsafe fn resetCommandBuffer(d: &Device, commandBuffer: ptr, flags: u32) -> Result {
   return known(vkResetCommandBuffer(d.at[20], commandBuffer, flags))
 }
-export positional unsafe fn createCommandPool(d: &Device, pCreateInfo: CommandPoolCreateInfo, pCommandPool: ptr) -> Result {
+export positional unsafe fn createCommandPool(
+  d: &Device,
+  pCreateInfo: CommandPoolCreateInfo,
+  pCommandPool: ptr,
+) -> Result {
   let own = stack(pCreateInfo)
   return known(vkCreateCommandPool(d.at[21], d.handle, &own, null, pCommandPool))
 }
@@ -1193,7 +1258,13 @@ export positional unsafe fn createComputePipelines(
   let own = stack(pCreateInfos)
   return known(vkCreateComputePipelines(d.at[24], d.handle, pipelineCache, 1, &own, null, pPipelines))
 }
-export positional unsafe fn cmdDispatch(d: &Device, commandBuffer: ptr, groupCountX: u32, groupCountY: u32, groupCountZ: u32) {
+export positional unsafe fn cmdDispatch(
+  d: &Device,
+  commandBuffer: ptr,
+  groupCountX: u32,
+  groupCountY: u32,
+  groupCountZ: u32,
+) {
   vkCmdDispatch(d.at[25], commandBuffer, groupCountX, groupCountY, groupCountZ)
 }
 export positional unsafe fn cmdBindPipeline(
@@ -1233,7 +1304,11 @@ export positional unsafe fn cmdDraw(
 ) {
   vkCmdDraw(d.at[30], commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance)
 }
-export positional unsafe fn createShaderModule(d: &Device, pCreateInfo: ShaderModuleCreateInfo, pShaderModule: ptr) -> Result {
+export positional unsafe fn createShaderModule(
+  d: &Device,
+  pCreateInfo: ShaderModuleCreateInfo,
+  pShaderModule: ptr,
+) -> Result {
   let own = stack(pCreateInfo)
   return known(vkCreateShaderModule(d.at[31], d.handle, &own, null, pShaderModule))
 }
@@ -1310,7 +1385,14 @@ export positional fn freeMemory(d: &Device, memory: u64) {
 export positional fn bindBufferMemory(d: &Device, buffer: u64, memory: u64, memoryOffset: u64) -> Result {
   return unsafe { known(vkBindBufferMemory(d.at[47], d.handle, buffer, memory, memoryOffset)) }
 }
-export positional unsafe fn mapMemory(d: &Device, memory: u64, offset: u64, size: u64, flags: u32, ppData: ptr) -> Result {
+export positional unsafe fn mapMemory(
+  d: &Device,
+  memory: u64,
+  offset: u64,
+  size: u64,
+  flags: u32,
+  ppData: ptr,
+) -> Result {
   return known(vkMapMemory(d.at[48], d.handle, memory, offset, size, flags, ppData))
 }
 export positional unsafe fn createImage(d: &Device, pCreateInfo: ImageCreateInfo, pImage: ptr) -> Result {

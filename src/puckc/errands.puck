@@ -6,7 +6,6 @@
 /// files and the editor can hold newer texts than the disk. A name that reaches all of the checkout is worked out on
 /// the checkout itself, and only while no open text there differs from its file.
 ///
-/// The module is raw because threads, letters and errands are reached by their addresses.
 module Errands
 import Arenas
 import Commands

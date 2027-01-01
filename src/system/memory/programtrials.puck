@@ -11,7 +11,9 @@ import Streams
 import Supplies
 import SystemErrors
 
-fn starts(given: &Startup.Given) -> Environment.Environment { return unsafe { Environment.Environment(start = address(given)) } }
+fn starts(given: &Startup.Given) -> Environment.Environment {
+  return unsafe { Environment.Environment(start = address(given)) }
+}
 
 const long: [u8; 700] = [for i in 0..700 { u8('a' + i % 26) }]
 

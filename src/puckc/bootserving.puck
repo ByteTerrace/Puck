@@ -6,8 +6,7 @@
 /// It also answers as the channel of the release that `puckc run` made of the store (`spec/channel.md` §2, §4): the
 /// head of the channel `test`, which has no signature, and each object of the store by its hash. A launcher that came
 /// from here over the network installs from it. It is not the server of a channel (`src/channel/serving.puck`): that
-/// one keeps heads that publishers signed, and takes none without a signature. The module is raw because each
-/// connection has a thread.
+/// one keeps heads that publishers signed, and takes none without a signature.
 module BootServing
 import BootFiles
 import Booting
@@ -129,7 +128,9 @@ export positional fn serve(
     while true unbounded {
       let one = Os.accept(s = door.socket)
       if one == 0 { break }
-      if unsafe { not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) } { Os.close_socket(s = one) }
+      if unsafe { not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) } {
+        Os.close_socket(s = one)
+      }
     }
     while true unbounded {
       let count = unsafe { Os.receive_datagram(s = datagrams, from = from, to = &got[..]) }

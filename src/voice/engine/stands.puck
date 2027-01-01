@@ -1,6 +1,5 @@
 /// What stands in for the devices of [SoundWays] in a trial: a file that is spoken, and memory that gets what is heard.
 /// With it nothing opens a microphone and nothing is to be heard. Both go by the clock of the system, 10 ms at a time.
-// Raw: samples lie at addresses.
 module Stands
 import Durations
 import SoundWays
@@ -59,59 +58,61 @@ positional fn note(s: &Stand, left: float32, right: float32) {
   s.heard_count = min(s.heard_count + 2, 1 << 40)
 }
 
-unsafe { foreign puck {
-  fn open(ways: ptr, is_mic: u32) -> u32 {
-    let w = &SoundWays.Ways(ways)
-    let s = &Stand(w.own)
-    if is_mic != 0 or not w.mic.is_open {
-      s.begun = Surroundings.timer()
-      s.given = 0
-    }
-    if is_mic == 0 { s.played = 0 }
-    w.speaker.frames = 1 << 20
-    return 1
-  }
-  fn close(ways: ptr, is_mic: u32) { }
-  fn rest(ways: ptr) -> u64 {
-    let s = &Stand(SoundWays.Ways(ways).own)
-    let gone = time_since(s).nanoseconds
-    let block_ns = block_time.nanoseconds
-    // A block that was not fetched yet is there already.
-    return if s.given <= gone / block_ns then 0 else block_ns - gone % block_ns
-  }
-  fn hear(ways: ptr) {
-    let w = &SoundWays.Ways(ways)
-    let s = &Stand(w.own)
-    for _ in 0..8 {
-      if s.given > blocks_since(s) { return }
-      s.given = sat(s.given + 1)
-      for i in 0..block {
-        let at = sat(s.at + i)
-        SoundWays.hear(&w, if at < s.spoken_count then float32(load(i16, s.spoken + 2 * at)) * 0.0000305 else 0.0)
+unsafe {
+  foreign puck {
+    fn open(ways: ptr, is_mic: u32) -> u32 {
+      let w = &SoundWays.Ways(ways)
+      let s = &Stand(w.own)
+      if is_mic != 0 or not w.mic.is_open {
+        s.begun = Surroundings.timer()
+        s.given = 0
       }
-      s.at = sat(s.at + block)
+      if is_mic == 0 { s.played = 0 }
+      w.speaker.frames = 1 << 20
+      return 1
+    }
+    fn close(ways: ptr, is_mic: u32) { }
+    fn rest(ways: ptr) -> u64 {
+      let s = &Stand(SoundWays.Ways(ways).own)
+      let gone = time_since(s).nanoseconds
+      let block_ns = block_time.nanoseconds
+      // A block that was not fetched yet is there already.
+      return if s.given <= gone / block_ns then 0 else block_ns - gone % block_ns
+    }
+    fn hear(ways: ptr) {
+      let w = &SoundWays.Ways(ways)
+      let s = &Stand(w.own)
+      for _ in 0..8 {
+        if s.given > blocks_since(s) { return }
+        s.given = sat(s.given + 1)
+        for i in 0..block {
+          let at = sat(s.at + i)
+          SoundWays.hear(&w, if at < s.spoken_count then float32(load(i16, s.spoken + 2 * at)) * 0.0000305 else 0.0)
+        }
+        s.at = sat(s.at + block)
+      }
+    }
+    fn level(ways: ptr) -> i64 {
+      let w = &SoundWays.Ways(ways)
+      let s = &Stand(w.own)
+      let gone = min(blocks_since(s), 1 << 40) * block
+      if s.ahead == 0 {
+        w.target = u32(min(sat(gone + block - s.played), 9600))
+        return 0
+      }
+      // What it wanted and did not get was silence.
+      while s.played < gone bound 1 << 16 else { return i64(min(sat(s.played - gone), 1 << 20)) } {
+        note(&s, 0.0, 0.0)
+        s.played = sat(s.played + 1)
+        s.holes = sat(s.holes + 1)
+      }
+      return i64(min(sat(s.played - gone), 1 << 20))
+    }
+    fn play(ways: ptr, from: ptr, count: u32) {
+      let s = &Stand(SoundWays.Ways(ways).own)
+      let sound = view_from_pointer([float32x2], from, min(count, 1 << 20))
+      for one in sound { note(&s, one.x, one.y) }
+      s.played = sat(s.played + count)
     }
   }
-  fn level(ways: ptr) -> i64 {
-    let w = &SoundWays.Ways(ways)
-    let s = &Stand(w.own)
-    let gone = min(blocks_since(s), 1 << 40) * block
-    if s.ahead == 0 {
-      w.target = u32(min(sat(gone + block - s.played), 9600))
-      return 0
-    }
-    // What it wanted and did not get was silence.
-    while s.played < gone bound 1 << 16 else { return i64(min(sat(s.played - gone), 1 << 20)) } {
-      note(&s, 0.0, 0.0)
-      s.played = sat(s.played + 1)
-      s.holes = sat(s.holes + 1)
-    }
-    return i64(min(sat(s.played - gone), 1 << 20))
-  }
-  fn play(ways: ptr, from: ptr, count: u32) {
-    let s = &Stand(SoundWays.Ways(ways).own)
-    let sound = view_from_pointer([float32x2], from, min(count, 1 << 20))
-    for one in sound { note(&s, one.x, one.y) }
-    s.played = sat(s.played + count)
-  }
-} }
+}

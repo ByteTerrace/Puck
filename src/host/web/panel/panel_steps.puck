@@ -7,15 +7,17 @@ import Requests
 import Panel
 import Texts
 
-unsafe { foreign sysv "ui" {
-  fn apply(steps: ptr, count: u64)
-  fn begin_event(name: ptr, size: u64)
-  fn event_text(name: ptr, size: u64, text: ptr, count: u64)
-  fn event_flag(name: ptr, size: u64, flag: u32)
-  /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
-  fn after(milliseconds: u32, number: u32)
-  fn load(address: ptr, count: u64, number: u32)
-} }
+unsafe {
+  foreign sysv "ui" {
+    fn apply(steps: ptr, count: u64)
+    fn begin_event(name: ptr, size: u64)
+    fn event_text(name: ptr, size: u64, text: ptr, count: u64)
+    fn event_flag(name: ptr, size: u64, flag: u32)
+    /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
+    fn after(milliseconds: u32, number: u32)
+    fn load(address: ptr, count: u64, number: u32)
+  }
+}
 
 const saying_names: [[u8]; Panel.Saying] = [
   plays = "plays",
@@ -178,7 +180,9 @@ positional fn ask(live: &Live, do: &Requests.Wants(Panel.Event)) {
     }
     // An unsafe address is passed on as an empty one, which the page fails to load.
     else {
-      unsafe { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
+      unsafe {
+        load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
+      }
     }
   }
   if is_short { unsafe { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) } }

@@ -55,7 +55,9 @@ entry(start: ptr) -> u32 {
   Native.begin()
   let kept = stack([[u8; 1024]; 3])
   let folder = unsafe { Os.argument(start = start, index = 1, to = &kept[0]) } else { return 2 }
-  let rounds = unsafe { u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40 }
+  let rounds = unsafe {
+    u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40
+  }
   let begins = unsafe { Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &kept[2]) else "") else 1 }
   unsafe { store(u64, address(seed), begins) }
   let system = stack(Pages.System)

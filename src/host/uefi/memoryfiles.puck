@@ -7,7 +7,7 @@
 /// removed or renamed over while somebody has it open keeps its bytes until it is closed. The threads of the launcher
 /// take turns and only the first processor calls this, so nothing here is locked. Who begins it says where its memory
 /// comes from, so [`tests/memoryfiletrials`](../../../tests/memoryfiletrials/memoryfiletrials.puck) tries it under a
-/// system. The module is raw because all of it is addresses.
+/// system.
 module MemoryFiles
 import Bytes
 import Paths
@@ -18,11 +18,13 @@ export const most_open: u64 = 256
 /// The most bytes of a path.
 const longest_path: u64 = 1023
 
-unsafe { foreign puck {
-  fn take(bytes: u64) -> ptr
-  fn give(memory: ptr)
-  fn visit_file(given: ptr, name: ptr)
-} }
+unsafe {
+  foreign puck {
+    fn take(bytes: u64) -> ptr
+    fn give(memory: ptr)
+    fn visit_file(given: ptr, name: ptr)
+  }
+}
 
 /// Why the last call failed.
 export enum Failure: u32 {

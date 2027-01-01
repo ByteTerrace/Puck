@@ -1,6 +1,5 @@
 /// Gives many files their new texts at once, or none of them: for the refactorings, whose edits belong together. All
-/// that takes time is done on several cores before the first file changes. The module is raw because threads take
-/// addresses.
+/// that takes time is done on several cores before the first file changes.
 module Overwriting
 import Commands
 import Durations
@@ -58,7 +57,11 @@ export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
   if made.wrong == "" { return made }
   for one in all {
     if one.refused != 0 { m.refuse(one.refused) }
-    if one.is_moved { let _ = m.replace(one.path, one.was) } else { let _ = unsafe { Os.remove(path = address(one.draft)) } }
+    if one.is_moved {
+      let _ = m.replace(one.path, one.was)
+    } else {
+      let _ = unsafe { Os.remove(path = address(one.draft)) }
+    }
   }
   return made
 }

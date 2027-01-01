@@ -1,5 +1,4 @@
-/// Handles host and launcher arguments, logging, error messages, and exit reporting. This module is raw because
-/// argument pointers and paths are passed directly to OS calls.
+/// Handles host and launcher arguments, logging, error messages, and exit reporting.
 module Terminal
 import Bytes
 import ContentStore
@@ -235,7 +234,9 @@ fn opened(after: [u8], before: [u8]) -> u64 {
   let there = Os.file_size(file = file) else { return file }
   if there <= log_aside { return file }
   Os.close(file = file)
-  let _ = unsafe { Os.rename(from = path, to = StorePaths.path_of(after = before, name = "", out = stack([u8; Os.path_room]))) }
+  let _ = unsafe {
+    Os.rename(from = path, to = StorePaths.path_of(after = before, name = "", out = stack([u8; Os.path_room])))
+  }
   return unsafe { Os.open_append(path = path) }
 }
 
@@ -312,7 +313,9 @@ export unsafe fn begin(start: ptr) { store(ptr, address(started), start) }
 
 /// Returns `true` if command-line argument [index] (0-based; `1` is the first argument) is present.
 export fn given(index: u32) -> bool {
-  return unsafe { Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; argument_room])) != none }
+  return unsafe {
+    Os.argument(start = load(ptr, address(started)), index = index, to = stack([u8; argument_room])) != none
+  }
 }
 
 /// Reads command-line argument [index] (0-based; `1` is the first argument) into [to], returning the slice before its

@@ -1,5 +1,4 @@
 /// What the program keeps of its picture and its sound: where the parts lie, how big all of it is, and the devices.
-// Raw: it writes the structure as it lies in memory.
 module Keeps
 import Docks
 import SoundWays

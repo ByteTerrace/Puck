@@ -3,8 +3,7 @@
 /// somebody asks for it, by `--console` or through the bond with the program that started the host.
 ///
 /// A connection has a thread of its own. It lays what a channel asks on the [Consoles.Desk], rings the bell of the
-/// node, and tells what came of it. It waits for the node, and the node never for it. The module is raw because threads
-/// share the desk by its address and sockets take addresses.
+/// node, and tells what came of it. It waits for the node, and the node never for it.
 module Endpoint
 import StorePaths
 import Consoles
@@ -111,7 +110,9 @@ positional fn open(s: &State) -> bool {
 export fn finish() {
   let s = unsafe { &State(address(state)) }
   if unsafe { desk() == null } { return }
-  let _ = unsafe { Os.remove(path = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; Os.path_room]))) }
+  let _ = unsafe {
+    Os.remove(path = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; Os.path_room])))
+  }
   unsafe { atomic_exchange(u32, address(s.shut), 1) }
   let until = Os.timer().plus(last_words)
   while unsafe { atomic_add(u32, address(s.links), 0) != 0 and Os.timer().is_before(until) } unbounded {
@@ -349,14 +350,18 @@ positional fn tells(l: &Link, r: &Readers.Reader) -> bool {
     let_go(&s)
     let now = Os.timer()
     let place = at else { return say(&l, .outcome, w.shortened()) }
-    if unsafe { word == u32(Consoles.Stage.ended) or not now.is_before(until) or atomic_add(u32, address(s.shut), 0) != 0 } {
+    if unsafe {
+      word == u32(Consoles.Stage.ended) or not now.is_before(until) or atomic_add(u32, address(s.shut), 0) != 0
+    } {
       return say(&l, .outcome, w.shortened())
     }
-    let _ = unsafe { Os.wait_u32(
-      at = address(d.operations[place].stage),
-      expected = word,
-      timeout = Durations.shorter(until.since(now), Durations.milliseconds(each_look)).nanoseconds,
-    ) }
+    let _ = unsafe {
+      Os.wait_u32(
+        at = address(d.operations[place].stage),
+        expected = word,
+        timeout = Durations.shorter(until.since(now), Durations.milliseconds(each_look)).nanoseconds,
+      )
+    }
   }
   return false
 }

@@ -1,7 +1,6 @@
 /// Runs the steps of a loop on several threads (`spec/pir.md` §3.9, `spec/abi.md` §8), and the ticks of several worlds
 /// ([each]). The thread that comes to the loop works too, and one loop is worked on at a time: whoever comes to a loop
-/// meanwhile runs all of its steps alone, and so does a loop inside a loop. This module is `raw` because it calls
-/// mapped code and shares memory between threads.
+/// meanwhile runs all of its steps alone, and so does a loop inside a loop.
 module Team
 import Durations
 import Os
@@ -107,10 +106,12 @@ unsafe { cell kinds }
 unsafe { cell seals }
 unsafe { cell ticks }
 
-unsafe { foreign puck {
-  fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
-  fn one(host: ptr, own: ptr, i: u32)
-} }
+unsafe {
+  foreign puck {
+    fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
+    fn one(host: ptr, own: ptr, i: u32)
+  }
+}
 
 // Reads a word that other threads write, once all that this thread has written can be seen by them.
 positional unsafe fn seen(at: ptr) -> u32 { return atomic_add(u32, at, 0) }
@@ -219,9 +220,13 @@ export fn tell(w: &Texts.Writer) {
   let count = unsafe { load(u64, address(alone)) }
   tell_alone(&w, count, " short loops found no helper that looked out, and one core ran them\n")
   let k = unsafe { &Kinds(address(kinds)) }
-  unsafe { tell_of(&w, &Spent(address(seals)), " instants sealed the inputs of their worlds on several cores in ", "world") }
+  unsafe {
+    tell_of(&w, &Spent(address(seals)), " instants sealed the inputs of their worlds on several cores in ", "world")
+  }
   tell_alone(&w, k.seals_alone, " instants sealed the inputs of their worlds on one core\n")
-  unsafe { tell_of(&w, &Spent(address(ticks)), " instants ran the ticks of their worlds on several cores in ", "world") }
+  unsafe {
+    tell_of(&w, &Spent(address(ticks)), " instants ran the ticks of their worlds on several cores in ", "world")
+  }
   tell_alone(&w, k.ticks_alone, " instants ran the ticks of their worlds on one core\n")
 }
 
@@ -331,14 +336,16 @@ fn work(place: u32 in 0..places, thread: u64) {
     let from = unsafe { atomic_add(u64, address(next), size) }
     if from >= l.to { return }
     let to = min(wrap(from + size), l.to)
-    let ended = unsafe { Faults.run(
-      place = place,
-      thread = thread,
-      target = l.body,
-      context = l.context,
-      from = wrap(u32(from)),
-      to = wrap(u32(to)),
-    ) } else {
+    let ended = unsafe {
+      Faults.run(
+        place = place,
+        thread = thread,
+        target = l.body,
+        context = l.context,
+        from = wrap(u32(from)),
+        to = wrap(u32(to)),
+      )
+    } else {
       let by_fault = unsafe { Faults.Call(Faults.last(place = place)).cause != .thread }
       if by_fault { happened(event = wrap(from * Faults.per_step + places + place)) }
       return

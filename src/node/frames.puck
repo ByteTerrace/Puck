@@ -8,7 +8,6 @@
 /// over (`spec/pir.md` §3.4): [Scenes] hands the places of programs from the swapchain thread to the frame thread and
 /// back, and each of the two says in [Area.left] that it has ended.
 ///
-/// The module is raw because of these words and of the memory that the card has behind the area.
 module Frames
 import Cards
 import Os

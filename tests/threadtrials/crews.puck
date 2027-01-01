@@ -1,6 +1,5 @@
 /// Threads that work on the same memory at once until their time is over, and the first thing that one of them found
-/// wrong. A trial gives each thread one function, says what it found with [wrong], and ends with [wait]. The module is
-/// `raw` because it starts threads and shares memory between them.
+/// wrong. A trial gives each thread one function, says what it found with [wrong], and ends with [wait].
 module Crews
 import Durations
 import Os

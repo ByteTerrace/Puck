@@ -6,12 +6,14 @@ module Stops
 import Bytes
 import StopWords
 
-unsafe { foreign sysv "libc.so.6" {
-  fn c_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
-  fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
-  fn c_raise(signal: i32) -> i32 as "raise" version "GLIBC_2.2.5"
-  fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
-} }
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+    fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+    fn c_raise(signal: i32) -> i32 as "raise" version "GLIBC_2.2.5"
+    fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+  }
+}
 
 const illegal_instruction: i32 = 4          // SIGILL, which `ud1` raises
 const with_information: u32 = 4             // SA_SIGINFO
@@ -49,20 +51,22 @@ positional fn say(text: [u8]) {
   }
 }
 
-unsafe { foreign sysv {
-  fn stop_signal(signal: i32, information: ptr, context: ptr) {
-    let at = load(ptr, context + instruction_pointer_at)
-    if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) {
-      // Another illegal instruction goes to the action that there was before `entry`, the default one: it runs again.
-      // One that somebody sent does not come again by itself.
-      let _ = c_sigaction(signal = signal, action = stack(size(Action)), before = null)
-      if load(i32, information + code_at) <= 0 { let _ = c_raise(signal = signal) }
-      return
+unsafe {
+  foreign sysv {
+    fn stop_signal(signal: i32, information: ptr, context: ptr) {
+      let at = load(ptr, context + instruction_pointer_at)
+      if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) {
+        // Another illegal instruction goes to the action that there was before `entry`, the default one: it runs again.
+        // One that somebody sent does not come again by itself.
+        let _ = c_sigaction(signal = signal, action = stack(size(Action)), before = null)
+        if load(i32, information + code_at) <= 0 { let _ = c_raise(signal = signal) }
+        return
+      }
+      // The distance counts from the end of the instruction.
+      let words = at + StopWords.stop_bytes + load(i32, at + StopWords.head_bytes)
+      let long = Bytes.c_string_length(text = words, limit = StopWords.text_most)
+      say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
+      c_exit_now(code = i32(StopWords.exit_code))
     }
-    // The distance counts from the end of the instruction.
-    let words = at + StopWords.stop_bytes + load(i32, at + StopWords.head_bytes)
-    let long = Bytes.c_string_length(text = words, limit = StopWords.text_most)
-    say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
-    c_exit_now(code = i32(StopWords.exit_code))
   }
-} }
+}

@@ -8,7 +8,6 @@
 ///
 /// What comes is taken as from a stranger. A head has at most [most_head] bytes, and [HttpMessages] reads it, which
 /// refuses all that others could read differently. A redirect is a response like any other, and nobody follows it here.
-/// The module is raw because it moves what has come within its room.
 module Http
 import Bytes
 import Durations

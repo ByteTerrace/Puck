@@ -16,7 +16,7 @@
 ///     message-1.txt           a message for the run, and
 ///     message-1.taken.json    the turn that took it
 ///
-/// A record is written whole beside its place and moved there. The module is raw because [Children] is.
+/// A record is written whole beside its place and moved there.
 module Stores
 import Arenas
 import Children

@@ -4,8 +4,7 @@
 ///
 /// One thread does all: it takes a message, starts what that asks for, and looks after the calls that wait. So a call
 /// that waits holds no other up. Whatever a call began goes on when it is over: the node keeps what an operation came
-/// to, and this keeps the runs that it started until its client goes. The module is raw because threads and other
-/// programs take addresses.
+/// to, and this keeps the runs that it started until its client goes.
 module McpServing
 import CommandLine
 import CommandLines
@@ -435,7 +434,9 @@ positional fn named(m: &Shell.Shell, w: &Work, number: u64?) -> Named {
   }
   if let k = found {
     let one = &w.runs[k]
-    if is_over(&one) { return unsafe { Named(at = null, number = 0, is_own = true, why = "this run has ended; `start` another") } }
+    if is_over(&one) {
+      return unsafe { Named(at = null, number = 0, is_own = true, why = "this run has ended; `start` another") }
+    }
     if unsafe { one.place == null } { unsafe { one.place = new_place(one.root) } }
     return unsafe { Named(at = one.place, number = one.number, is_own = true, why = "the system gives no memory") }
   }
@@ -753,7 +754,9 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   r.arguments = kept(&room, words)
   Shell.make_folders(log)
   unsafe { r.log = Os.open_append(path = address(m.room.joined([log, "\0"]))) }
-  if unsafe { room.missed != 0 or r.log == 0 or not Os.thread(start = address(live), given = address(r), stack = 1 << 20) } {
+  if unsafe {
+    room.missed != 0 or r.log == 0 or not Os.thread(start = address(live), given = address(r), stack = 1 << 20)
+  } {
     Os.close(file = bond.given)
     Os.close(file = bond.kept)
     if unsafe { at != null } { unsafe { Os.release(at = at) } }
@@ -912,8 +915,9 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
     all.run = r.number
     let worlds = stack(Lists.List(Consoles.Standing))
     let told = stack(Lists.List(Told))
-    if unsafe { r.place != null
-        and Consoling.standings(&m, &view_from_pointer(&[Consoling.Place], r.place, 1)[0], &worlds) == "" } {
+    if unsafe {
+      r.place != null and Consoling.standings(&m, &view_from_pointer(&[Consoling.Place], r.place, 1)[0], &worlds) == ""
+    } {
       for one in worlds.used() {
         m.room.push(
           &told,

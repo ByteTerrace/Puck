@@ -1,6 +1,6 @@
 /// What a command takes from the system that it runs on: memory, files, folders and a thread with a stack that the
 /// checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of the
-/// command until it ends. The module is raw because the system takes and gives addresses.
+/// command until it ends.
 module Shell
 import Traces
 import CommandLine
@@ -303,7 +303,9 @@ export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
 
 /// The value of the variable [name] of the environment, or nothing.
 export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
-  let there = unsafe { Os.variable(name = ended(name, stack([u8; 1024])), to = stack([u8; 1 << 17])) } else { return "" }
+  let there = unsafe { Os.variable(name = ended(name, stack([u8; 1024])), to = stack([u8; 1 << 17])) } else {
+    return ""
+  }
   return m.room.copy(there)
 }
 
@@ -311,7 +313,9 @@ export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
 /// nothing behind the last. Its value stays unread.
 export positional fn variable_named(m: &Shell, front: [u8], nth: u32) -> [u8] {
   // A unit of UTF-16 takes three bytes at most, and Windows gives at most 256 of them here.
-  let there = unsafe { Os.variable_named(start = m.start, front = front, nth = nth, to = stack([u8; 768])) } else { return "" }
+  let there = unsafe { Os.variable_named(start = m.start, front = front, nth = nth, to = stack([u8; 768])) } else {
+    return ""
+  }
   return m.room.copy(there)
 }
 
@@ -975,7 +979,9 @@ export positional fn claim(m: &Shell, folder: [u8]) -> bool {
 }
 
 /// Takes the folder at [path] away if it is empty.
-export positional fn remove_folder(path: [u8]) { let _ = unsafe { Os.remove_dir(path = ended(path, stack([u8; 1024]))) } }
+export positional fn remove_folder(path: [u8]) {
+  let _ = unsafe { Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
+}
 
 // Where the names of a folder go.
 struct Names { shell: ptr folder: ptr to: ptr hides: bool }

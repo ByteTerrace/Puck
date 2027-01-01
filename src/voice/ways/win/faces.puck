@@ -5,7 +5,6 @@
 /// Words of every script come from Uniscribe, which joins, turns and stacks letters, and takes them from another
 /// typeface where the first one has none.
 ///
-/// The module is raw because it calls functions by their addresses and takes messages.
 module Faces
 import Devices
 import Durations
@@ -19,102 +18,104 @@ import Timers
 import Utf16
 import Utf8
 
-unsafe { foreign c {
-  fn p0() -> ptr
-  fn p1(a: ptr) -> ptr
-  fn u1(a: ptr) -> u32
-  fn i1(a: i32) -> i32
-  fn class(a: ptr) -> u16
-  fn create(
-    ex: u32,
-    class_name: ptr,
-    title: ptr,
-    style: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    parent: ptr,
-    menu: ptr,
-    instance: ptr,
-    data: ptr,
-  ) -> ptr
-  fn cursor(instance: ptr, name: ptr) -> ptr
-  fn show(window: ptr, how: i32) -> i32
-  fn place(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
-  fn rect(window: ptr, to: ptr) -> i32
-  fn peek(to: ptr, window: ptr, first: u32, last: u32, how: u32) -> i32
-  fn wait(count: u32, all: ptr, ms: u32, mask: u32, flags: u32) -> u32
-  fn otherwise(window: ptr, message: u32, wide: u64, long: u64) -> u64
-  fn dc(window: ptr) -> ptr
-  fn undc(window: ptr, dc_: ptr) -> i32
-  fn bits(
-    dc_: ptr,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    from_x: i32,
-    from_y: i32,
-    first: u32,
-    lines: u32,
-    pixels: ptr,
-    info: ptr,
-    use: u32,
-  ) -> i32
-  fn section(dc_: ptr, info: ptr, use: u32, to: ptr, none_: ptr, at_place: u32) -> ptr
-  fn select(dc_: ptr, object: ptr) -> ptr
-  fn color(dc_: ptr, value: u32) -> u32
-  fn font(
-    high: i32,
-    wide: i32,
-    turn: i32,
-    lean: i32,
-    weight: i32,
-    italic: u32,
-    under: u32,
-    strike: u32,
-    set: u32,
-    out: u32,
-    clip: u32,
-    quality: u32,
-    family: u32,
-    name: ptr,
-  ) -> ptr
-  fn analyse(
-    dc_: ptr,
-    text: ptr,
-    count: i32,
-    glyphs: i32,
-    set: i32,
-    flags: u32,
-    wide: i32,
-    control: ptr,
-    state: ptr,
-    steps: ptr,
-    tabs: ptr,
-    classes: ptr,
-    to: ptr,
-  ) -> i32
-  fn size_of_text(of: ptr) -> ptr
-  fn draw_text(of: ptr, x: i32, y: i32, options: u32, clip: ptr, first: i32, last: i32, gray: i32) -> i32
-  fn x_at(of: ptr, at_letter: i32, behind: i32, to: ptr) -> i32
-  fn at_x(of: ptr, x: i32, letter: ptr, behind: ptr) -> i32
-  fn pad(number: u32, to: ptr) -> u32
-  fn key_is(code: i32) -> u16
-  fn capture(window: ptr) -> ptr
-  fn uncapture() -> i32
-  fn open_shell(window: ptr, what: ptr, file: ptr, with: ptr, folder: ptr, how: i32) -> u64
-  fn clip_open(window: ptr) -> i32
-  fn clip_none() -> i32
-  fn clip_get(format: u32) -> ptr
-  fn clip_put(format: u32, data: ptr) -> ptr
-  fn memory(flags: u32, bytes: u64) -> ptr
-  fn context(window: ptr) -> ptr
-  fn uncontext(window: ptr, context_: ptr) -> i32
-  fn form(context_: ptr, to: ptr) -> i32
-  fn dwm(window: ptr, what: u32, value: ptr, bytes: u32) -> i32
-} }
+unsafe {
+  foreign c {
+    fn p0() -> ptr
+    fn p1(a: ptr) -> ptr
+    fn u1(a: ptr) -> u32
+    fn i1(a: i32) -> i32
+    fn class(a: ptr) -> u16
+    fn create(
+      ex: u32,
+      class_name: ptr,
+      title: ptr,
+      style: u32,
+      x: i32,
+      y: i32,
+      w: i32,
+      h: i32,
+      parent: ptr,
+      menu: ptr,
+      instance: ptr,
+      data: ptr,
+    ) -> ptr
+    fn cursor(instance: ptr, name: ptr) -> ptr
+    fn show(window: ptr, how: i32) -> i32
+    fn place(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
+    fn rect(window: ptr, to: ptr) -> i32
+    fn peek(to: ptr, window: ptr, first: u32, last: u32, how: u32) -> i32
+    fn wait(count: u32, all: ptr, ms: u32, mask: u32, flags: u32) -> u32
+    fn otherwise(window: ptr, message: u32, wide: u64, long: u64) -> u64
+    fn dc(window: ptr) -> ptr
+    fn undc(window: ptr, dc_: ptr) -> i32
+    fn bits(
+      dc_: ptr,
+      x: i32,
+      y: i32,
+      w: u32,
+      h: u32,
+      from_x: i32,
+      from_y: i32,
+      first: u32,
+      lines: u32,
+      pixels: ptr,
+      info: ptr,
+      use: u32,
+    ) -> i32
+    fn section(dc_: ptr, info: ptr, use: u32, to: ptr, none_: ptr, at_place: u32) -> ptr
+    fn select(dc_: ptr, object: ptr) -> ptr
+    fn color(dc_: ptr, value: u32) -> u32
+    fn font(
+      high: i32,
+      wide: i32,
+      turn: i32,
+      lean: i32,
+      weight: i32,
+      italic: u32,
+      under: u32,
+      strike: u32,
+      set: u32,
+      out: u32,
+      clip: u32,
+      quality: u32,
+      family: u32,
+      name: ptr,
+    ) -> ptr
+    fn analyse(
+      dc_: ptr,
+      text: ptr,
+      count: i32,
+      glyphs: i32,
+      set: i32,
+      flags: u32,
+      wide: i32,
+      control: ptr,
+      state: ptr,
+      steps: ptr,
+      tabs: ptr,
+      classes: ptr,
+      to: ptr,
+    ) -> i32
+    fn size_of_text(of: ptr) -> ptr
+    fn draw_text(of: ptr, x: i32, y: i32, options: u32, clip: ptr, first: i32, last: i32, gray: i32) -> i32
+    fn x_at(of: ptr, at_letter: i32, behind: i32, to: ptr) -> i32
+    fn at_x(of: ptr, x: i32, letter: ptr, behind: ptr) -> i32
+    fn pad(number: u32, to: ptr) -> u32
+    fn key_is(code: i32) -> u16
+    fn capture(window: ptr) -> ptr
+    fn uncapture() -> i32
+    fn open_shell(window: ptr, what: ptr, file: ptr, with: ptr, folder: ptr, how: i32) -> u64
+    fn clip_open(window: ptr) -> i32
+    fn clip_none() -> i32
+    fn clip_get(format: u32) -> ptr
+    fn clip_put(format: u32, data: ptr) -> ptr
+    fn memory(flags: u32, bytes: u64) -> ptr
+    fn context(window: ptr) -> ptr
+    fn uncontext(window: ptr, context_: ptr) -> i32
+    fn form(context_: ptr, to: ptr) -> i32
+    fn dwm(window: ptr, what: u32, value: ptr, bytes: u32) -> i32
+  }
+}
 
 positional unsafe fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
 positional unsafe fn gdi(name: ptr) -> ptr { return Os.symbol(library = "gdi32.dll", name = name) }
@@ -205,16 +206,18 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   let instance = unsafe { GetModuleHandleW(name = null) }
   let name = stack([u16; 32])
   let _ = wide_text("PuckVoice\0", &name)
-  let c = unsafe { stack(Class(
-    style = 0x23,
-    procedure = address(hear),
-    instance = instance,
-    icon = null,
-    cursor = cursor(at = user("LoadCursorW"), instance = null, name = ptr(32512u64)),
-    background = null,
-    menu = null,
-    name = address(name),
-  )) }
+  let c = unsafe {
+    stack(Class(
+      style = 0x23,
+      procedure = address(hear),
+      instance = instance,
+      icon = null,
+      cursor = cursor(at = user("LoadCursorW"), instance = null, name = ptr(32512u64)),
+      background = null,
+      menu = null,
+      name = address(name),
+    ))
+  }
   if unsafe { class(at = user("RegisterClassW"), a = address(c)) == 0 } { return false }
   let text = stack([u16; 200])
   let _ = wide_text(title, &text[0..199])
@@ -222,21 +225,23 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   unsafe { f.scale = clamp(u32(max(i32_of(gdi("GetDeviceCaps"), screen, 88), 0)), 72, 960) }
   let _ = unsafe { undc(at = user("ReleaseDC"), window = null, dc_ = screen) }
   // A window with a frame that can be sized. CW_USEDEFAULT lets the system find a place.
-  unsafe { f.window = create(
-    at = user("CreateWindowExW"),
-    ex = 0,
-    class_name = address(name),
-    title = address(text),
-    style = 0x2CF0000,
-    x = -2147483648,
-    y = 0,
-    w = scaled(f, wide),
-    h = scaled(f, high),
-    parent = null,
-    menu = null,
-    instance = instance,
-    data = null,
-  ) }
+  unsafe {
+    f.window = create(
+      at = user("CreateWindowExW"),
+      ex = 0,
+      class_name = address(name),
+      title = address(text),
+      style = 0x2CF0000,
+      x = -2147483648,
+      y = 0,
+      w = scaled(f, wide),
+      h = scaled(f, high),
+      parent = null,
+      menu = null,
+      instance = instance,
+      data = null,
+    )
+  }
   if unsafe { f.window == null } { return false }
   let inner = stack([i32; 4])
   if unsafe { rect(at = user("GetClientRect"), window = f.window, to = address(inner)) != 0 } {
@@ -247,7 +252,9 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   // The bar at the top goes dark with the rest.
   let yes = stack([1u32, 0])
   let sets = unsafe { Os.symbol(library = "dwmapi.dll", name = "DwmSetWindowAttribute") }
-  if unsafe { sets != null } { let _ = unsafe { dwm(at = sets, window = f.window, what = 20, value = address(yes), bytes = 4) } }
+  if unsafe { sets != null } {
+    let _ = unsafe { dwm(at = sets, window = f.window, what = 20, value = address(yes), bytes = 4) }
+  }
   return open_paper(&f)
 }
 
@@ -260,15 +267,17 @@ positional fn open_paper(f: &Face) -> bool {
   unsafe { f.paper = p1(at = compatible, a = null) }
   let info = stack(Info(wide = paper_wide, high = -paper_high))
   let pixels = stack([u64; 1])
-  let bitmap = unsafe { section(
-    at = gdi("CreateDIBSection"),
-    dc_ = f.paper,
-    info = address(info),
-    use = 0,
-    to = address(pixels),
-    none_ = null,
-    at_place = 0,
-  ) }
+  let bitmap = unsafe {
+    section(
+      at = gdi("CreateDIBSection"),
+      dc_ = f.paper,
+      info = address(info),
+      use = 0,
+      to = address(pixels),
+      none_ = null,
+      at_place = 0,
+    )
+  }
   if unsafe { bitmap == null } { return false }
   let _ = unsafe { select(at = gdi("SelectObject"), dc_ = f.paper, object = bitmap) }
   let _ = unsafe { color(at = gdi("SetTextColor"), dc_ = f.paper, value = 0xFFFFFF) }
@@ -306,7 +315,9 @@ export positional fn pump(f: &Face, ring: &Devices.Ring, until: Timers.Reading) 
     // A pad wakes nobody, so with one it is looked at 250 times a second.
     let longest: u64 = if any(for k in 0..4 { f.pads[k].is_there }) then 4 else 1000
     let ms = u32(min(until.since(now).whole_milliseconds(), longest))
-    let _ = unsafe { wait(at = user("MsgWaitForMultipleObjectsEx"), count = 0, all = null, ms = ms, mask = 0x4FF, flags = 4) }
+    let _ = unsafe {
+      wait(at = user("MsgWaitForMultipleObjectsEx"), count = 0, all = null, ms = ms, mask = 0x4FF, flags = 4)
+    }
   }
   let m = stack(Posted)
   let peeks = unsafe { user("PeekMessageW") }
@@ -329,17 +340,19 @@ positional fn tell(f: &Face, kind: Devices.Kind, code: u16, value: i32) {
 
 // A module that imports from a library by its name can be called by Windows as well.
 unsafe { foreign win64 "kernel32.dll" { fn GetModuleHandleW(name: ptr) -> ptr } }
-unsafe { foreign win64 {
-  fn hear(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
-    let at_face = load(ptr, address(current))
-    if at_face != null {
-      let f = &Face(at_face)
-      if window == f.window and f.window != null { if let done = heard(&f, message, wide, long) { return done } }
-      if window == f.strip and f.strip != null { if let done = heard_strip(&f, message, wide, long) { return done } }
+unsafe {
+  foreign win64 {
+    fn hear(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
+      let at_face = load(ptr, address(current))
+      if at_face != null {
+        let f = &Face(at_face)
+        if window == f.window and f.window != null { if let done = heard(&f, message, wide, long) { return done } }
+        if window == f.strip and f.strip != null { if let done = heard_strip(&f, message, wide, long) { return done } }
+      }
+      return otherwise(at = user("DefWindowProcW"), window = window, message = message, wide = wide, long = long)
     }
-    return otherwise(at = user("DefWindowProcW"), window = window, message = message, wide = wide, long = long)
   }
-} }
+}
 
 positional fn heard_strip(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
   match message {
@@ -405,16 +418,18 @@ positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
       let r = unsafe { ptr(long) }
       let x = unsafe { load(i32, r) }
       let y = unsafe { load(i32, r + 4) }
-      let _ = unsafe { place(
-        at = user("SetWindowPos"),
-        window = f.window,
-        after = null,
-        x = x,
-        y = y,
-        w = wrap(load(i32, r + 8) - x),
-        h = wrap(load(i32, r + 12) - y),
-        flags = 0x14,
-      ) }
+      let _ = unsafe {
+        place(
+          at = user("SetWindowPos"),
+          window = f.window,
+          after = null,
+          x = x,
+          y = y,
+          w = wrap(load(i32, r + 8) - x),
+          h = wrap(load(i32, r + 12) - y),
+          flags = 0x14,
+        )
+      }
       return 0
     }
     0x100, 0x104 {
@@ -450,13 +465,15 @@ positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
   return none
 }
 
-unsafe { foreign c {
-  fn timer(window: ptr, id: u64, ms: u32, call: ptr) -> u64
-  fn again_with(given: ptr) -> u32
-  fn on_screen(window: ptr, how: u32) -> ptr
-  fn screen_info(screen: ptr, to: ptr) -> i32
-  fn put_long(window: ptr, which: i32, value: u64) -> u64
-} }
+unsafe {
+  foreign c {
+    fn timer(window: ptr, id: u64, ms: u32, call: ptr) -> u64
+    fn again_with(given: ptr) -> u32
+    fn on_screen(window: ptr, how: u32) -> ptr
+    fn screen_info(screen: ptr, to: ptr) -> i32
+    fn put_long(window: ptr, which: i32, value: u64) -> u64
+  }
+}
 positional fn go_on(f: &Face) {
   if unsafe { f.is_held and f.again != null } { let _ = unsafe { again_with(at = f.again, given = f.given) } }
 }
@@ -478,17 +495,21 @@ export positional fn fill_screen(f: &Face, on: bool) {
     for i in 0..4 { r[i] = info[1 + i] }
   }
   let hidden: u64 = if f.shown then 0x10000000 else 0
-  let _ = unsafe { put_long(at = sets, window = f.window, which = -16, value = (if on then 0x80000000 else 0x2CF0000) | hidden) }
-  let _ = unsafe { place(
-    at = puts,
-    window = f.window,
-    after = null,
-    x = r[0],
-    y = r[1],
-    w = clamp(sat(r[2] - r[0]), 100, 32000),
-    h = clamp(sat(r[3] - r[1]), 100, 32000),
-    flags = 0x34,
-  ) }
+  let _ = unsafe {
+    put_long(at = sets, window = f.window, which = -16, value = (if on then 0x80000000 else 0x2CF0000) | hidden)
+  }
+  let _ = unsafe {
+    place(
+      at = puts,
+      window = f.window,
+      after = null,
+      x = r[0],
+      y = r[1],
+      w = clamp(sat(r[2] - r[0]), 100, 32000),
+      h = clamp(sat(r[3] - r[1]), 100, 32000),
+      flags = 0x34,
+    )
+  }
 }
 
 positional fn button(f: &Face, n: u32, down: bool) {
@@ -666,36 +687,42 @@ export positional fn present_strip(f: &Face, pixels: [u32], step: i32, x: i32, y
     let name = stack([u16; 32])
     let _ = wide_text("PuckVoice\0", &name)
     // WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE and WS_EX_LAYERED, as a WS_POPUP.
-    unsafe { f.strip = create(
-      at = user("CreateWindowExW"),
-      ex = 0x8080088,
-      class_name = address(name),
-      title = null,
-      style = 0x80000000,
+    unsafe {
+      f.strip = create(
+        at = user("CreateWindowExW"),
+        ex = 0x8080088,
+        class_name = address(name),
+        title = null,
+        style = 0x80000000,
+        x = x,
+        y = y,
+        w = w,
+        h = h,
+        parent = null,
+        menu = null,
+        instance = null,
+        data = null,
+      )
+    }
+    if unsafe { f.strip == null } { return }
+    let sets = unsafe { user("SetLayeredWindowAttributes") }
+    if unsafe { sets != null } {
+      let _ = unsafe { layered(at = sets, window = f.strip, key_ = 0, cover = 235, flags = 2) }
+    }
+  }
+  // SWP_NOACTIVATE and SWP_SHOWWINDOW, above all that is not above all.
+  let _ = unsafe {
+    place(
+      at = user("SetWindowPos"),
+      window = f.strip,
+      after = ptr(greatest(u64)),
       x = x,
       y = y,
       w = w,
       h = h,
-      parent = null,
-      menu = null,
-      instance = null,
-      data = null,
-    ) }
-    if unsafe { f.strip == null } { return }
-    let sets = unsafe { user("SetLayeredWindowAttributes") }
-    if unsafe { sets != null } { let _ = unsafe { layered(at = sets, window = f.strip, key_ = 0, cover = 235, flags = 2) } }
+      flags = 0x50,
+    )
   }
-  // SWP_NOACTIVATE and SWP_SHOWWINDOW, above all that is not above all.
-  let _ = unsafe { place(
-    at = user("SetWindowPos"),
-    window = f.strip,
-    after = ptr(greatest(u64)),
-    x = x,
-    y = y,
-    w = w,
-    h = h,
-    flags = 0x50,
-  ) }
   unsafe { blit(f.strip, pixels, step, 0, 0, w, h) }
   f.strip_painted = true
 }
@@ -752,22 +779,24 @@ positional fn laid(f: &Face, text: [u8], size: u32, bold: bool, does: fn(of: ptr
   let _ = unsafe { select(at = gdi("SelectObject"), dc_ = f.paper, object = font_of(&f, size, bold)) }
   let own = stack([u64; 1])
   // SSA_GLYPHS, SSA_FALLBACK and SSA_LINK.
-  let status = unsafe { analyse(
-    at = usp("ScriptStringAnalyse"),
-    dc_ = f.paper,
-    text = address(letters),
-    count = i32(count),
-    glyphs = i32(count * 3 / 2 + 16),
-    set = -1,
-    flags = 0x10A0,
-    wide = 0,
-    control = null,
-    state = null,
-    steps = null,
-    tabs = null,
-    classes = null,
-    to = address(own),
-  ) }
+  let status = unsafe {
+    analyse(
+      at = usp("ScriptStringAnalyse"),
+      dc_ = f.paper,
+      text = address(letters),
+      count = i32(count),
+      glyphs = i32(count * 3 / 2 + 16),
+      set = -1,
+      flags = 0x10A0,
+      wide = 0,
+      control = null,
+      state = null,
+      steps = null,
+      tabs = null,
+      classes = null,
+      to = address(own),
+    )
+  }
   if status < 0 or own[0] == 0 { return }
   unsafe { does(of = ptr(own[0]), letters = count) }
   let _ = unsafe { u1(at = usp("ScriptStringFree"), a = address(own)) }
@@ -794,17 +823,19 @@ export positional fn draw(f: &Face, text: [u8], size: u32, bold: bool, to: &[u8]
   for y in 0..h { for x in 0..w { pixels[y * u32(paper_wide) + x] = 0 else { return false } } }
   let is_done = stack([bool; 1])
   laid(&f, text, size, bold, (of, letters) {
-    unsafe { is_done[0] = draw_text(
-      at = usp("ScriptStringOut"),
-      of = of,
-      x = 0,
-      y = 0,
-      options = 0,
-      clip = null,
-      first = 0,
-      last = 0,
-      gray = 0,
-    ) >= 0 }
+    unsafe {
+      is_done[0] = draw_text(
+        at = usp("ScriptStringOut"),
+        of = of,
+        x = 0,
+        y = 0,
+        options = 0,
+        clip = null,
+        first = 0,
+        last = 0,
+        gray = 0,
+      ) >= 0
+    }
   })
   let _ = unsafe { p0(at = gdi("GdiFlush")) }
   for y in 0..h {
@@ -823,13 +854,15 @@ export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: 
     // Behind the last letter its far side counts.
     let is_end = before >= letters
     let n: u32 in 0..=8192 = if is_end then letters - 1 else before
-    let _ = unsafe { x_at(
-      at = usp("ScriptStringCPtoX"),
-      of = of,
-      at_letter = i32(n),
-      behind = if is_end then 1 else 0,
-      to = address(to),
-    ) }
+    let _ = unsafe {
+      x_at(
+        at = usp("ScriptStringCPtoX"),
+        of = of,
+        at_letter = i32(n),
+        behind = if is_end then 1 else 0,
+        to = address(to),
+      )
+    }
   })
   return to[0]
 }
@@ -838,7 +871,9 @@ export positional fn caret(f: &Face, text: [u8], at_byte: u64, size: u32, bold: 
 export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool) -> u64 {
   let to = stack([i32; 2])
   laid(&f, text, size, bold, (of, letters) {
-    let _ = unsafe { at_x(at = usp("ScriptStringXtoCP"), of = of, x = x, letter = address(to), behind = address(to) + 4) }
+    let _ = unsafe {
+      at_x(at = usp("ScriptStringXtoCP"), of = of, x = x, letter = address(to), behind = address(to) + 4)
+    }
   })
   var units = i64(to[0]) + to[1]
   var at: u64 = 0
@@ -860,16 +895,12 @@ export positional fn put_caret(f: &Face, x: i32, y: i32) {
   to[0] = 2
   to[1] = x
   to[2] = y
-  let _ = unsafe { form(
-    at = Os.symbol(library = "imm32.dll", name = "ImmSetCompositionWindow"),
-    context_ = own,
-    to = address(to),
-  ) }
-  let _ = unsafe { uncontext(
-    at = Os.symbol(library = "imm32.dll", name = "ImmReleaseContext"),
-    window = f.window,
-    context_ = own,
-  ) }
+  let _ = unsafe {
+    form(at = Os.symbol(library = "imm32.dll", name = "ImmSetCompositionWindow"), context_ = own, to = address(to))
+  }
+  let _ = unsafe {
+    uncontext(at = Os.symbol(library = "imm32.dll", name = "ImmReleaseContext"), window = f.window, context_ = own)
+  }
 }
 
 /// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
@@ -879,15 +910,9 @@ export positional fn open_link(url: [u8]) -> bool {
   let text = stack([u16; 1024])
   let _ = wide_text(url, &text[0..1023])
   let opens = unsafe { Os.symbol(library = "shell32.dll", name = "ShellExecuteW") }
-  return unsafe { open_shell(
-    at = opens,
-    window = null,
-    what = null,
-    file = address(text),
-    with = null,
-    folder = null,
-    how = 1,
-  ) > 32 }
+  return unsafe {
+    open_shell(at = opens, window = null, what = null, file = address(text), with = null, folder = null, how = 1) > 32
+  }
 }
 
 /// Puts [text] where another program can paste it from.
@@ -931,22 +956,24 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
 
 // ---- Files
 
-unsafe { foreign c {
-  fn drops(window: ptr, yes: i32)
-  fn dropped(of: ptr, nth: u32, to: ptr, room: u32) -> u32
-  fn ask_file(of: ptr) -> i32
-  fn variable(name: ptr, to: ptr, room: u32) -> u32
-  fn temp(room: u32, to: ptr) -> u32
-  fn gdip_begin(to: ptr, how: ptr, out: ptr) -> i32
-  fn gdip_file(path: ptr, to: ptr) -> i32
-  fn gdip_dib(info: ptr, bits: ptr, to: ptr) -> i32
-  fn gdip_size(image: ptr, to: ptr) -> i32
-  fn gdip_sheet(w: i32, h: i32, step: i32, format: i32, pixels: ptr, to: ptr) -> i32
-  fn gdip_on(image: ptr, to: ptr) -> i32
-  fn gdip_how(on: ptr, how: i32) -> i32
-  fn gdip_draw(on: ptr, image: ptr, x: i32, y: i32, w: i32, h: i32) -> i32
-  fn gdip_save(image: ptr, path: ptr, how: ptr, more: ptr) -> i32
-} }
+unsafe {
+  foreign c {
+    fn drops(window: ptr, yes: i32)
+    fn dropped(of: ptr, nth: u32, to: ptr, room: u32) -> u32
+    fn ask_file(of: ptr) -> i32
+    fn variable(name: ptr, to: ptr, room: u32) -> u32
+    fn temp(room: u32, to: ptr) -> u32
+    fn gdip_begin(to: ptr, how: ptr, out: ptr) -> i32
+    fn gdip_file(path: ptr, to: ptr) -> i32
+    fn gdip_dib(info: ptr, bits: ptr, to: ptr) -> i32
+    fn gdip_size(image: ptr, to: ptr) -> i32
+    fn gdip_sheet(w: i32, h: i32, step: i32, format: i32, pixels: ptr, to: ptr) -> i32
+    fn gdip_on(image: ptr, to: ptr) -> i32
+    fn gdip_how(on: ptr, how: i32) -> i32
+    fn gdip_draw(on: ptr, image: ptr, x: i32, y: i32, w: i32, h: i32) -> i32
+    fn gdip_save(image: ptr, path: ptr, how: ptr, more: ptr) -> i32
+  }
+}
 positional unsafe fn gdip(name: ptr) -> ptr { return Os.symbol(library = "gdiplus.dll", name = name) }
 
 positional fn add_path(f: &Face, units: [u16]) {
@@ -1069,7 +1096,9 @@ positional fn begin_pictures() -> bool {
   if unsafe { load(u64, address(pictures)) != 0 } { return true }
   let how = stack([1u64, 0, 0])
   let starts = unsafe { gdip("GdiplusStartup") }
-  return unsafe { starts != null and gdip_begin(at = starts, to = address(pictures), how = address(how), out = null) == 0 }
+  return unsafe {
+    starts != null and gdip_begin(at = starts, to = address(pictures), how = address(how), out = null) == 0
+  }
 }
 
 /// Reads the picture at [path], which the user chose, in a small size into [to]. An empty size says that it is none.
@@ -1088,27 +1117,33 @@ export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size 
   for i in 0..Previews.pixels_most { to[i] = 0 }
   // PixelFormat32bppARGB, right in the memory that is given.
   var is_drawn = false
-  if unsafe { size.wide > 0
-      and gdip_sheet(
-        at = gdip("GdipCreateBitmapFromScan0"),
-        w = i32(size.wide),
-        h = i32(size.high),
-        step = i32(size.wide * 4),
-        format = 0x26200A,
-        pixels = address(to),
-        to = address(image) + 8,
-      ) == 0 } {
-    if unsafe { gdip_on(at = gdip("GdipGetImageGraphicsContext"), image = ptr(image[1]), to = address(image) + 16) == 0 } {
+  if unsafe {
+    size.wide > 0
+        and gdip_sheet(
+          at = gdip("GdipCreateBitmapFromScan0"),
+          w = i32(size.wide),
+          h = i32(size.high),
+          step = i32(size.wide * 4),
+          format = 0x26200A,
+          pixels = address(to),
+          to = address(image) + 8,
+        ) == 0
+  } {
+    if unsafe {
+      gdip_on(at = gdip("GdipGetImageGraphicsContext"), image = ptr(image[1]), to = address(image) + 16) == 0
+    } {
       let _ = unsafe { gdip_how(at = gdip("GdipSetInterpolationMode"), on = ptr(image[2]), how = 7) }
-      unsafe { is_drawn = gdip_draw(
-        at = gdip("GdipDrawImageRectI"),
-        on = ptr(image[2]),
-        image = ptr(image[0]),
-        x = 0,
-        y = 0,
-        w = i32(size.wide),
-        h = i32(size.high),
-      ) == 0 }
+      unsafe {
+        is_drawn = gdip_draw(
+          at = gdip("GdipDrawImageRectI"),
+          on = ptr(image[2]),
+          image = ptr(image[0]),
+          x = 0,
+          y = 0,
+          w = i32(size.wide),
+          h = i32(size.high),
+        ) == 0
+      }
       let _ = unsafe { u1(at = gdip("GdipDeleteGraphics"), a = ptr(image[2])) }
     }
     let _ = unsafe { u1(at = gdip("GdipDisposeImage"), a = ptr(image[1])) }
@@ -1123,10 +1158,9 @@ export positional fn downloads(to: &[u8]) -> [u8] {
   let units = stack([u16; 600])
   let name = stack([u16; 16])
   let _ = wide_text("USERPROFILE\0", &name)
-  let count = unsafe { min(
-    variable(at = kernel("GetEnvironmentVariableW"), name = address(name), to = address(units), room = 512),
-    511,
-  ) }
+  let count = unsafe {
+    min(variable(at = kernel("GetEnvironmentVariableW"), name = address(name), to = address(units), room = 512), 511)
+  }
   let more = stack([u16; 16])
   let long = wide_text("\\Downloads\\", &more)
   for i in 0..min(long, 16) { units[count + i] = more[i] }
@@ -1161,15 +1195,17 @@ export positional fn show_file(path: [u8]) {
   let _ = wide_text(line[0..length(front) + length(path) + 1], &text[0..1199])
   let program = stack([u16; 32])
   let _ = wide_text("explorer.exe\0", &program)
-  let _ = unsafe { open_shell(
-    at = Os.symbol(library = "shell32.dll", name = "ShellExecuteW"),
-    window = null,
-    what = null,
-    file = address(program),
-    with = address(text),
-    folder = null,
-    how = 1,
-  ) }
+  let _ = unsafe {
+    open_shell(
+      at = Os.symbol(library = "shell32.dll", name = "ShellExecuteW"),
+      window = null,
+      what = null,
+      file = address(program),
+      with = address(text),
+      folder = null,
+      how = 1,
+    )
+  }
 }
 
 /// Has the program start with the system, or not any more. [line] is what starts it.
@@ -1183,27 +1219,33 @@ export positional fn start_with_system(line: [u8], on: bool) -> bool {
   let _ = wide_text("PuckVoice\0", &name)
   // HKEY_CURRENT_USER.
   if on {
-    return unsafe { set_value(
-      at = Os.symbol(library = library, name = "RegSetKeyValueW"),
+    return unsafe {
+      set_value(
+        at = Os.symbol(library = library, name = "RegSetKeyValueW"),
+        key_ = ptr(0xFFFFFFFF80000001u64),
+        path = address(path),
+        name = address(name),
+        sort = 1,
+        data = address(text),
+        bytes = count * 2 + 2,
+      ) == 0
+    }
+  }
+  return unsafe {
+    drop_value(
+      at = Os.symbol(library = library, name = "RegDeleteKeyValueW"),
       key_ = ptr(0xFFFFFFFF80000001u64),
       path = address(path),
       name = address(name),
-      sort = 1,
-      data = address(text),
-      bytes = count * 2 + 2,
-    ) == 0 }
+    ) == 0
   }
-  return unsafe { drop_value(
-    at = Os.symbol(library = library, name = "RegDeleteKeyValueW"),
-    key_ = ptr(0xFFFFFFFF80000001u64),
-    path = address(path),
-    name = address(name),
-  ) == 0 }
 }
-unsafe { foreign c {
-  fn set_value(key_: ptr, path: ptr, name: ptr, sort: u32, data: ptr, bytes: u32) -> i32
-  fn drop_value(key_: ptr, path: ptr, name: ptr) -> i32
-} }
+unsafe {
+  foreign c {
+    fn set_value(key_: ptr, path: ptr, name: ptr, sort: u32, data: ptr, bytes: u32) -> i32
+    fn drop_value(key_: ptr, path: ptr, name: ptr) -> i32
+  }
+}
 
 /// The hour and minute of a moment where this machine is, and how many days ago it was.
 export struct Day { hour: u32 = 0 minute: u32 = 0 days: u32 = 0 }

@@ -181,10 +181,12 @@ const code: [u32] = [
   0xD69F03E0                   // `eret`
 ]
 
-unsafe { foreign puck {
-  fn change(saved: ptr, table: ptr)
-  fn sync(first: ptr, past: ptr)
-} }
+unsafe {
+  foreign puck {
+    fn change(saved: ptr, table: ptr)
+    fn sync(first: ptr, past: ptr)
+  }
+}
 
 export positional unsafe fn publish(routine: ptr, first: ptr, bytes: u64) {
   sync(at = routine, first = first, past = first + bytes)

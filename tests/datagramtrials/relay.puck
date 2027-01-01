@@ -116,7 +116,9 @@ positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64)
     for k in 0..7 { reply[6 + k] = frame[2 + k] }
     if not c.send(reply) { return none }
     let is_there = Os.poll(s = peer, sends = false, milliseconds = 1000) else false
-    if unsafe { not is_there or Os.receive_datagram(s = peer, from = from, to = back) != 1 or back[0] != i } { return none }
+    if unsafe { not is_there or Os.receive_datagram(s = peer, from = from, to = back) != 1 or back[0] != i } {
+      return none
+    }
   }
   c.close()
   return quick

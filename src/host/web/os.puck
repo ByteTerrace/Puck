@@ -6,7 +6,7 @@
 ///
 /// The threads of a program take turns on the one thread of the page: one goes on until it waits, and then the page
 /// runs another one whose wait is over, or draws. Only [helper] starts one that works beside the others, if the page
-/// can. The module is raw since the page takes addresses.
+/// can.
 module Os
 import Bytes
 import Cpu
@@ -16,58 +16,60 @@ import Pages
 import Startup
 import Timers
 
-unsafe { foreign sysv "page" {
-  fn say(kind: u32, text: ptr, count: u64)
-  fn file_open(path: ptr, how: u32) -> u32
-  fn file_size_of(file: u32) -> i64
-  fn file_read(file: u32, to: ptr, count: u64) -> i64
-  fn file_write(file: u32, from: ptr, count: u64) -> i64
-  fn file_seek(file: u32, at: u64)
-  fn file_close(file: u32)
-  // Opens the file as [file_open] does with 3, and holds it alone or together with others who share it, until it is
-  // closed. Returns 0 if somebody holds it otherwise.
-  fn file_lock(path: ptr, shares: u32) -> u32
-  fn file_move(from: ptr, to: ptr) -> u32
-  fn file_remove(path: ptr) -> u32
-  fn folder_make(path: ptr) -> u32
-  fn folder_is(path: ptr) -> u32
-  // Takes an empty folder away. Returns 0, or the number of Linux for why not.
-  fn folder_remove(path: ptr) -> u32
-  // Another number once a file has other bytes, or a folder other names, and 0 where there is neither.
-  fn stamp_of(path: ptr) -> u64
-  fn entry_name(path: ptr, folders: u32, nth: u32, to: ptr, room: u64) -> i64
-  fn argument_of(nth: u32, to: ptr, room: u64) -> i64
-  fn variable_of(name: ptr, to: ptr, room: u64) -> i64
-  fn now_of_page() -> u64 as "now"
-  fn seconds_of_page() -> u64 as "seconds"
-  fn chance(to: ptr, count: u64)
-  // Waits until somebody wakes [at] or the time (ns) is over, which the greatest number is not. Returns 0 if woken.
-  fn wait(at: ptr, expected: u32, time: u64) -> u32
-  fn wake_up(at: ptr, count: u32)
-  fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32
-  fn begin_helper(start: ptr, given: ptr, stack: ptr) -> u32
-  // The number of the thread that has this address in its stack.
-  fn thread_with(at: ptr) -> u64
-  fn count_cores() -> u32
-  // 2 where the browser has all that the upper form of the code asks for (`spec/web.md` §4), else 1.
-  fn level() -> u32
-  // Places the code that other threads have placed since this one last asked.
-  fn take_code()
-  fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
-  fn end_attempt(call: ptr)
-  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so
-  // on, to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
-  fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
-  fn drop_trial(module: u64)
-  // Calls `target(context)` of such a module with its stack in memory ending at [end]. Returns 0 if it returned, with
-  // what it returned at [came], and else what ended it: the number of a `Faults.Cause`, with the address of its words
-  // behind that at [came], or [too_deep].
-  fn try_trial(target: ptr, context: ptr, end: ptr, came: ptr) -> u32
-  // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
-  fn run_program_at(path: ptr, arguments: ptr, count: u64, started: ptr) -> i64
-  fn hear_end(quit: ptr)
-  fn end_of(process: u32, hard: u32) -> u32
-} }
+unsafe {
+  foreign sysv "page" {
+    fn say(kind: u32, text: ptr, count: u64)
+    fn file_open(path: ptr, how: u32) -> u32
+    fn file_size_of(file: u32) -> i64
+    fn file_read(file: u32, to: ptr, count: u64) -> i64
+    fn file_write(file: u32, from: ptr, count: u64) -> i64
+    fn file_seek(file: u32, at: u64)
+    fn file_close(file: u32)
+    // Opens the file as [file_open] does with 3, and holds it alone or together with others who share it, until it is
+    // closed. Returns 0 if somebody holds it otherwise.
+    fn file_lock(path: ptr, shares: u32) -> u32
+    fn file_move(from: ptr, to: ptr) -> u32
+    fn file_remove(path: ptr) -> u32
+    fn folder_make(path: ptr) -> u32
+    fn folder_is(path: ptr) -> u32
+    // Takes an empty folder away. Returns 0, or the number of Linux for why not.
+    fn folder_remove(path: ptr) -> u32
+    // Another number once a file has other bytes, or a folder other names, and 0 where there is neither.
+    fn stamp_of(path: ptr) -> u64
+    fn entry_name(path: ptr, folders: u32, nth: u32, to: ptr, room: u64) -> i64
+    fn argument_of(nth: u32, to: ptr, room: u64) -> i64
+    fn variable_of(name: ptr, to: ptr, room: u64) -> i64
+    fn now_of_page() -> u64 as "now"
+    fn seconds_of_page() -> u64 as "seconds"
+    fn chance(to: ptr, count: u64)
+    // Waits until somebody wakes [at] or the time (ns) is over, which the greatest number is not. Returns 0 if woken.
+    fn wait(at: ptr, expected: u32, time: u64) -> u32
+    fn wake_up(at: ptr, count: u32)
+    fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32
+    fn begin_helper(start: ptr, given: ptr, stack: ptr) -> u32
+    // The number of the thread that has this address in its stack.
+    fn thread_with(at: ptr) -> u64
+    fn count_cores() -> u32
+    // 2 where the browser has all that the upper form of the code asks for (`spec/web.md` §4), else 1.
+    fn level() -> u32
+    // Places the code that other threads have placed since this one last asked.
+    fn take_code()
+    fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
+    fn end_attempt(call: ptr)
+    // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so
+    // on, to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
+    fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
+    fn drop_trial(module: u64)
+    // Calls `target(context)` of such a module with its stack in memory ending at [end]. Returns 0 if it returned, with
+    // what it returned at [came], and else what ended it: the number of a `Faults.Cause`, with the address of its words
+    // behind that at [came], or [too_deep].
+    fn try_trial(target: ptr, context: ptr, end: ptr, came: ptr) -> u32
+    // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
+    fn run_program_at(path: ptr, arguments: ptr, count: u64, started: ptr) -> i64
+    fn hear_end(quit: ptr)
+    fn end_of(process: u32, hard: u32) -> u32
+  }
+}
 
 /// The number of this system in plans.
 export const platform: u32 = 3
@@ -288,7 +290,9 @@ positional unsafe fn each_entry(path: ptr, folders: bool, given: ptr, visit: ptr
 export unsafe fn each_file(path: ptr, given: ptr, visit: ptr) -> bool { return each_entry(path, false, given, visit) }
 
 /// Calls [visit] with [given] and the name of each folder in [path].
-export unsafe fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool { return each_entry(path, true, given, visit) }
+export unsafe fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path, true, given, visit)
+}
 
 /// A page has no folder that leads to another one.
 export unsafe fn each_link(path: ptr, given: ptr, visit: ptr) -> bool { return true }

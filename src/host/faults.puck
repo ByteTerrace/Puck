@@ -1,8 +1,7 @@
 /// Runs mapped code in protected calls: a fault in such a call ends the call and not the process. A fault is a loop
 /// that reached its iteration limit or another fault of the program (`spec/pir.md` §3), or an exception of the
 /// processor. Another thread can end the call of a range too, once an earlier iteration has left the loop. The OS
-/// modules call [raised] and [ended] from their handlers. This module is `raw` because it holds machine code and the
-/// addresses of stacks.
+/// modules call [raised] and [ended] from their handlers.
 module Faults
 import Bytes
 import StopWords
@@ -141,11 +140,13 @@ export const code_room: u64 = page
 struct State { run: ptr tick: ptr leave: ptr calls: ptr event: ptr moves: ptr steps: ptr outer: ptr }
 unsafe { cell state }
 
-unsafe { foreign puck {
-  fn protect(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
-  fn protect_tick(call: ptr, target: ptr, context: ptr)
-  fn leave(call: ptr)
-} }
+unsafe {
+  foreign puck {
+    fn protect(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
+    fn protect_tick(call: ptr, target: ptr, context: ptr)
+    fn leave(call: ptr)
+  }
+}
 
 /// Copies the machine code into the first page of [memory], which has [room] zeroed bytes.
 export unsafe fn begin(memory: ptr) {
@@ -414,7 +415,15 @@ const scribble: u8 = 0xCC
 ///
 /// The system keeps the general registers as words from [registers] on, and the sixteen bytes at [order] say which word
 /// each has, by its number in machine code. A call that is written down gets them ([record]).
-export unsafe fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64, registers: ptr, order: ptr) -> bool {
+export unsafe fn stepped(
+  thread: u64,
+  stack: ptr,
+  next: ptr,
+  flags: ptr,
+  free: u64,
+  registers: ptr,
+  order: ptr,
+) -> bool {
   let at = running(thread = thread, from = 0, to = ranges)
   if at == null { return false }
   let call = &Call(at)

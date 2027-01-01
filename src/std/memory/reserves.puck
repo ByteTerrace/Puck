@@ -83,14 +83,16 @@ export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_b
     of.small.close()
     return false
   }
-  unsafe { of.source = Memory.Source(
-    take = address(take),
-    resize = address(resize),
-    of = address(of),
-    secret = by.secret,
-    keeps = true,
-    stays_from = large,
-  ) }
+  unsafe {
+    of.source = Memory.Source(
+      take = address(take),
+      resize = address(resize),
+      of = address(of),
+      secret = by.secret,
+      keeps = true,
+      stays_from = large,
+    )
+  }
   unsafe { of.by = address(by) }
   return true
 }
@@ -323,16 +325,18 @@ example {
   let was = unsafe { view_from_pointer(&[u32], at, 31) }
   for k in 0..31 { was[k] = 0x10203040 + k }
   r.long = 131072
-  let to = unsafe { resized(
-    of = &r,
-    at = at,
-    had = 124,
-    bytes = 262144,
-    start = (one, by, first) {
-      Arenas.Arena(one).over(block) and by == address(system) and first == 4194304
-    },
-    grow = system_widen,
-  ) }
+  let to = unsafe {
+    resized(
+      of = &r,
+      at = at,
+      had = 124,
+      bytes = 262144,
+      start = (one, by, first) {
+        Arenas.Arena(one).over(block) and by == address(system) and first == 4194304
+      },
+      grow = system_widen,
+    )
+  }
   if unsafe { to == null } { return false }
   unsafe { to == slots[0].arena.base and to != at }
   let more = unsafe { view_from_pointer(&[u32], to, 65536) }
@@ -364,7 +368,9 @@ example {
   r.reset()
   not slots[0].arena.is_open() and not slots[2].arena.is_open()
   r.in_use() == table and r.held() == r.small.most
-  unsafe { not r.holds(at = first, bytes = 1) and not r.holds(at = last, bytes = 1) and not r.holds(at = at, bytes = 1) }
+  unsafe {
+    not r.holds(at = first, bytes = 1) and not r.holds(at = last, bytes = 1) and not r.holds(at = at, bytes = 1)
+  }
   unsafe { r.take(16) == at and load(u8, at) == 0 }
   r.close()
 }
@@ -398,9 +404,11 @@ example {
   r.ranges = slots
   unsafe { r.by = address(slots) }
   r.small.over(stack([u8; 262160]))
-  let at = unsafe { allocate(of = &r, bytes = 262144, start = (one, _, _) {
-    Arenas.Arena(one).over(block)
-  }) }
+  let at = unsafe {
+    allocate(of = &r, bytes = 262144, start = (one, _, _) {
+      Arenas.Arena(one).over(block)
+    })
+  }
   unsafe { at == r.small.base and not slots[0].arena.is_open() }
   r.close()
 }
@@ -412,12 +420,14 @@ example {
   r.ranges = slots
   unsafe { r.by = address(slots) }
   let base = unsafe { ptr(65536) }
-  let at = unsafe { allocate(of = &r, bytes = 4294967295, start = (one, _, first) {
-    Arenas.Arena(one).base = base
-    Arenas.Arena(one).most = 4294967296
-    Arenas.Arena(one).ready = 4294967296
-    first == 4294967296
-  }) }
+  let at = unsafe {
+    allocate(of = &r, bytes = 4294967295, start = (one, _, first) {
+      Arenas.Arena(one).base = base
+      Arenas.Arena(one).most = 4294967296
+      Arenas.Arena(one).ready = 4294967296
+      first == 4294967296
+    })
+  }
   unsafe { at == base and r.holds(at = base, bytes = 4294967295) }
   unsafe { r.resize(at = at, had = 4294967295, bytes = 4294967296) == null }
   unsafe { r.holds(at = base, bytes = 1) and not r.holds(at = base - 1, bytes = 2) }
@@ -455,25 +465,27 @@ example {
   let used_before = r.in_use()
 
   // Simulate `widen` pushing `buf2` with only its 48-byte `Past` header ready so the resize commit fails.
-  let fail_widen = unsafe { resized(of = &r, at = at, had = 64, bytes = 256, start = system_range, grow = (one, _) {
-    let base = address(buf2)
-    store(ptr, base, one.base)
-    store(u64, base + 8, one.used)
-    store(u64, base + 16, one.ready)
-    store(u64, base + 24, one.most)
-    store(u64, base + 32, one.peak)
-    store(u64, base + 40, one.below)
-    one.below = min(one.below + one.used, Pages.most)
-    one.base = base
-    one.used = 48
-    one.ready = 48
-    one.most = 512
-    one.peak = 48
-    wrap(one.ranges += 1)
-    system.note(kind = 2, bytes = 512)
-    system.count_committed(kind = 2, bytes = 48)
-    true
-  }) }
+  let fail_widen = unsafe {
+    resized(of = &r, at = at, had = 64, bytes = 256, start = system_range, grow = (one, _) {
+      let base = address(buf2)
+      store(ptr, base, one.base)
+      store(u64, base + 8, one.used)
+      store(u64, base + 16, one.ready)
+      store(u64, base + 24, one.most)
+      store(u64, base + 32, one.peak)
+      store(u64, base + 40, one.below)
+      one.below = min(one.below + one.used, Pages.most)
+      one.base = base
+      one.used = 48
+      one.ready = 48
+      one.most = 512
+      one.peak = 48
+      wrap(one.ranges += 1)
+      system.note(kind = 2, bytes = 512)
+      system.count_committed(kind = 2, bytes = 48)
+      true
+    })
+  }
   unsafe { fail_widen == null }
   unsafe { slots[0].arena.ranges == 1 and slots[0].arena.base == address(buf1) and r.in_use() == used_before }
   system.reserved.noted[2] == Pages.Count(bytes = 128, ranges = 1) and system.committed.now[2] == 128
@@ -486,50 +498,54 @@ example {
   for k in 48..96 { unsafe { store(u8, at + k, 0xAA) } }
 
   // Now widen and succeed into `buf2`, then fail a second widen into `buf3`, shrink, regrow, and free.
-  let moved = unsafe { resized(of = &r, at = at, had = 96, bytes = 200, start = system_range, grow = (one, _) {
-    let base = address(buf2)
-    store(ptr, base, one.base)
-    store(u64, base + 8, one.used)
-    store(u64, base + 16, one.ready)
-    store(u64, base + 24, one.most)
-    store(u64, base + 32, one.peak)
-    store(u64, base + 40, one.below)
-    one.below = min(one.below + one.used, Pages.most)
-    one.base = base
-    one.used = 48
-    one.ready = 512
-    one.most = 512
-    one.peak = 48
-    wrap(one.ranges += 1)
-    system.note(kind = 2, bytes = 512)
-    system.count_committed(kind = 2, bytes = 512)
-    true
-  }) }
+  let moved = unsafe {
+    resized(of = &r, at = at, had = 96, bytes = 200, start = system_range, grow = (one, _) {
+      let base = address(buf2)
+      store(ptr, base, one.base)
+      store(u64, base + 8, one.used)
+      store(u64, base + 16, one.ready)
+      store(u64, base + 24, one.most)
+      store(u64, base + 32, one.peak)
+      store(u64, base + 40, one.below)
+      one.below = min(one.below + one.used, Pages.most)
+      one.base = base
+      one.used = 48
+      one.ready = 512
+      one.most = 512
+      one.peak = 48
+      wrap(one.ranges += 1)
+      system.note(kind = 2, bytes = 512)
+      system.count_committed(kind = 2, bytes = 512)
+      true
+    })
+  }
   unsafe { moved == address(buf2) + 48 and slots[0].arena.ranges == 2 }
   all(for k in 0..200 {
     unsafe { load(u8, moved + k) == (if k < 48 then u8(k + 1) else if k < 96 then 0xAA else 0) }
   })
   unsafe { store(u8, moved + 199, 0xCC) }
   let in_use_two = r.in_use()
-  let fail_second = unsafe { resized(of = &r, at = moved, had = 200, bytes = 600, start = system_range, grow = (one, _) {
-    let base = address(buf3)
-    store(ptr, base, one.base)
-    store(u64, base + 8, one.used)
-    store(u64, base + 16, one.ready)
-    store(u64, base + 24, one.most)
-    store(u64, base + 32, one.peak)
-    store(u64, base + 40, one.below)
-    one.below = min(one.below + one.used, Pages.most)
-    one.base = base
-    one.used = 48
-    one.ready = 48
-    one.most = 1024
-    one.peak = 48
-    wrap(one.ranges += 1)
-    system.note(kind = 2, bytes = 1024)
-    system.count_committed(kind = 2, bytes = 48)
-    true
-  }) }
+  let fail_second = unsafe {
+    resized(of = &r, at = moved, had = 200, bytes = 600, start = system_range, grow = (one, _) {
+      let base = address(buf3)
+      store(ptr, base, one.base)
+      store(u64, base + 8, one.used)
+      store(u64, base + 16, one.ready)
+      store(u64, base + 24, one.most)
+      store(u64, base + 32, one.peak)
+      store(u64, base + 40, one.below)
+      one.below = min(one.below + one.used, Pages.most)
+      one.base = base
+      one.used = 48
+      one.ready = 48
+      one.most = 1024
+      one.peak = 48
+      wrap(one.ranges += 1)
+      system.note(kind = 2, bytes = 1024)
+      system.count_committed(kind = 2, bytes = 48)
+      true
+    })
+  }
   unsafe { fail_second == null and slots[0].arena.ranges == 2 and r.in_use() == in_use_two }
   system.reserved.noted[2] == Pages.Count(bytes = 640, ranges = 2) and system.committed.now[2] == 640
   unsafe { r.resize(at = moved, had = 200, bytes = 160) == moved }

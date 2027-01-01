@@ -1,8 +1,7 @@
 /// Host executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the launcher. Reads the install
 /// record, fetches updates, maps the node plan ([Map]), builds the host table and boot record, and invokes [run] with
 /// the host table, arena, and boot record. When [run] returns `1`, the host hot-swaps to the next node plan; the host
-/// itself exits with `2` so the launcher restarts into a staged host. This module is raw because it enters mapped code
-/// and builds raw ABI structures.
+/// itself exits with `2` so the launcher restarts into a staged host.
 ///
 ///     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
 ///       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>] [--devices none|<name>]
@@ -652,7 +651,9 @@ fn run_node(l: &Launch, plays: &[Replays.Play; Replays.most_plays]) -> u32 {
       return u32(Exit.refused)
     }
     let target = unsafe { Map.export_address(mapping = mapping, code = plan.entry, ordinal = plan.run) }
-    if unsafe { target == null } { return refused(text = "refused: the entry block's image has no run export\n", plain = "") }
+    if unsafe { target == null } {
+      return refused(text = "refused: the entry block's image has no run export\n", plain = "")
+    }
     let block = unsafe { arena + plan.entry_at }
     if unsafe { retiring == null } {
       unsafe { Host.begin(mapping = mapping, code = plan.entry, block = block) }
@@ -663,7 +664,9 @@ fn run_node(l: &Launch, plays: &[Replays.Play; Replays.most_plays]) -> u32 {
     }
     unsafe { retiring = mapping }
     let record = unsafe { l.boot(plays = &plays, ordinal = plan.run) }
-    if unsafe { record == null } { return refused(text = "refused: the boot record's pages\n", plain = Terminal.no_memory) }
+    if unsafe { record == null } {
+      return refused(text = "refused: the boot record's pages\n", plain = Terminal.no_memory)
+    }
     unsafe { Saves.set_boot(boot = record) }
     let result = unsafe { run(at = target, host = host, arena = block, boot = record) }
     unsafe { Os.release(at = record) }

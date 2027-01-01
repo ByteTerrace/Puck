@@ -36,11 +36,13 @@ import Texts
 import Worldmaking
 
 // The stages, by the addresses that the loader gives for them.
-unsafe { foreign puck {
-  fn run_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
-  fn run_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
-  fn run_kernel(frame: ptr, first: u32, count: u32, out: ptr)
-} }
+unsafe {
+  foreign puck {
+    fn run_vertex(frame: ptr, vertex: u32, instance: u32, out: ptr)
+    fn run_pixels(frame: ptr, given: ptr, out: ptr, count: u32)
+    fn run_kernel(frame: ptr, first: u32, count: u32, out: ptr)
+  }
+}
 
 // A kernel that calls what rounds and what takes the part above, and a pass with a vector of `shade` steps, a discard
 // and a depth of its own.

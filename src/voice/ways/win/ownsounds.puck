@@ -1,5 +1,4 @@
 /// The sound of Windows for this program: the devices are those of the whole engine ([SoundWays]).
-// Raw: has the addresses of functions of the system.
 module OwnSounds
 import Os
 import SoundWays

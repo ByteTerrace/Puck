@@ -1,6 +1,5 @@
 /// Linux platform layer for the host and launcher via libc (mirrors `host/win/os.puck`). Paths and text are
-/// NUL-terminated UTF-8. File and socket handles encode `fd + 1` so `0` represents invalid/none. Raw module because OS
-/// calls take raw addresses.
+/// NUL-terminated UTF-8. File and socket handles encode `fd + 1` so `0` represents invalid/none.
 module Os
 import Bytes
 import Cpu
@@ -201,104 +200,118 @@ const red_zone_bytes = 128                       // What the ABI keeps below the
 const free_off_stack = 4096                      // What [Faults] may overwrite where the signal has its own stack.
 const page_fault_write = 2                       // The bit of a page fault's error code that says it was a write.
 
-unsafe { foreign sysv "libc.so.6" {
-  fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
-  fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
-  fn sys_isatty(fd: i32) -> i32 as "isatty" version "GLIBC_2.2.5"
-  fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
-  fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
-  fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
-  fn sys_syncfs(fd: i32) -> i32 as "syncfs" version "GLIBC_2.14"
-  fn sys_sync_file_range(fd: i32, offset: i64, count: i64, flags: u32) -> i32 as "sync_file_range" version "GLIBC_2.6"
-  fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
-  fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
-  fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
-  fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
-  fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
-  fn sys_getcwd(buffer: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
-  fn sys_getenv(name: ptr) -> ptr as "getenv" version "GLIBC_2.2.5"
-  fn sys_closedir(directory: ptr) as "closedir" version "GLIBC_2.2.5"
-  fn sys_dirfd(directory: ptr) -> i32 as "dirfd" version "GLIBC_2.2.5"
-  fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
-  fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
-  fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
-  fn sys_mmap(
-    address: ptr,
-    length: u64,
-    protection: i32,
-    flags: i32,
-    fd: i32,
-    offset: i64,
-  ) -> ptr as "mmap" version "GLIBC_2.2.5"
-  fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
-  fn sys_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
-  fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
-  fn sys_fchmod(fd: i32, mode: u32) -> i32 as "fchmod" version "GLIBC_2.2.5"
-  fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
-  fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
-  fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
-  fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
-  fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
-  fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
-  fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
-  fn sys_wait4(pid: i32, status: ptr, options: i32, usage: ptr) -> i32 as "wait4" version "GLIBC_2.2.5"
-  fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
-  fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
-  fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
-  fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
-  fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
-  fn sys_bind(s: i32, address: ptr, length: u32) -> i32 as "bind" version "GLIBC_2.2.5"
-  fn sys_listen(s: i32, waiting: i32) -> i32 as "listen" version "GLIBC_2.2.5"
-  fn sys_getsockname(s: i32, address: ptr, length: ptr) -> i32 as "getsockname" version "GLIBC_2.2.5"
-  fn sys_accept4(s: i32, address: ptr, length: ptr, flags: i32) -> i32 as "accept4" version "GLIBC_2.10"
-  fn sys_shutdown(s: i32, how: i32) -> i32 as "shutdown" version "GLIBC_2.2.5"
-  fn sys_setsockopt(s: i32, level: i32, name: i32, value: ptr, length: u32) -> i32 as "setsockopt" version "GLIBC_2.2.5"
-  fn sys_sendto(
-    s: i32,
-    bytes: ptr,
-    count: u64,
-    flags: i32,
-    to: ptr,
-    length: u32,
-  ) -> i64 as "sendto" version "GLIBC_2.2.5"
-  fn sys_recvfrom(
-    s: i32,
-    bytes: ptr,
-    count: u64,
-    flags: i32,
-    from: ptr,
-    length: ptr,
-  ) -> i64 as "recvfrom" version "GLIBC_2.2.5"
-  fn sys_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
-  fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
-  fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
-  fn sys_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
-  fn sys_clock_gettime(clock: i32, time: ptr) as "clock_gettime" version "GLIBC_2.17"
-  fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
-  fn sys_nanosleep(time: ptr, rest: ptr) as "nanosleep" version "GLIBC_2.2.5"
-  fn sys_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
-  fn sys_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
-  fn sys_pthread_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
-  fn sys_pthread_attr_setstacksize(
-    attributes: ptr,
-    size: u64,
-  ) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
-  fn sys_pthread_create(
-    thread: ptr,
-    attributes: ptr,
-    start: ptr,
-    argument: ptr,
-  ) -> i32 as "pthread_create" version "GLIBC_2.34"
-  fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
-  fn sys_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
-  fn sys_setenv(name: ptr, value: ptr, replaces: i32) -> i32 as "setenv" version "GLIBC_2.2.5"
-  fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
-  fn sys_sched_getcpu() -> i32 as "sched_getcpu" version "GLIBC_2.6"
-  fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
-  fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
-  fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
-  fn sys_sigaltstack(now: ptr, before: ptr) -> i32 as "sigaltstack" version "GLIBC_2.2.5"
-} }
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+    fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+    fn sys_isatty(fd: i32) -> i32 as "isatty" version "GLIBC_2.2.5"
+    fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+    fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
+    fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
+    fn sys_syncfs(fd: i32) -> i32 as "syncfs" version "GLIBC_2.14"
+    fn sys_sync_file_range(fd: i32, offset: i64, count: i64, flags: u32) -> i32 as "sync_file_range" version "GLIBC_2.6"
+    fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
+    fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
+    fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
+    fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
+    fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
+    fn sys_getcwd(buffer: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+    fn sys_getenv(name: ptr) -> ptr as "getenv" version "GLIBC_2.2.5"
+    fn sys_closedir(directory: ptr) as "closedir" version "GLIBC_2.2.5"
+    fn sys_dirfd(directory: ptr) -> i32 as "dirfd" version "GLIBC_2.2.5"
+    fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
+    fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
+    fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+    fn sys_mmap(
+      address: ptr,
+      length: u64,
+      protection: i32,
+      flags: i32,
+      fd: i32,
+      offset: i64,
+    ) -> ptr as "mmap" version "GLIBC_2.2.5"
+    fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
+    fn sys_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
+    fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
+    fn sys_fchmod(fd: i32, mode: u32) -> i32 as "fchmod" version "GLIBC_2.2.5"
+    fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+    fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+    fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+    fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+    fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
+    fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
+    fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
+    fn sys_wait4(pid: i32, status: ptr, options: i32, usage: ptr) -> i32 as "wait4" version "GLIBC_2.2.5"
+    fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+    fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
+    fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
+    fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
+    fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
+    fn sys_bind(s: i32, address: ptr, length: u32) -> i32 as "bind" version "GLIBC_2.2.5"
+    fn sys_listen(s: i32, waiting: i32) -> i32 as "listen" version "GLIBC_2.2.5"
+    fn sys_getsockname(s: i32, address: ptr, length: ptr) -> i32 as "getsockname" version "GLIBC_2.2.5"
+    fn sys_accept4(s: i32, address: ptr, length: ptr, flags: i32) -> i32 as "accept4" version "GLIBC_2.10"
+    fn sys_shutdown(s: i32, how: i32) -> i32 as "shutdown" version "GLIBC_2.2.5"
+    fn sys_setsockopt(
+      s: i32,
+      level: i32,
+      name: i32,
+      value: ptr,
+      length: u32,
+    ) -> i32 as "setsockopt" version "GLIBC_2.2.5"
+    fn sys_sendto(
+      s: i32,
+      bytes: ptr,
+      count: u64,
+      flags: i32,
+      to: ptr,
+      length: u32,
+    ) -> i64 as "sendto" version "GLIBC_2.2.5"
+    fn sys_recvfrom(
+      s: i32,
+      bytes: ptr,
+      count: u64,
+      flags: i32,
+      from: ptr,
+      length: ptr,
+    ) -> i64 as "recvfrom" version "GLIBC_2.2.5"
+    fn sys_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
+    fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+    fn sys_getsockopt(
+      s: i32,
+      level: i32,
+      name: i32,
+      value: ptr,
+      length: ptr,
+    ) -> i32 as "getsockopt" version "GLIBC_2.2.5"
+    fn sys_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
+    fn sys_clock_gettime(clock: i32, time: ptr) as "clock_gettime" version "GLIBC_2.17"
+    fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
+    fn sys_nanosleep(time: ptr, rest: ptr) as "nanosleep" version "GLIBC_2.2.5"
+    fn sys_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
+    fn sys_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
+    fn sys_pthread_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
+    fn sys_pthread_attr_setstacksize(
+      attributes: ptr,
+      size: u64,
+    ) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
+    fn sys_pthread_create(
+      thread: ptr,
+      attributes: ptr,
+      start: ptr,
+      argument: ptr,
+    ) -> i32 as "pthread_create" version "GLIBC_2.34"
+    fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
+    fn sys_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
+    fn sys_setenv(name: ptr, value: ptr, replaces: i32) -> i32 as "setenv" version "GLIBC_2.2.5"
+    fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
+    fn sys_sched_getcpu() -> i32 as "sched_getcpu" version "GLIBC_2.6"
+    fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
+    fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+    fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+    fn sys_sigaltstack(now: ptr, before: ptr) -> i32 as "sigaltstack" version "GLIBC_2.2.5"
+  }
+}
 
 /// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
 export const platform: u32 = 2
@@ -361,7 +374,9 @@ export unsafe fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_ope
 
 /// Creates a new file for writing that only the user of this process can open (mode 0600). Returns `0` if it already
 /// exists or fails.
-export unsafe fn open_private(path: ptr) -> u64 { return handle(descriptor = sys_open(path, new_flags, s_irusr | s_iwusr)) }
+export unsafe fn open_private(path: ptr) -> u64 {
+  return handle(descriptor = sys_open(path, new_flags, s_irusr | s_iwusr))
+}
 
 /// Creates a new file for writing that those can open who can open the file at [like], for a draft that takes the place
 /// of that one. Until it has these rights nobody else can open it. With no file there it is as with [open_new]. Returns
@@ -400,13 +415,17 @@ export fn file_size(file: u64) -> u64? {
   let told = unsafe { stack(statx_bytes) }
   // An empty path with AT_EMPTY_PATH asks of the open file itself.
   let nothing: ptr = unsafe { "" }
-  if unsafe { sys_syscall(nr_statx, fd(of = file), nothing, at_empty_path, statx_type, told) == 0
-      and load(u16, told + stx_mode_at) & s_ifmt == s_ifdir } {
+  if unsafe {
+    sys_syscall(nr_statx, fd(of = file), nothing, at_empty_path, statx_type, told) == 0
+        and load(u16, told + stx_mode_at) & s_ifmt == s_ifdir
+  } {
     unsafe { store(i32, sys_errno(), eisdir) }
     return none
   }
   let end = unsafe { sys_lseek(fd = fd(of = file), offset = 0, whence = seek_end) }
-  return unsafe { if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = seek_set) == 0 then u64(end) else none }
+  return unsafe {
+    if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = seek_set) == 0 then u64(end) else none
+  }
 }
 
 /// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
@@ -698,12 +717,14 @@ export unsafe fn variable_named(start: ptr, front: [u8], nth: u32, to: &[u8]) ->
 
 /// Has [to] take memory from this system.
 export fn open_memory(to: &Pages.System) {
-  unsafe { to.linux(
-    map = symbol(library = "libc.so.6", name = "mmap"),
-    protect = symbol(library = "libc.so.6", name = "mprotect"),
-    advise = symbol(library = "libc.so.6", name = "madvise"),
-    unmap = symbol(library = "libc.so.6", name = "munmap"),
-  ) }
+  unsafe {
+    to.linux(
+      map = symbol(library = "libc.so.6", name = "mmap"),
+      protect = symbol(library = "libc.so.6", name = "mprotect"),
+      advise = symbol(library = "libc.so.6", name = "madvise"),
+      unmap = symbol(library = "libc.so.6", name = "munmap"),
+    )
+  }
 }
 
 export unsafe fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = directory_mode) == 0 }
@@ -857,7 +878,9 @@ export struct Bond {
 export fn bond() -> Bond? {
   let ends = unsafe { stack(8) }
   if unsafe { sys_pipe2(fds = ends, flags = o_cloexec) != 0 } { return none }
-  let made = unsafe { Bond(given = handle(descriptor = load(i32, ends)), kept = handle(descriptor = load(i32, ends + 4))) }
+  let made = unsafe {
+    Bond(given = handle(descriptor = load(i32, ends)), kept = handle(descriptor = load(i32, ends + 4)))
+  }
   // F_SETFD without FD_CLOEXEC: programs that this one starts inherit the end for reading, and only that.
   if unsafe { sys_fcntl(load(i32, ends), f_setfd, 0) == 0 } { return made }
   close(file = made.given)
@@ -960,8 +983,10 @@ export fn connected(s: u64) -> bool {
   let failed = unsafe { stack(8) }
   let length = unsafe { stack(8) }
   unsafe { store(u32, length, 4) }
-  return unsafe { sys_getsockopt(s = fd(of = s), level = sol_socket, name = so_error, value = failed, length = length) == 0
-      and load(i32, failed) == 0 }
+  return unsafe {
+    sys_getsockopt(s = fd(of = s), level = sol_socket, name = so_error, value = failed, length = length) == 0
+        and load(i32, failed) == 0
+  }
 }
 
 /// Waits up to [milliseconds] until [s] can send, or else until it has something to receive. Returns whether it can, or
@@ -997,12 +1022,9 @@ export positional fn poll_all(
 /// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
   // MSG_NOSIGNAL prevents broken pipes from raising SIGPIPE.
-  return unsafe { sys_send(
-    s = fd(of = s),
-    bytes = address(bytes),
-    count = min(length(bytes), most_at_once),
-    flags = msg_nosignal,
-  ) }
+  return unsafe {
+    sys_send(s = fd(of = s), bytes = address(bytes), count = min(length(bytes), most_at_once), flags = msg_nosignal)
+  }
 }
 
 /// Receives available bytes into [to] (up to 1 MiB), and returns how many, or a number below 1 at the end or on
@@ -1080,14 +1102,18 @@ export unsafe fn listen(at: ptr) -> u64 {
 
 /// Takes the next connection that waits at [s], whose calls never wait either. Returns `0` if there is none.
 export fn accept(s: u64) -> u64 {
-  return unsafe { handle(descriptor = sys_accept4(s = fd(of = s), address = null, length = null, flags = accept_flags)) }
+  return unsafe {
+    handle(descriptor = sys_accept4(s = fd(of = s), address = null, length = null, flags = accept_flags))
+  }
 }
 
 /// Returns `CLOCK_MONOTONIC` time in nanoseconds (for pacing and timeouts, never simulation).
 export fn now_ns() -> u64 {
   let time = unsafe { stack(16) }
   unsafe { sys_clock_gettime(clock = clock_monotonic, time = time) }
-  return unsafe { wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * ns_per_second + u64(load(i64, time + 8) & 0x3FFFFFFF)) }
+  return unsafe {
+    wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * ns_per_second + u64(load(i64, time + 8) & 0x3FFFFFFF))
+  }
 }
 
 /// Returns what `CLOCK_MONOTONIC` shows (for pacing and timeouts, never simulation).
@@ -1130,13 +1156,15 @@ export unsafe fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
 
 unsafe { foreign puck { fn body(argument: ptr) -> u32 } }
 
-unsafe { foreign sysv {
-  // Entry trampoline reading (start, argument) from the 16-byte block allocated by thread().
-  fn thread_start(block: ptr) -> ptr {
-    let _ = body(at = load(ptr, block), argument = load(ptr, block + 8))
-    return null
+unsafe {
+  foreign sysv {
+    // Entry trampoline reading (start, argument) from the 16-byte block allocated by thread().
+    fn thread_start(block: ptr) -> ptr {
+      let _ = body(at = load(ptr, block), argument = load(ptr, block + 8))
+      return null
+    }
   }
-} }
+}
 
 /// Starts a thread as [thread] does, for work that never waits for the system.
 export unsafe fn helper(start: ptr, given: ptr, stack: u64) -> bool {
@@ -1342,7 +1370,9 @@ export fn pin_thread() -> i32 {
 
 /// Asks the system to run this thread before others, as far as it lets a program without a privilege: a niceness of
 /// -10, which Linux grants only where `RLIMIT_NICE` allows it. Returns `false` where it does not.
-export fn prefer_thread() -> bool { return unsafe { sys_syscall(nr_setpriority, prio_process, 0, i64(high_niceness)) == 0 } }
+export fn prefer_thread() -> bool {
+  return unsafe { sys_syscall(nr_setpriority, prio_process, 0, i64(high_niceness)) == 0 }
+}
 
 /// The cycles of the time-stamp counter that this thread ran by the count of the system, without those of interrupts,
 /// or 0 where the system counts none, as on Linux.
@@ -1483,60 +1513,62 @@ unsafe fn watch_owner(given: ptr) -> u32 {
 /// Returns how often this process was asked to end. The first time sets the quit cell.
 export fn times_asked() -> u32 { return unsafe { atomic_add(u32, address(Quit(address(quitting)).times), 0) } }
 
-unsafe { foreign sysv {
-  // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
-  fn quit_signal(signal: i32) { raise_quit() }
-  // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
-  // that call, and nobody else hears of it. Otherwise the action that was there before hears the signal: for `SIGILL` the
-  // one that `puckc link` puts in front of `entry` ([StopWords.hearer]), which tells a stop of the program. So this one
-  // is asked first whether a stop is a world's, and says nothing of one that is not. The default action ends the process,
-  // because the instruction runs again.
-  fn fault_signal(signal: i32, information: ptr, context: ptr) {
-    if signal == single_step {
-      let now = load(u64, context + stack_pointer_at)
-      // On the stack of the call Linux leaves out the red zone and overwrites what is behind it.
-      let is_there = u64(context) < now and now - u64(context) < same_stack_reach
-      let is_ours = Faults.stepped(
+unsafe {
+  foreign sysv {
+    // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
+    fn quit_signal(signal: i32) { raise_quit() }
+    // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
+    // that call, and nobody else hears of it. Otherwise the action that was there before hears the signal: for `SIGILL` the
+    // one that `puckc link` puts in front of `entry` ([StopWords.hearer]), which tells a stop of the program. So this one
+    // is asked first whether a stop is a world's, and says nothing of one that is not. The default action ends the process,
+    // because the instruction runs again.
+    fn fault_signal(signal: i32, information: ptr, context: ptr) {
+      if signal == single_step {
+        let now = load(u64, context + stack_pointer_at)
+        // On the stack of the call Linux leaves out the red zone and overwrites what is behind it.
+        let is_there = u64(context) < now and now - u64(context) < same_stack_reach
+        let is_ours = Faults.stepped(
+          thread = thread_id(),
+          stack = context + stack_pointer_at,
+          next = context + instruction_pointer_at,
+          flags = context + flags_at,
+          free = if is_there then red_zone_bytes else free_off_stack,
+          registers = context + registers_at,
+          order = address(register_order),
+        )
+        if is_ours { return }
+      }
+      let fault = stack(Faults.Call)
+      fault.thread = thread_id()
+      fault.instruction = load(ptr, context + instruction_pointer_at)
+      fault.cause = if signal == illegal_instruction then .instruction
+          else if signal == arithmetic_exception then .division
+          else .memory
+      if fault.cause == .memory {
+        fault.address = load(ptr, information + si_addr_at)
+        fault.writes = load(u64, context + error_at) & page_fault_write != 0
+      }
+      if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
+        return
+      }
+      let before = load(ptr, earlier(signal = signal))
+      // What is above SIG_IGN is a function: 0 is SIG_DFL.
+      if u64(before) > sig_ign {
+        earlier_action(at = before, signal = signal, information = information, context = context)
+      } else {
+        forget_faults(signal = signal)
+      }
+    }
+    // Another thread asks this one to end a call of [Faults] that is behind ([stop]).
+    fn stop_signal(signal: i32, information: ptr, context: ptr) {
+      let _ = Faults.ended(
         thread = thread_id(),
         stack = context + stack_pointer_at,
         next = context + instruction_pointer_at,
-        flags = context + flags_at,
-        free = if is_there then red_zone_bytes else free_off_stack,
-        registers = context + registers_at,
-        order = address(register_order),
       )
-      if is_ours { return }
-    }
-    let fault = stack(Faults.Call)
-    fault.thread = thread_id()
-    fault.instruction = load(ptr, context + instruction_pointer_at)
-    fault.cause = if signal == illegal_instruction then .instruction
-        else if signal == arithmetic_exception then .division
-        else .memory
-    if fault.cause == .memory {
-      fault.address = load(ptr, information + si_addr_at)
-      fault.writes = load(u64, context + error_at) & page_fault_write != 0
-    }
-    if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
-      return
-    }
-    let before = load(ptr, earlier(signal = signal))
-    // What is above SIG_IGN is a function: 0 is SIG_DFL.
-    if u64(before) > sig_ign {
-      earlier_action(at = before, signal = signal, information = information, context = context)
-    } else {
-      forget_faults(signal = signal)
     }
   }
-  // Another thread asks this one to end a call of [Faults] that is behind ([stop]).
-  fn stop_signal(signal: i32, information: ptr, context: ptr) {
-    let _ = Faults.ended(
-      thread = thread_id(),
-      stack = context + stack_pointer_at,
-      next = context + instruction_pointer_at,
-    )
-  }
-} }
+}
 
 unsafe { foreign sysv { fn earlier_action(signal: i32, information: ptr, context: ptr) } }
 
@@ -1643,7 +1675,9 @@ export fn hear_faults() -> bool {
   for signal in faulting {
     unsafe { taken = sys_sigaction(signal = signal, action = address(action), before = address(before)) == 0 and taken }
     // A second call finds the handler of the first one, which would then pass a signal on to itself without end.
-    if unsafe { before.handler != address(fault_signal) } { unsafe { store(ptr, earlier(signal = signal), before.handler) } }
+    if unsafe { before.handler != address(fault_signal) } {
+      unsafe { store(ptr, earlier(signal = signal), before.handler) }
+    }
   }
   unsafe { action.handler = address(stop_signal) }
   action.waiting[0] = 0
@@ -1655,72 +1689,74 @@ export fn hear_faults() -> bool {
 export fn quit_ended() { }
 
 // 64 System V gate trampolines (`spec/abi.md` §6). Unused argument registers are ignored by the target.
-unsafe { foreign sysv {
-  fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(0, a, b, c, d, e, f) }
-  fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(1, a, b, c, d, e, f) }
-  fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(2, a, b, c, d, e, f) }
-  fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(3, a, b, c, d, e, f) }
-  fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(4, a, b, c, d, e, f) }
-  fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(5, a, b, c, d, e, f) }
-  fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(6, a, b, c, d, e, f) }
-  fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(7, a, b, c, d, e, f) }
-  fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(8, a, b, c, d, e, f) }
-  fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(9, a, b, c, d, e, f) }
-  fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(10, a, b, c, d, e, f) }
-  fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(11, a, b, c, d, e, f) }
-  fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(12, a, b, c, d, e, f) }
-  fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(13, a, b, c, d, e, f) }
-  fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(14, a, b, c, d, e, f) }
-  fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(15, a, b, c, d, e, f) }
-  fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(16, a, b, c, d, e, f) }
-  fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(17, a, b, c, d, e, f) }
-  fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(18, a, b, c, d, e, f) }
-  fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(19, a, b, c, d, e, f) }
-  fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(20, a, b, c, d, e, f) }
-  fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(21, a, b, c, d, e, f) }
-  fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(22, a, b, c, d, e, f) }
-  fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(23, a, b, c, d, e, f) }
-  fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(24, a, b, c, d, e, f) }
-  fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(25, a, b, c, d, e, f) }
-  fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(26, a, b, c, d, e, f) }
-  fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(27, a, b, c, d, e, f) }
-  fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(28, a, b, c, d, e, f) }
-  fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(29, a, b, c, d, e, f) }
-  fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(30, a, b, c, d, e, f) }
-  fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(31, a, b, c, d, e, f) }
-  fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(32, a, b, c, d, e, f) }
-  fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(33, a, b, c, d, e, f) }
-  fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(34, a, b, c, d, e, f) }
-  fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(35, a, b, c, d, e, f) }
-  fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(36, a, b, c, d, e, f) }
-  fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(37, a, b, c, d, e, f) }
-  fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(38, a, b, c, d, e, f) }
-  fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(39, a, b, c, d, e, f) }
-  fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(40, a, b, c, d, e, f) }
-  fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(41, a, b, c, d, e, f) }
-  fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(42, a, b, c, d, e, f) }
-  fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(43, a, b, c, d, e, f) }
-  fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(44, a, b, c, d, e, f) }
-  fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(45, a, b, c, d, e, f) }
-  fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(46, a, b, c, d, e, f) }
-  fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(47, a, b, c, d, e, f) }
-  fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(48, a, b, c, d, e, f) }
-  fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(49, a, b, c, d, e, f) }
-  fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(50, a, b, c, d, e, f) }
-  fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(51, a, b, c, d, e, f) }
-  fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(52, a, b, c, d, e, f) }
-  fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(53, a, b, c, d, e, f) }
-  fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(54, a, b, c, d, e, f) }
-  fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(55, a, b, c, d, e, f) }
-  fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(56, a, b, c, d, e, f) }
-  fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(57, a, b, c, d, e, f) }
-  fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(58, a, b, c, d, e, f) }
-  fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(59, a, b, c, d, e, f) }
-  fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(60, a, b, c, d, e, f) }
-  fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(61, a, b, c, d, e, f) }
-  fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(62, a, b, c, d, e, f) }
-  fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
-} }
+unsafe {
+  foreign sysv {
+    fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(0, a, b, c, d, e, f) }
+    fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(1, a, b, c, d, e, f) }
+    fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(2, a, b, c, d, e, f) }
+    fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(3, a, b, c, d, e, f) }
+    fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(4, a, b, c, d, e, f) }
+    fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(5, a, b, c, d, e, f) }
+    fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(6, a, b, c, d, e, f) }
+    fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(7, a, b, c, d, e, f) }
+    fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(8, a, b, c, d, e, f) }
+    fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(9, a, b, c, d, e, f) }
+    fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(10, a, b, c, d, e, f) }
+    fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(11, a, b, c, d, e, f) }
+    fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(12, a, b, c, d, e, f) }
+    fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(13, a, b, c, d, e, f) }
+    fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(14, a, b, c, d, e, f) }
+    fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(15, a, b, c, d, e, f) }
+    fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(16, a, b, c, d, e, f) }
+    fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(17, a, b, c, d, e, f) }
+    fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(18, a, b, c, d, e, f) }
+    fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(19, a, b, c, d, e, f) }
+    fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(20, a, b, c, d, e, f) }
+    fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(21, a, b, c, d, e, f) }
+    fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(22, a, b, c, d, e, f) }
+    fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(23, a, b, c, d, e, f) }
+    fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(24, a, b, c, d, e, f) }
+    fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(25, a, b, c, d, e, f) }
+    fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(26, a, b, c, d, e, f) }
+    fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(27, a, b, c, d, e, f) }
+    fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(28, a, b, c, d, e, f) }
+    fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(29, a, b, c, d, e, f) }
+    fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(30, a, b, c, d, e, f) }
+    fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(31, a, b, c, d, e, f) }
+    fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(32, a, b, c, d, e, f) }
+    fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(33, a, b, c, d, e, f) }
+    fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(34, a, b, c, d, e, f) }
+    fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(35, a, b, c, d, e, f) }
+    fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(36, a, b, c, d, e, f) }
+    fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(37, a, b, c, d, e, f) }
+    fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(38, a, b, c, d, e, f) }
+    fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(39, a, b, c, d, e, f) }
+    fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(40, a, b, c, d, e, f) }
+    fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(41, a, b, c, d, e, f) }
+    fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(42, a, b, c, d, e, f) }
+    fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(43, a, b, c, d, e, f) }
+    fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(44, a, b, c, d, e, f) }
+    fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(45, a, b, c, d, e, f) }
+    fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(46, a, b, c, d, e, f) }
+    fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(47, a, b, c, d, e, f) }
+    fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(48, a, b, c, d, e, f) }
+    fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(49, a, b, c, d, e, f) }
+    fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(50, a, b, c, d, e, f) }
+    fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(51, a, b, c, d, e, f) }
+    fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(52, a, b, c, d, e, f) }
+    fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(53, a, b, c, d, e, f) }
+    fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(54, a, b, c, d, e, f) }
+    fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(55, a, b, c, d, e, f) }
+    fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(56, a, b, c, d, e, f) }
+    fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(57, a, b, c, d, e, f) }
+    fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(58, a, b, c, d, e, f) }
+    fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(59, a, b, c, d, e, f) }
+    fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(60, a, b, c, d, e, f) }
+    fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(61, a, b, c, d, e, f) }
+    fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(62, a, b, c, d, e, f) }
+    fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
+  }
+}
 
 /// Returns the OS-callable trampoline address for gate [index], or null if `index > 63`.
 export unsafe fn gate_address(index: u32) -> ptr {

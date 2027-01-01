@@ -2,7 +2,6 @@
 /// is a thread that leads, starts another one again and again, tells pieces beside it and ends the round with
 /// [Traces.rejoined]. What the trace hands to its file has to be whole lines: one for each piece that was told and one
 /// wait for each round, none of them lost and none twice. Then what the sums of a trace say of work that nobody told.
-/// The module is `raw` because it starts threads and lends the trace the addresses of its clock and its file.
 module TraceTrials
 import Crews
 import Os
@@ -106,13 +105,9 @@ export fn run(t: &Trial, by: &Pages.System, milliseconds: u32) -> [u8] {
   let all = trace(&t)
   Traces.joined(all, 0)
   Traces.phase(all, "two crews")
-  let is_begun = unsafe { Crews.begin(
-    crew = &t.crew,
-    size = leads,
-    shared = address(t),
-    work = address(lead),
-    milliseconds = milliseconds,
-  ) }
+  let is_begun = unsafe {
+    Crews.begin(crew = &t.crew, size = leads, shared = address(t), work = address(lead), milliseconds = milliseconds)
+  }
   if not is_begun { return "the system gives no thread" }
   var wrong = Crews.wait(crew = &t.crew)
   // A crew that worked and told nothing is counted, with the phase that it was in.

@@ -28,7 +28,9 @@ export struct Run {
 }
 
 /// The job of the run itself.
-export positional fn side(r: &Run) -> &[Jobs.Job] where length(result) == 1 { return unsafe { Jobs.at_address(r.side) } }
+export positional fn side(r: &Run) -> &[Jobs.Job] where length(result) == 1 {
+  return unsafe { Jobs.at_address(r.side) }
+}
 
 positional fn say(r: &Run, parts: [[u8]]) {
   let j = &side(&r)[0]

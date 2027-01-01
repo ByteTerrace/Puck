@@ -3,7 +3,6 @@
 ///
 /// Whoever plays says in the left sample which one of a world it is and in the right one when it was made. So each one
 /// that is played tells how long it was on its way.
-// Raw: samples and functions lie at addresses.
 module Cards
 import SoundRings
 import Spectra

@@ -1,19 +1,20 @@
 /// Worlds beside the circle in a page (`spec/presenter.md`): the page of worlds that `puckc page` writes, in a frame of
 /// its own that lies over the canvas. The calls are those of the module for Windows. A world begins when it comes in,
 /// for none runs outside of the page.
-// Raw: the page takes addresses.
 module Guests
 import Faces
 
-unsafe { foreign sysv "voice" {
-  fn guest_name(nth: u32, to: ptr, room: u64) -> i64
-  fn guest_in(nth: u32) -> u32
-  fn guest_out()
-  fn guest_place(x: i32, y: i32, w: i32, h: i32)
-  fn guest_fits(w: i32, h: i32) -> u32
-  fn guest_hands(to_world: u32)
-  fn guest_key(command: u32, key: u32, on: u32)
-} }
+unsafe {
+  foreign sysv "voice" {
+    fn guest_name(nth: u32, to: ptr, room: u64) -> i64
+    fn guest_in(nth: u32) -> u32
+    fn guest_out()
+    fn guest_place(x: i32, y: i32, w: i32, h: i32)
+    fn guest_fits(w: i32, h: i32) -> u32
+    fn guest_hands(to_world: u32)
+    fn guest_key(command: u32, key: u32, on: u32)
+  }
+}
 
 const name_most: u32 = 96
 export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }

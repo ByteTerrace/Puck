@@ -294,7 +294,9 @@ fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
 
 // Acquires the gate for destruction immediately or waits up to 2 ms for the frame thread to exit.
 fn take_gate(host: Host, s: &Block) -> bool {
-  if unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open } { return true }
+  if unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open } {
+    return true
+  }
   let _ = unsafe { host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = gate_wait) }
   return unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open }
 }
@@ -310,7 +312,9 @@ export fn open_gate(host: Host, s: &Block) {
 /// Acquires the gate for one frame; returns `false` if destruction still holds it after 100 ms.
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
-    if unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open } { return true }
+    if unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open } {
+      return true
+    }
     let _ = unsafe { host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = gate_wait) }
   }
   return false

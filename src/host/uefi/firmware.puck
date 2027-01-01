@@ -1,6 +1,6 @@
 /// The records, numbers and functions of the firmware that the UEFI system services and launcher use, each with the
 /// section of the UEFI Specification 2.11 that says it. A function of the firmware is an address in a table, so each is
-/// called as `foreign c` with `at`. The module is raw because all of it is addresses.
+/// called as `foreign c` with `at`.
 module Firmware
 import Bytes
 import Dates
@@ -15,14 +15,16 @@ import Utf16
 
 // The functions of the firmware by their arguments. Each returns an `EFI_STATUS`: 0, or a number with its highest bit
 // set for an error (UEFI Appendix D).
-unsafe { foreign c {
-  fn call_1(a: ptr) -> u64
-  fn call_2(a: ptr, b: ptr) -> u64
-  fn call_3(a: ptr, b: ptr, c: ptr) -> u64
-  fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
-  fn call_5(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64
-  fn call_7(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64
-} }
+unsafe {
+  foreign c {
+    fn call_1(a: ptr) -> u64
+    fn call_2(a: ptr, b: ptr) -> u64
+    fn call_3(a: ptr, b: ptr, c: ptr) -> u64
+    fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
+    fn call_5(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64
+    fn call_7(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64
+  }
+}
 
 /// `EFI_NOT_FOUND`, `EFI_UNSUPPORTED`, `EFI_BUFFER_TOO_SMALL`, `EFI_ACCESS_DENIED` and `EFI_OUT_OF_RESOURCES` (UEFI
 /// Appendix D).
@@ -200,7 +202,9 @@ export const startup_this_ap_at: u64 = 24
 export const who_am_i_at: u64 = 48
 
 /// Calls the function whose address lies at [at] in the table [table].
-export positional unsafe fn do_1(table: ptr, at: u64, a: ptr) -> u64 { return call_1(at = load(ptr, table + at), a = a) }
+export positional unsafe fn do_1(table: ptr, at: u64, a: ptr) -> u64 {
+  return call_1(at = load(ptr, table + at), a = a)
+}
 export positional unsafe fn do_2(table: ptr, at: u64, a: ptr, b: ptr) -> u64 {
   return call_2(at = load(ptr, table + at), a = a, b = b)
 }

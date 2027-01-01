@@ -1,6 +1,5 @@
 /// Makes ECDSA signatures on the curve P-384 with SHA-384. The cryptography of the system does what takes a private
-/// key, in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks. The
-/// module is raw because these libraries take and give addresses.
+/// key, in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks.
 module Keys
 import Bytes
 import Os
@@ -19,14 +18,16 @@ const wide_units = 32
 
 // ---- Windows
 
-unsafe { foreign c {
-  fn open_provider(to: ptr, name: ptr, maker: ptr, flags: u32) -> i32
-  fn close_provider(provider: ptr, flags: u32) -> i32
-  fn import_key(provider: ptr, wrapping: ptr, form: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> i32
-  fn export_key(key: ptr, wrapping: ptr, form: ptr, to: ptr, room: u32, count: ptr, flags: u32) -> i32
-  fn sign_hash(key: ptr, padding: ptr, hash: ptr, hash_count: u32, to: ptr, room: u32, count: ptr, flags: u32) -> i32
-  fn destroy_key(key: ptr) -> i32
-} }
+unsafe {
+  foreign c {
+    fn open_provider(to: ptr, name: ptr, maker: ptr, flags: u32) -> i32
+    fn close_provider(provider: ptr, flags: u32) -> i32
+    fn import_key(provider: ptr, wrapping: ptr, form: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> i32
+    fn export_key(key: ptr, wrapping: ptr, form: ptr, to: ptr, room: u32, count: ptr, flags: u32) -> i32
+    fn sign_hash(key: ptr, padding: ptr, hash: ptr, hash_count: u32, to: ptr, room: u32, count: ptr, flags: u32) -> i32
+    fn destroy_key(key: ptr) -> i32
+  }
+}
 
 // BCRYPT_ECCKEY_BLOB with what follows it: the point, and for a private key the number. Without a point, CNG works it out.
 struct Blob { magic: u32 each: u32 point: [u8; 2 * secret_bytes] secret: [u8; secret_bytes] }
@@ -51,23 +52,27 @@ fn with_cng(secret: [u8; secret_bytes], does: fn(key: ptr) -> bool) -> bool {
   let destroys = unsafe { cng(name = "BCryptDestroyKey") }
   if unsafe { opens == null or closes == null or imports == null or destroys == null } { return false }
   let algorithm = unsafe { wide("ECDSA_P384", stack([u16; wide_units])) }
-  if unsafe { open_provider(at = opens, to = provider, name = algorithm, maker = null, flags = 0) != 0 } { return false }
+  if unsafe { open_provider(at = opens, to = provider, name = algorithm, maker = null, flags = 0) != 0 } {
+    return false
+  }
   let blob = stack(Blob)
   blob.magic = magic_private
   blob.each = u32(secret_bytes)
   blob.secret = secret
   let key = unsafe { stack(8) }
   var is_done = false
-  if unsafe { import_key(
-    at = imports,
-    provider = load(ptr, provider),
-    wrapping = null,
-    form = wide("ECCPRIVATEBLOB", stack([u16; wide_units])),
-    to = key,
-    bytes = address(blob),
-    count = size(Blob),
-    flags = 0,
-  ) == 0 } {
+  if unsafe {
+    import_key(
+      at = imports,
+      provider = load(ptr, provider),
+      wrapping = null,
+      form = wide("ECCPRIVATEBLOB", stack([u16; wide_units])),
+      to = key,
+      bytes = address(blob),
+      count = size(Blob),
+      flags = 0,
+    ) == 0
+  } {
     unsafe { is_done = does(key = load(ptr, key)) }
     let _ = unsafe { destroy_key(at = destroys, key = load(ptr, key)) }
   }
@@ -78,18 +83,20 @@ fn with_cng(secret: [u8; secret_bytes], does: fn(key: ptr) -> bool) -> bool {
 
 // ---- Linux
 
-unsafe { foreign c {
-  fn take_number(n: i32) -> ptr
-  fn take_one(a: ptr) -> ptr
-  fn read_number(bytes: ptr, count: i32, to: ptr) -> ptr
-  fn write_number(n: ptr, to: ptr, count: i32) -> i32
-  fn set_part(key: ptr, part: ptr) -> i32
-  fn multiply(group: ptr, to: ptr, n: ptr, point: ptr, m: ptr, room: ptr) -> i32
-  fn write_point(group: ptr, point: ptr, form: i32, to: ptr, count: u64, room: ptr) -> u64
-  fn sign_digest(digest: ptr, count: i32, key: ptr) -> ptr
-  fn split(signature: ptr, r: ptr, s: ptr)
-  fn free(a: ptr)
-} }
+unsafe {
+  foreign c {
+    fn take_number(n: i32) -> ptr
+    fn take_one(a: ptr) -> ptr
+    fn read_number(bytes: ptr, count: i32, to: ptr) -> ptr
+    fn write_number(n: ptr, to: ptr, count: i32) -> i32
+    fn set_part(key: ptr, part: ptr) -> i32
+    fn multiply(group: ptr, to: ptr, n: ptr, point: ptr, m: ptr, room: ptr) -> i32
+    fn write_point(group: ptr, point: ptr, form: i32, to: ptr, count: u64, room: ptr) -> u64
+    fn sign_digest(digest: ptr, count: i32, key: ptr) -> ptr
+    fn split(signature: ptr, r: ptr, s: ptr)
+    fn free(a: ptr)
+  }
+}
 
 unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
 
@@ -105,16 +112,18 @@ fn with_crypto(secret: [u8; secret_bytes], does: fn(key: ptr, group: ptr, point:
   let points = unsafe { crypto(name = "EC_POINT_new") }
   let frees_point = unsafe { crypto(name = "EC_POINT_free") }
   let multiplies = unsafe { crypto(name = "EC_POINT_mul") }
-  if unsafe { makes == null
-      or frees == null
-      or groups == null
-      or reads == null
-      or clears == null
-      or sets_secret == null
-      or sets_point == null
-      or points == null
-      or frees_point == null
-      or multiplies == null } {
+  if unsafe {
+    makes == null
+        or frees == null
+        or groups == null
+        or reads == null
+        or clears == null
+        or sets_secret == null
+        or sets_point == null
+        or points == null
+        or frees_point == null
+        or multiplies == null
+  } {
     return false
   }
   let key = unsafe { take_number(at = makes, n = curve_secp384r1) }
@@ -123,12 +132,14 @@ fn with_crypto(secret: [u8; secret_bytes], does: fn(key: ptr, group: ptr, point:
   let number = unsafe { read_number(at = reads, bytes = address(secret), count = i32(secret_bytes), to = null) }
   let point = unsafe { take_one(at = points, a = group) }
   // libcrypto refuses a private key that is not below the order of the curve.
-  let is_done = unsafe { number != null
-      and point != null
-      and set_part(at = sets_secret, key = key, part = number) == 1
-      and multiply(at = multiplies, group = group, to = point, n = number, point = null, m = null, room = null) == 1
-      and set_part(at = sets_point, key = key, part = point) == 1
-      and does(key = key, group = group, point = point) }
+  let is_done = unsafe {
+    number != null
+        and point != null
+        and set_part(at = sets_secret, key = key, part = number) == 1
+        and multiply(at = multiplies, group = group, to = point, n = number, point = null, m = null, room = null) == 1
+        and set_part(at = sets_point, key = key, part = point) == 1
+        and does(key = key, group = group, point = point)
+  }
   if unsafe { point != null } { unsafe { free(at = frees_point, a = point) } }
   if unsafe { number != null } { unsafe { free(at = clears, a = number) } }
   unsafe { free(at = frees, a = key) }
@@ -148,16 +159,18 @@ export positional fn public_key(secret: [u8; secret_bytes], to: &[u8; P384.key_b
     let blob = stack(Blob)
     let count = unsafe { stack(8) }
     let is_done = with_cng(secret = secret, does = (key) {
-      unsafe { export_key(
-        at = exports,
-        key = key,
-        wrapping = null,
-        form = wide("ECCPUBLICBLOB", stack([u16; wide_units])),
-        to = address(blob),
-        room = size(Blob),
-        count = count,
-        flags = 0,
-      ) == 0 }
+      unsafe {
+        export_key(
+          at = exports,
+          key = key,
+          wrapping = null,
+          form = wide("ECCPUBLICBLOB", stack([u16; wide_units])),
+          to = address(blob),
+          room = size(Blob),
+          count = count,
+          flags = 0,
+        ) == 0
+      }
     })
     if not is_done or blob.magic != magic_public or blob.each != u32(secret_bytes) { return false }
     to[0] = uncompressed
@@ -166,15 +179,17 @@ export positional fn public_key(secret: [u8; secret_bytes], to: &[u8; P384.key_b
     let writes = unsafe { crypto(name = "EC_POINT_point2oct") }
     if unsafe { writes == null } { return false }
     let is_done = with_crypto(secret = secret, does = (_, group, point) {
-      unsafe { write_point(
-        at = writes,
-        group = group,
-        point = point,
-        form = uncompressed,
-        to = address(to),
-        count = P384.key_bytes,
-        room = null,
-      ) == P384.key_bytes }
+      unsafe {
+        write_point(
+          at = writes,
+          group = group,
+          point = point,
+          form = uncompressed,
+          to = address(to),
+          count = P384.key_bytes,
+          room = null,
+        ) == P384.key_bytes
+      }
     })
     if not is_done { return false }
   }
@@ -191,19 +206,21 @@ export positional fn sign(secret: [u8; secret_bytes], message: [u8], to: &[u8; P
     let signs = unsafe { cng(name = "BCryptSignHash") }
     if unsafe { signs == null } { return false }
     let count = unsafe { stack(8) }
-    unsafe { is_done = with_cng(secret = secret, does = (key) {
-      sign_hash(
-        at = signs,
-        key = key,
-        padding = null,
-        hash = address(digest),
-        hash_count = u32(Sha384.digest_bytes),
-        to = address(to),
-        room = u32(P384.signature_bytes),
-        count = count,
-        flags = 0,
-      ) == 0
-    }) and load(u32, count) == u32(P384.signature_bytes) }
+    unsafe {
+      is_done = with_cng(secret = secret, does = (key) {
+        sign_hash(
+          at = signs,
+          key = key,
+          padding = null,
+          hash = address(digest),
+          hash_count = u32(Sha384.digest_bytes),
+          to = address(to),
+          room = u32(P384.signature_bytes),
+          count = count,
+          flags = 0,
+        ) == 0
+      }) and load(u32, count) == u32(P384.signature_bytes)
+    }
   } else {
     let signs = unsafe { crypto(name = "ECDSA_do_sign") }
     let splits = unsafe { crypto(name = "ECDSA_SIG_get0") }
@@ -211,23 +228,27 @@ export positional fn sign(secret: [u8; secret_bytes], message: [u8], to: &[u8; P
     let writes = unsafe { crypto(name = "BN_bn2binpad") }
     if unsafe { signs == null or splits == null or frees == null or writes == null } { return false }
     is_done = with_crypto(secret = secret, does = (key, _, _) {
-      let made = unsafe { sign_digest(at = signs, digest = address(digest), count = i32(Sha384.digest_bytes), key = key) }
+      let made = unsafe {
+        sign_digest(at = signs, digest = address(digest), count = i32(Sha384.digest_bytes), key = key)
+      }
       let r = unsafe { stack(8) }
       let s = unsafe { stack(8) }
       if unsafe { made != null } { unsafe { split(at = splits, signature = made, r = r, s = s) } }
-      let is_written = unsafe { made != null
-          and write_number(
-            at = writes,
-            n = load(ptr, r),
-            to = address(to),
-            count = i32(secret_bytes),
-          ) == i32(secret_bytes)
-          and write_number(
-            at = writes,
-            n = load(ptr, s),
-            to = address(to) + secret_bytes,
-            count = i32(secret_bytes),
-          ) == i32(secret_bytes) }
+      let is_written = unsafe {
+        made != null
+            and write_number(
+              at = writes,
+              n = load(ptr, r),
+              to = address(to),
+              count = i32(secret_bytes),
+            ) == i32(secret_bytes)
+            and write_number(
+              at = writes,
+              n = load(ptr, s),
+              to = address(to) + secret_bytes,
+              count = i32(secret_bytes),
+            ) == i32(secret_bytes)
+      }
       if unsafe { made != null } { unsafe { free(at = frees, a = made) } }
       is_written
     })

@@ -82,7 +82,9 @@ fn region(
   milliseconds: u32,
 ) -> bool {
   let bytes = size(RegionTrials.Trial)
-  let memory = unsafe { Os.reserve(bytes = sat(bytes + 64 + PresentBuffers.region_bytes(slots = slots, count = count))) }
+  let memory = unsafe {
+    Os.reserve(bytes = sat(bytes + 64 + PresentBuffers.region_bytes(slots = slots, count = count)))
+  }
   if unsafe { memory == null } { return false }
   let t = unsafe { &view_from_pointer(&[RegionTrials.Trial], memory, 1)[0] }
   unsafe { t.region = memory + (bytes + 63) / 64 * 64 }

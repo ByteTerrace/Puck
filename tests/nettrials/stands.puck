@@ -121,7 +121,9 @@ export positional fn stand_of(t: &Talk) -> &[Stand] where length(result) == 1 {
 }
 
 /// The job of [t], whose memory holds until its answer is out.
-export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 { return unsafe { Jobs.at_address(t.job) } }
+export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 {
+  return unsafe { Jobs.at_address(t.job) }
+}
 
 positional fn base_of(s: &Stand) -> &[Jobs.Base] where length(result) == 1 {
   return unsafe { view_from_pointer(&[Jobs.Base], s.base, 1) }
@@ -479,20 +481,22 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   let text: [u8] = head[0..end]
   let lines = stack(Texts.Cursor(rest = text))
   let first = lines.read_part('\n')
-  let t = unsafe { stack(Talk(
-    stand = address(s),
-    job = address(j),
-    door = door,
-    method = Texts.nth_part(first, ' ', 0),
-    target = Texts.nth_part(first, ' ', 1),
-    path = "",
-    query = "",
-    headers = [],
-    body = "",
-    status = 0,
-    out = Lists.List(memory = []),
-    heads = Lists.List(memory = []),
-  )) }
+  let t = unsafe {
+    stack(Talk(
+      stand = address(s),
+      job = address(j),
+      door = door,
+      method = Texts.nth_part(first, ' ', 0),
+      target = Texts.nth_part(first, ' ', 1),
+      path = "",
+      query = "",
+      headers = [],
+      body = "",
+      status = 0,
+      out = Lists.List(memory = []),
+      heads = Lists.List(memory = []),
+    ))
+  }
   t.path = Texts.nth_part(t.target, '?', 0)
   t.query = t.target[length(t.path) + 1..] else ""
   let headers = stack(Lists.List(Http.Header))

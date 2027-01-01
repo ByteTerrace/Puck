@@ -6,7 +6,7 @@
 /// them wait for that, for each of them only says what is different from the one before. After 400 ms it goes on with
 /// the next one that can be seen by itself, or asks for one.
 ///
-/// All of it has a thread of its own. The module is raw because pixels lie at addresses.
+/// All of it has a thread of its own.
 module Shares
 import Durations
 import Pictures

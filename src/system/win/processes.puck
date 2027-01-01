@@ -16,64 +16,74 @@ import Startup
 import Time
 import Utf16
 
-unsafe { foreign win64 "kernel32.dll" {
-  fn CreateProcessW(
-    application: ptr,
-    command: ptr,
-    process_security: ptr,
-    thread_security: ptr,
-    inherit: i32,
-    flags: u32,
-    environment: ptr,
-    directory: ptr,
-    startup: ptr,
-    information: ptr,
-  ) -> i32
-  fn InitializeProcThreadAttributeList(list: ptr, count: u32, flags: u32, size: ptr) -> i32
-  fn UpdateProcThreadAttribute(
-    list: ptr,
-    flags: u32,
-    attribute: u64,
-    value: ptr,
-    size: u64,
-    previous: ptr,
-    returned: ptr,
-  ) -> i32
-  fn DeleteProcThreadAttributeList(list: ptr)
-  fn DuplicateHandle(
-    from_process: ptr,
-    from: ptr,
-    to_process: ptr,
-    to: ptr,
-    access: u32,
-    inherit: i32,
-    options: u32,
-  ) -> i32
-  fn GetCurrentProcess() -> ptr
-  fn GetCurrentProcessId() -> u32
-  fn GetProcessId(process: ptr) -> u32
-  fn CreateFileW(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
-  fn CreatePipe(reader: ptr, writer: ptr, security: ptr, size: u32) -> i32
-  fn PeekNamedPipe(pipe: ptr, to: ptr, count: u32, read: ptr, there: ptr, left: ptr) -> i32
-  fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
-  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
-  fn CloseHandle(handle: ptr) -> i32
-  fn CreateJobObjectW(security: ptr, name: ptr) -> ptr
-  fn SetInformationJobObject(job: ptr, class: i32, information: ptr, size: u32) -> i32
-  fn QueryInformationJobObject(job: ptr, class: i32, information: ptr, size: u32, returned: ptr) -> i32
-  fn TerminateJobObject(job: ptr, code: u32) -> i32
-  fn TerminateProcess(process: ptr, code: u32) -> i32
-  fn OpenProcess(access: u32, inherit: i32, process: u32) -> ptr
-  fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
-  fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
-  fn GetProcessTimes(process: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
-  fn GetErrorMode() -> u32
-  fn SetErrorMode(mode: u32) -> u32
-  fn GetProcessHeap() -> ptr
-  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
-  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-  fn GetLastError() -> u32
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn CreateProcessW(
+      application: ptr,
+      command: ptr,
+      process_security: ptr,
+      thread_security: ptr,
+      inherit: i32,
+      flags: u32,
+      environment: ptr,
+      directory: ptr,
+      startup: ptr,
+      information: ptr,
+    ) -> i32
+    fn InitializeProcThreadAttributeList(list: ptr, count: u32, flags: u32, size: ptr) -> i32
+    fn UpdateProcThreadAttribute(
+      list: ptr,
+      flags: u32,
+      attribute: u64,
+      value: ptr,
+      size: u64,
+      previous: ptr,
+      returned: ptr,
+    ) -> i32
+    fn DeleteProcThreadAttributeList(list: ptr)
+    fn DuplicateHandle(
+      from_process: ptr,
+      from: ptr,
+      to_process: ptr,
+      to: ptr,
+      access: u32,
+      inherit: i32,
+      options: u32,
+    ) -> i32
+    fn GetCurrentProcess() -> ptr
+    fn GetCurrentProcessId() -> u32
+    fn GetProcessId(process: ptr) -> u32
+    fn CreateFileW(
+      path: ptr,
+      access: u32,
+      share: u32,
+      security: ptr,
+      disposition: u32,
+      flags: u32,
+      template: ptr,
+    ) -> ptr
+    fn CreatePipe(reader: ptr, writer: ptr, security: ptr, size: u32) -> i32
+    fn PeekNamedPipe(pipe: ptr, to: ptr, count: u32, read: ptr, there: ptr, left: ptr) -> i32
+    fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
+    fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+    fn CloseHandle(handle: ptr) -> i32
+    fn CreateJobObjectW(security: ptr, name: ptr) -> ptr
+    fn SetInformationJobObject(job: ptr, class: i32, information: ptr, size: u32) -> i32
+    fn QueryInformationJobObject(job: ptr, class: i32, information: ptr, size: u32, returned: ptr) -> i32
+    fn TerminateJobObject(job: ptr, code: u32) -> i32
+    fn TerminateProcess(process: ptr, code: u32) -> i32
+    fn OpenProcess(access: u32, inherit: i32, process: u32) -> ptr
+    fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
+    fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
+    fn GetProcessTimes(process: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
+    fn GetErrorMode() -> u32
+    fn SetErrorMode(mode: u32) -> u32
+    fn GetProcessHeap() -> ptr
+    fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+    fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+    fn GetLastError() -> u32
+  }
+}
 
 const holds: Services.Processes = Services.Processes(
   start = start,
@@ -239,7 +249,9 @@ fn plain(name: &[u16], count: u64) -> Plain {
       and (name[7] else 0) == '\\'
   let from: u64 = if is_share then 6 else 4
   let rest = sat(count - from)
-  if rest > Disk.max_path - 1 or last == '.' or last == ' ' { return unsafe { Plain(at = address(name), count = count) } }
+  if rest > Disk.max_path - 1 or last == '.' or last == ' ' {
+    return unsafe { Plain(at = address(name), count = count) }
+  }
   if is_share { name[6] = '\\' else { return Plain() } }
   return unsafe { Plain(at = address(name) + 2 * from, count = rest) }
 }
@@ -478,7 +490,9 @@ export fn end_all(running: &Services.Running) -> u32 {
   let count = unsafe { hold_all(job = job, to = &all) }
   var code = unsafe { told(TerminateJobObject(job = job, code = ended_code)) }
   // "TerminateProcess is asynchronous; it initiates termination and returns immediately."
-  if unsafe { code == 0 and WaitForSingleObject(handle = ptr(running.handle), milliseconds = last_wait) != 0 } { code = is_late }
+  if unsafe { code == 0 and WaitForSingleObject(handle = ptr(running.handle), milliseconds = last_wait) != 0 } {
+    code = is_late
+  }
   for i in 0..count {
     if code == 0 { let _ = unsafe { WaitForSingleObject(handle = all[i], milliseconds = last_wait) } }
     unsafe { drop(handle = all[i]) }
@@ -547,16 +561,26 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
   let none = stack([0u64, 0])
   // It is a group of its own, so that no Ctrl+C reaches it.
   var is_apart = true
-  var code = unsafe { created(
-    what = &what,
-    job = null,
-    flags = create_breakaway_from_job | create_new_process_group,
-    pipes = none,
-    information = information,
-  ) }
+  var code = unsafe {
+    created(
+      what = &what,
+      job = null,
+      flags = create_breakaway_from_job | create_new_process_group,
+      pipes = none,
+      information = information,
+    )
+  }
   if code == refuses {
     is_apart = false
-    unsafe { code = created(what = &what, job = null, flags = create_new_process_group, pipes = none, information = information) }
+    unsafe {
+      code = created(
+        what = &what,
+        job = null,
+        flags = create_new_process_group,
+        pipes = none,
+        information = information,
+      )
+    }
   }
   if code != 0 { return Services.Answer(code = code) }
   unsafe { fill(to = &to, information = information) }
@@ -612,7 +636,9 @@ export fn end_one(process: u32, began: u64) -> u32 {
 
 // Makes a pipe whose ends no program gets by itself.
 fn pipe_to(ends: &[u64; 2]) -> u32 {
-  return unsafe { told(CreatePipe(reader = address(ends[0]), writer = address(ends[1]), security = null, size = pipe_bytes)) }
+  return unsafe {
+    told(CreatePipe(reader = address(ends[0]), writer = address(ends[1]), security = null, size = pipe_bytes))
+  }
 }
 
 // How long [ready] waits before it looks again. No handle tells that such a pipe has something.
@@ -638,34 +664,40 @@ export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answe
 // Whether a call to read from [pipe] comes back at once, with something or with its end.
 fn has_some(pipe: u64) -> bool {
   let there = stack([0u32])
-  return unsafe { PeekNamedPipe(pipe = ptr(pipe), to = null, count = 0, read = null, there = address(there), left = null) == 0
-      or there[0] != 0 }
+  return unsafe {
+    PeekNamedPipe(pipe = ptr(pipe), to = null, count = 0, read = null, there = address(there), left = null) == 0
+        or there[0] != 0
+  }
 }
 
 const at_once: u32 = 1 << 30
 
 export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
   let got = stack([0u32])
-  let code = unsafe { told(ReadFile(
-    file = ptr(pipe),
-    bytes = address(to),
-    count = u32(min(length(to), at_once)),
-    read = address(got),
-    overlapped = null,
-  )) }
+  let code = unsafe {
+    told(ReadFile(
+      file = ptr(pipe),
+      bytes = address(to),
+      count = u32(min(length(to), at_once)),
+      read = address(got),
+      overlapped = null,
+    ))
+  }
   // All that could write to it are gone.
   return if code == is_broken then Services.Answer() else Services.Answer(code = code, value = got[0])
 }
 
 export fn write(pipe: u64, bytes: [u8]) -> Services.Answer {
   let done = stack([0u32])
-  let code = unsafe { told(WriteFile(
-    file = ptr(pipe),
-    bytes = address(bytes),
-    count = u32(min(length(bytes), at_once)),
-    written = address(done),
-    overlapped = null,
-  )) }
+  let code = unsafe {
+    told(WriteFile(
+      file = ptr(pipe),
+      bytes = address(bytes),
+      count = u32(min(length(bytes), at_once)),
+      written = address(done),
+      overlapped = null,
+    ))
+  }
   return Services.Answer(code = code, value = done[0])
 }
 

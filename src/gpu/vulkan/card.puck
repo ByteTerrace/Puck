@@ -126,8 +126,10 @@ fn frame_objects(g: &Block, d: &Device.Block) -> bool {
     unsafe { s.commands = buffers[i] }
     let acquired = unsafe { address(s.acquired) }
     let done = unsafe { address(s.done) }
-    if unsafe { not Device.created(d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), acquired), acquired)
-        or not Device.created(d.vk.createFence(Vk.FenceCreateInfo(flags = .signaled), done), done) } {
+    if unsafe {
+      not Device.created(d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), acquired), acquired)
+          or not Device.created(d.vk.createFence(Vk.FenceCreateInfo(flags = .signaled), done), done)
+    } {
       return false
     }
   }
@@ -296,7 +298,9 @@ export unsafe fn begin(host: Host, card: ptr) -> bool {
 fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
   // A resize only sets rebuild. The frame never hands over a held image.
   // A timed-out handover still owns current until its turn ends, so no late answer can overtake a retry.
-  if unsafe { load_acquire(Swapchains.Turn, address(g.swapchains.turn)) == .worker or g.device.health == .lost } { return false }
+  if unsafe { load_acquire(Swapchains.Turn, address(g.swapchains.turn)) == .worker or g.device.health == .lost } {
+    return false
+  }
   if g.state != .submitted {
     return g.begin_view(c = &g.swapchains.chains[g.swapchains.current & 3], s = &s)
   }
@@ -316,7 +320,9 @@ fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
     g.hand_over(host = host, required = true)
     return false
   }
-  if unsafe { g.device.observed(g.device.vk.waitForFences(1, address(s.done), 1, Pacer.timeout)) != .success } { return false }
+  if unsafe { g.device.observed(g.device.vk.waitForFences(1, address(s.done), 1, Pacer.timeout)) != .success } {
+    return false
+  }
   g.drawing.times.read(d = &g.device, frame = g.slot)
   r.slot = g.spent(host)
   // This submission waited for its image to come back. Publish that proof even if the next acquire never succeeds.
@@ -354,24 +360,28 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
     g.state = .reset
   }
   if unsafe { not Drawing.begin_commands(d = &g.device, commands = s.commands) } { return false }
-  unsafe { g.view = Drawing.View(
-    commands = s.commands,
-    frame = g.slot & 1,
-    image = c.images[g.image & 7],
-    view = c.views[g.image & 7],
-    depth = c.depth.image,
-    depth_view = c.depth.view,
-    width = c.width,
-    height = c.height,
-    slot = null,
-  ) }
-  unsafe { Drawing.transition(
-    d = &g.device,
-    commands = s.commands,
-    image = g.view.image,
-    before = .acquired,
-    after = .color_write,
-  ) }
+  unsafe {
+    g.view = Drawing.View(
+      commands = s.commands,
+      frame = g.slot & 1,
+      image = c.images[g.image & 7],
+      view = c.views[g.image & 7],
+      depth = c.depth.image,
+      depth_view = c.depth.view,
+      width = c.width,
+      height = c.height,
+      slot = null,
+    )
+  }
+  unsafe {
+    Drawing.transition(
+      d = &g.device,
+      commands = s.commands,
+      image = g.view.image,
+      before = .acquired,
+      after = .color_write,
+    )
+  }
   return true
 }
 
@@ -486,13 +496,15 @@ export unsafe fn tell(host: Host, card: ptr, which: u32) {
 fn finish_frame(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain) {
   let id = wrap(g.pacer.presented + 1)
   r.record = g.spent(host)
-  unsafe { Drawing.transition(
-    d = &g.device,
-    commands = g.view.commands,
-    image = g.view.image,
-    before = .color_write,
-    after = .present,
-  ) }
+  unsafe {
+    Drawing.transition(
+      d = &g.device,
+      commands = g.view.commands,
+      image = g.view.image,
+      before = .color_write,
+      after = .present,
+    )
+  }
   let s = &g.slots[g.slot & 1]
   if unsafe { g.device.vk.endCommandBuffer(g.view.commands) != .success or not g.submit(c = &c, s = &s) } { return }
   g.state = .submitted
@@ -520,14 +532,16 @@ fn submit(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
   let signal = stack(Vk.SemaphoreSubmitInfo(semaphore = c.semaphores[g.image & 7], stageMask = .all_commands))
   let commands = stack(Vk.CommandBufferSubmitInfo)
   unsafe { commands = Vk.CommandBufferSubmitInfo(commandBuffer = g.view.commands) }
-  let info = unsafe { Vk.SubmitInfo2(
-    waitSemaphoreInfoCount = 1,
-    pWaitSemaphoreInfos = address(wait),
-    commandBufferInfoCount = 1,
-    pCommandBufferInfos = address(commands),
-    signalSemaphoreInfoCount = 1,
-    pSignalSemaphoreInfos = address(signal),
-  ) }
+  let info = unsafe {
+    Vk.SubmitInfo2(
+      waitSemaphoreInfoCount = 1,
+      pWaitSemaphoreInfos = address(wait),
+      commandBufferInfoCount = 1,
+      pCommandBufferInfos = address(commands),
+      signalSemaphoreInfoCount = 1,
+      pSignalSemaphoreInfos = address(signal),
+    )
+  }
   let result = unsafe { g.device.vk.queueSubmit2(g.device.queue, info, s.done) }
   // Unlike allocation failure, device loss may leave this command buffer pending and the acquire consumed.
   if result == .error_device_lost { g.state = .submitted }
@@ -540,14 +554,16 @@ fn present_image(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain, 
   let number = unsafe { stack(Vk.PresentId2KHR(swapchainCount = 1, pPresentIds = address(ids))) }
   let image = stack([u32; 1])
   image[0] = g.image & 7
-  let info = unsafe { Vk.PresentInfoKHR(
-    pNext = if g.pacer.waits then address(number) else null,
-    waitSemaphoreCount = 1,
-    pWaitSemaphores = address(c.semaphores[g.image & 7]),
-    swapchainCount = 1,
-    pSwapchains = address(c.handle),
-    pImageIndices = address(image),
-  ) }
+  let info = unsafe {
+    Vk.PresentInfoKHR(
+      pNext = if g.pacer.waits then address(number) else null,
+      waitSemaphoreCount = 1,
+      pWaitSemaphores = address(c.semaphores[g.image & 7]),
+      swapchainCount = 1,
+      pSwapchains = address(c.handle),
+      pImageIndices = address(image),
+    )
+  }
   let said = unsafe { g.device.vk.queuePresentKHR(g.device.queue, info) }
   r.present = g.spent(host)
   r.id = id
