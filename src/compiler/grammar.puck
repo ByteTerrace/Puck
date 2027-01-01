@@ -603,6 +603,31 @@ positional fn cuts_step(p: &Parser) -> bool {
   return false
 }
 
+// Whether the statement that begins here is `wrap(..)` or `sat(..)` around an assignment with `=` alone, as in
+// `wrap(s.low = x - 1)`. One name and `=` would be an argument by its name, whose value nothing takes in a statement.
+positional fn cuts_place(p: &Parser) -> bool {
+  if p.next != .OpenParen or not Texts.has_word("wrap sat", p.word) { return false }
+  var level: i32 = 0
+  var assigns = false
+  for i in wrap(p.at + 1)..p.count {
+    let kind = p.kind_at(i)
+    wrap(level += opens(kind))
+    if level == 0 {
+      let next = wrap(i + 1)
+      let after = p.kind_at(next)
+      return assigns and (after == .End or after == .CloseBrace or p.begins_line(next) or p.text(next) == "else")
+    }
+    if kind == .OpenBrace or kind == .CloseBrace or (level == 1 and kind == .Comma) { return false }
+    if level == 1 and kind == .Assign {
+      // A second `=`, or one behind a sign, as in `<<=`, is another mistake.
+      let last = wrap(i - 1)
+      if assigns or precedence(kind = p.kind_at(last), word = p.text(last)) > 0 { return false }
+      assigns = i > wrap(p.at + 2)
+    }
+  }
+  return false
+}
+
 // Whether `++` or `--` stands here with nothing after it that they could be signs of.
 positional fn at_step(p: &Parser) -> bool {
   if (p.kind != .Plus and p.kind != .Minus) or p.next != p.kind or not p.joined(wrap(p.at + 1)) { return false }
@@ -697,6 +722,13 @@ positional fn missing(p: &Parser, say: [u8], what: [u8], insert: [u8]) {
   let sure = Texts.has_word(") ] , : > . ( [ { } = -> ;", insert)
       and not (insert == ")" and p.is_unsure())
       and not (p.word == "else" and Texts.has_word(") ] }", insert))
+  // A bracket that closes further on is not missing: one more here would leave a text that does not parse, as a `)` in
+  // front of the `=` of `wrap(s.low = x)` does. What follows an `else` is only proposed, and judged above.
+  if p.word != "else"
+      and ((insert == ")" and p.is_closed_later(.OpenParen, .CloseParen))
+          or (insert == "]" and p.is_closed_later(.OpenBracket, .CloseBracket))) {
+    return
+  }
   p.book.more(
     p.before,
     p.before,
@@ -713,6 +745,22 @@ positional fn is_unsure(p: &Parser) -> bool {
     let first = wrap(p.at - back)
     wrap(level += opens(p.kind_at(first)))
     if level > 0 { return any(for i in first..p.at where precedence(kind = p.kind_at(i), word = p.text(i)) > 0) }
+  }
+  return false
+}
+
+// Whether the bracket of the kind [open] that stands open here is closed by a [close] further on, before a line that
+// begins no deeper than this statement.
+positional fn is_closed_later(p: &Parser, open: Words.TokenKind, close: Words.TokenKind) -> bool {
+  var level: i32 = 0
+  for i in p.at..p.count {
+    let kind = p.kind_at(i)
+    if kind != close and p.begins_line(i) and p.column_of(i) <= p.column { break }
+    if kind == open { wrap(level += 1) }
+    if kind == close {
+      if level == 0 { return true }
+      wrap(level -= 1)
+    }
   }
   return false
 }
@@ -1787,6 +1835,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     p.close(from, if word == "break" then .Break else .Continue)
   } else if p.cuts_step() {
     p.cut_step(from)
+  } else if p.cuts_place() {
+    p.cut_around_place(from)
   } else if p.starts_expr() {
     let twice = p.kind == .Name and p.again(p.at)
     p.expression()
@@ -2052,6 +2102,29 @@ positional fn cut_step(p: &Parser, from: Mark) {
   p.close(from, .Invoke)
   p.failing()
   p.close(from, .Assign)
+}
+
+// Reports `wrap(place = value)`, which [cuts_place] found here, and writes what it means: the value is cut, and the
+// assignment stands outside.
+positional fn cut_around_place(p: &Parser, from: Mark) {
+  let start = p.start
+  let name = p.word
+  p.take()
+  p.take()
+  let first = p.start
+  p.expression()
+  let place = p.slice(first, p.before)
+  p.need(.Assign)
+  let second = p.start
+  p.given()
+  let value = p.slice(second, p.before)
+  p.need(.CloseParen)
+  p.book.c = place
+  p.book.d = value
+  p.tell(.S002, start, p.before, "An assignment cannot stand inside `{a}`\nhelp: Write `{c} = {a}({d})`.", name, "")
+  p.book.more(start, p.before, "\nfix: {c} = {a}({d})")
+  p.failing()
+  p.close(from, .Error)
 }
 
 // Parses the sign and the value of a compound assignment, and closes the sum, which has the sign and the `=` of its own.
@@ -3276,6 +3349,7 @@ example {
     93,
   )
   d1("module M\nfn f(a: u32) -> u32 { return a }\nfn g(x: u32) -> u32 { return f(a = f(a = x) }\n", .S001, 86)
+  d1("module M\nfn f(a: u32) {\n  var x = a\n  wrap(x = a - 1)\n}\n", .S002, 38)
   d1("module M\nbench walk() { }\n", .S004, 9)
   d1("module M\nfn f() -> u32 {\n  retrun 1\n}\n", .S004, 27)
   d1("module M\nfn f(a: bool, b: bool) -> bool {\n  return a an b\n}\n", .S004, 53)

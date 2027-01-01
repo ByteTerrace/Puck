@@ -687,8 +687,10 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     m.room.push_all(&rest, line)
     if lines.rest != "" or Texts.ends_with(text = text, end = "\n") { m.room.push(&rest, '\n') }
   }
+  // `check --fix` leaves a case as it is, so its copy says nothing of what is wrong with it.
+  let fixes = any(for one in asked.used() { Texts.starts_with(text = one, front = "check --fix") })
   Shell.make_folders(copy)
-  if not m.write(copy, rest.used(), false) {
+  if not m.write(copy, if fixes then plain(&m, text, marked) else rest.used(), false) {
     m.room.push_all(&to, m.room.joined(["cannot write `", copy, "` for its edits: ", m.why(), "\n"]))
     return
   }

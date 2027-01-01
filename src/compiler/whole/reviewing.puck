@@ -19,6 +19,7 @@ import Emulating
 import Examining
 import Excerpts
 import Expectations
+import Grammar
 import Hosting
 import Interners
 import JsonSupplies
@@ -92,8 +93,10 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   if let code = put_files(&m, &typed, &asked, &paths) { return code }
   if asked.update { return Casing.update(&m, paths.used(), asked.json, asked.tries) }
   if asked.each { return Eaching.check(&m, paths.used(), asked.json, asked.tries) }
-  if asked.fix and not fix_all(&m, paths.used(), asked.json, asked.tries) { return misused }
-  return check_paths(&m, asked, paths.used())
+  var kept = true
+  if asked.fix { kept = fix_all(&m, paths.used(), asked.json, asked.tries) else { return misused } }
+  let code = check_paths(&m, asked, paths.used())
+  return if kept then code else wrong
 }
 
 // Puts into [asked] what the options of [typed] ask for.
@@ -878,17 +881,22 @@ positional fn say(m: &Shell.Shell, p: &Sourcing.Program, json: bool) {
   if p.wrong > mistakes { Shell.warn(p.messages.used()) } else { Shell.warn(p.notes.used()) }
 }
 
+// A file that `--fix` has written, with the text that it had before.
+struct Before { path: [u8] text: [u8] }
+
 // Puts the edits that are marked as fixes into the named files of [paths], until they change nothing more. A case keeps
-// what it says is wrong with it. Returns `false` once it said why it cannot.
-positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: Examining.Tries) -> bool {
+// what it says is wrong with it. Where the fixes leave a file that does not parse, all files get their old text back,
+// and this says so and returns `false`. Returns `none` once it said why it cannot go on.
+positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: Examining.Tries) -> bool? {
+  let written = stack(Lists.List(Before))
   var still_changes = false
   for _ in 0..most_rounds {
     let sources = stack(Lists.List(Assembling.Source))
-    if not Assembling.gather(&m, paths, &sources) { return false }
+    if not Assembling.gather(&m, paths, &sources) { return none }
     let h = stack(Making.Making)
     if not Making.open(&h, &m.system) {
       let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
-      return false
+      return none
     }
     h.program.effort = tries.effort
     for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
@@ -899,7 +907,7 @@ positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: E
       let comments = Expectations.comments_of(&m, one.text) else {
         let _ = Checkouts.refuse(first = Expectations.unread, second = one.path, third = "`")
         Making.close(&h)
-        return false
+        return none
       }
       if Expectations.speaks(comments) { continue }
       let now = Casing.fixed(&m, m.shown(one.path), one.text, h.program.told.used())
@@ -907,15 +915,46 @@ positional fn fix_all(m: &Shell.Shell, paths: [Shell.Path], json: bool, tries: E
       if not m.write(m.whole(one.path), now, false) {
         let _ = Checkouts.cannot(&m, "write", one.path)
         Making.close(&h)
-        return false
+        return none
       }
       is_changed = true
-      if not json { Shell.say(m.room.joined(["applied fixes to ", m.shown(one.path), "\n"])) }
+      if all(for it in written.used() { it.path != one.path }) {
+        m.room.push(&written, Before(path = one.path, text = one.text))
+      }
     }
     Making.close(&h)
     still_changes = is_changed
     if not is_changed { break }
   }
+  for one in written.used() {
+    // One that cannot be read back is not known to parse.
+    if let now = m.read(m.whole(one.path)) { if parses(&m, now) { continue } }
+    for each in written.used() {
+      if not m.write(m.whole(each.path), each.text, false) {
+        let _ = Checkouts.cannot(&m, "write", each.path)
+        return none
+      }
+    }
+    Shell.warn(unparsed(&m.room, m.shown(one.path)))
+    return false
+  }
+  if not json {
+    for one in written.used() { Shell.say(m.room.joined(["applied fixes to ", m.shown(one.path), "\n"])) }
+  }
   if still_changes { Shell.warn(unfinished(&m.room, most_rounds)) }
   return true
+}
+
+// Whether [text] reads as a program without a mistake of its form. One that cannot be read to its end does not.
+positional fn parses(m: &Shell.Shell, text: [u8]) -> bool {
+  let parsed = stack(Grammar.Parsed)
+  return Grammar.read(source = text, to = &parsed, from = &m.room.from) and parsed.book.mistakes.count == 0
+}
+
+// What says that `--fix` took back what it wrote, since [path] would not parse with it.
+positional fn unparsed(room: &Supplies.Supply, path: [u8]) -> [u8] {
+  return room.joined([
+    "`--fix` leaves every file as it was: with the fixes `", path,
+    "` would not parse. Make the edits by hand, as the messages show them\n"
+  ])
 }
