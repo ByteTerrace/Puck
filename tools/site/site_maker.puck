@@ -175,10 +175,7 @@ positional fn makes(w: &Work) -> bool {
           "src/site/site_zips.puck",
         ])
       and copies_from(&w, "src/net/web", ["net.js"])
-      and copies_from(
-        &w,
-        "src/site",
-        [
+      and copies_from(&w, "src/site", [
           "account.js",
           "workshop.js",
           "panel.js",
@@ -188,8 +185,7 @@ positional fn makes(w: &Work) -> bool {
           "diff.js",
           "github.js",
           "git_worker.js",
-        ],
-      )
+        ])
       and copies_all(&w, "src/site/pictures", "", [])
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
