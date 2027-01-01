@@ -40,8 +40,9 @@ alone. Without a name the workshop goes on with the world that it had last. `?ne
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
 
 The world name switches worlds. **Manage worlds** opens the full list with descriptions and options
-to rename, reset or delete a world. The file name switches files. Right-click a file or tap **⋯** to
-manage it. To rename or delete files in a built-in world, make a copy first.
+to rename, reset or delete a world. The file name switches files. Right-click a file or the world
+folder, or tap **⋯**, and choose **Rename**. Renaming a built-in world saves a personal copy.
+For a file in a built-in world, name the copy first, then rename the file in it.
 
 Use **Files** and **Changes** at the bottom of the sidebar to switch between the whole tree and
 changed files in the selected source list. The count includes added (A), modified (M) and deleted (D)
@@ -75,12 +76,15 @@ The command list calls it **Format Document**. One undo restores the previous fo
 World edits build as you type. **Build** → **Rebuild world** also works without an edit.
 Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
 **Build** → **Build from source** builds both
-with the bundled compiler. **Use build** switches this tab to the result and rebuilds the world.
+with the bundled compiler. You can keep editing while it runs. Reopen **Build** to check progress,
+cancel or show the console. **Use build** switches this tab to the result and rebuilds the world.
 **Use bundled** switches back without discarding edits.
 
 ## What a world that is taken out needs
 
 In **Export**, select **Windows**, **Linux**, **UEFI** or **Web**, then use the build button for that platform.
+You can edit or switch worlds while the browser builds the files you started with. Keep the tab open.
+Reopen **Export** to check progress, cancel or download the ZIP. **Back** clears the result for a new build.
 **Copy link** shares an editable copy, and **Save ZIP** in the source row saves the files for importing later.
 
 **Windows** and **Linux** build an x86-64 game from the current world files with the active compiler and library.

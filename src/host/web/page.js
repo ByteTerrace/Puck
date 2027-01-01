@@ -1171,17 +1171,17 @@ async function start() {
     tell_edited();
     note('kept', kept.mine ? 'saved' : 'lost');
 
-    // Makes the store of the world that is picked anew, as `puckc page` makes one, and plays nothing of it. Resolves to its
-    // path and its files, or to null if the sources have a mistake.
-    const store_of = async () => {
+    // The caller captured this world and compiler before starting any asynchronous work.
+    const store_of = async (folder, sources, build, { wait, run }) => {
       const own = new Player('', new Files(), false, '/out/new');
       let path = null;
       own.start = async words => { path = words[1]; return 0; };
-      const build = tools?.active;
-      const all = [...(await author_parts()).files.list(), ...edits, ...await cache(build)];
-      const words = ['run', `/worlds/${worlds.get(picked).folder}`, '--out', '/out/new', '--cache-at', '/out/cache'];
-      const made = await puckc(words, all, own, changed => own.files.take(changed), undefined, build);
-      await made.done;
+      const [base, cached] = await wait(Promise.all([author_parts(), cache(build)]));
+      const all = base.files.list().filter(([name]) => !name.startsWith('/worlds/'));
+      const words = ['run', folder, '--out', '/out/new', '--cache-at', '/out/cache'];
+      const made = compile(build ?? base, words, [...all, ...sources, ...cached], changed => own.files.take(changed),
+        (kind, text) => page.tell('tool_log', kind, text), own);
+      if (await run(made)) return null;
       return path && { path, files: own.files.list().filter(([name]) => name.startsWith(path + '/') && !is_passing(name)) };
     };
     // Takes files of the author away, or brings new ones, for the editor, the language server and the browser alike.
@@ -1211,21 +1211,8 @@ async function start() {
       session = undefined;
       await player?.stop();
     };
-    // The modal blocks editing. Reuse the editor workers' memory budget while the
-    // native compiler runs. The player keeps its own store and can keep playing.
-    const suspend_editing = () => {
-      const editing = !!server, compiling = !!session, mine = turn;
-      server?.terminate();
-      server = undefined;
-      session?.stop();
-      session = undefined;
-      return () => {
-        if (editing && !server) start_server();
-        if (compiling && !session && turn === mine) author().catch(say_error);
-      };
-    };
     tools = await studio?.({
-      author_parts, tree_parts, version, keep, run_command, suspend_editing, bytes_of,
+      author_parts, tree_parts, version, keep, run_command, bytes_of,
       // Keep the minimap in the editor's own preferences. Its command and the switch share one value.
       has_map,
       defaults: ({ pauseOnLoad, expandHovers, minimap }) => {

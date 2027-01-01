@@ -1,8 +1,8 @@
 // What the workshop does beside writing and playing: worlds and files of one's own, pausing, and taking a world out. The
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
-import { Files, Program, unpack } from './system.js';
-import { make, menuKeys, settings } from './desk.js';
+import { Files, unpack } from './system.js';
+import { make, menuKeys, popover, settings } from './desk.js';
 import { layout } from './workshop.js';
 import { sameSource, toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
@@ -33,7 +33,7 @@ class Failed extends Error {}
 
 // Browsers can reuse a disclosure at the same position for a different directory.
 // Remember the path within its source list. Filtering only expands it temporarily.
-function folders(hear) {
+function folders(hear, worldMenu) {
   const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
   const scope = document.querySelector('.desk .scope'), opened = new Map();
   // The native picker puts :focus-visible on its selected option even on a mouse press.
@@ -50,6 +50,19 @@ function folders(hear) {
       const count = folder.querySelectorAll('.file-row').length;
       summary.title = path + ' · ' + count + (count === 1 ? ' file' : ' files');
       summary.dataset.count = String(count);
+      // The glyph is CSS so it never becomes part of the folder path.
+      const actions = summary.querySelector('.world-actions');
+      if (scope.value === 'world' && parent === tree) {
+        const more = actions ?? make(summary, 'button');
+        more.setAttribute('aria-label', 'Actions for ' + summary.textContent);
+        if (!actions) {
+          more.className = 'world-actions';
+          more.onclick = event => {
+            event.preventDefault();
+            worldMenu(more);
+          };
+        }
+      } else actions?.remove();
       if (chosen?.startsWith(path)) opened.set(key, true);
       folder.open = searching || (opened.get(key) ?? parent === tree);
     }
@@ -253,6 +266,17 @@ function fileViews(at, fileMenu, diff) {
 function menus(at, browserMenu, save_as, manageWorlds, diff) {
   const { page, editor, hear, worlds } = at;
   const tree = document.querySelector('.desk .files');
+  // Puck draws the contents. The browser pairs each trigger with its own top-layer panel.
+  for (const [id, label, title] of [
+    ['export', 'Export', 'Build a game, copy a link or save source files'],
+    ['help', 'Help', 'Keyboard shortcuts and language help'],
+  ]) {
+    const host = document.getElementById(id);
+    const { menu, trigger } = popover(host, label, title, host.nextElementSibling);
+    trigger.className = id === 'export' ? 'first' : 'plain';
+    menu.setAttribute('role', 'dialog');
+    menu.addEventListener('beforetoggle', event => page.tell('sheet', id, event.newState === 'open'));
+  }
   const command = make(document.getElementById('commands'), 'button');
   make(command, 'span', 'Commands');
   make(command, 'kbd', 'F1');
@@ -392,6 +416,14 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
     };
     show();
   };
+  const worldMenu = (source, point) => {
+    if (!open(source, 'World actions for ' + at.picked(), 'actions', point)) return;
+    item('Rename…', () => manage('rename-world'));
+    item('Duplicate world…', () => manage('copy'));
+    make(menu, 'hr');
+    item('Manage worlds…', manageWorlds);
+    show(point);
+  };
   const fileMenu = (path, source, row, point) => {
     const name = path.split('/').pop();
     if (!open(source, 'File actions for ' + name, row ? 'actions' : 'files', point)) return;
@@ -430,9 +462,11 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
         save_as(name, bytes);
       } catch (error) { page.tell('notice', error.message, false, false); }
     });
-    if (here) make(menu, 'hr');
-    if (here && worlds.get(at.picked()).own) {
+    if (here) {
+      make(menu, 'hr');
       item('Rename…', () => manage('rename', path));
+    }
+    if (here && worlds.get(at.picked()).own) {
       const remove = item('Delete…', () => manage('delete', path));
       remove.className = 'remove';
       if (files.length === 1) {
@@ -441,21 +475,29 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
         remove.setAttribute('aria-description', remove.title);
       }
     } else if (here) {
-      item('Duplicate world…', () => manage('copy')).title = 'Make a copy to rename or delete files';
+      item('Duplicate world…', () => manage('copy'));
     }
     show(point);
   };
   hear('menu', ({ text, file }) => {
+    if (text === 'close') return document.querySelector('.bar > :popover-open')?.hidePopover();
     if (text === 'worlds') return switchWorld();
     if (text === 'files') return fileMenu(file, document.querySelector('.desk .current'));
     const row = tree.querySelector('button[title="' + CSS.escape(file) + '"]');
     if (row) fileMenu(file, row.nextElementSibling, row);
   });
   tree.parentElement.addEventListener('contextmenu', event => {
+    if (browserMenu.checked || event.shiftKey) return;
+    const point = event.clientX || event.clientY ? event : undefined;
+    const folder = event.target.closest('summary.folder:has(.world-actions)');
+    if (folder) {
+      event.preventDefault();
+      return worldMenu(folder.querySelector('.world-actions'), point);
+    }
     const row = event.target.closest('.source, .source-wrong');
-    if (!row || row.disabled || !row.title || browserMenu.checked || event.shiftKey) return;
+    if (!row || row.disabled || !row.title) return;
     event.preventDefault();
-    fileMenu(row.title, row, row, event.clientX || event.clientY ? event : undefined);
+    fileMenu(row.title, row, row, point);
   });
 
   // The browser may leave the caret at either end of a selection. Capture the same cell as
@@ -483,7 +525,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
     make(item('Command palette…', () => command.click()), 'kbd', 'F1');
     show(point);
   });
-  return fileMenu;
+  return { fileMenu, worldMenu, exportButton: document.querySelector('#export > button') };
 }
 
 const sha256 = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -549,18 +591,16 @@ async function desktop_files(name, platform, files) {
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
   const native = settings(at);
-  const restore_folders = folders(hear);
   // One that did not come is asked for again.
   const code = () => studio.code ??= WebAssembly.compileStreaming(fetch('site_files.wasm')).catch(error => { studio.code = undefined; throw error; });
 
-  // Runs `site_files` over [given], and returns the files that it wrote and what it said.
-  const work = async (words, given) => {
-    const files = new Files(), written = [], said = [], wrong = [];
-    files.take(given);
-    files.listeners.push(all => written.push(...all));
-    const program = new Program(files, ['site_files', ...words], { say: (kind, text) => (kind === 1 ? said : wrong).push(text) });
-    const ended = await program.run(await code());
-    files.tell();
+  // Keep compression off the UI thread, including source backups and shared links.
+  const work = async (words, given, task) => {
+    const written = [], said = [], wrong = [];
+    const module = await (task ? task.wait(code()) : code());
+    const worker = at.run_command(module, ['site_files', ...words], given,
+      all => written.push(...all), (kind, text) => (kind === 1 ? said : wrong).push(text));
+    const ended = await (task ? task.run(worker) : worker.done);
     if (ended !== 0) throw new Failed(wrong.join('').trim() || 'That did not work.');
     return { written, said: said.join('') };
   };
@@ -574,12 +614,13 @@ export async function studio(at) {
   };
   // One thing after the other, and each says when it is over.
   let before = Promise.resolve();
-  const leaves = ['packs', 'exports', 'links'];
+  const leaves = ['packs', 'links'];
   const does = (name, act) => hear(name, detail => {
-    before = before.then(() => {
+    before = before.then(async () => {
       // What a later step made is not for an earlier undo.
       if (!leaves.includes(name)) tells('');
-      return act(detail);
+      await act(detail);
+      if (name === 'links' || name === 'packs') document.querySelector('.export-sheet:popover-open')?.hidePopover();
     }).catch(error => {
       page.tell('failed', error instanceof Failed ? error.message : 'That did not work. The console says more.');
       if (!(error instanceof Failed)) at.say_error(error);
@@ -703,7 +744,12 @@ export async function studio(at) {
 
   // ---- Out and in
 
-  const packed = async all => (await work(['pack'], all)).written.find(([path]) => path === '/out/packed.zip')[1];
+  const packed = async (all, task) => {
+    const { written } = await work(['pack'], all, task);
+    const bytes = written.find(([path]) => path === '/out/packed.zip')?.[1];
+    if (!bytes?.length) throw new Failed('Could not pack the game files.');
+    return bytes;
+  };
   const packed_sources = name => packed(sources_of(name).map(([path, bytes]) => [`/pack/${name}/${last(path)}`, bytes]));
   does('packs', async () => save_as(`${at.picked()}.zip`, await packed_sources(at.picked())));
   does('links', async () => {
@@ -715,34 +761,68 @@ export async function studio(at) {
     tells(`Copied a link to ${name} as it is now.${many}`);
   });
   let cancel_export, download;
+  const mark = (state, title) => {
+    exportButton.dataset.state = state;
+    exportButton.title = title;
+    exportButton.setAttribute('aria-label', state ? 'Export · ' + title : 'Export');
+  };
   const ready = (name, bytes) => {
     download = { name, bytes };
+    mark('ready', 'Download ' + name);
     page.tell('download', name);
   };
   hear('downloads', () => { if (download) save_as(download.name, download.bytes); });
-  hear('forgets_export', () => { download = null; });
+  hear('forgets_export', () => { download = null; mark('', hint); });
   hear('cancels_export', () => cancel_export?.());
-  // A game for a system, or for UEFI, which the compiler makes in a worker of its own.
-  const native_game = async platform => {
+  // Independent of the file-operation queue. Every stage uses the same snapshot, even after a world switch.
+  hear('exports', async ({ text: platform }) => {
     const name = at.picked(), folder = '/worlds/' + worlds.get(name).folder;
     const sources = at.list().filter(([path]) => path.startsWith(folder + '/'));
     const build = tools.active;
-    const resume = at.suspend_editing();
+    const sheet = exportButton.popoverTargetElement;
+    sheet.hidePopover();
     const started = performance.now();
     let stage;
+    const elapsed = () => {
+      if (!sheet.matches(':popover-open')) return;
+      const seconds = Math.floor((performance.now() - started) / 1000);
+      page.tell('exporting', stage + ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+    };
     const status = step => {
       stage = step;
-      const seconds = Math.floor((performance.now() - started) / 1000);
-      page.tell('exporting', step + ' · ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+      mark('building', name + ' · ' + step);
+      elapsed();
     };
-    const clock = setInterval(() => status(stage), 1000);
+    sheet.addEventListener('toggle', elapsed);
+    const clock = setInterval(elapsed, 1000);
     let job, timer, transcript = '';
+    const cancelled = new Failed('Build cancelled.');
     const stopped = new Promise((_, reject) => {
-      cancel_export = () => reject(new Failed('Build cancelled.'));
+      cancel_export = () => reject(cancelled);
       timer = setTimeout(() => reject(new Failed('The build timed out.')), 10 * 60 * 1000);
     });
     const wait = task => Promise.race([task, stopped]);
+    const run = task => { job = task; return wait(job.done); };
+    const task = { wait, run };
+    const pack = files => {
+      status('Packing the ZIP…');
+      return packed(files, task);
+    };
     try {
+      if (!platform) {
+        status('Building the web game…');
+        const store = await at.store_of(folder, sources, build, task);
+        if (!store) throw new Failed('The web build failed. See Console for details.');
+        const { written: made } = await work(['game', name, last(store.path)],
+          store.files.map(([path, bytes]) => ['/store' + path.slice(store.path.length), bytes]), task);
+        const parts = await wait(Promise.all(game_parts.map(async path => [`/pack/${path}`, await at.load(path)])));
+        // Another export is another release, for whoever played the one before.
+        const digest = await wait(sha256(made.find(([path]) => path === `/pack/play/${name}`)[1]));
+        const release = [['/pack/version', encode([...digest].map(one => one.toString(16).padStart(2, '0')).join(''))]];
+        const title = decode(await wait(at.load('play.html'))).replace(/<title>[^<]*/, () => `<title>${name}`).replace('<body', '<body data-alone');
+        ready(`${name}_web.zip`, await pack([...made, ...parts, ...release, ['/pack/index.html', encode(title)]]));
+        return;
+      }
       status('Loading runtime sources…');
       const [base, extra] = await wait(Promise.all([at.author_parts(), at.load('desktop').then(bytes => unpack(bytes))]))
         .catch(error => { throw error instanceof Failed ? error : new Failed('Could not load the runtime sources. Retry or reload the page.'); });
@@ -761,8 +841,6 @@ export async function studio(at) {
       if (result) {
         const lines = transcript.trim().split('\n');
         const first = lines.find(line => /: error\b|^error\b|^refused|^RuntimeError|memory/i.test(line)) ?? lines.at(-1);
-        layout.showOutput();
-        page.tell('console');
         page.tell('tool_log', 2, transcript.slice(-4096) || 'Build failed.\n');
         if (/could not allocate memory|too little memory/i.test(transcript)) {
           throw new Failed('The browser ran out of memory. Close unused tabs and reopen the workshop.');
@@ -770,41 +848,26 @@ export async function studio(at) {
         throw new Failed(first || 'Build failed. See Console.');
       }
       for (const line of new Set(transcript.split('\n').filter(line => line.includes('not judged whole')))) {
-        layout.showOutput();
-        page.tell('console');
         page.tell('tool_log', 2, line + '\n');
       }
       status('Checking the game files…');
       const made = output.list();
       const all = await wait(platform === 'uefi' ? boot_files(made) : desktop_files(name, platform, made));
-      status('Packing the ZIP…');
-      let bytes, problem = '';
-      job = at.run_command(await wait(code()), ['site_files', 'pack'], all, changes => {
-        for (const [path, data] of changes) if (path === '/out/packed.zip') bytes = data;
-      }, (_, text) => { problem += text; });
-      if (await wait(job.done) || !bytes?.length) throw new Failed(problem.trim() || 'Could not pack the game files.');
+      const bytes = await pack(all);
       ready(`${name}_${platform}_x86-64.zip`, bytes);
       page.tell('tool_log', at.own_word, `Packed ${all.length} files for ${platform} (${bytes.length} bytes).\n`);
+    } catch (error) {
+      const why = error instanceof Failed ? error.message : 'Export failed. See Console for details.';
+      if (!(error instanceof Failed)) at.say_error(error);
+      mark(error === cancelled ? '' : 'failed', name + ' · ' + why);
+      page.tell('export_error', name + ' · ' + why);
     } finally {
       clearInterval(clock);
+      sheet.removeEventListener('toggle', elapsed);
       clearTimeout(timer);
       job?.worker.terminate();
       cancel_export = null;
-      resume();
     }
-  };
-  does('exports', async ({ text }) => {
-    if (text) return native_game(text);
-    page.tell('exporting', 'Building the web game…');
-    const name = at.picked(), store = await at.store_of();
-    if (!store) throw new Failed('The world has an error. Put it right first.');
-    const made = await work(['game', name, last(store.path)], store.files.map(([path, bytes]) => ['/store' + path.slice(store.path.length), bytes]));
-    const parts = await Promise.all(game_parts.map(async path => [`/pack/${path}`, await at.load(path)]));
-    // Another export is another release, for whoever played the one before.
-    const digest = await sha256(made.written.find(([path]) => path === `/pack/play/${name}`)[1]);
-    const release = [['/pack/version', encode([...digest].map(one => one.toString(16).padStart(2, '0')).join(''))]];
-    const title = decode(await at.load('play.html')).replace(/<title>[^<]*/, () => `<title>${name}`).replace('<body', '<body data-alone');
-    ready(`${name}_web.zip`, await packed([...made.written, ...parts, ...release, ['/pack/index.html', encode(title)]]));
   });
   // A ZIP of sources, or one source.
   does('takes', async ({ file }) => {
@@ -850,7 +913,10 @@ export async function studio(at) {
     }
     tells('Reverted ' + last(path) + '.');
   });
-  const views = fileViews(at, menus(at, native, save_as, manageWorlds, diff), diff);
+  const { fileMenu, worldMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff);
+  const hint = exportButton.title;
+  const restore_folders = folders(hear, worldMenu);
+  const views = fileViews(at, fileMenu, diff);
   hear('forgets', () => page.files.clear());
   at.picture_fault.then(fault => {
     if (fault) tells(`${fault}. The game runs, and nobody sees it.`);

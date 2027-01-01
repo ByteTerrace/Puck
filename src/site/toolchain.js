@@ -14,6 +14,7 @@ export function toolchain(at, desk) {
   const library = path => path.startsWith('/src/std/');
   const log = (kind, text) => page.tell('tool_log', kind, text);
   let scope = '', loading, ready, tree, base, inputs, current, active, built, cancel, message = '', transcript = '';
+  let revision = 0, failed = false;
   const load = async () => {
     const [parts, extra, saved] = await Promise.all([at.author_parts(), at.tree_parts(), at.kept.read(prefix + '/')]);
     if (!extra) throw new Error('This site has no compiler sources.');
@@ -74,17 +75,8 @@ export function toolchain(at, desk) {
   };
   at.hear('browses', ({ text }) => browse(text));
   const build = async () => {
-    if (!ready) {
-      compile.disabled = true;
-      message = 'Loading sources…';
-      draw();
-      try { await ensureSources(); }
-      catch (error) { message = error.message; return; }
-      finally { compile.disabled = false; draw(); }
-    }
+    menu.hidePopover();
     const output = '/out/puckc.wasm';
-    const args = ['link', ...inputs, '--platform', 'web', '--out-file', output, '--cache-read-only'];
-    const libraryEdits = [...drafts].filter(([path]) => library(path));
     let bytes, job, timer;
     const cancelled = new Promise((_, reject) => {
       cancel = () => reject(new Error('Build cancelled.'));
@@ -92,12 +84,19 @@ export function toolchain(at, desk) {
     });
     transcript = '';
     built = null;
-    message = 'Building compiler…';
-    draw();
-    desk.showOutput();
-    page.tell('console');
-    log(at.own_word, 'Building puckc.wasm with the bundled compiler…\n');
+    failed = false;
     try {
+      if (!ready) {
+        message = 'Loading sources…';
+        draw();
+        await Promise.race([ensureSources(), cancelled]);
+      }
+      const version = revision;
+      const args = ['link', ...inputs, '--platform', 'web', '--out-file', output, '--cache-read-only'];
+      const libraryEdits = [...drafts].filter(([path]) => library(path));
+      message = 'Building compiler…';
+      draw();
+      log(at.own_word, 'Building puckc.wasm with the bundled compiler…\n');
       job = at.compile(base, args, [...base.files.list(), ...tree.list(), ...drafts], changed => {
         for (const [path, data] of changed) if (path === output) bytes = data;
       }, (kind, text) => {
@@ -112,12 +111,13 @@ export function toolchain(at, desk) {
         throw new Error('Build failed. See Console.');
       }
       const module = await Promise.race([WebAssembly.compile(bytes), cancelled]);
-      built = { module, library: libraryEdits, bytes };
+      built = { module, library: libraryEdits, bytes, version };
       const incomplete = transcript.match(/\d+ functions? (?:was|were) not judged whole for memory/);
       message = incomplete ? 'Built. ' + incomplete[0] + '.' : 'Build ready.';
       log(at.own_word, 'Built puckc.wasm. Choose Build → Use build to run this world with it.\n');
     } catch (error) {
       message = error.message;
+      failed = message !== 'Build cancelled.';
       log(2, message + '\n');
     } finally {
       clearTimeout(timer);
@@ -142,10 +142,8 @@ export function toolchain(at, desk) {
     sources.set(path, bytes);
     if (same) drafts.delete(path); else drafts.set(path, bytes);
     at.keep([[prefix + path, same ? null : bytes]]);
-    if (cancel) cancel();
-    built = null;
-    transcript = '';
-    message = '';
+    // A build belongs to the inputs posted to its worker. Later edits go into the next build.
+    revision++;
     if (scope && was !== drafts.size && inScope(path)) showDrafts();
     at.diff.updated(path);
     draw();
@@ -176,6 +174,11 @@ export function toolchain(at, desk) {
   const activate = compiler.action('Use build', () => use(built));
   activate.className = 'activate';
   const reset = compiler.action('Use bundled', () => use(null));
+  const consoleButton = compiler.action('Show console', () => {
+    menu.hidePopover();
+    desk.showOutput();
+    page.tell('console');
+  });
   const result = make(compiler.group, 'p');
   result.setAttribute('role', 'status');
   const files = make(menu, 'footer');
@@ -187,7 +190,8 @@ export function toolchain(at, desk) {
     world.title.textContent = at.picked() || 'World';
     compiler.badge.textContent = active ? 'Custom' : 'Bundled';
     const count = drafts.size;
-    compiler.hint.textContent = cancel ? 'See Console for progress.'
+    compiler.hint.textContent = cancel ? 'Building in the background. Later edits go into the next build.'
+      : built && built.version !== revision ? 'This build predates your latest edits. Build again to include them.'
       : built && built !== active ? 'Use this build to recompile the world in this tab.'
       : active && active === built ? 'This tab is using your build.'
       : count ? 'The next build will include ' + count + (count === 1 ? ' edited file.' : ' edited files.')
@@ -197,12 +201,14 @@ export function toolchain(at, desk) {
     stop.hidden = !cancel;
     activate.hidden = !built || built === active;
     reset.hidden = !active;
+    consoleButton.hidden = !cancel && !transcript;
     save.hidden = !built;
     saveLog.hidden = !!cancel || !transcript;
     files.hidden = save.hidden && saveLog.hidden;
-    trigger.dataset.state = cancel || compile.disabled ? 'building' : built && built !== active ? 'ready'
-      : count && !built ? 'draft' : active ? 'custom' : '';
+    trigger.dataset.state = cancel ? 'building' : failed ? 'failed' : built && built.version !== revision ? 'draft'
+      : built && built !== active ? 'ready' : count && !built ? 'draft' : active ? 'custom' : '';
     trigger.title = message || compiler.badge.textContent + ' compiler' + (count ? ' · ' + count + ' edited' : '');
+    trigger.setAttribute('aria-label', message ? 'Build · ' + message : 'Build');
   }
   draw();
   return {

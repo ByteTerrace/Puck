@@ -28,7 +28,7 @@ export function menuKeys(menu, event) {
   const key = event.key;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
   if (event.target.type === 'search' && (key === 'Home' || key === 'End')) return;
-  const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled')].filter(row => !row.closest('[hidden]'));
+  const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled, a[href]')].filter(row => !row.closest('[hidden]'));
   if (!rows.length) return;
   const n = rows.indexOf(document.activeElement);
   const index = { ArrowDown: n + 1, ArrowUp: n < 0 ? -1 : n - 1, Home: 0, End: rows.length - 1 }[key];
@@ -36,11 +36,11 @@ export function menuKeys(menu, event) {
   rows[(index + rows.length) % rows.length].focus();
 }
 
-export function popover(host, label, title) {
+export function popover(host, label, title, menu) {
   const trigger = make(host, 'button');
   make(trigger, 'span', label);
   trigger.setAttribute('aria-label', label);
-  const menu = make(host, 'div');
+  menu ??= make(host, 'div');
   menu.popover = 'auto';
   trigger.addEventListener('keydown', event => {
     if (menu.matches(':popover-open')) menuKeys(menu, event);
@@ -48,7 +48,7 @@ export function popover(host, label, title) {
   menu.addEventListener('keydown', event => menuKeys(menu, event));
   menu.addEventListener('toggle', event => {
     if (event.newState === 'open' && trigger.matches(':focus-visible')) {
-      menu.querySelector('button:enabled:not([hidden]), [role=switch]')?.focus();
+      menu.querySelector('button:enabled:not([hidden], .export-close), [role=switch], a[href]')?.focus();
     }
   });
   trigger.popoverTargetElement = menu;
