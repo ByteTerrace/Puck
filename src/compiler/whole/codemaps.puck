@@ -18,6 +18,7 @@ import Listing
 import Lists
 import NameTable
 import Numbered
+import Notes
 import Pir
 import Sourcing
 import Supplies
@@ -26,7 +27,7 @@ import Texts
 import Views
 
 /// A function of a linked program: where it lies and what is known of the places in it.
-export struct Mapped { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 told: [Emitted.Told] = [] }
+export struct Mapped { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 code: u32 = 0 told: [Emitted.Told] = [] }
 
 /// The code of an image with the digest [digest], or of a program if that is nothing.
 export struct Map {
@@ -60,6 +61,7 @@ positional fn mapped(
         name = room.copy(Pir.text(of = &m, symbol = one.piece.name)),
         offset = one.offset,
         bytes = u32(length(one.piece.bytes)),
+        code = Linked.code_bytes(one.piece),
         told = room.copy(one.piece.told),
       ),
     )
@@ -216,12 +218,12 @@ export positional fn uses(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, roo
   trail.wanted = wanted
   for placed in map.functions {
     var at = placed.offset
-    let count = first(for one in placed.told where one.mark == .data { one.at }) else placed.bytes
-    let end = u64(at) + count
+    let end = u64(at) + placed.code
+    let code = map.code[0..end] else { return false }
     var mark: u32 = 0
     var next: u64 = 0
     while at < end bound greatest(u32) {
-      let step = Instructions.read(map.code, at) else { return false }
+      let step = Instructions.read(code, at) else { return false }
       if step.next > end or step.next <= at { return false }
       while next < length(placed.told) bound greatest(u32) {
         let one = placed.told[next]
@@ -292,7 +294,7 @@ export positional fn answer(a: &Asked, map: Map, p: &Sourcing.Program, name: [u8
   one.is_answered = true
   let room = &view_from_pointer(&[Supplies.Supply], a.room, 1)[0]
   for placed in map.functions {
-    let past = sat(placed.offset + placed.bytes)
+    let past = sat(placed.offset + placed.code)
     let from = Views.partition_point(items = one.offsets, before = (it) { it < placed.offset })
     let end = Views.partition_point(items = one.offsets, before = (it) { it < past })
     if from >= end { continue }
@@ -363,13 +365,15 @@ positional fn list(
   p.write(" bytes, with ")
   write_share(&p, a.total, met, 0)
   p.write(" of the samples\n\n   Share    Offset  Instruction\n")
-  instructions(&a.page, map, &s, placed, offsets, counts, a.total, false)
+  if not instructions(&a.page, map, &s, placed, offsets, counts, a.total, false) {
+    p.write("Could not read the instructions or jump tables.\n")
+  }
 }
 
 /// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
-export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) {
+export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) -> bool {
   p.write("\n            Offset  Instruction\n")
-  instructions(&p, map, &s, placed, [], [], 0, false)
+  return instructions(&p, map, &s, placed, [], [], 0, false)
 }
 
 /// Does so with how often each instruction ran in front of it: [counts] has that for the places [offsets] of the code,
@@ -381,9 +385,9 @@ export positional fn show_ran(
   placed: Mapped,
   offsets: [u32],
   counts: [u32],
-) {
+) -> bool {
   p.write("\n     Ran    Offset  Instruction\n")
-  instructions(&p, map, &s, placed, offsets, counts, 0, true)
+  return instructions(&p, map, &s, placed, offsets, counts, 0, true)
 }
 
 positional fn instructions(
@@ -395,8 +399,12 @@ positional fn instructions(
   counts: [u32],
   total: u64,
   counted: bool,
-) {
-  let end = u64(placed.offset) + placed.bytes
+) -> bool {
+  let end = u64(placed.offset) + placed.code
+  let code = map.code[0..end] else { return false }
+  let jumps = stack(Lists.List(Emitted.Told))
+  for one in placed.told { if one.mark == .ways { p.room.push(&jumps, one) } }
+  var jump: u64 = 0
   let trail = stack(Trail)
   trail.modules = p.room.zeros(s.units.count)
   trail.home = Texts.nth_part(placed.name, '.', 0)
@@ -423,6 +431,7 @@ positional fn instructions(
     if map.arm64 {
       // Each instruction is a word of 4 bytes.
       let after: u32 = sat(at + Arm64Instructions.instruction_bytes)
+      if after > end or after <= at { return false }
       head(&p, &s, mark, &last)
       var own: u64 = 0
       while (offsets[next] else greatest(u32)) < after bound greatest(u32) {
@@ -445,7 +454,8 @@ positional fn instructions(
       at = after
       continue
     }
-    let step = Instructions.read(map.code, at) else { return }
+    let step = Instructions.read(code, at) else { return false }
+    if step.next <= at or step.next > end { return false }
     head(&p, &s, mark, &last)
     var own: u64 = 0
     while (offsets[next] else greatest(u32)) < step.next bound greatest(u32) {
@@ -457,9 +467,40 @@ positional fn instructions(
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
     put_note(&p, &s, &trail, mark, number_of(step))
+    if let one = jumps.used()[jump] {
+      if one.at == sat(at - placed.offset) {
+        p.write("  ; through the table at ")
+        p.write_number(Notes.ways_at(one.number).at)
+        jump += 1
+      }
+    }
     p.write("\n")
     at = step.next
   }
+  if jump != jumps.count { return false }
+  for one in jumps.used() {
+    let ways = Notes.ways_at(one.number)
+    if ways.at < placed.code or u64(ways.at) + u64(ways.count) * ways.each > placed.bytes { return false }
+    p.write("\nTable of the jump at ")
+    p.write_number(one.at)
+    p.write(", ")
+    p.write_number(ways.count)
+    p.write(" distances of ")
+    p.write_number(ways.each)
+    p.write(" bytes, here as places:\n")
+    for nth in 0..ways.count {
+      let pos = u64(placed.offset) + ways.at + u64(nth) * ways.each
+      let bytes = map.code[pos..pos + ways.each] else { return false }
+      let target = ways.at - Views.read_number(bytes, 0, ways.each, 0u32) else { return false }
+      if target >= placed.code { return false }
+      p.write("    ")
+      p.write_number(nth)
+      p.write(" -> ")
+      p.write_number(target)
+      p.write("\n")
+    }
+  }
+  return not p.room.short
 }
 
 // Writes the line of the source that the instructions from [at] on are of, if that is another one than [last].

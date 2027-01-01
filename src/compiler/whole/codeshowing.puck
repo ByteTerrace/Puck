@@ -344,19 +344,24 @@ positional fn shown(
           else " for the baseline target (Zen 2): ")
       p.write_number(placed.bytes)
       p.write(" bytes\n")
+      var read = false
       if ran {
         let at = stack(Lists.List(u32))
         let often = stack(Lists.List(u32))
-        let past: u32 = sat(placed.offset + placed.bytes)
+        let past: u32 = sat(placed.offset + placed.code)
         for k in placed.offset..past {
           let n = counts[k] else 0
           if n == 0 { continue }
           m.room.push(&at, k)
           m.room.push(&often, n)
         }
-        CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
+        read = CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
       } else {
-        CodeMaps.show(&p, map, &h.program, placed)
+        read = CodeMaps.show(&p, map, &h.program, placed)
+      }
+      if not read {
+        p.arena.close()
+        return Checkouts.refuse(first = "could not read the code or jump tables of `", second = name, third = "`")
       }
       p.write("\n")
     }
