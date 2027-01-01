@@ -4,9 +4,8 @@ src/git
 src/github
 src/net/native
 src/puckc/repositories.puck
-src/site
-src/host/web/panel
-src/azure
+src/site/site_home.puck
+src/site/site_looks.puck
 src/host/letters.puck
 src/host/team.puck
 src/host/gates.puck
