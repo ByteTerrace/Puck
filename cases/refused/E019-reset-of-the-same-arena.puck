@@ -1,0 +1,13 @@
+// Even where the second reset does not run, the first one ended the text.
+module ResetOfTheSameArena
+import Arenas
+
+struct Desk { a: Arenas.Arena text: [u8] }
+
+export positional fn fill(d: &Desk) { d.text = alloc([u8; 1], &d.a.source) else "" }
+
+export positional fn show(d: &Desk, reset: bool) -> u8 {
+  d.a.reset(0)
+  if reset { d.a.reset(0) }
+  return d.text[0] else 0  // says E019
+}
