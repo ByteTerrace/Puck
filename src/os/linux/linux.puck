@@ -1,7 +1,6 @@
 /// Linux implementation of Os: windows via libxcb, text via libxkbcommon, touch via XInput 2, and display refresh
 /// timing via kernel DRM. The gamepads are in [LinuxGamepads]. Libraries are loaded dynamically by name; missing
 /// libraries prevent window creation without stopping execution.
-// Raw: calls external C libraries and reads or writes their structs directly.
 module Linux implements Os
 import Controls
 import Devices
