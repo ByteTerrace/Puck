@@ -693,7 +693,10 @@ const rules: [[u8]; Code] = [
   arm: An arm of a `match` names variants of its enum, or constant whole numbers and ranges of them.
   """,
   T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets, and memory at an address a type that begins as zeros.",
-  T032 = "Handle `none` before using an optional value and use `else` only after an operation that can fail.",
+  T032 = """
+  optional: Handle `none` before using an optional value and use `else` only after an operation that can fail.
+  binding: An optional type keeps `none`. Drop it to test for presence, or drop the test to keep the optional.
+  """,
   T033 = """
   names: Name each unnamed argument.
   order: Pass named arguments in declaration order.
