@@ -417,6 +417,21 @@ export positional fn write_pattern(of: Board, chips: Chips, address: u16, value:
   chips.memory[pattern_at(of, address)] = value else { return }
 }
 
+// oam3 declares a single KiB of CHR RAM on AxROM. All eight windows see the same byte.
+example {
+  let image = stack([u8; 16 + 16384])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 1, 0, 0x70, 8, 0, 0, 0, 4])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.drawn == 1024
+  let b = stack(Board)
+  b.begin(c)
+  let chips = Chips(image = image, memory = stack([u8; 1024]))
+  b.write_pattern(chips, 0x1FFF, 0x55)
+  for i in 0..8u16 { b.read_pattern(chips, i * 1024 + 1023) == 0x55 }
+  image[11] = 3
+  DeckCartridges.read(image, &c, none) == DeckCartridges.Refusal.memory
+}
+
 // Half ticks of the clock in a cycle of the processor, and that at which its line M2 rises.
 const cycle_half_ticks: u64 = 24
 const rise: u64 = 9

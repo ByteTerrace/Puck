@@ -269,7 +269,10 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   if has_trainer and ram < 8192 { return false }
   if (c.patterns != 0 and c.drawn != 0) or c.drawn_kept > drawn_kept_most { return false }
   let patterns = if c.patterns != 0 then c.patterns else c.drawn
-  if patterns < 8192 or patterns % 8192 != 0 or (c.drawn != 0 and not is_power(c.drawn)) { return false }
+  // AxROM can decode fewer address lines. Mirror complete 1 KiB pattern windows.
+  let small = c.board == .axrom and c.drawn >= 1024 and c.drawn < 8192
+  if not small and (patterns < 8192 or patterns % 8192 != 0) { return false }
+  if c.drawn != 0 and not is_power(c.drawn) { return false }
   return match c.board {
     plain {
       (c.programs == 16384 or c.programs == 32768 or (c.programs == nrom368 and ram == 0))
@@ -287,7 +290,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
     uxrom { c.programs % 16384 == 0 and c.programs <= programs_of_uxrom and patterns == 8192 and ram <= 8192 }
     cnrom { (c.programs == 16384 or c.programs == 32768) and patterns <= 1 << 17 and ram <= 8192 }
     axrom {
-      c.programs % 16384 == 0 and c.programs <= programs_most and patterns == 8192 and ram <= 8192 and c.wiring != .four
+      c.programs % 16384 == 0 and c.programs <= programs_most and patterns <= 8192 and ram <= 8192 and c.wiring != .four
     }
   }
 }
