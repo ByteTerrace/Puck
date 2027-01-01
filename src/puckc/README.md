@@ -30,9 +30,7 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
-together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `humble-gaming-deck`, `voice-windows`, `voice-linux`,
-`voice-web`, `voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+together. `puckc help check` lists their names. [Systems](systems.puck) says what each is made of. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.

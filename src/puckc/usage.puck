@@ -4,6 +4,7 @@ import CommandLine
 import CommandLines
 import Lists
 import Shell
+import Systems
 import Texts
 
 const page_size: u32 = 16384
@@ -45,6 +46,30 @@ example {
   }
 }
 
+// Writes the names that `--program` takes, if [command] has that option. They are read from the table of programs, so
+// that the help cannot leave one out.
+positional fn put_programs(command: CommandLines.Command, to: &Texts.Writer) {
+  if not any(for o in command.options { o.name == CommandLine.opt_program.name }) { return }
+  to.write("\nA <name> of --program is ")
+  Systems.list_programs(&to)
+  to.write(".\n")
+}
+
+// Whether the help of the command [name] has the name of every program.
+positional fn names_programs(name: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; page_size])))
+  let _ = CommandLine.with_command(name, (command, shared) {
+    put_programs(command, &w)
+    0
+  })
+  let page = w.written() else { return false }
+  return all(for which in Systems.programs { Texts.find(text = page, part = Systems.program_word(which)) != none })
+}
+
+example {
+  names_programs("check") and names_programs("mutate") and not names_programs("format")
+}
+
 // Writes the head of the help of [command] and its own options.
 positional fn put_command(command: CommandLines.Command) -> u32 {
   let head = stack(Texts.Writer(to = stack([u8; page_size])))
@@ -57,6 +82,7 @@ positional fn put_command(command: CommandLines.Command) -> u32 {
   }
   let w = stack(Texts.Writer(to = stack([u8; page_size])))
   CommandLines.write_options(command, &w)
+  put_programs(command, &w)
   say_written(&w)
   Shell.say("\n")
   return 0
