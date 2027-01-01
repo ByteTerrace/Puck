@@ -1,7 +1,6 @@
 /// Linux implementation of Os: windows via libxcb, text via libxkbcommon, touch via XInput 2, and display refresh
 /// timing via kernel DRM. The gamepads are in [LinuxGamepads]. Libraries are loaded dynamically by name; missing
 /// libraries prevent window creation without stopping execution.
-// Raw: calls external C libraries and reads or writes their structs directly.
 module Linux implements Os
 import Controls
 import Devices
@@ -15,122 +14,124 @@ import Utf8
 import Views
 import InputRequests
 
-unsafe { foreign sysv {
-  fn xcb_connect(display: ptr, screen: ptr) -> ptr
-  fn xcb_connection_has_error(c: ptr) -> i32
-  fn xcb_get_setup(c: ptr) -> ptr
-  fn xcb_setup_roots_iterator(setup: ptr) -> ptr
-  fn xcb_generate_id(c: ptr) -> u32
-  fn xcb_create_window_checked(
-    c: ptr,
-    depth: u8,
-    wid: u32,
-    parent: u32,
-    x: i16,
-    y: i16,
-    w: u16,
-    h: u16,
-    border: u16,
-    class: u16,
-    visual: u32,
-    mask: u32,
-    values: ptr,
-  ) -> u32
-  fn xcb_request_check(c: ptr, cookie: u32) -> ptr
-  fn xcb_change_property(c: ptr, mode: u8, window: u32, property: u32, type: u32, format: u8, length: u32, data: ptr)
-  fn xcb_intern_atom(c: ptr, only_if_exists: u8, length: u16, name: ptr) -> u32
-  fn xcb_map_window(c: ptr, window: u32)
-  fn xcb_flush(c: ptr)
-  fn xcb_poll_for_event(c: ptr) -> ptr
-  fn xcb_destroy_window(c: ptr, window: u32)
-  fn xcb_disconnect(c: ptr)
-  fn libc_free(p: ptr)
-  fn libc_open(path: ptr, flags: i32) -> i32
-  fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
-  fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
-  fn xkb_context_new(flags: i32) -> ptr
-  fn xkb_keymap_new_from_names(context: ptr, names: ptr, flags: i32) -> ptr
-  fn xkb_state_new(keymap: ptr) -> ptr
-  fn xkb_unref(of: ptr)
-  fn xkb_state_update_key(state: ptr, key: u32, way: i32) -> i32
-  fn xkb_state_update_mask(
-    state: ptr,
-    down: u32,
-    latched: u32,
-    locked: u32,
-    group_down: u32,
-    group_latched: u32,
-    group: u32,
-  ) -> i32
-  fn xkb_state_key_get_one_sym(state: ptr, key: u32) -> u32
-  fn xkb_keymap_key_get_syms_by_level(keymap: ptr, key: u32, layout: u32, level: u32, out: ptr) -> i32
-  fn xkb_keysym_to_utf32(sym: u32) -> u32
-  fn xkb_compose_table_new_from_locale(context: ptr, locale: ptr, flags: i32) -> ptr
-  fn xkb_compose_state_new(table: ptr, flags: i32) -> ptr
-  fn xkb_compose_state_feed(state: ptr, sym: u32) -> i32
-  fn xkb_compose_state_get_status(state: ptr) -> i32
-  fn xkb_compose_state_get_one_sym(state: ptr) -> u32
-  fn xkb_compose_state_reset(state: ptr)
-  fn xkb_x11_setup(c: ptr, major: u16, minor: u16, flags: i32, a: ptr, b: ptr, event: ptr, error: ptr) -> i32
-  fn xkb_x11_get_core_keyboard_device_id(c: ptr) -> i32
-  fn xkb_x11_keymap_new_from_device(context: ptr, c: ptr, device: i32, flags: i32) -> ptr
-  fn xkb_x11_state_new_from_device(keymap: ptr, c: ptr, device: i32) -> ptr
-  fn xcb_xkb_select_events(
-    c: ptr,
-    device: u16,
-    which: u16,
-    clear: u16,
-    all: u16,
-    map: u16,
-    parts: u16,
-    details: ptr,
-  ) -> u32
-  fn xcb_input_xi_query_version(c: ptr, major: u16, minor: u16) -> u32
-  fn xcb_input_xi_select_events(c: ptr, window: u32, count: u16, masks: ptr) -> u32
-  fn libc_close(fd: i32)
-  fn libc_getenv(name: ptr) -> ptr
-  fn libc_getpid() -> i32
-  fn xcb_get_extension_data(c: ptr, extension: ptr) -> ptr
-  fn xcb_translate_coordinates(c: ptr, from: u32, to: u32, x: i16, y: i16) -> u32
-  fn xcb_randr_select_input(c: ptr, window: u32, mask: u16)
-  fn xcb_randr_get_monitors(c: ptr, window: u32, active: u8) -> u32
-  fn xcb_get_atom_name(c: ptr, atom: u32) -> u32
-  fn xcb_reply(c: ptr, cookie: u32, e: ptr) -> ptr       // the `_reply` function of any request
-  fn xcb_create_pixmap(c: ptr, depth: u8, id: u32, on: u32, w: u16, h: u16)
-  fn xcb_free_pixmap(c: ptr, id: u32)
-  fn xcb_create_gc(c: ptr, id: u32, on: u32, mask: u32, values: ptr)
-  fn xcb_free_gc(c: ptr, id: u32)
-  fn xcb_poly_fill_rectangle(c: ptr, on: u32, gc: u32, count: u32, all: ptr)
-  fn xcb_create_cursor(
-    c: ptr,
-    id: u32,
-    source: u32,
-    mask: u32,
-    r: u16,
-    g: u16,
-    b: u16,
-    back_r: u16,
-    back_g: u16,
-    back_b: u16,
-    x: u16,
-    y: u16,
-  )
-  fn xcb_grab_pointer(
-    c: ptr,
-    owner_events: u8,
-    window: u32,
-    events: u16,
-    pointer_mode: u8,
-    keyboard_mode: u8,
-    within: u32,
-    cursor: u32,
-    time: u32,
-  ) -> u32
-  fn xcb_ungrab_pointer(c: ptr, time: u32)
-  fn xcb_warp_pointer(c: ptr, from: u32, to: u32, x: i16, y: i16, w: u16, h: u16, to_x: i16, to_y: i16)
-  fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
-  fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
-} }
+unsafe {
+  foreign sysv {
+    fn xcb_connect(display: ptr, screen: ptr) -> ptr
+    fn xcb_connection_has_error(c: ptr) -> i32
+    fn xcb_get_setup(c: ptr) -> ptr
+    fn xcb_setup_roots_iterator(setup: ptr) -> ptr
+    fn xcb_generate_id(c: ptr) -> u32
+    fn xcb_create_window_checked(
+      c: ptr,
+      depth: u8,
+      wid: u32,
+      parent: u32,
+      x: i16,
+      y: i16,
+      w: u16,
+      h: u16,
+      border: u16,
+      class: u16,
+      visual: u32,
+      mask: u32,
+      values: ptr,
+    ) -> u32
+    fn xcb_request_check(c: ptr, cookie: u32) -> ptr
+    fn xcb_change_property(c: ptr, mode: u8, window: u32, property: u32, type: u32, format: u8, length: u32, data: ptr)
+    fn xcb_intern_atom(c: ptr, only_if_exists: u8, length: u16, name: ptr) -> u32
+    fn xcb_map_window(c: ptr, window: u32)
+    fn xcb_flush(c: ptr)
+    fn xcb_poll_for_event(c: ptr) -> ptr
+    fn xcb_destroy_window(c: ptr, window: u32)
+    fn xcb_disconnect(c: ptr)
+    fn libc_free(p: ptr)
+    fn libc_open(path: ptr, flags: i32) -> i32
+    fn libc_ioctl(fd: i32, request: u64, arg: ptr) -> i32
+    fn libc_read(fd: i32, buf: ptr, count: u64) -> i64
+    fn xkb_context_new(flags: i32) -> ptr
+    fn xkb_keymap_new_from_names(context: ptr, names: ptr, flags: i32) -> ptr
+    fn xkb_state_new(keymap: ptr) -> ptr
+    fn xkb_unref(of: ptr)
+    fn xkb_state_update_key(state: ptr, key: u32, way: i32) -> i32
+    fn xkb_state_update_mask(
+      state: ptr,
+      down: u32,
+      latched: u32,
+      locked: u32,
+      group_down: u32,
+      group_latched: u32,
+      group: u32,
+    ) -> i32
+    fn xkb_state_key_get_one_sym(state: ptr, key: u32) -> u32
+    fn xkb_keymap_key_get_syms_by_level(keymap: ptr, key: u32, layout: u32, level: u32, out: ptr) -> i32
+    fn xkb_keysym_to_utf32(sym: u32) -> u32
+    fn xkb_compose_table_new_from_locale(context: ptr, locale: ptr, flags: i32) -> ptr
+    fn xkb_compose_state_new(table: ptr, flags: i32) -> ptr
+    fn xkb_compose_state_feed(state: ptr, sym: u32) -> i32
+    fn xkb_compose_state_get_status(state: ptr) -> i32
+    fn xkb_compose_state_get_one_sym(state: ptr) -> u32
+    fn xkb_compose_state_reset(state: ptr)
+    fn xkb_x11_setup(c: ptr, major: u16, minor: u16, flags: i32, a: ptr, b: ptr, event: ptr, error: ptr) -> i32
+    fn xkb_x11_get_core_keyboard_device_id(c: ptr) -> i32
+    fn xkb_x11_keymap_new_from_device(context: ptr, c: ptr, device: i32, flags: i32) -> ptr
+    fn xkb_x11_state_new_from_device(keymap: ptr, c: ptr, device: i32) -> ptr
+    fn xcb_xkb_select_events(
+      c: ptr,
+      device: u16,
+      which: u16,
+      clear: u16,
+      all: u16,
+      map: u16,
+      parts: u16,
+      details: ptr,
+    ) -> u32
+    fn xcb_input_xi_query_version(c: ptr, major: u16, minor: u16) -> u32
+    fn xcb_input_xi_select_events(c: ptr, window: u32, count: u16, masks: ptr) -> u32
+    fn libc_close(fd: i32)
+    fn libc_getenv(name: ptr) -> ptr
+    fn libc_getpid() -> i32
+    fn xcb_get_extension_data(c: ptr, extension: ptr) -> ptr
+    fn xcb_translate_coordinates(c: ptr, from: u32, to: u32, x: i16, y: i16) -> u32
+    fn xcb_randr_select_input(c: ptr, window: u32, mask: u16)
+    fn xcb_randr_get_monitors(c: ptr, window: u32, active: u8) -> u32
+    fn xcb_get_atom_name(c: ptr, atom: u32) -> u32
+    fn xcb_reply(c: ptr, cookie: u32, e: ptr) -> ptr       // the `_reply` function of any request
+    fn xcb_create_pixmap(c: ptr, depth: u8, id: u32, on: u32, w: u16, h: u16)
+    fn xcb_free_pixmap(c: ptr, id: u32)
+    fn xcb_create_gc(c: ptr, id: u32, on: u32, mask: u32, values: ptr)
+    fn xcb_free_gc(c: ptr, id: u32)
+    fn xcb_poly_fill_rectangle(c: ptr, on: u32, gc: u32, count: u32, all: ptr)
+    fn xcb_create_cursor(
+      c: ptr,
+      id: u32,
+      source: u32,
+      mask: u32,
+      r: u16,
+      g: u16,
+      b: u16,
+      back_r: u16,
+      back_g: u16,
+      back_b: u16,
+      x: u16,
+      y: u16,
+    )
+    fn xcb_grab_pointer(
+      c: ptr,
+      owner_events: u8,
+      window: u32,
+      events: u16,
+      pointer_mode: u8,
+      keyboard_mode: u8,
+      within: u32,
+      cursor: u32,
+      time: u32,
+    ) -> u32
+    fn xcb_ungrab_pointer(c: ptr, time: u32)
+    fn xcb_warp_pointer(c: ptr, from: u32, to: u32, x: i16, y: i16, w: u16, h: u16, to_x: i16, to_y: i16)
+    fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
+    fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
+  }
+}
 
 // The numbers of X11, XInput 2, xkbcommon, the kernel, ALSA and Vulkan (xproto.h, randr.h, xkb.h, XI2.h, xkbcommon.h,
 // xkbcommon-compose.h, input-event-codes.h, fcntl.h, drm.h, drm_mode.h, pcm.h, vulkan_core.h).
@@ -381,7 +382,9 @@ positional unsafe fn ask(w: &Block, fd: i32, request: u64, arg: ptr) -> bool {
   return libc_ioctl(at = w.fn_ioctl, fd = fd, request = request, arg = arg) >= 0
 }
 
-export unsafe fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr") }
+export unsafe fn vulkan(host: Host) -> ptr {
+  return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr")
+}
 
 export unsafe fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
@@ -469,22 +472,24 @@ fn make_window(host: Host, w: &Block) -> bool {
   w.root = screen.root
   unsafe { w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn) }
   let values = stack([screen.black, xcb_event_mask_structure_notify | xcb_event_mask_exposure | hears_player])
-  let cookie = unsafe { xcb_create_window_checked(
-    at = create,
-    c = w.conn,
-    depth = xcb_copy_from_parent,
-    wid = w.window,
-    parent = w.root,
-    x = 0,
-    y = 0,
-    w = min(w.width, side_most),
-    h = min(w.height, side_most),
-    border = 0,
-    class = xcb_window_class_input_output,
-    visual = screen.visual,
-    mask = xcb_cw_back_pixel | xcb_cw_event_mask,
-    values = address(values),
-  ) }
+  let cookie = unsafe {
+    xcb_create_window_checked(
+      at = create,
+      c = w.conn,
+      depth = xcb_copy_from_parent,
+      wid = w.window,
+      parent = w.root,
+      x = 0,
+      y = 0,
+      w = min(w.width, side_most),
+      h = min(w.height, side_most),
+      border = 0,
+      class = xcb_window_class_input_output,
+      visual = screen.visual,
+      mask = xcb_cw_back_pixel | xcb_cw_event_mask,
+      values = address(values),
+    )
+  }
   let error = unsafe { xcb_request_check(at = check, c = w.conn, cookie = cookie) }
   if unsafe { error == null } { return unsafe { xcb_connection_has_error(at = w.fn_error, c = w.conn) == 0 } }
   unsafe { libc_free(at = w.fn_free, p = error) }
@@ -492,17 +497,19 @@ fn make_window(host: Host, w: &Block) -> bool {
 }
 
 fn set_title(host: Host, w: &Block, title: [u8]) {
-  unsafe { xcb_change_property(
-    at = xcb(host, "xcb_change_property"),
-    c = w.conn,
-    mode = xcb_prop_mode_replace,
-    window = w.window,
-    property = u32(Atom.wm_name),
-    type = u32(Atom.string),
-    format = 8,
-    length = wrap(length(title)),
-    data = address(title),
-  ) }
+  unsafe {
+    xcb_change_property(
+      at = xcb(host, "xcb_change_property"),
+      c = w.conn,
+      mode = xcb_prop_mode_replace,
+      window = w.window,
+      property = u32(Atom.wm_name),
+      type = u32(Atom.string),
+      format = 8,
+      length = wrap(length(title)),
+      data = address(title),
+    )
+  }
 }
 
 // Sets window title, WM_CLASS, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
@@ -511,17 +518,19 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
   // By this a desktop knows which windows belong together, and another program that shows worlds which ones are worlds.
   // Two names, each with its end (ICCCM 4.1.2.5).
   let class = "puck\0Puck\0"
-  unsafe { xcb_change_property(
-    at = xcb(host, "xcb_change_property"),
-    c = w.conn,
-    mode = 0,
-    window = w.window,
-    property = u32(Atom.wm_class),
-    type = u32(Atom.string),
-    format = 8,
-    length = wrap(length(class)),
-    data = address(class),
-  ) }
+  unsafe {
+    xcb_change_property(
+      at = xcb(host, "xcb_change_property"),
+      c = w.conn,
+      mode = 0,
+      window = w.window,
+      property = u32(Atom.wm_class),
+      type = u32(Atom.string),
+      format = 8,
+      length = wrap(length(class)),
+      data = address(class),
+    )
+  }
   w.delete_atom = atom(host, &w, "WM_DELETE_WINDOW")
   set_number(host, &w, "WM_PROTOCOLS", .atom, w.delete_atom)
   unsafe { set_number(host, &w, "_NET_WM_PID", .cardinal, wrap(u32(libc_getpid(at = libc(host, "getpid"))))) }
@@ -538,17 +547,19 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
 
 positional fn set_number(host: Host, w: &Block, name: [u8], type: Atom, value: u32) {
   let one = stack([value])
-  unsafe { xcb_change_property(
-    at = xcb(host, "xcb_change_property"),
-    c = w.conn,
-    mode = xcb_prop_mode_replace,
-    window = w.window,
-    property = atom(host, &w, name),
-    type = u32(type),
-    format = 32,
-    length = 1,
-    data = address(one),
-  ) }
+  unsafe {
+    xcb_change_property(
+      at = xcb(host, "xcb_change_property"),
+      c = w.conn,
+      mode = xcb_prop_mode_replace,
+      window = w.window,
+      property = atom(host, &w, name),
+      type = u32(type),
+      format = 32,
+      length = 1,
+      data = address(one),
+    )
+  }
 }
 
 // Extracts the 32-bit app id from Steam's 64-bit game id: low 24 bits normally, or upper 32 bits for non-Steam
@@ -563,13 +574,15 @@ example {
 }
 
 positional fn atom(host: Host, w: &Block, name: [u8]) -> u32 {
-  let cookie = unsafe { xcb_intern_atom(
-    at = xcb(host, "xcb_intern_atom"),
-    c = w.conn,
-    only_if_exists = 0,
-    length = u16(min(length(name), 255)),
-    name = address(name),
-  ) }
+  let cookie = unsafe {
+    xcb_intern_atom(
+      at = xcb(host, "xcb_intern_atom"),
+      c = w.conn,
+      only_if_exists = 0,
+      length = u16(min(length(name), 255)),
+      name = address(name),
+    )
+  }
   let reply = unsafe { w.answer(xcb(host, "xcb_intern_atom_reply"), cookie) }
   if unsafe { reply == null } { return 0 }
   let given = unsafe { AtomReply(reply).atom }
@@ -772,18 +785,20 @@ positional fn hold(host: Host, w: &Block, on: bool) {
     return
   }
   if w.cursor == 0 { make_cursor(host, &w) }
-  let _ = unsafe { xcb_grab_pointer(
-    at = xcb(host, "xcb_grab_pointer"),
-    c = w.conn,
-    owner_events = 1,
-    window = w.window,
-    events = hears_pointer,
-    pointer_mode = xcb_grab_mode_async,
-    keyboard_mode = xcb_grab_mode_async,
-    within = w.window,
-    cursor = w.cursor,
-    time = 0,
-  ) }
+  let _ = unsafe {
+    xcb_grab_pointer(
+      at = xcb(host, "xcb_grab_pointer"),
+      c = w.conn,
+      owner_events = 1,
+      window = w.window,
+      events = hears_pointer,
+      pointer_mode = xcb_grab_mode_async,
+      keyboard_mode = xcb_grab_mode_async,
+      within = w.window,
+      cursor = w.cursor,
+      time = 0,
+    )
+  }
   w.last[0] = x
   w.last[1] = y
   w.warping = true
@@ -791,18 +806,20 @@ positional fn hold(host: Host, w: &Block, on: bool) {
 }
 
 positional fn warp(host: Host, w: &Block, x: i32 in 0..middle_end, y: i32 in 0..middle_end) {
-  unsafe { xcb_warp_pointer(
-    at = xcb(host, "xcb_warp_pointer"),
-    c = w.conn,
-    from = 0,
-    to = w.window,
-    x = 0,
-    y = 0,
-    w = 0,
-    h = 0,
-    to_x = x,
-    to_y = y,
-  ) }
+  unsafe {
+    xcb_warp_pointer(
+      at = xcb(host, "xcb_warp_pointer"),
+      c = w.conn,
+      from = 0,
+      to = w.window,
+      x = 0,
+      y = 0,
+      w = 0,
+      h = 0,
+      to_x = x,
+      to_y = y,
+    )
+  }
   unsafe { xcb_flush(at = w.fn_flush, c = w.conn) }
 }
 
@@ -812,40 +829,48 @@ positional fn make_cursor(host: Host, w: &Block) {
   let map = unsafe { xcb_generate_id(at = fresh, c = w.conn) }
   let gc = unsafe { xcb_generate_id(at = fresh, c = w.conn) }
   unsafe { w.cursor = xcb_generate_id(at = fresh, c = w.conn) }
-  unsafe { xcb_create_pixmap(at = xcb(host, "xcb_create_pixmap"), c = w.conn, depth = 1, id = map, on = w.window, w = 1, h = 1) }
+  unsafe {
+    xcb_create_pixmap(at = xcb(host, "xcb_create_pixmap"), c = w.conn, depth = 1, id = map, on = w.window, w = 1, h = 1)
+  }
   let values = stack([0u32])
-  unsafe { xcb_create_gc(
-    at = xcb(host, "xcb_create_gc"),
-    c = w.conn,
-    id = gc,
-    on = map,
-    mask = xcb_gc_foreground,
-    values = address(values),
-  ) }
+  unsafe {
+    xcb_create_gc(
+      at = xcb(host, "xcb_create_gc"),
+      c = w.conn,
+      id = gc,
+      on = map,
+      mask = xcb_gc_foreground,
+      values = address(values),
+    )
+  }
   let all = stack([0u16, 0, 1, 1])
-  unsafe { xcb_poly_fill_rectangle(
-    at = xcb(host, "xcb_poly_fill_rectangle"),
-    c = w.conn,
-    on = map,
-    gc = gc,
-    count = 1,
-    all = address(all),
-  ) }
-  unsafe { xcb_create_cursor(
-    at = xcb(host, "xcb_create_cursor"),
-    c = w.conn,
-    id = w.cursor,
-    source = map,
-    mask = map,
-    r = 0,
-    g = 0,
-    b = 0,
-    back_r = 0,
-    back_g = 0,
-    back_b = 0,
-    x = 0,
-    y = 0,
-  ) }
+  unsafe {
+    xcb_poly_fill_rectangle(
+      at = xcb(host, "xcb_poly_fill_rectangle"),
+      c = w.conn,
+      on = map,
+      gc = gc,
+      count = 1,
+      all = address(all),
+    )
+  }
+  unsafe {
+    xcb_create_cursor(
+      at = xcb(host, "xcb_create_cursor"),
+      c = w.conn,
+      id = w.cursor,
+      source = map,
+      mask = map,
+      r = 0,
+      g = 0,
+      b = 0,
+      back_r = 0,
+      back_g = 0,
+      back_b = 0,
+      x = 0,
+      y = 0,
+    )
+  }
   unsafe { xcb_free_gc(at = xcb(host, "xcb_free_gc"), c = w.conn, id = gc) }
   unsafe { xcb_free_pixmap(at = xcb(host, "xcb_free_pixmap"), c = w.conn, id = map) }
 }
@@ -864,14 +889,9 @@ fn tell_size(w: &Block) {
 
 // Appends one event to the ring; returns false when the ring is full.
 fn put(w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
-  return unsafe { Devices.put(
-    ring = &Devices.Ring(w.ring),
-    kind = kind,
-    code = code,
-    device = device,
-    value = value,
-    time = w.time,
-  ) }
+  return unsafe {
+    Devices.put(ring = &Devices.Ring(w.ring), kind = kind, code = code, device = device, value = value, time = w.time)
+  }
 }
 
 // Reports close requests, external window destruction, or lost X connections once the ring has room. Destruction and
@@ -893,7 +913,9 @@ fn tell_close(host: Host, w: &Block) {
 
 // ---- Text
 
-positional unsafe fn xkb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxkbcommon.so.0", symbol = symbol) }
+positional unsafe fn xkb(host: Host, symbol: ptr) -> ptr {
+  return host.sym(library = "libxkbcommon.so.0", symbol = symbol)
+}
 positional unsafe fn xkb_x11(host: Host, symbol: ptr) -> ptr {
   return host.sym(library = "libxkbcommon-x11.so.0", symbol = symbol)
 }
@@ -916,37 +938,43 @@ fn open_text(host: Host, w: &Block) {
   let setup = unsafe { xkb_x11(host, "xkb_x11_setup_xkb_extension") }
   if unsafe { setup != null } {
     let first = stack([u8; 8])
-    if unsafe { xkb_x11_setup(
-      at = setup,
-      c = w.conn,
-      major = xkb_major,
-      minor = xkb_minor,
-      flags = 0,
-      a = null,
-      b = null,
-      event = address(first),
-      error = null,
-    ) != 0 } {
-      w.xkb_event = first[0]
-      unsafe { w.xkb_device = xkb_x11_get_core_keyboard_device_id(
-        at = xkb_x11(host, "xkb_x11_get_core_keyboard_device_id"),
+    if unsafe {
+      xkb_x11_setup(
+        at = setup,
         c = w.conn,
-      ) }
+        major = xkb_major,
+        minor = xkb_minor,
+        flags = 0,
+        a = null,
+        b = null,
+        event = address(first),
+        error = null,
+      ) != 0
+    } {
+      w.xkb_event = first[0]
+      unsafe {
+        w.xkb_device = xkb_x11_get_core_keyboard_device_id(
+          at = xkb_x11(host, "xkb_x11_get_core_keyboard_device_id"),
+          c = w.conn,
+        )
+      }
       let select = host.sym(library = "libxcb-xkb.so.1", symbol = "xcb_xkb_select_events")
       // A new keyboard, a new layout, and what is held or locked, with all parts of them.
       let heard = xkb_event_type_new_keyboard_notify | xkb_event_type_map_notify | xkb_event_type_state_notify
       if unsafe { select != null } {
-        let _ = unsafe { xcb_xkb_select_events(
-          at = select,
-          c = w.conn,
-          device = wrap(u16(w.xkb_device)),
-          which = heard,
-          clear = 0,
-          all = heard,
-          map = 0xFF,
-          parts = 0xFF,
-          details = null,
-        ) }
+        let _ = unsafe {
+          xcb_xkb_select_events(
+            at = select,
+            c = w.conn,
+            device = wrap(u16(w.xkb_device)),
+            which = heard,
+            clear = 0,
+            all = heard,
+            map = 0xFF,
+            parts = 0xFF,
+            details = null,
+          )
+        }
       }
     }
   }
@@ -955,11 +983,15 @@ fn open_text(host: Host, w: &Block) {
   let table = unsafe { xkb(host, "xkb_compose_table_new_from_locale") }
   let getenv = unsafe { libc(host, "getenv") }
   var locale = unsafe { libc_getenv(at = getenv, name = "LC_ALL") }
-  if unsafe { locale == null or load(u8, locale) == 0 } { unsafe { locale = libc_getenv(at = getenv, name = "LC_CTYPE") } }
+  if unsafe { locale == null or load(u8, locale) == 0 } {
+    unsafe { locale = libc_getenv(at = getenv, name = "LC_CTYPE") }
+  }
   if unsafe { locale == null or load(u8, locale) == 0 } { unsafe { locale = libc_getenv(at = getenv, name = "LANG") } }
   if unsafe { locale == null or load(u8, locale) == 0 } { locale = "C" }
   let own = unsafe { xkb_compose_table_new_from_locale(at = table, context = w.xkb, locale = locale, flags = 0) }
-  if unsafe { own != null } { unsafe { w.composed = xkb_compose_state_new(at = xkb(host, "xkb_compose_state_new"), table = own, flags = 0) } }
+  if unsafe { own != null } {
+    unsafe { w.composed = xkb_compose_state_new(at = xkb(host, "xkb_compose_state_new"), table = own, flags = 0) }
+  }
 }
 
 fn read_layout(host: Host, w: &Block) {
@@ -969,16 +1001,28 @@ fn read_layout(host: Host, w: &Block) {
   unsafe { w.keymap = null }
   if w.xkb_event != 0 {
     let make = unsafe { xkb_x11(host, "xkb_x11_keymap_new_from_device") }
-    unsafe { w.keymap = xkb_x11_keymap_new_from_device(at = make, context = w.xkb, c = w.conn, device = w.xkb_device, flags = 0) }
+    unsafe {
+      w.keymap = xkb_x11_keymap_new_from_device(
+        at = make,
+        context = w.xkb,
+        c = w.conn,
+        device = w.xkb_device,
+        flags = 0,
+      )
+    }
     if unsafe { w.keymap != null } {
       let state = unsafe { xkb_x11(host, "xkb_x11_state_new_from_device") }
-      unsafe { w.held_state = xkb_x11_state_new_from_device(at = state, keymap = w.keymap, c = w.conn, device = w.xkb_device) }
+      unsafe {
+        w.held_state = xkb_x11_state_new_from_device(at = state, keymap = w.keymap, c = w.conn, device = w.xkb_device)
+      }
     }
   }
   if unsafe { w.keymap == null } {
     let make = unsafe { xkb(host, "xkb_keymap_new_from_names") }
     unsafe { w.keymap = xkb_keymap_new_from_names(at = make, context = w.xkb, names = null, flags = 0) }
-    if unsafe { w.keymap != null } { unsafe { w.held_state = xkb_state_new(at = xkb(host, "xkb_state_new"), keymap = w.keymap) } }
+    if unsafe { w.keymap != null } {
+      unsafe { w.held_state = xkb_state_new(at = xkb(host, "xkb_state_new"), keymap = w.keymap) }
+    }
   }
   w.letters_untold = true
 }
@@ -1013,7 +1057,9 @@ positional fn type(w: &Block, code: u32) {
     let _ = unsafe { xkb_compose_state_feed(at = w.fn_feed, state = w.composed, sym = sym) }
     let status = unsafe { xkb_compose_state_get_status(at = w.fn_status, state = w.composed) }
     if status == xkb_compose_composing { return }
-    if status == xkb_compose_composed { unsafe { sym = xkb_compose_state_get_one_sym(at = w.fn_whole, state = w.composed) } }
+    if status == xkb_compose_composed {
+      unsafe { sym = xkb_compose_state_get_one_sym(at = w.fn_whole, state = w.composed) }
+    }
     if status != xkb_compose_nothing { unsafe { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) } }
     if status == xkb_compose_cancelled { return }
   }
@@ -1045,14 +1091,16 @@ fn tell_letters(host: Host, w: &Block) {
       continue
     }
     let syms = unsafe { stack([null]) }
-    let count = unsafe { xkb_keymap_key_get_syms_by_level(
-      at = get,
-      keymap = w.keymap,
-      key = place + keycode_offset,
-      layout = 0,
-      level = 0,
-      out = address(syms),
-    ) }
+    let count = unsafe {
+      xkb_keymap_key_get_syms_by_level(
+        at = get,
+        keymap = w.keymap,
+        key = place + keycode_offset,
+        layout = 0,
+        level = 0,
+        out = address(syms),
+      )
+    }
     if unsafe { count < 1 or syms[0] == null } { continue }
     let scalar = unsafe { xkb_keysym_to_utf32(at = w.fn_scalar, sym = load(u32, syms[0])) }
     if scalar >= Utf8.scalar_end { continue }
@@ -1068,14 +1116,18 @@ fn open_touch(host: Host, w: &Block) {
   let version = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_xi_query_version")
   let select = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_xi_select_events")
   if unsafe { id == null or version == null or select == null } { return }
-  let extension = unsafe { xcb_get_extension_data(at = xcb(host, "xcb_get_extension_data"), c = w.conn, extension = id) }
+  let extension = unsafe {
+    xcb_get_extension_data(at = xcb(host, "xcb_get_extension_data"), c = w.conn, extension = id)
+  }
   if unsafe { extension == null or Extension(extension).present == 0 } { return }
   let _ = unsafe { xcb_input_xi_query_version(at = version, c = w.conn, major = xi_major, minor = xi_minor) }
   // All devices that lead, one word, and in it the events of touches.
   let mask = stack([u32; 2])
   mask[0] = xi_all_master_devices | (1 << 16)
   mask[1] = (1 << xi_touch_begin) | (1 << xi_touch_update) | (1 << xi_touch_end)
-  let _ = unsafe { xcb_input_xi_select_events(at = select, c = w.conn, window = w.window, count = 1, masks = address(mask)) }
+  let _ = unsafe {
+    xcb_input_xi_select_events(at = select, c = w.conn, window = w.window, count = 1, masks = address(mask))
+  }
   unsafe { w.touch_opcode = Extension(extension).major }
 }
 
@@ -1157,12 +1209,14 @@ fn watch_display(host: Host, w: &Block) {
     let extension = unsafe { xcb_get_extension_data(at = get, c = w.conn, extension = id) }
     if unsafe { extension != null and Extension(extension).present != 0 } {
       unsafe { w.randr_event = Extension(extension).first_event }           // ScreenChangeNotify, then RRNotify
-      unsafe { xcb_randr_select_input(
-        at = randr(host, "xcb_randr_select_input"),
-        c = w.conn,
-        window = w.root,
-        mask = hears_screen_crtc_output,
-      ) }
+      unsafe {
+        xcb_randr_select_input(
+          at = randr(host, "xcb_randr_select_input"),
+          c = w.conn,
+          window = w.root,
+          mask = hears_screen_crtc_output,
+        )
+      }
     }
   }
   for i in 0..cards_most {
@@ -1278,29 +1332,30 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; name_most + 1]) -> [u8] {
   if w.randr_event == 0 { return "" }
   var x: i64 = w.width / 2
   var y: i64 = w.height / 2
-  let asked = unsafe { xcb_translate_coordinates(
-    at = xcb(host, "xcb_translate_coordinates"),
-    c = w.conn,
-    from = w.window,
-    to = w.root,
-    x = 0,
-    y = 0,
-  ) }
+  let asked = unsafe {
+    xcb_translate_coordinates(
+      at = xcb(host, "xcb_translate_coordinates"),
+      c = w.conn,
+      from = w.window,
+      to = w.root,
+      x = 0,
+      y = 0,
+    )
+  }
   let place = unsafe { w.answer(xcb(host, "xcb_translate_coordinates_reply"), asked) }
   if unsafe { place != null } {
     unsafe { x += PlaceReply(place).x }
     unsafe { y += PlaceReply(place).y }
     unsafe { libc_free(at = w.fn_free, p = place) }
   }
-  let wanted = unsafe { xcb_randr_get_monitors(
-    at = randr(host, "xcb_randr_get_monitors"),
-    c = w.conn,
-    window = w.root,
-    active = 1,
-  ) }
+  let wanted = unsafe {
+    xcb_randr_get_monitors(at = randr(host, "xcb_randr_get_monitors"), c = w.conn, window = w.root, active = 1)
+  }
   let all = unsafe { w.answer(randr(host, "xcb_randr_get_monitors_reply"), wanted) }
   if unsafe { all == null } { return "" }
-  let name = unsafe { monitor_at(monitors = address(MonitorsReply(all).first), count = MonitorsReply(all).monitors, x = x, y = y) }
+  let name = unsafe {
+    monitor_at(monitors = address(MonitorsReply(all).first), count = MonitorsReply(all).monitors, x = x, y = y)
+  }
   unsafe { libc_free(at = w.fn_free, p = all) }
   let cookie = unsafe { xcb_get_atom_name(at = xcb(host, "xcb_get_atom_name"), c = w.conn, atom = name) }
   let text = unsafe { w.answer(xcb(host, "xcb_get_atom_name_reply"), cookie) }

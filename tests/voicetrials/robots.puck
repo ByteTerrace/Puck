@@ -120,7 +120,9 @@ positional fn write_watched(own: &Room) {
   let to = unsafe { Os.open_over(path = address(file)) }
   let front = stack([s.wide, s.high])
   let _ = unsafe { Os.write(file = to, bytes = view_from_pointer([u8], address(front), 8)) }
-  let _ = unsafe { Os.write(file = to, bytes = view_from_pointer([u8], s.pixels, u64(Shares.wide_most) * Shares.high_most * 4)) }
+  let _ = unsafe {
+    Os.write(file = to, bytes = view_from_pointer([u8], s.pixels, u64(Shares.wide_most) * Shares.high_most * 4))
+  }
   Os.close(file = to)
 }
 
@@ -131,10 +133,9 @@ positional fn write_heard(own: &Room) {
     file = own.hears
     let _ = unsafe { Os.remove(path = address(file)) }
     let to = unsafe { Os.open_over(path = address(file)) }
-    let _ = unsafe { Os.write(
-      file = to,
-      bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))),
-    ) }
+    let _ = unsafe {
+      Os.write(file = to, bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))))
+    }
     Os.close(file = to)
   }
 }

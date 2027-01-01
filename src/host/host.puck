@@ -1,6 +1,6 @@
 /// The table that a node gets as its `Host` (`spec/abi.md` §5): what each call of `host` does, and shared state for
 /// mapped code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure
-/// value. This module is `raw` because calls exchange addresses across the host-node boundary.
+/// value.
 module Host
 import ChannelDownloads
 import ContentStore
@@ -203,13 +203,15 @@ fn stages_of(program: [u8], processor: Processors.Processor, plan: &Plan.Plan) -
   let at = unsafe { address(program) }
   let needs = stack(FramePrograms.Needs)
   // What the world shows is the card's to ask: no field that a pass can have lies beyond this.
-  let fault = unsafe { FramePrograms.check(
-    program = at,
-    length = length(program),
-    target = .processor,
-    fields = FramePrograms.nothing,
-    to = &needs,
-  ) }
+  let fault = unsafe {
+    FramePrograms.check(
+      program = at,
+      length = length(program),
+      target = .processor,
+      fields = FramePrograms.nothing,
+      to = &needs,
+    )
+  }
   if fault != .none { return .header }
   if unsafe { FramePrograms.processor_of(program = at) != u32(processor) } { return .slot }
   let rows = unsafe { FramePrograms.rows_at(program = at) }
@@ -458,7 +460,9 @@ fn reclaim() {
 
 fn all_saw(epoch: u64) -> bool {
   return all(for i in 0..workers() {
-    unsafe { not is_busy(record = worker_at(i = i)) or atomic_add(u64, address(Worker(worker_at(i = i)).seen), 0) >= epoch }
+    unsafe {
+      not is_busy(record = worker_at(i = i)) or atomic_add(u64, address(Worker(worker_at(i = i)).seen), 0) >= epoch
+    }
   })
 }
 

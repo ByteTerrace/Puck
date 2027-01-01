@@ -1,5 +1,5 @@
 /// The frame program of a world as a node reads it (`spec/frame.md` §4): the composer writes one, and the threads that
-/// draw go over its bytes where they lie. The module is raw because of that.
+/// draw go over its bytes where they lie.
 module FramePrograms
 import Processors
 
@@ -272,7 +272,10 @@ example {
   unsafe { check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .not_a_program }
   outputs.flat = 2
   // The images of its rows: that of the first stage, then the two of the others. A program of shaders has none.
-  unsafe { image_at(program = at, length = all, nth = 0) == table + 12 and image_at(program = at, length = all, nth = 4) == null }
+  unsafe {
+    image_at(program = at, length = all, nth = 0) == table + 12
+        and image_at(program = at, length = all, nth = 4) == null
+  }
   unsafe { image_at(program = at, length = all, nth = 3) == table + 136 }
   // It says whom its machine code is for, and that is a processor which has some.
   unsafe { store(u32, at + whole, u32(Processors.Processor.arm64)) }

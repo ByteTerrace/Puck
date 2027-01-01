@@ -161,18 +161,18 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
       )
     }
     let info = unsafe { Vk.DescriptorSetLayoutCreateInfo(bindingCount = 2, pBindings = address(bindings)) }
-    if unsafe { not Device.created(d.vk.createDescriptorSetLayout(info, address(w.shows)), address(w.shows)) } { return false }
+    if unsafe { not Device.created(d.vk.createDescriptorSetLayout(info, address(w.shows)), address(w.shows)) } {
+      return false
+    }
   }
   if w.pool == 0 {
     let room = stack(Vk.DescriptorPoolSize(.storage_buffer, 4))
     let info = unsafe { Vk.DescriptorPoolCreateInfo(maxSets = 2, poolSizeCount = 1, pPoolSizes = address(room)) }
     if unsafe { not Device.created(d.vk.createDescriptorPool(info, address(w.pool)), address(w.pool)) } { return false }
     let both = stack([w.shows, w.shows])
-    let wanted = unsafe { Vk.DescriptorSetAllocateInfo(
-      descriptorPool = w.pool,
-      descriptorSetCount = 2,
-      pSetLayouts = address(both),
-    ) }
+    let wanted = unsafe {
+      Vk.DescriptorSetAllocateInfo(descriptorPool = w.pool, descriptorSetCount = 2, pSetLayouts = address(both))
+    }
     if unsafe { d.vk.allocateDescriptorSets(wanted, address(w.sets)) != .success } {
       d.vk.destroyDescriptorPool(w.pool)
       w.pool = 0
@@ -180,12 +180,14 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
     }
   }
   let range = stack(Vk.PushConstantRange(stages(), 0, size(FramePrograms.Pushed)))
-  let info = unsafe { Vk.PipelineLayoutCreateInfo(
-    setLayoutCount = 1,
-    pSetLayouts = address(w.shows),
-    pushConstantRangeCount = 1,
-    pPushConstantRanges = address(range),
-  ) }
+  let info = unsafe {
+    Vk.PipelineLayoutCreateInfo(
+      setLayoutCount = 1,
+      pSetLayouts = address(w.shows),
+      pushConstantRangeCount = 1,
+      pPushConstantRanges = address(range),
+    )
+  }
   return unsafe { Device.created(d.vk.createPipelineLayout(info, address(w.layout)), address(w.layout)) }
 }
 
@@ -279,7 +281,9 @@ fn pipeline_for(
       else w.programs[1].uses.find(pass = &pass, how = how)
       else 0
   if made[0] == 0 {
-    if unsafe { not make_pipeline(host = host, d = &d, pass = &pass, deep = deep, layout = w.layout, out = address(made)) } {
+    if unsafe {
+      not make_pipeline(host = host, d = &d, pass = &pass, deep = deep, layout = w.layout, out = address(made))
+    } {
       return .refused
     }
     if d.statistics and spilled(host = host, d = &d, pipeline = made[0], pass = number) {
@@ -320,7 +324,14 @@ fn take_pipelines(d: &Device.Block, w: &Block, which: u32) {
   unsafe { Bytes.fill(to = address(w.made), value = 0, count = size(Pipelines)) }
 }
 
-unsafe fn make_pipeline(host: Host, d: &Device.Block, pass: &FramePrograms.Pass, deep: bool, layout: u64, out: ptr) -> bool {
+unsafe fn make_pipeline(
+  host: Host,
+  d: &Device.Block,
+  pass: &FramePrograms.Pass,
+  deep: bool,
+  layout: u64,
+  out: ptr,
+) -> bool {
   let modules = stack([u64; 2])
   var made = shader(host = host, d = &d, digest = address(pass.vertex), out = address(modules[0]))
   if made and pass.mode == FramePrograms.is_kernel {
@@ -437,7 +448,9 @@ struct Statistics { count: u32 of: [Vk.PipelineExecutableStatisticKHR; most_stat
 // Returns true if any driver statistic for pipeline reports register spilling or scratch usage (FRM02), and logs each.
 fn spilled(host: Host, d: &Device.Block, pipeline: u64, pass: u32) -> bool {
   let a = stack(Statistics)
-  let _ = unsafe { d.vk.getPipelineExecutablePropertiesKHR(Vk.PipelineInfoKHR(pipeline = pipeline), address(a.count), null) }
+  let _ = unsafe {
+    d.vk.getPipelineExecutablePropertiesKHR(Vk.PipelineInfoKHR(pipeline = pipeline), address(a.count), null)
+  }
   let executables = min(a.count, 4)
   var bad = false
   for x in 0..executables {
@@ -769,13 +782,15 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, clear: &[float32; 4])
     loadOp = .clear,
     storeOp = .dont_care,
   ))
-  let info = unsafe { Vk.RenderingInfo(
-    renderArea = area,
-    layerCount = 1,
-    colorAttachmentCount = 1,
-    pColorAttachments = address(color),
-    pDepthAttachment = if deep then address(depth) else null,
-  ) }
+  let info = unsafe {
+    Vk.RenderingInfo(
+      renderArea = area,
+      layerCount = 1,
+      colorAttachmentCount = 1,
+      pColorAttachments = address(color),
+      pDepthAttachment = if deep then address(depth) else null,
+    )
+  }
   unsafe { d.vk.cmdBeginRendering(v.commands, info) }
   let whole = Vk.Viewport(
     x = 0,

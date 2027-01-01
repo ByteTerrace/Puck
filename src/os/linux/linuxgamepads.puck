@@ -1,6 +1,5 @@
 /// Gamepads on Linux: by their raw reports (`hidraw`), as a driver of the kernel tells them (evdev), or as Steam makes
 /// them, whichever [SteamInputs.choose] takes. All goes into the stream of [Devices].
-// Raw: calls libc and reads what the kernel fills.
 module LinuxGamepads
 import Descriptors
 import Devices
@@ -16,24 +15,26 @@ import Texts
 import Views
 import InputRequests
 
-unsafe { foreign c {
-  fn open_file(path: ptr, flags: i32) -> i32
-  fn read_file(file: i32, to: ptr, count: u64) -> i64
-  fn write_file(file: i32, from: ptr, count: u64) -> i64
-  fn close_file(file: i32) -> i32
-  fn control(file: i32, request: u64, more: ptr) -> i32
-  fn real_path(path: ptr, to: ptr) -> ptr
-  fn open_folder(path: ptr) -> ptr
-  fn read_folder(folder: ptr) -> ptr
-  fn close_folder(folder: ptr) -> i32
-  fn may(path: ptr, how: i32) -> i32
-  fn make_watch(flags: i32) -> i32
-  fn add_watch(watch: i32, path: ptr, mask: u32) -> i32
-  fn variable(name: ptr) -> ptr
-  fn go_to(file: i32, by: i64, from: i32) -> i64
-  fn map(near: ptr, count: u64, how: i32, flags: i32, file: i32, from: i64) -> ptr
-  fn unmap(of: ptr, count: u64) -> i32
-} }
+unsafe {
+  foreign c {
+    fn open_file(path: ptr, flags: i32) -> i32
+    fn read_file(file: i32, to: ptr, count: u64) -> i64
+    fn write_file(file: i32, from: ptr, count: u64) -> i64
+    fn close_file(file: i32) -> i32
+    fn control(file: i32, request: u64, more: ptr) -> i32
+    fn real_path(path: ptr, to: ptr) -> ptr
+    fn open_folder(path: ptr) -> ptr
+    fn read_folder(folder: ptr) -> ptr
+    fn close_folder(folder: ptr) -> i32
+    fn may(path: ptr, how: i32) -> i32
+    fn make_watch(flags: i32) -> i32
+    fn add_watch(watch: i32, path: ptr, mask: u32) -> i32
+    fn variable(name: ptr) -> ptr
+    fn go_to(file: i32, by: i64, from: i32) -> i64
+    fn map(near: ptr, count: u64, how: i32, flags: i32, file: i32, from: i64) -> ptr
+    fn unmap(of: ptr, count: u64) -> i32
+  }
+}
 
 /// The functions of libc that are needed here, which the implementation of `Os` finds.
 export struct Entries {
@@ -213,12 +214,14 @@ export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
   // A node gets its rights a moment after it came.
   for name in stack(["/dev", "/dev/input"]) {
     if s.watch >= 0 {
-      let _ = unsafe { add_watch(
-        at = s.entries.inotify_add_watch,
-        watch = s.watch,
-        path = s.path_of(path, name, 0, ""),
-        mask = in_create | in_attrib | in_delete,
-      ) }
+      let _ = unsafe {
+        add_watch(
+          at = s.entries.inotify_add_watch,
+          watch = s.watch,
+          path = s.path_of(path, name, 0, ""),
+          mask = in_create | in_attrib | in_delete,
+        )
+      }
     }
   }
   s.looks = true
@@ -260,8 +263,18 @@ fn read_steam(s: &State) {
   let game = unsafe { s.variable_of("SteamGameId") }
   to.allows_gamepads = SteamInputs.is_yes(allows)
   to.is_started = length(allows) != 0 or length(list) != 0 or length(app) != 0 or length(game) != 0
-  unsafe { to.ignored_count = SteamInputs.read_list(to = &to.ignored, text = s.variable_of("SDL_GAMECONTROLLER_IGNORE_DEVICES")) }
-  unsafe { to.only_count = SteamInputs.read_list(to = &to.only, text = s.variable_of("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")) }
+  unsafe {
+    to.ignored_count = SteamInputs.read_list(
+      to = &to.ignored,
+      text = s.variable_of("SDL_GAMECONTROLLER_IGNORE_DEVICES"),
+    )
+  }
+  unsafe {
+    to.only_count = SteamInputs.read_list(
+      to = &to.only,
+      text = s.variable_of("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"),
+    )
+  }
   // Steam keeps one list for all games, so also one that it has not started learns what Steam has.
   let path = stack(Texts.Writer(to = &s.list_path[0..path_bytes - 1]))
   let home = unsafe { s.variable_of("HOME") }
@@ -453,7 +466,9 @@ positional fn see_hid(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
 positional fn hangs(s: &State, front: [u8], n: u32) -> u64 {
   let path = stack([u8; path_bytes])
   let whole = stack([u8; path_max])
-  if unsafe { real_path(at = s.entries.realpath, path = s.path_of(path, front, n, "#"), to = address(whole)) == null } { return 0 }
+  if unsafe { real_path(at = s.entries.realpath, path = s.path_of(path, front, n, "#"), to = address(whole)) == null } {
+    return 0
+  }
   return unsafe { place_of(path = text_at(address(whole), path_max)) }
 }
 
@@ -559,15 +574,17 @@ fn read_list(s: &State) {
   if file < 0 { return }
   let count = unsafe { go_to(at = s.entries.lseek, file = file, by = 0, from = seek_end) }
   if count > 0 and count < settings_most {
-    let at = unsafe { map(
-      at = s.entries.mmap,
-      near = null,
-      count = u64(count),
-      how = prot_read,
-      flags = map_private,
-      file = file,
-      from = 0,
-    ) }
+    let at = unsafe {
+      map(
+        at = s.entries.mmap,
+        near = null,
+        count = u64(count),
+        how = prot_read,
+        flags = map_private,
+        file = file,
+        from = 0,
+      )
+    }
     if unsafe { u64(at) < map_failures and at != null } {
       let settings = unsafe { view_from_pointer([u8], at, u64(count)) }
       let app = s.app[0..s.app_count]
@@ -605,11 +622,9 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   let front: [u8] = if n.is_hid then "/dev/hidraw" else "/dev/input/event"
   let node = unsafe { s.path_of(path, front, s.numbers[i], "#") }
   let wants = n.can_write and n.use != .silent
-  var file = unsafe { open_file(
-    at = s.entries.open,
-    path = node,
-    flags = waits_never | (if wants then both_ways else only_reads),
-  ) }
+  var file = unsafe {
+    open_file(at = s.entries.open, path = node, flags = waits_never | (if wants then both_ways else only_reads))
+  }
   one.can_write = wants and file >= 0
   if file < 0 and wants { unsafe { file = open_file(at = s.entries.open, path = node, flags = waits_never) } }
   if file < 0 { return }
@@ -635,7 +650,12 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   if n.is_hid {
     let said = stack(Descriptors.Descriptor)
     let all = stack([u8; descriptor_bytes])
-    unsafe { said.read(s.read_whole(s.path_of(path, "/sys/class/hidraw/hidraw", one.number, "#/device/report_descriptor"), all)) }
+    unsafe {
+      said.read(s.read_whole(
+        s.path_of(path, "/sys/class/hidraw/hidraw", one.number, "#/device/report_descriptor"),
+        all,
+      ))
+    }
     one.is_numbered = said.is_numbered
     let scope: GamepadReports.Scope = if not one.can_write then .nothing
         else if n.use == .reports then .all
@@ -785,21 +805,15 @@ positional fn send(
   match want {
     nothing { }
     ask(n) {
-      let got = unsafe { control(
-        at = s.entries.ioctl,
-        file = one.file,
-        request = hidiocgfeature | (u64(n) << 16),
-        more = address(bytes),
-      ) }
+      let got = unsafe {
+        control(at = s.entries.ioctl, file = one.file, request = hidiocgfeature | (u64(n) << 16), more = address(bytes))
+      }
       Drivers.answer(&one.device, bytes[0..if got > 0 then n else 0], now)
     }
     set(n) {
-      let _ = unsafe { control(
-        at = s.entries.ioctl,
-        file = one.file,
-        request = hidiocsfeature | (u64(n) << 16),
-        more = address(bytes),
-      ) }
+      let _ = unsafe {
+        control(at = s.entries.ioctl, file = one.file, request = hidiocsfeature | (u64(n) << 16), more = address(bytes))
+      }
     }
     write(n) { let _ = unsafe { write_file(at = s.entries.write, file = one.file, from = address(bytes), count = n) } }
   }
@@ -904,10 +918,12 @@ positional unsafe fn pump_events(s: &State, one: &Opened, ring: &Devices.Ring, r
 // The battery of a gamepad that the kernel reads, below the device that it hangs on.
 positional fn ask_battery(s: &State, one: &Opened) {
   let path = stack([u8; path_bytes])
-  let folder = unsafe { open_folder(
-    at = s.entries.opendir,
-    path = s.path_of(path, "/sys/class/input/event", one.number, "#/device/device/power_supply"),
-  ) }
+  let folder = unsafe {
+    open_folder(
+      at = s.entries.opendir,
+      path = s.path_of(path, "/sys/class/input/event", one.number, "#/device/device/power_supply"),
+    )
+  }
   if unsafe { folder == null } { return }
   for turn in 0..16 {
     let entry = unsafe { read_folder(at = s.entries.readdir, folder = folder) }

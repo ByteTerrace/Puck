@@ -5,12 +5,14 @@ module WebDatagramSockets implements DatagramSockets
 import Datagrams
 import Udp
 
-unsafe { foreign c {
-  fn find(name: ptr) -> ptr
-  // send_datagrams returns 2 while connecting, 1 on success, 3 for a zero destination port and 0 when closed.
-  // receive_datagrams returns the count or -1 if the relay closed, even if it delivered a final batch.
-  fn move(batch: ptr) -> u32
-} }
+unsafe {
+  foreign c {
+    fn find(name: ptr) -> ptr
+    // send_datagrams returns 2 while connecting, 1 on success, 3 for a zero destination port and 0 when closed.
+    // receive_datagrams returns the count or -1 if the relay closed, even if it delivered a final batch.
+    fn move(batch: ptr) -> u32
+  }
+}
 
 // The page owns the receive queue. Keep the callbacks and the bind request while the handshake is pending.
 struct Socket { send: ptr receive: ptr port: u16 loopback: bool pending: bool }

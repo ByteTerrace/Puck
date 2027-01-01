@@ -13,7 +13,6 @@
 /// it. A command fails unless the console shows that the guest ended well and the guest itself ended the run
 /// ([verdict]).
 ///
-/// The module is raw because [Os.run_program] takes C-string pointers.
 module UefiEmulator
 import Arenas
 import BootFiles

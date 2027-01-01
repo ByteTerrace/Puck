@@ -1,7 +1,6 @@
 /// A user who signs in on any device with a code that this program shows (RFC 8628). [Entra.device_code] makes such a
 /// credential. A program that shows the code in a way of its own reads it with [prompt_at].
 ///
-/// The module is raw because the function that shows the code goes by its address.
 module EntraDevice
 import Admissions
 import Credentials

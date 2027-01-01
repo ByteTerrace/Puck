@@ -11,27 +11,29 @@ import Texts
 import UefiUsb
 import UsLayout
 
-unsafe { foreign c {
-  // `EFI_GRAPHICS_OUTPUT_PROTOCOL.Blt` (UEFI §12.9.2.3).
-  fn blt(
-    display: ptr,
-    pixels: ptr,
-    operation: u32,
-    from_x: u64,
-    from_y: u64,
-    x: u64,
-    y: u64,
-    width: u64,
-    height: u64,
-    delta: u64,
-  ) -> u64
-  // `LocateProtocol` of the boot services (UEFI §7.3.16).
-  fn locate_protocol(protocol: ptr, registration: ptr, interface: ptr) -> u64
-  // `HandleProtocol` of the boot services (UEFI §7.3.7).
-  fn handle_protocol(handle: ptr, protocol: ptr, interface: ptr) -> u64
-  // `ReadKeyStroke` and `ReadKeyStrokeEx` of the console (UEFI §12.3.3, §12.2.3).
-  fn read_key_stroke(console: ptr, key: ptr) -> u64
-} }
+unsafe {
+  foreign c {
+    // `EFI_GRAPHICS_OUTPUT_PROTOCOL.Blt` (UEFI §12.9.2.3).
+    fn blt(
+      display: ptr,
+      pixels: ptr,
+      operation: u32,
+      from_x: u64,
+      from_y: u64,
+      x: u64,
+      y: u64,
+      width: u64,
+      height: u64,
+      delta: u64,
+    ) -> u64
+    // `LocateProtocol` of the boot services (UEFI §7.3.16).
+    fn locate_protocol(protocol: ptr, registration: ptr, interface: ptr) -> u64
+    // `HandleProtocol` of the boot services (UEFI §7.3.7).
+    fn handle_protocol(handle: ptr, protocol: ptr, interface: ptr) -> u64
+    // `ReadKeyStroke` and `ReadKeyStrokeEx` of the console (UEFI §12.3.3, §12.2.3).
+    fn read_key_stroke(console: ptr, key: ptr) -> u64
+  }
+}
 
 // `EFI_GRAPHICS_OUTPUT_PROTOCOL` (UEFI §12.9).
 const graphics_output: [u8; 16] = [
@@ -308,7 +310,9 @@ positional fn type(w: &Block, place: u32) -> bool {
 
 // Appends one event of the keyboard, the mouse or the screen to the ring; returns false when the ring is full.
 fn put(w: &Block, kind: Devices.Kind, code: u16, value: i32) -> bool {
-  return unsafe { Devices.put(ring = &Devices.Ring(w.ring), kind = kind, code = code, device = 0, value = value, time = w.time) }
+  return unsafe {
+    Devices.put(ring = &Devices.Ring(w.ring), kind = kind, code = code, device = 0, value = value, time = w.time)
+  }
 }
 
 // Tells the size of the picture, and what each key writes: the layout is that of the US, since the firmware has the
@@ -359,11 +363,9 @@ fn hear_console(w: &Block) {
   for turn in 0..16 {
     stroke[1] = 0
     stroke[2] = 0
-    let status = unsafe { read_key_stroke(
-      at = load(ptr, w.console + read_key_stroke_at),
-      console = w.console,
-      key = address(stroke),
-    ) }
+    let status = unsafe {
+      read_key_stroke(at = load(ptr, w.console + read_key_stroke_at), console = w.console, key = address(stroke))
+    }
     if status != 0 { return }
     let capitals = w.tells_held and stroke[2] & toggle_state_valid != 0 and stroke[2] & caps_lock_active != 0
     w.strike(stroke[0] & 0xFFFF, stroke[0] >> 16, if w.tells_held then stroke[1] else 0, capitals)
@@ -403,7 +405,9 @@ positional fn strike(w: &Block, scan: u32, sign: u32, state: u32, capitals: bool
   let struck = w.key(place, true)
   let writes = sign >= ' ' and sign != 0x7F and (sign < 0xD800 or sign > 0xDFFF) and scan == 0
   if writes and held & (held_control | held_alt) == 0 {
-    let _ = unsafe { Devices.put_scalar(ring = &Devices.Ring(w.ring), kind = .text, scalar = sign & 0xFFFF, time = w.time) }
+    let _ = unsafe {
+      Devices.put_scalar(ring = &Devices.Ring(w.ring), kind = .text, scalar = sign & 0xFFFF, time = w.time)
+    }
   }
   if struck { let _ = w.key(place, false) }
   for k in 0u32..8 { if (went >> k) & 1 != 0 { let _ = w.key(held_places[k], false) } }

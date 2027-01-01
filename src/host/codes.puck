@@ -76,7 +76,9 @@ fn note_rules(plan: [u8; 32]) -> bool {
   let w = stack(Texts.Writer(to = text))
   w.write_hex(plan)
   w.write("\n")
-  return unsafe { StorePaths.make_folder("/rules", "") and DurableFiles.write_file(path = path, bytes = text, runs = false) }
+  return unsafe {
+    StorePaths.make_folder("/rules", "") and DurableFiles.write_file(path = path, bytes = text, runs = false)
+  }
 }
 
 fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
@@ -113,11 +115,13 @@ export fn find(kind: [u8], family: [u8], plan: [u8; 32], to: &[u8; 32]) -> Chann
   }
   if unsafe { s.release == null } { return none }
   let manifest = stack(Texts.Cursor)
-  let had = unsafe { ChannelDownloads.open_or_download(
-    name = view_from_pointer(&[[u8; 32]], s.release, 1)[0],
-    most = ChannelDownloads.text_most,
-    to = &manifest,
-  ) }
+  let had = unsafe {
+    ChannelDownloads.open_or_download(
+      name = view_from_pointer(&[[u8; 32]], s.release, 1)[0],
+      most = ChannelDownloads.text_most,
+      to = &manifest,
+    )
+  }
   if had != .got { return had }
   let newest = stack([u8; 32])
   let is_listed = Release.plan_of(text = manifest.rest, kind = kind, name = family, plan = newest)

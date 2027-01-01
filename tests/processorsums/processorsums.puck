@@ -27,11 +27,13 @@ import Rotations
 import Utf16
 import Vectors
 
-unsafe { foreign c {
-  fn call_1(a: ptr) -> u64
-  fn call_2(a: ptr, b: ptr) -> u64
-  fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
-} }
+unsafe {
+  foreign c {
+    fn call_1(a: ptr) -> u64
+    fn call_2(a: ptr, b: ptr) -> u64
+    fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
+  }
+}
 
 // Where the firmware has `Stall` and `ResetSystem` (UEFI 2.11 §4.4, §4.5), the reset that switches the machine off
 // (§8.5.1), and how long the verdict stays on the screen before that, in µs.
@@ -549,6 +551,8 @@ entry(start: ptr) -> u32 {
   // The program ends the run itself, so that who runs it can tell this end from a machine that hangs.
   let _ = unsafe { call_1(at = load(ptr, load(ptr, table + 96) + stall_at), a = ptr(shown_us)) }
   let runtime = unsafe { load(ptr, table + 88) }
-  let _ = unsafe { call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null) }
+  let _ = unsafe {
+    call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null)
+  }
   return others
 }

@@ -1,6 +1,5 @@
 /// The message that goes to an editor, by the Language Server Protocol, as it is written piece by piece, and places in
-/// a text as an editor counts them: lines and columns from 0, and columns in units of UTF-16. The module is raw because
-/// it knows a text by its address.
+/// a text as an editor counts them: lines and columns from 0, and columns in units of UTF-16.
 module Replies
 import Arenas
 import Excerpts

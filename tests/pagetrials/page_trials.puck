@@ -19,14 +19,16 @@ entry(start: ptr) -> u32 {
   for i in 0..u32(min(length(origins), Stands.doors)) {
     unsafe { origins[i] = base.room.copy(Os.argument(start = start, index = i, to = &word) else "") }
   }
-  let r = unsafe { stack(TrialRuns.Run(
-    origins = origins,
-    folder = "",
-    side = address(side),
-    is_small = true,
-    spoken = Lists.List(memory = []),
-    names = Lists.List(memory = []),
-  )) }
+  let r = unsafe {
+    stack(TrialRuns.Run(
+      origins = origins,
+      folder = "",
+      side = address(side),
+      is_small = true,
+      spoken = Lists.List(memory = []),
+      names = Lists.List(memory = []),
+    ))
+  }
   // The page comes back here from the sign-in for which it left.
   if side.variable("PHASE") == "2" {
     AzureTrials.arrived(&r)

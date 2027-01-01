@@ -5,29 +5,31 @@
 module Disk
 import Services
 
-unsafe { foreign sysv "page" {
-  // Each gives a number that is not below 0, or one of `errno` with a minus.
-  fn disk_kind(path: ptr, count: u64, follows: u32) -> i64
-  fn disk_look(path: ptr, count: u64, follows: u32, to: ptr) -> i64
-  fn disk_link(path: ptr, count: u64, target: ptr, target_count: u64) -> i64
-  fn disk_read_link(path: ptr, count: u64, to: ptr, room: u64) -> i64
-  fn disk_let_run(path: ptr, count: u64, runs: u32) -> i64
-  fn disk_renew(path: ptr, count: u64) -> i64
-  fn disk_open(path: ptr, count: u64, use: u32) -> i64
-  fn disk_size(file: u64) -> i64
-  fn disk_read(file: u64, at: u64, to: ptr, count: u64) -> i64
-  fn disk_write(file: u64, at: u64, from: ptr, count: u64) -> i64
-  fn disk_close(file: u64) -> i64
-  fn disk_move(from: ptr, from_count: u64, to: ptr, to_count: u64, replaces: u32) -> i64
-  fn disk_remove(path: ptr, count: u64) -> i64
-  fn disk_make(path: ptr, count: u64) -> i64
-  fn disk_unmake(path: ptr, count: u64) -> i64
-  fn disk_list(path: ptr, count: u64) -> i64
-  fn disk_next(list: u64, to: ptr, room: u64) -> i64
-  // These two wait.
-  fn disk_store(path: ptr, count: u64) -> i64
-  fn disk_store_file(file: u64) -> i64
-} }
+unsafe {
+  foreign sysv "page" {
+    // Each gives a number that is not below 0, or one of `errno` with a minus.
+    fn disk_kind(path: ptr, count: u64, follows: u32) -> i64
+    fn disk_look(path: ptr, count: u64, follows: u32, to: ptr) -> i64
+    fn disk_link(path: ptr, count: u64, target: ptr, target_count: u64) -> i64
+    fn disk_read_link(path: ptr, count: u64, to: ptr, room: u64) -> i64
+    fn disk_let_run(path: ptr, count: u64, runs: u32) -> i64
+    fn disk_renew(path: ptr, count: u64) -> i64
+    fn disk_open(path: ptr, count: u64, use: u32) -> i64
+    fn disk_size(file: u64) -> i64
+    fn disk_read(file: u64, at: u64, to: ptr, count: u64) -> i64
+    fn disk_write(file: u64, at: u64, from: ptr, count: u64) -> i64
+    fn disk_close(file: u64) -> i64
+    fn disk_move(from: ptr, from_count: u64, to: ptr, to_count: u64, replaces: u32) -> i64
+    fn disk_remove(path: ptr, count: u64) -> i64
+    fn disk_make(path: ptr, count: u64) -> i64
+    fn disk_unmake(path: ptr, count: u64) -> i64
+    fn disk_list(path: ptr, count: u64) -> i64
+    fn disk_next(list: u64, to: ptr, room: u64) -> i64
+    // These two wait.
+    fn disk_store(path: ptr, count: u64) -> i64
+    fn disk_store_file(file: u64) -> i64
+  }
+}
 
 const holds: Services.Disk = Services.Disk(
   kind_of = kind_of,
@@ -120,24 +122,34 @@ export fn flush(file: u64) -> u32 { return unsafe { told(disk_store_file(file = 
 
 export fn close(file: u64) -> u32 { return unsafe { told(disk_close(file = file)).code } }
 
-export fn flush_at(path: [u8]) -> u32 { return unsafe { told(disk_store(path = address(path), count = length(path))).code } }
+export fn flush_at(path: [u8]) -> u32 {
+  return unsafe { told(disk_store(path = address(path), count = length(path))).code }
+}
 
 export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
-  let own = unsafe { told(disk_move(
-    from = address(from),
-    from_count = length(from),
-    to = address(to),
-    to_count = length(to),
-    replaces = if replaces then 1 else 0,
-  )) }
+  let own = unsafe {
+    told(disk_move(
+      from = address(from),
+      from_count = length(from),
+      to = address(to),
+      to_count = length(to),
+      replaces = if replaces then 1 else 0,
+    ))
+  }
   return Services.Answer(code = own.code, value = if own.code == 0 then 1 else 0)
 }
 
-export fn remove(path: [u8]) -> u32 { return unsafe { told(disk_remove(path = address(path), count = length(path))).code } }
+export fn remove(path: [u8]) -> u32 {
+  return unsafe { told(disk_remove(path = address(path), count = length(path))).code }
+}
 
-export fn make_folder(path: [u8]) -> u32 { return unsafe { told(disk_make(path = address(path), count = length(path))).code } }
+export fn make_folder(path: [u8]) -> u32 {
+  return unsafe { told(disk_make(path = address(path), count = length(path))).code }
+}
 
-export fn remove_folder(path: [u8]) -> u32 { return unsafe { told(disk_unmake(path = address(path), count = length(path))).code } }
+export fn remove_folder(path: [u8]) -> u32 {
+  return unsafe { told(disk_unmake(path = address(path), count = length(path))).code }
+}
 
 export fn open_folder(path: [u8]) -> Services.Answer {
   return unsafe { told(disk_list(path = address(path), count = length(path))) }
@@ -171,12 +183,14 @@ const own_disk: u32 = 1
 /// The times are those of the page. No two changes have the same one.
 export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
   let own = stack(Looked)
-  let code = unsafe { told(disk_look(
-    path = address(path),
-    count = length(path),
-    follows = if follows then 1 else 0,
-    to = address(own),
-  )).code }
+  let code = unsafe {
+    told(disk_look(
+      path = address(path),
+      count = length(path),
+      follows = if follows then 1 else 0,
+      to = address(own),
+    )).code
+  }
   if code != 0 { return code }
   to = Services.Seen(
     kind = Services.Kind(clamp(own.kind)) else .other,
@@ -191,20 +205,26 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
 }
 
 export fn make_link(path: [u8], target: [u8]) -> u32 {
-  return unsafe { told(disk_link(
-    path = address(path),
-    count = length(path),
-    target = address(target),
-    target_count = length(target),
-  )).code }
+  return unsafe {
+    told(disk_link(
+      path = address(path),
+      count = length(path),
+      target = address(target),
+      target_count = length(target),
+    )).code
+  }
 }
 
 export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
-  return unsafe { told(disk_read_link(path = address(path), count = length(path), to = address(to), room = length(to))) }
+  return unsafe {
+    told(disk_read_link(path = address(path), count = length(path), to = address(to), room = length(to)))
+  }
 }
 
 export fn let_run(path: [u8], runs: bool) -> u32 {
   return unsafe { told(disk_let_run(path = address(path), count = length(path), runs = if runs then 1 else 0)).code }
 }
 
-export fn renew(path: [u8]) -> u32 { return unsafe { told(disk_renew(path = address(path), count = length(path))).code } }
+export fn renew(path: [u8]) -> u32 {
+  return unsafe { told(disk_renew(path = address(path), count = length(path))).code }
+}

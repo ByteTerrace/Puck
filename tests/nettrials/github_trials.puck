@@ -31,7 +31,9 @@ unsafe fn show_code(prompt: ptr) -> u32 {
 unsafe fn show_nothing(prompt: ptr) -> u32 { return 0 }
 
 positional fn options_for(r: &TrialRuns.Run) -> GitHub.Options {
-  return unsafe { GitHub.Options(host = TrialRuns.origin(&r, .github), patience = 60, shows_code = u64(address(show_code))) }
+  return unsafe {
+    GitHub.Options(host = TrialRuns.origin(&r, .github), patience = 60, shows_code = u64(address(show_code)))
+  }
 }
 
 // Whether [who] gets [path], and what is there is [expected].

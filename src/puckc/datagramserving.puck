@@ -1,7 +1,6 @@
 /// Carries the datagrams of a page (`src/std/datagrams.puck`), which has no UDP: a WebSocket (RFC 6455) of the page is
 /// a UDP socket of this machine. Each message is one datagram: four bytes of an IPv4 address and two of a port, as the
-/// network orders them, which say where it goes to or comes from, and then its bytes. The module is raw because sockets
-/// take addresses.
+/// network orders them, which say where it goes to or comes from, and then its bytes.
 module DatagramServing
 import Base64
 import HttpConnections

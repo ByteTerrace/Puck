@@ -1,6 +1,5 @@
 /// Gives the files of a page to a browser of this machine, and to nobody else: `GET` on 127.0.0.1 ([HttpConnections]).
-/// Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module
-/// is raw because each connection has a thread.
+/// Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1).
 module PageServing
 import CacheDigests
 import Checkouts

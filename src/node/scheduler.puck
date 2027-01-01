@@ -1,5 +1,4 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §5, `spec/input.md` §6). It is
-/// raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §5, `spec/input.md` §6).
 ///
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
@@ -525,7 +524,9 @@ const exit_no_start: u32 = 5
 positional fn bytes_in(piece: Piece) -> &[u8] {
   return unsafe { view_from_pointer(&[u8], ptr(piece.at), min(piece.bytes, greatest(u32))) }
 }
-positional fn piece_of(bytes: [u8]) -> Piece { return unsafe { Piece(at = u64(address(bytes)), bytes = length(bytes)) } }
+positional fn piece_of(bytes: [u8]) -> Piece {
+  return unsafe { Piece(at = u64(address(bytes)), bytes = length(bytes)) }
+}
 
 // Only the thread that ticks frees places once play begins. Until it takes the worker's refusal or the save's
 // answer, the place stays in coming or going. No lookup or start runs inside this call. Removing it from used
@@ -540,15 +541,17 @@ positional fn become(node: &State, w: &World, state: WorldState) {
     if let by = node.starter_of(&w) {
       let left = unsafe { atomic_add(u32, address(node.worlds[by].children), less_one) }
     }
-    unsafe { Places.free_place(
-      state = address(w.state),
-      coming = &node.coming,
-      going = &node.going,
-      lasting = &node.lasting,
-      used = &node.used,
-      i = i,
-      keep = w.lost or w.refused,
-    ) }
+    unsafe {
+      Places.free_place(
+        state = address(w.state),
+        coming = &node.coming,
+        going = &node.going,
+        lasting = &node.lasting,
+        used = &node.used,
+        i = i,
+        keep = w.lost or w.refused,
+      )
+    }
     return
   }
   // Mark going before clearing coming so a preparing world that leaves is never absent from both.
@@ -626,14 +629,22 @@ unsafe fn window_area() -> ptr { return stage() + size(Stages.Stage) }
 // What belongs to a generation.
 positional unsafe fn kit(g: &Generation) -> ptr { return ptr(g.kit.at) }
 positional unsafe fn kit_of(w: &World) -> ptr { return kit(&w.generations[w.current]) }
-positional fn ports_of(w: &World) -> &[Plans.Port] { return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.ports } }
-positional fn asks_of(w: &World) -> &[Plans.Ask] { return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.asks } }
+positional fn ports_of(w: &World) -> &[Plans.Port] {
+  return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.ports }
+}
+positional fn asks_of(w: &World) -> &[Plans.Ask] {
+  return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.asks }
+}
 positional fn answers_of(w: &World) -> &[Plans.Answer] {
   return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answers }
 }
-positional fn seats_of(w: &World) -> &[Plans.Seat] { return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.seats } }
+positional fn seats_of(w: &World) -> &[Plans.Seat] {
+  return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.seats }
+}
 positional fn begun_of(w: &World) -> &[Begun] { return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].begun } }
-positional fn arena(g: &Generation) -> &[u8] { return unsafe { view_from_pointer(&[u8], ptr(g.memory.at), u64(g.arena)) } }
+positional fn arena(g: &Generation) -> &[u8] {
+  return unsafe { view_from_pointer(&[u8], ptr(g.memory.at), u64(g.arena)) }
+}
 positional fn state_of(w: &World) -> &[u8] { return arena(&w.generations[w.current]) }
 positional unsafe fn region(g: &Generation) -> ptr { return ptr(g.memory.at) + g.arena }
 // The last hashed state, and the digest of each of its pages (States.hash), behind the presentation region.
@@ -951,12 +962,9 @@ positional fn lost(host: Host, node: &State, name: [u8]) -> Refusals.Why {
 // Asks the host whether the release goes back to the plan name of the family of w, and which code table it has.
 positional fn vouched(host: Host, w: &World, name: [u8; 32], table: &[u8; 32]) -> Refusals.Why {
   let family = Identities.family(of = &w.identity)
-  let answer = unsafe { host.code(
-    family = address(family),
-    length = length(family),
-    plan = address(name),
-    table = address(table),
-  ) }
+  let answer = unsafe {
+    host.code(family = address(family), length = length(family), plan = address(name), table = address(table))
+  }
   w.wanted = name
   return if answer == host_unvouched then .unvouched else refusal(answer)
 }
@@ -1014,7 +1022,9 @@ positional fn release(host: Host, node: &State, g: &Generation) {
     let p = unsafe { &view_from_pointer(&[Kit], kit(&g), 1)[0].plan }
     for i in 0..endless {
       let one = &p.shape(i)[0] else { break }
-      if unsafe { one.view != null } { unsafe { close(host, &node, view_from_pointer(&[Layouts.Layout], one.view, 1)[0].text) } }
+      if unsafe { one.view != null } {
+        unsafe { close(host, &node, view_from_pointer(&[Layouts.Layout], one.view, 1)[0].text) }
+      }
     }
   }
   if g.bytes.bytes != 0 { close(host, &node, g.bytes.bytes_in()) }
@@ -1090,7 +1100,9 @@ positional fn assemble(
     let one = &p.shape(i)[0] else { break }
     let text = opened(host, &node, one.name) else { return lost(host, &node, one.name) }
     let layout = unsafe { &view_from_pointer(&[Layouts.Layout], at, 1)[0] }
-    let types = unsafe { view_from_pointer(&[Layouts.Type], at + size(Layouts.Layout), min(length(text) / 4, types_most)) }
+    let types = unsafe {
+      view_from_pointer(&[Layouts.Type], at + size(Layouts.Layout), min(length(text) / 4, types_most))
+    }
     why = misread(layout.open(types = types, text = text))
     // Behind the types, in the room that [Layouts.room] has for it: a tick judges values without reading the text.
     let past = unsafe { at + size(Layouts.Layout) + length(text) / 4 * size(Layouts.Type) }
@@ -1153,15 +1165,17 @@ positional fn kitted(host: Host, node: &State, g: &Generation, count: u64, bytes
   if not take(host, &node, .scratch, &g.kit, count) { return .room }
   unsafe { Bytes.fill(to = kit(&g), value = 0, count = count) }
   let k = unsafe { view_from_pointer(&[Kit], kit(&g), 1) }
-  return unsafe { Plans.open(
-    p = &k[0].plan,
-    name = g.plan,
-    bytes = bytes,
-    table = g.table.bytes_in(),
-    memory = kit(&g) + size(Kit),
-    processor = processor(host),
-    target = Cards.target(),
-  ) }
+  return unsafe {
+    Plans.open(
+      p = &k[0].plan,
+      name = g.plan,
+      bytes = bytes,
+      table = g.table.bytes_in(),
+      memory = kit(&g) + size(Kit),
+      processor = processor(host),
+      target = Cards.target(),
+    )
+  }
 }
 
 // Places what a kit holds behind the layouts, from address at on, and returns where that ends.
@@ -1354,7 +1368,9 @@ positional fn run_late(host: Host, w: &World) -> bool {
     step.input = input
     step.state = state
     step.tick = t
-    if unsafe { host.attempt(plan = g.mapped, target = address(run_step), context = address(step), text = address(text)) != 0 } {
+    if unsafe {
+      host.attempt(plan = g.mapped, target = address(run_step), context = address(step), text = address(text)) != 0
+    } {
       is_good = false
       break
     }
@@ -1922,20 +1938,21 @@ positional fn sample_of(node: &State, port: &Plans.Port) -> [u8]? {
 
 // Returns the index of the export of w that port reads, or none.
 positional fn export_in(w: &World, port: &Plans.Port) -> u32? {
-  return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.exported(
-    key = export_of(port.source),
-    layout = port.layout.name,
-  ) }
+  return unsafe {
+    view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.exported(key = export_of(port.source), layout = port.layout.name)
+  }
 }
 
 // Returns the index of the function in w's plan that ask asks for, or none.
 positional fn answer_of(w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
   if w.standing() == .none or w.generations[w.current].state == .free { return none }
-  return unsafe { view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answered(
-    key = export_of(ask.source),
-    question = ask.question.name,
-    answer = ask.answer.name,
-  ) }
+  return unsafe {
+    view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answered(
+      key = export_of(ask.source),
+      question = ask.question.name,
+      answer = ask.answer.name,
+    )
+  }
 }
 
 // Returns the record of a place of ask in state, or an empty view.
@@ -2243,7 +2260,9 @@ positional fn serve_operation(
 ) -> bool {
   let o = &d.operations[i]
   let room = &d.rooms[i]
-  if o.stage == u32(Consoles.Stage.waiting) { unsafe { atomic_exchange(u32, address(o.stage), u32(Consoles.Stage.running)) } }
+  if o.stage == u32(Consoles.Stage.waiting) {
+    unsafe { atomic_exchange(u32, address(o.stage), u32(Consoles.Stage.running)) }
+  }
   for _ in 0..Consoles.steps_most {
     if o.at >= o.asked { break }
     if o.cancels != 0 {
@@ -2437,7 +2456,9 @@ positional fn serve_step(
     resume {
       let next = node.next_instant()
       // The game goes on from here, however long it stood still.
-      if node.paused and next != never { let was = unsafe { atomic_exchange(u64, address(node.zero), wrap(now - next)) } }
+      if node.paused and next != never {
+        let was = unsafe { atomic_exchange(u64, address(node.zero), wrap(now - next)) }
+      }
       node.paused = false
       node.stepped = 0
       return answered(&node, &o, &room, step, at, "", "")
@@ -3253,20 +3274,22 @@ positional fn seal(host: Host, node: &State, w: &World) {
     put_players(&line, &node, &w, &p, state)
     let received = unsafe { &Stages.Stage(stage()).received }
     let has_received = networked() and w.index == node.front and not replays() and received.count != 0
-    unsafe { Seats.commands(
-      w = &line,
-      devices = &node.connected,
-      meanings = &node.meanings,
-      players = &node.players,
-      world = w.index,
-      held = node.leaving_players(&w),
-      p = &p,
-      state = state,
-      datagrams = if has_received then view_from_pointer([u8], address(received), size(Datagrams.Batch)) else "",
-      name = w.family(),
-      lines = lines_now(),
-      now = if replays() then replaying()[0].now else Devices.Ring(events()).time_at(host.now_ns()),
-    ) }
+    unsafe {
+      Seats.commands(
+        w = &line,
+        devices = &node.connected,
+        meanings = &node.meanings,
+        players = &node.players,
+        world = w.index,
+        held = node.leaving_players(&w),
+        p = &p,
+        state = state,
+        datagrams = if has_received then view_from_pointer([u8], address(received), size(Datagrams.Batch)) else "",
+        name = w.family(),
+        lines = lines_now(),
+        now = if replays() then replaying()[0].now else Devices.Ring(events()).time_at(host.now_ns()),
+      )
+    }
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.contains(w.index) then k.waiting(node.instants) else k.picks[0..0]
     put_joins(&line, &node, picks)
@@ -3337,11 +3360,13 @@ positional fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) 
     unrecorded(host, &w, "the worlds pool has no room for a replay")
     return
   }
-  unsafe { Identities.init_replay(
-    to = &Identities.ReplayHead(ptr(w.kept.memory.at)),
-    of = &w.identity,
-    rules = w.generations[w.current].rules,
-  ) }
+  unsafe {
+    Identities.init_replay(
+      to = &Identities.ReplayHead(ptr(w.kept.memory.at)),
+      of = &w.identity,
+      rules = w.generations[w.current].rules,
+    )
+  }
   w.kept.length = Inputs.first
 }
 
@@ -3406,10 +3431,13 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   // Claim the slot before stepping so both before and after halves copy straight from the arena without extra buffers.
   // If readers have pins on all slots but the newest, skip publication instead of blocking. Without a window there is no
   // reader, and a world with much to show would spend more on the two copies than on its ticks.
-  let slot = unsafe { if Os.headless() then null
-      else PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present) }
+  let slot = unsafe {
+    if Os.headless() then null else PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present)
+  }
   if unsafe { slot != null } {
-    unsafe { Plans.copies(list = p.shown, source = state, to = PresentBuffers.previous_state(slot = slot, count = g.present)) }
+    unsafe {
+      Plans.copies(list = p.shown, source = state, to = PresentBuffers.previous_state(slot = slot, count = g.present))
+    }
   }
   Inputs.apply(input = input, p = &p, arena = state)
   show_data(&w, &g, &p, state)
@@ -3420,12 +3448,9 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   step.tick = t
   let began = if counted() == 0 then 0 else host.now_ns()
   let is_plain = t != 1 and w.candidate_state() != .moved and not p.has_fresh()
-  let length = unsafe { host.attempt(
-    plan = g.mapped,
-    target = address(run_step),
-    context = address(step),
-    text = address(w.failure),
-  ) }
+  let length = unsafe {
+    host.attempt(plan = g.mapped, target = address(run_step), context = address(step), text = address(w.failure))
+  }
   if length != 0 { return min(length, fault_text) }
   // A replay that ends with a tick that failed fails here too, whatever the code does.
   if w.fails {
@@ -3445,8 +3470,19 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
     // Frames can blend the two halves only if the plan that they show has the same fields.
     let shown = &w.generations[if w.candidate_state() == .moved then w.candidate.left else w.current]
     let flags: u32 = if shown.schema == g.schema then 1 else 0
-    unsafe { Plans.copies(list = p.shown, source = state, to = PresentBuffers.current_state(slot = slot, count = g.present)) }
-    unsafe { PresentBuffers.publish(region = g.region(), slot = slot, count = g.present, t = t, schema = g.schema, flags = flags) }
+    unsafe {
+      Plans.copies(list = p.shown, source = state, to = PresentBuffers.current_state(slot = slot, count = g.present))
+    }
+    unsafe {
+      PresentBuffers.publish(
+        region = g.region(),
+        slot = slot,
+        count = g.present,
+        t = t,
+        schema = g.schema,
+        flags = flags,
+      )
+    }
   }
   w.tick = t
   w.absent = false
@@ -3597,8 +3633,9 @@ positional fn send_datagrams(host: Host, w: &World, datagrams: [u8]) {
     }
   }
   if not sends or not to.link.is_open { return }
-  let failure = unsafe { Udp.Failure(DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams)))
-      else .other }
+  let failure = unsafe {
+    Udp.Failure(DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams))) else .other
+  }
   if failure == .closed { lost_socket(host) }
   if not to.link.sent(failure) { return }
   if failure == .none {
@@ -3626,8 +3663,9 @@ positional fn take_datagrams(host: Host, w: &World) {
     close_datagrams(host)
     return
   }
-  let failure = unsafe { Udp.Failure(DatagramSockets.receive(host = host, socket = &to.socket, batch = address(to.received)))
-      else .other }
+  let failure = unsafe {
+    Udp.Failure(DatagramSockets.receive(host = host, socket = &to.socket, batch = address(to.received))) else .other
+  }
   if failure == .closed { lost_socket(host) }
   if to.link.received(failure) {
     if failure == .none {
@@ -3662,16 +3700,18 @@ positional fn request_of(host: Host, node: &State, w: &World) {
     w.index == node.shown_by(way)
   })
   if not is_front and not any(for one in node.players.places where one.mark != 0 and one.world == w.index) { return }
-  unsafe { Seats.request(
-    requests = if replays() then &replaying()[0].requests else &Stages.Stage(stage()).requests,
-    devices = &node.connected,
-    players = &node.players,
-    world = w.index,
-    front = is_front,
-    p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan,
-    state = w.state_of(),
-    now = host.now_ns(),
-  ) }
+  unsafe {
+    Seats.request(
+      requests = if replays() then &replaying()[0].requests else &Stages.Stage(stage()).requests,
+      devices = &node.connected,
+      players = &node.players,
+      world = w.index,
+      front = is_front,
+      p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan,
+      state = w.state_of(),
+      now = host.now_ns(),
+    )
+  }
 }
 
 positional fn ring_stage(host: Host) {
@@ -3970,8 +4010,9 @@ positional fn stop_said(w: &World, why: [u8], kept: bool, input: [u8; 32], room:
 positional fn report_stop(host: Host, node: &State, w: &World) {
   let why = w.failure[0..min(w.failure_length, fault_text)]
   let name = stack([u8; 32])
-  let kept = unsafe { w.input.bytes != 0
-      and host.store(bytes = ptr(w.input.at), length = w.input.bytes, digest = address(name)) == 0 }
+  let kept = unsafe {
+    w.input.bytes != 0 and host.store(bytes = ptr(w.input.at), length = w.input.bytes, digest = address(name)) == 0
+  }
   log_of_plan(
     host,
     &w,
@@ -4268,7 +4309,9 @@ positional fn carry(host: Host, node: &State, w: &World, a: &Generation, b: &Gen
     moves.before = arena(&a)
     moves.after = arena(&b)
     unsafe { moves.env = address(env) }
-    if unsafe { not ran(host, &node, &w, &b, address(run_migration), address(moves), "its `migrate` failed: $") } { return false }
+    if unsafe { not ran(host, &node, &w, &b, address(run_migration), address(moves), "its `migrate` failed: $") } {
+      return false
+    }
     w.candidate.reason_length = min(env.length, reason_room)
     if not moves.done { return false }
   }
@@ -4279,7 +4322,15 @@ positional fn carry(host: Host, node: &State, w: &World, a: &Generation, b: &Gen
 
 // Calls target(context), which runs code of the plan of g, outside of a tick of w. After a fault in that code notes it as
 // form says and returns false.
-positional unsafe fn ran(host: Host, node: &State, w: &World, g: &Generation, target: ptr, context: ptr, form: [u8]) -> bool {
+positional unsafe fn ran(
+  host: Host,
+  node: &State,
+  w: &World,
+  g: &Generation,
+  target: ptr,
+  context: ptr,
+  form: [u8],
+) -> bool {
   let text = stack([u8; fault_text])
   let length = host.attempt(plan = g.mapped, target = target, context = context, text = address(text))
   if length == 0 { return true }
@@ -4654,10 +4705,12 @@ positional fn may_start(host: Host, node: &State, now: u64) -> bool {
   }
   if node.shortage == .saving {
     // Another question can ask again before [save_play] has even begun the requested save.
-    if unsafe { node.saver.at != 0
-        and load_acquire(u32, address(node.saver.word)) == save_free
-        and not node.saver.filed
-        and node.saver.finished.is_empty() } {
+    if unsafe {
+      node.saver.at != 0
+          and load_acquire(u32, address(node.saver.word)) == save_free
+          and not node.saver.filed
+          and node.saver.finished.is_empty()
+    } {
       node.come_to(.retried)
     }
   }
@@ -5163,8 +5216,10 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   if w.candidate_state() == .switched and w.standing() != .leaving { report_switch(host, &node, &w) }
   if has_failed { report_stop(host, &node, &w) }
   if w.standing() == .leaving {
-    if unsafe { Places.leaving_watched(going = &node.going, watched = &node.watched, i = i)
-        or (load_acquire(u64, address(node.still_slot)) != 0 and node.still_world == i) } {
+    if unsafe {
+      Places.leaving_watched(going = &node.going, watched = &node.watched, i = i)
+          or (load_acquire(u64, address(node.still_slot)) != 0 and node.still_world == i)
+    } {
       return
     }
     // The failure may have arrived between the first look and the handoff of the world.
@@ -5194,9 +5249,11 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   }
   // Frees each retired generation once no reader holds an older scene.
   for k in 0..3 {
-    if unsafe { is_retiring(&w.generations[k])
-        and (not node.watched.contains(i) or load_acquire(u64, address(w.seen)) >= w.shown >> 2)
-        and not node.has_still_of(&w.generations[k]) } {
+    if unsafe {
+      is_retiring(&w.generations[k])
+          and (not node.watched.contains(i) or load_acquire(u64, address(w.seen)) >= w.shown >> 2)
+          and not node.has_still_of(&w.generations[k])
+    } {
       discard(host, &node, &w, &w.generations[k])
     }
   }
@@ -5273,12 +5330,14 @@ positional fn is_busy(w: &World) -> bool {
   let state = w.standing()
   if state == .none or state == .gone { return false }
   if state == .preparing { return w.candidate_state() == .none }
-  return unsafe { load_acquire(u32, address(w.failure_length)) != 0
-      or state == .leaving
-      or u32(w.candidate_state()) >= u32(CandidateState.switched)
-      or w.switches_left() != 0
-      or w.has_offer()
-      or any(for k in 0..3 where is_retiring(&w.generations[k])) }
+  return unsafe {
+    load_acquire(u32, address(w.failure_length)) != 0
+        or state == .leaving
+        or u32(w.candidate_state()) >= u32(CandidateState.switched)
+        or w.switches_left() != 0
+        or w.has_offer()
+        or any(for k in 0..3 where is_retiring(&w.generations[k]))
+  }
 }
 
 // Advances the queued boot-schedule switches into w.offer, which the worker owns until the last of them is handled.
@@ -5847,15 +5906,17 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   }
   let own = stack(Plans.Plan)
   let room = Plans.room(length = sat(length(bytes) + length(table)))
-  let why = unsafe { if room > own_room then Refusals.Why.room
-      else own.open(
-        name = boot.plan,
-        bytes = bytes,
-        table = table,
-        memory = stack(own_room),
-        processor = processor(host),
-        target = Cards.target(),
-      ) }
+  let why = unsafe {
+    if room > own_room then Refusals.Why.room
+        else own.open(
+          name = boot.plan,
+          bytes = bytes,
+          table = table,
+          memory = stack(own_room),
+          processor = processor(host),
+          target = Cards.target(),
+        )
+  }
   if why != .none or own.kind != .node {
     return "PLN03 the node's own plan is not a node plan this node reads; recompose it"
   }
@@ -6005,10 +6066,12 @@ positional fn hear_people(node: &State, now: u32) {
   if node.connected.focus.turn_of(0) == node.focus { return }
   node.focus = node.connected.focus.turn_of(0)
   if replays() { return }
-  unsafe { InputRequests.request(
-    &Stages.Stage(stage()).requests,
-    if node.connected.focus.count > 1 then InputRequests.keys else 0,
-  ) }
+  unsafe {
+    InputRequests.request(
+      &Stages.Stage(stage()).requests,
+      if node.connected.focus.count > 1 then InputRequests.keys else 0,
+    )
+  }
 }
 
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
@@ -6544,14 +6607,16 @@ positional fn follow(host: Host, node: &State) {
     // Before the first read, even the file of the boot looks new. In a fixed run, holding back
     // a question for that file would make its first tick depend on when the worker read it.
     if is_timeless() and node.edit_names == 0 { return }
-    if unsafe { node.heard == 0
-        and load_acquire(u32, address(node.edit_waits)) & Places.editing == 0
-        and is_edited(host, &node) } {
+    if unsafe {
+      node.heard == 0 and load_acquire(u32, address(node.edit_waits)) & Places.editing == 0 and is_edited(host, &node)
+    } {
       unsafe { Places.note_edit(edit_waits = address(node.edit_waits)) }
     }
     return
   }
-  if unsafe { not offers(host, &node) and Places.clear_edit(edit_waits = address(node.edit_waits)) } { ring_ticks(host, &node) }
+  if unsafe { not offers(host, &node) and Places.clear_edit(edit_waits = address(node.edit_waits)) } {
+    ring_ticks(host, &node)
+  }
 }
 
 // Whether the store has another edit than the last one that was taken.
@@ -6811,15 +6876,17 @@ export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// Runs the platform window thread that owns the window from creation through destruction and spawns the swapchain and
 /// frame threads. [argument] supplies the export ordinal of [run] (low 16 bits).
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  let why = unsafe { if not Os.headless()
-      then Frames.open(
-        host = host,
-        a = window_area(),
-        ring = events(),
-        most = Boots.Boot(boot()).frames,
-        gamepads = address(Boots.Boot(boot()).gamepads),
-      )
-      else Refusals.Why.none }
+  let why = unsafe {
+    if not Os.headless()
+        then Frames.open(
+          host = host,
+          a = window_area(),
+          ring = events(),
+          most = Boots.Boot(boot()).frames,
+          gamepads = address(Boots.Boot(boot()).gamepads),
+        )
+        else Refusals.Why.none
+  }
   if why != .none {
     give_up(host, &node, why)
   } else if not Os.headless() {
@@ -6833,15 +6900,17 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
       while node.control == .run unbounded {
         let requests = unsafe { address(Stages.Stage(stage()).requests) }
         let waits = node.waits_for
-        if unsafe { Frames.platform(
-          host = host,
-          a = window_area(),
-          ring = events(),
-          requests = requests,
-          waits = waits,
-          unreached = Udp.Failure(load_acquire(u32, address(Stages.Stage(stage()).unreached))) else .other,
-          gave_up = node.gave_up,
-        ) } {
+        if unsafe {
+          Frames.platform(
+            host = host,
+            a = window_area(),
+            ring = events(),
+            requests = requests,
+            waits = waits,
+            unreached = Udp.Failure(load_acquire(u32, address(Stages.Stage(stage()).unreached))) else .other,
+            gave_up = node.gave_up,
+          )
+        } {
           ring_ticks(host, &node)
         }
       }
@@ -6874,17 +6943,19 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       ring_ticks(host, &node)      // [ends_by_itself] waits for the window to watch a stopped front world.
     }
     let number = if watching then node.scene(i = i, out = &s) else 0
-    let drawing = unsafe { Frames.frame(
-      host = host,
-      a = window_area(),
-      number = number,
-      region = s.region,
-      schema = s.schema,
-      program = s.frame,
-      present = s.present,
-      rate = s.rate,
-      origin = s.origin,
-    ) }
+    let drawing = unsafe {
+      Frames.frame(
+        host = host,
+        a = window_area(),
+        number = number,
+        region = s.region,
+        schema = s.schema,
+        program = s.frame,
+        present = s.present,
+        rate = s.rate,
+        origin = s.origin,
+      )
+    }
     if unsafe { Frames.device_lost(a = window_area()) } {
       give_up(host, &node, .gpu_lost)
       break
@@ -6917,7 +6988,9 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
         if unsafe { atomic_add(u32, word, 0) != save_copying } { break }
         if node.saver.saves[k].state != 0 { node.worlds[node.saver.saves[k].place].copying.finish() }
       }
-      if unsafe { atomic_compare_exchange(u32, at = word, expected = save_copying, value = save_ready) == save_copying } {
+      if unsafe {
+        atomic_compare_exchange(u32, at = word, expected = save_copying, value = save_ready) == save_copying
+      } {
         unsafe { host.wake(word = word, count = 1) }
         // A fault that damaged a state since may have done so before it was copied.
         for k in 0..node.saver.count {

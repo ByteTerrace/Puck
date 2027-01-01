@@ -19,7 +19,6 @@
 /// may touch one folder only gets it for a list of all of the container, too: ask with the [Page.prefix] that it may
 /// see.
 ///
-/// The module is raw because threads and services take addresses.
 module Storage
 import Durations
 import HttpRequests
@@ -120,11 +119,15 @@ unsafe { foreign puck { fn act_on(job: ptr, own: ptr, act: u32, call: ptr) -> u3
 positional fn does(j: &Jobs.Job, box: &Box, act: Act, call: &Call) -> bool {
   j.clear()
   if box.does == 0 { return j.fail(.wrong, ["there is no container"]) }
-  return unsafe { act_on(at = ptr(box.does), job = address(j), own = ptr(box.own), act = u32(act), call = address(call)) == 1 }
+  return unsafe {
+    act_on(at = ptr(box.does), job = address(j), own = ptr(box.own), act = u32(act), call = address(call)) == 1
+  }
 }
 
 /// The call at [at], for a service.
-export positional unsafe fn call_at(at: ptr) -> &[Call] where length(result) == 1 { return view_from_pointer(&[Call], at, 1) }
+export positional unsafe fn call_at(at: ptr) -> &[Call] where length(result) == 1 {
+  return view_from_pointer(&[Call], at, 1)
+}
 
 /// The thing that [call] fills, for a service.
 export positional fn thing_of(call: &Call) -> &[Thing] where length(result) == 1 {
@@ -463,27 +466,29 @@ positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &T
 /// Writes [bytes] as the thing [name], in one request or in parts.
 export positional fn upload(j: &Jobs.Job, box: &Box, name: [u8], bytes: [u8], how: &How, thing: &Thing) -> bool {
   if length(bytes) <= wanted_part(&how) { return put(&j, &box, name, bytes, &how, &thing) }
-  let w = unsafe { stack(Work(
-    base = null,
-    box = Box(),
-    name = name,
-    how = How(),
-    upload = "",
-    bytes = bytes,
-    file = 0,
-    size = length(bytes),
-    part_bytes = 0,
-    count = 0,
-    is_done = [],
-    notes = "",
-    head = "",
-    goes_up = true,
-    until = none,
-    next = 0,
-    failed = 0,
-    running = 0,
-    first = null,
-  )) }
+  let w = unsafe {
+    stack(Work(
+      base = null,
+      box = Box(),
+      name = name,
+      how = How(),
+      upload = "",
+      bytes = bytes,
+      file = 0,
+      size = length(bytes),
+      part_bytes = 0,
+      count = 0,
+      is_done = [],
+      notes = "",
+      head = "",
+      goes_up = true,
+      until = none,
+      next = 0,
+      failed = 0,
+      running = 0,
+      first = null,
+    ))
+  }
   return send_parts(&j, &box, &w, &how, &thing)
 }
 
@@ -503,27 +508,29 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
     if length(bytes) != size { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
     return put(&j, &box, name, bytes, &how, &thing)
   }
-  let w = unsafe { stack(Work(
-    base = null,
-    box = Box(),
-    name = name,
-    how = How(),
-    upload = "",
-    bytes = "",
-    file = file,
-    size = size,
-    part_bytes = 0,
-    count = 0,
-    is_done = [],
-    notes = "",
-    head = "",
-    goes_up = true,
-    until = none,
-    next = 0,
-    failed = 0,
-    running = 0,
-    first = null,
-  )) }
+  let w = unsafe {
+    stack(Work(
+      base = null,
+      box = Box(),
+      name = name,
+      how = How(),
+      upload = "",
+      bytes = "",
+      file = file,
+      size = size,
+      part_bytes = 0,
+      count = 0,
+      is_done = [],
+      notes = "",
+      head = "",
+      goes_up = true,
+      until = none,
+      next = 0,
+      failed = 0,
+      running = 0,
+      first = null,
+    ))
+  }
   is_done = send_parts(&j, &box, &w, &how, &thing)
   Surroundings.close_file(file)
   return is_done
@@ -609,28 +616,30 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   var same = how
   same.if_match = thing.etag
   same.if_none_match = ""
-  let w = unsafe { stack(Work(
-    base = null,
-    box = box,
-    name = name,
-    how = same,
-    upload = "",
-    bytes = "",
-    file = file,
-    size = size,
-    part_bytes = part_bytes,
-    count = count,
-    is_done = is_done,
-    sums = sums,
-    notes = notes,
-    head = head,
-    goes_up = false,
-    until = none,
-    next = 0,
-    failed = 0,
-    running = 0,
-    first = null,
-  )) }
+  let w = unsafe {
+    stack(Work(
+      base = null,
+      box = box,
+      name = name,
+      how = same,
+      upload = "",
+      bytes = "",
+      file = file,
+      size = size,
+      part_bytes = part_bytes,
+      count = count,
+      is_done = is_done,
+      sums = sums,
+      notes = notes,
+      head = head,
+      goes_up = false,
+      until = none,
+      next = 0,
+      failed = 0,
+      running = 0,
+      first = null,
+    ))
+  }
   let is_whole = take_over(&j, &w, noted) and go(&w, &j, how.lanes)
   let held = Surroundings.size_of(file) else greatest(u64)
   Surroundings.close_file(file)

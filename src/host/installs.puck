@@ -5,7 +5,7 @@
 /// number and a trailing SHA-256 digest, and overwritten in place, one copy after the other, so an interrupted write
 /// damages at most one. The entries that a save changes are first moved into the store together, as one file, a
 /// [Round]. From then on they count, and whoever finds that file moves them into the index if the one who wrote it did
-/// not get to it. This module is raw because records are copied verbatim to and from disk.
+/// not get to it.
 module Installs
 import ContentStore
 import DurableFiles
@@ -156,7 +156,9 @@ positional fn digest_of(record: &[u8]) -> &[u8] where length(result) <= Sha256.d
 
 positional fn read_copy(name: &Name, copy: u32, to: &[u8]) -> Found {
   let file = stack(Texts.Cursor)
-  match unsafe { FileAccess.read_file(path = name.path_of(copy, stack([u8; Os.path_room])), most = copy_most, to = &file) } {
+  match unsafe {
+    FileAccess.read_file(path = name.path_of(copy, stack([u8; Os.path_room])), most = copy_most, to = &file)
+  } {
     good {
       let what = read_bytes(file.rest, &name, to)
       FileAccess.drop(file = file.rest)
@@ -249,8 +251,10 @@ export fn read_world(name: &Name, to: &World) -> Found { return name.read_newest
 
 // Only an empty directory can be removed, so testing removal never deletes what is in it.
 positional fn is_filled(folder: [u8]) -> bool {
-  return unsafe { not Os.remove_dir(path = StorePaths.path_of(after = folder, name = "", out = stack([u8; Os.path_room])))
-      and not Os.absent() }
+  return unsafe {
+    not Os.remove_dir(path = StorePaths.path_of(after = folder, name = "", out = stack([u8; Os.path_room])))
+        and not Os.absent()
+  }
 }
 
 /// Returns `true` if creating a new install record is safe after [read] returned [found]. Requires no unreadable,
@@ -278,12 +282,16 @@ positional fn write_copy(name: &Name, copy: u32, bytes: [u8], flush: DurableFile
     }
   }
   if file == 0 { return .refused }
-  let written = unsafe { (Os.write(file = file, bytes = bytes) and DurableFiles.flushed(file = file, path = path, flush = flush))
-      or FileErrors.note(what = "write and fsync", path = path) }
+  let written = unsafe {
+    (Os.write(file = file, bytes = bytes) and DurableFiles.flushed(file = file, path = path, flush = flush))
+        or FileErrors.note(what = "write and fsync", path = path)
+  }
   Os.close(file = file)
-  return unsafe { if written and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = flush)
-      then .kept
-      else .unsure }
+  return unsafe {
+    if written and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = flush)
+        then .kept
+        else .unsure
+  }
 }
 
 // Overwrites the tag with zeros so a copy that failed to write or sync cannot appear valid.
@@ -292,8 +300,10 @@ positional fn spoil(copy: u32) -> bool { return write_copy(stack(Name), copy, st
 // Removes a copy. One that is not there counts as removed.
 positional fn unlink(name: &Name, copy: u32, flush: DurableFiles.Flush) -> bool {
   let path = unsafe { name.path_of(copy, stack([u8; Os.path_room])) }
-  return unsafe { (Os.remove(path = path) or Os.absent() or FileErrors.note(what = "remove", path = path))
-      and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = flush) }
+  return unsafe {
+    (Os.remove(path = path) or Os.absent() or FileErrors.note(what = "remove", path = path))
+        and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = flush)
+  }
 }
 
 /// Replaces the install record with [r] if its [r.number] and [r.digest] still match disk (or writes the first record
@@ -315,7 +325,9 @@ positional fn replace_locked(r: &[u8]) -> Replaced {
   if number_of(now) != number_of(r) or digest_of(now) != digest_of(r) { return .changed }
   // Fsync the relied-on copy before overwriting the other copy, in case a prior writer crashed before flushing.
   let relied = copy[0]
-  let safe = unsafe { DurableFiles.sync_file(path = path_of(stack(Name), relied, stack([u8; Os.path_room])), flush = .now) }
+  let safe = unsafe {
+    DurableFiles.sync_file(path = path_of(stack(Name), relied, stack([u8; Os.path_room])), flush = .now)
+  }
   return if safe then write_both(r, relied ^ 1) else .refused
 }
 
@@ -354,7 +366,9 @@ positional fn make_both(name: &Name, r: &[u8]) -> Replaced {
 }
 
 positional fn make_copy(name: &Name, copy: u32, bytes: [u8]) -> bool {
-  return unsafe { DurableFiles.write_file(path = name.path_of(copy, stack([u8; Os.path_room])), bytes = bytes, runs = false) }
+  return unsafe {
+    DurableFiles.write_file(path = name.path_of(copy, stack([u8; Os.path_room])), bytes = bytes, runs = false)
+  }
 }
 
 positional unsafe fn round_path(out: &[u8; Os.path_room]) -> ptr {
@@ -377,7 +391,9 @@ positional fn file_of(r: &Round) -> &[u8] {
 /// Empties [r], and gives it pages if it has none. Returns `false` without them.
 export fn open_round(r: &Round) -> bool {
   r.count = 0
-  if unsafe { r.pages == null } { unsafe { r.pages = Os.reserve(bytes = round_most + Boots.worlds_most * Sha256.digest_bytes) } }
+  if unsafe { r.pages == null } {
+    unsafe { r.pages = Os.reserve(bytes = round_most + Boots.worlds_most * Sha256.digest_bytes) }
+  }
   return unsafe { r.pages != null }
 }
 
@@ -417,7 +433,9 @@ export fn place_round(r: &Round) -> Replaced {
   }
   let path = unsafe { round_path(stack([u8; Os.path_room])) }
   // On Windows only the flush of the move can have failed. Then the round is there, and its files have to stay.
-  if unsafe { not DurableFiles.move_draft(name = r.draft, path = path) } { return unsafe { if r.is_at(path) then .unsure else .refused } }
+  if unsafe { not DurableFiles.move_draft(name = r.draft, path = path) } {
+    return unsafe { if r.is_at(path) then .unsure else .refused }
+  }
   // Until it is on the disk for sure, the index stays as it is: a crash could bring back a part of it alone.
   if unsafe { not DurableFiles.sync_move(path = path, flush = .now) } { return .unsure }
   let entries = &r.entries()[0..r.count] else { return .kept }
@@ -488,8 +506,10 @@ positional fn end_last(keeps: bool) -> Found {
     wrong, refused, cut { return .unreadable }
   }
   let bytes = file.rest
-  let mine = unsafe { length(bytes) >= Sha256.digest_bytes
-      and bytes[length(bytes) - Sha256.digest_bytes..] == Ended(address(ended)).digest[..] }
+  let mine = unsafe {
+    length(bytes) >= Sha256.digest_bytes
+        and bytes[length(bytes) - Sha256.digest_bytes..] == Ended(address(ended)).digest[..]
+  }
   var found: Found = unsafe { if mine then .whole else put_all(bytes, path) }
   FileAccess.drop(file = bytes)
   if found == .damaged {
@@ -624,8 +644,10 @@ unsafe fn take_name(given: ptr, name: ptr) {
 
 positional fn read_names(maker: [u8; 32], asleep: bool, copy: u32, to: &Names) -> bool {
   let folder = unsafe { StorePaths.path_of(after = index(asleep, copy), name = maker, out = stack([u8; Os.path_room])) }
-  return unsafe { Os.each_file(path = folder, given = address(to), visit = address(take_name))
-      or FileErrors.note(what = "list", path = folder) }
+  return unsafe {
+    Os.each_file(path = folder, given = address(to), visit = address(take_name))
+        or FileErrors.note(what = "list", path = folder)
+  }
 }
 
 /// Reads the entries of the worlds awake that the questions of [maker] started into [to], or for zeros those of the
@@ -657,11 +679,13 @@ positional fn read_all(names: &Names, to: &List) -> Found {
   let ids = unsafe { view_from_pointer(&[[u8; 32]], names.at, count) }
   let order = unsafe { view_from_pointer(&[u32], to.pages + count * size(World), count) }
   for i in 0..count { order[i] = i }
-  unsafe { Sorts.sort(
-    items = order,
-    scratch = view_from_pointer(&[u32], address(order) + count * 4, count),
-    less = (a, b) { Views.is_less(a = ids[min(a, count - 1)], b = ids[min(b, count - 1)]) },
-  ) }
+  unsafe {
+    Sorts.sort(
+      items = order,
+      scratch = view_from_pointer(&[u32], address(order) + count * 4, count),
+      less = (a, b) { Views.is_less(a = ids[min(a, count - 1)], b = ids[min(b, count - 1)]) },
+    )
+  }
   var n: u32 = 0
   for i in order {
     let id = ids[i][..] else { continue }

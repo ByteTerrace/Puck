@@ -1,5 +1,5 @@
 /// Reads `pairs.txt`: what of a file of ours stands for what of the sources, where the code itself does not say so. The
-/// head of that file says how it is written. The module is raw because Program is.
+/// head of that file says how it is written.
 module Pairs
 import Lists
 import Models

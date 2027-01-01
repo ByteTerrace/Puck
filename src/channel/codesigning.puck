@@ -1,5 +1,4 @@
 /// Has Microsoft's SignTool sign programs for Windows, and asks Windows whether it trusts one (`spec/release.md` §5).
-/// The module is raw because Windows takes addresses.
 module CodeSigning
 import Arenas
 import Children

@@ -1,5 +1,5 @@
 /// Threads that wait for one word, and what the counts of [Os.wake] mean to them: 0 wakes nobody, and the greatest one
-/// all. The module is `raw` because the word lies in memory that threads share.
+/// all.
 module WakeTrials
 import Crews
 import Os
@@ -17,13 +17,9 @@ export struct Trial {
 
 /// Runs the trial, which begins as zeros, and returns what was wrong, or an empty text.
 export fn run(t: &Trial) -> [u8] {
-  let is_begun = unsafe { Crews.begin(
-    crew = &t.crew,
-    size = waiters,
-    shared = address(t),
-    work = address(work),
-    milliseconds = 0,
-  ) }
+  let is_begun = unsafe {
+    Crews.begin(crew = &t.crew, size = waiters, shared = address(t), work = address(work), milliseconds = 0)
+  }
   if not is_begun { return "the system gives no thread" }
   while unsafe { atomic_add(u32, address(t.waiting), 0) != waiters } unbounded { Os.sleep_ms(milliseconds = 1) }
   // Until each of them waits, too.

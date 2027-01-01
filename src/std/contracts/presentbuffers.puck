@@ -67,11 +67,15 @@ fn around(i: u64, slots: u64) -> u64 { return if i < slots then i else wrap(i - 
 // the writer would take comes first. The publication before lies there unless a pin has held the writer up.
 fn downwards(newest: u64, k: u64, slots: u64) -> u64 { return around(i = wrap(newest + slots - k), slots = slots) }
 
-unsafe fn slot_at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
+unsafe fn slot_at(region: ptr, i: u64, count: u32) -> ptr {
+  return region + size(Region) + wrap(i * stride(count = count))
+}
 
 /// Returns [slot]'s [count] pre-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
 /// Pin for reading.
-export unsafe fn previous_state(slot: ptr, count: u32) -> &[u8] { return view_from_pointer(&[u8], slot + size(Slot), count) }
+export unsafe fn previous_state(slot: ptr, count: u32) -> &[u8] {
+  return view_from_pointer(&[u8], slot + size(Slot), count)
+}
 
 /// Returns both [count]-byte halves of pinned [slot] with intervening padding, capped at 2^32 - 1 bytes total. Check
 /// the schema first. Release the pin after reading.
@@ -221,7 +225,9 @@ example {
     let into = stack([u8; 16])
     let found = stack(Copied)
     // Nobody finds anything in zeros.
-    unsafe { try_acquire_write_slot(region = region, count = 8) == null and pin_latest(region = region, count = 8) == null }
+    unsafe {
+      try_acquire_write_slot(region = region, count = 8) == null and pin_latest(region = region, count = 8) == null
+    }
     unsafe { make(region = region, slots = clamp(slots, 2, most_slots)) }
     unsafe { copy_for_time(region = region, schema = schema, count = 8, at = 0, into = address(into), found = &found) }
     found.read == .nothing
@@ -231,19 +237,27 @@ example {
       unsafe { store(u64, address(current_state(slot = slot, count = 8)), 10 * t) }
       unsafe { publish(region = region, slot = slot, count = 8, t = t, schema = schema, flags = 1) }
     }
-    unsafe { copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found) }
+    unsafe {
+      copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
+    }
     found == Copied(read = .whole, previous = true, tick = 3)
     load(u64, into) == 20 and load(u64, into[8..]) == 30
     // Between tick 2 and tick 3 the slot before serves.
     let between: u64 = (2 << 16) + 9
-    unsafe { copy_for_time(region = region, schema = schema, count = 8, at = between, into = address(into), found = &found) }
+    unsafe {
+      copy_for_time(region = region, schema = schema, count = 8, at = between, into = address(into), found = &found)
+    }
     found.tick == 2 and load(u64, into) == 10
     // With 2 slots it is gone once the next tick is written there.
     unsafe { try_acquire_write_slot(region = region, count = 8) != null }
-    unsafe { copy_for_time(region = region, schema = schema, count = 8, at = between, into = address(into), found = &found) }
+    unsafe {
+      copy_for_time(region = region, schema = schema, count = 8, at = between, into = address(into), found = &found)
+    }
     found.tick == (if slots == 2 then 3 else 2)
     schema[0] = 8
-    unsafe { copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found) }
+    unsafe {
+      copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
+    }
     found.read == .mismatched
   }
 }
@@ -325,7 +339,9 @@ property(slots: u64 in 2..=most_slots, steps: [u32]) {
         let found = stack(Copied)
         let at = sat(last - 1) << 16
         let schema = stack([u8; 32])
-        unsafe { copy_for_time(region = region, schema = schema, count = 8, at = at, into = address(into), found = &found) }
+        unsafe {
+          copy_for_time(region = region, schema = schema, count = 8, at = at, into = address(into), found = &found)
+        }
         let is_kept = last > 1 and any(for k in 0..slots { numbers[k] == last - 1 })
         found.read == (if last == 0 then .nothing else .whole)
         found.tick == (if is_kept then sat(last - 1) else last)

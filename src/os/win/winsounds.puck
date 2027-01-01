@@ -1,43 +1,44 @@
 /// The microphone and the loudspeaker of Windows for [SoundWays], by WASAPI (audioclient.h, mmdeviceapi.h). Both tell
 /// by one event when they want something, so nobody waits longer than the device does. Windows brings 48,000 samples in
 /// a second to the rate of a device that has another one.
-// Raw: calls the functions in the tables of COM objects.
 module WinSounds
 import SoundLinks
 import SoundWays
 import Texts
 import Uuids
 
-unsafe { foreign c {
-  fn begin_com(reserved: ptr, how: u32) -> i32
-  fn end_com()
-  fn create(class: ptr, outer: ptr, context: u32, id: ptr, out: ptr) -> i32
-  fn clear(variant: ptr) -> i32
-  fn release(of: ptr) -> u32
-  fn all_devices(of: ptr, flow: u32, mask: u32, out: ptr) -> i32
-  fn default_device(of: ptr, flow: u32, role: u32, out: ptr) -> i32
-  fn default_store(of: ptr, how: u32, out: ptr) -> i32
-  fn item(of: ptr, nth: u32, out: ptr) -> i32
-  fn activate(of: ptr, id: ptr, context: u32, given: ptr, out: ptr) -> i32
-  fn property(of: ptr, key: ptr, to: ptr) -> i32
-  fn initialize(of: ptr, shared: u32, flags: u32, long: i64, period: i64, format: ptr, session: ptr) -> i32
-  fn number_of(of: ptr, out: ptr) -> i32
-  fn start_or_stop(of: ptr) -> i32
-  fn service(of: ptr, id: ptr, out: ptr) -> i32
-  fn set_handle(of: ptr, event: ptr) -> i32
-  fn get_buffer(of: ptr, frames: u32, out: ptr) -> i32
-  fn release_buffer(of: ptr, frames: u32, flags: u32) -> i32
-  fn take_buffer(of: ptr, data: ptr, frames: ptr, flags: ptr, place: ptr, time: ptr) -> i32
-  fn done_buffer(of: ptr, frames: u32) -> i32
-  fn make_event(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
-  fn wait_for(object: ptr, milliseconds: u32) -> u32
-  fn close_handle(handle: ptr) -> i32
-  fn process_number() -> u32
-  fn make_mapping(file: ptr, security: ptr, protection: u32, high: u32, low: u32, name: ptr) -> ptr
-  fn open_mapping(access: u32, inherits: i32, name: ptr) -> ptr
-  fn map_view(mapping: ptr, access: u32, high: u32, low: u32, bytes: u64) -> ptr
-  fn unmap_view(place: ptr) -> i32
-} }
+unsafe {
+  foreign c {
+    fn begin_com(reserved: ptr, how: u32) -> i32
+    fn end_com()
+    fn create(class: ptr, outer: ptr, context: u32, id: ptr, out: ptr) -> i32
+    fn clear(variant: ptr) -> i32
+    fn release(of: ptr) -> u32
+    fn all_devices(of: ptr, flow: u32, mask: u32, out: ptr) -> i32
+    fn default_device(of: ptr, flow: u32, role: u32, out: ptr) -> i32
+    fn default_store(of: ptr, how: u32, out: ptr) -> i32
+    fn item(of: ptr, nth: u32, out: ptr) -> i32
+    fn activate(of: ptr, id: ptr, context: u32, given: ptr, out: ptr) -> i32
+    fn property(of: ptr, key: ptr, to: ptr) -> i32
+    fn initialize(of: ptr, shared: u32, flags: u32, long: i64, period: i64, format: ptr, session: ptr) -> i32
+    fn number_of(of: ptr, out: ptr) -> i32
+    fn start_or_stop(of: ptr) -> i32
+    fn service(of: ptr, id: ptr, out: ptr) -> i32
+    fn set_handle(of: ptr, event: ptr) -> i32
+    fn get_buffer(of: ptr, frames: u32, out: ptr) -> i32
+    fn release_buffer(of: ptr, frames: u32, flags: u32) -> i32
+    fn take_buffer(of: ptr, data: ptr, frames: ptr, flags: ptr, place: ptr, time: ptr) -> i32
+    fn done_buffer(of: ptr, frames: u32) -> i32
+    fn make_event(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
+    fn wait_for(object: ptr, milliseconds: u32) -> u32
+    fn close_handle(handle: ptr) -> i32
+    fn process_number() -> u32
+    fn make_mapping(file: ptr, security: ptr, protection: u32, high: u32, low: u32, name: ptr) -> ptr
+    fn open_mapping(access: u32, inherits: i32, name: ptr) -> ptr
+    fn map_view(mapping: ptr, access: u32, high: u32, low: u32, bytes: u64) -> ptr
+    fn unmap_view(place: ptr) -> i32
+  }
+}
 
 // ---- The functions of the system
 
@@ -158,16 +159,18 @@ positional unsafe fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Na
   let_go(own)
 }
 
-unsafe { foreign puck {
-  fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
-    let w = &SoundWays.Ways(ways)
-    // Another thread than that with the devices can ask.
-    let has_com = begin_com(at = entry(w, .begin_com), reserved = null, how = 0) >= 0
-    let is_found = read_nth(w, is_mic, nth, &SoundWays.Name(to))
-    if has_com { end_com(at = entry(w, .end_com)) }
-    return if is_found then 1 else 0
+unsafe {
+  foreign puck {
+    fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
+      let w = &SoundWays.Ways(ways)
+      // Another thread than that with the devices can ask.
+      let has_com = begin_com(at = entry(w, .begin_com), reserved = null, how = 0) >= 0
+      let is_found = read_nth(w, is_mic, nth, &SoundWays.Name(to))
+      if has_com { end_com(at = entry(w, .end_com)) }
+      return if is_found then 1 else 0
+    }
   }
-} }
+}
 
 positional fn read_nth(w: SoundWays.Ways, flow: u32, nth: u32, to: &SoundWays.Name) -> bool {
   let all = unsafe { enumerator(w) }
@@ -215,128 +218,130 @@ positional unsafe fn find(w: &SoundWays.Ways, is_mic: bool, wanted: SoundWays.Na
   return if has then ptr(found[0]) else null
 }
 
-unsafe { foreign puck {
-  fn open(ways: ptr, is_mic: u32) -> u32 {
-    let w = &SoundWays.Ways(ways)
-    let s = if is_mic != 0 then &w.mic else &w.speaker
-    let device = find(&w, is_mic != 0, s.wanted)
-    if device == null { return 0 }
-    let found = stack([u64; 1])
-    let is_client = activate(
-      at = method(device, 3),
-      of = device,
-      id = address(client_id),
-      context = 23,
-      given = null,
-      out = address(found),
-    ) >= 0
-    let_go(device)
-    if not is_client { return 0 }
-    s.device = ptr(found[0])
-    let channels: u16 = if is_mic != 0 then 1 else 2
-    let format = stack(Format(channels = channels, bytes = 192000 * u32(channels), frame = 4 * channels))
-    let frames = stack([u32; 2])
-    // The buffer has 40 ms.
-    if initialize(
-      at = method(s.device, 3),
-      of = s.device,
-      shared = 0,
-      flags = event_flags,
-      long = 400000,
-      period = 0,
-      format = address(format),
-      session = null,
-    ) < 0
-        or set_handle(at = method(s.device, 13), of = s.device, event = w.own) < 0
-        or number_of(at = method(s.device, 4), of = s.device, out = address(frames)) < 0
-        or service(
-          at = method(s.device, 14),
-          of = s.device,
-          id = if is_mic != 0 then address(capture_id) else address(render_id),
-          out = address(found),
-        ) < 0 {
+unsafe {
+  foreign puck {
+    fn open(ways: ptr, is_mic: u32) -> u32 {
+      let w = &SoundWays.Ways(ways)
+      let s = if is_mic != 0 then &w.mic else &w.speaker
+      let device = find(&w, is_mic != 0, s.wanted)
+      if device == null { return 0 }
+      let found = stack([u64; 1])
+      let is_client = activate(
+        at = method(device, 3),
+        of = device,
+        id = address(client_id),
+        context = 23,
+        given = null,
+        out = address(found),
+      ) >= 0
+      let_go(device)
+      if not is_client { return 0 }
+      s.device = ptr(found[0])
+      let channels: u16 = if is_mic != 0 then 1 else 2
+      let format = stack(Format(channels = channels, bytes = 192000 * u32(channels), frame = 4 * channels))
+      let frames = stack([u32; 2])
+      // The buffer has 40 ms.
+      if initialize(
+        at = method(s.device, 3),
+        of = s.device,
+        shared = 0,
+        flags = event_flags,
+        long = 400000,
+        period = 0,
+        format = address(format),
+        session = null,
+      ) < 0
+          or set_handle(at = method(s.device, 13), of = s.device, event = w.own) < 0
+          or number_of(at = method(s.device, 4), of = s.device, out = address(frames)) < 0
+          or service(
+            at = method(s.device, 14),
+            of = s.device,
+            id = if is_mic != 0 then address(capture_id) else address(render_id),
+            out = address(found),
+          ) < 0 {
+        return 0
+      }
+      s.service = ptr(found[0])
+      s.frames = frames[0]
+      return if start_or_stop(at = method(s.device, 10), of = s.device) >= 0 then 1 else 0
+    }
+
+    fn close(ways: ptr, is_mic: u32) {
+      let w = &SoundWays.Ways(ways)
+      let s = if is_mic != 0 then &w.mic else &w.speaker
+      if s.is_open { let _ = start_or_stop(at = method(s.device, 11), of = s.device) }
+      let_go(s.service)
+      let_go(s.device)
+      s.service = null
+      s.device = null
+    }
+
+    fn rest(ways: ptr) -> u64 {
+      let w = &SoundWays.Ways(ways)
+      let _ = wait_for(at = entry(w, .wait_for), object = w.own, milliseconds = 20)
       return 0
     }
-    s.service = ptr(found[0])
-    s.frames = frames[0]
-    return if start_or_stop(at = method(s.device, 10), of = s.device) >= 0 then 1 else 0
-  }
 
-  fn close(ways: ptr, is_mic: u32) {
-    let w = &SoundWays.Ways(ways)
-    let s = if is_mic != 0 then &w.mic else &w.speaker
-    if s.is_open { let _ = start_or_stop(at = method(s.device, 11), of = s.device) }
-    let_go(s.service)
-    let_go(s.device)
-    s.service = null
-    s.device = null
-  }
+    fn hear(ways: ptr) {
+      let w = &SoundWays.Ways(ways)
+      let s = &w.mic
+      while s.is_open bound 64 else { return } {
+        let data = stack([u64; 1])
+        let frames = stack([u32; 2])
+        let flags = stack([u32; 2])
+        let got = take_buffer(
+          at = method(s.service, 3),
+          of = s.service,
+          data = address(data),
+          frames = address(frames),
+          flags = address(flags),
+          place = null,
+          time = null,
+        )
+        if got < 0 {
+          SoundWays.lost(&w, true)
+          return
+        }
+        // AUDCLNT_S_BUFFER_EMPTY.
+        if got != 0 or frames[0] == 0 { return }
+        let sound = view_from_pointer([float32], ptr(data[0]), min(frames[0], 48000))
+        // AUDCLNT_BUFFERFLAGS_SILENT says that the bytes mean nothing.
+        let is_still = flags[0] & 2 != 0
+        for one in sound { SoundWays.hear(&w, if is_still then 0.0 else one) }
+        let _ = done_buffer(at = method(s.service, 4), of = s.service, frames = frames[0])
+      }
+    }
 
-  fn rest(ways: ptr) -> u64 {
-    let w = &SoundWays.Ways(ways)
-    let _ = wait_for(at = entry(w, .wait_for), object = w.own, milliseconds = 20)
-    return 0
-  }
+    fn level(ways: ptr) -> i64 {
+      let s = &SoundWays.Ways(ways).speaker
+      let waits = stack([u32; 2])
+      return if number_of(at = method(s.device, 6), of = s.device, out = address(waits)) < 0 then -1 else i64(waits[0])
+    }
 
-  fn hear(ways: ptr) {
-    let w = &SoundWays.Ways(ways)
-    let s = &w.mic
-    while s.is_open bound 64 else { return } {
-      let data = stack([u64; 1])
-      let frames = stack([u32; 2])
-      let flags = stack([u32; 2])
-      let got = take_buffer(
-        at = method(s.service, 3),
-        of = s.service,
-        data = address(data),
-        frames = address(frames),
-        flags = address(flags),
-        place = null,
-        time = null,
-      )
-      if got < 0 {
-        SoundWays.lost(&w, true)
+    fn play(ways: ptr, from: ptr, count: u32) {
+      let w = &SoundWays.Ways(ways)
+      let s = &w.speaker
+      let to = stack([u64; 1])
+      if get_buffer(at = method(s.service, 3), of = s.service, frames = count, out = address(to)) < 0 {
+        SoundWays.lost(&w, false)
         return
       }
-      // AUDCLNT_S_BUFFER_EMPTY.
-      if got != 0 or frames[0] == 0 { return }
-      let sound = view_from_pointer([float32], ptr(data[0]), min(frames[0], 48000))
-      // AUDCLNT_BUFFERFLAGS_SILENT says that the bytes mean nothing.
-      let is_still = flags[0] & 2 != 0
-      for one in sound { SoundWays.hear(&w, if is_still then 0.0 else one) }
-      let _ = done_buffer(at = method(s.service, 4), of = s.service, frames = frames[0])
+      let frames = min(count, s.frames, 1 << 20)
+      let sound = view_from_pointer([float32x2], from, frames)
+      let out = view_from_pointer(&[float32x2], ptr(to[0]), frames)
+      for i in 0..frames { out[i] = sound[i] }
+      let _ = release_buffer(at = method(s.service, 4), of = s.service, frames = count, flags = 0)
+    }
+
+    fn finish(ways: ptr) {
+      let w = &SoundWays.Ways(ways)
+      let _ = close_handle(at = entry(w, .close), handle = w.own)
+      if w.more[0] != 0 { end_com(at = entry(w, .end_com)) }
+      w.own = null
+      w.more[0] = 0
     }
   }
-
-  fn level(ways: ptr) -> i64 {
-    let s = &SoundWays.Ways(ways).speaker
-    let waits = stack([u32; 2])
-    return if number_of(at = method(s.device, 6), of = s.device, out = address(waits)) < 0 then -1 else i64(waits[0])
-  }
-
-  fn play(ways: ptr, from: ptr, count: u32) {
-    let w = &SoundWays.Ways(ways)
-    let s = &w.speaker
-    let to = stack([u64; 1])
-    if get_buffer(at = method(s.service, 3), of = s.service, frames = count, out = address(to)) < 0 {
-      SoundWays.lost(&w, false)
-      return
-    }
-    let frames = min(count, s.frames, 1 << 20)
-    let sound = view_from_pointer([float32x2], from, frames)
-    let out = view_from_pointer(&[float32x2], ptr(to[0]), frames)
-    for i in 0..frames { out[i] = sound[i] }
-    let _ = release_buffer(at = method(s.service, 4), of = s.service, frames = count, flags = 0)
-  }
-
-  fn finish(ways: ptr) {
-    let w = &SoundWays.Ways(ways)
-    let _ = close_handle(at = entry(w, .close), handle = w.own)
-    if w.more[0] != 0 { end_com(at = entry(w, .end_com)) }
-    w.own = null
-    w.more[0] = 0
-  }
-} }
+}
 
 // ---- Memory that two programs have
 
@@ -354,40 +359,42 @@ example {
   to[5] == '\\' and to[16] == '.' and to[17] == '1' and to[21] == '7' and to[22] == 0
 }
 
-unsafe { foreign puck {
-  fn map(ways: ptr, who: u32) -> ptr {
-    let w = &SoundWays.Ways(ways)
-    let name = stack([u16; 40])
-    write_name(if who == 0 then process_number(at = entry(w, .process)) else who, &name)
-    // PAGE_READWRITE in the memory of the system, and FILE_MAP_READ | FILE_MAP_WRITE.
-    let bytes = size(SoundLinks.Shared)
-    let mapping = if who == 0
-        then open_mapping(at = entry(w, .open_mapping), access = 6, inherits = 0, name = address(name))
-        else make_mapping(
-          at = entry(w, .make_mapping),
-          file = ptr(greatest(u64)),
-          security = null,
-          protection = 4,
-          high = 0,
-          low = bytes,
-          name = address(name),
-        )
-    if mapping == null { return null }
-    // One that is smaller than this cannot be mapped so.
-    let place = map_view(at = entry(w, .map), mapping = mapping, access = 6, high = 0, low = 0, bytes = bytes)
-    if place == null {
-      let _ = close_handle(at = entry(w, .close), handle = mapping)
-      return null
+unsafe {
+  foreign puck {
+    fn map(ways: ptr, who: u32) -> ptr {
+      let w = &SoundWays.Ways(ways)
+      let name = stack([u16; 40])
+      write_name(if who == 0 then process_number(at = entry(w, .process)) else who, &name)
+      // PAGE_READWRITE in the memory of the system, and FILE_MAP_READ | FILE_MAP_WRITE.
+      let bytes = size(SoundLinks.Shared)
+      let mapping = if who == 0
+          then open_mapping(at = entry(w, .open_mapping), access = 6, inherits = 0, name = address(name))
+          else make_mapping(
+            at = entry(w, .make_mapping),
+            file = ptr(greatest(u64)),
+            security = null,
+            protection = 4,
+            high = 0,
+            low = bytes,
+            name = address(name),
+          )
+      if mapping == null { return null }
+      // One that is smaller than this cannot be mapped so.
+      let place = map_view(at = entry(w, .map), mapping = mapping, access = 6, high = 0, low = 0, bytes = bytes)
+      if place == null {
+        let _ = close_handle(at = entry(w, .close), handle = mapping)
+        return null
+      }
+      w.more[1] = u64(mapping)
+      return place
     }
-    w.more[1] = u64(mapping)
-    return place
-  }
 
-  // The memory is gone once neither program has it.
-  fn unmap(ways: ptr, place: ptr, who: u32) {
-    let w = &SoundWays.Ways(ways)
-    let _ = unmap_view(at = entry(w, .unmap), place = place)
-    if w.more[1] != 0 { let _ = close_handle(at = entry(w, .close), handle = ptr(w.more[1])) }
-    w.more[1] = 0
+    // The memory is gone once neither program has it.
+    fn unmap(ways: ptr, place: ptr, who: u32) {
+      let w = &SoundWays.Ways(ways)
+      let _ = unmap_view(at = entry(w, .unmap), place = place)
+      if w.more[1] != 0 { let _ = close_handle(at = entry(w, .close), handle = ptr(w.more[1])) }
+      w.more[1] = 0
+    }
   }
-} }
+}

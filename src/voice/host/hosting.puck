@@ -8,8 +8,7 @@
 /// disk the files of the circle can take, 8 if nobody says. `--once` opens the folder and the port, says what is wrong
 /// if they do not open, and ends. Ctrl+C ends it at any moment.
 ///
-/// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
-/// program is raw because sockets are.
+/// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks.
 module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
 import Arenas
 import CircleWire
@@ -77,7 +76,9 @@ entry(start: ptr) -> u32 {
   let wishes = stack(Wishes)
   for i in 0..10 {
     let word = unsafe { Os.argument(start = start, index = i + 1, to = &kept[i]) } else { break }
-    let before: [u8] = unsafe { if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else "" }
+    let before: [u8] = unsafe {
+      if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else ""
+    }
     if word == "--near" {
       wishes.near = true
     } else if word == "--once" {

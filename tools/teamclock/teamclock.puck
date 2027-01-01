@@ -47,10 +47,12 @@ const in_rows: u32 = 4
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 20) } }
 
-unsafe { foreign puck {
-  fn loops(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32
-  fn turns(context: ptr, from: u32, to: u32, place: u32) -> u32
-} }
+unsafe {
+  foreign puck {
+    fn loops(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32
+    fn turns(context: ptr, from: u32, to: u32, place: u32) -> u32
+  }
+}
 
 // A step works for some 100 ns, as many turns as [context] says, and writes a place of its own.
 unsafe fn body(context: ptr, from: u32, to: u32, place: u32) -> u32 {

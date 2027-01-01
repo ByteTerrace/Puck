@@ -756,9 +756,11 @@ positional fn give_to_stage(own: &Room) {
 // While the window is down and somebody talks, a strip above all others says who. It never takes the keyboard.
 positional fn show_strip(own: &Room, pixels: &[u32], is_talking: bool) {
   let f = &own.face
-  let wants = unsafe { is_talking
-      and f.window != null
-      and (Faces.is_small(f) or own.strip_on or (own.ui.only_stage and Sights.main_part(own.ui) == Sights.world_part)) }
+  let wants = unsafe {
+    is_talking
+        and f.window != null
+        and (Faces.is_small(f) or own.strip_on or (own.ui.only_stage and Sights.main_part(own.ui) == Sights.world_part))
+  }
   if not wants {
     Faces.hide_strip(&f)
     return

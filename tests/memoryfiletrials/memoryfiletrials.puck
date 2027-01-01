@@ -76,9 +76,13 @@ entry(start: ptr) -> u32 {
   if MemoryFiles.remove(path = "/puck") or MemoryFiles.failure() != .taken { return 17 }
   if not MemoryFiles.rename(from = "/puck", to = "/store") or MemoryFiles.is_directory(path = "/puck") { return 18 }
   let seen = stack([u32; 1])
-  let listed = unsafe { MemoryFiles.each(path = "/store", folders = false, given = address(seen), visit = address(see)) }
+  let listed = unsafe {
+    MemoryFiles.each(path = "/store", folders = false, given = address(seen), visit = address(see))
+  }
   if not listed or seen[0] != 1 { return 19 }
-  if unsafe { not MemoryFiles.each(path = "/", folders = true, given = address(seen), visit = address(see)) } { return 19 }
+  if unsafe { not MemoryFiles.each(path = "/", folders = true, given = address(seen), visit = address(see)) } {
+    return 19
+  }
   if seen[0] != 101 { return 19 }
   if not MemoryFiles.remove(path = "/store/a") or MemoryFiles.remove(path = "/store/a") { return 20 }
   if not MemoryFiles.remove(path = "/store") or MemoryFiles.is_directory(path = "/store") { return 21 }

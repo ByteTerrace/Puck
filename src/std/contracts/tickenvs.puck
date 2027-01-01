@@ -16,7 +16,9 @@ export struct TickEnv {
 export fn tick_at() -> u32 { return unsafe { wrap(u64(address(TickEnv(null).tick))) } }
 
 /// Returns where the draw word [nth] lies.
-export fn draw_at(nth: u32 in 0..3) -> u32 { return unsafe { wrap(u64(address(TickEnv(null).draws)) + size(u32) * nth) } }
+export fn draw_at(nth: u32 in 0..3) -> u32 {
+  return unsafe { wrap(u64(address(TickEnv(null).draws)) + size(u32) * nth) }
+}
 
 /// Returns where the number of the inputs lies.
 export fn inputs_at() -> u32 { return unsafe { wrap(u64(address(TickEnv(null).inputs))) } }

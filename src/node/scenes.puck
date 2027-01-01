@@ -1,6 +1,6 @@
 /// Which scene the frame thread draws, and which frame program the swapchain thread makes for the next one. Data is
 /// written before the word that hands it over (`spec/pir.md` §3.4). In a page the threads take turns, and there it is
-/// as good. The module is raw because of the region and those words.
+/// as good.
 module Scenes
 
 /// What stands in [Scene.drawing] before the first program.

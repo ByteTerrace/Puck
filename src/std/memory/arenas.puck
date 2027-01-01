@@ -27,8 +27,8 @@
 /// and skips struct defaults, but where an element holds a `T?` whose `none` is not 0.
 ///
 /// Only one thread may use an arena at a time. The checker refuses views that are used after [reset] or [close] where
-/// it can trace them, and [guard] helps to find the others. A world runs no code of a `raw` module and stores no view
-/// in `state`, so a `tick` cannot use an arena.
+/// it can trace them, and [guard] helps to find the others. A world calls no `node` function and stores no view in
+/// `state`, so a `tick` cannot use an arena.
 ///
 /// See Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990), and Tofte and Talpin on
 /// regions (1997).
@@ -182,7 +182,9 @@ const first_flat: u64 = 1 << 18
 // The bytes of a first range for which [first] were asked.
 fn beginning(by: &Pages.System, first: u64) -> u64 {
   if first > Pages.most { return first }
-  return unsafe { if by.guard != null then min(first, first_guarded) else if by.flat then min(first, first_flat) else first }
+  return unsafe {
+    if by.guard != null then min(first, first_guarded) else if by.flat then min(first, first_flat) else first
+  }
 }
 
 /// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step], or 1 MiB at most with
@@ -484,7 +486,9 @@ fn commit(of: &Arena, end: u64 in 0..=2 * Pages.most, step: u64 in 1..=least_ste
 
 // What [of] has in its last range.
 fn now(of: &Arena) -> Past {
-  return unsafe { Past(base = of.base, used = of.used, ready = of.ready, most = of.most, peak = of.peak, below = of.below) }
+  return unsafe {
+    Past(base = of.base, used = of.used, ready = of.ready, most = of.most, peak = of.peak, below = of.below)
+  }
 }
 
 // Gives back the range that [one] tells of.
@@ -547,7 +551,9 @@ export fn widen(of: &Arena, bytes: u64) -> bool {
   let base = unsafe { range_of(by = &by, bytes = range) }
   if unsafe { base == null } { return false }
   if unsafe { not of.go_on(base = base, bytes = range, ready = 0) } {
-    unsafe { give_back(by = &by, one = Past(base = base, used = 0, ready = 0, most = range, peak = 0, below = 0), kind = 0) }
+    unsafe {
+      give_back(by = &by, one = Past(base = base, used = 0, ready = 0, most = range, peak = 0, below = 0), kind = 0)
+    }
     return false
   }
   if of.kind != 0 { Pages.note(by = &by, kind = of.kind, bytes = range) }
@@ -1208,7 +1214,9 @@ example {
   let last = length(ranges) - 1
   for k in 0..last { ranges[k].busy = true }
   unsafe { ranges[last] = Range(base = ptr(65536), left = 65536, busy = false) }
-  let at = unsafe { guarded(table = address(ranges), bytes = 65536, reserve = (n) { if n == 65536 then ptr(131072) else null }) }
+  let at = unsafe {
+    guarded(table = address(ranges), bytes = 65536, reserve = (n) { if n == 65536 then ptr(131072) else null })
+  }
   unsafe { at == ptr(131072) and not ranges[last].busy }
 }
 
@@ -1255,7 +1263,9 @@ example {
 example {
   let s = stack(Pages.System)
   let dummy = stack([u8; 16])
-  unsafe { s.reserve(65536) == null and s.reserved.all == Pages.Count() and s.highest == Pages.Count() and s.refused == 0 }
+  unsafe {
+    s.reserve(65536) == null and s.reserved.all == Pages.Count() and s.highest == Pages.Count() and s.refused == 0
+  }
   unsafe { s.release(at = address(dummy), bytes = 65536) }
   s.reserved.all == Pages.Count() and s.left() == Pages.most
   unsafe { not s.commit(at = null, bytes = 4096) }

@@ -79,7 +79,14 @@ export unsafe fn begin(t: &Block, d: &Device.Block, commands: ptr, frame: u32, p
 }
 
 /// Has the card write a timestamp here.
-export unsafe fn mark(t: &Block, d: &Device.Block, commands: ptr, frame: u32, entry: u32 in 0..=most_passes, edge: Edge) {
+export unsafe fn mark(
+  t: &Block,
+  d: &Device.Block,
+  commands: ptr,
+  frame: u32,
+  entry: u32 in 0..=most_passes,
+  edge: Edge,
+) {
   if t.pool == 0 { return }
   d.vk.cmdWriteTimestamp2(commands, .all_commands, t.pool, first(frame = frame) + 2 * entry + u32(edge))
 }
@@ -91,15 +98,17 @@ export fn read(t: &Block, d: &Device.Block, frame: u32) {
   if asked == 0 { return }
   t.asked[frame & 1] = 0
   let stamps = stack([Stamp; 2 * entries])
-  let said = unsafe { d.vk.getQueryPoolResults(
-    t.pool,
-    first(frame = frame),
-    2 * asked,
-    size([Stamp; 2 * entries]),
-    address(stamps),
-    size(Stamp),
-    .result_64 | .with_availability,
-  ) }
+  let said = unsafe {
+    d.vk.getQueryPoolResults(
+      t.pool,
+      first(frame = frame),
+      2 * asked,
+      size([Stamp; 2 * entries]),
+      address(stamps),
+      size(Stamp),
+      .result_64 | .with_availability,
+    )
+  }
   if said != .success and said != .not_ready { return }
   for e in 0..asked {
     let start = &stamps[2 * e]

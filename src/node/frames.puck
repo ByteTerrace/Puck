@@ -8,7 +8,6 @@
 /// over (`spec/pir.md` §3.4): [Scenes] hands the places of programs from the swapchain thread to the frame thread and
 /// back, and each of the two says in [Area.left] that it has ended.
 ///
-/// The module is raw because of these words and of the memory that the card has behind the area.
 module Frames
 import Cards
 import Os
@@ -279,7 +278,9 @@ export fn leave_still(a: &Area, next: u64) {
   let still = &a.still
   if unsafe { still.number == next or still.number == atomic_add(u64, address(a.scene.number), 0) } { return }
   // Once the frame thread has begun it, it comes to an end by itself.
-  let _ = unsafe { atomic_compare_exchange(u32, at = address(still.step), expected = u32(Step.roomy), value = u32(Step.failed)) }
+  let _ = unsafe {
+    atomic_compare_exchange(u32, at = address(still.step), expected = u32(Step.roomy), value = u32(Step.failed))
+  }
 }
 
 // A picture was asked of scene 2, and the frames went on to scene 1 of another world before there was room for it. It
@@ -301,28 +302,34 @@ example {
 }
 
 /// Whether [take_still] has something new.
-export fn has_still(a: &Area) -> bool { return unsafe { atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) } }
+export fn has_still(a: &Area) -> bool {
+  return unsafe { atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) }
+}
 
 // Does the part of the swapchain thread: the memory of the picture, and the way to the store, which can take a while.
 fn serve_still(host: Host, a: &Area) {
   let still = &a.still
   let step = unsafe { Step(atomic_add(u32, address(still.step), 0)) else .idle }
-  let is_there = unsafe { Cards.draws(card = card(&a))
-      and not Cards.lost(card = card(&a))
-      and a.scene.refused != still.number
-      and a.scene.number <= still.number }
+  let is_there = unsafe {
+    Cards.draws(card = card(&a))
+        and not Cards.lost(card = card(&a))
+        and a.scene.refused != still.number
+        and a.scene.number <= still.number
+  }
   if step == .asked {
     // Room that lacked something for the program is given back first.
     unsafe { Cards.end_still(host = host, card = card(&a)) }
     let is_made = unsafe { is_there and Cards.begin_still(host = host, card = card(&a)) }
     unsafe { atomic_exchange(u32, address(still.step), u32(if is_made then Step.roomy else .failed)) }
   } else if step == .roomy and not is_there {
-    if unsafe { atomic_compare_exchange(
-      u32,
-      at = address(still.step),
-      expected = u32(Step.roomy),
-      value = u32(Step.failed),
-    ) == u32(Step.roomy) } {
+    if unsafe {
+      atomic_compare_exchange(
+        u32,
+        at = address(still.step),
+        expected = u32(Step.roomy),
+        value = u32(Step.failed),
+      ) == u32(Step.roomy)
+    } {
       unsafe { Cards.end_still(host = host, card = card(&a)) }
     }
   } else if step == .drawn {
@@ -332,9 +339,11 @@ fn serve_still(host: Host, a: &Area) {
     still.height = wrap(told[2])
     still.has_blue_first = told[3] != 0
     let bytes = wrap(told[1] * told[2]) * 4 + told[4] else 0
-    let is_kept = unsafe { told[0] != 0
-        and still.slot != null
-        and host.store(bytes = ptr(told[0]), length = bytes, digest = address(still.digest)) == 0 }
+    let is_kept = unsafe {
+      told[0] != 0
+          and still.slot != null
+          and host.store(bytes = ptr(told[0]), length = bytes, digest = address(still.digest)) == 0
+    }
     unsafe { Cards.end_still(host = host, card = card(&a)) }
     unsafe { atomic_exchange(u32, address(still.step), u32(if is_kept then Step.stored else .failed)) }
   }
@@ -345,12 +354,14 @@ fn draw_still(host: Host, a: &Area) {
   let still = &a.still
   if unsafe { atomic_add(u32, address(still.step), 0) != u32(Step.roomy) or a.scene.number != still.number } { return }
   // From here on it is this thread's, so the other one cannot give it back.
-  if unsafe { atomic_compare_exchange(
-    u32,
-    at = address(still.step),
-    expected = u32(Step.roomy),
-    value = u32(Step.drawing),
-  ) != u32(Step.roomy) } {
+  if unsafe {
+    atomic_compare_exchange(
+      u32,
+      at = address(still.step),
+      expected = u32(Step.roomy),
+      value = u32(Step.drawing),
+    ) != u32(Step.roomy)
+  } {
     return
   }
   let done = unsafe { Cards.still(host = host, card = card(&a), which = a.scene.drawing, slot = still.slot) }
@@ -383,16 +394,18 @@ fn prepare(host: Host, a: &Area) {
   if unsafe { bytes == null and host.fetch(digest = address(scene.digest)) == 0 } {
     unsafe { bytes = host.object(digest = address(scene.digest), length = address(count)) }
   }
-  let is_made = unsafe { Cards.make(
-    host = host,
-    card = card(&a),
-    which = into,
-    program = bytes,
-    count = count[0],
-    fields = scene.present,
-    schema = scene.schema,
-    digest = scene.digest,
-  ) }
+  let is_made = unsafe {
+    Cards.make(
+      host = host,
+      card = card(&a),
+      which = into,
+      program = bytes,
+      count = count[0],
+      fields = scene.present,
+      schema = scene.schema,
+      digest = scene.digest,
+    )
+  }
   unsafe { a.programs[into] = if is_made then bytes else null }
   if is_made {
     Scenes.give(s = &scene, want = want, into = into)

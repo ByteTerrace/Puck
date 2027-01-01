@@ -1,6 +1,5 @@
 /// A thread that changes rows and tells of it by [ImageStamps], and others that look as the threads of a page do: they
-/// read the count, and where it is a new one the stamp of the row that it stands for. The module is `raw` because the
-/// rows lie in memory that threads share.
+/// read the count, and where it is a new one the stamp of the row that it stands for.
 module StampTrials
 import Crews
 import ImageStamps
@@ -23,13 +22,15 @@ export struct Trial {
 
 /// Starts the thread that changes rows and [readers] that look. The trial begins as zeros.
 export fn begin(t: &Trial, readers: u32 in 1..=2, milliseconds: u32) -> bool {
-  return unsafe { Crews.begin(
-    crew = &t.crew,
-    size = 1 + readers,
-    shared = address(t),
-    work = address(work),
-    milliseconds = milliseconds,
-  ) }
+  return unsafe {
+    Crews.begin(
+      crew = &t.crew,
+      size = 1 + readers,
+      shared = address(t),
+      work = address(work),
+      milliseconds = milliseconds,
+    )
+  }
 }
 
 /// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.

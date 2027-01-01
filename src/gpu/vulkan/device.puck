@@ -56,7 +56,9 @@ export fn open(host: Host, d: &Block, os: &[u8; os_room], free: bool) -> Refusal
   if not new_surface(host = host, d = &d) { return .no_surface }
   if not d.choose(host) { return .no_gpu }
   found.count = most_extensions
-  let listed = unsafe { d.instance.enumerateDeviceExtensionProperties(d.physical, null, address(found.count), address(found.of)) }
+  let listed = unsafe {
+    d.instance.enumerateDeviceExtensionProperties(d.physical, null, address(found.count), address(found.of))
+  }
   if listed != .success { return .gpu_refused }
   d.mode = if free and d.presents_at_once() then .immediate else .fifo
   if free and d.mode == .fifo {
@@ -64,11 +66,13 @@ export fn open(host: Host, d: &Block, os: &[u8; os_room], free: bool) -> Refusal
     unsafe { host.log(text = address(line), length = length(line)) }
   }
   // What waits for no display has no present to wait for either.
-  unsafe { d.waits = d.waits
-      and d.mode == .fifo
-      and found.has(Vk.KHR_present_id2())
-      and found.has(Vk.KHR_present_wait2())
-      and d.surface_waits() }
+  unsafe {
+    d.waits = d.waits
+        and d.mode == .fifo
+        and found.has(Vk.KHR_present_id2())
+        and found.has(Vk.KHR_present_wait2())
+        and d.surface_waits()
+  }
   unsafe { d.statistics = found.has(Vk.KHR_pipeline_executable_properties()) }
   return if d.make_device() and d.choose_format() then .none else .gpu_refused
 }
@@ -78,14 +82,16 @@ export fn open(host: Host, d: &Block, os: &[u8; os_room], free: bool) -> Refusal
 /// `false` if incompatible.
 export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = 0
-  unsafe { d.surface = Os.surface(
-    host = host,
-    window = view_from_pointer(&[u8], d.os, os_room),
-    instance = d.instance.handle,
-    gipa = d.instance.getInstanceProcAddr,
-  ) else {
-    return false
-  } }
+  unsafe {
+    d.surface = Os.surface(
+      host = host,
+      window = view_from_pointer(&[u8], d.os, os_room),
+      instance = d.instance.handle,
+      gipa = d.instance.getInstanceProcAddr,
+    ) else {
+      return false
+    }
+  }
   if unsafe { d.vk.handle == null or d.compatible() } { return true }
   d.instance.destroySurfaceKHR(d.surface)
   d.surface = 0
@@ -95,11 +101,13 @@ export fn new_surface(host: Host, d: &Block) -> bool {
 // Ensures a replacement surface still supports the existing queue family, color format, and present-wait extensions.
 fn compatible(d: &Block) -> bool {
   let formats = stack(Formats)
-  return unsafe { d.presents(physical = d.physical, family = d.family)
-      and d.read_formats(&formats)
-      and formats.offers(d.format)
-      and (not d.waits or d.surface_waits())
-      and (d.mode == .fifo or d.presents_at_once()) }
+  return unsafe {
+    d.presents(physical = d.physical, family = d.family)
+        and d.read_formats(&formats)
+        and formats.offers(d.format)
+        and (not d.waits or d.surface_waits())
+        and (d.mode == .fifo or d.presents_at_once())
+  }
 }
 
 /// Destroys the logical device, surface, and instance after all child objects have been destroyed.
@@ -143,16 +151,20 @@ unsafe fn has(e: &Extensions, name: ptr) -> bool {
 // Creates a Vulkan 1.3 instance with the surface extensions and VK_KHR_get_surface_capabilities2 when available.
 fn make_instance(d: &Block, e: &Extensions) -> bool {
   e.count = most_extensions
-  if unsafe { d.instance.enumerateInstanceExtensionProperties(null, address(e.count), address(e.of)) != .success } { return false }
+  if unsafe { d.instance.enumerateInstanceExtensionProperties(null, address(e.count), address(e.of)) != .success } {
+    return false
+  }
   // Required to query surface support for present_id2 and present_wait2.
   unsafe { d.waits = e.has(Vk.KHR_get_surface_capabilities2()) }
   let names = unsafe { stack([Vk.KHR_surface(), Os.surface_extension(), Vk.KHR_get_surface_capabilities2()]) }
   let app = stack(Vk.ApplicationInfo(apiVersion = Vk.API_VERSION_1_3))
-  let info = unsafe { Vk.InstanceCreateInfo(
-    pApplicationInfo = address(app),
-    enabledExtensionCount = if d.waits then 3 else 2,
-    ppEnabledExtensionNames = address(names),
-  ) }
+  let info = unsafe {
+    Vk.InstanceCreateInfo(
+      pApplicationInfo = address(app),
+      enabledExtensionCount = if d.waits then 3 else 2,
+      ppEnabledExtensionNames = address(names),
+    )
+  }
   return unsafe { d.instance.createInstance(info, address(d.instance.handle)) == .success }
 }
 
@@ -229,9 +241,11 @@ fn surface_waits(d: &Block) -> bool {
   let id = unsafe { stack(Vk.SurfaceCapabilitiesPresentId2KHR(pNext = address(wait))) }
   let all = unsafe { stack(Vk.SurfaceCapabilities2KHR(pNext = address(id))) }
   let of = Vk.PhysicalDeviceSurfaceInfo2KHR(surface = d.surface)
-  return unsafe { d.instance.getPhysicalDeviceSurfaceCapabilities2KHR(d.physical, of, &all) == .success
-      and id.presentId2Supported != 0
-      and wait.presentWait2Supported != 0 }
+  return unsafe {
+    d.instance.getPhysicalDeviceSurfaceCapabilities2KHR(d.physical, of, &all) == .success
+        and id.presentId2Supported != 0
+        and wait.presentWait2Supported != 0
+  }
 }
 
 // Returns true if the surface shows a frame at once, in the middle of a refresh.
@@ -239,7 +253,9 @@ fn presents_at_once(d: &Block) -> bool {
   let modes = stack([Vk.PresentModeKHR; 16])
   let count = stack([u32; 1])
   count[0] = length(modes)
-  let read = unsafe { d.instance.getPhysicalDeviceSurfacePresentModesKHR(d.physical, d.surface, address(count), address(modes)) }
+  let read = unsafe {
+    d.instance.getPhysicalDeviceSurfacePresentModesKHR(d.physical, d.surface, address(count), address(modes))
+  }
   return read == .success and any(for i in 0..min(count[0], length(modes)) { modes[i] == .immediate })
 }
 
@@ -269,24 +285,28 @@ fn make_device(d: &Block) -> bool {
   if d.statistics {
     unsafe { names[count] = Vk.KHR_pipeline_executable_properties() }
     count += 1
-    unsafe { executables = Vk.PhysicalDevicePipelineExecutablePropertiesFeaturesKHR(pNext = next, pipelineExecutableInfo = 1) }
+    unsafe {
+      executables = Vk.PhysicalDevicePipelineExecutablePropertiesFeaturesKHR(pNext = next, pipelineExecutableInfo = 1)
+    }
     unsafe { next = address(executables) }
   }
-  let core13 = unsafe { stack(Vk.PhysicalDeviceVulkan13Features(pNext = next, synchronization2 = 1, dynamicRendering = 1)) }
+  let core13 = unsafe {
+    stack(Vk.PhysicalDeviceVulkan13Features(pNext = next, synchronization2 = 1, dynamicRendering = 1))
+  }
   let priority = stack([1.0float32])
-  let queue = unsafe { stack(Vk.DeviceQueueCreateInfo(
-    queueFamilyIndex = d.family,
-    queueCount = 1,
-    pQueuePriorities = address(priority),
-  )) }
-  let info = unsafe { Vk.DeviceCreateInfo(
-    pNext = address(core13),
-    queueCreateInfoCount = 1,
-    pQueueCreateInfos = address(queue),
-    enabledExtensionCount = count,
-    ppEnabledExtensionNames = address(names),
-    pEnabledFeatures = address(enabled),
-  ) }
+  let queue = unsafe {
+    stack(Vk.DeviceQueueCreateInfo(queueFamilyIndex = d.family, queueCount = 1, pQueuePriorities = address(priority)))
+  }
+  let info = unsafe {
+    Vk.DeviceCreateInfo(
+      pNext = address(core13),
+      queueCreateInfoCount = 1,
+      pQueueCreateInfos = address(queue),
+      enabledExtensionCount = count,
+      ppEnabledExtensionNames = address(names),
+      pEnabledFeatures = address(enabled),
+    )
+  }
   if unsafe { d.instance.createDevice(d.physical, info, address(d.vk.handle)) != .success } {
     unsafe { d.vk.handle = null }
     return false
@@ -302,7 +322,9 @@ struct Formats { count: u32 of: [Vk.SurfaceFormatKHR; 64] }
 
 fn read_formats(d: &Block, to: &Formats) -> bool {
   to.count = 64
-  let read = unsafe { d.instance.getPhysicalDeviceSurfaceFormatsKHR(d.physical, d.surface, address(to.count), address(to.of)) }
+  let read = unsafe {
+    d.instance.getPhysicalDeviceSurfaceFormatsKHR(d.physical, d.surface, address(to.count), address(to.of))
+  }
   return read == .success
 }
 
@@ -371,9 +393,11 @@ fn depth_parts(d: &Block, width: u32, height: u32, out: &Depth) -> bool {
   if unsafe { not created(d.vk.createImage(info, address(out.image)), address(out.image)) } { return false }
   let needs = stack(Vk.MemoryRequirements)
   d.vk.getImageMemoryRequirements(out.image, &needs)
-  return unsafe { d.allocate(needs = &needs, wants = .device_local, rather_not = .none, out = address(out.memory))
-      and d.vk.bindImageMemory(out.image, out.memory, 0) == .success
-      and d.view_of(image = out.image, format = depth_format, aspect = .depth, out = address(out.view)) }
+  return unsafe {
+    d.allocate(needs = &needs, wants = .device_local, rather_not = .none, out = address(out.memory))
+        and d.vk.bindImageMemory(out.image, out.memory, 0) == .success
+        and d.view_of(image = out.image, format = depth_format, aspect = .depth, out = address(out.view))
+  }
 }
 
 /// Destroys [depth] resources and zeroes all handles.

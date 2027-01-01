@@ -8,7 +8,6 @@
 /// The thread that answers an editor calls [go_on] whenever it has no letter, and never checks anything itself. A check
 /// that is done rings the bell of [Desk.box].
 ///
-/// The module is raw because files, checks, shells and letters are reached by their addresses.
 module OpenTexts
 import Arenas
 import BuildCaches

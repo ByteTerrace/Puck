@@ -3,8 +3,7 @@
 /// own.
 ///
 /// A thread of its own reads the messages and puts them into a [Letters.Box], and the thread that answers them never
-/// checks: [OpenTexts] does that on another one, so whatever comes during a check is answered at once. The module is
-/// raw because the threads share the box by its address.
+/// checks: [OpenTexts] does that on another one, so whatever comes during a check is answered at once.
 module Language
 import Checkouts
 import CommandLine

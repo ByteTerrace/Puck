@@ -8,17 +8,19 @@ import Paths
 import Services
 import Spaces
 
-unsafe { foreign sysv "page" {
-  fn word_at(nth: u64, to: ptr, room: u64) -> i64
-  fn variable_at(name: ptr, count: u64, to: ptr, room: u64) -> i64
-  fn now_of_page() -> u64 as "now"
-  fn seconds_of_page() -> u64 as "seconds"
-  fn chance(to: ptr, count: u64)
-  // Where free memory begins. This module gives out all of it, also what `Os` of `src/host/web` is asked for.
-  fn heap_of_system() -> u64
-  fn grow_to(end: u64) -> u32
-  fn wait(at: ptr, expected: u32, time: u64) -> u32
-} }
+unsafe {
+  foreign sysv "page" {
+    fn word_at(nth: u64, to: ptr, room: u64) -> i64
+    fn variable_at(name: ptr, count: u64, to: ptr, room: u64) -> i64
+    fn now_of_page() -> u64 as "now"
+    fn seconds_of_page() -> u64 as "seconds"
+    fn chance(to: ptr, count: u64)
+    // Where free memory begins. This module gives out all of it, also what `Os` of `src/host/web` is asked for.
+    fn heap_of_system() -> u64
+    fn grow_to(end: u64) -> u32
+    fn wait(at: ptr, expected: u32, time: u64) -> u32
+  }
+}
 
 const holds: Services.Startup = Services.Startup(
   rules = rules,
@@ -120,19 +122,21 @@ export unsafe fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(
 
 // The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
 // can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
-unsafe { foreign sysv {
-  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
-  }
-  fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & mem_release != 0 {
-      release(at = at)
-    } else {
-      Bytes.fill(to = at, value = 0, count = bytes)
+unsafe {
+  foreign sysv {
+    fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+      return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
     }
-    return 1
+    fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
+      if kind & mem_release != 0 {
+        release(at = at)
+      } else {
+        Bytes.fill(to = at, value = 0, count = bytes)
+      }
+      return 1
+    }
   }
-} }
+}
 
 export unsafe fn open_memory(start: ptr, to: &Pages.System) {
   to.windows(virtual_alloc = address(allocate), virtual_free = address(free))

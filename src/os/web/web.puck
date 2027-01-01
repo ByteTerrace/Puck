@@ -10,19 +10,21 @@ import WebInput
 import WebSounds
 import InputRequests
 
-unsafe { foreign c {
-  fn find(name: ptr) -> ptr
-  // Says which keys the page is to take from the browser: their names and places, each with a blank behind it.
-  // [requests] is what the world wants of the player ([InputRequests.Requests.some]).
-  fn use_keys(names: ptr, count: u64, requests: u32)
-  // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
-  fn write_at(place: u32, height: u32)
-  // Has the motors of a gamepad go: the large and the small one, and those of its triggers, a byte for each.
-  fn rumble(gamepad: u32, motors: u32)
-  // Writes up to [most] things that the player did, each a [WebInput.Heard], and returns how many. After them the page
-  // adds one to [bell] and wakes it as soon as there are more.
-  fn take_events(to: ptr, most: u32, bell: ptr) -> u32
-} }
+unsafe {
+  foreign c {
+    fn find(name: ptr) -> ptr
+    // Says which keys the page is to take from the browser: their names and places, each with a blank behind it.
+    // [requests] is what the world wants of the player ([InputRequests.Requests.some]).
+    fn use_keys(names: ptr, count: u64, requests: u32)
+    // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
+    fn write_at(place: u32, height: u32)
+    // Has the motors of a gamepad go: the large and the small one, and those of its triggers, a byte for each.
+    fn rumble(gamepad: u32, motors: u32)
+    // Writes up to [most] things that the player did, each a [WebInput.Heard], and returns how many. After them the page
+    // adds one to [bell] and wakes it as soon as there are more.
+    fn take_events(to: ptr, most: u32, bell: ptr) -> u32
+  }
+}
 
 // The most that is taken of what the player did at once.
 const most_heard: u32 = 32

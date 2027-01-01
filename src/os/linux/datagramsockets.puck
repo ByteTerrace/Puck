@@ -3,14 +3,16 @@ module LinuxDatagramSockets implements DatagramSockets
 import Datagrams
 import Udp
 
-unsafe { foreign sysv {
-  fn libc_close(fd: i32) -> i32
-  fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
-  fn libc_bind(s: i32, place: ptr, length: u32) -> i32
-  fn libc_sendto(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: u32) -> i64
-  fn libc_recvfrom(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: ptr) -> i64
-  fn libc_errno() -> ptr
-} }
+unsafe {
+  foreign sysv {
+    fn libc_close(fd: i32) -> i32
+    fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
+    fn libc_bind(s: i32, place: ptr, length: u32) -> i32
+    fn libc_sendto(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: u32) -> i64
+    fn libc_recvfrom(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: ptr) -> i64
+    fn libc_errno() -> ptr
+  }
+}
 
 // The numbers of Linux (errno.h, socket.h, in.h).
 const eperm = 1
@@ -63,15 +65,14 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
   unsafe { s.recvfrom = libc(host, "recvfrom") }
   unsafe { s.close = libc(host, "close") }
   unsafe { s.errno = libc(host, "__errno_location") }
-  if unsafe { make == null or bind == null or s.sendto == null or s.recvfrom == null or s.close == null or s.errno == null } {
+  if unsafe {
+    make == null or bind == null or s.sendto == null or s.recvfrom == null or s.close == null or s.errno == null
+  } {
     return u32(Udp.Failure.unavailable)
   }
-  let fd = unsafe { libc_socket(
-    at = make,
-    family = af_inet,
-    kind = sock_dgram | sock_nonblock | sock_cloexec,
-    protocol = ipproto_udp,
-  ) }
+  let fd = unsafe {
+    libc_socket(at = make, family = af_inet, kind = sock_dgram | sock_nonblock | sock_cloexec, protocol = ipproto_udp)
+  }
   if fd < 0 { return u32(Udp.Failure.unavailable) }
   let place = stack(Udp.local(port, loopback))
   if unsafe { libc_bind(at = bind, s = fd, place = address(place), length = address_bytes) != 0 } {

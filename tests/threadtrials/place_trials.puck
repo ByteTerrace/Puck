@@ -1,6 +1,5 @@
 /// Multi-threaded trials of [Places]: freeing and reusing the last place of a full table, watching a leaving place, and
-/// racing a new start against an edit. Runs the same functions that `Scheduler` calls. The module is `raw` because
-/// threads share the sets and handoff words.
+/// racing a new start against an edit. Runs the same functions that `Scheduler` calls.
 module PlaceTrials
 import AtomicBitSets
 import Crews
@@ -40,13 +39,9 @@ export fn begin_return(t: &ReturnTrial, milliseconds: u32) -> bool {
   t.busy.add(last_place)
   t.called.add(last_place)
   unsafe { store_release(u32, address(t.state), leaving) }
-  return unsafe { Crews.begin(
-    crew = &t.crew,
-    size = 3,
-    shared = address(t),
-    work = address(return_work),
-    milliseconds = milliseconds,
-  ) }
+  return unsafe {
+    Crews.begin(crew = &t.crew, size = 3, shared = address(t), work = address(return_work), milliseconds = milliseconds)
+  }
 }
 
 /// Waits for [ReturnTrial] to finish and returns what was wrong, or an empty text.
@@ -97,22 +92,28 @@ fn tick_return(t: &ReturnTrial) {
       Crews.wrong(&t.crew, "the old world lost its place before the tick thread freed it")
       return
     }
-    if unsafe { t.busy.contains(last_place) or t.called.contains(last_place) or load_acquire(u32, address(t.freed)) == 0 } {
+    if unsafe {
+      t.busy.contains(last_place) or t.called.contains(last_place) or load_acquire(u32, address(t.freed)) == 0
+    } {
       Crews.wrong(&t.crew, "worker returned a place it was still using")
       return
     }
     let _ = t.finished.remove(last_place)
     unsafe { store_release(u32, address(t.state), gone) }
-    unsafe { Places.free_place(
-      state = address(t.state),
-      coming = &t.coming,
-      going = &t.going,
-      lasting = &t.lasting,
-      used = &t.used,
-      i = last_place,
-      keep = false,
-    ) }
-    if unsafe { t.used.first_absent() != last_place or t.going.contains(last_place) or load_acquire(u32, address(t.state)) != 0 } {
+    unsafe {
+      Places.free_place(
+        state = address(t.state),
+        coming = &t.coming,
+        going = &t.going,
+        lasting = &t.lasting,
+        used = &t.used,
+        i = last_place,
+        keep = false,
+      )
+    }
+    if unsafe {
+      t.used.first_absent() != last_place or t.going.contains(last_place) or load_acquire(u32, address(t.state)) != 0
+    } {
       Crews.wrong(&t.crew, "freed place was not available")
       return
     }
@@ -175,13 +176,9 @@ export struct EditTrial {
 /// Starts worker and tick threads racing [Places.claim_seat]/[Places.release_seat] against
 /// [Places.claim_edit]/[Places.clear_edit].
 export fn begin_edit(t: &EditTrial, milliseconds: u32) -> bool {
-  return unsafe { Crews.begin(
-    crew = &t.crew,
-    size = 2,
-    shared = address(t),
-    work = address(edit_work),
-    milliseconds = milliseconds,
-  ) }
+  return unsafe {
+    Crews.begin(crew = &t.crew, size = 2, shared = address(t), work = address(edit_work), milliseconds = milliseconds)
+  }
 }
 
 /// Waits for [EditTrial] to finish and returns what was wrong, or an empty text.

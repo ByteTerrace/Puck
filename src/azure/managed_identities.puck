@@ -6,7 +6,6 @@
 ///
 ///     if not ManagedIdentities.user_assigned(&j, &who, .client, "<client id>") { return false }
 ///
-/// The module is raw because a credential has the addresses of its functions.
 module ManagedIdentities
 import Admissions
 import Credentials
@@ -61,13 +60,15 @@ positional fn make(j: &Jobs.Job, to: &Credentials.Credential, kind: Selection, i
   let own: &[Setup] = room.copy(stack([Setup(kind = kind, id = room.copy(id))]))
   // This host has one identity by that name, so two credentials for it share their tokens.
   let word = match kind { system { "system" } client { "client" } object { "object" } resource { "resource" } }
-  unsafe { to = Credentials.Credential(
-    name = "managed identity",
-    gives = u64(address(give)),
-    hears = u64(address(hear)),
-    own = u64(address(own)),
-    key = room.joined([word, "|", id]),
-  ) }
+  unsafe {
+    to = Credentials.Credential(
+      name = "managed identity",
+      gives = u64(address(give)),
+      hears = u64(address(hear)),
+      own = u64(address(own)),
+      key = room.joined([word, "|", id]),
+    )
+  }
   return not room.short or j.short()
 }
 

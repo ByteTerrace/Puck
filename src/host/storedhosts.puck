@@ -1,7 +1,6 @@
 /// Where the hosts of a store lie, each in a folder under `hosts/` that is named by its digest, how one gets there from
 /// the object that has it, and whether the system lets it follow the one that runs (`spec/release.md` §4).
 ///
-/// This module is `raw` because it passes paths to OS calls.
 module StoredHosts
 import ContentStore
 import DurableFiles
@@ -18,9 +17,11 @@ export unsafe fn path_of(name: [u8; 32], out: &[u8; Os.path_room]) -> ptr {
 /// Installs the host [program] under `hosts/<name>/` at [path_of].
 export fn place(name: [u8; 32], program: [u8]) -> bool {
   let path = unsafe { path_of(name = name, out = stack([u8; Os.path_room])) }
-  return unsafe { StorePaths.make_folder("/hosts", "")
-      and StorePaths.make_folder("/hosts/", name)
-      and DurableFiles.write_file(path = path, bytes = program, runs = true) }
+  return unsafe {
+    StorePaths.make_folder("/hosts", "")
+        and StorePaths.make_folder("/hosts/", name)
+        and DurableFiles.write_file(path = path, bytes = program, runs = true)
+  }
 }
 
 /// Returns `true` if the OS allows the executable [name] in `objects/` to replace the running host. On `false`,

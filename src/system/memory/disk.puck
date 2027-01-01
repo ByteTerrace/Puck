@@ -388,7 +388,9 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
 }
 
 // The row of the open file `file` with its world and what a call to it is refused with.
-struct Row { code: u32 = 0 world: ptr = unsafe { null } node: u32 in 0..most_names = 0 at: u64 = 0 use: Services.Use = .reads }
+struct Row {
+  code: u32 = 0 world: ptr = unsafe { null } node: u32 in 0..most_names = 0 at: u64 = 0 use: Services.Use = .reads
+}
 
 fn row(file: u64) -> Row {
   let own = unsafe { view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1) }

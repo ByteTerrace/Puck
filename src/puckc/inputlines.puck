@@ -1,6 +1,6 @@
 /// The lines on standard input, read by a thread of its own and put into a [Letters.Box]: for the lines of `puckc run`
 /// and the messages of `puckc mcp`. A line that is too long is dropped as it comes, so nobody can fill the memory with
-/// one. The module is raw because two threads share the box by its address.
+/// one.
 module InputLines
 import Letters
 import Os
@@ -23,9 +23,9 @@ export positional fn begin(to: &Lines, most: u32, by: &Pages.System) -> bool {
   unsafe { to.room = Os.reserve(bytes = u64(most) + 1) }
   Letters.open(&to.box, &by)
   to.closing = Letters.draft(&to.box, .closed, 0)
-  return unsafe { to.room != null
-      and to.closing != 0
-      and Os.thread(start = address(listen), given = address(to), stack = 1 << 20) }
+  return unsafe {
+    to.room != null and to.closing != 0 and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
+  }
 }
 
 unsafe fn listen(given: ptr) -> u32 {

@@ -1,5 +1,4 @@
-/// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`). Raw module because compiled ticks take
-/// raw addresses (`spec/abi.md` §1) and callers supply index memory.
+/// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`).
 ///
 /// A plan is the same on every machine, and its code table is that of the processor here. All indexed views reference
 /// the caller's bytes of both, which must remain valid for the lifetime of the [Plan].
@@ -218,11 +217,13 @@ const asked_bytes = 68     // A new asker and its question.
 /// Declared memory pool entry in a node plan: sorted index and capacity in bytes.
 export struct Pool { number: u32 bytes: u64 }
 
-unsafe { foreign puck {
-  fn beat(self: ptr, env: ptr)
-  fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
-  fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
-} }
+unsafe {
+  foreign puck {
+    fn beat(self: ptr, env: ptr)
+    fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
+    fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
+  }
+}
 
 /// Returns the upper-bound index memory size (in bytes) required for a valid plan and code table of [length] bytes.
 /// Each list's index entries fit within four times the wire bytes of the entries they describe (each [Step] pairs with
@@ -337,7 +338,9 @@ property(number: u32 in 0..=8) {
   bytes[8] = u8(u32(Kind.node))
   bytes[12] = u8(number)
   let p = stack(Plan)
-  let why = unsafe { open(p = &p, name = "", bytes = &bytes, table = "", memory = null, processor = .x86_64, target = 1) }
+  let why = unsafe {
+    open(p = &p, name = "", bytes = &bytes, table = "", memory = null, processor = .x86_64, target = 1)
+  }
   (why == .plan_kind) == (not PlanDigests.is_platform(number = number))
 }
 
@@ -1411,7 +1414,9 @@ export fn step_of(p: &Plan, block: u32) -> u64? {
 }
 
 /// Returns whether a switch added a step whose `begin` has not run yet.
-export fn has_fresh(p: &Plan) -> bool { return any(for step in p.steps where unsafe { step.start != null and step.fresh != 0 }) }
+export fn has_fresh(p: &Plan) -> bool {
+  return any(for step in p.steps where unsafe { step.start != null and step.fresh != 0 })
+}
 
 /// Runs `begin` of every step before tick 1, and of newly added steps at tick [t] after a switch.
 export fn start(p: &Plan, t: u64) {
@@ -1449,15 +1454,13 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   let self = state[block.offset..] else { return }
   // A script also says whether it goes on. WebAssembly stops a call that asks for another result than the function gives.
   if one.later {
-    let _ = unsafe { still(
-      at = one.call,
-      self = address(self),
-      question = address(scratch),
-      answer = address(place),
-      asker = asker,
-    ) }
+    let _ = unsafe {
+      still(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
+    }
   } else {
-    unsafe { decide(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker) }
+    unsafe {
+      decide(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
+    }
   }
   let seat = &p.seats[one.seat] else { return }
   if brings == 0 { return }
@@ -1470,7 +1473,9 @@ export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
     unsafe { TickEnvs.TickEnv(steps[i].env).tick = t }
-    if unsafe { steps[i].call != null } { unsafe { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) } }
+    if unsafe { steps[i].call != null } {
+      unsafe { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
+    }
   }
 }
 

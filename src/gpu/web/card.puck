@@ -13,22 +13,24 @@ import Refusals
 import Texts
 
 // Functions of the page, whose addresses [open] asks for.
-unsafe { foreign c {
-  fn find(name: ptr) -> ptr
-  // Whether the page has a card to draw with, or 2 where it wants no picture.
-  fn begin_card() -> u32
-  // Begins the program [which], and forgets the one that was there.
-  fn begin_program(which: u32, shown: u64, work: u64)
-  // Has the page make its next pipeline of one or two shaders in WGSL.
-  fn add_pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32)
-  // Waits until all of them are there, or returns 0 if the card refuses one.
-  fn are_made(which: u32) -> u32
-  // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
-  fn wait_for_display(to: ptr) -> u32
-  fn draw_frame(frame: ptr)
-  // Ends that wait.
-  fn release()
-} }
+unsafe {
+  foreign c {
+    fn find(name: ptr) -> ptr
+    // Whether the page has a card to draw with, or 2 where it wants no picture.
+    fn begin_card() -> u32
+    // Begins the program [which], and forgets the one that was there.
+    fn begin_program(which: u32, shown: u64, work: u64)
+    // Has the page make its next pipeline of one or two shaders in WGSL.
+    fn add_pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32)
+    // Waits until all of them are there, or returns 0 if the card refuses one.
+    fn are_made(which: u32) -> u32
+    // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
+    fn wait_for_display(to: ptr) -> u32
+    fn draw_frame(frame: ptr)
+    // Ends that wait.
+    fn release()
+  }
+}
 struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr release: ptr }
 
 // A program that the page has.
