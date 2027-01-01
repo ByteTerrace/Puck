@@ -630,6 +630,25 @@ unsafe fn digest_pop(given: ptr, last: u64) -> u64 {
 
 positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Source) {
   if not wanted(&h, "list_") { return }
+  // A list of one value, whose only push has to get room first.
+  let few = stack([u64; 1])
+  few[0] = 500
+  let lone = stack(Appended)
+  lone.values = few
+  lone.source = source
+  offer(
+    &h,
+    &stack(Row(
+      name = "list_first",
+      size = "8B",
+      operations = 1,
+      context = address(lone),
+      run = address(run_append),
+      restore = null,
+      digest = address(digest_append),
+    )),
+  )
+  Growable.free(of = &lone.list, from = &lone.source)
   for s in 0..3 {
     let before = scratch.mark()
     let n = sizes[s] / size(u64)

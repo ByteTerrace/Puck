@@ -542,6 +542,21 @@ template <class Key> static void sort_rows(const char* const names[3], int kind,
 
 static void list_rows() {
     if (!wanted("list_")) return;
+    {
+        // A list of one value, whose only push has to get room first.
+        std::vector<u64> values(1, 500);
+        std::vector<u64> list;
+        escape(&values);
+        escape(&list);
+        offer(
+            "list_first", "8B", 1,
+            [&] {
+                std::vector<u64>().swap(list);
+                for (u64 x : values) list.push_back(x);
+                return u64(list.size());
+            },
+            [&](u64 last) { return folded_all(folded(digest_start, last), list); });
+    }
     for (int s = 0; s < 3; ++s) {
         const u64 n = sizes[s] / sizeof(u64);
         std::vector<u64> values(n);

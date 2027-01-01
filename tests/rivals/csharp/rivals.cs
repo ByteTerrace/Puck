@@ -431,6 +431,15 @@ internal static class Rivals
     private static void ListRows()
     {
         if (!Wanted("list_")) return;
+        // A list of one value, whose only push has to get room first.
+        var few = new ulong[] { 500 };
+        var first = new List<ulong>();
+        Offer("list_first", "8B", 1, () =>
+        {
+            first = new List<ulong>();
+            foreach (var x in few) first.Add(x);
+            return (ulong)first.Count;
+        }, last => FoldedAll(Folded(DigestStart, last), first));
         for (var s = 0; s < 3; s++)
         {
             var n = Sizes[s] / 8;
