@@ -46,5 +46,5 @@ puckc check src/editor
 ```
 
 `puckc page` needs the two modules under [`src/host/web/editor`](../host/web/editor) and its style sheet, which the
-second command writes to `out/editor/made` and `out/editor`. Copy them after a change. The
+second command writes to `out/editor/made` and `out/editor`. Copy them after a change, and format them. The
 [visit](../../tests/pagevisits/README.md) tries the editor in Chrome.

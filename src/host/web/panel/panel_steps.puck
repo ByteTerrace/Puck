@@ -11,7 +11,16 @@ foreign sysv "ui" {
   fn event_flag(name: ptr, size: u64, flag: u32)
 }
 
-const saying_names: [[u8]; Panel.Saying] = [plays = "plays", shows = "shows", command = "command", fix = "fix", data = "data", fresh = "fresh", words = "words", answer = "answer"]
+const saying_names: [[u8]; Panel.Saying] = [
+  plays = "plays",
+  shows = "shows",
+  command = "command",
+  fix = "fix",
+  data = "data",
+  fresh = "fresh",
+  words = "words",
+  answer = "answer",
+]
 
 positional fn send_text(name: [u8], text: [u8]) {
   event_text(name = address(name), size = length(name), text = address(text), count = length(text))
@@ -21,7 +30,31 @@ positional fn send_flag(name: [u8], flag: bool) {
   event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0)
 }
 
-const class_names: [[u8]; Panel.Class] = [page = "page", alone = "alone", shown = "shown", side = "side", bar = "bar", control = "control", frames = "frames", source = "source", foot = "foot", over = "over", log = "log", own = "own", wrong = "wrong", command = "command", question = "question", form = "form", row = "row", name = "name", half = "half", whole = "whole", picker = "picker", shown_small = "shown-small", side_wide = "side-wide"]
+const class_names: [[u8]; Panel.Class] = [
+  page = "page",
+  alone = "alone",
+  shown = "shown",
+  side = "side",
+  bar = "bar",
+  control = "control",
+  frames = "frames",
+  source = "source",
+  foot = "foot",
+  over = "over",
+  log = "log",
+  own = "own",
+  wrong = "wrong",
+  command = "command",
+  question = "question",
+  form = "form",
+  row = "row",
+  name = "name",
+  half = "half",
+  whole = "whole",
+  picker = "picker",
+  shown_small = "shown-small",
+  side_wide = "side-wide",
+]
 
 export struct Live { page: LivePages.Page(Panel.Class, Panel.Event, 2200, 425984) model: Panel.Model }
 
@@ -61,7 +94,11 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "line" {
       is_known = true
-      Panel.hear_line(model = &live.model, kind = clamp(Texts.parse_u64(text = LivePages.piece(handed, 1) else "") else 0), text = LivePages.piece(handed, 2) else "")
+      Panel.hear_line(
+        model = &live.model,
+        kind = clamp(Texts.parse_u64(text = LivePages.piece(handed, 1) else "") else 0),
+        text = LivePages.piece(handed, 2) else "",
+      )
     }
     if name == "alone" {
       is_known = true
@@ -69,11 +106,20 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "ask" {
       is_known = true
-      Panel.hear_ask(model = &live.model, text = LivePages.piece(handed, 1) else "", yes = LivePages.piece(handed, 2) else "", no = LivePages.piece(handed, 3) else "")
+      Panel.hear_ask(
+        model = &live.model,
+        text = LivePages.piece(handed, 1) else "",
+        yes = LivePages.piece(handed, 2) else "",
+        no = LivePages.piece(handed, 3) else "",
+      )
     }
     if name == "field" {
       is_known = true
-      Panel.hear_field(model = &live.model, name = LivePages.piece(handed, 1) else "", words = LivePages.piece(handed, 2) else "")
+      Panel.hear_field(
+        model = &live.model,
+        name = LivePages.piece(handed, 1) else "",
+        words = LivePages.piece(handed, 2) else "",
+      )
     }
     if not is_known { return 0 }
   }
@@ -98,7 +144,6 @@ export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
   if length(steps) > 0 { apply(steps = address(steps), count = length(steps)) }
 }
 
-
 positional fn does(live: &Live, event: Panel.Event, value: [u8]) {
   Panel.update(model = &live.model, event = event, value = value)
   Panel.says(event = event, model = live.model, say = (one) {
@@ -107,9 +152,7 @@ positional fn does(live: &Live, event: Panel.Event, value: [u8]) {
     send_text("file", one.file)
     send_text("text", one.text)
     send_flag("is_yes", one.is_yes)
-
   })
 }
-
 
 positional fn name(w: &Texts.Writer, class: Panel.Class) { w.write(class_names[class]) }

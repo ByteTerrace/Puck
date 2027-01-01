@@ -17,7 +17,15 @@ foreign sysv "ui" {
   fn load(address: ptr, count: u64, number: u32)
 }
 
-const saying_names: [[u8]; Editor.Saying] = [starts = "starts", server = "server", edited = "edited", saved = "saved", wants = "wants", shows = "shows", sets = "sets"]
+const saying_names: [[u8]; Editor.Saying] = [
+  starts = "starts",
+  server = "server",
+  edited = "edited",
+  saved = "saved",
+  wants = "wants",
+  shows = "shows",
+  sets = "sets",
+]
 
 positional fn send_text(name: [u8], text: [u8]) {
   event_text(name = address(name), size = length(name), text = address(text), count = length(text))
@@ -27,7 +35,68 @@ positional fn send_flag(name: [u8], flag: bool) {
   event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0)
 }
 
-const class_names: [[u8]; Editor.Class] = [frame = "frame", bar = "bar", scroller = "scroller", sheet = "sheet", area = "area", row = "row", now = "now", gutter = "gutter", count = "count", run = "run", fold = "fold", popup = "popup", offers = "offers", offer = "offer", offer_detail = "offer-detail", says = "says", card = "card", card_code = "card-code", card_text = "card-text", foot = "foot", touch = "touch", button = "button", input = "input", news = "news", dialog = "dialog", form = "form", rows = "rows", note = "note", wrong_button = "wrong-button", passed = "passed", failed = "failed", current = "current", empty = "empty", dots = "dots", title = "title", chord = "chord", comment = "comment", doc = "doc", text = "text", escape = "escape", number = "number", keyword = "keyword", flow = "flow", builtin = "builtin", scope = "scope", type = "type", call = "call", parameter = "parameter", property = "property", member = "member", link = "link", ghost = "ghost", wrong = "wrong", warning = "warning", remark = "remark", same = "same", pair = "pair", stop = "stop", found = "found", found_now = "found-now"]
+const class_names: [[u8]; Editor.Class] = [
+  frame = "frame",
+  bar = "bar",
+  scroller = "scroller",
+  sheet = "sheet",
+  area = "area",
+  row = "row",
+  now = "now",
+  gutter = "gutter",
+  count = "count",
+  run = "run",
+  fold = "fold",
+  popup = "popup",
+  offers = "offers",
+  offer = "offer",
+  offer_detail = "offer-detail",
+  says = "says",
+  card = "card",
+  card_code = "card-code",
+  card_text = "card-text",
+  foot = "foot",
+  touch = "touch",
+  button = "button",
+  input = "input",
+  news = "news",
+  dialog = "dialog",
+  form = "form",
+  rows = "rows",
+  note = "note",
+  wrong_button = "wrong-button",
+  passed = "passed",
+  failed = "failed",
+  current = "current",
+  empty = "empty",
+  dots = "dots",
+  title = "title",
+  chord = "chord",
+  comment = "comment",
+  doc = "doc",
+  text = "text",
+  escape = "escape",
+  number = "number",
+  keyword = "keyword",
+  flow = "flow",
+  builtin = "builtin",
+  scope = "scope",
+  type = "type",
+  call = "call",
+  parameter = "parameter",
+  property = "property",
+  member = "member",
+  link = "link",
+  ghost = "ghost",
+  wrong = "wrong",
+  warning = "warning",
+  remark = "remark",
+  same = "same",
+  pair = "pair",
+  stop = "stop",
+  found = "found",
+  found_now = "found-now",
+]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }
 
@@ -44,11 +113,23 @@ export positional fn step(live: &Live) -> u32 {
     var is_known = false
     if name == "show" {
       is_known = true
-      Editor.hear_show(model = &live.model, file = LivePages.piece(handed, 1) else "", text = LivePages.piece(handed, 2) else "", fixed = (LivePages.piece(handed, 3) else "") == "true", do = &do)
+      Editor.hear_show(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        text = LivePages.piece(handed, 2) else "",
+        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        do = &do,
+      )
     }
     if name == "file" {
       is_known = true
-      Editor.hear_file(model = &live.model, file = LivePages.piece(handed, 1) else "", text = LivePages.piece(handed, 2) else "", fixed = (LivePages.piece(handed, 3) else "") == "true", do = &do)
+      Editor.hear_file(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        text = LivePages.piece(handed, 2) else "",
+        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        do = &do,
+      )
     }
     if name == "missing" {
       is_known = true
@@ -80,7 +161,13 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "go" {
       is_known = true
-      Editor.hear_go(model = &live.model, file = LivePages.piece(handed, 1) else "", line = clamp(Texts.parse_u64(text = LivePages.piece(handed, 2) else "") else 0), column = clamp(Texts.parse_u64(text = LivePages.piece(handed, 3) else "") else 0), do = &do)
+      Editor.hear_go(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        line = clamp(Texts.parse_u64(text = LivePages.piece(handed, 2) else "") else 0),
+        column = clamp(Texts.parse_u64(text = LivePages.piece(handed, 3) else "") else 0),
+        do = &do,
+      )
     }
     if name == "focus" {
       is_known = true
@@ -112,7 +199,6 @@ export positional fn happen(live: &Live, event: Editor.Event, value: [u8]) {
   ask(&live, &do)
 }
 
-
 positional fn does(live: &Live, event: Editor.Event, value: [u8], do: &Requests.Wants(Editor.Event)) {
   Editor.update(model = &live.model, event = event, value = value, do = &do)
   Editor.says(event = event, model = live.model, say = (one) {
@@ -120,7 +206,6 @@ positional fn does(live: &Live, event: Editor.Event, value: [u8], do: &Requests.
     begin_event(name = address(what), size = length(what))
     send_text("file", one.file)
     send_text("text", one.text)
-
   })
 }
 
@@ -129,9 +214,13 @@ positional fn ask(live: &Live, do: &Requests.Wants(Editor.Event)) {
   for n in 0..do.count {
     let number = live.page.open.take(&do, n) else { is_short = true break }
     let from = do.address_of(n)
-    if from == "" { after(milliseconds = do.all[n].milliseconds, number = number) }
+    if from == "" {
+      after(milliseconds = do.all[n].milliseconds, number = number)
+    }
     // An unsafe address is passed on as an empty one, which the page fails to load.
-    else { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
+    else {
+      load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
+    }
   }
   if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
 }

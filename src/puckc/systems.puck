@@ -257,10 +257,10 @@ const wholes: [Whole; Program] = [
     "voice-trials",
     "tests/voicetrials tests/soundtrials/* tests/soundtrials/win src/voice/app/keeps.puck src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
   ),
-  // The panel of the page, the interfaces that show how one is written, and the form of the upload.
+  // The panel and the editor of the page, the interfaces that show how one is written, and the form of the upload.
   interfaces = (
     "interfaces",
-    "src/host/web/panel examples/guide/interface examples/guide/page/upload_form.puck src/std"
+    "src/host/web/panel src/host/web/editor src/editor examples/guide/interface examples/guide/page/upload_form.puck src/std"
   ),
   system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
   host_uefi = ("host-uefi", "src/std"),
