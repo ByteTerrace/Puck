@@ -382,7 +382,7 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     if not found.writes {
       // There is no `&` of what another module has.
       if is_of_input(&c, found.value) { return no_struct(&c, node) }
-      Naming.cannot_borrow(&c.s, x, node)
+      Naming.cannot_borrow(&c, found, x, node)
       return c.broken()
     }
     var own = found

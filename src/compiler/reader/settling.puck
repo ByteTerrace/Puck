@@ -410,6 +410,18 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
       )
       return c.broken()
     }
+    // An array has no member to read, and `&` of a row of a constant is refused: its view is what always works.
+    if is.form == .array {
+      let place = c.s.tree.text_of(node)
+      c.s.tell(
+        .T011,
+        node,
+        "A value of type `{a}` cannot be copied\nhelp: Read an element, or take a view of them all, as in `{b}[0..]`.\nplaceholder: {b}[0..]",
+        Typing.told(&c.s, found.type),
+        place,
+      )
+      return c.broken()
+    }
     c.s.tell(
       .T011,
       node,
