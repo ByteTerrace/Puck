@@ -1,0 +1,6 @@
+module Reader
+state { inks: [u32; 16] }
+fn read(n: u32) -> u32 {
+  // says N009 "Pass a block" "m: fn(at: u32) -> u32" "m(at = n)" "latest(inks[min(at, 15)])"
+  return latest(inks[min(n, 15)])
+}

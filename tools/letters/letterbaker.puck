@@ -4,7 +4,7 @@
 /// alone, so an outline stays smooth at every size, and a corner gets as round as a texel is wide. It has the letters
 /// of Western Europe and the signs that an interface needs. Kerning and ligatures are left out, so a page that has to
 /// look the same switches both off.
-raw module LetterBaker takes Arenas, Bytes, Console, Disk, Environment, LetterBaker, Memory, Pages, Program, Services, Startup, Streams, Threads
+module LetterBaker takes Arenas, Bytes, Console, Disk, Environment, LetterBaker, Memory, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import Environment
 import FileSystem
@@ -37,7 +37,7 @@ struct Work {
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return p.end(1) }
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count < 3 {
     Console.write_error("letters <font.ttf> <to.puck> <Module> [texels] [band]\n")
@@ -115,7 +115,7 @@ entry(start: ptr) -> u32 {
     for k in 0..4 { word = word | (u32(ink.get(i * 4 + k) else 0) << (8 * k)) }
     list(&to, i, word)
   }
-  to.write("\n]\n\n/// The word of [FontInks.distance] for the texel [n].\nexport positional fn texel(n: u32) -> u32 {\n  return (((ink[n >> 2] else 0) >> ((n & 3) * 8)) & 255) * 0x1010101\n}\n")
+  to.write("\n]\n")
   let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }
   if not FileSystem.write(given[1].text else "", code, .stored, FileSystem.How(), &why) {
     return failed(&p, &why)

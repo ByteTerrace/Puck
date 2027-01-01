@@ -6,8 +6,7 @@
 /// thumbprint the cluster hands to its programs. For that [open] takes a pin in place of the authorities, and refuses
 /// every other certificate.
 ///
-/// The module is raw because these libraries take and give addresses.
-raw module Tls
+module Tls
 import Bytes
 import Os
 import Sha1
@@ -43,49 +42,51 @@ export struct Tls {
   front: u32 = 0           // Bytes of a record around what is in it.
   back: u32 = 0
   most: u32 = 0
-  came: ptr = null         // What has come, [room_bytes] long, and what goes out behind it.
+  came: ptr = unsafe { null }         // What has come, [room_bytes] long, and what goes out behind it.
   filled: u64 in 0..=room_bytes = 0
   plain: u64 in 0..=room_bytes = 0      // Where what was opened stands in [came], how much, and how much came behind it.
   count: u64 in 0..=room_bytes = 0
   extra: u64 in 0..=room_bytes = 0
   is_over: bool = false
-  library: ptr = null      // Linux: SSL_CTX and SSL.
-  link: ptr = null
+  library: ptr = unsafe { null }      // Linux: SSL_CTX and SSL.
+  link: ptr = unsafe { null }
 }
 
 // ---- Windows
 
-foreign c {
-  fn acquire(
-    principal: ptr,
-    package: ptr,
-    use: u32,
-    logon: ptr,
-    data: ptr,
-    key: ptr,
-    argument: ptr,
-    to: ptr,
-    expiry: ptr,
-  ) -> u32
-  fn step(
-    credentials: ptr,
-    context: ptr,
-    target: ptr,
-    asks: u32,
-    first_zero: u32,
-    form: u32,
-    input: ptr,
-    second_zero: u32,
-    new_context: ptr,
-    output: ptr,
-    gives: ptr,
-    expiry: ptr,
-  ) -> u32
-  fn ask(context: ptr, what: u32, to: ptr) -> u32
-  fn seal(context: ptr, quality: u32, message: ptr, sequence: u32) -> u32
-  fn unseal(context: ptr, message: ptr, sequence: u32, quality: ptr) -> u32
-  fn drop(handle: ptr) -> u32
-  fn free_certificate(certificate: ptr) -> i32
+unsafe {
+  foreign c {
+    fn acquire(
+      principal: ptr,
+      package: ptr,
+      use: u32,
+      logon: ptr,
+      data: ptr,
+      key: ptr,
+      argument: ptr,
+      to: ptr,
+      expiry: ptr,
+    ) -> u32
+    fn step(
+      credentials: ptr,
+      context: ptr,
+      target: ptr,
+      asks: u32,
+      first_zero: u32,
+      form: u32,
+      input: ptr,
+      second_zero: u32,
+      new_context: ptr,
+      output: ptr,
+      gives: ptr,
+      expiry: ptr,
+    ) -> u32
+    fn ask(context: ptr, what: u32, to: ptr) -> u32
+    fn seal(context: ptr, quality: u32, message: ptr, sequence: u32) -> u32
+    fn unseal(context: ptr, message: ptr, sequence: u32, quality: ptr) -> u32
+    fn drop(handle: ptr) -> u32
+    fn free_certificate(certificate: ptr) -> i32
+  }
 }
 
 struct Buffer { count: u32 kind: u32 at: ptr }
@@ -125,14 +126,14 @@ const around_most = 1024
 // The most times that a handshake is taken a step further.
 const rounds_most = 64
 
-fn security(name: ptr) -> ptr { return Os.symbol(library = "secur32.dll", name = name) }
+unsafe fn security(name: ptr) -> ptr { return Os.symbol(library = "secur32.dll", name = name) }
 
 // SEQUENCE_DETECT, REPLAY_DETECT, CONFIDENTIALITY, ALLOCATE_MEMORY, STREAM and USE_SUPPLIED_CREDS.
 const asks: u32 = 0x8 | 0x4 | 0x10 | 0x100 | 0x8000 | 0x80
 // Units of the longest text that [wide] writes, with its NUL.
 const wide_units = 256
 
-positional fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
+positional unsafe fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
   for i in 0..wide_units - 1 { to[i] = text[i] else 0 }
   to[wide_units - 1] = 0
   return address(to)
@@ -142,11 +143,9 @@ positional fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
 positional fn more(t: &Tls, until: Timers.Reading) -> bool {
   let filled = t.filled
   if filled >= room_bytes { return false }
-  let got = Sockets.receive(
-    s = t.socket,
-    to = &view_from_pointer(&[u8], t.came + filled, room_bytes - filled),
-    until = until,
-  ) else { return false }
+  let got = unsafe {
+    Sockets.receive(s = t.socket, to = &view_from_pointer(&[u8], t.came + filled, room_bytes - filled), until = until)
+  } else { return false }
   t.filled = min(sat(filled + got), room_bytes)
   return got > 0
 }
@@ -154,48 +153,52 @@ positional fn more(t: &Tls, until: Timers.Reading) -> bool {
 // Leaves the last [count] bytes of what has come at the front of the room.
 positional fn leave(t: &Tls, count: u64) {
   let some = min(count, t.filled)
-  let all = &view_from_pointer(&[u8], t.came, t.filled)
+  let all = unsafe { &view_from_pointer(&[u8], t.came, t.filled) }
   Views.copy_within(items = &all, to = 0, from = sat(t.filled - some), count = some) else { return }
   t.filled = some
 }
 
 // Goes through a handshake, or answers a message that comes behind one.
 positional fn shake(t: &Tls, host: [u8], until: Timers.Reading) -> u32 {
-  let steps = security(name = "InitializeSecurityContextW")
-  let frees = security(name = "FreeContextBuffer")
-  if steps == null or frees == null { return no_package }
-  let name = wide(host, stack([u16; wide_units]))
+  let steps = unsafe { security(name = "InitializeSecurityContextW") }
+  let frees = unsafe { security(name = "FreeContextBuffer") }
+  if unsafe { steps == null or frees == null } { return no_package }
+  let name = unsafe { wide(host, stack([u16; wide_units])) }
   for _ in 0..rounds_most {
     let input = stack([Buffer; 2])
-    input[0] = Buffer(count = u32(t.filled), kind = token, at = t.came)
-    let own_input = stack(Buffers(version = 0, count = 2, all = address(input)))
+    unsafe { input[0] = Buffer(count = u32(t.filled), kind = token, at = t.came) }
+    let own_input = unsafe { stack(Buffers(version = 0, count = 2, all = address(input))) }
     let output = stack([Buffer; 1])
-    output[0] = Buffer(count = 0, kind = token, at = null)
-    let own_output = stack(Buffers(version = 0, count = 1, all = address(output)))
-    let status = step(
-      at = steps,
-      credentials = address(t.credentials),
-      context = if t.has_context then address(t.context) else null,
-      target = name,
-      asks = asks,
-      first_zero = 0,
-      form = 0,
-      input = if t.has_context then address(own_input) else null,
-      second_zero = 0,
-      new_context = address(t.context),
-      output = address(own_output),
-      gives = stack(8),
-      expiry = stack(8),
-    )
+    unsafe { output[0] = Buffer(count = 0, kind = token, at = null) }
+    let own_output = unsafe { stack(Buffers(version = 0, count = 1, all = address(output))) }
+    let status = unsafe {
+      step(
+        at = steps,
+        credentials = address(t.credentials),
+        context = if t.has_context then address(t.context) else null,
+        target = name,
+        asks = asks,
+        first_zero = 0,
+        form = 0,
+        input = if t.has_context then address(own_input) else null,
+        second_zero = 0,
+        new_context = address(t.context),
+        output = address(own_output),
+        gives = stack(8),
+        expiry = stack(8),
+      )
+    }
     let is_good = status == 0 or status == goes_on or status == wants_certificate
     if is_good { t.has_context = true }
     var is_sent = true
     let out = output[0]
-    if out.at != null {
+    if unsafe { out.at != null } {
       if out.count > 0 {
-        is_sent = Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out.at, out.count), until = until)
+        unsafe {
+          is_sent = Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out.at, out.count), until = until)
+        }
       }
-      let _ = drop(at = frees, handle = out.at)
+      let _ = unsafe { drop(at = frees, handle = out.at) }
     }
     if status == incomplete {
       if not more(&t, until) { return incomplete }
@@ -229,9 +232,9 @@ struct Wants {
 }
 
 positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
-  let acquires = security(name = "AcquireCredentialsHandleW")
-  let asks_context = security(name = "QueryContextAttributesW")
-  if acquires == null or asks_context == null { return .missing }
+  let acquires = unsafe { security(name = "AcquireCredentialsHandleW") }
+  let asks_context = unsafe { security(name = "QueryContextAttributesW") }
+  if unsafe { acquires == null or asks_context == null } { return .missing }
   let parameters = stack(Parameters)
   parameters.without = old_protocols
   let wants = stack(Wants)
@@ -240,19 +243,21 @@ positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading
   // SCH_CRED_MANUAL_CRED_VALIDATION: then the thumbprint is what counts.
   wants.flags = no_default_credentials | strong_crypto | (if length(pin) == 0 then automatic_check else manual_check)
   wants.parameter_count = 1
-  wants.parameters = address(parameters)
-  if acquire(
-    at = acquires,
-    principal = null,
-    package = wide("Microsoft Unified Security Protocol Provider", stack([u16; wide_units])),
-    use = 2,
-    logon = null,
-    data = address(wants),
-    key = null,
-    argument = null,
-    to = address(t.credentials),
-    expiry = stack(8),
-  ) != 0 {
+  unsafe { wants.parameters = address(parameters) }
+  if unsafe {
+    acquire(
+      at = acquires,
+      principal = null,
+      package = wide("Microsoft Unified Security Protocol Provider", stack([u16; wide_units])),
+      use = 2,
+      logon = null,
+      data = address(wants),
+      key = null,
+      argument = null,
+      to = address(t.credentials),
+      expiry = stack(8),
+    ) != 0
+  } {
     return .missing
   }
   let status = shake(&t, host, until)
@@ -265,9 +270,9 @@ positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading
       else { .broken }
     }
   }
-  if length(pin) != 0 and not has_pin_windows(&t, asks_context, pin) { return .other_pin }
+  if unsafe { length(pin) != 0 and not has_pin_windows(&t, asks_context, pin) } { return .other_pin }
   let sizes = stack([u32; 5])
-  if ask(at = asks_context, context = address(t.context), what = stream_sizes, to = address(sizes)) != 0 {
+  if unsafe { ask(at = asks_context, context = address(t.context), what = stream_sizes, to = address(sizes)) != 0 } {
     return .broken
   }
   t.front = sizes[0]
@@ -276,7 +281,7 @@ positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading
   return if sizes[0] > around_most or sizes[1] > around_most or sizes[2] == 0 then .broken else .fine
 }
 
-positional fn has_pin_windows(t: &Tls, asks_context: ptr, pin: [u8]) -> bool {
+positional unsafe fn has_pin_windows(t: &Tls, asks_context: ptr, pin: [u8]) -> bool {
   let frees = Os.symbol(library = "crypt32.dll", name = "CertFreeCertificateContext")
   let found = stack(8)
   if frees == null or ask(at = asks_context, context = address(t.context), what = remote_certificate, to = found) != 0 {
@@ -293,38 +298,42 @@ positional fn has_pin_windows(t: &Tls, asks_context: ptr, pin: [u8]) -> bool {
 }
 
 positional fn send_windows(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
-  let seals = security(name = "EncryptMessage")
-  if seals == null { return false }
-  let out = t.came + room_bytes
+  let seals = unsafe { security(name = "EncryptMessage") }
+  if unsafe { seals == null } { return false }
+  let out = unsafe { t.came + room_bytes }
   var rest = bytes
   while length(rest) > 0 bound greatest(u32) {
     let some = u32(min(length(rest), min(t.most, record_most)))
     let front = min(t.front, around_most)
     let back = min(t.back, around_most)
     if some == 0 { return false }
-    Bytes.copy(to = out + front, from = address(rest), count = some)
+    unsafe { Bytes.copy(to = out + front, from = address(rest), count = some) }
     let parts = stack([Buffer; 4])
-    parts[0] = Buffer(count = front, kind = header, at = out)
-    parts[1] = Buffer(count = some, kind = data, at = out + front)
-    parts[2] = Buffer(count = back, kind = trailer, at = out + front + some)
-    let all = stack(Buffers(version = 0, count = 4, all = address(parts)))
-    if seal(at = seals, context = address(t.context), quality = 0, message = address(all), sequence = 0) != 0 {
+    unsafe { parts[0] = Buffer(count = front, kind = header, at = out) }
+    unsafe { parts[1] = Buffer(count = some, kind = data, at = out + front) }
+    unsafe { parts[2] = Buffer(count = back, kind = trailer, at = out + front + some) }
+    let all = unsafe { stack(Buffers(version = 0, count = 4, all = address(parts))) }
+    if unsafe {
+      seal(at = seals, context = address(t.context), quality = 0, message = address(all), sequence = 0) != 0
+    } {
       return false
     }
     let count = min(u64(parts[0].count) + parts[1].count + parts[2].count, room_bytes)
-    if not Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out, count), until = until) { return false }
+    if unsafe { not Sockets.send(s = t.socket, bytes = view_from_pointer([u8], out, count), until = until) } {
+      return false
+    }
     rest = rest[some..]
   }
   return true
 }
 
 positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64? {
-  let opens = security(name = "DecryptMessage")
-  if opens == null { return none }
+  let opens = unsafe { security(name = "DecryptMessage") }
+  if unsafe { opens == null } { return none }
   while true unbounded {
     if t.count > 0 {
       let some = min(t.count, length(to))
-      Bytes.copy(to = address(to), from = t.came + t.plain, count = some)
+      unsafe { Bytes.copy(to = address(to), from = t.came + t.plain, count = some) }
       t.plain = min(t.plain + some, room_bytes)
       sat(t.count -= some)
       if t.count == 0 { leave(&t, t.extra) }
@@ -333,9 +342,11 @@ positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64?
     if t.is_over { return 0 }
     if t.filled == 0 and not more(&t, until) { return none }
     let parts = stack([Buffer; 4])
-    parts[0] = Buffer(count = u32(t.filled), kind = data, at = t.came)
-    let all = stack(Buffers(version = 0, count = 4, all = address(parts)))
-    let status = unseal(at = opens, context = address(t.context), message = address(all), sequence = 0, quality = null)
+    unsafe { parts[0] = Buffer(count = u32(t.filled), kind = data, at = t.came) }
+    let all = unsafe { stack(Buffers(version = 0, count = 4, all = address(parts))) }
+    let status = unsafe {
+      unseal(at = opens, context = address(t.context), message = address(all), sequence = 0, quality = null)
+    }
     if status == incomplete {
       if not more(&t, until) { return none }
       continue
@@ -348,7 +359,7 @@ positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64?
       if part.kind == extra_data { behind = min(part.count, room_bytes) }
       if part.kind == data and not is_found and status == 0 {
         is_found = true
-        let from = min(wrap(u64(part.at) - u64(t.came)), room_bytes)
+        let from = unsafe { min(wrap(u64(part.at) - u64(t.came)), room_bytes) }
         t.plain = from
         t.count = min(part.count, room_bytes - from)
       }
@@ -371,24 +382,26 @@ positional fn receive_windows(t: &Tls, to: &[u8], until: Timers.Reading) -> u64?
 
 // ---- Linux
 
-foreign c {
-  fn take_nothing() -> ptr
-  fn take_one(a: ptr) -> ptr
-  fn give(a: ptr)
-  fn set_paths(library: ptr) -> i32
-  fn set_verify(of: ptr, how: i32, block: ptr)
-  fn control_library(library: ptr, what: i32, number: i64, value: ptr) -> i64
-  fn set_text(of: ptr, text: ptr) -> i32
-  fn set_socket(link: ptr, descriptor: i32) -> i32
-  fn act(link: ptr) -> i32
-  fn result(link: ptr) -> i64
-  fn error_of(link: ptr, result: i32) -> i32
-  fn move_bytes(link: ptr, bytes: ptr, count: i32) -> i32
-  fn digest_of(certificate: ptr, kind: ptr, to: ptr, count: ptr) -> i32
+unsafe {
+  foreign c {
+    fn take_nothing() -> ptr
+    fn take_one(a: ptr) -> ptr
+    fn give(a: ptr)
+    fn set_paths(library: ptr) -> i32
+    fn set_verify(of: ptr, how: i32, block: ptr)
+    fn control_library(library: ptr, what: i32, number: i64, value: ptr) -> i64
+    fn set_text(of: ptr, text: ptr) -> i32
+    fn set_socket(link: ptr, descriptor: i32) -> i32
+    fn act(link: ptr) -> i32
+    fn result(link: ptr) -> i64
+    fn error_of(link: ptr, result: i32) -> i32
+    fn move_bytes(link: ptr, bytes: ptr, count: i32) -> i32
+    fn digest_of(certificate: ptr, kind: ptr, to: ptr, count: ptr) -> i32
+  }
 }
 
-fn ssl(name: ptr) -> ptr { return Os.symbol(library = "libssl.so.3", name = name) }
-fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+unsafe fn ssl(name: ptr) -> ptr { return Os.symbol(library = "libssl.so.3", name = name) }
+unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
 
 // SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION and SSL_CTRL_SET_TLSEXT_HOSTNAME.
 const set_least_version: i32 = 123
@@ -400,74 +413,68 @@ const verdicts_most = 1000
 
 // Waits for what the link wants, or returns false for an end or a fault.
 positional fn waits(t: &Tls, result: i32, until: Timers.Reading) -> bool {
-  let tells = ssl(name = "SSL_get_error")
-  if tells == null { return false }
-  let why = error_of(at = tells, link = t.link, result = result)
+  let tells = unsafe { ssl(name = "SSL_get_error") }
+  if unsafe { tells == null } { return false }
+  let why = unsafe { error_of(at = tells, link = t.link, result = result) }
   if why == 6 { t.is_over = true }                              // SSL_ERROR_ZERO_RETURN
   return (why == 2 or why == 3) and Sockets.ready(s = t.socket, sends = why == 3, until = until)
 }
 
 positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
-  let methods = ssl(name = "TLS_client_method")
-  let makes = ssl(name = "SSL_CTX_new")
-  let paths = ssl(name = "SSL_CTX_set_default_verify_paths")
-  let verifies = ssl(name = "SSL_CTX_set_verify")
-  let controls = ssl(name = "SSL_CTX_ctrl")
-  let links = ssl(name = "SSL_new")
-  let hosts = ssl(name = "SSL_set1_host")
-  let link_controls = ssl(name = "SSL_ctrl")
-  let sockets = ssl(name = "SSL_set_fd")
-  let connects = ssl(name = "SSL_connect")
-  let results = ssl(name = "SSL_get_verify_result")
-  if methods == null
-      or makes == null
-      or paths == null
-      or verifies == null
-      or controls == null
-      or links == null
-      or hosts == null
-      or link_controls == null
-      or sockets == null
-      or connects == null
-      or results == null {
+  let methods = unsafe { ssl(name = "TLS_client_method") }
+  let makes = unsafe { ssl(name = "SSL_CTX_new") }
+  let paths = unsafe { ssl(name = "SSL_CTX_set_default_verify_paths") }
+  let verifies = unsafe { ssl(name = "SSL_CTX_set_verify") }
+  let controls = unsafe { ssl(name = "SSL_CTX_ctrl") }
+  let links = unsafe { ssl(name = "SSL_new") }
+  let hosts = unsafe { ssl(name = "SSL_set1_host") }
+  let link_controls = unsafe { ssl(name = "SSL_ctrl") }
+  let sockets = unsafe { ssl(name = "SSL_set_fd") }
+  let connects = unsafe { ssl(name = "SSL_connect") }
+  let results = unsafe { ssl(name = "SSL_get_verify_result") }
+  if unsafe {
+    methods == null
+        or makes == null
+        or paths == null
+        or verifies == null
+        or controls == null
+        or links == null
+        or hosts == null
+        or link_controls == null
+        or sockets == null
+        or connects == null
+        or results == null
+  } {
     return .missing
   }
-  t.library = take_one(at = makes, a = take_nothing(at = methods))
-  if t.library == null { return .missing }
-  if set_paths(at = paths, library = t.library) != 1 { return .missing }
+  unsafe { t.library = take_one(at = makes, a = take_nothing(at = methods)) }
+  if unsafe { t.library == null } { return .missing }
+  if unsafe { set_paths(at = paths, library = t.library) != 1 } { return .missing }
   // SSL_CTRL_SET_MIN_PROTO_VERSION with TLS 1.2.
-  if control_library(
-    at = controls,
-    library = t.library,
-    what = set_least_version,
-    number = tls_1_2,
-    value = null,
-  ) != 1 {
+  if unsafe {
+    control_library(at = controls, library = t.library, what = set_least_version, number = tls_1_2, value = null) != 1
+  } {
     return .missing
   }
-  set_verify(at = verifies, of = t.library, how = if length(pin) == 0 then 1 else 0, block = null)
-  t.link = take_one(at = links, a = t.library)
-  if t.link == null { return .missing }
+  unsafe { set_verify(at = verifies, of = t.library, how = if length(pin) == 0 then 1 else 0, block = null) }
+  unsafe { t.link = take_one(at = links, a = t.library) }
+  if unsafe { t.link == null } { return .missing }
   let name = stack([u8; name_room])
   if length(host) > name_room - 1 { return .other_name }
   Views.copy(to = name, from = host)
-  if set_text(at = hosts, of = t.link, text = address(name)) != 1 { return .other_name }
+  if unsafe { set_text(at = hosts, of = t.link, text = address(name)) != 1 } { return .other_name }
   // SSL_CTRL_SET_TLSEXT_HOSTNAME. An address has no such name.
   if any(for c in host { (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') }) and not any(for c in host { c == ':' }) {
-    let _ = control_library(
-      at = link_controls,
-      library = t.link,
-      what = set_host_name,
-      number = 0,
-      value = address(name),
-    )
+    let _ = unsafe {
+      control_library(at = link_controls, library = t.link, what = set_host_name, number = 0, value = address(name))
+    }
   }
   // A handle of [Os] is one more than the descriptor.
   let descriptor: i32 = i32(t.socket - 1) else { return .broken }
-  if set_socket(at = sockets, link = t.link, descriptor = descriptor) != 1 { return .broken }
+  if unsafe { set_socket(at = sockets, link = t.link, descriptor = descriptor) != 1 } { return .broken }
   var is_met = false
   for _ in 0..turns_most {
-    let done = act(at = connects, link = t.link)
+    let done = unsafe { act(at = connects, link = t.link) }
     if done == 1 {
       is_met = true
       break
@@ -476,7 +483,7 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   }
   if not is_met {
     if length(pin) != 0 { return .broken }
-    let why = clamp(result(at = results, link = t.link), 0, verdicts_most)
+    let why = unsafe { clamp(result(at = results, link = t.link), 0, verdicts_most) }
     return match why {
       0 { .broken }
       9, 10 { .expired }
@@ -486,37 +493,36 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
     }
   }
   if length(pin) == 0 { return .fine }
-  let certificates = ssl(name = "SSL_get1_peer_certificate")
-  let digests = crypto(name = "X509_digest")
-  let kinds = crypto(name = "EVP_sha1")
-  let frees = crypto(name = "X509_free")
-  if certificates == null or digests == null or kinds == null or frees == null { return .missing }
-  let certificate = take_one(at = certificates, a = t.link)
-  if certificate == null { return .other_pin }
+  let certificates = unsafe { ssl(name = "SSL_get1_peer_certificate") }
+  let digests = unsafe { crypto(name = "X509_digest") }
+  let kinds = unsafe { crypto(name = "EVP_sha1") }
+  let frees = unsafe { crypto(name = "X509_free") }
+  if unsafe { certificates == null or digests == null or kinds == null or frees == null } { return .missing }
+  let certificate = unsafe { take_one(at = certificates, a = t.link) }
+  if unsafe { certificate == null } { return .other_pin }
   let own = stack([u8; 64])
-  let is_done = digest_of(
-    at = digests,
-    certificate = certificate,
-    kind = take_nothing(at = kinds),
-    to = address(own),
-    count = stack(8),
-  ) == 1
-  give(at = frees, a = certificate)
+  let is_done = unsafe {
+    digest_of(
+      at = digests,
+      certificate = certificate,
+      kind = take_nothing(at = kinds),
+      to = address(own),
+      count = stack(8),
+    ) == 1
+  }
+  unsafe { give(at = frees, a = certificate) }
   return if is_done and own[0..Sha1.digest_bytes] == pin then .fine else .other_pin
 }
 
 positional fn send_linux(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
-  let writes = ssl(name = "SSL_write")
-  if writes == null { return false }
+  let writes = unsafe { ssl(name = "SSL_write") }
+  if unsafe { writes == null } { return false }
   var rest = bytes
   while length(rest) > 0 unbounded {
     if not Os.timer().is_before(until) { return false }
-    let done = move_bytes(
-      at = writes,
-      link = t.link,
-      bytes = address(rest),
-      count = i32(min(length(rest), record_most)),
-    )
+    let done = unsafe {
+      move_bytes(at = writes, link = t.link, bytes = address(rest), count = i32(min(length(rest), record_most)))
+    }
     if done > 0 {
       rest = rest[done..] else { return false }
     } else if not waits(&t, done, until) {
@@ -527,11 +533,13 @@ positional fn send_linux(t: &Tls, bytes: [u8], until: Timers.Reading) -> bool {
 }
 
 positional fn receive_linux(t: &Tls, to: &[u8], until: Timers.Reading) -> u64? {
-  let reads = ssl(name = "SSL_read")
-  if reads == null or length(to) == 0 { return none }
+  let reads = unsafe { ssl(name = "SSL_read") }
+  if unsafe { reads == null or length(to) == 0 } { return none }
   while Os.timer().is_before(until) unbounded {
     if t.is_over { return 0 }
-    let got = move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), record_most)))
+    let got = unsafe {
+      move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), record_most)))
+    }
     if got > 0 { return min(u64(got), length(to)) }
     if not waits(&t, got, until) and not t.is_over { return none }
   }
@@ -548,8 +556,8 @@ export fn open(t: &Tls, socket: u64, host: [u8], pin: [u8], until: Timers.Readin
   if length(pin) != 0 and length(pin) != Sha1.digest_bytes { return .other_pin }
   if length(host) > host_most { return .other_name }
   if Os.system == "win" {
-    t.came = Os.reserve(bytes = 2 * room_bytes)
-    if t.came == null { return .missing }
+    unsafe { t.came = Os.reserve(bytes = 2 * room_bytes) }
+    if unsafe { t.came == null } { return .missing }
     return open_windows(&t, host, pin, until)
   }
   return open_linux(&t, host, pin, until)
@@ -577,21 +585,21 @@ export positional fn is_calm(t: &Tls) -> bool {
 /// Lets go of all but the socket, and wipes what has come.
 export positional fn close(t: &Tls) {
   if Os.system == "win" {
-    let drops = security(name = "DeleteSecurityContext")
-    let frees = security(name = "FreeCredentialsHandle")
-    if t.has_context and drops != null { let _ = drop(at = drops, handle = address(t.context)) }
-    if (t.credentials[0] != 0 or t.credentials[1] != 0) and frees != null {
-      let _ = drop(at = frees, handle = address(t.credentials))
+    let drops = unsafe { security(name = "DeleteSecurityContext") }
+    let frees = unsafe { security(name = "FreeCredentialsHandle") }
+    if unsafe { t.has_context and drops != null } { let _ = unsafe { drop(at = drops, handle = address(t.context)) } }
+    if unsafe { (t.credentials[0] != 0 or t.credentials[1] != 0) and frees != null } {
+      let _ = unsafe { drop(at = frees, handle = address(t.credentials)) }
     }
-    if t.came != null {
-      Bytes.fill(to = t.came, value = 0, count = 2 * room_bytes)
-      Os.release(at = t.came)
+    if unsafe { t.came != null } {
+      unsafe { Bytes.fill(to = t.came, value = 0, count = 2 * room_bytes) }
+      unsafe { Os.release(at = t.came) }
     }
   } else {
-    let ends = ssl(name = "SSL_free")
-    let frees = ssl(name = "SSL_CTX_free")
-    if t.link != null and ends != null { give(at = ends, a = t.link) }
-    if t.library != null and frees != null { give(at = frees, a = t.library) }
+    let ends = unsafe { ssl(name = "SSL_free") }
+    let frees = unsafe { ssl(name = "SSL_CTX_free") }
+    if unsafe { t.link != null and ends != null } { unsafe { give(at = ends, a = t.link) } }
+    if unsafe { t.library != null and frees != null } { unsafe { give(at = frees, a = t.library) } }
   }
   t = Tls()
 }

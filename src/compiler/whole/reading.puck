@@ -190,6 +190,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let cores = max(given.crew.cores, 1)
   let stopped = stack(Made.Stopped)
   if not bodies(&c, &to.machine, given.crew, &by, &stopped) { return false }
+  Travelling.all(&c, node)
   // A body in a module with a told mistake can find nothing where that one is, so its stop says nothing new.
   let is_told = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.remarks(one) })
   if c.s.m.stops == 0 and stopped.count != 0 and not is_told {
@@ -266,7 +267,6 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Cycles.all(&c)
   Chances.mixed(&c)
   Feeding.unowned(&c)
-  Travelling.all(&c, node)
   keep_digits(&c)
   // The tests are read when all modules are, so until then nothing is proved here.
   to.proving.rest()
@@ -635,7 +635,7 @@ positional fn worked_out(c: &Writing.Writer, machine: &Machines.Machine, item: O
 }
 
 /// Reads the body of the function [at], whose numbers in types can take code to work out.
-export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
+positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
   // One that answers has the node of the function that it stands for, whose numbers were worked out with that.

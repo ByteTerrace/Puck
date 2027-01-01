@@ -47,9 +47,9 @@ export struct Script {
 
 const front: [u8] = "module Line\nfn line() {\n"
 /// How long a script can be.
-export const most_bytes: u32 = 32768
+const most_bytes: u32 = 32768
 /// What messages call the place that a script comes from.
-export const place: [u8] = "console"
+const place: [u8] = "console"
 
 /// Reads [text] into [s], which is empty. Returns `false` if something is wrong with it, which [said] then tells.
 export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
@@ -237,7 +237,7 @@ const host_words: [Word] = [
 ]
 
 /// The words of the host.
-export positional fn words_of(r: &Supplies.Supply) -> [[u8]] {
+positional fn words_of(r: &Supplies.Supply) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   for one in host_words { r.push(&all, one.text) }
   r.push(&all, "at")

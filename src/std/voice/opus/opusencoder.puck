@@ -1536,12 +1536,6 @@ export fn set(e: &Encoder, how: Settings) {
   e.use_dtx = if how.pauses then 1 else 0
 }
 
-/// How many samples at the rate of [e] go in before the first of them comes out of a decoder.
-export fn delay_of(e: &Encoder) -> u32 {
-  let own = max(e.fs, 0)
-  return u32(own / 400 + (if e.application == application_restricted_lowdelay then 0 else own / 250))
-}
-
 /// Writes a packet for the samples of [pcm], those of two channels in turns, to [to], and returns its bytes: 2.5, 5, 10
 /// or 20 ms of them. A packet of one byte says that there is nothing to hear. Returns `none` for another length, and
 /// where [to] has no room: 1276 bytes are always enough.

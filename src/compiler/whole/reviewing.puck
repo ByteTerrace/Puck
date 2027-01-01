@@ -6,7 +6,7 @@
 ///
 /// The blocks run as code of each ISA that the processor has, or of those that `--isa` names. With one of the last four
 /// all of them run once more ([Examining.Tries]).
-raw module Reviewing
+module Reviewing
 import Arenas
 import CommandLines
 import Assembling
@@ -39,6 +39,7 @@ import Systems
 import Texts
 import Trapping
 import TrialBooks
+import Unreached
 import Verdicts
 import Worldmaking
 
@@ -89,6 +90,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
   if CommandLines.given(&typed, CommandLine.opt_links) { return LinkChecks.links(&m, paths.used()) }
+  if CommandLines.given(&typed, CommandLine.opt_unreached) { return Unreached.check(&m, paths.used()) }
   let asked = stack(Asked())
   put_asked(&m, &typed, &asked)
   if let code = put_files(&m, &typed, &asked, &paths) { return code }
@@ -186,7 +188,7 @@ positional fn check_paths(m: &Shell.Shell, asked: Asked, paths: [Shell.Path]) ->
 
 // Checks [sources] as one program with what the cache knows of them, and says what came of it.
 positional fn check_program(m: &Shell.Shell, asked: Asked, sources: [Assembling.Source]) -> u32 {
-  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
   // Where no code can run here the blocks run in the interpreter alone.
   let coded = Trapping.open_trials(&host)
   if asked.tries.scribbles and not (coded and not host.in_page and Trapping.can_scribble()) {

@@ -1,4 +1,4 @@
-raw module Meets
+module Meets
 fn whole_less(a: TxN, s: T) -> T where T in i32, N in 1..=1 { let t: T = sum(abs(s)) - a else { return s } return t }
 fn whole(a: TxN, s: T) -> T where T in i32, N in 1..=1 { let t: T = sum(abs(s)) else { return s } return t }
 fn lanes(v: u8xN) -> u8 where N in 1..=2 { let s: u8 = sum(v) else { return 0 } return s }
@@ -39,7 +39,7 @@ example {
   moved(x = 3) and not moved(x = 0)
 }
 
-raw module Pages
+module Pages
 const tiny: fixed64 = 0.0000152587890625
 fn small(v: fixed64) -> fixed64 { return v }
 fn stored() -> fixed64 { let v: fixed64 = 0.0000152587890625 return v }

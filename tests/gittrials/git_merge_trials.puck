@@ -1,5 +1,5 @@
 /// Compares merges with trees, stages, messages and worktree bytes from Git 2.47.
-raw module GitMergeTrials
+module GitMergeTrials
 import Git
 import GitHistory
 import GitIds

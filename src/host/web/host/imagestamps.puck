@@ -1,18 +1,17 @@
 /// Tells the threads of a page that a row of its images changed. A row has a stamp, and one count stands for all rows:
 /// a thread looks at the rows only when the count has changed (`catch_up` of [system.js](../system.js)). So the stamp
 /// is written before the count, and a thread that reads the new count finds the stamp that belongs to it. In the other
-/// order it could find the old one, keep the count, and never place the image. The module is `raw` because the threads
-/// share these words.
-raw module ImageStamps
+/// order it could find the old one, keep the count, and never place the image.
+module ImageStamps
 
 /// Gives the row with the stamp at [stamp] the next number. What this thread wrote into the row before is seen by the
 /// one that reads the number there. Only one thread at a time changes the rows of the count at [last].
-export fn place(stamp: ptr, last: ptr) { tell(stamp = stamp, last = last, is_free = false) }
+export unsafe fn place(stamp: ptr, last: ptr) { tell(stamp = stamp, last = last, is_free = false) }
 
 /// Makes the row with the stamp at [stamp] a free one, in the same way.
-export fn take_away(stamp: ptr, last: ptr) { tell(stamp = stamp, last = last, is_free = true) }
+export unsafe fn take_away(stamp: ptr, last: ptr) { tell(stamp = stamp, last = last, is_free = true) }
 
-fn tell(stamp: ptr, last: ptr, is_free: bool) {
+unsafe fn tell(stamp: ptr, last: ptr, is_free: bool) {
   let next = wrap(load(u64, last) + 1)
   let _ = atomic_exchange(u64, stamp, if is_free then 0 else next)
   let _ = atomic_exchange(u64, last, next)
@@ -21,10 +20,10 @@ fn tell(stamp: ptr, last: ptr, is_free: bool) {
 // One thread cannot see the order. The program of `tests/threadtrials` has others look meanwhile.
 example {
   let words = stack([u64; 3])
-  let last = address(words)
-  place(stamp = last + 8, last = last)
-  place(stamp = last + 16, last = last)
+  let last = unsafe { address(words) }
+  unsafe { place(stamp = last + 8, last = last) }
+  unsafe { place(stamp = last + 16, last = last) }
   words[0] == 2 and words[1] == 1 and words[2] == 2
-  take_away(stamp = last + 8, last = last)
+  unsafe { take_away(stamp = last + 8, last = last) }
   words[0] == 3 and words[1] == 0 and words[2] == 2
 }

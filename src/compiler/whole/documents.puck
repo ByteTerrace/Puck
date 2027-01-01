@@ -53,14 +53,14 @@ positional fn after_head(tree: &Grammar.Tree, item: u32) -> u32 {
   if tree.kind(item) != .Module { return whole.end }
   var at = wrap(item + 1)
   while at < whole.next bound greatest(u32) {
-    if tree.kind(at) != .Raw and tree.kind(at) != .Takes { return tree.node(at).first }
+    if tree.kind(at) != .Takes { return tree.node(at).first }
     at = tree.node(at).next
   }
   return whole.end
 }
 
 /// The bytes of each line of the comment of [item], behind its `///`.
-export positional fn lines(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [Grammar.Span] {
+positional fn lines(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [Grammar.Span] {
   let all = stack(Lists.List(Grammar.Span))
   put_lines(&room, &tree, tree.node(item).first, false, &all)
   put_lines(&room, &tree, after_head(&tree, item), true, &all)
@@ -68,7 +68,7 @@ export positional fn lines(room: &Supplies.Supply, tree: &Grammar.Tree, item: u3
 }
 
 /// Puts [line], one of a comment, behind [to], where it goes on with the paragraph if there is one.
-export positional fn join(room: &Supplies.Supply, to: &Lists.List(u8), line: [u8]) {
+positional fn join(room: &Supplies.Supply, to: &Lists.List(u8), line: [u8]) {
   let is_new = to.count == 0 or (to.get((to.count - 1)) else '\n') == '\n'
   if line == "" {
     room.push_all(&to, "\n\n")

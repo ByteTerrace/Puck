@@ -1,7 +1,6 @@
 /// Two worlds that seal their inputs at once, each on a thread of its own: in one the first player is told of a letter,
 /// and in the other the input of the second player is held back. A letter counts once, whatever the other thread does.
-/// The module is `raw` because the threads share the devices.
-raw module TurnTrials
+module TurnTrials
 import Crews
 import Devices
 import Seats
@@ -21,13 +20,15 @@ export struct Trial {
 
 /// Starts both threads. The trial begins as zeros.
 export fn begin(t: &Trial, milliseconds: u32) -> bool {
-  return Crews.begin(crew = &t.crew, size = 2, shared = address(t), work = address(work), milliseconds = milliseconds)
+  return unsafe {
+    Crews.begin(crew = &t.crew, size = 2, shared = address(t), work = address(work), milliseconds = milliseconds)
+  }
 }
 
 /// Waits for the end and returns what was wrong, or an empty text.
 export fn end(t: &Trial) -> [u8] { return Crews.wait(crew = &t.crew) }
 
-fn work(given: ptr) -> u32 {
+unsafe fn work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
   Crews.meet(crew = &t.crew)
@@ -37,12 +38,12 @@ fn work(given: ptr) -> u32 {
 }
 
 fn tell(t: &Trial) {
-  let waiting = address(t.devices.keys.told)
+  let waiting = unsafe { address(t.devices.keys.told) }
   while not Crews.is_over(crew = &t.crew) unbounded {
-    let _ = atomic_exchange(u64, waiting, 1)
+    let _ = unsafe { atomic_exchange(u64, waiting, 1) }
     Seats.end_turn(devices = &t.devices, person = 0, is_there = true, now = 0)
     for _ in 0..looks {
-      if load_acquire(u64, waiting) != 0 {
+      if unsafe { load_acquire(u64, waiting) != 0 } {
         Crews.wrong(&t.crew, "a letter that the first player was told of came back")
       }
     }

@@ -8,7 +8,7 @@
 ///
 /// The key of an account signs nothing here, and no request either, since whoever has it may do anything for ever. A
 /// principal with a role does all of that ([Entra], [ManagedIdentities]).
-raw module BlobLinks
+module BlobLinks
 import Base64
 import Credentials
 import Dates
@@ -50,9 +50,11 @@ positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secr
 // The signature, and whoever goes along with it.
 struct Handed { signature: Secrets.Secret user: Credentials.Credential }
 
-foreign puck {
-  fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32
-  fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32
+unsafe {
+  foreign puck {
+    fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32
+    fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32
+  }
 }
 
 /// A shared access signature that somebody handed over: what stands behind the `?` of a link, with or without it. The
@@ -74,18 +76,20 @@ export positional fn sas(
   }
   let own = j.room.copy(stack([Handed(signature = Secrets.kept(r.rest, &j.room), user = user)]))
   if j.room.short { return j.short() }
-  to = Credentials.Credential(
-    name = "a link",
-    gives = u64(address(give_user)),
-    applies = u64(address(apply_signature)),
-    hears = u64(address(hear_user)),
-    own = u64(address(own)),
-    is_kept = false,
-  )
+  unsafe {
+    to = Credentials.Credential(
+      name = "a link",
+      gives = u64(address(give_user)),
+      applies = u64(address(apply_signature)),
+      hears = u64(address(hear_user)),
+      own = u64(address(own)),
+      is_kept = false,
+    )
+  }
   return true
 }
 
-fn give_user(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+unsafe fn give_user(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let wanted = &Credentials.want_at(want)[0]
   let handed = &view_from_pointer(&[Handed], own, 1)[0]
   let is_got = Credentials.get(&Jobs.at_address(job)[0], &handed.user, &wanted, &Credentials.grant_at(to)[0])
@@ -94,7 +98,7 @@ fn give_user(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   return if is_got then 1 else 0
 }
 
-fn hear_user(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+unsafe fn hear_user(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   let user = &view_from_pointer(&[Handed], own, 1)[0].user
   if user.hears == 0 { return 0 }
   return hear(at = ptr(user.hears), job = job, own = ptr(user.own), want = want, response = response)
@@ -134,7 +138,7 @@ example {
   }
 }
 
-fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
+unsafe fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let handed = &view_from_pointer(&[Handed], own, 1)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
@@ -192,8 +196,8 @@ example {
 
 /// Whether [who] is a link whose end is over by the clock of [j]. The service says so in words that nobody knows.
 export positional fn is_over(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
-  if who.applies != u64(address(apply_signature)) { return false }
-  let signature = Secrets.disclosed(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature)
+  if unsafe { who.applies != u64(address(apply_signature)) } { return false }
+  let signature = unsafe { Secrets.disclosed(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature) }
   let end = Urls.value_of(pairs = signature, name = "se") else { return false }
   let text = Urls.decode(text = end, form = false, to = &j.room.zeros(length(end))) else { return false }
   let when = sas_time(text) else { return false }

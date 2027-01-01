@@ -30,8 +30,8 @@ export const conditions_at: u32 = 8
 export const most_conditions: u32 = 16
 /// Then whether both sides of a line with `=>` are the same, where the right one can stand for the left one, and in
 /// front of that, one after another, whatever has to hold for it.
-export const used_at: u32 = 24
-export const asks_at: u32 = 25
+const used_at: u32 = 24
+const asks_at: u32 = 25
 /// Then whether the line is at what stands behind its `via`.
 export const answer_at: u32 = 26
 /// Then as [which_at] the place behind the call of the `property` that did not hold, or 0 where that is the test
@@ -57,7 +57,7 @@ export positional fn line(c: &Writing.Writer, node: u32) -> u32 {
 }
 
 /// Writes [value] so many bytes behind the beginning of the report.
-export positional fn write(c: &Writing.Writer, value: u32, at: u32) {
+positional fn write(c: &Writing.Writer, value: u32, at: u32) {
   let d = &c.draft
   if c.test.report == nowhere or value == nowhere { return }
   let address = c.s.plain(.ptr)
@@ -253,7 +253,7 @@ positional fn there(c: &Writing.Writer, at: u32, type: u32) -> u32 {
   let d = &c.draft
   let offset = Core.Step(op = .offset, type = c.s.plain(.ptr))
   let address = d.pure(offset, stack([c.test.report, d.number(c.s.plain(.u64), at)]))
-  return d.pure(Core.Step(op = .place_at, type = d.place_type(type, true)), stack([address]))
+  return d.pure(Core.Step(op = .place_at, flags = .made, type = d.place_type(type, true)), stack([address]))
 }
 
 // Has the library copy [count] elements of [type], the first one at the place [from], to so many bytes behind the

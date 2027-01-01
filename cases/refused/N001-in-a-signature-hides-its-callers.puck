@@ -1,11 +1,11 @@
 // A function whose signature is broken takes a part of the code of who calls it, and of them nobody knows what they do
 // with memory either. One line names all of them.
-raw module Wiping
+module Wiping
 import Arenas
 export struct Desk { arena: Arenas.Arena }
 export fn clear(d: &Desk, by: Nope) { d.arena.reset(0) }  // says N001
 
-raw module Late
+module Late
 import Arenas
 import Wiping
 fn read_late(d: &Wiping.Desk) -> u8 {

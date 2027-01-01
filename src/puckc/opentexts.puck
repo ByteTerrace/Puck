@@ -8,8 +8,7 @@
 /// The thread that answers an editor calls [go_on] whenever it has no letter, and never checks anything itself. A check
 /// that is done rings the bell of [Desk.box].
 ///
-/// The module is raw because files, checks, shells and letters are reached by their addresses.
-raw module OpenTexts
+module OpenTexts
 import Arenas
 import BuildCaches
 import Checkouts
@@ -151,12 +150,12 @@ export struct Desk {
 
 /// The shell of [d].
 export positional fn shell(d: &Desk) -> &[Shell.Shell] where length(result) == 1 {
-  return view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1)
+  return unsafe { view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1) }
 }
 
 /// Opens [d]. Returns `false` if the system gives no memory.
 export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
-  d.shell_at = u64(address(m))
+  unsafe { d.shell_at = u64(address(m)) }
   if not d.arena.open(by = &m.system, first = 1 << 24) or not d.reply.open(&m.system) { return false }
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
@@ -169,13 +168,15 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
 
 // ---- Texts
 
-/// The file at [at].
-export positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+/// Keep the file at [at] alive while the view is in use. Zero is no file.
+export positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-/// The text of the file at [at], or nothing for none.
-export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else file_at(at)[0].tree.tokens.source }
+/// Keep the file alive until the text is no longer in use. Zero gives empty text.
+export positional unsafe fn text_at(at: u64) -> [u8] {
+  return if at == 0 then "" else file_at(at)[0].tree.tokens.source
+}
 
 // Counts one more who needs the file at [at].
 positional fn use(d: &Desk, at: u64) {
@@ -190,7 +191,7 @@ positional fn leave(d: &Desk, at: u64) {
     if own.file != at { continue }
     sat(own.uses -= 1)
     if own.uses == 0 and own.is_old {
-      file_at(at)[0].arena.close()
+      unsafe { file_at(at)[0].arena.close() }
       let _ = d.stored.swap_remove(k)
     }
     return
@@ -216,7 +217,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
     if own.path == path and not own.is_old {
       own.is_old = true
       if own.uses == 0 {
-        file_at(own.file)[0].arena.close()
+        unsafe { file_at(own.file)[0].arena.close() }
         let _ = d.stored.swap_remove(k)
         continue
       }
@@ -228,7 +229,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
 /// The text of [path] as it is now: that of an open document, or else that of the disk, in memory of the shell. None if
 /// there is no such file.
 export positional fn text_now(d: &Desk, path: [u8]) -> [u8]? {
-  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return text_at(own.file) } }
+  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return unsafe { text_at(own.file) } } }
   return shell(&d)[0].read(path)
 }
 
@@ -253,15 +254,15 @@ export positional fn find_path(d: &Desk, path: [u8]) -> u32 {
 /// The document [at].
 export positional fn document(d: &Desk, at: u32) -> &[Document] where length(result) <= 1 {
   let there = d.documents.get(at) else 0
-  return view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1) }
 }
 
 // The document [uri], open or not. If there was none it is made, for the file [path]. Without memory it is [nowhere].
 positional fn made_document(d: &Desk, uri: [u8], path: [u8]) -> u32 {
   for k in 0..d.documents.count { if let one = &document(&d, k)[0] { if one.uri == uri { return k } } }
-  let there = d.arena.take(size(Document))
-  if there == null { return nowhere }
-  let at = d.room.put(&d.documents, u64(there))
+  let there = unsafe { d.arena.take(size(Document)) }
+  if unsafe { there == null } { return nowhere }
+  let at = unsafe { d.room.put(&d.documents, u64(there)) }
   if let one = &document(&d, at)[0] {
     one.uri = d.room.copy(uri)
     one.path = d.room.copy(path)
@@ -318,8 +319,10 @@ export positional fn unread(d: &Desk) {
 /// gives no memory.
 export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> bool {
   let own = &document(&d, at)[0] else { return false }
-  let same = own.file != 0 and text_at(own.file) == text
-  let made = if same then own.file else u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
+  let same = own.file != 0 and unsafe { text_at(own.file) } == text
+  let made = unsafe {
+    if same then own.file else u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
+  }
   if made == 0 { return false }
   own.next = .one
   let count = min(length(version), length(own.version_room))
@@ -479,7 +482,7 @@ positional fn has_file(p: Program, path: [u8]) -> bool {
 
 // The check that lies at [at], or nothing for 0.
 positional fn held_of(at: u64) -> &[Held] where length(result) <= 1 {
-  return view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1) }
 }
 
 /// The last whole check or first reading of the program [at], or nothing.
@@ -557,7 +560,7 @@ positional fn put_listed(room: &Supplies.Supply, to: &Lists.List(Listed), path: 
 
 struct Unread { path: [u8] text: [u8] by: u64 version: u128 = 0 file: u64 = 0 }
 
-fn read_one(given: ptr) -> u32 {
+unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
   return 0
@@ -582,13 +585,13 @@ positional fn read_files(d: &Desk, files: [Listed]) -> bool {
       continue
     }
     one.path = path
-    one.by = u64(address(m.system))
+    unsafe { one.by = u64(address(m.system)) }
     one.version = version
-    m.room.push(&tasks, u64(address(one)))
+    unsafe { m.room.push(&tasks, u64(address(one))) }
     m.room.push(&which, k)
   }
   if m.room.short { return false }
-  Commands.together(&m, address(read_one), tasks.used())
+  unsafe { Commands.together(&m, address(read_one), tasks.used()) }
   for k in which.used() {
     let one = all[k] else { break }
     if one.file == 0 { return false }
@@ -635,10 +638,10 @@ positional fn tell_failed(d: &Desk, p: Program, why: [u8]) {
 // Gives back the check at [at].
 positional fn drop_held(d: &Desk, at: u64) {
   if at == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(at), 1)[0] }
   Looks.close(&own.looks)
   for one in own.entries.used() { leave(&d, one.file) }
-  if own.bell != 0 { Letters.drop(own.bell) }
+  if own.bell != 0 { unsafe { Letters.drop(own.bell) } }
   own.arena.close()
 }
 
@@ -652,16 +655,16 @@ positional fn prepare(d: &Desk, at: u32, step: Step, of: u32) -> u64 {
     tell_failed(&d, p, "A file cannot be read, or there is no memory.")
     return 0
   }
-  let made = u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held)))
+  let made = unsafe { u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held))) }
   if made == 0 {
     tell_failed(&d, p, "There is no memory.")
     return 0
   }
-  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   own.room.open(&own.arena.source)
   own.watch = Crews.Watch()
   own.program = at
-  own.desk = u64(address(d))
+  unsafe { own.desk = u64(address(d)) }
   own.step = step
   own.document = of
   own.uses_cache = d.running == 0 and d.cache.is_open
@@ -728,9 +731,9 @@ positional fn start(d: &Desk, at: u32, step: Step, of: u32) {
   let mark = m.arena.mark()
   let made = prepare(&d, at, step, of)
   if made != 0 {
-    let job = &view_from_pointer(&[Held], ptr(made), 1)[0]
+    let job = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
     job.begun = Os.timer()
-    if Os.thread(start = address(check_all), given = ptr(made), stack = Shell.stack_bytes) {
+    if unsafe { Os.thread(start = address(check_all), given = ptr(made), stack = Shell.stack_bytes) } {
       if step == .all {
         d.running = made
         if let p = &d.programs.used()[at] { p.is_stale = false }
@@ -749,7 +752,7 @@ positional fn start(d: &Desk, at: u32, step: Step, of: u32) {
 }
 
 // The job owns its inputs until it rings the bell. Only the watch can change under it.
-fn check_all(given: ptr) -> u32 {
+unsafe fn check_all(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Held], given, 1)[0]
   let d = &view_from_pointer(&[Desk], ptr(own.desk), 1)[0]
   let m = stack(Shell.Shell)
@@ -783,14 +786,14 @@ fn check_all(given: ptr) -> u32 {
 
 // A partial answer is not a clean bill of health. Only the whole check can publish an empty list.
 positional fn show_one(d: &Desk, job: &Held, doc: &Document) {
-  let file = &file_at(job.file)[0]
+  let file = unsafe { &file_at(job.file)[0] }
   let p = &job.looks.program
   // In a cycle the order of the roots decides which declarations a reader can see. Leave that to the program.
   let names = not p.goes_round
       and not p.lacks_file
       and not any(for unit in p.units.used() { unit.closes })
       and not any(for one in p.told.used() { one.said.code == .N013 })
-  let change = TextChanges.change_of(text_at(doc.whole.file), text_at(job.file))
+  let change = TextChanges.change_of(unsafe { text_at(doc.whole.file) }, unsafe { text_at(job.file) })
   if not open_facts(&d, &doc.early) {
     tell_failed(&d, d.programs.get(job.program) else Program(), "There is no memory.")
     return
@@ -829,7 +832,7 @@ positional fn collect(d: &Desk) {
   let mark = m.arena.mark()
   let made = d.running
   d.running = 0
-  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   let at = own.program
   if d.told_progress { write_progress(&d, "end") }
   d.told_progress = false
@@ -1003,7 +1006,7 @@ export positional fn go_on(d: &Desk) -> Durations.Duration? {
     }
   }
   if d.running != 0 {
-    let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
+    let own = unsafe { &view_from_pointer(&[Held], ptr(d.running), 1)[0] }
     if not d.shows_progress or d.told_progress { return none }
     let due = own.begun.plus(slow)
     if now.is_before(due) { return due.since(now) }
@@ -1042,7 +1045,7 @@ export positional fn go_on(d: &Desk) -> Durations.Duration? {
 positional fn collect_one(d: &Desk) {
   let made = d.reading
   d.reading = 0
-  let job = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let job = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   let doc = &document(&d, job.document)[0] else { drop_held(&d, made) return }
   let p = &d.programs.used()[job.program] else { drop_held(&d, made) return }
   if is_shown(came = job.came, was_ended = job.is_cut) and doc.is_open and doc.file == job.file and doc.pending {
@@ -1061,10 +1064,10 @@ positional fn collect_one(d: &Desk) {
 
 positional fn finished(d: &Desk) -> bool {
   if let job = &held_of(d.reading)[0] {
-    if atomic_add(u32, address(job.done), 0) != 0 { collect_one(&d) return true }
+    if unsafe { atomic_add(u32, address(job.done), 0) != 0 } { collect_one(&d) return true }
   }
   if let job = &held_of(d.running)[0] {
-    if atomic_add(u32, address(job.done), 0) != 0 { collect(&d) return true }
+    if unsafe { atomic_add(u32, address(job.done), 0) != 0 } { collect(&d) return true }
   }
   return false
 }
@@ -1124,7 +1127,7 @@ export positional fn take_trial(d: &Desk, at: u32, from: &Remarks.Facts) {
     r.push(&own.trial.remarks, made)
   }
   // What the last check said of this text is shown with it. Before that check a publication would say too little.
-  if not own.pending and text_at(own.whole.file) == text_at(own.file) { publish(&d, at) }
+  if not own.pending and unsafe { text_at(own.whole.file) } == unsafe { text_at(own.file) } { publish(&d, at) }
 }
 
 /// The name that the editor uses for the file [path], if it has it open.
@@ -1140,8 +1143,8 @@ export positional fn remarks_of(d: &Desk, at: u32, room: &Supplies.Supply) -> [R
   if own.pending and own.is_open {
     room.push_all(&all, own.early.remarks.used())
   } else if own.whole.file != 0 {
-    let text = text_at(if own.file != 0 then own.file else own.whole.file)
-    let by = TextChanges.change_of(text_at(own.whole.file), text)
+    let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
+    let by = TextChanges.change_of(unsafe { text_at(own.whole.file) }, text)
     for one in own.whole.remarks.used() {
       // What was said of bytes that are gone is said of nothing.
       if not TextChanges.is_touched(by, one.start, one.end) { Remarks.put_moved(&room, &all, one, by) }
@@ -1157,7 +1160,7 @@ export positional fn publish(d: &Desk, at: u32) {
   let m = &shell(&d)[0]
   let mark = m.arena.mark()
   let all = remarks_of(&d, at, &m.room)
-  let text = text_at(if own.file != 0 then own.file else own.whole.file)
+  let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
   d.reply.begin()
   d.reply.write("\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
   d.reply.write_text(own.uri)

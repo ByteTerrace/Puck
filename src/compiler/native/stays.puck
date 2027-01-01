@@ -201,7 +201,7 @@ positional fn free_up_to(s: &Stays, r: u8, from: u32) -> u32 {
 }
 
 /// Whether no value has the register [r] from the point [from] up to [to].
-export positional fn is_free(s: &Stays, r: u8, from: u32, to: u32) -> bool { return s.free_up_to(r, from) >= to }
+positional fn is_free(s: &Stays, r: u8, from: u32, to: u32) -> bool { return s.free_up_to(r, from) >= to }
 
 /// Whether no value has it behind what the instruction at hand reads.
 export positional fn is_free_behind(s: &Stays, r: u8) -> bool {

@@ -18,7 +18,7 @@
 ///
 /// A module with a mistake is read as any other. All that the reader could tell of its names counts, and what it could
 /// not stands in [Book.open_places].
-raw module NameBook
+module NameBook
 import CommandLines
 import Arenas
 import Assembling
@@ -582,7 +582,7 @@ positional fn stamp(b: &Book, e: &Edition, g: &Group, at: u32) -> [u8] {
 // A source whose tree is asked for.
 struct Unread { at: u32 = 0 text: [u8] = "" by: u64 = 0 file: u64 = 0 }
 
-fn parse_one(given: ptr) -> u32 {
+unsafe fn parse_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
   return 0
@@ -596,12 +596,12 @@ export positional fn parse(m: &Shell.Shell, e: &Edition, marks: [bool]) {
     let one = t.sources.get(k) else { break }
     let is_marked = marks[k] else false
     if is_marked and one.file == 0 {
-      m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system))))
+      unsafe { m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system)))) }
     }
   }
   let given = stack(Lists.List(u64))
-  for k in 0..unread.count { if let one = &unread.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(parse_one), given.used())
+  for k in 0..unread.count { if let one = &unread.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
+  unsafe { Crews.run(Commands.crew(&m), address(parse_one), given.used()) }
   for one in unread.used() {
     if one.file == 0 { continue }
     t.owns(one.file)
@@ -728,7 +728,7 @@ positional fn put_names(
 positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, asked: [u32], crew: Crews.Crew) -> bool {
   let t = &e.table
   let g = &e.groups[program] else { return true }
-  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
+  let by = unsafe { &view_from_pointer(&[Pages.System], e.table.by, 1)[0] }
   let p = stack(Sourcing.Program)
   if not Sourcing.open(&p, &by) { return false }
   p.skims = true
@@ -969,7 +969,7 @@ positional fn word_before(text: [u8], at: u32) -> [u8] {
 }
 
 /// How the use of a [NameTable.Line] is told.
-export positional fn use_of(use: NameTable.Use) -> Symbols.Use {
+positional fn use_of(use: NameTable.Use) -> Symbols.Use {
   return match use {
     calls { .calls }
     addresses { .addresses }
@@ -1069,7 +1069,7 @@ positional fn list_open(b: &Book, page: u32, lines: [NameTable.Line]) {
 }
 
 /// Whether the token [k] is what the item [item], a member or a parameter of it is called.
-export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
+positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
   if tree.name_token(item) == k { return true }
   for at in item..max(item, tree.node(item).next) {
     let one = tree.node(at)
@@ -1080,7 +1080,7 @@ export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
 }
 
 /// Whether the token [k] says for which parameter or member a value is.
-export positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
+positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
   let before = if k == 0 then Grammar.nowhere else k - 1
   let front = tree.tokens.kinds[before] else .End
   return (tree.tokens.kinds[k + 1] else .End) == .Assign and (front == .OpenParen or front == .Comma)

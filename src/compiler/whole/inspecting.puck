@@ -7,7 +7,7 @@
 /// What the maker itself marked is checked too.
 ///
 /// It costs one look for each function and each call, and the check itself for those with secrets.
-raw module Inspecting
+module Inspecting
 import Arenas
 import Chips
 import Core
@@ -164,7 +164,7 @@ positional fn hides(p: &Sourcing.Program, from: Origin, room: &Supplies.Supply) 
 }
 
 /// Whether the function with the symbol [symbol] of the steps has to do with a secret, as its source says.
-export positional fn is_secret(
+positional fn is_secret(
   p: &Sourcing.Program,
   o: &Origins,
   v: &Versions.Versions,
@@ -183,13 +183,7 @@ export positional fn is_secret(
 /// Says to [maker] what the version that the symbol [symbol] of the steps is takes and gives. An `example` takes the
 /// address of the report of the program that runs it and gives the number of a line, both public, whatever the row of
 /// its function says.
-export positional fn takes(
-  maker: &Promising.Maker,
-  p: &Sourcing.Program,
-  o: &Origins,
-  v: &Versions.Versions,
-  symbol: u32,
-) {
+positional fn takes(maker: &Promising.Maker, p: &Sourcing.Program, o: &Origins, v: &Versions.Versions, symbol: u32) {
   let from = origin(&o, &v, symbol) else { return }
   if from.function == nowhere {
     maker.takes_report()
@@ -249,7 +243,7 @@ positional fn function_of(m: &Pir.Module, rows: [u32], symbol: u32) -> Pir.Funct
 /// [next]. A function that no source declares, as what asks a property and a block that became one, takes and gives
 /// public words alone, and its own check ([holds]) goes by the same. If its steps say of a secret it stays untold, and
 /// a call of it is refused.
-export positional fn calls(
+positional fn calls(
   maker: &Promising.Maker,
   p: &Sourcing.Program,
   o: &Origins,

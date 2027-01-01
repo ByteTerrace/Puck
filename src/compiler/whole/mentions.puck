@@ -45,7 +45,7 @@ export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
 positional fn first_bit(name: [u8]) -> u256 { return 1u256 << (name[0] else 0) }
 
 /// The name in [Known.names] of the module [name], or `none`.
-export positional fn find(of: &Known, name: [u8]) -> Interners.Name? {
+positional fn find(of: &Known, name: [u8]) -> Interners.Name? {
   // Nearly all names in front of a dot are variables, which go no further than this.
   if of.begins & first_bit(name) == 0 { return none }
   return of.names.find(name)

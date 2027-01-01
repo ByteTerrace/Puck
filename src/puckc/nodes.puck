@@ -1,7 +1,6 @@
 /// The way of a channel to the console of a node (`spec/console.md` §2 and §3): finds the file in the store that says
-/// where it is, proves itself there, and hands in operations or asks what they came to. The module is raw because
-/// sockets take addresses.
-raw module Nodes
+/// where it is, proves itself there, and hands in operations or asks what they came to.
+module Nodes
 import HttpConnections
 import Consoles
 import ConsoleWires
@@ -27,7 +26,7 @@ export struct Node {
 }
 
 /// What the store in [root] says of its console, or `false` if it has none that is open.
-export positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
+positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
   let text = m.read(m.room.joined([root, Consoles.notice_name])) else { return false }
   return Consoles.read_notice(text, &to)
 }

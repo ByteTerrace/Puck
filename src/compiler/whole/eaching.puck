@@ -3,7 +3,7 @@
 /// cases and the pages of documents among them.
 ///
 /// What each says goes to a file under `out/each`, which goes with the run.
-raw module Eaching
+module Eaching
 import Apart
 import Arenas
 import Checkouts
@@ -310,7 +310,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     }
     if wishes != 0 { Shell.say(wishes_line(&m.room, wishes)) }
   }
-  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
   if Trapping.open_trials(&host) and not host.in_page {
     let isas = isas_line(&m.room, tries)
     if json { Shell.warn(isas) } else { Shell.say(isas) }

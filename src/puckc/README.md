@@ -79,6 +79,26 @@ these.
 or to no heading. Run it after a heading or a file gets another name. Give it files or directories, or omit paths for the checkout including the skills.
 It skips `out` and other hidden directories in a checkout scan. Source options such as `--fix` and `--json` cannot accompany `--links`.
 
+`puckc check --unreached` follows each checkout program and world separately. Give it paths to
+check one program instead. It uses the same resolved names as `ask`. Calls, function addresses,
+types, constants and member references count. Imports alone, local names, strings and comments
+do not. An entry and its callable exports, the instances and exports of a world, the entry of
+a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
+start the search. A system's `holds` table supplies the service functions. The tick and shader
+bodies of an overload share a name. Unlisted source folders have their own scope. In interface
+templates the check includes generated `hear_` calls and the capacities read from `view`,
+resolves qualified names of imports and binds
+`{Name}` to the interface modules. It considers every conditional branch of a template.
+
+A module or function can be `unreached and untested`, reached by test blocks (`tests only`),
+or reached by a program under `tests` (`trials only`) without being reached by the product.
+A function, type or constant exported but named only locally is marked `only within module`.
+Types exposed through public signatures and fields count as uses by their callers (T029).
+The checkout report lists standard library findings separately. Trial programs count as programs.
+The command ends with 1 for other non-library findings or if the search cannot finish.
+The report describes the checked sources. Edits a trial makes to its own copy at run time are
+outside the search.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 
@@ -257,6 +277,14 @@ and intent before sharing a function.
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
 them: those come behind, in front of the choosing of instructions, and show in `--code`.
+
+`puckc ask Module --code` lists the exports with code of their own. Use `std` for the library. The total counts
+code shared between exports once and includes the functions they reach. Add `--called` to see the internal calling
+convention, where a caller can pass a large struct by address. Use `--root <file>` to limit the program to what
+the file needs. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
+shows the destination of each index after the last instruction. The header counts instructions before any tables
+and gives the first six bytes of the SHA-256 digest of the linked code and tables. For a function that takes a
+block, the listing names the callers by line and shows the versions made for the blocks it was given.
 
 A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
 never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of

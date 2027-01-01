@@ -1,5 +1,5 @@
 /// Help and diagnostics use the same command descriptions as argument checking.
-raw module Usage
+module Usage
 import CommandLine
 import CommandLines
 import Lists

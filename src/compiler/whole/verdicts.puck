@@ -40,7 +40,7 @@
 ///
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
-raw module Verdicts
+module Verdicts
 import Traces
 import Assembling
 import CacheDigests
@@ -187,7 +187,7 @@ struct Unread {
   trace: Traces.Trace = Traces.Trace()
 }
 
-fn read_one(given: ptr) -> u32 {
+unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
   let begun = Traces.begin(own.trace)
@@ -199,8 +199,8 @@ fn read_one(given: ptr) -> u32 {
 // Reads all of [unread] on the cores of the command.
 positional fn read_files(m: &Shell.Shell, unread: &Lists.List(Unread)) {
   let given = stack(Lists.List(u64))
-  for k in 0..unread.count { if let one = &unread.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(read_one), given.used())
+  for k in 0..unread.count { if let one = &unread.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
+  unsafe { Crews.run(Commands.crew(&m), address(read_one), given.used()) }
 }
 
 /// The words of a result, which have bytes.
@@ -259,7 +259,12 @@ positional fn find_facts(m: &Shell.Shell, v: &Book, own: [u8]) {
         }
       }
     }
-    m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace))
+    unsafe {
+      m.room.push(
+        &unread,
+        Unread(at = k, text = one.text, by = u64(address(m.system)), path = one.path, trace = m.trace),
+      )
+    }
   }
   read_files(&m, &unread)
   for one in unread.used() {
@@ -963,10 +968,10 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
   let all = stack(Lists.List(Remark))
   for k in 0..count {
     let own = stack(had[k] else Remark(said = Said.Mistake(start = 0, end = 0, code = .T032)))
-    pass_bytes(&p, address(own.said), u32(size(Said.Mistake)))
+    unsafe { pass_bytes(&p, address(own.said), u32(size(Said.Mistake))) }
     let edits: &[Said.Edit] = room.zeros(p.word(u32(length(own.edits))))
     for n in 0..length(edits) { edits[n] = own.edits[n] else Said.Edit(0, 0, Said.Run(), .placeholder) }
-    pass_bytes(&p, address(edits), u32(size(Said.Edit) * length(edits)))
+    unsafe { pass_bytes(&p, address(edits), u32(size(Said.Edit) * length(edits))) }
     let words = p.long_text(own.words)
     if not p.is_whole() { break }
     room.push(&all, Remark(said = own.said, edits = edits, words = room.copy(words)))
@@ -992,7 +997,7 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
 }
 
 // Passes the [count] bytes at [at].
-positional fn pass_bytes(p: &Pens.Pen, at: ptr, count: u32) {
+positional unsafe fn pass_bytes(p: &Pens.Pen, at: ptr, count: u32) {
   let own = view_from_pointer(&[u8], at, count)
   let had = p.raw_bytes(own)
   for k in 0..min(length(had), length(own)) { own[k] = had[k] else { break } }
@@ -1062,7 +1067,9 @@ positional fn read_marked(m: &Shell.Shell, v: &Book, marks: [bool]) {
     if not is_unread { continue }
     let text = (v.sources[at] else Assembling.Source()).text
     let path = (v.sources[at] else Assembling.Source()).path
-    m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
+    unsafe {
+      m.room.push(&unread, Unread(at = at, text = text, by = u64(address(m.system)), path = path, trace = m.trace))
+    }
   }
   read_files(&m, &unread)
   for one in unread.used() { v.trees[one.at] = one.file else { break } }
@@ -1368,7 +1375,7 @@ export positional fn close(m: &Shell.Shell, v: &Book) {
   // Those that were read for their facts and handed to nobody.
   for at in v.trees {
     if at == 0 { continue }
-    let one = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+    let one = unsafe { &view_from_pointer(&[Files.File], ptr(at), 1)[0] }
     one.arena.close()
   }
   v.trees = []

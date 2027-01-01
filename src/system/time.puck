@@ -5,7 +5,7 @@
 ///
 /// [now] says what day and time it is, and [timer] how long something took. They are of two types, so nothing takes the
 /// one for the other.
-raw module Time
+module Time
 import Durations
 import Instants
 import Startup

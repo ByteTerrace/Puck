@@ -1,6 +1,6 @@
 /// What the groups of a landing work with: where the landing is, what a group tells and compares, and the programs that
-/// it runs, one by itself or several side by side. The module is raw because threads take and give addresses.
-raw module LandingRuns
+/// it runs, one by itself or several side by side.
+module LandingRuns
 import Lists
 import Os
 import Shell
@@ -75,7 +75,7 @@ export positional fn text_in(of: &Setup, m: &Shell.Shell, name: [u8]) -> [u8] {
 }
 
 /// Whether the landing before has to have the file [name] ([Landings.must_have]).
-export positional fn baseline_must_have(of: &Setup, m: &Shell.Shell, name: [u8]) -> bool {
+positional fn baseline_must_have(of: &Setup, m: &Shell.Shell, name: [u8]) -> bool {
   let landed = m.room.joined([of.baseline, "/landed"])
   // A folder with `by-land` says that all was kept there, without naming it.
   let is_whole = Shell.is_file(m.room.joined([of.baseline, "/by-land"]))
@@ -152,9 +152,11 @@ export positional fn handed(m: &Shell.Shell) -> [u8] {
 export positional fn run_into(m: &Shell.Shell, program: [u8], arguments: [u8], log: [u8]) -> u32? {
   Shell.make_folders(log)
   Shell.remove(log)
-  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   if file == 0 { return none }
-  let code: u32? = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments, to = file)
+  let code: u32? = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments, to = file)
+  }
   Os.close(file = file)
   return code
 }
@@ -192,7 +194,7 @@ struct Round { program: [u8] jobs: ptr count: u32 next: u32 ended: u32 }
 // The most jobs of a round, far more than a landing has worlds.
 const most_jobs: u32 = 1 << 12
 
-fn follow(given: ptr) -> u32 {
+unsafe fn follow(given: ptr) -> u32 {
   let r = &view_from_pointer(&[Round], given, 1)[0]
   let jobs = view_from_pointer(&[Job], r.jobs, min(r.count, most_jobs))
   while true bound greatest(u32) {
@@ -218,20 +220,24 @@ fn follow(given: ptr) -> u32 {
 /// ran stays one that did not run. A log is appended to, so a file of an earlier run has to be gone.
 export positional fn run_beside(m: &Shell.Shell, program: [u8], jobs: &[Job], beside: u32) {
   let count: u32 = clamp(length(jobs))
-  let round = stack(Round(
-    program = m.room.joined([program, "\0"]),
-    jobs = address(jobs),
-    count = min(count, most_jobs),
-    next = 0,
-    ended = 0,
-  ))
+  let round = unsafe {
+    stack(Round(
+      program = m.room.joined([program, "\0"]),
+      jobs = address(jobs),
+      count = min(count, most_jobs),
+      next = 0,
+      ended = 0,
+    ))
+  }
   var started: u32 = 0
   for _ in 0..min(min(beside, count), Shell.most_cores) {
-    if Os.thread(start = address(follow), given = address(round), stack = 1 << 20) { wrap(started += 1) }
+    if unsafe { Os.thread(start = address(follow), given = address(round), stack = 1 << 20) } { wrap(started += 1) }
   }
-  while atomic_add(u32, address(round.ended), 0) < started unbounded {
-    let now = atomic_add(u32, address(round.ended), 0)
-    if now < started { let _ = Os.wait_u32(at = address(round.ended), expected = now, timeout = greatest(u64)) }
+  while unsafe { atomic_add(u32, address(round.ended), 0) < started } unbounded {
+    let now = unsafe { atomic_add(u32, address(round.ended), 0) }
+    if now < started {
+      let _ = unsafe { Os.wait_u32(at = address(round.ended), expected = now, timeout = greatest(u64)) }
+    }
   }
 }
 

@@ -9,9 +9,8 @@
 /// whatever their types are, and nobody writes a constant.
 ///
 /// What nobody has read yet can have an atom too, so that what a struct says of its members is known of the ones that
-/// lie there. A module that works with addresses knows only of room that its functions made and gave to nobody: any
-/// other thread can write the rest. What this one read or wrote there last is noted all the same ([seen]), for the one
-/// question whether a write of it keeps what a struct says.
+/// lie there. A shared place can change between two reads. What this thread read or wrote there last is noted all the
+/// same ([seen]), for the one question whether a write of it keeps what a struct says.
 ///
 /// What lies at a spot is asked at every load: `last` leads to the row that holds. A write looks at all rows that hold,
 /// of which a function has some hundred, and at none that ended: a word of `live` says of 64 rows which do.
@@ -75,7 +74,8 @@ export struct Mark {
 export struct Contents {
   room: Supplies.Supply
   types: &[Types.Table]
-  is_raw: bool              /// Whether other threads can write, so that only room of its own is known.
+  exposed: bool             /// An address from outside can name mutable memory.
+  separate: bool            /// A cell or an atomic on frame memory, separate from inputs and parameters.
   spots: Lists.List(Spot)
   index: Indexes.Index      // The spots by what they are.
   of_value: Lists.List(u32)  /// The spot that each value is, as a place, or [Core.nowhere] where none was found.
@@ -97,14 +97,13 @@ export struct Contents {
 }
 
 /// Begins with nothing known, for [count] values.
-export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.Supply, count: u64, is_raw: bool) {
+export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.Supply, count: u64) {
   let empty = stack(Contents)
   empty.is_checked = c.is_checked
   empty.differs = c.differs
   c = empty
   c.types = types
   c.room = room
-  c.is_raw = is_raw
   for _ in 0..u32(min(count, greatest(u32))) { c.room.push(&c.of_value, nowhere) }
 }
 
@@ -236,7 +235,7 @@ export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
 }
 
 // The spot from which the way to [at] begins.
-export positional fn root(c: &Contents, at: u32) -> u32 {
+positional fn root(c: &Contents, at: u32) -> u32 {
   var one = at
   while one != nowhere bound greatest(u32) {
     let own = c.show(one)
@@ -268,7 +267,7 @@ positional fn above(c: &Contents, at: u32, count: u32) -> u32 {
 
 // ---- What can be the same memory
 
-// Whether two roots can be the same memory, or lie in each other. Their types say nothing of that: a raw module can
+// Whether two roots can be the same memory, or lie in each other. Their types say nothing of that: unsafe code can
 // show any memory as numbers of another type, as words by their bytes (`view_from_pointer`), and asks nobody for it. A
 // function that is handed both views then sees one memory twice:
 //
@@ -305,7 +304,7 @@ positional fn is_part(c: &Contents, above: Spot, at: u32, left: u32) -> bool {
 }
 
 /// Whether what lies at one of two spots can lie at the other as well.
-export positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32) -> bool {
+positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32) -> bool {
   if a == b { return true }
   let x = c.root(a)
   let y = c.root(b)
@@ -346,7 +345,13 @@ positional fn is_own(c: &Contents, at: u32) -> bool {
 }
 
 /// Whether another thread can write what lies at the spot [at].
-export positional fn is_shared(c: &Contents, at: u32) -> bool { return c.is_raw and not c.is_own(at) }
+export positional fn is_shared(c: &Contents, at: u32) -> bool {
+  if c.exposed { return not c.is_own(at) }
+  if not c.separate { return false }
+  let root = c.root(at)
+  let is = c.show(root).is
+  return is == .unknown or is == .address or (is == .room and (c.lent.get(root) else true))
+}
 
 /// The atom that lies at the spot [at], or [Core.nowhere] where nobody knows one.
 export positional fn known(c: &Contents, at: u32) -> u32 { return if c.is_shared(at) then nowhere else c.seen(at) }

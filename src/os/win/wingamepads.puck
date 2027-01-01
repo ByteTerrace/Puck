@@ -1,8 +1,7 @@
 /// Gamepads on Windows. Those whose reports [Drivers] reads are opened as HID devices, and Xbox gamepads are asked for
 /// by XInput, whose triggers have motors of their own that only GameInput reaches. All goes into the stream of
 /// [Devices]. Reads and writes of HID devices never wait.
-// Raw: calls Windows APIs and fills their structs.
-raw module WinGamepads
+module WinGamepads
 import Controls
 import Devices
 import Drivers
@@ -18,34 +17,36 @@ import Utf16
 import Uuids
 import InputRequests
 
-foreign c {
-  fn list_size(count: ptr, class: ptr, device: ptr, flags: u32) -> u32
-  fn list(class: ptr, device: ptr, to: ptr, count: u32, flags: u32) -> u32
-  fn create_file(path: ptr, access: u32, share: u32, security: ptr, how: u32, flags: u32, like: ptr) -> ptr
-  fn close_handle(handle: ptr) -> i32
-  fn create_event(security: ptr, manual: i32, state: i32, name: ptr) -> ptr
-  fn read_file(handle: ptr, to: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
-  fn write_file(handle: ptr, from: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
-  fn result(handle: ptr, overlapped: ptr, done: ptr, waits: i32) -> i32
-  fn last_error() -> u32
-  fn variable(name: ptr, to: ptr, count: u32) -> u32
-  fn hid_ids(handle: ptr, to: ptr) -> u8
-  fn hid_data(handle: ptr, to: ptr) -> u8
-  fn hid_free(data: ptr) -> u8
-  fn hid_sizes(data: ptr, to: ptr) -> i32
-  fn hid_buffers(handle: ptr, count: u32) -> u8
-  fn hid_text(handle: ptr, to: ptr, bytes: u32) -> u8
-  fn hid_feature(handle: ptr, bytes: ptr, count: u32) -> u8
-  fn gamepad_state(index: u32, out: ptr) -> u32
-  fn gamepad_battery(index: u32, kind: u8, out: ptr) -> u32
-  fn gamepad_shake(index: u32, motors: ptr) -> u32
-  fn make_input(out: ptr) -> i32
-  fn reading(of: ptr, kind: u32, device: ptr, out: ptr) -> i32
-  fn device_of(of: ptr, out: ptr)
-  fn gamepad_of(of: ptr, out: ptr) -> u8
-  fn info_of(of: ptr) -> ptr
-  fn shake(of: ptr, motors: ptr)
-  fn release(of: ptr) -> u32
+unsafe {
+  foreign c {
+    fn list_size(count: ptr, class: ptr, device: ptr, flags: u32) -> u32
+    fn list(class: ptr, device: ptr, to: ptr, count: u32, flags: u32) -> u32
+    fn create_file(path: ptr, access: u32, share: u32, security: ptr, how: u32, flags: u32, like: ptr) -> ptr
+    fn close_handle(handle: ptr) -> i32
+    fn create_event(security: ptr, manual: i32, state: i32, name: ptr) -> ptr
+    fn read_file(handle: ptr, to: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
+    fn write_file(handle: ptr, from: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
+    fn result(handle: ptr, overlapped: ptr, done: ptr, waits: i32) -> i32
+    fn last_error() -> u32
+    fn variable(name: ptr, to: ptr, count: u32) -> u32
+    fn hid_ids(handle: ptr, to: ptr) -> u8
+    fn hid_data(handle: ptr, to: ptr) -> u8
+    fn hid_free(data: ptr) -> u8
+    fn hid_sizes(data: ptr, to: ptr) -> i32
+    fn hid_buffers(handle: ptr, count: u32) -> u8
+    fn hid_text(handle: ptr, to: ptr, bytes: u32) -> u8
+    fn hid_feature(handle: ptr, bytes: ptr, count: u32) -> u8
+    fn gamepad_state(index: u32, out: ptr) -> u32
+    fn gamepad_battery(index: u32, kind: u8, out: ptr) -> u32
+    fn gamepad_shake(index: u32, motors: ptr) -> u32
+    fn make_input(out: ptr) -> i32
+    fn reading(of: ptr, kind: u32, device: ptr, out: ptr) -> i32
+    fn device_of(of: ptr, out: ptr)
+    fn gamepad_of(of: ptr, out: ptr) -> u8
+    fn info_of(of: ptr) -> ptr
+    fn shake(of: ptr, motors: ptr)
+    fn release(of: ptr) -> u32
+  }
 }
 
 // The numbers of the Windows headers (winnt.h, fileapi.h, winerror.h, hidpi.h, Xinput.h, GameInput.h).
@@ -212,17 +213,19 @@ export fn room() -> u64 { return size(State) }
 /// one pipe that stands for a device, by its whole name.
 export fn open(s: &State, now: u64, source: &GamepadSources.Source) {
   if not take_source(s = &s, source = &source) { return }
-  let made = stack([null])
-  if s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 {
-    s.input = made[0]
+  let made = unsafe { stack([null]) }
+  if unsafe { s.entries.make_input != null and make_input(at = s.entries.make_input, out = address(made)) >= 0 } {
+    unsafe { s.input = made[0] }
   }
   let text = stack([u8; ignored_bytes])
-  let named = variable(
-    at = s.entries.variable,
-    name = "SDL_GAMECONTROLLER_IGNORE_DEVICES",
-    to = address(text),
-    count = ignored_bytes,
-  )
+  let named = unsafe {
+    variable(
+      at = s.entries.variable,
+      name = "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+      to = address(text),
+      count = ignored_bytes,
+    )
+  }
   if named != 0 and named < ignored_bytes {
     s.said.ignored_count = SteamInputs.read_list(to = &s.said.ignored, text = text[0..named])
   }
@@ -262,7 +265,7 @@ example {
 export fn look(s: &State) { s.looks = true }
 
 /// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
-export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
+export unsafe fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
   if s.takes_none { return }
   let to = &Devices.Ring(ring)
   if s.looks or now >= s.next_scan {
@@ -283,16 +286,16 @@ export fn close(s: &State) {
   let rest = stack([u16; 2])
   for i in 0..xuser_max_count {
     let slot = &s.slots[i]
-    if slot.motors != null {
+    if unsafe { slot.motors != null } {
       set_motors(&slot, Haptics.Effects())
-      let _ = release(at = method(slot.motors, release_at), of = slot.motors)
-      slot.motors = null
-    } else if slot.is_there and slot.shakes and s.entries.shake != null {
-      let _ = gamepad_shake(at = s.entries.shake, index = i, motors = address(rest))
+      let _ = unsafe { release(at = method(slot.motors, release_at), of = slot.motors) }
+      unsafe { slot.motors = null }
+    } else if unsafe { slot.is_there and slot.shakes and s.entries.shake != null } {
+      let _ = unsafe { gamepad_shake(at = s.entries.shake, index = i, motors = address(rest)) }
     }
   }
-  if s.input != null { let _ = release(at = method(s.input, release_at), of = s.input) }
-  s.input = null
+  if unsafe { s.input != null } { let _ = unsafe { release(at = method(s.input, release_at), of = s.input) } }
+  unsafe { s.input = null }
 }
 
 // ---- HID
@@ -328,27 +331,31 @@ fn scan(s: &State) {
     find(&s, s.stand[0..min(s.stand_count + 1, GamepadSources.name_most + 1)])
     return
   }
-  if s.entries.list == null or s.entries.list_size == null { return }
+  if unsafe { s.entries.list == null or s.entries.list_size == null } { return }
   let count = stack([u32; 1])
-  if list_size(
-    at = s.entries.list_size,
-    count = address(count),
-    class = address(hid_class),
-    device = null,
-    flags = 0,
-  ) != 0 {
+  if unsafe {
+    list_size(
+      at = s.entries.list_size,
+      count = address(count),
+      class = address(hid_class),
+      device = null,
+      flags = 0,
+    ) != 0
+  } {
     return
   }
   let all = stack([u16; list_units])
-  if count[0] > list_units
-      or list(
-        at = s.entries.list,
-        class = address(hid_class),
-        device = null,
-        to = address(all),
-        count = list_units,
-        flags = 0,
-      ) != 0 {
+  if unsafe {
+    count[0] > list_units
+        or list(
+          at = s.entries.list,
+          class = address(hid_class),
+          device = null,
+          to = address(all),
+          count = list_units,
+          flags = 0,
+        ) != 0
+  } {
     return
   }
   for k in 0..most { s.hids[k].seen = false }
@@ -393,20 +400,20 @@ positional fn find(s: &State, path: [u16]) {
   if free >= most { return }
   let one = &s.hids[free]
   one.can_write = true
-  var handle = open_path(&s, address(path), generic_both)
-  if u64(handle) == nowhere and last_error(at = s.entries.error) == refused {
+  var handle = unsafe { open_path(&s, address(path), generic_both) }
+  if unsafe { u64(handle) == nowhere and last_error(at = s.entries.error) == refused } {
     one.can_write = false
-    handle = open_path(&s, address(path), generic_read)
+    unsafe { handle = open_path(&s, address(path), generic_read) }
   }
-  if u64(handle) == nowhere { return }
+  if unsafe { u64(handle) == nowhere } { return }
   let ids = stack(Ids)
   ids.size = size(Ids)
-  let data = stack([null])
+  let data = unsafe { stack([null]) }
   let sizes = stack(Sizes)
-  var is_good = hid_ids(at = s.entries.ids, handle = handle, to = address(ids)) != 0
-  if is_good and hid_data(at = s.entries.data, handle = handle, to = address(data)) != 0 {
-    is_good = hid_sizes(at = s.entries.sizes, data = data[0], to = address(sizes)) == hidp_status_success
-    let _ = hid_free(at = s.entries.free, data = data[0])
+  var is_good = unsafe { hid_ids(at = s.entries.ids, handle = handle, to = address(ids)) != 0 }
+  if unsafe { is_good and hid_data(at = s.entries.data, handle = handle, to = address(data)) != 0 } {
+    unsafe { is_good = hid_sizes(at = s.entries.sizes, data = data[0], to = address(sizes)) == hidp_status_success }
+    let _ = unsafe { hid_free(at = s.entries.free, data = data[0]) }
   } else {
     is_good = false
   }
@@ -423,24 +430,28 @@ positional fn find(s: &State, path: [u16]) {
       or not GamepadModels.is_told_in(family = family, page = sizes.page, usage = sizes.usage)
       or sizes.input > report_bytes
       or sizes.output > report_bytes {
-    let _ = close_handle(at = s.entries.close, handle = handle)
+    let _ = unsafe { close_handle(at = s.entries.close, handle = handle) }
     return
   }
-  let make = s.entries.event
-  one.reader = Overlapped(
-    inside = 0,
-    inside_high = 0,
-    at = 0,
-    event = create_event(at = make, security = null, manual = 1, state = 0, name = null),
-  )
-  one.writer = Overlapped(
-    inside = 0,
-    inside_high = 0,
-    at = 0,
-    event = create_event(at = make, security = null, manual = 1, state = 0, name = null),
-  )
-  let _ = hid_buffers(at = s.entries.buffers, handle = handle, count = input_buffers)
-  one.handle = handle
+  let make = unsafe { s.entries.event }
+  unsafe {
+    one.reader = Overlapped(
+      inside = 0,
+      inside_high = 0,
+      at = 0,
+      event = create_event(at = make, security = null, manual = 1, state = 0, name = null),
+    )
+  }
+  unsafe {
+    one.writer = Overlapped(
+      inside = 0,
+      inside_high = 0,
+      at = 0,
+      event = create_event(at = make, security = null, manual = 1, state = 0, name = null),
+    )
+  }
+  let _ = unsafe { hid_buffers(at = s.entries.buffers, handle = handle, count = input_buffers) }
+  unsafe { one.handle = handle }
   one.path = own
   one.seen = true
   one.input = sizes.input
@@ -452,7 +463,9 @@ positional fn find(s: &State, path: [u16]) {
   // A gamepad on Bluetooth says its own address, which is the same tomorrow. One on a cable is known by where it is
   // plugged in.
   let words = stack([u16; serial_units])
-  let has_text = hid_text(at = s.entries.text, handle = handle, to = address(words), bytes = 2 * serial_units) != 0
+  let has_text = unsafe {
+    hid_text(at = s.entries.text, handle = handle, to = address(words), bytes = 2 * serial_units) != 0
+  }
   let name = stack([u8; serial_units])
   var letters: u32 in 0..=serial_units = 0
   for c in words {
@@ -469,7 +482,7 @@ positional fn find(s: &State, path: [u16]) {
   say(&s, family, if is_cable != 0 then " on a cable" else " by Bluetooth", " is read by its reports")
 }
 
-positional fn open_path(s: &State, path: ptr, access: u32) -> ptr {
+positional unsafe fn open_path(s: &State, path: ptr, access: u32) -> ptr {
   return create_file(
     at = s.entries.create,
     path = path,
@@ -495,7 +508,7 @@ positional fn say(s: &State, family: GamepadModels.Family, how: [u8], what: [u8]
 
 // Closes a device, and first says goodbye to it if it [is_there].
 positional fn drop(s: &State, one: &Opened, is_there: bool) {
-  if one.handle == null { return }
+  if unsafe { one.handle == null } { return }
   if is_there and one.can_write {
     let out = stack([u8; GamepadReports.report_most])
     for nth in 0u32..4 {
@@ -505,10 +518,10 @@ positional fn drop(s: &State, one: &Opened, is_there: bool) {
       let _ = send(&s, &one, want, out, true)
     }
   }
-  let _ = close_handle(at = s.entries.close, handle = one.handle)
-  let _ = close_handle(at = s.entries.close, handle = one.reader.event)
-  let _ = close_handle(at = s.entries.close, handle = one.writer.event)
-  one.handle = null
+  let _ = unsafe { close_handle(at = s.entries.close, handle = one.handle) }
+  let _ = unsafe { close_handle(at = s.entries.close, handle = one.reader.event) }
+  let _ = unsafe { close_handle(at = s.entries.close, handle = one.writer.event) }
+  unsafe { one.handle = null }
   one.path = 0
 }
 
@@ -528,7 +541,9 @@ positional fn send(
       for i in 0..report_bytes { one.to[i] = 0 }
       one.to[0] = out[0]
       let count = min(max(n, u32(one.feature)), report_bytes)
-      let is_there = hid_feature(at = s.entries.get, handle = one.handle, bytes = address(one.to), count = count) != 0
+      let is_there = unsafe {
+        hid_feature(at = s.entries.get, handle = one.handle, bytes = address(one.to), count = count) != 0
+      }
       Drivers.answer(&one.device, one.to[0..if is_there then min(count, n) else 0], 0)
       return true
     }
@@ -536,21 +551,25 @@ positional fn send(
       if not one.can_write { return false }
       for i in 0..report_bytes { one.to[i] = if i < GamepadReports.report_most then out[i] else 0 }
       let count = min(max(n, u32(one.feature)), report_bytes)
-      return hid_feature(at = s.entries.set, handle = one.handle, bytes = address(one.to), count = count) != 0
+      return unsafe {
+        hid_feature(at = s.entries.set, handle = one.handle, bytes = address(one.to), count = count) != 0
+      }
     }
     write(n) {
       if not one.can_write or one.writes { return false }
       for i in 0..report_bytes { one.to[i] = if i < GamepadReports.report_most then out[i] else 0 }
       let count = min(max(n, u32(one.output)), report_bytes)
-      let sent = write_file(
-        at = s.entries.write,
-        handle = one.handle,
-        from = address(one.to),
-        count = count,
-        done = null,
-        overlapped = address(one.writer),
-      )
-      one.writes = sent != 0 or last_error(at = s.entries.error) == pending
+      let sent = unsafe {
+        write_file(
+          at = s.entries.write,
+          handle = one.handle,
+          from = address(one.to),
+          count = count,
+          done = null,
+          overlapped = address(one.writer),
+        )
+      }
+      unsafe { one.writes = sent != 0 or last_error(at = s.entries.error) == pending }
       if last and one.writes {
         for turn in 0..100 {
           if not written(&s, &one) { break }
@@ -565,18 +584,20 @@ positional fn send(
 positional fn written(s: &State, one: &Opened) -> bool {
   if not one.writes { return false }
   let done = stack([u32; 1])
-  let is_over = result(
-    at = s.entries.result,
-    handle = one.handle,
-    overlapped = address(one.writer),
-    done = address(done),
-    waits = 0,
-  ) != 0
-  if is_over or last_error(at = s.entries.error) != incomplete { one.writes = false }
+  let is_over = unsafe {
+    result(
+      at = s.entries.result,
+      handle = one.handle,
+      overlapped = address(one.writer),
+      done = address(done),
+      waits = 0,
+    ) != 0
+  }
+  if unsafe { is_over or last_error(at = s.entries.error) != incomplete } { one.writes = false }
   return one.writes
 }
 
-positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
+positional unsafe fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
   let d = &one.device
   // The same gamepad on a cable and by Bluetooth is the one on the cable.
   let is_twin = d.is_bluetooth
@@ -693,7 +714,7 @@ example {
       and r.charge == 50
 }
 
-fn pump_slots(s: &State, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
+unsafe fn pump_slots(s: &State, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
   if s.entries.gamepad == null { return }
   for i in 0u32..xuser_max_count {
     let slot = &s.slots[i]
@@ -758,7 +779,7 @@ fn pump_slots(s: &State, ring: &Devices.Ring, requests: ptr, now: u64, time: u32
 const levels: [u8; 4] = [5, 33, 66, 100]
 
 // The function [nth] of a COM object.
-positional fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
+positional unsafe fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
 
 positional fn set_motors(slot: &Slot, haptics: Haptics.Effects) {
   let all = stack(Motors)
@@ -766,35 +787,37 @@ positional fn set_motors(slot: &Slot, haptics: Haptics.Effects) {
   all.high = float32(haptics.high) / 255
   all.left = float32(haptics.left) / 255
   all.right = float32(haptics.right) / 255
-  shake(at = method(slot.motors, rumble_state_at), of = slot.motors, motors = address(all))
+  unsafe { shake(at = method(slot.motors, rumble_state_at), of = slot.motors, motors = address(all)) }
 }
 
 // GameInput knows the motors of the triggers, and XInput the numbers of the gamepads. Which of them are the same nobody
 // says. If there is one Xbox gamepad, that is it, and else the one whose buttons are down as those of a single slot
 // are.
 fn match_motors(s: &State) {
-  let missing = count(for k in 0..xuser_max_count where s.slots[k].is_there and s.slots[k].motors == null)
+  let missing = count(for k in 0..xuser_max_count where unsafe { s.slots[k].is_there and s.slots[k].motors == null })
   if missing == 0 { return }
-  let got = stack([null])
-  if reading(
-    at = method(s.input, current_reading_at),
-    of = s.input,
-    kind = game_input_kind_gamepad,
-    device = null,
-    out = address(got),
-  ) < 0 {
+  let got = unsafe { stack([null]) }
+  if unsafe {
+    reading(
+      at = method(s.input, current_reading_at),
+      of = s.input,
+      kind = game_input_kind_gamepad,
+      device = null,
+      out = address(got),
+    ) < 0
+  } {
     return
   }
-  let one = got[0]
-  if one == null { return }
-  let device = stack([null])
-  device_of(at = method(one, reading_device_at), of = one, out = address(device))
+  let one = unsafe { got[0] }
+  if unsafe { one == null } { return }
+  let device = unsafe { stack([null]) }
+  unsafe { device_of(at = method(one, reading_device_at), of = one, out = address(device)) }
   let state = stack([u32; gamepad_state_words])
-  let has_state = gamepad_of(at = method(one, gamepad_state_at), of = one, out = address(state)) != 0
-  let _ = release(at = method(one, release_at), of = one)
-  if device[0] == null { return }
-  let info = info_of(at = method(device[0], device_info_at), of = device[0])
-  let is_xbox = info != null and load(u16, info + device_info_vendor) == GamepadModels.microsoft
+  let has_state = unsafe { gamepad_of(at = method(one, gamepad_state_at), of = one, out = address(state)) != 0 }
+  let _ = unsafe { release(at = method(one, release_at), of = one) }
+  if unsafe { device[0] == null } { return }
+  let info = unsafe { info_of(at = method(device[0], device_info_at), of = device[0]) }
+  let is_xbox = unsafe { info != null and load(u16, info + device_info_vendor) == GamepadModels.microsoft }
   let all = count(for k in 0..xuser_max_count where s.slots[k].is_there)
   var found: u32 in 0..=xuser_max_count = xuser_max_count
   var hits: u32 = 0
@@ -815,11 +838,11 @@ fn match_motors(s: &State) {
   }
   if is_xbox and hits == 1 and found < xuser_max_count {
     let slot = &s.slots[found]
-    if slot.motors == null {
-      slot.motors = device[0]
+    if unsafe { slot.motors == null } {
+      unsafe { slot.motors = device[0] }
       if slot.shakes { set_motors(&slot, slot.haptics) }
       return
     }
   }
-  let _ = release(at = method(device[0], release_at), of = device[0])
+  let _ = unsafe { release(at = method(device[0], release_at), of = device[0]) }
 }

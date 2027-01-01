@@ -1,5 +1,5 @@
 // edits mend it
-raw module Wrong
+module Wrong
 // says E004 placeholder
 fn f(n: u32 in 0..=20) -> u32 bound n + 1 { return if n == 0 then 0 else g(n = n - 1) }
 fn g(n: u32 in 0..=20) -> u32 { return f(n = n) }

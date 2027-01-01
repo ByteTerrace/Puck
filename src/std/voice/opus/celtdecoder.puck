@@ -1105,16 +1105,3 @@ export positional fn decode_with_ec_dred(
   }
   return frame_size / st.downsample else 0
 }
-
-/// See `celt_decode_with_ec` of the reference.
-export positional fn decode_with_ec(
-  st: &State,
-  data: [u8],
-  len: i32,
-  pcm: &[i16],
-  frame_size: i32,
-  dec: &OpusCoder.Coder,
-  accum: i32,
-) -> i32 {
-  return decode_with_ec_dred(&st, data, len, &pcm, frame_size, &dec, accum)
-}

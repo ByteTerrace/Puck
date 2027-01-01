@@ -1,9 +1,8 @@
 /// Runs mapped code in protected calls: a fault in such a call ends the call and not the process. A fault is a loop
 /// that reached its iteration limit or another fault of the program (`spec/pir.md` §3), or an exception of the
 /// processor. Another thread can end the call of a range too, once an earlier iteration has left the loop. The OS
-/// modules call [raised] and [ended] from their handlers. This module is `raw` because it holds machine code and the
-/// addresses of stacks.
-raw module Faults
+/// modules call [raised] and [ended] from their handlers.
+module Faults
 import Bytes
 import StopWords
 import Texts
@@ -139,18 +138,18 @@ export const code_room: u64 = page
 // begins whose instructions run one at a time, or null where none can.
 // [outer] is a function of the system that stands around each call ([around]), or null.
 struct State { run: ptr tick: ptr leave: ptr calls: ptr event: ptr moves: ptr steps: ptr outer: ptr }
-cell state
+unsafe { cell state }
 
-foreign puck {
-  fn protect(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
-  // The same code, for a target that takes four numbers and gives one.
-  fn protect_given(call: ptr, target: ptr, a: u64, b: u64, c: u64, d: u64) -> u64
-  fn protect_tick(call: ptr, target: ptr, context: ptr)
-  fn leave(call: ptr)
+unsafe {
+  foreign puck {
+    fn protect(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
+    fn protect_tick(call: ptr, target: ptr, context: ptr)
+    fn leave(call: ptr)
+  }
 }
 
 /// Copies the machine code into the first page of [memory], which has [room] zeroed bytes.
-export fn begin(memory: ptr) {
+export unsafe fn begin(memory: ptr) {
   let s = &State(address(state))
   s.calls = memory + page
   if s.run != null and s.moves == null { return }
@@ -179,7 +178,7 @@ export fn begin(memory: ptr) {
 /// Has functions of the system make and leave protected calls, where the processor is none that runs the machine code
 /// here: [run] is a `fn(call, target, context, from, to, place) -> u32`, [tick] a `fn(call, target, context)`, and
 /// [leave] a `fn(call)`. Such a function notes a fault in the [Call] itself.
-export fn through(run: ptr, tick: ptr, leave: ptr) {
+export unsafe fn through(run: ptr, tick: ptr, leave: ptr) {
   let s = &State(address(state))
   s.run = run
   s.tick = tick
@@ -190,10 +189,10 @@ export fn through(run: ptr, tick: ptr, leave: ptr) {
 /// something to do before and after each: it is called in place of the machine code with the same arguments, a
 /// `fn(call, target, context, from, to, place) -> u32`, finds the address of the machine code in `resume` of the
 /// [Call], calls that with what it was given, and returns what it returns. A call that a fault ended returns there too.
-export fn around(outer: ptr) { State(address(state)).outer = outer }
+export unsafe fn around(outer: ptr) { State(address(state)).outer = outer }
 
 // Where a call goes in, which begins at [inner].
-positional fn through_outer(call: &Call, inner: ptr) -> ptr {
+positional unsafe fn through_outer(call: &Call, inner: ptr) -> ptr {
   let outer = State(address(state)).outer
   if outer == null { return inner }
   call.resume = inner
@@ -202,41 +201,41 @@ positional fn through_outer(call: &Call, inner: ptr) -> ptr {
 
 /// Takes the address of a `u64` that says which iteration has left the loop that is running ([per_step]), or holds the
 /// greatest number.
-export fn watch(event: ptr) { State(address(state)).event = event }
+export unsafe fn watch(event: ptr) { State(address(state)).event = event }
 
 /// Has the next [run] or [run_trial] at [place] run its first [count] instructions one at a time. Behind each the
 /// memory below the stack pointer is overwritten, which no code may count on ([stepped]). Returns `false` where the
 /// system cannot do that.
 export fn step(place: u32 in 0..ranges, count: u64) -> bool {
-  if State(address(state)).steps == null { return false }
-  Call(call_at(place)).steps = count
+  if unsafe { State(address(state)).steps == null } { return false }
+  unsafe { Call(call_at(place)).steps = count }
   return true
 }
 
 /// Whether a call can run its instructions one at a time here ([step]).
-export fn steps_alone() -> bool { return State(address(state)).steps != null }
+export fn steps_alone() -> bool { return unsafe { State(address(state)).steps != null } }
 
 /// Has the next [run_trial] at [place] write down each of its instructions that runs alone ([step]) in the [Recorded]
 /// at [into], which stays where it is until that call is over. An instruction that does not fit there is left out.
-export fn record(place: u32 in 0..ranges, into: ptr) { Call(call_at(place)).recorded = into }
+export unsafe fn record(place: u32 in 0..ranges, into: ptr) { Call(call_at(place)).recorded = into }
 
 // Where the call begins, which takes what [step] asked for.
-positional fn way_in(call: &Call) -> ptr {
+positional unsafe fn way_in(call: &Call) -> ptr {
   let s = &State(address(state))
   call.left = call.steps
   call.steps = 0
   return if call.left != 0 then s.steps else s.run
 }
 
-positional fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * stride }
+positional unsafe fn call_at(place: u32 in 0..places) -> ptr { return State(address(state)).calls + place * stride }
 
 // Returns the thread that runs [call] now, or 0.
-positional fn thread_of(call: &Call) -> u64 { return atomic_add(u64, address(call.thread), 0) }
+positional fn thread_of(call: &Call) -> u64 { return unsafe { atomic_add(u64, address(call.thread), 0) } }
 
 /// Runs the iterations `from..to` of a loop with [target] on this thread, whose OS identifier is [thread]. Returns the
 /// result of [target], or `none` after a fault or if another thread ended the call. No other call may be running at
 /// [place].
-export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, from: u32, to: u32) -> u32? {
+export unsafe fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, from: u32, to: u32) -> u32? {
   let call = &Call(call_at(place))
   call.cause = .none
   call.stack = null
@@ -260,7 +259,7 @@ export fn run(place: u32 in 0..ranges, thread: u64, target: ptr, context: ptr, f
 /// which nobody else uses. So a write that goes past what the code has of that never reaches what the caller has on its
 /// own stack. [number] is what [watch] compares, and another thread can end the call by it ([ended]). Returns as [run]
 /// does. Without a stack, with [low] 0, or where the system makes the calls itself, it runs on that of the thread.
-export fn run_trial(
+export unsafe fn run_trial(
   place: u32 in 0..ranges,
   thread: u64,
   target: ptr,
@@ -297,33 +296,9 @@ export fn run_trial(
   return if call.cause == .none then result else none
 }
 
-/// Runs `target(a, b, c, d)` on [thread], which calls this from inside a call of its own ([run_trial]): code that the
-/// code of a trial made itself. It runs on the stack that the thread is on, its first [count] instructions one at a
-/// time, written down in the [Recorded] at [into] if that is not null. A fault ends it alone, and the call around it
-/// goes on as it was. Returns what [target] gave, or `none` after a fault, and where the thread runs no call.
-export fn run_inside(thread: u64, target: ptr, a: u64, b: u64, c: u64, d: u64, count: u64, into: ptr) -> u64? {
-  let at = running(thread = thread, from = 0, to = ranges)
-  // Where the system makes the calls itself, its function takes other arguments.
-  if at == null or not steps_alone() { return none }
-  let call = &Call(at)
-  // A handler finds the call by its thread, so this one takes the place of the one around it for as long as it runs.
-  let around = stack(Call)
-  around = call
-  call.cause = .none
-  call.stack = null
-  call.target = target
-  call.low = 0
-  call.steps = count
-  call.recorded = into
-  let result = protect_given(at = call.way_in(), call = at, target = target, a = a, b = b, c = c, d = d)
-  let cause = call.cause
-  call = around
-  return if cause == .none then result else none
-}
-
 /// Runs `target(context)` on this thread, whose OS identifier is [thread]. Returns true if [target] returned. If a
 /// fault ended it, copies the [Call] to [out]. [target] may not call it again.
-export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
+export unsafe fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
   // No more threads run ticks than there are places. Most find one of their own at once.
   let near = wrap(thread * spread) >> 60
   for turn in 0..ranges {
@@ -345,26 +320,26 @@ export fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
 }
 
 /// Returns the address of the last [Call] at [place].
-export fn last(place: u32 in 0..ranges) -> ptr { return call_at(place) }
+export unsafe fn last(place: u32 in 0..ranges) -> ptr { return call_at(place) }
 
 // Returns the first of the calls at the places `from..to` that [thread] runs, or null.
-fn running(thread: u64, from: u32, to: u32 in 0..=places) -> ptr {
+unsafe fn running(thread: u64, from: u32, to: u32 in 0..=places) -> ptr {
   if State(address(state)).calls == null { return null }
   return first(for place in from..to where Call(call_at(place)).thread_of() == thread { call_at(place) }) else null
 }
 
 positional fn take_fault(to: &Call, from: &Call) {
   to.cause = from.cause
-  to.text = from.text
-  to.instruction = from.instruction
-  to.address = from.address
+  unsafe { to.text = from.text }
+  unsafe { to.instruction = from.instruction }
+  unsafe { to.address = from.address }
   to.below = from.below
   to.writes = from.writes
 }
 
 /// Ends the [run_tick] call of this thread with the fault that ended [inner]. Returns only if [thread], the calling
 /// thread, runs no such call.
-export fn pass_on(thread: u64, inner: ptr) {
+export unsafe fn pass_on(thread: u64, inner: ptr) {
   let call = running(thread = thread, from = ranges, to = places)
   if call == null { return }
   Call(call).take_fault(&Call(inner))
@@ -373,14 +348,14 @@ export fn pass_on(thread: u64, inner: ptr) {
 
 // Returns whether a range comes after the iteration that left its loop.
 positional fn is_behind(call: &Call) -> bool {
-  let event = State(address(state)).event
-  return event != null and call.from > load(u64, event) / per_step
+  let event = unsafe { State(address(state)).event }
+  return unsafe { event != null and call.from > load(u64, event) / per_step }
 }
 
 /// Returns the [Call] at [place] if it runs iterations behind the one that left the loop, or null. Nothing uses their
 /// results, and they may read values that no iteration in order comes to, so nothing limits their time. The OS module
 /// can end the call.
-export fn behind(place: u32 in 0..ranges) -> ptr {
+export unsafe fn behind(place: u32 in 0..ranges) -> ptr {
   let call = &Call(call_at(place))
   return if call.thread_of() != 0 and call.is_behind() then address(call) else null
 }
@@ -389,7 +364,7 @@ export fn behind(place: u32 in 0..ranges) -> ptr {
 /// thread's stack pointer and its next instruction. Then the thread continues behind the call and this returns true,
 /// else where it is. The thread must be suspended, or call this from a handler itself. Within the target the stack
 /// pointer is below the one that the call began with, or on the stack of a trial.
-export fn ended(thread: u64, stack: ptr, next: ptr) -> bool {
+export unsafe fn ended(thread: u64, stack: ptr, next: ptr) -> bool {
   // The call of a tick is never behind.
   let at = running(thread = thread, from = 0, to = ranges)
   if at == null { return false }
@@ -403,7 +378,7 @@ export fn ended(thread: u64, stack: ptr, next: ptr) -> bool {
 }
 
 // Makes a thread that the system holds continue behind [call].
-positional fn leave_by(call: &Call, stack: ptr, next: ptr) {
+positional unsafe fn leave_by(call: &Call, stack: ptr, next: ptr) {
   store(ptr, stack, call.stack)
   store(ptr, next, call.resume)
   call.left = 0
@@ -413,7 +388,7 @@ positional fn leave_by(call: &Call, stack: ptr, next: ptr) {
 /// this runs on the thread that faulted, and the system keeps the thread's stack pointer at [stack] and its next
 /// instruction at [next]. In a protected call the thread continues behind that call and this returns true. Otherwise
 /// the process has to end. A fault of the program itself gets that cause, and its text.
-export fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
+export unsafe fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
   fault.below = load(u64, stack)
   let at = fault.instruction
   if fault.cause == .instruction and StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) {
@@ -440,7 +415,15 @@ const scribble: u8 = 0xCC
 ///
 /// The system keeps the general registers as words from [registers] on, and the sixteen bytes at [order] say which word
 /// each has, by its number in machine code. A call that is written down gets them ([record]).
-export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64, registers: ptr, order: ptr) -> bool {
+export unsafe fn stepped(
+  thread: u64,
+  stack: ptr,
+  next: ptr,
+  flags: ptr,
+  free: u64,
+  registers: ptr,
+  order: ptr,
+) -> bool {
   let at = running(thread = thread, from = 0, to = ranges)
   if at == null { return false }
   let call = &Call(at)
@@ -459,7 +442,7 @@ export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64, reg
 const trap: u32 = 0x100                       // The trap flag of the processor.
 
 // Writes down the instruction that runs next, and what the registers hold in front of it.
-positional fn write_down(into: &Recorded, next: ptr, registers: ptr, order: ptr) {
+positional unsafe fn write_down(into: &Recorded, next: ptr, registers: ptr, order: ptr) {
   if into.count >= into.capacity { return }
   let at = into.to + sat(into.count * record_bytes)
   store(ptr, at, load(ptr, next))
@@ -476,13 +459,13 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
   match fault.cause {
     none { }
     program {
-      let long = Bytes.c_string_length(text = fault.text, limit = StopWords.text_most)
-      StopWords.describe(w = &w, words = view_from_pointer([u8], fault.text, long))
+      let long = unsafe { Bytes.c_string_length(text = fault.text, limit = StopWords.text_most) }
+      unsafe { StopWords.describe(w = &w, words = view_from_pointer([u8], fault.text, long)) }
     }
     memory {
       w.write("an access to memory at address 0x")
       let bytes = stack([u8; 8])
-      store(u64, bytes, bswap(u64(fault.address)))
+      unsafe { store(u64, bytes, bswap(u64(fault.address))) }
       w.write_hex(bytes)
       w.write(", which the process cannot use in this way")
     }
