@@ -1,0 +1,47 @@
+/// Puts messages and edits of generated code back on the text that supplied an expression.
+module Retelling
+import Grammar
+import Said
+
+/// Bytes [from] to before [end] of another text that are those of the source from [lies] on.
+export struct Range { from: u32 end: u32 lies: u32 }
+
+/// Puts the mistake [one] of another text to those of [b], at its place in the source by [range]. One that lies outside
+/// of that is told of all of [line].
+export positional fn retell(
+  b: &Said.Book,
+  one: Said.Mistake,
+  edits: [Said.Edit],
+  with: [u8],
+  range: Range,
+  line: Grammar.Span,
+) {
+  let is_inside = one.start >= range.from and one.end <= range.end
+  var own = one
+  own.start = if is_inside then sat((one.start - range.from) + range.lies) else line.start
+  own.end = if is_inside then sat(sat(one.end - range.from) + range.lies) else line.end
+  own.problem = run(&b, with, one.problem)
+  own.note = run(&b, with, one.note)
+  own.help = run(&b, with, one.help)
+  own.name = run(&b, with, one.name)
+  own.edits = Said.Run(b.edits.count, 0)
+  let all = edits[one.edits.start..] else edits[0..0]
+  let mends = all[0..one.edits.length] else all
+  let fits = is_inside and all(for e in mends { e.start >= range.from and e.end <= range.end })
+  if fits {
+    for e in mends {
+      let start = sat(sat(e.start - range.from) + range.lies)
+      let end = sat(sat(e.end - range.from) + range.lies)
+      b.supply.push(&b.edits, Said.Edit(start, end, run(&b, with, e.text), e.trust))
+    }
+    own.edits = Said.Run(own.edits.start, sat(b.edits.count - own.edits.start))
+  }
+  b.supply.push(&b.mistakes, own)
+}
+
+positional fn run(b: &Said.Book, with: [u8], from: Said.Run) -> Said.Run {
+  let start = b.words.count
+  let rest = with[from.start..] else ""
+  b.put(rest[0..from.length] else rest)
+  return Said.Run(start, sat(b.words.count - start))
+}

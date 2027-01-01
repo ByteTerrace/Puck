@@ -267,7 +267,7 @@ positional fn edge(w: &Walk, t: &Symbols.Table, from: u32, to: u32) {
 }
 
 // These functions have callers that the compiler supplies. Entry exports are visible to a page,
-// and the exports of a node entry are called by ordinal.
+// and the exports of node instances are called by ordinal.
 positional fn implicit(page: [u8], name: [u8]) -> bool {
   return page == Making.shader_math
       or (page == Guarding.asker and (name == Guarding.baseline or name == Guarding.upper))
@@ -350,22 +350,26 @@ positional fn plan(w: &Walk, e: &NameBook.Edition, program: u32, page: Symbols.P
       let index = &w.pages[k] else { return false }
       let span = index.items
       root(&w, span.at)
-      if tree.kind(tree.parent(id)) != .NodeEntry { continue }
+      // Worldmaking.roots_of publishes every function of every node instance.
       for at in span.at..span.end() {
-        let item = w.items.get(at) else { break }
-        if item.kind == .Function and item.exported { root(&w, at) }
+        let item = w.items.get(at) else { return false }
+        if item.exported and (page.kind == .World or item.kind == .Function) { root(&w, at) }
       }
     }
   }
   // A world exports a field, script or function by its instance key (Worlds.shared).
   for id in page.node..max(page.node, tree.node(page.node).next) {
-    if tree.kind(id) != .Export { continue }
-    let value = tree.child(id, .Select)
-    if value == nowhere { continue }
-    let key = keys.find(tree.text_of(wrap(value + 1))) else { continue }
-    let name = modules.get(key) else { return false }
+    if tree.kind(id) != .Select or tree.kind(wrap(id + 1)) != .Name { continue }
+    let base = tree.text_of(wrap(id + 1))
+    // Numbers are compiled as expressions in a separate module (Worldmaking.worked_out).
+    // Even where an instance has the same key, the qualifier there names the module.
+    var name = base
+    if tree.kind(tree.parent(id)) == .Export {
+      let key = keys.find(base) else { continue }
+      name = modules.get(key) else { return false }
+    }
     for k in NameBook.pages_named(&e, program, name) {
-      if let at = target(&w, k, tree.own_name(value, 0)) { root(&w, at) }
+      if let at = target(&w, k, tree.own_name(id, 0)) { root(&w, at) }
     }
   }
   return true
@@ -378,6 +382,8 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
   Views.fill(to = w.tests, value = false)
   Views.fill(to = w.trials, value = false)
   let group = t.programs.get(program) else { return false }
+  let edits = m.room.joined([Checkouts.home(&m), "/tests/edits/"])
+  var world = false
   for at in group.files {
     let source = t.sources.get(at) else { return false }
     let known = NameBook.known_of(&e, program, at)
@@ -390,6 +396,7 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
     for k in source.pages.at..source.pages.end() {
       let page = t.pages.get(k) else { return false }
       if page.kind == .World or page.kind == .Node {
+        if page.kind == .World { world = true }
         has_plan = true
         if not plan(&w, &e, program, page) { return false }
       } else {
@@ -401,6 +408,25 @@ positional fn follow(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program: u
     if has_plan {
       let head = &w.pages[source.pages.at] else { return false }
       if head.items.end() == sat(head.items.at + 1) { root(&w, head.items.at) }
+    }
+  }
+  // Askings compiles the caller's expressions beside the sources of the world. They can
+  // name exports even of a module without an instance. Neither the lines of a console
+  // nor future replays and edits are in the name book. Keep the whole public face.
+  if world {
+    for at in group.files {
+      let source = t.sources.get(at) else { return false }
+      if source.standard { continue }
+      // Console trials compose copies with instances added and removed during play.
+      let edited = Texts.starts_with(text = m.whole(source.path), front = edits)
+      for k in source.pages.at..source.pages.end() {
+        let index = &w.pages[k] else { return false }
+        if edited { root(&w, index.items.at) }
+        for n in index.items.at..index.items.end() {
+          let item = w.items.get(n) else { return false }
+          if item.exported { root(&w, n) }
+        }
+      }
     }
   }
   if w.whole

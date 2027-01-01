@@ -247,7 +247,6 @@ fn make(own: &State, seed: u32) {
   own.order_at = (0, 0)
   own.sky = 0
   own.sack = 0
-  own.past.clear()
   own.phase = 0
   own.is_back = false
   own.owed_back = 0
@@ -264,20 +263,7 @@ fn make(own: &State, seed: u32) {
   own.finds = 0
   own.luck[0] = Pcg32.stream(seed = seed, id = 1)
   let on = Land.ground(seed)
-  for y in 0..across {
-    for x in 0..across {
-      let high: i32 in -highest..=highest = made_height(on, x, y)
-      own.made[y][x] = high
-      own.ground[y][x] = high
-      own.water[y][x] = max(-high, 0)
-    }
-  }
-  own.was_ground = own.ground
-  own.was_water = own.water
-  own.now_ground = own.ground
-  own.now_water = own.water
-  own.all_water = Rivers.whole_water(own.water)
-  own.all_soil = Rivers.whole_ground(own.ground)
+  bed(own = &own, height = (x, y) { made_height(on, x, y) })
   for i in 0..most_trees { own.trees[i] = Tree() }
   let paces = across / 4
   let woods = Lattices.Lattice(seed = seed, x = paces - 1, y = paces - 1)
@@ -299,7 +285,6 @@ fn make(own: &State, seed: u32) {
   for i in 0..most_chests { own.chests[i] = Chest() }
   for i in 0..8 { hide(&own) }
   // The boat starts where the sea is deepest.
-  own.boat = Boat()
   var most: i32 = -1
   for y in 0..across {
     for x in 0..across {
@@ -371,21 +356,24 @@ begin { make(own = &state, seed = random_at(draws, 0)) }
 
 // ---- One step of the land
 
-// A level dry bed for examples, in place of the island that begin made.
-positional fn flat(own: &State) {
+// A new bed starts with no history, and with both sides of the last phase alike.
+fn bed(own: &State, height: fn(x: i32 in 0..across, y: i32 in 0..across) -> i32 in -highest..=highest) {
+  own.past.clear()
+  own.boat = Boat()
   for y in 0..across {
-    own.ground[y] = 0
-    own.water[y] = 0
+    for x in 0..across {
+      let high: i32 in -highest..=highest = height(x = x, y = y)
+      own.made[y][x] = high
+      own.ground[y][x] = high
+      own.water[y][x] = max(-high, 0)
+    }
   }
   own.was_ground = own.ground
   own.was_water = own.water
   own.now_ground = own.ground
   own.now_water = own.water
-  own.past.clear()
-  own.made = own.ground
-  own.all_water = 0
-  own.all_soil = 0
-  own.boat = Boat()
+  own.all_water = Rivers.whole_water(own.water)
+  own.all_soil = Rivers.whole_ground(own.ground)
 }
 
 // Keep the surface at or below highest, so even the lowest bed can hold the water.
@@ -396,7 +384,7 @@ positional fn room(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> i32
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.ground[last][last] = -highest
   own.water[last][last] = deepest - 1
   own.rain(who = 0, x = 0, y = 0)
@@ -549,7 +537,7 @@ positional fn asked_for(own: &State, k: i32 in 0..81) -> i32 in -7000..=7000 {
 // Both kinds of rain conserve water even with the wrong footprint or rate.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.rain(who = 0, x = 0, y = 0)
   obey(&own)
   own.water[last][4] == 700 and own.water[2][4] == 0
@@ -560,7 +548,7 @@ example {
 // Only one hill in reach across the seam. Leave a single drop for the second shower.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.ground[last][last] = 65536
   own.clouds[0] = Cloud(load = 13)
   weather(&own)
@@ -690,7 +678,7 @@ positional fn plainly(own: &State, y: i32 in 0..across) -> Rivers.Difference? {
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.steps = most_steps
   judge(&own)
   own.steps = most_steps * 2
@@ -861,7 +849,7 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1, rewinding: bool) {
 // Surrounded by dry dams with the water stopped and a player order waiting.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.pace = 0
   own.water[0][0] = draught
   for i in 0..most_chests { own.chests[i] = Chest() }
@@ -895,7 +883,7 @@ positional fn steer(own: &State, pad: Gamepads.Gamepad) {
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.pace = 0
   steer(&own, Gamepads.Gamepad(pressed = .west))
   own.idle == 601
@@ -1043,7 +1031,7 @@ example {
 // Two clouds compete for the last drop. The one that came first gets it back last.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   for i in 0..most_clouds { own.clouds[i] = Cloud() }
   own.ground[9][9] = 65536
   own.water[9][9] = highest - 65537
@@ -1159,7 +1147,7 @@ positional fn break_picture(own: &State) {
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.spoil(who = 0, what = .before) == .before
   own.spoil(who = 1, what = .made) == .made
   advance(&own)

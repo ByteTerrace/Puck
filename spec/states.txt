@@ -17,7 +17,7 @@ moonbreaker tick 36000 holds 886d6ac3a24434142c5f88e22ebf5013
 moor tick 18000 holds efdc58bb4d3f3f650671cf8c1bfcc1de
 nightshift tick 36000 holds a05f0e24654b29a60ce5f67d5d99198c
 overland tick 36000 holds a196f37d463b9e824912474abd8c7038
-pinball tick 36000 holds 60e5e52fc5879462cf24318bb113e6ec
+pinball tick 36000 holds f4a3d063d97c219108c52cab01c77eb7
 rustler tick 1200 holds d4b11c056e95ad3f6304897d3856603f
 scales tick 6000 holds c30cb6a2450a0e050d542093aca5269f
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5

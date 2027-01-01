@@ -551,6 +551,244 @@ tick {
   state.step(stick = pad.push, whom = whom)
 }
 
+// Each view gets the same start and the same stick, including a crossing
+// of the seam. The digest excludes scratch, presentation and diagnostics.
+property(view: View) {
+  let s = stack(State)
+  let digests = stack([u64; 2])
+  for k in 0..2 {
+    s.crowd(who = 0, n = 37)
+    s.again(who = 0, seed = 7)
+    s.place[0] = (0, 0)
+    s.speed[0] = (-1, -1)
+    s.look(who = 0, view = if k == 0 then view else .nothing)
+    for i in 0..5 { s.step(stick = (1, -1), whom = 3) }
+    digests[k] = s.digest(who = 0)
+  }
+  digests[0] == digests[1]
+}
+
+property(what: Drill.Fault) {
+  let s = stack(State)
+  s.crowd(who = 0, n = 37)
+  s.again(who = 0, seed = 7)
+  s.spoil(who = 0, what = what)
+  s.step(stick = (0, 0), whom = 3)
+  if what == .card {
+    let prev = s.order[17]
+    let id = s.order[18]
+    disordered(s.place[prev], prev, s.place[id], id)
+    s.health.kind == .clean
+  } else {
+    s.health.kind == what
+    if what != .clean {
+      s.health.tick == 1
+      s.health.expected != s.health.found
+    }
+  }
+  let first = s.health
+  s.step(stick = (0, 0), whom = 3)
+  s.health == first
+}
+
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 32)
+  s.again(who = 0, seed = 7)
+  s.gather(who = 0)
+  s.step(stick = (0, 0), whom = 3)
+  s.recent.entries[0].busiest == 32
+  s.recent.entries[0].pairs == 32 * 31
+  s.health.kind == .clean
+  let before = s.digest(who = 0)
+  s.freeze(who = 0, on = true)
+  s.step(stick = (1, 1), whom = 3)
+  s.digest(who = 0) == before
+  s.age == 1
+  s.go(who = 0, ticks = 2)
+  for i in 0..5 { s.step(stick = (0, 0), whom = 3) }
+  s.age == 3
+  s.to_go == 0
+}
+
+// The hand leads one colour and leaves the others alone.
+property(whom: u32 in 0..=3) {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.again(who = 0, seed = 7)
+  for i in 0..3 {
+    s.speed[i] = (0, 0)
+    s.place[i] = (u32(i) << 30, 1 << 30)
+  }
+  s.step(stick = (0, 1), whom = whom)
+  for i in 0..3 { (s.speed[i].y != 0) == (whom == 3 or whom == i) }
+}
+
+// The grid saves meetings and loses no contact, and the history knows its ticks.
+example {
+  let s = stack(State)
+  s.again(who = 0, seed = 7)
+  for i in 0..4 { s.step(stick = (0, 0), whom = 3) }
+  let all = s.counts(who = 0)
+  all.motes == 200 and all.most_meetings == 40000
+  all.contacts + 200 <= all.meetings and all.meetings < 4000
+  let last = s.before(who = 0, tick = 4) else { return false }
+  last.pairs == all.contacts
+  s.before(who = 0, tick = 5) == none
+}
+
+// Two motes on opposite sides of both seams are close enough to repel.
+// The half-turn point is outside the circle and has no signed opposite.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.again(who = 0, seed = 7)
+  for i in 0..3 { s.speed[i] = (0, 0) }
+  s.place[0] = (0, 0)
+  s.place[1] = (4294901760, 4294901760)
+  s.place[2] = (2147483648, 2147483648)
+  s.step(stick = (0, 0), whom = 3)
+  s.health.kind == .clean
+  s.recent.entries[0].pairs == 2
+  s.speed[0] == (4096, 4096)
+  s.speed[1] == (-4096, -4096)
+}
+
+example {
+  let s = stack(State)
+  s.living = 2
+  s.place[0] = (0, 0)
+  s.place[1] = (1 << 28, 0)
+  let r = stack(Drill.Report)
+  let peak = s.arrange(r = &r)
+  peak == 1
+  r.first == .clean
+  s.starts[1] = 2
+  s.check_starts(r = &r)
+  r.first == .starts
+  r.place == 1
+  r.expected == 1
+  r.found == 2
+}
+
+// Last lattice point in reach, first outside, and the switch from repulsion to attraction.
+example {
+  let s = stack(State)
+  s.living = 2
+  s.place[0] = (0, 0)
+  s.kind[0] = 0
+  s.kind[1] = 0
+  for x in stack([4095u32, 4096, 1023, 1024]) {
+    s.place[1] = (x << 16, 0)
+    let r = stack(Drill.Report)
+    let _ = s.arrange(r = &r)
+    let a = contact(mote(&s, 0), mote(&s, 1), Force())
+    a.count == (if x == 4096 then 0 else 1)
+    let push: i64 = wrap(a.x + a.close_x)
+    push == (if x == 4096 then 0 else if x == 1023 then -1023 * 4096 else x * 170)
+    let _ = s.evolve(r = &r, target = (0, 0), active = false, whom = 3)
+    r.first == .clean
+  }
+}
+
+// A hunter exactly 1500 units away exerts force but cannot turn its prey.
+example {
+  let prey = Mote(p = (0, 0), code = 0, kind = 0)
+  let hunter = Mote(p = (1500 << 16, 0), code = 1, kind = 1)
+  let a = contact(prey, hunter, Force())
+  a.count == 1 and a.x == -360000 and not a.convert
+}
+
+// At age three the fourth mote can turn. The founders never turn.
+example {
+  let s = stack(State)
+  s.living = 4
+  s.again(who = 0, seed = 7)
+  s.age = 3
+  s.gather(who = 0)
+  s.step(stick = (0, 0), whom = 3)
+  s.kind[3] == 1 and s.turned[3] == 4
+  s.recent.entries[0].turned == 1 and s.health.kind == .clean
+  for i in 0..3 { s.kind[i] == i and s.turned[i] == 0 }
+}
+
+// The card must accept increasing keys even when ids decrease.
+example {
+  let next: u32x2 = (1 << 28, 0)
+  not disordered((0, 0), 1, next, 0)
+  disordered(next, 0, (0, 0), 1)
+  not disordered(next, 0, next, 1)
+  disordered(next, 1, next, 0)
+  disordered(next, 1, next, 1)
+}
+
+// A question while frozen sees the edit. Only a step adds a sample.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.freeze(who = 0, on = true)
+  s.gather(who = 0)
+  s.go(who = 0, ticks = 2)
+  s.step(stick = (0, 0), whom = 3)
+  s.age == 1 and s.even == 1 and s.best == 1
+  s.crowd(who = 0, n = 1)
+  let one = s.counts(who = 0)
+  one.best == 0 and one.even == 0 and one.contacts == 0 and one.busiest == 1
+  one.meetings == 1 and one.most_meetings == 1
+  s.step(stick = (0, 0), whom = 3)
+  s.step(stick = (1, 0), whom = 0)
+  s.age == 2 and s.to_go == 0 and s.even == 0
+  s.is_led and s.led == 0 and s.hand == (4294967294, 2147483647)
+  let first = s.before(who = 0, tick = 1) else { return false }
+  first.pairs == 6
+  s.gather(who = 0)
+  s.crowd(who = 0, n = 7)
+  let all = s.counts(who = 0)
+  all.meetings == 49 and all.contacts == 42 and all.busiest == 7
+  s.go(who = 0, ticks = 3)
+  s.again(who = 0, seed = 7)
+  s.step(stick = (0, 0), whom = 3)
+  s.age == 0 and s.to_go == 0 and s.frozen and not s.gathered
+  s.before(who = 0, tick = 1) == none
+  s.counts(who = 0).contacts == 2
+}
+
+// With three founders each colour has its fifth. With six motes a single blue falls short.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.step(stick = (0, 0), whom = 3)
+  s.best == 1 and s.even == 1
+  s.crowd(who = 0, n = 6)
+  s.kind[5] = 0
+  s.step(stick = (0, 0), whom = 3)
+  s.even == 0 and s.best == 0
+  s.kind[2] = 0
+  s.gather(who = 0)
+  s.step(stick = (0, 0), whom = 3)
+  let last = s.before(who = 0, tick = 3) else { return false }
+  last.blue == 0 and s.even == 0
+}
+
+// Exactly the last 256 tick numbers, even over the end of u32.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.drill(who = 0, ranges = 0, length = 1)
+  for i in 0..257 { s.step(stick = (0, 0), whom = 3) }
+  s.best == 257 and s.even == 257
+  s.before(who = 0, tick = 0) == none
+  s.before(who = 0, tick = 1) == none
+  s.before(who = 0, tick = 2) != none
+  s.before(who = 0, tick = 258) == none
+  s.again(who = 0, seed = 7)
+  s.age = greatest(u32) - 1
+  for i in 0..2 { s.step(stick = (0, 0), whom = 3) }
+  s.before(who = 0, tick = greatest(u32)) != none
+  s.before(who = 0, tick = 0) != none
+  s.before(who = 0, tick = 1) == none
+}
+
 positional fn disordered(previous: u32x2, prior: u32, current: u32x2, id: u32) -> bool {
   let before = cell(previous)
   let k = cell(current)
@@ -774,244 +1012,6 @@ pass traces: graphics(screen, blend = over) {
     return (ink, 0.8)
   }
   draw 6
-}
-
-// Each view gets the same start and the same stick, including a crossing
-// of the seam. The digest excludes scratch, presentation and diagnostics.
-fn watched(s: &State, view: View) -> u64 {
-  s.crowd(who = 0, n = 37)
-  s.again(who = 0, seed = 7)
-  s.place[0] = (0, 0)
-  s.speed[0] = (-1, -1)
-  s.look(who = 0, view = view)
-  for i in 0..5 { s.step(stick = (1, -1), whom = 3) }
-  return s.digest(who = 0)
-}
-property(view: View) {
-  let s = stack(State)
-  let a = s.watched(view = view)
-  a == s.watched(view = .nothing)
-}
-
-property(what: Drill.Fault) {
-  let s = stack(State)
-  s.crowd(who = 0, n = 37)
-  s.again(who = 0, seed = 7)
-  s.spoil(who = 0, what = what)
-  s.step(stick = (0, 0), whom = 3)
-  if what == .card {
-    let prev = s.order[17]
-    let id = s.order[18]
-    disordered(s.place[prev], prev, s.place[id], id)
-    s.health.kind == .clean
-  } else {
-    s.health.kind == what
-    if what != .clean {
-      s.health.tick == 1
-      s.health.expected != s.health.found
-    }
-  }
-  let first = s.health
-  s.step(stick = (0, 0), whom = 3)
-  s.health == first
-}
-
-example {
-  let s = stack(State)
-  s.crowd(who = 0, n = 32)
-  s.again(who = 0, seed = 7)
-  s.gather(who = 0)
-  s.step(stick = (0, 0), whom = 3)
-  s.recent.entries[0].busiest == 32
-  s.recent.entries[0].pairs == 32 * 31
-  s.health.kind == .clean
-  let before = s.digest(who = 0)
-  s.freeze(who = 0, on = true)
-  s.step(stick = (1, 1), whom = 3)
-  s.digest(who = 0) == before
-  s.age == 1
-  s.go(who = 0, ticks = 2)
-  for i in 0..5 { s.step(stick = (0, 0), whom = 3) }
-  s.age == 3
-  s.to_go == 0
-}
-
-// The hand leads one colour and leaves the others alone.
-property(whom: u32 in 0..=3) {
-  let s = stack(State)
-  s.crowd(who = 0, n = 3)
-  s.again(who = 0, seed = 7)
-  for i in 0..3 {
-    s.speed[i] = (0, 0)
-    s.place[i] = (u32(i) << 30, 1 << 30)
-  }
-  s.step(stick = (0, 1), whom = whom)
-  for i in 0..3 { (s.speed[i].y != 0) == (whom == 3 or whom == i) }
-}
-
-// The grid saves meetings and loses no contact, and the history knows its ticks.
-example {
-  let s = stack(State)
-  s.again(who = 0, seed = 7)
-  for i in 0..4 { s.step(stick = (0, 0), whom = 3) }
-  let all = s.counts(who = 0)
-  all.motes == 200 and all.most_meetings == 40000
-  all.contacts + 200 <= all.meetings and all.meetings < 4000
-  let last = s.before(who = 0, tick = 4) else { return false }
-  last.pairs == all.contacts
-  s.before(who = 0, tick = 5) == none
-}
-
-// Two motes on opposite sides of both seams are close enough to repel.
-// The half-turn point is outside the circle and has no signed opposite.
-example {
-  let s = stack(State)
-  s.crowd(who = 0, n = 3)
-  s.again(who = 0, seed = 7)
-  for i in 0..3 { s.speed[i] = (0, 0) }
-  s.place[0] = (0, 0)
-  s.place[1] = (4294901760, 4294901760)
-  s.place[2] = (2147483648, 2147483648)
-  s.step(stick = (0, 0), whom = 3)
-  s.health.kind == .clean
-  s.recent.entries[0].pairs == 2
-  s.speed[0] == (4096, 4096)
-  s.speed[1] == (-4096, -4096)
-}
-
-example {
-  let s = stack(State)
-  s.living = 2
-  s.place[0] = (0, 0)
-  s.place[1] = (1 << 28, 0)
-  let r = stack(Drill.Report)
-  let peak = s.arrange(r = &r)
-  peak == 1
-  r.first == .clean
-  s.starts[1] = 2
-  s.check_starts(r = &r)
-  r.first == .starts
-  r.place == 1
-  r.expected == 1
-  r.found == 2
-}
-
-// Last lattice point in reach, first outside, and the switch from repulsion to attraction.
-example {
-  let s = stack(State)
-  s.living = 2
-  s.place[0] = (0, 0)
-  s.kind[0] = 0
-  s.kind[1] = 0
-  for x in stack([4095u32, 4096, 1023, 1024]) {
-    s.place[1] = (x << 16, 0)
-    let r = stack(Drill.Report)
-    let _ = s.arrange(r = &r)
-    let a = contact(mote(&s, 0), mote(&s, 1), Force())
-    a.count == (if x == 4096 then 0 else 1)
-    let push: i64 = wrap(a.x + a.close_x)
-    push == (if x == 4096 then 0 else if x == 1023 then -1023 * 4096 else x * 170)
-    let _ = s.evolve(r = &r, target = (0, 0), active = false, whom = 3)
-    r.first == .clean
-  }
-}
-
-// A hunter exactly 1500 units away exerts force but cannot turn its prey.
-example {
-  let prey = Mote(p = (0, 0), code = 0, kind = 0)
-  let hunter = Mote(p = (1500 << 16, 0), code = 1, kind = 1)
-  let a = contact(prey, hunter, Force())
-  a.count == 1 and a.x == -360000 and not a.convert
-}
-
-// At age three the fourth mote can turn. The founders never turn.
-example {
-  let s = stack(State)
-  s.living = 4
-  s.again(who = 0, seed = 7)
-  s.age = 3
-  s.gather(who = 0)
-  s.step(stick = (0, 0), whom = 3)
-  s.kind[3] == 1 and s.turned[3] == 4
-  s.recent.entries[0].turned == 1 and s.health.kind == .clean
-  for i in 0..3 { s.kind[i] == i and s.turned[i] == 0 }
-}
-
-// The card must accept increasing keys even when ids decrease.
-example {
-  let next: u32x2 = (1 << 28, 0)
-  not disordered((0, 0), 1, next, 0)
-  disordered(next, 0, (0, 0), 1)
-  not disordered(next, 0, next, 1)
-  disordered(next, 1, next, 0)
-  disordered(next, 1, next, 1)
-}
-
-// A question while frozen sees the edit. Only a step adds a sample.
-example {
-  let s = stack(State)
-  s.crowd(who = 0, n = 3)
-  s.freeze(who = 0, on = true)
-  s.gather(who = 0)
-  s.go(who = 0, ticks = 2)
-  s.step(stick = (0, 0), whom = 3)
-  s.age == 1 and s.even == 1 and s.best == 1
-  s.crowd(who = 0, n = 1)
-  let one = s.counts(who = 0)
-  one.best == 0 and one.even == 0 and one.contacts == 0 and one.busiest == 1
-  one.meetings == 1 and one.most_meetings == 1
-  s.step(stick = (0, 0), whom = 3)
-  s.step(stick = (1, 0), whom = 0)
-  s.age == 2 and s.to_go == 0 and s.even == 0
-  s.is_led and s.led == 0 and s.hand == (4294967294, 2147483647)
-  let first = s.before(who = 0, tick = 1) else { return false }
-  first.pairs == 6
-  s.gather(who = 0)
-  s.crowd(who = 0, n = 7)
-  let all = s.counts(who = 0)
-  all.meetings == 49 and all.contacts == 42 and all.busiest == 7
-  s.go(who = 0, ticks = 3)
-  s.again(who = 0, seed = 7)
-  s.step(stick = (0, 0), whom = 3)
-  s.age == 0 and s.to_go == 0 and s.frozen and not s.gathered
-  s.before(who = 0, tick = 1) == none
-  s.counts(who = 0).contacts == 2
-}
-
-// With three founders each colour has its fifth. With six motes a single blue falls short.
-example {
-  let s = stack(State)
-  s.crowd(who = 0, n = 3)
-  s.step(stick = (0, 0), whom = 3)
-  s.best == 1 and s.even == 1
-  s.crowd(who = 0, n = 6)
-  s.kind[5] = 0
-  s.step(stick = (0, 0), whom = 3)
-  s.even == 0 and s.best == 0
-  s.kind[2] = 0
-  s.gather(who = 0)
-  s.step(stick = (0, 0), whom = 3)
-  let last = s.before(who = 0, tick = 3) else { return false }
-  last.blue == 0 and s.even == 0
-}
-
-// Exactly the last 256 tick numbers, even over the end of u32.
-example {
-  let s = stack(State)
-  s.crowd(who = 0, n = 3)
-  s.drill(who = 0, ranges = 0, length = 1)
-  for i in 0..257 { s.step(stick = (0, 0), whom = 3) }
-  s.best == 257 and s.even == 257
-  s.before(who = 0, tick = 0) == none
-  s.before(who = 0, tick = 1) == none
-  s.before(who = 0, tick = 2) != none
-  s.before(who = 0, tick = 258) == none
-  s.again(who = 0, seed = 7)
-  s.age = greatest(u32) - 1
-  for i in 0..2 { s.step(stick = (0, 0), whom = 3) }
-  s.before(who = 0, tick = greatest(u32)) != none
-  s.before(who = 0, tick = 0) != none
-  s.before(who = 0, tick = 1) == none
 }
 
 world cells {

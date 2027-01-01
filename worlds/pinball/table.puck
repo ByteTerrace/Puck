@@ -782,83 +782,131 @@ export fn beside(p: fixed64x2 in -far..=far, rail: Cushions.Rail) -> fixed64 {
   return Vectors.magnitude(v = near.separation) - rail.radius
 }
 
-// How far the surface of a disc at [p] is from the nearest rail. Below zero it lies in one.
-fn room(p: fixed64x2 in -far..=far, r: fixed64 in 0..=1, serving: bool) -> fixed64 {
-  let gap = min(for k in 0..Field.arms where k != Field.gate or not serving { beside(p = p, rail = Field.rails[k]) })
-      else 0
-  return gap - r
-}
-
-// A flipper one tick after its rest.
-positional fn bat(right: bool, down: bool) -> Field.Bat {
-  return Field.flip(before = Springs.Spring(), right = right, down = down)
-}
-
-// One tick of a ball alone, and what became of it.
-struct Lone { course: Course events: u32 }
-fn alone(body: Body, left: Field.Bat, right: Field.Bat) -> Lone {
-  let all = stack([Course; most])
-  all[0] = Course(body = body)
-  let told = play(all = &all, count = 1, left = left, right = right, budget = 32, legs = stack([Leg; 40]), passed = 0)
-  return Lone(course = all[0], events = told.events)
-}
-
-positional fn shot(
-  p: fixed64x2 in -far..=far,
-  v: fixed64x2 in -fastest..=fastest,
-  left_down: bool,
-  right_down: bool,
-) -> Course {
-  return alone(body = Body(p = p, v = v), left = bat(false, left_down), right = bat(true, right_down)).course
-}
+// Flippers one tick from rest, released and pressed.
+const left_rest: Field.Bat = Field.flip(before = Springs.Spring(), right = false, down = false)
+const left_up: Field.Bat = Field.flip(before = Springs.Spring(), right = false, down = true)
+const right_rest: Field.Bat = Field.flip(before = Springs.Spring(), right = true, down = false)
+const right_up: Field.Bat = Field.flip(before = Springs.Spring(), right = true, down = true)
 
 property(x: fixed64 in -11.75..=11.75, y: fixed64 in -19..=12, v: fixed64x2 in -4..=4, down: bool) {
-  let b = shot((x, y), v, down, down).body
+  let all = stack([Course; most])
+  all[0].body = Body(p = (x, y), v = v)
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = if down then left_up else left_rest,
+    right = if down then right_up else right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let b = all[0].body
   b.p.x >= -11.751 and b.p.y >= -24.751
   // Above the wall of the plunge lane, which ends at -16, the field is as wide as the outer wall leaves it.
   b.p.x <= (if b.p.y < -16 then 15.751 else 11.751)
 }
 
-example {
-  let wall = shot((10, -2), (4, 0), false, false).body
-  wall.v.x < 0 and wall.p.x > 9.9 and wall.p.x < 10
-  shot((15, -17.5), (0, 3), false, false).body.v.y < 0
-  shot((0, -3), (0, -4), false, false).exit == .sunk and shot((2, -3), (0, -4), false, false).exit == .none
-  let bat = shot((-5, 16), (0, 4), false, false).body
-  bat.v.y < 0 and bat.p.y < 18
-}
+// Wall, plunge lane, scoop, the edge of the scoop, flipper, serve and free flight.
+const starts: [Body; 7] = [
+  Body(p = (10, -2), v = (4, 0)),
+  Body(p = (15, -17.5), v = (0, 3)),
+  Body(p = (0, -3), v = (0, -4)),
+  Body(p = (2, -3), v = (0, -4)),
+  Body(p = (-5, 16), v = (0, 4)),
+  Body(p = (15, -15), v = (0, -3), serving = true),
+  Body(p = (0, 9), v = (2, 0))
+]
 
-example {
-  let l = bat(false, false)
-  let r = bat(true, false)
-  let first = alone(body = Body(p = (15, -15), v = (0, -3), serving = true), left = l, right = r)
-  let served = first.course
-  not served.body.serving and served.body.p.y < -17.5 and first.events == 1
-  let lone = alone(body = Body(p = (0, 9), v = (2, 0)), left = l, right = r)
-  let free = lone.course
-  free.hits == 0 and not free.struck and lone.events == 0
-  free.body.v == (1.994, from_raw(1966)) and free.body.p == (1.994, 9.03)
+property(index: u32 in 0..length(starts)) {
+  let all = stack([Course; most])
+  all[0].body = starts[index]
+  let told = play(
+    all = &all,
+    count = 1,
+    left = left_rest,
+    right = right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let c = all[0]
+  let b = c.body
+  match index {
+    0 { b.v.x < 0 and b.p.x > 9.9 and b.p.x < 10 }
+    1 { b.v.y < 0 }
+    2 { c.exit == .sunk }
+    3 { c.exit == .none }
+    4 { b.v.y < 0 and b.p.y < 18 }
+    5 { not b.serving and b.p.y < -17.5 and told.events == 1 }
+    else {
+      c.hits == 0 and not c.struck and told.events == 0
+      b.v == (1.994, from_raw(1966)) and b.p == (1.994, 9.03)
+    }
+  }
 }
 
 // In free flight a ball goes its whole way, also where a bat moves within reach.
 property(y: fixed64 in 9..=12, press_l: bool, press_r: bool) {
-  let b = alone(body = Body(p = (0, y), v = (0.1, 0)), left = bat(false, press_l), right = bat(true, press_r))
-  b.course.body.p == (0, y) + b.course.body.v and b.events == 0
+  let all = stack([Course; most])
+  all[0].body = Body(p = (0, y), v = (0.1, 0))
+  let told = play(
+    all = &all,
+    count = 1,
+    left = if press_l then left_up else left_rest,
+    right = if press_r then right_up else right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let b = all[0].body
+  b.p == (0, y) + b.v and told.events == 0
 }
 
 // A ball can balance on the crown of a round post, and does not creep once it has settled.
 property(right: bool) {
-  let b = shot((if right then 9 else -9, 0.4), (0, 0), false, false).body
-  let c = shot(b.p, b.v, false, false).body
-  b.v == 0 and c.v == 0 and c.p == b.p
+  let all = stack([Course; most])
+  let start: fixed64x2 = (if right then 9 else -9, 0.4)
+  all[0].body = Body(p = start)
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = left_rest,
+    right = right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let b = all[0].body
+  all[0] = Course(body = Body(p = b.p, v = b.v))
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = left_rest,
+    right = right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  b.v == 0 and all[0].body.v == 0 and all[0].body.p == b.p
 }
 
 // From a radius above the rubber at rest, over all of its length and at any speed, while the bat swings into the ball or
 // rests: the ball ends above it.
 property(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
-  let rest = bat(right, false).rail
-  let b = shot(clamp(rest.a + (rest.b - rest.a) * t - (0, 1.56)), (0, speed), down, down).body
-  let rail = bat(right, down).rail
+  let rest = (if right then right_rest else left_rest).rail
+  let all = stack([Course; most])
+  all[0].body = Body(p = clamp(rest.a + (rest.b - rest.a) * t - (0, 1.56)), v = (0, speed))
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = if down then left_up else left_rest,
+    right = if down then right_up else right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let b = all[0].body
+  let rail = if down then (if right then right_up else left_up).rail else rest
   let d = rail.b - rail.a
   let g = Segments.closest_points(a = (b.p, 0), a_by = (0, 0, 0), b = (rail.a, 0), b_by = (d, 0)).separation
   g.y < 0 and sum(g * g) >= 1.374 * 1.374
@@ -867,19 +915,51 @@ property(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) 
 // Aim back at the hinge where moving rubber meets the guide. Test both sides down to 24 raw steps of sink.
 property(right: bool, sink: i64 in 0..=24, speed: fixed64 in 0..=4) {
   let sign: fixed64 = if right then 1 else -1
-  let rail = bat(right, false).rail
+  let rail = (if right then right_rest else left_rest).rail
   let normal = Vectors.unit(v = (-sign * (rail.b.y - rail.a.y), -abs(rail.b.x - rail.a.x))) else { return false }
   let start = rail.a + (rail.b - rail.a) * 0.25 + normal * (1.375 - from_raw(sink))
-  let b = shot(clamp(start), (sign * speed, 0), true, true).body
+  let all = stack([Course; most])
+  all[0].body = Body(p = clamp(start), v = (sign * speed, 0))
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = left_up,
+    right = right_up,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let b = all[0].body
   beside(p = b.p, rail = Field.rails[if right then 14 else 13]) >= 0.7495
-  beside(p = b.p, rail = bat(right, true).rail) >= 0.7495
+  beside(p = b.p, rail = (if right then right_up else left_up).rail) >= 0.7495
 }
 
 // A ball just above the rubber meets it in the first eighth of a stroke. It then outruns the tip for the rest of the tick.
 example {
-  let b = shot((-4, 18.2), (0, 0), true, false)
+  let all = stack([Course; most])
+  all[0].body = Body(p = (-4, 18.2))
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = left_up,
+    right = right_rest,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let b = all[0]
   b.struck and b.body.v.y < -1
-  let mirror = shot((4, 18.2), (0, 0), true, true)
+  all[0] = Course(body = Body(p = (4, 18.2)))
+  let _ = play(
+    all = &all,
+    count = 1,
+    left = left_up,
+    right = right_up,
+    budget = 32,
+    legs = stack([Leg; 40]),
+    passed = 0,
+  )
+  let mirror = all[0]
   mirror.struck and mirror.body.v == (-b.body.v.x, b.body.v.y) and mirror.body.p == (-b.body.p.x, b.body.p.y)
 }
 
@@ -898,26 +978,18 @@ property(seed: u32, count: u32 in 0..=60, speed: fixed64 in 0..=fastest) {
       Random.below(draw = Lattices.hash2(seed = seed, x = i32(i), y = 2), n = 2000) * 0.001 - 1,
       Random.below(draw = Lattices.hash2(seed = seed, x = i32(i), y = 3), n = 2000) * 0.001 - 1
     )
-    if room(p = clamp(p), r = 0.25, serving = false) < 0 { continue }
+    if any(for rail in Field.rails { beside(p = clamp(p), rail = rail) < 0.25 }) { continue }
     if any(for k in 0..n { Vectors.within_distance(a = all[k].body.p, b = p, radius = 0.51) }) { continue }
     if n < 60 {
       all[n] = Course(body = Body(p = clamp(p), v = clamp(way * speed), kind = .meteor))
       n += 1
     }
   }
-  let told = play(
-    all = &all,
-    count = n,
-    left = bat(false, true),
-    right = bat(true, true),
-    budget = 4096,
-    legs = legs,
-    passed = 0,
-  )
+  let told = play(all = &all, count = n, left = left_up, right = right_up, budget = 4096, legs = legs, passed = 0)
   told.left == 0 and not told.is_blind
   for i in 0..n {
     let b = all[i].body
-    all[i].exit != .none or room(p = b.p, r = 0.25, serving = false) > -0.0005
+    all[i].exit != .none or all(for rail in Field.rails { beside(p = b.p, rail = rail) - 0.25 > -0.0005 })
     for k in 0..i {
       let gap = Vectors.distance(a = b.p, b = all[k].body.p)
       gap > 0.4995 or all[i].exit != .none or all[k].exit != .none
@@ -944,8 +1016,8 @@ property(side: u32 in 0..2, count: u32 in 1..=24) {
     let told = play(
       all = &all,
       count = count,
-      left = bat(false, false),
-      right = bat(true, false),
+      left = left_rest,
+      right = right_rest,
       budget = 8192,
       legs = stack([Leg; 1]),
       passed = 0,
@@ -967,8 +1039,8 @@ property(side: u32 in 0..2, count: u32 in 1..=24, wait: u32 in 1..=40, push: fix
     let told = play(
       all = &all,
       count = count,
-      left = bat(false, false),
-      right = bat(true, false),
+      left = left_rest,
+      right = right_rest,
       budget = 4096,
       legs = stack([Leg; 1]),
       passed = 0,
@@ -994,15 +1066,7 @@ example {
   all[1].body = Body(p = (15, Field.opening), v = (0, 2), serving = true)
   all[2].body = Body(p = (0, -5), v = (0, 2))
   let legs = stack([Leg; 12])
-  let report = play(
-    all = &all,
-    count = 3,
-    left = bat(false, false),
-    right = bat(true, false),
-    budget = 10,
-    legs = legs,
-    passed = 0,
-  )
+  let report = play(all = &all, count = 3, left = left_rest, right = right_rest, budget = 10, legs = legs, passed = 0)
   legs[0].what == .gate and legs[1].what == .scoop and legs[2].what == .drain
   report.left == 0 and all[1].body.v.y < 0 and all[1].since == 1
 }
@@ -1033,8 +1097,8 @@ example {
   let run = stack(Run(
     all = &all,
     count = 132,
-    left = bat(false, false),
-    right = bat(true, false),
+    left = left_rest,
+    right = right_rest,
     legs = stack([Leg; 1]),
     when = stack([unit64 in 0..=1; most]),
     mate = stack([u32 in 0..=most; most]),
@@ -1055,8 +1119,8 @@ example {
   let told = play(
     all = &all,
     count = 2,
-    left = bat(false, false),
-    right = bat(true, false),
+    left = left_rest,
+    right = right_rest,
     budget = 32,
     legs = stack([Leg; 4]),
     passed = 0,
@@ -1073,8 +1137,8 @@ example {
   let told = play(
     all = &all,
     count = 2,
-    left = bat(false, false),
-    right = bat(true, false),
+    left = left_rest,
+    right = right_rest,
     budget = 32,
     legs = stack([Leg; 8]),
     passed = 0,

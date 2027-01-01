@@ -811,11 +811,6 @@ example {
   own.book.again == 1 and own.right[0].id == id and own.book.astray == 0
 }
 
-fn place_of(own: &State, id: flock.Id) -> fixed64x2 {
-  let one = own.flock[id] else { return (0, 0) }
-  return one.at
-}
-
 // It walks away from a dog, whichever way that is, and faster than without one.
 example {
   let own = stack(State)
@@ -829,9 +824,12 @@ example {
   for _ in 0..10 {
     tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
   }
-  abs(place_of(own = &own, id = calm).x - 4.15) < 0.01
-  abs(place_of(own = &own, id = beside).x - 1.8) < 0.01
-  abs(place_of(own = &own, id = above).y - 2.7) < 0.01
+  let quiet = own.flock[calm] else { return false }
+  abs(quiet.at.x - 4.15) < 0.01
+  let alongside = own.flock[beside] else { return false }
+  abs(alongside.at.x - 1.8) < 0.01
+  let overhead = own.flock[above] else { return false }
+  abs(overhead.at.y - 2.7) < 0.01
   own.book.leapt == 0
 }
 
@@ -845,11 +843,13 @@ example {
   for _ in 0..20 {
     tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
   }
-  place_of(own = &own, id = id).x > 16.1 and own.right[0].id == id
+  let asking = own.flock[id] else { return false }
+  asking.at.x > 16.1 and own.right[0].id == id
   for _ in 0..500 {
     tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
   }
-  place_of(own = &own, id = id).x == 18
+  let waiting = own.flock[id] else { return false }
+  waiting.at.x == 18
   let next = stack(State)
   next.enter(door = 0, sheep = Sheep(at = (17, 4.5), pace = (1, 0), mark = 5000, hop = 1)) == .taken
   count(for one in next.flock where one.at.x == -3) == 1
@@ -872,7 +872,8 @@ example {
   }
   own.book.led == 1 and own.book.doubles == 1 and own.book.leapt == 0
   let one = own.doubles[0] else Double(id = none, mark = 0, before = 0)
-  let at = place_of(own = &own, id = one.id)
+  let double = own.flock[one.id] else { return false }
+  let at = double.at
   at.x > -4 and at.x < 0
   not own.strike(at = (at.x + 1, at.y))
   own.strike(at = at)
@@ -891,9 +892,11 @@ example {
   let id = own.flock.add(Sheep(at = (8, 7), pace = (1, 0), mark = 7)) else none
   dogs.put(who = 1, at = (1, 8), hit = (8.3, 7))
   tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
-  own.book.struck == 0 and own.calm == 0 and place_of(own = &own, id = id).x < 8
+  let walking = own.flock[id] else { return false }
+  own.book.struck == 0 and own.calm == 0 and walking.at.x < 8
   let one = own.doubles[0] else Double(id = none, mark = 0, before = 0)
-  dogs.put(who = 1, at = (1, 8), hit = place_of(own = &own, id = one.id))
+  let target = own.flock[one.id] else { return false }
+  dogs.put(who = 1, at = (1, 8), hit = target.at)
   tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
   own.book.struck == 1 and own.burst.left == 60 and own.calm == 1
   tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &stack(Dogs.State))

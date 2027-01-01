@@ -511,6 +511,8 @@ fn settle(own: &Armies, c: u32 in 0..2, incoming: &Volley, water: [[i32; across]
   if u64(n) + own.fallen[c] + own.drowned[c] != own.born[c] { own.blame(what = .census) }
 }
 
+enum Encounter { blows flood crossing siege startled }
+
 export fn step(own: &Armies, tick: u32, ground: [[i32; across]; across], water: [[i32; across]; across]) {
   if own.keeps[0].life <= 0 or own.keeps[1].life <= 0 { return }
   let rows = stack([Crowd; 2])
@@ -526,32 +528,6 @@ export fn step(own: &Armies, tick: u32, ground: [[i32; across]; across], water: 
   for c in 0..2 { own.settle(c = c, incoming = &volleys[1 - c], water = water) }
 }
 
-// Reference walk with no bins, no ordering assumption and no early exits.
-positional fn plain(own: &Armies, c: u32 in 0..2, i: u32 in 0..most) -> Meeting {
-  var m = Meeting()
-  for side in 0..2 {
-    for j in 0..own.living[side] {
-      if side == c and i == j { continue }
-      let d = shore(own.at[c][i]) - shore(own.at[side][j])
-      let r = d.x * d.x + d.y * d.y
-      if side != c and r <= 3.24 and (m.target == most or r < m.near) { m.target = j m.near = r }
-      if r == 0 {
-        let sign: fixed64 = if (side == c and i < j) == (c == 0) then 1 else -1
-        m.push = clamp(m.push + (sign * 0.2, 0))
-      } else if r < (if side == c then 1.5625 else 2.56) {
-        let repulsion: fixed64x2 = d * ((if side == c then 1.5625 else 2.56) - r)
-        m.push = clamp(m.push + repulsion)
-      }
-    }
-  }
-  return m
-}
-
-fn march(own: &Armies, c: u32 in 0..2) {
-  let _ = own.pick(court = c, at = (64, 64), wide = 180)
-  own.send(court = c, to = own.keeps[1 - c].at, is_fighting = true)
-}
-
 example {
   let a = stack(Armies)
   let spots = stack([fixed64x2; 2])
@@ -564,103 +540,112 @@ example {
   for c in 0..2 {
     for i in 0..a.living[c] {
       let m = walk(&a, rows, c, i)
-      let r = plain(&a, c, i)
-      m.target == r.target and m.near == r.near and m.push == r.push
+      // Reference walk with no bins, ordering assumption or early exits.
+      var expected = Meeting()
+      for side in 0..2 {
+        for j in 0..a.living[side] {
+          if side == c and i == j { continue }
+          let d = shore(a.at[c][i]) - shore(a.at[side][j])
+          let r = d.x * d.x + d.y * d.y
+          if side != c and r <= 3.24 and (expected.target == most or r < expected.near) {
+            expected.target = j
+            expected.near = r
+          }
+          if r == 0 {
+            let sign: fixed64 = if (side == c and i < j) == (c == 0) then 1 else -1
+            expected.push = clamp(expected.push + (sign * 0.2, 0))
+          } else if r < (if side == c then 1.5625 else 2.56) {
+            let repulsion: fixed64x2 = d * ((if side == c then 1.5625 else 2.56) - r)
+            expected.push = clamp(expected.push + repulsion)
+          }
+        }
+      }
+      m.target == expected.target and m.near == expected.near and m.push == expected.push
     }
   }
   a.fault == .clean
 }
 
-fn pair(own: &Armies) {
-  own = Armies(seed = 0)
-  for c in 0..2 {
-    own.keeps[c] = Keep(at = (20 + fixed64(c) * 80, 60), life = wall)
-    own.at[c][0] = (63 + fixed64(c), 60)
-    own.life[c][0] = 15
-    own.living[c] = 1
-    own.born[c] = 1
-    own.flag[c][0] = flags
-  }
-}
-
-example {
-  let a = stack(Armies)
-  let board = stack([[i32; across]; across])
-  a.pair()
-  a.step(tick = beat, ground = board, water = board)
-  a.fallen[0] == 1 and a.fallen[1] == 1 and a.fault == .clean
-  a.pair()
-  let sea = stack([[i32; across]; across])
-  sea[60][63] = 901
-  a.life[0][0] = 1
-  a.step(tick = 1, ground = board, water = sea)
-  a.drowned[0] == 1 and a.living[0] == 0 and a.fault == .clean
-}
-
-example {
+property(encounter: Encounter) {
   let a = stack(Armies)
   let land = stack([[i32; across]; across])
   let sea = stack([[i32; across]; across])
-  a.pair()
-  a.living[1] = 0
-  a.born[1] = 0
-  a.march(c = 0)
-  for y in 0..across { sea[y][65] = 901 }
-  for t in 1..33 { a.step(tick = t, ground = land, water = sea) }
-  a.at[0][0].x == 63.5 and a.life[0][0] == 15
-  sea[60][65] = too_deep
-  for t in 33..81 { a.step(tick = t, ground = land, water = sea) }
-  a.at[0][0].x > 65 and a.life[0][0] == 15
-  a.fault == .clean
-}
-
-positional fn turn(p: fixed64x2) -> fixed64x2 { return fixed64x2(127) - shore(p) }
-
-fn agrees(a: &Armies, b: &Armies, turned: bool) -> bool {
+  a = Armies(seed = 0)
   for c in 0..2 {
-    let s = if turned then 1 - c else c
-    if a.living[c] != b.living[s]
-        or a.keeps[c].life != b.keeps[s].life
-        or a.fallen[c] != b.fallen[s]
-        or a.drowned[c] != b.drowned[s] {
-      return false
-    }
-    for i in 0..a.living[c] {
-      let p = b.at[s][i]
-      let v: fixed64x2 in -1..=1 = clamp(b.way[s][i])
-      if a.at[c][i] != (if turned then turn(p) else p)
-          or a.way[c][i] != (if turned then -v else v)
-          or a.life[c][i] != b.life[s][i]
-          or a.struck[c][i] != b.struck[s][i]
-          or a.hop[c][i] != b.hop[s][i]
-          or a.startled[c][i] != b.startled[s][i]
-          or a.place[c][i] != (if turned then -b.place[s][i] else b.place[s][i])
-          or a.picked[c][i] != b.picked[s][i] {
-        return false
+    a.keeps[c] = Keep(at = (20 + fixed64(c) * 80, 60), life = wall)
+    a.at[c][0] = (63 + fixed64(c), 60)
+    a.life[c][0] = 15
+    a.living[c] = 1
+    a.born[c] = 1
+    a.flag[c][0] = flags
+  }
+  if encounter == .blows {
+    a.step(tick = beat, ground = land, water = land)
+    a.fallen[0] == 1 and a.fallen[1] == 1 and a.fault == .clean
+  } else if encounter == .flood {
+    sea[60][63] = 901
+    a.life[0][0] = 1
+    a.step(tick = 1, ground = land, water = sea)
+    a.drowned[0] == 1 and a.living[0] == 0 and a.fault == .clean
+  } else {
+    a.living[1] = 0
+    a.born[1] = 0
+    if encounter == .siege {
+      // Thirty soldiers within reach. Count every half second, including the
+      // last one, and check that the next tick leaves the fallen keep alone.
+      a.living[0] = 30
+      a.born[0] = 30
+      for i in 0..30 {
+        a.at[0][i] = (96.875 + fixed64(i % 6) * 1.25, 57.5 + fixed64(i / 6) * 1.25)
+        a.life[0][i] = whole
+        a.flag[0][i] = flags
+      }
+      for t in 1..1800 { a.step(tick = t, ground = land, water = land) }
+      a.keeps[1].life == 30
+      a.step(tick = 1800, ground = land, water = land)
+      a.keeps[1].life == 0 and a.fault == .clean
+      a.step(tick = 1830, ground = land, water = land)
+      a.struck[0][0] == 1800
+    } else {
+      let _ = a.pick(court = 0, at = (64, 64), wide = 180)
+      a.send(court = 0, to = a.keeps[1].at, is_fighting = true)
+      if encounter == .crossing {
+        for y in 0..across { sea[y][65] = 901 }
+        for t in 1..33 { a.step(tick = t, ground = land, water = sea) }
+        a.at[0][0].x == 63.5 and a.life[0][0] == 15
+        sea[60][65] = too_deep
+        for t in 33..81 { a.step(tick = t, ground = land, water = sea) }
+        a.at[0][0].x > 65 and a.life[0][0] == 15
+        a.fault == .clean
+      } else {
+        sea[60][63] = 200
+        a.step(tick = 1, ground = land, water = sea)
+        a.way[0][0].x < 0 and a.hop[0][0] == 5
+        for t in 2..20 { a.step(tick = t, ground = land, water = sea) }
+        a.hop[0][0] == 0 and a.way[0][0].x > 0 and a.startled[0][0]
       }
     }
   }
-  return a.fault == .clean and b.fault == .clean
 }
 
-example {
+property(turned: bool) {
   let a = stack(Armies)
   let b = stack(Armies)
-  let replay = stack(Armies)
   let spots = stack([fixed64x2; 2])
   spots[0] = (47, 61)
   spots[1] = (76, 63)
-  let reverse = stack([turn(spots[1]), turn(spots[0])])
+  let reverse = stack([fixed64x2(127) - shore(spots[1]), fixed64x2(127) - shore(spots[0])])
   let land = stack([[i32; across]; across])
   let sea = stack([[i32; across]; across])
   let other = stack([[i32; across]; across])
   a.begin_match(seed = 17, keeps = spots)
-  b.begin_match(seed = 17, keeps = reverse)
-  replay.begin_match(seed = 17, keeps = spots)
+  b.begin_match(seed = 17, keeps = if turned then reverse else spots)
   for c in 0..2 {
-    a.march(c = c)
-    replay.march(c = c)
-    b.march(c = 1 - c)
+    let _ = a.pick(court = c, at = (64, 64), wide = 180)
+    a.send(court = c, to = a.keeps[1 - c].at, is_fighting = true)
+    let side = if turned then 1 - c else c
+    let _ = b.pick(court = side, at = (64, 64), wide = 180)
+    b.send(court = side, to = b.keeps[1 - side].at, is_fighting = true)
   }
   for t in 1..361 {
     if t == 140 {
@@ -670,32 +655,52 @@ example {
       }
     }
     a.step(tick = t, ground = land, water = sea)
-    b.step(tick = t, ground = land, water = other)
-    replay.step(tick = t, ground = land, water = sea)
-    agrees(a = &a, b = &b, turned = true)
-    agrees(a = &a, b = &replay, turned = false)
+    b.step(tick = t, ground = land, water = if turned then other else sea)
+    for c in 0..2 {
+      let s = if turned then 1 - c else c
+      if a.living[c] != b.living[s]
+          or a.keeps[c].life != b.keeps[s].life
+          or a.fallen[c] != b.fallen[s]
+          or a.drowned[c] != b.drowned[s] {
+        return false
+      }
+      for i in 0..a.living[c] {
+        let p = b.at[s][i]
+        let v: fixed64x2 in -1..=1 = clamp(b.way[s][i])
+        if a.at[c][i] != (if turned then fixed64x2(127) - shore(p) else p)
+            or a.way[c][i] != (if turned then -v else v)
+            or a.life[c][i] != b.life[s][i]
+            or a.struck[c][i] != b.struck[s][i]
+            or a.hop[c][i] != b.hop[s][i]
+            or a.startled[c][i] != b.startled[s][i]
+            or a.place[c][i] != (if turned then -b.place[s][i] else b.place[s][i])
+            or a.picked[c][i] != b.picked[s][i] {
+          return false
+        }
+      }
+    }
+    a.fault == .clean and b.fault == .clean
   }
   a.fallen[0] + a.fallen[1] > 0
 }
 
 // One refresh of both fields and fifteen ordinary ticks, on an open plain.
-fn column(seed: u32, number: u32 in 0..=most) -> u32 {
+const sizes: [u32 in 0..=most; 3] = [100, 512, most]
+
+property(index: u32 in 0..length(sizes)) {
   let a = stack(Armies)
   let spots = stack([fixed64x2; 2])
   spots[0] = (32, 62)
   spots[1] = (95, 65)
-  a.begin_match(seed = seed, keeps = spots)
-  a.muster(number = number)
-  for c in 0..2 { a.march(c = c) }
+  a.begin_match(seed = 0, keeps = spots)
+  a.muster(number = sizes[index])
+  for c in 0..2 {
+    let _ = a.pick(court = c, at = (64, 64), wide = 180)
+    a.send(court = c, to = a.keeps[1 - c].at, is_fighting = true)
+  }
   let board = stack([[i32; across]; across])
   for t in 0..16 { a.step(tick = t, ground = board, water = board) }
-  return if a.fault == .clean then a.busiest else 0
-}
-
-example {
-  column(seed = 0, number = 100) > 0
-  column(seed = 0, number = 512) > 0
-  column(seed = 0, number = most) > 0
+  a.fault == .clean and a.busiest > 0
 }
 
 example {
@@ -736,29 +741,6 @@ example {
   east == (0, 1) and west == (0, -1)
 }
 
-// Thirty soldiers within reach. Count every half second, including the
-// last one, and check that the next tick leaves the fallen keep alone.
-example {
-  let a = stack(Armies)
-  let board = stack([[i32; across]; across])
-  a.pair()
-  a.living[1] = 0
-  a.born[1] = 0
-  a.living[0] = 30
-  a.born[0] = 30
-  for i in 0..30 {
-    a.at[0][i] = (96.875 + fixed64(i % 6) * 1.25, 57.5 + fixed64(i / 6) * 1.25)
-    a.life[0][i] = whole
-    a.flag[0][i] = flags
-  }
-  for t in 1..1800 { a.step(tick = t, ground = board, water = board) }
-  a.keeps[1].life == 30
-  a.step(tick = 1800, ground = board, water = board)
-  a.keeps[1].life == 0 and a.fault == .clean
-  a.step(tick = 1830, ground = board, water = board)
-  a.struck[0][0] == 1800
-}
-
 // A hundred soldiers on open ground. The edge soldiers should still
 // be out on the wings halfway across, and at rest around the marker.
 example {
@@ -783,19 +765,4 @@ example {
     a.way[0][i] == 0
   }
   a.fault == .clean
-}
-
-example {
-  let a = stack(Armies)
-  let land = stack([[i32; across]; across])
-  let sea = stack([[i32; across]; across])
-  a.pair()
-  a.living[1] = 0
-  a.born[1] = 0
-  a.march(c = 0)
-  sea[60][63] = 200
-  a.step(tick = 1, ground = land, water = sea)
-  a.way[0][0].x < 0 and a.hop[0][0] == 5
-  for t in 2..20 { a.step(tick = t, ground = land, water = sea) }
-  a.hop[0][0] == 0 and a.way[0][0].x > 0 and a.startled[0][0]
 }
