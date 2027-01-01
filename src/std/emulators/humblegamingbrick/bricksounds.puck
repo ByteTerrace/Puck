@@ -128,6 +128,7 @@ const start_4: u32 = 0x13
 const master_volume: u32 = 0x14
 const master_places: u32 = 0x15
 const master: u32 = 0x16
+const wave_memory: u32 = 0x20
 
 const wave_channel: u32 = 2
 const noise_channel: u32 = 3
@@ -551,8 +552,8 @@ positional fn disturb_sum(s: &Sound, value: u8, is_double: bool) {
 
 /// Returns what the register shows that lies so far behind $FF10. From 0x20 on that is the memory of the wave.
 export positional fn read(s: Sound, register: u32 in 0..0x30) -> u8 {
-  if register >= 0x20 {
-    if not s.channels[wave_channel].is_on { return s.memory[register - 0x20] }
+  if register >= wave_memory {
+    if not s.channels[wave_channel].is_on { return s.memory[register - wave_memory] }
     // While the wave is heard everybody finds the byte that it is at, and on the older machines only just as it was read.
     if (not s.traits.has_color and not s.wave.has_read) or not s.traits.has_converters { return 0xFF }
     return s.memory[s.wave.place >> 1]
@@ -567,8 +568,8 @@ export positional fn read(s: Sound, register: u32 in 0..0x30) -> u8 {
 
 /// Writes one of them.
 export positional fn write(s: &Sound, register: u32 in 0..0x30, value: u8, counter: u16, is_double: bool) {
-  if register >= 0x20 {
-    write_memory(&s, register - 0x20, value)
+  if register >= wave_memory {
+    write_memory(&s, register - wave_memory, value)
     return
   }
   if register == master {
@@ -937,4 +938,38 @@ positional fn place_noise(s: &Sound, is_double: bool) {
   n.wait = u32(clamp(wait, 0, 63))
   n.bits = if divisor == 0 and is_on and phase == 3 then 0x55 else 0
   if moves { move_noise(&s) }
+}
+
+// Lets so many events go by, each of them as the bit of the counter that the unit looks at goes up and down.
+positional fn run_events(s: &Sound, events: u32 in 0..=64) {
+  for _ in 0..events {
+    step(&s, 1 << 12, false, false)
+    step(&s, 0, false, false)
+  }
+}
+
+// A channel that counts is off after the events that its length leaves, two to one of it, and its loudness falls once
+// every eight events times the number that it has for that.
+example {
+  let s = stack(Sound)
+  let counter: u16 = 0
+  begin(&s, .dmg_c, counter, true)
+  write(&s, master, 0x80, counter, false)
+  read(s, master) == 0xF0                // on, and no channel plays
+  write(&s, length_2, 0x80 | (64 - 3), counter, false)
+  write(&s, volume_2, 0xF1, counter, false)
+  write(&s, start_2, begins | limits | 7, counter, false)
+  read(s, master) == 0xF2
+  run_events(&s, 4)
+  read(s, master) == 0xF2
+  run_events(&s, 2)
+  read(s, master) == 0xF0
+  write(&s, start_2, begins | 7, counter, false)
+  let loud = s.channels[1].envelope.volume
+  run_events(&s, 16)
+  loud == 15 and s.channels[1].envelope.volume == 13 and read(s, master) == 0xF2
+  // Turned off, it forgets all but the wave.
+  write(&s, wave_memory, 0x5A, counter, false)
+  write(&s, master, 0, counter, false)
+  read(s, master) == 0x70 and read(s, volume_2) == 0 and read(s, wave_memory) == 0x5A
 }

@@ -93,23 +93,30 @@ export positional fn read(s: Speed) -> u8 {
   return 0x7E | (if s.is_armed then 1 else 0) | (if s.is_double then 0x80 else 0)
 }
 
-// Up to the double speed and back, with each part at its own time.
+// Up to the double speed and back, with each part at its own time. Most of the wait is ticks in which nothing else
+// happens, and these are left out.
 example {
   let s = stack(Speed)
   let calm = BrickInterrupts.Interrupts()
   s.is_armed = true
   s.begin()
-  for tick in 1..=to_double {
+  for tick in 1..=32 {
     s.step(calm)
     s.is_double == (tick >= 8) and s.blocks_interrupts == (tick < 12) and s.blocks_timer == (tick < 16)
     s.blocks_copies == (tick >= 12)
   }
+  s.stalls_for == to_double - 32
+  s.stalls_for = 1
+  s.step(calm)
   not s.is_changing() and not s.is_armed and s.read() == 0xFE
   for _ in 0..8 { s.step(calm) }
   not s.blocks_copies
   s.begin()
   not s.blocks_interrupts
-  for tick in 1..=to_plain { s.step(calm) }
+  for _ in 1..=32 { s.step(calm) }
+  s.stalls_for == to_plain - 32 and not s.is_double and not s.blocks_timer
+  s.stalls_for = 1
+  s.step(calm)
   not s.is_changing() and not s.is_double and s.blocks_copies
 }
 

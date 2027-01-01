@@ -952,3 +952,39 @@ positional fn color_in(colors: [u8; 64], kind: u8, color: u8 in 0..4) -> u16 {
   let at = 8 * u32(kind & 7) + 2 * color
   return (u16(colors[at]) | (u16(colors[at + 1]) << 8)) & 0x7FFF
 }
+
+const picked: [u32 in 0..lines; 3] = [0, tall - 2, lines - 2]
+
+// A dot in which nothing happens is left out, and that changes nothing. Here every line with a rule of its own goes by
+// twice, once with each dot looked at, and with all that can ask for an interrupt doing so.
+example {
+  let memory = stack(BrickMemories.Memory)
+  for model in stack([BrickModels.Model.dmg_c, .cgb_e]) {
+    for first in picked {
+      let p = stack(Picture)
+      begin(&p, model, BrickCartridges.Cartridge(), true)
+      let speed = BrickSpeeds.Speed()
+      p.write(control, shows | 1, speed)
+      p.write(status, 0x78, speed)
+      p.write(line_wanted, u8((first + 1) % lines), speed)
+      p.line = first
+      p.is_first = false
+      let all = stack(Picture)
+      all = p
+      let asks = stack([BrickInterrupts.Interrupts; 2])
+      let screens = stack([[u16; pixels]; 2])
+      var left_out: u32 = 0
+      for dot in 0..3 * line_dots {
+        if p.calm != 0 { left_out = min(left_out + 1, 3 * line_dots) }
+        step(&p, memory, speed, &asks[0], &screens[0])
+        all.calm = 0
+        step(&all, memory, speed, &asks[1], &screens[1])
+        p.line == all.line and p.dot == all.dot and p.mode == all.mode and p.told == all.told
+        p.line_seen == all.line_seen and p.read(status) == all.read(status)
+        asks[0].asked == asks[1].asked
+        if dot % 50 == 0 { asks = stack([BrickInterrupts.Interrupts; 2]) }
+      }
+      left_out > line_dots / 2
+    }
+  }
+}

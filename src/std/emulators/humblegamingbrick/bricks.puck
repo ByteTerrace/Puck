@@ -8,6 +8,8 @@
 module Bricks
 import BrickBoards
 import BrickCartridges
+import BrickColors
+import BrickInterrupts
 import BrickLights
 import BrickMachines
 import BrickModels
@@ -211,6 +213,126 @@ positional fn step_beside(brick: &Brick, chips: BrickBoards.Chips, other: &Brick
   go_on(&brick, chips)
   if not far.is_there { return }
   other.port = far.port
-  if far.asks { other.interrupts.asked = other.interrupts.asked | 8 }
+  if far.asks { other.interrupts.ask(BrickInterrupts.serial) }
   far.asks = false
+}
+
+// ---- Two cartridges to try that with
+
+const example_bytes: u32 = 0x8000
+const entry_at: u32 = 0x100
+
+// Counts the lines of the screen in the memory of its battery, has them dark, and plays a tone.
+const counter_program: [u8] = [
+  0x3E, 0xFF, 0xE0, 0x47,                // ld a, $ff : ldh (back), a
+  0x3E, 0x0A, 0xEA, 0x00, 0x00,          // ld a, $0a : ld ($0000), a, which has the memory there
+  0x3E, 0x80, 0xE0, 0x26, 0x3E, 0x77, 0xE0, 0x24, 0x3E, 0xFF, 0xE0, 0x25,  // the sound on, loud, for both ears
+  0x3E, 0xF0, 0xE0, 0x12, 0x3E, 0xE0, 0xE0, 0x13, 0x3E, 0x87, 0xE0, 0x14,  // the first channel on, at 4096 Hz
+  0x21, 0x00, 0xA0,                      // ld hl, $a000
+  0x34, 0xF0, 0x44, 0x47,                // inc (hl) : ldh a, (line) : ld b, a
+  0xF0, 0x44, 0xB8, 0x28, 0xFB,          // waits for another one
+  0x18, 0xF5
+]
+
+// Sends a byte over the cable, at the pace that the machines with colours have, and keeps the one that comes back.
+const sender_program: [u8] = [
+  0x3E, 0x35, 0xE0, 0x01,                // ld a, byte : ldh (data), a
+  0x3E, 0x83, 0xE0, 0x02,                // ld a, $83 : ldh (control), a
+  0xF0, 0x02, 0xCB, 0x7F, 0x20, 0xFA,    // waits until it has gone
+  0xF0, 0x01, 0xE0, 0x80,                // ldh a, (data) : ldh ($80), a
+  0x18, 0xFE
+]
+const sent_at: u32 = 1
+const control_at: u32 = 5
+const waits: u8 = 0x80                   // for the other machine to send
+
+positional fn make(to: &[u8; example_bytes], program: [u8]) {
+  for i in 0..example_bytes { to[i] = 0 }
+  let start = BrickCartridges.header_end
+  to[entry_at + 1] = 0xC3                // jp start
+  to[entry_at + 2] = u8(start & 0xFF)
+  to[entry_at + 3] = u8(start >> 8)
+  for i in 0..min(length(program), 256) { to[start + i] = program[i] }
+  to[BrickCartridges.color_at] = 0x80
+  to[BrickCartridges.board_at] = 3       // a battery
+  to[BrickCartridges.memory_at] = 2      // for 8 KB
+  to[BrickCartridges.sum_at] = BrickCartridges.sum_of(to)
+}
+
+example {
+  let image = stack([u8; example_bytes])
+  let brick = stack(Brick)
+  let kept = stack([u8; kept_most])
+  let files = Files(image = image)
+  // Nothing is a cartridge without its description, and a machine without one stands still.
+  insert(&brick, files, .mgb) == BrickCartridges.Refusal.header
+  run_picture(&brick, files)
+  not brick.is_on and brick.machine.now == 0 and length(keep(&brick, &kept)) == 0
+  make(&image, counter_program)
+  listen(&brick, 48000)
+  insert(&brick, files, .mgb) == none
+  run(&brick, files, 6 * BrickPictures.line_dots)
+  any(for point in brick.out.screen where point == BrickColors.shade(3))
+  // The lows of the tone are where nothing plays, and its highs as far above that as one channel goes.
+  let heard = stack([i16x2; 24])
+  hear(&brick, &heard)
+  let lows = count(for s in heard where s == (-16384, -16384))
+  let highs = count(for s in heard where s == (-8704, -8704))
+  lows > 6 and highs > 6
+  let bytes = keep(&brick, &kept)
+  let lines = bytes[0] else 0
+  length(bytes) == 0x2000 and lines >= 5 and lines <= 7
+  // What the battery kept is there when it is switched on again, and the cartridge goes on with that.
+  insert(&brick, files, .mgb) == none
+  brick.memory[0] == 0
+  give_back(&brick, bytes)
+  run(&brick, files, 2 * BrickPictures.line_dots)
+  brick.memory[0] > lines
+}
+
+// A copy goes on from where it was taken, and comes to the same.
+example {
+  let image = stack([u8; example_bytes])
+  make(&image, counter_program)
+  let files = Files(image = image)
+  let brick = stack(Brick)
+  insert(&brick, files, .cgb_e) == none
+  run(&brick, files, 1001)
+  let copy = stack(Brick)
+  copy = brick
+  run(&brick, files, 1001)
+  let ends = brick.machine.now
+  let count = brick.memory[0]
+  brick = copy
+  run(&copy, files, 1001)
+  copy.machine.now == ends and copy.memory[0] == count and copy.memory[0] > brick.memory[0]
+}
+
+// A second of a world is a second of the machine, whatever its ticks are.
+example {
+  for rate in stack([1u32, 50, 60, 144, fastest]) {
+    let brick = stack(Brick)
+    var ran: u64 = 0
+    for _ in 0..rate { ran = ran + dots_for(&brick, rate) else { return false } }
+    ran == BrickMachines.clock and brick.rest == 0
+  }
+}
+
+// Two machines change a byte. Only one of them sends, and without a cable neither hears of the other.
+example {
+  let image = stack([u8; example_bytes])
+  let other_image = stack([u8; example_bytes])
+  make(&image, sender_program)
+  make(&other_image, sender_program)
+  other_image[BrickCartridges.header_end + sent_at] = 0xC9
+  other_image[BrickCartridges.header_end + control_at] = waits
+  let brick = stack(Brick)
+  let other = stack(Brick)
+  for by in stack([Join.cable, .none]) {
+    insert(&brick, Files(image = image), .cgb_e) == none
+    insert(&other, Files(image = other_image), .cgb_e) == none
+    run_joined(&brick, Files(image = image), &other, Files(image = other_image), 600, by)
+    brick.machine.memory.high[0] == (if by == .cable then 0xC9 else 0xFF)
+    other.machine.memory.high[0] == (if by == .cable then 0x35 else 0)
+  }
 }
