@@ -197,7 +197,11 @@ positional fn target(p: Pulse, is_first: bool) -> i32 {
 positional fn is_muted(p: Pulse, is_first: bool) -> bool { return p.period < 8 or target(p, is_first) > 0x7FF }
 
 positional fn pulse_level(p: Pulse, is_first: bool) -> u8 in 0..16 {
-  if p.length.left == 0 or is_muted(p, is_first) or (duties[p.duty] >> (7 - p.place)) & 1 == 0 { return 0 }
+  return if is_muted(p, is_first) then 0 else gated(p)
+}
+
+positional fn gated(p: Pulse) -> u8 in 0..16 {
+  if p.length.left == 0 or (duties[p.duty] >> (7 - p.place)) & 1 == 0 { return 0 }
   return loudness(p.envelope)
 }
 
@@ -311,10 +315,120 @@ positional fn move(s: &Sound, many: u32 in 0..=cycle_most) {
   go_triangle(&s.triangle, many)
 }
 
+// The MMC5 divider inferred from the die runs from M2, independently of the console's $4017.
+const expansion_period: u32 = 7424
+
+/// The two MMC5 pulses and 8-bit DAC. Hold the power-on DAC at the high end of the observed range.
+export struct Expansion {
+  one: Pulse
+  two: Pulse
+  divider: u32 in 0..expansion_period = 0
+  dac: u8 = 255
+  reads: bool = false
+  enabled_irq: bool = false
+  zero: bool = false
+}
+
+export positional fn pcm_irq(a: Expansion) -> bool { return a.enabled_irq and a.zero }
+
+/// Both a CPU write and a read of program memory can clock the DAC. A zero leaves its voltage alone.
+export positional fn sample_byte(a: &Expansion, value: u8) {
+  a.zero = value == 0
+  if not a.zero { a.dac = value }
+}
+
+export positional fn write_audio(a: &Expansion, address: u16, value: u8) {
+  if address >= 0x5000 and address <= 0x5007 {
+    if address & 3 == 1 { return }
+    let p = if address & 4 == 0 then &a.one else &a.two
+    write_pulse(&p, address & 3, value)
+    return
+  }
+  match address {
+    0x5010 { a.reads = value & 1 != 0 a.enabled_irq = value & 0x80 != 0 }
+    0x5011 { if not a.reads { sample_byte(&a, value) } }
+    0x5015 {
+      switch(&a.one.length, value & 1 != 0)
+      switch(&a.two.length, value & 2 != 0)
+    }
+    else { }
+  }
+}
+
+export positional fn pulse_status(a: Expansion) -> u8 {
+  return (if a.one.length.left != 0 then 1 else 0) | (if a.two.length.left != 0 then 2 else 0)
+}
+
+/// Advance even when the host does not request samples. Programs read the length counters at $5015.
+export positional fn step_audio(a: &Expansion) {
+  if a.divider & 1 == 0 { step_pulse(&a.one) step_pulse(&a.two) }
+  if a.divider == expansion_period - 1 {
+    a.divider = 0
+    clock_envelope(&a.one.envelope)
+    clock_envelope(&a.two.envelope)
+    clock_length(&a.one.length)
+    clock_length(&a.two.length)
+  } else {
+    a.divider += 1
+  }
+  settle(&a.one.length)
+  settle(&a.two.length)
+}
+
+// No sweep mute or low-period cutoff. The two pulses have independent duty, phase and enable bits.
+example {
+  let a = stack(Expansion)
+  a.write_audio(0x5015, 3)
+  a.write_audio(0x5000, 0x1F)
+  a.write_audio(0x5001, 0x81)
+  a.write_audio(0x5002, 0)
+  a.write_audio(0x5003, 0x18)
+  a.write_audio(0x5004, 0xB6)
+  a.write_audio(0x5006, 0xFF)
+  a.write_audio(0x5007, 7)
+  a.step_audio()
+  a.pulse_status() == 3 and gated(a.one) == 15 and gated(a.two) == 6 and a.one.sweep == 0
+  a.step_audio()
+  gated(a.one) == 15
+  a.step_audio()
+  gated(a.one) == 0 and gated(a.two) == 6
+  a.write_audio(0x5015, 1)
+  a.pulse_status() == 1 and gated(a.two) == 0
+  a.write_audio(0x5007, 0)
+  a.step_audio()
+  a.pulse_status() == 1
+}
+
+// One length tick per envelope tick, including while a channel holds its length.
+example {
+  let a = stack(Expansion)
+  a.write_audio(0x5015, 3)
+  a.write_audio(0x5000, 0)
+  a.write_audio(0x5003, 0x18)
+  a.write_audio(0x5004, 0x20)
+  a.write_audio(0x5007, 0x18)
+  for i in 0..7423 { a.step_audio() }
+  a.one.length.left == 2 and a.one.envelope.begins
+  a.step_audio()
+  a.one.length.left == 1 and a.one.envelope.level == 15
+  for i in 0..7424 { a.step_audio() }
+  a.pulse_status() == 2 and a.two.length.left == 2 and a.two.envelope.level == 14
+}
+
+positional fn console_level(s: Sound) -> u32 in 0..=2 * DeckTones.loudest {
+  let l = levels(s = s)
+  return DeckTones.mix(one = l.one, two = l.two, triangle = l.triangle, noise = l.noise, samples = l.samples)
+}
+
+/// The cartridge signals have opposite polarity. Use one combined step per cycle so two changes at the same time cannot
+/// consume two entries in the output buffer.
+export positional fn tell_expansion(s: Sound, a: Expansion, cycle: u64, to: &DeckTones.Tones) {
+  DeckTones.change_expansion(&to, cycle, console_level(s), gated(a.one), gated(a.two), a.dac)
+}
+
 /// Notes in [to] what is heard behind [cycle].
 export positional fn tell(s: Sound, cycle: u64, to: &DeckTones.Tones) {
-  let l = levels(s = s)
-  to.change(cycle, DeckTones.mix(one = l.one, two = l.two, triangle = l.triangle, noise = l.noise, samples = l.samples))
+  to.change(cycle, console_level(s))
 }
 
 const never: u32 = 0xFFFFFFFF
@@ -699,31 +813,32 @@ export positional fn status(s: Sound, open: u8) -> u8 {
       | (if s.samples.irq then 0x80 else 0)
 }
 
-/// Writes one of the registers from $4000 to $4017, by its number behind $4000. The step of the cycle comes behind it.
-export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
+positional fn write_pulse(p: &Pulse, register: u32 in 0..4, value: u8) {
   match register {
-    0, 4 {
-      let p = if register == 0 then &s.one else &s.two
+    0 {
       p.duty = value >> 6
       p.envelope.register = value
       p.length.holds_next = value & 0x20 != 0
     }
-    1, 5 {
-      let p = if register == 1 then &s.one else &s.two
+    1 {
       p.sweep = value
       p.sweep_loads = true
     }
-    2, 6 {
-      let p = if register == 2 then &s.one else &s.two
-      p.period = (p.period & 0x700) | value
-    }
-    3, 7 {
-      let p = if register == 3 then &s.one else &s.two
+    2 { p.period = (p.period & 0x700) | value }
+    3 {
       p.period = (p.period & 0xFF) | ((u16(value) & 7) << 8)
       p.place = 0
       p.envelope.begins = true
       load(&p.length, value)
     }
+  }
+}
+
+/// Writes one of the registers from $4000 to $4017, by its number behind $4000. The step of the cycle comes behind it.
+export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
+  match register {
+    0, 1, 2, 3 { write_pulse(&s.one, register, value) }
+    4, 5, 6, 7 { write_pulse(&s.two, register & 3, value) }
     8 {
       s.triangle.control = value
       s.triangle.length.holds_next = value & 0x80 != 0

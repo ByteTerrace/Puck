@@ -69,6 +69,41 @@ export positional fn mix_others(
   return u32(min(flow * (15979 * u64(loudest) / 100) / (whole + 100 * flow), loudest))
 }
 
+// The 8-bit DAC is linear. Calibrate 127 steps to the console's isolated 7-bit sample channel.
+const pcm_reference: u32 = mix_others(0, 0, 127)
+const pulse_peak: u32 = mix_pulses(15, 15)
+
+/// Leave headroom for both sources. Bias the inverted pulses above zero in the unsigned change buffer. Start the filter
+/// at that same bias so an unused cartridge channel makes no step of its own.
+export positional fn change_expansion(
+  t: &Tones,
+  cycle: u64,
+  console: u32 in 0..=2 * loudest,
+  one: u8 in 0..16,
+  two: u8 in 0..16,
+  dac: u8,
+) {
+  if t.begun == 0 and t.count == 0 and t.level == 0 {
+    t.before = pulse_peak / 2
+    t.level = t.before
+  }
+  let inverted = sat(pulse_peak - mix_pulses(one, two))
+  let pcm = (u32(255 - dac) * pcm_reference + 63) / 127
+  t.change(cycle, (console + inverted + pcm) / 2)
+}
+
+example {
+  let t = stack(Tones)
+  t.change_expansion(0, 0, 0, 0, 255)
+  t.count == 0
+  t.change_expansion(1, 0, 15, 15, 255)
+  t.count == 1 and t.level == 0
+  t.change_expansion(2, 0, 15, 15, 128)
+  t.level == mix_others(0, 0, 127) / 2 and t.count == 2
+  t.change_expansion(3, 0, 15, 15, 1)
+  t.level == mix_others(0, 0, 127) and t.count == 3
+}
+
 /// Notes that the mix is [level] from the end of [cycle] on.
 export positional fn change(t: &Tones, cycle: u64, level: u32 in 0..=2 * loudest) {
   if level == t.level { return }

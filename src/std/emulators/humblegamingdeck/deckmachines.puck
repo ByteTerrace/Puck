@@ -123,6 +123,11 @@ export fn reset(deck: &Machine) {
   deck.processor.reset_line()
   deck.picture.reset()
   deck.sound.reset()
+  if deck.board.kind == .mmc5 {
+    deck.board.five.audio.zero = false
+    deck.board.five.audio.write_audio(0x5010, 0)
+    deck.board.acknowledge(0xFFFA)
+  }
   deck.object_asks = false
   deck.object_is_read = false
 }
@@ -165,7 +170,14 @@ export positional fn step(
         nmi = deck.picture.asks(),
       )
       deck.sound.step()
-      if tones.is_on { DeckSounds.tell(deck.sound, sat(deck.now / cycle - 1), &tones) }
+      if deck.board.kind == .mmc5 {
+        deck.board.five.audio.step_audio()
+        if tones.is_on {
+          DeckSounds.tell_expansion(deck.sound, deck.board.five.audio, sat(deck.now / cycle - 1), &tones)
+        }
+      } else if tones.is_on {
+        DeckSounds.tell(deck.sound, sat(deck.now / cycle - 1), &tones)
+      }
       deck.use = .processor
       deck.address = 0
       deck.value = 0
@@ -204,6 +216,31 @@ example {
   deck.use = .processor
   deck.open()
   not deck.picture.is_blank and deck.picture.blank_read
+}
+
+// A silent host still clocks the cartridge. Enabling output combines the pulses and DAC with the console.
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  deck.board.kind = .mmc5
+  deck.write(chips, 0x5015, 1)
+  deck.write(chips, 0x5000, 0x1F)
+  deck.write(chips, 0x5003, 0x18)
+  deck.step(chips, &to, &tones, 12)
+  deck.peek(chips, 0x5015) == 1 and deck.board.five.audio.one.place == 1 and tones.count == 0
+  tones.is_on = true
+  deck.step(chips, &to, &tones, 12)
+  let on = tones.level
+  deck.step(chips, &to, &tones, 12)
+  tones.level > on
+  let off = tones.level
+  deck.write(chips, 0x5011, 1)
+  deck.step(chips, &to, &tones, 12)
+  tones.level > off and tones.count <= 3
+  let samples = stack([i16; 64])
+  tones.take(deck.now, &samples) and any(for x in samples where x != 0)
 }
 
 /// Finds out who has the bus in the cycle that begins, which is one for reading or for writing.
@@ -293,7 +330,10 @@ positional fn read(deck: &Machine, chips: DeckBoards.Chips, address: u16) -> u8 
       else if address < 0x4000 then deck.picture.close_read(address)
       else if address < 0x4020 then deck.bus
       else deck.board.read(chips, address, deck.bus)
-  if deck.board.kind == .mmc5 { deck.board.acknowledge(address) }
+  if deck.board.kind == .mmc5 {
+    deck.board.listen(address, outer)
+    deck.board.acknowledge(address)
+  }
   // The registers inside the chip answer by the low bits of any address, but only while the processor itself, stopped
   // or not, stands at one of theirs.
   let stands_at = deck.processor.access().address
@@ -315,6 +355,27 @@ positional fn read(deck: &Machine, chips: DeckBoards.Chips, address: u16) -> u8 
   }
   deck.bus = value
   return value
+}
+
+// Fetches, unlike peeks, clock the read-mode DAC. The upper program windows are outside its range.
+example {
+  let deck = stack(Machine)
+  let image = stack([u8; 32768])
+  let chips = DeckBoards.Chips(image = image, memory = [])
+  deck.board.begin(DeckCartridges.Cartridge(board = .mmc5, programs = 32768))
+  image[0] = 0x34
+  image[0x3FFF] = 0x56
+  deck.write(chips, 0x5010, 0x81)
+  deck.write(chips, 0x5011, 0x12)
+  deck.peek(chips, 0x8000) == 0x34 and deck.board.five.audio.dac == 255
+  deck.read(chips, 0x8000) == 0x34 and deck.board.five.audio.dac == 0x34
+  deck.read(chips, 0xBFFF) == 0x56 and deck.board.five.audio.dac == 0x56
+  deck.read(chips, 0xC000) == 0 and not deck.board.irq
+  deck.read(chips, 0x8001) == 0 and deck.board.irq and deck.board.five.audio.dac == 0x56
+  deck.peek(chips, 0x5010) == 0x81 and deck.board.irq
+  deck.read(chips, 0x5010) == 0x81 and not deck.board.irq
+  deck.reset()
+  not deck.board.five.audio.reads and deck.board.five.audio.dac == 0x56
 }
 
 // A pad moves on as its read ends. Reads in cycles that follow each other are one for it.

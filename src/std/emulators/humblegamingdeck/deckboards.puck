@@ -5,6 +5,7 @@
 /// for its registers. MMC5 also sees individual picture fetches and can map RAM into the program windows.
 module DeckBoards
 import DeckCartridges
+import DeckSounds
 import Views
 
 /// The bytes that a machine works on and does not hold itself.
@@ -23,6 +24,7 @@ const window_most: u32 = DeckCartridges.file_most + DeckCartridges.chip_most
 
 /// The MMC5 stores the high pattern bits at bank write time. Its ExRAM lives after the processor RAM in [Chips.memory].
 export struct Five {
+  audio: DeckSounds.Expansion
   program_mode: u8 = 3
   pattern_mode: u8 = 0
   extra_mode: u8 = 0
@@ -415,6 +417,9 @@ export positional fn shows(of: Board, address: u16, value: u8) -> bool {
 /// Returns the byte at [address] from $4020 on, or [open] where the board leaves the bus alone.
 export positional fn read(of: Board, chips: Chips, address: u16, open: u8) -> u8 {
   if of.kind == .mmc5 {
+    // MMC5A reports revision one in bit zero, independently of the PCM read mode.
+    if address == 0x5010 { return if of.five.audio.pcm_irq() then 0x81 else 1 }
+    if address == 0x5015 { return of.five.audio.pulse_status() }
     if address == 0x5204 {
       return (if of.five.pending then 0x80 else 0) | (if of.five.in_frame then 0x40 else 0)
     }
@@ -538,6 +543,11 @@ example {
 }
 
 positional fn write_five(of: &Board, chips: Chips, address: u16, value: u8) {
+  if address <= 0x5015 {
+    of.five.audio.write_audio(address, value)
+    update_irq(&of)
+    return
+  }
   if address >= 0x5C00 {
     let mode = of.five.extra_mode
     if mode == 3 { return }
@@ -568,7 +578,7 @@ positional fn write_five(of: &Board, chips: Chips, address: u16, value: u8) {
     0x5113 { of.five.work_bank = value & 7 }
     0x5130 { of.five.upper = value & 3 }
     0x5203 { of.latch = value }
-    0x5204 { of.counts = value & 0x80 != 0 of.irq = of.counts and of.five.pending }
+    0x5204 { of.counts = value & 0x80 != 0 update_irq(&of) }
     0x5205 { of.five.factor_a = value }
     0x5206 { of.five.factor_b = value }
     else { }
@@ -624,7 +634,7 @@ export positional fn fetched(of: &Board, address: u16) {
       wrap(of.counter += 1)
       if of.counter == of.latch and of.latch != 0 {
         f.pending = true
-        of.irq = of.counts
+        update_irq(&of)
       }
     }
   }
@@ -636,8 +646,45 @@ export positional fn fetched(of: &Board, address: u16) {
   }
 }
 
+positional fn update_irq(of: &Board) {
+  of.irq = (of.counts and of.five.pending) or of.five.audio.pcm_irq()
+}
+
+/// All reads on the lower two program windows feed the PCM DAC in read mode, including DMA.
+export positional fn listen(of: &Board, address: u16, value: u8) {
+  if address >= 0x8000 and address < 0xC000 and of.five.audio.reads {
+    of.five.audio.sample_byte(value)
+    update_irq(&of)
+  }
+}
+
+// Each IRQ source stays asserted until its own register is read.
+example {
+  let b = stack(Board(kind = .mmc5))
+  let chips = Chips(image = [], memory = [])
+  b.write(chips, 0x5011, 0x5A, 0)
+  b.write(chips, 0x5011, 0, 1)
+  not b.irq and b.five.audio.dac == 0x5A
+  b.write(chips, 0x5010, 0x80, 2)
+  b.irq and b.read(chips, 0x5010, 0) == 0x81
+  b.five.pending = true
+  b.write(chips, 0x5204, 0x80, 3)
+  b.acknowledge(0x5010)
+  b.irq and b.read(chips, 0x5010, 0) == 1
+  b.write(chips, 0x5011, 0, 4)
+  b.acknowledge(0x5204)
+  b.irq and b.read(chips, 0x5204, 0) == 0
+  b.write(chips, 0x5011, 55, 5)
+  not b.irq and b.five.audio.dac == 55
+}
+
 /// A debugger peek leaves the IRQ pending. Only the processor acknowledges it.
 export positional fn acknowledge(of: &Board, address: u16) {
+  if address == 0x5010 {
+    of.five.audio.zero = false
+    update_irq(&of)
+    return
+  }
   if address == 0xFFFA or address == 0xFFFB {
     of.five.in_frame = false
     of.five.repeated = 0
@@ -645,8 +692,8 @@ export positional fn acknowledge(of: &Board, address: u16) {
   } else if address != 0x5204 {
     return
   }
-  of.irq = false
   of.five.pending = false
+  update_irq(&of)
 }
 
 // Firefly acknowledges a scanline IRQ, arms the next one and checks the status again.
