@@ -291,7 +291,9 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32, is_b
   let spot = spot_of(&k, a)
   // What the struct around says holds up to here, and is asked again behind the write.
   if not is_begun { facts_at(&k, spot) }
+  let before = k.c.over.count
   written(&k, spot, runs_on(&k, spot, type))
+  if before < k.c.over.count and not k.c.is_raw { after_store(&k, before, spot, v, type) }
   let of = k.body.value(v).type
   if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
     holds(&k, spot, v, type)
@@ -302,6 +304,31 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32, is_b
   for nth in 0..u32(min(length(atoms), Types.most_atoms)) {
     let atom = Proof.atom_of(&k, v, nth)
     if atom != nowhere { holds(&k, k.c.leaf(spot, type, nth), atom, atoms[nth]) }
+  }
+}
+
+// Even a caller that shows one memory as two types must keep both declared ranges. If a number fits in a byte,
+// its low byte says all of it. That byte either stayed or was one of the bytes just written, even for a partial
+// overlap. Only the range survives: keeping the old atom would also keep equalities that the write can break.
+positional fn after_store(k: &Proof.Knowledge, before: u32, spot: u32, v: u32, type: u32) {
+  let to = Proof.row(&k, type).is
+  if to.form != .plain or not to.kind.is_integer() or to.lanes > 1 or Proof.unit_of(&k, v) != Edges.of(1) { return }
+  let written = k.r.range(v)
+  let byte = Bounds.full(.u8)
+  if written.is_empty() or not written.within(byte) { return }
+  let bytes = Bounds.Range(high = written.high)
+  for nth in before..k.c.over.count {
+    let row = k.c.over.get(nth) else { break }
+    let had = k.c.held.get(row) else { break }
+    if had.spot == spot { continue }
+    let own = k.c.show(had.spot)
+    if own.is != .member { continue }
+    let is = Proof.row(&k, own.type).is
+    if is.form != .plain or not is.kind.is_integer() or is.lanes > 1 { continue }
+    let limits = Proof.limits(&k, own.type)
+    if not limits.within(byte) { continue }
+    let now = k.r.range(had.atom).join(bytes)
+    if now.high.is_below(limits.high) { k.c.hold(had.spot, k.r.new_atom(now)) }
   }
 }
 

@@ -884,7 +884,19 @@ positional fn said_before(r: &Relations, s: &Sum) -> Fact? {
 
 /// Notes that [s] is not 0.
 export positional fn learn_unlike(r: &Relations, s: &Sum) {
-  if r.is_idle or s.is_far or s.count < 2 { return }
+  if r.is_idle or s.is_far or s.count == 0 { return }
+  if s.count == 1 {
+    // An interior point that the range cannot drop yet may be an end of the next comparison.
+    let one = s.terms[0]
+    if one.times != 1 and one.times != -1 { return }
+    let out = if one.times == 1 then opposite(s.plus) else s.plus
+    let was = r.range(one.atom)
+    let rest = was.without(Edges.of(out))
+    if rest != was {
+      r.narrow(one.atom, rest)
+      return
+    }
+  }
   r.room.push(&r.unlike, fact_of(&r, &s))
 }
 
