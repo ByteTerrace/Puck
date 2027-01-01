@@ -203,7 +203,8 @@ unsafe fn resized(
 export fn reset(of: &Reserve) ends of.source {
   let ranges = of.ranges
   for k in 0..length(ranges) { ranges[k].arena.close() }
-  of.small.reset(length(ranges) * size(Long))
+  // The table is the first allocation in small. This cut keeps its full extent alive for close and the next reset.
+  unsafe { of.small.reset(length(ranges) * size(Long)) }
 }
 
 /// Closes [of] and gives back all of its memory. Every view of it is invalid.
