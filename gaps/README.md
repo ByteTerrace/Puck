@@ -199,6 +199,8 @@ Refused, and right as the branch has it:
 - [stored-in-an-inner-block](refused/stored-in-an-inner-block.puck)
 - [taken-ahead-of-a-block-that-gives-back](refused/taken-ahead-of-a-block-that-gives-back.puck)
 - [taken-in-a-block-given-back-behind-it](refused/taken-in-a-block-given-back-behind-it.puck)
+- [a-list-freed-under-an-if-in-a-loop](refused/a-list-freed-under-an-if-in-a-loop.puck), from `local-lists`
+- [lists-of-a-row-freed-in-a-loop](refused/lists-of-a-row-freed-in-a-loop.puck), from `local-lists`
 
 Right, and refused for a range or an index, which is no matter of memory:
 
@@ -227,3 +229,4 @@ Origin has them no more. Their checks were older tries, far behind the compiler 
 | `deck-e011-shape` | `6a96ba26624d2083e331b168e490fed735bf2180` |
 | `case-cover` | `57fb5f7cb3` |
 | `claude/wonderful-einstein-ac0osy` | `c64977b265a14cb62363955ab706275db12204ac` |
+| `local-lists` | `0a3055d4ad` |

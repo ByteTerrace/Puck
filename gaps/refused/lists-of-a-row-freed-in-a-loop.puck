@@ -1,0 +1,8 @@
+module ListsOfARowFreedInALoop
+import Growable
+import Lists
+import Memory
+struct Kept { values: &[u64] = [] list: Lists.List(u64) source: Memory.Source }
+fn f(all: &[Lists.List(u64)], from: &Memory.Source) {
+  for i in 0..length(all) { Growable.free(of = &all[i], from = &from) }
+}

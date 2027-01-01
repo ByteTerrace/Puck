@@ -1,0 +1,12 @@
+module AListFreedUnderAnIfInALoop
+import Growable
+import Lists
+import Memory
+struct Kept { values: &[u64] = [] list: Lists.List(u64) source: Memory.Source }
+fn f(c: &Kept) -> bool {
+  for x in c.values {
+    if c.list.count >= 1 { Growable.free(of = &c.list, from = &c.source) }
+    if not Growable.push(to = &c.list, item = x, from = &c.source) { return false }
+  }
+  return true
+}
