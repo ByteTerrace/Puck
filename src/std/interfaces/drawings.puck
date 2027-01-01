@@ -408,7 +408,7 @@ positional fn branch(
         lift = 0,
         past = part.end,
       )
-      if worn.style.overflow == .scrolled or i == 0 {
+      if Styles.scrolls(worn.style.overflow) or i == 0 {
         next.y = sat(next.y - scrolled_by(&ui, &screen, &touched, i))
       }
       if depth < Parts.deepest {
@@ -534,7 +534,7 @@ export positional fn scroll_around(
   var at: u32 in 0..N = i
   while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
     at = (worn_all[at] else Screens.Worn()).parent % N
-    if at == 0 or (worn_all[at] else Screens.Worn()).style.overflow == .scrolled {
+    if at == 0 or Styles.scrolls((worn_all[at] else Screens.Worn()).style.overflow) {
       sum = sat(sum + scrolled_by(&ui, &screen, &touched, at))
     }
   }
@@ -932,7 +932,7 @@ positional fn write(
       pen = sat(from + Screens.width_of(text[0..next], of, faces))
       at = max(next, at + 1)
     }
-    if (is_own and is_underlined) or (not is_own and of.is_underlined) {
+    if (is_own and is_underlined) or (not is_own and of.is_underlined) or of.style.wave != none {
       // Extend the underline to the next word of the same part on this line.
       let next = w + 1
       let goes_on = next < last
@@ -952,7 +952,7 @@ positional fn write(
             sat(px(under, how) + thick)
           ),
           clip = clip,
-          fill = faded(color, seen),
+          fill = faded(if let wave = of.style.wave then paint_of(how, wave) else color, seen),
         ),
       )
     }

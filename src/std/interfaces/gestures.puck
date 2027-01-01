@@ -460,7 +460,7 @@ positional fn hear_keys(
   while true bound Parts.deepest + 1 {
     for one in heard {
       if keys & one.flag == .none { continue }
-      if let event = Parts.key_event_of(ui = &ui, way = [at], key = one.means) {
+      if let event = Parts.told_event_of(ui = &ui, way = [at], what = .key, chord = Parts.Chord(key = one.means)) {
         done.event = event
         done.is_changed = true
         return true
@@ -680,7 +680,7 @@ positional fn roll(
     while i > 1 bound Parts.most_nodes {
       i -= 1
       let flow = (screen.worn[i] else Screens.Worn()).style.overflow
-      if (flow != .scrolled and ui.parts[i].kind != .area) or is_gone(&ui, &screen, i) { continue }
+      if (not Styles.scrolls(flow) and ui.parts[i].kind != .area) or is_gone(&ui, &screen, i) { continue }
       if lies_at(&ui, &screen, &touched, i, place) and slide(&ui, &screen, &touched, i, by) { return true }
     }
   }
@@ -730,7 +730,7 @@ positional fn show(
   var at: u32 in 0..N = i
   while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
     at = (worn[at] else Screens.Worn()).parent % N
-    if at != 0 and (worn[at] else Screens.Worn()).style.overflow != .scrolled { continue }
+    if at != 0 and not Styles.scrolls((worn[at] else Screens.Worn()).style.overflow) { continue }
     // The position of the part relative to the scrolling ancestor, and the visible height of that ancestor.
     let own = if at == 0 then 0
         else i64((at_all[at] else i32x2(0)).y) - Drawings.scroll_around(&ui, &screen, &touched, at)

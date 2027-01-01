@@ -1,0 +1,477 @@
+/// Colors a line of Puck from its bytes alone, so that it has its colors as soon as it is typed. What only the compiler
+/// knows, such as whether a name is a parameter, comes later from the language server and takes the place of a [Tint]
+/// here.
+module EditorTints
+import EditorTexts
+import Parts
+import Texts
+
+/// What a byte of a source is part of.
+export enum Tint: u8 {
+  plain = 0
+  comment = 1
+  doc = 2
+  text = 3
+  escape = 4
+  number = 5
+  keyword = 6              /// A word that declares something or says how: `fn`, `export`.
+  flow = 7                 /// A word that leads through the code: `if`, `return`.
+  builtin = 8              /// A function or a constant of the language itself.
+  scope = 9                /// A module.
+  type = 10
+  call = 11                /// A function.
+  variable = 12
+  parameter = 13
+  property = 14
+  member = 15              /// A variant of an enum.
+  link = 16                /// A name in a doc comment that leads somewhere, and code there.
+  /// A bracket, by how many are open around it: none, one, two, and then the first again.
+  outer = 17
+  middle = 18
+  inner = 19
+}
+
+/// The longest front of a line that gets colors. What is behind it stays plain.
+export const most: u32 = 4096
+
+enum Sort: u8 { keyword = 0 head = 1 flow = 2 soft = 3 constant = 4 builtin = 5 }
+
+// The words of the language. A `head` counts only at the start of a line, and a `soft` one only where it is no name:
+// not in front of `:`, `=` or `(`. Names of more than one sort appear with the first one that applies.
+const words: [[u8]; Sort] = [
+  keyword = " fn script struct enum flags const let var export positional discrete unsafe foreign takes implements type ",
+  head = " module interface world node platform import state begin tick migrate example property identity workload rules entry vertex fragment kernel draw input cell random pass seat seed every budget rate worlds retiring os port data ",
+  flow = " if then else for in while return match and or not ",
+  soft = " bound unbounded break continue discard where until when via depth ends since keeps from retired wait old extra without as with ",
+  constant = " true false null none ",
+  builtin = " wrap sat min max clamp abs least greatest bits unsigned signed wide popcount lzcnt tzcnt raw from_raw float32_from_raw rank file unit_from_raw round floor length stack alloc resize size load store address view_as function_entry view_from_pointer atomic_exchange atomic_add atomic_compare_exchange atomic_and atomic_or atomic_xor load_acquire store_release pause keep_stores erase reveal fault time_stamp core_cycles cpuid xcr0 sha256_rnds2 sha256_msg1 sha256_msg2 sha1_choose sha1_parity sha1_majority sha1_parity_late sha1_next_e sha1_msg1 sha1_msg2 aes_round aes_last_round aes_inverse_round aes_inverse_last_round aes_key_words aes_inverse_mix next_random random_at hash rotl rotr bswap deposit extract bit_matrix mul_wide clmul crc32 isqrt sqrt unit_vector corner sin_turns cos_turns angle_turns fract exp pow smoothstep shown shown_now shown_before latest add_carry sub_borrow count sum any all first first_position positions look_up pack ",
+]
+
+// Returns whether [word] is one of [all], which have a space on each side.
+positional fn is_one_of(all: [u8], word: [u8]) -> bool {
+  return Texts.find_word(text = all, word = word, from = 0) != none
+}
+
+// Returns whether a word is the name of a number type, a vector of one, `bool` or `ptr`.
+positional fn is_plain_type(word: [u8]) -> bool {
+  let base = word[0..lanes_at(word)]
+  if base == "bool" or base == "ptr" or base == "fixed32" or base == "fixed64" or base == "unit64" { return true }
+  if base == "snorm16" or base == "float16" or base == "float32" { return true }
+  let first = base[0] else 0
+  if first != 'u' and first != 'i' { return false }
+  let size = base[1..] else ""
+  return size == "8" or size == "16" or size == "32" or size == "64" or size == "128" or size == "256"
+}
+// Returns where the number of lanes of a vector type begins, as in `u32x4`, or the length of the word.
+positional fn lanes_at(word: [u8]) -> u64 where result <= length(word) {
+  let at = Texts.last_position(word, 'x') else { return length(word) }
+  let lanes = word[at + 1..]
+  return if at > 1 and lanes != "" and all_digits(lanes) then at else length(word)
+}
+positional fn all_digits(text: [u8]) -> bool { return not any(for c in text where not Texts.is_digit(c = c)) }
+
+/// Writes the tint of each byte of [line] to [to]. [in_text] says that the line begins inside a text between lines with
+/// `"""`. Returns whether the next line does.
+export positional fn tint(line: [u8], in_text: bool, to: &[Tint; most]) -> bool {
+  let end: u32 in 0..=most = u32(min(length(line), most))
+  for k in 0..end { to[k] = .plain }
+  let trimmed = Texts.trimmed(line)
+  if in_text {
+    let is_over = Texts.starts_with(text = trimmed, front = fence)
+    let past = if is_over then (Texts.find(text = line, part = fence) else 0) + length(fence) else end
+    for k in 0..min(past, end) { to[k] = .text }
+    return not is_over
+  }
+  var at: u32 in 0..=most = 0
+  // The word before, which says what a name behind it is.
+  var before: [u8] = ""
+  var is_head = true
+  while at < end bound most + 1 {
+    let c = line[at]
+    if c == '/' and (line[at + 1] else 0) == '/' {
+      let is_doc = (line[at + 2] else 0) == '/'
+      for k in at..end { to[k] = if is_doc then .doc else .comment }
+      if is_doc { link(line[0..end], at, false, false, &to) }
+      return false
+    }
+    if Texts.is_blank(c = c) { at += 1 continue }
+    if c == '"' or c == '\'' {
+      let quoted = line[at..]
+      if Texts.starts_with(text = quoted, front = fence) and Texts.trimmed(quoted) == fence {
+        for k in at..end { to[k] = .text }
+        return true
+      }
+      at = text(line[0..end], at, c, &to)
+      is_head = false
+      continue
+    }
+    if Texts.is_digit(c = c) {
+      let past = past_unit(line[0..end], number(line[0..end], at))
+      for k in at..past { to[k] = .number }
+      at = max(past, at + 1)
+      is_head = false
+      continue
+    }
+    if not Texts.is_name_start(c = c) { at += 1 is_head = false before = "" continue }
+    var past: u32 in 0..=most = at
+    while past < end and Texts.is_name_byte(c = line[past]) bound most { past += 1 }
+    let word = line[at..past]
+    let one = tint_of(line[0..end], at, past, word, before, is_head)
+    for k in at..past { to[k] = one }
+    // Only a word of the language says what comes behind it, and not a name that is spelled like one.
+    before = if one == .keyword then word else ""
+    // What `export` and the like declare still begins the line.
+    is_head = is_head and word == "export"
+    at = max(past, at + 1)
+  }
+  return false
+}
+const fence: [u8] = "\"\"\""
+
+positional fn tint_of(line: [u8], at: u32, past: u32, word: [u8], before: [u8], is_head: bool) -> Tint {
+  let is_member = at > 0 and (line[at - 1] else 0) == '.' and (at < 2 or (line[at - 2]) != '.')
+  var next = past
+  while next < length(line) and line[next] == ' ' bound most { next += 1 }
+  let follows = line[next] else 0
+  let is_called = (line[past] else 0) == '('
+  let is_capital = (word[0] else 0) >= 'A' and (word[0]) <= 'Z'
+  if is_member {
+    // Without a name or a closing bracket in front of the point it is a variant of an enum.
+    let front = if at < 2 then ' ' else line[at - 2]
+    if not Texts.is_name_byte(c = front) and front != ')' and front != ']' and not is_capital { return .member }
+    return if is_called then .call else if is_capital then .type else .property
+  }
+  let is_assigned = follows == '=' and (line[next + 1] else 0) != '='
+  let is_name = follows == ':' or is_assigned or (follows == '.' and next == past)
+  if is_called and (before == "fn" or before == "script") { return .call }
+  if is_one_of(words[.keyword], before) and not is_one_of(words[.keyword], word) {
+    if before == "fn" or before == "script" { return .call }
+    if before == "struct" or before == "enum" or before == "flags" { return .type }
+    if before == "const" or before == "let" or before == "var" { return .variable }
+  }
+  if is_one_of(" module interface world node platform import implements ", before) { return .scope }
+  let is_led = Texts.is_name_byte(c = follows) or follows == '{' or follows == '(' or follows == '"' or follows == 0
+  let is_block = is_head and is_led and is_one_of(words[.head], word) and not is_name
+  if is_block and (follows != '(' or not is_one_of(" input cell random pass ", word)) { return .keyword }
+  if is_one_of(words[.keyword], word) and is_led and not is_name { return .keyword }
+  if is_one_of(words[.flow], word) and not (is_name and follows != '.') { return .flow }
+  if is_one_of(" bound where until ", word) and (follows == '(' or (follows == '.' and next == past)) { return .flow }
+  if is_one_of(words[.soft], word) and not is_name and follows != '(' { return .flow }
+  if is_one_of(words[.constant], word) and not is_name { return .builtin }
+  if is_called and is_one_of(words[.builtin], word) { return .builtin }
+  if is_plain_type(word) { return .type }
+  if is_capital { return if (line[past] else 0) == '.' then .scope else .type }
+  return if is_called then .call else .plain
+}
+
+// Returns the place behind the unit of a number that ends at [at], as in `64 KiB`, or [at] if there is none.
+positional fn past_unit(line: [u8], at: u32 in 0..=most) -> u32 in 0..=most {
+  if (line[at] else 0) != ' ' { return at }
+  var past: u32 in 0..=most = clamp(at + 1)
+  while Texts.is_name_byte(c = line[past] else 0) and past < most bound most { past += 1 }
+  return if is_one_of(" B KiB MiB GiB ns us ms second seconds ", line[at + 1..past] else "") then past else at
+}
+
+// Tints a text in quotes that begins at [at], with its escapes, and returns the place behind it.
+positional fn text(line: [u8], at: u32, quote: u8, to: &[Tint; most]) -> u32 in 0..=most {
+  var k: u32 in 0..=most = clamp(at)
+  let end: u32 in 0..=most = u32(min(length(line), most))
+  if k < end { to[k] = .text k += 1 }
+  while k < end bound most {
+    let c = line[k]
+    to[k] = .text
+    k += 1
+    if c == quote { break }
+    if c != '\\' or k >= end { continue }
+    // `\u{1F41F}` is one escape, and any other has one character.
+    var past = k + 1
+    if (line[k]) == 'u' and (line[k + 1] else 0) == '{' {
+      past = u32(min(k + Texts.end_of_part(line[k..], '}') + 1, end))
+    }
+    to[k - 1] = .escape
+    for i in k..min(past, end) { to[i] = .escape }
+    k = max(min(past, end), k)
+  }
+  return k
+}
+
+// Returns the place behind the number that begins at [at], with its suffix.
+positional fn number(line: [u8], at: u32) -> u32 in 0..=most {
+  var k: u32 in 0..=most = clamp(at)
+  while k < min(length(line), most) bound most {
+    let c = line[k]
+    let next = line[k + 1] else 0
+    // A point belongs to it in front of a digit, so that `0..3` has two numbers.
+    if not Texts.is_name_byte(c = c) and not (c == '.' and Texts.is_digit(c = next)) { break }
+    k += 1
+  }
+  return k
+}
+
+/// Tints the [line] of a text as [tint] does, and besides the code in a doc comment that goes on over several lines.
+export positional fn tint_of_text(of: EditorTexts.Text, line: u32, in_text: bool, to: &[Tint; most]) -> bool {
+  let all = of.line_text(line)
+  let goes_on = tint(all, in_text, &to)
+  if in_text or doc_of(all) == "" { return goes_on }
+  // One comment has the lines up to an empty one. Its marks belong together in pairs, and one that is left is no mark.
+  var first = line
+  while first > 0 and line - first < most_together and doc_of(of.line_text(first - 1)) != "" bound most_together + 1 {
+    first -= 1
+  }
+  var before: u64 = 0
+  for k in first..line { before = sat(before + marks_in(of.line_text(k))) }
+  let here = sat(before + marks_in(all))
+  if before % 2 == 0 and here % 2 == 0 { return goes_on }
+  var is_closed = false
+  for k in 1..most_together {
+    let more = doc_of(of.line_text(sat(line + k)))
+    if more == "" { break }
+    if marks_in(of.line_text(sat(line + k))) > 0 { is_closed = true break }
+  }
+  let at = u32(Texts.find(text = all, part = "///") else 0)
+  for k in at..u32(min(length(all), most)) { to[k] = .doc }
+  link(
+    all[0..min(length(all), most)],
+    at,
+    before % 2 == 1 and (here > before or is_closed),
+    here % 2 == 1 and is_closed,
+    &to,
+  )
+  return goes_on
+}
+const most_together: u32 = 64
+
+// Returns what a line says as a doc comment, which is nothing for other lines.
+positional fn doc_of(line: [u8]) -> [u8] {
+  let all = Texts.trimmed(line)
+  return if Texts.starts_with(text = all, front = "///") then Texts.trimmed(all[3..] else "") else ""
+}
+positional fn marks_in(line: [u8]) -> u64 { return count(for c in doc_of(line) where c == '`') }
+
+// Tints the links and the code of a doc comment. With [starts_in] the line begins inside code, and with [ends_in] the
+// code that it leaves open goes on in the next one.
+positional fn link(line: [u8], at: u32, starts_in: bool, ends_in: bool, to: &[Tint; most]) {
+  var k = at
+  if starts_in {
+    k = sat(u32(at + 3u64))
+    let size = Texts.end_of_part(line[k..] else "", '`')
+    for i in k..sat(u32(k + size)) { if i < most and not Texts.is_blank(c = line[i] else ' ') { to[i] = .link } }
+    k = sat(u32(k + size + 1))
+  }
+  while k < length(line) and k < most bound most {
+    let c = line[k]
+    k += 1
+    if c != '[' and c != '`' { continue }
+    let rest = line[k..]
+    let size = Texts.end_of_part(rest, if c == '[' then ']' else '`')
+    if c == '`' and ends_in and size >= length(rest) {
+      for i in k..u32(min(length(line), most)) { to[i] = .link }
+      return
+    }
+    if size == 0 or size >= length(rest) { continue }
+    if c == '[' and any(for b in rest[0..size] where not Texts.is_name_byte(c = b) and b != '.') { continue }
+    for i in k..k + u32(size) { if i < most { to[i] = .link } }
+    k = sat(u32(k + size + 1))
+  }
+}
+
+/// Returns whether [line] of [text] begins inside a text between lines with `"""`.
+export positional fn starts_in_text(of: EditorTexts.Text, line: u32) -> bool {
+  let end = of.line(line).from
+  var at: u32 = 0
+  var is_in = false
+  while at < end bound EditorTexts.most_bytes {
+    let found = Texts.find(text = of.shown()[at..end] else "", part = fence) else { break }
+    let here = sat(u32(at + found))
+    let own = of.line(of.line_at(here))
+    let all = of.bytes_of(own)
+    let front = Texts.trimmed(of.shown()[own.from..here] else "")
+    if is_in {
+      if front == "" { is_in = false }
+    } else if Texts.trimmed(of.shown()[here..sat(own.from + own.bytes)] else "") == fence {
+      // A comment can end in quotes too, which the line alone tells.
+      let to = stack([Tint; most])
+      is_in = tint(all, false, &to)
+    }
+    at = max(sat(own.from + own.bytes), at + 1)
+  }
+  return is_in
+}
+
+/// Returns how many brackets are open where [line] of a text begins. It goes through all that stands before, without
+/// the tints, in a millisecond for the longest text.
+export positional fn depth_at(of: EditorTexts.Text, line: u32) -> u32 {
+  let all = of.shown()
+  let end = of.line(line).from
+  var deep: u32 = 0
+  var at: u32 = 0
+  while at < end bound EditorTexts.most_bytes {
+    let c = all[at] else 0
+    at += 1
+    if c == '(' or c == '[' or c == '{' { deep += 1 continue }
+    if c == ')' or c == ']' or c == '}' { deep = sat(deep - 1) continue }
+    if c == '/' and (all[at] else 0) == '/' { at = of.end_at(at) continue }
+    if c != '"' and c != '\'' { continue }
+    let rest = all[at - 1..of.end_at(at - 1)] else ""
+    if Texts.starts_with(text = rest, front = fence) and Texts.trimmed(rest) == fence {
+      var nth = of.line_at(at) + 1
+      while nth < of.line_count()
+          and not Texts.starts_with(
+            text = Texts.trimmed(of.line_text(nth)),
+            front = fence,
+          ) bound EditorTexts.most_lines {
+        nth += 1
+      }
+      at = max(
+        sat(u32(of.line(nth).from + (Texts.find(text = of.line_text(nth), part = fence) else 0) + length(fence))),
+        at,
+      )
+      continue
+    }
+    while at < end and (all[at] else 0) != c and (all[at] else 0) != '\n' bound EditorTexts.most_bytes {
+      sat(at += if (all[at] else 0) == '\\' then 2 else 1)
+    }
+    sat(at += 1)
+  }
+  return deep
+}
+
+/// Gives the brackets of [line] their tints, where [deep] are open at its start. Returns how many are open behind it.
+export positional fn tint_brackets(line: [u8], deep: u32, to: &[Tint; most]) -> u32 {
+  var now = deep
+  for k in 0..u32(min(length(line), most)) {
+    let c = line[k]
+    let opens = c == '(' or c == '[' or c == '{'
+    if (not opens and c != ')' and c != ']' and c != '}') or to[k] != .plain { continue }
+    if not opens { now = sat(now - 1) }
+    to[k] = match now % 3 { 0 { Tint.outer } 1 { .middle } else { .inner } }
+    if opens { sat(now += 1) }
+  }
+  return now
+}
+
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("a(b, [c]) {\n  \")\" ')' // )\n  let t = \"\"\"\n  ))\n  \"\"\" (\n}\n\"\\\"(\"\n)")
+  depth_at(text, 0) == 0 and depth_at(text, 1) == 1 and depth_at(text, 2) == 1 and depth_at(text, 3) == 1
+  depth_at(text, 5) == 2 and depth_at(text, 6) == 1 and depth_at(text, 7) == 1
+}
+example {
+  let to = stack([Tint; most])
+  tint("(a[{()}])", false, &to) == false and tint_brackets("(a[{()}])", 0, &to) == 0
+  to[0] == .outer and to[2] == .middle and to[3] == .inner and to[4] == .outer and to[5] == .outer and to[8] == .outer
+  let other = stack([Tint; most])
+  tint_brackets("}", 0, &other) == 0 and tint_brackets(" {", 4, &other) == 5 and other[1] == .middle
+}
+
+/// Returns the place of the bracket that belongs to the one at [at], or `none` if that is no bracket or has no partner
+/// in the nearest 2,000 lines. Brackets in texts and comments do not count.
+export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
+  let c = of.shown()[at] else { return none }
+  let opens = c == '(' or c == '[' or c == '{'
+  if not opens and c != ')' and c != ']' and c != '}' { return none }
+  let first = of.line_at(at)
+  var line = first
+  var deep: i32 = 0
+  var is_in = starts_in_text(of, first)
+  let to = stack([Tint; most])
+  // Going back, each line asks from the top whether it is in a text, so then the partner has to be nearer.
+  let has_texts = Texts.find(text = of.shown(), part = fence) != none
+  for _ in 0..(if has_texts and not opens then 100 else 2000) {
+    let own = of.line(line)
+    let all = of.bytes_of(own)
+    if has_texts and not opens and line != first { is_in = starts_in_text(of, line) }
+    let goes_on = tint(all, is_in, &to)
+    let size = u32(min(own.bytes, most))
+    for k in 0..size {
+      let nth = if opens then k else size - 1 - k
+      let place = sat(own.from + nth)
+      if line == first and (if opens then place < at else place > at) { continue }
+      if nth >= most or to[nth] == .text or to[nth] == .comment or to[nth] == .doc or to[nth] == .link { continue }
+      let b = all[nth] else 0
+      if b == '(' or b == '[' or b == '{' { deep = deep + 1 }
+      if b == ')' or b == ']' or b == '}' { deep = deep - 1 }
+      if deep == 0 { return if is_pair(c, b) then place else none }
+    }
+    if opens {
+      is_in = goes_on
+      if line + 1 >= of.line_count() { return none }
+      line += 1
+    } else {
+      if line == 0 { return none }
+      line -= 1
+    }
+  }
+  return none
+}
+positional fn is_pair(a: u8, b: u8) -> bool {
+  let low = min(a, b)
+  let high = max(a, b)
+  return (low == '(' and high == ')') or (low == '[' and high == ']') or (low == '{' and high == '}')
+}
+
+// Returns a letter for each byte of a line, for tests.
+positional fn letters(line: [u8], in_text: bool, to: &[u8; 128]) -> [u8] {
+  let tints = stack([Tint; most])
+  let _ = tint(line, in_text, &tints)
+  let n = min(length(line), 128)
+  for k in 0..n { to[k] = ".cdsenkfbSTFvppml012"[u8(tints[k])] }
+  return to[0..n]
+}
+example {
+  let to = stack([u8; 128])
+  letters(
+    "export fn add(n: u32) -> bool { return n == 0x1F }",
+    false,
+    &to,
+  ) == "kkkkkk.kk.FFF....TTT.....TTTT...ffffff......nnnn.."
+  letters("let a = Texts.find(x) // why", false, &to) == "kkk.v...SSSSS.FFFF....cccccc"
+  letters("  state { left: fixed64x2 = 1.5 from old }", false, &to) == "..kkkkk.........TTTTTTTTT...nnn.ffff.fff.."
+  letters("  budget { cpu 64 KiB, gpu 1 }", false, &to) == "..kkkkkk.......nnnnnn......n.."
+  letters("state[0] = raw(x, .even) + f(.px(4), a.b)", false, &to) == "......n....bbb.....mmmm....F..mm.n.....p."
+  letters("do: fn(row: u32)", false, &to) == "....kk......TTT."
+  letters("fn type(node in a.or b)", false, &to) == "kk.FFFF......ff...pp..."
+  letters("  \"\"\", a", true, &to) == "sssss..."
+  // A name that is a keyword elsewhere, as an argument and as a member.
+  letters("f(for = 1, in: u32) if a", false, &to) == "F.......n......TTT..ff.."
+  letters("f(\"a\\n\", 'x')", false, &to) == "F.ssees..sss."
+  letters("/// See [Texts.find] or `a b`.", false, &to) == "dddddddddllllllllllddddddllldd"
+}
+example {
+  let tints = stack([Tint; most])
+  tint("let a = \"\"\"", false, &tints) and tint("  some text", true, &tints) and not tint("  \"\"\"", true, &tints)
+  not tint("// a \"\"\"", false, &tints) and not tint("let a = \"\"", false, &tints)
+}
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("fn a() {\n  // }\n  b(\"}\", [1, (2)])\n}\n")
+  partner(text, 7) == 35 and partner(text, 35) == 7 and partner(text, 4) == 5 and partner(text, 1) == none
+  partner(text, 12) == none
+}
+
+// Code in a doc comment that goes on over lines, and a mark without a partner. An empty line ends both.
+positional fn letters_of(text: EditorTexts.Text, line: u32, to: &[u8; 128]) -> [u8] {
+  let tints = stack([Tint; most])
+  let _ = tint_of_text(text, line, false, &tints)
+  let n = min(text.line(line).bytes, 128)
+  for k in 0..n { to[k] = ".cdsenkfbSTFvppml012"[u8(tints[k])] }
+  return to[0..n]
+}
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("/// A `f(a,\n/// b)` c `d`: `e\n/// f\n///\n/// `x` y `z\nlet a = 1")
+  let to = stack([u8; 128])
+  letters_of(text, 0, &to) == "dddddddllll"
+  letters_of(text, 1, &to) == "ddddlldddddlddddd"
+  letters_of(text, 2, &to) == "ddddd"
+  letters_of(text, 4, &to) == "dddddldddddd"
+  letters_of(text, 5, &to) == "kkk.v...n"
+}
+// It can run over a whole line.
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("  /// A `b\n  /// c d\n  /// e` f")
+  let to = stack([u8; 128])
+  letters_of(text, 0, &to) == "..dddddddl"
+  letters_of(text, 1, &to) == "..ddddldl"
+}

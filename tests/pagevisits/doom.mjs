@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browse } from './chrome.mjs';
+import { browse, source as field } from './chrome.mjs';
 
 const [,, puckc, folder, data, ...options] = process.argv;
 if (!data || data.startsWith('--') || !existsSync(data)) {
@@ -292,7 +292,7 @@ const draws = async ({ needs }) => {
 const edits = async () => {
   await begin('world', level_words);
   await press_play();
-  await until('the source of Doom', () => look(`document.querySelector('[aria-label=Source]')?.value.includes('pass picture') ?? false`));
+  await until('the source of Doom', () => look(`${field}?.value.includes('pass picture') ?? false`));
   await until('the level', async () => (await log()).includes(' accepted '));
   await sleep(4000);
   await picture('start');
@@ -309,7 +309,7 @@ const edits = async () => {
   const tinted = async (name, find, put) => {
     const had = (await log()).length, from = performance.now();
     const changed = await look(`(() => {
-      const text = document.querySelector('[aria-label=Source]'), was = text.value;
+      const text = ${field}, was = text.value;
       text.value = was.replace(${JSON.stringify(find)}, ${JSON.stringify(put)});
       if (text.value === was) return false;
       text.dispatchEvent(new Event('input', { bubbles: true }));

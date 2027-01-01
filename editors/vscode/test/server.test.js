@@ -172,6 +172,18 @@ test('a new name goes everywhere, and one that is taken nowhere', async () => {
   assert.equal(own.changes[counts.uri].length, 3);
 });
 
+test('an editor of a large text asks for the sorts of the names in some of its lines', async () => {
+  const { data } = await counts.ask('textDocument/semanticTokens/full');
+  const lines = [];
+  for (let k = 0, line = 0; k < data.length; k += 5) lines.push([line += data[k], data.slice(k + 2, k + 5)]);
+  const part = await counts.ask('textDocument/semanticTokens/range', { range: { start: { line: 4, character: 0 }, end: { line: 6, character: 0 } } });
+  assert.equal(part.data[0], 4);
+  const some = [];
+  for (let k = 0, line = 0; k < part.data.length; k += 5) some.push([line += part.data[k], part.data.slice(k + 2, k + 5)]);
+  assert.ok(some.length > 0 && some.length < lines.length);
+  assert.deepEqual(some, lines.filter(([line]) => line === 4 || line === 5));
+});
+
 test('a rename that is not applied writes nothing', async () => {
   const read = () => [counts, sums].map(one => fs.readFileSync(one.file));
   const before = read();
@@ -217,6 +229,15 @@ test('a block is tried where it stands', async () => {
   const tried = await editor.until('the blocks after saving', () => editor.heard.find(message => message.method === 'puck/tried'));
   assert.equal(tried.params.passed, true);
   await counts.right();
+});
+
+test('a block is tried without the others of its text', async () => {
+  counts.put('example { twice(1) == 4 }', 'example { twice(1) == 5 }\n\nexample { twice(1) == 4 }');
+  const [wrong, right] = await counts.ask('puck/blocks');
+  const one = await counts.ask('puck/try', { line: right.range.start.line });
+  assert.deepEqual([one.passed, one.failures, one.blocks], [true, [], [{ line: right.range.start.line, passed: true }]]);
+  const both = await counts.ask('puck/try');
+  assert.deepEqual(both.blocks, [{ line: wrong.range.start.line, passed: false }, { line: right.range.start.line, passed: true }]);
 });
 
 test('a file that comes and goes changes the program', async () => {

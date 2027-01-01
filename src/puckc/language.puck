@@ -312,7 +312,17 @@ positional fn request(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], give
   }
   if method == "textDocument/foldingRange" { return Outlines.folds(&d, at) }
   if method == "textDocument/formatting" { return Outlines.format(&d, at) }
-  if method == "textDocument/semanticTokens/full" { return Tints.tokens(&d, at) }
+  if method == "textDocument/semanticTokens/full" {
+    return Tints.tokens(&d, at, Grammar.Span(0, greatest(u32)))
+  }
+  if method == "textDocument/semanticTokens/range" {
+    // An editor of a large text asks for the lines in sight.
+    let range: u32? = j.member(given, "range")
+    let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
+    let text = unsafe { OpenTexts.text_at(own.file) }
+    let from = place(&j, text, j.member(range, "start"))
+    return Tints.tokens(&d, at, Grammar.Span(from, place(&j, text, j.member(range, "end"))))
+  }
   if method == "textDocument/codeAction" {
     let range: u32? = j.member(given, "range")
     let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
@@ -389,7 +399,7 @@ positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) {
   d.reply.write("\"hoverProvider\":true,\"definitionProvider\":true,\"documentHighlightProvider\":true")
   d.reply.write(",\"referencesProvider\":true,\"workspaceSymbolProvider\":true")
   d.reply.write(",\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.puck\"]}")
-  d.reply.write(",\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenTypes\":[")
+  d.reply.write(",\"semanticTokensProvider\":{\"full\":true,\"range\":true,\"legend\":{\"tokenTypes\":[")
   d.reply.write(Tints.sorts)
   d.reply.write("],\"tokenModifiers\":[")
   d.reply.write(Tints.marks)

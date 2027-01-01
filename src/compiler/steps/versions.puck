@@ -73,7 +73,7 @@ export struct Versions {
 // What one round works at.
 struct Round {
   known: Workers.Known
-  trace: Traces.Trace
+  crew: Crews.Crew
   next: u32
   end: u32
   differed: u32             // As [Versions.differed], of the last version that a thread found so.
@@ -311,13 +311,14 @@ unsafe fn work(given: ptr) -> u32 {
   while true bound greatest(u32) {
     let nth = atomic_add(u32, address(r.next), 1)
     if nth >= r.end { break }
-    let begun = Traces.begin(r.trace)
+    let begun = Traces.begin(r.crew.trace)
     Workers.lowers(&own, &r.known, nth)
     if let one = r.known.all[nth] {
       let whole = &view_from_pointer(&[Pir.Module], ptr(r.known.module), 1)[0]
-      Traces.end(r.trace, begun, Traces.Piece(stage = .steps, name = Pir.text(of = &whole, symbol = one.symbol)))
+      Traces.end(r.crew.trace, begun, Traces.Piece(stage = .steps, name = Pir.text(of = &whole, symbol = one.symbol)))
     }
     if Prover.took_difference(&own.proof) { let _ = atomic_exchange(u32, address(r.differed), sat(nth + 1)) }
+    Crews.lets_others(r.crew)
   }
   return 0
 }
@@ -334,7 +335,7 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   }
   let r = unsafe { &view_from_pointer(&[Round], at, 1)[0] }
   r.known = known(&v)
-  r.trace = v.crew.trace
+  r.crew = v.crew
   r.next = from
   r.end = end
   r.differed = 0

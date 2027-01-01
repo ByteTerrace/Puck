@@ -1,0 +1,55 @@
+/// What the sign-in of the website tells the page, one line each. `SiteSession` writes the lines, and the element
+/// `SiteAccount` reads them.
+module SiteLines
+import Texts
+
+/// What happened. `signed_in` has the name and the user name, and `refused` and `failed` have the reason.
+export enum Told: u8 {
+  signed_out = 1       /// Nobody is signed in.
+  signed_in = 2
+  refused = 3          /// The sign-in did not work.
+  sets_up = 4          /// The account is being set up, which can take minutes the first time.
+  ready = 5
+  failed = 6           /// The account could not be set up.
+}
+
+/// A line with up to two texts.
+export struct Line { what: Told a: [u8] = "" b: [u8] = "" }
+
+const codes: [u8] = "oirswf"
+
+/// Writes [line] with its line break. The texts come from others, so a character that would end one becomes a space.
+export positional fn write(to: &Texts.Writer, line: Line) {
+  to.write(codes[u8(line.what) - 1..][0..1])
+  for text in stack([line.a, line.b]) {
+    to.write("\t")
+    for c in text { to.write(stack([if c < ' ' then ' ' else c])) }
+  }
+  to.write("\n")
+}
+
+/// Reads a line, with or without its line break. Returns `none` for anything else.
+export positional fn read(text: [u8]) -> Line? {
+  let own = text[0..Texts.end_of_part(text, '\n')]
+  let first = own[0] else 0
+  let at = first_position(for c in codes where c == first) else { return none }
+  let what = Told(u8(at) + 1) else { return none }
+  return Line(what = what, a = Texts.nth_part(own, '\t', 1), b = Texts.nth_part(own, '\t', 2))
+}
+
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 64])))
+  write(&to, Line(what = .signed_in, a = "Ada\tL", b = "ada@example.org"))
+  to.shortened() == "i\tAda L\tada@example.org\n"
+  let back = read(to.shortened()) else { return false }
+  back.what == .signed_in and back.a == "Ada L" and back.b == "ada@example.org"
+  read("") == none and read("x\ta") == none
+}
+
+property(n: u8 in 1..=6) {
+  let to = stack(Texts.Writer(to = stack([u8; 16])))
+  let what = Told(n) else { return false }
+  write(&to, Line(what = what))
+  let back = read(to.shortened()) else { return false }
+  back.what == what and back.a == "" and back.b == ""
+}

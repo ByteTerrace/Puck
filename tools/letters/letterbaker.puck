@@ -24,8 +24,10 @@ const runs: [Run] = [
   Run(first = 0x20AC, last = 0x20AC),
   Run(first = 0x2190, last = 0x2193),
   Run(first = 0x2212, last = 0x2212),
-  Run(first = 0x25B8, last = 0x25B8),
-  Run(first = 0x25BE, last = 0x25BE)
+  Run(first = 0x25B7, last = 0x25B8),
+  Run(first = 0x25BE, last = 0x25BE),
+  Run(first = 0x2713, last = 0x2713),
+  Run(first = 0x2717, last = 0x2717)
 ]
 
 struct Work {

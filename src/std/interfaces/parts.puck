@@ -52,6 +52,10 @@ export enum Kind: u8 {
   log = 39                     /// Lines added over time, with the last one in view.
   place = 40                   /// An empty element that the page fills.
   slot = 41                    /// A place in a component for content that the surrounding page writes between its tags.
+  /// A list of [offer]s for the field that has the focus, such as completions. The focus stays in the field, and a
+  /// screen reader reads the chosen offer.
+  offers = 42
+  offer = 43
 }
 
 /// The type of text that a field accepts. A phone shows the matching keyboard, and a browser knows what to autofill.
@@ -68,11 +72,67 @@ export const keys_by_number: [Key] = [
   .none, .enter, .escape, .tab, .up, .down, .left, .right, .page_up, .page_down, .home, .end, .f1, .f2, .f3, .f4, .f5,
   .f6, .f7, .f8, .f9, .f10, .f11, .f12
 ]
-/// The maximum number of key events in one tree.
-export const most_keys: u32 = 32
 
-/// A key that triggers an event while the part with that index, or a part inside it, has the focus.
-export struct Heard { part: u32 = 0 key: Key = .none }
+/// The keys that are held while another one is pressed. `command` is the key for commands: Ctrl, and on a Mac ⌘, where
+/// `control` is Ctrl.
+export flags Held: u8 { none = 0 command = 1 shift = 2 alt = 4 control = 8 }
+
+/// A key together with the keys held, such as Ctrl+Z: a [Key], or else the character that it writes without the held
+/// ones, with letters in lowercase.
+export struct Chord { key: Key = .none character: u8 = 0 held: Held = .none }
+
+/// What a part can tell besides its own event ([on]). The value of each event is a text that a function here reads.
+export enum Telling: u8 {
+  key = 0              /// A [Chord]. There is no value.
+  /// The user moved the caret or selected text in a field or an area, or gave it the focus: [selection_of].
+  select = 1
+  /// The part shows another piece of its content: [cells_of] returns the piece, also when the part appears or changes
+  /// its size.
+  scroll = 2
+  /// The pointer rests in one place, for which [cells_of] returns the cell, or left the part, and then there is none.
+  /// If it went to another part that tells of it, that part is the first to tell.
+  point = 3
+  /// The user clicked with the key for commands held, as on a link in a code editor: [cells_of].
+  follow = 4
+  /// An input method began a word in the field, for which the value is `on`, or ended it. Until then the field shows
+  /// what the input method writes, and a program that changes the text itself waits.
+  compose = 5
+  /// The user clicked with Alt held, which puts one more caret into a code editor: [cells_of] returns the place between
+  /// two characters that is next to the click. The selection in the field stays as it was.
+  add = 6
+  /// The user copied or cut in a field that [copies] a text of the program. The value is `copy` or `cut`.
+  copy = 7
+  /// The user pressed there, or moved on with the button or the finger down: [cells_of], counted in the parts of a cell
+  /// that the [Cells.per] of the part itself says. It suits a picture of something that the user goes through with it.
+  hit = 8
+}
+
+/// The maximum number of events besides those of [Part.has_event] in one tree.
+export const most_heard: u32 = 160
+
+/// An event that the part with that index triggers, or a part inside it.
+export struct Heard { part: u32 = 0 what: Telling = .key chord: Chord = Chord() }
+
+/// A rectangle on the grid of characters: [line] and [column] count from 0, one line is as high as a line of text and
+/// one column as wide as the digit 0 in the font of the part. It has a meaning only in a monospaced font. With [per]
+/// the numbers count parts of a cell, so with 8 they are eighths. 0 counts whole cells.
+export struct Cells { column: i32 = 0 line: i32 = 0 columns: u32 = 0 lines: u32 = 0 per: u8 in 0..=64 = 0 }
+
+/// How the [Part.cells] of a part are used.
+export enum Placed: u8 {
+  no = 0
+  /// Its size is at least that many columns and lines. The layout decides where it is.
+  large = 1
+  /// It is at that place of the box around it, over what else is there, and takes no space. A size of 0 is the size of
+  /// its content. Use it in `layers`.
+  at = 2
+  /// The same, but it stands on that line: its lower edge is where the line begins.
+  above = 3
+}
+
+/// What is selected in a field, in bytes of its text. The caret is at [caret], and where both are the same nothing is
+/// selected.
+export struct Selection { anchor: u32 = 0 caret: u32 = 0 }
 
 /// A range of bytes in the text of a tree.
 export struct Span { from: u32 = 0 bytes: u32 = 0 }
@@ -90,6 +150,7 @@ export struct Part {
   /// The accessible name for screen readers, if the text of the part does not provide it.
   label: Span
   tip: Span                        /// A tooltip with more information.
+  copied: Span                     /// What the user gets from copying in a field, instead of what is selected there.
   cover: Span                      /// What drawn targets show for a password: one star for each byte.
   level: u8 in 0..=6 = 0           /// The level of a heading.
   entry: Entry = .text
@@ -105,6 +166,22 @@ export struct Part {
   least: i32 = 0                   /// The minimum, maximum and step of a range.
   most: i32 = 0
   step: u32 = 1
+  placed: Placed = .no
+  cells: Cells
+  shape: Span                      /// The rectangles of it that show, if it is not the whole ([shape_by]).
+  /// Whether the program decides what is selected in a field or an area, which [selection] says then.
+  selects: bool = false
+  selection: Selection
+  /// Scrolls what is around the part so that the part shows, whenever this is another number than before and not 0.
+  shows: u32 = 0
+  /// Gives the part the focus, whenever this is another number than before and not 0.
+  focuses: u32 = 0
+  /// Whether pressing it or something inside leaves the focus where it is, and the keyboard of a phone open.
+  leaves_focus: bool = false
+  /// Whether screen readers leave it and all inside out, since another part says the same.
+  is_decoration: bool = false
+  /// What it tells besides its own event, a bit for each [Telling] at its number ([tells]).
+  telling: u16 = 0
 }
 
 /// The tree of an interface, with a fixed capacity of `N` parts and `B` bytes of text.
@@ -124,10 +201,10 @@ export struct Ui {
   classes: [C; N]
   events: [E; N]
   bytes: [u8; B]
-  /// The keys that trigger events, and the event of each ([key_event_of]).
-  key_count: u32 in 0..=most_keys = 0
-  keys: [Heard; most_keys]
-  key_events: [E; most_keys]
+  /// What else triggers events, and the event of each ([told_event_of]).
+  heard_count: u32 in 0..=most_heard = 0
+  heard: [Heard; most_heard]
+  heard_events: [E; most_heard]
 } where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes
 
 /// The properties of a field besides its class and event.
@@ -142,6 +219,9 @@ export struct Field {
   is_first: bool = false           /// Whether it gets the focus when it appears.
   /// Whether Tab inserts two spaces in an [area], as in a code editor. Pressing Escape and then Tab leaves the area.
   indents: bool = false
+  /// What is selected, if the program decides that, as an editor does that changes the text itself. The program then
+  /// has to hear where the user puts the caret ([Telling.select]), or the caret goes back.
+  selection: Selection? = none
 }
 
 /// The properties of a button besides its class, text and event.
@@ -193,7 +273,7 @@ export fn clear(ui: &Ui(C, E, N, B)) where C in zeroed, E in zeroed, N in 1..=mo
   ui.short = false
   ui.misplaced = false
   ui.is_in_form = false
-  ui.key_count = 0
+  ui.heard_count = 0
 }
 
 /// Returns the bytes of a [span] of the tree.
@@ -221,19 +301,34 @@ export positional fn event_of(
   return ui.events[at]
 }
 
-/// Returns the event of [key] in the innermost part of a path that handles it, or `none`. [way] lists the indices of
-/// the parts on the path, starting with the outermost.
-export fn key_event_of(
+/// Returns the event of [what] in the innermost part of a path that tells it, or `none`, and of a key that of [chord].
+/// [way] lists the indices of the parts on the path, starting with the outermost.
+export fn told_event_of(
   ui: &Ui(C, E, N, B),
   way: [u32],
-  key: Key,
+  what: Telling,
+  chord: Chord,
 ) -> E? where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   var i = length(way)
   while i > 0 bound deepest + 1 {
     i -= 1
-    for k in 0..ui.key_count { if ui.keys[k].part == way[i] and ui.keys[k].key == key { return ui.key_events[k] } }
+    for k in 0..ui.heard_count {
+      let one = ui.heard[k]
+      if one.part == way[i] and one.what == what and (what != .key or one.chord == chord) { return ui.heard_events[k] }
+    }
   }
   return none
+}
+
+positional fn bit_of(what: Telling) -> u16 { return 1u16 << (u8(what) & 15) }
+
+/// Returns whether the part [at] itself tells [what].
+export positional fn tells(
+  ui: &Ui(C, E, N, B),
+  at: u32,
+  what: Telling,
+) -> bool where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  return at < N and ui.parts[at].telling & bit_of(what) != 0
 }
 
 /// Records a change that the user made on a page: sets the value of the part [at] to [text], or its checked state to
@@ -298,9 +393,11 @@ export positional fn holds(outer: Kind, inner: Kind) -> bool {
     page { return false }
     item { return outer == .list or outer == .steps }
     option { return outer == .pick }
+    offer { return outer == .offers }
     else { }
   }
   return match outer {
+    offers { false }
     pick { false }
     passage { is_in_a_line(inner) }
     label { is_in_a_line(inner) and inner != .label }
@@ -321,6 +418,7 @@ example {
   holds(.pick, .option) and not holds(.pick, .text) and not holds(.group, .option) and holds(.steps, .item)
   holds(.group, .paragraph) and holds(.passage, .link) and holds(.label, .field) and holds(.list, .item)
   not holds(.passage, .group) and not holds(.label, .label) and not holds(.group, .item) and not holds(.main, .page)
+  holds(.offers, .offer) and not holds(.group, .offer) and not holds(.offers, .text)
 }
 
 /// Appends a part after all others. Use it for a kind of part that has no function in this module. Sets [Ui.short] and
@@ -712,6 +810,8 @@ positional fn put_field(
       is_required = how.is_required,
       is_first = how.is_first,
       indents = how.indents,
+      selects = how.selection != none,
+      selection = how.selection else Selection(),
     ),
   )
 }
@@ -877,25 +977,206 @@ export positional fn slot(
 }
 /// Triggers [event] when the user presses [key] while the focus is on the previous part or inside it. The key then has
 /// no other effect. For a part with children, call this after that part, so for a whole page after [page]. Sets
-/// [Ui.short] and adds nothing beyond [most_keys] keys.
+/// [Ui.short] and adds nothing beyond [most_heard] events.
 export positional fn on_key(
   ui: &Ui(C, E, N, B),
   key: Key,
   event: E,
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  if ui.count == 0 or ui.key_count >= most_keys { ui.short = true return }
-  // Find the last child of the open part.
+  hear(&ui, Heard(part = last_part(&ui), chord = Chord(key = key)), event)
+}
+/// Does the same for a key with others held.
+export positional fn on_chord(
+  ui: &Ui(C, E, N, B),
+  chord: Chord,
+  event: E,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  hear(&ui, Heard(part = last_part(&ui), chord = chord), event)
+}
+/// Triggers [event] when [what] happens in the previous part. Drawn targets tell of keys alone.
+export positional fn on(
+  ui: &Ui(C, E, N, B),
+  what: Telling,
+  event: E,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  hear(&ui, Heard(part = last_part(&ui), what = what), event)
+}
+
+/// Has copying and cutting in the previous part, a field or an area, take [text] instead of what is selected there, and
+/// then triggers [event] ([Telling.copy]). The program itself takes away what was cut. An empty [text] changes nothing.
+export positional fn copies(
+  ui: &Ui(C, E, N, B),
+  text: [u8],
+  event: E,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if text == "" { return }
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].copied = ui.keep(text)
+  hear(&ui, Heard(part = at, what = .copy), event)
+}
+
+positional fn hear(
+  ui: &Ui(C, E, N, B),
+  one: Heard,
+  event: E,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  if ui.count == 0 or ui.heard_count >= most_heard { ui.short = true return }
+  ui.heard[ui.heard_count] = one
+  ui.heard_events[ui.heard_count] = event
+  ui.heard_count += 1
+  if one.part < N { ui.parts[one.part].telling = ui.parts[one.part].telling | bit_of(one.what) }
+}
+
+// Returns the last child of the open part, or the open part itself while it is still empty.
+positional fn last_part(
+  ui: &Ui(C, E, N, B),
+) -> u32 where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   var at: u32 = ui.first_child
   while at < ui.count and at < N bound most_nodes {
     let past = ui.parts[at].end
     if past >= ui.count { break }
     at = past
   }
-  // An open part that is still empty hears the key itself.
-  if at >= ui.count { at = sat(ui.first_child - 1) }
-  ui.keys[ui.key_count] = Heard(part = at, key = key)
-  ui.key_events[ui.key_count] = event
-  ui.key_count += 1
+  return if at >= ui.count then sat(ui.first_child - 1) else at
+}
+
+// ---- Places on the grid of characters
+
+/// Has the previous part be at [cells] of the box around it, or be that large, as [placed] says.
+export positional fn place_on(
+  ui: &Ui(C, E, N, B),
+  placed: Placed,
+  cells: Cells,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].placed = placed
+  ui.parts[at].cells = cells
+}
+
+/// Has the previous part, which [place_on] gives a size, show only in some rectangles on the same grid: [rectangles]
+/// has the column, the line, the columns and the lines of each, as numbers with a blank between two. Thousands of them
+/// cost no more than one part, as for a picture of a whole text. Drawn targets leave such a part out.
+export positional fn shape_by(
+  ui: &Ui(C, E, N, B),
+  rectangles: [u8],
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  // Without any it shows nothing at all.
+  ui.parts[at].shape = ui.keep(if rectangles == "" then "0 0 0 0" else rectangles)
+}
+
+/// Scrolls what is around the previous part so that the part shows, whenever [nth] is another number than in the tree
+/// before and not 0.
+export positional fn show_by(
+  ui: &Ui(C, E, N, B),
+  nth: u32,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].shows = nth
+}
+
+/// Gives the previous part the focus, whenever [nth] is another number than in the tree before and not 0.
+export positional fn focus_by(
+  ui: &Ui(C, E, N, B),
+  nth: u32,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].focuses = nth
+}
+
+/// Has the previous part leave the focus where it is when the user presses it or something inside, such as the buttons
+/// of an editor for a phone, whose keyboard would close.
+export positional fn leave_focus(
+  ui: &Ui(C, E, N, B),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].leaves_focus = true
+}
+
+/// Adds a box for what screen readers leave out, since another part says the same, such as colors under a text field.
+export positional fn decoration(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  inside: fn(),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  ui.wrap_in(class, none, Part(kind = .group, is_decoration = true), inside)
+}
+
+/// Adds a [passage] with a [key], for a passage among others that come and go.
+export positional fn passage_by(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  key: u32,
+  inside: fn(),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  ui.wrap_in(class, none, Part(kind = .passage, key = key), inside)
+}
+
+/// Adds a list of [offer]s for the field that has the focus. The [label] says what they are.
+export positional fn offers(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  label: [u8],
+  inside: fn(),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  ui.wrap_in(class, none, Part(kind = .offers, label = ui.keep(label), leaves_focus = true), inside)
+}
+/// Adds something to choose to [offers]. Pressing it triggers [event] and leaves the focus where it is. The user
+/// chooses by keys that the program hears itself, and [is_chosen] marks the one that Enter would take.
+export positional fn offer(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  key: u32,
+  event: E,
+  is_chosen: bool,
+  inside: fn(),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  ui.wrap_in(class, event, Part(kind = .offer, key = key, is_chosen = is_chosen), inside)
+}
+
+/// Returns the selection in the value of an event for [Telling.select], or `none` for another value.
+export positional fn selection_of(value: [u8]) -> Selection? {
+  let numbers = stack([i64(0), 0, 0, 0])
+  if not numbers_of(value, numbers[0..2]) { return none }
+  return Selection(anchor = sat(u32(max(numbers[0], 0))), caret = sat(u32(max(numbers[1], 0))))
+}
+
+/// Returns the cells in the value of an event for [Telling.scroll], [Telling.point], [Telling.follow], [Telling.add] or
+/// [Telling.hit], or `none` for another value, such as the empty one of a pointer that left.
+export positional fn cells_of(value: [u8]) -> Cells? {
+  let numbers = stack([i64(0), 0, 0, 0])
+  if not numbers_of(value, numbers) { return none }
+  return Cells(
+    column = sat(i32(numbers[0])),
+    line = sat(i32(numbers[1])),
+    columns = sat(u32(max(numbers[2], 0))),
+    lines = sat(u32(max(numbers[3], 0))),
+  )
+}
+
+// Reads as many numbers as [all] has elements, with one space between them, and returns false if the value is not that.
+positional fn numbers_of(value: [u8], all: &[i64]) -> bool {
+  var rest = value
+  for k in 0..length(all) {
+    let end = Texts.end_of_part(rest, ' ')
+    let number = Texts.parse_i128(text = rest[0..end]) else { return false }
+    all[k] = sat(i64(number))
+    rest = rest[end + 1..] else ""
+  }
+  return rest == ""
+}
+
+example {
+  selection_of("3 12") == Selection(anchor = 3, caret = 12)
+  selection_of("3") == none and selection_of("3 x") == none and selection_of("3 4 5") == none
+  cells_of("-1 7 80 24") == Cells(column = -1, line = 7, columns = 80, lines = 24)
+  cells_of("") == none
 }
 
 enum Look: u8 { plain = 0 loud = 1 }
@@ -919,9 +1200,8 @@ example {
   ui.event_of(0) == .go and ui.event_of(1) == .write and ui.event_of(3) == none
   ui.text_of(ui.parts[0].link) == "/to" and ui.text_of(ui.parts[1].text) == "secret"
   ui.text_of(ui.parts[1].cover) == "******" and ui.text_of(ui.parts[1].label) == "Word"
-  key_event_of(ui = &ui, way = [0, 1], key = .escape) == .away
-  key_event_of(ui = &ui, way = [0, 1], key = .enter) == none
-      and key_event_of(ui = &ui, way = [0, 2], key = .escape) == none
+  pressed(ui = &ui, way = [0, 1], key = .escape) == .away
+  pressed(ui = &ui, way = [0, 1], key = .enter) == none and pressed(ui = &ui, way = [0, 2], key = .escape) == none
   ui.set_by_hand(1, "new", false)
   ui.text_of(ui.parts[1].text) == "new"
   ui.clear()
@@ -973,5 +1253,35 @@ example {
     ui.on_key(.enter, .go)
     ui.rule(none)
   })
-  key_event_of(ui = &ui, way = [0], key = .enter) == .go
+  pressed(ui = &ui, way = [0], key = .enter) == .go
+}
+
+fn pressed(ui: &Ui(Look, Act, N, B), way: [u32], key: Key) -> Act? where N in 1..=most_nodes, B in 1..=most_bytes {
+  return told_event_of(ui = &ui, way = way, what = .key, chord = Chord(key = key))
+}
+
+// A chord is another key than the same one without the held ones, and a part tells only what was asked of it.
+example {
+  let ui = stack(Ui(Look, Act, 4, 16))
+  ui.group(none, () {
+    ui.area(none, .write, Field(value = "ab", label = "Text", selection = Selection(anchor = 1, caret = 2)))
+    ui.on_chord(Chord(character = 'z', held = .command), .away)
+    ui.on(.select, .go)
+    ui.place_on(.at, Cells(line = 3, columns = 9))
+    ui.show_by(4)
+    ui.focus_by(5)
+  })
+  let undo = Chord(character = 'z', held = .command)
+  told_event_of(ui = &ui, way = [0, 1], what = .key, chord = undo) == .away
+  told_event_of(ui = &ui, way = [0, 1], what = .key, chord = Chord(character = 'z')) == none
+  told_event_of(ui = &ui, way = [0, 1], what = .select, chord = Chord()) == .go
+  told_event_of(ui = &ui, way = [0, 1], what = .scroll, chord = Chord()) == none
+  ui.tells(1, .key) and ui.tells(1, .select) and not ui.tells(1, .scroll) and not ui.tells(0, .key)
+  ui.rule(none)
+  ui.on(.select, .go)
+  ui.tells(2, .select) and not ui.tells(2, .key)
+  tells(&ui, 1, .select) and not tells(&ui, 0, .select) and not tells(&ui, 1, .point)
+  ui.parts[1].selects and ui.parts[1].selection.caret == 2 and ui.parts[1].cells.line == 3 and ui.parts[1].shows == 4
+  ui.parts[1].focuses == 5 and not ui.parts[1].leaves_focus
+  ui.parts[0].placed == .no
 }

@@ -130,7 +130,7 @@ export class Card {
     const { canvas } = this, of = side => Math.max(1, Math.round(side * devicePixelRatio));
     const width = of(canvas.clientWidth), height = of(canvas.clientHeight), data = program.data();
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-    data.setBigUint64(Number(to), BigInt(Math.round((time ?? performance.now()) * 1e6)), true);
+    data.setBigUint64(Number(to), BigInt(Math.round(program.clock(time ?? performance.now()) * 1e6)), true);
     data.setUint32(Number(to) + 8, width, true);
     data.setUint32(Number(to) + 12, height, true);
     return 1;

@@ -23,7 +23,8 @@ export const most_hands: u32 = 256
 /// [wake] is that of a `fn(word: ptr, count: u32)`. In [trace] each thread tells what it does, if somebody asks.
 ///
 /// [watch] is the address of the [Watch] that says whether the work is still wanted, or 0 where nobody ends it. A crew
-/// without threads can have one too.
+/// without threads can have one too. [pause] is the address of a `fn()` that lets others go on, or 0: where the threads
+/// of a system take turns, one that works for long asks there between two parts of its work.
 export struct Crew {
   call: u64 = 0
   given: u64 = 0
@@ -33,6 +34,7 @@ export struct Crew {
   sleep: u64 = 0
   wake: u64 = 0
   watch: u64 = 0
+  pause: u64 = 0
   trace: Traces.Trace = Traces.Trace()
 }
 
@@ -52,8 +54,18 @@ export struct Watch {
 /// Ends the work that [w] watches.
 export positional fn end(w: &Watch) { let _ = unsafe { atomic_exchange(u32, address(w.ended), 1) } }
 
-/// Whether the work of [c] is still wanted.
+/// Whether the work of [c] is still wanted. Others go on before it answers, where [Crew.pause] is for that.
 export positional fn goes_on(c: Crew) -> bool {
+  if c.watch != 0 { lets_others(c) }
+  return is_wanted(c)
+}
+
+/// Lets others go on, where [Crew.pause] is for that. It is for work that does not ask whether it is wanted until all
+/// of it is there.
+export positional fn lets_others(c: Crew) { if c.pause != 0 { unsafe { pause(at = ptr(c.pause)) } } }
+
+// The same without a pause, for which a test has no system.
+positional fn is_wanted(c: Crew) -> bool {
   if c.watch == 0 { return true }
   let w = unsafe { &view_from_pointer(&[Watch], ptr(c.watch), 1)[0] }
   let nth = unsafe { atomic_add(u32, address(w.looks), 1) }
@@ -64,23 +76,23 @@ export positional fn goes_on(c: Crew) -> bool {
 example {
   let w = stack(Watch())
   let c = unsafe { Crew(watch = u64(address(w))) }
-  goes_on(c) and goes_on(c)
+  is_wanted(c) and is_wanted(c)
   end(&w)
-  not goes_on(c)
-  goes_on(Crew())
+  not is_wanted(c)
+  is_wanted(Crew())
 }
 
 // It ends behind so many looks, and does not go on again.
 example {
   let w = stack(Watch(most = 2))
   let c = unsafe { Crew(watch = u64(address(w))) }
-  goes_on(c) and goes_on(c) and not goes_on(c) and not goes_on(c)
+  is_wanted(c) and is_wanted(c) and not is_wanted(c) and not is_wanted(c)
   w.looks == 4
 }
 
 /// No threads, for work that is done one part after the other, with the [Crew.trace] of [c] and its [Crew.watch]: it
-/// still hears that somebody ended the work.
-export positional fn alone_of(c: Crew) -> Crew { return Crew(watch = c.watch, trace = c.trace) }
+/// still hears that somebody ended the work, and lets others go on.
+export positional fn alone_of(c: Crew) -> Crew { return Crew(watch = c.watch, pause = c.pause, trace = c.trace) }
 
 unsafe {
   foreign puck {
@@ -88,6 +100,7 @@ unsafe {
     fn alone(start: ptr) -> u32
     fn sleep(word: ptr, is: u32)
     fn wake(word: ptr, count: u32)
+    fn pause()
   }
 }
 

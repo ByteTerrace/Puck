@@ -1,0 +1,237 @@
+/// The first page of the website: what Puck is, and worlds to play. It is a page without a program. Only the account in
+/// its bar is live (`account.js`).
+module SiteHome
+import HtmlTexts
+import Parts
+import SiteLooks
+import Styles
+import Texts
+
+export const page = HtmlTexts.Document(
+  title = "Puck",
+  language = "en",
+  description = "Write worlds in Puck and play them, all in your browser.",
+  icon = "puck-32.png",
+  script = "account.js",
+)
+export const theme = SiteLooks.reading
+
+export enum Class: u8 {
+  page = 0
+  bar = 1
+  brand = 2
+  way = 3
+  account = 4
+  content = 5
+  opening = 6
+  title = 7
+  lead = 8
+  buttons = 9
+  first = 10
+  second = 11
+  part = 12
+  name = 13
+  cards = 14
+  card = 15
+  picture = 16
+  about = 17
+  card_name = 18
+  quiet = 19
+  links = 20
+  facts = 21
+  fact = 22
+  foot = 23
+  lead_picture = 24
+  words = 25
+  play = 26
+  mark = 27
+  label = 28
+  needs = 29
+  cannot = 30
+}
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column, least_height = .window(100)),
+  bar = SiteLooks.bar,
+  brand = SiteLooks.brand,
+  way = Styles.Style(is_rigid = true, weight = .medium, color = .text, hover = Styles.Look(color = .accent)),
+  account = SiteLooks.account,
+  content = Styles.Style(
+    flow = .column,
+    gap = .rem(3.5),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    padding = Styles.sides(.rem(2), .rem(1.25)),
+  ),
+  // The words stand beside the picture where there is room for both.
+  opening = Styles.Style(
+    flow = .grid,
+    align = .center,
+    gap = .rem(2),
+    wide = Styles.Change(from = .rem(56), columns = .equal(2)),
+  ),
+  title = Styles.Style(
+    size = .rem(2.25),
+    weight = .bold,
+    line = 1.1,
+    wide = Styles.Change(from = .rem(56), size = .rem(3)),
+  ),
+  lead = Styles.Style(size = .rem(1.125), color = .quiet),
+  buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.75)),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  part = Styles.Style(flow = .column, gap = .rem(1.25)),
+  name = Styles.Style(size = .rem(1.5), weight = .bold),
+  cards = Styles.Style(flow = .grid, gap = .rem(1.5), wide = Styles.Change(from = .rem(40), columns = .fill(.rem(18)))),
+  // On a phone the picture stands beside the words, so that a world takes a third of the height.
+  card = Styles.Style(flow = .row, gap = .rem(0.875), wide = Styles.Change(from = .rem(40), flow = .column)),
+  picture = Styles.Style(
+    is_rigid = true,
+    own = .start,
+    width = .rem(8.5),
+    height = .auto,
+    round = SiteLooks.round,
+    wide = Styles.Change(from = .rem(40), width = .percent(100)),
+  ),
+  about = Styles.Style(flow = .column, gap = .rem(0.375), grows = 1, least_width = .px(0)),
+  card_name = Styles.Style(size = .rem(1.125), weight = .semibold),
+  quiet = Styles.Style(grows = 1, size = .rem(0.9375), color = .quiet),
+  links = Styles.Style(flow = .row, wraps = true, gap = .rem(1.25)),
+  facts = Styles.Style(flow = .grid, gap = .rem(1.5), columns = .fill(.rem(18))),
+  fact = Styles.Style(flow = .column, gap = .rem(0.375)),
+  foot = Styles.Style(
+    flow = .row,
+    wraps = true,
+    gap = .rem(1.25),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    padding = Styles.sides(.rem(1.5), .rem(1.25)),
+    size = .rem(0.875),
+    color = .quiet,
+  ),
+  lead_picture = Styles.Style(width = .percent(100), height = .auto, round = .px(10), shadow = .low),
+  words = Styles.Style(flow = .column, gap = .rem(1.25)),
+  play = Styles.Style(weight = .semibold, color = .accent, hover = Styles.Look(color = .text)),
+  mark = SiteLooks.mark,
+  label = Styles.Style(size = .rem(0.8125), face = .code, color = .good),
+  needs = Styles.Style(size = .rem(0.9375), color = .quiet),
+  cannot = Styles.Style(weight = .semibold, color = .danger)
+]
+
+/// A world that the page shows. The name is that of its source, which the workshop takes.
+export positional struct Card { name: [u8] title: [u8] says: [u8] }
+
+/// The worlds of the first page. Each has a picture of its name in `pictures`, which the program `puckc run` drew.
+export const cards: [Card] = [
+  ("overland", "Overland", "Drive and jump over the dunes, or stop, open the door and use the car's own furniture."),
+  ("wolf", "Wolf", "One sheep of the flock throws the wrong shadow. Find it before the shadow stands up."),
+  ("stroll", "Stroll", "The table shows this floor as it was a moment ago. Step onto it and walk beside yourself."),
+  ("court", "Court", "Break 32 panes of glass in 20 seconds. Hold Shift or a shoulder button to wind time back."),
+  ("slice", "Slice", "Draw a line, and the glass parts along it. Cut it into equal shares, with up to four players."),
+  ("cells", "Cells", "Three colors hunt one another, and a cell that is caught takes the color of its hunter.")
+]
+
+/// The world of the large picture.
+export const first: Card = (
+  "pinball",
+  "Pinball",
+  "Eclipse: wake two sleeping suns, and sink the ball into a black hole."
+)
+const picture_wide: u32 = 640
+const picture_high: u32 = 360
+
+export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
+  ui.page(.page, () {
+    ui.header(.bar, () {
+      ui.image(.mark, "puck-48.png", "", 48, 48)
+      ui.link(.brand, "Puck", "./", false)
+      ui.nav(.links, "Main", () { ui.link(.way, "Workshop", "workshop.html", false) })
+      ui.place(.account, "account")
+    })
+    ui.main(.content, () {
+      ui.section(.opening, () {
+        ui.group(.words, () {
+          ui.paragraph(.label, "A language and an engine for games")
+          ui.heading(.title, 1, "Write a world. Play it while you write.")
+          ui.paragraph(
+            .lead,
+            "Change a line, and the running game takes it a moment later. The compiler runs in your browser, so there is nothing to install.",
+          )
+          ui.group(.buttons, () {
+            ui.link(.first, "Make a world", "workshop.html?new", false)
+            ui.link(.second, "Play pinball", "play.html?play=pinball", false)
+          })
+          ui.paragraph(.needs, "It runs in Chrome or Edge 137, Firefox 153, or later, with WebGPU.")
+          ui.place(.cannot, "cannot")
+        })
+        ui.image(
+          .lead_picture,
+          "pinball.webp",
+          "A pinball table with two sleeping suns and a black hole",
+          picture_wide,
+          picture_high,
+        )
+      })
+      ui.section(.part, () {
+        ui.heading(.name, 2, "Worlds to play")
+        ui.list(.cards, () { for n in 0..length(cards) { ui.item(.card, 0, () { card_of(&ui, cards[n]) }) } })
+        ui.link(.play, "See all worlds", "workshop.html?worlds", false)
+      })
+      ui.section(.part, () {
+        ui.heading(.name, 2, "How it works")
+        ui.group(.facts, () {
+          fact_of(
+            &ui,
+            "It compiles here",
+            "The compiler is WebAssembly and runs on your machine. No server sees your source.",
+          )
+          fact_of(
+            &ui,
+            "You edit while it runs",
+            "The world keeps its state and takes the change a moment after the last key.",
+          )
+          fact_of(
+            &ui,
+            "It stays in your browser",
+            "Your worlds are kept in this browser until you clear its data. Send one as a link, or download it.",
+          )
+        })
+      })
+    })
+    ui.footer(.foot, () {
+      ui.link(.way, "Source code", SiteLooks.code, false)
+      ui.link(.way, "How to make a world", SiteLooks.guide, false)
+      ui.link(.way, "Language reference", SiteLooks.language, false)
+    })
+  })
+}
+
+positional fn card_of(ui: &Parts.Ui(Class, bool, 160, 8192), card: Card) {
+  let text = stack(Written())
+  ui.image(.picture, text.joined([card.name, ".webp"]), "", picture_wide, picture_high)
+  ui.group(.about, () {
+    ui.heading(.card_name, 3, card.title)
+    ui.paragraph(.quiet, card.says)
+    ui.group(.links, () {
+      ui.link(.play, text.joined(["Play ", card.title]), stack(Written()).joined(["play.html?play=", card.name]), false)
+      ui.link(.way, "Edit code", text.joined(["workshop.html?world=", card.name]), false)
+    })
+  })
+}
+
+positional fn fact_of(ui: &Parts.Ui(Class, bool, 160, 8192), name: [u8], says: [u8]) {
+  ui.group(.fact, () {
+    ui.heading(.card_name, 3, name)
+    ui.paragraph(.quiet, says)
+  })
+}
+
+// Room for one address.
+struct Written { bytes: [u8; 128] }
+positional fn joined(w: &Written, parts: [[u8]]) -> [u8] {
+  let to = stack(Texts.Writer(to = w.bytes))
+  for part in parts { to.write(part) }
+  return to.shortened()
+}

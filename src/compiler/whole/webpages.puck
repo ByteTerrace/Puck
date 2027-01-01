@@ -24,13 +24,19 @@ const own_files: [[u8]] = [
   "/panel/index.html",
   "/panel/panel.css",
   "/panel/panel.js",
+  "/editor/editor.js",
+  "/editor/editor.css",
   "/interface.js",
+  "/element.js",
   "/page.js",
   "/system.js",
   "/card.js",
 ]
 // The program of what stands around the world, and the interface that it shows.
 const panel_files: [[u8]] = ["/panel/panel_live.puck", "/panel/panel_steps.puck", "/panel/panel.puck"]
+// The program of the editor of the sources. The modules of the editor itself lie in a folder of their own, since any
+// page can have it.
+const editor_files: [[u8]] = ["/editor/editor_live.puck", "/editor/editor_steps.puck"]
 // What a host needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
 // table, and the file that brings edits.
 // The rest is of the machine that made it.
@@ -89,9 +95,13 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
     if not put(&m, m.room.joined([out, "/", Paths.name_of(name)]), text) { return 1 }
   }
   let of_panel = stack(Lists.List(Shell.Path))
-  for name in panel_files { m.room.push(&of_panel, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  list_panel(&m, home, &of_panel)
   let panel = Seeding.linked(&m, of_panel.used(), .web, &m.room)
   if panel == "" or not put(&m, m.room.joined([out, "/panel.wasm"]), panel) { return 1 }
+  let of_editor = stack(Lists.List(Shell.Path))
+  if not list_editor(&m, home, &of_editor) { return 1 }
+  let editor = Seeding.linked(&m, of_editor.used(), .web, &m.room)
+  if editor == "" or not put(&m, m.room.joined([out, "/editor.wasm"]), editor) { return 1 }
   // The worlds are apart, as the page shows them before anybody needs the rest.
   let worlds = stack(Lists.List(u8))
   if not add_worlds(&m, m.room.joined([home, "/worlds"]), "/worlds", &worlds) { return 1 }
@@ -119,6 +129,8 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   add(&m.room, &all, m.room.joined([Performing.shipped, "/code"]), table)
   let made = stack(Lists.List(Shell.Path))
   if not m.list(objects, false, &made) { return 1 }
+  // A system can list them in any order, and the page that a page builds has the same bytes.
+  m.sort_paths(&made.used())
   for one in made.used() {
     let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     add(&m.room, &all, m.room.joined([Performing.shipped, "/objects/", Paths.name_of(one.text)]), text)
@@ -137,8 +149,17 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   return plays(&m, home, out, work, more)
 }
 
-// Writes `tree`: what a compiler in the page needs beside `sources` and `worlds` to make this page's `puckc.wasm` and
-// `panel.wasm` itself. A page fetches it for the command `page` alone. The compiler's files
+positional fn list_panel(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) {
+  for name in panel_files { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+}
+// Returns `false`, and says so, if the folder cannot be read.
+positional fn list_editor(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  for name in editor_files { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  return m.list_all(m.room.joined([home, "/src/editor"]), ".puck", &to)
+}
+
+// Writes `tree`: what a compiler in the page needs beside `sources` and `worlds` to make this page's `puckc.wasm`,
+// `panel.wasm` and `editor.wasm` itself. A page fetches it for the command `page` alone. The compiler's files
 // are those that [Seeding.files] finds, as for every program it makes of itself: a list of its own here would drift.
 // Their texts lie in memory of their own, which goes again before the worlds are made, for a compiler in a page has 4 GiB
 // and building itself takes nearly all. `/web/tree-of` has the `version` of the page, by which `page.js` refuses another.
@@ -167,7 +188,8 @@ positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) ->
   }
   m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/host.puck"])))
   for name in own_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
-  for name in panel_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  list_panel(&m, home, &files)
+  if not list_editor(&m, home, &files) { return false }
   // The same bytes on every system: each path as one spelling of it, in one order, once. A name is what stands behind
   // the checkout, which in a page is the root of all files.
   let all_of = m.whole(home)

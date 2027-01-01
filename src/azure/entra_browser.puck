@@ -101,16 +101,24 @@ positional fn decoded(j: &Jobs.Job, pairs: [u8], name: [u8]) -> [u8] {
   return Urls.decode(text = text, form = true, to = &to) else ""
 }
 
-// What came back in [url], if it is [redirect] and not another address that begins like it.
+// What came back in [url], if it is [redirect] and not another address that begins like it. A redirect without a path
+// comes back with a slash ("Redirect URI outline and restrictions", section "Redirect URIs without a path").
 positional fn answer_in(url: [u8], redirect: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = url))
-  return if r.consume_prefix(redirect) and r.consume_prefix("#") then r.rest else ""
+  if not r.consume_prefix(redirect) { return "" }
+  let at = stack(Urls.Url)
+  if Urls.read(text = redirect, to = &at) and at.path == "" and at.query == "" { let _ = r.consume_prefix("/") }
+  return if r.consume_prefix("#") then r.rest else ""
 }
 
 example {
   answer_in("https://a.example/back#code=1&state=2", "https://a.example/back") == "code=1&state=2"
   answer_in("https://a.example/back.example#code=1", "https://a.example/back") == ""
   answer_in("https://a.example/back?code=1", "https://a.example/back") == ""
+  answer_in("https://a.example/#code=1", "https://a.example") == "code=1"
+  answer_in("https://a.example#code=1", "https://a.example") == "code=1"
+  answer_in("https://a.example/back/#code=1", "https://a.example/back") == ""
+  answer_in("https://a.example.net/#code=1", "https://a.example") == ""
 }
 
 // Takes the answer [pairs] of a sign-in, checks that it is that of [a], and exchanges its code.

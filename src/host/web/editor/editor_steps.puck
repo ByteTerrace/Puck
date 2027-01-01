@@ -1,0 +1,268 @@
+/// Handles the events of [Editor] for its page and its canvas.
+module EditorSteps
+import HtmlTexts
+import LivePages
+import Patches
+import Requests
+import Editor
+import Texts
+
+unsafe {
+  foreign sysv "ui" {
+    fn apply(steps: ptr, count: u64)
+    fn begin_event(name: ptr, size: u64)
+    fn event_text(name: ptr, size: u64, text: ptr, count: u64)
+    fn event_flag(name: ptr, size: u64, flag: u32)
+    /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
+    fn after(milliseconds: u32, number: u32)
+    fn load(address: ptr, count: u64, number: u32)
+  }
+}
+
+const saying_names: [[u8]; Editor.Saying] = [
+  starts = "starts",
+  server = "server",
+  edited = "edited",
+  saved = "saved",
+  wants = "wants",
+  shows = "shows",
+  gathers = "gathers",
+  sets = "sets",
+]
+
+positional fn send_text(name: [u8], text: [u8]) {
+  unsafe { event_text(name = address(name), size = length(name), text = address(text), count = length(text)) }
+}
+
+positional fn send_flag(name: [u8], flag: bool) {
+  unsafe { event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0) }
+}
+
+const class_names: [[u8]; Editor.Class] = [
+  frame = "frame",
+  bar = "bar",
+  scroller = "scroller",
+  sheet = "sheet",
+  area = "area",
+  row = "row",
+  now = "now",
+  gutter = "gutter",
+  count = "count",
+  run = "run",
+  fold = "fold",
+  popup = "popup",
+  offers = "offers",
+  offer = "offer",
+  offer_detail = "offer-detail",
+  says = "says",
+  card = "card",
+  card_code = "card-code",
+  card_text = "card-text",
+  foot = "foot",
+  touch = "touch",
+  button = "button",
+  input = "input",
+  news = "news",
+  dialog = "dialog",
+  form = "form",
+  rows = "rows",
+  note = "note",
+  wrong_button = "wrong-button",
+  passed = "passed",
+  failed = "failed",
+  current = "current",
+  empty = "empty",
+  dots = "dots",
+  title = "title",
+  chord = "chord",
+  comment = "comment",
+  doc = "doc",
+  text = "text",
+  escape = "escape",
+  number = "number",
+  keyword = "keyword",
+  flow = "flow",
+  builtin = "builtin",
+  scope = "scope",
+  type = "type",
+  call = "call",
+  parameter = "parameter",
+  property = "property",
+  member = "member",
+  link = "link",
+  ghost = "ghost",
+  wrong = "wrong",
+  warning = "warning",
+  remark = "remark",
+  same = "same",
+  pair = "pair",
+  stop = "stop",
+  found = "found",
+  found_now = "found-now",
+  small_offers = "small-offers",
+  small_card = "small-card",
+  picked = "picked",
+  caret = "caret",
+  row_of_parts = "row-of-parts",
+  outer = "outer",
+  middle = "middle",
+  inner = "inner",
+  panes = "panes",
+  map = "map",
+  map_sheet = "map-sheet",
+  map_sight = "map-sight",
+  bar_plain = "bar-plain",
+  bar_comment = "bar-comment",
+  bar_text = "bar-text",
+  bar_word = "bar-word",
+  bar_type = "bar-type",
+  bar_call = "bar-call",
+  bar_wrong = "bar-wrong",
+  bar_warning = "bar-warning",
+  bar_found = "bar-found",
+]
+
+export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }
+
+/// Handles the event that the page has written to [Live] and returns a [LivePages.Becomes].
+export positional fn step(live: &Live) -> u32 {
+  // The memory starts as zeros, but a model can have other initial values.
+  if not live.page.is_open { live.model = Editor.Model() }
+  let told = &live.page.told
+  let handed: [u8] = told.value[0..told.many] else ""
+
+  let do = stack(Requests.Wants(Editor.Event))
+  if told.act == .hear {
+    let name = LivePages.piece(handed, 0) else ""
+    var is_known = false
+    if name == "show" {
+      is_known = true
+      Editor.hear_show(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        text = LivePages.piece(handed, 2) else "",
+        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        do = &do,
+      )
+    }
+    if name == "file" {
+      is_known = true
+      Editor.hear_file(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        text = LivePages.piece(handed, 2) else "",
+        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        do = &do,
+      )
+    }
+    if name == "missing" {
+      is_known = true
+      Editor.hear_missing(model = &live.model, file = LivePages.piece(handed, 1) else "")
+    }
+    if name == "texts" {
+      is_known = true
+      Editor.hear_texts(
+        model = &live.model,
+        files = LivePages.piece(handed, 1) else "",
+        texts = LivePages.piece(handed, 2) else "",
+        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        do = &do,
+      )
+    }
+    if name == "gathered" {
+      is_known = true
+      Editor.hear_gathered(model = &live.model, do = &do)
+    }
+    if name == "files" {
+      is_known = true
+      Editor.hear_files(model = &live.model, all = LivePages.piece(handed, 1) else "")
+    }
+    if name == "up" {
+      is_known = true
+      Editor.hear_up(model = &live.model, do = &do)
+    }
+    if name == "down" {
+      is_known = true
+      Editor.hear_down(model = &live.model, why = LivePages.piece(handed, 1) else "")
+    }
+    if name == "server" {
+      is_known = true
+      Editor.hear_server(model = &live.model, piece = LivePages.piece(handed, 1) else "", do = &do)
+    }
+    if name == "changed" {
+      is_known = true
+      Editor.hear_changed(model = &live.model, file = LivePages.piece(handed, 1) else "", do = &do)
+    }
+    if name == "settings" {
+      is_known = true
+      Editor.hear_settings(model = &live.model, all = LivePages.piece(handed, 1) else "")
+    }
+    if name == "go" {
+      is_known = true
+      Editor.hear_go(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        line = clamp(Texts.parse_u64(text = LivePages.piece(handed, 2) else "") else 0),
+        column = clamp(Texts.parse_u64(text = LivePages.piece(handed, 3) else "") else 0),
+        do = &do,
+      )
+    }
+    if name == "focus" {
+      is_known = true
+      Editor.hear_focus(model = &live.model)
+    }
+    if not is_known { return 0 }
+  }
+  let answer = LivePages.step(
+    page = &live.page,
+    update = (event, value) { does(&live, event, value, &do) },
+    view = (ui) { Editor.view(ui = &ui, model = live.model) },
+    name = (w, class) { name(&w, class) },
+  )
+  if length(answer.steps) > 0 { unsafe { apply(steps = address(answer.steps), count = length(answer.steps)) } }
+  ask(&live, &do)
+  return u32(answer.becomes)
+}
+
+/// Handles [event], which was triggered in the picture of a canvas, and updates the page.
+export positional fn happen(live: &Live, event: Editor.Event, value: [u8]) {
+  let do = stack(Requests.Wants(Editor.Event))
+  does(&live, event, value, &do)
+  let steps = LivePages.changes(
+    page = &live.page,
+    view = (ui) { Editor.view(ui = &ui, model = live.model) },
+    name = (w, class) { name(&w, class) },
+  )
+  if length(steps) > 0 { unsafe { apply(steps = address(steps), count = length(steps)) } }
+  ask(&live, &do)
+}
+
+positional fn does(live: &Live, event: Editor.Event, value: [u8], do: &Requests.Wants(Editor.Event)) {
+  Editor.update(model = &live.model, event = event, value = value, do = &do)
+  Editor.says(event = event, model = live.model, say = (one) {
+    let what = saying_names[one.what]
+    unsafe { begin_event(name = address(what), size = length(what)) }
+    send_text("file", one.file)
+    send_text("text", one.text)
+  })
+}
+
+positional fn ask(live: &Live, do: &Requests.Wants(Editor.Event)) {
+  var is_short = do.short
+  for n in 0..do.count {
+    let number = live.page.open.take(&do, n) else { is_short = true break }
+    let from = do.address_of(n)
+    if from == "" {
+      unsafe { after(milliseconds = do.all[n].milliseconds, number = number) }
+    }
+    // An unsafe address is passed on as an empty one, which the page fails to load.
+    else {
+      unsafe {
+        load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
+      }
+    }
+  }
+  if is_short { unsafe { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) } }
+}
+
+positional fn name(w: &Texts.Writer, class: Editor.Class) { w.write(class_names[class]) }

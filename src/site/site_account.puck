@@ -1,0 +1,232 @@
+/// The account in the bar of each page of the website, as the element `<puck-account>`: signs in and out, and says how
+/// far the setup of the account is. `account.js` runs the program [SiteSession] for what is asked here, and hands over
+/// each line that it says.
+module SiteAccount
+import Parts
+import SiteLines
+import SiteLooks
+import Styles
+import Texts
+
+export enum Class: u8 {
+  account = 0 first = 1 second = 2 danger = 3 state = 4 dialog = 5 about = 6 name = 7 quiet = 8 buttons = 9
+  user = 10 initial = 11
+}
+
+export const styles: [Styles.Style; Class] = [
+  account = Styles.Style(flow = .row, spread = .end, align = .center, gap = .rem(0.5)),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  danger = SiteLooks.risky,
+  // A narrow bar has no room for it. The dialog says the same.
+  state = Styles.Style(
+    flow = .gone,
+    size = .rem(0.875),
+    lean = .end,
+    color = .quiet,
+    wide = Styles.Change(from = .rem(20), flow = .stack),
+  ),
+  dialog = SiteLooks.dialog,
+  about = Styles.Style(flow = .column, gap = .rem(1)),
+  name = SiteLooks.headline,
+  quiet = Styles.Style(color = .quiet),
+  buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.5)),
+  // A long name is cut, and the dialog behind it has all of it.
+  user = Styles.Style(
+    flow = .gone,
+    least_width = .px(0),
+    height = SiteLooks.control,
+    padding = Styles.sides(.rem(0.3125), .rem(0.75)),
+    overflow = .cut,
+    size = .rem(0.875),
+    weight = .medium,
+    blanks = .whole,
+    color = .text,
+    background = .raised,
+    border = SiteLooks.edge,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .accent),
+    motion = .quick,
+    wide = Styles.Change(from = .rem(8), flow = .stack),
+  ),
+  // A narrow bar has room for one letter of it.
+  initial = Styles.Style(
+    width = SiteLooks.control,
+    height = SiteLooks.control,
+    padding = Styles.sides(.rem(0.3125), .px(0)),
+    size = .rem(0.875),
+    weight = .semibold,
+    lean = .center,
+    color = .text,
+    background = .raised,
+    border = SiteLooks.edge,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .accent),
+    motion = .quick,
+    wide = Styles.Change(from = .rem(8), flow = .gone),
+  )
+]
+
+/// How far it is.
+export enum Step: u8 {
+  looks = 0          /// The page finds out whether somebody is signed in.
+  signed_out = 1
+  leaves = 2         /// The page is on its way to the sign-in or to the sign-out.
+  refused = 3        /// The sign-in did not work.
+  signed_in = 4
+  sets_up = 5
+  ready = 6
+  failed = 7         /// The account could not be set up.
+}
+
+export struct Model {
+  step: Step = .looks
+  name: Parts.Written(128)
+  user: Parts.Written(256)
+  reason: Parts.Written(1024)
+  is_open: bool = false              /// Whether the dialog with the account is open.
+}
+
+export enum Event { sign_in sign_out retry open close }
+
+/// What the page is asked to do, as an event of the element.
+export enum Saying { nothing sign_in sign_out retry }
+export struct Said { what: Saying }
+
+/// A line of the program.
+export fn hear_line(model: &Model, text: [u8]) {
+  let line = SiteLines.read(text) else { return }
+  model.step = match line.what {
+    signed_out { .signed_out }
+    signed_in { .signed_in }
+    refused { .refused }
+    sets_up { .sets_up }
+    ready { .ready }
+    failed { .failed }
+  }
+  match line.what {
+    signed_in {
+      model.name.set(line.a)
+      model.user.set(line.b)
+    }
+    refused, failed { model.reason.set(line.a) }
+    signed_out { model.is_open = false }
+    else { }
+  }
+  // Nobody sees why a sign-in failed in a button alone.
+  if line.what == .refused { model.is_open = true }
+}
+/// The program ended before it said how it went.
+export fn hear_lost(model: &Model, reason: [u8]) {
+  model.step = if model.step == .signed_in or model.step == .sets_up then .failed else .refused
+  model.reason.set(reason)
+  model.is_open = model.step == .refused
+}
+
+export fn update(model: &Model, event: Event, value: [u8]) {
+  match event {
+    sign_in, sign_out { model.step = .leaves model.is_open = false }
+    retry { model.step = .sets_up }
+    open { model.is_open = true }
+    close { model.is_open = false }
+  }
+}
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  match event {
+    sign_in { say(said = Said(what = .sign_in)) }
+    sign_out { say(said = Said(what = .sign_out)) }
+    retry { say(said = Said(what = .retry)) }
+    open, close { }
+  }
+}
+
+example {
+  let model = stack(Model)
+  hear_line(model = &model, text = "i\tAda\tada@example.org\n")
+  model.step == .signed_in and model.name.shown() == "Ada" and model.user.shown() == "ada@example.org"
+  hear_line(model = &model, text = "s\t\t\n")
+  hear_line(model = &model, text = "f\tHTTP 503\t\n")
+  model.step == .failed and model.reason.shown() == "HTTP 503" and not model.is_open
+  update(model = &model, event = .retry, value = "")
+  model.step == .sets_up
+  // Anything else that the program says changes nothing.
+  hear_line(model = &model, text = "an error of the browser\n")
+  model.step == .sets_up and model.name.shown() == "Ada"
+  hear_line(model = &model, text = "r\taccess_denied\t\n")
+  model.step == .refused and model.is_open
+  hear_line(model = &model, text = "o\t\t\n")
+  model.step == .signed_out and not model.is_open
+}
+
+example {
+  let model = stack(Model)
+  hear_lost(model = &model, reason = "no WebAssembly")
+  model.step == .refused and model.is_open
+  hear_line(model = &model, text = "i\tAda\t\n")
+  model.is_open = false
+  hear_lost(model = &model, reason = "gone")
+  model.step == .failed and not model.is_open
+}
+
+positional fn is_in(step: Step) -> bool { return u8(step) >= u8(Step.signed_in) }
+
+export fn view(ui: &Parts.Ui(Class, Event, 32, 4096), model: Model) {
+  ui.group(.account, () {
+    ui.status(.state, if model.step == .sets_up then "Setting up your account" else "")
+    if model.step == .failed {
+      ui.press_button(.danger, "Setup failed. Try again", .retry, Parts.Press(tip = model.reason.shown()))
+    }
+    if is_in(model.step) {
+      ui.press_button(.user, model.name.shown(), .open, Parts.Press(tip = "Your account"))
+      let how = Parts.Press(label = model.name.shown(), tip = "Your account")
+      ui.press_button(.initial, first_letter(model.name.shown()), .open, how)
+    } else {
+      let waits = model.step == .looks or model.step == .leaves
+      ui.press_button(.second, "Sign in", .sign_in, Parts.Press(is_disabled = waits))
+    }
+    if model.is_open { about(&ui, model) }
+  })
+}
+
+// The first letter of a name, which in UTF-8 has one to four bytes.
+positional fn first_letter(name: [u8]) -> [u8] {
+  var end: u64 = min(1, length(name))
+  while end < length(name) and name[end] & 0xC0 == 0x80 bound 4 { end += 1 }
+  return name[0..end]
+}
+
+example { first_letter("Ada") == "A" and first_letter("\u{C9}va") == "\u{C9}" and first_letter("") == "" }
+
+positional fn about(ui: &Parts.Ui(Class, Event, 32, 4096), model: Model) {
+  let is_in = is_in(model.step)
+  ui.dialog(.dialog, if is_in then "Your account" else "The sign-in did not work", .close, () {
+    ui.group(.about, () {
+      if is_in {
+        ui.paragraph(.name, model.name.shown())
+        ui.paragraph(.quiet, model.user.shown())
+        ui.paragraph(none, match model.step {
+          sets_up { "Your account is being set up. That can take a few minutes the first time." }
+          failed { "Your account could not be set up." }
+          ready { "Your account is ready." }
+          else { "You are signed in." }
+        })
+        ui.paragraph(.quiet, "Your worlds are saved in this browser alone, not in your account.")
+      } else {
+        ui.paragraph(.name, "The sign-in did not work")
+      }
+      if model.step == .failed or model.step == .refused { ui.paragraph(.quiet, model.reason.shown()) }
+      ui.group(.buttons, () {
+        if is_in {
+          ui.button(.second, "Sign out", .sign_out)
+          if model.step == .failed { ui.button(.first, "Try again", .retry) }
+        } else {
+          ui.button(.first, "Try again", .sign_in)
+        }
+        ui.press_button(.second, "Close", .close, Parts.Press(is_first = true))
+      })
+    })
+  })
+}
