@@ -343,6 +343,8 @@ The page calls `editor.tell(name, …)`:
 | `show` with file, text and whether it is read-only | shows the file |
 | `file` with the same, or `missing` with a file | answers `wants`, or brings a new text of an open file, which the user can undo |
 | `changed` with a file | the content of a file that is not open changed, so the server has to read it again |
+| `renamed` with a file and its new name | An open text goes on under the new name, with its carets and the way back, and the server forgets the old one. |
+| `gone` with a file | There is no such file any more. Where it was shown, the one before it shows, which `shows` says. |
 | `files` with paths, one on each line | the files that the user can open by name |
 | `texts` with paths, one on each line, their texts with a byte 0 between two, and whether they are read-only | some of the files that the editor `gathers` |
 | `gathered` | There are no more of them. |

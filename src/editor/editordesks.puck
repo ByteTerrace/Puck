@@ -208,6 +208,71 @@ positional fn close(desk: &Desk, n: u32 in 0..most_documents) {
   for k in 0..desk.problem_count { if desk.problems[k].document == n { desk.problems[k].document = nowhere } }
 }
 
+// Tells the server that the file [path], which is not open, came or went.
+positional fn tell_change(desk: &Desk, path: [u8], is_gone: bool) {
+  if desk.server != .ready { return }
+  desk.flush()
+  desk.wire.tell("workspace/didChangeWatchedFiles", (w) {
+    EditorWires.raw(&w, "{\"changes\":[{\"uri\":")
+    EditorWires.uri(&w, path)
+    EditorWires.raw(&w, if is_gone then ",\"type\":3}]}" else ",\"type\":2}]}")
+  })
+}
+/// Says that a file changed which may not be open, so that the server reads it again.
+export positional fn hear_change(desk: &Desk, path: [u8]) { desk.tell_change(path, false) }
+
+/// Lets go of a file that there is no more, with all that the page did not hear of it. Where it was shown, the one that
+/// was used last before it is shown, or none.
+export positional fn lose(desk: &Desk, path: [u8]) {
+  let n = desk.find(path)
+  if n < most_documents {
+    desk.close(n)
+    desk.documents[n].is_edited = false
+  }
+  // The server goes by the file again once its text is closed, and finds none.
+  desk.tell_change(path, true)
+  desk.drop_problems(path, false)
+  desk.drop_problems(path, true)
+  if n != desk.now or n >= most_documents { return }
+  var last = nowhere
+  for k in 0..most_documents {
+    if desk.documents[k].used == 0 { continue }
+    if last >= most_documents or desk.documents[k].used > desk.documents[last].used { last = k }
+  }
+  desk.now = nowhere
+  desk.forget()
+  desk.show(last)
+}
+
+/// Gives a file another name. An open text stays as it is, with its carets and the way back. Returns `false` and
+/// changes nothing if the name is too long.
+export positional fn rename(desk: &Desk, path: [u8], to: [u8]) -> bool {
+  if length(to) > most_path { return false }
+  if path == to { return true }
+  let n = desk.find(path)
+  if n >= most_documents {
+    desk.lose(path)
+    desk.tell_change(to, false)
+    return true
+  }
+  // What had the name until now makes room, and is not shown, since only the renamed one can have been.
+  let other = desk.find(to)
+  if other < most_documents {
+    let was = desk.now
+    desk.lose(to)
+    if was == n or was == other { desk.show(n) }
+  }
+  let used = desk.documents[n].used
+  desk.close(n)
+  desk.tell_change(path, true)
+  desk.drop_problems(path, false)
+  desk.drop_problems(path, true)
+  desk.documents[n].used = used
+  desk.documents[n].path.set(to)
+  desk.tell_open(n)
+  return true
+}
+
 /// Shows the text [n]. What the server said of names, folds and tests of another text is forgotten.
 export positional fn show(desk: &Desk, n: u32) {
   if n >= most_documents or n == desk.now { return }
@@ -630,4 +695,26 @@ example {
     desk.open(Texts.decimal(k, &name), "2", false) < most_documents
   }
   desk.find("/first") == desk.now and desk.find("0") == nowhere and desk.find("1") != nowhere
+}
+// A new name that another open file had takes its place, and the one that is renamed shows if either did.
+example {
+  let desk = stack(Desk)
+  desk.show(desk.open("/a", "1", false))
+  desk.open("/b", "2", false) < most_documents and desk.open("/c", "3", false) < most_documents
+  desk.show(desk.find("/b"))
+  desk.add_problem("/a", "Bad", Problem())
+  desk.add_problem("/c", "Worse", Problem(is_trial = true))
+  desk.rename("/a", "/b") and desk.now == desk.find("/b") and desk.find("/a") == nowhere
+  desk.documents[desk.now % most_documents].text.shown() == "1" and desk.problem_count == 1
+  // One that is not shown stays where it is, and takes what was said of it away.
+  desk.rename("/c", "/d") and desk.now == desk.find("/b") and desk.problem_count == 0
+  desk.rename("/d", "/d") and desk.find("/d") != nowhere
+  not desk.rename("/d", stack([u8; most_path + 1])) and desk.find("/d") != nowhere
+  // The one before shows when the shown one goes, and the last one leaves nothing.
+  desk.lose("/b")
+  desk.now == desk.find("/d") and desk.has_text()
+  desk.lose("/x")
+  desk.now == desk.find("/d")
+  desk.lose("/d")
+  desk.now == nowhere
 }

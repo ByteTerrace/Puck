@@ -193,6 +193,19 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Editor.hear_changed(model = &live.model, file = LivePages.piece(handed, 1) else "", do = &do)
     }
+    if name == "renamed" {
+      is_known = true
+      Editor.hear_renamed(
+        model = &live.model,
+        file = LivePages.piece(handed, 1) else "",
+        name = LivePages.piece(handed, 2) else "",
+        do = &do,
+      )
+    }
+    if name == "gone" {
+      is_known = true
+      Editor.hear_gone(model = &live.model, file = LivePages.piece(handed, 1) else "", do = &do)
+    }
     if name == "settings" {
       is_known = true
       Editor.hear_settings(model = &live.model, all = LivePages.piece(handed, 1) else "")

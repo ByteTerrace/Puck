@@ -302,6 +302,22 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   editor.tell('show', path, text, false);
   await comes('the first file is as it was', () => now() === text);
 
+  // ---- Another name for the file
+  const name = path.replace('trial.puck', 'another.puck');
+  await choose(0);
+  write('x');
+  editor.tell('renamed', path, name);
+  await comes('a file that gets another name stays there', () => area().getAttribute('aria-label') === 'Text of another.puck');
+  said.length = 0;
+  key('z', command);
+  holds('with the way back', now(), text);
+  await comes('which the page hears for the new name alone', () => said.some(event => event.name === 'edited'));
+  holds('and for no other', said.filter(event => event.name === 'edited').map(event => event.file), [name]);
+  editor.tell('gone', name);
+  await comes('a file that is gone shows no more', () => area()?.getAttribute('aria-label') !== 'Text of another.puck');
+  editor.tell('show', path, text, false);
+  await comes('and another one can', () => area() && now() === text);
+
   // ---- The picture of the whole text
   const long = text + '// more\n'.repeat(300), scroller = one('.scroller');
   if (one('.map')?.clientHeight) {
