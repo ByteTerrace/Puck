@@ -124,7 +124,10 @@ export positional fn stamp(
     put(&room, &said, f.unsure)
     put(&room, &said, u64(f.keeps.count))
   }
-  for row in c.s.m.kept.used() { put_kept(&room, &said, row) }
+  for f in c.s.m.functions.used() {
+    let rows = Modules.declared_rows(&c.s.m, c.s.others, f)
+    for n in 0..rows.count { put_kept(&room, &said, Modules.sentence(rows, n)) }
+  }
   digest(&room, &all, said.used())
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, all.used())
@@ -505,6 +508,7 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
   own.version = 0
   own.code = Core.Code()
   own.keeps.at = 0
+  own.keeps_from = nowhere
   own.owner_read = 0
   put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
   let runs = stack([f.home, f.too_deep, f.too_many, f.library, f.symbol, f.version, f.owner_read])
@@ -543,10 +547,8 @@ positional fn put_head(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
     put_hashes(&r.room, &to, hash(one, first_seed), hash(one, second_seed))
     put_text(&r.room, &to, c.s.text(end.path))
   }
-  for k in 0..f.keeps.count {
-    let row = c.s.m.kept.get(i64(f.keeps.at) + k) else { break }
-    put_kept(&r.room, &to, row)
-  }
+  let rows = Modules.declared_rows(&c.s.m, c.s.others, f)
+  for k in 0..rows.count { put_kept(&r.room, &to, Modules.sentence(rows, k)) }
 }
 
 positional fn put_terms(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), terms: Spans.Span) {

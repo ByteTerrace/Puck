@@ -25,7 +25,6 @@ export struct Base {
   claims: u32 = 0
   terms: u32 = 0
   ends: u32 = 0
-  keeps: u32 = 0
   constants: u32 = 0
   numbers: u32 = 0
 }
@@ -37,7 +36,6 @@ export positional fn base(m: &Modules.Module) -> Base {
     claims = m.claims.count,
     terms = m.terms.count,
     ends = m.ends.count,
-    keeps = m.kept.count,
     constants = m.constants.count,
     numbers = m.numbers.count,
   )
@@ -61,7 +59,6 @@ export struct Made {
   claims: [Modules.Claim] = []
   terms: [Modules.Term] = []
   ends: [Modules.End] = []
-  keeps: [Modules.Kept] = []
   constants: [Modules.Constant] = []
   numbers: [Edges.End] = []
   sets: [Writing.Set] = []    /// The scripts that it starts and stops.
@@ -199,7 +196,6 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
     row.claims = Spans.between(at = claims, end = c.s.m.claims.count)
     row.falls = moved(&c, &c.s.m.terms, made.terms, own.falls, j.base.terms)
     row.ends = moved(&c, &c.s.m.ends, made.ends, own.ends, j.base.ends)
-    row.keeps = moved(&c, &c.s.m.kept, made.keeps, own.keeps, j.base.keeps)
     let number = c.s.kept.put(&c.s.m.functions, row)
     to[k] = number else { continue }
     put(&c, &c.brought, key(home, own.there), number)

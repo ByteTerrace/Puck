@@ -22,11 +22,12 @@ export struct Uses { written: u64 = 0 touched: u64 = 0 behind: u64 = 0 }
 struct Touch { param: u32 = 0 way: u128 = 0 is_put: bool = false }
 
 /// What [all] says that is done by way of the parameters.
-export positional fn uses(all: [Modules.Kept]) -> Uses {
+export positional fn uses(all: Modules.Sentences) -> Uses {
   var made = Uses()
-  for row in all {
+  for row in 0..all.count {
+    let of = Summaries.said(all, row)
     for is_second in 0..2 {
-      let one = touch(Summaries.said(row), is_second == 1) else { continue }
+      let one = touch(of, is_second == 1) else { continue }
       let bit: u64 = 1 << min(one.param, 63)
       made.touched = made.touched | bit
       if one.is_put { made.written = made.written | bit }
@@ -49,13 +50,16 @@ export positional fn may_matter(of: Uses, a: u32, b: u32) -> bool {
 
 /// Whether [all] says that something is put by way of one of the parameters into a place of which it says something by
 /// way of the other one too, where [twin] holds.
-export positional fn matters(all: [Modules.Kept], twin: Twin) -> bool {
-  for row in all {
+export positional fn matters(all: Modules.Sentences, twin: Twin) -> bool {
+  for row in 0..all.count {
+    let of = Summaries.said(all, row)
     for is_second in 0..2 {
-      let one = touch(Summaries.said(row), is_second == 1) else { continue }
+      let one = touch(of, is_second == 1) else { continue }
       if one.param != twin.param { continue }
       let way = Abodes.joined(twin.way, one.way)
-      if any(for other in all { meets(other, twin.of, way, one.is_put) }) { return true }
+      if any(for other in 0..all.count { meets(Summaries.said(all, other), twin.of, way, one.is_put) }) {
+        return true
+      }
     }
   }
   return false
@@ -63,9 +67,9 @@ export positional fn matters(all: [Modules.Kept], twin: Twin) -> bool {
 
 // Whether [row] says something of a place by way of the parameter [param] that may be along [way], and one of the two is
 // put there.
-positional fn meets(row: Modules.Kept, param: u32, way: u128, is_put: bool) -> bool {
+positional fn meets(row: Summaries.Said, param: u32, way: u128, is_put: bool) -> bool {
   for is_second in 0..2 {
-    let one = touch(Summaries.said(row), is_second == 1) else { continue }
+    let one = touch(row, is_second == 1) else { continue }
     if one.param == param and (is_put or one.is_put) and Abodes.along(one.way, way) != .apart { return true }
   }
   return false
@@ -96,7 +100,7 @@ positional fn touch(of: Summaries.Said, is_second: bool) -> Touch? {
 example {
   let put = Summaries.Said(what = Summaries.as_said(Summaries.Entry(outer = 0x10002), .puts))
   let same = Summaries.Said(what = Summaries.as_said(Summaries.Entry(outer = 1, rest = 1 | Summaries.shown), .late))
-  let rows = stack([Summaries.row_of(put), Summaries.row_of(same)])
+  let rows = Modules.direct(stack([Summaries.row_of(put), Summaries.row_of(same)]))
   may_matter(uses(rows), 0, 1)
       and not may_matter(uses(rows), 0, 2)
       and matters(rows, Twin(param = 1, of = 0, way = 2))

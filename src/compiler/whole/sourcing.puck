@@ -1262,7 +1262,7 @@ export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, name
   Auditing.halves(&own, &all, &room)
   for k in all.used() {
     let f = own.functions.get(k) else { continue }
-    let why = Summaries.gaps(f.keeps.view(own.kept.used()) else [])
+    let why = Summaries.gaps(Modules.sentences(&own, f.keeps))
     let number = room.decimal(u64(u8(why)))
     room.push_all(&names, room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
   }
@@ -2560,7 +2560,7 @@ positional fn notes_unjudged(p: &Program, k: u32, m: &Modules.Module) {
   }
   for n in lost.used() {
     let f = m.functions.get(n) else { continue }
-    if not Summaries.is_lost(f.keeps.view(m.kept.used()) else []) { continue }
+    if not Summaries.is_lost(Modules.sentences(&m, f.keeps)) { continue }
     is_any = true
     if p.unjudged.count < most_named {
       let front: [u8] = if p.unjudged.count == 0 then "" else ", "
