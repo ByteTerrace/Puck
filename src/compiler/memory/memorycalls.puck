@@ -34,6 +34,8 @@ export enum Does: u8 {
   runs = 9          /// Runs the block that was handed under the number [Step.block].
   passes = 10       /// Does nothing: a place for two ways to part or to meet.
   returns = 11      /// Returns with the answer [Step.answer].
+  tests = 12     /// Tests the value in [Step.place], taking [Step.or_else] on false.
+  changes = 13   /// Writes a new value into [Step.place], invalidating a test on that value.
 }
 
 /// A step of a function. [holder], [place] and [from] are roles: numbers of what a caller binds.
@@ -208,7 +210,7 @@ positional fn effect(
       let bound_role = given.places[one.place] else { return false }
       let _ = MemoryStates.write_under(&w, &s, bound_role)
     }
-    passes { }
+    passes, changes { }
     else { return false }
   }
   return true
@@ -286,7 +288,16 @@ positional fn walk(
     if length(body) > most_steps or at > length(body) { break }
     let one = body[at] else Step(does = .returns)
     let after = one.jumps else at + 1
-    let test: MemoryStates.Chosen? = key.test
+    var test: MemoryStates.Chosen? = key.test
+    if one.does == .tests {
+      let choice = given.places[one.place] else { break }
+      let instead = one.or_else else { break }
+      let yes = MemoryStates.Chosen(choice = choice, value = true)
+      let no = MemoryStates.Chosen(choice = choice, value = false)
+      if test != yes { reach(&q, Key(entry = key.entry, at = instead, test = no), &here, marks) }
+      if test != no { reach(&q, Key(entry = key.entry, at = after, test = yes), &here, marks) }
+      continue
+    }
     if let instead = one.or_else {
       reach(&q, Key(entry = key.entry, at = instead, test = test), &here, marks)
     }
@@ -302,6 +313,14 @@ positional fn walk(
       continue
     }
     if not effect(&w, &here, &given, one, site, marks) { break }
+    match one.does {
+      writes_under { test = none }
+      changes, takes, copies, grows {
+        let target = given.places[one.place] else { break }
+        if let known = test { if known.choice == target { test = none } }
+      }
+      else { }
+    }
     // A fault is observable even where there is no return, or the caller asks for another answer.
     for f in here.faults.used() {
       if not any(for x in q.faults.used() where x == f) { q.room.push(&q.faults, f) }
@@ -564,4 +583,49 @@ example {
   let run: [Step] = [Step(does = .returns, or_else = 2)]
   not apply_told(&t.w, &t.s, run, &call, 0)
   t.s.has(.unfinished)
+}
+
+// A test in the caller and another in a block name the same flag through different roles.
+// The caller resets only on true. Only false reaches the use, unless a write intervenes.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 131072]))
+  let call = stack(Handed(places = stack([view, scratch, scratch]), holders = stack([desk])))
+  let read: [Step] = [Step(does = .tests, place = 2, jumps = 2, or_else = 1), Step(does = .uses)]
+  call.blocks[0] = read
+  let check: [Step] = [
+    Step(does = .takes),
+    Step(does = .tests, place = 1, or_else = 3),
+    Step(does = .resets),
+    Step(does = .runs)
+  ]
+  apply(&t.w, &t.s, check, &call)
+  t.s.faults.count == 0
+  let change: [Step] = [Step(does = .changes, place = 2), Step(does = .runs)]
+  call.blocks[1] = change
+  let wrong: [Step] = [
+    Step(does = .takes),
+    Step(does = .tests, place = 1, or_else = 3),
+    Step(does = .resets),
+    Step(does = .runs, block = 1)
+  ]
+  apply(&t.w, &t.s, wrong, &call)
+  t.s.has(.over)
+}
+
+// A test learned inside a call must still hold on its return.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view, scratch]), holders = stack([desk])))
+  let maybe: [Step] = [Step(does = .tests, place = 1, or_else = 2), Step(does = .resets)]
+  call.blocks[0] = maybe
+  let check: [Step] = [
+    Step(does = .takes),
+    Step(does = .runs),
+    Step(does = .tests, place = 1, jumps = 4, or_else = 3),
+    Step(does = .uses)
+  ]
+  apply(&t.w, &t.s, check, &call)
+  t.s.faults.count == 0
 }
