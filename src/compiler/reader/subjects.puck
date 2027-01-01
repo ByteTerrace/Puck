@@ -201,7 +201,7 @@ export positional fn needs_unsafe(s: &Subject, node: u32, what: [u8]) {
 }
 
 /// The smallest complete operation around [node] that can carry its memory obligation.
-export positional fn scope_of(tree: &Grammar.Tree, node: u32) -> u32 {
+positional fn scope_of(tree: &Grammar.Tree, node: u32) -> u32 {
   var at = node
   while at != nowhere bound nowhere {
     let above = tree.parent(at)
