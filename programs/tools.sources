@@ -19,3 +19,4 @@ src/compiler/purposes.puck
 src/compiler/said.puck
 src/compiler/words.puck
 src/std
+worlds/selfmade/reels.puck

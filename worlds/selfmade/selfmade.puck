@@ -1,0 +1,689 @@
+/// `puckc` builds `puckc`: a recorded build plays over a map of its sources, at the speed at which it happened. Each
+/// function is a block. It takes the color of the stage that it is in, shines while a thread is on it, and rises with
+/// the machine code that is made of it. Then the machine code is made once more, four times slower.
+///
+/// The build comes in as a reel ([Reels]), which `tools/reels/reeling.puck` makes of a trace:
+///
+///     puckc run worlds/selfmade --data reel=<file>
+///
+/// The lowest button or the space bar begins again. Whatever is counted on the screen is counted here, piece by piece,
+/// as the build goes on. Only the lengths of the bars come from what the reel says of the whole.
+module Selfmade
+import Gamepads
+import Reels
+
+input reel: [u8]
+input pad: Gamepads.Gamepad
+
+/// The most functions, modules, arcs that fly at a time, letters and bars.
+export const most_blocks: u32 = Reels.most_functions
+export const most_homes: u32 = Reels.most_modules
+export const most_arcs: u32 = 1024
+export const most_letters: u32 = 1024
+export const most_bars: u32 = 64
+/// The places on the map that letters and bars can hang on: the folders, and the pins of the threads behind them.
+export const most_folders: u32 = 24
+export const most_anchors: u32 = most_folders + Reels.threads
+export const no_anchor: u32 = 255
+
+/// How many ticks a second has.
+export const rate: u32 = 60
+const intro: u32 = 2 * rate
+const rest: u32 = 5 * rate / 2
+const longest: u32 = 1 << 24                 // The show stands still behind this tick.
+/// How much slower the machine code comes the second time.
+export const slow: u32 = 4
+/// How long an arc flies, in microseconds of the build.
+export const flight: u32 = 900000
+
+/// A function. Places and sizes are in steps of 1/256, two in a word, that along x in the low half.
+export struct Block {
+  at: u32 = 0
+  size: u32 = 0
+  home: u32 in 0..most_homes = 0
+  done: u32 = 0                              /// a bit for each stage that it is through
+  hue: u32 in 0..Reels.stages = 0            /// the stage that works on it, or did so last
+  busy: u32 = 0                              /// how many pieces of work are on it
+  glow: u32 in 0..=255 = 0
+  bytes: u32 = 0
+  high: u32 = 0                              /// how high its code stands, in steps of 1/256,
+  goal: u32 = 0                              /// and how high it comes to stand
+}
+
+/// A module: what holds for all of its functions.
+export struct Home {
+  at: u32 = 0
+  size: u32 = 0
+  is_read: bool = false
+  done: u32 = 0
+  hue: u32 in 0..Reels.stages = 0
+  busy: u32 = 0
+  glow: u32 in 0..=255 = 0
+}
+
+/// Something that flows from one place to another.
+export struct Arc { begun: u32 = 0 from: u32 = 0 to: u32 = 0 ink: u32 = 0 is_on: bool = false }
+
+/// A letter on a picture of 1920 by 1080 dots, or beside where its anchor is on the picture.
+export struct Letter { x: i32 = 0 y: i32 = 0 code: u32 = 0 size: u32 = 0 ink: Ink = .bright anchor: u32 = no_anchor }
+
+export struct Bar { x: i32 = 0 y: i32 = 0 w: i32 = 0 h: i32 = 0 ink: Ink = .bright anchor: u32 = no_anchor }
+
+/// The colors, of which the first are those of the stages.
+export enum Ink: u8 {
+  read = 0
+  summary = 1
+  proof = 2
+  check = 3
+  steps = 4
+  passes = 5
+  code = 6
+  phase = 7
+  bright = 8
+  dim = 9
+  faint = 10
+  trough = 11
+  night = 12
+}
+
+/// The part of the show.
+export enum Part: u8 { empty = 0 before = 1 build = 2 done = 3 again = 4 after = 5 }
+
+/// Where a pin of a thread stands: on a block or a module, or nowhere.
+export struct Anchor { at: fixed64x3 = (0, 0, 0) is_on: bool = false }
+
+export state {
+  part: Part = .empty
+  ticks: u32 = 0                             /// since the show began
+  now: u32 = 0                               /// microseconds of the build
+  whole: u32 = 0
+  link: u32 = 0
+  blocks: [Block; most_blocks]
+  count: u32 in 0..=most_blocks = 0
+  homes: [Home; most_homes]
+  arcs: [Arc; most_arcs]
+  next_arc: u32 in 0..most_arcs = 0
+  strips: [u32; Reels.threads * Reels.strip_columns * Reels.strip_words] = 0
+  cells: [u32; Reels.cell_columns * Reels.cell_rows] = 0
+  counts: [u32; Reels.stages] = 0
+  bytes: u32 = 0
+  event: u32 = 0                             // the next one that has not happened
+  arc: u32 = 0
+  letters: [Letter; most_letters]
+  letter_count: u32 in 0..=most_letters = 0
+  bars: [Bar; most_bars]
+  bar_count: u32 in 0..=most_bars = 0
+  anchors: [Anchor; most_anchors]
+  pins: [fixed64x3; Reels.threads] = fixed64x3(0)   /// where each thread is at work, below its anchor
+  /// The camera: its turn and its tilt as parts of a full one, and how far it stands.
+  turn: fixed64 = 0
+  tilt: fixed64 = 0.15
+  far: fixed64 = 216
+  march: fixed64 = 0                         /// how far the border has marched
+  hue: u32 = 0                               /// the stage that the build is in
+}
+
+// ---- The reel
+
+positional fn word(reel: [u8], at: u32) -> u32 { return load(u32, reel[u64(at) * 4..][0..4] else "\0\0\0\0") }
+
+struct Rows { at: u32 = 0 count: u32 = 0 }
+
+positional fn rows(reel: [u8], of: Reels.Section) -> Rows {
+  let k = 1 + 2 * u32(of)
+  return Rows(at = word(reel, k), count = word(reel, k + 1))
+}
+
+// The word [nth] of the row [row] of a section, or 0 where there is none.
+positional fn cell(reel: [u8], of: Reels.Section, row: u32, nth: u32) -> u32 {
+  let all = rows(reel, of)
+  if row >= all.count { return 0 }
+  let at = u64(all.at) + u64(row) * Reels.row_words[of] + nth
+  return if at < 1 << 30 then word(reel, u32(at)) else 0
+}
+
+positional fn number(reel: [u8], which: Reels.Number, more: u32 in 0..8) -> u32 {
+  return cell(reel, .numbers, 0, u32(which) + more)
+}
+
+positional fn text(reel: [u8], of: u32) -> [u8] {
+  let from = u64(rows(reel, .texts).at) * 4 + (of >> 8)
+  return reel[from..][0..of & 255] else ""
+}
+
+fn low(pair: u32) -> fixed64 { return fixed64(pair & 0xFFFF) / Reels.steps }
+fn high(pair: u32) -> fixed64 { return fixed64(pair >> 16) / Reels.steps }
+
+// The middle of a place of the map.
+fn middle(at: u32, size: u32) -> fixed64x2 {
+  return (low(pair = at) + low(pair = size) / 2, high(pair = at) + high(pair = size) / 2)
+}
+
+fn open_reel(own: &State, reel: [u8]) {
+  if word(reel, 0) != Reels.magic { return }
+  own.whole = number(reel, .length, 0)
+  own.link = number(reel, .link, 0)
+  own.count = min(rows(reel, .functions).count, most_blocks)
+  for n in 0..own.count {
+    own.blocks[n] = Block(
+      at = cell(reel, .functions, n, 0),
+      size = cell(reel, .functions, n, 1),
+      home = min(cell(reel, .functions, n, 2), most_homes - 1),
+    )
+  }
+  for n in 0..min(rows(reel, .modules).count, most_homes) {
+    own.homes[n] = Home(at = cell(reel, .modules, n, 0), size = cell(reel, .modules, n, 1))
+  }
+  for n in 0..length(own.strips) { own.strips[n] = cell(reel, .strips, n / Reels.strip_words, n % Reels.strip_words) }
+  for n in 0..length(own.cells) { own.cells[n] = cell(reel, .cells, n, 0) }
+  for n in 0..most_folders {
+    let at = middle(at = cell(reel, .districts, n, 0), size = cell(reel, .districts, n, 1))
+    own.anchors[n] = Anchor(at = (at, 0.8), is_on = n < rows(reel, .districts).count)
+  }
+  own.part = .before
+}
+
+// ---- What happens
+
+// How high the code of a block stands: with the root of its bytes for each length of ground, up to a limit.
+fn height(bytes: u32, size: u32) -> u32 {
+  if bytes == 0 { return 0 }
+  let ground = max(low(pair = size) * high(pair = size), 0.004)
+  let tall = min(0.068 * sqrt(fixed64(min(bytes, 1 << 24)) / ground), 17)
+  return round(tall * Reels.steps)
+}
+
+fn happen(own: &State, reel: [u8]) {
+  let all = rows(reel, .events)
+  while own.event < all.count bound 65536 {
+    let n = own.event
+    if cell(reel, .events, n, 0) > own.now { return }
+    own.event = n + 1
+    let what = cell(reel, .events, n, 1)
+    let stage = min(what >> 4, Reels.stages - 1)
+    let target = cell(reel, .events, n, 2)
+    let kind = Reels.Event(what & 15) else { continue }
+    match kind {
+      begun, done {
+        let block = &own.blocks[target] else { continue }
+        block.hue = stage
+        block.glow = 255
+        if kind == .begun {
+          sat(block.busy += 1)
+          continue
+        }
+        sat(block.busy -= 1)
+        block.done = block.done | (1u32 << stage)
+        sat(own.counts[stage] += 1)
+        if stage == Reels.code_stage {
+          let more = cell(reel, .events, n, 3)
+          sat(own.bytes += more)
+          sat(block.bytes += more)
+          block.goal = height(bytes = block.bytes, size = block.size)
+        }
+      }
+      opened, closed {
+        let home = &own.homes[target] else { continue }
+        home.hue = stage
+        home.glow = 255
+        if kind == .opened {
+          sat(home.busy += 1)
+          continue
+        }
+        sat(home.busy -= 1)
+        home.done = home.done | (1u32 << stage)
+        // The memory of a module is worked out within its reading, which goes on then.
+        if stage == 1 {
+          sat(own.counts[1] += 1)
+          if home.busy > 0 { home.hue = 0 }
+        }
+      }
+      read { if let home = &own.homes[target] { home.is_read = true } }
+    }
+  }
+}
+
+fn send_arcs(own: &State, reel: [u8]) {
+  let all = rows(reel, .arcs)
+  while own.arc < all.count bound 65536 {
+    let n = own.arc
+    let begun = cell(reel, .arcs, n, 0)
+    if begun > own.now { return }
+    own.arc = n + 1
+    own.arcs[own.next_arc] = Arc(
+      begun = begun,
+      from = cell(reel, .arcs, n, 1),
+      to = cell(reel, .arcs, n, 2),
+      ink = cell(reel, .arcs, n, 3),
+      is_on = true,
+    )
+    own.next_arc = (own.next_arc + 1) % most_arcs
+  }
+}
+
+// What shines fades, and what grows goes on.
+fn fade(own: &State) {
+  for n in 0..own.count {
+    let b = &own.blocks[n]
+    if b.busy == 0 and b.glow > 0 { b.glow = b.glow - (1 + b.glow / 12) }
+    if b.goal > b.high { b.high += min((b.goal - b.high) / 8 + 1, b.goal - b.high) }
+  }
+  for n in 0..most_homes {
+    let h = &own.homes[n]
+    if h.busy == 0 and h.glow > 0 { h.glow = h.glow - (1 + h.glow / 9) }
+  }
+}
+
+// Takes the machine code back, so that it is made once more.
+fn rewind(own: &State, reel: [u8]) {
+  own.now = own.link
+  own.bytes = 0
+  own.counts[Reels.code_stage] = 0
+  for n in 0..own.count {
+    let b = &own.blocks[n]
+    b.done = b.done & ~(1u32 << Reels.code_stage)
+    b.busy = 0
+    b.glow = 0
+    b.bytes = 0
+    b.high = 0
+    b.goal = 0
+  }
+  own.event = 0
+  let all = rows(reel, .events)
+  while own.event < all.count and cell(reel, .events, own.event, 0) < own.link bound 1 << 20 { own.event += 1 }
+  own.arc = 0
+  let ways = rows(reel, .arcs)
+  while own.arc < ways.count and cell(reel, .arcs, own.arc, 0) < own.link bound 1 << 20 { own.arc += 1 }
+  for n in 0..most_arcs { own.arcs[n] = Arc() }
+}
+
+// The tick of the show at which the build is over.
+positional fn end_of(whole: u32) -> u32 in 0..=1 << 20 {
+  return min(intro + (u64(whole) * rate + 999999) / 1000000, 1 << 20)
+}
+
+// The last tick of the second time.
+fn end_of_all(own: &State) -> u32 in 0..=1 << 22 {
+  let span = u64(sat(own.whole - own.link)) * slow
+  return end_of(own.whole) + rest + min((span * rate + 999999) / 1000000, 1 << 20)
+}
+
+fn play(own: &State, reel: [u8]) {
+  own.ticks = min(own.ticks + 1, longest)
+  let over = end_of(own.whole)
+  let again = over + rest
+  let after = own.end_of_all()
+  if own.ticks <= intro {
+    own.part = .before
+  } else if own.ticks <= over {
+    own.part = .build
+    own.now = min(u64(own.ticks - intro) * 1000000 / rate, own.whole)
+  } else if own.ticks <= again {
+    own.part = .done
+    own.now = own.whole
+  } else if own.ticks <= after {
+    if own.part != .again { own.rewind(reel = reel) }
+    own.part = .again
+    own.now = min(own.link + u64(sat(own.ticks - again)) * 1000000 / (rate * slow), own.whole)
+  } else {
+    own.part = .after
+    own.now = own.whole
+  }
+  own.happen(reel = reel)
+  own.send_arcs(reel = reel)
+  own.fade()
+  own.hue = 0
+  // The first three stages go on side by side.
+  for n in 3..Reels.stages { if own.counts[n] > 0 { own.hue = n } }
+}
+
+// ---- The camera
+
+fn ease(from: fixed64, to: fixed64, part: fixed64) -> fixed64 {
+  let t = clamp(part, 0, 1)
+  return from + (to - from) * (t * t * (3 - 2 * t))
+}
+
+// It sways over the map while the build goes on, goes down to the blocks as they rise, and at the end around them all.
+fn look(own: &State) {
+  let begun = fixed64(own.ticks % (90 * rate)) / (90 * rate)
+  let sway = 0.022 * wave(at = begun * 3)
+  let low = if own.part == .again or own.part == .after or own.part == .done then 1
+      else clamp((fixed64(own.now) - fixed64(own.link) + 1500000) / 3000000, 0, 1)
+  let over = own.end_of_all()
+  let round = fixed64(sat(own.ticks - over)) / (16 * rate)
+  own.turn = sway + ease(from = 0, to = 1, part = round)
+  own.tilt = ease(from = 0.15, to = 0.108, part = low) - ease(from = 0, to = 0.018, part = round * 5)
+  own.far = ease(from = 216, to = 226, part = low) + ease(from = 0, to = 54, part = round * 5)
+  if own.part == .build or own.part == .again { own.march += 0.12 }
+}
+
+// A wave between -1 and 1 that comes back once for each whole number, without a table: two arcs of a parabola.
+fn wave(at: fixed64) -> fixed64 {
+  let t = (at - fixed64(floor(at))) * 2
+  return if t < 1 then 4 * t * (1 - t) else -4 * (t - 1) * (2 - t)
+}
+
+// ---- Words
+
+fn letter(own: &State, at: Letter) {
+  if own.letter_count >= most_letters { return }
+  own.letters[own.letter_count] = at
+  own.letter_count += 1
+}
+
+// Says [text] from [x] on. A dot has [size] of those of the picture, and a letter is five wide with one between.
+fn say(own: &State, x: i32 in -4096..=4096, y: i32 in -4096..=4096, size: u32 in 1..=16, ink: Ink, text: [u8]) {
+  own.say_at(x = x, y = y, size = size, ink = ink, anchor = no_anchor, text = text)
+}
+
+fn say_at(
+  own: &State,
+  x: i32 in -4096..=4096,
+  y: i32 in -4096..=4096,
+  size: u32 in 1..=16,
+  ink: Ink,
+  anchor: u32,
+  text: [u8],
+) {
+  for n in 0..u32(min(length(text), 80)) {
+    let code = text[n]
+    if code == ' ' { continue }
+    own.letter(Letter(x = x + i32(n * 6 * size), y = y, code = code, size = size, ink = ink, anchor = anchor))
+  }
+}
+
+fn width(text: [u8], size: u32 in 1..=16) -> i32 in 0..=8192 {
+  return i32(u32(min(length(text), 80)) * 6 * size) - i32(size) else 0
+}
+
+// Says [text] so that it ends in front of [x].
+fn say_to(own: &State, x: i32 in 0..=1920, y: i32 in -4096..=4096, size: u32 in 1..=16, ink: Ink, text: [u8]) {
+  own.say(x = clamp(x - width(text = text, size = size), -4096, 4096), y = y, size = size, ink = ink, text = text)
+}
+
+fn bar(own: &State, x: i32, y: i32, w: i32, h: i32, ink: Ink) {
+  own.bar_at(Bar(x = x, y = y, w = w, h = h, ink = ink))
+}
+
+fn bar_at(own: &State, one: Bar) {
+  if own.bar_count >= most_bars { return }
+  own.bars[own.bar_count] = one
+  own.bar_count += 1
+}
+
+// Writes [number] with a comma between each three digits to the end of [to], and returns it.
+fn grouped(number: u32, to: &[u8; 16]) -> [u8] {
+  var left = number
+  var at: u32 in 0..=16 = 16
+  for n in 0..10 {
+    if n > 0 and left == 0 { break }
+    if n > 0 and n % 3 == 0 and at > 0 {
+      at -= 1
+      to[at] = ','
+    }
+    if at > 0 {
+      at -= 1
+      to[at] = u8('0' + left % 10)
+    }
+    left /= 10
+  }
+  return to[at..]
+}
+
+example {
+  let to = stack([u8; 16])
+  grouped(number = 0, to = &to) == "0"
+  grouped(number = 999, to = &to) == "999"
+  grouped(number = 1000, to = &to) == "1,000"
+  grouped(number = 12064968, to = &to) == "12,064,968"
+  grouped(number = greatest(u32), to = &to) == "4,294,967,295"
+}
+
+// Writes [tenths] of a second.
+fn seconds(tenths: u32, to: &[u8; 16]) -> [u8] {
+  let front = grouped(number = tenths / 10, to = &stack([u8; 16]))
+  let n = min(length(front), 12)
+  for i in 0..n { to[i] = front[i] }
+  to[n] = '.'
+  to[n + 1] = u8('0' + tenths % 10)
+  to[n + 2] = ' '
+  to[n + 3] = 'S'
+  return to[0..n + 4]
+}
+
+example {
+  seconds(tenths = 463, to = &stack([u8; 16])) == "46.3 S"
+  seconds(tenths = 5, to = &stack([u8; 16])) == "0.5 S"
+}
+
+const right: i32 = 1880
+const column: i32 = 1408
+const wide: i32 = right - column
+const names: [[u8]; Reels.stages] = [
+  "READ",
+  "MODULE MEMORY",
+  "PROVED",
+  "CHECKED",
+  "STEPS MADE",
+  "OPTIMIZED",
+  "MACHINE CODE",
+]
+
+fn stage_ink(n: u32) -> Ink { return Ink(u8(min(n, 7))) }
+
+fn write(own: &State, reel: [u8]) {
+  own.letter_count = 0
+  own.bar_count = 0
+  let number_room = stack([u8; 16])
+  own.say(x = 40, y = 32, size = 9, ink = .bright, text = "puckc builds puckc")
+  if own.part == .empty {
+    own.say(x = 42, y = 104, size = 4, ink = .dim, text = "give it a reel: --data reel=<file>")
+    return
+  }
+  own.write_caption(reel = reel)
+  own.say_to(
+    x = right,
+    y = 28,
+    size = 14,
+    ink = .bright,
+    text = seconds(tenths = (own.now + 50000) / 100000, to = &number_room),
+  )
+  if own.part == .after { own.write_shares(reel = reel) } else { own.write_stages(reel = reel) }
+  own.write_threads(reel = reel)
+  for n in 0..most_folders {
+    if not own.anchors[n].is_on { continue }
+    let size = cell(reel, .districts, n, 1)
+    let across = min(low(pair = size), high(pair = size))
+    if across < 8.5 { continue }
+    let name = text(reel, cell(reel, .districts, n, 2))
+    let dot: u32 in 1..=16 = if across > 26 then 4 else 3
+    if dot == 3 and own.part == .after { continue }
+    // The names of small ones would run into each other in a row, so those at the edge are nearer to the front.
+    if dot == 3 {
+      let place = cell(reel, .districts, n, 0)
+      let from = middle(at = place, size = size)
+      let off = high(pair = size) * (if from.x > Reels.wide * 0.88 then -0.27 else 0.27)
+      own.anchors[n].at = (from.x, from.y + off, 0.8)
+    }
+    own.say_at(
+      x = -width(text = name, size = dot) / 2,
+      y = -3 * i32(dot),
+      size = dot,
+      ink = .bright,
+      anchor = n,
+      text = name,
+    )
+  }
+}
+
+fn write_caption(own: &State, reel: [u8]) {
+  var said: [u8] = ""
+  if own.part == .before {
+    said = "a real build on 4 threads, at the speed it happened"
+  } else if own.part == .again {
+    said = "the machine code once more, 4 times slower"
+  } else if own.part == .done or own.part == .after {
+    said = "byte for byte the compiler that built it"
+  } else {
+    for n in 0..min(rows(reel, .captions).count, 64) {
+      if cell(reel, .captions, n, 0) > own.now { break }
+      said = text(reel, cell(reel, .captions, n, 1))
+    }
+  }
+  own.say(
+    x = 42,
+    y = 104,
+    size = 4,
+    ink = if own.part == .done or own.part == .after then .bright else .dim,
+    text = said,
+  )
+}
+
+fn write_stages(own: &State, reel: [u8]) {
+  let room = stack([u8; 16])
+  let is_small = own.part != .again
+  if is_small {
+    for n in 0..Reels.stages {
+      let y = 166 + i32(n) * 57
+      let done = own.counts[n]
+      let ink: Ink = if done > 0 then .bright else .faint
+      own.say(x = column, y = y, size = 4, ink = ink, text = names[n])
+      own.say_to(x = right, y = y, size = 4, ink = ink, text = grouped(number = done, to = &room))
+      let all = max(number(reel, .totals, n), 1)
+      own.bar(x = column, y = y + 32, w = wide, h = 8, ink = .trough)
+      let long = i32(u64(min(done, all)) * u32(wide) / all) else 0
+      if done > 0 { own.bar(x = column, y = y + 32, w = long, h = 8, ink = stage_ink(n = n)) }
+    }
+  }
+  let y = if is_small then 580 else 172
+  let is_whole = own.now >= own.whole
+  let bytes = if is_whole then number(reel, .bytes, 0) else own.bytes
+  own.say(
+    x = column,
+    y = y,
+    size = 4,
+    ink = if bytes > 0 then .bright else .faint,
+    text = if is_whole then "FILE" else "CODE",
+  )
+  let ink: Ink = if bytes > 0 then .code else .faint
+  own.say_to(x = right, y = y - 3, size = 5, ink = ink, text = grouped(number = bytes, to = &room))
+}
+
+fn write_shares(own: &State, reel: [u8]) {
+  let room = stack([u8; 16])
+  let all = rows(reel, .shares).count
+  var most: u32 = 1
+  for n in 0..min(all, 9) { most = max(most, cell(reel, .shares, n, 0)) }
+  let sum = min((u64(own.whole) * Reels.threads + 50000) / 100000, 1 << 24)
+  own.say(x = column, y = 166, size = 4, ink = .bright, text = "THREAD TIME")
+  own.say_to(x = right, y = 166, size = 4, ink = .bright, text = seconds(tenths = sum, to = &room))
+  for n in 0..min(all, 9) {
+    let y = 226 + i32(n) * 64
+    let time = cell(reel, .shares, n, 0)
+    let name: [u8] = if n < Reels.stages then names[n] else if n == Reels.stages then "OTHER WORK" else "NOTHING TO DO"
+    let ink: Ink = if n < Reels.stages then stage_ink(n = n) else if n == Reels.stages then .phase else .faint
+    own.say(x = column, y = y, size = 4, ink = .bright, text = name)
+    own.say_to(x = right, y = y, size = 4, ink = .bright, text = seconds(tenths = time, to = &room))
+    own.bar(x = column, y = y + 32, w = i32(u64(time) * u32(wide) / most) else 0, h = 12, ink = ink)
+  }
+}
+
+const lane_top: i32 = 836
+const lane_step: i32 = 50
+const digits: [u8] = "1234"
+
+fn write_threads(own: &State, reel: [u8]) {
+  let plays = own.part == .build or own.part == .again
+  let turn = min(own.now, sat(own.whole - 1)) / Reels.held
+  for t in 0..Reels.threads {
+    let y = lane_top + i32(t) * lane_step
+    let row = turn * Reels.threads + t
+    let what = cell(reel, .holds, row, 0)
+    let hold = (if plays then Reels.Hold(what & 15) else .nothing) else .nothing
+    let stage = what >> 4
+    let is_on = hold != .nothing and hold != .waits
+    own.bar(x = 40, y = y, w = 38, h = 38, ink = if is_on then .bright else .faint)
+    own.say(x = 47, y = y + 4, size = 5, ink = .night, text = digits[t..][0..1])
+    let anchor = most_folders + t
+    own.anchors[anchor].is_on = false
+    if own.part == .before { continue }
+    if not plays {
+      let room = stack([u8; 16])
+      let busy = (number(reel, .lanes, t) + 5) / 10
+      own.say(x = 120, y = y + 7, size = 4, ink = .bright, text = "BUSY")
+      own.say(x = 240, y = y + 7, size = 4, ink = .bright, text = grouped(number = busy, to = &room))
+      own.say(x = 312, y = y + 7, size = 4, ink = .bright, text = "%")
+      continue
+    }
+    match hold {
+      nothing { own.say(x = 120, y = y + 7, size = 4, ink = .faint, text = "nothing to do") }
+      waits { own.say(x = 120, y = y + 7, size = 4, ink = .faint, text = "waits") }
+      phase, function, module {
+        let ink = if hold != .phase then stage_ink(n = stage)
+            else if stage > 0 then stage_ink(n = stage - 1)
+            else .phase
+        own.bar(x = 94, y = y + 5, w = 12, h = 28, ink = ink)
+        let name = text(reel, cell(reel, .holds, row, 1))
+        let short = if length(name) > 21 then behind_dot(text = name) else name
+        own.say(x = 120, y = y + 7, size = 4, ink = .bright, text = short)
+        if hold != .phase { own.pin(t = t, hold = hold, target = cell(reel, .holds, row, 2)) }
+      }
+    }
+  }
+  for n in 0..=min(own.whole / 5000000, 24) {
+    let room = stack([u8; 16])
+    let x = i32(u64(n) * 5000000 * 1240 / max(own.whole, 1)) else 0
+    let said = if n == 0 then "0 S" else grouped(number = n * 5, to = &room)
+    let at = clamp(640 + x - (if n == 0 then 0 else width(text = said, size = 4) / 2), 0, 1920)
+    own.say(x = at, y = 1042, size = 4, ink = .faint, text = said)
+  }
+}
+
+// What stands behind the last dot of a name.
+fn behind_dot(text: [u8]) -> [u8] {
+  var own = text
+  for n in 0..length(text) { if text[n] == '.' { own = text[n + 1..] } }
+  return own[0..21] else own
+}
+
+example { behind_dot(text = "gamepadreports.take_message") == "take_message" }
+
+// Puts the pin of the thread [t] on the block or the module that it is on.
+fn pin(own: &State, t: u32 in 0..Reels.threads, hold: Reels.Hold, target: u32) {
+  let anchor = most_folders + t
+  var at: fixed64x2 = (0, 0)
+  var tall: fixed64 = 0.6
+  if hold == .function {
+    let b = own.blocks[target] else { return }
+    at = middle(at = b.at, size = b.size)
+    tall = 1.4 + fixed64(b.high) / Reels.steps
+  } else {
+    let h = own.homes[target] else { return }
+    at = middle(at = h.at, size = h.size)
+  }
+  if at == 0 { return }
+  own.pins[t] = (at, tall)
+  own.anchors[anchor] = Anchor(at = (at, tall + 9 + 5 * i32(t)), is_on = true)
+  own.bar_at(Bar(x = -19, y = -19, w = 38, h = 38, ink = .bright, anchor = anchor))
+  own.say_at(x = -12, y = -15, size = 5, ink = .night, anchor = anchor, text = digits[t..][0..1])
+}
+
+tick {
+  if part == .empty or pad.is_pressed(.south) {
+    state = State()
+    state.open_reel(reel = reel)
+  }
+  if part != .empty { state.play(reel = reel) }
+  state.look()
+  state.write(reel = reel)
+}
+
+world selfmade {
+  rate 60
+  seat gamepad
+  data reel
+  Selfmade(reel = reel, pad = gamepad)
+  Kiln(play = Selfmade)
+  budget { cpu 16 MiB, gpu 64 MiB }
+}
