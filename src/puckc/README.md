@@ -92,6 +92,7 @@ templates the check includes generated `hear_` calls, resolves qualified names o
 A module or function can be `unreached and untested`, reached by test blocks (`tests only`),
 or reached by a program under `tests` (`trials only`) without being reached by the product.
 A function, type or constant exported but named only locally is marked `only within module`.
+Types exposed through public signatures and fields count as uses by their callers (T029).
 The checkout report lists standard library findings separately. Trial programs count as programs.
 The command ends with 1 for other non-library findings or if the search cannot finish.
 

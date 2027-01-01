@@ -1483,6 +1483,13 @@ positional fn try_uses(r: &Run) {
     ]),
   )
   says(&r, "the shader and tick bodies share one name", words, true, "0 unreached")
+  let visible: [u8] = """
+  export struct Unit { n: u32 }
+  export struct Along { part: Unit }
+  export fn read(own: Along) -> u32 { return own.part.n }
+  """
+  write(&r, file, r.program.room.joined([entry, "\n", visible]))
+  says(&r, "a caller needs to name the types an exported function shows", words, true, "0 unreached")
   write(&r, file, r.program.room.joined([entry, "\n", unused]))
   let one = said_of(&r, words)
   hold(

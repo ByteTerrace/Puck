@@ -34,6 +34,7 @@ struct Item {
   kind: Grammar.SyntaxKind
   exported: bool
   family: u32? = none
+  body: u32 = nowhere
   reached: bool = false
   tested: bool = false
   tried: bool = false
@@ -52,6 +53,7 @@ struct Walk {
   pages: &[Index]
   items: Lists.List(Item)
   edges: Lists.List(Graphs.Edge)
+  shown: Lists.List(Graphs.Edge)
   live: &[bool]
   tests: &[bool]
   trials: &[bool]
@@ -188,6 +190,22 @@ positional fn trace(w: &Walk, b: &NameBook.Book, m: &Shell.Shell) -> bool {
     }
   }
   m.lap("following uses")
+  // Callers have to be able to name every type shown by a public signature, including
+  // through a field of another public type (Exporting.shown, T029).
+  let public = stack(Graphs.Graph)
+  let outside: &[bool] = t.room.zeros(w.items.count)
+  for k in 0..w.items.count {
+    let item = w.items.get(k) else { return false }
+    outside[k] = item.outside else { return false }
+  }
+  if not public.build(edges = w.shown.used(), count = w.items.count, from = &t.room.from)
+      or not public.mark_reachable(marks = outside, from = &t.room.from) {
+    return false
+  }
+  for k in 0..w.items.count {
+    let item = &w.items.used()[k] else { return false }
+    item.outside = outside[k] else { return false }
+  }
   return true
 }
 
@@ -210,6 +228,12 @@ positional fn index_page(w: &Walk, t: &Symbols.Table, k: u32) {
         &w.items,
         Item(page = k, start = tree.start(node), name = name, kind = kind, exported = tree.is_exported(node)),
       )
+      if kind == .Function and tree.is_exported(node) {
+        let body = tree.child(node, .Block)
+        if body != nowhere {
+          if let item = &w.items.used()[at] { item.body = tree.start(body) }
+        }
+      }
       node = Symbols.next_item(&tree, page.node, node)
       if kind == .Import or kind == .Example or kind == .Takes or name == "" { continue }
       let key = index.names.intern(name, &t.room.from) else { t.room.mark_short() return }
@@ -293,7 +317,16 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
       if item.kind == .Constant and item.name == "holds" { root(&w, from) }
     }
     if line.home == "" {
-      if let to = target(&w, k, line.name) { edge(&w, &t, from, to) }
+      if let to = target(&w, k, line.name) {
+        edge(&w, &t, from, to)
+        let item = w.items.get(from) else { break }
+        let named = w.items.get(to) else { break }
+        if item.exported
+            and line.start < item.body
+            and (named.kind == .Struct or named.kind == .Enum or named.kind == .Id) {
+          t.room.push(&w.shown, Graphs.Edge(from = item.family else from, to = to))
+        }
+      }
     } else {
       for there in NameBook.pages_named(&e, program, line.home) {
         if let to = target(&w, there, line.name) { edge(&w, &t, from, to) }
@@ -424,14 +457,23 @@ positional fn templates(w: &Walk, e: &NameBook.Edition, m: &Shell.Shell, program
       if program != u32(Systems.Program.tools)
           and name == "Name"
           and (tokens.kinds[k + 1] else .End) == .CloseBrace
-          and (tokens.kinds[k + 2] else .End) == .Dot {
+          and ((tokens.kinds[k + 2] else .End) == .Dot
+              or ((tokens.kinds[k + 2] else .End) == .Name and (tokens.kinds[k + 3] else .End) == .Dot)) {
         let interfaces = t.programs.get(program) else { return false }
         for at in interfaces.files {
           let one = t.sources.get(at) else { return false }
           if one.standard { continue }
           for p in one.pages.at..one.pages.end() {
             if target(&w, p, "view") == none { continue }
-            if let found = target(&w, p, tokens.text(k + 3)) { root(&w, found) }
+            if (tokens.kinds[k + 2] else .End) == .Dot {
+              if let found = target(&w, p, tokens.text(k + 3)) { root(&w, found) }
+            } else {
+              let module = t.pages.get(p) else { return false }
+              let full = m.room.joined([module.name, tokens.text(k + 2)])
+              for home in NameBook.pages_named(&e, program, full) {
+                if let found = target(&w, home, tokens.text(k + 4)) { root(&w, found) }
+              }
+            }
           }
         }
       }
@@ -481,14 +523,13 @@ positional fn report(w: &Walk, t: &Symbols.Table, m: &Shell.Shell) -> u32 {
               or item.kind == .Id)
       if not module and not exported and item.kind != .Function { continue }
       checked += 1
-      if (item.reached or (item.tried and (w.trial_files[page.source] else false))) and (not exported or item.outside) {
-        continue
-      }
-      let why: [u8] = if item.reached then "only within module"
+      let used = item.reached or (item.tried and (w.trial_files[page.source] else false))
+      if used and (not exported or item.outside) { continue }
+      let why: [u8] = if used then "only within module"
           else if item.tried then "trials only"
           else if item.tested then "tests only"
           else "unreached and untested"
-      if std { library += 1 } else if not item.tried { faults += 1 }
+      if std { library += 1 } else if used or not item.tried { faults += 1 }
       m.room.push_all(
         &out,
         m.room.joined([
