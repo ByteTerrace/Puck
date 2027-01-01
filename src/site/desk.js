@@ -100,8 +100,8 @@ export function settings(at) {
   const map = option('map', 'Show minimap', 'Show a code overview when the editor has room.');
   make(menu, 'h3', 'Preview');
   const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
-  make(menu, 'h3', 'Files');
-  const native = option('native', 'Use browser context menu', 'Shift + right-click always opens the browser menu. Use ⋯ for file actions.');
+  make(menu, 'h3', 'Right-click');
+  const native = option('native', 'Use browser context menu', 'Applies to code and files. Shift + right-click always opens the browser menu.');
   const foot = make(menu, 'div');
   const status = make(foot, 'small', 'Saved in this browser');
   status.setAttribute('role', 'status');

@@ -354,6 +354,7 @@ The page calls `editor.tell(name, …)`:
 | `go` with file, line and column from 1 | goes to the place of a message |
 | `settings` with the stored text | gives the settings back |
 | `picker` with `commands` or `files` | opens the command palette or the file list |
+| `symbol` with `definition`, `references` or `rename` and a cell | acts at the text cell returned by `cell_at`, or at the caret for an empty string |
 | `focus` | moves the focus into the text |
 
 **Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of

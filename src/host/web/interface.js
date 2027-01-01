@@ -133,9 +133,14 @@ const ends_of = field => {
   const ends = [field.selectionStart ?? 0, field.selectionEnd ?? 0];
   return field.selectionDirection === 'backward' ? ends.reverse() : ends;
 };
-const at_of = field => ends_of(field).join(' ');
 // What the program knows of the selection in each field.
 const told_at = new WeakMap();
+function set_selection(field, anchor, caret) {
+  const [from, to] = ends_of(field);
+  if (from !== anchor || to !== caret) {
+    field.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
+  }
+}
 
 // Returns the parts under [root] that match a selector.
 const own = (root, selector) => [...root.querySelectorAll(selector)].filter(one => kin.has(one));
@@ -256,10 +261,8 @@ function walk(root, top, steps) {
       case 10: {
         const anchor = number(), caret = number();
         if (here === composing) break;
-        if (at_of(here) !== `${anchor} ${caret}`) {
-          here.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
-        }
-        told_at.set(here, at_of(here));
+        set_selection(here, anchor, caret);
+        told_at.set(here, ends_of(here));
         break;
       }
       case 9: console.error(`the interface: ${wrongs[number()]}`); break;
@@ -452,7 +455,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
       const { read } = new TextEncoder().encodeInto(value, new Uint8Array(Math.min(most(), value.length * 3)));
       if (read < value.length) write(element, value = value.slice(0, read));
     }
-    if (tells(element, 'select')) told_at.set(element, at_of(element));
+    if (tells(element, 'select')) told_at.set(element, ends_of(element));
     return ask(act, way, value, undefined, /^(INPUT|TEXTAREA)$/.test(element.tagName) ? ends_of(element) : undefined);
   }
 
@@ -467,9 +470,15 @@ export async function open(module, root = document.body, blank = {}, how = null,
   // the last one told.
   function hear_selection(is_new = false) {
     const field = focused(root);
-    if (!tells(field, 'select') || field === composing || (!is_new && at_of(field) === told_at.get(field))) return;
-    told_at.set(field, at_of(field));
-    tell_part(field, 'select', '', ends_of(field));
+    if (!tells(field, 'select') || field === composing) return;
+    const known = told_at.get(field);
+    // When a patch closes a dialog, returning focus can reset a textarea to zero.
+    // Keep any selection the patch just set, including a jump to a different line.
+    if (is_new && is_busy && known && field.tagName === 'TEXTAREA') set_selection(field, ...known);
+    const ends = ends_of(field);
+    if (!is_new && known && ends[0] === known[0] && ends[1] === known[1]) return;
+    told_at.set(field, ends);
+    tell_part(field, 'select', '', ends);
   }
   // The size of a character in the font of [element]. A browser rounds the height of each line and the width of each
   // letter by rules of its own, which add up in a long text, so many real ones are measured.
@@ -719,5 +728,5 @@ export async function open(module, root = document.body, blank = {}, how = null,
     is_asleep = is;
     if (!is) for (const one of missed.splice(0)) answer(...one);
   };
-  return { given, tell, sleep, files, ask, way_to, run, memory, state, get root() { return top; } };
+  return { given, tell, sleep, files, ask, way_to, cell_at, run, memory, state, get root() { return top; } };
 }

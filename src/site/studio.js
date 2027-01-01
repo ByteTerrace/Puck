@@ -299,6 +299,33 @@ function menus(at, browserMenu, save_as, manageWorlds) {
     event.preventDefault();
     fileMenu(row.title, row, row, event.clientX || event.clientY ? event : undefined);
   });
+
+  // The browser may leave the caret at either end of a selection. Capture the same cell as
+  // Ctrl+click before the menu takes focus, and let the editor map it through any folds.
+  editor.shadowRoot.addEventListener('contextmenu', event => {
+    const field = event.target;
+    if (event.defaultPrevented || event.shiftKey || browserMenu.checked || !field.matches('textarea.area')) return;
+    const point = event.button === 2 && (event.clientX || event.clientY) ? event : undefined;
+    const cell = point ? editor.program.cell_at(field, point) : '';
+    if (!open(field, 'Symbol actions', 'symbol', point)) return;
+    event.preventDefault();
+    const action = (label, shortcut, name) => {
+      const button = item(label, () => {
+        if (!field.isConnected) return;
+        field.focus({ preventScroll: true });
+        editor.tell('symbol', name, cell);
+      });
+      make(button, 'kbd', shortcut);
+    };
+    action('Go to definition', 'F12', 'definition');
+    action('Find all references', 'Shift+F12', 'references');
+    make(menu, 'hr');
+    action('Rename symbol…', 'F2', 'rename');
+    make(menu, 'hr');
+    make(item('Command palette…', () => command.click()), 'kbd', 'F1');
+    show(point);
+  });
+  return fileMenu;
 }
 
 // A portable store is rooted at the launcher. Keep the install records and their relative

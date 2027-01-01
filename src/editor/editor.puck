@@ -899,6 +899,53 @@ example {
   model.has_map
 }
 
+/// Runs a symbol command where the user opened a menu. With a keyboard menu the [cell] is empty and the caret decides.
+/// A pointer can be inside a selection, far from either of its ends.
+export fn hear_symbol(model: &Model, command: [u8], cell: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let one = &shown(&model)[0] else { return }
+  model.aids.close_cards()
+  var at = one.text.selection.caret
+  if cell != "" {
+    let place = place_at(&model, cell) else {
+      model.aids.say("There is no name here")
+      return
+    }
+    at = place
+  }
+  if command == "rename" {
+    if one.is_fixed { model.aids.say("This file can only be read") return }
+    ask_place(&model, .prepare, at)
+  } else if command == "definition" {
+    ask_place(&model, .definition, at)
+  } else if command == "references" {
+    ask_place(&model, .references, at)
+  } else {
+    return
+  }
+  go_on(&model, &do)
+}
+
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "module A\nfn turn() { }\n", fixed = false, do = &do)
+  goes_on(&model)
+  does(&model, .selected, "7 7")
+  hear_up(model = &model, do = &do)
+  goes_on(&model)
+  hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
+  goes_on(&model)
+  hear_symbol(model = &model, command = "rename", cell = "4 1 1 1", do = &do)
+  goes_on(&model)
+  is_said(model, .server, "textDocument/prepareRename") and is_said(model, .server, "\"line\":1,\"character\":4")
+  hear_symbol(model = &model, command = "rename", cell = "", do = &do)
+  goes_on(&model)
+  is_said(model, .server, "\"line\":0,\"character\":7")
+  hear_symbol(model = &model, command = "rename", cell = "80 0 1 1", do = &do)
+  not is_said(model, .server, "textDocument/prepareRename")
+}
+
 // ---- Events
 
 positional fn shown(model: &Model) -> &[EditorDesks.Document] {
