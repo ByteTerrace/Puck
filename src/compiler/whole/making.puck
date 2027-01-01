@@ -44,6 +44,7 @@ import Pens
 import Pir
 import PirText
 import Polishing
+import Rewriting
 import Printing
 import Purposes
 import Reserves
@@ -105,6 +106,7 @@ export struct Order {
 export struct Coded { path: [u8] = "" text: [u8] = "" }
 
 export struct Making {
+  placement: Rewriting.Placement? = none
   program: Sourcing.Program
   /// Qualified names to compare under [Order.all_functions]. An empty set selects all plain functions.
   selected: Interners.Interner
@@ -722,7 +724,13 @@ export positional fn polish_call(h: &Making, names: [[u8]], crew: Crews.Crew, li
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew, literals = literals)
+  let how = Polishing.Order(
+    roots = roots.used(),
+    writes_over = true,
+    crew = crew,
+    literals = literals,
+    placement = h.placement,
+  )
   if not passed(&h, how) { return false }
   return verified(&h, &told)
 }

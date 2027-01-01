@@ -56,6 +56,7 @@ export struct Order {
   again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
   /// Integer constants supplied by the only caller of an isolated workload.
   literals: [Pir.Ends] = []
+  placement: Rewriting.Placement? = none
 }
 
 /// What came of it.
@@ -899,6 +900,9 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   let order = d.order
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
   w.order.known = order.known
+  if let choice = order.placement {
+    if choice.caller == f.name { w.order.placement = choice }
+  }
   Rewriting.walk(&w, d.m, f, body)
   if w.p.room.short { return .short }
   if w.fails { return if w.is_deep then .deep else .failed }

@@ -55,8 +55,12 @@ const most_nodes: u32 = 60000
 // the later ones, which only costs their time.
 const most_shared: u32 = 32
 
+/// A single alternative held against the same caller with the other choice.
+export struct Placement { caller: u32 callee: u32 inside: bool }
+
 /// What a walk may do.
 export struct Order {
+  placement: Placement? = none
   calls: bool = true           /// Whether calls go in.
   most: u32 = 0                /// A function of at most so many steps goes in everywhere.
   leaf: u32 = 0                /// The same for one without loops and calls,
@@ -2495,6 +2499,14 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   // Its regions would stand inside those that are open here. One that would pass the depth of the walk stays a call,
   // and the rest of the function keeps its passes.
   if sat(w.open + one.nests) > Pir.most_region_calls { return false }
+  if let choice = w.order.placement {
+    if step.symbol == choice.callee {
+      return choice.inside
+          and one.buffers == 0
+          and w.p.nodes.count <= most_nodes
+          and sat(w.size + one.size) <= w.order.whole
+    }
+  }
   if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
   // On a side that seldom runs a function with calls of its own stays one, also where this is the only call of it:
   // written in, its registers and its length are the caller's on every way, to spare a call that is seldom made.

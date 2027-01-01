@@ -15,6 +15,7 @@ raw module Pricing
 import Arenas
 import Assembling
 import Binaries
+import CallPrices
 import CommandLine
 import Commands
 import Cores
@@ -30,6 +31,7 @@ import Modules
 import Narrowing
 import Pir
 import Regions
+import Rewriting
 import Shell
 import Sourcing
 import Supplies
@@ -192,6 +194,106 @@ export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core:
   }
   c.close()
   return made
+}
+
+// Code growth buys at least a cycle and more than fifteen percent of the shorter time.
+const margin: u64 = 15
+
+positional fn worth(inside: u64, apart: u64) -> bool {
+  let cycle = u64(Cores.low.picoseconds) / max(Cores.low.cycles, 1)
+  return u128(apart) > u128(inside) + max(u128(inside) * margin / 100, u128(cycle))
+}
+
+example {
+  not worth(10000, 11500)
+  worth(10000, 11501)
+  not worth(0, 100)
+  not worth(greatest(u64), greatest(u64))
+}
+
+positional fn calls(steps: &Pir.Module, caller: u32, callee: u32) -> bool {
+  let f = Pir.function(of = &steps, symbol = caller) else { return false }
+  let body = f.steps.view(steps.steps.used()) else { return false }
+  return any(for step in body { step.op == .call and step.symbol == callee })
+}
+
+positional fn tried(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  plain: [u8],
+  name: [u8],
+  choice: Rewriting.Placement,
+) -> CallPrices.Answer {
+  let kept = stack(Lists.List([u8]))
+  m.room.push(&kept, name)
+  m.room.push(&kept, Making.runner)
+  let order = order_of(&m, plain)
+  h.placement = choice
+  if not Making.polish(&h, kept.used(), order.crew) { return .missing }
+  if calls(&h.steps, choice.caller, choice.callee) == choice.inside { return .missing }
+  let image = stack(Binaries.Image)
+  if not Making.append(&h, "module begins\n", kept.used()) or not Making.program(&h, order, &image) { return .missing }
+  let symbol = Pir.find(of = &h.linked, name = name) else { return .missing }
+  let c = stack(Costs.Cost)
+  if not c.open(linked = &h.press.linked, m = &h.linked, core = Cores.low, by = &m.system) { return .no_room }
+  let answer = CallPrices.trial(&c, symbol)
+  c.close()
+  return answer
+}
+
+/// Compares both ways from the same unmodified steps, on the same target. A forced choice still has to pass the checks
+/// of the walk. Never claim a saving for a call which disappeared both ways.
+export positional fn decide(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  plain: [u8],
+  bare: [u8],
+  other: [u8],
+  force: bool?,
+) -> bool {
+  let caller = Pir.find(of = &h.steps, name = plain) else Pir.find(of = &h.steps, name = bare) else Pir.nowhere
+  let callee = Pir.find(of = &h.steps, name = other) else Pir.nowhere
+  if not calls(&h.steps, caller, callee) {
+    Shell.say(m.room.joined(["no direct call from ", plain, " to ", other, "\n"]))
+    return false
+  }
+  let name = m.room.copy(Pir.text(of = &h.steps, symbol = caller))
+  let ps = stack([u64; 2])
+  var guessed = false
+  for k in 0..2 {
+    let _ = Making.begin_way(&h, false)
+    let answer = tried(&m, &h, plain, name, Rewriting.Placement(caller = caller, callee = callee, inside = k == 0))
+    Making.end_way(&h)
+    match answer {
+      price(value) { ps[k] = value }
+      guess(value) { ps[k] = value guessed = true }
+      else {
+        Shell.say("cannot make and price both placements of this call\n")
+        Shell.say(h.program.messages.used())
+        return false
+      }
+    }
+  }
+  let win = worth(ps[0], ps[1])
+  let inside = force else win
+  h.placement = Rewriting.Placement(caller = caller, callee = callee, inside = inside)
+  Shell.say(m.room.joined([
+    "Zen 2 trial of ",
+    other,
+    " in ",
+    plain,
+    ": inside ",
+    m.room.decimal(ps[0]),
+    " ps, apart ",
+    m.room.decimal(ps[1]),
+    " ps",
+    if guessed then " (guess)" else "",
+    ", chose ",
+    if win then "inside" else "apart",
+    if force == none then "" else if inside then ", forced inside" else ", forced apart",
+    "\n"
+  ]))
+  return true
 }
 
 // So many picoseconds as nanoseconds with two digits behind the point.

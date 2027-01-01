@@ -439,6 +439,24 @@ export const opt_self: CommandLines.Option = CommandLines.Option(
   says = "Profile this compiler, built from the checkout. Its own arguments follow --.",
 )
 export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
+export const opt_decide: CommandLines.Option = CommandLines.Option(
+  name = "--decide",
+  value = "<callee>",
+  kind = .text,
+  says = "Price a direct call inside and apart on Zen 2, then show the cheaper placement beyond the margin.",
+)
+export const opt_inside: CommandLines.Option = CommandLines.Option(
+  name = "--inside",
+  value = "<callee>",
+  kind = .text,
+  says = "Show the priced alternative with the direct call inside.",
+)
+export const opt_apart: CommandLines.Option = CommandLines.Option(
+  name = "--apart",
+  value = "<callee>",
+  kind = .text,
+  says = "Show the priced alternative with the direct call apart.",
+)
 export const opt_steps: CommandLines.Option = CommandLines.Option(
   name = "--steps",
   says = "Show the steps of the function behind the passes, as the text of PIR.",
@@ -1175,8 +1193,14 @@ export positional fn with_command(
       summary = "Show a declaration, its uses, similar functions or its machine code.",
       details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
       least = 1,
-      options = [opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code],
+      options = [
+        opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code, opt_decide,
+        opt_inside, opt_apart
+      ],
       rules = [
+        wants(opt_decide, opt_code),
+        wants(opt_inside, opt_code),
+        wants(opt_apart, opt_code),
         wants(opt_isa, opt_code),
         wants(arm64_code, opt_code),
         wants(opt_ran, opt_code),
@@ -1416,6 +1440,12 @@ positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> Command
 
 // What `ask` refuses of the options that say what to show.
 positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Problem {
+  for side in stack([opt_decide, opt_inside, opt_apart]) {
+    if not CommandLines.given(&parsed, side) { continue }
+    for other in stack([opt_decide, opt_inside, opt_apart, opt_steps, opt_ran, arm64_code]) {
+      if other.name != side.name and CommandLines.given(&parsed, other) { return conflict(side, other) }
+    }
+  }
   if CommandLines.given(&parsed, opt_alike) {
     for o in stack([opt_source, opt_code, opt_steps]) {
       if CommandLines.given(&parsed, o) { return conflict(opt_alike, o) }
