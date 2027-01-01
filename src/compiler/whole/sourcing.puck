@@ -860,6 +860,10 @@ positional fn bindings(p: &Program, names: &Names, c: &Composition, selected: bo
     if not selected { continue }
     let shown = &p.shown.used()[at] else { continue }
     if defaults and (shown.provider != none or shown.image != "") { continue }
+    // The target's library contracts have no authority over an unrelated local declaration.
+    if defaults and (p.units.get(at) else Unit()).is_given and not (p.units.get(provider) else Unit()).is_given {
+      continue
+    }
     if image == none { shown.provider = provider } else { shown.image = choice }
   }
 }
@@ -964,6 +968,23 @@ positional fn compose(p: &Program, names: &Names) {
       }
     } else if p.world != "" and p.world == c.name and kind == .World {
       select(&p, &names, &c)
+    }
+  }
+  // A command can supply the target beside the sources of an anonymous program.
+  // A written target on the program has already selected its own defaults.
+  if p.world == "" and p.abi == "" {
+    var targets: u32 = 0
+    for k in 0..p.compositions.count {
+      let one = &p.compositions.used()[k] else { break }
+      if one.tree.kind(one.node) == .Target { sat(targets += 1) }
+    }
+    if targets == 1 {
+      for k in 0..p.compositions.count {
+        let c = &p.compositions.used()[k] else { break }
+        if c.tree.kind(c.node) != .Target { continue }
+        bindings(&p, &names, &c, true)
+        target_values(&p, &names, &c)
+      }
     }
   }
   // A check of a declaration must reject bad choices even when no output has selected it.

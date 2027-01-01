@@ -100,8 +100,21 @@ export positional fn compiler(m: &Shell.Shell, root: [u8], system: System, to: &
   paths(&m, root, all[system].compiler, &to)
 }
 
+/// The target declaration and the entry shim called by the linker.
+export positional fn runtime(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  if root == "" { return }
+  paths(&m, root, m.room.joined(["targets/", node_of(system), ".puck"]), &to)
+  if system == .windows or system == .linux {
+    paths(&m, root, m.room.joined(["src/system/", name_of(system), "/stops.puck"]), &to)
+  }
+  if system == .uefi {
+    paths(&m, root, "src/host/uefi/firmware.puck src/host/uefi/memoryfiles.puck", &to)
+  }
+}
+
 /// Puts the files of `src/system` behind [to], with those of [system] below them and of no other.
 export positional fn services(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  paths(&m, root, m.room.joined(["targets/", node_of(system), ".puck"]), &to)
   paths(&m, root, "src/system/*", &to)
   paths(&m, root, m.room.joined(["src/system/", all[system].name, "/*"]), &to)
   if system == .uefi {
@@ -195,7 +208,7 @@ const wholes: [Whole; Program] = [
     "launcher",
     "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win src/std"
   ),
-  system_memory = ("system-memory", "src/system/* src/system/memory/* src/std"),
+  system_memory = ("system-memory", "targets/Memory.puck src/system/* src/system/memory/* src/std"),
   net = (
     "net",
     "src/azure src/git src/github src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"

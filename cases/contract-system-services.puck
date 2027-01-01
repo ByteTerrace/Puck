@@ -1,0 +1,11 @@
+// A program can replace the target disk with a test double and clock together.
+// puckc link --platform windows --out-file out/own/program
+// puckc link --platform linux --out-file out/own/program
+program Trial { entry Tool bind Disk = MemoryDisk bind Startup = MemoryStartup }
+module Tool
+import Disk
+import Startup
+entry(start: ptr) -> u32 {
+  if Startup.now() == 0 { return 1 }
+  return Disk.kind_of(path = ".", follows = true).code
+}

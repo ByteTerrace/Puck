@@ -1,6 +1,6 @@
-/// What Linux gives a program at its start, its clocks, chance and memory ([Services.Startup]). The arguments and the
-/// variables lie one behind the other from the address on that the entry gets.
-module Startup
+/// What Linux gives a program at its start, its clocks, chance and memory ([Startup]). The arguments and the variables
+/// lie one behind the other from the address on that the entry gets.
+module LinuxStartup implements Startup
 import Pages
 import Paths
 import Services
@@ -21,20 +21,6 @@ unsafe {
     fn c_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
   }
 }
-
-const holds: Services.Startup = Services.Startup(
-  rules = rules,
-  argument = argument,
-  variable = variable,
-  working_folder = working_folder,
-  own_path = own_path,
-  open_memory = open_memory,
-  random = random,
-  pause = pause,
-  now = now,
-  unix_nanoseconds = unix_nanoseconds,
-  minutes_ahead = minutes_ahead,
-)
 
 export fn rules() -> Paths.Rules { return .linux }
 

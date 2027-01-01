@@ -1,6 +1,5 @@
-/// Threads of Windows ([Services.Threads]).
-module Threads
-import Services
+/// Threads of Windows ([Threads]).
+module WinThreads implements Threads
 
 unsafe {
   foreign win64 "kernel32.dll" {
@@ -19,8 +18,6 @@ unsafe {
     fn WakeByAddressAll(at: ptr)
   }
 }
-
-const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
 unsafe { foreign puck { fn body(given: ptr) -> u32 } }
 

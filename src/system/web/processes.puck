@@ -1,21 +1,6 @@
-/// A page of the web starts no program ([Services.Processes]), and says so each time.
-module Processes
+/// A page of the web starts no program ([Processes]), and says so each time.
+module WebProcesses implements Processes
 import Services
-
-const holds: Services.Processes = Services.Processes(
-  start = start,
-  wait = wait,
-  end_all = end_all,
-  let_go = let_go,
-  detach = detach,
-  own = own,
-  began = began,
-  end_one = end_one,
-  ready = ready,
-  read = read,
-  write = write,
-  close = close,
-)
 
 const not_supported: u32 = 95
 

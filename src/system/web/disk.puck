@@ -1,8 +1,8 @@
-/// Files of a page of the web ([Services.Disk]), which has them all in its memory
-/// ([system.js](../../host/web/system.js)). They go by the rules and the numbers of Linux. Of rights a page has only
-/// whether a file can be run, which it keeps and nobody goes by. [flush] waits until the browser has kept what was
-/// changed, and meanwhile the other threads go on. A page that keeps nothing refuses that as `not_supported`.
-module Disk
+/// Files of a page of the web ([Disk]), which has them all in its memory ([system.js](../../host/web/system.js)). They
+/// go by the rules and the numbers of Linux. Of rights a page has only whether a file can be run, which it keeps and
+/// nobody goes by. [flush] waits until the browser has kept what was changed, and meanwhile the other threads go on. A
+/// page that keeps nothing refuses that as `not_supported`.
+module WebDisk implements Disk
 import Services
 
 unsafe {
@@ -30,35 +30,6 @@ unsafe {
     fn disk_store_file(file: u64) -> i64
   }
 }
-
-const holds: Services.Disk = Services.Disk(
-  kind_of = kind_of,
-  open = open,
-  create = create,
-  size_of = size_of,
-  read = read,
-  read_at = read_at,
-  write_at = write_at,
-  append = append,
-  flush = flush,
-  close = close,
-  flush_at = flush_at,
-  move = move,
-  remove = remove,
-  make_folder = make_folder,
-  remove_folder = remove_folder,
-  open_folder = open_folder,
-  next_in = next_in,
-  close_folder = close_folder,
-  may_run = may_run,
-  look = look_at,
-  make_link = make_link,
-  read_link = read_link,
-  let_run = let_run,
-  renew = renew,
-  lock = lock,
-  unlock = unlock,
-)
 
 // The numbers of Linux (errno.h).
 const eio = 5

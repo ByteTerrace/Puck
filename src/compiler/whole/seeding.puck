@@ -190,8 +190,6 @@ export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, 
         [" src/host/", Systems.name_of(system), "/* src/system/", Systems.name_of(system), "/stops.puck"],
       )
   Systems.paths(&m, home, m.room.joined([beside, more]), &to)
-  // And the module of `src/system` that the host of a page imports.
-  if system == .web { Checkouts.add_services(&m, system, &to) }
   return true
 }
 

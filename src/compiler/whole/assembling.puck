@@ -34,7 +34,6 @@ import SourceFacts
 import Sourcing
 import Stores
 import Swaps
-import Rooting
 import Systems
 import Takers
 import Targets
@@ -177,8 +176,7 @@ export positional fn gather(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.Lis
   return gather_for(&m, none, paths, &to)
 }
 
-/// Does [gather] for a program of [system], where one is named: then the folders of other systems give way
-/// ([Rooting.of_system]).
+/// Adds the target declaration and entry shim of a linked program.
 export positional fn gather_for(
   m: &Shell.Shell,
   system: Systems.System?,
@@ -197,7 +195,7 @@ export positional fn gather_for(
       return false
     }
   }
-  if let chosen = system { Rooting.of_system(&m, chosen, &files) }
+  if let chosen = system { Systems.runtime(&m, home(&m), chosen, &files) }
   for file in files.used() {
     if any(for had in to.used() { had.path == file.text }) { continue }
     let text = m.read(file.text) else {

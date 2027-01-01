@@ -1,9 +1,9 @@
 /// What the client of Git leaves behind if the disk fails at any step, or the power goes there. Each change is made on
-/// a disk of memory ([Disk.World]) as often as it makes calls, and each time another one is refused: once, once
+/// a disk of memory ([MemoryDisk.World]) as often as it makes calls, and each time another one is refused: once, once
 /// although it was done, or that one and all behind it. See the README.
 module GitFaultTrials
 import Arenas
-import Disk
+import MemoryDisk
 import FileSystem
 import Git
 import GitCommits
@@ -34,7 +34,7 @@ enum Way {
 
 // A repository on a disk of memory. [begin] makes it.
 struct Bench without == {
-  world: Disk.World
+  world: MemoryDisk.World
   arena: Arenas.Arena
   room: Supplies.Supply
   root: [u8] = ""
@@ -95,8 +95,8 @@ positional fn switches(b: &Bench, branch: [u8]) -> bool {
 
 // Makes a repository in which `main` and `other` differ in three files, stands at `main`, and has a file of the user.
 positional fn begin(b: &Bench, memory: &[u8], form: Git.Form) -> bool {
-  b.world.at_once = Disk.most_bytes
-  b.root = Disk.begin(&b.world)
+  b.world.at_once = MemoryDisk.most_bytes
+  b.root = MemoryDisk.begin(&b.world)
   b.arena.over(memory)
   b.room.open(&b.arena.source)
   if not b.r.create(at(&b, "r"), Git.Shape(form = form), Git.User(), &b.arena.source, &b.why) { return false }
@@ -110,7 +110,7 @@ positional fn begin(b: &Bench, memory: &[u8], form: Git.Form) -> bool {
   is_right = is_right and commits(&b, "two") and switches(&b, "main")
   put(&b, "r/mine", "mine\n")
   close(&b)
-  Disk.settle(&b.world)
+  MemoryDisk.settle(&b.world)
   return is_right
 }
 
@@ -209,23 +209,23 @@ positional fn first_wrong(act: Act, way: Way, form: Git.Form, is_dark: bool, mem
 }
 
 // Does [told] of a copy of [world].
-positional fn told_of(world: &Disk.World, memory: &[u8], to: &Lists.List(u8), room: &Supplies.Supply) -> bool {
+positional fn told_of(world: &MemoryDisk.World, memory: &[u8], to: &Lists.List(u8), room: &Supplies.Supply) -> bool {
   let b = stack(Bench)
-  b.root = Disk.begin(&b.world)
+  b.root = MemoryDisk.begin(&b.world)
   copy_world(&world, &b.world)
   return told(&b, memory, &to, &room)
 }
 
 // How many calls [act] makes where nothing fails, and what is there [after] it.
 positional fn calls_of(
-  base: &Disk.World,
+  base: &MemoryDisk.World,
   act: Act,
   memory: &[u8],
   after: &Lists.List(u8),
   room: &Supplies.Supply,
 ) -> u32 {
   let b = stack(Bench)
-  b.root = Disk.begin(&b.world)
+  b.root = MemoryDisk.begin(&b.world)
   copy_world(&base, &b.world)
   if not open(&b, memory) { return 0 }
   let from = b.world.calls
@@ -237,7 +237,7 @@ positional fn calls_of(
 
 // Whether all is right behind [act], of which the call [nth] fails.
 positional fn holds(
-  base: &Disk.World,
+  base: &MemoryDisk.World,
   act: Act,
   way: Way,
   nth: u32 in 1..,
@@ -249,16 +249,16 @@ positional fn holds(
 ) -> bool {
   let b = stack(Bench)
   let now = stack(Lists.List(u8))
-  b.root = Disk.begin(&b.world)
+  b.root = MemoryDisk.begin(&b.world)
   copy_world(&base, &b.world)
   if not open(&b, memory) { return false }
   b.world.moves_all_the_same = way == .answers_ill
-  Disk.refuse(&b.world, nth, 5, if way == .ends then greatest(u32) else 1)
+  MemoryDisk.refuse(&b.world, nth, 5, if way == .ends then greatest(u32) else 1)
   let is_done = does(&b, act)
   let has_notes = b.r.notes.count != 0
   b.world.refuses_for = 0
   close(&b)
-  if is_dark { Disk.cut_power(&b.world) }
+  if is_dark { MemoryDisk.cut_power(&b.world) }
   if not told_of(&b.world, memory, &now, &room) { return false }
   let is_after = if is_dark then refs_in(now.used()) == refs_in(after) else now.used() == after
   if is_done { return is_after or has_notes }
@@ -269,7 +269,7 @@ positional fn holds(
 
 positional fn refs_in(text: [u8]) -> [u8] { return text[0..Texts.end_of_part(text, ends_refs)] }
 
-positional fn copy_world(from: &Disk.World, to: &Disk.World) {
+positional fn copy_world(from: &MemoryDisk.World, to: &MemoryDisk.World) {
   let root = stack([u8; length(to.root)])
   Views.copy(to = root, from = to.root)
   to = from

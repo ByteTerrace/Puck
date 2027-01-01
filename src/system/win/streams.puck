@@ -1,6 +1,6 @@
-/// Standard input and output of Windows ([Services.Streams]). A console takes text as UTF-16, whatever code page it
-/// has, so what goes there is made of UTF-8 here. What goes into a file or a pipe stays as it is.
-module Streams
+/// Standard input and output of Windows ([Streams]). A console takes text as UTF-16, whatever code page it has, so what
+/// goes there is made of UTF-8 here. What goes into a file or a pipe stays as it is.
+module WinStreams implements Streams
 import Services
 import Utf16
 import Utf8
@@ -17,8 +17,6 @@ unsafe {
     fn GetLastError() -> u32
   }
 }
-
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 // The numbers of Windows (processenv.h, winerror.h).
 const std_input_handle: u32 = 0xFFFFFFF6       // -10, -11 and -12

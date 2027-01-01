@@ -19,7 +19,7 @@ import FileSystem
 import Lists
 import Program
 import Services
-import Startup
+import UefiStartup
 import SystemErrors
 import Threads
 import Time
@@ -121,6 +121,6 @@ entry(start: ptr) -> u32 {
   if not Console.write("puck: uefi system ok\n") { return 51 }
   let code = p.end(0)
   // So that who runs the trials can tell this end from a machine that hangs.
-  Startup.switch_off()
+  UefiStartup.switch_off()
   return code
 }

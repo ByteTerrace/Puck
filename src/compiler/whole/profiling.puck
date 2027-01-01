@@ -505,7 +505,7 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
     if not Seeding.files(&m, home, Systems.own, &paths) { return CommandLine.failed }
   } else {
     m.room.push_all(&paths, o.paths.used())
-    Checkouts.add_services(&m, Systems.own, &paths)
+    Systems.runtime(&m, Checkouts.home(&m), Systems.own, &paths)
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }

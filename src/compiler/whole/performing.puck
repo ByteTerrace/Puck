@@ -232,9 +232,6 @@ export positional fn host(
   let chip = Processors.names[u32(arch)]
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, home, system, &paths)
-  // The host of a page takes its memory by a module of `src/system`, which no line of its files names. The other hosts
-  // get none, as `add_services` would put the stops of a linked program into them.
-  if system == .web { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
   let key = Standing.key(&m, &s, "host", [Systems.word_of(system), chip], sources.used())

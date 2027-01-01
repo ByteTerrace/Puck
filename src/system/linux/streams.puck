@@ -1,9 +1,8 @@
-/// Standard input and output of Linux ([Services.Streams]). The number of a stream is that of its descriptor and one
-/// more.
+/// Standard input and output of Linux ([Streams]). The number of a stream is that of its descriptor and one more.
 ///
 /// If nobody reads a pipe any more, the signal SIGPIPE ends a program that writes there, as `| head` wants it. One that
 /// wants to go on has to say so itself, since that changes the whole process.
-module Streams
+module LinuxStreams implements Streams
 import Services
 
 unsafe {
@@ -14,8 +13,6 @@ unsafe {
     fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
   }
 }
-
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 export fn standard(which: Services.Standard) -> u64 { return u64(which) + 1 }
 

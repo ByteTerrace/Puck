@@ -1,25 +1,11 @@
-/// What a program finds in memory in place of a system ([Services.Startup]), for examples. The address that a program
-/// starts with is that of a [Given]. There is no memory of a system, so that who opens it finds out what then happens,
-/// and no time goes by.
-module Startup
+/// What a program finds in memory in place of a system ([Startup]), for examples. The address that a program starts
+/// with is that of a [Given]. There is no memory of a system, so that who opens it finds out what then happens, and no
+/// time goes by.
+module MemoryStartup implements Startup
 import Pages
 import Paths
 import Services
 import Views
-
-const holds: Services.Startup = Services.Startup(
-  rules = rules,
-  argument = argument,
-  variable = variable,
-  working_folder = working_folder,
-  own_path = own_path,
-  open_memory = open_memory,
-  random = random,
-  pause = pause,
-  now = now,
-  unix_nanoseconds = unix_nanoseconds,
-  minutes_ahead = minutes_ahead,
-)
 
 export fn rules() -> Paths.Rules { return .linux }
 

@@ -1,0 +1,12 @@
+target Web {
+  chip wasm32
+  isa baseline
+  abi web
+  format wasm
+  entry return
+  bind Disk = WebDisk
+  bind Startup = WebStartup
+  bind Processes = WebProcesses
+  bind Streams = WebStreams
+  bind Threads = WebThreads
+}

@@ -103,7 +103,6 @@ positional fn linked(
   if paths.count == 0 {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
   }
-  Checkouts.add_services(&m, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))

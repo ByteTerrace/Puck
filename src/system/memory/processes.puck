@@ -1,5 +1,5 @@
-/// Other programs that a function of the trial plays ([Services.Processes]), for examples of what a program does when
-/// another one says too much, ends badly, never ends or is not there.
+/// Other programs that a function of the trial plays ([Processes]), for examples of what a program does when another
+/// one says too much, ends badly, never ends or is not there.
 ///
 ///     fn play(at: ptr) -> u32 {
 ///       let turn = &view_from_pointer(&[Processes.Turn], at, 1)[0]
@@ -14,25 +14,10 @@
 /// two calls. The function is called once when the program starts, once for each text that it is sent, and once when
 /// nothing more comes. It plays one program at a time. No time goes by: who waits for one that does not end finds that
 /// the time is over.
-module Processes
+module MemoryProcesses implements Processes
 import Services
 import Texts
 import Views
-
-const holds: Services.Processes = Services.Processes(
-  start = start,
-  wait = wait,
-  end_all = end_all,
-  let_go = let_go,
-  detach = detach,
-  own = own,
-  began = began,
-  end_one = end_one,
-  ready = ready,
-  read = read,
-  write = write,
-  close = close,
-)
 
 /// What a call of the function gets.
 export struct Turn {

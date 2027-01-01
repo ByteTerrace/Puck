@@ -1,10 +1,10 @@
-/// Files and folders of Windows ([Services.Disk]).
+/// Files and folders of Windows ([Disk]).
 ///
 /// Each path goes to Windows as the exact one, `\\?\C:\a\b`, which has no limit of 260 letters, whatever the manifest
 /// of the program and the registry say, and which Windows changes nothing of: `a.` and `NUL` are names like others
 /// there. So what [next_in] gives can be opened and removed. A name with half a pair of UTF-16 comes and goes as
 /// [Utf16.to_name] writes it.
-module Disk
+module WinDisk implements Disk
 import Bytes
 import Paths
 import Services
@@ -81,35 +81,6 @@ unsafe {
     fn GetFileSecurityW(path: ptr, asked: u32, to: ptr, room: u32, needed: ptr) -> i32
   }
 }
-
-const holds: Services.Disk = Services.Disk(
-  kind_of = kind_of,
-  open = open,
-  create = create,
-  size_of = size_of,
-  read = read,
-  read_at = read_at,
-  write_at = write_at,
-  append = append,
-  flush = flush,
-  close = close,
-  flush_at = flush_at,
-  move = move,
-  remove = remove,
-  make_folder = make_folder,
-  remove_folder = remove_folder,
-  open_folder = open_folder,
-  next_in = next_in,
-  close_folder = close_folder,
-  may_run = may_run,
-  look = look_at,
-  make_link = make_link,
-  read_link = read_link,
-  let_run = let_run,
-  renew = renew,
-  lock = lock,
-  unlock = unlock,
-)
 
 // ---- Paths
 

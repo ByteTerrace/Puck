@@ -1,9 +1,5 @@
-/// Threads for examples ([Services.Threads]): the work is done where it is started, before that goes on. So nobody has
-/// to wait.
-module Threads
-import Services
-
-const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
+/// Threads for examples ([Threads]): the work is done where it is started, before that goes on. So nobody has to wait.
+module MemoryThreads implements Threads
 
 unsafe { foreign puck { fn body(given: ptr) -> u32 } }
 

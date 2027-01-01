@@ -1,0 +1,9 @@
+/// Threads. A machine without a system has none, so `FileSystem` does without them.
+interface Threads {
+  /// Starts the function at [work], an exported `fn(given: ptr) -> u32`, on a thread with a stack of [stack] bytes.
+  unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 node
+  /// Waits while the `u32` at [at] is [expected], until [wake] or for [time] ns. The greatest number stands for no
+  /// limit. It can come back early, so ask the word again. Returns `false` if the time was over.
+  unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool node
+  unsafe fn wake(at: ptr, count: u32) node
+}

@@ -1,7 +1,7 @@
-/// Files and folders of Linux ([Services.Disk]), by the names of the C library, so that it does not matter for which
-/// processor. A path is bytes and goes to the system as it is, with a NUL behind it. The number of a file is that of
-/// its descriptor and one more.
-module Disk
+/// Files and folders of Linux ([Disk]), by the names of the C library, so that it does not matter for which processor.
+/// A path is bytes and goes to the system as it is, with a NUL behind it. The number of a file is that of its
+/// descriptor and one more.
+module LinuxDisk implements Disk
 import Bytes
 import Services
 import Views
@@ -43,35 +43,6 @@ unsafe {
     fn c_closedir(folder: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
   }
 }
-
-const holds: Services.Disk = Services.Disk(
-  kind_of = kind_of,
-  open = open,
-  create = create,
-  size_of = size_of,
-  read = read,
-  read_at = read_at,
-  write_at = write_at,
-  append = append,
-  flush = flush,
-  close = close,
-  flush_at = flush_at,
-  move = move,
-  remove = remove,
-  make_folder = make_folder,
-  remove_folder = remove_folder,
-  open_folder = open_folder,
-  next_in = next_in,
-  close_folder = close_folder,
-  may_run = may_run,
-  look = look_at,
-  make_link = make_link,
-  read_link = read_link,
-  let_run = let_run,
-  renew = renew,
-  lock = lock,
-  unlock = unlock,
-)
 
 // The bytes of a path with its NUL that one call takes (`PATH_MAX`).
 const longest: u32 = 4096
