@@ -61,6 +61,7 @@ struct Turn {
   valid: u32
   start: u32
   end: u32
+  stopped: u32
   children_end: u32
   memory: [Spans.Span]
   during: [Spans.Span]
@@ -76,6 +77,7 @@ struct Walk {
   turns: Lists.List(Turn)
   done: u32
   in_turn: bool
+  stopped: u32
   owed: u32
   outside: bool
   behind: bool
@@ -97,7 +99,9 @@ positional fn fail(w: &Walk, why: [u8]) -> bool {
 
 positional fn require(w: &Walk, path: u32, bit: u32) {
   let c = &w.proof.c
-  w.valid = Circuits.both(&c, w.valid, Circuits.either(&c, path ^ 1, bit))
+  // A claim after a fault cannot rule out an input on which the fault fired.
+  let guard = if w.behind then path else Circuits.both(&c, path, w.stopped ^ 1)
+  w.valid = Circuits.both(&c, w.valid, Circuits.either(&c, guard ^ 1, bit))
 }
 
 positional fn kind(f: &Frame, v: u32) -> Kinds.Kind { return (f.body.values[v] else Pir.Value()).type.kind }
@@ -624,6 +628,8 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
     if indexed { t.index = Circuits.inputs(&c, kind(&f, params.at).width()) }
   }
   let outer = w.valid
+  let stopped = w.stopped
+  w.stopped = no
   w.valid = yes
   var first = params.at
   if indexed {
@@ -641,10 +647,13 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
   if w.behind {
     if t.end != w.seen { return fail(&w, "changed loop memory accesses") }
     if t.children_end != w.done { return fail(&w, "changed loop nesting") }
-    require(&w, yes, equal_words(&c, t.stored, saved(&w)))
-    let holds = Circuits.both(&c, w.valid, equal_words(&c, t.next, next))
+    require(&w, t.stopped, w.stopped)
+    require(&w, w.stopped, t.stopped)
+    require(&w, t.stopped ^ 1, equal_words(&c, t.stored, saved(&w)))
+    let holds = Circuits.both(&c, w.valid, Circuits.either(&c, t.stopped, equal_words(&c, t.next, next)))
     w.owed = Circuits.both(&c, w.owed, Circuits.either(&c, t.valid ^ 1, holds))
   } else {
+    t.stopped = w.stopped
     t.valid = w.valid
     t.end = w.touches.count
     t.next = next
@@ -653,6 +662,7 @@ positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32],
     if not w.turns.set(index = slot, item = t) { return false }
   }
   w.valid = outer
+  w.stopped = stopped
   let exited = carried_on(&c, entry, t.after, path) else { return false }
   if not install(&w, exited) { return false }
   return assign(&f, s.results, t.exit_)
@@ -781,6 +791,12 @@ positional fn step(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], p
     if not assign(&f, s.results, result) { return false }
   } else if op == .loop {
     if not loop(&w, &side, &f, s, args, path, depth) { return false }
+  } else if op == .fault {
+    let message = f.words[a] else { return false }
+    if message.count != Kinds.Kind.ptr.width() { return fail(&w, "local fault message") }
+    // The message address is observable, as are all effects before the stop.
+    if touch(&w, s, path, message, message, message.count) == none { return false }
+    w.stopped = Circuits.either(&w.proof.c, w.stopped, path)
   } else if op == .store {
     if not write(&w, &f, s, args, path) { return false }
   } else if not result_of(&w, &f, s, args, path) {
@@ -808,7 +824,8 @@ positional fn region(
     let args = Pir.reads(of = &f.body, step = s)
     let op = s.op
     if op == .leave or op == .yield or op == .next { return values(&w, &f, args) }
-    if not step(&w, &side, &f, s, args, path, depth + 1) { return none }
+    let live = Circuits.both(&w.proof.c, path, w.stopped ^ 1)
+    if not step(&w, &side, &f, s, args, live, depth + 1) { return none }
     at = Pir.after(of = &f.body, at = at)
   }
   return none
@@ -1006,11 +1023,15 @@ positional fn walked(
     if w.turns.count == 0 { Ways.say(&p.here, &c, .types, w.valid) }
   }
   w.valid = yes
+  let stopped = w.stopped
+  w.stopped = no
   w.behind = true
   w.buffers.clear()
   w.allocations.clear()
   w.bytes = 0
   let last = run(&w, &after, symbol, p.params.used(), yes, 0) else { return refused(&w) }
+  require(&w, stopped, w.stopped)
+  require(&w, w.stopped, stopped)
   if w.done != w.turns.count { return Answer(why = "fewer loops") }
   if w.seen != w.touches.count { return Answer(why = "fewer memory accesses") }
   if length(first) != length(last) or length(first) != a.gives.count { return refused(&w) }
@@ -1018,7 +1039,7 @@ positional fn walked(
     let other = last[k] else { return refused(&w) }
     let result = before.code.outcomes.get(u64(a.gives.at) + k) else { return refused(&w) }
     if first[k].count != other.count or first[k].count != result.type.kind.width() { return refused(&w) }
-    require(&w, yes, Circuits.same(&c, first[k], other))
+    require(&w, stopped ^ 1, Circuits.same(&c, first[k], other))
   }
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
   // Without induction the premise is already a root of the SAT question. Repeating it
