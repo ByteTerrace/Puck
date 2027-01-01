@@ -515,24 +515,40 @@ example {
   own.fault.rule == .shape
 }
 
-positional fn finger(y: u16, begins: bool, lifts: bool, cancelled: bool) -> u64 {
-  return PlayerDevices.packed(
-    sort = .finger,
-    id = 1,
-    begins = begins,
-    ends = lifts,
-    x = 32768,
-    y = y,
-    force = 65535,
-    cancelled = cancelled,
-  )
-}
+// Contact 1 at the two ends of its travel, lifted or cancelled.
+positional struct Touch { y: u16 press: bool cancel: bool }
+
+const gestures: [Touch; 5] = [
+  Touch(0, true, false),
+  Touch(0, false, false),
+  Touch(65535, true, false),
+  Touch(65535, false, false),
+  Touch(65535, false, true)
+]
+const contact: [u64; length(gestures)] = [for i in 0..length(gestures) {
+    let event = gestures[i]
+    PlayerDevices.packed(
+      sort = .finger,
+      id = 1,
+      begins = event.press,
+      ends = not event.press,
+      x = 32768,
+      y = event.y,
+      force = 65535,
+      cancelled = event.cancel,
+    )
+  }]
+const press_top = 0
+const lift_top = 1
+const press_bottom = 2
+const lift_bottom = 3
+const cancel_bottom = 4
 
 example {
   let own = stack(State)
-  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0)))
   own.tracks[0].is_seen = false
-  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(65535, false, true, true), 0, 0, 0)))
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (contact[cancel_bottom], 0, 0, 0)))
   own.count == 1 and own.lost == 1 and not own.tracks[0].is_on
 }
 
@@ -540,11 +556,11 @@ example {
 example {
   let own = stack(State)
   own.turn_to(.judged)
-  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0)))
   own.renew()
   own.turn_to(.cutting)
   own.tracks[36].is_seen = false
-  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0)))
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (contact[lift_bottom], 0, 0, 0)))
   own.count == 1 and own.fault == Fault()
 }
 
@@ -552,14 +568,11 @@ example {
 example {
   let own = stack(State)
   for i in 0..PlayerDevices.touches_most { own.tracks[i] = Track(is_on = true, sort = .pen, id = u8(i)) }
-  own.follow(
-    player = 0,
-    devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0), missed_touches = 2),
-  )
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0), missed_touches = 2))
   own.let_go()
   own.tracks[0].is_on and own.lost == 12 and own.missed_touches == 2
   own.tracks[0].is_seen = false
-  let both = PlayerDevices.State(touches = (finger(65535, true, false, false), finger(65535, false, true, false), 0, 0))
+  let both = PlayerDevices.State(touches = (contact[press_bottom], contact[lift_bottom], 0, 0))
   own.follow(player = 0, devices = both)
   own.count == 2 and own.fault == Fault()
 }
@@ -623,9 +636,9 @@ example {
 example {
   let own = stack(State)
   let seats = stack([PlayerDevices.State?; 4])
-  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0))
   tick(own = &own, players = seats)
-  seats[0] = PlayerDevices.State(touches = (finger(0, false, true, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[lift_top], 0, 0, 0))
   tick(own = &own, players = seats)
   own.ticks = 314
   own.quiet = 312
@@ -641,10 +654,10 @@ example {
   own.quiet = 314
   tick(own = &own, players = seats)
   own.demo and own.fair == 100 and own.won == 0
-  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0))
   tick(own = &own, players = seats)
   own.manual and not own.demo and own.count == 1 and own.tracks[0].armed
-  seats[0] = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[lift_bottom], 0, 0, 0))
   tick(own = &own, players = seats)
   own.won == 1 and own.phase == .judged
   seats[0] = PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .north))
