@@ -14,6 +14,8 @@ try {
   await until('the file browser', () => look(`Boolean(${source}?.value && document.querySelector('button.source[title$="/field.puck"]'))`));
   await look(`document.querySelector('button.source[title$="/field.puck"]').click()`);
   await until('Field', () => look(`${source}.value.includes('module Field')`));
+  const line = await look(`${source}.value.split('\\n').findIndex(row => row.includes('Returns [v],') && row.includes('[most]')) + 1`);
+  assert.ok(line > 0, 'the comment on limited is present');
 
   const before = await look(`${source}.selectionStart`);
   await look(`${lineButton}.click()`);
@@ -26,4 +28,18 @@ try {
   }
   assert.equal(await look(`${source}.matches(':focus') && ${source}.selectionStart === ${before}`), true);
   console.log('Go to a line cancels on a backdrop click and preserves the caret');
+
+  await look(`${lineButton}.click()`);
+  await command('Input.insertText', { text: String(line) });
+  await look(`${dialog}.querySelector('form').requestSubmit()`);
+  await until('the comment in view', () => look(`${source}.value.slice(${source}.selectionStart).startsWith('/// Returns [v]')`));
+  for (const [name, declaration] of [['v', 'v: fixed64x2'], ['most', 'most: fixed64 in 0..=32']]) {
+    const link = `[...${root}.querySelectorAll('.link')].find(node => node.textContent === '${name}')`;
+    const point = await until(`[${name}]`, () => look(`${link}?.getBoundingClientRect().toJSON()`));
+    await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.left + point.width / 2, y: point.top + point.height / 2 });
+    await until(declaration, () => look(`${root}.querySelector('.info-code')?.textContent === '${declaration}'`));
+    assert.equal(await look(`${link}.getBoundingClientRect().left`), point.left, 'the link stayed under the pointer');
+    assert.equal(await look(`${root}.querySelector('.info-origin').textContent`), 'Field.limited');
+    console.log(`[${name}] shows ${declaration} in Field.limited`);
+  }
 } finally { await close(); }
