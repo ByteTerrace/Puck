@@ -667,9 +667,15 @@ export class Input {
 }
 
 // Resolves once everything else that waits for a turn of the page had one. A timer would wait for 4 ms and more.
+// Node, which has `ref` and `unref`, ends once nothing but this is left to wait for.
 const turns = [], bell = new MessageChannel();
-bell.port1.onmessage = () => turns.shift()();
-const turn = () => new Promise(done => { turns.push(done); bell.port2.postMessage(0); });
+bell.port1.onmessage = () => {
+  const go_on = turns.shift();
+  if (!turns.length) bell.port1.unref?.();
+  go_on();
+};
+bell.port1.unref?.();
+const turn = () => new Promise(done => { turns.push(done); bell.port1.ref?.(); bell.port2.postMessage(0); });
 
 // ---- Programs
 
