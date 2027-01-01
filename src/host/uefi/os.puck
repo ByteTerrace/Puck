@@ -6,7 +6,7 @@
 /// in [wait_u32], [sleep_ms] or [step_aside]. Then another one runs whose wait is over. The files are those of the
 /// volume that the image came from, and those of [MemoryFiles] where it came over the network. The module is raw
 /// because all of it is addresses of the firmware.
-raw module Os
+module Os
 import ArmFirmware
 import Bytes
 import Cpu
@@ -179,13 +179,13 @@ struct Machine {
   firmware_entries: [u64; 6]     // Where the firmware's entries of those six go.
   threads: [Thread; 64]
 }
-cell machine
+unsafe { cell machine }
 
-fn m() -> ptr { return load(ptr, address(machine)) }
+unsafe fn m() -> ptr { return load(ptr, address(machine)) }
 
 // First two fields match the ABI quit cell; [times] counts requests and [console] wakes the endpoint if opened.
 struct Quit { asked: u32 bell: ptr times: u32 console: u32 }
-cell quitting
+unsafe { cell quitting }
 
 // ---- Machine code (x86-64). The launcher copies it to a page that runs.
 
@@ -395,7 +395,7 @@ const forget_translations_at: u64 = 208
 // [heard_entry].
 const entries_at: u64 = 512
 
-foreign puck {
+unsafe { foreign puck {
   fn switch_to(save: ptr, next: u64)
   fn counter() -> u64
   fn table(of: ptr)
@@ -406,13 +406,13 @@ foreign puck {
   fn protected_call(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
   fn body(argument: ptr) -> u32
   fn visit_file(given: ptr, name: ptr)
-}
+} }
 
 // ---- The start and the end
 
 /// Has this module know how the program was started: [start] is the address of the handle of the image and of the
 /// system table (UEFI §4.1.1). The launcher calls it before anything else.
-export fn begin(start: ptr) -> bool {
+export unsafe fn begin(start: ptr) -> bool {
   let table = load(ptr, start + 8)
   let boot = load(ptr, table + Firmware.boot_services_at)
   let found = stack(8)
@@ -497,8 +497,8 @@ export fn begin(start: ptr) -> bool {
 /// Has the system know that the program ends with [code], and returns what its entry returns. With the argument
 /// `--power-off` it switches the machine off (UEFI §8.5.1), and does not return.
 export fn end(code: u32) -> u32 {
-  if load(ptr, address(machine)) == null { return code }
-  let s = &Machine(m())
+  if unsafe { load(ptr, address(machine)) == null } { return code }
+  let s = unsafe { &Machine(m()) }
   if s.late_count != 0 {
     let told = stack(Texts.Writer(to = stack([u8; 160])))
     told.write("puck: ")
@@ -510,15 +510,15 @@ export fn end(code: u32) -> u32 {
     told.write(" at most\n")
     let _ = out(text = told.shortened())
   }
-  let _ = Firmware.do_4(s.boot, Firmware.set_watchdog_timer_at, null, null, null, null)
+  let _ = unsafe { Firmware.do_4(s.boot, Firmware.set_watchdog_timer_at, null, null, null, null) }
   s.watchdog = 0
   // Each helper returns from its procedure before the firmware has the machine again. One that computes for longer
   // than a second is left where it is, and said.
-  atomic_exchange(u32, address(s.leaving), 1)
+  unsafe { atomic_exchange(u32, address(s.leaving), 1) }
   let until = timer().plus(Durations.seconds(1))
   for k in 0..min(s.helping, 15) {
-    while atomic_add(u32, address(s.helpers[k].left), 0) == 0 and timer().is_before(until) unbounded { pause() }
-    if atomic_add(u32, address(s.helpers[k].left), 0) == 0 {
+    while unsafe { atomic_add(u32, address(s.helpers[k].left), 0) == 0 and timer().is_before(until) } unbounded { pause() }
+    if unsafe { atomic_add(u32, address(s.helpers[k].left), 0) == 0 } {
       s.trouble.helper = true
       let _ = out(text = "puck: a processor that helped did not come back to the firmware\n")
     }
@@ -537,48 +537,48 @@ export fn end(code: u32) -> u32 {
   let _ = out(text = end_line(stack([u8; 64]), result))
   end_listener()
   if s.restarts != 0 {
-    let _ = Firmware.do_4(s.runtime, Firmware.reset_system_at, ptr(Firmware.reset_cold), null, null, null)
+    let _ = unsafe { Firmware.do_4(s.runtime, Firmware.reset_system_at, ptr(Firmware.reset_cold), null, null, null) }
   }
   if s.powers_off != 0 {
-    let _ = Firmware.do_4(s.runtime, Firmware.reset_system_at, ptr(Firmware.reset_shutdown), null, null, null)
+    let _ = unsafe { Firmware.do_4(s.runtime, Firmware.reset_system_at, ptr(Firmware.reset_shutdown), null, null, null) }
   }
   // The firmware gets its own table back.
-  if s.publish == null and s.code != null and load(u16, address(s.own_table)) != 0 {
-    table(at = s.code + load_table_at, of = address(s.firmware_table))
+  if unsafe { s.publish == null and s.code != null and load(u16, address(s.own_table)) != 0 } {
+    unsafe { table(at = s.code + load_table_at, of = address(s.firmware_table)) }
   }
   return result
 }
 
 positional fn procedures(s: &Machine) -> bool {
-  if s.publish != null {
+  if unsafe { s.publish != null } {
     let emergency = reserve(bytes = ArmFirmware.emergency_bytes)
-    if emergency == null { return false }
-    ArmFirmware.write(s.code, emergency, address(arm_fault))
+    if unsafe { emergency == null } { return false }
+    unsafe { ArmFirmware.write(s.code, emergency, address(arm_fault)) }
     s.counter = s.code + ArmFirmware.counter_at
     s.notification = s.code + ArmFirmware.token_at
     if not protect(at = s.code, bytes = page, executable = true) { return false }
-    Faults.around(outer = address(guarded))
+    unsafe { Faults.around(outer = address(guarded)) }
     return true
   }
   s.counter = s.code + read_counter_at
   s.notification = s.code + token_done_at
-  Bytes.copy(to = s.code, from = address(switch_stack), count = length(switch_stack))
-  Bytes.copy(to = s.code + begin_thread_at, from = address(begin_thread), count = length(begin_thread))
-  Bytes.copy(to = s.code + read_counter_at, from = address(read_counter), count = length(read_counter))
-  Bytes.copy(to = s.code + token_done_at, from = address(token_done), count = length(token_done))
-  Bytes.copy(to = s.code + usb_report_at, from = address(usb_report), count = length(usb_report))
-  Bytes.copy(to = s.code + driver_binding_at, from = address(driver_binding), count = length(driver_binding))
-  Bytes.copy(
+  unsafe { Bytes.copy(to = s.code, from = address(switch_stack), count = length(switch_stack)) }
+  unsafe { Bytes.copy(to = s.code + begin_thread_at, from = address(begin_thread), count = length(begin_thread)) }
+  unsafe { Bytes.copy(to = s.code + read_counter_at, from = address(read_counter), count = length(read_counter)) }
+  unsafe { Bytes.copy(to = s.code + token_done_at, from = address(token_done), count = length(token_done)) }
+  unsafe { Bytes.copy(to = s.code + usb_report_at, from = address(usb_report), count = length(usb_report)) }
+  unsafe { Bytes.copy(to = s.code + driver_binding_at, from = address(driver_binding), count = length(driver_binding)) }
+  unsafe { Bytes.copy(
     to = s.code + forget_translations_at,
     from = address(forget_translations),
     count = length(forget_translations),
-  )
+  ) }
   if not write_entries() { return false }
-  table(at = s.code + load_table_at, of = address(s.own_table))
+  unsafe { table(at = s.code + load_table_at, of = address(s.own_table)) }
   return true
 }
 
-fn arm_fault(frame: ptr) {
+unsafe fn arm_fault(frame: ptr) {
   let fault = stack(Faults.Call)
   fault.thread = thread_id()
   if ArmFirmware.raised(frame, &fault) { return }
@@ -596,19 +596,19 @@ example { not fits_table(238) and fits_table(239) and fits_table(4095) and not f
 
 // Writes the machine code of the faults, and makes our table of interrupts beside the firmware's.
 fn write_entries() -> bool {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let code = s.code
-  Bytes.copy(to = code + store_table_at, from = address(store_table), count = length(store_table))
-  Bytes.copy(to = code + load_table_at, from = address(load_table), count = length(load_table))
-  Bytes.copy(to = code + fault_address_at, from = address(fault_address), count = length(fault_address))
-  Bytes.copy(to = code + interrupts_off_at, from = address(interrupts_off), count = length(interrupts_off))
-  Bytes.copy(to = code + interrupts_on_at, from = address(interrupts_on), count = length(interrupts_on))
-  Bytes.copy(to = code + heard_entry_at, from = address(heard_entry), count = length(heard_entry))
-  store(ptr, code + heard_entry_at + heard_address_at, address(heard))
-  Bytes.copy(to = code + helper_entry_at, from = address(helper_entry), count = length(helper_entry))
-  Bytes.copy(to = code + helper_leaves_at, from = address(helper_leaves), count = length(helper_leaves))
+  unsafe { Bytes.copy(to = code + store_table_at, from = address(store_table), count = length(store_table)) }
+  unsafe { Bytes.copy(to = code + load_table_at, from = address(load_table), count = length(load_table)) }
+  unsafe { Bytes.copy(to = code + fault_address_at, from = address(fault_address), count = length(fault_address)) }
+  unsafe { Bytes.copy(to = code + interrupts_off_at, from = address(interrupts_off), count = length(interrupts_off)) }
+  unsafe { Bytes.copy(to = code + interrupts_on_at, from = address(interrupts_on), count = length(interrupts_on)) }
+  unsafe { Bytes.copy(to = code + heard_entry_at, from = address(heard_entry), count = length(heard_entry)) }
+  unsafe { store(ptr, code + heard_entry_at + heard_address_at, address(heard)) }
+  unsafe { Bytes.copy(to = code + helper_entry_at, from = address(helper_entry), count = length(helper_entry)) }
+  unsafe { Bytes.copy(to = code + helper_leaves_at, from = address(helper_leaves), count = length(helper_leaves)) }
   store(i32, code + helper_leaves_at + 4, wrap(i32(helper_entry_at + helper_back_at) - i32(helper_leaves_at + 8)))
-  Bytes.copy(to = code + read_states_at, from = address(read_states), count = length(read_states))
+  unsafe { Bytes.copy(to = code + read_states_at, from = address(read_states), count = length(read_states)) }
   for k in 0..6 {
     let entry = code + entries_at + 16 * k
     var at: u64 = 0
@@ -621,37 +621,37 @@ fn write_entries() -> bool {
     store(u8, entry + at + 2, 0xE9)                             // jmp heard_entry
     store(i32, entry + at + 3, wrap(i32(heard_entry_at) - i32(entries_at + 16 * k + at + 7)))
   }
-  if not protect(at = code, bytes = page, executable = true) { return false }
+  if unsafe { not protect(at = code, bytes = page, executable = true) } { return false }
   // A table has up to 256 entries of 16 bytes (Intel SDM 3A §6.14.1). The six of ours keep the code segment and the
   // kind of the firmware's entry, and take no stack of their own.
-  let own = reserve(bytes = page)
-  if own == null { return false }
-  table(at = code + store_table_at, of = address(s.firmware_table))
-  let last = load(u16, address(s.firmware_table))
-  let from = load(ptr, address(s.firmware_table) + 2)
-  if not fits_table(last) or from == null { return false }
-  Bytes.copy(to = own, from = from, count = min(u64(last) + 1, page))
+  let own = unsafe { reserve(bytes = page) }
+  if unsafe { own == null } { return false }
+  unsafe { table(at = code + store_table_at, of = address(s.firmware_table)) }
+  let last = unsafe { load(u16, address(s.firmware_table)) }
+  let from = unsafe { load(ptr, address(s.firmware_table) + 2) }
+  if unsafe { not fits_table(last) or from == null } { return false }
+  unsafe { Bytes.copy(to = own, from = from, count = min(u64(last) + 1, page)) }
   for k in 0..6 {
-    let gate = own + 16 * u64(vectors[k])
-    s.firmware_entries[k] = u64(load(u16, gate)) | (u64(load(u16, gate + 6)) << 16) | (u64(load(u32, gate + 8)) << 32)
+    let gate = unsafe { own + 16 * u64(vectors[k]) }
+    unsafe { s.firmware_entries[k] = u64(load(u16, gate)) | (u64(load(u16, gate + 6)) << 16) | (u64(load(u32, gate + 8)) << 32) }
     let entry = u64(code + entries_at + 16 * k)
-    store(u16, gate, wrap(u16(entry & 0xFFFF)))
-    store(u8, gate + 4, 0)
-    store(u16, gate + 6, wrap(u16((entry >> 16) & 0xFFFF)))
-    store(u32, gate + 8, wrap(u32(entry >> 32)))
+    unsafe { store(u16, gate, wrap(u16(entry & 0xFFFF))) }
+    unsafe { store(u8, gate + 4, 0) }
+    unsafe { store(u16, gate + 6, wrap(u16((entry >> 16) & 0xFFFF))) }
+    unsafe { store(u32, gate + 8, wrap(u32(entry >> 32))) }
   }
-  store(u16, address(s.own_table), last)
-  store(ptr, address(s.own_table) + 2, own)
-  Faults.around(outer = address(guarded))
+  unsafe { store(u16, address(s.own_table), last) }
+  unsafe { store(ptr, address(s.own_table) + 2, own) }
+  unsafe { Faults.around(outer = address(guarded)) }
   return true
 }
 
 // Which processor runs this: 0 for the first, and otherwise the place of its helper and 1. It tells by the stack that
 // the code is on, with no call and no register that is kept for it.
 fn here() -> u32 {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   if s.helping == 0 { return 0 }
-  let at = u64(stack(8))
+  let at = unsafe { u64(stack(8)) }
   for k in 0..min(s.helping, 15) { if at >= s.helpers[k].low and at < s.helpers[k].top { return k + 1 } }
   return 0
 }
@@ -659,37 +659,37 @@ fn here() -> u32 {
 // Keeps [text] of a helper for the first processor to write out: only that one calls the firmware (PI Vol. 2
 // §13.4.4). What does not fit is lost.
 fn say_later(text: [u8]) {
-  let s = &Machine(m())
-  while atomic_exchange(u32, address(s.said_lock), 1) != 0 unbounded { pause() }
+  let s = unsafe { &Machine(m()) }
+  while unsafe { atomic_exchange(u32, address(s.said_lock), 1) != 0 } unbounded { pause() }
   let used = min(s.said_used, 4096)
   let count = min(length(text), 4096 - used)
-  Bytes.copy(to = address(s.said) + used, from = address(text), count = count)
+  unsafe { Bytes.copy(to = address(s.said) + used, from = address(text), count = count) }
   s.said_used = wrap(u32(used + count))
-  atomic_exchange(u32, address(s.said_lock), 0)
+  unsafe { atomic_exchange(u32, address(s.said_lock), 0) }
 }
 
 // Writes out what the helpers said, and ends the program if one of them faulted outside a protected call. The first
 // processor does it whenever it waits or writes.
 fn look_after_helpers() {
-  let s = &Machine(m())
-  if s.helping == 0 or atomic_add(u32, address(s.said_used), 0) == 0 { return }
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.helping == 0 or atomic_add(u32, address(s.said_used), 0) == 0 } { return }
   let text = stack([u8; 4096])
-  while atomic_exchange(u32, address(s.said_lock), 1) != 0 unbounded { pause() }
+  while unsafe { atomic_exchange(u32, address(s.said_lock), 1) != 0 } unbounded { pause() }
   let used = min(s.said_used, 4096)
-  Bytes.copy(to = address(text), from = address(s.said), count = used)
+  unsafe { Bytes.copy(to = address(text), from = address(s.said), count = used) }
   s.said_used = 0
-  atomic_exchange(u32, address(s.said_lock), 0)
+  unsafe { atomic_exchange(u32, address(s.said_lock), 0) }
   let _ = out(text = text[0..used])
-  if atomic_add(u32, address(s.faulted), 0) != 0 {
+  if unsafe { atomic_add(u32, address(s.faulted), 0) != 0 } {
     let _ = end(code = 1)
-    let _ = Firmware.do_4(s.boot, Firmware.exit_at, s.image, ptr(Firmware.aborted), null, null)
+    let _ = unsafe { Firmware.do_4(s.boot, Firmware.exit_at, s.image, ptr(Firmware.aborted), null, null) }
   }
 }
 
 // What a wait is on a helper, which has one thread and no interrupt: it looks again and again until the word at [at]
 // is not [expected] any more or the counter passes [until]. Returns whether the word changed. When the launcher
 // ends, the helper goes back to the firmware from here.
-positional fn wait_as_helper(place: u32, at: ptr, expected: u32, until: Timers.Reading?) -> bool {
+positional unsafe fn wait_as_helper(place: u32, at: ptr, expected: u32, until: Timers.Reading?) -> bool {
   let s = &Machine(m())
   while true unbounded {
     if at != null and atomic_add(u32, at, 0) != expected { return true }
@@ -709,15 +709,15 @@ positional fn take_interrupts(s: &Machine, place: u32 in 0..most_threads_here) {
   let off: u32 = if s.threads[place].protected != 0 then 1 else 0
   if s.interrupts_off == off { return }
   s.interrupts_off = off
-  if s.publish != null {
-    ArmFirmware.interrupts(s.code, address(s.firmware_table), off != 0)
+  if unsafe { s.publish != null } {
+    unsafe { ArmFirmware.interrupts(s.code, address(s.firmware_table), off != 0) }
   } else {
     interrupts(at = s.code + (if off != 0 then interrupts_off_at else interrupts_on_at))
   }
 }
 
 // Stands around each protected call ([Faults.around]): while a thread has one open, no interrupt comes to it.
-fn guarded(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 {
+unsafe fn guarded(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 {
   let s = &Machine(m())
   let inner = Faults.Call(call).resume
   // On a helper the table is ours always, and no interrupt comes.
@@ -762,7 +762,7 @@ const register_order: [u8] = [14, 13, 12, 5, 20, 0, 11, 10, 9, 8, 7, 6, 4, 3, 2,
 // Hears an entry of ours. [frame] is the address of its number, and behind that lie the code of the processor or a 0,
 // the instruction, its code segment, the flags, the stack pointer and the stack segment (Intel SDM 3A §6.14.2). What
 // it leaves in the first two words says where [heard_entry] goes.
-fn heard(frame: ptr) {
+unsafe fn heard(frame: ptr) {
   let s = &Machine(m())
   let vector = load(u64, frame)
   if vector == 1 {
@@ -825,7 +825,7 @@ fn heard(frame: ptr) {
 }
 
 // The interface of the protocol [name] on [handle], or null.
-positional fn protocol_of(handle: ptr, name: [u8; 16]) -> ptr {
+positional unsafe fn protocol_of(handle: ptr, name: [u8; 16]) -> ptr {
   let found = stack(8)
   let status = Firmware.do_3(Machine(m()).boot, Firmware.handle_protocol_at, handle, address(name), found)
   return if status == 0 then load(ptr, found) else null
@@ -834,11 +834,11 @@ positional fn protocol_of(handle: ptr, name: [u8; 16]) -> ptr {
 // Finds what the counter counts in a second, across one `Stall` of a tenth of that (UEFI §7.5.2), and the time of the
 // clock at the start (UEFI §8.3.1).
 fn measure_counter() {
-  let s = &Machine(m())
-  if s.code == null { return }
-  let before = counter(at = s.counter)
-  let _ = Firmware.do_1(s.boot, Firmware.stall_at, ptr(100000))
-  let after = counter(at = s.counter)
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.code == null } { return }
+  let before = unsafe { counter(at = s.counter) }
+  let _ = unsafe { Firmware.do_1(s.boot, Firmware.stall_at, ptr(100000)) }
+  let after = unsafe { counter(at = s.counter) }
   s.counter_rate = max(wrap(wrap(after - before) * 10), 1000)
   s.counter_first = after
   s.seconds_first = Durations.Duration(nanoseconds = Firmware.read_unix_ns(s.runtime)).whole_seconds()
@@ -847,20 +847,20 @@ fn measure_counter() {
 // The lines of the console lie in a file of the volume too, where a trial without a wire for its console is read
 // afterwards (`spec/uefi.md` §3.10).
 fn open_console_file() {
-  let s = &Machine(m())
-  if s.root == null { return }
-  s.console_file = open_append(path = "/console.txt")
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.root == null } { return }
+  unsafe { s.console_file = open_append(path = "/console.txt") }
 }
 
 // Whether the firmware boots securely: the variable `SecureBoot` of the firmware itself is 1 (UEFI §3.3).
 fn boots_securely() -> bool {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let name = stack([u16; 16])
-  let _ = Firmware.widen(to = address(name), room = 16, text = "SecureBoot") else { return true }
-  let size = stack(8)
-  store(u64, size, 1)
+  let _ = unsafe { Firmware.widen(to = address(name), room = 16, text = "SecureBoot") } else { return true }
+  let size = unsafe { stack(8) }
+  unsafe { store(u64, size, 1) }
   let secure = stack([1u8])
-  let status = Firmware.do_5(
+  let status = unsafe { Firmware.do_5(
     s.runtime,
     Firmware.get_variable_at,
     address(name),
@@ -868,8 +868,8 @@ fn boots_securely() -> bool {
     null,
     size,
     address(secure),
-  )
-  return not permits_trial(status, load(u64, size), secure[0])
+  ) }
+  return unsafe { not permits_trial(status, load(u64, size), secure[0]) }
 }
 
 // A missing answer cannot grant the unsigned trial or network commands.
@@ -883,14 +883,14 @@ example {
 }
 
 // Memory of the firmware's pool for the files in memory, of the kind `EfiLoaderData` (UEFI §7.2.4), or null.
-fn pool_take(bytes: u64) -> ptr {
+unsafe fn pool_take(bytes: u64) -> ptr {
   let found = stack(8)
   let boot = Machine(m()).boot
   let status = Firmware.do_3(boot, Firmware.allocate_pool_at, ptr(Firmware.loader_data), ptr(bytes), found)
   return if status == 0 then load(ptr, found) else null
 }
 
-fn pool_give(memory: ptr) { let _ = Firmware.do_1(Machine(m()).boot, Firmware.free_pool_at, memory) }
+unsafe fn pool_give(memory: ptr) { let _ = Firmware.do_1(Machine(m()).boot, Firmware.free_pool_at, memory) }
 
 // Learns where the image came from, by the path of the device that the firmware loaded it from (UEFI §9.1.1, §10.2):
 // a node of a network card, of IPv4, of IPv6 or of an address of the web says that it came over the network, and the
@@ -898,14 +898,14 @@ fn pool_give(memory: ptr) { let _ = Firmware.do_1(Machine(m()).boot, Firmware.fr
 // `image/efi_image.c`). Where the firmware booted by PXE there is no such address, and the DHCP answer names the
 // server (UEFI §24.3.1), which then has the channel at port 8080 (`spec/uefi.md` §3.9).
 fn find_boot_address() {
-  let s = &Machine(m())
-  let loaded = protocol_of(s.image, Firmware.loaded_image)
-  if loaded == null { return }
+  let s = unsafe { &Machine(m()) }
+  let loaded = unsafe { protocol_of(s.image, Firmware.loaded_image) }
+  if unsafe { loaded == null } { return }
   let device = load(ptr, loaded + Firmware.device_handle_at)
-  if device == null { return }
-  var node = protocol_of(device, Firmware.device_path)
+  if unsafe { device == null } { return }
+  var node = unsafe { protocol_of(device, Firmware.device_path) }
   for turn in 0..64 {
-    if node == null or load(u8, node) == Firmware.end_node { break }
+    if unsafe { node == null or load(u8, node) == Firmware.end_node } { break }
     let kind = load(u8, node + 1)
     let bytes: u64 = load(u16, node + 2)
     if bytes < 4 { break }
@@ -913,28 +913,28 @@ fn find_boot_address() {
       if kind == Firmware.mac_node or kind == Firmware.ipv4_node or kind == Firmware.ipv6_node { s.from_network = 1 }
       if kind == Firmware.uri_node {
         s.from_network = 1
-        read_address(view_from_pointer([u8], node + 4, min(bytes - 4, 1024)))
+        unsafe { read_address(view_from_pointer([u8], node + 4, min(bytes - 4, 1024))) }
       }
     }
     node = node + bytes
   }
-  let pxe = protocol_of(device, Firmware.pxe_base_code)
-  if pxe == null { return }
+  let pxe = unsafe { protocol_of(device, Firmware.pxe_base_code) }
+  if unsafe { pxe == null } { return }
   s.from_network = 1
   let mode = load(ptr, pxe + Firmware.pxe_mode_at)
-  if s.boot_port != 0 or mode == null or load(u8, mode + Firmware.pxe_answer_received_at) == 0 { return }
+  if unsafe { s.boot_port != 0 or mode == null or load(u8, mode + Firmware.pxe_answer_received_at) == 0 } { return }
   let server = mode + Firmware.pxe_answer_at + Firmware.pxe_next_server_at
   if load(u32, server) == 0 { return }
-  Bytes.copy(to = address(s.boot_address), from = server, count = 4)
+  unsafe { Bytes.copy(to = address(s.boot_address), from = server, count = 4) }
   s.boot_port = 8080
   let folder = "/EFI/BOOT/"
-  Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder))
+  unsafe { Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder)) }
 }
 
 // Takes the machine, the port and the folder of the address [text], which is `http://a.b.c.d[:port]/path`. Of another
 // one nothing is taken: the launcher asks no name server and speaks no TLS.
 positional fn read_address(text: [u8]) {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let front = "http://"
   if length(text) < length(front) or text[0..length(front)] != front { return }
   var at: u64 = length(front)
@@ -964,14 +964,14 @@ positional fn read_address(text: [u8]) {
   }
   let folder: [u8] = text[at..end] else ""
   if length(folder) > 255 { return }
-  Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder))
+  unsafe { Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder)) }
   s.boot_address = address
   s.boot_port = wrap(u32(port))
 }
 
 // Writes the machine that the image came from as `a.b.c.d:port` to [to], and returns it.
 positional fn boot_place(to: &[u8; 24]) -> [u8] {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let w = stack(Texts.Writer(to = to))
   for part in 0..4 {
     w.write_number(s.boot_address[part])
@@ -984,11 +984,11 @@ positional fn boot_place(to: &[u8; 24]) -> [u8] {
 // Takes the first volume of the machine that takes a new file as the one of the store, for an image that came over the
 // network and whose arguments allow it (`--volume`, `spec/uefi.md` §3.8), in the order of `LocateHandleBuffer`.
 fn find_volume() {
-  let s = &Machine(m())
-  let count = stack(8)
-  let handles = stack(8)
+  let s = unsafe { &Machine(m()) }
+  let count = unsafe { stack(8) }
+  let handles = unsafe { stack(8) }
   // `ByProtocol` is the search of kind 2 (UEFI §7.3.15).
-  let status = Firmware.do_5(
+  let status = unsafe { Firmware.do_5(
     s.boot,
     Firmware.locate_handle_buffer_at,
     ptr(2),
@@ -996,35 +996,35 @@ fn find_volume() {
     null,
     count,
     handles,
-  )
+  ) }
   if status != 0 { return }
-  let all = load(ptr, handles)
-  for k in 0..min(load(u64, count), 4096) {
-    let volume = protocol_of(load(ptr, all + 8 * k), Firmware.simple_file_system)
-    if volume == null { continue }
-    let found = stack(8)
-    if Firmware.do_2(volume, 8, volume, found) != 0 { continue }
-    s.root = load(ptr, found)
-    let trial = open_new(path = "/puck-volume-trial")
-    if trial != 0 and done(Firmware.do_1(ptr(trial), Firmware.file_delete_at, ptr(trial))) { break }
+  let all = unsafe { load(ptr, handles) }
+  for k in 0..unsafe { min(load(u64, count), 4096) } {
+    let volume = unsafe { protocol_of(load(ptr, all + 8 * k), Firmware.simple_file_system) }
+    if unsafe { volume == null } { continue }
+    let found = unsafe { stack(8) }
+    if unsafe { Firmware.do_2(volume, 8, volume, found) != 0 } { continue }
+    unsafe { s.root = load(ptr, found) }
+    let trial = unsafe { open_new(path = "/puck-volume-trial") }
+    if unsafe { trial != 0 and done(Firmware.do_1(ptr(trial), Firmware.file_delete_at, ptr(trial))) } { break }
     let _ = Firmware.do_1(s.root, Firmware.file_close_at, s.root)
-    s.root = null
+    unsafe { s.root = null }
   }
-  let _ = Firmware.do_1(s.boot, Firmware.free_pool_at, all)
+  let _ = unsafe { Firmware.do_1(s.boot, Firmware.free_pool_at, all) }
 }
 
 // Opens the volume that the image came from (UEFI §9.1.1, §13.4).
 fn open_volume() {
-  let s = &Machine(m())
-  let loaded = protocol_of(s.image, Firmware.loaded_image)
-  if loaded == null { return }
+  let s = unsafe { &Machine(m()) }
+  let loaded = unsafe { protocol_of(s.image, Firmware.loaded_image) }
+  if unsafe { loaded == null } { return }
   let device = load(ptr, loaded + Firmware.device_handle_at)
-  if device == null { return }
-  let volume = protocol_of(device, Firmware.simple_file_system)
-  if volume == null { return }
-  let found = stack(8)
+  if unsafe { device == null } { return }
+  let volume = unsafe { protocol_of(device, Firmware.simple_file_system) }
+  if unsafe { volume == null } { return }
+  let found = unsafe { stack(8) }
   // `OpenVolume` lies behind the revision.
-  if Firmware.do_2(volume, 8, volume, found) == 0 { s.root = load(ptr, found) }
+  if unsafe { Firmware.do_2(volume, 8, volume, found) == 0 } { unsafe { s.root = load(ptr, found) } }
 }
 
 // Puts [word] behind the arguments.
@@ -1053,12 +1053,12 @@ positional fn number_of(text: [u8]) -> u64 { return Texts.parse_u64(text = text)
 // store on a volume of the machine. That one is taken from `LoadOptions` alone: what a server answers never has a
 // disk of the machine written.
 fn read_arguments() -> bool {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let text = stack([u8; 2048])
   var count: u64 = 0
   var is_own = false
-  let loaded = protocol_of(s.image, Firmware.loaded_image)
-  if loaded != null {
+  let loaded = unsafe { protocol_of(s.image, Firmware.loaded_image) }
+  if unsafe { loaded != null } {
     let size = load(u32, loaded + Firmware.load_options_size_at)
     let options = load(ptr, loaded + Firmware.load_options_at)
     if size != 0 {
@@ -1072,8 +1072,8 @@ fn read_arguments() -> bool {
     if next_word(&initial) == none and is_image_name(first) { count = 0 }
     is_own = count != 0
   }
-  if count == 0 and s.root != null {
-    let file = open_read(path = "/EFI/BOOT/arguments.txt")
+  if unsafe { count == 0 and s.root != null } {
+    let file = unsafe { open_read(path = "/EFI/BOOT/arguments.txt") }
     if file != 0 {
       let bytes = file_size(file = file) else {
         close(file = file)
@@ -1092,10 +1092,10 @@ fn read_arguments() -> bool {
   let server = stack([u8; 24])
   var server_used: u64 = 0
   if s.boot_port != 0 { server_used = length(boot_place(server)) }
-  if count == 0 and s.root == null and s.boot_port != 0 {
+  if unsafe { count == 0 and s.root == null and s.boot_port != 0 } {
     if not listen_to(server[0..min(server_used, 24)]) { return false }
     let path = stack(Texts.Writer(to = stack([u8; 300])))
-    path.write(Bytes.borrow_c_string(p = address(s.boot_folder)) else "")
+    unsafe { path.write(Bytes.borrow_c_string(p = address(s.boot_folder)) else "") }
     path.write("arguments.txt")
     let file = path.written() else { return false }
     count = fetched(path = file, to = &text)
@@ -1124,7 +1124,7 @@ fn read_arguments() -> bool {
       let value = next_word(&rest) else { return false }
       if length(value) > length(server) or not names_place(value) { return false }
       server_used = length(value)
-      Bytes.copy(to = address(server), from = address(value), count = server_used)
+      unsafe { Bytes.copy(to = address(server), from = address(value), count = server_used) }
     } else if word == "--power-off" {
       s.powers_off = 1
     } else if word == "--volume" {
@@ -1153,10 +1153,10 @@ fn read_arguments() -> bool {
   }
   if words == 2 and runs and server_used != 0 { add_argument(&to, server[0..min(server_used, 24)]) }
   if to.written() == none { return false }
-  if wants_volume and s.root == null {
+  if unsafe { wants_volume and s.root == null } {
     find_volume()
     open_console_file()
-    if s.root == null { let _ = out(text = "puck: `--volume`: no volume of this machine takes a new file\n") }
+    if unsafe { s.root == null } { let _ = out(text = "puck: `--volume`: no volume of this machine takes a new file\n") }
   }
   feed_watchdog()
   return true
@@ -1192,15 +1192,15 @@ example {
 // over a socket of this module. Returns its bytes, or 0 if it did not come whole within 20 seconds, of which the
 // interface takes some for its address.
 fn fetched(path: [u8], to: &[u8]) -> u64 {
-  let s = &Machine(m())
-  let place = stack(16)
-  store(u16, place, 2)
-  store(u16, place + 2, bswap(wrap(u16(s.boot_port))))
-  Bytes.copy(to = place + 4, from = address(s.boot_address), count = 4)
+  let s = unsafe { &Machine(m()) }
+  let place = unsafe { stack(16) }
+  unsafe { store(u16, place, 2) }
+  unsafe { store(u16, place + 2, bswap(wrap(u16(s.boot_port)))) }
+  unsafe { Bytes.copy(to = place + 4, from = address(s.boot_address), count = 4) }
   let socket = open_socket()
   if socket == 0 { return 0 }
   let until = timer().plus(Durations.seconds(20))
-  let _ = connect(s = socket, to = place)
+  let _ = unsafe { connect(s = socket, to = place) }
   while timer().is_before(until) and not (poll(s = socket, sends = true, milliseconds = 100) else true) unbounded { }
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   w.write("GET ")
@@ -1225,7 +1225,7 @@ fn fetched(path: [u8], to: &[u8]) -> u64 {
         let fault = HttpMessages.read_response_head(room[0..bytes] else "", false, &head)
         let rest: [u8] = room[bytes..got] else ""
         if fault == .none and head.status == 200 and head.body.length == length(rest) and length(rest) <= length(to) {
-          Bytes.copy(to = address(to), from = address(rest), count = length(rest))
+          unsafe { Bytes.copy(to = address(to), from = address(rest), count = length(rest)) }
           body = length(rest)
         }
       }
@@ -1246,7 +1246,7 @@ fn fetched(path: [u8], to: &[u8]) -> u64 {
 
 // Sets the watchdog of a trial again (UEFI §7.5.1): a sign of life. At most once a second.
 fn feed_watchdog() {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   if s.watchdog == 0 { return }
   let now = timer()
   if let earlier = s.watchdog_set {
@@ -1254,7 +1254,7 @@ fn feed_watchdog() {
   }
   s.watchdog_set = now
   // The firmware keeps the codes below 0x10000 for itself.
-  let _ = Firmware.do_4(s.boot, Firmware.set_watchdog_timer_at, ptr(s.watchdog), ptr(0x10000), null, null)
+  let _ = unsafe { Firmware.do_4(s.boot, Firmware.set_watchdog_timer_at, ptr(s.watchdog), ptr(0x10000), null, null) }
 }
 
 // Whether [word], the first one of the launch, is the name of the image that a boot program put in front: it is no
@@ -1268,7 +1268,7 @@ export const argument_bytes: u32 = 4096
 
 /// Copies command-line argument [index] (0-based, NUL-terminated in [to]) and returns its slice without the NUL, or
 /// `none` if absent. Returns all of [to] without a NUL if that is too short.
-export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
+export unsafe fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
   let s = &Machine(m())
   if index >= s.argument_count { return none }
   var text = address(s.arguments)
@@ -1283,20 +1283,20 @@ export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
 /// Writes [text] to the console: the text output of the firmware until a window is open (UEFI §12.4.3), and the first
 /// serial port where the firmware's console is not there to reach it (UEFI §12.8). Returns `false` if nothing took it.
 export fn out(text: [u8]) -> bool {
-  if load(ptr, address(machine)) == null { return false }
-  let s = &Machine(m())
+  if unsafe { load(ptr, address(machine)) == null } { return false }
+  let s = unsafe { &Machine(m()) }
   if here() != 0 {
     say_later(text = text)
     return true
   }
   var taken = false
-  if s.console_out != null and s.window == 0 {
+  if unsafe { s.console_out != null and s.window == 0 } {
     taken = Firmware.print(s.console_out, text)
-  } else if s.serial != null {
-    let size = stack(8)
-    store(u64, size, length(text))
+  } else if unsafe { s.serial != null } {
+    let size = unsafe { stack(8) }
+    unsafe { store(u64, size, length(text)) }
     // `Write` is the fifth function behind the revision.
-    taken = Firmware.do_3(s.serial, 40, s.serial, size, address(text)) == 0 and load(u64, size) == length(text)
+    unsafe { taken = Firmware.do_3(s.serial, 40, s.serial, size, address(text)) == 0 and load(u64, size) == length(text) }
   }
   let logged = s.console_file == 0 or write(file = s.console_file, bytes = text)
   if not logged { s.trouble.files = true }
@@ -1313,7 +1313,7 @@ export fn out(text: [u8]) -> bool {
 // firmware notes the length of a file when it is flushed or closed (`spec/uefi.md` §3.8), and nobody closes a log
 // when the power goes.
 fn flush_logs() {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   s.flushed_at = timer()
   if s.unflushed == 0 or here() != 0 { return }
   s.unflushed = 0
@@ -1323,25 +1323,25 @@ fn flush_logs() {
 // Flushes the logs if a second has passed since they were, and at once in a trial with a watchdog, which may be cut
 // off at any line. The turn of the threads calls it, and each line that is written.
 fn flush_soon() {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   if s.unflushed == 0 { return }
   if s.watchdog != 0 or not timer().since(s.flushed_at).is_shorter(Durations.seconds(1)) { flush_logs() }
 }
 
 // Raises the end as Ctrl+C does elsewhere: the worlds are saved, and the launcher returns.
 fn raise_quit() {
-  let quit = &Quit(address(quitting))
-  atomic_add(u32, address(quit.times), 1)
-  if atomic_exchange(u32, address(quit.asked), 1) == 0 and quit.bell != null {
-    atomic_add(u32, quit.bell, 1)
-    wake(at = quit.bell, count = greatest(u32))
+  let quit = unsafe { &Quit(address(quitting)) }
+  unsafe { atomic_add(u32, address(quit.times), 1) }
+  if unsafe { atomic_exchange(u32, address(quit.asked), 1) == 0 and quit.bell != null } {
+    unsafe { atomic_add(u32, quit.bell, 1) }
+    unsafe { wake(at = quit.bell, count = greatest(u32)) }
   }
 }
 
 // Does what a line of the console asks for: `quit` ends the launcher, and `restart` does the same and then restarts
 // the machine (`spec/uefi.md` §3.10).
 positional fn obey(line: [u8]) {
-  if line == "restart" { Machine(m()).restarts = 1 }
+  if line == "restart" { unsafe { Machine(m()).restarts = 1 } }
   if line == "quit" or line == "restart" { raise_quit() }
 }
 
@@ -1349,16 +1349,16 @@ positional fn obey(line: [u8]) {
 // ends the launcher, and `restart` does the same and then restarts the machine (`spec/uefi.md` §3.10). Once a window
 // is open the keys are the game's.
 fn hear_console() {
-  let s = &Machine(m())
-  if s.console_in == null or s.window != 0 { return }
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.console_in == null or s.window != 0 } { return }
   let now = timer()
   if now.since(s.asked_at).is_shorter(Durations.milliseconds(10)) { return }
   s.asked_at = now
-  let key = stack(8)
+  let key = unsafe { stack(8) }
   for turn in 0..64 {
     // `ReadKeyStroke` lies behind `Reset`, and gives a scan code and a character of 16 bits each (UEFI §12.3.3).
-    if Firmware.do_2(s.console_in, 8, s.console_in, key) != 0 { return }
-    let sign = load(u16, key + 2)
+    if unsafe { Firmware.do_2(s.console_in, 8, s.console_in, key) != 0 } { return }
+    let sign = unsafe { load(u16, key + 2) }
     if sign != '\r' and sign != '\n' {
       let used = s.line_used
       if sign >= ' ' and sign < 127 and used < 64 {
@@ -1416,34 +1416,34 @@ struct Listener {
 
 // Notes the listener that the argument `--console-at a.b.c.d:port` names. Another form names none.
 positional fn listen_to(word: [u8]) -> bool {
-  let s = &Machine(m())
-  if not names_place(word) or s.listener != null { return false }
-  let memory = reserve(bytes = 69632)
-  if memory == null { return false }
-  let l = &Listener(memory)
+  let s = unsafe { &Machine(m()) }
+  if unsafe { not names_place(word) or s.listener != null } { return false }
+  let memory = unsafe { reserve(bytes = 69632) }
+  if unsafe { memory == null } { return false }
+  let l = unsafe { &Listener(memory) }
   let ip = Datagrams.address_of(word)
   for part in 0..4 { l.address[part] = wrap(u8(ip >> (8 * (3 - part)))) }
   l.port = Datagrams.port_of(word, 0)
   l.step = 1
   // Where the firmware boots securely, nothing that the network says is a command (`spec/uefi.md` §3.11).
   l.takes = if s.secure != 0 then 0 else 1
-  s.listener = memory
+  unsafe { s.listener = memory }
   return true
 }
 
 // Keeps [text] of the console for the listener, until the turn of the threads sends it.
 positional fn keep_for_listener(text: [u8]) {
-  let s = &Machine(m())
-  if s.listener == null { return }
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.listener == null } { return }
   let l = &Listener(s.listener)
   let used = min(l.kept_used, 65536)
   let count = min(length(text), 65536 - used)
-  Bytes.copy(to = address(l.kept) + used, from = address(text), count = count)
+  unsafe { Bytes.copy(to = address(l.kept) + used, from = address(text), count = count) }
   l.kept_used = wrap(u32(used + count))
 }
 
 // An event that sets [word] when it is signaled, or null.
-positional fn event_for(word: ptr) -> ptr {
+positional unsafe fn event_for(word: ptr) -> ptr {
   let s = &Machine(m())
   let event = stack(8)
   // `EVT_NOTIFY_SIGNAL` at `TPL_CALLBACK` (UEFI §7.1.1).
@@ -1454,7 +1454,7 @@ positional fn event_for(word: ptr) -> ptr {
 // The handle that has the services of the network: the first one with the service of UDP, after the drivers of all
 // devices were asked for where there is none (`spec/uefi.md` §3.9), with DHCP as the policy of its interface. Null
 // while there is none.
-fn network() -> ptr {
+unsafe fn network() -> ptr {
   let s = &Machine(m())
   if s.network != null { return s.network }
   let count = stack(8)
@@ -1503,24 +1503,24 @@ positional fn reach_listener(l: &Listener) -> bool {
   l.tried_at = now
   if l.step == 1 {
     let handle = network()
-    if handle == null { return false }
+    if unsafe { handle == null } { return false }
     let service = protocol_of(handle, Firmware.udp4_service_binding)
-    if service == null { return false }
+    if unsafe { service == null } { return false }
     let child = stack(8)
     store(u64, child, 0)
     if Firmware.do_2(service, 0, service, child) != 0 { return false }
     l.udp = protocol_of(load(ptr, child), Firmware.udp4)
-    l.out_event = event_for(address(l.sent))
-    l.in_event = event_for(address(l.arrived))
-    if l.udp == null or l.out_event == null or l.in_event == null { return false }
+    unsafe { l.out_event = event_for(address(l.sent)) }
+    unsafe { l.in_event = event_for(address(l.arrived)) }
+    if unsafe { l.udp == null or l.out_event == null or l.in_event == null } { return false }
     l.step = 2
   }
   // `EFI_UDP4_CONFIG_DATA` (UEFI §30.1.2): a time to live of 64, the address that the interface has, any port of
   // ours, and the listener as the other end.
-  let c = address(l.configuration)
+  let c = unsafe { address(l.configuration) }
   store(u8, c + 5, 64)
   store(u8, c + 16, 1)
-  Bytes.copy(to = c + 28, from = address(l.address), count = 4)
+  unsafe { Bytes.copy(to = c + 28, from = address(l.address), count = 4) }
   store(u16, c + 32, l.port)
   if Firmware.do_2(l.udp, Firmware.udp4_configure_at, l.udp, c) != 0 { return false }
   l.step = 3
@@ -1530,10 +1530,10 @@ positional fn reach_listener(l: &Listener) -> bool {
 // Sends [line] to the listener as one datagram, and waits a tenth of a second at most until it is out.
 positional fn send_line(l: &Listener, line: [u8]) {
   let count = min(length(line), line_bytes)
-  let d = address(l.datagram)
-  Bytes.copy(to = d, from = address(console_mark), count = 4)
+  let d = unsafe { address(l.datagram) }
+  unsafe { Bytes.copy(to = d, from = address(console_mark), count = 4) }
   store(u32, d + 4, l.lines)
-  Bytes.copy(to = d + 8, from = address(line), count = count)
+  unsafe { Bytes.copy(to = d + 8, from = address(line), count = count) }
   l.lines = wrap(l.lines + 1)
   // No session and no gateway of its own, then the length, one fragment, and that fragment.
   l.transmit[0] = 0
@@ -1543,11 +1543,11 @@ positional fn send_line(l: &Listener, line: [u8]) {
   l.transmit[4] = u64(d)
   l.out_token[0] = u64(l.out_event)
   l.out_token[1] = 0
-  l.out_token[2] = u64(address(l.transmit))
-  atomic_exchange(u32, address(l.sent), 0)
-  if Firmware.do_2(l.udp, Firmware.udp4_transmit_at, l.udp, address(l.out_token)) != 0 { return }
+  unsafe { l.out_token[2] = u64(address(l.transmit)) }
+  unsafe { atomic_exchange(u32, address(l.sent), 0) }
+  if unsafe { Firmware.do_2(l.udp, Firmware.udp4_transmit_at, l.udp, address(l.out_token)) != 0 } { return }
   let until = timer().plus(Durations.milliseconds(100))
-  while atomic_add(u32, address(l.sent), 0) == 0 and timer().is_before(until) unbounded {
+  while unsafe { atomic_add(u32, address(l.sent), 0) == 0 and timer().is_before(until) } unbounded {
     let _ = Firmware.do_1(l.udp, Firmware.udp4_poll_at, l.udp)
   }
 }
@@ -1566,15 +1566,15 @@ positional fn send_kept(l: &Listener, all: bool) {
     from = used
   }
   let rest = used - min(from, used)
-  Bytes.copy(to = address(l.kept), from = address(l.kept) + from, count = rest)
+  unsafe { Bytes.copy(to = address(l.kept), from = address(l.kept) + from, count = rest) }
   l.kept_used = wrap(u32(rest))
 }
 
 // Sends what the console said to the listener of `--console`, and takes a line from it: a command, as one that is
 // typed. Called in the turn of the threads.
 fn tend_listener() {
-  let s = &Machine(m())
-  if s.listener == null { return }
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.listener == null } { return }
   let l = &Listener(s.listener)
   if not reach_listener(&l) { return }
   if l.kept_used != 0 { send_kept(&l, false) }
@@ -1585,22 +1585,22 @@ fn tend_listener() {
   if now.since(l.asked_at).is_shorter(Durations.milliseconds(10)) { return }
   l.asked_at = now
   if l.awaited == 0 {
-    atomic_exchange(u32, address(l.arrived), 0)
+    unsafe { atomic_exchange(u32, address(l.arrived), 0) }
     l.in_token[0] = u64(l.in_event)
     l.in_token[1] = 0
     l.in_token[2] = 0
-    if Firmware.do_2(l.udp, Firmware.udp4_receive_at, l.udp, address(l.in_token)) != 0 { return }
+    if unsafe { Firmware.do_2(l.udp, Firmware.udp4_receive_at, l.udp, address(l.in_token)) != 0 } { return }
     l.awaited = 1
   }
   let _ = Firmware.do_1(l.udp, Firmware.udp4_poll_at, l.udp)
-  if atomic_add(u32, address(l.arrived), 0) == 0 { return }
+  if unsafe { atomic_add(u32, address(l.arrived), 0) == 0 } { return }
   l.awaited = 0
   if l.in_token[1] != 0 { return }
   // `EFI_UDP4_RECEIVE_DATA` (UEFI §30.1.2): the event that gives it back at 16, the length of the first fragment at
   // 48, and its bytes at 56.
-  let got = ptr(l.in_token[2])
+  let got = unsafe { ptr(l.in_token[2]) }
   let count = min(load(u32, got + 48), 72)
-  let bytes = view_from_pointer([u8], load(ptr, got + 56), count)
+  let bytes = unsafe { view_from_pointer([u8], load(ptr, got + 56), count) }
   if count >= 8 and bytes[0..4] == console_mark {
     var line: [u8] = bytes[8..]
     while length(line) > 0 and line[length(line) - 1] <= ' ' bound 64 { line = line[0..length(line) - 1] }
@@ -1612,8 +1612,8 @@ fn tend_listener() {
 // Sends what is left to the listener when the launcher ends, and waits ten seconds at most for the network to have
 // an address: a launcher that ends at once still says why.
 fn end_listener() {
-  let s = &Machine(m())
-  if s.listener == null { return }
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.listener == null } { return }
   let l = &Listener(s.listener)
   let until = timer().plus(Durations.seconds(10))
   while not reach_listener(&l) and timer().is_before(until) unbounded { pause() }
@@ -1639,23 +1639,23 @@ export fn report(text: [u8]) { let _ = out(text = text) }
 
 // Notes why the last call of [MemoryFiles] failed, as the firmware would say it.
 fn note_failure() {
-  Machine(m()).status = match MemoryFiles.failure() {
+  unsafe { Machine(m()).status = match MemoryFiles.failure() {
     none { 0 }
     absent { Firmware.not_found }
     taken { Firmware.access_denied }
     full { Firmware.out_of_resources }
     too_long { Firmware.unsupported }
-  }
+  } }
 }
 
 // Notes what a call of the firmware returned, and returns whether it did what it was asked.
 positional fn done(status: u64) -> bool {
-  if status != 0 { Machine(m()).status = status }
+  if status != 0 { unsafe { Machine(m()).status = status } }
   return status == 0
 }
 
 // Opens [path] below the first folder of the volume. Returns 0 on failure.
-positional fn opened(path: ptr, mode: u64, attributes: u64) -> u64 {
+positional unsafe fn opened(path: ptr, mode: u64, attributes: u64) -> u64 {
   let s = &Machine(m())
   let text = Bytes.borrow_c_string(p = path) else {
     s.status = Firmware.unsupported
@@ -1685,7 +1685,7 @@ positional fn opened(path: ptr, mode: u64, attributes: u64) -> u64 {
 }
 
 /// Opens an existing file for reading. Returns `0` on failure.
-export fn open_read(path: ptr) -> u64 { return opened(path, Firmware.mode_read, 0) }
+export unsafe fn open_read(path: ptr) -> u64 { return opened(path, Firmware.mode_read, 0) }
 
 // File.Open with CREATE also opens an existing file. Only a definite absence permits creating one.
 positional fn may_create(status: u64) -> bool { return status == Firmware.not_found }
@@ -1696,7 +1696,7 @@ example {
 }
 
 /// Creates a new file for writing. Returns `0` on failure, also if there is one.
-export fn open_new(path: ptr) -> u64 {
+export unsafe fn open_new(path: ptr) -> u64 {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else {
       Machine(m()).status = Firmware.unsupported
@@ -1717,13 +1717,13 @@ export fn open_new(path: ptr) -> u64 {
 }
 
 /// The files of a single-user UEFI machine are nobody else's.
-export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
+export unsafe fn open_private(path: ptr) -> u64 { return open_new(path = path) }
 
 /// The same, whatever lies at [like].
-export fn open_like(path: ptr, like: ptr) -> u64 { return open_new(path = path) }
+export unsafe fn open_like(path: ptr, like: ptr) -> u64 { return open_new(path = path) }
 
 /// Opens or creates a file for appending. Returns `0` on failure.
-export fn open_append(path: ptr) -> u64 {
+export unsafe fn open_append(path: ptr) -> u64 {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else {
       Machine(m()).status = Firmware.unsupported
@@ -1744,10 +1744,10 @@ export fn open_append(path: ptr) -> u64 {
 }
 
 /// Opens or creates a file for in-place read/write. Returns `0` on failure.
-export fn open_over(path: ptr) -> u64 { return opened(path, Firmware.mode_create, 0) }
+export unsafe fn open_over(path: ptr) -> u64 { return opened(path, Firmware.mode_create, 0) }
 
 // Reads the `EFI_FILE_INFO` of [file] into [to], of 1024 bytes.
-positional fn info_of(file: u64, to: ptr) -> bool {
+positional unsafe fn info_of(file: u64, to: ptr) -> bool {
   let size = stack(8)
   store(u64, size, 1024)
   return done(Firmware.do_4(ptr(file), Firmware.file_get_info_at, ptr(file), address(Firmware.file_info), size, to))
@@ -1755,24 +1755,24 @@ positional fn info_of(file: u64, to: ptr) -> bool {
 
 /// Returns the file size in bytes (rewinding offset to 0), or `none` on failure and for a directory.
 export fn file_size(file: u64) -> u64? {
-  if Machine(m()).in_memory != 0 { return MemoryFiles.size_of(file = file) }
-  let told = stack(1024)
-  if not info_of(file, told) { return none }
-  if load(u64, told + Firmware.info_attribute_at) & Firmware.directory != 0 {
-    Machine(m()).status = Firmware.unsupported
+  if unsafe { Machine(m()).in_memory != 0 } { return MemoryFiles.size_of(file = file) }
+  let told = unsafe { stack(1024) }
+  if unsafe { not info_of(file, told) } { return none }
+  if unsafe { load(u64, told + Firmware.info_attribute_at) & Firmware.directory != 0 } {
+    unsafe { Machine(m()).status = Firmware.unsupported }
     return none
   }
-  if not done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), null)) { return none }
-  return load(u64, told + Firmware.info_file_size_at)
+  if unsafe { not done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), null)) } { return none }
+  return unsafe { load(u64, told + Firmware.info_file_size_at) }
 }
 
 /// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
-  if Machine(m()).in_memory != 0 { return MemoryFiles.read(file = file, to = &to[0..min(length(to), 1048576)]) }
-  let size = stack(8)
-  store(u64, size, min(length(to), 1048576))
-  if not done(Firmware.do_3(ptr(file), Firmware.file_read_at, ptr(file), size, address(to))) { return none }
-  return load(u64, size)
+  if unsafe { Machine(m()).in_memory != 0 } { return MemoryFiles.read(file = file, to = &to[0..min(length(to), 1048576)]) }
+  let size = unsafe { stack(8) }
+  unsafe { store(u64, size, min(length(to), 1048576)) }
+  if unsafe { not done(Firmware.do_3(ptr(file), Firmware.file_read_at, ptr(file), size, address(to))) } { return none }
+  return unsafe { load(u64, size) }
 }
 
 // file_size rewinds even the terminal log. The all-ones position seeks to the current end (UEFI §13.5.9).
@@ -1790,53 +1790,53 @@ example {
 
 /// Writes all [bytes] to [file]. Returns `false` on error.
 export fn write(file: u64, bytes: [u8]) -> bool {
-  if Machine(m()).in_memory != 0 {
+  if unsafe { Machine(m()).in_memory != 0 } {
     if MemoryFiles.write(file = file, bytes = bytes) { return true }
     note_failure()
     return false
   }
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let seek: u64? = seek_for_write(s.appended, file)
   if let position = seek {
-    if not done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(position))) { return false }
+    if unsafe { not done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(position))) } { return false }
   }
-  let size = stack(8)
-  store(u64, size, length(bytes))
-  if not done(Firmware.do_3(ptr(file), Firmware.file_write_at, ptr(file), size, address(bytes))) { return false }
+  let size = unsafe { stack(8) }
+  unsafe { store(u64, size, length(bytes)) }
+  if unsafe { not done(Firmware.do_3(ptr(file), Firmware.file_write_at, ptr(file), size, address(bytes))) } { return false }
   // Nobody closes a log when the machine is switched off, so what is appended is flushed within a second
   // ([flush_soon]).
   if seek != none {
     s.unflushed = 1
     flush_soon()
   }
-  return load(u64, size) == length(bytes)
+  return unsafe { load(u64, size) == length(bytes) }
 }
 
 /// Has the firmware write what [file] holds to the volume (`Flush`, UEFI §13.5.15). Returns `false` on failure.
 export fn sync(file: u64) -> bool {
   feed_watchdog()
-  if Machine(m()).in_memory != 0 { return true }
-  return done(Firmware.do_1(ptr(file), Firmware.file_flush_at, ptr(file)))
+  if unsafe { Machine(m()).in_memory != 0 } { return true }
+  return unsafe { done(Firmware.do_1(ptr(file), Firmware.file_flush_at, ptr(file))) }
 }
 
 /// Nothing: the firmware writes when [sync] asks.
 export fn begin_sync(file: u64) { }
 
 export fn close(file: u64) {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   for k in 0..32 { if s.locks[k].file == file { s.locks[k] = Lock(path = 0, file = 0, alone = false) } }
   for k in 0..length(s.appended) { if s.appended[k] == file { s.appended[k] = 0 } }
   if s.in_memory != 0 {
     MemoryFiles.close(file = file)
     return
   }
-  if not done(Firmware.do_1(ptr(file), Firmware.file_close_at, ptr(file))) { s.trouble.files = true }
+  if unsafe { not done(Firmware.do_1(ptr(file), Firmware.file_close_at, ptr(file))) } { s.trouble.files = true }
 }
 
 /// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
 export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
-  if Machine(m()).in_memory != 0 { return MemoryFiles.seek(file = file, at = at) }
-  return done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(at)))
+  if unsafe { Machine(m()).in_memory != 0 } { return MemoryFiles.seek(file = file, at = at) }
+  return unsafe { done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(at))) }
 }
 
 /// Returns `true` if a file is on the disk once [rename] put it in its place.
@@ -1845,7 +1845,7 @@ export fn flushes_moves() -> bool { return true }
 /// Renames [from] over [to], returning `false` on failure. The firmware renames by `SetInfo` with another name (UEFI
 /// §13.5.14), and refuses a name that is taken: so what is at [to] goes first. FAT has no journal, and a cut of the
 /// power between the two leaves neither name, or both.
-export fn rename(from: ptr, to: ptr) -> bool {
+export unsafe fn rename(from: ptr, to: ptr) -> bool {
   let src = Bytes.borrow_c_string(p = from) else {
     Machine(m()).status = Firmware.unsupported
     return false
@@ -1901,10 +1901,10 @@ export fn rename(from: ptr, to: ptr) -> bool {
 }
 
 /// The same here.
-export fn replace(from: ptr, to: ptr) -> bool { return rename(from = from, to = to) }
+export unsafe fn replace(from: ptr, to: ptr) -> bool { return rename(from = from, to = to) }
 
 // What tells [path] from the others (FNV-1a).
-positional fn told_of(path: ptr) -> u64 {
+positional unsafe fn told_of(path: ptr) -> u64 {
   var told: u64 = 0xCBF29CE484222325
   for byte in (Bytes.borrow_c_string(p = path) else "") { told = wrap((told ^ byte) * 0x100000001B3) }
   return max(told, 1)
@@ -1912,7 +1912,7 @@ positional fn told_of(path: ptr) -> u64 {
 
 // Holds [path], which the firmware lets everybody open, for this handle: alone, or together with others that share
 // it. Returns the file, or 0 if it is held otherwise or cannot be opened.
-positional fn held(path: ptr, alone: bool, mode: u64) -> u64 {
+positional unsafe fn held(path: ptr, alone: bool, mode: u64) -> u64 {
   let s = &Machine(m())
   let told = told_of(path)
   s.busy = false
@@ -1929,13 +1929,13 @@ positional fn held(path: ptr, alone: bool, mode: u64) -> u64 {
 }
 
 /// Whether the last lock failed because somebody holds the file.
-export fn in_use() -> bool { return Machine(m()).busy }
+export fn in_use() -> bool { return unsafe { Machine(m()).busy } }
 
 /// Opens or creates a file. Nobody else can hold it. Returns `0` on failure.
-export fn lock_file(path: ptr) -> u64 { return held(path, true, Firmware.mode_create) }
+export unsafe fn lock_file(path: ptr) -> u64 { return held(path, true, Firmware.mode_create) }
 
 /// Opens or creates a file, and sets `made[0]` to `true` only when this call created it. Returns `0` on failure.
-export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
+export unsafe fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
   let there = held(path, true, Firmware.mode_write)
   if there != 0 or Machine(m()).busy { return there }
   if not absent() { return 0 }
@@ -1945,24 +1945,24 @@ export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
 }
 
 /// Opens or creates a file that others can share, and nobody can hold alone. Returns `0` on failure.
-export fn share_file(path: ptr) -> u64 { return held(path, false, Firmware.mode_create) }
+export unsafe fn share_file(path: ptr) -> u64 { return held(path, false, Firmware.mode_create) }
 
 /// Never: this module keeps the locks itself.
 export fn no_locks() -> bool { return false }
 
 /// Returns `true` if the last call that failed found nothing at its path.
-export fn absent() -> bool { return Machine(m()).status == Firmware.not_found }
+export fn absent() -> bool { return unsafe { Machine(m()).status == Firmware.not_found } }
 
 /// Nothing to do: a folder is written with its file.
-export fn sync_dir(path: ptr) -> bool { return true }
+export unsafe fn sync_dir(path: ptr) -> bool { return true }
 
 /// The same.
-export fn sync_all(path: ptr) -> bool { return true }
+export unsafe fn sync_all(path: ptr) -> bool { return true }
 
 /// Never.
 export fn no_directory_sync() -> bool { return false }
 
-export fn remove(path: ptr) -> bool {
+export unsafe fn remove(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else {
       Machine(m()).status = Firmware.unsupported
@@ -1980,7 +1980,7 @@ export fn remove(path: ptr) -> bool {
 
 // Calls [does] with the name of each entry in [path] and whether it is a directory. Returns `false` if the names could
 // not all be read. A directory that is not there has none.
-fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
+unsafe fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
   let folder = opened(path, Firmware.mode_read, 0)
   if folder == 0 { return absent() }
   let told = stack(1024)
@@ -2018,7 +2018,7 @@ fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
 
 /// Calls [visit] with [given] and the name of each entry in [path] that is not a directory. [visit] may delete the
 /// file. Returns `false` if the names could not all be read. A directory that is not there has none.
-export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+export unsafe fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else { return false }
     let _ = MemoryFiles.each(path = text, folders = false, given = given, visit = visit)
@@ -2031,7 +2031,7 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
 
 /// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`. Returns as [each_file]
 /// does.
-export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
+export unsafe fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else { return false }
     let _ = MemoryFiles.each(path = text, folders = true, given = given, visit = visit)
@@ -2044,7 +2044,7 @@ export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
 }
 
 /// Whether [path] is a file: firmware has no other sorts.
-export fn is_plain(path: ptr) -> bool {
+export unsafe fn is_plain(path: ptr) -> bool {
   if is_directory(path = path) { return false }
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else { return false }
@@ -2056,10 +2056,10 @@ export fn is_plain(path: ptr) -> bool {
 }
 
 /// Nobody asks here how much room a volume has.
-export fn free_bytes(path: ptr) -> u64? { return none }
+export unsafe fn free_bytes(path: ptr) -> u64? { return none }
 
 /// Whether [path] is a directory.
-export fn is_directory(path: ptr) -> bool {
+export unsafe fn is_directory(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else { return false }
     return MemoryFiles.is_directory(path = text)
@@ -2072,7 +2072,7 @@ export fn is_directory(path: ptr) -> bool {
   return is_one
 }
 
-export fn create_dir(path: ptr) -> bool {
+export unsafe fn create_dir(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else {
       Machine(m()).status = Firmware.unsupported
@@ -2089,26 +2089,26 @@ export fn create_dir(path: ptr) -> bool {
   return true
 }
 
-export fn remove_dir(path: ptr) -> bool { return remove(path = path) }
+export unsafe fn remove_dir(path: ptr) -> bool { return remove(path = path) }
 
 /// Creates directory [path], returning `true` if created or already existing.
-export fn make_dir(path: ptr) -> bool { return is_directory(path = path) or create_dir(path = path) }
+export unsafe fn make_dir(path: ptr) -> bool { return is_directory(path = path) or create_dir(path = path) }
 
 /// Returns what the last call of the firmware that failed returned, without its highest bit.
-export fn last_error() -> u32 { return wrap(u32(Machine(m()).status & 0x7FFFFFFF)) }
+export fn last_error() -> u32 { return unsafe { wrap(u32(Machine(m()).status & 0x7FFFFFFF)) } }
 
 /// Nothing to do: every file of the volume can be loaded.
-export fn make_executable(path: ptr) -> bool { return true }
+export unsafe fn make_executable(path: ptr) -> bool { return true }
 
 /// Returns `none`: no rule says which launcher may follow.
-export fn unfit_to_follow(path: ptr) -> u32? { return none }
+export unsafe fn unfit_to_follow(path: ptr) -> u32? { return none }
 
 // ---- Memory
 
 // Takes whole pages for [bytes] bytes, and before them one that holds how many for [release]. All memory of the
 // launcher is of the kind `EfiLoaderCode`, so that any of it can be sealed as code ([protect]): the firmware says of
 // no kind whether its pages run (UEFI §2.3.4), and where it says so by `EFI_MEMORY_ATTRIBUTE_PROTOCOL`, [protect] asks.
-positional fn pages_for(bytes: u64) -> ptr {
+positional unsafe fn pages_for(bytes: u64) -> ptr {
   let s = &Machine(m())
   if bytes == 0 or bytes > Pages.most { return null }
   let count = (bytes + 2 * page - 1) / page
@@ -2130,16 +2130,16 @@ positional fn pages_for(bytes: u64) -> ptr {
 }
 
 /// Allocates zeroed read-write pages. Returns null on error.
-export fn reserve(bytes: u64) -> ptr { return pages_for(bytes) }
+export unsafe fn reserve(bytes: u64) -> ptr { return pages_for(bytes) }
 
 /// The same here: the machine has no memory that is reserved and not taken.
-export fn reserve_space(bytes: u64) -> ptr { return pages_for(bytes) }
+export unsafe fn reserve_space(bytes: u64) -> ptr { return pages_for(bytes) }
 
 /// The pages are there, but a failed decommit can have left them read-only.
-export fn commit_pages(at: ptr, bytes: u64) -> bool { return not Machine(m()).trouble.pages }
+export unsafe fn commit_pages(at: ptr, bytes: u64) -> bool { return not Machine(m()).trouble.pages }
 
 /// Fills the pages with zeros, as they read elsewhere after this, and has them be written again.
-export fn decommit_pages(at: ptr, bytes: u64) {
+export unsafe fn decommit_pages(at: ptr, bytes: u64) {
   let s = &Machine(m())
   if s.attributes != null {
     // `ClearMemoryAttributes` is the third function, `SetMemoryAttributes` the second (UEFI §37.7).
@@ -2159,7 +2159,7 @@ export const too_deep: u32 = 6
 
 /// Has the pages be read and run, or only read. Without `EFI_MEMORY_ATTRIBUTE_PROTOCOL` they stay as the firmware gave
 /// them. Returns `false` if the firmware refuses.
-export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
+export unsafe fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   let publish = Machine(m()).publish
   if executable and publish != null and bytes != 0 { ArmFirmware.publish(publish, at, bytes) }
   let is_done = sealed(at, bytes, executable)
@@ -2168,7 +2168,7 @@ export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
   return is_done
 }
 
-positional fn sealed(at: ptr, bytes: u64, executable: bool) -> bool {
+positional unsafe fn sealed(at: ptr, bytes: u64, executable: bool) -> bool {
   let s = &Machine(m())
   feed_watchdog()
   if s.attributes == null { return true }
@@ -2187,7 +2187,7 @@ positional fn sealed(at: ptr, bytes: u64, executable: bool) -> bool {
 }
 
 /// Releases memory previously returned by [reserve] or [reserve_space].
-export fn release(at: ptr) {
+export unsafe fn release(at: ptr) {
   let s = &Machine(m())
   let base = ptr(wrap(u64(at) - page))
   let count = load(u64, base)
@@ -2212,7 +2212,7 @@ export fn release(at: ptr) {
   atomic_add(u32, address(s.code_changes), 1)
 }
 
-foreign c {
+unsafe { foreign c {
   fn pages_allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
     return if kind & mem_reserve != 0 then Firmware.reserve_pages(Machine(m()).boot, bytes) else at
   }
@@ -2224,28 +2224,28 @@ foreign c {
     }
     return 1
   }
-}
+} }
 
 /// Has [to] take memory from UEFI pages.
 export fn open_memory(to: &Pages.System) {
-  to.windows(virtual_alloc = address(pages_allocate), virtual_free = address(pages_free))
+  unsafe { to.windows(virtual_alloc = address(pages_allocate), virtual_free = address(pages_free)) }
   to.flat = true
 }
 
 /// Nothing unwinds here.
-export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+export unsafe fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
 /// The same.
-export fn remove_unwind(rows: ptr) -> bool { return true }
+export unsafe fn remove_unwind(rows: ptr) -> bool { return true }
 
 // ---- Time
 
 /// Returns the time since the start in nanoseconds, by the counter of the processor (for pacing and timeouts, never
 /// simulation). It calls no firmware.
 export fn now_ns() -> u64 {
-  let s = &Machine(m())
-  if s.code == null or s.counter_rate == 0 { return 0 }
-  let count = wrap(counter(at = s.counter) - s.counter_first)
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.code == null or s.counter_rate == 0 } { return 0 }
+  let count = unsafe { wrap(counter(at = s.counter) - s.counter_first) }
   let rate = max(s.counter_rate, 1)
   return wrap((count / rate) * 1000000000 + ((count % rate) * 1000000000) / rate)
 }
@@ -2254,7 +2254,7 @@ export fn now_ns() -> u64 {
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
 
 /// Returns wall-clock seconds since the Unix epoch: the clock of the firmware at the start, and the counter since.
-export fn unix_seconds() -> u64 { return wrap(Machine(m()).seconds_first + now_ns() / 1000000000) }
+export fn unix_seconds() -> u64 { return unsafe { wrap(Machine(m()).seconds_first + now_ns() / 1000000000) } }
 
 /// The moment that it is in UTC.
 export fn now() -> Instants.Instant {
@@ -2263,10 +2263,10 @@ export fn now() -> Instants.Instant {
 
 /// Fills [to] with random bytes of the firmware (`EFI_RNG_PROTOCOL`). Returns `false` where it has none.
 export fn random(to: &[u8]) -> bool {
-  let s = &Machine(m())
-  if s.random == null { return false }
+  let s = unsafe { &Machine(m()) }
+  if unsafe { s.random == null } { return false }
   // `GetRNG` is the second function.
-  return done(Firmware.do_4(s.random, 8, s.random, null, ptr(length(to)), address(to)))
+  return unsafe { done(Firmware.do_4(s.random, 8, s.random, null, ptr(length(to)), address(to))) }
 }
 
 // ---- Threads
@@ -2276,13 +2276,13 @@ positional fn can_run(s: &Machine, k: u32 in 0..64, now: Timers.Reading) -> bool
   let t = &s.threads[k]
   if t.state == 1 { return true }
   if t.state != 2 { return false }
-  return atomic_add(u32, address(t.woken), 0) != 0 or Firmware.expired(now, t.until)
+  return unsafe { atomic_add(u32, address(t.woken), 0) != 0 or Firmware.expired(now, t.until) }
 }
 
 // Runs the other threads until this one can go on: the next in the round whose wait is over, again and again. When
 // none is, time passes.
 fn turn() {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let own = min(s.current, most_threads_here - 1)
   while true unbounded {
     let now = timer()
@@ -2310,7 +2310,7 @@ fn turn() {
     if found {
       s.current = next
       take_interrupts(&s, next)
-      switch_to(at = s.code, save = address(s.threads[own].stack_pointer), next = s.threads[next].stack_pointer)
+      unsafe { switch_to(at = s.code, save = address(s.threads[own].stack_pointer), next = s.threads[next].stack_pointer) }
       // Somebody gave the turn back.
       if can_run(&s, own, timer()) { return }
       continue
@@ -2328,7 +2328,7 @@ export enum Waited: u32 {
 
 /// Waits while the `u32` at [at] equals [expected], up to [timeout] nanoseconds (`0xFFFFFFFFFFFFFFFF` for no timeout),
 /// until [wake] names the address. The other threads run meanwhile.
-export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
+export unsafe fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   let s = &Machine(m())
   let place = here()
   if place != 0 {
@@ -2360,7 +2360,7 @@ export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
 }
 
 /// Wakes up to [count] threads waiting at [at] (`0xFFFFFFFF` wakes all).
-export fn wake(at: ptr, count: u32) {
+export unsafe fn wake(at: ptr, count: u32) {
   let s = &Machine(m())
   var left = count
   for k in 0..most_threads_here {
@@ -2372,14 +2372,14 @@ export fn wake(at: ptr, count: u32) {
 }
 
 export fn sleep_ms(milliseconds: u32) {
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let place = here()
   if place != 0 {
-    let _ = wait_as_helper(place, null, 0, timer().plus(Durations.milliseconds(milliseconds)))
+    let _ = unsafe { wait_as_helper(place, null, 0, timer().plus(Durations.milliseconds(milliseconds))) }
     return
   }
   let own = &s.threads[min(s.current, most_threads_here - 1)]
-  atomic_exchange(u32, address(own.woken), 0)
+  unsafe { atomic_exchange(u32, address(own.woken), 0) }
   own.until = timer().plus(Durations.milliseconds(milliseconds))
   own.state = 2
   turn()
@@ -2391,7 +2391,7 @@ export fn sleep_ms(milliseconds: u32) {
 /// whose wait is over goes first, or the tick of a world would begin late by as much as a frame takes.
 export fn give_turn() {
   if here() != 0 { return }
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let own = min(s.current, most_threads_here - 1)
   let now = timer()
   if any(for k in 0..most_threads_here where k != own { can_run(&s, k, now) }) { turn() }
@@ -2404,7 +2404,7 @@ export fn name_thread(name: [u8]) { }
 export fn step_aside() { sleep_ms(milliseconds = 0) }
 
 // Where a thread ends: its place is free, and the others go on.
-fn thread_ended(record: ptr) {
+unsafe fn thread_ended(record: ptr) {
   let s = &Machine(m())
   let own = min(s.current, most_threads_here - 1)
   s.threads[own].state = 0
@@ -2414,7 +2414,7 @@ fn thread_ended(record: ptr) {
 // Reserves a stack of [bytes] with a page below it that cannot be touched, so that a stack which runs over stops the
 // machine and does not write into what lies below (`spec/uefi.md` §3.4). Returns its lowest address, or null. Without
 // the protocol for it there is no such page, which is said once.
-fn reserve_stack(bytes: u64) -> ptr {
+unsafe fn reserve_stack(bytes: u64) -> ptr {
   let s = &Machine(m())
   let low = reserve(bytes = wrap(bytes + page))
   if low == null { return null }
@@ -2432,10 +2432,10 @@ fn reserve_stack(bytes: u64) -> ptr {
 }
 
 // Releases a stack that [reserve_stack] gave.
-fn release_stack(low: ptr) { release(at = ptr(wrap(u64(low) - page))) }
+unsafe fn release_stack(low: ptr) { release(at = ptr(wrap(u64(low) - page))) }
 
 /// Starts a thread that calls `start(given)` on a stack of at least 64 KiB of its own. Returns `false` on failure.
-export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
+export unsafe fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   let s = &Machine(m())
   if s.code == null { return false }
   let place = first(for k in 1..most_threads_here where s.threads[k].state == 0) else { return false }
@@ -2481,7 +2481,7 @@ export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
 /// Starts a helper on a processor of its own, which calls `start(given)` on a stack of at least 64 KiB there:
 /// `StartupThisAP` with an event, so that the firmware returns at once (PI Vol. 2 §13.4.5). Returns `false` where the
 /// firmware has no such processor left or refuses, and then one processor fewer helps.
-export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
+export unsafe fn helper(start: ptr, given: ptr, stack: u64) -> bool {
   let s = &Machine(m())
   if s.processors == null or s.code == null or s.helping >= 15 or s.helping + 1 >= s.enabled { return false }
   if load(u16, address(s.own_table)) == 0 { return false }
@@ -2536,19 +2536,19 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 export fn catch_up() {
   let place = here()
   if place == 0 { return }
-  let s = &Machine(m())
+  let s = unsafe { &Machine(m()) }
   let h = &s.helpers[min(place - 1, 14)]
-  let now = atomic_add(u32, address(s.code_changes), 0)
+  let now = unsafe { atomic_add(u32, address(s.code_changes), 0) }
   if h.caught_up == now { return }
   h.caught_up = now
-  interrupts(at = s.code + forget_translations_at)
+  unsafe { interrupts(at = s.code + forget_translations_at) }
 }
 
 /// See `host/web/os.puck`: no browser runs modules beside a program of this system, so none is placed or called.
 export const runs_modules = false
-export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
+export unsafe fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
 export fn drop_module(module: u64) { }
-export fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 { return 0 }
+export unsafe fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 { return 0 }
 
 /// What this machine lacks to run programs of the engine, or an empty text.
 export fn lacking() -> [u8] { return if Cpu.is_there() then Cpu.missing_baseline_feature() else "" }
@@ -2557,10 +2557,10 @@ export fn lacking() -> [u8] { return if Cpu.is_there() then Cpu.missing_baseline
 export fn steady_waits() { }
 
 /// Returns the processors that the firmware has enabled, of which nothing says which share a core.
-export fn cores() -> u32 in 1.. { return clamp(Machine(m()).enabled, 1, 16) }
+export fn cores() -> u32 in 1.. { return unsafe { clamp(Machine(m()).enabled, 1, 16) } }
 
 /// The same.
-export fn threads() -> u32 in 1.. { return clamp(Machine(m()).enabled, 1, 16) }
+export fn threads() -> u32 in 1.. { return unsafe { clamp(Machine(m()).enabled, 1, 16) } }
 
 /// Returns [thread]: nothing is known of cores with two threads.
 export fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads { return thread }
@@ -2581,7 +2581,7 @@ export fn processor() -> u32 { return here() }
 /// Returns what tells this thread from the others of the program.
 export fn thread_id() -> u64 {
   let place = here()
-  return if place != 0 then 1000 + u64(place) else u64(Machine(m()).current) + 1
+  return unsafe { if place != 0 then 1000 + u64(place) else u64(Machine(m()).current) + 1 }
 }
 
 /// Nothing moves a thread here.
@@ -2594,12 +2594,12 @@ export fn thread_cycles() -> u64 { return 0 }
 export fn thread_moves() -> u64 { return 0 }
 
 /// No counter is opened yet.
-export fn open_counter(kind: u32, event: u64) -> ptr { return null }
+export unsafe fn open_counter(kind: u32, event: u64) -> ptr { return null }
 
-export fn counter_number(mapped: ptr) -> u32 { return 0 }
+export unsafe fn counter_number(mapped: ptr) -> u32 { return 0 }
 
 /// Does nothing: a range behind the step that ended its loop runs to the end of its bound.
-export fn stop(call: ptr) { }
+export unsafe fn stop(call: ptr) { }
 
 // ---- What the firmware gives a node
 
@@ -2609,7 +2609,7 @@ export fn stop(call: ptr) { }
 /// report of a USB transfer ([usb_report]), and `Counter` the one that reads the counter of the processor, by which
 /// that function says when a report came. `DriverBindingStop` and `DriverBindingUnsupported` give the functions of a
 /// driver binding ([driver_binding]). Returns null for anything else.
-export fn symbol(library: ptr, name: ptr) -> ptr {
+export unsafe fn symbol(library: ptr, name: ptr) -> ptr {
   if (Bytes.borrow_c_string(p = library) else "") != "uefi" { return null }
   let asked = Bytes.borrow_c_string(p = name) else { return null }
   if asked == "SystemTable" { return Machine(m()).table }
@@ -2642,20 +2642,20 @@ export fn bond() -> Bond? { return none }
 export fn own_process() -> u32 { return 1 }
 
 /// Returns the address of the ABI quit cell (`spec/abi.md` §5).
-export fn quit_cell() -> ptr { return address(quitting) }
+export unsafe fn quit_cell() -> ptr { return address(quitting) }
 
 /// Returns the address of the console wake cell.
-export fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
+export unsafe fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
 
 /// Never follows: nothing started this program that could go.
 export fn follow_owner(bond: u64) -> bool { return false }
 
 /// Returns how often this program was asked to end.
-export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
+export fn times_asked() -> u32 { return unsafe { atomic_add(u32, address(Quit(address(quitting)).times), 0) } }
 
 /// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the program: `Exit` gives the
 /// firmware the processor back from wherever it is called (UEFI §7.4.5).
-export fn end_by_fault(call: ptr) {
+export unsafe fn end_by_fault(call: ptr) {
   let ended = &Faults.Call(call)
   let _ = out(text = Faults.line(to = stack([u8; Faults.line_room]), fault = &ended))
   let s = &Machine(m())
@@ -2673,9 +2673,9 @@ export fn listen_quit() -> [u8] {
 /// How many bytes below a stack of our own have to be usable for a fault on it to be heard.
 export const heard_below: u64 = 0
 
-export fn guard_page(at: ptr) -> bool { return true }
+export unsafe fn guard_page(at: ptr) -> bool { return true }
 
-export fn hear_on(at: ptr, bytes: u64) -> bool { return true }
+export unsafe fn hear_on(at: ptr, bytes: u64) -> bool { return true }
 
 export fn hear_faults() -> bool { return true }
 
@@ -2721,7 +2721,7 @@ struct Socket {
 
 // The socket that [s] stands for, or null: one of those that are open, on the first processor, in a thread with no
 // protected call open, since under our table of interrupts nothing calls the firmware (`spec/uefi.md` §3.4).
-positional fn socket_of(s: u64) -> ptr {
+positional unsafe fn socket_of(s: u64) -> ptr {
   let own = &Machine(m())
   if s == 0 or here() != 0 or own.threads[min(own.current, most_threads_here - 1)].protected != 0 { return null }
   return if any(for one in own.sockets { one == s }) then ptr(s) else null
@@ -2729,32 +2729,32 @@ positional fn socket_of(s: u64) -> ptr {
 
 /// Opens a TCP socket whose calls never wait. Returns `0` on failure, also while the machine has no network.
 export fn open_socket() -> u64 {
-  let own = &Machine(m())
+  let own = unsafe { &Machine(m()) }
   if here() != 0 or own.threads[min(own.current, most_threads_here - 1)].protected != 0 { return 0 }
   let place = first(for k in 0..16 where own.sockets[k] == 0) else { return 0 }
-  let handle = network()
-  if handle == null { return 0 }
-  let service = protocol_of(handle, Firmware.tcp4_service_binding)
-  if service == null { return 0 }
-  let memory = reserve(bytes = size(Socket))
-  if memory == null { return 0 }
+  let handle = unsafe { network() }
+  if unsafe { handle == null } { return 0 }
+  let service = unsafe { protocol_of(handle, Firmware.tcp4_service_binding) }
+  if unsafe { service == null } { return 0 }
+  let memory = unsafe { reserve(bytes = size(Socket)) }
+  if unsafe { memory == null } { return 0 }
   let c = &Socket(memory)
-  let child = stack(8)
-  store(u64, child, 0)
+  let child = unsafe { stack(8) }
+  unsafe { store(u64, child, 0) }
   // `CreateChild` is the first function of a service binding (UEFI §11.6).
-  if Firmware.do_2(service, 0, service, child) != 0 {
-    release(at = memory)
+  if unsafe { Firmware.do_2(service, 0, service, child) != 0 } {
+    unsafe { release(at = memory) }
     return 0
   }
   c.service = service
-  c.child = load(ptr, child)
-  c.tcp = protocol_of(c.child, Firmware.tcp4)
-  c.join_event = event_for(address(c.joined))
-  c.out_event = event_for(address(c.sent))
-  c.in_event = event_for(address(c.arrived))
-  c.close_event = event_for(address(c.closed))
+  unsafe { c.child = load(ptr, child) }
+  unsafe { c.tcp = protocol_of(c.child, Firmware.tcp4) }
+  unsafe { c.join_event = event_for(address(c.joined)) }
+  unsafe { c.out_event = event_for(address(c.sent)) }
+  unsafe { c.in_event = event_for(address(c.arrived)) }
+  unsafe { c.close_event = event_for(address(c.closed)) }
   own.sockets[place] = u64(memory)
-  if c.tcp == null or c.join_event == null or c.out_event == null or c.in_event == null or c.close_event == null {
+  if unsafe { c.tcp == null or c.join_event == null or c.out_event == null or c.in_event == null or c.close_event == null } {
     close_socket(s = u64(memory))
     return 0
   }
@@ -2770,21 +2770,21 @@ positional fn advance(c: &Socket) {
       if now.since(earlier).is_shorter(Durations.milliseconds(100)) { return }
     }
     c.tried_at = now
-    let status = Firmware.do_2(c.tcp, Firmware.tcp4_configure_at, c.tcp, address(c.configuration))
+    let status = unsafe { Firmware.do_2(c.tcp, Firmware.tcp4_configure_at, c.tcp, address(c.configuration)) }
     if status == Firmware.no_mapping { return }
     c.step = 4
     if status != 0 { return }
     c.join_token[0] = u64(c.join_event)
     c.join_token[1] = 0
-    atomic_exchange(u32, address(c.joined), 0)
-    if Firmware.do_2(c.tcp, Firmware.tcp4_connect_at, c.tcp, address(c.join_token)) == 0 { c.step = 2 }
+    unsafe { atomic_exchange(u32, address(c.joined), 0) }
+    if unsafe { Firmware.do_2(c.tcp, Firmware.tcp4_connect_at, c.tcp, address(c.join_token)) == 0 } { c.step = 2 }
   }
-  if c.step == 2 and atomic_add(u32, address(c.joined), 0) != 0 { c.step = if c.join_token[1] == 0 then 3 else 4 }
+  if unsafe { c.step == 2 and atomic_add(u32, address(c.joined), 0) != 0 } { c.step = if c.join_token[1] == 0 then 3 else 4 }
 }
 
 /// Connects [s] to the IPv4 address at [to]. Returns `false`, since the connection is under way ([unfinished]) or
 /// failed.
-export fn connect(s: u64, to: ptr) -> bool {
+export unsafe fn connect(s: u64, to: ptr) -> bool {
   let own = &Machine(m())
   own.unfinished = 0
   let at = socket_of(s)
@@ -2806,13 +2806,13 @@ export fn connect(s: u64, to: ptr) -> bool {
 }
 
 /// Returns `true` if the last call on a socket would have had to wait.
-export fn unfinished() -> bool { return Machine(m()).unfinished != 0 }
+export fn unfinished() -> bool { return unsafe { Machine(m()).unfinished != 0 } }
 
 /// Returns `true` if the connection of [s] that was under way stands.
 export fn connected(s: u64) -> bool {
-  let at = socket_of(s)
-  if at == null { return false }
-  let c = &Socket(at)
+  let at = unsafe { socket_of(s) }
+  if unsafe { at == null } { return false }
+  let c = unsafe { &Socket(at) }
   advance(&c)
   return c.step == 3
 }
@@ -2820,7 +2820,7 @@ export fn connected(s: u64) -> bool {
 // Whether what [c] sent last is out, so that it takes more. What failed to go out fails the connection.
 positional fn is_out(c: &Socket) -> bool {
   if c.sending == 0 { return true }
-  if atomic_add(u32, address(c.sent), 0) == 0 { return false }
+  if unsafe { atomic_add(u32, address(c.sent), 0) == 0 } { return false }
   c.sending = 0
   if c.out_token[1] != 0 { c.step = 4 }
   return true
@@ -2839,19 +2839,19 @@ positional fn has_come(c: &Socket) -> bool {
     c.taking[0] = socket_room << 32
     c.taking[1] = 1
     c.taking[2] = socket_room
-    c.taking[3] = u64(address(c.came))
+    unsafe { c.taking[3] = u64(address(c.came)) }
     c.in_token[0] = u64(c.in_event)
     c.in_token[1] = 0
-    c.in_token[2] = u64(address(c.taking))
-    atomic_exchange(u32, address(c.arrived), 0)
-    let status = Firmware.do_2(c.tcp, Firmware.tcp4_receive_at, c.tcp, address(c.in_token))
+    unsafe { c.in_token[2] = u64(address(c.taking)) }
+    unsafe { atomic_exchange(u32, address(c.arrived), 0) }
+    let status = unsafe { Firmware.do_2(c.tcp, Firmware.tcp4_receive_at, c.tcp, address(c.in_token)) }
     if status != 0 {
       c.ended = if status == Firmware.connection_fin then 1 else 2
       return true
     }
     c.awaited = 1
   }
-  if atomic_add(u32, address(c.arrived), 0) == 0 { return false }
+  if unsafe { atomic_add(u32, address(c.arrived), 0) == 0 } { return false }
   c.awaited = 0
   if c.in_token[1] != 0 {
     c.ended = if c.in_token[1] == Firmware.connection_fin then 1 else 2
@@ -2867,9 +2867,9 @@ positional fn has_come(c: &Socket) -> bool {
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
   let until = timer().plus(Durations.milliseconds(milliseconds))
   while true unbounded {
-    let at = socket_of(s)
-    if at == null { return none }
-    let c = &Socket(at)
+    let at = unsafe { socket_of(s) }
+    if unsafe { at == null } { return none }
+    let c = unsafe { &Socket(at) }
     let _ = Firmware.do_1(c.tcp, Firmware.tcp4_poll_at, c.tcp)
     advance(&c)
     // A connection that failed is ready as one that stands is: the next call says which.
@@ -2901,11 +2901,11 @@ export positional fn poll_all(
 
 /// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
-  let own = &Machine(m())
+  let own = unsafe { &Machine(m()) }
   own.unfinished = 0
-  let at = socket_of(s)
-  if at == null { return -1 }
-  let c = &Socket(at)
+  let at = unsafe { socket_of(s) }
+  if unsafe { at == null } { return -1 }
+  let c = unsafe { &Socket(at) }
   let _ = Firmware.do_1(c.tcp, Firmware.tcp4_poll_at, c.tcp)
   advance(&c)
   if not is_out(&c) or c.step < 3 {
@@ -2914,17 +2914,17 @@ export fn send(s: u64, bytes: [u8]) -> i64 {
   }
   if c.step != 3 or length(bytes) == 0 { return -1 }
   let count = min(length(bytes), socket_room)
-  Bytes.copy(to = address(c.out), from = address(bytes), count = count)
+  unsafe { Bytes.copy(to = address(c.out), from = address(bytes), count = count) }
   // `EFI_TCP4_TRANSMIT_DATA` (UEFI §28.1.7): pushed at once, the length, one fragment, and that fragment.
   c.transmit[0] = 1 | (count << 32)
   c.transmit[1] = 1
   c.transmit[2] = count
-  c.transmit[3] = u64(address(c.out))
+  unsafe { c.transmit[3] = u64(address(c.out)) }
   c.out_token[0] = u64(c.out_event)
   c.out_token[1] = 0
-  c.out_token[2] = u64(address(c.transmit))
-  atomic_exchange(u32, address(c.sent), 0)
-  if Firmware.do_2(c.tcp, Firmware.tcp4_transmit_at, c.tcp, address(c.out_token)) != 0 {
+  unsafe { c.out_token[2] = u64(address(c.transmit)) }
+  unsafe { atomic_exchange(u32, address(c.sent), 0) }
+  if unsafe { Firmware.do_2(c.tcp, Firmware.tcp4_transmit_at, c.tcp, address(c.out_token)) != 0 } {
     c.step = 4
     return -1
   }
@@ -2934,11 +2934,11 @@ export fn send(s: u64, bytes: [u8]) -> i64 {
 
 /// Receives available bytes into [to], and returns how many, or a number below 1 at the end or on failure.
 export fn receive(s: u64, to: &[u8]) -> i64 {
-  let own = &Machine(m())
+  let own = unsafe { &Machine(m()) }
   own.unfinished = 0
-  let at = socket_of(s)
-  if at == null { return -1 }
-  let c = &Socket(at)
+  let at = unsafe { socket_of(s) }
+  if unsafe { at == null } { return -1 }
+  let c = unsafe { &Socket(at) }
   let _ = Firmware.do_1(c.tcp, Firmware.tcp4_poll_at, c.tcp)
   advance(&c)
   if not has_come(&c) {
@@ -2947,7 +2947,7 @@ export fn receive(s: u64, to: &[u8]) -> i64 {
   }
   if c.taken >= c.have { return if c.ended == 1 then 0 else -1 }
   let count = min(length(to), sat(c.have - c.taken))
-  Bytes.copy(to = address(to), from = address(c.came) + c.taken, count = count)
+  unsafe { Bytes.copy(to = address(to), from = address(c.came) + c.taken, count = count) }
   c.taken = sat(c.taken + count)
   return i64(count)
 }
@@ -2955,56 +2955,56 @@ export fn receive(s: u64, to: &[u8]) -> i64 {
 /// Closes [s]: the other end is told that nothing more comes (`Close`, UEFI §28.1.9), for which a twentieth of a second
 /// is waited at most, and the child of the service is given back.
 export fn close_socket(s: u64) {
-  let own = &Machine(m())
+  let own = unsafe { &Machine(m()) }
   let place = first(for k in 0..16 where own.sockets[k] == s) else { return }
   if s == 0 or here() != 0 { return }
-  let c = &Socket(ptr(s))
-  if c.tcp != null {
-    if c.step == 3 and c.close_event != null {
+  let c = unsafe { &Socket(ptr(s)) }
+  if unsafe { c.tcp != null } {
+    if unsafe { c.step == 3 and c.close_event != null } {
       c.close_token[0] = u64(c.close_event)
       c.close_token[1] = 0
       c.close_token[2] = 0
-      atomic_exchange(u32, address(c.closed), 0)
-      if Firmware.do_2(c.tcp, Firmware.tcp4_close_at, c.tcp, address(c.close_token)) == 0 {
+      unsafe { atomic_exchange(u32, address(c.closed), 0) }
+      if unsafe { Firmware.do_2(c.tcp, Firmware.tcp4_close_at, c.tcp, address(c.close_token)) == 0 } {
         let until = timer().plus(Durations.milliseconds(50))
         // The other threads go on meanwhile, and their turn has the firmware look for the answer ([tend_sockets]):
         // a world that plays does not stand still for a connection that is closed beside it.
-        while atomic_add(u32, address(c.closed), 0) == 0 and timer().is_before(until) unbounded {
+        while unsafe { atomic_add(u32, address(c.closed), 0) == 0 and timer().is_before(until) } unbounded {
           sleep_ms(milliseconds = 1)
         }
       }
     }
     // `Configure` with no data takes every token back and resets the instance (UEFI §28.1.3).
-    let _ = Firmware.do_2(c.tcp, Firmware.tcp4_configure_at, c.tcp, null)
+    let _ = unsafe { Firmware.do_2(c.tcp, Firmware.tcp4_configure_at, c.tcp, null) }
   }
   // `DestroyChild` is the second function of a service binding (UEFI §11.6).
-  if c.child != null { let _ = Firmware.do_2(c.service, 8, c.service, c.child) }
+  if unsafe { c.child != null } { let _ = Firmware.do_2(c.service, 8, c.service, c.child) }
   for event in stack([c.join_event, c.out_event, c.in_event, c.close_event]) {
-    if event != null { let _ = Firmware.do_1(own.boot, Firmware.close_event_at, event) }
+    if unsafe { event != null } { let _ = Firmware.do_1(own.boot, Firmware.close_event_at, event) }
   }
   own.sockets[place] = 0
-  release(at = ptr(s))
+  unsafe { release(at = ptr(s)) }
 }
 
 // Has the firmware look for what came for the sockets, a thousand times a second at most: nothing arrives by itself
 // (UEFI §28.1.11). Called in the turn of the threads.
 fn tend_sockets() {
-  let own = &Machine(m())
+  let own = unsafe { &Machine(m()) }
   if all(for one in own.sockets { one == 0 }) { return }
   let now = timer()
   if now.since(own.tended_at).is_shorter(Durations.milliseconds(1)) { return }
   own.tended_at = now
   for one in own.sockets {
     if one == 0 { continue }
-    let tcp = Socket(ptr(one)).tcp
-    if tcp != null { let _ = Firmware.do_1(tcp, Firmware.tcp4_poll_at, tcp) }
+    let tcp = unsafe { Socket(ptr(one)).tcp }
+    if unsafe { tcp != null } { let _ = Firmware.do_1(tcp, Firmware.tcp4_poll_at, tcp) }
   }
 }
 
 /// The datagrams of a world are those of the node (`src/os/uefi`), and the launcher opens none.
-export fn open_datagrams(at: ptr) -> u64 { return 0 }
-export fn send_datagram(s: u64, to: ptr, bytes: [u8]) { }
-export fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 { return -1 }
+export unsafe fn open_datagrams(at: ptr) -> u64 { return 0 }
+export unsafe fn send_datagram(s: u64, to: ptr, bytes: [u8]) { }
+export unsafe fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 { return -1 }
 
 /// Nothing to do: what [send] takes is pushed at once.
 export fn send_at_once(s: u64) { }
@@ -3013,7 +3013,7 @@ export fn send_at_once(s: u64) { }
 export fn end_sending(s: u64) { }
 
 /// A launcher here answers nobody: no socket of it is one that others connect to.
-export fn listen(at: ptr) -> u64 { return 0 }
+export unsafe fn listen(at: ptr) -> u64 { return 0 }
 export fn accept(s: u64) -> u64 { return 0 }
 
 /// Whether the launcher makes its first install itself where its store has none: here nothing starts it that could, as
@@ -3024,12 +3024,12 @@ export fn installs_alone() -> bool { return true }
 /// came over the network with no proof of it, so that taking its world from there gives nothing more away, and never
 /// where the firmware boots securely.
 export fn unsigned_trial() -> bool {
-  let own = &Machine(m())
+  let own = unsafe { &Machine(m()) }
   return own.from_network != 0 and own.secure == 0
 }
 
 // 64 gates that the firmware can call (`spec/abi.md` §6). Unused argument registers are ignored by the target.
-foreign c {
+unsafe { foreign c {
   fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(0, a, b, c, d, e, f) }
   fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(1, a, b, c, d, e, f) }
   fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(2, a, b, c, d, e, f) }
@@ -3094,10 +3094,10 @@ foreign c {
   fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(61, a, b, c, d, e, f) }
   fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(62, a, b, c, d, e, f) }
   fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
-}
+} }
 
 /// Returns the trampoline address for gate [index], or null if `index > 63`.
-export fn gate_address(index: u32) -> ptr {
+export unsafe fn gate_address(index: u32) -> ptr {
   let all = stack([
     address(gate0),
     address(gate1),

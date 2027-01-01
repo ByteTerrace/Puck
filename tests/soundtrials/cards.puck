@@ -4,7 +4,7 @@
 /// Whoever plays says in the left sample which one of a world it is and in the right one when it was made. So each one
 /// that is played tells how long it was on its way.
 // Raw: samples and functions lie at addresses.
-raw module Cards
+module Cards
 import SoundRings
 import Spectra
 
@@ -61,9 +61,9 @@ export struct Card {
   mic_at: u64
 }
 
-cell card
-export fn take(c: ptr) { store(ptr, address(card), c) }
-export fn own() -> ptr { return load(ptr, address(card)) }
+unsafe { cell card }
+export unsafe fn take(c: ptr) { store(ptr, address(card), c) }
+export unsafe fn own() -> ptr { return load(ptr, address(card)) }
 
 // The nanoseconds from one time that it takes samples to the next.
 positional fn step(c: Card) -> u64 { return u64(max(i64(c.asks) * (1000000 + c.drift) / 48, 1)) }

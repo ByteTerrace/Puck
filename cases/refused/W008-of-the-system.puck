@@ -1,14 +1,14 @@
 // A library that is called as C is foreign as any other, so its module has no image.
 // puckc compose --out out/own fails "W008"
-raw module Lib
-foreign c "libc.so.6" {
+module Lib
+unsafe { foreign c "libc.so.6" {
   fn getpid() -> i32
-}
-export fn id() -> i32 { return getpid() }
-raw module sched takes Lib
+} }
+export fn id() -> i32 { return unsafe { getpid() } }
+module sched takes Lib
 import Lib
 state { worlds: u32 = 0 }
-export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
   let id = Lib.id()
   return 0
 }

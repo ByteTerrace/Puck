@@ -5,7 +5,7 @@
 ///     puckc link tests/foldertrials src/puckc/shell.puck src/puckc/commandline.puck src/compiler/traces.puck src/compiler/purposes.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/foldertrials.exe
 ///
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
-raw module FolderTrials takes Arenas, Os, Shell
+module FolderTrials takes Arenas, Os, Shell
 import Os
 import Shell
 
@@ -17,9 +17,9 @@ positional fn put(m: &Shell.Shell, path: [u8]) -> bool {
 
 entry(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
-  if not Shell.open(m = &m, start = start) { return 1 }
+  if unsafe { not Shell.open(m = &m, start = start) } { return 1 }
   let other = stack(Shell.Shell)
-  if not Shell.open(m = &other, start = start) { return 1 }
+  if unsafe { not Shell.open(m = &other, start = start) } { return 1 }
   let root = m.room.joined([m.whole("out/foldertrials"), "/", m.room.decimal(Os.now_ns())])
 
   // A folder that is not there is made and marked, and cleared as often as one likes.
@@ -80,8 +80,8 @@ entry(start: ptr) -> u32 {
   if m.mirror(m.room.joined([root, "/nothing"]), host, []) or not Shell.is_file(locked) { return 26 }
 
   // Only a regular file is one, and a disk says how much room it has.
-  if not Os.is_plain(path = address(m.room.joined([locked, "\0"]))) { return 27 }
-  if Os.is_plain(path = address(m.room.joined([host, "\0"]))) { return 28 }
-  if (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 { return 29 }
+  if unsafe { not Os.is_plain(path = address(m.room.joined([locked, "\0"]))) } { return 27 }
+  if unsafe { Os.is_plain(path = address(m.room.joined([host, "\0"]))) } { return 28 }
+  if unsafe { (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 } { return 29 }
   return 0
 }

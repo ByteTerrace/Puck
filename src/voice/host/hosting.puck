@@ -10,7 +10,7 @@
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
 /// program is raw because sockets are.
-raw module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
 import Arenas
 import CircleWire
 import Doors
@@ -76,8 +76,8 @@ entry(start: ptr) -> u32 {
   let kept = stack([[u8; 1024]; 10])
   let wishes = stack(Wishes)
   for i in 0..10 {
-    let word = Os.argument(start = start, index = i + 1, to = &kept[i]) else { break }
-    let before: [u8] = if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else ""
+    let word = unsafe { Os.argument(start = start, index = i + 1, to = &kept[i]) } else { break }
+    let before: [u8] = unsafe { if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else "" }
     if word == "--near" {
       wishes.near = true
     } else if word == "--once" {
@@ -153,10 +153,10 @@ positional fn is_there(folder: [u8], name: [u8]) -> WholeFiles.Found {
   return WholeFiles.is_there(path_in(folder, name, &place))
 }
 
-cell found_one
+unsafe { cell found_one }
 const beside_a_key: [[u8]] = ["state", "first"]
 const folders: [[u8]] = ["groups", "files"]
-fn note_one(given: ptr, path: ptr) { store(u64, address(found_one), 1) }
+unsafe fn note_one(given: ptr, path: ptr) { store(u64, address(found_one), 1) }
 
 // Whether nothing of a circle lies in [folder] beside the file [name], which is missing. The friends know a host by its
 // key, and the state says who they are, so either is only made where nobody was before. The key comes first, then the
@@ -179,11 +179,11 @@ positional fn is_new(folder: [u8], name: [u8], t: &WholeFiles.Trouble) -> bool {
   for kind in folders {
     let place = stack([u8; 1024])
     let own = path_in(folder, kind, &place)
-    if not Os.each_file(path = address(own), given = null, visit = address(note_one)) {
+    if unsafe { not Os.each_file(path = address(own), given = null, visit = address(note_one)) } {
       WholeFiles.say(&t, .closed, Os.last_error(), kind)
       return false
     }
-    if load(u64, address(found_one)) != 0 {
+    if unsafe { load(u64, address(found_one)) != 0 } {
       WholeFiles.say(&t, .orphan, 0, name)
       return false
     }
@@ -311,7 +311,7 @@ positional fn hold(folder: [u8], t: &WholeFiles.Trouble) -> bool {
   }
   let _ = Surroundings.remove_file(path_in(folder, name.shortened(), &place))
   let path = path_in(folder, "open", &place)
-  if Os.lock_file(path = address(path)) != 0 { return true }
+  if unsafe { Os.lock_file(path = address(path)) != 0 } { return true }
   let is_taken = Os.in_use()
   WholeFiles.say(&t, if is_taken then .taken else .full, Os.last_error(), "")
   return false

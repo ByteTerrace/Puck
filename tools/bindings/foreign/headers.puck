@@ -1,7 +1,7 @@
 /// Asks clang what C headers say. Each name that is wanted becomes a constant of a C++ source, and clang's LLVM IR says
 /// what it is worth. Nothing that clang makes is run, so the headers may be those of another system. The module is raw
 /// because [Program] is.
-raw module Headers
+module Headers
 import Children
 import FileSystem
 import Lists

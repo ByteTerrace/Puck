@@ -1,5 +1,5 @@
 /// The files of [ResultCaches] in the folder of a cache, which many commands write at a time.
-raw module ResultFiles
+module ResultFiles
 import Os
 import ResultCaches
 import Shell
@@ -17,7 +17,7 @@ export positional fn give(m: &Shell.Shell, results: &ResultCaches.Cache, name: [
   let lock_path = m.room.joined([results.folder, "/lock\0"])
   var lock: u64 = 0
   for _ in 0..most_waits {
-    lock = Os.lock_file(path = address(lock_path))
+    unsafe { lock = Os.lock_file(path = address(lock_path)) }
     if lock != 0 or not Os.in_use() { break }
     Os.sleep_ms(milliseconds = each_wait)
   }

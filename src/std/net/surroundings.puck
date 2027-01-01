@@ -8,7 +8,7 @@
 /// (`E002`). What a world needs from outside arrives as an input of a tick.
 ///
 /// The module is raw because the table has addresses.
-raw module Surroundings
+module Surroundings
 import Durations
 import Instants
 import Pages
@@ -74,7 +74,7 @@ export struct Table {
 }
 
 /// Has [table] do [task] by the function at [does].
-export positional fn put(table: &Table, task: Task, does: ptr) { table.functions[u32(task)] = does }
+export positional unsafe fn put(table: &Table, task: Task, does: ptr) { table.functions[u32(task)] = does }
 
 /// Why a connection does not stand.
 export enum Met: u32 {
@@ -98,7 +98,7 @@ export enum Visit: u32 {
   arrived = 4          /// Returns the address that this page was opened with, and takes its answer out of the bar.
 }
 
-foreign puck {
+unsafe { foreign puck {
   fn tells() -> u64
   fn hands(system: ptr)
   fn passes(milliseconds: u32)
@@ -139,16 +139,16 @@ foreign puck {
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
   fn visits(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
   fn keeps_text(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
-}
+} }
 
-cell given
+unsafe { cell given }
 
 /// Takes the functions of the [Table] at [table], which has to stay where it is until the program ends.
-export positional fn take(table: ptr) { store(ptr, address(given), table) }
+export positional unsafe fn take(table: ptr) { store(ptr, address(given), table) }
 
 /// Has the table in use do [task] by the function at [does] from now on, and returns the one before: for a trial that
 /// wants to be the browser, the user at the keyboard or the clock.
-export positional fn swap(task: Task, does: ptr) -> ptr {
+export positional unsafe fn swap(task: Task, does: ptr) -> ptr {
   let all = &table()
   if length(all) == 0 { return null }
   let before = all[0].functions[u32(task)]
@@ -157,11 +157,11 @@ export positional fn swap(task: Task, does: ptr) -> ptr {
 }
 
 fn table() -> &[Table] {
-  let from = load(ptr, address(given))
-  return view_from_pointer(&[Table], from, if from == null then 0 else 1)
+  let from = unsafe { load(ptr, address(given)) }
+  return unsafe { view_from_pointer(&[Table], from, if from == null then 0 else 1) }
 }
 
-positional fn own(task: Task) -> ptr {
+positional unsafe fn own(task: Task) -> ptr {
   let all = &table()
   if length(all) == 0 { return null }
   return all[0].functions[u32(task)]
@@ -179,9 +179,9 @@ export fn is_page() -> bool {
 export positional fn give_memory(to: &Pages.System) -> bool {
   let all = &table()
   if length(all) == 0 { return false }
-  let f = all[0].functions[u32(Task.memory)]
-  if f == null { return false }
-  hands(at = f, system = address(to))
+  let f = unsafe { all[0].functions[u32(Task.memory)] }
+  if unsafe { f == null } { return false }
+  unsafe { hands(at = f, system = address(to)) }
   let secret = stack([u8; 8])
   if not random(secret) { return false }
   to.secret = load(u64, secret)
@@ -190,56 +190,56 @@ export positional fn give_memory(to: &Pages.System) -> bool {
 
 /// What a timer shows that only goes forward, for elapsed time and deadlines. It stands still without a table.
 export fn timer() -> Timers.Reading {
-  let f = own(.timer)
-  return Timers.Reading(nanoseconds = if f == null then 0 else tells(at = f))
+  let f = unsafe { own(.timer) }
+  return unsafe { Timers.Reading(nanoseconds = if f == null then 0 else tells(at = f)) }
 }
 
 /// The moment that it is by the clock of the machine, in whole seconds. It is the start of 1970 without a table, and
 /// the last second there is if the system tells a later one.
 export fn now() -> Instants.Instant {
-  let f = own(.clock)
-  let seconds = if f == null then 0 else tells(at = f)
+  let f = unsafe { own(.clock) }
+  let seconds = unsafe { if f == null then 0 else tells(at = f) }
   return Instants.from_unix(i64(min(seconds, u64(Instants.last_unix))))
 }
 
 /// Lets [milliseconds] pass.
 export positional fn sleep(milliseconds: u32) {
-  let f = own(.sleep)
-  if f != null { passes(at = f, milliseconds = milliseconds) }
+  let f = unsafe { own(.sleep) }
+  if unsafe { f != null } { unsafe { passes(at = f, milliseconds = milliseconds) } }
 }
 
 /// Fills [to] with random numbers for keys and secrets. Returns `false` if the system gives none.
 export positional fn random(to: &[u8]) -> bool {
-  let f = own(.random)
-  return f != null and fills(at = f, to = address(to), count = length(to)) == 1
+  let f = unsafe { own(.random) }
+  return unsafe { f != null and fills(at = f, to = address(to), count = length(to)) == 1 }
 }
 
 /// Writes the variable [name], which ends with a NUL, to [to]. Returns `none` if there is none, or if it is empty or
 /// longer than [to].
 export positional fn variable(name: [u8], to: &[u8]) -> u64? {
-  let f = own(.variable)
-  if f == null or not ends_with_zero(name) { return none }
-  let count = finds(at = f, name = address(name), to = address(to), room = length(to))
+  let f = unsafe { own(.variable) }
+  if unsafe { f == null or not ends_with_zero(name) } { return none }
+  let count = unsafe { finds(at = f, name = address(name), to = address(to), room = length(to)) }
   return if count <= 0 then none else told(count, length(to))
 }
 
 positional fn ends_with_zero(text: [u8]) -> bool { return length(text) > 0 and text[length(text) - 1] == 0 }
 
 /// Waits until somebody [wake]s the `u32` at [word], for [most] at most, if [expected] stands there.
-export positional fn wait(word: ptr, expected: u32, most: Durations.Duration) {
+export positional unsafe fn wait(word: ptr, expected: u32, most: Durations.Duration) {
   let f = own(.wait)
   if f != null { waits(at = f, at_word = word, expected = expected, time = most.nanoseconds) }
 }
 
 /// Wakes all who wait for the `u32` at [word].
-export positional fn wake(word: ptr) {
+export positional unsafe fn wake(word: ptr) {
   let f = own(.wake)
   if f != null { wakes(at = f, at_word = word, count = greatest(u32)) }
 }
 
 /// Starts a thread that calls the function at [start], a `fn(given: ptr) -> u32`, with [with]. In a page threads take
 /// turns, and one goes on while others wait for the network.
-export positional fn thread(start: ptr, with: ptr, stack: u64) -> bool {
+export positional unsafe fn thread(start: ptr, with: ptr, stack: u64) -> bool {
   let f = own(.thread)
   return f != null and starts(at = f, start = start, given = with, stack = stack) == 1
 }
@@ -252,9 +252,9 @@ export enum Use: u32 { reads = 0 begins = 1 goes_on = 2 }
 
 /// Opens the file [path], which ends with a NUL. Returns 0 if that cannot be.
 export positional fn open_file(path: [u8], use: Use) -> u64 {
-  let f = own(.file_open)
-  if f == null or not ends_with_zero(path) { return 0 }
-  return opens(at = f, path = address(path), how = u32(use))
+  let f = unsafe { own(.file_open) }
+  if unsafe { f == null or not ends_with_zero(path) } { return 0 }
+  return unsafe { opens(at = f, path = address(path), how = u32(use)) }
 }
 
 /// Whether a file could be opened: it is `there`, there is `none`, or it is `closed`, which is all else, such as no
@@ -264,11 +264,11 @@ export enum Look { there none closed }
 /// Opens the file [path] for reading and writes it to [file], or says what the system says: only `none` means that
 /// there is no such file. [code] gets the number of the error.
 export positional fn look(path: [u8], file: &[u64; 1], code: &[u32; 1]) -> Look {
-  let f = own(.file_look)
+  let f = unsafe { own(.file_look) }
   file[0] = 0
   code[0] = 0
-  if f == null or not ends_with_zero(path) { return .closed }
-  return match looks(at = f, path = address(path), to = address(file), code = address(code)) {
+  if unsafe { f == null or not ends_with_zero(path) } { return .closed }
+  return match unsafe { looks(at = f, path = address(path), to = address(file), code = address(code)) } {
     0 { .there }
     1 { .none }
     else { .closed }
@@ -281,16 +281,16 @@ export enum Made { made already failed }
 /// Makes the file [path] with [bytes] for this user alone if there is none. It appears whole, and one that is there
 /// stays whole, also if two programs do this at once. [code] gets the number of the error if it `failed`.
 export positional fn make_file(path: [u8], bytes: [u8], code: &[u32; 1]) -> Made {
-  let f = own(.file_make)
+  let f = unsafe { own(.file_make) }
   code[0] = 0
-  if f == null or not ends_with_zero(path) { return .failed }
-  return match makes(
+  if unsafe { f == null or not ends_with_zero(path) } { return .failed }
+  return match unsafe { makes(
     at = f,
     path = address(path),
     bytes = address(bytes),
     count = length(bytes),
     code = address(code),
-  ) {
+  ) } {
     0 { .made }
     1 { .already }
     else { .failed }
@@ -300,34 +300,34 @@ export positional fn make_file(path: [u8], bytes: [u8], code: &[u32; 1]) -> Made
 /// The number of the error for which a file was last not kept, moved, read or written, or a door not opened, by
 /// whatever thread.
 export positional fn why_not() -> u32 {
-  let f = own(.why_not)
-  return if f == null then 0 else says_why(at = f)
+  let f = unsafe { own(.why_not) }
+  return unsafe { if f == null then 0 else says_why(at = f) }
 }
 
 /// Returns the bytes of [file].
 export positional fn size_of(file: u64) -> u64? {
-  let f = own(.file_size)
-  if f == null { return none }
-  return told(sizes(at = f, file = file), greatest(u64))
+  let f = unsafe { own(.file_size) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(sizes(at = f, file = file), greatest(u64)) }
 }
 
 /// Reads into [to] from the byte [place] of [file] on, as much as fits or is there. Several threads can read at once.
 export fn read_file(file: u64, place: u64, to: &[u8]) -> u64? {
-  let f = own(.file_read)
-  if f == null { return none }
-  return told(moves(at = f, file = file, place = place, bytes = address(to), count = length(to)), length(to))
+  let f = unsafe { own(.file_read) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(moves(at = f, file = file, place = place, bytes = address(to), count = length(to)), length(to)) }
 }
 
 /// Writes all of [bytes] to the byte [place] of [file] on. Several threads can write at once.
 export fn write_file(file: u64, place: u64, bytes: [u8]) -> bool {
-  let f = own(.file_write)
-  return f != null and moves(at = f, file = file, place = place, bytes = address(bytes), count = length(bytes)) >= 0
+  let f = unsafe { own(.file_write) }
+  return unsafe { f != null and moves(at = f, file = file, place = place, bytes = address(bytes), count = length(bytes)) >= 0 }
 }
 
 /// Closes [file].
 export positional fn close_file(file: u64) {
-  let f = own(.file_close)
-  if f != null and file != 0 { closes(at = f, number = file) }
+  let f = unsafe { own(.file_close) }
+  if unsafe { f != null and file != 0 } { unsafe { closes(at = f, number = file) } }
 }
 
 /// How long a file that was kept lasts.
@@ -341,8 +341,8 @@ export enum Lasts: u32 {
 /// Makes the folder that it lies in if there is none. [lasts] says what is so when this returns. It also takes the
 /// place of a file that could not be read, so whoever keeps something looks first ([look]).
 export positional fn keep_file(path: [u8], bytes: [u8], lasts: Lasts) -> bool {
-  let f = own(.file_keep)
-  return f != null
+  let f = unsafe { own(.file_keep) }
+  return unsafe { f != null
       and ends_with_zero(path)
       and keeps_file(
         at = f,
@@ -350,23 +350,23 @@ export positional fn keep_file(path: [u8], bytes: [u8], lasts: Lasts) -> bool {
         bytes = address(bytes),
         count = length(bytes),
         lasts = u32(lasts),
-      ) == 1
+      ) == 1 }
 }
 
 /// Moves the file [from] to [to], over what is there. After a power cut [to] has all of the old bytes or all of the new
 /// ones.
 export positional fn move_file(from: [u8], to: [u8]) -> bool {
-  let f = own(.file_move)
-  return f != null
+  let f = unsafe { own(.file_move) }
+  return unsafe { f != null
       and ends_with_zero(from)
       and ends_with_zero(to)
-      and moves_file(at = f, from = address(from), to = address(to)) == 1
+      and moves_file(at = f, from = address(from), to = address(to)) == 1 }
 }
 
 /// Takes the file [path] away.
 export positional fn remove_file(path: [u8]) -> bool {
-  let f = own(.file_remove)
-  return f != null and ends_with_zero(path) and removes(at = f, path = address(path)) == 1
+  let f = unsafe { own(.file_remove) }
+  return unsafe { f != null and ends_with_zero(path) and removes(at = f, path = address(path)) == 1 }
 }
 
 // ---- Connections
@@ -375,28 +375,28 @@ export positional fn remove_file(path: [u8]) -> bool {
 
 /// Connects to [port] of [host], and writes why that did not work to [why]. Returns 0 then.
 export positional fn connect(host: [u8], port: u32, until: Timers.Reading, why: &[Met; 1]) -> u64 {
-  let f = own(.connect)
+  let f = unsafe { own(.connect) }
   why[0] = .nobody_there
-  if f == null { return 0 }
-  let code = stack(8)
-  let link = connects(
+  if unsafe { f == null } { return 0 }
+  let code = unsafe { stack(8) }
+  let link = unsafe { connects(
     at = f,
     host = address(host),
     count = length(host),
     port = port,
     until = until.nanoseconds,
     why = code,
-  )
-  why[0] = Met(load(u32, code)) else .nobody_there
+  ) }
+  unsafe { why[0] = Met(load(u32, code)) else .nobody_there }
   return link
 }
 
 /// Goes on under TLS with [host], whose certificate the system checks. With a [pin], the SHA-1 thumbprint of a
 /// certificate, that alone counts, for the one kind of host that hands it to its programs.
 export positional fn secure(link: u64, host: [u8], pin: [u8], until: Timers.Reading) -> Met {
-  let f = own(.secure)
-  if f == null { return .no_tls }
-  return Met(secures(
+  let f = unsafe { own(.secure) }
+  if unsafe { f == null } { return .no_tls }
+  return unsafe { Met(secures(
     at = f,
     link = link,
     host = address(host),
@@ -405,94 +405,94 @@ export positional fn secure(link: u64, host: [u8], pin: [u8], until: Timers.Read
     pin_count = length(pin),
     until = until.nanoseconds,
   ))
-      else .broken_tls
+      else .broken_tls }
 }
 
 /// Sends all of [bytes] before the timer is at [until].
 export positional fn send(link: u64, bytes: [u8], until: Timers.Reading) -> bool {
-  let f = own(.send)
-  return f != null
-      and sends(at = f, link = link, bytes = address(bytes), count = length(bytes), until = until.nanoseconds) == 1
+  let f = unsafe { own(.send) }
+  return unsafe { f != null
+      and sends(at = f, link = link, bytes = address(bytes), count = length(bytes), until = until.nanoseconds) == 1 }
 }
 
 /// Receives what has come into [to], waiting until [until]. Returns 0 at the end, and `none` if it broke or took too
 /// long.
 export positional fn receive(link: u64, to: &[u8], until: Timers.Reading) -> u64? {
-  let f = own(.receive)
-  if f == null { return none }
-  return told(receives(at = f, link = link, to = address(to), room = length(to), until = until.nanoseconds), length(to))
+  let f = unsafe { own(.receive) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(receives(at = f, link = link, to = address(to), room = length(to), until = until.nanoseconds), length(to)) }
 }
 
 /// Whether [link] stands and nothing has come over it.
 export positional fn is_calm(link: u64) -> bool {
-  let f = own(.is_calm)
-  return f != null and asks_calm(at = f, link = link) == 1
+  let f = unsafe { own(.is_calm) }
+  return unsafe { f != null and asks_calm(at = f, link = link) == 1 }
 }
 
 /// Ends [link], or a door of [listen].
 export positional fn hang_up(link: u64) {
-  let f = own(.hang_up)
-  if f != null and link != 0 { closes(at = f, number = link) }
+  let f = unsafe { own(.hang_up) }
+  if unsafe { f != null and link != 0 } { unsafe { closes(at = f, number = link) } }
 }
 
 /// Opens a door at 127.0.0.1 that [accept] waits at. For [port] 0 the system chooses one. Writes the port to [got].
 export positional fn listen(port: u32, got: &[u32; 1]) -> u64 {
-  let f = own(.listen)
-  return if f == null then 0 else listens(at = f, port = port, got = address(got))
+  let f = unsafe { own(.listen) }
+  return unsafe { if f == null then 0 else listens(at = f, port = port, got = address(got)) }
 }
 
 /// Waits for the next connection at [door], or returns 0 once the timer is at [until].
 export positional fn accept(door: u64, until: Timers.Reading) -> u64 {
-  let f = own(.accept)
-  return if f == null then 0 else accepts(at = f, door = door, until = until.nanoseconds)
+  let f = unsafe { own(.accept) }
+  return unsafe { if f == null then 0 else accepts(at = f, door = door, until = until.nanoseconds) }
 }
 
 /// Opens a door for connections that [accept] waits at, or a box for datagrams if [is_box], for IPv6 and IPv4, or for
 /// IPv4 alone where the system has no IPv6. For [port] 0 the system chooses one, and [got] has it. Other machines reach
 /// it unless it is [near]. If it returns 0, [why_not] has the number of the error.
 export positional fn open_door(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -> u64 {
-  let f = own(.open_door)
-  if f == null { return 0 }
-  return opens_door(
+  let f = unsafe { own(.open_door) }
+  if unsafe { f == null } { return 0 }
+  return unsafe { opens_door(
     at = f,
     is_box = if is_box then 1 else 0,
     port = port,
     near = if near then 1 else 0,
     got = address(got),
-  )
+  ) }
 }
 
 /// Writes the address of who is at the other end of [link] to [to]: the 16 bytes of IPv6, where one of IPv4 is mapped
 /// into them, and the port.
 export positional fn address_of(link: u64, to: &[u8; 18]) -> bool {
-  let f = own(.address_of)
-  return f != null and finds_address(at = f, link = link, to = address(to)) == 1
+  let f = unsafe { own(.address_of) }
+  return unsafe { f != null and finds_address(at = f, link = link, to = address(to)) == 1 }
 }
 
 /// Sends a datagram from [box] to the address [to]. It can get lost, and nobody hears of that. Returns `false` if none
 /// ever gets there: the box has IPv4 alone, and the address is one of IPv6.
 export positional fn post(box: u64, to: [u8; 18], bytes: [u8]) -> bool {
-  let f = own(.post)
-  return f != null and posts(at = f, box = box, to = address(to), bytes = address(bytes), count = length(bytes)) != 0
+  let f = unsafe { own(.post) }
+  return unsafe { f != null and posts(at = f, box = box, to = address(to), bytes = address(bytes), count = length(bytes)) != 0 }
 }
 
 /// Takes the next datagram out of [box], waiting until [until], and writes who sent it to [from]. Returns `none` if
 /// none came.
 export positional fn take_post(box: u64, from: &[u8; 18], to: &[u8], until: Timers.Reading) -> u64? {
-  let f = own(.take_post)
-  if f == null { return none }
-  return told(
+  let f = unsafe { own(.take_post) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(
     takes_post(at = f, box = box, from = address(from), to = address(to), room = length(to), until = until.nanoseconds),
     length(to),
-  )
+  ) }
 }
 
 /// Waits until something has come over one of [links], which are connections and boxes, or until the timer is at
 /// [until].
 export positional fn wait_links(links: [u64], until: Timers.Reading) {
-  let f = own(.wait_links)
-  if f != null and length(links) > 0 {
-    waits_links(at = f, list = address(links), count = u32(min(length(links), 16)), until = until.nanoseconds)
+  let f = unsafe { own(.wait_links) }
+  if unsafe { f != null and length(links) > 0 } {
+    unsafe { waits_links(at = f, list = address(links), count = u32(min(length(links), 16)), until = until.nanoseconds) }
   }
 }
 
@@ -502,12 +502,12 @@ export positional fn wait_links(links: [u64], until: Timers.Reading) {
 /// nothing came for [patience] ms, and in any case once [all] is over, where that is one. A page counts whole
 /// milliseconds, so it is given the one behind those of [all], and 2^32 - 1 of them at most.
 export positional fn fetch(head: [u8], body: [u8], patience: u32, all: Durations.Duration?) -> u64 {
-  let f = own(.fetch)
-  if f == null { return 0 }
+  let f = unsafe { own(.fetch) }
+  if unsafe { f == null } { return 0 }
   // A page takes 0 for no end.
   var milliseconds: u32 = 0
   if let most = all { milliseconds = u32(min(most.whole_milliseconds() + 1, greatest(u32))) }
-  return fetches(
+  return unsafe { fetches(
     at = f,
     head = address(head),
     count = length(head),
@@ -515,27 +515,27 @@ export positional fn fetch(head: [u8], body: [u8], patience: u32, all: Durations
     body_count = length(body),
     patience = patience,
     all = milliseconds,
-  )
+  ) }
 }
 
 /// Waits for the answer, and writes the status and a line for each header to [to]. Returns `none` if there is none.
 export positional fn fetched(number: u64, to: &[u8]) -> u64? {
-  let f = own(.fetched)
-  if f == null { return none }
-  return told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to))
+  let f = unsafe { own(.fetched) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to)) }
 }
 
 /// Reads what is next of the body, 0 at the end, or `none` if it broke off.
 export positional fn fetch_read(number: u64, to: &[u8]) -> u64? {
-  let f = own(.fetch_read)
-  if f == null { return none }
-  return told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to))
+  let f = unsafe { own(.fetch_read) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to)) }
 }
 
 /// Lets go of the answer, or ends the request if it is still under way.
 export positional fn fetch_end(number: u64) {
-  let f = own(.fetch_end)
-  if f != null and number != 0 { closes(at = f, number = number) }
+  let f = unsafe { own(.fetch_end) }
+  if unsafe { f != null and number != 0 } { unsafe { closes(at = f, number = number) } }
 }
 
 // ---- Ciphers, and sealed for one user
@@ -558,9 +558,9 @@ export struct Sealing {
 /// was made so. Returns how many bytes [to] got, or `none` if [opens] and the proof is wrong, and then [to] has nothing
 /// of it. [key] has 16 or 32 bytes, and [nonce] has 12 that the same key never sees twice.
 export positional fn seal(opens: bool, key: [u8], nonce: [u8; 12], more: [u8], bytes: [u8], to: &[u8]) -> u64? {
-  let f = own(.seal)
-  if f == null or (length(key) != 16 and length(key) != 32) { return none }
-  let ask = stack(Sealing(
+  let f = unsafe { own(.seal) }
+  if unsafe { f == null or (length(key) != 16 and length(key) != 32) } { return none }
+  let ask = unsafe { stack(Sealing(
     opens = if opens then 1 else 0,
     key_count = u32(length(key)),
     key = address(key),
@@ -571,35 +571,35 @@ export positional fn seal(opens: bool, key: [u8], nonce: [u8; 12], more: [u8], b
     count = length(bytes),
     to = address(to),
     room = length(to),
-  ))
-  return told(seals(at = f, ask = address(ask)), length(to))
+  )) }
+  return unsafe { told(seals(at = f, ask = address(ask)), length(to)) }
 }
 
 /// Writes the public key that goes with [private], a number of P-256, to [to]: a 4 and the two coordinates. Returns
 /// `false` for a number that is no key.
 export positional fn public_of(private: [u8; 32], to: &[u8; 65]) -> bool {
-  let f = own(.public_of)
-  return f != null and finds_public(at = f, private = address(private), to = address(to)) == 1
+  let f = unsafe { own(.public_of) }
+  return unsafe { f != null and finds_public(at = f, private = address(private), to = address(to)) == 1 }
 }
 
 /// Writes what [private] with its [public] key and the public key [other] have in common to [to] (ECDH, SP 800-56A).
 /// Returns `false` if [other] is no point of the curve.
 export positional fn agree(private: [u8; 32], public: [u8; 65], other: [u8; 65], to: &[u8; 32]) -> bool {
-  let f = own(.agree)
-  return f != null
+  let f = unsafe { own(.agree) }
+  return unsafe { f != null
       and agrees(
         at = f,
         private = address(private),
         public = address(public),
         other = address(other),
         to = address(to),
-      ) == 1
+      ) == 1 }
 }
 
 /// Signs [message] with [private] (ECDSA with P-256 and SHA-256, FIPS 186-5), and writes r and s to [to].
 export positional fn sign_short(private: [u8; 32], public: [u8; 65], message: [u8], to: &[u8; 64]) -> bool {
-  let f = own(.sign_short)
-  return f != null
+  let f = unsafe { own(.sign_short) }
+  return unsafe { f != null
       and signs_short(
         at = f,
         private = address(private),
@@ -607,28 +607,28 @@ export positional fn sign_short(private: [u8; 32], public: [u8; 65], message: [u
         message = address(message),
         count = length(message),
         to = address(to),
-      ) == 1
+      ) == 1 }
 }
 
 /// Whether [signature] is one of [sign_short] for [message], by who has the key behind [public].
 export positional fn is_signed(public: [u8; 65], message: [u8], signature: [u8; 64]) -> bool {
-  let f = own(.is_signed)
-  return f != null
+  let f = unsafe { own(.is_signed) }
+  return unsafe { f != null
       and checks_short(
         at = f,
         public = address(public),
         message = address(message),
         count = length(message),
         signature = address(signature),
-      ) == 1
+      ) == 1 }
 }
 
 /// Seals [bytes] so that only this user of this machine can open them, or [opens] what was sealed so. Returns `none`
 /// where the system has nothing for it.
 export positional fn protect(opens: bool, bytes: [u8], to: &[u8]) -> u64? {
-  let f = own(.protect)
-  if f == null { return none }
-  return told(
+  let f = unsafe { own(.protect) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(
     protects(
       at = f,
       opens = if opens then 1 else 0,
@@ -638,7 +638,7 @@ export positional fn protect(opens: bool, bytes: [u8], to: &[u8]) -> u64? {
       room = length(to),
     ),
     length(to),
-  )
+  ) }
 }
 
 // ---- The page, and the console
@@ -646,9 +646,9 @@ export positional fn protect(opens: bool, bytes: [u8], to: &[u8]) -> u64? {
 /// Has the page go to [url] and come [back], as [how] says, and writes the address that it came back with to [to].
 /// Returns `none` if it did not come back, for a [Visit.window] or a [Visit.frame] once [patience] ms are over.
 export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8], patience: u32) -> u64? {
-  let f = own(.ask)
-  if f == null { return none }
-  return told(
+  let f = unsafe { own(.ask) }
+  if unsafe { f == null } { return none }
+  return unsafe { told(
     visits(
       at = f,
       how = u32(how),
@@ -661,21 +661,21 @@ export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8], patienc
       patience = patience,
     ),
     length(to),
-  )
+  ) }
 }
 
 /// Shows [text] to whoever sits in front of the program, such as the code that has to be typed in on another device.
 export positional fn say(text: [u8]) {
-  let f = own(.say)
-  if f != null { let _ = sends(at = f, link = 0, bytes = address(text), count = length(text), until = 0) }
+  let f = unsafe { own(.say) }
+  if unsafe { f != null } { let _ = unsafe { sends(at = f, link = 0, bytes = address(text), count = length(text), until = 0) } }
 }
 
 /// Keeps [text] under [name], which ends with a NUL, as long as the window of the page is open, or forgets it if it is
 /// empty.
 export positional fn keep_text(name: [u8], text: [u8]) -> bool {
-  let f = own(.keep)
-  if f == null or not ends_with_zero(name) { return false }
-  return keeps_text(
+  let f = unsafe { own(.keep) }
+  if unsafe { f == null or not ends_with_zero(name) } { return false }
+  return unsafe { keeps_text(
     at = f,
     how = 1,
     name = address(name),
@@ -683,17 +683,17 @@ export positional fn keep_text(name: [u8], text: [u8]) -> bool {
     count = length(text),
     to = null,
     room = 0,
-  ) >= 0
+  ) >= 0 }
 }
 
 /// Writes what [keep_text] kept to [to].
 export positional fn kept_text(name: [u8], to: &[u8]) -> u64? {
-  let f = own(.keep)
-  if f == null or not ends_with_zero(name) { return none }
-  return told(
+  let f = unsafe { own(.keep) }
+  if unsafe { f == null or not ends_with_zero(name) } { return none }
+  return unsafe { told(
     keeps_text(at = f, how = 0, name = address(name), text = null, count = 0, to = address(to), room = length(to)),
     length(to),
-  )
+  ) }
 }
 
 // What a call returns counts only if it is a length within the room that was given.

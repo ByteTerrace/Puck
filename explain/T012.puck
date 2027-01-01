@@ -1,5 +1,5 @@
-raw module Main
-foreign puck {
+module Main
+unsafe { foreign puck {
   fn pointer(x: u32, ...) -> u32  // says T012
-}
+} }
 // edits mend it

@@ -4,7 +4,7 @@
 ///
 /// Claude Code has its worktrees made by a program that its settings name, and tells it on standard input what it wants
 /// ([Wish]). `--hook` is for that.
-raw module Worktrees
+module Worktrees
 import Checkouts
 import CommandLine
 import CommandLines
@@ -110,7 +110,7 @@ positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 
   let path = m.room.joined([program, "\0"])
   // On Windows Git leaves half of a folder behind if a path in it has more than 259 characters, unless it is told.
   let front = "-c\0core.longpaths=true\0-C\0"
-  let code = Os.run_program(path = address(path), arguments = m.room.joined([front, home.top, "\0", words])) else {
+  let code = unsafe { Os.run_program(path = address(path), arguments = m.room.joined([front, home.top, "\0", words])) } else {
     return Checkouts.refuse(first = "cannot start `", second = program, third = "`")
   }
   return CommandLine.child_result(code)

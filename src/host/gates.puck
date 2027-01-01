@@ -2,9 +2,9 @@
 /// trampoline lives in the host (`host/win/os.puck` and `host/linux/os.puck`), so its address remains valid across a
 /// node swap. Calls arriving while a gate is closed or closing return the fallback value registered for that gate. This
 /// module is `raw` because gate targets are addresses of mapped node code.
-raw module Gates
+module Gates
 
-foreign puck { fn target6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 }
+unsafe { foreign puck { fn target6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 } }
 
 // The gates that there are.
 const gate_count = 64
@@ -23,40 +23,40 @@ struct State {
   pins: u64            // Active calls inside enter, including calls inside the node.
   closing: u32         // Non-zero while a swap is closing all gates.
 }
-cell state
+unsafe { cell state }
 
 /// Initializes the gate table to the zero-filled page at [table], with all 64 gates closed.
-export fn init(table: ptr) { State(address(state)).gates = table }
+export unsafe fn init(table: ptr) { State(address(state)).gates = table }
 
-positional fn gate_at(index: u32) -> ptr {
+positional unsafe fn gate_at(index: u32) -> ptr {
   return State(address(state)).gates + (index & (gate_count - 1)) * size(Gate)
 }
 
 /// Dispatches a call through gate [index] (masked to 6 bits) with arguments [a] through [f]. Returns the target's
 /// result (`0` for a class without one), or the gate's fallback value when closing, closed, or targeting null.
 export positional fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
-  let s = &State(address(state))
-  let gate = &Gate(gate_at(index))
+  let s = unsafe { &State(address(state)) }
+  let gate = unsafe { &Gate(gate_at(index)) }
   // Increment pins before reading closing so a swap that observes zero pins forces this call to see closing != 0.
-  atomic_add(u64, address(s.pins), 1)
+  unsafe { atomic_add(u64, address(s.pins), 1) }
   // Each of the two is read behind the pin and in this order, and the target behind both: a target that is read
   // sooner can be one of a node that is gone.
-  let closing = load_acquire(u32, address(s.closing))
-  let open = load_acquire(u32, address(gate.open))
-  let target = gate.target
+  let closing = unsafe { load_acquire(u32, address(s.closing)) }
+  let open = unsafe { load_acquire(u32, address(gate.open)) }
+  let target = unsafe { gate.target }
   var result = gate.closed
-  if closing == 0 and open != 0 and target != null {
-    result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
+  if unsafe { closing == 0 and open != 0 and target != null } {
+    unsafe { result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f) }
     if gate.class & has_result == 0 { result = 0 }
   }
-  atomic_add(u64, address(s.pins), greatest(u64))
+  unsafe { atomic_add(u64, address(s.pins), greatest(u64)) }
   return result
 }
 
 /// Configures and opens gate [index] on [target] with fallback value [closed]. [class] encodes argument count in bits
 /// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for `index
 /// > 63` (ABI05) or an invalid [class] (ABI04).
-export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
+export unsafe fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
   if index > gate_count - 1 or class & count_bits > most_arguments or class & unknown_bits != 0 { return false }
   let gate = &Gate(gate_at(index))
   atomic_exchange(u32, address(gate.open), 0)
@@ -68,19 +68,19 @@ export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
 }
 
 /// Closes all gates by setting the closing flag for a node swap.
-export fn close_all() { atomic_exchange(u32, address(State(address(state)).closing), 1) }
+export fn close_all() { unsafe { atomic_exchange(u32, address(State(address(state)).closing), 1) } }
 
 /// Returns the number of calls currently inside any gate (including calls inside the node). A swap closes the gates and
 /// waits until this count reaches zero.
-export fn pinned() -> u64 { return atomic_add(u64, address(State(address(state)).pins), 0) }
+export fn pinned() -> u64 { return unsafe { atomic_add(u64, address(State(address(state)).pins), 0) } }
 
 /// Clears all 64 gate targets and marks them closed after a swap, then clears the closing flag. Each gate stays closed
 /// until the new node registers a target with [set].
 export fn reset() {
   for i in 0..gate_count {
-    let gate = &Gate(gate_at(i))
+    let gate = unsafe { &Gate(gate_at(i)) }
     gate.open = 0
-    gate.target = null
+    unsafe { gate.target = null }
   }
-  atomic_exchange(u32, address(State(address(state)).closing), 0)
+  unsafe { atomic_exchange(u32, address(State(address(state)).closing), 0) }
 }

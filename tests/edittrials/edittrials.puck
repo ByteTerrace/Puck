@@ -14,7 +14,7 @@
 ///
 ///     puckc link tests/edittrials --platform linux --out-file out/edittrials
 ///     cp -r src out/edits && out/edittrials bootstrap/seed/puckc out/edits 1 40 --program puckc
-raw module EditTrials takes Arenas, Bytes, Children, Console, Disk, EditTrials, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
+module EditTrials takes Arenas, Bytes, Children, Console, Disk, EditTrials, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads
 import Children
 import Console
 import Environment
@@ -27,7 +27,7 @@ import Supplies
 import SystemErrors
 import Texts
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
 // More would take months.
 const most_rounds: u32 = 100000
@@ -58,7 +58,7 @@ struct Answer { code: u32 text: [u8] known: u64 }
 // The greatest code of a check that came to its end: 0 for sources that are right, and 1 for wrong ones.
 const last_verdict: u32 = 1
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
   if not m.open(start, &r.why) { return m.end(2) }

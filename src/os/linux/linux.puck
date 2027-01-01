@@ -2,7 +2,7 @@
 /// timing via kernel DRM. The gamepads are in [LinuxGamepads]. Libraries are loaded dynamically by name; missing
 /// libraries prevent window creation without stopping execution.
 // Raw: calls external C libraries and reads or writes their structs directly.
-raw module Linux implements Os
+module Linux implements Os
 import Controls
 import Devices
 import GamepadSources
@@ -15,7 +15,7 @@ import Utf8
 import Views
 import InputRequests
 
-foreign sysv {
+unsafe { foreign sysv {
   fn xcb_connect(display: ptr, screen: ptr) -> ptr
   fn xcb_connection_has_error(c: ptr) -> i32
   fn xcb_get_setup(c: ptr) -> ptr
@@ -130,7 +130,7 @@ foreign sysv {
   fn xcb_warp_pointer(c: ptr, from: u32, to: u32, x: i16, y: i16, w: u16, h: u16, to_x: i16, to_y: i16)
   fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
-}
+} }
 
 // The numbers of X11, XInput 2, xkbcommon, the kernel, ALSA and Vulkan (xproto.h, randr.h, xkb.h, XI2.h, xkbcommon.h,
 // xkbcommon-compose.h, input-event-codes.h, fcntl.h, drm.h, drm_mode.h, pcm.h, vulkan_core.h).
@@ -365,25 +365,25 @@ struct Block {
   fn_reset: ptr
 }
 
-positional fn xcb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxcb.so.1", symbol = symbol) }
-positional fn randr(host: Host, symbol: ptr) -> ptr {
+positional unsafe fn xcb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxcb.so.1", symbol = symbol) }
+positional unsafe fn randr(host: Host, symbol: ptr) -> ptr {
   return host.sym(library = "libxcb-randr.so.0", symbol = symbol)
 }
-positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
+positional unsafe fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
 // Returns what the server answers to [cookie], or null. The caller frees it.
-positional fn answer(w: &Block, reply: ptr, cookie: u32) -> ptr {
+positional unsafe fn answer(w: &Block, reply: ptr, cookie: u32) -> ptr {
   return xcb_reply(at = reply, c = w.conn, cookie = cookie, e = null)
 }
 
 // Asks the device [fd] to fill [arg]. Returns false if it refuses.
-positional fn ask(w: &Block, fd: i32, request: u64, arg: ptr) -> bool {
+positional unsafe fn ask(w: &Block, fd: i32, request: u64, arg: ptr) -> bool {
   return libc_ioctl(at = w.fn_ioctl, fd = fd, request = request, arg = arg) >= 0
 }
 
-export fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr") }
+export unsafe fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1", symbol = "vkGetInstanceProcAddr") }
 
-export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
+export unsafe fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn headless() -> bool { return false }
 
@@ -392,7 +392,7 @@ export fn headless() -> bool { return false }
 /// window. Under gamescope it shows the window even when [shown] is `false`.
 // With RADV under Xwayland, rendering was as fast with an unmapped window as with a mapped one. Gamescope waits
 // for the display on every frame and takes no frames from an unmapped window.
-export fn open(
+export unsafe fn open(
   host: Host,
   window: &[u8; 65536],
   width: u32,
@@ -460,16 +460,16 @@ export fn open(
 
 // A generated XID does not prove that the server created a window. Ask before handing it to Vulkan.
 fn make_window(host: Host, w: &Block) -> bool {
-  let create = xcb(host, "xcb_create_window_checked")
-  let check = xcb(host, "xcb_request_check")
-  if create == null or check == null { return false }
-  let setup = xcb_get_setup(at = xcb(host, "xcb_get_setup"), c = w.conn)
+  let create = unsafe { xcb(host, "xcb_create_window_checked") }
+  let check = unsafe { xcb(host, "xcb_request_check") }
+  if unsafe { create == null or check == null } { return false }
+  let setup = unsafe { xcb_get_setup(at = xcb(host, "xcb_get_setup"), c = w.conn) }
   // Returns {data, rem, index} in rax:rdx; `data` (the first screen) is in rax.
-  let screen = &XScreen(xcb_setup_roots_iterator(at = xcb(host, "xcb_setup_roots_iterator"), setup = setup))
+  let screen = unsafe { &XScreen(xcb_setup_roots_iterator(at = xcb(host, "xcb_setup_roots_iterator"), setup = setup)) }
   w.root = screen.root
-  w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn)
+  unsafe { w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn) }
   let values = stack([screen.black, xcb_event_mask_structure_notify | xcb_event_mask_exposure | hears_player])
-  let cookie = xcb_create_window_checked(
+  let cookie = unsafe { xcb_create_window_checked(
     at = create,
     c = w.conn,
     depth = xcb_copy_from_parent,
@@ -484,15 +484,15 @@ fn make_window(host: Host, w: &Block) -> bool {
     visual = screen.visual,
     mask = xcb_cw_back_pixel | xcb_cw_event_mask,
     values = address(values),
-  )
-  let error = xcb_request_check(at = check, c = w.conn, cookie = cookie)
-  if error == null { return xcb_connection_has_error(at = w.fn_error, c = w.conn) == 0 }
-  libc_free(at = w.fn_free, p = error)
+  ) }
+  let error = unsafe { xcb_request_check(at = check, c = w.conn, cookie = cookie) }
+  if unsafe { error == null } { return unsafe { xcb_connection_has_error(at = w.fn_error, c = w.conn) == 0 } }
+  unsafe { libc_free(at = w.fn_free, p = error) }
   return false
 }
 
 fn set_title(host: Host, w: &Block, title: [u8]) {
-  xcb_change_property(
+  unsafe { xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
     mode = xcb_prop_mode_replace,
@@ -502,7 +502,7 @@ fn set_title(host: Host, w: &Block, title: [u8]) {
     format = 8,
     length = wrap(length(title)),
     data = address(title),
-  )
+  ) }
 }
 
 // Sets window title, WM_CLASS, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
@@ -511,7 +511,7 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
   // By this a desktop knows which windows belong together, and another program that shows worlds which ones are worlds.
   // Two names, each with its end (ICCCM 4.1.2.5).
   let class = "puck\0Puck\0"
-  xcb_change_property(
+  unsafe { xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
     mode = 0,
@@ -521,24 +521,24 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
     format = 8,
     length = wrap(length(class)),
     data = address(class),
-  )
+  ) }
   w.delete_atom = atom(host, &w, "WM_DELETE_WINDOW")
   set_number(host, &w, "WM_PROTOCOLS", .atom, w.delete_atom)
-  set_number(host, &w, "_NET_WM_PID", .cardinal, wrap(u32(libc_getpid(at = libc(host, "getpid")))))
+  unsafe { set_number(host, &w, "_NET_WM_PID", .cardinal, wrap(u32(libc_getpid(at = libc(host, "getpid"))))) }
   // gamescope picks the game's window by STEAM_GAME, which Steam's overlay sets by hooking Xlib's window creation, and
   // this window is made with xcb, which it does not see. gamescope (src/steamcompmgr.cpp, get_win_title's caller and the
   // gameAtom PropertyNotify) reads it as a 32-bit app id that overrides the one it derives from the pid
   // (src/Utils/Process.cpp GetAppIdFromReaper: the reaper's `SteamLaunch AppId=N`, or the cgroup scope
   // app-steam-appN), and matches it against GAMESCOPECTRL_BASELAYER_APPID.
-  let text = libc_getenv(at = libc(host, "getenv"), name = "SteamGameId")
-  if text == null { return }
-  let game = Texts.parse_u64(text = text_at(p = text)) else { return }
+  let text = unsafe { libc_getenv(at = libc(host, "getenv"), name = "SteamGameId") }
+  if unsafe { text == null } { return }
+  let game = unsafe { Texts.parse_u64(text = text_at(p = text)) } else { return }
   set_number(host, &w, "STEAM_GAME", .cardinal, app_of(game = game))
 }
 
 positional fn set_number(host: Host, w: &Block, name: [u8], type: Atom, value: u32) {
   let one = stack([value])
-  xcb_change_property(
+  unsafe { xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
     mode = xcb_prop_mode_replace,
@@ -548,7 +548,7 @@ positional fn set_number(host: Host, w: &Block, name: [u8], type: Atom, value: u
     format = 32,
     length = 1,
     data = address(one),
-  )
+  ) }
 }
 
 // Extracts the 32-bit app id from Steam's 64-bit game id: low 24 bits normally, or upper 32 bits for non-Steam
@@ -563,21 +563,21 @@ example {
 }
 
 positional fn atom(host: Host, w: &Block, name: [u8]) -> u32 {
-  let cookie = xcb_intern_atom(
+  let cookie = unsafe { xcb_intern_atom(
     at = xcb(host, "xcb_intern_atom"),
     c = w.conn,
     only_if_exists = 0,
     length = u16(min(length(name), 255)),
     name = address(name),
-  )
-  let reply = w.answer(xcb(host, "xcb_intern_atom_reply"), cookie)
-  if reply == null { return 0 }
-  let given = AtomReply(reply).atom
-  libc_free(at = w.fn_free, p = reply)
+  ) }
+  let reply = unsafe { w.answer(xcb(host, "xcb_intern_atom_reply"), cookie) }
+  if unsafe { reply == null } { return 0 }
+  let given = unsafe { AtomReply(reply).atom }
+  unsafe { libc_free(at = w.fn_free, p = reply) }
   return given
 }
 
-export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
   let create = vk_get_instance_proc_addr(at = gipa, instance = instance, name = "vkCreateXcbSurfaceKHR")
   if create == null { return none }
   let info = stack(XcbSurface)
@@ -614,12 +614,12 @@ example {
 }
 
 positional fn text_focus(w: &Block, writes: bool, focused: bool) {
-  if w.changes_text(writes, focused) and w.composed != null {
-    xkb_compose_state_reset(at = w.fn_reset, state = w.composed)
+  if unsafe { w.changes_text(writes, focused) and w.composed != null } {
+    unsafe { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) }
   }
 }
 
-export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let before = Devices.Ring(ring).written.value
   w.ring = ring
@@ -650,19 +650,19 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
 
 fn pump_window(host: Host, w: &Block) {
   for i in 0..events_most {
-    let e = xcb_poll_for_event(at = w.fn_poll, c = w.conn)
-    if e == null {
+    let e = unsafe { xcb_poll_for_event(at = w.fn_poll, c = w.conn) }
+    if unsafe { e == null } {
       w.end_repeat(0, 0)
       tell_close(host = host, w = &w)
       return
     }
-    let code = load(u8, e) & 0x7F                // strip SendEvent bit
+    let code = unsafe { load(u8, e) & 0x7F }                // strip SendEvent bit
     // RandR ScreenChangeNotify or RRNotify (screen/CRTC/output change); refresh display selection after polling.
     if w.randr_event != 0 and wrap(code - w.randr_event) < 2 { w.display_dirty = true }
-    if w.xkb_event != 0 and code == w.xkb_event { hear_layout(host = host, w = &w, e = e) }
-    if code == xcb_ge_generic { w.hear_touch(&Touched(e)) }
+    if w.xkb_event != 0 and code == w.xkb_event { unsafe { hear_layout(host = host, w = &w, e = e) } }
+    if code == xcb_ge_generic { unsafe { w.hear_touch(&Touched(e)) } }
     if let notice = Notice(code) {
-      let own = &Pressed(e)
+      let own = unsafe { &Pressed(e) }
       if notice != .key_down { w.end_repeat(0, 0) }
       match notice {
         key_down {
@@ -684,13 +684,13 @@ fn pump_window(host: Host, w: &Block) {
         }
         configured {
           w.display_dirty = true
-          w.resized(&Configured(e))
+          unsafe { w.resized(&Configured(e)) }
         }
-        client { if Message(e).data[0] == w.delete_atom { w.close = .asked } }
+        client { if unsafe { Message(e).data[0] == w.delete_atom } { w.close = .asked } }
         destroyed { w.close = .destroyed }
       }
     }
-    libc_free(at = w.fn_free, p = e)
+    unsafe { libc_free(at = w.fn_free, p = e) }
   }
 }
 
@@ -767,12 +767,12 @@ positional fn hold(host: Host, w: &Block, on: bool) {
   if on == w.held { return }
   w.held = on
   if not on {
-    xcb_ungrab_pointer(at = xcb(host, "xcb_ungrab_pointer"), c = w.conn, time = 0)
-    xcb_flush(at = w.fn_flush, c = w.conn)
+    unsafe { xcb_ungrab_pointer(at = xcb(host, "xcb_ungrab_pointer"), c = w.conn, time = 0) }
+    unsafe { xcb_flush(at = w.fn_flush, c = w.conn) }
     return
   }
   if w.cursor == 0 { make_cursor(host, &w) }
-  let _ = xcb_grab_pointer(
+  let _ = unsafe { xcb_grab_pointer(
     at = xcb(host, "xcb_grab_pointer"),
     c = w.conn,
     owner_events = 1,
@@ -783,7 +783,7 @@ positional fn hold(host: Host, w: &Block, on: bool) {
     within = w.window,
     cursor = w.cursor,
     time = 0,
-  )
+  ) }
   w.last[0] = x
   w.last[1] = y
   w.warping = true
@@ -791,7 +791,7 @@ positional fn hold(host: Host, w: &Block, on: bool) {
 }
 
 positional fn warp(host: Host, w: &Block, x: i32 in 0..middle_end, y: i32 in 0..middle_end) {
-  xcb_warp_pointer(
+  unsafe { xcb_warp_pointer(
     at = xcb(host, "xcb_warp_pointer"),
     c = w.conn,
     from = 0,
@@ -802,36 +802,36 @@ positional fn warp(host: Host, w: &Block, x: i32 in 0..middle_end, y: i32 in 0..
     h = 0,
     to_x = x,
     to_y = y,
-  )
-  xcb_flush(at = w.fn_flush, c = w.conn)
+  ) }
+  unsafe { xcb_flush(at = w.fn_flush, c = w.conn) }
 }
 
 // Makes a cursor of one point that is not there.
 positional fn make_cursor(host: Host, w: &Block) {
-  let fresh = xcb(host, "xcb_generate_id")
-  let map = xcb_generate_id(at = fresh, c = w.conn)
-  let gc = xcb_generate_id(at = fresh, c = w.conn)
-  w.cursor = xcb_generate_id(at = fresh, c = w.conn)
-  xcb_create_pixmap(at = xcb(host, "xcb_create_pixmap"), c = w.conn, depth = 1, id = map, on = w.window, w = 1, h = 1)
+  let fresh = unsafe { xcb(host, "xcb_generate_id") }
+  let map = unsafe { xcb_generate_id(at = fresh, c = w.conn) }
+  let gc = unsafe { xcb_generate_id(at = fresh, c = w.conn) }
+  unsafe { w.cursor = xcb_generate_id(at = fresh, c = w.conn) }
+  unsafe { xcb_create_pixmap(at = xcb(host, "xcb_create_pixmap"), c = w.conn, depth = 1, id = map, on = w.window, w = 1, h = 1) }
   let values = stack([0u32])
-  xcb_create_gc(
+  unsafe { xcb_create_gc(
     at = xcb(host, "xcb_create_gc"),
     c = w.conn,
     id = gc,
     on = map,
     mask = xcb_gc_foreground,
     values = address(values),
-  )
+  ) }
   let all = stack([0u16, 0, 1, 1])
-  xcb_poly_fill_rectangle(
+  unsafe { xcb_poly_fill_rectangle(
     at = xcb(host, "xcb_poly_fill_rectangle"),
     c = w.conn,
     on = map,
     gc = gc,
     count = 1,
     all = address(all),
-  )
-  xcb_create_cursor(
+  ) }
+  unsafe { xcb_create_cursor(
     at = xcb(host, "xcb_create_cursor"),
     c = w.conn,
     id = w.cursor,
@@ -845,9 +845,9 @@ positional fn make_cursor(host: Host, w: &Block) {
     back_b = 0,
     x = 0,
     y = 0,
-  )
-  xcb_free_gc(at = xcb(host, "xcb_free_gc"), c = w.conn, id = gc)
-  xcb_free_pixmap(at = xcb(host, "xcb_free_pixmap"), c = w.conn, id = map)
+  ) }
+  unsafe { xcb_free_gc(at = xcb(host, "xcb_free_gc"), c = w.conn, id = gc) }
+  unsafe { xcb_free_pixmap(at = xcb(host, "xcb_free_pixmap"), c = w.conn, id = map) }
 }
 
 fn resized(w: &Block, to: &Configured) {
@@ -864,20 +864,20 @@ fn tell_size(w: &Block) {
 
 // Appends one event to the ring; returns false when the ring is full.
 fn put(w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
-  return Devices.put(
+  return unsafe { Devices.put(
     ring = &Devices.Ring(w.ring),
     kind = kind,
     code = code,
     device = device,
     value = value,
     time = w.time,
-  )
+  ) }
 }
 
 // Reports close requests, external window destruction, or lost X connections once the ring has room. Destruction and
 // connection loss are logged and reported once; a lost X connection produces no further events unless queried.
 fn tell_close(host: Host, w: &Block) {
-  if w.close == .none and xcb_connection_has_error(at = w.fn_error, c = w.conn) != 0 { w.close = .lost }
+  if unsafe { w.close == .none and xcb_connection_has_error(at = w.fn_error, c = w.conn) != 0 } { w.close = .lost }
   if w.close == .none or w.close == .told { return }
   if not w.put(kind = .window, code = u16(Devices.Told.close), device = 0, value = 0) { return }
   if w.close == .asked {
@@ -887,36 +887,36 @@ fn tell_close(host: Host, w: &Block) {
   let text: [u8] = if w.close == .lost
       then "the X server's connection is gone, and the window with it; the node ends as if the window was closed"
       else "another client destroyed the window; the node ends as if it was closed"
-  host.log(text = address(text), length = length(text))
+  unsafe { host.log(text = address(text), length = length(text)) }
   w.close = .told
 }
 
 // ---- Text
 
-positional fn xkb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxkbcommon.so.0", symbol = symbol) }
-positional fn xkb_x11(host: Host, symbol: ptr) -> ptr {
+positional unsafe fn xkb(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libxkbcommon.so.0", symbol = symbol) }
+positional unsafe fn xkb_x11(host: Host, symbol: ptr) -> ptr {
   return host.sym(library = "libxkbcommon-x11.so.0", symbol = symbol)
 }
 
 // Asks for the layout of the keyboard. Without the library that asks the server for it, it is the one that the system has
 // by itself, and without either of them keys write nothing.
 fn open_text(host: Host, w: &Block) {
-  let make = xkb(host, "xkb_context_new")
-  if make == null { return }
-  w.fn_update_key = xkb(host, "xkb_state_update_key")
-  w.fn_update_mask = xkb(host, "xkb_state_update_mask")
-  w.fn_sym = xkb(host, "xkb_state_key_get_one_sym")
-  w.fn_scalar = xkb(host, "xkb_keysym_to_utf32")
-  w.fn_feed = xkb(host, "xkb_compose_state_feed")
-  w.fn_status = xkb(host, "xkb_compose_state_get_status")
-  w.fn_whole = xkb(host, "xkb_compose_state_get_one_sym")
-  w.fn_reset = xkb(host, "xkb_compose_state_reset")
-  w.xkb = xkb_context_new(at = make, flags = 0)
-  if w.xkb == null { return }
-  let setup = xkb_x11(host, "xkb_x11_setup_xkb_extension")
-  if setup != null {
+  let make = unsafe { xkb(host, "xkb_context_new") }
+  if unsafe { make == null } { return }
+  unsafe { w.fn_update_key = xkb(host, "xkb_state_update_key") }
+  unsafe { w.fn_update_mask = xkb(host, "xkb_state_update_mask") }
+  unsafe { w.fn_sym = xkb(host, "xkb_state_key_get_one_sym") }
+  unsafe { w.fn_scalar = xkb(host, "xkb_keysym_to_utf32") }
+  unsafe { w.fn_feed = xkb(host, "xkb_compose_state_feed") }
+  unsafe { w.fn_status = xkb(host, "xkb_compose_state_get_status") }
+  unsafe { w.fn_whole = xkb(host, "xkb_compose_state_get_one_sym") }
+  unsafe { w.fn_reset = xkb(host, "xkb_compose_state_reset") }
+  unsafe { w.xkb = xkb_context_new(at = make, flags = 0) }
+  if unsafe { w.xkb == null } { return }
+  let setup = unsafe { xkb_x11(host, "xkb_x11_setup_xkb_extension") }
+  if unsafe { setup != null } {
     let first = stack([u8; 8])
-    if xkb_x11_setup(
+    if unsafe { xkb_x11_setup(
       at = setup,
       c = w.conn,
       major = xkb_major,
@@ -926,17 +926,17 @@ fn open_text(host: Host, w: &Block) {
       b = null,
       event = address(first),
       error = null,
-    ) != 0 {
+    ) != 0 } {
       w.xkb_event = first[0]
-      w.xkb_device = xkb_x11_get_core_keyboard_device_id(
+      unsafe { w.xkb_device = xkb_x11_get_core_keyboard_device_id(
         at = xkb_x11(host, "xkb_x11_get_core_keyboard_device_id"),
         c = w.conn,
-      )
+      ) }
       let select = host.sym(library = "libxcb-xkb.so.1", symbol = "xcb_xkb_select_events")
       // A new keyboard, a new layout, and what is held or locked, with all parts of them.
       let heard = xkb_event_type_new_keyboard_notify | xkb_event_type_map_notify | xkb_event_type_state_notify
-      if select != null {
-        let _ = xcb_xkb_select_events(
+      if unsafe { select != null } {
+        let _ = unsafe { xcb_xkb_select_events(
           at = select,
           c = w.conn,
           device = wrap(u16(w.xkb_device)),
@@ -946,45 +946,45 @@ fn open_text(host: Host, w: &Block) {
           map = 0xFF,
           parts = 0xFF,
           details = null,
-        )
+        ) }
       }
     }
   }
   read_layout(host = host, w = &w)
   // How dead keys and the compose key make characters goes by the language.
-  let table = xkb(host, "xkb_compose_table_new_from_locale")
-  let getenv = libc(host, "getenv")
-  var locale = libc_getenv(at = getenv, name = "LC_ALL")
-  if locale == null or load(u8, locale) == 0 { locale = libc_getenv(at = getenv, name = "LC_CTYPE") }
-  if locale == null or load(u8, locale) == 0 { locale = libc_getenv(at = getenv, name = "LANG") }
-  if locale == null or load(u8, locale) == 0 { locale = "C" }
-  let own = xkb_compose_table_new_from_locale(at = table, context = w.xkb, locale = locale, flags = 0)
-  if own != null { w.composed = xkb_compose_state_new(at = xkb(host, "xkb_compose_state_new"), table = own, flags = 0) }
+  let table = unsafe { xkb(host, "xkb_compose_table_new_from_locale") }
+  let getenv = unsafe { libc(host, "getenv") }
+  var locale = unsafe { libc_getenv(at = getenv, name = "LC_ALL") }
+  if unsafe { locale == null or load(u8, locale) == 0 } { unsafe { locale = libc_getenv(at = getenv, name = "LC_CTYPE") } }
+  if unsafe { locale == null or load(u8, locale) == 0 } { unsafe { locale = libc_getenv(at = getenv, name = "LANG") } }
+  if unsafe { locale == null or load(u8, locale) == 0 } { locale = "C" }
+  let own = unsafe { xkb_compose_table_new_from_locale(at = table, context = w.xkb, locale = locale, flags = 0) }
+  if unsafe { own != null } { unsafe { w.composed = xkb_compose_state_new(at = xkb(host, "xkb_compose_state_new"), table = own, flags = 0) } }
 }
 
 fn read_layout(host: Host, w: &Block) {
-  if w.held_state != null { xkb_unref(at = xkb(host, "xkb_state_unref"), of = w.held_state) }
-  if w.keymap != null { xkb_unref(at = xkb(host, "xkb_keymap_unref"), of = w.keymap) }
-  w.held_state = null
-  w.keymap = null
+  if unsafe { w.held_state != null } { unsafe { xkb_unref(at = xkb(host, "xkb_state_unref"), of = w.held_state) } }
+  if unsafe { w.keymap != null } { unsafe { xkb_unref(at = xkb(host, "xkb_keymap_unref"), of = w.keymap) } }
+  unsafe { w.held_state = null }
+  unsafe { w.keymap = null }
   if w.xkb_event != 0 {
-    let make = xkb_x11(host, "xkb_x11_keymap_new_from_device")
-    w.keymap = xkb_x11_keymap_new_from_device(at = make, context = w.xkb, c = w.conn, device = w.xkb_device, flags = 0)
-    if w.keymap != null {
-      let state = xkb_x11(host, "xkb_x11_state_new_from_device")
-      w.held_state = xkb_x11_state_new_from_device(at = state, keymap = w.keymap, c = w.conn, device = w.xkb_device)
+    let make = unsafe { xkb_x11(host, "xkb_x11_keymap_new_from_device") }
+    unsafe { w.keymap = xkb_x11_keymap_new_from_device(at = make, context = w.xkb, c = w.conn, device = w.xkb_device, flags = 0) }
+    if unsafe { w.keymap != null } {
+      let state = unsafe { xkb_x11(host, "xkb_x11_state_new_from_device") }
+      unsafe { w.held_state = xkb_x11_state_new_from_device(at = state, keymap = w.keymap, c = w.conn, device = w.xkb_device) }
     }
   }
-  if w.keymap == null {
-    let make = xkb(host, "xkb_keymap_new_from_names")
-    w.keymap = xkb_keymap_new_from_names(at = make, context = w.xkb, names = null, flags = 0)
-    if w.keymap != null { w.held_state = xkb_state_new(at = xkb(host, "xkb_state_new"), keymap = w.keymap) }
+  if unsafe { w.keymap == null } {
+    let make = unsafe { xkb(host, "xkb_keymap_new_from_names") }
+    unsafe { w.keymap = xkb_keymap_new_from_names(at = make, context = w.xkb, names = null, flags = 0) }
+    if unsafe { w.keymap != null } { unsafe { w.held_state = xkb_state_new(at = xkb(host, "xkb_state_new"), keymap = w.keymap) } }
   }
   w.letters_untold = true
 }
 
 // Takes an event of the keyboard extension (XKBproto.h).
-fn hear_layout(host: Host, w: &Block, e: ptr) {
+unsafe fn hear_layout(host: Host, w: &Block, e: ptr) {
   let sort = load(u8, e + event_xkb_type)
   if sort == xkb_new_keyboard_notify or sort == xkb_map_notify {
     read_layout(host = host, w = &w)
@@ -1004,20 +1004,20 @@ fn hear_layout(host: Host, w: &Block, e: ptr) {
 
 // Tells what a key writes that went down or repeats, by what else is held. [code] is that of X, 8 above its place.
 positional fn type(w: &Block, code: u32) {
-  if w.held_state == null { return }
+  if unsafe { w.held_state == null } { return }
   if w.xkb_event == 0 {
-    let _ = xkb_state_update_key(at = w.fn_update_key, state = w.held_state, key = code, way = xkb_key_down)
+    let _ = unsafe { xkb_state_update_key(at = w.fn_update_key, state = w.held_state, key = code, way = xkb_key_down) }
   }
-  var sym = xkb_state_key_get_one_sym(at = w.fn_sym, state = w.held_state, key = code)
-  if w.composed != null {
-    let _ = xkb_compose_state_feed(at = w.fn_feed, state = w.composed, sym = sym)
-    let status = xkb_compose_state_get_status(at = w.fn_status, state = w.composed)
+  var sym = unsafe { xkb_state_key_get_one_sym(at = w.fn_sym, state = w.held_state, key = code) }
+  if unsafe { w.composed != null } {
+    let _ = unsafe { xkb_compose_state_feed(at = w.fn_feed, state = w.composed, sym = sym) }
+    let status = unsafe { xkb_compose_state_get_status(at = w.fn_status, state = w.composed) }
     if status == xkb_compose_composing { return }
-    if status == xkb_compose_composed { sym = xkb_compose_state_get_one_sym(at = w.fn_whole, state = w.composed) }
-    if status != xkb_compose_nothing { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) }
+    if status == xkb_compose_composed { unsafe { sym = xkb_compose_state_get_one_sym(at = w.fn_whole, state = w.composed) } }
+    if status != xkb_compose_nothing { unsafe { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) } }
     if status == xkb_compose_cancelled { return }
   }
-  let scalar = xkb_keysym_to_utf32(at = w.fn_scalar, sym = sym)
+  let scalar = unsafe { xkb_keysym_to_utf32(at = w.fn_scalar, sym = sym) }
   if scalar < ' ' or scalar == del or scalar >= Utf8.scalar_end { return }
   // With Ctrl a key writes nothing.
   if w.keys[0] & (1 << key_leftctrl) != 0 or w.keys[1] & (1 << (key_rightctrl - 64)) != 0 { return }
@@ -1027,14 +1027,14 @@ positional fn type(w: &Block, code: u32) {
 
 // Without the extension nobody else says which keys are held.
 positional fn let_up(w: &Block, code: u32) {
-  if w.held_state == null or w.xkb_event != 0 { return }
-  let _ = xkb_state_update_key(at = w.fn_update_key, state = w.held_state, key = code, way = xkb_key_up)
+  if unsafe { w.held_state == null or w.xkb_event != 0 } { return }
+  let _ = unsafe { xkb_state_update_key(at = w.fn_update_key, state = w.held_state, key = code, way = xkb_key_up) }
 }
 
 fn tell_letters(host: Host, w: &Block) {
   w.letters_untold = false
-  if w.keymap == null { return }
-  let get = xkb(host, "xkb_keymap_key_get_syms_by_level")
+  if unsafe { w.keymap == null } { return }
+  let get = unsafe { xkb(host, "xkb_keymap_key_get_syms_by_level") }
   for place in key_1..=key_102nd {
     if place == key_backspace
         or place == key_tab
@@ -1044,17 +1044,17 @@ fn tell_letters(host: Host, w: &Block) {
         or (place >= key_rightshift and place != key_102nd) {
       continue
     }
-    let syms = stack([null])
-    let count = xkb_keymap_key_get_syms_by_level(
+    let syms = unsafe { stack([null]) }
+    let count = unsafe { xkb_keymap_key_get_syms_by_level(
       at = get,
       keymap = w.keymap,
       key = place + keycode_offset,
       layout = 0,
       level = 0,
       out = address(syms),
-    )
-    if count < 1 or syms[0] == null { continue }
-    let scalar = xkb_keysym_to_utf32(at = w.fn_scalar, sym = load(u32, syms[0]))
+    ) }
+    if unsafe { count < 1 or syms[0] == null } { continue }
+    let scalar = unsafe { xkb_keysym_to_utf32(at = w.fn_scalar, sym = load(u32, syms[0])) }
     if scalar >= Utf8.scalar_end { continue }
     let _ = w.put(kind = .letter, code = u16(place), device = 0, value = i32(scalar))
   }
@@ -1067,16 +1067,16 @@ fn open_touch(host: Host, w: &Block) {
   let id = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_id")
   let version = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_xi_query_version")
   let select = host.sym(library = "libxcb-xinput.so.0", symbol = "xcb_input_xi_select_events")
-  if id == null or version == null or select == null { return }
-  let extension = xcb_get_extension_data(at = xcb(host, "xcb_get_extension_data"), c = w.conn, extension = id)
-  if extension == null or Extension(extension).present == 0 { return }
-  let _ = xcb_input_xi_query_version(at = version, c = w.conn, major = xi_major, minor = xi_minor)
+  if unsafe { id == null or version == null or select == null } { return }
+  let extension = unsafe { xcb_get_extension_data(at = xcb(host, "xcb_get_extension_data"), c = w.conn, extension = id) }
+  if unsafe { extension == null or Extension(extension).present == 0 } { return }
+  let _ = unsafe { xcb_input_xi_query_version(at = version, c = w.conn, major = xi_major, minor = xi_minor) }
   // All devices that lead, one word, and in it the events of touches.
   let mask = stack([u32; 2])
   mask[0] = xi_all_master_devices | (1 << 16)
   mask[1] = (1 << xi_touch_begin) | (1 << xi_touch_update) | (1 << xi_touch_end)
-  let _ = xcb_input_xi_select_events(at = select, c = w.conn, window = w.window, count = 1, masks = address(mask))
-  w.touch_opcode = Extension(extension).major
+  let _ = unsafe { xcb_input_xi_select_events(at = select, c = w.conn, window = w.window, count = 1, masks = address(mask)) }
+  unsafe { w.touch_opcode = Extension(extension).major }
 }
 
 positional fn hear_touch(w: &Block, t: &Touched) {
@@ -1091,30 +1091,30 @@ positional fn hear_touch(w: &Block, t: &Touched) {
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
 export fn wait_events(host: Host, window: &[u8; 65536]) {
-  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every)
+  let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every) }
 }
 
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
-  let w = &Block(address(window))
+  let w = unsafe { &Block(address(window)) }
   set_title(host = host, w = &w, title = title)
-  xcb_flush(at = w.fn_flush, c = w.conn)
+  unsafe { xcb_flush(at = w.fn_flush, c = w.conn) }
 }
 
 export fn client_size(window: [u8; 65536]) -> u32x2 {
-  let w = &Block(address(window))
+  let w = unsafe { &Block(address(window)) }
   return (w.width, w.height)
 }
 
 export fn close(host: Host, window: &[u8; 65536]) {
-  let w = &Block(address(window))
-  if w.conn == null { return }
-  LinuxGamepads.close(s = &LinuxGamepads.State(address(window) + gamepads_at))
+  let w = unsafe { &Block(address(window)) }
+  if unsafe { w.conn == null } { return }
+  unsafe { LinuxGamepads.close(s = &LinuxGamepads.State(address(window) + gamepads_at)) }
   w.cycle = 0
-  for i in 0..cards_most { if w.cards[i] >= 0 { libc_close(at = w.fn_close, fd = w.cards[i]) } }
-  xcb_destroy_window(at = xcb(host, "xcb_destroy_window"), c = w.conn, window = w.window)
-  xcb_flush(at = w.fn_flush, c = w.conn)
-  xcb_disconnect(at = xcb(host, "xcb_disconnect"), c = w.conn)
-  w.conn = null
+  for i in 0..cards_most { if w.cards[i] >= 0 { unsafe { libc_close(at = w.fn_close, fd = w.cards[i]) } } }
+  unsafe { xcb_destroy_window(at = xcb(host, "xcb_destroy_window"), c = w.conn, window = w.window) }
+  unsafe { xcb_flush(at = w.fn_flush, c = w.conn) }
+  unsafe { xcb_disconnect(at = xcb(host, "xcb_disconnect"), c = w.conn) }
+  unsafe { w.conn = null }
 }
 
 // A window is drawn by a card of the system.
@@ -1123,18 +1123,18 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 // Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as [host.now_ns] (1 us, and 30 us
 // at most on Steam Machine).
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
-  let w = &Block(address(window))
-  let changes = atomic_add(u32, address(w.changes), 0)
-  let cycle = load_acquire(u64, address(w.cycle))
+  let w = unsafe { &Block(address(window)) }
+  let changes = unsafe { atomic_add(u32, address(w.changes), 0) }
+  let cycle = unsafe { load_acquire(u64, address(w.cycle)) }
   if cycle == 0 { return false }
   let ask = stack(Blank)
   ask.type = drm_vblank_relative | ((w.pipe & 31) << drm_vblank_high_crtc_shift)     // by 0
-  if not w.ask(w.cards[w.card & (cards_most - 1)], wait_blank, address(ask)) {
+  if unsafe { not w.ask(w.cards[w.card & (cards_most - 1)], wait_blank, address(ask)) } {
     return false
   }
   // The display was read anew meanwhile: the pipe that was asked can be that of another card, or `cycle` that of the
   // display before.
-  if atomic_add(u32, address(w.changes), 0) != changes { return false }
+  if unsafe { atomic_add(u32, address(w.changes), 0) != changes } { return false }
   timing[0] = wrap(ask.seconds * second_ns + ask.micros * Devices.microsecond)
   timing[1] = cycle
   timing[2] = w.varies
@@ -1145,24 +1145,24 @@ fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
   let path = stack(Texts.Writer(to = stack([u8; 32])))
   path.write(kind)
   path.write_number(n)
-  return libc_open(at = w.fn_open, path = address(path.to), flags = flags)
+  return unsafe { libc_open(at = w.fn_open, path = address(path.to), flags = flags) }
 }
 
 // Subscribes to RandR screen/CRTC/output events, opens /dev/dri/card0..=card3 (without becoming DRM master), and reads
 // the active display.
 fn watch_display(host: Host, w: &Block) {
-  let id = randr(host, "xcb_randr_id")
-  if id != null {
-    let get = xcb(host, "xcb_get_extension_data")
-    let extension = xcb_get_extension_data(at = get, c = w.conn, extension = id)
-    if extension != null and Extension(extension).present != 0 {
-      w.randr_event = Extension(extension).first_event           // ScreenChangeNotify, then RRNotify
-      xcb_randr_select_input(
+  let id = unsafe { randr(host, "xcb_randr_id") }
+  if unsafe { id != null } {
+    let get = unsafe { xcb(host, "xcb_get_extension_data") }
+    let extension = unsafe { xcb_get_extension_data(at = get, c = w.conn, extension = id) }
+    if unsafe { extension != null and Extension(extension).present != 0 } {
+      unsafe { w.randr_event = Extension(extension).first_event }           // ScreenChangeNotify, then RRNotify
+      unsafe { xcb_randr_select_input(
         at = randr(host, "xcb_randr_select_input"),
         c = w.conn,
         window = w.root,
         mask = hears_screen_crtc_output,
-      )
+      ) }
     }
   }
   for i in 0..cards_most {
@@ -1174,8 +1174,8 @@ fn watch_display(host: Host, w: &Block) {
 // Finds the DRM card/CRTC driving the window (by matching monitor name, or the sole active CRTC). Clears `cycle` via
 // `atomic_exchange` while updating fields and publishes `cycle` last via `atomic_exchange`; leaves it 0 when ambiguous or unreadable.
 fn read_display(host: Host, w: &Block) {
-  atomic_exchange(u64, address(w.cycle), 0)
-  atomic_add(u32, address(w.changes), 1)
+  unsafe { atomic_exchange(u64, address(w.cycle), 0) }
+  unsafe { atomic_add(u32, address(w.changes), 1) }
   w.display_dirty = false
   let room = stack([u8; name_most + 1])
   let name = monitor_name(host = host, w = &w, room = room)
@@ -1200,15 +1200,15 @@ fn read_display(host: Host, w: &Block) {
   }
   if not named and active != 1 { return }
   w.varies = varies(w = &w, fd = w.cards[w.card & (cards_most - 1)], crtc = w.crtc)
-  atomic_exchange(u64, address(w.cycle), cycle)
+  unsafe { atomic_exchange(u64, address(w.cycle), cycle) }
 }
 
 // Reads up to [crtcs_most] CRTC ids from a DRM card and returns the count.
 fn list_crtcs(w: &Block, fd: i32, crtcs: &[u32; crtcs_most]) -> u32 {
   let ask = stack(Resources)
-  ask.crtcs = address(crtcs)
+  unsafe { ask.crtcs = address(crtcs) }
   ask.counts[counted_crtcs] = crtcs_most
-  if not w.ask(fd, get_resources, address(ask)) { return 0 }
+  if unsafe { not w.ask(fd, get_resources, address(ask)) } { return 0 }
   return min(ask.counts[counted_crtcs], crtcs_most)
 }
 
@@ -1217,17 +1217,17 @@ fn crtc_of(w: &Block, fd: i32, plug: u32) -> u32 {
   if plug == 0 { return 0 }
   let ask = stack(Connector)
   ask.id = plug
-  if not w.ask(fd, get_connector, address(ask)) { return 0 }
+  if unsafe { not w.ask(fd, get_connector, address(ask)) } { return 0 }
   let by = stack(Encoder)
   by.id = ask.encoder
-  return if w.ask(fd, get_encoder, address(by)) then by.crtc else 0
+  return unsafe { if w.ask(fd, get_encoder, address(by)) then by.crtc else 0 }
 }
 
 // Returns the refresh cycle (ns) for the mode currently driven by [crtc].
 fn mode_cycle(w: &Block, fd: i32, crtc: u32) -> u64? {
   let ask = stack(Crtc)
   ask.id = crtc
-  if not w.ask(fd, get_crtc, address(ask)) or ask.valid == 0 { return none }
+  if unsafe { not w.ask(fd, get_crtc, address(ask)) or ask.valid == 0 } { return none }
   let cycle = cycle_of(
     khz = ask.mode.khz,
     across = ask.mode.across,
@@ -1257,16 +1257,16 @@ fn varies(w: &Block, fd: i32, crtc: u32) -> u64 {
   let ids = stack([u32; properties_most])
   let values = stack([u64; properties_most])
   let ask = stack(Properties)
-  ask.ids = address(ids)
-  ask.values = address(values)
+  unsafe { ask.ids = address(ids) }
+  unsafe { ask.values = address(values) }
   ask.count = properties_most
   ask.of = crtc
   ask.kind = kind_crtc
-  if not w.ask(fd, get_properties, address(ask)) { return 0 }
+  if unsafe { not w.ask(fd, get_properties, address(ask)) } { return 0 }
   for i in 0..min(ask.count, properties_most) {
     let named = stack(Property)
     named.id = ids[i]
-    if not w.ask(fd, get_property, address(named)) { continue }
+    if unsafe { not w.ask(fd, get_property, address(named)) } { continue }
     if named.name[0..length(vrr_enabled)] == vrr_enabled { return values[i] }
   }
   return 0
@@ -1278,42 +1278,42 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; name_most + 1]) -> [u8] {
   if w.randr_event == 0 { return "" }
   var x: i64 = w.width / 2
   var y: i64 = w.height / 2
-  let asked = xcb_translate_coordinates(
+  let asked = unsafe { xcb_translate_coordinates(
     at = xcb(host, "xcb_translate_coordinates"),
     c = w.conn,
     from = w.window,
     to = w.root,
     x = 0,
     y = 0,
-  )
-  let place = w.answer(xcb(host, "xcb_translate_coordinates_reply"), asked)
-  if place != null {
-    x += PlaceReply(place).x
-    y += PlaceReply(place).y
-    libc_free(at = w.fn_free, p = place)
+  ) }
+  let place = unsafe { w.answer(xcb(host, "xcb_translate_coordinates_reply"), asked) }
+  if unsafe { place != null } {
+    unsafe { x += PlaceReply(place).x }
+    unsafe { y += PlaceReply(place).y }
+    unsafe { libc_free(at = w.fn_free, p = place) }
   }
-  let wanted = xcb_randr_get_monitors(
+  let wanted = unsafe { xcb_randr_get_monitors(
     at = randr(host, "xcb_randr_get_monitors"),
     c = w.conn,
     window = w.root,
     active = 1,
-  )
-  let all = w.answer(randr(host, "xcb_randr_get_monitors_reply"), wanted)
-  if all == null { return "" }
-  let name = monitor_at(monitors = address(MonitorsReply(all).first), count = MonitorsReply(all).monitors, x = x, y = y)
-  libc_free(at = w.fn_free, p = all)
-  let cookie = xcb_get_atom_name(at = xcb(host, "xcb_get_atom_name"), c = w.conn, atom = name)
-  let text = w.answer(xcb(host, "xcb_get_atom_name_reply"), cookie)
-  if text == null { return "" }
-  let reply = &NameReply(text)
+  ) }
+  let all = unsafe { w.answer(randr(host, "xcb_randr_get_monitors_reply"), wanted) }
+  if unsafe { all == null } { return "" }
+  let name = unsafe { monitor_at(monitors = address(MonitorsReply(all).first), count = MonitorsReply(all).monitors, x = x, y = y) }
+  unsafe { libc_free(at = w.fn_free, p = all) }
+  let cookie = unsafe { xcb_get_atom_name(at = xcb(host, "xcb_get_atom_name"), c = w.conn, atom = name) }
+  let text = unsafe { w.answer(xcb(host, "xcb_get_atom_name_reply"), cookie) }
+  if unsafe { text == null } { return "" }
+  let reply = unsafe { &NameReply(text) }
   let count = min(reply.count, name_most)
   Views.copy(to = room, from = reply.text[0..count])
-  libc_free(at = w.fn_free, p = text)
+  unsafe { libc_free(at = w.fn_free, p = text) }
   return room[0..count]
 }
 
 // Returns the name atom of the monitor containing (x, y), or the first monitor. Each entry is followed by its outputs.
-fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
+unsafe fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
   var first: u32 = 0
   var at = monitors
   for i in 0..min(count, monitors_most) {
@@ -1334,18 +1334,18 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   path.write("-")
   path.write(called)
   path.write("/connector_id")
-  let fd = libc_open(at = w.fn_open, path = address(path.to), flags = o_rdonly | o_cloexec)
+  let fd = unsafe { libc_open(at = w.fn_open, path = address(path.to), flags = o_rdonly | o_cloexec) }
   if fd < 0 { return 0 }
   let said = stack([u8; 16])
-  let _ = libc_read(at = w.fn_read, fd = fd, buf = address(said), count = 16)
-  libc_close(at = w.fn_close, fd = fd)
+  let _ = unsafe { libc_read(at = w.fn_read, fd = fd, buf = address(said), count = 16) }
+  unsafe { libc_close(at = w.fn_close, fd = fd) }
   let r = stack(Texts.Cursor(rest = said))
   let id = decimal(r = &r, end = '\n') else { return 0 }
   return wrap(u32(id))
 }
 
 // Returns a slice over the NUL-terminated string at [p], capped at [name_most] bytes.
-fn text_at(p: ptr) -> [u8] {
+unsafe fn text_at(p: ptr) -> [u8] {
   var count: u64 = 0
   while count < name_most and load(u8, p + count) != '\0' bound name_most + 1 { count += 1 }
   return view_from_pointer([u8], p, min(count, name_most))
@@ -1359,7 +1359,7 @@ fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
 
 // ---- Sound
 
-export fn sounds(host: Host, ways: ptr) -> bool {
+export unsafe fn sounds(host: Host, ways: ptr) -> bool {
   let w = &SoundWays.Ways(ways)
   for i in 0..LinuxSounds.needs {
     w.entries[i] = host.sym(library = LinuxSounds.library_of(i), symbol = LinuxSounds.name_of(i))

@@ -1,13 +1,13 @@
 /// The microphone and the loudspeaker of Linux for [SoundWays], by ALSA (pcm.h), which PipeWire and PulseAudio take the
 /// place of where they run.
 // Raw: the library takes addresses.
-raw module LinuxSounds
+module LinuxSounds
 import Bytes
 import SoundLinks
 import SoundWays
 import Texts
 
-foreign c {
+unsafe { foreign c {
   fn snd_pcm_open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32
   fn snd_pcm_set_params(pcm: ptr, format: i32, access: i32, channels: u32, rate: u32, resample: i32, long: u32) -> i32
   fn snd_pcm_get_params(pcm: ptr, buffer: ptr, period: ptr) -> i32
@@ -29,7 +29,7 @@ foreign c {
   fn map_file(near: ptr, count: u64, how: i32, flags: i32, file: i32, from: i64) -> ptr
   fn unmap_file(of: ptr, count: u64) -> i32
   fn close_file(file: i32) -> i32
-}
+} }
 
 // ---- The functions of the system
 
@@ -42,9 +42,9 @@ enum Entry: u32 {
 /// As in the module for Windows.
 export const needs: u32 in 0..=SoundWays.entries_most = 23
 
-export positional fn library_of(nth: u32) -> ptr { return if nth < 13 then "libasound.so.2" else "libc.so.6" }
+export positional unsafe fn library_of(nth: u32) -> ptr { return if nth < 13 then "libasound.so.2" else "libc.so.6" }
 
-export positional fn name_of(nth: u32) -> ptr {
+export positional unsafe fn name_of(nth: u32) -> ptr {
   return match nth {
     0 { "snd_pcm_open" }
     1 { "snd_pcm_set_params" }
@@ -75,10 +75,10 @@ export positional fn name_of(nth: u32) -> ptr {
 /// Has [w] use the devices of Linux. Returns `false` if the system has no sound.
 export positional fn begin(w: &SoundWays.Ways) -> bool {
   // Memory for a world needs no sound card, so both go by themselves.
-  let has_memory = all(for i in 13..needs { w.entries[i] != null })
+  let has_memory = all(for i in 13..needs { unsafe { w.entries[i] != null } })
   if has_memory {
-    SoundWays.put(&w, .map, address(map))
-    SoundWays.put(&w, .unmap, address(unmap))
+    unsafe { SoundWays.put(&w, .map, address(map)) }
+    unsafe { SoundWays.put(&w, .unmap, address(unmap)) }
   }
   // PipeWire can take 21 ms at once. A program that only plays keeps 30, and one with a microphone 25 for less delay.
   w.target = if w.hears then 1200 else 1440
@@ -86,18 +86,18 @@ export positional fn begin(w: &SoundWays.Ways) -> bool {
   // Two devices have no event in common here, so somebody looks every 3 ms.
   w.between = 144
   w.begun = true
-  if not all(for i in 0..13 { w.entries[i] != null }) { return has_memory }
-  SoundWays.put(&w, .open, address(open))
-  SoundWays.put(&w, .close, address(close))
-  SoundWays.put(&w, .rest, address(rest))
-  SoundWays.put(&w, .hear, address(hear))
-  SoundWays.put(&w, .level, address(level))
-  SoundWays.put(&w, .play, address(play))
-  SoundWays.put(&w, .name, address(name))
+  if not all(for i in 0..13 { unsafe { w.entries[i] != null } }) { return has_memory }
+  unsafe { SoundWays.put(&w, .open, address(open)) }
+  unsafe { SoundWays.put(&w, .close, address(close)) }
+  unsafe { SoundWays.put(&w, .rest, address(rest)) }
+  unsafe { SoundWays.put(&w, .hear, address(hear)) }
+  unsafe { SoundWays.put(&w, .level, address(level)) }
+  unsafe { SoundWays.put(&w, .play, address(play)) }
+  unsafe { SoundWays.put(&w, .name, address(name)) }
   return true
 }
 
-positional fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
+positional unsafe fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
 
 // ---- The devices
 
@@ -105,11 +105,11 @@ positional fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u
 const prepared: i32 = 2
 
 // Brings a stream back that ran dry or was put to sleep. Returns `false` if it has gone.
-positional fn brings_back(w: SoundWays.Ways, pcm: ptr, why: i64) -> bool {
+positional unsafe fn brings_back(w: SoundWays.Ways, pcm: ptr, why: i64) -> bool {
   return snd_pcm_recover(at = entry(w, .recover), pcm = pcm, why = i32(clamp(why, -100000, 0)), silent = 1) >= 0
 }
 
-foreign puck {
+unsafe { foreign puck {
   fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
     let w = &SoundWays.Ways(ways)
     let out = &SoundWays.Name(to)
@@ -242,7 +242,7 @@ foreign puck {
       let _ = snd_pcm_do(at = entry(w, .start), pcm = s.device)
     }
   }
-}
+} }
 
 // ---- Memory that two programs have
 
@@ -264,7 +264,7 @@ example {
 const uses: i32 = 0xA0002
 const makes: i32 = 0xA00C2
 
-foreign puck {
+unsafe { foreign puck {
   fn map(ways: ptr, who: u32) -> ptr {
     let w = &SoundWays.Ways(ways)
     let bytes = size(SoundLinks.Shared)
@@ -296,4 +296,4 @@ foreign puck {
     write_name(who, &name)
     let _ = drop_shared(at = entry(w, .drop), name = address(name))
   }
-}
+} }

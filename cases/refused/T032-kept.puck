@@ -1,5 +1,5 @@
 // What cannot be kept as a value that may be missing.
-raw module Kept
+module Kept
 struct Name { text: [u8] }
 struct Spot { x: float32 }
 // says T032 "A choice cannot return an optional view or `float32`"

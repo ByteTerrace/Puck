@@ -1,7 +1,7 @@
 /// Maps all code images of a plan atomically (`spec/image.md` §5): verifies all images, allocates code-pool space,
 /// binds imports, applies page protections, and registers unwind tables. This module is `raw` because mapped code uses
 /// raw addresses.
-raw module Map
+module Map
 import ContentStore
 import FileAccess
 import Os
@@ -36,18 +36,18 @@ struct Entry {
   unwinds: bool        // True once OS unwind rows are registered.
 }
 
-positional fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
+positional unsafe fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
   return view_from_pointer(&[Mapping], mapping, 1)
 }
 
-positional fn entries_of(mapping: ptr) -> &[Entry] {
+positional unsafe fn entries_of(mapping: ptr) -> &[Entry] {
   return view_from_pointer(&[Entry], mapping + size(Mapping), header(mapping)[0].plan.codes)
 }
 
 /// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of the files of the
 /// plan and its code table (opened via [ContentStore.open_object]) transfers to the mapping until [unmap]; on failure,
 /// they remain the caller's.
-export fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
+export unsafe fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
   let m = &header(pages)[0]
@@ -115,12 +115,12 @@ fn paired(e: &Entry, codes: u32) -> bool {
 fn place(entries: &[Entry]) -> HostTables.Refusal {
   for i in 0..length(entries) {
     let e = &entries[i]
-    e.at = Pool.take(bytes = e.image.extent)
-    if e.at == null { return .full }
+    unsafe { e.at = Pool.take(bytes = e.image.extent) }
+    if unsafe { e.at == null } { return .full }
     let text = e.image.text
     let constants = e.image.constants
-    Bytes.copy(to = e.at, from = address(text), count = length(text))
-    Bytes.copy(to = e.at + e.image.constants_at, from = address(constants), count = length(constants))
+    unsafe { Bytes.copy(to = e.at, from = address(text), count = length(text)) }
+    unsafe { Bytes.copy(to = e.at + e.image.constants_at, from = address(constants), count = length(constants)) }
   }
   return .none
 }
@@ -133,9 +133,9 @@ fn fill(entries: &[Entry]) -> HostTables.Refusal {
     let code = e.image.constants_at
     let rest: u32 = wrap(e.image.extent - code)
     // Modules containing only state or generic functions emit zero code bytes.
-    if (code > 0 and not Os.protect(at = e.at, bytes = code, executable = true))
+    if unsafe { (code > 0 and not Os.protect(at = e.at, bytes = code, executable = true))
         or (rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false))
-        or not Os.add_unwind(rows = e.at + e.image.unwind_at, count = e.image.unwind, base = e.at) {
+        or not Os.add_unwind(rows = e.at + e.image.unwind_at, count = e.image.unwind, base = e.at) } {
       return .pages
     }
     e.unwinds = e.image.unwind > 0
@@ -148,14 +148,14 @@ fn fill(entries: &[Entry]) -> HostTables.Refusal {
 fn fill_slots(e: &Entry, entries: &[Entry]) -> HostTables.Refusal {
   let count = e.image.slots
   if count == 0 { return .none }
-  e.cells = Os.reserve(bytes = count * cell_stride)
-  if e.cells == null { return .pages }
+  unsafe { e.cells = Os.reserve(bytes = count * cell_stride) }
+  if unsafe { e.cells == null } { return .pages }
   let imports = stack(Readers.Reader)
   imports.rest = e.image.imports
   let slots = stack(Readers.Reader)
   slots.rest = e.slots
   let import = stack(Pkm.Import)
-  let to = view_from_pointer(&[ptr], e.at + e.image.slots_at, count)
+  let to = unsafe { view_from_pointer(&[ptr], e.at + e.image.slots_at, count) }
   for i in 0..count {
     if not Pkm.next_import(r = &imports, import = &import) { return .slot }
     let code = slots.word()
@@ -168,13 +168,13 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> HostTables.Refusal {
         if other.image.interface != import.interface { return .interface }
         if not other.image.export_at(ordinal = import.ordinal, export = &export) { return .slot }
         if export.signature != import.signature { return .signature }
-        to[i] = other.at + export.at
+        unsafe { to[i] = other.at + export.at }
       }
-      cell { to[i] = e.cells + u64(i) * cell_stride }
-      platform { to[i] = e.at + (if Os.system == "linux" then import.ordinal else import.win64) }
+      cell { unsafe { to[i] = e.cells + u64(i) * cell_stride } }
+      platform { unsafe { to[i] = e.at + (if Os.system == "linux" then import.ordinal else import.win64) } }
       split {
-        to[i] = Team.entry_point(signature = import.signature)
-        if to[i] == null { return .signature }
+        unsafe { to[i] = Team.entry_point(signature = import.signature) }
+        if unsafe { to[i] == null } { return .signature }
       }
     }
   }
@@ -196,14 +196,14 @@ export fn say_full() {
 }
 
 /// Returns the mapped address of export [ordinal] in [code], or null if absent.
-export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
+export unsafe fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   let e = &entries_of(mapping)[code] else { return null }
   let export = stack(Pkm.Export)
   return if e.image.export_at(ordinal = ordinal, export = &export) then e.at + export.at else null
 }
 
 /// Returns the mapped address of export [ordinal] in block [instance], or null if absent.
-export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
+export unsafe fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   let code = header(mapping)[0].plan.code_of(instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
 }
@@ -215,7 +215,7 @@ export struct Place {
 }
 
 /// Finds the image of [mapping] whose code holds the instruction at [at]. Returns `false` if none does.
-export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
+export unsafe fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
   let entries = entries_of(mapping)
   for i in 0..length(entries) {
     let e = &entries[i]
@@ -230,13 +230,13 @@ export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
 }
 
 /// Returns the byte capacity of reservable pool [pool] ([Plan.pool_bytes]).
-export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
+export unsafe fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   return header(mapping)[0].plan.pool_bytes(pool)
 }
 
 /// Deregisters unwind rows, returns code-pool blocks, releases cell, image, and header pages, and frees the retained
 /// files of the plan.
-export fn unmap(mapping: ptr) {
+export unsafe fn unmap(mapping: ptr) {
   let entries = entries_of(mapping)
   for i in 0..length(entries) {
     let e = &entries[i]

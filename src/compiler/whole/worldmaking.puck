@@ -25,7 +25,7 @@
 ///
 /// It costs the reading of the program, a second time if an instance gives a number, and then one making of code for
 /// each module of the world and for each different row of numbers.
-raw module Worldmaking
+module Worldmaking
 import Arenas
 import Blueprints
 import ByBlock
@@ -136,7 +136,7 @@ export struct Steps { name: [u8] output: u64 roots: [[u8]] tick: u32 begin: u32 
 
 /// The module of [of].
 export positional fn module_of(of: Steps) -> &[Pir.Module] where length(result) == 1 {
-  return view_from_pointer(&[Pir.Module], address(view_from_pointer(&[Output.Output], ptr(of.output), 1)[0].m), 1)
+  return unsafe { view_from_pointer(&[Pir.Module], address(view_from_pointer(&[Output.Output], ptr(of.output), 1)[0].m), 1) }
 }
 
 /// Which of [Maker.steps] is the code of the instance [key].
@@ -192,7 +192,7 @@ export struct Maker {
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
 export positional fn open(w: &Maker, by: &Pages.System) -> bool {
-  w.by = address(by)
+  unsafe { w.by = address(by) }
   if not w.kept.open(by = &by, first = first_bytes) { return false }
   w.kept.count_as(u32(Purposes.Purpose.realms))
   w.room.open(&w.kept.source)
@@ -201,20 +201,20 @@ export positional fn open(w: &Maker, by: &Pages.System) -> bool {
 
 /// Gives back all memory, and with that all that was made.
 export positional fn close(w: &Maker) {
-  for one in w.steps.used() { Output.close(&view_from_pointer(&[Output.Output], ptr(one.output), 1)[0]) }
+  for one in w.steps.used() { unsafe { Output.close(&view_from_pointer(&[Output.Output], ptr(one.output), 1)[0]) } }
   w.steps.clear()
   Sourcing.close(&w.program)
   w.kept.close()
 }
 
 positional fn system(w: &Maker) -> &[Pages.System] where length(result) == 1 {
-  return view_from_pointer(&[Pages.System], ptr(w.by), 1)
+  return unsafe { view_from_pointer(&[Pages.System], ptr(w.by), 1) }
 }
 
 /// Takes the file [path] with its [text]: its modules, and the worlds and nodes that it declares. The text has to stay
 /// until [close].
 export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
-  add_read(&w, path, text, u64(Files.read(source = text, asked = .tree, by = &system(&w)[0])), is_asked)
+  unsafe { add_read(&w, path, text, u64(Files.read(source = text, asked = .tree, by = &system(&w)[0])), is_asked) }
 }
 
 /// Does [add] for a file whose [text] was read into the [Files.File] at the address [at], which goes with [w] from here
@@ -224,7 +224,7 @@ export positional fn add_read(w: &Maker, path: [u8], text: [u8], at: u64, is_ask
   w.room.push(&w.added, Added(path = path, text = text, is_asked = is_asked))
   if at == 0 { return }
   // The modules of a file are all that `Sourcing` keeps, so what else it declares is found here.
-  let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+  let file = unsafe { &view_from_pointer(&[Files.File], ptr(at), 1)[0] }
   let tree = &file.tree
   let end = tree.node(0).next
   var id: u32 = 1
@@ -261,7 +261,7 @@ const no_memory: [u8] = "out of memory"
 
 // Has the reading of the program use [Maker.cache], if somebody opened it.
 positional fn keeps(w: &Maker) {
-  if w.cache.is_open { w.program.cache = view_from_pointer(&[BuildCaches.Cache], address(w.cache), 1) }
+  if w.cache.is_open { unsafe { w.program.cache = view_from_pointer(&[BuildCaches.Cache], address(w.cache), 1) } }
 }
 
 // Reads what was added for code to be made of it, with what such code takes from the library and with the lines with
@@ -1268,7 +1268,7 @@ example {
   w.kept.over(stack([u8; 8192]))
   w.room.open(&w.kept.source)
   let t = stack(Types.Table)
-  w.program.types = address(t)
+  unsafe { w.program.types = address(t) }
   w.room.push(&t.runs, "North")
   w.room.push(&t.runs, "South")
   w.room.push(&w.program.units, Sourcing.Unit(name = 0))
@@ -1422,14 +1422,14 @@ positional fn digest_of_sources(
       }
     }
     let named = referents[k] else []
-    walk.add(SourceDigests.Module(
+    unsafe { walk.add(SourceDigests.Module(
       name = t.run(unit.name),
       implements = implements,
       tree = u64(address(file.tree)),
       node = unit.node,
       files = files.used(),
       referents = named,
-    ))
+    )) }
   }
   for n in 0..length(instances) {
     let unit = w.program.units.get(instances[n].module) else { return "" }
@@ -1597,12 +1597,12 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   if order.keeps_steps {
     let shelf: &[u64] = w.room.zeros(size(Output.Output) / 8 + 1)
     if length(shelf) == 0 { return refuse(&w, sheet.name, no_memory) }
-    let own = &view_from_pointer(&[Output.Output], address(shelf), 1)[0]
+    let own = unsafe { &view_from_pointer(&[Output.Output], address(shelf), 1)[0] }
     if not Output.open(&own, v.o.types, v.o.others, k, &system(&w)[0]) { return refuse(&w, sheet.name, no_memory) }
     Merging.module(&own, &m)
     let shown: &[[u8]] = w.room.zeros(roots.count)
     for n in 0..length(shown) { shown[n] = w.room.copy(Pir.text(of = &m, symbol = roots.get(n) else 0)) }
-    w.room.push(
+    unsafe { w.room.push(
       &w.steps,
       Steps(
         name = w.room.copy(sheet.name),
@@ -1611,7 +1611,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
         tick = sheet.tick,
         begin = sheet.begin,
       ),
-    )
+    ) }
     sheet.kept = w.steps.count
   }
   sheet.entries = roots.count
@@ -2008,7 +2008,7 @@ positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order
     let _ = refuse(&w, module, w.room.joined([name, ": ", Texts.shortened(w = &told)]))
     return none
   }
-  let bytes: [u8] = if text then made.text else view_from_pointer([u8], address(made.words), 4 * length(made.words))
+  let bytes: [u8] = unsafe { if text then made.text else view_from_pointer([u8], address(made.words), 4 * length(made.words)) }
   let own = w.room.copy(bytes)
   let name_of = digest(&w, own)
   if not any(for one in w.images.used() { one.digest == name_of }) {

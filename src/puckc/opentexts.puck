@@ -9,7 +9,7 @@
 /// that is done rings the bell of [Desk.box].
 ///
 /// The module is raw because files, checks, shells and letters are reached by their addresses.
-raw module OpenTexts
+module OpenTexts
 import Arenas
 import BuildCaches
 import Checkouts
@@ -135,12 +135,12 @@ export struct Desk {
 
 /// The shell of [d].
 export positional fn shell(d: &Desk) -> &[Shell.Shell] where length(result) == 1 {
-  return view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1)
+  return unsafe { view_from_pointer(&[Shell.Shell], ptr(d.shell_at), 1) }
 }
 
 /// Opens [d]. Returns `false` if the system gives no memory.
 export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
-  d.shell_at = u64(address(m))
+  unsafe { d.shell_at = u64(address(m)) }
   if not d.arena.open(by = &m.system, first = 1 << 24) or not d.reply.open(&m.system) { return false }
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
@@ -156,7 +156,7 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
 
 /// The file at [at].
 export positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
+  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
 }
 
 /// The text of the file at [at], or nothing for none.
@@ -238,15 +238,15 @@ export positional fn find_path(d: &Desk, path: [u8]) -> u32 {
 /// The document [at].
 export positional fn document(d: &Desk, at: u32) -> &[Document] where length(result) <= 1 {
   let there = d.documents.get(at) else 0
-  return view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Document], ptr(there), if there == 0 then 0 else 1) }
 }
 
 // The document [uri], open or not. If there was none it is made, for the file [path]. Without memory it is [nowhere].
 positional fn made_document(d: &Desk, uri: [u8], path: [u8]) -> u32 {
   for k in 0..d.documents.count { if let one = &document(&d, k)[0] { if one.uri == uri { return k } } }
-  let there = d.arena.take(size(Document))
-  if there == null { return nowhere }
-  let at = d.room.put(&d.documents, u64(there))
+  let there = unsafe { d.arena.take(size(Document)) }
+  if unsafe { there == null } { return nowhere }
+  let at = unsafe { d.room.put(&d.documents, u64(there)) }
   if let one = &document(&d, at)[0] {
     one.uri = d.room.copy(uri)
     one.path = d.room.copy(path)
@@ -304,7 +304,7 @@ export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> boo
     stale(&d, own.path)
     return true
   }
-  let made = u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
+  let made = unsafe { u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system)) }
   if made == 0 { return false }
   let was = own.file
   // What a trial found was of the text that it tried.
@@ -430,7 +430,7 @@ positional fn has_file(p: Program, path: [u8]) -> bool {
 
 // The check that lies at [at], or nothing for 0.
 positional fn held_of(at: u64) -> &[Held] where length(result) <= 1 {
-  return view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Held], ptr(at), if at == 0 then 0 else 1) }
 }
 
 /// The last whole check of the program [at], or nothing.
@@ -499,7 +499,7 @@ positional fn put_listed(room: &Supplies.Supply, to: &Lists.List(Listed), path: 
 
 struct Unread { path: [u8] text: [u8] by: u64 version: u128 = 0 file: u64 = 0 }
 
-fn read_one(given: ptr) -> u32 {
+unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
   return 0
@@ -524,13 +524,13 @@ positional fn read_files(d: &Desk, files: [Listed]) -> bool {
       continue
     }
     one.path = path
-    one.by = u64(address(m.system))
+    unsafe { one.by = u64(address(m.system)) }
     one.version = version
-    m.room.push(&tasks, u64(address(one)))
+    unsafe { m.room.push(&tasks, u64(address(one))) }
     m.room.push(&which, k)
   }
   if m.room.short { return false }
-  Commands.together(&m, address(read_one), tasks.used())
+  unsafe { Commands.together(&m, address(read_one), tasks.used()) }
   for k in which.used() {
     let one = all[k] else { break }
     if one.file == 0 { return false }
@@ -577,7 +577,7 @@ positional fn tell_failed(d: &Desk, p: Program, why: [u8]) {
 // Gives back the check at [at].
 positional fn drop_held(d: &Desk, at: u64) {
   if at == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(at), 1)[0] }
   Looks.close(&own.looks)
   for one in own.entries.used() { leave(&d, one.file) }
   if own.bell != 0 { Letters.drop(own.bell) }
@@ -593,12 +593,12 @@ positional fn prepare(d: &Desk, at: u32) -> u64 {
     tell_failed(&d, p, "A file cannot be read, or there is no memory.")
     return 0
   }
-  let made = u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held)))
+  let made = unsafe { u64(Arenas.root(by = &m.system, first = 1 << 24, bytes = size(Held))) }
   if made == 0 {
     tell_failed(&d, p, "There is no memory.")
     return 0
   }
-  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   own.room.open(&own.arena.source)
   own.watch = Crews.Watch()
   own.program = at
@@ -648,7 +648,7 @@ positional fn start(d: &Desk, at: u32) {
   // What changes while the check runs makes it stale again.
   if let one = &d.programs.used()[at] { one.is_stale = false }
   if not d.has_checker {
-    d.has_checker = Os.thread(start = address(check_all), given = address(d), stack = Shell.stack_bytes)
+    unsafe { d.has_checker = Os.thread(start = address(check_all), given = address(d), stack = Shell.stack_bytes) }
   }
   var made: u64 = 0
   if d.has_checker {
@@ -657,7 +657,7 @@ positional fn start(d: &Desk, at: u32) {
     tell_failed(&d, d.programs.get(at) else Program(), "The system gives no thread.")
   }
   if made != 0 {
-    let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+    let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
     own.begun = Os.timer()
     d.running = made
     d.told_progress = false
@@ -677,7 +677,7 @@ positional fn start(d: &Desk, at: u32) {
 }
 
 // The thread that checks, one program after the other. It keeps the proofs for all of them.
-fn check_all(given: ptr) -> u32 {
+unsafe fn check_all(given: ptr) -> u32 {
   let d = &view_from_pointer(&[Desk], given, 1)[0]
   let m = stack(Shell.Shell)
   let is_open = m.open(start = shell(&d)[0].start)
@@ -719,7 +719,7 @@ positional fn collect(d: &Desk) {
   let mark = m.arena.mark()
   let made = d.running
   d.running = 0
-  let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(made), 1)[0] }
   let at = own.program
   if d.told_progress { write_progress(&d, "end") }
   d.told_progress = false
@@ -837,8 +837,8 @@ positional fn take_back(d: &Desk, at: u32) {
 /// is due, so that one can wait until it comes.
 export positional fn go_on(d: &Desk) -> Durations.Duration? {
   if d.running != 0 {
-    let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
-    if atomic_add(u32, address(own.done), 0) != 0 {
+    let own = unsafe { &view_from_pointer(&[Held], ptr(d.running), 1)[0] }
+    if unsafe { atomic_add(u32, address(own.done), 0) != 0 } {
       collect(&d)
       return Durations.Duration()
     }
@@ -874,18 +874,18 @@ export positional fn go_on(d: &Desk) -> Durations.Duration? {
 /// meanwhile is answered from the last whole check, with its places moved into the newest text.
 export positional fn look_first(d: &Desk, at: u32) {
   if at == nowhere or d.running == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
-  if atomic_add(u32, address(own.done), 0) != 0 { collect(&d) }
+  let own = unsafe { &view_from_pointer(&[Held], ptr(d.running), 1)[0] }
+  if unsafe { atomic_add(u32, address(own.done), 0) != 0 } { collect(&d) }
 }
 
 /// Ends the check that runs, which the server has no more use for, and waits for it to let go.
 export positional fn keep(d: &Desk) {
   if d.running == 0 { return }
-  let own = &view_from_pointer(&[Held], ptr(d.running), 1)[0]
+  let own = unsafe { &view_from_pointer(&[Held], ptr(d.running), 1)[0] }
   own.is_cut = true
   Crews.end(&own.watch)
   for _ in 0..last_waited {
-    if atomic_add(u32, address(own.done), 0) != 0 {
+    if unsafe { atomic_add(u32, address(own.done), 0) != 0 } {
       collect(&d)
       return
     }

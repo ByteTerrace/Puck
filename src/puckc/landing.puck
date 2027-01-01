@@ -22,7 +22,7 @@
 ///
 /// All of that is asked of the folder of the landing before ahead of any removal: without it there is `NO BASELINE` and
 /// nothing changes. With `--only` the landing is `out/t<N>-only` and has no `landed`: it is nobody's baseline.
-raw module Landing
+module Landing
 import Apart
 import Checkouts
 import CommandLine
@@ -344,7 +344,7 @@ positional fn front(m: &Shell.Shell, typed: &CommandLines.Parsed, of: &LandingRu
   // Without a seed nothing behind it means anything.
   if Landings.is_chosen(of.chosen, .seed) and not run_group(&m, &of, .seed) { return CommandLine.failed }
   let program = m.room.joined([of.program, "\0"])
-  let code = Os.run_program(path = address(program), arguments = again(&m, &typed, &of, "rest")) else {
+  let code = unsafe { Os.run_program(path = address(program), arguments = again(&m, &typed, &of, "rest")) } else {
     return Checkouts.refuse(first = "cannot start the new seed, `", second = of.program, third = "`")
   }
   return CommandLine.child_result(code)

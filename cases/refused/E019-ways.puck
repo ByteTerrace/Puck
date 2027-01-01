@@ -1,6 +1,6 @@
 // The ways on which a view can come to where its memory is gone: by a struct, a list or an optional, by a block, a
 // loop or one arm, and by functions that say what they give back or call one that does.
-raw module Ways
+module Ways
 import Arenas
 import Growable
 import Lists

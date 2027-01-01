@@ -1,7 +1,7 @@
 /// Pictures of the worlds that run (`spec/console.md`, `capture`): the node leaves the pixels of a tick in the store
 /// with what the small compute passes gave, and this makes a PNG of the pixels in the folder `captures` there and tells
 /// the numbers.
-raw module Pictures
+module Pictures
 import Consoles
 import FramePrograms
 import Lists

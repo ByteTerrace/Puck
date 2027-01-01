@@ -1,5 +1,5 @@
 /// Handles the events of [Panel] for its page and its canvas.
-raw module PanelSteps takes PanelSteps
+module PanelSteps takes PanelSteps
 import HtmlTexts
 import LivePages
 import Patches
@@ -7,7 +7,7 @@ import Requests
 import Panel
 import Texts
 
-foreign sysv "ui" {
+unsafe { foreign sysv "ui" {
   fn apply(steps: ptr, count: u64)
   fn begin_event(name: ptr, size: u64)
   fn event_text(name: ptr, size: u64, text: ptr, count: u64)
@@ -15,7 +15,7 @@ foreign sysv "ui" {
   /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
   fn after(milliseconds: u32, number: u32)
   fn load(address: ptr, count: u64, number: u32)
-}
+} }
 
 const saying_names: [[u8]; Panel.Saying] = [
   plays = "plays",
@@ -30,11 +30,11 @@ const saying_names: [[u8]; Panel.Saying] = [
 ]
 
 positional fn send_text(name: [u8], text: [u8]) {
-  event_text(name = address(name), size = length(name), text = address(text), count = length(text))
+  unsafe { event_text(name = address(name), size = length(name), text = address(text), count = length(text)) }
 }
 
 positional fn send_flag(name: [u8], flag: bool) {
-  event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0)
+  unsafe { event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0) }
 }
 
 const class_names: [[u8]; Panel.Class] = [
@@ -139,7 +139,7 @@ export positional fn step(live: &Live) -> u32 {
     view = (ui) { Panel.view(ui = &ui, model = live.model) },
     name = (w, class) { name(&w, class) },
   )
-  if length(answer.steps) > 0 { apply(steps = address(answer.steps), count = length(answer.steps)) }
+  if length(answer.steps) > 0 { unsafe { apply(steps = address(answer.steps), count = length(answer.steps)) } }
   ask(&live, &do)
   return u32(answer.becomes)
 }
@@ -153,7 +153,7 @@ export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
     view = (ui) { Panel.view(ui = &ui, model = live.model) },
     name = (w, class) { name(&w, class) },
   )
-  if length(steps) > 0 { apply(steps = address(steps), count = length(steps)) }
+  if length(steps) > 0 { unsafe { apply(steps = address(steps), count = length(steps)) } }
   ask(&live, &do)
 }
 
@@ -161,7 +161,7 @@ positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Requests.W
   Panel.update(model = &live.model, event = event, value = value, do = &do)
   Panel.says(event = event, model = live.model, say = (one) {
     let what = saying_names[one.what]
-    begin_event(name = address(what), size = length(what))
+    unsafe { begin_event(name = address(what), size = length(what)) }
     send_text("file", one.file)
     send_text("text", one.text)
     send_flag("is_yes", one.is_yes)
@@ -178,10 +178,10 @@ positional fn ask(live: &Live, do: &Requests.Wants(Panel.Event)) {
     }
     // An unsafe address is passed on as an empty one, which the page fails to load.
     else {
-      load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
+      unsafe { load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number) }
     }
   }
-  if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
+  if is_short { unsafe { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) } }
 }
 
 positional fn name(w: &Texts.Writer, class: Panel.Class) { w.write(class_names[class]) }

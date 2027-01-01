@@ -18,7 +18,7 @@
 /// The families: division and shifts, counts and turns of bits, numbers of 128 bits, `float32`, words that threads
 /// share, vectors of bytes, roots, numbers with a point, the routines for 128 bits, directions of vectors, narrowing,
 /// and of `src/std/maths` the angles, bits, whole numbers, powers, rotations and vectors.
-raw module ProcessorSums
+module ProcessorSums
 import Angles
 import Bits
 import Integers
@@ -27,11 +27,11 @@ import Rotations
 import Utf16
 import Vectors
 
-foreign c {
+unsafe { foreign c {
   fn call_1(a: ptr) -> u64
   fn call_2(a: ptr, b: ptr) -> u64
   fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
-}
+} }
 
 // Where the firmware has `Stall` and `ResetSystem` (UEFI 2.11 §4.4, §4.5), the reset that switches the machine off
 // (§8.5.1), and how long the verdict stays on the screen before that, in µs.
@@ -153,15 +153,15 @@ positional fn floated(seed: u64) -> u64 {
 positional fn shared(seed: u64) -> u64 {
   var h: u64 = 0
   var x = seed
-  let cell = stack(8)
-  store(u64, cell, seed)
+  let cell = unsafe { stack(8) }
+  unsafe { store(u64, cell, seed) }
   for _ in 0..300 {
     x = next(x)
-    h = mix(h, atomic_add(u64, cell, x))
-    h = mix(h, atomic_exchange(u64, cell, x ^ golden))
-    h = mix(h, atomic_compare_exchange(u64, at = cell, expected = x ^ golden, value = x))
-    h = mix(h, atomic_compare_exchange(u64, at = cell, expected = golden, value = 7))
-    h = mix(h, load(u64, cell))
+    unsafe { h = mix(h, atomic_add(u64, cell, x)) }
+    unsafe { h = mix(h, atomic_exchange(u64, cell, x ^ golden)) }
+    unsafe { h = mix(h, atomic_compare_exchange(u64, at = cell, expected = x ^ golden, value = x)) }
+    unsafe { h = mix(h, atomic_compare_exchange(u64, at = cell, expected = golden, value = 7)) }
+    unsafe { h = mix(h, load(u64, cell)) }
   }
   return h
 }
@@ -502,7 +502,7 @@ positional fn four(x: u64, n: u32 in 0..=12) -> u64 {
 
 // Writes a line: the letter of a sum, `=` if [x] is the [known] word and else `!`, and [x] with its 16 digits. Returns
 // 1 for another word.
-positional fn tell(out: ptr, letter: u64, x: u64, known: u64) -> u32 {
+positional unsafe fn tell(out: ptr, letter: u64, x: u64, known: u64) -> u32 {
   let text = stack(64)
   let mark: u64 = if x == known then '=' else '!'
   store(u64, text, letter | (0x20 << 16) | (mark << 32) | (0x20 << 48))
@@ -516,7 +516,7 @@ positional fn tell(out: ptr, letter: u64, x: u64, known: u64) -> u32 {
 }
 
 // Writes [line], of at most 63 words, by [out]. The console takes words of 16 bits with a NUL behind them (UEFI 2.11 §12.4).
-positional fn say(out: ptr, line: [u8]) {
+positional unsafe fn say(out: ptr, line: [u8]) {
   // The last word stays 0, which ends the text.
   let text = stack([u16; 64])
   let _ = Utf16.from_utf8(text = line, to = &text[0..63])
@@ -524,31 +524,31 @@ positional fn say(out: ptr, line: [u8]) {
 }
 
 entry(start: ptr) -> u32 {
-  let table = load(ptr, start + 8)
-  let out = load(ptr, table + 64)
+  let table = unsafe { load(ptr, start + 8) }
+  let out = unsafe { load(ptr, table + 64) }
   var others: u32 = 0
-  sat(others += tell(out, 'd', divided(first), divided_known))
-  sat(others += tell(out, 'c', counted(first), counted_known))
-  sat(others += tell(out, 'w', widened(first), widened_known))
-  sat(others += tell(out, 'f', floated(first), floated_known))
-  sat(others += tell(out, 's', shared(first), shared_known))
-  sat(others += tell(out, 'v', vectors(first), vectors_known))
-  sat(others += tell(out, 'r', whole(first), whole_known))
-  sat(others += tell(out, 'p', pointed(first), pointed_known))
-  sat(others += tell(out, 'u', units(first), units_known))
-  sat(others += tell(out, 'q', wide(first), wide_known))
-  sat(others += tell(out, 'y', ways(first), ways_known))
-  sat(others += tell(out, 'n', turned(first), turned_known))
-  sat(others += tell(out, 'a', angles(first), angles_known))
-  sat(others += tell(out, 'b', wholes(first), wholes_known))
-  sat(others += tell(out, 'g', powers(first), powers_known))
-  sat(others += tell(out, 'o', rotations(first), rotations_known))
-  let _ = tell(out, '#', u64(others), 0)
+  unsafe { sat(others += tell(out, 'd', divided(first), divided_known)) }
+  unsafe { sat(others += tell(out, 'c', counted(first), counted_known)) }
+  unsafe { sat(others += tell(out, 'w', widened(first), widened_known)) }
+  unsafe { sat(others += tell(out, 'f', floated(first), floated_known)) }
+  unsafe { sat(others += tell(out, 's', shared(first), shared_known)) }
+  unsafe { sat(others += tell(out, 'v', vectors(first), vectors_known)) }
+  unsafe { sat(others += tell(out, 'r', whole(first), whole_known)) }
+  unsafe { sat(others += tell(out, 'p', pointed(first), pointed_known)) }
+  unsafe { sat(others += tell(out, 'u', units(first), units_known)) }
+  unsafe { sat(others += tell(out, 'q', wide(first), wide_known)) }
+  unsafe { sat(others += tell(out, 'y', ways(first), ways_known)) }
+  unsafe { sat(others += tell(out, 'n', turned(first), turned_known)) }
+  unsafe { sat(others += tell(out, 'a', angles(first), angles_known)) }
+  unsafe { sat(others += tell(out, 'b', wholes(first), wholes_known)) }
+  unsafe { sat(others += tell(out, 'g', powers(first), powers_known)) }
+  unsafe { sat(others += tell(out, 'o', rotations(first), rotations_known)) }
+  let _ = unsafe { tell(out, '#', u64(others), 0) }
   // The verdict, in words that a script can look for.
-  say(out, if others == 0 then "puck: sums agree\r\n" else "puck: sums differ\r\n")
+  unsafe { say(out, if others == 0 then "puck: sums agree\r\n" else "puck: sums differ\r\n") }
   // The program ends the run itself, so that who runs it can tell this end from a machine that hangs.
-  let _ = call_1(at = load(ptr, load(ptr, table + 96) + stall_at), a = ptr(shown_us))
-  let runtime = load(ptr, table + 88)
-  let _ = call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null)
+  let _ = unsafe { call_1(at = load(ptr, load(ptr, table + 96) + stall_at), a = ptr(shown_us)) }
+  let runtime = unsafe { load(ptr, table + 88) }
+  let _ = unsafe { call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null) }
   return others
 }

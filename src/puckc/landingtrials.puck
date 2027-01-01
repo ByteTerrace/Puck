@@ -1,6 +1,6 @@
 /// The groups of a landing that try single programs: cases through the passes and under the seed of the landing before,
 /// the trials of the systems, the programs that are held and kept, every state of every world, and a page under node.
-raw module LandingTrials
+module LandingTrials
 import LandingRuns
 import Landings
 import Lists

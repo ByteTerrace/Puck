@@ -9,7 +9,7 @@
 /// back, and each of the two says in [Area.left] that it has ended.
 ///
 /// The module is raw because of these words and of the memory that the card has behind the area.
-raw module Frames
+module Frames
 import Cards
 import Os
 import PresentBuffers
@@ -89,13 +89,13 @@ struct Shown { began: u64 start: u64 world: u64 }
 /// Returns how many bytes [Area] and the card take, in whole pages.
 export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room() + (page - 1)) & ~(page - 1) }
 
-positional fn card(a: &Area) -> ptr { return address(a) + size(Area) }
+positional unsafe fn card(a: &Area) -> ptr { return address(a) + size(Area) }
 
-positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
 
 /// Says where the `gpu` pool of the node lies, before [open]: a card that draws into memory of the node gets it
 /// (`Cards.memory`).
-export fn lend(a: &Area, memory: ptr, bytes: u64) {
+export unsafe fn lend(a: &Area, memory: ptr, bytes: u64) {
   a.pool = memory
   a.pool_bytes = bytes
 }
@@ -130,7 +130,7 @@ positional fn unreached_title(failure: Udp.Failure) -> [u8] {
 /// Opens the window, 1280 by 720 where the system asks, and the card, before the other two threads begin. With [most]
 /// frames to draw none waits for the display, and the window is not shown. If the card does not open, the window is
 /// closed again, once [ring] has what happened there. [gamepads] is what [Os.open] takes of that name.
-export fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr) -> Refusals.Why {
+export unsafe fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr) -> Refusals.Why {
   a.most = most
   let refused = Os.open(
     host = host,
@@ -164,7 +164,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr) -> Ref
 /// [InputRequests.Requests] at [requests] are those of the world in front, and the title says what a world [waits] for
 /// before it can start, or that it [gave_up]. Else it says why the world in front has no port for datagrams, if it is
 /// [unreached]. Returns `true` if something happened.
-export fn platform(
+export unsafe fn platform(
   host: Host,
   a: &Area,
   ring: ptr,
@@ -192,7 +192,7 @@ export fn platform(
 /// Waits for the [helpers] threads, and closes the card and the window. Returns `true` once the window is closed. If a
 /// thread is not back after the longest that it can wait for something (NOD19), or if the card is not done, it returns
 /// `false`: then [a] stays as it is, and this is called again.
-export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
+export unsafe fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
   if a.opened == .closed { return true }
   // The swapchain thread serves the frame thread until that has ended, and is told to end only then. The messages of the
   // window are taken all the while, since a present can wait for that.
@@ -244,17 +244,17 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let began = host.now_ns()
   let seen = a.asks
-  if not Cards.lost(card = card(&a)) { prepare(host = host, a = &a) }
+  if unsafe { not Cards.lost(card = card(&a)) } { prepare(host = host, a = &a) }
   serve_still(host = host, a = &a)
-  Cards.work(host = host, card = card(&a), asks = address(a.asks), seen = seen)
+  unsafe { Cards.work(host = host, card = card(&a), asks = address(a.asks), seen = seen) }
   let took = wrap(host.now_ns() - began)
-  if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
+  if took > a.slowest_step { unsafe { atomic_exchange(u64, address(a.slowest_step), took) } }
   return true
 }
 
 /// Has the picture of the scene [number] be drawn as the pinned present slot at [slot] has it. [take_still] says when
 /// it is there. Only one can be on its way.
-export fn ask_still(host: Host, a: &Area, number: u64, slot: ptr) {
+export unsafe fn ask_still(host: Host, a: &Area, number: u64, slot: ptr) {
   a.still.number = number
   a.still.slot = slot
   atomic_exchange(u32, address(a.still.step), u32(Step.asked))
@@ -263,13 +263,13 @@ export fn ask_still(host: Host, a: &Area, number: u64, slot: ptr) {
 
 /// Where the picture is. Once it is [Step.stored] or [Step.failed], [to] has it and the next one can be asked for.
 export fn take_still(a: &Area, to: &Still) -> Step {
-  let step = Step(atomic_add(u32, address(a.still.step), 0)) else .failed
+  let step = unsafe { Step(atomic_add(u32, address(a.still.step), 0)) else .failed }
   if step != .stored and step != .failed { return step }
   to.width = a.still.width
   to.height = a.still.height
   to.has_blue_first = a.still.has_blue_first
   to.digest = a.still.digest
-  atomic_exchange(u32, address(a.still.step), u32(Step.idle))
+  unsafe { atomic_exchange(u32, address(a.still.step), u32(Step.idle)) }
   return step
 }
 
@@ -277,9 +277,9 @@ export fn take_still(a: &Area, to: &Still) -> Step {
 /// draw it. [take_still] gives [Step.failed] after this. The memory of the picture is kept for the next one.
 export fn leave_still(a: &Area, next: u64) {
   let still = &a.still
-  if still.number == next or still.number == atomic_add(u64, address(a.scene.number), 0) { return }
+  if unsafe { still.number == next or still.number == atomic_add(u64, address(a.scene.number), 0) } { return }
   // Once the frame thread has begun it, it comes to an end by itself.
-  let _ = atomic_compare_exchange(u32, at = address(still.step), expected = u32(Step.roomy), value = u32(Step.failed))
+  let _ = unsafe { atomic_compare_exchange(u32, at = address(still.step), expected = u32(Step.roomy), value = u32(Step.failed)) }
 }
 
 // A picture was asked of scene 2, and the frames went on to scene 1 of another world before there was room for it. It
@@ -301,66 +301,66 @@ example {
 }
 
 /// Whether [take_still] has something new.
-export fn has_still(a: &Area) -> bool { return atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) }
+export fn has_still(a: &Area) -> bool { return unsafe { atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) } }
 
 // Does the part of the swapchain thread: the memory of the picture, and the way to the store, which can take a while.
 fn serve_still(host: Host, a: &Area) {
   let still = &a.still
-  let step = Step(atomic_add(u32, address(still.step), 0)) else .idle
-  let is_there = Cards.draws(card = card(&a))
+  let step = unsafe { Step(atomic_add(u32, address(still.step), 0)) else .idle }
+  let is_there = unsafe { Cards.draws(card = card(&a))
       and not Cards.lost(card = card(&a))
       and a.scene.refused != still.number
-      and a.scene.number <= still.number
+      and a.scene.number <= still.number }
   if step == .asked {
     // Room that lacked something for the program is given back first.
-    Cards.end_still(host = host, card = card(&a))
-    let is_made = is_there and Cards.begin_still(host = host, card = card(&a))
-    atomic_exchange(u32, address(still.step), u32(if is_made then Step.roomy else .failed))
+    unsafe { Cards.end_still(host = host, card = card(&a)) }
+    let is_made = unsafe { is_there and Cards.begin_still(host = host, card = card(&a)) }
+    unsafe { atomic_exchange(u32, address(still.step), u32(if is_made then Step.roomy else .failed)) }
   } else if step == .roomy and not is_there {
-    if atomic_compare_exchange(
+    if unsafe { atomic_compare_exchange(
       u32,
       at = address(still.step),
       expected = u32(Step.roomy),
       value = u32(Step.failed),
-    ) == u32(Step.roomy) {
-      Cards.end_still(host = host, card = card(&a))
+    ) == u32(Step.roomy) } {
+      unsafe { Cards.end_still(host = host, card = card(&a)) }
     }
   } else if step == .drawn {
     let told = stack([u64; 5])
-    Cards.read_still(card = card(&a), out = told)
+    unsafe { Cards.read_still(card = card(&a), out = told) }
     still.width = wrap(told[1])
     still.height = wrap(told[2])
     still.has_blue_first = told[3] != 0
     let bytes = wrap(told[1] * told[2]) * 4 + told[4] else 0
-    let is_kept = told[0] != 0
+    let is_kept = unsafe { told[0] != 0
         and still.slot != null
-        and host.store(bytes = ptr(told[0]), length = bytes, digest = address(still.digest)) == 0
-    Cards.end_still(host = host, card = card(&a))
-    atomic_exchange(u32, address(still.step), u32(if is_kept then Step.stored else .failed))
+        and host.store(bytes = ptr(told[0]), length = bytes, digest = address(still.digest)) == 0 }
+    unsafe { Cards.end_still(host = host, card = card(&a)) }
+    unsafe { atomic_exchange(u32, address(still.step), u32(if is_kept then Step.stored else .failed)) }
   }
 }
 
 // Does the part of the frame thread, between two frames.
 fn draw_still(host: Host, a: &Area) {
   let still = &a.still
-  if atomic_add(u32, address(still.step), 0) != u32(Step.roomy) or a.scene.number != still.number { return }
+  if unsafe { atomic_add(u32, address(still.step), 0) != u32(Step.roomy) or a.scene.number != still.number } { return }
   // From here on it is this thread's, so the other one cannot give it back.
-  if atomic_compare_exchange(
+  if unsafe { atomic_compare_exchange(
     u32,
     at = address(still.step),
     expected = u32(Step.roomy),
     value = u32(Step.drawing),
-  ) != u32(Step.roomy) {
+  ) != u32(Step.roomy) } {
     return
   }
-  let done = Cards.still(host = host, card = card(&a), which = a.scene.drawing, slot = still.slot)
+  let done = unsafe { Cards.still(host = host, card = card(&a), which = a.scene.drawing, slot = still.slot) }
   let next = match done {
     0 { Step.roomy }
     3 { Step.asked }
     else { Step.drawn }
   }
-  if done == 2 { still.slot = null }
-  atomic_exchange(u32, address(still.step), u32(next))
+  if done == 2 { unsafe { still.slot = null } }
+  unsafe { atomic_exchange(u32, address(still.step), u32(next)) }
   if done != 0 { a.ask(host) }
 }
 
@@ -375,15 +375,15 @@ fn prepare(host: Host, a: &Area) {
     return
   }
   let into = Scenes.take_spare(s = &scene)
-  if a.programs[into] != null { host.release(object = a.programs[into]) }
+  if unsafe { a.programs[into] != null } { unsafe { host.release(object = a.programs[into]) } }
   let count = stack([u64; 1])
   // A store that was installed from its channel has the objects that the manifest lists. A frame program that is missing
   // here is fetched as the code of a plan is (`spec/channel.md` §4).
-  var bytes = host.object(digest = address(scene.digest), length = address(count))
-  if bytes == null and host.fetch(digest = address(scene.digest)) == 0 {
-    bytes = host.object(digest = address(scene.digest), length = address(count))
+  var bytes = unsafe { host.object(digest = address(scene.digest), length = address(count)) }
+  if unsafe { bytes == null and host.fetch(digest = address(scene.digest)) == 0 } {
+    unsafe { bytes = host.object(digest = address(scene.digest), length = address(count)) }
   }
-  let is_made = Cards.make(
+  let is_made = unsafe { Cards.make(
     host = host,
     card = card(&a),
     which = into,
@@ -392,19 +392,19 @@ fn prepare(host: Host, a: &Area) {
     fields = scene.present,
     schema = scene.schema,
     digest = scene.digest,
-  )
-  a.programs[into] = if is_made then bytes else null
+  ) }
+  unsafe { a.programs[into] = if is_made then bytes else null }
   if is_made {
     Scenes.give(s = &scene, want = want, into = into)
   } else {
-    if bytes != null { host.release(object = bytes) }
+    if unsafe { bytes != null } { unsafe { host.release(object = bytes) } }
     Scenes.refuse(s = &scene, want = want)
   }
 }
 
 positional fn ask(a: &Area, host: Host) {
-  let _ = atomic_add(u32, address(a.asks), 1)
-  host.wake(word = address(a.asks), count = 1)
+  let _ = unsafe { atomic_add(u32, address(a.asks), 1) }
+  unsafe { host.wake(word = address(a.asks), count = 1) }
 }
 
 // ---- The frame thread
@@ -413,7 +413,7 @@ positional fn ask(a: &Area, host: Host) {
 /// an earlier one can come again. If the program that is drawn does not fit the scene, it asks for the one of the
 /// scene, and draws the scene before until that is there. The frame shows the world at the time of the display and not
 /// at that of the last tick ([Scenes.world_time]). Returns the oldest scene that a frame may still show.
-export fn frame(
+export unsafe fn frame(
   host: Host,
   a: &Area,
   number: u64,
@@ -472,15 +472,15 @@ export fn is_done(a: &Area) -> bool {
 }
 
 /// Returns `true` once the card is lost. The run ends then, and another one opens it again.
-export fn device_lost(a: &Area) -> bool { return Cards.lost(card = card(&a)) }
+export fn device_lost(a: &Area) -> bool { return unsafe { Cards.lost(card = card(&a)) } }
 
 /// Says that the frame thread or the swapchain thread has ended.
-export fn ended(a: &Area) { let _ = atomic_add(u32, address(a.left), 1) }
+export fn ended(a: &Area) { let _ = unsafe { atomic_add(u32, address(a.left), 1) } }
 
 // ---- What the frames were like
 
 // Counts a frame that was shown, and logs what they were like when there are enough.
-positional fn count(a: &Area, host: Host, now: Shown, region: ptr, present: u32, rate: u32) {
+positional unsafe fn count(a: &Area, host: Host, now: Shown, region: ptr, present: u32, rate: u32) {
   let last = a.last
   a.last = now
   if last.began == 0 { return }
@@ -545,7 +545,7 @@ example {
 
 // Writes how the frames came, the newest tick with the first two numbers that its world shows, and how evenly the world
 // went on.
-fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
+unsafe fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
   w.write("frames: ")
   w.write_number(t.counted)
   w.write(" in ")
@@ -564,7 +564,7 @@ fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
 }
 
 // Pins the newest slot of what the world shows while it reads there (`spec/layout.md` §10).
-fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
+unsafe fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
   let slot = PresentBuffers.pin_latest(region = region, count = present)
   var tick: u64 = 0
   var x: i64 = 0

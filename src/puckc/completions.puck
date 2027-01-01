@@ -5,7 +5,7 @@
 /// [Hovers.worth_around]), moved to that text. Where the check says nothing of an expression, its type is read from the
 /// declarations that lead to it. Of a file that no whole check read nobody knows what fits, and the answer is `null`,
 /// which an empty list would not say: that reads as nothing fits.
-raw module Completions
+module Completions
 import Arenas
 import Builtins
 import Documents
@@ -625,7 +625,7 @@ export positional fn complete(d: &OpenTexts.Desk, of: u32, at: u32, snippets: bo
   let item = if is_front then 0 else Goals.item_at(&tree, p.from)
   let start = if item != 0 then tree.span(item).start else if top != 0 then tree.span(top).start else 0
   let text = patched(&r, &p, start)
-  let file = u64(Files.read(source = text, asked = .tree, by = &d.shell()[0].system))
+  let file = unsafe { u64(Files.read(source = text, asked = .tree, by = &d.shell()[0].system)) }
   if file == 0 { return Hovers.nothing(&d) }
   let names = &OpenTexts.file_at(file)[0].tree
   let home = tree.own_name(top, 1)

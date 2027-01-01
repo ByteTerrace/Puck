@@ -4,7 +4,7 @@
 /// there changes no answer. A trial has 136 numbers of each type, which are two blocks of 64 bytes and some behind them
 /// where they are bytes, and takes any part of these at either end. This module is raw since a block is given views to
 /// read alone, and some of the loops write.
-raw module LoopsWhereMemoryEnds
+module LoopsWhereMemoryEnds
 import Views
 
 fn sum_of(v: [T]) -> T where T in unsigned {
@@ -92,7 +92,7 @@ const most: u32 = 136
 // The last [n] numbers of [v], or its first ones.
 fn part_of(v: [T], n: u32 in 0..=most, ends: bool) -> &[T] where T in unsigned where length(result) == n {
   let from = if ends then sat(length(v) - n) else 0
-  return view_from_pointer(&[T], address(v) + from * size(T), n)
+  return unsafe { view_from_pointer(&[T], address(v) + from * size(T), n) }
 }
 
 property(v: [T; most], n: u32 in 0..=most, ends: bool, x: T) {
@@ -109,8 +109,8 @@ property(v: [T; most], n: u32 in 0..=most, ends: bool, x: T) {
   let room = stack([T; most + 1])
   let was = &room[1..1 + n]
   Views.copy_items(to = was, from = own)
-  let bytes = &view_from_pointer(&[u8], address(own), n * size(T))
-  let others = view_from_pointer([u8], address(was), n * size(T))
+  let bytes = unsafe { &view_from_pointer(&[u8], address(own), n * size(T)) }
+  let others = unsafe { view_from_pointer([u8], address(was), n * size(T)) }
   Views.equals(a = bytes, b = others) and not Views.is_less(a = bytes, b = others)
   Views.is_zero(of = bytes) == all(for it in was { it == 0 })
   Views.reverse(items = own)
