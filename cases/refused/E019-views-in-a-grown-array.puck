@@ -1,0 +1,17 @@
+// Resizing the array leaves its elements dependent on their own source.
+module LargerViews
+import Memory
+import Arenas
+
+fn grow(from: &Memory.Source, rows: &[[u8]]) -> &[[u8]] {
+  return resize([[u8]; 4], &from, rows) else []
+}
+
+fn stale(from: &Memory.Source, a: &Arenas.Arena) -> u8 {
+  let rows = alloc([[u8]; 1], &from) else { return 0 }
+  rows[0] = alloc([u8; 4], &a.source) else { return 0 }
+  let larger = grow(from = &from, rows = rows)
+  a.reset(0)
+  let text = larger[0] else { return 0 }
+  return text[0] else 0  // says E019
+}

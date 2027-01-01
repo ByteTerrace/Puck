@@ -354,9 +354,21 @@ positional fn grows(t: &Types.Table, g: &Graph, at: u32, asked: u32, had: u32) -
 
 positional fn resize(t: &Types.Table, g: &Graph, at: u32, prior: u32, asked: u32, had: u32, keeps: bool) {
   let larger = grows(&t, &g, at, asked, had)
-  let result = g.body.step(at).value
+  let step = g.body.step(at)
+  let result = step.value
+  // The intrinsic returns an optional view. Its old elements are copied
+  // by value. A pointer allocator has no such element type to inspect.
+  var transfers = true
+  if step.op == .alloc {
+    let maybe = t.row(step.type).is
+    if maybe.form == .maybe {
+      let view = t.row(maybe.of).is
+      if view.form == .view { transfers = copied(&t, view.of, Types.most_deep) }
+    }
+  }
   for name in names(&g, prior) {
     if not larger or not keeps { end(&g, at, if larger then .grows else .frees, name, Core.nowhere) }
+    if not transfers { continue }
     for one in contents(&g, name) { put(&t, &g, Origin(is = .block, v = result), one, at) }
   }
 }

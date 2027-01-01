@@ -1,0 +1,14 @@
+// Growing an array of bytes transfers no views held next to the array.
+module LargerBytes
+import Memory
+struct Pair { data: &[u8] other: [u8] }
+struct Wrap { pair: Pair }
+fn more(p: &Wrap, from: &Memory.Source) -> &[u8] {
+  return resize([u8; 32], &from, p.pair.data) else []
+}
+fn larger(from: &Memory.Source) -> &[u8] {
+  let p = stack(Wrap)
+  p.pair.data = alloc([u8; 4], &from) else { return [] }
+  p.pair.other = stack([u8; 1])
+  return more(p = &p, from = &from)
+}
