@@ -19,6 +19,7 @@ export struct Stand {
   out: BrickMachines.Output
   chips: BrickBoards.Chips
   digest: u64
+  heard: u64                     // the digest of the samples
 }
 
 /// Puts [image] into the machine and switches it on. Returns why it does not take it, or `none`.
@@ -36,11 +37,15 @@ export positional fn begin(
   for i in 0..BrickPictures.pixels { s.out.screen[i] = 0 }
   s.out.tones.listen(rate, 0)
   s.digest = first_digest
+  s.heard = first_digest
   BrickMachines.begin(&s.brick, model, s.cartridge, s.chips)
   return none
 }
 
 export positional fn step(s: &Stand) { BrickSteps.step(&s.brick, s.chips, &s.out) }
+
+/// Dots of a picture.
+export const picture_dots: u32 = BrickPictures.picture_dots
 
 /// Goes on until the machine has done so many dots since it was switched on.
 export positional fn run_to(s: &Stand, dots: u64) {
@@ -49,6 +54,10 @@ export positional fn run_to(s: &Stand, dots: u64) {
 
 export positional fn peek(s: &Stand, address: u16) -> u8 {
   return BrickMachines.read(&s.brick, s.chips, s.out, address)
+}
+
+export positional fn poke(s: &Stand, address: u16, value: u8) {
+  BrickMachines.write(&s.brick, s.chips, address, value)
 }
 
 const first_digest: u64 = 0xCBF29CE484222325
@@ -77,6 +86,16 @@ export positional fn step_told(s: &Stand) {
   tell(&s, &all)
   for word in all { s.digest = mixed(s.digest, word) }
   step(&s)
+  if s.out.tones.count >= 1000 { listen(&s) }
+}
+
+// Mixes all samples that are there into their digest.
+positional fn listen(s: &Stand) {
+  let one = stack([i16x2; 1])
+  for _ in 0..s.out.tones.count {
+    s.out.tones.take(&one)
+    s.heard = mixed(s.heard, u32(i32(one[0].x) & 0xFFFF) | (u32(i32(one[0].y) & 0xFFFF) << 16))
+  }
 }
 
 /// What [told_all] gives a digest of: the steps, the screen, what was heard, and the memories.
@@ -88,13 +107,8 @@ export positional fn told_all(s: &Stand, to: &[u64; part_count]) {
   to[0] = s.digest
   for i in 1..part_count { to[i] = first_digest }
   for point in s.out.screen { to[1] = mixed(to[1], BrickColors.rgb_of(point)) }
-  let t = &s.out.tones
-  let count = t.count
-  let one = stack([i16x2; 1])
-  for _ in 0..count {
-    t.take(&one)
-    to[2] = mixed(to[2], u32(i32(one[0].x) & 0xFFFF) | (u32(i32(one[0].y) & 0xFFFF) << 16))
-  }
+  listen(&s)
+  to[2] = s.heard
   let m = &s.brick.memory
   for b in m.video { to[3] = mixed(to[3], b) }
   for b in m.work { to[4] = mixed(to[4], b) }
