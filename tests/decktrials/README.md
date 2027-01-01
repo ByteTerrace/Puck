@@ -38,6 +38,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `steps <file>...` | takes each step and compares registers, memory and every cycle on the bus | the files in `nes6502/v1` of [SingleStepTests](https://github.com/SingleStepTests/65x02) (MIT) |
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
 | `verdicts <phase> [option] <cartridge>...` | reads a signed report at `$6000` or a known cartridge's own result | blargg and `nestest` |
+| `verdicts <phase> --probe <cartridge>...` | runs the specific checks below for programs that need input or inspection | each named image must have a probe and match |
 | `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
@@ -95,6 +96,40 @@ To check the failure path, run `5.MMC3_rev_A.nes` on standard MMC3 and `6.MMC3_r
 `--mmc3-alt`. Expect failures 3 and 2 respectively. The two `read_joy3/count_errors` programs measure
 errors or conflicts in 1,000 reads. The command shows those counts and leaves the result unresolved.
 Other images without a recognized report get a best-effort dump of the first name table.
+
+## Interactive programs and rendered results
+
+[DeckInteractions](deckinteractions.puck) checks the following results in `verdicts` and `verdicts-plain`.
+
+- `stress/NEStress.NES` selects CPU, advances through four pages, returns to the menu and advances through
+  three PPU pages. Each page must have the right title, prompt and denominator, with the score at `$30`
+  matching the screen. The cartridge has 11 items on the first PPU page, while the assembly beside it lists 9.
+  The sound and controller pages have no points.
+- `other/test28.nes` can stop before it accepts input. Require the terminal loop, the encoded failure title
+  and the bus conflict code at `$FB`. Other outcomes stay unresolved.
+- `scanline/scanline.nes` and `scanline-a1/scanline.nes` have the same contents. Their name tables always
+  contain stars. The test says visible stars indicate errors. Check the six star columns on three consecutive
+  pictures in each of the three bands. Require the header and the adjacent rendered text as well.
+- `other/2003-test.nes` shows a measurement after rendering. The number must agree with `$02`. The word
+  `READY` gives no criterion for accepting that number.
+
+For the following checks use `verdicts 0 --probe` followed by the paths, and repeat with `verdicts-plain`.
+Both take phases 0 through 3. An unsupported file fails the command. A match verifies only the behavior
+listed here. In a collection run these matches leave the whole cartridge unresolved. For NEStress the
+controller probe is separate from its scored tests.
+
+| Files relative to the collection | What the probe checks |
+|---|---|
+| `240pee/240pee-bnrom.nes`, `240pee/240pee.nes` | A changes the menu and Start restores it |
+| `exram/mmc5exram.nes` | Execution in ExRAM and the progression of six raster bars |
+| `m22chrbankingtest/0-127.nes` | All 128 VRC2a pattern bank transitions in order, including wrap |
+| `MMC1_A12/mmc1_a12.nes` | Four directions change the delay in RAM and on screen. The test selects the SNROM wiring named in `linkfile.txt` before the first cycle |
+| `mmc5test/mmc5test.nes`, `mmc5test_v2/mmc5test.nes` | Scrolling and reversal in the first, bank order, pattern tables, sprite size, ExRAM and fill selection in the second |
+| `other/oam3.nes`, `other/TEST.NES` | Directional input changes the selection and returns it to its original value |
+| `PaddleTest3/PaddleTest.nes`, `vaus-test/vaus-test.nes` | Three dial positions, button input and on-screen indicators on ports 1 and 2 respectively |
+| `soundtest/SNDTEST.NES`, `volume_tests/volumes.nes` | Register editing and channel selection in the first, the three DAC baselines and peaks after pressing A in the second |
+| `stress/NEStress.NES` | The I/O page shows A and Right pressed together and released |
+| `tvpassfail/tv.nes` | Start and A cycle through the display tests. The viewer still judges the display |
 
 An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
 AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as

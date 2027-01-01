@@ -4,6 +4,7 @@ module DeckTrials
 import Console
 import DeckBoards
 import DeckCartridges
+import DeckInteractions
 import DeckMachines
 import DeckPictures
 import DeckReports
@@ -33,7 +34,7 @@ unsafe fn command(start: ptr) -> u32 {
   if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
   let first = words.get(0) else {
     Console.write_error("decktrials steps <file>...\ndecktrials log <nestest.nes> <nestest.log>\n")
-    Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
+    Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal|--probe] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
     Console.write_error("decktrials pal-apu <phase> <ten cartridges>\nThe same as verdicts-plain, pal-apu-plain and coin-plain, tick by tick\n")
     Console.write_error("decktrials boards or boards-plain (from the collection directory)\n")
     Console.write_error("decktrials lockstep <seed> <pictures> [--pal] <cartridge>...\n")
@@ -233,7 +234,8 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
   if option == "--mmc6" { stand.mapper4 = DeckCartridges.Mapper4.mmc6 }
   if option == "--mmc3-alt" { stand.mapper4 = DeckCartridges.Mapper4.alternate }
   if option == "--pal" { stand.pal = true }
-  let first: u32 = if stand.mapper4 == none and stand.pal == none then 1 else 2
+  let controls_only = option == "--probe"
+  let first: u32 = if stand.mapper4 == none and stand.pal == none and not controls_only then 1 else 2
   let files = words[first..] else []
   if length(files) == 0 { Console.write_error("expected a cartridge\n") return false }
   let output = stack([u8; report_bytes])
@@ -257,6 +259,10 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
     }
     var status: u8? = none
     let report = DeckReports.identify(image)
+    if let right = DeckInteractions.run(&stand, report.kind, controls_only) {
+      if not right { are_right = false }
+      continue
+    }
     if report.kind == .nestest { status = DeckReports.nestest(&stand) }
     var signed = false
     var resets_at: u32 = 0

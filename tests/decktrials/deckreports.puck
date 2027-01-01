@@ -9,6 +9,9 @@ import Views
 export enum Kind: u8 {
   unknown = 0 number = 1 validation = 2 pal = 3 named = 4 buttons = 5 timing = 6 instructions = 7 dma = 8 pair = 9
   nestest = 10 measurement = 11
+  delay = 12 scroll = 13 banks = 14 object_read = 15 objects = 16 menu = 17 action = 18 dial = 19 stars = 20 stress = 21
+  television = 22 vaus = 23
+  card = 24 copper = 25 patterns = 26 sound = 27 volumes = 28
 }
 
 export struct Report { kind: Kind title: [u8] = "" }
@@ -90,6 +93,24 @@ positional fn protocol(key: u64) -> Report {
     12295389538665106830 { Report(kind = .pal, title = pal_titles[7]) }
     3867216905585647816 { Report(kind = .pal, title = pal_titles[8]) }
     15750936673663074945 { Report(kind = .pal, title = pal_titles[9]) }
+    2568763214596443540 { Report(kind = .delay) }
+    14367102622093883781 { Report(kind = .scroll) }
+    7682166279722799932 { Report(kind = .banks) }
+    9738404233061133114 { Report(kind = .object_read) }
+    13648867960349174793 { Report(kind = .objects) }
+    16470620080327790998 { Report(kind = .menu) }
+    2690693407539720281 { Report(kind = .action) }
+    16398391505687570344 { Report(kind = .dial) }
+    8875058045365008073 { Report(kind = .stars) }
+    2794718220881751175 { Report(kind = .stress) }
+    1275291207903137360 { Report(kind = .television) }
+    11583487580664650986 { Report(kind = .vaus) }
+    6633651731927254026 { Report(kind = .card) }
+    3333086847320046441 { Report(kind = .card) }
+    1705315479576431605 { Report(kind = .copper) }
+    6084414169025253163 { Report(kind = .patterns) }
+    1525664469640318567 { Report(kind = .sound) }
+    7676144939284395534 { Report(kind = .volumes) }
     else { Report(kind = .unknown) }
   }
 }
@@ -100,6 +121,24 @@ example {
   protocol(11027950959826561060).kind == .pal
   protocol(7244642763024022007).kind == .nestest
   protocol(16899711879433771831).kind == .buttons
+  protocol(2568763214596443540).kind == .delay
+  protocol(14367102622093883781).kind == .scroll
+  protocol(7682166279722799932).kind == .banks
+  protocol(9738404233061133114).kind == .object_read
+  protocol(13648867960349174793).kind == .objects
+  protocol(16470620080327790998).kind == .menu
+  protocol(2690693407539720281).kind == .action
+  protocol(16398391505687570344).kind == .dial
+  protocol(8875058045365008073).kind == .stars
+  protocol(2794718220881751175).kind == .stress
+  protocol(1275291207903137360).kind == .television
+  protocol(11583487580664650986).kind == .vaus
+  protocol(6633651731927254026).kind == .card
+  protocol(3333086847320046441).kind == .card
+  protocol(1705315479576431605).kind == .copper
+  protocol(6084414169025253163).kind == .patterns
+  protocol(1525664469640318567).kind == .sound
+  protocol(7676144939284395534).kind == .volumes
 }
 
 export positional fn identify(image: [u8]) -> Report { return protocol(MulCrc.hash(data = image, seed = 0)) }
@@ -107,7 +146,7 @@ export positional fn identify(image: [u8]) -> Report { return protocol(MulCrc.ha
 // A blank tile is either zero or a space. Other control tiles inside a line must survive comparison.
 fn blank(c: u8) -> bool { return c == 0 or c == ' ' }
 
-positional fn row(screen: [u8], y: u32 in 0..30) -> [u8] {
+export positional fn row(screen: [u8], y: u32 in 0..30) -> [u8] {
   let line = screen[y * 32..y * 32 + 32] else { return "" }
   let start = first(for x in 0..32u32 where not blank(c = line[x])) else { return "" }
   return Texts.trimmed_end_where(line[start..], blank)

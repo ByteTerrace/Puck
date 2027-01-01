@@ -96,6 +96,10 @@ beside each other. It does the same on every system, down to the last bit, and t
 machines, take [`DeckMachines`](deckmachines.puck) with [`DeckRunners`](deckrunners.puck) and give each just the memory
 that its cartridge asks for ([`DeckCartridges.memory_of`](deckcartridges.puck)).
 
+For a seven-pin Vaus paddle, set `machine.pads[port].paddle` to the raw dial byte and use A for the button.
+The controller reads return the dial on D4, most significant bit first, and the button on D3.
+Set the dial to `none` for an ordinary pad. The bundled world uses ordinary pads.
+
 What lasts and what does not: the calls of `Decks`, the numbers of `DeckColors` and the bytes of `Decks.kept` stay as they
 are when boards, regions or channels are added. The fields within a machine are those of this build, as with any state.
 
@@ -163,11 +167,16 @@ that hangs on its warmth or on the one that somebody has, such as the constant i
 
 [The collection](https://github.com/christopherpow/nes-test-roms) that includes nestest and blargg's tests has 290 cartridges.
 At phase zero, 184 report success, 114 at `$6000` and 70 by [other results](../../../../tests/decktrials/README.md)
-on screen or in processor memory. None report failure, none are refused and 106 have no recognized verdict.
+on screen or in processor memory. Four files fail, none are refused and 102 have no recognized verdict.
 This run selects MMC6 for `6-MMC6`, alternate MMC3 for `6-MMC3_alt` and `5.MMC3_rev_A`, and PAL for
 `pal_apu_tests`. A refusal or a missing verdict fails the command, including measurements without a pass threshold.
 
-- The separate `boards` and `boards-plain` commands check 15 of the cartridges without verdicts. They cover
+- `NEStress` scores 48/48 on the CPU and 12/14 on the PPU. `test28` reports bus conflict code 2 before its menu.
+  Both copies of `scanline` show star pixels in the first band. These observations describe this collection and
+  machine configuration. They do not establish which behavior differs from physical hardware.
+- The [interactive checks](../../../../tests/decktrials/README.md#interactive-programs-and-rendered-results)
+  match on 15 files, including the separate controller page of `NEStress`. Each checks a specific behavior.
+- The separate `boards` and `boards-plain` commands check the startup of 15 cartridges. They cover
   BNROM, Color Dreams, VRC2a, Action 53, MMC5, NROM-368, small AxROM pattern RAM and the damaged NROM header.
   Both commands match all 15 recorded states after 120 frame intervals.
 - The ten `pal_apu_tests` print a result and store it at `$F8`. Both commands that read these results check
