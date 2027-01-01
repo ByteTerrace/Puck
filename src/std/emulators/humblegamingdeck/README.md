@@ -25,8 +25,14 @@ play another cartridge, for the last eight. `--data battery=game.sav` brings a s
 the game anew with it. `--export kept=game.sav` takes one out. These files are the bytes of the memory and nothing else, as
 everywhere, but the zeros at the end are left out.
 
-The world shows one picture a tick, 60 in a second. The machine made 60.0988. So games run a six hundredth slower and their
-tones are that much lower, and what scrolls never stumbles.
+The machine keeps its own time, 236,250,000 ticks of its clock in eleven seconds. It finishes about 60.0988 pictures
+a second. The world shows the last whole picture 60 times a second. About once in 10.1 seconds two pictures finish in
+one world tick, so a scrolling background moves twice as far in one step. Both pictures ran and the sound plays through.
+The world can tell which it missed by reading `deck.machine.picture.count` before and after the tick. If the count goes
+from 610 to 612, it showed 612 and passed over 611. Only the last picture is kept.
+
+For even scrolling on a 60 Hz screen, give the instance of `HumbleGamingDeck` the input `even = true`. It then runs
+one picture a tick. Games run about 0.16% slower and tones are that much lower.
 
 ## In a world of your own
 
@@ -35,7 +41,7 @@ tones are that much lower, and what scrolls never stumbles.
 ```puck
 if let why = Decks.insert(&deck, cartridge, DeckMachines.PowerOn()) { return }
 Decks.press(&deck, 0, .a | .right)                          // what the first player holds from now on
-Decks.run_picture(&deck, cartridge)
+Decks.run_tick(&deck, cartridge, rate)                      // the world's ticks per second
 let color = DeckColors.colors[deck.picture[y * Decks.wide + x] & 511]
 Decks.hear(&deck, &samples)                                 // as many samples as there is room for, if `deck.tones.is_on`
 let save = Decks.kept(&deck)                                // the memory that the battery keeps
@@ -44,7 +50,16 @@ let save = Decks.kept(&deck)                                // the memory that t
 `DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses how the picture clock lies to the processor's (0 to 3) and the
 byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
 
-`Decks.run` goes on by any number of ticks of the clock instead, and stops in the midst of whatever there is.
+Give `Decks.run_tick` the rate of the world, a divisor of 50,400. The module takes it as an input alongside the world's
+`rate` declaration. Each tick adds 236,250,000 to the remainder, divides by eleven times the rate and keeps the new
+remainder in the deck. At 60 Hz that is 3,937,500/11 clock ticks each time. At higher rates a tick may finish no picture.
+`Decks.run_picture` goes to the next whole picture instead. `Decks.run` takes any number of clock ticks.
+
+With `deck.tones.is_on = true`, call `Decks.hear` once each tick. At 60 Hz its 800 samples give exactly 48,000 a second.
+Each call takes the processor cycles completed since the last one. A cycle still under way belongs to the next call,
+and a change of level that rings into the next tick carries over too. At 120 Hz give it 400 samples. Where the rate
+does not divide 48,000, choose a whole buffer size and the host resamples. Below 55 Hz, run and hear in shorter pieces
+so the 32,768 places for changes cannot fill, for example twice at 100 Hz for one tick at 50 Hz.
 
 A `Deck` holds no address. So `copy = deck` is a save of the whole machine at any tick, and as many decks as you like run
 beside each other. It does the same on every system, down to the last bit, and there is no float in it. For many small

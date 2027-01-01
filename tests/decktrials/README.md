@@ -32,7 +32,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `lockstep <seed> <pictures> <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures>` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
-| `hear <pictures> <cartridge>` | writes the samples, 16 bits each and 48,000 in a second | any |
+| `hear <ticks> <cartridge>` | writes 800 samples of 16 bits for each sixtieth of a second, 48,000 in a second | any |
 
 The phase, from 0 to 3, is how the clocks of the chips lie to each other when the power comes on. A change of the machine
 has to pass `verdicts` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
