@@ -1,11 +1,11 @@
 # Trials of the Humble Gaming Deck
 
-[`src/deck`](../../src/deck/README.md) against others: against itself, and against what others published about the real
-machine.
+[`src/std/emulators/humblegamingdeck`](../../src/std/emulators/humblegamingdeck/README.md) against others: against itself, and against what others
+published about the real machine.
 
 ## Without any file
 
-    puckc check --program deck
+    puckc check --program humble-gaming-deck
 
 [WildPromises](wildpromises.puck) makes [cartridges by chance](wildcartridges.puck) and runs each on two machines, one tick by
 tick and one the fast way, and they have to be the same to the last bit after every piece. The programs in them use
@@ -19,7 +19,7 @@ The interpreter gives these up for their length. Machine code and WebAssembly ru
 
 No cartridge of anybody is in the checkout. The program takes them by path:
 
-    puckc link tests/decktrials src/deck --platform linux --out-file out/decktrials
+    puckc link tests/decktrials src/std/emulators/humblegamingdeck --platform linux --out-file out/decktrials
     out/decktrials coin 0 AccuracyCoin.nes
 
 | Command | What it does | With |

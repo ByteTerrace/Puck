@@ -1,15 +1,15 @@
 # Humble Gaming Deck
 
 A machine that plays the cartridges of the Nintendo Entertainment System, cycle by cycle, with the picture dot by dot. It
-is a part of the engine that any world can take, and a [world](deck.puck) that plays a file which you give it. No game is
-here.
+is a part of the engine that any world can take, and a [world](humblegamingdeck.puck) that plays a file which you give
+it. No game is here.
 
 ## Playing
 
-    puckc run src/deck --data cartridge=game.nes
-    puckc page src/deck --serve
+    puckc run src/std/emulators/humblegamingdeck --data cartridge=game.nes
+    puckc page src/std/emulators/humblegamingdeck --serve
 
-The second command gives a page at `http://127.0.0.1:8080/?play=deck` that asks for the file.
+The second command gives a page at `http://127.0.0.1:8080/?play=humblegamingdeck` that asks for the file.
 
 | The old pad | Keys | A gamepad |
 |---|---|---|
@@ -72,7 +72,7 @@ real one goes there first. `DeckRunners.run` ends at the same state, bit for bit
 - A program that only waits, in a loop or for a flag of the picture, is not run round by round.
 - Whatever does not fit goes cycle by cycle, by the code of the plain way.
 
-No shortcut knows a game, and none is right only most of the time. [The trials](../../tests/decktrials/README.md) hold the
+No shortcut knows a game, and none is right only most of the time. [The trials](../../../../tests/decktrials/README.md) hold the
 two against each other, with cartridges that they make by chance and with real ones.
 
 ## How right it is
