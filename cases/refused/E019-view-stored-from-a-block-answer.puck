@@ -1,0 +1,14 @@
+// The call stores its block's answer. It stays a view of the original allocation.
+module ViewStoredFromABlockAnswer
+import Arenas
+
+struct Slot { text: [u8] }
+fn keep(to: &Slot, give: fn() -> [u8]) { to.text = give() }
+
+fn read(a: &Arenas.Arena) -> u8 {
+  let slot = stack(Slot)
+  let text = alloc([u8; 4], &a.source) else { return 0 }
+  keep(to = &slot, give = () { text })
+  a.reset(0)
+  return slot.text[0] else 0  // says E019
+}

@@ -16,7 +16,7 @@ import People
 import Supplies
 import Types
 
-enum Kind { parameter contents frame block payload outside mark }
+enum Kind { parameter contents frame block payload outside mark callback }
 struct Origin { is: Kind v: u32 previous: bool = false member: u32? = none deep: bool = false }
 struct Field { number: u32 holds: Lists.List(Origin) }
 struct Place {
@@ -32,7 +32,9 @@ struct Place {
 // Both sides of an effect are relative to the arguments. An allocation at the
 // callee is a different site at every call, even for a recursive result.
 export enum Does { returns reads puts fills ends frees grows borrows after runs }
-export struct Role { parameter: u32 inside: bool = false taken: bool = false member: u32? = none deep: bool = false }
+export struct Role {
+  parameter: u32 inside: bool = false taken: bool = false member: u32? = none deep: bool = false callback: bool = false
+}
 export struct Effect { does: Does from: Role to: Role = Role(parameter = 0) }
 export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
 export struct Answer {
@@ -100,6 +102,7 @@ positional fn effect(g: &Graph, one: Effect) {
 }
 
 positional fn role(g: &Graph, name: Origin) -> Role? {
+  if name.is == .callback { return Role(parameter = name.v, callback = true) }
   if name.is != .parameter and name.is != .contents { return none }
   return Role(
     parameter = g.body.value(name.v).of,
@@ -148,6 +151,7 @@ positional fn field_of(g: &Graph, p: &Place, number: u32) -> u32 {
 // A read of the whole record sees every store. A read of a member sees
 // just its stores and any writes whose destination was not distinguished.
 positional fn contents(g: &Graph, name: Origin) -> [Origin] {
+  if name.is == .callback { return [] }
   let p = &g.places[name.v] else { return [] }
   if name.is == .contents {
     var nested = name
@@ -220,6 +224,10 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
 }
 
 positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
+  if to.is == .callback {
+    fail(&g, at, "refuse", "pass writable callback storage as a separate argument", none)
+    return
+  }
   let p = &g.places[to.v] else { return }
   if to.is == .contents {
     add(&g, &p.below, name)
@@ -386,13 +394,47 @@ positional fn actual(g: &Graph, at: u32, one: Role, releasing: bool) -> [Origin]
   return g.arguments.used()
 }
 
-positional fn apply(g: &Graph, at: u32, answer: Answer) {
+// A block parameter has a parameter number but no ordinary operand.
+// Match its answers to the region of this call, including a forwarded block.
+positional fn answers(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, param: u32) -> [Origin] {
+  let step = g.body.step(at)
+  let f = m.functions.get(step.number) else { return [] }
+  let params = f.params.view(m.params.used()) else { return [] }
+  var k = step.extra
+  for n in 0..length(params) {
+    if t.row(params[n].type).is.form != .behaviour { continue }
+    if n != param { wrap(k += 1) continue }
+    let work = g.body.handed[k] else { break }
+    g.arguments.count = 0
+    match work.is {
+      nothing { return [] }
+      param { g.room.push(&g.arguments, Origin(is = .callback, v = work.number)) }
+      block {
+        let region = g.body.regions[work.number] else { break }
+        for i in region.first..region.end {
+          let out = g.body.step(i)
+          if out.op == .answer and out.to == at {
+            g.room.push_all(&g.arguments, names(&g, g.body.read(out, 0)))
+          }
+        }
+      }
+      function { break }
+    }
+    return g.arguments.used()
+  }
+  fail(&g, at, "refuse", "supply a block showing where the returned view comes from", none)
+  return []
+}
+
+positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, answer: Answer) {
   let step = g.body.step(at)
   let all = stack(answer.effects)
   for one in all.used() {
     let dest = g.body.read(step, one.to.parameter)
     let targets = names(&g, dest)
-    for origin in actual(&g, at, one.from, one.does == .grows or one.does == .frees) {
+    let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
+        else actual(&g, at, one.from, one.does == .grows or one.does == .frees)
+    for origin in inputs {
       let site = sat(u32(length(g.body.values)) + at)
       let name = if one.from.taken then take(&g, site, origin) else origin
       match one.does {
@@ -628,7 +670,7 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       if let run = Meanings.of(t.run(f.home), t.run(f.name)) {
         library(&t, &m, &g, at, run)
       } else if let called = answer(&m, book, own, step.number) {
-        apply(&g, at, called)
+        apply(&t, &m, &g, at, called)
       } else if not permitted(step)
           and (any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false)) {
         fail(&g, at, "refuse", "provide a checked body for this memory call", none)
@@ -636,7 +678,7 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       for i in 0..Callorder.handed_by(&t, &m, step) {
         let handed = g.body.handed[sat(step.extra + i)] else { continue }
         if handed.is == .function {
-          if let callback = answer(&m, book, own, handed.number) { apply(&g, at, callback) }
+          if let callback = answer(&m, book, own, handed.number) { apply(&t, &m, &g, at, callback) }
         } else if handed.is == .block {
           let region = g.body.regions[handed.number] else { continue }
           for n in 0..region.params.count {
@@ -663,6 +705,7 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
     call_block, call_host, call_at {
       if step.op == .call_block {
         effect(&g, Effect(does = .runs, from = Role(parameter = step.number)))
+        give(&g, result, Origin(is = .callback, v = step.number))
       } else if any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false) {
         fail(&g, at, "refuse", "give the indirect call a checked memory contract", none)
       }
