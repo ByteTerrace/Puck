@@ -32,10 +32,10 @@ const title_at: u32 = 0x134
 const color_at: u32 = 0x143
 const newer_maker_at: u32 = 0x144
 const first_party: u16 = 0x3031         // "01"
-const board_at: u32 = 0x147
-const memory_at: u32 = 0x149
+export const board_at: u32 = 0x147
+export const memory_at: u32 = 0x149
 const maker_at: u32 = 0x14B
-const sum_at: u32 = 0x14D
+export const sum_at: u32 = 0x14D
 
 /// The most memory that any board has, and the bytes behind it in a save that hold a clock.
 export const ram_most: u32 = 1 << 17

@@ -22,6 +22,30 @@ export enum Model: u8 {
 
 export const models: u32 = 14
 
+/// What each is called, by the letters on its board and the revision of its chip.
+export const names: [[u8]] = [
+  "dmg-0",
+  "dmg-b",
+  "dmg-c",
+  "mgb",
+  "sgb",
+  "sgb-2",
+  "cgb-0",
+  "cgb-a",
+  "cgb-b",
+  "cgb-c",
+  "cgb-d",
+  "cgb-e",
+  "agb",
+  "ags",
+]
+
+/// Returns the machine with that name, or `none`.
+export positional fn named(name: [u8]) -> Model? {
+  for i in 0..models { if names[i] == name { return Model(u8(i)) } }
+  return none
+}
+
 /// Whether [m] shows colours, runs at double speed and has the larger memories.
 export positional fn has_color(m: Model) -> bool { return rank(m) >= rank(Model.cgb_0) }
 
@@ -76,4 +100,8 @@ export positional fn has_first_program(m: Model) -> bool { return m == .dmg_0 }
 /// Whether the eye for infrared light sees the lamp beside it.
 export positional fn sees_own_light(m: Model) -> bool {
   return rank(m) >= rank(Model.cgb_0) and rank(m) <= rank(Model.cgb_e)
+}
+
+example {
+  named("sgb-2") == .sgb_2 and named("ags") == .ags and named("") == none
 }

@@ -6,15 +6,15 @@ import BrickCartridges
 import BrickModels
 import BrickProcessors
 
-// The older machines always take the same time.
-const counter_dmg_0: u16 = 0x1830
-const counter_dmg: u16 = 0xABCC
-// Under a television a bit that is 1 takes one cycle less than a 0.
-const counter_super: u16 = 0xDC88
+/// The older machines always take the same time.
+export const counter_dmg_0: u16 = 0x1830
+export const counter_dmg: u16 = 0xABCC
+/// Under a television a bit that is 1 takes one cycle less than a 0.
+export const counter_super: u16 = 0xDC88
 const ticks_a_bit: u16 = 4
-// The first machine with colours takes longer than the others, and that of 2001 by the instruction that adds to B.
-const later_cgb_0: u16 = 0x20C
-const later_agb: u16 = 4
+/// The first machine with colours takes longer than the others, and that of 2001 by the instruction that adds to B.
+export const later_cgb_0: u16 = 0x20C
+export const later_agb: u16 = 4
 
 /// The ticks for a cartridge by who made it, for those without colours first: three rows for the older number of its
 /// maker being 1, 0x33 or another one, and in each four columns for the two letters of the newer one. What is no more
@@ -90,8 +90,8 @@ export positional fn counter(model: BrickModels.Model, c: BrickCartridges.Cartri
   return if BrickModels.adds_to_b(model) then wrap(ticks + later_agb) else ticks
 }
 
-// Titles for which the program puts the picture of the makers into the map once more, by their sums.
-const shows_mark: [u8; 2] = [0x43, 0x58]
+/// Titles for which the program puts the picture of the makers into the map once more, by their sums.
+export const shows_mark: [u8; 2] = [0x43, 0x58]
 
 /// Sets the registers of the processor as the cartridge begins.
 export positional fn set_registers(

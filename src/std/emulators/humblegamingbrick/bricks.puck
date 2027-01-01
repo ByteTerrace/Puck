@@ -69,7 +69,10 @@ positional fn chips_of(brick: &Brick, files: Files) -> BrickBoards.Chips {
   )
 }
 
-positional fn step(brick: &Brick, chips: BrickBoards.Chips) {
+/// Goes one instruction on, or a cycle while the processor stands still.
+export positional fn step(brick: &Brick, files: Files) { go_on(&brick, chips_of(&brick, files)) }
+
+positional fn go_on(brick: &Brick, chips: BrickBoards.Chips) {
   let before = brick.machine.picture.count
   BrickSteps.step(&brick.machine, chips, &brick.out)
   // A picture is whole as the lines below it begin, and no instruction is as long as these.
@@ -82,7 +85,7 @@ export positional fn run(brick: &Brick, files: Files, dots: u32) {
   if not brick.is_on { return }
   let chips = chips_of(&brick, files)
   wrap(brick.until += 2 * u64(dots))
-  while brick.machine.now < brick.until bound greatest(u32) { step(&brick, chips) }
+  while brick.machine.now < brick.until bound greatest(u32) { go_on(&brick, chips) }
 }
 
 /// Goes on until the next picture is whole, or as long as one takes if the screen is off. There are 59.7275 in a
@@ -92,7 +95,7 @@ export positional fn run_picture(brick: &Brick, files: Files) {
   let chips = chips_of(&brick, files)
   let before = brick.machine.picture.count
   let end = wrap(brick.machine.now + 2 * BrickPictures.picture_dots)
-  while brick.machine.picture.count == before and brick.machine.now < end bound greatest(u32) { step(&brick, chips) }
+  while brick.machine.picture.count == before and brick.machine.now < end bound greatest(u32) { go_on(&brick, chips) }
   brick.until = brick.machine.now
 }
 
@@ -205,7 +208,7 @@ positional fn step_beside(brick: &Brick, chips: BrickBoards.Chips, other: &Brick
   far.is_stopped = other.speed.is_stopped
   far.port = other.port
   brick.machine.light.far = by & .light != .none and other.shines()
-  step(&brick, chips)
+  go_on(&brick, chips)
   if not far.is_there { return }
   other.port = far.port
   if far.asks { other.interrupts.asked = other.interrupts.asked | 8 }
