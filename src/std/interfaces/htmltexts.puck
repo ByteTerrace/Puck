@@ -123,7 +123,7 @@ positional fn indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth bound Par
 export positional fn has_parts(kind: Parts.Kind) -> bool {
   return match kind {
     page, header, nav, main, footer, section, article, aside, group, form, list, steps, item, details, label, passage,
-        pick, dialog, log, slot {
+        pick, dialog, log, slot, offers, offer {
       true
     }
     else { false }
@@ -151,7 +151,7 @@ export positional fn element_of(part: Parts.Part) -> [u8] {
     section { "section" }
     article { "article" }
     aside { "aside" }
-    group, log, place { "div" }
+    group, log, place, offers, offer { "div" }
     dialog { "dialog" }
     slot { "slot" }
     pick { "select" }
@@ -231,6 +231,8 @@ export fn write_tag(
   let called = ui.text_of(part.name)
   match part.kind {
     group { if part.label.bytes != 0 { to.write(" role=\"group\"") } }
+    offers { to.write(" role=\"listbox\"") }
+    offer { attribute(&to, "role", "option") attribute(&to, "aria-selected", if part.is_chosen then "true" else "false") }
     status { to.write(" role=\"status\"") }
     // Make the log focusable, because not every browser lets the keyboard scroll an element without focusable content.
     log { to.write(" role=\"log\" tabindex=\"0\"") }
@@ -299,8 +301,51 @@ export fn write_tag(
   if part.is_first { to.write(" autofocus") }
   if part.is_required { to.write(" required") }
   if part.is_disabled { to.write(" disabled") }
+  if part.is_decoration { to.write(" aria-hidden=\"true\"") }
+  write_cells(&to, &part)
+  write_told(&to, &ui, at)
   to.write(">")
 }
+
+// Writes what the script of a live page reads of a part: where it is on the grid of characters, a number that changes when
+// it has to show, and what it tells. Attributes of HTML have no place for these, and a part without them has none.
+positional fn write_cells(w: &Texts.Writer, part: &Parts.Part) {
+  if part.placed != .no {
+    w.write(" data-at=\"")
+    w.write(match part.placed { no { "" } large { "large" } at { "at" } above { "above" } })
+    for n in stack([i64(part.cells.column), i64(part.cells.line), i64(part.cells.columns), i64(part.cells.lines)]) {
+      w.write(" ")
+      w.write_number(n)
+    }
+    w.write("\"")
+  }
+  if part.shows != 0 { number(&w, "data-shows", part.shows) }
+  if part.focuses != 0 { number(&w, "data-focuses", part.focuses) }
+  if part.leaves_focus { w.write(" data-leaves-focus") }
+}
+positional fn write_told(
+  w: &Texts.Writer,
+  ui: &Parts.Ui(C, E, N, B),
+  at: u32 in 0..N,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  var is_first = true
+  for what in tellings {
+    if not ui.tells(at, what.telling) { continue }
+    w.write(if is_first then " data-tells=\"" else " ")
+    w.write(what.name)
+    is_first = false
+  }
+  if not is_first { w.write("\"") }
+}
+// A key is no work for the script, which asks the program for each.
+struct Told { telling: Parts.Telling name: [u8] }
+const tellings: [Told] = [
+  Told(telling = .select, name = "select"),
+  Told(telling = .scroll, name = "scroll"),
+  Told(telling = .point, name = "point"),
+  Told(telling = .follow, name = "follow"),
+  Told(telling = .compose, name = "compose"),
+]
 
 positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {
   let element = element_of(part)

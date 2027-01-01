@@ -308,6 +308,13 @@ positional fn paint(w: &Texts.Writer, of: Styles.Paint, is_part: bool) {
   match of {
     clear { w.write("transparent") }
     rgb(n) { hex(&w, n) }
+    pair(shade) {
+      w.write("light-dark(")
+      hex(&w, shade.light)
+      w.write(", ")
+      hex(&w, shade.dark)
+      w.write(")")
+    }
     else {
       w.write(if is_part then "var(--_" else "var(--")
       w.write(Styles.name_of(paint = of))
@@ -409,6 +416,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     shown { }
     cut { says_text(&w, 1, "overflow", "hidden") }
     scrolled { says_text(&w, 1, "overflow", "hidden auto") }
+    panned { says_text(&w, 1, "overflow", "auto") }
   }
   if s.border_width != 0 {
     says(
@@ -421,7 +429,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if s.round != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.round) }) }
   if s.background != .clear { says(&w, 1, "background-color", () { paint(&w, s.background, is_part) }) }
   if s.shadow != .none { says_text(&w, 1, "box-shadow", shadow_name(s.shadow)) }
-  if let color = s.color { says(&w, 1, "color", () { paint(&w, color, is_part) }) }
+  if let color = if s.is_overlaid then none else s.color { says(&w, 1, "color", () { paint(&w, color, is_part) }) }
   if let face = s.face { says_text(&w, 1, "font-family", font_of(sheet.theme, face)) }
   if let size = s.size { says(&w, 1, "font-size", () { length_of(&w, size) }) }
   if let weight = s.weight { says(&w, 1, "font-weight", () { w.write_number(u16(weight)) }) }
@@ -434,7 +442,28 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     says_text(&w, 1, "white-space", match blanks { joined { "normal" } kept { "pre-wrap" } whole { "pre" } })
   }
   if let is_so = s.underlined { says_text(&w, 1, "text-decoration", if is_so then "underline" else "none") }
-  if s.flow == .layers { w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n") }
+  if let c = s.wave {
+    says(&w, 1, "text-decoration", () { w.write("underline wavy ") paint(&w, c, is_part) w.write(" 1px") })
+    says_text(&w, 1, "text-decoration-skip-ink", "none")
+  }
+  if s.sticks {
+    says_text(&w, 1, "position", "sticky")
+    says_text(&w, 1, "left", "0")
+  }
+  if s.is_overlaid {
+    // The box scrolls around it, so that the text and the picture under it move as one.
+    says_text(&w, 1, "position", "relative")
+    says_text(&w, 1, "overflow", "hidden")
+    w.write("  color: transparent;\n  caret-color: ")
+    paint(&w, s.color else .text, is_part)
+    w.write(";\n\n  &::selection {\n    background: color-mix(in srgb, ")
+    paint(&w, .accent, is_part)
+    w.write(" 30%, transparent);\n    color: transparent;\n  }\n")
+  }
+  if s.flow == .layers {
+    says_text(&w, 1, "position", "relative")
+    w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n")
+  }
   if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
     w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
     w.write_number(u16(s.motion))

@@ -18,6 +18,9 @@
 ///     7 number number   move the first child before the second
 ///     8 html            replace the whole interface with this, or with nothing if it is empty
 ///     9 number          report this error ([Wrong]) and change nothing
+///     10 number number  select the text between these places, with the caret at the second
+///
+/// A place in the text of a field is a number of units of UTF-16, as a browser counts them.
 ///
 /// In a [Parts.passage] or a [Parts.label], the text between elements counts as children too. Everywhere else only
 /// elements count, because the white space between them just makes the file readable.
@@ -25,9 +28,10 @@ module Patches
 import HtmlTexts
 import Parts
 import Texts
+import Utf16
 
 /// The first byte of each step.
-export enum Step: u8 { into = 1 out = 2 text = 3 dress = 4 insert = 5 remove = 6 move = 7 replace = 8 complain = 9 }
+export enum Step: u8 { into = 1 out = 2 text = 3 dress = 4 insert = 5 remove = 6 move = 7 replace = 8 complain = 9 select = 10 }
 
 /// An error of a running interface, reported to its author.
 export enum Wrong: u8 {
@@ -276,11 +280,25 @@ fn change(
     finish(&to, at)
   }
   let said = after.text_of(HtmlTexts.shown(after.parts[b]))
-  if said != before.text_of(HtmlTexts.shown(before.parts[a])) {
+  let is_other = said != before.text_of(HtmlTexts.shown(before.parts[a]))
+  if is_other {
     go(&to, &way)
     step(&to, .text)
     text(&to, said)
   }
+  // Another text takes the selection away, so it is set again.
+  let q = &after.parts[b]
+  if q.selects and (is_other or not before.parts[a].selects or before.parts[a].selection != q.selection) {
+    let all = after.text_of(q.text)
+    go(&to, &way)
+    step(&to, .select)
+    number(&to, units(all, q.selection.anchor))
+    number(&to, units(all, q.selection.caret))
+  }
+}
+
+positional fn units(text: [u8], at: u32) -> u32 {
+  return u32(min(Utf16.units_of(text[0..min(at, length(text))]), Parts.most_bytes))
 }
 
 // Returns whether both parts have the same tag. The tag contains the value of a field, choice or range, but no other
@@ -311,6 +329,13 @@ positional fn is_dressed_as(
       and p.least == q.least
       and p.most == q.most
       and p.step == q.step
+      and p.placed == q.placed
+      and p.cells == q.cells
+      and p.shows == q.shows
+      and p.focuses == q.focuses
+      and p.leaves_focus == q.leaves_focus
+      and p.is_decoration == q.is_decoration
+      and p.telling == q.telling
 }
 
 positional fn tagged(part: Parts.Part) -> Parts.Span {

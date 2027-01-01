@@ -8,6 +8,7 @@ import Requests
 import Parts
 import Patches
 import Texts
+import Utf16
 
 /// A user action or another event, as reported by the page.
 export enum Act: u32 {
@@ -18,12 +19,19 @@ export enum Act: u32 {
   send = 4
   given = 5                    /// The surrounding page set attributes, which the caller already copied into the model.
   begin = 6                    /// Like [given], for an empty container, which receives the whole tree.
-  key = 7                      /// A [Parts.Key], whose number is in [Told.many].
+  /// A [Parts.Chord] in [Told.many]: the number of its [Parts.Key], 256 times its character and 65536 times the keys held.
+  key = 7
   close = 8                    /// The user wants to close a [Parts.dialog].
   /// The answer to a request of [Requests]. [Told.way] contains its number, and 1 if it succeeded.
   answer = 9
   hear = 10                    /// A message from the page to the program by name, which the caller has already handled.
   draw = 11                    /// A drawn target needs a picture. [Told.way] is the path to the part with the focus.
+  // What a part tells besides its event ([Parts.Telling]), with the value of each.
+  select = 12                  /// The user selected text or moved the caret, which [Told.anchor] and [Told.caret] say.
+  scroll = 13
+  point = 14
+  follow = 15
+  compose = 16
 }
 
 /// The input from the page, at the start of the program's state. [Told.value] is the text of a field, the value of what
@@ -35,6 +43,9 @@ export struct Told {
   many: u32 = 0
   /// The largest size of [value] in bytes. The program sets it on its first call.
   most: u32 = 0
+  /// For [Act.select] and [Act.write]: what is selected in a field, in units of UTF-16, as a browser counts them.
+  anchor: u32 = 0
+  caret: u32 = 0
   value: [u8; B]
 } where B in 1..=Parts.most_bytes
 
@@ -105,13 +116,35 @@ export fn step(
     key {
       let way = stack([u32; Parts.deepest + 1])
       let there = Patches.way_to(&page.trees[is], told.way[0..told.depth], &way) else { return Answer() }
-      let key = key_of(told.many)
-      let event = Parts.key_event_of(ui = &page.trees[is], way = way[0..there + 1], key = key) else {
+      let chord = chord_of(told.many)
+      let event = Parts.told_event_of(
+        ui = &page.trees[is],
+        way = way[0..there + 1],
+        what = .key,
+        chord = chord,
+      ) else {
         let at: u32 in 0..N = clamp(way[there])
-        if key == .tab and page.trees[is].parts[at].indents { return Answer(.indent) }
+        if chord == Parts.Chord(key = .tab) and page.trees[is].parts[at].indents { return Answer(.indent) }
         return Answer()
       }
       update(event = event, value = "")
+    }
+    select, scroll, point, follow, compose {
+      let way = stack([u32; Parts.deepest + 1])
+      let there = Patches.way_to(&page.trees[is], told.way[0..told.depth], &way) else { return Answer() }
+      let what: Parts.Telling = match told.act {
+        select { .select }
+        scroll { .scroll }
+        point { .point }
+        follow { .follow }
+        else { .compose }
+      }
+      // Only the part itself is meant: its cells say nothing of a box around it.
+      let at: u32 in 0..N = clamp(way[there])
+      let event = told_by(&page.trees[is], at, what) else { return Answer() }
+      if what == .select { select_by_hand(&page.trees[is], at, &told, event, update) } else {
+        update(event = event, value = value)
+      }
     }
     else {
       let there = part_for(&page.trees[is], &told) else { return Answer() }
@@ -120,6 +153,12 @@ export fn step(
       // The page already shows this change. If the model rejects it, the next steps undo it.
       page.trees[is].set_by_hand(at, value, value == "on")
       update(event = event, value = value)
+      // Typing moves the caret, and the program hears of both before it shows anything.
+      if told.act == .write {
+        if let moved = told_by(&page.trees[is], at, .select) {
+          select_by_hand(&page.trees[is], at, &told, moved, update)
+        }
+      }
     }
   }
   return Answer(.steps, changes(page = &page, view = view, name = name))
@@ -153,7 +192,49 @@ positional fn all_of(w: &Texts.Writer) -> [u8] {
   return w.written() else ""
 }
 
-positional fn key_of(n: u32) -> Parts.Key { return Parts.keys_by_number[n] else .none }
+// Returns the event that the part [at] triggers when it tells [what].
+positional fn told_by(
+  ui: &Parts.Ui(C, E, N, B),
+  at: u32,
+  what: Parts.Telling,
+) -> E? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  return Parts.told_event_of(ui = &ui, way = [at], what = what, chord = Parts.Chord())
+}
+
+// Notes what the page says is selected in the part [at], and tells the program in bytes of the text.
+positional fn select_by_hand(
+  ui: &Parts.Ui(C, E, N, B),
+  at: u32 in 0..N,
+  told: &Told(B),
+  event: E,
+  update: fn(event: E, value: [u8]),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let text = ui.text_of(ui.parts[at].text)
+  let now = Parts.Selection(
+    anchor = sat(u32(Utf16.byte_of(text, told.anchor))),
+    caret = sat(u32(Utf16.byte_of(text, told.caret))),
+  )
+  ui.parts[at].selection = now
+  let w = stack(Texts.Writer(to = stack([u8; 32])))
+  w.write_number(now.anchor)
+  w.write(" ")
+  w.write_number(now.caret)
+  update(event = event, value = w.shortened())
+}
+
+positional fn chord_of(many: u32) -> Parts.Chord {
+  return Parts.Chord(
+    key = Parts.keys_by_number[many & 0xFF] else .none,
+    character = wrap(u8((many >> 8) & 0xFF)),
+    held = Parts.Held(wrap(u8((many >> 16) & 0xF))),
+  )
+}
+
+example {
+  chord_of(2) == Parts.Chord(key = .escape)
+  chord_of('z' * 256 + 3 * 65536) == Parts.Chord(character = 'z', held = .command | .shift)
+  chord_of(255) == Parts.Chord()
+}
 
 /// Returns the piece number [nth] of the values in a message from the page, or `none` after the last one. Each piece
 /// starts with its length in bytes as a little-endian 32-bit integer.

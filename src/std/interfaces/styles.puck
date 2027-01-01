@@ -78,7 +78,7 @@ export enum Flow: u8 {
   row = 1
   column = 2
   grid = 3
-  /// All in the same place, later ones on top.
+  /// All in the same place, later ones on top. Parts with a place of their own ([Parts.place_on]) count from its corner.
   layers = 4
   /// Not displayed, and not read by screen readers either.
   gone = 5
@@ -88,8 +88,10 @@ export enum Flow: u8 {
 export enum Spread: u8 { start = 0 center = 1 end = 2 between = 3 around = 4 evenly = 5 }
 /// The alignment of children across a row or column, or in a grid cell.
 export enum Align: u8 { stretch = 0 start = 1 center = 2 end = 3 }
-/// The treatment of content larger than its box: visible, clipped, or scrolled vertically.
-export enum Overflow: u8 { shown = 0 cut = 1 scrolled = 2 }
+/// The treatment of content larger than its box: visible, clipped, scrolled vertically, or scrolled in both directions.
+export enum Overflow: u8 { shown = 0 cut = 1 scrolled = 2 panned = 3 }
+/// Returns whether the user can scroll a box.
+export positional fn scrolls(how: Overflow) -> bool { return how == .scrolled or how == .panned }
 export enum Lean: u8 { start = 0 center = 1 end = 2 }
 export enum Weight: u16 { regular = 400 medium = 500 semibold = 600 bold = 700 }
 /// The treatment of spaces and line breaks in a text.
@@ -120,6 +122,8 @@ export enum Paint {
   good
   /// A fixed color, the same by day and by night, as `0xRRGGBB`.
   rgb(u32 in 0..1 << 24)
+  /// A fixed color by day and another one by night.
+  pair(Shade)
 }
 /// The number of paints that a [Theme] defines, from [Paint.page] to [Paint.good].
 export const named: u32 = 13
@@ -241,6 +245,13 @@ export struct Style {
   round: Length = .px(0)                  /// The corner radius.
   shadow: Shadow = .none
   underlined: bool? = none
+  /// The color of a wavy line under its text, as under a mistake.
+  wave: Paint? = none
+  /// For an area over a picture of its own text in the same font, such as a text in colors: its text is invisible, and
+  /// only the caret and the selection show.
+  is_overlaid: bool = false
+  /// Whether it stays at the left edge when its box is scrolled sideways.
+  sticks: bool = false
   // What changes in each state. Later states override earlier ones.
   hover: Look? = none
   pressed: Look? = none
@@ -274,6 +285,7 @@ export fn shade_of(theme: Theme, paint: Paint) -> Shade? {
     on_danger { theme.on_danger }
     good { theme.good }
     rgb(n) { Shade(n, n) }
+    pair(shade) { shade }
   }
 }
 
@@ -290,7 +302,7 @@ const paints: [Paint; named] = [
 export fn paint_of(number: u32) -> Paint? {
   return paints[number] else none
 }
-/// Returns the name of a paint, which is also that of its custom property, or "" for [Paint.clear] and [Paint.rgb].
+/// Returns the name of a paint, which is also that of its custom property, or "" for one that has none.
 export fn name_of(paint: Paint) -> [u8] {
   return match paint {
     page { "page" }

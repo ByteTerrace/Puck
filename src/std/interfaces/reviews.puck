@@ -185,7 +185,7 @@ export fn check(
         let has_slot = any(for k in i + 1..min(part.end, N) { ui.parts[k].kind == .slot })
         if many > 1 or (many == 0 and not has_slot) { tell(fault = .not_one_field, part = i) }
       }
-      progress, dialog, log {
+      progress, dialog, log, offers {
         if label == "" { tell(fault = .no_name, part = i) }
         if part.kind == .progress and (part.size.y == 0 or part.size.x > part.size.y) {
           tell(fault = .not_a_share, part = i)
@@ -284,7 +284,7 @@ export fn check(
       around[depth] = worn
     }
   }
-  if ui.key_count > 0 and not is_live { tell(fault = .nobody_hears, part = ui.keys[0].part) }
+  if ui.heard_count > 0 and not is_live { tell(fault = .nobody_hears, part = ui.heard[0].part) }
   if is_part { return }
   if firsts > 1 or (firsts == 0 and level > 0) { tell(fault = .no_first_heading, part = 0) }
   if mains != 1 { tell(fault = .no_main, part = 0) }
