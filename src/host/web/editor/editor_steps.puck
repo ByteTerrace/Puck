@@ -100,6 +100,8 @@ const class_names: [[u8]; Editor.Class] = [
   found_now = "found-now",
   small_offers = "small-offers",
   small_card = "small-card",
+  picked = "picked",
+  caret = "caret",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }

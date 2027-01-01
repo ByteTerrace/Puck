@@ -647,3 +647,14 @@ hr {
   color: var(--_text);
   font-size: 0.8125rem;
 }
+
+.picked {
+  border-radius: 2px;
+  background-color: light-dark(#bfd7f2, #35507a);
+  color: transparent;
+}
+
+.caret {
+  width: 2px;
+  background-color: var(--_text);
+}

@@ -307,6 +307,7 @@ export fn write_tag(
   if part.is_decoration { to.write(" aria-hidden=\"true\"") }
   write_cells(&to, &part)
   write_told(&to, &ui, at)
+  if part.copied.bytes != 0 { attribute(&to, "data-copies", ui.text_of(part.copied)) }
   to.write(">")
 }
 
@@ -347,7 +348,8 @@ const tellings: [Told] = [
   Told(telling = .scroll, name = "scroll"),
   Told(telling = .point, name = "point"),
   Told(telling = .follow, name = "follow"),
-  Told(telling = .compose, name = "compose")
+  Told(telling = .compose, name = "compose"),
+  Told(telling = .add, name = "add")
 ]
 
 positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {

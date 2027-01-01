@@ -1,0 +1,206 @@
+/// Puts more carets into the text, and moves all of them by keys. While there is one, the browser moves it.
+module EditorMoves
+import EditorCarets
+import EditorDesks
+import EditorFolds
+import EditorKeys
+import EditorPictures
+import EditorTexts
+import Parts
+import Texts
+
+/// Where a key takes a caret.
+export enum Move: u8 { left = 0 right = 1 up = 2 down = 3 word_left = 4 word_right = 5 home = 6 end = 7 }
+
+positional fn text_of(desk: &EditorDesks.Desk) -> &[EditorDesks.Document] {
+  return if desk.now < EditorDesks.most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
+}
+
+/// Moves each caret. With [selects] the other end of what it selected stays.
+export positional fn move(desk: &EditorDesks.Desk, how: Move, selects: bool) {
+  let one = &text_of(&desk)[0] else { return }
+  let text = &one.text
+  EditorCarets.each(&desk, false, () {
+    let was = text.selection
+    let span = text.selected()
+    let closes = not selects and span.bytes > 0
+    let caret = was.caret
+    let to = match how {
+      // A selection ends at the side where the key goes.
+      left { if closes then span.from else text.whole_before(sat(caret - 1)) }
+      right { if closes then sat(span.from + span.bytes) else text.whole_after(caret) }
+      word_left { EditorKeys.word_back(text, caret) }
+      word_right { EditorKeys.word_past(text, caret) }
+      up { beside(one.folds, text, caret, true) }
+      down { beside(one.folds, text, caret, false) }
+      home { EditorKeys.home_of(text, caret) }
+      end { end_of(text, caret) }
+    }
+    text.select(if selects then was.anchor else to, to)
+  })
+}
+
+positional fn end_of(text: EditorTexts.Text, at: u32) -> u32 {
+  let own = text.line(text.line_at(at))
+  return sat(own.from + own.bytes)
+}
+
+// Returns the place in the same column of the visible line above or below, or the end of the text that way.
+positional fn beside(folds: EditorFolds.Folds, text: EditorTexts.Text, at: u32, is_up: bool) -> u32 {
+  let line = text.line_at(at)
+  let row = folds.row_of(line)
+  if is_up and row == 0 { return 0 }
+  if not is_up and row + 1 >= folds.rows(text.line_count()) { return text.count }
+  let column = EditorPictures.columns_of(text.shown()[text.line(line).from..at] else "")
+  let own = text.line(folds.line_of(if is_up then sat(row - 1) else sat(row + 1)))
+  return sat(u32(own.from + EditorPictures.byte_at(text.bytes_of(own), column)))
+}
+
+/// Puts one more caret into the line above all of them, or below, in the column of the nearest. Returns `false` if
+/// there is no such line.
+export positional fn add_beside(desk: &EditorDesks.Desk, is_up: bool) -> bool {
+  let one = &text_of(&desk)[0] else { return false }
+  var far = one.text.selection.caret
+  for k in 0..desk.other_count {
+    let it = desk.others[k].caret
+    far = if is_up then min(far, it) else max(far, it)
+  }
+  let line = one.text.line_at(far)
+  let to = beside(one.folds, one.text, far, is_up)
+  if one.text.line_at(to) == line { return false }
+  return EditorCarets.add(&desk, Parts.Selection(anchor = to, caret = to))
+}
+
+/// Puts a caret at the end of each selected line.
+export positional fn add_ends(desk: &EditorDesks.Desk) {
+  let one = &text_of(&desk)[0] else { return }
+  let span = one.text.selected()
+  let first = one.text.line_at(span.from)
+  let last = one.text.line_at(sat(span.from + span.bytes))
+  let to = end_of(one.text, one.text.line(first).from)
+  one.text.select(to, to)
+  for line in first..last {
+    let at = end_of(one.text, one.text.line(line + 1).from)
+    if not EditorCarets.add(&desk, Parts.Selection(anchor = at, caret = at)) { return }
+  }
+}
+
+/// What came of looking for more places with the same text.
+export enum Added: u8 { selected = 0 added = 1 nothing = 2 }
+
+/// Selects the word at the caret, and when something is selected already, the next place with the same text as well. A
+/// word that was selected so counts only as a whole word.
+export positional fn add_next(desk: &EditorDesks.Desk) -> Added {
+  let one = &text_of(&desk)[0] else { return .nothing }
+  let text = &one.text
+  if text.selected().bytes == 0 {
+    EditorCarets.each(&desk, false, () {
+      let word = EditorKeys.word_at(text, text.selection.caret)
+      text.select(word.from, sat(word.from + word.bytes))
+    })
+    desk.adds_words = true
+    return if text.selected().bytes > 0 then .selected else .nothing
+  }
+  let span = text.selected()
+  let from = sat(span.from + span.bytes)
+  for is_front in stack([false, true]) {
+    var at = if is_front then 0u32 else from
+    while at < text.count bound EditorTexts.most_bytes {
+      let found = next_of(desk, text, span, at) else { break }
+      let it = Parts.Selection(anchor = found, caret = sat(found + span.bytes))
+      at = it.caret
+      if is_taken(desk, it) { continue }
+      let _ = one.folds.open_lines(text.line_at(it.anchor), text.line_at(it.caret))
+      return if EditorCarets.add(&desk, it) then .added else .nothing
+    }
+  }
+  return .nothing
+}
+
+/// Selects every place with the text that is selected, or with the word at the caret. Returns how many there are.
+export positional fn add_all(desk: &EditorDesks.Desk) -> u32 {
+  let one = &text_of(&desk)[0] else { return 0 }
+  if one.text.selected().bytes == 0 and add_next(&desk) != .selected { return 0 }
+  while add_next(&desk) == .added bound EditorDesks.most_others { }
+  return desk.other_count + 1
+}
+
+positional fn is_taken(desk: EditorDesks.Desk, it: Parts.Selection) -> bool {
+  return EditorCarets.meet(desk.documents[desk.now % EditorDesks.most_documents].text.selection, it)
+      or any(for k in 0..desk.other_count { EditorCarets.meet(desk.others[k], it) })
+}
+
+// Returns where the text of [span] stands from [at] on.
+positional fn next_of(desk: EditorDesks.Desk, text: EditorTexts.Text, span: Parts.Span, at: u32) -> u32? {
+  let what = text.bytes_of(span)
+  let found = (if desk.adds_words then Texts.find_word(text = text.shown(), word = what, from = at)
+      else found_from(text.shown(), what, at)) else { return none }
+  return sat(u32(found))
+}
+positional fn found_from(text: [u8], part: [u8], from: u32) -> u64? {
+  let found = Texts.find(text = text[from..] else "", part = part) else { return none }
+  return from + u64(found)
+}
+
+// ---- Examples
+
+positional fn begin(desk: &EditorDesks.Desk, text: [u8], at: u32) {
+  desk.show(desk.open("/a", text, false))
+  desk.documents[0].text.select(at, at)
+}
+// Returns the text with `|` at each caret, and `<` where something is selected up to it or from it on.
+positional fn shown(desk: &EditorDesks.Desk, to: &[u8; 128]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  let text = &desk.documents[0].text
+  let all = stack([Parts.Selection; EditorDesks.most_others + 1])
+  all[0] = text.selection
+  for k in 0..desk.other_count { all[(k + 1) % (EditorDesks.most_others + 1)] = desk.others[k] }
+  for at in 0..=min(text.count, 64) {
+    for one in all[0..desk.other_count + 1] {
+      if one.anchor == at and one.caret != at { w.write("<") }
+      if one.caret == at { w.write("|") }
+    }
+    w.write(text.shown()[at..at + 1] else "")
+  }
+  return w.shortened()
+}
+
+example {
+  let desk = stack(EditorDesks.Desk)
+  let to = stack([u8; 128])
+  begin(&desk, "abc\nd\nefgh", 2)
+  add_beside(&desk, false) and add_beside(&desk, false) and not add_beside(&desk, false)
+  shown(&desk, &to) == "ab|c\nd|\ne|fgh"
+  move(&desk, .end, false)
+  shown(&desk, &to) == "abc|\nd|\nefgh|"
+  move(&desk, .left, true)
+  shown(&desk, &to) == "ab|c<\n|d<\nefg|h<"
+  move(&desk, .right, false)
+  shown(&desk, &to) == "abc|\nd|\nefgh|"
+  move(&desk, .home, false)
+  shown(&desk, &to) == "|abc\n|d\n|efgh"
+  // Those that come together are one.
+  move(&desk, .up, false)
+  shown(&desk, &to) == "|abc\n|d\nefgh"
+  move(&desk, .word_right, false)
+  shown(&desk, &to) == "abc|\nd|\nefgh"
+  move(&desk, .down, false)
+  shown(&desk, &to) == "abc\nd|\ne|fgh"
+}
+
+example {
+  let desk = stack(EditorDesks.Desk)
+  let to = stack([u8; 128])
+  begin(&desk, "at cat at\nat", 8)
+  add_next(&desk) == .selected and shown(&desk, &to) == "at cat <at|\nat"
+  // Going on from there it comes to the front, and leaves out what is only a part of a word.
+  add_next(&desk) == .added and add_next(&desk) == .added and add_next(&desk) == .nothing
+  shown(&desk, &to) == "<at| cat <at|\n<at|"
+  EditorCarets.drop(&desk)
+  desk.adds_words = false
+  add_all(&desk) == 4
+  EditorCarets.drop(&desk)
+  desk.documents[0].text.select(0, 12)
+  add_ends(&desk)
+  shown(&desk, &to) == "at cat at|\nat|"
+}

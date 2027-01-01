@@ -4,12 +4,14 @@
 /// A phone has no Enter key that a page can hear before it writes, and an input method writes words at once. So the
 /// text field takes what the user types, and [typed] finds out what that was.
 module EditorKeys
+import EditorCarets
 import EditorDesks
 import EditorFolds
 import EditorTexts
 import EditorTints
 import Parts
 import Texts
+import Utf8
 import Views
 
 const indent: u32 = 2
@@ -45,9 +47,178 @@ export positional fn typed(desk: &EditorDesks.Desk, value: [u8], is_composing: b
   let from = one.folds.text_at(text, by.start, by.start == by.end)
   let past = max(one.folds.text_at(text, by.end, true), from)
   let with = value[by.start..by.now_end] else ""
+  if desk.other_count > 0 and not is_composing {
+    return type_at_all(
+      &desk,
+      n,
+      Stroke(
+        back = was.from - i64(from),
+        past = past - i64(end),
+        is_word = is_word(text.shown()[from..was.from] else "") or is_word(text.shown()[end..past] else ""),
+        with = with,
+      ),
+    )
+  }
+  text.begin()
+  if was.bytes == 0 and by.start == by.end and is_line_copy(desk, with) { return put_lines(&desk, n, with) }
+  return write_at(&desk, n, from, past, with, is_composing)
+}
+
+// What a key does at a caret: it takes [back] bytes in front of what is selected and [past] bytes behind it away, and
+// writes [with] in their place.
+struct Stroke { back: i64 past: i64 is_word: bool with: [u8] }
+
+// Returns whether a key that took this away took more than one character, so a word. What looks like one character and
+// is several, such as a family, has no letter of ASCII.
+positional fn is_word(gone: [u8]) -> bool {
+  return count(for c in gone where not Utf8.is_tail(c)) > 1 and any(for c in gone { c < 0x80 })
+}
+
+// Does at each caret what the field did at its own. A caret with a selection only loses that, as in any field.
+positional fn type_at_all(desk: &EditorDesks.Desk, n: u32 in 0..EditorDesks.most_documents, s: Stroke) -> Typed {
+  let text = &desk.documents[n].text
+  // An edit away from the caret, such as that of a spelling checker, is for that place alone.
+  if s.back < 0 or s.past < 0 { EditorCarets.drop(&desk) }
+  // One line for each caret, as they were copied.
+  let breaks = count(for c in s.with where c == '\n')
+  let ends = Texts.ends_with(text = s.with, end = "\n")
+  let is_shared = length(s.with) > 1 and breaks > 0 and breaks == desk.other_count + (if ends then 1u32 else 0u32)
+  let is_lines = is_line_copy(desk, s.with)
+  let order = stack([u32; EditorDesks.most_others + 1])
+  if is_shared { order_of(&desk, n, &order) }
+  let c = if length(s.with) == 1 then s.with[0] else 0
+  // The letters of a word are undone together.
+  let goes_on = Texts.is_name_byte(c = c) and desk.stroke_version == text.version
+  var nth: u32 = 0
+  var is_any = false
+  let was_held = text.history.is_held
+  if goes_on { text.go_on() text.history.is_held = true }
+  EditorCarets.each(&desk, false, () {
+    let own = text.selected()
+    let end = sat(own.from + own.bytes)
+    let is_empty = own.bytes == 0
+    let from = if is_empty and s.back > 0 then before(&text, own.from, s.is_word) else own.from
+    let past = if is_empty and s.past > 0 then behind(&text, end, s.is_word) else end
+    let with = if is_shared then part_of(s.with, order[nth % (EditorDesks.most_others + 1)], is_lines) else s.with
+    let made = if is_lines and is_empty then put_lines(&desk, n, with) else write_at(&desk, n, from, past, with, false)
+    if nth == 0 { is_any = made.is_taken }
+    nth = min(nth + 1, EditorDesks.most_others)
+  })
+  text.history.is_held = was_held
+  desk.stroke_version = text.version
+  return Typed(is_taken = is_any, is_more = true, character = c)
+}
+
+// Writes for each caret, that of the field first, how many stand in front of it.
+positional fn order_of(
+  desk: &EditorDesks.Desk,
+  n: u32 in 0..EditorDesks.most_documents,
+  to: &[u32; EditorDesks.most_others + 1],
+) {
+  let own = desk.documents[n].text.selection.caret
+  to[0] = u32(count(for k in 0..desk.other_count where desk.others[k].caret < own))
+  for i in 0..desk.other_count {
+    let it = desk.others[i].caret
+    let before = u32(count(for k in 0..desk.other_count where desk.others[k].caret < it))
+    to[(i + 1) % (EditorDesks.most_others + 1)] = before + (if own < it then 1u32 else 0u32)
+  }
+}
+// Returns the line [nth] of a text, with its line break if [is_whole].
+positional fn part_of(text: [u8], nth: u32, is_whole: bool) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = text))
+  for _ in 0..nth { let _ = rest.read_part('\n') }
+  let from = rest.rest
+  let part = rest.read_part('\n')
+  return if is_whole then (from[0..length(part) + 1] else part) else part
+}
+
+// Whether [with] are the lines that were copied with nothing selected.
+positional fn is_line_copy(desk: EditorDesks.Desk, with: [u8]) -> bool {
+  return length(with) > 1 and with == desk.line_copy.shown()
+}
+// Puts whole lines above the line of the caret, which stays where it is in its line.
+positional fn put_lines(desk: &EditorDesks.Desk, n: u32 in 0..EditorDesks.most_documents, with: [u8]) -> Typed {
+  let text = &desk.documents[n].text
+  let was = text.version
+  let from = text.line(text.line_at(text.selection.caret)).from
+  put_around(&desk, from, from, with)
+  return Typed(is_taken = text.version != was, is_more = true)
+}
+
+/// Writes at the other carets what an input method wrote at that of the field since it was at [from], with [behind]
+/// bytes of the text behind it.
+export positional fn repeat(desk: &EditorDesks.Desk, from: u32, behind: u32) {
+  let n = desk.now
+  if n >= EditorDesks.most_documents or desk.other_count == 0 { return }
+  let text = &desk.documents[n].text
+  let end = sat(text.count - behind)
+  let w = stack(Texts.Writer(to = desk.scratch))
+  w.write(text.shown()[from..end] else "")
+  let with = w.written() else { return }
+  let back = u32(sat(from - end))
+  if with == "" and back == 0 { return }
+  var is_own = true
+  EditorCarets.each(&desk, false, () {
+    if not is_own {
+      let was = text.selected()
+      let start = if was.bytes == 0 and back > 0 then text.whole_before(sat(was.from - back)) else was.from
+      desk.put(n, start, sat(was.from + was.bytes), with, .other)
+    }
+    is_own = false
+  })
+}
+
+// Returns where a key that takes one character away in front of another caret, or a word, begins at this one.
+positional fn before(text: &EditorTexts.Text, at: u32, is_word: bool) -> u32 {
+  return if is_word then word_back(text, at) else text.whole_before(sat(at - 1))
+}
+positional fn behind(text: &EditorTexts.Text, at: u32, is_word: bool) -> u32 {
+  return if is_word then word_past(text, at) else text.whole_after(at)
+}
+
+/// Returns where the word in front of [at] begins, or the signs there, without the blanks between. It stays in the line
+/// unless [at] is at its beginning.
+export positional fn word_back(text: EditorTexts.Text, at: u32) -> u32 {
+  let all = text.shown()
+  var to = min(at, text.count)
+  if to > 0 and (all[to - 1] else 0) == '\n' { return to - 1 }
+  while to > 0 and ((all[to - 1] else 0) == ' ' or (all[to - 1] else 0) == '\t') bound EditorTexts.most_bytes {
+    to -= 1
+  }
+  if to == 0 or (all[to - 1] else 0) == '\n' { return to }
+  let is_name = Texts.is_name_byte(c = all[to - 1] else 0)
+  while to > 0 and is_like(all[to - 1] else 0, is_name) bound EditorTexts.most_bytes { to -= 1 }
+  return to
+}
+/// Returns where the word behind [at] ends, in the same way.
+export positional fn word_past(text: EditorTexts.Text, at: u32) -> u32 {
+  let all = text.shown()
+  var to = min(at, text.count)
+  if (all[to] else 0) == '\n' { return to + 1 }
+  while (all[to] else 0) == ' ' or (all[to] else 0) == '\t' bound EditorTexts.most_bytes { to += 1 }
+  if to >= text.count or (all[to] else 0) == '\n' { return to }
+  let is_name = Texts.is_name_byte(c = all[to] else 0)
+  while to < text.count and is_like(all[to] else 0, is_name) bound EditorTexts.most_bytes { to += 1 }
+  return to
+}
+positional fn is_like(c: u8, is_name: bool) -> bool {
+  return Texts.is_name_byte(c = c) == is_name and not Texts.is_blank(c = c)
+}
+
+// Puts [with] in place of the bytes from [from] to [past] at the caret, and adds what belongs to it.
+positional fn write_at(
+  desk: &EditorDesks.Desk,
+  n: u32 in 0..EditorDesks.most_documents,
+  from: u32,
+  past: u32,
+  with: [u8],
+  is_composing: bool,
+) -> Typed {
+  let text = &desk.documents[n].text
+  let was = text.selected()
+  let end = sat(was.from + was.bytes)
   let c = if length(with) == 1 then with[0] else 0
   let gone = if with == "" and past == from + 1 then byte(&text, from) else 0
-  text.begin()
   if not is_composing and closer_of(c) != 0 and was.bytes > 0 and from == was.from and past == end {
     // Brackets go around what was selected.
     if not desk.put(n, past, past, [closer_of(c)], .other) { return Typed() }
@@ -61,14 +232,14 @@ export positional fn typed(desk: &EditorDesks.Desk, value: [u8], is_composing: b
   let caret = text.selection.caret
   var is_more = false
   if with == "\n" { is_more = indent_line(&desk, n, caret) }
-  let is_own = any(for k in 0..desk.closer_count { desk.closers[k % 16] == caret })
+  let is_own = any(for k in 0..desk.closer_count { desk.closers[k % EditorDesks.most_closers] == caret })
   if c != 0 and byte(&text, caret) == c and is_own {
     // The bracket that is there already is the one that was typed.
     desk.put(n, caret, sat(caret + 1), "", .other)
     is_more = true
   } else if c != 0 and takes_closer(&text, caret, c) {
     desk.put(n, caret, caret, [closer_of(c)], .other)
-    if desk.closer_count < 16 {
+    if desk.closer_count < EditorDesks.most_closers {
       desk.closers[desk.closer_count] = caret
       desk.closer_count += 1
     }
@@ -212,6 +383,9 @@ positional fn text_of(desk: &EditorDesks.Desk) -> &[EditorDesks.Document] {
 
 /// Inserts an indent at the caret, or indents the selected lines. With [is_back] takes an indent away from them.
 export positional fn tab(desk: &EditorDesks.Desk, is_back: bool) {
+  EditorCarets.each(&desk, is_back, () { tab_here(&desk, is_back) })
+}
+positional fn tab_here(desk: &EditorDesks.Desk, is_back: bool) {
   let one = &text_of(&desk)[0] else { return }
   let lines = lines_of(&one.text)
   one.text.begin()
@@ -238,6 +412,9 @@ export positional fn tab(desk: &EditorDesks.Desk, is_back: bool) {
 
 /// Makes comments of the selected lines, or takes the marks away if all of them are comments.
 export positional fn comment(desk: &EditorDesks.Desk) {
+  EditorCarets.each(&desk, true, () { comment_here(&desk) })
+}
+positional fn comment_here(desk: &EditorDesks.Desk) {
   let one = &text_of(&desk)[0] else { return }
   let lines = lines_of(&one.text)
   var column: u32 = greatest(u32)
@@ -267,6 +444,10 @@ export positional fn comment(desk: &EditorDesks.Desk) {
 
 /// Moves the selected lines up or down by one line.
 export positional fn move_lines(desk: &EditorDesks.Desk, is_up: bool) {
+  EditorCarets.one_by_line(&desk, not is_up)
+  EditorCarets.each(&desk, false, () { move_lines_here(&desk, is_up) })
+}
+positional fn move_lines_here(desk: &EditorDesks.Desk, is_up: bool) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
@@ -297,6 +478,10 @@ export positional fn move_lines(desk: &EditorDesks.Desk, is_up: bool) {
 
 /// Copies the selected lines. The copy below is selected, or with [is_up] the one above.
 export positional fn copy_lines(desk: &EditorDesks.Desk, is_up: bool) {
+  EditorCarets.one_by_line(&desk, false)
+  EditorCarets.each(&desk, false, () { copy_lines_here(&desk, is_up) })
+}
+positional fn copy_lines_here(desk: &EditorDesks.Desk, is_up: bool) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
@@ -317,6 +502,10 @@ export positional fn copy_lines(desk: &EditorDesks.Desk, is_up: bool) {
 
 /// Deletes the selected lines.
 export positional fn delete_lines(desk: &EditorDesks.Desk) {
+  EditorCarets.one_by_line(&desk, false)
+  EditorCarets.each(&desk, false, () { delete_lines_here(&desk) })
+}
+positional fn delete_lines_here(desk: &EditorDesks.Desk) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
@@ -332,8 +521,28 @@ export positional fn delete_lines(desk: &EditorDesks.Desk) {
   }
 }
 
+/// Deletes what each caret has selected, or the whole lines of those that have nothing selected.
+export positional fn cut(desk: &EditorDesks.Desk) {
+  let n = desk.now
+  if n >= EditorDesks.most_documents { return }
+  let text = &desk.documents[n].text
+  if text.selected().bytes == 0
+      and not any(for k in 0..desk.other_count { desk.others[k].anchor != desk.others[k].caret }) {
+    delete_lines(&desk)
+    return
+  }
+  text.begin()
+  EditorCarets.each(&desk, false, () {
+    let span = text.selected()
+    if span.bytes > 0 { desk.put(n, span.from, sat(span.from + span.bytes), "", .other) }
+  })
+}
+
 /// Begins a new line below the one with the caret, or above it, wherever in the line the caret is.
 export positional fn open_line(desk: &EditorDesks.Desk, is_above: bool) {
+  EditorCarets.each(&desk, false, () { open_line_here(&desk, is_above) })
+}
+positional fn open_line_here(desk: &EditorDesks.Desk, is_above: bool) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
   let line = text.line_at(text.selection.caret)
@@ -359,15 +568,22 @@ export positional fn open_line(desk: &EditorDesks.Desk, is_above: bool) {
 export positional fn home(desk: &EditorDesks.Desk, selects: bool) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
-  let own = text.line(text.line_at(text.selection.caret))
+  let to = home_of(text, text.selection.caret)
+  text.select(if selects then text.selection.anchor else to, to)
+}
+/// Returns where that is for a caret at [at].
+export positional fn home_of(text: EditorTexts.Text, at: u32) -> u32 {
+  let own = text.line(text.line_at(at))
   let front = first_position(for c in text.bytes_of(own) where not Texts.is_blank(c = c)) else own.bytes
   let first = sat(u32(own.from + front))
-  let to = if text.selection.caret == first then own.from else first
-  text.select(if selects then text.selection.anchor else to, to)
+  return if at == first then own.from else first
 }
 
 /// Selects the lines of the selection, and the next one if they are selected already.
 export positional fn select_lines(desk: &EditorDesks.Desk) {
+  EditorCarets.each(&desk, false, () { select_lines_here(&desk) })
+}
+positional fn select_lines_here(desk: &EditorDesks.Desk) {
   let one = &text_of(&desk)[0] else { return }
   let text = &one.text
   let span = text.selected()
@@ -554,6 +770,114 @@ example {
   shown(&desk, &to) == "a\n<bc\n>d"
   begin(&desk, "f(a|)")
   to_partner(&desk) and shown(&desk, &to) == "f|(a)"
+}
+
+positional fn undo(desk: &EditorDesks.Desk) -> bool {
+  let is_done = desk.undo()
+  EditorCarets.settle(&desk)
+  return is_done
+}
+// Shows the text with a `|` at each caret.
+positional fn shown_all(desk: &EditorDesks.Desk, to: &[u8; 300]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  let text = &desk.documents[0].text
+  for k in 0..=min(text.count, 256) {
+    if text.selection.caret == k or any(for i in 0..desk.other_count { desk.others[i].caret == k }) { w.write("|") }
+    if k < text.count { w.write([byte(&text, k)]) }
+  }
+  return w.shortened()
+}
+example {
+  let desk = stack(EditorDesks.Desk)
+  let to = stack([u8; 300])
+  let text = &desk.documents[0].text
+  begin(&desk, "one\ntwo|\nsix")
+  EditorCarets.add(&desk, Parts.Selection(anchor = 3, caret = 3)) and EditorCarets.add(&desk, text.selection)
+  EditorCarets.add(&desk, Parts.Selection(anchor = 11, caret = 11)) and desk.other_count == 2
+  // Each gets its bracket, and a word is one step.
+  type(&desk, "(ab")
+  shown_all(&desk, &to) == "one(ab|)\ntwo(ab|)\nsix(ab|)"
+  type(&desk, ")")
+  shown_all(&desk, &to) == "one(ab)|\ntwo(ab)|\nsix(ab)|"
+  type(&desk, "\u{8}\u{8}")
+  shown_all(&desk, &to) == "one(a|\ntwo(a|\nsix(a|"
+  for _ in 0..3 { let _ = undo(&desk) }
+  shown_all(&desk, &to) == "one(ab|)\ntwo(ab|)\nsix(ab|)"
+  undo(&desk) and shown_all(&desk, &to) == "one|\ntwo|\nsix|"
+  // Lines that are as many as the carets go to one each.
+  let _ = typed(&desk, "one\ntwo1\n2\n3\nsix", false)
+  shown_all(&desk, &to) == "one1|\ntwo2|\nsix3|"
+  type(&desk, "\n")
+  shown_all(&desk, &to) == "one1\n|\ntwo2\n|\nsix3\n|"
+}
+// Lines go together with several carets: each line once, whatever is beside it.
+example {
+  let desk = stack(EditorDesks.Desk)
+  let to = stack([u8; 300])
+  let text = &desk.documents[0].text
+  begin(&desk, "a|a\nbb\ncc\ndd")
+  EditorCarets.toggle(&desk, 4)
+  EditorCarets.toggle(&desk, 5)
+  EditorCarets.toggle(&desk, 7)
+  EditorCarets.toggle(&desk, 7)
+  move_lines(&desk, false)
+  shown_all(&desk, &to) == "cc\na|a\nbb|\ndd"
+  move_lines(&desk, true)
+  shown_all(&desk, &to) == "a|a\nbb|\ncc\ndd"
+  let _ = undo(&desk)
+  shown_all(&desk, &to) == "cc\na|a\nbb|\ndd"
+  desk.redo()
+  EditorCarets.settle(&desk)
+  shown_all(&desk, &to) == "a|a\nbb|\ncc\ndd"
+  comment(&desk)
+  shown_all(&desk, &to) == "// a|a\n// bb|\ncc\ndd"
+  comment(&desk)
+  tab(&desk, false)
+  shown_all(&desk, &to) == "a |a\nbb  |\ncc\ndd"
+  let _ = undo(&desk)
+  copy_lines(&desk, false)
+  shown_all(&desk, &to) == "aa\na|a\nbb\nbb|\ncc\ndd"
+  delete_lines(&desk)
+  shown_all(&desk, &to) == "aa\n|bb\n|cc\ndd" or shown_all(&desk, &to) == "aa\nbb|\nc|c\ndd"
+  open_line(&desk, false)
+  desk.other_count == 1
+}
+// What was copied with nothing selected goes above the line.
+example {
+  let desk = stack(EditorDesks.Desk)
+  let to = stack([u8; 300])
+  begin(&desk, "aa\nb|b")
+  desk.line_copy.set("aa\n")
+  let _ = typed(&desk, "aa\nbaa\nb", false)
+  shown_all(&desk, &to) == "aa\naa\nb|b"
+  // Another text goes where the caret is.
+  let _ = typed(&desk, "aa\naa\nbxx\nb", false)
+  shown_all(&desk, &to) == "aa\naa\nbxx\n|b"
+  cut(&desk)
+  shown_all(&desk, &to) == "aa\naa\nbxx|"
+}
+// An input method writes at one caret, and the others get the same when it is done.
+example {
+  let desk = stack(EditorDesks.Desk)
+  let to = stack([u8; 300])
+  begin(&desk, "a|\nb")
+  EditorCarets.add(&desk, Parts.Selection(anchor = 3, caret = 3))
+  let _ = typed(&desk, "axy\nb", true)
+  shown_all(&desk, &to) == "axy|\nb|"
+  repeat(&desk, 1, 2)
+  shown_all(&desk, &to) == "axy|\nbxy|"
+  // It can also begin with the word that is there, and take some of it away.
+  let _ = typed(&desk, "a\nbxy", true)
+  repeat(&desk, 3, 4)
+  shown_all(&desk, &to) == "a|\nb|"
+}
+
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("ab  cd(\n e")
+  word_back(text, 6) == 4 and word_back(text, 4) == 0 and word_back(text, 7) == 6 and word_back(text, 8) == 7
+  word_past(text, 0) == 2 and word_past(text, 2) == 6 and word_past(text, 6) == 7 and word_past(text, 7) == 8
+  word_back(text, 0) == 0 and word_past(text, 10) == 10 and word_back(text, 9) == 8
 }
 
 // Typing at the end of a folded line stays in it, and deleting its line break opens the fold.

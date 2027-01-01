@@ -9,7 +9,7 @@ const holder = document.createElement('template');
 const policy = globalThis.trustedTypes?.createPolicy('puck', { createHTML: text => text });
 // `LivePages.Act`, and the browser events for some of them.
 const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10, draw: 11,
-  select: 12, scroll: 13, point: 14, follow: 15, compose: 16 };
+  select: 12, scroll: 13, point: 14, follow: 15, compose: 16, add: 17, copy: 18 };
 const events = { click: acts.press, input: acts.write, change: acts.turn, submit: acts.send };
 // `Parts.Key`, by the key names of the browser.
 const keys = ['', 'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
@@ -493,11 +493,11 @@ export async function open(module, root = document.body, blank = {}, how = null,
       sizes?.observe(one);
     }
   }
-  // Returns the cell of [element] under the pointer.
-  const cell_at = (element, event) => {
+  // Returns the cell of [element] under the pointer, or with a half as [more] the one behind the nearest edge of two.
+  const cell_at = (element, event, more = 0) => {
     const { left, top } = element.getBoundingClientRect(), around = element.closest('[data-tells~=scroll]');
     const [wide, high] = seen.get(around)?.cell ?? cell_of(element.parentNode);
-    return `${Math.floor((event.clientX - left) / wide)} ${Math.floor((event.clientY - top) / high)} 1 1`;
+    return `${Math.floor((event.clientX - left) / wide + more)} ${Math.floor((event.clientY - top) / high)} 1 1`;
   };
   let resting = 0, pointed = null;
   // A part hears that the pointer left it behind what the next one hears, and so knows where the pointer went.
@@ -535,6 +535,14 @@ export async function open(module, root = document.body, blank = {}, how = null,
     composing = null;
     if (tells(event.target, 'compose')) tell_part(event.target, 'compose');
     hear(acts.write, own_of(event));
+  });
+  // A field with a text of the program to copy, such as what several carets have selected, gives that.
+  for (const name of ['copy', 'cut']) root.addEventListener(name, event => {
+    const field = own_of(event), text = field?.dataset.copies;
+    if (!text || !event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    tell_part(field, 'copy', name);
   });
   // Returns the chord of a key press (`Parts.Chord`) as the program reads it, or 0 for one that only writes a character.
   function chord_of(event) {
@@ -595,6 +603,14 @@ export async function open(module, root = document.body, blank = {}, how = null,
     root.addEventListener('focusin', () => hear_selection(true));
     root.addEventListener('pointerdown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
     root.addEventListener('mousedown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
+    root.addEventListener('mousedown', event => {
+      const field = event.altKey && event.button === 0 ? own_path(event, '[data-tells~=add]') : null;
+      if (!field) return;
+      event.preventDefault();
+      if (focused(root) !== field) field.focus({ preventScroll: true });
+      hear_selection();
+      tell_part(field, 'add', cell_at(field, event, 0.5));
+    });
     root.addEventListener('pointermove', event => {
       if (event.pointerType !== 'touch') rest(event, event.buttons === 0 ? own_path(event, '[data-tells~=point]') : null);
     }, { passive: true });

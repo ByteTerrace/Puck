@@ -327,6 +327,7 @@ positional fn is_dressed_as(
       and before.text_of(p.hint) == after.text_of(q.hint)
       and before.text_of(p.label) == after.text_of(q.label)
       and before.text_of(p.tip) == after.text_of(q.tip)
+      and before.text_of(p.copied) == after.text_of(q.copied)
       and p.is_first == q.is_first
       and p.least == q.least
       and p.most == q.most

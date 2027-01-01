@@ -14,7 +14,7 @@ import Views
 export const most: u32 = EditorTints.most
 
 /// What is marked behind the characters of a line.
-export enum Mark: u8 { none = 0 same = 1 pair = 2 stop = 3 found = 4 found_now = 5 }
+export enum Mark: u8 { none = 0 same = 1 pair = 2 stop = 3 found = 4 found_now = 5 picked = 6 }
 /// What a wavy line says under them.
 export enum Wave: u8 { none = 0 remark = 1 warning = 2 wrong = 3 }
 
@@ -85,8 +85,9 @@ positional fn pieces(all: [u8], look: fn(i: u32) -> u8, piece: fn(text: [u8], lo
   }
 }
 
-/// Calls [piece] for the pieces of a line with their marks: matches, names, places of a snippet and the two brackets
-/// [pair], which are [EditorDesks.nowhere] if there are none. Returns without a call if nothing is marked.
+/// Calls [piece] for the pieces of a line with their marks: matches, names, places of a snippet, other selections and
+/// the two brackets [pair], which are [EditorDesks.nowhere] if there are none. Returns without a call if nothing is
+/// marked.
 export positional fn marks(
   desk: EditorDesks.Desk,
   line: u32,
@@ -110,6 +111,13 @@ export positional fn marks(
     if it.from > own.from + u64(own.bytes) { break }
     if put(&looks, own, it, u8(if k == found_now then Mark.found_now else Mark.found)) { is_any = true }
     k += 1
+  }
+  // What the other carets have selected. The browser shows that of the field.
+  for nth in 0..desk.other_count {
+    let it = desk.others[nth]
+    let from = min(it.anchor, it.caret)
+    let span = Parts.Span(from = from, bytes = sat(max(it.anchor, it.caret) - from))
+    if put(&looks, own, span, u8(Mark.picked)) { is_any = true }
   }
   if not is_any { return }
   pieces(

@@ -156,6 +156,50 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   holds('which is typed over', [now().split('\n')[0], area().selectionStart], ['module Trial()', 14]);
   undo('and undone');
 
+  // ---- Several carets
+  // What the field shows with a `|` at each caret, in the lines of [text] that differ.
+  const carets = () => one('.foot button').textContent.split(', ')[2] ?? '1 caret';
+  const clip = name => {
+    let got = null;
+    const event = Object.assign(new Event(name, { bubbles: true, composed: true, cancelable: true }), { clipboardData: { setData: (_, text) => { got = text; } } });
+    return area().dispatchEvent(event) ? null : got;
+  };
+  at = text.indexOf('example');
+  await choose(at);
+  for (let k = 0; k < 3; k++) key('d', command);
+  holds('a key selects the word at the caret and then the next one too', [chosen(), carets(), every('.picked').length], ['example', '2 carets', 1]);
+  holds('copying takes what both have', clip('copy'), 'example\nexample');
+  write('sample');
+  holds('both are written at once', [now(), every('.caret').length], [text.replaceAll('example', 'sample'), 1]);
+  key('ArrowLeft', { shiftKey: true });
+  key('ArrowRight');
+  write('(');
+  holds('with what belongs to it', now(), text.replaceAll('example', 'sample()'));
+  key('End');
+  key('Home');
+  holds('keys move both', [area().selectionStart === now().lastIndexOf('sample') || area().selectionStart === at, carets()], [true, '2 carets']);
+  undo('and it is undone at once for both');
+  key('Escape');
+  holds('Escape leaves one', [carets(), every('.caret').length], ['1 caret', 0]);
+  await choose(text.indexOf('module') + 2);
+  holds('with nothing selected copying takes the line', clip('copy'), 'module Trial\n');
+  write(['module Trial\n']);
+  holds('which goes in above', now(), 'module Trial\n' + text);
+  undo('and that is undone');
+  await choose(at + 2);
+  key('ArrowDown', { ...command, altKey: true });
+  holds('cutting takes the lines of both away', [clip('cut'), now()], ['example {\n  add(1, 2) == 3\n', text.replace('example {\n  add(1, 2) == 3\n', '')]);
+  undo('which is undone for both');
+  key('Escape');
+  await choose(0);
+  const { left, top } = area().getBoundingClientRect(), cell = name => parseFloat(one('.scroller').style.getPropertyValue(`--cell-${name}`));
+  area().dispatchEvent(new MouseEvent('mousedown', { altKey: true, clientX: left + 5.6 * cell('wide'), clientY: top + 3.5 * cell('high'), bubbles: true, composed: true, cancelable: true }));
+  holds('a click with Alt held puts one more there', carets(), '2 carets');
+  write('x');
+  holds('between the two letters that are next to it', now().split('\n').slice(0, 4), ['xmodule Trial', '', '/// Adds.', 'exportx positional fn add(a: u32, b: u32) -> u64 {']);
+  undo('which is undone too');
+  key('Escape');
+
   // ---- Finding
   await choose(0);
   key('f', command);

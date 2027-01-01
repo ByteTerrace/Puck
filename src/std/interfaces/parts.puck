@@ -97,10 +97,15 @@ export enum Telling: u8 {
   /// An input method began a word in the field, for which the value is `on`, or ended it. Until then the field shows
   /// what the input method writes, and a program that changes the text itself waits.
   compose = 5
+  /// The user clicked with Alt held, which puts one more caret into a code editor: [cells_of] returns the place between
+  /// two characters that is next to the click. The selection in the field stays as it was.
+  add = 6
+  /// The user copied or cut in a field that [copies] a text of the program. The value is `copy` or `cut`.
+  copy = 7
 }
 
 /// The maximum number of events besides those of [Part.has_event] in one tree.
-export const most_heard: u32 = 96
+export const most_heard: u32 = 160
 
 /// An event that the part with that index triggers, or a part inside it.
 export struct Heard { part: u32 = 0 what: Telling = .key chord: Chord = Chord() }
@@ -141,6 +146,7 @@ export struct Part {
   /// The accessible name for screen readers, if the text of the part does not provide it.
   label: Span
   tip: Span                        /// A tooltip with more information.
+  copied: Span                     /// What the user gets from copying in a field, instead of what is selected there.
   cover: Span                      /// What drawn targets show for a password: one star for each byte.
   level: u8 in 0..=6 = 0           /// The level of a heading.
   entry: Entry = .text
@@ -989,6 +995,20 @@ export positional fn on(
   event: E,
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   hear(&ui, Heard(part = last_part(&ui), what = what), event)
+}
+
+/// Has copying and cutting in the previous part, a field or an area, take [text] instead of what is selected there, and
+/// then triggers [event] ([Telling.copy]). The program itself takes away what was cut. An empty [text] changes nothing.
+export positional fn copies(
+  ui: &Ui(C, E, N, B),
+  text: [u8],
+  event: E,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if text == "" { return }
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].copied = ui.keep(text)
+  hear(&ui, Heard(part = at, what = .copy), event)
 }
 
 positional fn hear(

@@ -10,10 +10,12 @@
 ///     editor.addEventListener('edited', ({ detail }) => { ... });  // detail.file, detail.text
 module Editor
 import EditorAids
+import EditorCarets
 import EditorDesks
 import EditorFolds
 import EditorKeys
 import EditorLists
+import EditorMoves
 import EditorPictures
 import EditorSnippets
 import EditorTexts
@@ -38,7 +40,7 @@ export enum Class: u8 {
   comment = 36 doc = 37 text = 38 escape = 39 number = 40 keyword = 41 flow = 42 builtin = 43 scope = 44 type = 45
   call = 46 parameter = 47 property = 48 member = 49 link = 50
   ghost = 51 wrong = 52 warning = 53 remark = 54 same = 55 pair = 56 stop = 57 found = 58 found_now = 59
-  small_offers = 60 small_card = 61
+  small_offers = 60 small_card = 61 picked = 62 caret = 63
 }
 
 // A card with words that is at most so high.
@@ -235,7 +237,9 @@ export const styles: [Styles.Style; Class] = [
   found = lit(0xFCE7A8, 0x5A4A1C),
   found_now = lit(0xFFCB6B, 0x8A6A1E),
   small_offers = Styles.Style(flow = .column, most_height = .rem(5), overflow = .scrolled),
-  small_card = card_of(.rem(5))
+  small_card = card_of(.rem(5)),
+  picked = lit(0xBFD7F2, 0x35507A),
+  caret = Styles.Style(width = .px(2), background = .text)
 ]
 
 // The class of each tint.
@@ -270,6 +274,7 @@ export enum Command: u8 {
   delete_lines = 33 open_below = 34 open_above = 35 select_lines = 36 partner = 37 fold = 38 unfold = 39
   fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
   page_up = 45 page_down = 46 select_up = 47 select_down = 48 tries = 49
+  add_next = 50 add_all = 51 add_above = 52 add_below = 53 add_ends = 54
 }
 
 positional struct Way {
@@ -326,6 +331,11 @@ const ways: [Way] = [
   (.delete_lines, "Delete the lines", "Ctrl+Shift+K", .none, 'k', .command | .shift),
   (.open_below, "Begin a line below", "Ctrl+Enter", .enter, 0, .command),
   (.open_above, "Begin a line above", "Ctrl+Shift+Enter", .enter, 0, .command | .shift),
+  (.add_next, "Select the next place with the same text too", "Ctrl+D", .none, 'd', .command),
+  (.add_all, "Select all places with the same text", "Ctrl+Shift+L", .none, 'l', .command | .shift),
+  (.add_above, "Add a caret above", "Ctrl+Alt+Up", .up, 0, .command | .alt),
+  (.add_below, "Add a caret below", "Ctrl+Alt+Down", .down, 0, .command | .alt),
+  (.add_ends, "Put a caret at the end of each selected line", "Shift+Alt+I", .none, 'i', .alt | .shift),
   (.select_lines, "Select the line", "Ctrl+L", .none, 'l', .command),
   (.partner, "Go to the other bracket", "Ctrl+M", .none, 'm', .command),
   (.fold, "Fold here", "Ctrl+Alt+Left", .left, 0, .command | .alt),
@@ -382,6 +392,9 @@ export struct Model {
   edits: u32 = 0                       /// Counts the edits, so that only the last one starts what comes a moment later.
   moves: u32 = 0                       /// The same for the places of the caret.
   is_composing: bool = false
+  /// Where an input method began its word, and how many bytes were behind what was selected then.
+  composed_from: u32 = 0
+  composed_behind: u32 = 0
   /// Whether the editor set the caret after what the field told last, which then tells an old place.
   skips: bool = false
   has_focus: bool = false
@@ -415,7 +428,11 @@ export enum Event {
   try_block(u32) fold_at(u32)
   settle(u32) refresh(u32) moved(u32) save_late(u32) forgive
   card_rested
+  added copied drop_carets motion(Motion)
 }
+
+/// A key that moves all carets while there are several.
+export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
 
 /// What goes to the page, as events of the element:
 ///
@@ -630,15 +647,33 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     composed {
       model.is_composing = value == "on"
       if model.is_composing { model.aids.close_cards() }
+      if let one = &shown(&model)[0] {
+        let span = one.text.selected()
+        if model.is_composing {
+          model.composed_from = span.from
+          model.composed_behind = sat(one.text.count - sat(span.from + span.bytes))
+        } else if model.desk.other_count > 0 {
+          EditorKeys.repeat(&model.desk, model.composed_from, model.composed_behind)
+        }
+      }
     }
+    added {
+      if let place = spot_at(&model, value) {
+        model.aids.close_cards()
+        EditorCarets.toggle(&model.desk, place)
+      }
+    }
+    copied { copied(&model, value == "cut") }
+    drop_carets { EditorCarets.drop(&model.desk) }
+    motion(it) { EditorMoves.move(&model.desk, it.how, it.selects) model.aids.close_cards() reveal(&model, 1) }
     act(what) { act(&model, what, &do) }
     offer(k) { model.aids.offers.chosen = k take_offer(&model) }
     offer_up { model.aids.offers.move(-1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
     offer_down { model.aids.offers.move(1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
     offer_take { take_offer(&model) }
     offer_close { model.aids.close_cards() }
-    stop_next { if EditorSnippets.next_stop(&model.desk, false) { reveal(&model, 1) } }
-    stop_back { if EditorSnippets.next_stop(&model.desk, true) { reveal(&model, 1) } }
+    stop_next { EditorCarets.drop(&model.desk) if EditorSnippets.next_stop(&model.desk, false) { reveal(&model, 1) } }
+    stop_back { EditorCarets.drop(&model.desk) if EditorSnippets.next_stop(&model.desk, true) { reveal(&model, 1) } }
     pick(k) { model.aids.rows.chosen = k take_pick(&model, &do) }
     pick_up { model.aids.rows.move(-1) }
     pick_down { model.aids.rows.move(1) }
@@ -729,6 +764,7 @@ positional fn close_event(model: &Model, do: &Requests.Wants(Event)) {
       }
       let text = &desk.documents[n].text
       let to = EditorWires.byte_at(text, aids.jump.line, aids.jump.unit)
+      EditorCarets.drop(&desk)
       text.select(to, to)
       model.focuses = wrap(model.focuses + 1)
       reveal(&model, 9)
@@ -822,6 +858,7 @@ positional fn selected(model: &Model, value: [u8], do: &Requests.Wants(Event)) {
   let anchor = one.folds.text_at(text, now.anchor, true)
   let caret = one.folds.text_at(text, now.caret, true)
   if text.selection == Parts.Selection(anchor = anchor, caret = caret) { return }
+  EditorCarets.drop(&model.desk)
   text.select(anchor, caret)
   if anchor != caret {
     // Nobody can see what is hidden in a selection, so it opens.
@@ -845,13 +882,56 @@ positional fn caret_rested(model: &Model) {
 
 // Returns the place in the text of a cell of the text field, or `none` behind the end of a line.
 positional fn place_at(model: &Model, value: [u8]) -> u32? {
+  let at = spot_at(&model, value) else { return none }
+  let one = &shown(&model)[0] else { return none }
+  let own = one.text.line(one.text.line_at(at))
+  return if at >= sat(own.from + own.bytes) then none else at
+}
+// Returns the same, or the end of the line for a cell behind it.
+positional fn spot_at(model: &Model, value: [u8]) -> u32? {
   let one = &shown(&model)[0] else { return none }
   let cells = Parts.cells_of(value) else { return none }
   let line = one.folds.line_of(sat(u32(cells.line)))
   if cells.line < 0 or cells.column < 0 or line >= one.text.line_count() { return none }
   let own = one.text.line(line)
-  let at = EditorPictures.byte_at(one.text.bytes_of(own), sat(u32(cells.column)))
-  return if at >= own.bytes then none else sat(own.from + at)
+  return sat(own.from + EditorPictures.byte_at(one.text.bytes_of(own), sat(u32(cells.column))))
+}
+
+// Writes what copying takes, or nothing if that is what is selected in the field: the lines of the carets if nothing is
+// selected, or what all of them selected, one on a line. Returns "" if it is too long too.
+positional fn copied_text(model: Model, to: &[u8; 65536]) -> [u8] {
+  let n = model.desk.now
+  if n >= EditorDesks.most_documents { return "" }
+  let all = stack([Parts.Selection; EditorDesks.most_others + 1])
+  let many = EditorCarets.in_order(model.desk, &all)
+  let is_empty = not any(for it in all[0..many] { it.anchor != it.caret })
+  if many < 2 and not is_empty { return "" }
+  let w = stack(Texts.Writer(to = to))
+  var last: u32? = none
+  for it in all[0..many] {
+    if is_empty {
+      let line = model.desk.documents[n].text.line_at(it.caret)
+      if last != line { w.write(model.desk.documents[n].text.line_text(line)) w.write("\n") }
+      last = line
+    } else if it.anchor != it.caret {
+      if last != none { w.write("\n") }
+      last = 0
+      w.write(model.desk.documents[n].text.shown()[min(it.anchor, it.caret)..max(it.anchor, it.caret)] else "")
+    }
+  }
+  return w.written() else ""
+}
+
+positional fn copied(model: &Model, cuts: bool) {
+  let text = copied_text(model, stack([u8; 65536]))
+  let is_line = model.desk.other_count == 0
+      or not any(for k in 0..model.desk.other_count { model.desk.others[k].anchor != model.desk.others[k].caret })
+  let one = &shown(&model)[0] else { return }
+  model.desk.line_copy.set(if is_line and one.text.selected().bytes == 0 then text else "")
+  if not cuts { return }
+  if one.is_fixed { model.aids.say("This file can only be read") return }
+  EditorKeys.cut(&model.desk)
+  reveal(&model, 1)
 }
 
 // The pointer rests over a place or left the text.
@@ -960,11 +1040,12 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
   let one = &shown(&model)[0] else { return }
   let text = &one.text
   let caret = text.selection.caret
+  if desk.other_count > 0 and not is_for_all(what) { EditorCarets.drop(&desk) }
   // What the keys do to the text or the caret comes into sight.
   var shows = true
   match what {
-    undo { if not desk.undo() { aids.say("There is nothing to undo") } }
-    redo { if not desk.redo() { aids.say("There is nothing to redo") } }
+    undo { if desk.undo() { EditorCarets.settle(&desk) } else { aids.say("There is nothing to undo") } }
+    redo { if desk.redo() { EditorCarets.settle(&desk) } else { aids.say("There is nothing to redo") } }
     comment { EditorKeys.comment(&desk) }
     tab { EditorKeys.tab(&desk, false) }
     untab { EditorKeys.tab(&desk, true) }
@@ -976,8 +1057,20 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     open_below { EditorKeys.open_line(&desk, false) }
     open_above { EditorKeys.open_line(&desk, true) }
     select_lines { EditorKeys.select_lines(&desk) }
-    home { EditorKeys.home(&desk, false) }
-    select_home { EditorKeys.home(&desk, true) }
+    home { EditorMoves.move(&desk, .home, false) }
+    select_home { EditorMoves.move(&desk, .home, true) }
+    add_next { if EditorMoves.add_next(&desk) == .nothing { aids.say("There is no more of this") } }
+    add_all {
+      let many = EditorMoves.add_all(&desk)
+      let w = stack(Texts.Writer(to = stack([u8; 64])))
+      w.write_number(many)
+      w.write(if many == 1 then " place" else " places")
+      aids.say(if many == 0 then "There is no word here" else w.shortened())
+      return
+    }
+    add_above { let _ = EditorMoves.add_beside(&desk, true) }
+    add_below { let _ = EditorMoves.add_beside(&desk, false) }
+    add_ends { EditorMoves.add_ends(&desk) }
     page_up { turn_page(&model, false, false) }
     page_down { turn_page(&model, true, false) }
     select_up { turn_page(&model, false, true) }
@@ -1030,6 +1123,18 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     fold_all { fold_all(&model) }
     unfold_all { one.folds.count = 0 }
     else { }
+  }
+}
+
+// Whether all carets do a command. For any other only that of the field stays.
+positional fn is_for_all(what: Command) -> bool {
+  return match what {
+    commands, undo, redo, save, format, comment, tab, untab, move_up, move_down, copy_up, copy_down, delete_lines,
+        open_below, open_above, select_lines, home, select_home, add_next, add_all, add_above, add_below, add_ends,
+        offers, signature, tries, restart {
+      true
+    }
+    else { false }
   }
 }
 
@@ -1145,7 +1250,7 @@ positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   match pick {
-    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.tries))), &do) }
+    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.add_ends))), &do) }
     symbols {
       let one = &shown(&model)[0] else { return }
       EditorAids.go_to(&aids, one.path.shown(), row.line, row.unit)
@@ -1220,6 +1325,7 @@ positional fn select_found(model: &Model) {
   let one = &shown(&model)[0] else { return }
   if model.finder.now >= model.finder.count { return }
   let it = model.finder.found[model.finder.now % most_found]
+  EditorCarets.drop(&model.desk)
   one.text.select(it.from, sat(it.from + it.bytes))
   reveal(&model, 5)
 }
@@ -1363,7 +1469,7 @@ positional fn is_of_text(what: Command) -> bool {
   return match what {
     undo, redo, offers, signature, comment, tab, untab, move_up, move_down, copy_up, copy_down, delete_lines,
         open_below, open_above, select_lines, partner, fold, unfold, home, select_home, page_up, page_down, select_up,
-        select_down {
+        select_down, add_next, add_all, add_above, add_below, add_ends {
       true
     }
     else { false }
@@ -1426,9 +1532,21 @@ positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
     show_lines(&ui, model, of)
   })
   ui.place_on(.large, Parts.Cells(columns = 1, lines = of.rows))
+  ui.decoration(none, () { show_carets(&ui, model, of) })
   show_area(&ui, model, of)
   show_gutter(&ui, model, of)
   show_popups(&ui, model, of, here)
+}
+
+// The browser shows the caret of the field, and the others are here.
+positional fn show_carets(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  for k in 0..model.desk.other_count {
+    let at = model.desk.others[k].caret
+    let cell = cell_of(model, of, at)
+    if cell.line < of.from or cell.line >= of.end { continue }
+    ui.passage_by(.caret, k + 1, () { })
+    ui.place_on(.at, Parts.Cells(column = cell.column, line = cell.line, lines = 1))
+  }
 }
 
 positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
@@ -1459,6 +1577,7 @@ positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
               stop { .stop }
               found { .found }
               found_now { .found_now }
+              picked { .picked }
             },
             text,
           )
@@ -1515,6 +1634,16 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   ui.on(.point, .rested)
   ui.on(.follow, .followed)
   ui.on(.compose, .composed)
+  ui.on(.add, .added)
+  ui.copies(copied_text(model, stack([u8; 65536])), .copied)
+  if model.desk.other_count > 0 {
+    for it in motions {
+      for selects in stack([false, true]) {
+        let held = if selects then it.held | .shift else it.held
+        ui.on_chord(Parts.Chord(key = it.key, held = held), .motion(Motion(how = it.how, selects = selects)))
+      }
+    }
+  }
   for way in ways {
     if not is_of_text(way.command) { continue }
     ui.on_chord(Parts.Chord(key = way.key, character = way.character, held = way.held), .act(way.command))
@@ -1532,8 +1661,22 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
     ui.on_key(.tab, .act(.tab))
   }
   let is_open = model.aids.is_offering or model.aids.has_signature or model.aids.has_card
-  if is_open { ui.on_key(.escape, .offer_close) } else if model.finder.is_on { ui.on_key(.escape, .seek_close) }
+  if is_open {
+    ui.on_key(.escape, .offer_close)
+  } else if model.desk.other_count > 0 {
+    ui.on_key(.escape, .drop_carets)
+  } else if model.finder.is_on {
+    ui.on_key(.escape, .seek_close)
+  }
 }
+
+positional struct Motor { key: Parts.Key held: Parts.Held how: EditorMoves.Move }
+// A browser moves one caret itself. With several, these keys move all. Alt is what a Mac has for words.
+const motions: [Motor] = [
+  (.left, .none, .left), (.right, .none, .right), (.up, .none, .up), (.down, .none, .down),
+  (.left, .command, .word_left), (.right, .command, .word_right), (.left, .alt, .word_left),
+  (.right, .alt, .word_right), (.end, .none, .end)
+]
 
 positional fn show_folded(
   ui: &Parts.Ui(Class, Event, nodes, bytes),
@@ -1847,6 +1990,11 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       w.write_number(u64(line) + 1)
       w.write(", column ")
       w.write_number(sat(Utf16.units_of(front) + 1))
+      if model.desk.other_count > 0 {
+        w.write(", ")
+        w.write_number(model.desk.other_count + 1)
+        w.write(" carets")
+      }
       ui.press_button(.button, w.shortened(), .act(.line), Parts.Press(tip = "Go to a line"))
     }
     var wrong: u32 = 0
