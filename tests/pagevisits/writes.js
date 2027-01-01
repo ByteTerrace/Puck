@@ -98,7 +98,8 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   write('o');
   await comes('a letter brings offers', () => one('[role=listbox]'));
   write('th');
-  holds('the best offer stands first', one('.offer')?.textContent, words => words?.startsWith('other'));
+  // The server may have read only a part of the program yet, and then knows better ones a moment later.
+  await comes('the best offer stands first', () => one('.offer')?.textContent.startsWith('other'));
   holds('Tab takes it', key('Tab'), true);
   holds('with what belongs to a call', now().slice(at, at + 7), 'other()');
   holds('and the list is gone', one('[role=listbox]'), null);

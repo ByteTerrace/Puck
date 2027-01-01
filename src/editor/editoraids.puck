@@ -58,6 +58,11 @@ export struct Aids {
   is_offering: bool = false
   /// Where the word begins that an offer replaces.
   offer_from: u32 = 0
+  /// Whether the offers of this word are asked for once more when the server has read the text, before which it may
+  /// know none or a part of them.
+  asks_offers: bool = false
+  /// Whether the server said something of a text that it read.
+  has_news: bool = false
   /// What the server says of the chosen offer, and the number of its row.
   offer_says: Parts.Written(4096)
   offer_row: u32 = EditorDesks.nowhere
@@ -105,6 +110,7 @@ export positional fn say(aids: &Aids, text: [u8]) {
 /// Closes what belongs to the place of the caret.
 export positional fn close_cards(aids: &Aids) {
   aids.is_offering = false
+  aids.asks_offers = false
   aids.has_signature = false
   aids.has_card = false
 }
@@ -172,6 +178,21 @@ export positional fn ask_offers(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
   aids.offer_from = EditorKeys.word_at(one.text, caret).from
+  aids.asks_offers = true
+  desk.ask_at(.completion, "textDocument/completion", caret, "")
+}
+
+/// Asks for the offers again if the server read the text since, and the caret is still in the word. What the user chose
+/// in an open list stays.
+export positional fn hear_news(desk: &EditorDesks.Desk, aids: &Aids) {
+  if not aids.has_news { return }
+  aids.has_news = false
+  if not aids.asks_offers { return }
+  aids.asks_offers = false
+  let one = &shown(&desk)[0] else { return }
+  let caret = one.text.selection.caret
+  let word = EditorKeys.word_at(one.text, caret)
+  if word.from != aids.offer_from or word.bytes == 0 or (aids.is_offering and aids.offers.chosen > 0) { return }
   desk.ask_at(.completion, "textDocument/completion", caret, "")
 }
 
@@ -382,10 +403,12 @@ positional fn hear(desk: &EditorDesks.Desk, aids: &Aids, method: [u8], params: J
   if method == "textDocument/publishDiagnostics" {
     take_problems(&desk, params, "diagnostics", false)
     aids.is_stale = true
+    aids.has_news = true
   } else if method == "puck/tried" {
     take_trials(&desk, &aids, params)
   } else if method == "workspace/semanticTokens/refresh" {
     aids.is_stale = true
+    aids.has_news = true
   } else if method == "window/showMessage" {
     say(&aids, params.member("message").text_of(&aids.room) else "")
   } else if method == "$/progress" {
@@ -549,7 +572,7 @@ export positional fn filter_offers(desk: &EditorDesks.Desk, aids: &Aids) {
   let one = &shown(&desk)[0] else { return }
   let caret = one.text.selection.caret
   let word = EditorKeys.word_at(one.text, caret)
-  if word.from != aids.offer_from or caret < word.from { aids.is_offering = false return }
+  if word.from != aids.offer_from or caret < word.from { aids.is_offering = false aids.asks_offers = false return }
   aids.offers.filter(one.text.shown()[word.from..caret] else "")
   if aids.offers.shown_count == 0 { aids.is_offering = false }
 }
@@ -707,6 +730,7 @@ export positional fn go_to(aids: &Aids, path: [u8], line: u32, unit: u32) {
 /// elsewhere for it, such as an import. All of it is undone together.
 export positional fn take_offer(desk: &EditorDesks.Desk, aids: &Aids) {
   aids.is_offering = false
+  aids.asks_offers = false
   let n = desk.now
   let one = &shown(&desk)[0] else { return }
   let row = aids.offers.chosen_row() else { return }

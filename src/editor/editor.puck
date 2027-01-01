@@ -526,6 +526,7 @@ export fn hear_server(model: &Model, piece: [u8], do: &Requests.Wants(Event)) {
   let at = model.desk.now
   let from = stack(Texts.Cursor(rest = piece))
   while model.desk.wire.receive(&from) bound 65536 { EditorAids.take(&model.desk, &model.aids, model.desk.wire.body()) }
+  EditorAids.hear_news(&model.desk, &model.aids)
   if model.aids.is_offering { EditorAids.ask_offer_says(&model.desk, &model.aids) }
   if at == model.desk.now and version_of(model) != was { edited(&model, &do) }
   if model.is_saving and not EditorWires.waits_for(&model.desk.wire, .format) { save(&model) }
@@ -2034,6 +2035,33 @@ example {
   does(&model, .typed, "a = fl \n")
   hear_offers(&model, &do)
   not model.aids.is_offering
+}
+
+// A server that has not read the text yet offers nothing. Once it has, it is asked again, as long as the word goes on.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let news = "{\"jsonrpc\":\"2.0\",\"method\":\"workspace/semanticTokens/refresh\",\"id\":\"a\"}"
+  hear_show(model = &model, file = "/a.puck", text = "a = \n", fixed = false, do = &do)
+  hear_up(model = &model, do = &do)
+  hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
+  does(&model, .selected, "4 4")
+  does(&model, .typed, "a = f\n")
+  let asked = model.desk.wire.next_id
+  hear_body(&model, news, &do)
+  model.desk.wire.next_id == asked + 1
+  hear_offers(&model, &do)
+  model.aids.is_offering
+  // Once is enough, so that no list comes up long after.
+  let since_then = model.desk.wire.next_id
+  hear_body(&model, news, &do)
+  model.desk.wire.next_id == since_then
+  does(&model, .typed, "a = f \n")
+  does(&model, .typed, "a = f g\n")
+  does(&model, .typed, "a = f g \n")
+  let since = model.desk.wire.next_id
+  hear_body(&model, news, &do)
+  model.desk.wire.next_id == since
 }
 
 // What the page tells between two events is said with the next one, and nothing is said twice.
