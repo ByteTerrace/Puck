@@ -1,0 +1,84 @@
+/// What lies beside a program in the flash of an ODROID-GO (`spec/xtensa.md` §7): the files that it finds, and the code
+/// of its plans. Such a chip runs code from its flash alone, so each image stands where it runs: whoever makes the file
+/// of the program has put the addresses of that place into it.
+///
+/// All addresses here are those that the chip shows, in the window for constants but for the code itself. They take four
+/// bytes, as the chip has no longer ones.
+module Shelves
+import EspMemory
+import Views
+
+/// "PUCKSHL" and the number of this order of bytes.
+export const magic: u64 = 0x014C4853_4B435550
+
+/// The most rows that a shelf has of one kind.
+export const most_rows: u32 = 65536
+
+/// The head of a shelf, which lies on a multiple of 64. [EspMemory.shelf_told_at] says where.
+export struct Shelf {
+  magic: u64
+  /// How many bytes at the start of the memory of the board the images have for their cells. The first eight of them get
+  /// the address of the function that runs a loop on several cores, which the program puts there.
+  cells: u32
+  words: u32           /// The words that the program is started with, each with a NUL behind it, and how many bytes.
+  word_bytes: u32
+  files: u32           /// Its rows [File] in the order of their paths, and how many.
+  file_count: u32 in 0..=most_rows
+  maps: u32            /// Its rows [Mapped], and how many.
+  map_count: u32 in 0..=most_rows
+  images: u32          /// All rows [Image] of these, and how many.
+  image_count: u32 in 0..=most_rows
+}
+
+/// A file: its path from the first `/` on, and its bytes.
+export struct File { path: u32 path_bytes: u32 at: u32 bytes: u32 }
+
+/// The code of a plan or of a frame program, known by the rows of its code table: their bytes, and where its images
+/// begin among those of the shelf, one for each row.
+export struct Mapped { rows: u32 row_bytes: u32 first: u32 count: u32 }
+
+/// An image that stands where it runs.
+export struct Image {
+  text: u32            /// Where its code begins,
+  text_bytes: u32
+  exports: u32         /// the address of each function that it exports, and how many there are,
+  export_count: u32
+  digest: u32          /// and the 32 bytes of its digest.
+  needs_node: u32      /// Whether one of its functions has the effect node.
+}
+
+/// So many bytes lie before the first cell.
+export const before_cells: u32 = 64
+/// From one cell of an image to the next.
+export const cell_stride: u32 = 64
+
+/// [bytes] bytes that the chip shows from [at] on.
+export positional fn seen(at: u32, bytes: u32) -> [u8] { return unsafe { view_from_pointer([u8], ptr(at), bytes) } }
+
+/// The shelf beside this program, or `none` where it has none.
+export fn own() -> Shelf? {
+  let at = unsafe { load(u32, ptr(EspMemory.shelf_told_at)) }
+  if at == 0 { return none }
+  let shelf = unsafe { Shelf(ptr(at)) }
+  return if shelf.magic == magic then shelf else none
+}
+
+/// Its files.
+export positional fn files(shelf: Shelf) -> [File] {
+  return unsafe { view_from_pointer([File], ptr(shelf.files), shelf.file_count) }
+}
+
+/// The place among these of the one at [path], or `none`.
+export positional fn find(shelf: Shelf, path: [u8]) -> u32? {
+  let all = files(shelf)
+  var low: u64 = 0
+  var high = length(all)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    let one = all[middle] else { return none }
+    let name = seen(one.path, one.path_bytes)
+    if name == path { return u32(min(middle, greatest(u32))) }
+    if Views.is_less(a = name, b = path) { low = middle + 1 } else { high = middle }
+  }
+  return none
+}

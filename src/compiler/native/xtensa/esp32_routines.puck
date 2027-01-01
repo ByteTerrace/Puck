@@ -9,9 +9,10 @@ export const all: [u8] = """
 # Readies the chip behind its loader, which leaves two watchdogs on: the one of the clock that never sleeps and the one
 # of the first group of timers, each behind a lock (ESP32 Technical Reference Manual, §18.3 and RTC_CNTL_WDTCONFIG0).
 fn @chip_begun() -> () effect node {
+  %n1073577976 = const u64 1073577976
+  %u32.0 = const u32 0
   %n1072988160 = const u64 1072988160
   %u32.1356348065 = const u32 1356348065
-  %u32.0 = const u32 0
   %n1073082368 = const u64 1073082368
   %n1024 = const u64 1024
   %n1074331648 = const u64 1074331648
@@ -22,6 +23,8 @@ fn @chip_begun() -> () effect node {
   %n2322296567037519370 = const u64 2322296567037519370
   %n5566821132186709870 = const u64 5566821132186709870
   %u32.71 = const u32 71
+  %ear = convert ptr, %n1073577976
+  store.release %ear + 0, %u32.0
   %clock = convert ptr, %n1072988160
   store.release %clock + 164, %u32.1356348065
   store.release %clock + 140, %u32.0
@@ -149,8 +152,9 @@ fn @chip_tells(%number: u32) -> () effect node {
 # Says why the program stopped: the words of a stop of its own, whose address is [words], or else the sort and the
 # address of what the processor refused, and where that was.
 fn @chip_stopped(%words: u32, %at: u32, %cause: u32, %address: u32, %from: u32, %stack: u32) -> () effect node {
-  %n2322296567037519370 = const u64 2322296567037519370
+  %n1073577976 = const u64 1073577976
   %u32.0 = const u32 0
+  %n2322296567037519370 = const u64 2322296567037519370
   %u32.1061158912 = const u32 1061158912
   %u32.1065353216 = const u32 1065353216
   %n0 = const u64 0
@@ -159,6 +163,16 @@ fn @chip_stopped(%words: u32, %at: u32, %cause: u32, %address: u32, %from: u32, 
   %n28259044236354930 = const u64 28259044236354930
   %n7627040 = const u64 7627040
   %u32.70 = const u32 70
+  %ear = convert ptr, %n1073577976
+  %hears = load.acquire u32, %ear + 0
+  %heard = ne %hears, %u32.0
+  if %heard {
+    store.release %ear + 0, %u32.0
+    %wide.1 = convert u64, %hears
+    %who = convert ptr, %wide.1
+    callptr puck %who(%words, %at, %cause, %address) -> ()
+    yield
+  }
   call @chip_says(%n2322296567037519370) -> ()
   %own = eq %cause, %u32.0
   %low = ge %words, %u32.1061158912

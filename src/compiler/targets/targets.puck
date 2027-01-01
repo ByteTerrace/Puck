@@ -244,6 +244,10 @@ export positional fn routine(which: Which, name: [u8], called: u32, from: &Memor
         XtensaThunks.make_vectors(called, &from, &out)
       } else if name == XtensaThunks.switch_name {
         XtensaThunks.make_switch(&from, &out)
+      } else if name == XtensaThunks.try_name {
+        XtensaThunks.make_try(&from, &out)
+      } else if name == XtensaThunks.leave_name {
+        XtensaThunks.make_leave(&from, &out)
       } else {
         out.fault = .instruction
       }

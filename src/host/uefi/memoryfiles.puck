@@ -50,7 +50,7 @@ struct Entry {
   told: u64                      // What tells the path from most others (FNV-1a).
   bytes: ptr                     // What it holds,
   size: u64                      // how much of that is written,
-  room: u64                      // and how much fits.
+  room: u64                      // and how much fits, or 0 where the bytes are not ours ([lend]).
   holders: u32                   // How many have it open.
   is_folder: bool
 }
@@ -191,16 +191,40 @@ positional fn made(f: &Files, path: [u8], is_folder: bool) -> u64? {
   return place
 }
 
+// Gives back the bytes of [e], where they are ours.
+positional fn forget_bytes(f: &Files, e: &Entry) {
+  if e.room != 0 { unsafe { f.given_back(e.bytes) } }
+  unsafe { e.bytes = null }
+  e.size = 0
+  e.room = 0
+}
+
+/// Makes a file at [path] whose bytes are [bytes], which stay there and are never written: who writes to the file
+/// writes to a copy. The folders on the way are made too. Returns `false` if something is at the path, or if there is
+/// no memory.
+export positional fn lend(path: [u8], bytes: [u8]) -> bool {
+  let f = unsafe { &Files(at()) }
+  for k in 1..length(path) {
+    if path[k] == '/' and kind_of(path = path[0..k]) == .absent and not create_directory(path = path[0..k]) { return false }
+  }
+  if f.found(path) != none {
+    f.failed = .taken
+    return false
+  }
+  let place = f.made(path, false) else { return false }
+  let e = &f.rows()[place] else { return false }
+  unsafe { e.bytes = address(bytes) }
+  e.size = length(bytes)
+  return true
+}
+
 // Takes the row at [place] out of its path. Its bytes go when nobody has it open any more.
 positional fn dropped(f: &Files, place: u64) {
   let e = &f.rows()[place] else { return }
   unsafe { f.given_back(e.path) }
   unsafe { e.path = null }
   if e.holders == 0 {
-    unsafe { f.given_back(e.bytes) }
-    unsafe { e.bytes = null }
-    e.size = 0
-    e.room = 0
+    f.forget_bytes(&e)
   }
 }
 
@@ -300,8 +324,10 @@ positional fn put_bytes(f: &Files, e: &Entry, pos: u64, bytes: [u8]) -> bool {
     let larger = unsafe { f.taken(room) }
     if unsafe { larger == null } { return false }
     unsafe { Bytes.copy(to = larger, from = e.bytes, count = e.size) }
-    unsafe { f.given_back(e.bytes) }
+    let size = e.size
+    f.forget_bytes(&e)
     unsafe { e.bytes = larger }
+    e.size = size
     e.room = room
   }
   // A place beyond the end leaves zeros between.
@@ -363,10 +389,7 @@ export fn close(file: u64) {
   o.entry = 0
   e.holders = sat(e.holders - 1)
   if unsafe { e.holders == 0 and e.path == null } {
-    unsafe { f.given_back(e.bytes) }
-    unsafe { e.bytes = null }
-    e.size = 0
-    e.room = 0
+    f.forget_bytes(&e)
   }
 }
 

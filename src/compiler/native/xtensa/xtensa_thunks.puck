@@ -24,6 +24,10 @@ export const stopped_name: [u8] = "chip_stopped"
 /// The routine by which one thread goes on with another ([make_switch]).
 export const switch_name: [u8] = "wide switch"
 
+/// The routines by which a call is made that somebody can end, and by which that is done ([make_try], [make_leave]).
+export const try_name: [u8] = "wide try"
+export const leave_name: [u8] = "wide leave"
+
 // No interrupt below the one that nothing masks, no windows, and no exception under way (§4.4.1, PS).
 const quiet: u32 = 15
 
@@ -83,6 +87,47 @@ export positional fn make_start(entry: u32, from: &Memory.Source, out: &Emitted.
   finish(&w, 4, &from, &out)
 }
 
+positional fn kept_register(k: u32 in 0..5) -> u32 { return if k == 0 then XtensaInstructions.link_register else 11 + k }
+
+// Lays down what a call has to leave as it was on the stack, and takes it from there again.
+positional fn keep(w: &XtensaMoves.Work) {
+  w.add_number(XtensaMoves.sp, XtensaMoves.sp, -i64(switch_bytes), XtensaMoves.x)
+  for k in 0..5u32 { w.by_name("s32i", "tsi", [kept_register(k), XtensaMoves.sp, k]) }
+}
+
+positional fn take(w: &XtensaMoves.Work) {
+  for k in 0..5u32 { w.by_name("l32i", "tsi", [kept_register(k), XtensaMoves.sp, k]) }
+  w.add_number(XtensaMoves.sp, XtensaMoves.sp, switch_bytes, XtensaMoves.x)
+}
+
+/// Makes the routine that calls a function so that [make_leave] can end that, into [out]:
+/// `(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32`. It returns what
+/// `target(context, from, to, place)` does, or any number behind a call that was ended. Where the stack stands goes to
+/// the first word at `call`.
+export positional fn make_try(from: &Memory.Source, out: &Emitted.Code) {
+  let w = stack(XtensaMoves.Work)
+  w.n.room.open(&from)
+  keep(&w)
+  w.by_name("s32i", "tsi", [XtensaMoves.sp, 2, 0])
+  w.move(XtensaMoves.z, 3)
+  for r in 2..6u32 { w.move(r, r + 2) }
+  w.by_name("callx0", "s", [XtensaMoves.z])
+  take(&w)
+  w.by_name("ret", "", [])
+  finish(&w, 4, &from, &out)
+}
+
+/// Makes the routine that goes on behind the running call of [make_try] with the same `call`, into [out]:
+/// `(call: ptr)`. It never returns to who calls it.
+export positional fn make_leave(from: &Memory.Source, out: &Emitted.Code) {
+  let w = stack(XtensaMoves.Work)
+  w.n.room.open(&from)
+  w.by_name("l32i", "tsi", [XtensaMoves.sp, 2, 0])
+  take(&w)
+  w.by_name("ret", "", [])
+  finish(&w, 4, &from, &out)
+}
+
 /// Makes the routine with which a thread lays itself down and another one goes on, into [out]: `(kept: ptr, next: ptr)`.
 /// What a call has to leave as it was lies on the stack of the thread from then on, and where that is goes to [kept]:
 /// where to go on, and the registers from 12 to 15. Whoever begins a thread puts the same five numbers on its stack.
@@ -90,12 +135,10 @@ export positional fn make_start(entry: u32, from: &Memory.Source, out: &Emitted.
 export positional fn make_switch(from: &Memory.Source, out: &Emitted.Code) {
   let w = stack(XtensaMoves.Work)
   w.n.room.open(&from)
-  w.add_number(XtensaMoves.sp, XtensaMoves.sp, -i64(switch_bytes), XtensaMoves.x)
-  for k in 0..5u32 { w.by_name("s32i", "tsi", [if k == 0 then XtensaInstructions.link_register else 11 + k, XtensaMoves.sp, k]) }
+  keep(&w)
   w.by_name("s32i", "tsi", [XtensaMoves.sp, 2, 0])
   w.move(XtensaMoves.sp, 3)
-  for k in 0..5u32 { w.by_name("l32i", "tsi", [if k == 0 then XtensaInstructions.link_register else 11 + k, XtensaMoves.sp, k]) }
-  w.add_number(XtensaMoves.sp, XtensaMoves.sp, switch_bytes, XtensaMoves.x)
+  take(&w)
   w.move(2, 12)
   w.by_name("ret", "", [])
   finish(&w, 4, &from, &out)

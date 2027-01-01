@@ -1,0 +1,128 @@
+/// Finds the code images of a plan where they stand. The chip runs code from its flash alone, so whoever made the file
+/// of this program has put each image of its plans where it runs, bound its imports and given it cells in the memory of
+/// the board ([Shelves]). To map a plan is to look up its rows there: nothing is copied, and a plan that came later has
+/// no code here.
+module Map
+import Cpu
+import EspMemory
+import FileAccess
+import HostTables
+import Os
+import Plan
+import Readers
+import Shelves
+import Team
+import Terminal
+
+// A mapped plan, in reserved memory.
+struct Mapping { plan: Plan.Plan file: [u8] table: [u8] first: u32 }
+
+positional unsafe fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
+  return view_from_pointer(&[Mapping], mapping, 1)
+}
+
+// The images that stand beside this program.
+fn images() -> [Shelves.Image] {
+  let shelf = Shelves.own() else { return [] }
+  return unsafe { view_from_pointer([Shelves.Image], ptr(shelf.images), shelf.image_count) }
+}
+
+// The one of the code [code] of [m].
+positional fn image_of(m: &Mapping, code: u32) -> Shelves.Image? {
+  if code >= m.plan.codes { return none }
+  let all = images()
+  return all[u64(m.first) + code] else none
+}
+
+// The first image of the plan whose code table begins with [rows], or `none`.
+positional fn first_of(rows: [u8], count: u32) -> u32? {
+  let shelf = Shelves.own() else { return none }
+  let maps = unsafe { view_from_pointer([Shelves.Mapped], ptr(shelf.maps), shelf.map_count) }
+  for one in maps {
+    if one.count != count or one.row_bytes > length(rows) { continue }
+    if rows[0..one.row_bytes] == Shelves.seen(one.rows, one.row_bytes) { return one.first }
+  }
+  return none
+}
+
+/// Finds all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the files of the
+/// plan and its code table, until [unmap]. On failure they remain the caller's.
+export unsafe fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
+  let shelf = Shelves.own() else { return .unverified }
+  let pages = Os.reserve(bytes = size(Mapping))
+  if pages == null { return .pages }
+  let m = &header(pages)[0]
+  m.plan = plan
+  var refused = HostTables.Refusal.none
+  if let first = first_of(plan.code, plan.codes) { m.first = first } else { refused = .unverified }
+  for code in 0..plan.codes {
+    if refused != .none { break }
+    let image = image_of(&m, code) else {
+      refused = .slot
+      break
+    }
+    if image.needs_node != 0 and not plan.node { refused = .node_effect }
+  }
+  if refused != .none {
+    Os.release(at = pages)
+    return refused
+  }
+  // The images find the function that runs a loop on several cores here. All of them have the same signature, which
+  // whoever placed them checked.
+  store(ptr, ptr(EspMemory.outer + EspMemory.outer_book), Team.split_steps())
+  m.file = plan.file
+  m.table = plan.table
+  store(ptr, out, pages)
+  return .none
+}
+
+/// Says what is used up if [map] refused a plan as [HostTables.Refusal.full], which it does not do here.
+export fn say_full() { Terminal.say(text = "refused BUD04: no room for the plan's code\n") }
+
+/// Returns the address of export [ordinal] in [code], or null if absent.
+export unsafe fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
+  let image = image_of(&header(mapping)[0], code) else { return null }
+  return if ordinal < image.export_count then ptr(load(u32, ptr(image.exports + 4 * ordinal))) else null
+}
+
+/// Returns the address of export [ordinal] in block [instance], or null if absent.
+export unsafe fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
+  let code = header(mapping)[0].plan.code_of(instance) else { return null }
+  return export_address(mapping = mapping, code = code, ordinal = ordinal)
+}
+
+/// An instruction in the code of a mapped plan.
+export struct Place {
+  image: [u8]          /// SHA-256 digest of the image that holds it
+  offset: u32          /// offset in that image, in bytes
+}
+
+/// Finds the image of [mapping] whose code holds the instruction at [at]. Returns `false` if none does.
+export unsafe fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
+  let m = &header(mapping)[0]
+  for code in 0..m.plan.codes {
+    let image = image_of(&m, code) else { break }
+    let offset = wrap(u64(at) - image.text)
+    if offset < image.text_bytes {
+      to.image = Shelves.seen(image.digest, 32)
+      to.offset = offset
+      return true
+    }
+  }
+  return false
+}
+
+/// Returns the byte capacity of reservable pool [pool] ([Plan.pool_bytes]).
+export unsafe fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
+  return header(mapping)[0].plan.pool_bytes(pool)
+}
+
+/// Gives back the retained files of the plan. The images stay where they are.
+export unsafe fn unmap(mapping: ptr) {
+  let m = &header(mapping)[0]
+  let file = m.file
+  if length(file) > 0 { FileAccess.drop(file = file) }
+  let table = m.table
+  if length(table) > 0 { FileAccess.drop(file = table) }
+  Os.release(at = mapping)
+}

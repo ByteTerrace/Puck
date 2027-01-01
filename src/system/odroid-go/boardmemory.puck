@@ -1,47 +1,67 @@
-/// Who has which pages of the memory beside the chip, 4 MiB less the stack where that lies there ([EspMemory]). It has no
-/// virtual addresses, so an address that somebody has takes memory. It is given in pieces of 64 KiB, the unit in which
-/// `Arenas` ask.
+/// Who has what of the memory beside the chip, 4 MiB less the stack where that lies there ([EspMemory]). It has no virtual
+/// addresses, so an address that somebody has takes memory. It is given in pieces of 512 bytes. What takes 4 KiB or more
+/// begins on a multiple of that, as a page does elsewhere, and what takes 64 KiB or more on a multiple of those, the unit
+/// in which `Arenas` ask.
 module BoardMemory
 import Bytes
 import EspMemory
-import Integers
+import Shelves
 
-const piece: u64 = 1 << 16
-const pieces: u32 = (EspMemory.outer_end - EspMemory.outer) >> 16
+const piece: u32 = 512
+const pieces: u32 = (EspMemory.outer_end - EspMemory.outer) / piece
+const book_pieces: u32 = EspMemory.outer_book / piece
 
-// By piece how many pieces were given from there on, or 0. It has the 64 bytes that a cell has.
-struct Book { given: [u8; pieces] }
-unsafe { cell book }
+// By piece how many pieces were given from there on, or 0. It lies at the start of that memory itself, and its own
+// pieces are never given.
+fn book() -> &[u16] { return unsafe { view_from_pointer(&[u16], ptr(EspMemory.outer), pieces) } }
+
+unsafe { cell begun }
 
 // Where the stack begins and the most that it takes, as the file of the program says.
 positional fn told(nth: u32) -> u32 { return unsafe { load(u32, ptr(EspMemory.stack_told_at + 4 * nth)) } }
 
-// How many pieces lie below the stack, or all.
-fn free_pieces() -> u32 {
-  if told(0) != EspMemory.outer_end { return pieces }
-  return sat(pieces - ((min(told(1), EspMemory.outer_end - EspMemory.outer) + (u32(piece) - 1)) >> 16))
+// How many pieces [bytes] bytes take, or one more than there are.
+positional fn pieces_of(bytes: u64) -> u32 in 0..=pieces + 1 {
+  return u32(min((min(max(bytes, 1), 1 << 32) + (piece - 1)) / piece, pieces + 1))
 }
 
-/// Gives [bytes] bytes of zeros from an address on that is a multiple of 64 KiB, or `null` where no so many lie side by
-/// side.
+// How many pieces lie below the stack, or all.
+fn free_pieces() -> u32 {
+  return if told(0) != EspMemory.outer_end then pieces else sat(pieces - pieces_of(told(1)))
+}
+
+// Begins the book: it is empty but for itself and the cells of the images beside the program, which are zeros.
+fn open() {
+  if unsafe { load(u32, address(begun)) != 0 } { return }
+  unsafe { store(u32, address(begun), 1) }
+  var taken: u32 in 0..=2 * pieces = book_pieces
+  if let shelf = Shelves.own() { taken = taken + pieces_of(shelf.cells) }
+  unsafe { Bytes.fill(to = ptr(EspMemory.outer), value = 0, count = u64(taken) * piece) }
+  if let first = &book()[0] { first = u16(taken) }
+}
+
+/// Gives [bytes] bytes of zeros, or `null` where no so many lie side by side.
 export positional unsafe fn take(bytes: u64) -> ptr {
-  let count = u32(min((max(bytes, 1) + (piece - 1)) >> 16, pieces + 1))
-  let all = &Book(address(book)).given
+  open()
+  let count = pieces_of(bytes)
+  let all = book()
   let most = free_pieces()
+  let step: u32 = if bytes >= 1 << 16 then (1 << 16) / piece else if bytes >= 4096 then 4096 / piece else 1
   var from: u32 = 0
   var at: u32 = 0
   while at < most bound pieces + 1 {
     let here = all[at] else { break }
     if here != 0 {
-      at = at + here
-      from = at
+      at = min(at + here, pieces)
+      from = (at + (step - 1)) / step * step
+      at = from
       continue
     }
     at = at + 1
     if at - from == count {
-      all[from] = wrap(u8(count)) else { break }
-      let to = ptr(EspMemory.outer + (from << 16))
-      Bytes.fill(to = to, value = 0, count = u64(count) << 16)
+      all[from] = wrap(u16(count)) else { break }
+      let to = ptr(EspMemory.outer + from * piece)
+      Bytes.fill(to = to, value = 0, count = u64(count) * piece)
       return to
     }
   }
@@ -51,6 +71,25 @@ export positional unsafe fn take(bytes: u64) -> ptr {
 /// Gives back what [take] gave. It does nothing for any other address.
 export positional unsafe fn give(at: ptr) {
   let past = wrap(u64(at) - EspMemory.outer)
-  if past & (piece - 1) != 0 { return }
-  if let one = &Book(address(book)).given[past >> 16] { one = 0 }
+  if past % piece != 0 or past < EspMemory.outer_book { return }
+  if let one = &book()[past / piece] { one = 0 }
+}
+
+/// The bytes that nobody has.
+export fn free() -> u64 {
+  open()
+  let all = book()
+  var at: u32 = 0
+  var count: u64 = 0
+  let most = free_pieces()
+  while at < most bound pieces + 1 {
+    let here = all[at] else { break }
+    if here == 0 {
+      count = count + 1
+      at = at + 1
+    } else {
+      at = at + here
+    }
+  }
+  return count * piece
 }

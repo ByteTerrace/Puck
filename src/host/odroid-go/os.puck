@@ -1,0 +1,794 @@
+/// What a program finds on an ODROID-GO, in place of a system (mirrors `host/uefi/os.puck`). The chip has a clock, a
+/// serial port and memory, and everything else is made here: threads that take turns on its first processor, and files
+/// in memory ([MemoryFiles]), among which are those that lie beside the program in the flash ([Shelves]). What is
+/// written is gone with the power. There are no sockets and no other programs.
+module Os
+import BoardMemory
+import Bytes
+import Chip
+import Cpu
+import Durations
+import EspMemory
+import Faults
+import Gates
+import Instants
+import MemoryFiles
+import Shelves
+import Texts
+import Timers
+
+/// The number of this system in plans.
+export const platform: u32 = 5
+
+/// The name of this system in a channel and in the folders of the repository.
+export const system = "odroid-go"
+
+/// What the names of programs end in.
+export const suffix = ".bin"
+
+/// The room of a buffer for a path, with its NUL.
+export const path_room = 1024
+
+const most_threads: u32 = 16
+const least_stack: u64 = 8192
+// What a thread that waits has on its stack (`XtensaThunks.make_switch`): where to go on, and four registers.
+const laid_down: u64 = 32
+
+unsafe {
+  foreign puck {
+    fn visit_file(given: ptr, name: ptr)
+    fn run_thread(given: ptr)
+  }
+}
+unsafe {
+  foreign c "chip" {
+    fn switch_to(kept: ptr, next: ptr) as "wide switch"
+    fn try_call(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 as "wide try"
+    fn leave_call(call: ptr) as "wide leave"
+  }
+}
+
+// What a thread does now.
+enum State: u32 { free = 0 runs = 1 waits = 2 }
+
+struct Thread {
+  kept: u64                      // Where its stack stands while another one goes on.
+  state: State
+  woken: u32
+  at: u64                        // The address of the word that it waits for, or 0,
+  until: Timers.Reading?         // and how long at most.
+  low: u64                       // Its stack, or 0 for the one that the program began with.
+  bytes: u64
+  start: ptr
+  given: ptr
+}
+
+struct Lock { path: u64 file: u64 alone: bool }
+
+// Why the last call of the files failed.
+enum Trouble: u32 { none = 0 absent = 1 refused = 2 }
+
+// What is known of the machine. It lies in memory of its own, whose address the cell holds.
+struct Machine {
+  current: u32 in 0..most_threads
+  threads: [Thread; most_threads]
+  locks: [Lock; 32]
+  trouble: Trouble
+  busy: bool
+  words: ptr                     // The words of the launch, each with a NUL behind it, and how many bytes.
+  word_bytes: u32
+  line: [u8; 64]                 // What the serial port has typed of a line so far.
+  line_used: u32 in 0..=64
+}
+unsafe { cell machine }
+unsafe fn m() -> ptr { return load(ptr, address(machine)) }
+
+// The flag at [Os.quit_cell], the bell behind it, how often the end was asked for, and the word of the console.
+struct Quit { asked: u32 bell: ptr times: u32 console: u32 }
+unsafe { cell quitting }
+
+// ---- The start and the end
+
+/// Readies what this module has. Returns `false`, once it said why, if the program cannot run.
+export unsafe fn begin(start: ptr) -> bool {
+  Chip.start_timer()
+  let own = BoardMemory.take(size(Machine))
+  if own == null { return refused("puck: no memory for the host\n") }
+  store(ptr, address(machine), own)
+  let s = &Machine(m())
+  // The launch is thread 0, on the stack that the program began with.
+  s.threads[0].state = .runs
+  if not MemoryFiles.begin(take = address(pool_take), give = address(pool_give), most = 512) {
+    return refused("puck: no memory for the files\n")
+  }
+  let shelf = Shelves.own() else { return refused("puck: nothing lies beside this program to play\n") }
+  s.words = ptr(shelf.words)
+  s.word_bytes = shelf.word_bytes
+  for file in Shelves.files(shelf) {
+    if not MemoryFiles.lend(Shelves.seen(file.path, file.path_bytes), Shelves.seen(file.at, file.bytes)) {
+      return refused("puck: no memory for the names of the files\n")
+    }
+  }
+  return true
+}
+
+positional fn refused(text: [u8]) -> bool {
+  let _ = out(text = text)
+  return false
+}
+
+unsafe fn pool_take(bytes: u64) -> ptr { return BoardMemory.take(bytes) }
+unsafe fn pool_give(memory: ptr) { BoardMemory.give(memory) }
+
+/// Says that the program ends with [code], and returns what its entry returns.
+export fn end(code: u32) -> u32 {
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  line.write("puck: ended ")
+  line.write_number(code)
+  line.write("\n")
+  let _ = out(text = line.shortened())
+  return code
+}
+
+/// Writes argument [index] of the launch to [to], or returns `none` behind the last.
+export unsafe fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
+  if index == 0 { return "puck" }
+  let s = &Machine(m())
+  var rest = view_from_pointer([u8], s.words, s.word_bytes)
+  for _ in 1..index { rest = rest[sat(length(word_of(rest)) + 1)..] else { return none } }
+  if length(rest) == 0 { return none }
+  let word = word_of(rest)
+  for k in 0..length(word) { to[k] = word[k] else { return none } }
+  return to[0..length(word)] else none
+}
+
+positional fn word_of(words: [u8]) -> [u8] {
+  let end = first_position(for c in words where c == 0) else { return words }
+  return words[0..end]
+}
+
+// ---- The console
+
+/// Writes [text] to the serial port. A line ends as a terminal wants it.
+export fn out(text: [u8]) -> bool {
+  for one in text {
+    if one == '\n' { Chip.say('\r') }
+    Chip.say(one)
+  }
+  return true
+}
+
+/// The same.
+export fn warn(text: [u8]) -> bool { return out(text = text) }
+
+/// The same.
+export fn report(text: [u8]) { let _ = out(text = text) }
+
+// Takes what the serial port has typed. The line `quit` ends the program as Ctrl+C does elsewhere: the worlds are saved.
+fn hear_console() {
+  let s = unsafe { &Machine(m()) }
+  for _ in 0..64 {
+    let sign = Chip.hear() else { return }
+    if sign != '\r' and sign != '\n' {
+      if let free = &s.line[s.line_used] {
+        free = sign
+        s.line_used = min(s.line_used + 1, 64)
+      }
+      continue
+    }
+    if s.line[0..s.line_used] == "quit" { raise_quit() }
+    s.line_used = 0
+  }
+}
+
+fn raise_quit() {
+  let quit = unsafe { &Quit(address(quitting)) }
+  unsafe { atomic_add(u32, address(quit.times), 1) }
+  if unsafe { atomic_exchange(u32, address(quit.asked), 1) == 0 and quit.bell != null } {
+    unsafe { atomic_add(u32, quit.bell, 1) }
+    unsafe { wake(at = quit.bell, count = greatest(u32)) }
+  }
+}
+
+// ---- Files
+
+// Notes why [MemoryFiles] refused, and returns [does].
+positional fn noted(does: bool) -> bool {
+  if not does { unsafe { Machine(m()).trouble = if MemoryFiles.failure() == .absent then .absent else .refused } }
+  return does
+}
+
+positional unsafe fn opened(path: ptr, mode: MemoryFiles.Mode) -> u64 {
+  let file = MemoryFiles.open(path = Bytes.borrow_c_string(p = path) else "", mode = mode)
+  let _ = noted(file != 0)
+  return file
+}
+
+/// Opens an existing file for reading. Returns `0` on failure.
+export unsafe fn open_read(path: ptr) -> u64 { return opened(path, .existing) }
+
+/// Creates a new file for writing. Returns `0` on failure, also if there is one.
+export unsafe fn open_new(path: ptr) -> u64 { return opened(path, .new) }
+
+/// The files of a handheld are nobody else's.
+export unsafe fn open_private(path: ptr) -> u64 { return opened(path, .new) }
+
+/// Opens or creates a file for appending. Returns `0` on failure.
+export unsafe fn open_append(path: ptr) -> u64 { return opened(path, .append) }
+
+/// Opens or creates a file for in-place read/write. Returns `0` on failure.
+export unsafe fn open_over(path: ptr) -> u64 { return opened(path, .over) }
+
+/// Returns the file size in bytes (rewinding offset to 0), or `none` on failure.
+export fn file_size(file: u64) -> u64? { return MemoryFiles.size_of(file = file) }
+
+/// Reads up to `length(to)` bytes from [file]. Returns `0` at the end, or `none` on error.
+export fn read(file: u64, to: &[u8]) -> u64? { return MemoryFiles.read(file = file, to = &to) }
+
+/// Writes all [bytes] to [file]. Returns `false` on error.
+export fn write(file: u64, bytes: [u8]) -> bool { return noted(MemoryFiles.write(file = file, bytes = bytes)) }
+
+/// There is no disk that a file could lie on.
+export fn sync(file: u64) -> bool { return true }
+
+/// The same.
+export fn begin_sync(file: u64) { }
+
+export fn close(file: u64) {
+  let s = unsafe { &Machine(m()) }
+  for k in 0..32 { if s.locks[k].file == file { s.locks[k] = Lock(path = 0, file = 0, alone = false) } }
+  MemoryFiles.close(file = file)
+}
+
+/// Returns `true` if a file lasts once [rename] put it in its place.
+export fn flushes_moves() -> bool { return true }
+
+/// Renames [from] over [to], returning `false` on failure.
+export unsafe fn rename(from: ptr, to: ptr) -> bool {
+  return noted(MemoryFiles.rename(from = Bytes.borrow_c_string(p = from) else "", to = Bytes.borrow_c_string(p = to) else ""))
+}
+
+/// The same here.
+export unsafe fn replace(from: ptr, to: ptr) -> bool { return rename(from = from, to = to) }
+
+// What tells [path] from the others (FNV-1a).
+positional unsafe fn told_of(path: ptr) -> u64 {
+  var told: u64 = 0xCBF29CE484222325
+  for byte in (Bytes.borrow_c_string(p = path) else "") { told = wrap((told ^ byte) * 0x100000001B3) }
+  return max(told, 1)
+}
+
+// Holds [path] for this handle: alone, or together with others that share it. Returns the file, or 0 if it is held
+// otherwise or cannot be opened.
+positional unsafe fn held(path: ptr, alone: bool, mode: MemoryFiles.Mode) -> u64 {
+  let s = &Machine(m())
+  let told = told_of(path)
+  s.busy = false
+  for lock in s.locks {
+    if lock.path == told and (alone or lock.alone) {
+      s.busy = true
+      return 0
+    }
+  }
+  let place = first(for k in 0..32 where s.locks[k].path == 0) else { return 0 }
+  let file = opened(path, mode)
+  if file != 0 { s.locks[place] = Lock(path = told, file = file, alone = alone) }
+  return file
+}
+
+/// Whether the last lock failed because somebody holds the file.
+export fn in_use() -> bool { return unsafe { Machine(m()).busy } }
+
+/// Opens or creates a file. Nobody else can hold it. Returns `0` on failure.
+export unsafe fn lock_file(path: ptr) -> u64 { return held(path, true, .over) }
+
+/// Opens or creates a file, and sets `made[0]` to `true` only when this call created it. Returns `0` on failure.
+export unsafe fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
+  let there = held(path, true, .existing)
+  if there != 0 or Machine(m()).busy { return there }
+  if not absent() { return 0 }
+  let fresh = held(path, true, .over)
+  made[0] = fresh != 0
+  return fresh
+}
+
+/// Opens or creates a file that others can share, and nobody can hold alone. Returns `0` on failure.
+export unsafe fn share_file(path: ptr) -> u64 { return held(path, false, .over) }
+
+/// Never: this module keeps the locks itself.
+export fn no_locks() -> bool { return false }
+
+/// Returns `true` if the last call that failed found nothing at its path.
+export fn absent() -> bool { return unsafe { Machine(m()).trouble == .absent } }
+
+/// Nothing to do: there is no disk.
+export unsafe fn sync_dir(path: ptr) -> bool { return true }
+
+/// The same.
+export unsafe fn sync_all(path: ptr) -> bool { return true }
+
+/// Never.
+export fn no_directory_sync() -> bool { return false }
+
+export unsafe fn remove(path: ptr) -> bool {
+  return noted(MemoryFiles.remove(path = Bytes.borrow_c_string(p = path) else ""))
+}
+
+/// Calls [visit] with [given] and the name of each entry in [path] that is not a directory. [visit] may delete the
+/// file. A directory that is not there has none.
+export unsafe fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+  let _ = MemoryFiles.each(
+    path = Bytes.borrow_c_string(p = path) else "",
+    folders = false,
+    given = given,
+    visit = visit,
+  )
+  return true
+}
+
+export unsafe fn create_dir(path: ptr) -> bool {
+  return noted(MemoryFiles.create_directory(path = Bytes.borrow_c_string(p = path) else ""))
+}
+
+export unsafe fn remove_dir(path: ptr) -> bool { return remove(path = path) }
+
+/// Creates directory [path], returning `true` if created or already existing.
+export unsafe fn make_dir(path: ptr) -> bool {
+  return MemoryFiles.is_directory(path = Bytes.borrow_c_string(p = path) else "") or create_dir(path = path)
+}
+
+/// Returns why the last call failed.
+export fn last_error() -> u32 { return unsafe { u32(Machine(m()).trouble) } }
+
+/// Nothing to do: no file here is a program.
+export unsafe fn make_executable(path: ptr) -> bool { return true }
+
+/// Returns `none`: no rule says which launcher may follow.
+export unsafe fn unfit_to_follow(path: ptr) -> u32? { return none }
+
+// ---- Memory
+
+/// Allocates zeroed memory. Returns null on error.
+export unsafe fn reserve(bytes: u64) -> ptr { return if bytes == 0 then null else BoardMemory.take(bytes) }
+
+/// The same here: the machine has no memory that is reserved and not taken.
+export unsafe fn reserve_space(bytes: u64) -> ptr { return reserve(bytes = bytes) }
+
+/// They are there.
+export unsafe fn commit_pages(at: ptr, bytes: u64) -> bool { return true }
+
+/// Fills the pages with zeros, as they read elsewhere after this.
+export unsafe fn decommit_pages(at: ptr, bytes: u64) { Bytes.fill(to = at, value = 0, count = bytes) }
+
+/// Whether instructions that a program has just written into its memory can run. The chip fetches them from its flash,
+/// and from no memory of the board.
+export const runs_code = false
+
+/// Returns `false` for [executable]. Nothing keeps a program from writing to what lies in its memory, so for the rest it
+/// returns `true` and changes nothing.
+export unsafe fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return not executable }
+
+/// Releases memory previously returned by [reserve] or [reserve_space].
+export unsafe fn release(at: ptr) { BoardMemory.give(at) }
+
+// ---- Time and chance
+
+/// Returns the time since the start in nanoseconds.
+fn now_ns() -> u64 { return sat(Chip.microseconds() * 1000) }
+
+/// What a timer shows that only goes forward.
+export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+
+/// The chip has no clock that goes on without power, so each day is the first one of 1970.
+export fn now() -> Instants.Instant { return Instants.from_unix(0) }
+
+/// Fills [to] with chance.
+export fn random(to: &[u8]) -> bool { return Chip.chance(&to) }
+
+// ---- Threads
+
+positional fn can_run(t: &Thread, now: Timers.Reading) -> bool {
+  return match t.state {
+    free { false }
+    runs { true }
+    waits { t.woken != 0 or is_past(t.until, now) }
+  }
+}
+
+positional fn is_past(until: Timers.Reading?, now: Timers.Reading) -> bool {
+  let end = until else { return false }
+  return not now.is_before(end)
+}
+
+// When a wait of [timeout] nanoseconds ends, or `none` for one that time does not end.
+positional fn deadline(timeout: u64) -> Timers.Reading? {
+  if timeout == greatest(u64) { return none }
+  return timer().plus(Durations.Duration(nanoseconds = timeout))
+}
+
+// Runs the other threads until this one can go on: the next in the round whose wait is over, again and again. When
+// none is, time passes.
+fn turn() {
+  let s = unsafe { &Machine(m()) }
+  let own = s.current
+  while true unbounded {
+    hear_console()
+    let now = timer()
+    let next = first(for step in 1..=most_threads where can_run(&s.threads[(own + step) % most_threads], now) {
+      (own + step) % most_threads
+    }) else { continue }
+    if next == own { return }
+    s.current = next
+    unsafe { switch_to(kept = address(s.threads[own].kept), next = ptr(s.threads[next].kept)) }
+    // Somebody gave the turn back.
+    if can_run(&s.threads[own], timer()) { return }
+  }
+}
+
+export enum Waited: u32 {
+  woken = 0
+  differed = 1         /// memory value did not equal expected at entry
+  late = 2
+}
+
+/// Waits while the `u32` at [at] equals [expected], up to [timeout] nanoseconds (`0xFFFFFFFFFFFFFFFF` for no timeout),
+/// until [wake] names the address. The other threads run meanwhile.
+export unsafe fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
+  let s = &Machine(m())
+  if atomic_add(u32, at, 0) != expected { return .differed }
+  let own = &s.threads[s.current]
+  own.woken = 0
+  own.at = u64(at)
+  own.until = deadline(timeout)
+  own.state = .waits
+  turn()
+  own.state = .runs
+  own.at = 0
+  return if own.woken != 0 then .woken else .late
+}
+
+/// Wakes up to [count] threads waiting at [at] (`0xFFFFFFFF` wakes all).
+export unsafe fn wake(at: ptr, count: u32) {
+  let s = &Machine(m())
+  var left = count
+  for k in 0..most_threads {
+    if left == 0 { break }
+    let t = &s.threads[k]
+    if t.at != u64(at) or t.woken != 0 { continue }
+    t.woken = 1
+    left = left - 1
+  }
+}
+
+export fn sleep_ms(milliseconds: u32) {
+  let s = unsafe { &Machine(m()) }
+  let own = &s.threads[s.current]
+  own.woken = 0
+  own.until = timer().plus(Durations.milliseconds(milliseconds))
+  own.state = .waits
+  turn()
+  own.state = .runs
+}
+
+/// The threads take turns only where one waits, and code that computes for long waits nowhere. So such code calls this
+/// between two parts of its work: a thread whose wait is over goes first.
+export fn give_turn() {
+  let s = unsafe { &Machine(m()) }
+  let now = timer()
+  if any(for k in 0..most_threads where k != s.current { can_run(&s.threads[k], now) }) { turn() }
+}
+
+/// Does nothing: nobody looks at the threads of this program by their names.
+export fn name_thread(name: [u8]) { }
+
+/// Lets every other thread that can run go on once.
+export fn step_aside() { sleep_ms(milliseconds = 0) }
+
+// Where a thread begins, and where it ends: its place is free then, and the others go on.
+unsafe {
+  foreign puck {
+    fn thread_begun(record: ptr) {
+      let t = &Thread(record)
+      run_thread(at = t.start, given = t.given)
+      t.state = .free
+      turn()
+    }
+  }
+}
+
+/// Starts a thread that calls `start(given)` on a stack of its own of at least 8 KiB. Returns `false` on failure.
+export unsafe fn thread(start: ptr, given: ptr, stack: u64) -> bool {
+  let s = &Machine(m())
+  let place = first(for k in 1..most_threads where s.threads[k].state == .free) else { return false }
+  let t = &s.threads[place]
+  let bytes = (clamp(stack, least_stack, 1 << 22) + 15) & ~15u64
+  // A thread that ended left its stack, which the next one of that size takes.
+  if t.low == 0 or t.bytes != bytes {
+    if t.low != 0 { release(at = ptr(t.low)) }
+    t.low = u64(reserve(bytes = bytes))
+    t.bytes = bytes
+    if t.low == 0 { return false }
+  }
+  t.start = start
+  t.given = given
+  let top = ptr(wrap(t.low + bytes - laid_down))
+  Bytes.fill(to = top, value = 0, count = laid_down)
+  store(u32, top, wrap(u32(u64(address(thread_begun)))))
+  store(u32, top + 4, wrap(u32(u64(address(t)))))
+  t.kept = u64(top)
+  t.at = 0
+  t.woken = 0
+  t.state = .runs
+  return true
+}
+
+/// The second processor of the chip does not help yet.
+export unsafe fn helper(start: ptr, given: ptr, stack: u64) -> bool { return false }
+
+/// There is no helper that could miss code.
+export fn catch_up() { }
+
+/// What this machine lacks to run programs of the engine: nothing.
+export fn lacking() -> [u8] { return "" }
+
+/// Does nothing here.
+export fn steady_waits() { }
+
+export fn cores() -> u32 in 1.. { return 1 }
+export fn threads() -> u32 in 1.. { return 1 }
+export fn first_beside(thread: u32) -> u32 { return thread }
+export fn processor() -> u32 { return 0 }
+
+/// Returns what tells this thread from the others of the program.
+export fn thread_id() -> u64 { return unsafe { u64(Machine(m()).current) + 1 } }
+
+/// Does nothing: a range behind the step that ended its loop runs to the end of its bound.
+export unsafe fn stop(call: ptr) { }
+
+/// The node here asks no library.
+export unsafe fn symbol(library: ptr, name: ptr) -> ptr { return null }
+
+// ---- Faults
+
+// Why the processor stopped (ESP32, `XCHAL_EXCCAUSE_*`; Xtensa ISA, Table 4-64).
+const refused_instruction: u32 = 0
+const divided_by_zero: u32 = 6
+const refused_read: u32 = 28
+const refused_write: u32 = 29
+
+unsafe {
+  foreign puck {
+    // Hears why the processor stopped ([EspMemory.hears_at]): where the words of a stop of a program lie, the
+    // instruction, the cause and the address that was asked for.
+    fn heard(words: u32, at: u32, cause: u32, asked: u32) {
+      let fault = stack(Faults.Call)
+      fault.thread = thread_id()
+      fault.instruction = ptr(at)
+      fault.cause = match cause {
+        refused_instruction { .instruction }
+        divided_by_zero { .division }
+        else { .memory }
+      }
+      // A stop of a program is an instruction that no processor has, with the address of its words in a register.
+      if cause == refused_instruction and words >= EspMemory.constants_at and words < EspMemory.constants_end {
+        fault.cause = .program
+        fault.text = ptr(words)
+      }
+      fault.address = ptr(asked)
+      fault.writes = cause == refused_write
+      begin_to_hear()
+      if Faults.ended_by(&fault) { return }
+      end_by_fault(call = address(fault))
+    }
+  }
+}
+
+fn begin_to_hear() { unsafe { store_release(u32, ptr(EspMemory.hears_at), wrap(u32(u64(address(heard))))) } }
+
+unsafe {
+  foreign puck {
+    // The routines of the compiler for the chip, as functions that have an address.
+    fn protected(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 {
+      return try_call(call = call, target = target, context = context, from = from, to = to, place = place)
+    }
+    fn protected_tick(call: ptr, target: ptr, context: ptr) {
+      let _ = try_call(call = call, target = target, context = context, from = 0, to = 0, place = 0)
+    }
+    fn left(call: ptr) { leave_call(call = call) }
+  }
+}
+
+/// Has a fault end the protected call that it met.
+fn hear_faults() {
+  unsafe { Faults.through(run = address(protected), tick = address(protected_tick), leave = address(left)) }
+  begin_to_hear()
+}
+
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the program.
+export unsafe fn end_by_fault(call: ptr) {
+  let _ = out(text = Faults.line(to = stack([u8; Faults.line_room]), fault = &Faults.Call(call)))
+  let _ = end(code = 1)
+  while true unbounded { }
+}
+
+// ---- The end
+
+/// One program runs on the chip.
+export fn own_process() -> u32 { return 1 }
+
+/// Returns the address of the ABI quit cell (`spec/abi.md` §5).
+export unsafe fn quit_cell() -> ptr { return address(quitting) }
+
+/// Returns the address of the console wake cell.
+export unsafe fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
+
+/// Never follows: nothing started this program that could go.
+export fn follow_owner(bond: u64) -> bool { return false }
+
+/// Has faults be heard. A line of the serial port can end the program from here on ([hear_console]). Returns an empty
+/// text, since nothing is missing for that.
+export fn listen_quit() -> [u8] {
+  hear_faults()
+  let _ = out(text = "puck: ready\n")
+  return ""
+}
+
+export fn quit_ended() { }
+export fn installs_alone() -> bool { return false }
+export fn unsigned_trial() -> bool { return false }
+
+// ---- Sockets, of which there are none
+
+export fn open_socket() -> u64 { return 0 }
+export fn close_socket(s: u64) { }
+export unsafe fn connect(s: u64, to: ptr) -> bool { return false }
+export fn connected(s: u64) -> bool { return false }
+export fn unfinished() -> bool { return false }
+export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? { return none }
+export fn send(s: u64, bytes: [u8]) -> i64 { return -1 }
+export fn send_at_once(s: u64) { }
+export fn end_sending(s: u64) { }
+export fn receive(s: u64, to: &[u8]) -> i64 { return -1 }
+export unsafe fn listen(at: ptr) -> u64 { return 0 }
+export fn accept(s: u64) -> u64 { return 0 }
+
+// 64 gates that the parts of the machine could call (`spec/abi.md` §6).
+unsafe {
+  foreign c {
+    fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(0, a, b, c, d, e, f) }
+    fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(1, a, b, c, d, e, f) }
+    fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(2, a, b, c, d, e, f) }
+    fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(3, a, b, c, d, e, f) }
+    fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(4, a, b, c, d, e, f) }
+    fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(5, a, b, c, d, e, f) }
+    fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(6, a, b, c, d, e, f) }
+    fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(7, a, b, c, d, e, f) }
+    fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(8, a, b, c, d, e, f) }
+    fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(9, a, b, c, d, e, f) }
+    fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(10, a, b, c, d, e, f) }
+    fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(11, a, b, c, d, e, f) }
+    fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(12, a, b, c, d, e, f) }
+    fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(13, a, b, c, d, e, f) }
+    fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(14, a, b, c, d, e, f) }
+    fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(15, a, b, c, d, e, f) }
+    fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(16, a, b, c, d, e, f) }
+    fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(17, a, b, c, d, e, f) }
+    fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(18, a, b, c, d, e, f) }
+    fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(19, a, b, c, d, e, f) }
+    fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(20, a, b, c, d, e, f) }
+    fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(21, a, b, c, d, e, f) }
+    fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(22, a, b, c, d, e, f) }
+    fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(23, a, b, c, d, e, f) }
+    fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(24, a, b, c, d, e, f) }
+    fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(25, a, b, c, d, e, f) }
+    fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(26, a, b, c, d, e, f) }
+    fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(27, a, b, c, d, e, f) }
+    fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(28, a, b, c, d, e, f) }
+    fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(29, a, b, c, d, e, f) }
+    fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(30, a, b, c, d, e, f) }
+    fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(31, a, b, c, d, e, f) }
+    fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(32, a, b, c, d, e, f) }
+    fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(33, a, b, c, d, e, f) }
+    fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(34, a, b, c, d, e, f) }
+    fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(35, a, b, c, d, e, f) }
+    fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(36, a, b, c, d, e, f) }
+    fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(37, a, b, c, d, e, f) }
+    fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(38, a, b, c, d, e, f) }
+    fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(39, a, b, c, d, e, f) }
+    fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(40, a, b, c, d, e, f) }
+    fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(41, a, b, c, d, e, f) }
+    fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(42, a, b, c, d, e, f) }
+    fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(43, a, b, c, d, e, f) }
+    fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(44, a, b, c, d, e, f) }
+    fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(45, a, b, c, d, e, f) }
+    fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(46, a, b, c, d, e, f) }
+    fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(47, a, b, c, d, e, f) }
+    fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(48, a, b, c, d, e, f) }
+    fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(49, a, b, c, d, e, f) }
+    fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(50, a, b, c, d, e, f) }
+    fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(51, a, b, c, d, e, f) }
+    fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(52, a, b, c, d, e, f) }
+    fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(53, a, b, c, d, e, f) }
+    fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(54, a, b, c, d, e, f) }
+    fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(55, a, b, c, d, e, f) }
+    fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(56, a, b, c, d, e, f) }
+    fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(57, a, b, c, d, e, f) }
+    fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(58, a, b, c, d, e, f) }
+    fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(59, a, b, c, d, e, f) }
+    fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(60, a, b, c, d, e, f) }
+    fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(61, a, b, c, d, e, f) }
+    fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(62, a, b, c, d, e, f) }
+    fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
+  }
+}
+
+/// Returns the trampoline address for gate [index], or null if `index > 63`.
+export unsafe fn gate_address(index: u32) -> ptr {
+  let all = stack([
+    address(gate0),
+    address(gate1),
+    address(gate2),
+    address(gate3),
+    address(gate4),
+    address(gate5),
+    address(gate6),
+    address(gate7),
+    address(gate8),
+    address(gate9),
+    address(gate10),
+    address(gate11),
+    address(gate12),
+    address(gate13),
+    address(gate14),
+    address(gate15),
+    address(gate16),
+    address(gate17),
+    address(gate18),
+    address(gate19),
+    address(gate20),
+    address(gate21),
+    address(gate22),
+    address(gate23),
+    address(gate24),
+    address(gate25),
+    address(gate26),
+    address(gate27),
+    address(gate28),
+    address(gate29),
+    address(gate30),
+    address(gate31),
+    address(gate32),
+    address(gate33),
+    address(gate34),
+    address(gate35),
+    address(gate36),
+    address(gate37),
+    address(gate38),
+    address(gate39),
+    address(gate40),
+    address(gate41),
+    address(gate42),
+    address(gate43),
+    address(gate44),
+    address(gate45),
+    address(gate46),
+    address(gate47),
+    address(gate48),
+    address(gate49),
+    address(gate50),
+    address(gate51),
+    address(gate52),
+    address(gate53),
+    address(gate54),
+    address(gate55),
+    address(gate56),
+    address(gate57),
+    address(gate58),
+    address(gate59),
+    address(gate60),
+    address(gate61),
+    address(gate62),
+    address(gate63)
+  ])
+  return all[index] else null
+}

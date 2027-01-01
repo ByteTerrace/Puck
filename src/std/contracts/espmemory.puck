@@ -20,6 +20,9 @@ export const end: u32 = 0x40000000
 export const outer: u32 = 0x3F800000
 export const outer_end: u32 = 0x3FC00000
 
+/// The first bytes of it are the book of who has what of the rest (`BoardMemory`).
+export const outer_book: u32 = 16384
+
 /// The cells of a program lie at the start of the memory for data, in at most so many bytes. The stack goes down from
 /// the end of that memory if it takes at most [most_stack], and from the end of the memory of the board if it takes more.
 export const most_cells: u32 = 16384
@@ -29,11 +32,17 @@ export const most_stack: u32 = 65536
 /// many bytes it takes at most, in four bytes each. It is the room that is left behind the heads of the file.
 export const stack_told_at: u32 = constants_at + 32
 
+/// Behind that, in four bytes, where what lies beside the program begins ([Shelves.Shelf]), or 0.
+export const shelf_told_at: u32 = stack_told_at + 8
+
 /// What the parts of the chip read by themselves, which they can only in this memory: the picture on the screen at 16
 /// bits for each of its 320 x 240 pixels, the lists that say to them what lies where, and the sound that is next.
 export const picture_at: u32 = first + most_cells
 export const lists_at: u32 = picture_at + 320 * 240 * 2
 export const sound_at: u32 = lists_at + 2048
+
+/// The last bytes of these lists: the address of the function that hears why the processor stopped, or 0.
+export const hears_at: u32 = sound_at - 8
 
 /// What a program may hand out as it likes, up to the end or to a stack there.
 export const free_at: u32 = sound_at + 16384

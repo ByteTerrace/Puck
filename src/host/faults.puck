@@ -404,6 +404,17 @@ export unsafe fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
   return true
 }
 
+/// Ends the protected call that the thread of [fault] runs with it, for a system that tells of a fault on the stack of
+/// that thread and has functions of its own to leave a call ([through]). It goes on behind the call and does not come
+/// back here. Returns `false` if the thread runs no such call, and then the process has to end.
+export positional unsafe fn ended_by(fault: &Call) -> bool {
+  let call = running(thread = fault.thread, from = 0, to = places)
+  if call == null { return false }
+  Call(call).take_fault(&fault)
+  leave(at = State(address(state)).leave, call = call)
+  return true
+}
+
 // What is written below the stack pointer. No address is one like this.
 const scribble: u8 = 0xCC
 

@@ -79,7 +79,7 @@ const all: [Row; System] = [
     "OdroidGo",
     "OdroidGo()",
     "src/os/odroid-go/node.puck",
-    "src/host/* !src/host/root.puck src/host/store src/host/odroid-go src/host/test-root",
+    "src/host/* !src/host/root.puck !src/host/map.puck src/host/store src/host/odroid-go src/host/uefi/memoryfiles.puck src/system/odroid-go/boardmemory.puck src/system/odroid-go/chip.puck src/host/test-root",
     ""
   )
 ]

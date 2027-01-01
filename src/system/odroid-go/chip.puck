@@ -159,3 +159,17 @@ export fn hear() -> u8? {
   if read(serial, serial_state_at) & 255 == 0 { return none }
   return wrap(u8(read(serial, 0) & 255))
 }
+
+// ---- Chance
+
+const noise: u32 = 0x3FF75144
+
+/// Fills [to] with numbers of the generator of the chip (§24). They are true chance while something feeds it noise.
+export positional fn chance(to: &[u8]) -> bool {
+  for k in 0..length(to) {
+    // It takes in new noise all the time, and a word of it has as much as it can after some microseconds.
+    if k % 4 == 0 { pause(2) }
+    to[k] = wrap(u8(read(noise, 0) >> (8 * (u32(k & 3)))))
+  }
+  return true
+}
