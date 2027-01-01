@@ -1,6 +1,7 @@
 /// The file of a cartridge: 16 bytes in front of its chips that say which board it has, in the form of
 /// [iNES](https://www.nesdev.org/wiki/INES) or [NES 2.0](https://www.nesdev.org/wiki/NES_2.0).
 module DeckCartridges
+import Views
 
 /// The boards that the machine has. A new one comes behind the others, since a save keeps the number.
 export enum Board: u8 {
@@ -167,6 +168,8 @@ const programs_of_uxrom: u32 = 1 << 22
 
 // Whether the board of [c] can have memories of its sizes.
 positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
+  // Every program window needs a bank, including the fixed last bank of a UxROM.
+  if c.programs == 0 { return false }
   let ram = u64(c.work) + c.kept
   if not is_power(ram) and ram != 0 { return false }
   if has_trainer and ram < 8192 { return false }
@@ -176,7 +179,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   return match c.board {
     plain { (c.programs == 16384 or c.programs == 32768) and patterns == 8192 and ram <= 8192 }
     mmc1 {
-      c.programs >= 16384
+      c.programs % 16384 == 0
           and c.programs <= (if c.is_whole then 32768 else programs_most)
           and patterns <= 1 << 17
           and ram <= 32768
@@ -189,6 +192,23 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
       c.programs % 16384 == 0 and c.programs <= programs_most and patterns == 8192 and ram <= 8192 and c.wiring != .four
     }
   }
+}
+
+example {
+  let image = stack([u8; 16 + 24576 + 8192])
+  let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 0, 1, 0x20, 8]
+  Views.copy(to = &image, from = head)
+  let c = stack(Cartridge)
+  read(image, &c) == Refusal.memory
+  image[6] = 0x70
+  read(image, &c) == Refusal.memory
+  // Three units of 8 KiB leave the second half of the last MMC1 bank in the pattern chip.
+  image[6] = 0x10
+  image[4] = (13 << 2) | 1
+  image[9] = 15
+  read(image, &c) == Refusal.memory
+  image[4] = 14 << 2
+  read(image, &c) == none
 }
 
 positional fn is_power(n: u64) -> bool { return n != 0 and popcount(n) == 1 }
