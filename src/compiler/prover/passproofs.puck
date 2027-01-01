@@ -40,7 +40,27 @@ struct Frame { body: Pir.Body words: &[Spans.Span] }
 // addresses, guards and every preceding store agree. This includes overlapping views.
 struct Touch { path: u32 address_bits: Spans.Span word: Spans.Span op: Pir.Op holds: u32 gap: u8 }
 
+// The entry, one arbitrary turn and the shared exit of a loop. Its claims belong to
+// the turn, never to code following it, where that particular turn need not have run.
+struct Turn {
+  bound_: i64
+  traits: Pir.Traits
+  path: u32
+  first: [Spans.Span]
+  index: Spans.Span
+  state: [Spans.Span]
+  next: [Spans.Span]
+  exit_: [Spans.Span]
+  valid: u32
+  start: u32
+  end: u32
+}
+
 struct Walk {
+  turns: Lists.List(Turn)
+  done: u32
+  in_turn: bool
+  owed: u32
   outside: bool
   behind: bool
   touches: Lists.List(Touch)
@@ -223,7 +243,7 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   let wide = to.width()
   let from = kind(&f, a)
   let by = kind(&f, b)
-  if w.outside and op == .stack { w.why = "mixed stack and caller memory" return none }
+  if (w.outside or w.in_turn) and op == .stack { w.why = "mixed stack and caller memory" return none }
   if w.outside and (op == .offset or op == .index) { return address_of(&w, s, x, y, path) }
   if w.outside and op == .constant and to == .ptr { return Circuits.number(&c, 0, wide) }
   if op == .load and to == .bool {
@@ -374,9 +394,83 @@ positional fn carried_on(c: &Circuits.Circuit, now: [Spans.Span], next: [Spans.S
   return kept.used()
 }
 
+positional fn arbitrary(c: &Circuits.Circuit, like: [Spans.Span]) -> [Spans.Span] {
+  let out = stack(Lists.List(Spans.Span))
+  for word in like { c.room.push(&out, Circuits.inputs(&c, word.count)) }
+  return out.used()
+}
+
+positional fn equal_words(c: &Circuits.Circuit, a: [Spans.Span], b: [Spans.Span]) -> u32 {
+  if length(a) != length(b) { return no }
+  var holds = yes
+  for k in 0..length(a) {
+    let other = b[k] else { return no }
+    if a[k].count != other.count { return no }
+    holds = Circuits.both(&c, holds, Circuits.same(&c, a[k], other))
+  }
+  return holds
+}
+
+// Equal initial states and equal next states (including the decision to continue) keep
+// the loops together for every turn. A shared arbitrary exit forgets what the loop did.
+// A countermodel involving such an exit is not a concrete input.
+positional fn induct(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  if w.in_turn or w.buffers.count != 0 { return fail(&w, "nested induction or live stack") }
+  let c = &w.proof.c
+  let initial = values(&w, &f, args) else { return false }
+  let t = stack(Turn)
+  let params = (f.body.regions[s.region] else Pir.Region()).params
+  let indexed = s.traits & .indexed != .none
+  if w.behind {
+    t = w.turns.get(w.done) else { return fail(&w, "additional loop") }
+    if t.bound_ != s.number or t.traits != s.traits or t.start != w.seen {
+      return fail(&w, "changed loop bound or position")
+    }
+    w.done += 1 else { return false }
+    require(&w, path, t.path)
+    require(&w, t.path, path)
+    require(&w, path, equal_words(&c, t.first, initial))
+  } else {
+    t.start = w.touches.count
+    t.bound_ = s.number
+    t.traits = s.traits
+    t.path = path
+    t.first = initial
+    t.state = arbitrary(&c, initial)
+    t.exit_ = arbitrary(&c, initial)
+    if indexed { t.index = Circuits.inputs(&c, kind(&f, params.at).width()) }
+  }
+  let outer = w.valid
+  w.valid = yes
+  var first = params.at
+  if indexed {
+    f.words[first] = t.index else { return false }
+    first += 1 else { return false }
+    if s.number > 0 and s.number <= greatest(u32) {
+      require(&w, yes, Circuits.less(&c, t.index, Circuits.number(&c, u32(s.number), t.index.count), false))
+    }
+  }
+  if not assign(&f, Spans.Span(at = first, count = s.results.count), t.state) { return false }
+  w.in_turn = true
+  let next = region(&w, &side, &f, s.region, yes, depth) else { return false }
+  w.in_turn = false
+  if w.behind {
+    if t.end != w.seen { return fail(&w, "changed loop memory accesses") }
+    let holds = Circuits.both(&c, w.valid, equal_words(&c, t.next, next))
+    w.owed = Circuits.both(&c, w.owed, Circuits.either(&c, t.valid ^ 1, holds))
+  } else {
+    t.valid = w.valid
+    t.end = w.touches.count
+    t.next = next
+    c.room.push(&w.turns, t)
+  }
+  w.valid = outer
+  return assign(&f, s.results, t.exit_)
+}
+
 positional fn loop(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
   let c = &w.proof.c
-  if s.number <= 0 or s.number > most_steps { w.why = "loop without a bound within 4096 turns" return false }
+  if s.number <= 0 or s.number > most_steps { return induct(&w, &side, &f, s, args, path, depth) }
   let params = (f.body.regions[s.region] else Pir.Region()).params
   let indexed = s.traits & .indexed != .none
   let first = if indexed then sat(params.at + 1) else params.at
@@ -418,6 +512,20 @@ positional fn branch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Spa
   return true
 }
 
+positional fn write(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
+  let pointer = f.words[(args[1] else nowhere)] else { return false }
+  let a = args[0] else { return false }
+  let x = f.words[a] else { return false }
+  let stored = kind(&f, a)
+  let data = if stored == .bool then Circuits.wide(&w.proof.c, x, 8, false) else x
+  if (not w.outside and not stored.is_integer() and stored != .bool)
+      or access(&w, path, s, pointer, data, data.count) == none {
+    if w.why == "" { w.why = "unsupported store" }
+    return false
+  }
+  return true
+}
+
 positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
   let v = s.results.at
   let target = (f.body.values[v] else Pir.Value()).type
@@ -428,6 +536,28 @@ positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32
   }
   if word.count != target.kind.width() { return fail(&w, "wrong result width") }
   f.words[v] = word else { return false }
+  return true
+}
+
+positional fn step(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, args: [u32], path: u32, depth: u32) -> bool {
+  let op = s.op
+  let a = args[0] else nowhere
+  let x = f.words[a] else Spans.Span()
+  if op == .branch {
+    if not branch(&w, &side, &f, s, x, path, depth) { return false }
+  } else if op == .switch {
+    if not switch(&w, &side, &f, s, x, path, depth) { return false }
+  } else if op == .call and s.extra.count == 0 {
+    let given = values(&w, &f, args) else { return false }
+    let result = run(&w, &side, s.symbol, given, path, depth) else { return false }
+    if not assign(&f, s.results, result) { return false }
+  } else if op == .loop {
+    if not loop(&w, &side, &f, s, args, path, depth) { return false }
+  } else if op == .store {
+    if not write(&w, &f, s, args, path) { return false }
+  } else if not result_of(&w, &f, s, args, path) {
+    return false
+  }
   return true
 }
 
@@ -450,30 +580,7 @@ positional fn region(
     let args = Pir.reads(of = &f.body, step = s)
     let op = s.op
     if op == .leave or op == .yield or op == .next { return values(&w, &f, args) }
-    let a = args[0] else nowhere
-    let x = f.words[a] else Spans.Span()
-    if op == .branch {
-      if not branch(&w, &side, &f, s, x, path, depth + 1) { return none }
-    } else if op == .switch {
-      if not switch(&w, &side, &f, s, x, path, depth + 1) { return none }
-    } else if op == .call and s.extra.count == 0 {
-      let given = values(&w, &f, args) else { return none }
-      let result = run(&w, &side, s.symbol, given, path, depth + 1) else { return none }
-      if not assign(&f, s.results, result) { return none }
-    } else if op == .loop {
-      if not loop(&w, &side, &f, s, args, path, depth + 1) { return none }
-    } else if op == .store {
-      let pointer = f.words[(args[1] else nowhere)] else { return none }
-      let stored = kind(&f, a)
-      let data = if stored == .bool then Circuits.wide(&w.proof.c, x, 8, false) else x
-      if (not w.outside and not stored.is_integer() and stored != .bool)
-          or access(&w, path, s, pointer, data, data.count) == none {
-        if w.why == "" { w.why = "unsupported store" }
-        return none
-      }
-    } else if not result_of(&w, &f, s, args, path) {
-      return none
-    }
+    if not step(&w, &side, &f, s, args, path, depth + 1) { return none }
     at = Pir.after(of = &f.body, at = at)
   }
   return none
@@ -618,21 +725,27 @@ export positional fn compare(
     }
     c.room.push(&p.params, Circuits.inputs(&c, t.kind.width()))
   }
+  w.owed = yes
   w.left = most_steps
   w.valid = yes
   let first = run(&w, &before, symbol, p.params.used(), yes, 0) else { return refused(&w) }
-  if w.valid != yes {
-    // Inconsistent premises would make any two results appear equal.
-    let witness = BitProofs.ask(&p, w.valid, search, Spans.Span())
+  let premise = w.valid
+  // Ask for a witness for the premises of the turns too. An impossible turn cannot
+  // establish that the transitions agree. Its claims never constrain the exit.
+  var possible = premise
+  for t in w.turns.used() { possible = Circuits.both(&c, possible, t.valid) }
+  if possible != yes {
+    let witness = BitProofs.ask(&p, possible, search, Spans.Span())
     if witness.answer != .found or BitProofs.is_short(&p) { return Answer(why = "no valid input established") }
     p.numbers.clear()
-    Ways.say(&p.here, &c, .types, w.valid)
+    if w.turns.count == 0 { Ways.say(&p.here, &c, .types, w.valid) }
   }
   w.valid = yes
   w.behind = true
   w.buffers.clear()
   w.bytes = 0
   let last = run(&w, &after, symbol, p.params.used(), yes, 0) else { return refused(&w) }
+  if w.done != w.turns.count { return Answer(why = "fewer loops") }
   if w.seen != w.touches.count { return Answer(why = "fewer memory accesses") }
   if length(first) != length(last) or length(first) != a.gives.count { return refused(&w) }
   for k in 0..length(first) {
@@ -641,7 +754,9 @@ export positional fn compare(
     require(&w, yes, Circuits.same(&c, first[k], other))
   }
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
-  let answer = settle(&p, &before.code, name, w.valid ^ 1)
+  let differs = Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
+  let answer = settle(&p, &before.code, name, differs)
+  if answer.differs and w.turns.count != 0 { return Answer(why = "loop induction did not hold") }
   if answer.differs and w.outside { return Answer(why = "unconfirmed difference with symbolic memory") }
   return answer
 }

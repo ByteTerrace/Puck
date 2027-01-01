@@ -1,0 +1,12 @@
+// puckc proofs --passes prints "BoundedTurns.count PROVED"
+module BoundedTurns
+
+fn count(n: u8 in 0..=6) -> u8 {
+  var left = n
+  var total: u8 = 0
+  while left != 0 bound 10000 else { return 99 } {
+    total = wrap(total + left * 2)
+    left = wrap(left - 1)
+  }
+  return total
+}
