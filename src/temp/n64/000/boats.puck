@@ -329,15 +329,7 @@ positional fn stand(s: &Stages.Stage, t: Boat, slot: u32 in 0..most) {
   let back = if t.make == .skimmer then stack([n2, n2]) else stack([half, less1])
   Stages.bend(&s, slot, t.swivel, none, t.heads[1].yaw, none, false)
   for i in 0..2 {
-    Stages.bend(
-      &s,
-      slot,
-      t.barrels[i],
-      t.heads[i].pitch,
-      none,
-      Frames.Point(x = zero, y = zero, z = t.recoils[i].now.negated().times(back[i])),
-      true,
-    )
+    Stages.kick(&s, slot, t.barrels[i], t.recoils[i].now.negated().times(back[i]), t.heads[i].pitch)
   }
 }
 positional fn leave_wake(s: &Stages.Stage, t: &Boat, slot: u32 in 0..most) {

@@ -154,6 +154,10 @@ export struct Used { nodes: u32 in 0..=Scenes.nodes_most things: u32 in 0..=Scen
 
 /// Puts a craft into a scene, in front of all that stands there. False if there is no room.
 export positional fn put(s: &Scenes.Scene, u: &Used, c: Craft, m: Model) -> bool {
+  return put_at(&s, &u, c, m, c.frames[0])
+}
+/// The same with its first part somewhere else.
+export positional fn put_at(s: &Scenes.Scene, u: &Used, c: Craft, m: Model, root: Frames.Frame) -> bool {
   let first = u.nodes
   if first + m.part_count > Scenes.nodes_most or m.part_count == 0 { return false }
   var at: u32 in 0..=lists_most = 0
@@ -177,6 +181,7 @@ export positional fn put(s: &Scenes.Scene, u: &Used, c: Craft, m: Model) -> bool
       u.things = min(u.things + 1, Scenes.things_most)
     }
   }
+  s.nodes[first].frame = root
   s.nodes[first].next = s.root
   s.root = u16(first)
   u.nodes = min(first + m.part_count, Scenes.nodes_most)

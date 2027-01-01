@@ -1,0 +1,386 @@
+/// A level with its mission: what it begins with, what happens in it, and how it ends. The original has this in
+/// `level_load.c` and in what it calls there.
+module Missions
+import Battles
+import Cartridges
+import Launchers
+import Levels
+import MissionBarkhesh
+import MissionCalamari
+import MissionCanyonRace
+import MissionChandrila
+import MissionConstructionYards
+import MissionCorellia
+import MissionFest
+import MissionGerrardV
+import MissionHoth
+import MissionJadeMoon
+import MissionKessel
+import MissionKesselPrisons
+import MissionKileII
+import MissionMosEisley
+import MissionNonnah
+import MissionOnFoot
+import MissionSeerdon
+import MissionSullust
+import MissionTaloraan
+import MissionTrench
+import Pilots
+import Rosters
+import Scripts
+import Singles
+import SongPlaces
+import Sprays
+import Stages
+import Stories
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const until_it_begins_again: Singles.Single = Singles.of("7")
+const until_it_ends: Singles.Single = Singles.of("1.1")
+const hopeless: u32 = 16                      // The level in which one has only one craft.
+
+/// Begins a level that has been chosen in the battle's stage, with the story of its mission if [is_told]. False if
+/// something of it is missing.
+export positional fn begin(
+  rom: [u8],
+  b: &Battles.Battle,
+  w: &Rosters.Works,
+  pad: &Pilots.Pad,
+  arms: Pilots.Arms,
+  is_told: bool,
+) -> bool {
+  let is_good = Battles.begin(rom, &b, &w, &pad, arms)
+  Stories.begin(&b.story, is_told)
+  if is_told { begin_told(&b) }
+  return is_good
+}
+
+// ---- What the last tick has asked for
+
+/// Leaves a level that is over, as it does by itself once nobody talks any more, [time] ago.
+export positional fn leave(b: &Battles.Battle, time: Singles.Single) {
+  b.mode = .ends
+  b.since = until_it_ends.minus(time)
+}
+// Goes over to another way of going on.
+positional fn turn_to(b: &Battles.Battle, mode: Battles.Mode, time: Singles.Single) {
+  b.mode = mode
+  b.step = 0
+  b.since = time
+}
+positional fn take(b: &Battles.Battle, ask: Battles.Asks) -> bool {
+  if b.asks & ask == .none { return false }
+  b.asks = b.asks & ~ask
+  return true
+}
+positional fn answer(b: &Battles.Battle, pad: Pilots.Pad) {
+  if take(&b, .waits) and b.mode == .plays { wait(&b) }
+  if take(&b, .goes_on) and b.mode == .waits { end_wait(&b) }
+  if (b.mode == .plays or b.mode == .shows) and take(&b, .shows) { show(&b, pad) }
+  if b.mode == .plays {
+    if take(&b, .lost_craft) { lose_craft(&b) }
+    if b.mode == .plays and take(&b, .loses) { turn_to(&b, .is_lost, zero) }
+    if b.mode == .plays and take(&b, .wins) { turn_to(&b, .is_won, zero) }
+  }
+  if take(&b, .shown) { play_on(&b, pad) }
+  if take(&b, .leaves) and b.mode != .ends {
+    b.mode = .ends
+    b.since = until_it_ends
+    Stages.ask(&b.stage, .fades_all, 0, 0)
+  }
+  if take(&b, .song_ends) and b.mode == .loses_craft {
+    Stages.ask(&b.stage, .fades_songs, 0, 0)
+    b.step = sat(b.step + 1)
+  }
+}
+positional fn lose_craft(b: &Battles.Battle) {
+  if b.is_recorded {
+    b.asks = b.asks | .leaves
+    b.result = .left
+    return
+  }
+  if b.stage.level == hopeless {
+    b.asks = b.asks | .loses
+    return
+  }
+  if b.stage.gifts & 0x400000 != 0 { wrap(b.lives += 1) }
+  wrap(b.lives -= 1)
+  if b.lives == 0 {
+    b.result = .no_lives
+    b.asks = b.asks | .leaves
+    return
+  }
+  Stages.ask(&b.stage, .loss_song, 0, 0)
+  turn_to(&b, .loses_craft, zero)
+}
+
+// The player has stopped the game, and all stays as it is until the menu is gone.
+positional fn wait(b: &Battles.Battle) {
+  b.mode = .waits
+  b.stage.is_still = true
+  b.stage.will_wait = false
+  b.shows_dials_again = not b.pilot.cams.hides_view
+  b.pilot.cams.hides_view = true
+  Stages.ask(&b.stage, .holds, 0, 0)
+}
+positional fn end_wait(b: &Battles.Battle) {
+  b.mode = .plays
+  b.stage.is_still = false
+  if b.shows_dials_again { b.pilot.cams.hides_view = false }
+  Stages.ask(&b.stage, .lets_go, 0, 0)
+}
+
+// ---- What it shows
+
+// A camera of the level shows something, and meanwhile the player does nothing.
+positional fn show(b: &Battles.Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  if b.shown != 0 {
+    s.elsewhere = Cartridges.point_at(s.things[..], wrap(b.shown + 0x10))
+    s.is_elsewhere = true
+    Battles.come_near(&b, pad)
+  }
+  Pilots.show_film(&s, &b.pilot, pad, b.shown, b.shows_fall)
+  b.is_shown = true
+  b.is_black = 3
+  turn_to(&b, .shows, zero)
+  Pilots.stop_trails(&s, &b.pilot)
+  Battles.see(&b)
+}
+// The camera has shown it: another one does, or the player flies on from the place that its record names.
+positional fn end_show(b: &Battles.Battle) {
+  let s = &b.stage
+  Pilots.stop_showing(&s, &b.pilot)
+  let was = b.shown
+  if was != 0 {
+    let name = Levels.text_of(s.things[..], was, Pilots.camera_goes_on)
+    if length(name) > 0 and name[0] != '-' {
+      if let next = Levels.find(s.things[..], name) {
+        match Cartridges.half_at(s.things[..], next.at) {
+          1 {
+            Pilots.stop_trails(&s, &b.pilot)
+            Pilots.put_back(&s, &b.pilot, false)
+          }
+          2 { Battles.move_player(&b, Cartridges.point_at(s.things[..], wrap(next.at + 0x10))) }
+          0x26 {
+            b.shown = next.at
+            b.asks = b.asks | .shows
+            return
+          }
+          else { }
+        }
+      }
+    }
+  }
+  b.asks = b.asks | .shown
+}
+// The player flies on, or the level is over because of what came meanwhile.
+positional fn play_on(b: &Battles.Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  let p = &b.pilot
+  if p.f.state & (.falls | .lies | .gone) != .none {
+    wrap(b.lives -= 1)
+    if b.lives == 0 {
+      b.result = .no_lives
+      b.asks = b.asks | .leaves
+      return
+    }
+  }
+  if b.asks & (.loses | .wins) != .none {
+    turn_to(&b, if b.asks & .loses != .none then .is_lost else .is_won, zero)
+    b.asks = b.asks & ~(.loses | .wins)
+    return
+  }
+  s.is_elsewhere = false
+  b.is_shown = false
+  b.shows_fall = false
+  Pilots.fly_on(&s, &p, pad)
+  Battles.see(&b)
+  b.is_black = 3
+  turn_to(&b, .plays, zero)
+  if p.f.state & (.falls | .lies | .gone | .fresh) != .none {
+    for i in 0..2 { Launchers.fill(&p.launchers[i]) }
+    turn_to(&b, .loses_craft, zero)
+    b.step = 1
+    b.asks = b.asks & ~.lost_craft
+  }
+}
+
+// ---- How it goes on
+
+positional fn go_on(b: &Battles.Battle, pad: &Pilots.Pad, time: Singles.Single) {
+  match b.mode {
+    plays {
+      if Pilots.is_on(pad, .halt) {
+        b.asks = b.asks | .waits
+        b.stage.will_wait = true
+      }
+    }
+    loses_craft { begin_again(&b, &pad, time) }
+    is_lost, is_won {
+      if b.step == 0 and b.is_quiet {
+        b.result = if b.mode == .is_won then .won else .lost
+        b.asks = b.asks | .leaves
+        b.step = 1
+      }
+    }
+    ends {
+      let left = b.since.minus(time)
+      if b.since.above(half) and left.at_most(half) {
+        // The picture is wiped away, by one of two ways.
+        b.is_wiped = true
+        b.wipes_other_way = Sprays.next(&b.stage.dice) & 1 != 0
+      }
+      b.since = left
+      if left.less(zero) { b.stage.is_over = true }
+    }
+    else { }
+  }
+}
+// The craft of the player is lost, and after a while it begins again.
+positional fn begin_again(b: &Battles.Battle, pad: &Pilots.Pad, time: Singles.Single) {
+  b.since = b.since.plus(time)
+  if b.step == 0 {
+    if b.since.above(until_it_begins_again) { b.step = 1 }
+  } else if b.step == 1 {
+    Battles.begin_again(&b, &pad)
+    b.since = zero
+    b.step = 2
+  } else if b.step == 2 and b.since.at_least(one) {
+    if b.story.is_told { go_on_told(&b) }
+    Stages.ask(&b.stage, .restarts_songs, 0, 0)
+    SongPlaces.forget(&b.places)
+    Stages.ask(&b.stage, .ends_talk, 0, 0)
+    Stages.ask(&b.stage, .talks_on, 0, 0)
+    b.mode = .plays
+  }
+}
+
+/// The first part of a tick, which lasts for [time]: the mission goes on, and so does everybody.
+export positional fn update(b: &Battles.Battle, pad: &Pilots.Pad, time: Singles.Single) {
+  let s = &b.stage
+  Battles.begin_tick(&b, time)
+  answer(&b, pad)
+  go_on(&b, &pad, time)
+  s.is_played = b.mode == .plays
+  if s.is_still { return }
+  let y = &b.story
+  Stories.pass(&y, time)
+  if b.mode == .plays and y.is_told { update_told(&b, time) }
+  Battles.update(&b, &pad)
+  for _ in 0..=Stories.calls_most {
+    let cue = Stories.due(&b.story, b.stage.mission, time) else { return }
+    play(&b, cue)
+  }
+}
+/// The second part: the camera goes on, and may have shown all that it had to show.
+export positional fn look(b: &Battles.Battle, pad: Pilots.Pad) {
+  Battles.look(&b, pad)
+  if b.pilot.cams.is_over { end_show(&b) }
+}
+/// Ends the level, once it is over.
+export positional fn end(b: &Battles.Battle) { if b.story.is_told { end_told(&b) } }
+
+// ---- The missions of the levels
+
+positional fn begin_told(b: &Battles.Battle) {
+  match b.stage.level {
+    0 { MissionMosEisley.begin(&b) }
+    1 { MissionBarkhesh.begin(&b) }
+    2 { MissionNonnah.begin(&b) }
+    3 { MissionCorellia.begin(&b) }
+    4 { MissionGerrardV.begin(&b) }
+    5 { MissionJadeMoon.begin(&b) }
+    6 { MissionConstructionYards.begin(&b) }
+    7 { MissionKileII.begin(&b) }
+    8 { MissionKessel.begin(&b) }
+    9 { MissionKesselPrisons.begin(&b) }
+    10 { MissionTaloraan.begin(&b) }
+    11 { MissionFest.begin(&b) }
+    12 { MissionChandrila.begin(&b) }
+    13 { MissionSullust.begin(&b) }
+    14 { MissionSeerdon.begin(&b) }
+    15 { MissionCalamari.begin(&b) }
+    16 { MissionCanyonRace.begin(&b) }
+    17 { MissionTrench.begin(&b) }
+    18 { MissionHoth.begin(&b) }
+    20 { MissionOnFoot.begin(&b) }
+    else { }
+  }
+}
+positional fn update_told(b: &Battles.Battle, time: Singles.Single) {
+  match b.stage.level {
+    0 { MissionMosEisley.update(&b) }
+    1 { MissionBarkhesh.update(&b) }
+    2 { MissionNonnah.update(&b) }
+    3 { MissionCorellia.update(&b) }
+    4 { MissionGerrardV.update(&b) }
+    5 { MissionJadeMoon.update(&b) }
+    6 { MissionConstructionYards.update(&b) }
+    7 { MissionKileII.update(&b) }
+    8 { MissionKessel.update(&b, time) }
+    9 { MissionKesselPrisons.update(&b) }
+    10 { MissionTaloraan.update(&b) }
+    11 { MissionFest.update(&b, time) }
+    12 { MissionChandrila.update(&b, time) }
+    13 { MissionSullust.update(&b) }
+    14 { MissionSeerdon.update(&b) }
+    15 { MissionCalamari.update(&b, time) }
+    16 { MissionCanyonRace.update(&b, time) }
+    17 { MissionTrench.update(&b) }
+    18 { MissionHoth.update(&b) }
+    20 { MissionOnFoot.update(&b) }
+    else { }
+  }
+}
+positional fn go_on_told(b: &Battles.Battle) {
+  match b.stage.level {
+    8 { MissionKessel.go_on(&b) }
+    else { }
+  }
+}
+positional fn end_told(b: &Battles.Battle) {
+  match b.stage.level {
+    0 { MissionMosEisley.end(&b) }
+    1 { MissionBarkhesh.end(&b) }
+    2 { MissionNonnah.end(&b) }
+    3 { MissionCorellia.end(&b) }
+    4 { MissionGerrardV.end(&b) }
+    5 { MissionJadeMoon.end(&b) }
+    7 { MissionKileII.end(&b) }
+    8 { MissionKessel.end(&b) }
+    9 { MissionKesselPrisons.end(&b) }
+    10 { MissionTaloraan.end(&b) }
+    11 { MissionFest.end(&b) }
+    12 { MissionChandrila.end(&b) }
+    14 { MissionSeerdon.end(&b) }
+    15 { MissionCalamari.end(&b) }
+    17 { MissionTrench.end(&b) }
+    else { }
+  }
+}
+positional fn play(b: &Battles.Battle, cue: u8) {
+  match b.stage.level {
+    0 { MissionMosEisley.play(&b, cue) }
+    1 { MissionBarkhesh.play(&b, cue) }
+    2 { MissionNonnah.play(&b, cue) }
+    3 { MissionCorellia.play(&b, cue) }
+    4 { MissionGerrardV.play(&b, cue) }
+    5 { MissionJadeMoon.play(&b, cue) }
+    6 { MissionConstructionYards.play(&b, cue) }
+    8 { MissionKessel.play(&b, cue) }
+    9 { MissionKesselPrisons.play(&b, cue) }
+    10 { MissionTaloraan.play(&b, cue) }
+    11 { MissionFest.play(&b, cue) }
+    12 { MissionChandrila.play(&b, cue) }
+    13 { MissionSullust.play(&b, cue) }
+    15 { MissionCalamari.play(&b, cue) }
+    16 { MissionCanyonRace.play(&b, cue) }
+    17 { MissionTrench.play(&b, cue) }
+    18 { MissionHoth.play(&b, cue) }
+    20 { MissionOnFoot.play(&b, cue) }
+    else { }
+  }
+}

@@ -273,6 +273,7 @@ tick {
       &night,
       &light,
       &sea,
+      false,
     )
     let of = min(level, Levels.levels_most - 1)
     Levels.read_album(rom, of, &works.desk, &works.room, Levels.pages_of(rom, of, &works.desk, &works.room), &album)

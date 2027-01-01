@@ -70,3 +70,10 @@ for f in xwing ywing awing vwing speeder interceptor koelsch; do within="$within
 for w in $within; do defs="$defs -Wl,--defsym=$w"; done
 # What no question calls may stay without what it needs. Without its other files a function of the original would end here.
 ${CC:-gcc} -no-pie $defs -Wl,--unresolved-symbols=ignore-in-object-files -Wl,--wrap=hal_ShadePolyVertsAsm -Wl,--gc-sections "$to"/*.o -lm -lpthread -o "$to/reference"
+# The main loop of the original, with stand-ins for the menus, the films and the flights.
+$c -I"$from/decomp/src" "$here/looping.c" -o "$to/loop.part"
+# What else it calls loads and releases things, and does nothing here.
+none=; for w in Demo_RestoreSettings Demo_UseHighRes Font_InitAll Rand_Seed __osMotorAccess drive_mount_cells_store drive_mount_load \
+  drive_mount_release level_config_apply_display level_load_core_dispatch level_load_init level_unload_cleanup overlay_load_by_id \
+  prof_set_enabled save_system_init; do none="$none -Wl,--defsym=$w=looping_none"; done
+${CC:-gcc} -no-pie $none "$to/loop.part" -o "$to/looping"

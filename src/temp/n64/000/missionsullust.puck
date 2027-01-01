@@ -1,0 +1,57 @@
+/// The power plant of Sullust.
+module MissionSullust
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n7_5: Singles.Single = Singles.of("7.5")
+const zero = Singles.zero
+
+// What it keeps in mind.
+const capacitors_cutscene_done: u32 = 0
+
+/// What happens once, when its time has come.
+export enum Cue: u8 { first_capacitor_destroyed = 0 shield_tower_alert = 1 }
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[capacitors_cutscene_done] = 0
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.first_capacitor_destroyed), 0, 0, 0x32, 1)
+  Scripts.when(&b, u8(Cue.shield_tower_alert), 0, 0, 0x64, 1)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.counter(b, 0x3C) > 0 {
+    Scripts.win(&b)
+  }
+  if Scripts.counter(b, 0x32) == 0xC and b.story.facts[capacitors_cutscene_done] == 0 {
+    b.story.facts[capacitors_cutscene_done] = 1
+    Scripts.show(&b, "Camera_01")
+    Scripts.reward(&b, 1)
+    Scripts.say_after(&b, 0xF5, zero)
+    Scripts.say_after(&b, 0x172, n0_5)
+    Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+    Scripts.play_short(&b, 3)
+  }
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    first_capacitor_destroyed { first_capacitor_destroyed(&b) }
+    shield_tower_alert { shield_tower_alert(&b) }
+  }
+}
+
+positional fn first_capacitor_destroyed(b: &Battles.Battle) {
+  Scripts.say(&b, 0x171)
+}
+
+positional fn shield_tower_alert(b: &Battles.Battle) {
+  Scripts.say(&b, 0x2F2)
+}

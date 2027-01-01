@@ -6,6 +6,7 @@ import Cartridges
 import Crafts
 import FlightPaths
 import Frames
+import Hulls
 import Levels
 import Rosters
 import Singles
@@ -155,16 +156,15 @@ export positional fn frame_of(b: [u8], n: u32, now: Singles.Single, m: &Frames.F
   }
 }
 
-/// Puts the parts of an actor's model as a film has them at [now]. The first one stands in the world, and the film has
-/// what hangs on it.
-export positional fn show(s: &Stages.Stage, store: Store, slot: u32 in 0..most, film: Film, now: Singles.Single) {
+/// Puts the parts of a craft as a film has them at [now]. The first one stands in the world, and the film has what
+/// hangs on it.
+export positional fn pose(store: Store, c: &Crafts.Craft, m: Crafts.Model, film: Film, now: Singles.Single) {
   let b = store.bytes[u8(film) % 8][..]
   let count = Cartridges.half_at(b, wrap(Cartridges.word_at(b, 4) + 14))
-  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   // The film counts the parts in this order: first those that hang on one, and then those beside it.
   let waits = stack([u8; Crafts.parts_most])
   var waiting: u32 = 0
-  var part = s.library.models[model].parts[0].child
+  var part = m.parts[0].child
   for n in 0..count bound Crafts.parts_most {
     if part >= Crafts.parts_most {
       if waiting == 0 { return }
@@ -172,15 +172,21 @@ export positional fn show(s: &Stages.Stage, store: Store, slot: u32 in 0..most, 
       part = waits[waiting]
     }
     let own = min(part, u8(Crafts.parts_most - 1))
-    let m = stack(Frames.Frame)
-    frame_of(b, n, now, &m)
-    Stages.set_part(&s, slot, own, m)
-    let beside = s.library.models[model].parts[own].next
-    part = s.library.models[model].parts[own].child
+    frame_of(b, n, now, &c.frames[own])
+    let beside = m.parts[own].next
+    part = m.parts[own].child
     if beside < Crafts.parts_most {
       waits[waiting] = beside
       waiting += 1
     }
+  }
+}
+/// The same for the model of an actor.
+export positional fn show(s: &Stages.Stage, store: Store, slot: u32 in 0..most, film: Film, now: Singles.Single) {
+  let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  pose(store, &s.crafts[slot], s.library.models[model], film, now)
+  for i in 1..min(s.library.models[model].part_count, Hulls.parts_most) {
+    s.bodies[slot].parts[i].frame = s.crafts[slot].frames[i]
   }
 }
 

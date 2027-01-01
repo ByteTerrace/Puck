@@ -224,24 +224,90 @@ static void things_begin_near(void) {
     p[0] = at[0] + 1; p[1] = at[1] - 3; p[2] = at[2] - 5;
     begin(18); putf(p[0]); putf(p[1]); putf(p[2]); end();
 }
+/* What the mission knows: its marks, counters and timers, what it waits for, and how the level goes on. */
+typedef struct { uint32_t cb; union { f32 timer; u8 c[4]; } u; s32 least; u8 mode, off, active, pad; } Call;
+extern Call g_DeferredCalls[48]; extern u8 g_ScriptFlags[128], g_ScriptBytes[6], g_LoopSubState, g_ScriptMissionByte; extern s32 g_GameCounters[128]; extern f32 g_LevelTimers[8], g_LoopTimer, g_ScriptValue;
+int things_no_mission(void); extern s32 speech_is_idle(void);
+static void things_mission(void) {
+    int i; begin(23);
+    for (i = 0; i < 128; i++) put(g_ScriptFlags[i]); for (i = 0; i < 128; i++) put(g_GameCounters[i]); for (i = 0; i < 8; i++) putf(g_LevelTimers[i]); putf(g_MissionTime);
+    for (i = 0; i < 48; i++) { Call *c = &g_DeferredCalls[i]; if (c->active != 1) { put(0); put(0); put(0); } else if (c->mode == 1) { put(2); putf(c->u.timer); put(0); } else { put(1); put(c->u.c[0] | c->u.c[1] << 8 | c->u.c[2] << 16); put(c->least); } }
+    put(g_LoopMode); put(g_LoopSubState); putf(g_LoopTimer); putf(g_ScriptValue); for (i = 0; i < 6; i++) put(g_ScriptBytes[i]);
+    put(g_GameState[5]); put(g_GameState[6]); put(g_ScriptMissionByte); put(g_LoopEvents);
+    { extern u8 stats_bytes[16] __asm__("g_MissionStats"); uint32_t w[4]; memcpy(w, stats_bytes, 16); put(w[1]); put(w[2]); put(w[3] & 0xFFFF); put(w[3] >> 24); put(g_PlayerCtrlFlags & 0x7FFE00); } end();
+}
+static int hushed;
+/* RS_STORY="<seed> f 3 4 c 1 2": changes marks and counters of the mission at random, out of those that are named, and lets no film begin and the level not end, so that much of the mission comes about. */
+static void things_story(void) {
+    static int read, flags[256], counters[256], nf, nc; static uint32_t dice; const char *e; char *q; int what = 0, n, v;
+    if (!read) { read = 1; e = getenv("RS_STORY"); if (e != NULL) { dice = strtoul(e, &q, 10) * 2654435761u | 1; for (e = q; *e; ) { if (*e == 'f' || *e == 'c') { what = *e++; continue; } if (*e == ' ') { e++; continue; } n = strtol(e, &q, 10); if (q == e) break; e = q; if (n < 1 || n > 128) continue; if (what == 'f') flags[nf++ & 255] = n; else counters[nc++ & 255] = n; } } }
+    if (nf + nc == 0) return;
+    { int off = getenv("RS_ENDS") != NULL ? 0 : getenv("RS_FILMS") != NULL ? 0xC : 0x4C; if (g_LoopEvents & off) { begin(24); put(0); put(g_LoopEvents & off); put(0); end(); g_LoopEvents &= ~off; } }
+    if (g_LoopMode != 0 || count < 40) return;
+    dice = dice * 1103515245u + 12345u; if ((dice >> 16) % 5) return;
+    dice = dice * 1103515245u + 12345u; n = (dice >> 16) % (nf + nc); dice = dice * 1103515245u + 12345u; v = (dice >> 16) & 0x7FFF;
+    if (n < nf) { v = v % 5 != 0; g_ScriptFlags[flags[n] - 1] = v; begin(24); put(1); put(flags[n]); put(v); end(); }
+    else { n = counters[n - nf]; v = v % 3 ? g_GameCounters[n - 1] + 1 : v / 3 % 45; g_GameCounters[n - 1] = v; begin(24); put(2); put(n); put(v); end(); }
+}
 void things_begin(f32 dt) {
     int i;
     if (!on()) return;
     if (count == 0 && getenv("RS_UNHARMED") != NULL && g_GameState[0] >= 0) g_PlayerCtrlFlags |= 0x800000;
-    if (count++ == 0) { begin(10); put(g_CurrentLevelId); put(((u8 *)&g_GameInfo)[1]); put(g_Difficulty | things_frail() << 8 | things_all() << 9); things(); end();
+    if (count == 0 && getenv("RS_CAPTIONS") != NULL) { extern u32 g_GameInfoFlags; g_GameInfoFlags &= ~0x10u; }
+    if (count++ == 0) { begin(10); put(g_CurrentLevelId); put(((u8 *)&g_GameInfo)[1]); put(g_Difficulty | things_frail() << 8 | things_all() << 9 | !things_no_mission() << 10 | 1 << 11); things(); end();
         begin(15); for (i = 0; i < 18; i++) put(g_CtrlBindings[0][i]);
         put(*(uint32_t *)((u8 *)&g_GameInfo + 0xC)); put(g_PlayerCtrlFlags); put(g_SavedCheatFlags); put(g_GameProgressFlags); put(g_LoopFlags);
         for (i = 0; i < 8; i++) put(g_GameState[i]); end(); things_begin_near(); }
+    things_story();
     begin(11); putf(dt); put(s_rand_seed); put(g_LoopMode); put(g_LoopFlags); put(g_PadStates[0].buttons);
-    putf(g_CtrlAxes[0][0]); putf(g_CtrlAxes[0][1]); for (i = 0; i < 16; i++) putf(g_CtrlHeldTime[0][i]); putf(g_MissionTime); put(g_LoopEvents); end();
+    putf(g_CtrlAxes[0][0]); putf(g_CtrlAxes[0][1]); for (i = 0; i < 16; i++) putf(g_CtrlHeldTime[0][i]); putf(g_MissionTime); put(g_LoopEvents); put(speech_is_idle()); end();
     things_strike();
+}
+/* What blasts, smoke, rings, splashes, lights and the like keep for themselves: as many words as their structs have. */
+static void things_effects(void) {
+    static const uint8_t longs[28] = { [9] = 45, [15] = 21, [16] = 21, [17] = 21, [18] = 24, [20] = 21, [21] = 27, [22] = 27, [23] = 68, [24] = 26, [25] = 42 };
+    Node *n = F5_PTR_GET(nodes_pool, Node); int k, at, all = 0; uint32_t kind; u16 i;
+    begin(35); at = used++;
+    for (i = n[0].next; i != 0xFFFF; i = n[i].next) {
+        GameObj *o = F5_PTR_GET(n[i].obj, GameObj); uint32_t *v;
+        if (o != NULL && (kind = kind_of(o->handler)) >= 26 && kind <= 27 && (v = F5_PTR_GET(o->data, uint32_t)) != NULL) {
+            uint32_t *m = (uint32_t *)F5_PTR_LOAD(&v[3], void);
+            if (m == NULL) continue;
+            put(o->id | kind << 16); put(29); put(m[2]); put(m[3]); for (k = 0; k < 27; k++) put(m[94 + k]); all++; continue;
+        }
+        if (o == NULL || (kind = kind_of(o->handler)) >= 28 || longs[kind] == 0 || (v = F5_PTR_GET(o->data, uint32_t)) == NULL) continue;
+        put(o->id | kind << 16); put(longs[kind]); for (k = 0; k < longs[kind]; k++) put(v[k]); all++;
+    }
+    words[at] = all; end();
+}
+/* How the parts of every model stand, as one number for each part. */
+static void things_parts(void) {
+    Node *n = F5_PTR_GET(nodes_pool, Node); int at, all = 0, j, k, count; uint32_t kind; u16 i;
+    begin(36); at = used++;
+    for (i = n[0].next; i != 0xFFFF; i = n[i].next) {
+        GameObj *o = F5_PTR_GET(n[i].obj, GameObj); ModelInst *m; ModelDef *d; u16 *tree;
+        if (o == NULL || ((kind = kind_of(o->handler)) != 3 && kind < 29) || kind > 55 || kind == 51 || (m = F5_PTR_GET(o->inst, ModelInst)) == NULL || (d = F5_PTR_GET(m->def, ModelDef)) == NULL) continue;
+        if ((tree = F5_PTR_GET(d->skeleton, u16)) == NULL) continue;
+        count = tree[0]; if (count > 64) continue;
+        put(o->id | kind << 16); put(count); all++;
+        for (j = 0; j < count; j++) {
+            uint32_t w[12], h = 2166136261u; memcpy(w, (u8 *)m + 12 + 0x4C * j + 0x1C, 48);
+            for (k = 0; k < 12; k++) h = (h ^ (w[k] == 0x80000000u ? 0 : w[k])) * 16777619u;
+            put(h);
+        }
+    }
+    words[at] = all; end();
+}
+/* Every grain of smoke, fire and water that flies, as its place in the pool and one number for where it is, where it goes and how long it lasts. */
+static void things_grains(void) {
+    extern int particles_told(uint32_t *); int n; begin(37); n = particles_told(words + used + 1); words[used] = n; used += 1 + n * 2; end();
 }
 /* Who has thrown the dice since the last part of a tick, and how they lay afterwards. */
 static uint32_t throws[2048]; static int threw; static uint32_t lay;
 void things_phase(int n) {
     int i;
     if (!on()) return;
-    if (getenv("RS_TOW") != NULL) { extern u8 g_CameraTracking; g_LoopEvents &= ~0xC0; g_CameraTracking = 0; }
+    if (getenv("RS_TOW") != NULL && getenv("RS_FILMS") == NULL) { extern u8 g_CameraTracking; hushed = g_LoopEvents & 0xC0; g_LoopEvents &= ~0xC0; g_CameraTracking = 0; }
     if (getenv("RS_TRIP") != NULL) g_LoopEvents &= ~0x80; /* nobody looks at the fall through the cable's camera */
     begin(16); for (i = 0; i < threw; i++) put(throws[i]); end(); threw = 0; lay = s_rand_seed;
     begin(12); put(n); put(s_rand_seed);
@@ -249,7 +315,7 @@ void things_phase(int n) {
     if (n == 1 || n == 3) things(); else put(0);
     { CraftVars *c = &g_Players[0].craft; putf(c->health); putf(c->speed); put(c->statusFlags); put(c->fireMode); put(c->gunIndex); put(g_SecondaryAmmo); putf(c->rollImpulseDecay); }
     { extern int particles_free(void); put(particles_free()); }
-    end(); fflush(out);
+    end(); if (n == 1) { if (hushed) { begin(24); put(0); put(hushed); put(0); end(); hushed = 0; } things_mission(); things_effects(); things_parts(); things_grains(); } fflush(out);
 }
 void things_message(void *obj, u32 msg, void *data, int is_over) {
     GameObj *o = obj; f32 *f = F5_PTR_GET(o->frame, f32); int i;
@@ -262,7 +328,7 @@ void things_message(void *obj, u32 msg, void *data, int is_over) {
     for (i = 0; i < 4; i++) put(data != NULL ? ((uint32_t *)data)[i] : 0);
     end();
 }
-void things_gone(void *obj) { GameObj *o = obj; if (!on()) return; begin(20); put(2); put(o->id); put(kind_of(o->handler)); put(s_rand_seed); end(); }
+void things_gone(void *obj) { GameObj *o = obj; if (getenv("RS_LOG")) fprintf(stderr, "LOG %d gone %d kind %d\n", count, o->id, kind_of(o->handler)); if (!on()) return; begin(20); put(2); put(o->id); put(kind_of(o->handler)); put(s_rand_seed); end(); }
 int things_keeps(int kind) {
     static int read, all; static unsigned char keeps[65536];
     if (!read) {
@@ -271,6 +337,8 @@ int things_keeps(int kind) {
     }
     return all || keeps[kind & 0xFFFF];
 }
+/* Who is there after a part of a tick of a film. */
+void things_film_phase(int n) { if (!on()) return; begin(33); put(n); put(s_rand_seed); things(); { extern int particles_free(void); put(particles_free()); } end(); if (n == 1) { things_effects(); things_parts(); things_grains(); } if (n == 3) fflush(out); }
 /* Each sound that begins somewhere: what [sound_note] was told. */
 void things_sound(int kind, int n, const uint32_t *w) {
     int i;
@@ -306,9 +374,28 @@ static int things_tow(Node *n, int how, unsigned vi, uint16_t *btn, int8_t *sx, 
     if (vi % 60 == 0) fprintf(stderr, "[tow] %d far %.2f high %.2f f %.2f a %.0f b %.0f tows %d\n", vi, far, q[1] - p[1], f, a, b, things_tows());
     return 1;
 }
+/* A player who stops the game now and then and goes through its menu. RS_PAUSE holds where its dice begin; with a 1 in front of five figures it also leaves the level. */
+extern int things_menu_quits(void);
+static int things_stop(uint16_t *btn, int8_t *sx, int8_t *sy, unsigned vi) {
+    static int read, quits; static uint32_t dice; static unsigned until, next; static uint16_t keys; static int8_t x, y; int k;
+    if (!read) { const char *e = getenv("RS_PAUSE"); read = e != NULL && *e ? 1 : 2; if (read == 1) { k = atoi(e); quits = k >= 100000; dice = k * 2654435761u | 1; next = 400 + (dice >> 20) % 300; } }
+    if (read == 2 || vi < 330 || !g_MissionTime) return 0;
+    if (g_LoopMode != 5) {
+        if (vi >= next) { *btn |= 0x1000; if (vi > next + 6) { dice = dice * 1103515245u + 12345u; next = vi + 250 + (dice >> 16) % 500; } }
+        until = 0; return 0;
+    }
+    if (vi >= until) {
+        dice = dice * 1103515245u + 12345u; k = (dice >> 16) % 32; keys = 0; x = y = 0; until = vi + 3 + (dice >> 24) % 30;
+        if (k < 5) y = -80; else if (k < 8) y = 80; else if (k < 11) keys = 0x400; else if (k < 13) keys = 0x800; else if (k < 15) x = 80; else if (k < 17) x = -80; else if (k < 19) keys = 0x100; else if (k < 21) keys = 0x200;
+        else if (k < 27) keys = 0x8000; else if (k < 28) keys = 0x4000; else if (k < 29) keys = 0x1000; else until = vi + 20 + (dice >> 20) % (k == 31 ? 900 : 200);
+    }
+    *btn = keys; *sx = x; *sy = y; if (!quits && things_menu_quits()) { *btn &= ~0x9000; }
+    return 1;
+}
 void things_aim(uint16_t *btn, int8_t *sx, int8_t *sy, unsigned vi) {
     static int read, sign; static uint32_t dice; static unsigned until; static u16 at = 0xFFFF; static int rests, second; static double sum; static int n_sum, climbs; static u16 kept = 0xFFFF; static int passes; static int liked = -1;
     CraftVars *c = &g_Players[0].craft; f32 *p = (f32 *)&c->pos, d[3], side[3], len, a, b, f; Node *n; f32 *q = NULL; u16 i; int k;
+    if (things_stop(btn, sx, sy, vi)) return;
     if (!read) { const char *e = getenv("RS_AIM"); read = e != NULL && *e ? 1 : 2; if (read == 1) { sign = atoi(e); dice = sign * 2654435761u | 1; } e = getenv("RS_PREFER"); if (e != NULL && *e) liked = atoi(e); }
     if (read == 2 || vi < 330 || !g_MissionTime) return;
     n = F5_PTR_GET(nodes_pool, Node); if (n == NULL) return;
@@ -347,3 +434,7 @@ void things_aim(uint16_t *btn, int8_t *sx, int8_t *sy, unsigned vi) {
 /* With RS_PLAIN the missions of the levels stay silent, so that only what stands in a level counts. */
 int things_no_mission(void) { static int read; if (!read) read = getenv("RS_PLAIN") != NULL ? 2 : 1; return read == 2; }
 int things_tick(void) { return count; }
+int things_dials_wanted(void) { static int read; if (!read) read = getenv("RS_DIALS") != NULL ? 2 : 1; return read == 2 && on(); }
+void things_words(int kind, int n, const uint32_t *w) { int i; if (!on()) return; begin(kind); for (i = 0; i < n; i++) put(w[i]); end(); }
+/* With RS_LOG the file says who is made and who goes. */
+void things_made(void *obj) { static int read; if (!read) read = getenv("RS_LOG") != NULL ? 2 : 1; if (read == 2) { GameObj *o = obj; fprintf(stderr, "LOG %d made %d kind %d\n", count, o->id, kind_of(o->handler)); } }

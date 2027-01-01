@@ -23,6 +23,7 @@ const n6: Singles.Single = Singles.of("6")
 const n25: Singles.Single = Singles.of("25")
 const n2_25: Singles.Single = Singles.of("2.25")
 const n1_5: Singles.Single = Singles.of("1.5")
+const n0_8: Singles.Single = Singles.of("0.8")
 const n0_6: Singles.Single = Singles.of("0.6")
 const n1_2: Singles.Single = Singles.of("1.2")
 const n2: Singles.Single = Singles.of("2")
@@ -138,6 +139,8 @@ export positional fn fire(s: &Stages.Stage, o: Order) -> u16 {
   let is_laser = not is_missile and not is_bomb
   if is_laser { wrap(s.shot_count += 1) }
   Shots.begin(&s.shots[slot], k)
+  // In a film missiles soon have no fuel left.
+  if is_missile and s.is_film { s.shots[slot].life = n0_8 }
   a.class = match o.kind {
     ion { 0x1001 }
     missile, chaser { 0x1002 }

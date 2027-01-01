@@ -1,6 +1,7 @@
 # Rogue Squadron
 
-The simulation of Star Wars: Rogue Squadron (Nintendo 64, 1998) bit for bit, and its picture, as far as it is ported.
+Star Wars: Rogue Squadron (Nintendo 64, 1998): its simulation and its sound bit for bit, and its picture. It can be
+played from the first screen to the last.
 It is here to try the language, the compiler and the graphics on something large, and is not for a release. Nothing
 outside of this folder depends on it. It follows the C of
 [n64-rs-decomp](https://github.com/fzurita/n64-rs-decomp) at 266cfb8, whose [license](LICENSE) covers what is taken from it. The game's data is not here. Tours, the sound, and what compares either with
@@ -43,11 +44,22 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Speeches](speeches.puck), [Radios](radios.puck) | `gsm_audio_decode.c`, `speech_player.c`, `speech_mgr.c`: what is said, how it is unpacked, and in which order it comes |
 | [Jukeboxes](jukeboxes.puck) | `songmgr.c`: which song a level plays, and when another one comes |
 | [Tours](tours.puck) | a real level, drawn with its own ground, sky, water, models, song and sounds, to look at or to fly |
+| [Stories](stories.puck), [Scripts](scripts.puck), [Missions](missions.puck), [SongPlaces](songplaces.puck) | `mission_script.c`, `level_load.c`, `soundboxes.c`: what a mission keeps in mind, what it can ask and do, how a level begins and ends, and where a song changes |
+| MissionFest, MissionHoth and 18 more `mission*.puck` | `levels/*.c`: the mission of each level |
+| [Radars](radars.puck), [Dials](dials.puck), [Seats](seats.puck) | `hud_craft_overlay.c`, `hud_target.c`, `cockpit.c`: the instruments over the picture, and the cockpit with its screens |
+| [Phrases](phrases.puck), [Letters](letters.puck), [Captions](captions.puck), [PauseMenus](pausemenus.puck) | `string_table.c`, `fonts.c`, `subtitles.c`, `hud_craft_overlay.c`: the texts of the game, the letters they are written with, what the radio says in writing, and the menu of a level that waits |
+| [Films](films.puck), [FilmScripts](filmscripts.puck), [Casts](casts.puck), [FilmSmokes](filmsmokes.puck), [FilmPictures](filmpictures.puck) | `cutscenes.c` and its films: the films before and after the levels |
+| [Lobbies](lobbies.puck), [Sheets](sheets.puck), [Backdrops](backdrops.puck), [Jpegs](jpegs.puck), [Wipes](wipes.puck), [Flames](flames.puck) | `ui_*.c`, `f5jpeg.c`: what all menus share |
+| [Notices](notices.puck), [Titles](titles.puck), [Menus](menus.puck), [Slots](slots.puck), [Wheels](wheels.puck), [Diagrams](diagrams.puck), [Elites](elites.puck), [Concerts](concerts.puck) | `title_frontend.c`: the first screen, the title with all its pages, the codes, the best, and the hall of music |
+| [Crawls](crawls.puck), [Bridges](bridges.puck), [Bays](bays.puck), [Tallies](tallies.puck), [Rolls](rolls.puck) | `select_level.c`, `select_craft.c` and others: the story, the choice of a level and of a craft, what a flight came to, and the credits |
+| [Saves](saves.puck), [Rounds](rounds.puck), [Campaigns](campaigns.puck), [Demos](demos.puck) | `save_*.c`, `main_frontend.c`, `game_loop.c`, `demo_controls.c`: what the game keeps, which screen, film or level comes next, and the flights that the title shows |
+| [Easels](easels.puck), [Lounges](lounges.puck), [Overtures](overtures.puck) | the menus, drawn and heard |
+| [Games](games.puck) | the whole game |
 | [Hangars](hangars.puck), [Squadrons](squadrons.puck) | nothing: a made-up craft with its textures, and four of them in flight |
 | [Flyover](flyover.puck) | a flight over made-up hills. The card draws the tiles as the console's graphics chip did, in the light of Lights |
 | [Replay](replay.puck) | what the original has flown in its real levels, flown again and compared. A recording is not here, since it holds parts of the game's data |
 | [Stock](stock.puck), [Vistas](vistas.puck) | what the original has read of its files, and what its camera has seen in real levels, compared with the port |
-| [Concerts](concerts.puck), [Playbacks](playbacks.puck), [Recitals](recitals.puck) | the sound of a whole level asked for again as the original was asked, the mixer alone, and every message that is said, compared sample for sample |
+| [Soundings](soundings.puck), [Playbacks](playbacks.puck), [Recitals](recitals.puck) | the sound of a whole level asked for again as the original was asked, the mixer alone, and every message that is said, compared sample for sample |
 | [Probes](probes.puck), [Trial](trial.puck) | the questions that the port and the [reference](reference/README.md) both answer |
 | [Actors](actors.puck), [Stages](stages.puck), [Blasts](blasts.puck), [Bolts](bolts.puck), [Zones](zones.puck) | who is in a level, in which order each has its turn, and explosions, debris, shots and places that begin something |
 | [Pilots](pilots.puck), [Minds](minds.puck), [Moves](moves.puck), [Commons](commons.puck), [Heads](heads.puck) | the player's craft, and what all others share: whom they go after, how they move, and what turns on them |
@@ -60,21 +72,31 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Displays](displays.puck), [Clouds](clouds.puck), [Beacons](beacons.puck), [Flipbooks](flipbooks.puck), [Engines](engines.puck) | what is seen and heard of it: who is there, what flashes, burns and blinks, pictures that move, and how high an engine sounds |
 | [Grips](grips.puck) | `demo_controls.c`: the controller, as a keyboard or a gamepad |
 | [Sorties](sorties.puck) | flies a recording of the original again, and compares everybody in it, the dice, the camera and each sound that begins, moves, bends or ends |
+| [Screenings](screenings.puck), [Rehearsals](rehearsals.puck), [Recordings](recordings.puck) | the same for the films and the menus, and what all three share |
+| [Itineraries](itineraries.puck), [Courses](courses.puck), [Prints](prints.puck) | Campaigns against the main loop of the original, a line for each part of the game that begins, and the pictures of the menus unpacked |
 
-    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties')
-    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --text "words=detail"
+Several worlds share this folder, and a run names the modules of one of them:
 
-shows the flight. `detail` colours the tiles by how fine they are, `night` has the light of lamps, and `empty` and
-`empty night` leave out the crafts.
+    world() { ls src/temp/n64/000/*.puck | grep -vE '/(courses|flyover|games|itineraries|playbacks|prints|recitals|rehearsals|replay|screenings|sorties|soundings|stock|trial|vistas)\.puck'; echo src/temp/n64/000/$1.puck; }
+    puckc run $(world games) --data rom=rogue.z64
 
-    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'trial\|probes\|replay\|stock\|vistas\|flyover\|concerts\|playbacks\|recitals\|sorties') --data rom=rogue.z64 --text "words=0"
+plays the game. `--export written=book` keeps the book with the pilots and their medals, and `--data book=book` gives it
+back. Words begin elsewhere:
 
-flies over a real level, here the one of Mos Eisley, and plays its song. The number goes from 0 to 20 in the game's
-own order. 10 has no ground, 19 is for the menus, and in 20 the player walks. More words after the number say more:
+    puckc run $(world games) --data rom=rogue.z64 --text "words=bridge"
+    puckc run $(world games) --data rom=rogue.z64 --text "words=5 play"
+    puckc run $(world games) --data rom=rogue.z64 --text "words=7 film after ywing"
+
+The first begins with the choice of a level. `legal`, `title`, `story`, `hangar`, `tally`, `credits` and `concert` are
+the other screens, and `level 5` and `craft 2` say for what. The second is one level by itself, here the sixth, without
+any menus. The number goes from 0 to 20 in the game's own order: 10 has no ground, 19 is for the menus, and in 20 the
+player walks. The third is a film, `before` or `after` a level. Without `play`, the camera goes round over the level.
+More words after the number say more:
 
 | Words | |
 |---|---|
-| `play` | The level is flown. Missions, instruments and menus aren't ported yet, so nothing says what to do, the screens in the cockpits stay blank, and a level never ends well. |
+| `play` | The level is flown, with its mission. `plain` leaves the mission out. |
+| `better` | The craft has all that makes its weapons and shields better. |
 | `xwing`, `ywing`, `awing`, `vwing`, `speeder`, `falcon`, `tie`, `t16`, `naboo` | the craft |
 | `inside`, `wide` | It begins in the cockpit. The picture is as wide as the window, and otherwise 4:3 as on the console. |
 | `all` | Everybody is there from the beginning, even whoever a mission sends later. |
@@ -94,7 +116,14 @@ own order. 10 has no ground, 19 is for the menus, and in 20 the player walks. Mo
 | C | north | how the guns fire, one after another or together |
 | V | right stick | keeps the craft as it lies |
 | G | left stick | what only this craft has: the wings of an X-wing, the ion cannon of a Y-wing |
-| Enter | start | rests |
+| Enter | start | opens the menu of the level |
+
+In the menus the arrows or the stick choose, Enter, Space or south takes, and Escape, Backspace or east goes back.
+
+    puckc run $(world flyover)
+
+needs no data: four made-up crafts fly over made-up hills. `--text "words=detail"` colours the tiles by how fine they
+are, `night` has the light of lamps, and `empty` and `empty night` leave out the crafts.
 
 The made-up flight has made-up values where the original has tables in the cartridge: the distances at which a model
 gets coarser, and the sizes and colours of the effects. The levels have the real ones, as far as they need them.

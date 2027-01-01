@@ -1,0 +1,182 @@
+/// The World Devastators of Calamari.
+module MissionCalamari
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n2: Singles.Single = Singles.of("2")
+const n6: Singles.Single = Singles.of("6")
+const n15: Singles.Single = Singles.of("15")
+const n30: Singles.Single = Singles.of("30")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const mission_ended: u32 = 0
+const dev_south_spotted: u32 = 1
+const cleanup_cue_said: u32 = 2
+const music_state: u32 = 3
+
+// What it measures.
+const music_timer: u32 = 0
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  devastator1_destroyed = 0 devastator2_destroyed = 1 tie_droids_cleared = 2 shield_drop_cue = 3 city_loss8 = 4
+  city_loss5 = 5 city_loss2 = 6 reset_music_timer = 7
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[mission_ended] = 0
+  b.story.facts[dev_south_spotted] = 0
+  b.story.facts[cleanup_cue_said] = 0
+  b.story.facts[music_state] = 0
+  b.story.times[music_timer] = zero
+  Scripts.when(&b, u8(Cue.devastator1_destroyed), 0, 0, 2, 1)
+  Scripts.when(&b, u8(Cue.devastator2_destroyed), 0, 0, 2, 2)
+  Scripts.when(&b, u8(Cue.tie_droids_cleared), 0, 0, 3, 5)
+  Scripts.when(&b, u8(Cue.shield_drop_cue), 0x12, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.city_loss8), 0, 0, 1, 8)
+  Scripts.when(&b, u8(Cue.city_loss5), 0, 0, 1, 5)
+  Scripts.when(&b, u8(Cue.city_loss2), 0, 0, 1, 2)
+  Scripts.when(&b, u8(Cue.reset_music_timer), 0, 0, 0x78, 1)
+  Scripts.when(&b, u8(Cue.reset_music_timer), 0, 0, 0x79, 1)
+  Scripts.when(&b, u8(Cue.reset_music_timer), 0, 0, 0x7A, 1)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle, time: Singles.Single) {
+  var difficulty: i32 = 0
+  let cnt_a = Scripts.counter(b, 0xA)
+  let cnt_b = Scripts.counter(b, 0xB)
+  let total_destroyed = wrap(cnt_a + cnt_b + Scripts.counter(b, 0xC))
+  if b.story.facts[mission_ended] == 0 {
+    if Scripts.counter(b, 1) >= 0x19 and Scripts.difficulty_of(b) == 0 {
+      b.story.facts[mission_ended] = 1
+      Scripts.fail(&b)
+      Scripts.say(&b, 0x250)
+    }
+    if Scripts.counter(b, 1) >= 0x12 {
+      difficulty = Scripts.difficulty_of(b)
+      if difficulty == 1 {
+        b.story.facts[mission_ended] = difficulty
+        Scripts.fail(&b)
+        Scripts.say(&b, 0x250)
+      }
+    }
+    if Scripts.counter(b, 1) >= 0xB and Scripts.difficulty_of(b) == 2 {
+      b.story.facts[mission_ended] = 1
+      Scripts.fail(&b)
+      Scripts.say(&b, 0x250)
+    }
+    if Scripts.counter(b, 1) >= 9 and Scripts.difficulty_of(b) == 3 {
+      b.story.facts[mission_ended] = 1
+      Scripts.fail(&b)
+      Scripts.say(&b, 0x250)
+    }
+    if Scripts.counter(b, 2) >= 3 and total_destroyed == 0x14 {
+      b.story.facts[mission_ended] = 1
+      Scripts.win(&b)
+      Scripts.reward(&b, 2)
+    }
+    if b.story.facts[dev_south_spotted] == 0 and Scripts.distance_to(b, "Dev_South").at_most(n15) {
+      b.story.facts[dev_south_spotted] = 1
+      Scripts.say_after(&b, 0x270, zero)
+      Scripts.say_after(&b, 0x2AE, one)
+    }
+    if b.story.facts[cleanup_cue_said] == 0 and total_destroyed < 0x14 and Scripts.counter(b, 2) == 3 {
+      b.story.facts[cleanup_cue_said] = 1
+      Scripts.say_after(&b, 0x24F, n2)
+      Scripts.say_after(&b, 0x2AD, n2)
+    }
+  }
+  choose_song(&b, time)
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let city_losses = Scripts.counter(b, 1)
+  Scripts.set_saved(&b, wrap(0x5C - (city_losses + Scripts.counter(b, 5))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    devastator1_destroyed { devastator1_destroyed(&b) }
+    devastator2_destroyed { devastator2_destroyed(&b) }
+    tie_droids_cleared { tie_droids_cleared(&b) }
+    shield_drop_cue { shield_drop_cue(&b) }
+    city_loss8 { city_loss8(&b) }
+    city_loss5 { city_loss5(&b) }
+    city_loss2 { city_loss2(&b) }
+    reset_music_timer { reset_music_timer(&b) }
+  }
+}
+
+positional fn choose_song(b: &Battles.Battle, time: Singles.Single) {
+  var d = zero
+  if Scripts.counter(b, 0x78) == 0 {
+    d = Scripts.distance_to(b, "Dev_South")
+  } else if Scripts.counter(b, 0x79) == 0 {
+    d = Scripts.distance_to(b, "Dev_North")
+  } else if Scripts.counter(b, 0x7A) == 0 {
+    d = Scripts.distance_to(b, "Dev_East")
+  } else {
+    if b.story.facts[music_state] != 2 {
+      b.story.facts[music_state] = 2
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 2)
+    }
+    return
+  }
+  if d.less(n30) {
+    if b.story.facts[music_state] != 1 {
+      b.story.facts[music_state] = 1
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+    }
+    b.story.times[music_timer] = n6
+  } else if b.story.facts[music_state] == 1 {
+    b.story.times[music_timer] = b.story.times[music_timer].minus(time)
+    if b.story.times[music_timer].at_most(zero) {
+      b.story.facts[music_state] = 0
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+    }
+  }
+}
+
+positional fn devastator1_destroyed(b: &Battles.Battle) {
+  Scripts.say(&b, 0x1FC)
+  Scripts.mark(&b, 7, 1)
+}
+
+positional fn devastator2_destroyed(b: &Battles.Battle) {
+  Scripts.say(&b, 0x1EB)
+  Scripts.mark(&b, 6, 1)
+}
+
+positional fn tie_droids_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0x230)
+}
+
+positional fn shield_drop_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x2AF, zero)
+  Scripts.say_after(&b, 0x2B0, zero)
+}
+
+positional fn city_loss8(b: &Battles.Battle) {
+  Scripts.say(&b, 0x48)
+}
+
+positional fn city_loss5(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x293, zero)
+}
+
+positional fn city_loss2(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xBA, zero)
+}
+
+positional fn reset_music_timer(b: &Battles.Battle) {
+  b.story.times[music_timer] = zero
+}

@@ -1,0 +1,218 @@
+/// The ambush on the way to Mos Eisley.
+module MissionMosEisley
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_3: Singles.Single = Singles.of("0.3")
+const n2: Singles.Single = Singles.of("2")
+const n5: Singles.Single = Singles.of("5")
+const n6: Singles.Single = Singles.of("6")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n29: Singles.Single = Singles.of("29")
+const n32: Singles.Single = Singles.of("32")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const intro_started: u32 = 0
+const intro_cue_said: u32 = 1
+const objectives_shown: u32 = 2
+const probe_alert_said: u32 = 3
+const wave_alert_said: u32 = 4
+const bombers_cutscene_done: u32 = 5
+const dialogue_cooldown: u32 = 6
+
+/// What happens once, when its time has come.
+export enum Cue: u8 { all_targets_cleared = 0 probes_cleared_cue = 1 }
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[intro_started] = 0
+  b.story.facts[intro_cue_said] = 0
+  b.story.facts[objectives_shown] = 0
+  b.story.facts[probe_alert_said] = 0
+  b.story.facts[wave_alert_said] = 0
+  b.story.facts[bombers_cutscene_done] = 0
+  b.story.facts[dialogue_cooldown] = 0
+  Scripts.mark(&b, 0x61, 1)
+  Scripts.mark(&b, 0x62, 1)
+  Scripts.mark(&b, 5, 1)
+  Scripts.when(&b, u8(Cue.all_targets_cleared), 0, 0, 1, 0x15)
+  Scripts.when(&b, u8(Cue.probes_cleared_cue), 0, 0, 0x14, 1)
+  Scripts.set_reach(&b, n7_5)
+  Scripts.mark(&b, 0x3C, 1)
+  Scripts.set_timer(&b, 2, zero)
+  Scripts.set_goal(&b, 1, 1)
+  Scripts.set_goal(&b, 1, 2)
+  Scripts.set_goal(&b, 1, 3)
+  Scripts.set_goal(&b, 1, 4)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.counter(b, 2) >= 3 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x229, n0_3)
+    return
+  }
+  if Scripts.counter(b, 3) >= 9 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x22A, n0_3)
+    return
+  }
+  if Scripts.counter(b, 0xA) >= 6 {
+    Scripts.reward(&b, 3)
+    Scripts.reward(&b, 4)
+    Scripts.win(&b)
+    return
+  }
+  if Scripts.timer(b, 2).at_least(n29)
+      and Scripts.distance_to(b, "ROGUE_10").at_least(n32)
+      and Scripts.health_of(b, "ROGUE_10") > 0 {
+    Scripts.harm(&b, "ROGUE_10", 0x1E)
+  }
+  if Scripts.timer(b, 6).at_least(n6) and Scripts.mark_of(b, 0x3C) == 1 and b.story.facts[bombers_cutscene_done] == 1 {
+    Scripts.mark(&b, 0x3C, 0)
+    Scripts.mark(&b, 0x3D, 1)
+  }
+  if Scripts.mark_of(b, 0x1F) == 1
+      and Scripts.mark_of(b, 0x18) == 1
+      and Scripts.mark_of(b, 0x19) == 1
+      and Scripts.mark_of(b, 0x33) == 0 {
+    Scripts.mark(&b, 0x33, 1)
+  }
+  if Scripts.mark_of(b, 0x26) == 1
+      and Scripts.mark_of(b, 0x27) == 1
+      and Scripts.mark_of(b, 0x1B) == 1
+      and Scripts.mark_of(b, 0x1C) == 1
+      and Scripts.mark_of(b, 0x1D) == 1
+      and Scripts.mark_of(b, 0x34) == 0 {
+    Scripts.mark(&b, 0x34, 1)
+  }
+  if Scripts.mark_of(b, 0x20) == 1
+      and Scripts.mark_of(b, 0x21) == 1
+      and Scripts.mark_of(b, 0x28) == 1
+      and Scripts.mark_of(b, 0x29) == 1
+      and Scripts.mark_of(b, 0x2A) == 1
+      and Scripts.mark_of(b, 0x2B) == 1
+      and Scripts.mark_of(b, 0x35) == 0 {
+    Scripts.mark(&b, 0x35, 1)
+  }
+  if Scripts.mark_of(b, 0x22) == 1
+      and Scripts.mark_of(b, 0x23) == 1
+      and Scripts.mark_of(b, 0x2D) == 1
+      and Scripts.mark_of(b, 0x2E) == 1
+      and Scripts.mark_of(b, 0x2F) == 1
+      and Scripts.mark_of(b, 0x36) == 0 {
+    Scripts.mark(&b, 0x36, 1)
+  }
+  if Scripts.mark_of(b, 0x24) == 1 and Scripts.mark_of(b, 0x25) == 1 and Scripts.mark_of(b, 0x37) == 0 {
+    Scripts.mark(&b, 0x37, 1)
+  }
+  if Scripts.mark_of(b, 0x18) == 1 and Scripts.mark_of(b, 0x19) == 1 and Scripts.mark_of(b, 0x1A) == 0 {
+    Scripts.mark(&b, 0x1A, 1)
+  }
+  if Scripts.mark_of(b, 0x1B) == 1
+      and Scripts.mark_of(b, 0x1C) == 1
+      and Scripts.mark_of(b, 0x1D) == 1
+      and Scripts.mark_of(b, 0x1E) == 0 {
+    Scripts.mark(&b, 0x1E, 1)
+  }
+  if Scripts.mark_of(b, 0x28) == 1
+      and Scripts.mark_of(b, 0x29) == 1
+      and Scripts.mark_of(b, 0x2A) == 1
+      and Scripts.mark_of(b, 0x2B) == 1
+      and Scripts.mark_of(b, 0x2C) == 0 {
+    Scripts.mark(&b, 0x2C, 1)
+  }
+  if Scripts.mark_of(b, 0x2D) == 1
+      and Scripts.mark_of(b, 0x2E) == 1
+      and Scripts.mark_of(b, 0x2F) == 1
+      and Scripts.mark_of(b, 0x30) == 0 {
+    Scripts.mark(&b, 0x30, 1)
+  }
+  if b.story.facts[dialogue_cooldown] == 1 and Scripts.timer(b, 7).at_least(n6) {
+    b.story.facts[dialogue_cooldown] = 0
+  }
+  if b.story.facts[dialogue_cooldown] == 0 {
+    if b.story.facts[intro_started] == 0 {
+      b.story.facts[intro_started] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, n5)
+      return
+    }
+    if b.story.facts[intro_started] == 1 and b.story.facts[intro_cue_said] == 0 {
+      b.story.facts[intro_cue_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x224, n0_3)
+      return
+    }
+    if b.story.facts[intro_cue_said] == 1 and b.story.facts[objectives_shown] == 0 {
+      b.story.facts[objectives_shown] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, n5)
+      Scripts.set_goal(&b, 0, 1)
+      Scripts.set_goal(&b, 0, 2)
+      return
+    }
+    if Scripts.mark_of(b, 0x1F) == 0
+        and Scripts.mark_of(b, 5) == 0
+        and Scripts.mark_of(b, 0x1A) == 0
+        and b.story.facts[probe_alert_said] == 0 {
+      b.story.facts[probe_alert_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, one)
+      Scripts.say_after(&b, 0x225, n0_3)
+      return
+    }
+    if Scripts.mark_of(b, 0x16) == 1 and b.story.facts[wave_alert_said] == 0 {
+      b.story.facts[wave_alert_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1F0, n0_3)
+      return
+    }
+    if Scripts.counter(b, 1) >= 0x15 and b.story.facts[bombers_cutscene_done] == 0 {
+      b.story.facts[bombers_cutscene_done] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.reward(&b, 1)
+      Scripts.reward(&b, 2)
+      Scripts.show(&b, "CameraPosition_01")
+      Scripts.set_timer(&b, 6, zero)
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x228, n2)
+      Scripts.set_goal(&b, 0, 3)
+      Scripts.set_goal(&b, 0, 4)
+      Scripts.play_short(&b, 4)
+    }
+    return
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let loss_count = Scripts.counter(b, 2)
+  Scripts.set_saved(&b, wrap(0x33 - (loss_count + Scripts.counter(b, 3))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    all_targets_cleared { all_targets_cleared(&b) }
+    probes_cleared_cue { probes_cleared_cue(&b) }
+  }
+}
+
+positional fn probes_cleared_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x26E, n0_3)
+  Scripts.say_after(&b, 0x148, n0_3)
+  Scripts.say_after(&b, 0x270, n0_3)
+}
+
+positional fn all_targets_cleared(b: &Battles.Battle) {
+  Scripts.set_counter(&b, 0x73, 6)
+}

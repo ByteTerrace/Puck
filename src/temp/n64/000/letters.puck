@@ -1,0 +1,132 @@
+/// The letters that the game writes with: twelve sets of pictures, of which each letter takes up as much room as it
+/// needs. Lays a text out as the original does in `fonts.c`.
+module Letters
+import Cartridges
+
+const sets_at: u32 = 0x80094FF0
+const marks_wide_at: u32 = 0x80094168
+const mark_places_at: u32 = 0x80094170
+export const sets: u32 = 12
+export const letters_most: u32 = 128
+/// Which set has a letter for what a text has there, or this.
+export const no_letter: u8 = 0xFF
+/// From here on a letter isn't one of the set, but one of six pictures of buttons.
+export const first_mark: u8 = 0x80
+
+/// One of the sets.
+export struct Set without == {
+  n: u32 in 0..sets = 0
+  count: u32 in 0..=letters_most = 0
+  wide: i32 in 0..256 = 0                     // How large each picture is,
+  high: i32 in 0..256 = 0
+  rows: u32 in 0..256 = 0                     // and how much of it is drawn.
+  between: i32 in -32768..32768 = 0           // How much room there is between letters,
+  between_lines: i32 in -32768..32768 = 0          // and between lines.
+  space: i32 in -128..128 = 0                 // By how much a space is wider than a letter.
+  is_even: bool = false                       // All take up as much room.
+  is_solid: bool = false                      // There are pictures without clear parts,
+  is_clear: bool = false                      // and with them.
+  widths: [u8; letters_most]
+  codes: [u8; letters_most]
+  letter_of: [u8; 256]
+  mark_widths: [u8; 6]
+  mark_x: [i16; 6]
+  mark_y: [i16; 6]
+}
+/// A letter at its place in a text.
+export struct Letter { what: u8 = 0 x: i16 = 0 y: i16 = 0 }
+
+positional fn address(rom: [u8], at: u32) -> u32 { return Cartridges.table_at(Cartridges.word_at(rom, at)) }
+
+/// Reads how wide the letters of the set [n] are, and what they stand for.
+export positional fn read(rom: [u8], n: u32 in 0..sets, f: &Set) {
+  let at = address(rom, wrap(Cartridges.table_at(sets_at) + n * 4))
+  f.n = n
+  f.count = min(Cartridges.half_at(rom, at), letters_most)
+  f.wide = i32(Cartridges.half_at(rom, wrap(at + 2)) & 255)
+  f.high = i32(Cartridges.half_at(rom, wrap(at + 4)) & 255)
+  f.rows = Cartridges.half_at(rom, wrap(at + 6)) & 255
+  f.between = Cartridges.signed_half_at(rom, wrap(at + 8))
+  f.between_lines = Cartridges.signed_half_at(rom, wrap(at + 10))
+  let codes = address(rom, wrap(at + 12))
+  f.is_even = Cartridges.byte_at(rom, wrap(at + 20)) != 0
+  let widths = address(rom, wrap(at + 24))
+  f.space = Cartridges.signed_byte_at(rom, wrap(at + 28))
+  f.is_clear = Cartridges.byte_at(rom, wrap(at + 30)) != 0
+  f.is_solid = Cartridges.byte_at(rom, wrap(at + 31)) != 0
+  for i in 0..256 { f.letter_of[i] = if i >= 1 and i <= 6 then 0 else no_letter }
+  for i in 0..letters_most {
+    f.widths[i] = 0
+    f.codes[i] = 0
+    if i >= f.count { continue }
+    f.widths[i] = u8(Cartridges.byte_at(rom, wrap(widths + i)))
+    f.codes[i] = u8(Cartridges.byte_at(rom, wrap(codes + i)))
+    let code = f.codes[i]
+    if f.letter_of[code] == no_letter { f.letter_of[code] = u8(i) }
+  }
+  for i in 0..6u32 {
+    f.mark_widths[i] = u8(Cartridges.byte_at(rom, wrap(Cartridges.table_at(marks_wide_at) + i)))
+    let place = wrap(Cartridges.table_at(mark_places_at) + i * 4)
+    f.mark_x[i] = i16(Cartridges.signed_half_at(rom, place))
+    f.mark_y[i] = i16(Cartridges.signed_half_at(rom, wrap(place + 2)))
+  }
+}
+/// Writes the path of the file with their pictures, and gives how long it is.
+export positional fn path_of(rom: [u8], f: Set, to: &[u8; 24]) -> u32 in 0..=24 {
+  let at = address(rom, wrap(Cartridges.table_at(sets_at) + f.n * 4))
+  let name = Cartridges.name_at(rom, address(rom, wrap(at + 16)), 18)
+  var n: u32 in 0..=24 = 0
+  for c in "fonts/" {
+    if n < 24 { to[n] = c }
+    n = min(n + 1, 24)
+  }
+  for c in name {
+    if n < 24 { to[n] = c }
+    n = min(n + 1, 24)
+  }
+  return n
+}
+/// How much room a letter takes up.
+export positional fn wide_of(f: Set, what: u8) -> i32 in 0..256 {
+  if what >= first_mark { return i32(f.mark_widths[(what - first_mark) % 6]) }
+  return if f.is_even then f.wide else i32(f.widths[what])
+}
+
+/// Lays a text out, each letter as far to the right of the first one and below it as it belongs, and gives how many
+/// there are. A space isn't one.
+export positional fn lay(f: Set, text: [u8], to: &[Letter]) -> u32 {
+  var x: i16 = 0
+  var y: i16 = 0
+  var count: u32 = 0
+  for c in text {
+    if c == 0 { break }
+    if c == ' ' {
+      wrap(x += i16(f.wide + f.between + f.space))
+      continue
+    }
+    if c == '\n' {
+      wrap(y += i16(f.high + f.between_lines))
+      x = 0
+      continue
+    }
+    let what = f.letter_of[c]
+    if what == no_letter {
+      wrap(x += i16(f.wide + f.between))
+      continue
+    }
+    let it = &to[count] else { break }
+    wrap(count += 1)
+    if c < ' ' {
+      let n = (c - 1) % 6
+      it.what = first_mark + n
+      it.x = wrap(x + f.mark_x[n])
+      it.y = wrap(y + f.mark_y[n])
+    } else {
+      it.what = what
+      it.x = x
+      it.y = y
+    }
+    wrap(x += i16(wide_of(f, it.what) + f.between))
+  }
+  return count
+}

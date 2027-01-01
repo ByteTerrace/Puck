@@ -1,0 +1,338 @@
+/// The search for a crew that came down somewhere on Nonnah.
+module MissionNonnah
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n3: Singles.Single = Singles.of("3")
+const n6: Singles.Single = Singles.of("6")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n60: Singles.Single = Singles.of("60")
+const n100: Singles.Single = Singles.of("100")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const site1_cutscene_done: u32 = 0
+const site2_cutscene_done: u32 = 1
+const site3_cutscene_done: u32 = 2
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  shuttle_under_fire = 0 site1_attacked = 1 site2_attacked = 2 site3_attacked = 3 site1_reinforcements = 4
+  site2_reinforcements = 5 site3_reinforcements = 6 site1_approach = 7 site2_approach = 8 site3_approach = 9
+  site1_secured = 10 site2_secured = 11 site3_secured = 12 schedule_site1_cutscene = 13 schedule_site2_cutscene = 14
+  schedule_site3_cutscene = 15 show_site1 = 16 show_site2 = 17 show_site3 = 18
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[site1_cutscene_done] = 0
+  b.story.facts[site2_cutscene_done] = 0
+  b.story.facts[site3_cutscene_done] = 0
+  Scripts.set_reach(&b, n7_5)
+  Scripts.mark(&b, 0x20, 1)
+  Scripts.when(&b, u8(Cue.shuttle_under_fire), 0, 0, 0x3D, 1)
+  Scripts.when(&b, u8(Cue.site1_attacked), 4, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site2_attacked), 5, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site3_attacked), 6, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site1_reinforcements), 0x40, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site2_reinforcements), 0x41, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site3_reinforcements), 0x42, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site1_approach), 1, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site2_approach), 2, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site3_approach), 3, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site1_secured), 0x3D, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site2_secured), 0x3E, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.site3_secured), 0x3F, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.schedule_site1_cutscene), 0, 0, 0xB, 4)
+  Scripts.when(&b, u8(Cue.schedule_site2_cutscene), 0, 0, 0xC, 4)
+  Scripts.when(&b, u8(Cue.schedule_site3_cutscene), 0, 0, 0xD, 4)
+  Scripts.set_goal(&b, 1, 3)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.mark_of(b, 0x65) == 1 and Scripts.timer(b, 7).at_least(n6) {
+    Scripts.mark(&b, 0x65, 0)
+  }
+  if Scripts.mark_of(b, 0x65) == 0 {
+    if Scripts.mark_of(b, 1) == 1
+        and Scripts.mark_of(b, 0x63) == 0
+        and Scripts.mark_of(b, 7) == 1
+        and Scripts.mark_of(b, 0x64) == 0 {
+      Scripts.mark(&b, 0x64, 1)
+      Scripts.mark(&b, 0x65, 1)
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x55, zero)
+      return
+    }
+    if Scripts.mark_of(b, 0x64) == 1 {
+      Scripts.fail(&b)
+    }
+    if Scripts.mark_of(b, 2) == 1
+        and Scripts.mark_of(b, 0x63) == 0
+        and Scripts.mark_of(b, 8) == 1
+        and Scripts.mark_of(b, 0x64) == 0 {
+      Scripts.mark(&b, 0x64, 1)
+      Scripts.mark(&b, 0x65, 1)
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x55, zero)
+      return
+    }
+    if Scripts.mark_of(b, 0x64) == 1 {
+      Scripts.fail(&b)
+    } else if Scripts.mark_of(b, 3) == 1
+        and Scripts.mark_of(b, 0x63) == 0
+        and Scripts.mark_of(b, 9) == 1
+        and Scripts.mark_of(b, 0x64) == 0 {
+      Scripts.mark(&b, 0x64, 1)
+      Scripts.mark(&b, 0x65, 1)
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x55, zero)
+      return
+    }
+    if Scripts.mark_of(b, 0x64) == 1 {
+      Scripts.fail(&b)
+    }
+    if Scripts.counter(b, 0x28) > 0 and Scripts.mark_of(b, 0x6D) == 0 {
+      Scripts.mark(&b, 0x6D, 1)
+      Scripts.mark(&b, 0x65, 1)
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x56, zero)
+      return
+    }
+    if Scripts.mark_of(b, 0x6D) == 1 {
+      Scripts.fail(&b)
+    }
+  }
+  if Scripts.mark_of(b, 0x80) == 1 and Scripts.mark_of(b, 0x7F) == 0 {
+    Scripts.mark(&b, 0x7F, 1)
+    Scripts.mark(&b, wrap(Scripts.chance(&b, 3) + 1), 1)
+  }
+  if Scripts.mark_of(b, 0x3B) == 0 and Scripts.timer(b, 1).at_least(n100) {
+    if Scripts.mark_of(b, 1) == 1 and Scripts.mark_of(b, 7) == 0 {
+      Scripts.mark(&b, 0x15, 1)
+      Scripts.mark(&b, 0x3B, 1)
+      Scripts.set_goal(&b, 0, 3)
+    }
+    if Scripts.mark_of(b, 2) == 1 and Scripts.mark_of(b, 8) == 0 {
+      Scripts.mark(&b, 0x16, 1)
+      Scripts.mark(&b, 0x3B, 1)
+      Scripts.set_goal(&b, 0, 3)
+    }
+    if Scripts.mark_of(b, 3) == 1 and Scripts.mark_of(b, 9) == 0 {
+      Scripts.mark(&b, 0x17, 1)
+      Scripts.mark(&b, 0x3B, 1)
+      Scripts.set_goal(&b, 0, 3)
+    }
+  }
+  if Scripts.mark_of(b, 0x3C) == 0 and Scripts.timer(b, 2).at_least(n60) {
+    if Scripts.mark_of(b, 1) == 1 {
+      Scripts.mark(&b, 0xB, 1)
+      Scripts.mark(&b, 0x3C, 1)
+    }
+    if Scripts.mark_of(b, 2) == 1 {
+      Scripts.mark(&b, 0xC, 1)
+      Scripts.mark(&b, 0x3C, 1)
+    }
+    if Scripts.mark_of(b, 3) == 1 {
+      Scripts.mark(&b, 0xD, 1)
+      Scripts.mark(&b, 0x3C, 1)
+    }
+  }
+  if Scripts.mark_of(b, 0x63) == 1 and Scripts.mark_of(b, 1) == 1 and b.story.facts[site1_cutscene_done] == 0 {
+    b.story.facts[site1_cutscene_done] = 1
+    Scripts.show(&b, "Camera_01")
+    Scripts.reward(&b, 2)
+    Scripts.mark_all(&b, "nop", 0)
+    Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+  }
+  if Scripts.mark_of(b, 0x63) == 1 and Scripts.mark_of(b, 2) == 1 and b.story.facts[site2_cutscene_done] == 0 {
+    b.story.facts[site2_cutscene_done] = 1
+    Scripts.show(&b, "Camera_02")
+    Scripts.reward(&b, 2)
+    Scripts.mark_all(&b, "nop", 0)
+    Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+  }
+  if Scripts.mark_of(b, 0x63) == 1 and Scripts.mark_of(b, 3) == 1 and b.story.facts[site3_cutscene_done] == 0 {
+    b.story.facts[site3_cutscene_done] = 1
+    Scripts.show(&b, "Camera_03")
+    Scripts.reward(&b, 2)
+    Scripts.mark_all(&b, "nop", 0)
+    Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+  }
+  if Scripts.mark_of(b, 0x1F) == 0
+      and Scripts.mark_of(b, 1) == 1
+      and Scripts.mark_of(b, 4) == 1
+      and Scripts.mark_of(b, 0x63) == 1 {
+    Scripts.set_timer(&b, 1, zero)
+    Scripts.set_timer(&b, 2, zero)
+    Scripts.mark(&b, 0x1F, 1)
+  }
+  if Scripts.mark_of(b, 4) == 1 and Scripts.mark_of(b, 0x66) == 0 {
+    Scripts.mark(&b, 0x66, 1)
+    Scripts.reward(&b, 1)
+  }
+  if Scripts.mark_of(b, 0x1F) == 0
+      and Scripts.mark_of(b, 2) == 1
+      and Scripts.mark_of(b, 5) == 1
+      and Scripts.mark_of(b, 0x63) == 1 {
+    Scripts.set_timer(&b, 1, zero)
+    Scripts.set_timer(&b, 2, zero)
+    Scripts.mark(&b, 0x1F, 1)
+  }
+  if Scripts.mark_of(b, 5) == 1 and Scripts.mark_of(b, 0x66) == 0 {
+    Scripts.mark(&b, 0x66, 1)
+    Scripts.reward(&b, 1)
+  }
+  if Scripts.mark_of(b, 0x1F) == 0
+      and Scripts.mark_of(b, 3) == 1
+      and Scripts.mark_of(b, 6) == 1
+      and Scripts.mark_of(b, 0x63) == 1 {
+    Scripts.set_timer(&b, 1, zero)
+    Scripts.set_timer(&b, 2, zero)
+    Scripts.mark(&b, 0x1F, 1)
+  }
+  if Scripts.mark_of(b, 6) == 1 and Scripts.mark_of(b, 0x66) == 0 {
+    Scripts.mark(&b, 0x66, 1)
+    Scripts.reward(&b, 1)
+  }
+  if Scripts.mark_of(b, 0x1F) == 1
+      and Scripts.mark_of(b, 0x20) == 1
+      and Scripts.mark_of(b, 0x21) == 1
+      and Scripts.mark_of(b, 0x63) == 1 {
+    Scripts.win(&b)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  Scripts.set_saved(&b, wrap(1 - Scripts.counter(b, 0x28)))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    shuttle_under_fire { shuttle_under_fire(&b) }
+    site1_attacked { site1_attacked(&b) }
+    site2_attacked { site2_attacked(&b) }
+    site3_attacked { site3_attacked(&b) }
+    site1_reinforcements { site1_reinforcements(&b) }
+    site2_reinforcements { site2_reinforcements(&b) }
+    site3_reinforcements { site3_reinforcements(&b) }
+    site1_approach { site1_approach(&b) }
+    site2_approach { site2_approach(&b) }
+    site3_approach { site3_approach(&b) }
+    site1_secured { site1_secured(&b) }
+    site2_secured { site2_secured(&b) }
+    site3_secured { site3_secured(&b) }
+    schedule_site1_cutscene { schedule_site1_cutscene(&b) }
+    schedule_site2_cutscene { schedule_site2_cutscene(&b) }
+    schedule_site3_cutscene { schedule_site3_cutscene(&b) }
+    show_site1 { show_site1(&b) }
+    show_site2 { show_site2(&b) }
+    show_site3 { show_site3(&b) }
+  }
+}
+
+positional fn shuttle_under_fire(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xA4, zero)
+}
+
+positional fn site1_attacked(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x139, zero)
+}
+
+positional fn site2_attacked(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x139, zero)
+}
+
+positional fn site3_attacked(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x139, zero)
+}
+
+positional fn site1_reinforcements(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1F5, zero)
+}
+
+positional fn site2_reinforcements(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1F5, zero)
+}
+
+positional fn site3_reinforcements(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1F5, zero)
+}
+
+positional fn site1_approach(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x138, zero)
+  Scripts.say_after(&b, 0x1EF, zero)
+  Scripts.say_after(&b, 0x10D, one)
+}
+
+positional fn site2_approach(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x138, zero)
+  Scripts.say_after(&b, 0x1EF, zero)
+  Scripts.say_after(&b, 0x10D, one)
+}
+
+positional fn site3_approach(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x138, zero)
+  Scripts.say_after(&b, 0x1EF, zero)
+  Scripts.say_after(&b, 0x10D, one)
+}
+
+positional fn site1_secured(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x53, n3)
+  Scripts.say_after(&b, 0x25, n0_5)
+  Scripts.mark(&b, 0x6E, 1)
+}
+
+positional fn site2_secured(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x53, zero)
+  Scripts.say_after(&b, 0x25, zero)
+  Scripts.mark(&b, 0x6F, 1)
+}
+
+positional fn site3_secured(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x53, zero)
+  Scripts.say_after(&b, 0x25, zero)
+  Scripts.mark(&b, 0x70, 1)
+}
+
+positional fn schedule_site1_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_site1), n1_5)
+}
+
+positional fn show_site1(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x11D, zero)
+  Scripts.say_after(&b, 0x1E3, n0_5)
+  Scripts.show(&b, "Camera_04")
+  Scripts.play_short(&b, 3)
+}
+
+positional fn schedule_site2_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_site2), n1_5)
+}
+
+positional fn show_site2(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x11D, zero)
+  Scripts.say_after(&b, 0x1E3, n0_5)
+  Scripts.show(&b, "Camera_05")
+  Scripts.play_short(&b, 3)
+}
+
+positional fn schedule_site3_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_site3), n1_5)
+}
+
+positional fn show_site3(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x11D, zero)
+  Scripts.say_after(&b, 0x1E3, n0_5)
+  Scripts.show(&b, "Camera_06")
+  Scripts.play_short(&b, 3)
+}

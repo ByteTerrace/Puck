@@ -363,18 +363,284 @@
 +    speech_let(); }
 +
  
+--- a/decomp/src/craft/cockpit.c
++++ b/decomp/src/craft/cockpit.c
+@@ -24,2 +24,3 @@
+     F5_PTR_CELL(u8) name;
++    u8 swapped[3]; /* the words of this table come the other way round here */
+     u8 pattern;
+@@ -314 +315,7 @@
+ }
++int things_lamps(u32 *to) { /* for tracing: the lights of the cockpit */
++    CockpitData *c = F5_PTR_GET(g_Cockpit, CockpitData); int i; u32 *f;
++    if (c == NULL || F5_PTR_GET(g_CockpitLights[Player_GetCraftType(c->player)], LightDef) == NULL) return 0;
++    for (i = 0; i < c->count; i++) { f = (u32 *)((u8 *)&c->slots[i] + 0x20); to[i] = f[0] & 0x100 ? 0 : *(u32 *)((u8 *)&c->slots[i] + 0x44); }
++    return c->count;
++}
 --- a/decomp/src/craft/speeder.c
 +++ b/decomp/src/craft/speeder.c
 @@ -360 +360,3 @@
  }
 +
 +int things_tows(void) { return Player_GetCraftType(0) == 4 && F5_PTR_GET(g_SpeederVars, SpeederVars) != NULL ? F5_PTR_GET(g_SpeederVars, SpeederVars)->towing : 0; }
+--- a/decomp/src/cutscenes/cutscenes.c
++++ b/decomp/src/cutscenes/cutscenes.c
+@@ -572,2 +572,3 @@
+ void *Cutscene_CreateInstance(HalView *view, CsScript *script, u8 camIdx, void *camMtx, f32 time);
++void things_film_cast(HalView *, int); static void things_film_begin(int, int); static void things_film_tick(f32, f32, f32, int); void things_film_phase(int); static void film_sound(int, u32, u32, u32);
+ void Cutscene_CreateCrafts(CsScript *script, u8 level, u8 pass);
+@@ -663,2 +664,3 @@
+     Cutscene_InitDisplay(&view, (u8)level, type);
++    if (g_CsMusicFade == 0x03E80000u) g_CsMusicFade = 1000;
+     FloatBits(level, type);
+@@ -682,2 +684,3 @@
+     Cutscene_UpdateListener(F5_PTR_GET(g_CsScript, CsScript), &g_CsCamMtxBuf);
++    things_film_begin(level, type); things_film_phase(0);
+ 
+@@ -750,2 +753,3 @@
+         }
++        things_film_tick(dt, t, speed, skip);
+         if ((u32)g_CsFrame >= F5_PTR_GET(g_CsScript, CsScript)->numFrames - 0xA || skip) {
+@@ -753,2 +757,3 @@
+                 Cutscene_FadeBegin(F5_PTR_GET(g_CsFadePool, void), &view, g_MedalCutscene ? 6.0f : 16.0f);
++                film_sound(162, 0, g_MedalCutscene ? 0x546 : 0x12C, 0xFD); film_sound(162, 0, 0x12C, 0xFE);
+                 sndVolume(0, g_MedalCutscene ? 0x546 : 0x12C, 0xFD);
+@@ -765,2 +770,3 @@
+         Cutscene_ComputeBounds(F5_PTR_GET(g_CsScript, CsScript), dt);
++        things_film_cast(&view, cam);
+         msgDt = dt;
+@@ -785,3 +791,5 @@
+         }
++        things_film_phase(1);
+         L3d_UpdateTriggersAt(F5_PTR_GET(g_CsLastInst, void));
++        things_film_phase(2);
+         Cutscene_SendDrawMessages(&view, (u8)level);
+@@ -790,2 +798,3 @@
+         Cutscene_UpdateSound3D(F5_PTR_GET(g_CsScript, CsScript), &g_CsCamMtxBuf, dt);
++        things_film_phase(3);
+         ring_cursor_zeroer();
+@@ -876,2 +885,30 @@
+ 
++extern void things_words(int, int, const u32 *); extern void things_film_phase(int); extern void things_sound(int, int, const u32 *); extern s32 s_rand_seed;
++static u32 film_words[6000]; static int film_used;
++static void fw(u32 x) { if (film_used < 6000) film_words[film_used++] = x; }
++static void ff(f32 x) { u32 w; memcpy(&w, &x, 4); fw(w); }
++/* What of the film the original has after the script, the cast, and the pieces of it have gone on. */
++static int film_is_in(ModelNode *head, ModelNode *what) { int n = 0; for (; head != NULL && n < 4000; head = F5_PTR_GET(head->next, struct ModelNode), n++) if (head == what) return 1; return 0; }
++static u32 film_sum(ModelNode *n, int *count) { u32 sum = 0; for (; n != NULL; n = F5_PTR_GET(n->next, struct ModelNode)) { int i; u32 w; (*count)++; for (i = 0; i < 12; i++) { memcpy(&w, &n->local[i], 4); if (w == 0x80000000u) w = 0; sum += w; } sum += film_sum(F5_PTR_GET(n->child, struct ModelNode), count); } return sum; }
++static void *film_view;
++void things_film_cast(HalView *view, int cam) { film_view = view;
++    CsScript *s = F5_PTR_GET(g_CsScript, CsScript); CsSlot *o = F5_PTR_GET(g_CsObjects, CsSlot); int i, k, at, n;
++    film_used = 0; fw(s_rand_seed); fw(cam); fw(g_CsEventIdx); ff(view->fovDeg); for (i = 0; i < 12; i++) ff(((f32 *)&g_CsCamMtxBuf)[i]);
++    fw(s->numObjects);
++    for (i = 0; i < s->numObjects; i++) {
++        ModelInst *m = F5_PTR_GET(o[i].instance, ModelInst); int parent = s->objects[i].model.bytes[0x1F] & 0x3F, count = 0; u32 sum = 0;
++        int seen = m == NULL ? 0 : parent == 0x3F ? film_is_in(F5_PTR_GET(view->root, ModelNode), (ModelNode *)&m->drawNext) : film_is_in(F5_PTR_GET(o[parent].node.child, struct ModelNode), (ModelNode *)&m->drawNext);
++        if (m != NULL) sum = film_sum(F5_PTR_GET(((ModelNode *)&m->drawNext)->child, struct ModelNode), &count);
++        fw(o[i].craft | o[i].flags << 8 | (o[i].hidden != 0) << 16 | seen << 17 | (m != NULL) << 18 | count << 24); fw(sum); ff(o[i].scale); ff(o[i].animSpeed);
++        ff(o[i].pos.x); ff(o[i].pos.y); ff(o[i].pos.z); for (k = 0; k < 9; k++) ff(((f32 *)&o[i].world)[k]);
++    }
++    at = film_used; fw(0);
++    for (i = n = 0; i < 0x40; i++) if (g_CsMissiles[i].state != 0) { CsMissileInst *q = &g_CsMissiles[i]; n++; fw(i | q->state << 8 | (q->state == 4 ? q->sub : 0) << 16); ff(q->life); ff(q->pos.x); ff(q->pos.y); ff(q->pos.z); }
++    film_words[at] = n; fw(g_CsBlankFrames); fw(g_CsShowYWing); fw(g_CsSkipListHead); fw(g_CsEndAsked);
++    things_words(32, film_used, film_words);
++}
++static void things_film_begin(int level, int type) { film_used = 0; fw(level); fw(type); fw(g_GameInfo.craft); fw(g_GameInfo.progressFlags[0] | g_GameInfo.progressFlags[1] << 8 | g_GameInfo.progressFlags[2] << 16 | (u32)g_GameInfo.progressFlags[3] << 24); fw(g_CsMedalTier); fw(g_GameInfoFlags); fw(s_rand_seed); things_words(30, film_used, film_words); }
++static void things_film_tick(f32 dt, f32 t, f32 speed, int skip) { film_used = 0; ff(dt); fw(s_rand_seed); ff(t); fw(g_CsFrame); ff(speed); fw(skip); ff(Cutscene_GetFadeProgress()); things_words(31, film_used, film_words); }
++static void film_sound(int kind, u32 a, u32 b, u32 c) { u32 w[3] = { a, b, c }; things_sound(kind, 3, w); }
++
+ static inline u16 Cutscene_FindKeyframe(const CsKey *a, f32 *out, f32 t) {
+@@ -1604,2 +1641,3 @@
+                 s32 grp = Cutscene_FindGroup(song);
++                film_sound(160, song, ev->arg[2], ev->arg[1]);
+                 s32 seq = sndSeqPlay((u16)grp, song, sound_get_song_data(song), NULL);
+@@ -1607,3 +1645,3 @@
+                     g_CsSeqIds[ev->arg[2]] = seq;
+-                    sndSeqVolume((ev->arg[1] == 0) ? 0x7F : (u8)ev->arg[1], F5_BE_SUBWORD_U16(g_CsMusicFade, g_CsMusicFadeLo), g_CsSeqIds[ev->arg[2]], 0);
++                    sndSeqVolume((ev->arg[1] == 0) ? 0x7F : (u8)ev->arg[1], (u16)g_CsMusicFade, g_CsSeqIds[ev->arg[2]], 0);
+                     g_CsMusicVolume = (ev->arg[1] == 0) ? 0x7F : (u8)ev->arg[1];
+@@ -1615,3 +1653,4 @@
+             if (g_CsSeqIds[ev->arg[0]] != -1) {
+-                sndSeqVolume(0, F5_BE_SUBWORD_U16(g_CsMusicFade, g_CsMusicFadeLo), g_CsSeqIds[ev->arg[0]], 1);
++                film_sound(161, ev->arg[0], (u16)g_CsMusicFade, 0);
++                sndSeqVolume(0, (u16)g_CsMusicFade, g_CsSeqIds[ev->arg[0]], 1);
+                 g_CsSeqIds[ev->arg[0]] = -1;
+@@ -1686,2 +1725,3 @@
+             if (g_CsFxIds[ev->arg[0]] != -1) {
++                film_sound(163, ev->arg[0], 0, 0);
+                 sndFXKeyOff(g_CsFxIds[ev->arg[0]]);
+@@ -1694,2 +1734,3 @@
+         case CSEV_MUSIC_VOLUME:
++            film_sound(162, (u8)ev->arg[0], (u16)ev->arg[1], 0xFD);
+             sndVolume((u8)ev->arg[0], (u16)ev->arg[1], 0xFD);
+@@ -2033,3 +2074,3 @@
+             F5_PTR_GET(g_CsScript, CsScript)->events[i].arg[2] == 0) {
+-            u16 craft = ((u16 *)&F5_PTR_GET(g_CsScript, CsScript)->events[i].arg[0])[1];
++            u16 craft = (u16)F5_PTR_GET(g_CsScript, CsScript)->events[i].arg[0];
+             switch (F5_PTR_GET(g_CsObjects, CsSlot)[craft].craft) {
+@@ -2039,7 +2080,7 @@
+                 f32 angle = (f32)F5_PTR_GET(g_CsScript, CsScript)->events[i].arg[1];
+-                void *infoA;
+-                void *infoB;
+-                void *nodeA = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[craft].instance, ModelInst), (char *)s_str_node_wngrot_a, &infoA);
+-                void *nodeB = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[craft].instance, ModelInst), (char *)s_str_node_wngrot_b, &infoB);
+-                hob_node_build_xform_mtx(nodeA, nodeB, infoA, infoB, angle);
++                u32 infoA = 0;
++                u32 infoB = 0;
++                void *nodeA = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[craft].instance, ModelInst), (char *)s_str_node_wngrot_a, (void **)&infoA);
++                void *nodeB = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[craft].instance, ModelInst), (char *)s_str_node_wngrot_b, (void **)&infoB);
++                hob_node_build_xform_mtx(nodeA, nodeB, F5_PTR(ModelNodeInfo, infoA), F5_PTR(ModelNodeInfo, infoB), angle);
+                 break;
+@@ -2071,7 +2112,7 @@
+                 f32 angle = (s->to - s->from) * k + s->from;
+-                void *infoA;
+-                void *infoB;
+-                void *nodeA = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[s->slot].instance, ModelInst), (char *)s_str_node_wngrot_a, &infoA);
+-                void *nodeB = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[s->slot].instance, ModelInst), (char *)s_str_node_wngrot_b, &infoB);
+-                hob_node_build_xform_mtx(nodeA, nodeB, infoA, infoB, angle);
++                u32 infoA = 0;
++                u32 infoB = 0;
++                void *nodeA = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[s->slot].instance, ModelInst), (char *)s_str_node_wngrot_a, (void **)&infoA);
++                void *nodeB = hob_inst_find_node_by_name(F5_PTR_GET(F5_PTR_GET(g_CsObjects, CsSlot)[s->slot].instance, ModelInst), (char *)s_str_node_wngrot_b, (void **)&infoB);
++                hob_node_build_xform_mtx(nodeA, nodeB, F5_PTR(ModelNodeInfo, infoA), F5_PTR(ModelNodeInfo, infoB), angle);
+                 break;
+--- a/decomp/src/frontend/main_frontend.c
++++ b/decomp/src/frontend/main_frontend.c
+@@ -187,2 +187,3 @@
+         Fade_Init();
++        { extern void menus_state(int, int); menus_state(g_FrontendState, subState); }
+         switch (g_FrontendState) {
+@@ -572,2 +573,3 @@
+     }
++    { extern f32 menus_dt; menus_dt = dt; }
+     return dt;
+--- a/decomp/src/frontend/select_craft.c
++++ b/decomp/src/frontend/select_craft.c
+@@ -1078,2 +1078,3 @@
+                 F5_PTR_SET(g_HangarCrossFade.songData2, void, sound_get_song_data(4));
++                { u16 *cf = (u16 *)&g_HangarCrossFade; cf[2] = 0x1388; cf[3] = 0; cf[6] = 0x5DC; cf[7] = 0; cf[10] = 3; cf[11] = 4; ((u8 *)cf)[24] = 0x7A; }
+                 sndSeqCrossFade(&g_HangarCrossFade, &g_HangarTakeoffSong);
+@@ -1564,2 +1565,4 @@
+ 
++/* The list is in the cartridge's own order of bytes, a word at a time. */
++static u16 *hangar_said(u16 *of) { static u16 said[8]; int k; for (k = 0; k < 8; k++) said[k] = of[k ^ 1]; return said; }
+ void Hangar_HandleInput(void) {
+@@ -1584,3 +1587,3 @@
+                 if (*flag == 0) {
+-                    F5_PTR_SET(g_HangarSpeech, void, (void *)SpeechQueue_Create(F5_PTR_GET(g_HangarSpeechIds[idx_m1], void), 0.7f, 0x78));
++                    F5_PTR_SET(g_HangarSpeech, void, (void *)SpeechQueue_Create(hangar_said(F5_PTR_GET(g_HangarSpeechIds[idx_m1], u16)), 0.7f, 0x78));
+                     *flag = 1;
+--- a/decomp/src/frontend/select_level.c
++++ b/decomp/src/frontend/select_level.c
+@@ -88,4 +88,4 @@
+ typedef struct Pos2 {
++    s16 y; /* the table is read a word at a time, and here the second half of it comes first */
+     s16 x;
+-    s16 y;
+ } Pos2;
+--- a/decomp/src/frontend/speech_queue.c
++++ b/decomp/src/frontend/speech_queue.c
+@@ -18,2 +18,3 @@
+ 
++static s32 speech_answer(s32 is) { extern void menus_answer(int, u32, u32); menus_answer(2, is != 0, 0); return is; }
+ s32 SpeechQueue_Update(SpeechQueue *queue, f32 dt) {
+@@ -40,3 +41,3 @@
+         if (queue->handle != 0) {
+-            if (!speech_is_slot_active(queue->handle)) {
++            if (!speech_answer(speech_is_slot_active(queue->handle))) {
+                 queue->handle = 0;
+@@ -55,3 +56,3 @@
+         }
+-        queue->handle = speech_play_stream(queue->samples[queue->idx], queue->vol);
++        queue->handle = speech_play_stream(queue->samples[queue->idx], queue->vol); { extern void menus_answer(int, u32, u32); menus_answer(3, queue->handle, queue->samples[queue->idx]); }
+         queue->active = 1;
+--- a/decomp/src/frontend/title_frontend.c
++++ b/decomp/src/frontend/title_frontend.c
+@@ -904,2 +904,5 @@
+ 
++extern void menus_answer(int, u32, u32);
++static u8 title_plays(s32 seq) { u8 r = sndSeqGetValid(seq); menus_answer(4, r != 0, 0); return r; }
++static int title_is_loaded(int is) { menus_answer(5, is, 0); return is; }
+ void Title_MainRun(u8 a, u8 b) {
+@@ -4564,3 +4567,3 @@
+         }
+-        if (!sndSeqGetValid(g_TitleSongSeq)) {
++        if (!title_plays(g_TitleSongSeq)) {
+             songDelay -= dt;
+@@ -5875,3 +5878,3 @@
+         case JUKEBOX_SONG_FADING_OUT:
+-            if (!sndSeqGetValid(g_TitleSongSeq)) {
++            if (!title_plays(g_TitleSongSeq)) {
+                 u32 i;
+@@ -5899,3 +5902,3 @@
+         case JUKEBOX_SONG_LOADING:
+-            if (queue_sync_acquire_gate(g_GameThreadId) != NULL) {
++            if (title_is_loaded(queue_sync_acquire_gate(g_GameThreadId) != NULL)) {
+                 g_TitleSongSeq = sndSeqPlay((u16)group, (u16)song, sound_get_song_data(song), NULL);
+@@ -5928,3 +5931,3 @@
+         LayerPool_SetVisible(F5_PTR_GET(g_TitleFrontendPool, void), F5_PTR_GET(g_TitleMedalShadow2Layer, FontLayer), fade > 0.05f);
+-        if (!songArmed && !sndSeqGetValid(g_TitleSongSeq)) {
++        if (!songArmed && !title_plays(g_TitleSongSeq)) {
+             delay -= dt;
+--- a/decomp/src/frontend/ui_backdrop.c
++++ b/decomp/src/frontend/ui_backdrop.c
+@@ -226,2 +226,3 @@
+     st->tileIdx = 0;
++    { extern void menus_opened(int, const char *, int, int, int, int); menus_opened(bd->id, name, bd->tileW, bd->tileH, bd->offX, bd->offY); }
+ }
+@@ -464,3 +465,3 @@
+         {
+-            u16 *slot = F5_PTR(u16, (u32)(st->tileIdx * 2) + F5_PTR_ADDR(F5_PTR_GET(bd->aux, u16)));
++            extern void menus_tile(int, int, const u8 *, int, const u8 *, int); u16 *slot; menus_tile(bd->id, st->tileIdx, F5_PTR_GET(st->tex.mip[0], u8), bd->tileW * bd->tileH * bd->bpp / 2, (bd->flags & 6) ? F5_PTR_GET(st->tex.mip[1], u8) : NULL, bd->tileW * bd->tileH / 4); slot = F5_PTR(u16, (u32)(st->tileIdx * 2) + F5_PTR_ADDR(F5_PTR_GET(bd->aux, u16)));
+             *slot = (*slot == 0xFFFF)
+@@ -614,3 +615,3 @@
+         {
+-            u16 *slot = F5_PTR(u16, (u32)(st->tileIdx * 2) + F5_PTR_ADDR(F5_PTR_GET(bd->aux, u16)));
++            extern void menus_tile(int, int, const u8 *, int, const u8 *, int); u16 *slot; menus_tile(bd->id, st->tileIdx, F5_PTR_GET(st->tex.mip[0], u8), bd->tileW * bd->tileH * bd->bpp / 2, (bd->flags & 6) ? F5_PTR_GET(st->tex.mip[1], u8) : NULL, bd->tileW * bd->tileH / 4); slot = F5_PTR(u16, (u32)(st->tileIdx * 2) + F5_PTR_ADDR(F5_PTR_GET(bd->aux, u16)));
+             *slot = (*slot == 0xFFFF)
+@@ -670,2 +671,3 @@
+     }
++    { extern void menus_answer(int, u32, u32); menus_answer(1, msg != NULL, msg != NULL ? msg->u.b.valLow : 0); }
+     return msg != NULL;
+--- a/decomp/src/frontend/ui_hangar_viewer.c
++++ b/decomp/src/frontend/ui_hangar_viewer.c
+@@ -386,2 +386,3 @@
+         }
++        { extern void menus_answer(int, unsigned, unsigned); menus_answer(48, *(unsigned *)&fogStart, *(unsigned *)&fogEnd); }
+         dl_color_store_and_coldtbl_gradient_set(0, 0, 0, fogStart, fogEnd);
 --- a/decomp/src/fx/particles.c
 +++ b/decomp/src/fx/particles.c
-@@ -840 +840,3 @@
+@@ -1 +1,2 @@
++#include <stdio.h>
+ /* Merged Pure-C TU: fx/particles (13 TUs, profile=gcc281_o2_nofix4300_asn64) */
+@@ -840 +841,14 @@
  }
 +
 +int particles_free(void) { int n = 0; u16 i; for (i = g_particleFreeHead; i != 0xFFFF && n < 1000; i = F5_PTR_GET(particle_pool, Particle)[i].next) n++; return n; }
++
++int particles_told(unsigned int *to) {
++    static unsigned char idle[1024]; int n = 0, k, count = 0x3600 / sizeof(Particle); u16 i; for (k = 0; k < count; k++) idle[k] = 0;
++    for (i = g_particleFreeHead; i != 0xFFFF && n < 1000; i = F5_PTR_GET(particle_pool, Particle)[i].next) { idle[i] = 1; n++; }
++    for (n = 0, k = 0; k < count; k++) if (!idle[k]) {
++        Particle *p = &F5_PTR_GET(particle_pool, Particle)[k]; unsigned int h = 2166136261u, j, *w = (unsigned int *)&p->pos;
++        for (j = 0; j < 7; j++) h = (h ^ (w[j] == 0x80000000u ? 0 : w[j])) * 16777619u;
++        to[n * 2] = k; to[n * 2 + 1] = h; n++;
++    }
++    return n;
++}
+--- a/decomp/src/gfx/coldtbl_tex.c
++++ b/decomp/src/gfx/coldtbl_tex.c
+@@ -1556,3 +1556,3 @@
+     }
+-    return tex_record_alloc_gate(i, mat, tex, reset, 0);
++    { extern void menus_made(unsigned, const char *); u16 made = tex_record_alloc_gate(i, mat, tex, reset, 0); menus_made(made, (const char *)mat->name); return made; }
+ }
+--- a/decomp/src/gfx/dl_renderer.c
++++ b/decomp/src/gfx/dl_renderer.c
+@@ -3615,2 +3615,3 @@
+ 
++    { extern void menus_segment(void *); menus_segment(view); }
+ #ifdef PC_PORT
 --- a/decomp/src/gfx/hob_model.c
 +++ b/decomp/src/gfx/hob_model.c
 @@ -178,2 +178,5 @@
@@ -437,6 +703,67 @@
 -            }
 +            a->framePos = (u32)((f32)a->framePos + (f32)a->speed * dt); /* as the cartridge does it */
  #else
+--- a/decomp/src/hud/hud_craft_overlay.c
++++ b/decomp/src/hud/hud_craft_overlay.c
+@@ -977,2 +977,3 @@
+ 
++static int things_asked_talk, things_talks; /* for tracing */
+ void hud_craft_pause_init(Hud *pm, f32 dt) {
+@@ -1115,9 +1116,9 @@
+ 
+-            if (!(g_GameInfoFlags & 8) && pm->menuId == 0 && speech_get_current_remaining(0) < 0) {
++            if (!(g_GameInfoFlags & 8) && pm->menuId == 0 && (things_asked_talk = 1 + ((things_talks = speech_get_current_remaining(0)) >= 0)) == 1) {
+                 pm->hintT -= dt;
+                 if (pm->hintT <= 0.0f) {
+-                    if (g_LevelGoalSpeech[g_CurrentLevelId][pm->hintIdx] != 0xFF &&
++                    if (g_LevelGoalSpeech[g_CurrentLevelId][(pm->hintIdx) ^ 3 /* the table is words with their bytes turned around in this build */] != 0xFF &&
+                         !((g_GameState.goalsHidden >> pm->hintIdx) & 1) &&
+                         !((g_GameState.goalsDone >> pm->hintIdx) & 1)) {
+-                        speech_queue_front(g_LevelGoalSpeech[g_CurrentLevelId][pm->hintIdx] + 0x2C0, 0x73, 0.0f, 0x80);
++                        speech_queue_front(g_LevelGoalSpeech[g_CurrentLevelId][(pm->hintIdx) ^ 3 /* the table is words with their bytes turned around in this build */] + 0x2C0, 0x73, 0.0f, 0x80);
+                         pm->activeHint = pm->hintIdx;
+@@ -1373,3 +1374,3 @@
+         if (it->flags & 0x10) {
+-            u8 slot = g_LevelGoalSlots[g_CurrentLevelId][it->label];
++            u8 slot = g_LevelGoalSlots[g_CurrentLevelId][(it->label) ^ 3 /* the table is words with their bytes turned around in this build */];
+             if (slot == 0 || ((g_GameState.goalsHidden >> it->label) & 1)) {
+@@ -1382,3 +1383,3 @@
+             }
+-            sprintf(buf, "# %s", string_table_get(g_LevelGoalSlots[g_CurrentLevelId][it->label]));
++            sprintf(buf, "# %s", string_table_get(g_LevelGoalSlots[g_CurrentLevelId][(it->label) ^ 3 /* the table is words with their bytes turned around in this build */]));
+             {
+@@ -1533,3 +1534,3 @@
+         if (it->flags & 0x10) {
+-            if (g_LevelGoalSlots[g_CurrentLevelId][it->label] == 0 || ((g_GameState.goalsHidden >> it->label) & 1)) {
++            if (g_LevelGoalSlots[g_CurrentLevelId][(it->label) ^ 3 /* the table is words with their bytes turned around in this build */] == 0 || ((g_GameState.goalsHidden >> it->label) & 1)) {
+                 n--;
+@@ -1637,3 +1638,3 @@
+     for (i = 0; i < 4; i++) {
+-        if (g_LevelGoalSlots[g_CurrentLevelId][i] != 0) cnt++;
++        if (g_LevelGoalSlots[g_CurrentLevelId][(i) ^ 3 /* the table is words with their bytes turned around in this build */] != 0) cnt++;
+     }
+@@ -2420 +2421,3 @@
+ }
++
++#include "../../../pc_port/src/tracing_dials.inc"
+--- a/decomp/src/hud/hud_target.c
++++ b/decomp/src/hud/hud_target.c
+@@ -1131 +1131,3 @@
+ }
++
++int things_mark_of(void *tiles, void *sprite) { int i, k; for (i = 0; i < 2; i++) for (k = 0; k < 10; k++) if (sprite == (void *)&g_Secondary[i].hudSprites[k]) return 16 + i * 16 + k; return -1; }
+--- a/decomp/src/io/pad_input.c
++++ b/decomp/src/io/pad_input.c
+@@ -37,2 +37,3 @@
+         g_pad_prev_buttons[i] = v;
++        if (i == 0) { extern void menus_frame(f32, u32); extern f32 menus_dt; menus_frame(menus_dt, v); }
+     }
+--- a/decomp/src/io/save_eeprom.c
++++ b/decomp/src/io/save_eeprom.c
+@@ -427,2 +427,3 @@
+     u32 i;
++    { extern char *getenv(const char *); extern int atoi(const char *); extern s32 Craft_GetSecondaryWeapon(u8, u8, u8); const char *e = getenv("RS_BETTER"); if (e != NULL) g_PlayerCtrlFlags |= atoi(e); e = getenv("RS_ARMS"); if (e != NULL) g_GameInfo.secondaryWeapon = *e == 'r' ? Craft_GetSecondaryWeapon(g_GameInfo.level, g_GameInfo.craft, 0) : atoi(e); }
+     for (i = 0; i < 1; i++) {
 --- a/decomp/src/levels/mission_script.c
 +++ b/decomp/src/levels/mission_script.c
 @@ -62,2 +62,3 @@
@@ -900,6 +1227,18 @@
          }
 +        { extern void things_gone(void *); things_gone(obj); }
          F5_PTR_SET(obj->frame, ObjFrame, NULL);
+@@ -604,2 +606,3 @@
+     actor_buf_alloc(obj);
++    { extern void things_made(void *); things_made(obj); }
+     actor_send_msg(obj->id, 1, params);
+@@ -665,2 +668,3 @@
+     actor_buf_alloc(obj);
++    { extern void things_made(void *); things_made(obj); }
+     actor_send_msg(obj->id, 1, params);
+@@ -845,2 +849,3 @@
+     actor_buf_alloc(obj);
++    { extern void things_made(void *); things_made(obj); }
+     actor_send_msg(obj->id, 1, params);
 --- a/decomp/src/objects/level_objects.c
 +++ b/decomp/src/objects/level_objects.c
 @@ -124,2 +124,3 @@
@@ -946,6 +1285,26 @@
          droid->farTicks = 0;
 --- a/decomp/src/objects/shield.c
 +++ b/decomp/src/objects/shield.c
+@@ -434,3 +434,3 @@
+             case SHOT_LASER_TROOPER:
+-                color = &k_shield_hit_color_red;
++                { static u32 own; own = __builtin_bswap32(k_shield_hit_color_red); color = &own; } /* four bytes, which the copy for a PC turns round as a word */
+                 break;
+@@ -438,3 +438,3 @@
+             case SHOT_LASER_TIE:
+-                color = &k_shield_hit_color_green;
++                { static u32 own; own = __builtin_bswap32(k_shield_hit_color_green); color = &own; } /* four bytes, which the copy for a PC turns round as a word */
+                 i = 0xE;
+@@ -582,3 +582,3 @@
+                 case SHOT_LASER_TROOPER:
+-                    color = &k_shield_hit_color_red;
++                    { static u32 own; own = __builtin_bswap32(k_shield_hit_color_red); color = &own; } /* four bytes, which the copy for a PC turns round as a word */
+                     break;
+@@ -586,3 +586,3 @@
+                 case SHOT_LASER_TIE:
+-                    color = &k_shield_hit_color_green;
++                    { static u32 own; own = __builtin_bswap32(k_shield_hit_color_green); color = &own; } /* four bytes, which the copy for a PC turns round as a word */
+                     palIdx = 0xE;
 @@ -624 +624,6 @@
  }
 +/* Has a dome's generator fall, for a test of the port. */
@@ -963,15 +1322,26 @@
              GameEvents_Update(dt);
 +            { extern void things_phase(int); things_phase(1); }
          } else {
-@@ -335,2 +337,3 @@
+@@ -333,4 +335,6 @@
+         actor_send_msg(g_ObjListIds.hud, 3, &upd);
++        { extern void things_menu(void); things_menu(); }
+         Camera_Control();
          Camera_Frame(dt);
 +        { extern void things_phase(int); things_phase(2); }
          sound_listener_update(dt);
-@@ -338,2 +341,3 @@
+@@ -338,2 +342,3 @@
          L3d_UpdateTriggers();
 +        { extern void things_phase(int); things_phase(3); }
          g_FrameCount++;
-@@ -398,2 +402,3 @@
+@@ -384,2 +389,3 @@
+                 actor_send_msg(g_ObjListIds.hud, 4, &draw);
++                { extern void things_dials(void *); things_dials(&draw); }
+                 if (g_DrawPlayerList == 1 && world_node_id != 0xFFFF) {
+@@ -388,2 +394,3 @@
+                 Subtitles_Draw(&vp->view);
++                { extern void things_texts(void *); things_texts(&vp->view); }
+                 head = F5_PTR_GET(vp->view.root, ModelNode);
+@@ -398,2 +405,3 @@
          if (!(g_LoopFlags & 1)) {
 +            { extern void things_phase(int); things_phase(4); }
              TexAnim_Tick(dt);
@@ -982,6 +1352,50 @@
 +#include <stdio.h>
 +#include <stdlib.h>
  void GameLoop_ModeDeath(f32 dt) {
+--- a/decomp/src/ui/fonts.c
++++ b/decomp/src/ui/fonts.c
+@@ -1097 +1097,8 @@
+ }
++
++int things_letter(int font_id, u32 tile) { /* for tracing: which letter of a font a picture is */
++    Font *f = F5_PTR_GET(g_Fonts[font_id], Font); u32 i;
++    if (tile == 0xFFFF) return 255;
++    for (i = 0; i < f->numGlyphs; i++) if (F5_PTR_GET(f->matSolid, u16)[i] == tile || F5_PTR_GET(f->matAlpha, u16)[i] == tile) return i;
++    return 254;
++}
+--- a/decomp/src/ui/subtitles.c
++++ b/decomp/src/ui/subtitles.c
+@@ -44,2 +44,3 @@
+ void Subtitles_SetPosition(s16 x, s16 y);
++static int things_told, things_shown = -1, things_cleared; static f32 things_length; /* for tracing */
+ 
+@@ -179,3 +180,5 @@
+             f32 length;
++            things_told = 1; length = 0;
+             if (speech_player_get_progress(F5_PTR_GET(g_subtitle, SubtitleState)->speechId, &length) > 0.0f) {
++                things_told = 2; things_length = length;
+                 F5_PTR_GET(g_subtitle, SubtitleState)->timer = 0.0f;
+@@ -240,3 +243,3 @@
+ 
+-void Subtitles_Show(s16 textIndex, s32 speechId) {
++void Subtitles_Show(s16 textIndex, s32 speechId) { things_shown = (u16)textIndex; things_cleared = 0;
+     SubtitleState *p;
+@@ -251,4 +254,14 @@
+ 
+-void Subtitles_Clear(void) {
++void Subtitles_Clear(void) { things_cleared = 1;
+     F5_PTR_GET(g_subtitle, SubtitleState)->textIndex = 0xFFFFU;
+ }
++
++/* For tracing: what is written and how far that is, and the letters of a layer. */
++int things_subtitle(u32 *to) {
++    SubtitleState *p = F5_PTR_GET(g_subtitle, SubtitleState); int n = 0;
++    to[n++] = g_subtitleWindow; to[n++] = (u32)things_shown; to[n++] = things_cleared; to[n++] = things_told; to[n++] = *(u32 *)&things_length;
++    to[n++] = p->textIndex; to[n++] = p->laidOut; to[n++] = p->page; to[n++] = p->lineCount; to[n++] = p->lineHeight; to[n++] = (u16)p->yOffset; to[n++] = p->glyphsDone; to[n++] = p->glyphsTotal;
++    to[n++] = (u16)p->x; to[n++] = (u16)p->y; to[n++] = (u16)p->width; to[n++] = *(u32 *)&p->timer; to[n++] = *(u32 *)&p->duration;
++    things_shown = -1; things_cleared = 0; things_told = 0; return n;
++}
++int things_subtitle_is_up(void) { SubtitleState *p = F5_PTR_GET(g_subtitle, SubtitleState); return p->textIndex != 0xFFFF && p->page != 0; }
 --- a/decomp/src/world/world_load.c
 +++ b/decomp/src/world/world_load.c
 @@ -763,2 +763,4 @@
@@ -1030,23 +1444,42 @@
    set(_PATCHED_DECOMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/patched_decomp")
 @@ -328,2 +328,3 @@
      src/loader/pc_asset_endian.c
-+    src/trace.c src/tracing_moves.c src/tracing_things.c src/game_sinf.c src/game_cosf.c
++    src/trace.c src/tracing_moves.c src/tracing_things.c src/tracing_menus.c src/game_sinf.c src/game_cosf.c
    )
 @@ -337,3 +338,8 @@
    endif()
 +  target_compile_definitions(pc_port_boot PRIVATE PC_PORT=1 F5_HOST_PORT=1 F5_HOST_LP64=1 _LANGUAGE_C)
 +  set(_D ${CMAKE_CURRENT_SOURCE_DIR}/../decomp)
-+  set_source_files_properties(src/trace.c src/tracing_moves.c src/tracing_things.c src/game_sinf.c src/game_cosf.c PROPERTIES COMPILE_OPTIONS
++  set_source_files_properties(src/trace.c src/tracing_moves.c src/tracing_things.c src/tracing_menus.c src/game_sinf.c src/game_cosf.c PROPERTIES COMPILE_OPTIONS
 +    "-std=gnu99;-O2;-fno-strict-aliasing;-fwrapv;-w;-fno-pie;-mcmodel=large;-include;${CMAKE_CURRENT_SOURCE_DIR}/include/pc_compat_prefix.h;-I${_D}/include;-I${_D}/include/ultralib;-I${_D}/include/ultralib/PR;-I${_D}/include/ultralib/PRinternal;-I${_D}/include/ultralib/internal;-I${_D}/src/libultra/gu")
    target_link_options(pc_port_boot PRIVATE
 +    -Wl,--wrap=Craft_Fly -Wl,--wrap=AiMove_Update
      -Wl,--wrap=overlay_load_by_id
 --- a/pc_port/src/boot_main.c
 +++ b/pc_port/src/boot_main.c
-@@ -385,2 +385,3 @@
+@@ -385,2 +385,4 @@
  #endif
++    { extern void menus_press(uint16_t *, int8_t *, int8_t *, unsigned); menus_press(&btn, &sx, &sy, vi); }
 +    { extern void things_aim(uint16_t *, int8_t *, int8_t *, unsigned); things_aim(&btn, &sx, &sy, vi); }
      if (btn != s_last_btn && (g_pad_script_n > 0 || g_csv_pad_n > 0)) {
+@@ -883,2 +885,3 @@
+ {
++    { extern int menus_run(void (*)(void *, int32_t, int32_t)); if (menus_run(__real_Frontend_Run)) _exit(0); }
+     if (g_audit_level >= 0) {
+@@ -893,2 +896,3 @@
+         flags1 |= 0x100u; /* skip intro cutscene straight into ovl0 gameplay */
++        { const char *demo = getenv("RS_DEMO"); if (demo != NULL) { flags1 |= 0x20u; gi[0x14] = (uint8_t)atoi(demo); } } /* the flight that the title shows */
+         if (g_audit_4mb) flags1 &= ~1u; else flags1 |= 1u;
+@@ -904,2 +908,9 @@
+ {
++    const char *film = getenv("RS_FILM"); int level, type, craft = 0, medal = 0, gifts = 0;
++    if (film != NULL && sscanf(film, "%d,%d,%d,%d,%d", &level, &type, &craft, &medal, &gifts) >= 2) {
++        extern uint8_t g_GameInfo[], g_CsMedalTier; uint32_t flags; int i;
++        g_GameInfo[0] = level; g_GameInfo[1] = craft; for (i = 0; i < 4; i++) if (gifts) g_GameInfo[0xC + i] = gifts >> 8 * i;
++        memcpy(&flags, g_GameInfo + 0x10, 4); flags |= 1; flags &= ~0x10u; memcpy(g_GameInfo + 0x10, &flags, 4); g_CsMedalTier = medal;
++        __real_FettMain_FruteLoop(level, type, c); fflush(NULL); _exit(0);
++    }
+     if (g_audit_level >= 0)
 --- a/pc_port/src/hle/pc_hle_rs_asm.c
 +++ b/pc_port/src/hle/pc_hle_rs_asm.c
 @@ -99,3 +99,3 @@

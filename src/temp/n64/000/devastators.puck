@@ -58,6 +58,7 @@ const n0_9996: Singles.Single = Singles.of("0.9996")
 const n0_00001: Singles.Single = Singles.of("0.00001")
 const n0_33: Singles.Single = Singles.of("0.33")
 const n0_3: Singles.Single = Singles.of("0.3")
+const n2_5: Singles.Single = Singles.of("2.5")
 const n1_2: Singles.Single = Singles.of("1.2")
 const n45: Singles.Single = Singles.of("45")
 const n4: Singles.Single = Singles.of("4")
@@ -211,6 +212,7 @@ export struct Part without == {
   base: Singles.Single
   spin: Singles.Single
   foam: u16 = nothing
+  mouth: Poses.Pose                           // Where a whirl of a film is, whose hull is no actor.
 }
 /// What the original keeps of each kind of gun.
 export struct Mounting without == {
@@ -1220,11 +1222,30 @@ positional fn begin_vortex(
     Frames.Point(x = p.base.times(n0_9), y = p.base.times(n0_6), z = p.base.times(n0_9)),
   )
 }
+/// Begins one under a hull in a film, which is no actor: it is where [Part.mouth] says. Gives its slot.
+export positional fn begin_film_vortex(
+  s: &Stages.Stage,
+  q: &Fleet,
+  which: u32 in 0..4,
+  mouth: Poses.Pose,
+) -> u32 in 0..most? {
+  let slot = Stages.make(&s, .vortex, .own, 0x56) else { return none }
+  let on = stack(Poses.Pose(at = mouth.at, ahead = mouth.ahead, up = back_of(mouth.up)))
+  Stages.hold(&s, slot)
+  begin_vortex(&s, &q, slot, slot, which, on, n5)
+  Stages.let_be(&s, slot)
+  q.parts[slot].mouth = mouth
+  let time = s.time
+  s.time = Stages.first_time
+  update_vortex(&s, &q, slot)
+  s.time = time
+  return slot
+}
 export positional fn update_vortex(s: &Stages.Stage, q: &Fleet, slot: u32 in 0..most) {
   let p = &q.parts[slot]
   let of = Stages.slot_of(s, p.hull) else { return }
   let a = &s.pool.actors[slot]
-  a.on = mount_at(s, of, mouths[p.which], 0)
+  a.on = if s.is_film then p.mouth else mount_at(s, of, mouths[p.which], 0)
   a.on.up = back_of(a.on.up)
   a.way = s.pool.actors[of].way
   p.spin = Frames.rest_of(p.spin.plus(n2), n360)
@@ -1234,6 +1255,7 @@ export positional fn update_vortex(s: &Stages.Stage, q: &Fleet, slot: u32 in 0..
   if not p.falls {
     // It goes down to the water.
     p.wide.y = Stages.height(s, a.on.at.x, a.on.at.z).minus(a.on.at.y).plus(n0_7).over(p.base)
+    if s.is_film { p.wide.y = p.wide.y.times(Waves.sine(s.clock.times(n3)).times(n0_3).plus(n2_5)) }
     if p.wide.y.at_most(zero) { p.wide.y = n0_001 }
     return
   }

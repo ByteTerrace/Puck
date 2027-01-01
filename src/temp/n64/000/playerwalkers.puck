@@ -376,7 +376,7 @@ export positional fn update(s: &Stages.Stage, p: &Pilots.Pilot, w: &Walker, pad:
   p.f.way = w.way
   Pilots.stand(&s, p)
   Pilots.watch(s, &p, pad)
-  CraftCameras.set_distance(&p.cams, p.watched, n0_046875, n0_046875, one, true, s.time)
+  if not s.will_wait { CraftCameras.set_distance(&p.cams, p.watched, n0_046875, n0_046875, one, true, s.time) }
 }
 
 // ---- Its end

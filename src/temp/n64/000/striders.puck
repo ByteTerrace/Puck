@@ -498,6 +498,7 @@ positional fn thud(s: &Stages.Stage, t: &Strider, slot: u32 in 0..most) {
 }
 // True if the fall was too much for it.
 positional fn lie_down(s: &Stages.Stage, t: &Strider, c: &Minds.Council, slot: u32 in 0..most) -> bool {
+  if t.is_tripped { s.has_fallen = .enough }
   t.gait.now = one
   t.state = .is_down
   let health = Minds.health_of(s, c, slot)
@@ -508,6 +509,7 @@ positional fn lie_down(s: &Stages.Stage, t: &Strider, c: &Minds.Council, slot: u
     let _ = Minds.harm(&s, &c, slot, wrap(health + 10))
     burst(&s, t, slot)
     t.state = .has_burst
+    s.has_fallen = .goes_on
     t.fastest = one
     t.is_destroyed = true
     return true
@@ -690,7 +692,10 @@ export positional fn begin_tick(
     is_headless { }
     has_burst {
       t.fastest = t.fastest.minus(s.time)
-      if t.fastest.at_most(zero) { Stages.destroy(&s, s.pool.actors[slot].id) }
+      if t.fastest.at_most(zero) {
+        s.has_fallen = .enough
+        Stages.destroy(&s, s.pool.actors[slot].id)
+      }
       return none
     }
   }

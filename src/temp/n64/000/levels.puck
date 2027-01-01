@@ -173,6 +173,12 @@ export positional fn named(b: [u8], of: Shelf, name: [u8]) -> u32? {
   return none
 }
 
+/// Which one of a kind has this name.
+export positional fn index_of(b: [u8], of: Shelf, name: [u8]) -> u32? {
+  let found = find(b, name) else { return none }
+  return if found.shelf == of then found.n else none
+}
+
 /// Where a record is that has a name, and of which kind.
 export struct Found { shelf: Shelf n: u32 at: u32 }
 /// Finds a record of any kind by its name, as the game does: by a table that the file itself has.
@@ -398,6 +404,7 @@ export positional fn load(
   night: &Lights.Night,
   l: &Light,
   sea: &Waters.Sea,
+  is_film: bool,
 ) -> u32 {
   let path = stack([u8; 14])
   for i in 0..14 { path[i] = paths[i] }
@@ -409,8 +416,8 @@ export positional fn load(
   let dat = open_things(rom, n, &desk, &things)
   mark_areas(dat, &m)
   read_water(dat, &m, tiles, &sea)
-  // One of the secret ones stays as it is.
-  if n != 17 { smooth(&m, tiles) }
+  // One of the secret ones stays as it is, and so does each of them in a film.
+  if n != 17 and not is_film { smooth(&m, tiles) }
   return tiles
 }
 
@@ -520,11 +527,16 @@ export positional fn table_of(rom: [u8], n: u32 in 0..levels_most) -> Table {
 }
 
 /// How far the tiles of the ground reach for a camera as high as [y]: the higher it is, the farther.
-export positional fn reach_of(n: u32, y: Singles.Single) -> Singles.Single {
+export positional fn reach_of(n: u32, y: Singles.Single) -> Singles.Single { return reach_between(n, y, n16, n24) }
+/// The same where the one from above is [near] and the one from below [far], as a film can have it.
+export positional fn reach_between(
+  n: u32,
+  y: Singles.Single,
+  near: Singles.Single,
+  far: Singles.Single,
+) -> Singles.Single {
   let low = Singles.of(if n == 12 then "-2" else "2")
   let high = Singles.of(if n == 12 then "-20" else "-8")
-  let near = n16
-  let far = n24
   if y.above(low) { return near }
   if y.less(high) { return far }
   return near.plus(far.minus(near).times(y.minus(low)).over(high.minus(low)))

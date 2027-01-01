@@ -361,3 +361,23 @@ export positional fn halve(from: [u8], wide: u32 in 0..=1024, deep: u32 in 0..=1
     y = if j == 0 then 1 else wrap(y + u32(max(y_step, 0)))
   }
 }
+
+// The second picture can be half the size of the first one, and the console then mixes what lies between two points.
+positional fn grey_of(s: Store, t: Texture, x: u32 in 0..1024, y: u32 in 0..1024) -> u32 {
+  let down = t.grey_down
+  let step = 1u32 << down
+  let across = x & (step - 1)
+  let along = y & (step - 1)
+  let left = i32(x >> down)
+  let top = i32(y >> down)
+  let above = (grey_at(s, t, left, top) & 255) * (step - across) + (grey_at(s, t, left + 1, top) & 255) * across
+  let below = (grey_at(s, t, left, top + 1) & 255) * (step - across) + (grey_at(s, t, left + 1, top + 1) & 255) * across
+  return ((above * (step - along) + below * along) >> (down * 2)) & 255
+}
+/// What a point of the first picture shows, with how much one sees through it in the highest byte.
+export positional fn ink_at(s: Store, t: Texture, x: u32 in 0..1024, y: u32 in 0..1024) -> u32 {
+  var c = s.texels[wrap(t.levels[0].first + y * t.levels[0].wide + x)] else 0
+  if t.form == .index4 or t.form == .index8 { c = s.inks[wrap(t.inks + c)] else 0 }
+  if t.marks & (Marks.has_grey4 | .has_grey8) != .none { c = (c & 0xFFFFFF) | (grey_of(s, t, x, y) << 24) }
+  return c
+}

@@ -2519,7 +2519,8 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
       FlightPaths.begin(&f, again, roads[..], events[..], &on, true)
     }
     FlightPaths.go(&f, &on, &way, roads[..], events[..], m, ways, &signs, &t, &g, &dice, time, &said)
-    let kind_told = if (said.did & .has_event) == .none then 0u32 else note_kinds[u8(events[said.event % 9].what)]
+    let kind_told = if (said.did & .has_event) == .none then 0u32
+        else note_kinds[min(u8(events[said.event % 9].what), 7)]
     if kind_told == 1 { f.wait = said.wait }
     Draws.fold(&d, &to, u32(u16(said.did)))
     Draws.fold(&d, &to, kind_told)

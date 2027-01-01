@@ -1,6 +1,7 @@
 /// A camera and what hangs on it alone: whether it sees a ball, how the picture is projected, where the depth of a flat
 /// thing lies and where the fog begins. The original spreads this over `math_lib.c` and `dl_renderer.c`.
 module Lenses
+import Cartridges
 import Doubles
 import Frames
 import Singles
@@ -83,6 +84,59 @@ positional fn sees_point(l: Lens, p: Frames.Point) -> bool {
   let py = p.y.times(k)
   let least_one = one.negated()
   return px.above(least_one) and px.less(one) and py.above(least_one) and py.less(one)
+}
+
+const signs_at: u32 = 0x80092E50
+const edges_at: u32 = 0x80092EB0
+const four_thirds: Singles.Single = Singles.of("1.3333334")
+/// Whether the camera sees some of a box between [low] and [high] that stands as [on] says. With [is_wide] only its
+/// edges are looked at.
+export positional fn sees_box(
+  rom: [u8],
+  l: Lens,
+  on: Frames.Frame,
+  low: Frames.Point,
+  high: Frames.Point,
+  is_wide: bool,
+) -> bool {
+  let m = stack(Frames.Frame)
+  Frames.product(l.eye, on, &m)
+  let corners = stack([Frames.Point; 8])
+  for i in 0..8u32 {
+    let sign = Cartridges.point_at(rom, wrap(Cartridges.table_at(signs_at) + i * 12))
+    let p = Frames.moved(
+      m,
+      Frames.Point(
+        x = if sign.x.less(zero) then low.x else high.x,
+        y = if sign.y.less(zero) then low.y else high.y,
+        z = if sign.z.less(zero) then low.z else high.z,
+      ),
+    )
+    if not is_wide {
+      if p.z.same(zero) { return true }
+      let by = one.over(p.z)
+      if p.z.times(by).above(l.near) and p.x.times(by).size_of().less(one) and p.y.times(by).size_of().less(one) {
+        return true
+      }
+    }
+    corners[i] = Frames.Point(x = p.x.times(four_thirds), y = p.y.times(four_thirds), z = p.z)
+  }
+  for i in 0..12u32 {
+    let at = wrap(Cartridges.table_at(edges_at) + i * 2)
+    let a = corners[Cartridges.byte_at(rom, at) % 8]
+    let b = corners[Cartridges.byte_at(rom, wrap(at + 1)) % 8]
+    if a.z.at_most(l.near) and b.z.at_most(l.near) { continue }
+    if out_of(a) & out_of(b) == 0 { return true }
+  }
+  return false
+}
+// On which sides a point is out of the picture, one bit for each.
+positional fn out_of(p: Frames.Point) -> u32 {
+  let back = p.z.negated()
+  return (if p.x.less(back) then 1 else 0)
+      | (if p.x.above(p.z) then 2 else 0)
+      | (if p.y.less(back) then 4 else 0)
+      | (if p.y.above(p.z) then 8 else 0)
 }
 
 /// The projection in whole numbers with 16 bits behind the point: the scales of `x`, `y` and `z`, and what is added to

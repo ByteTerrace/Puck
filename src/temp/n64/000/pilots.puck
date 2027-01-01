@@ -102,11 +102,20 @@ export flags Marks: u32 {
   levels_pitch = 0x1
   levels_roll = 0x2
   inverted = 0x4
+  shows_dials = 0x8
   shows_cockpit = 0x10
   level_view = 0x20
   even_stick = 0x40
+  shows_marks = 0x80                          // Where one aims.
   looks_back = 0x100
   strong = 0x200
+  better_missiles = 0x400
+  seeking_missiles = 0x800
+  better_torpedoes = 0x1000
+  seeking_torpedoes = 0x2000
+  seeking_clusters = 0x4000
+  better_bombs = 0x8000
+  spares_first = 0x10000                      // The first hit does no harm.
   unharmed = 0x800000
   banks = 0x01000000
 }
@@ -162,8 +171,12 @@ export struct Flame without == { count: u32 = 0 mesh: u16 = 0xFFFF }
 
 export struct Pilot without == {
   id: u16 = nothing
+  is_spared: bool = false                   // The first hit of each craft does no harm.
   walks: bool = false                       // It is a walker, which [PlayerWalkers] has go.
   engine: u16 = nothing
+  shows: u16 = nothing                      // A list with whoever a mission shows.
+  looks_on: u16 = nothing                   // Whom its camera still looks at when it has shown that and the level is over,
+  looks_at_prey: bool = false               // and whether that is whoever was on the cable.
   glass: u16 = nothing
   cockpit: u16 = nothing
   sights: u16 = nothing
@@ -557,6 +570,14 @@ export positional fn watch(s: Stages.Stage, p: &Pilot, pad: Pad) {
   w.frame = p.f.frame
   w.tow = p.tow.place
   if let of = Stages.slot_of(s, Actors.followed(s.pool, p.tow.watches)) { w.prey.m = s.crafts[of].frames[0].m }
+  if let of = Stages.slot_of(s, Actors.followed(s.pool, p.shows)) { w.other.m = s.crafts[of].frames[0].m }
+  if p.looks_on != nothing {
+    if let of = Stages.slot_of(s, p.looks_on) {
+      if p.looks_at_prey { w.prey.m = s.crafts[of].frames[0].m } else { w.other.m = s.crafts[of].frames[0].m }
+    } else {
+      p.looks_on = nothing
+    }
+  }
   w.angles = Frames.Point(x = p.f.yaw, y = p.f.pitch, z = p.f.roll)
   w.make = s.make
   w.state = p.f.state
@@ -565,13 +586,16 @@ export positional fn watch(s: Stages.Stage, p: &Pilot, pad: Pad) {
   w.is_level = pad.marks & .level_view != .none
   w.looks_back = pad.marks & .looks_back != .none
   let aims = p.launchers[0].kind == .bomb and p.launchers[0].state != .rests
+  w.is_played = s.is_played
+  w.waits = s.is_still
   w.looks_down = p.launchers[0].left != 0 and (p.looks_down_for.above(zero) or aims)
   w.is_space = s.level == 10
 }
 
 // ---- Making it
 
-positional fn count_flame(scene: Scenes.Scene, model: Crafts.Model, name: [u8]) -> Flame {
+/// How many points of a flame of a model flicker, by the name of its mesh.
+export positional fn count_flame(scene: Scenes.Scene, model: Crafts.Model, name: [u8]) -> Flame {
   for i in 0..model.tag_count {
     var is = true
     for k in 0..8u32 {
@@ -603,6 +627,39 @@ const shadow_long: [[u8]; 9] = ["0.25", "0.3", "0.125", "0.15", "0.125", "0.6125
 /// What the craft takes along besides its guns, and how much of it.
 export struct Arms { kind: Launchers.Kind = .nothing count: u8 = 0 is_better: bool = false on_release: bool = false }
 
+/// What a craft takes along in the game, if the player has found [has].
+export positional fn usual_arms(level: u32, make: CraftFlights.Make, has: Marks, on_release: bool) -> Arms {
+  let kind: Launchers.Kind = match make {
+    xwing { if level == 8 then .charge else if has & .seeking_torpedoes != .none then .homing_torpedo else .torpedo }
+    ywing { .bomb }
+    awing { if has & .seeking_missiles != .none then .homing_missile else .missile }
+    vwing { if has & .seeking_clusters != .none then .homing_cluster else .cluster }
+    speeder { .cable }
+    falcon, naboo { .homing_torpedo }
+    tie, t16 { .nothing }
+  }
+  let count: u8 = match make {
+    xwing { if kind == .charge then Launchers.endless else 6 }
+    ywing { 20 }
+    awing, tie { 8 }
+    vwing, speeder { 6 }
+    falcon { 15 }
+    t16 { Launchers.endless }
+    naboo { 10 }
+  }
+  return Arms(kind = kind, count = count, is_better = is_better(kind, has), on_release = on_release)
+}
+/// Whether the better ones of a kind were found.
+export positional fn is_better(kind: Launchers.Kind, has: Marks) -> bool {
+  let bit: Marks = match kind {
+    missile, homing_missile { .better_missiles }
+    torpedo, homing_torpedo { .better_torpedoes }
+    bomb { .better_bombs }
+    else { .none }
+  }
+  return has & bit != .none
+}
+
 positional fn rest_tow(p: &Pilot) {
   let t = &p.tow
   t.cable.state = .rests
@@ -628,7 +685,8 @@ export positional fn begin(rom: [u8], s: &Stages.Stage, p: &Pilot, scene: Scenes
   read_fittings(rom, s, slot, if arms.is_better then 1 else 0, &p.has)
   if p.walks { read_setups(rom, walker_setups_at, &p.has.setups) }
   place_at_start(s, &p, false)
-  Helms.begin(&p.f, &p.h, s.make, false, false, false)
+  p.is_spared = pad.marks & .spares_first != .none
+  Helms.begin(&p.f, &p.h, s.make, false, false, p.is_spared)
   if p.walks { p.f.state = .flies }
   p.attached = Actors.new_list(&s.pool)
   p.strength = if pad.marks & .strong != .none then n2 else one
@@ -719,7 +777,7 @@ export positional fn begin_again(s: &Stages.Stage, p: &Pilot, pad: &Pad) {
   let slot = Stages.slot_of(s, p.id) else { return }
   place_at_start(s, &p, true)
   s.pool.actors[slot].marks = s.pool.actors[slot].marks & ~.dead
-  Helms.begin(&p.f, &p.h, s.make, true, false, false)
+  Helms.begin(&p.f, &p.h, s.make, true, false, p.is_spared)
   free_attached(&s, &p)
   end_scraping(&s, p)
   p.attached = Actors.new_list(&s.pool)
@@ -853,8 +911,9 @@ positional fn free_attached(s: &Stages.Stage, p: &Pilot) {
   Actors.free_list(&s.pool, p.attached)
   p.attached = nothing
 }
-positional fn stop_trails(s: &Stages.Stage, p: &Pilot) {
-  p.has_no_trails = true
+/// Takes the trails away. New ones begin unless [Pilot.has_no_trails].
+export positional fn stop_trails(s: &Stages.Stage, p: &Pilot) {
+  p.h.trail = .none
   for i in 0..2 {
     for k in 0..bands_most {
       if p.trails[i][k] != nothing { Stages.destroy(&s, p.trails[i][k]) }
@@ -868,6 +927,7 @@ positional fn mark_dead(s: &Stages.Stage, p: Pilot) {
 }
 
 positional fn burst(s: &Stages.Stage, p: &Pilot, is_ground: bool) {
+  p.cams.hides_view = true
   let at = p.f.end_on.at
   mark_dead(&s, p)
   let_go(&s, &p)
@@ -916,6 +976,7 @@ positional fn say_end(s: &Stages.Stage) {
   Stages.say(&s, u16((if s.level == speech_of_15 then 0x1FE else 0x116) + n), 0x73, 0x30)
 }
 positional fn begin_fall(s: &Stages.Stage, p: &Pilot) {
+  p.cams.hides_view = true
   mark_dead(&s, p)
   let_go(&s, &p)
   CraftFlights.lean_over(&p.f, &s.dice)
@@ -1029,9 +1090,11 @@ export positional fn hit(s: &Stages.Stage, p: &Pilot, by: Stages.Blow, pad: Pad)
     if p.f.did & .explodes != .none {
       burst(&s, &p, false)
       say_end(&s)
+      p.has_no_trails = true
       stop_trails(&s, &p)
     } else if p.f.did & .begins_to_fall != .none {
       begin_fall(&s, &p)
+      p.has_no_trails = true
       stop_trails(&s, &p)
     } else {
       speak_of_harm(&s, &p, had_shields, was_warned)
@@ -1134,13 +1197,11 @@ export positional fn begin_flight(s: &Stages.Stage, p: &Pilot, pad: Pad, to: &St
   let slot = Stages.slot_of(s, p.id) else { return }
   let time = s.time
   to.who = nothing
-  if p.f.state & .flies != .none {
-    Helms.steer(&p.f, &p.h, keys_of(pad), time_of(pad, .thrusts), pad.x, time)
-    hear_helm(&s, &p)
-    if s.make == .xwing or s.make == .speeder { move_parts(&s, p, slot) }
-  } else {
-    p.h.told = .none
-  }
+  let flies = p.f.state & .flies != .none
+  Helms.steer(&p.f, &p.h, keys_of(pad), time_of(pad, .thrusts), pad.x, time)
+  if flies { hear_helm(&s, &p) }
+  // A speeder that falls lays its flaps down.
+  if s.make == .speeder or (flies and s.make == .xwing) { move_parts(&s, p, slot) }
   if p.quiet.above(zero) { p.quiet = p.quiet.minus(time) }
   let spots = stack([Poses.Pose; 5])
   for i in 0..5 { spots[i] = mounted_or(s, slot, p.has.spots[i], p.f.on) }
@@ -1148,9 +1209,16 @@ export positional fn begin_flight(s: &Stages.Stage, p: &Pilot, pad: Pad, to: &St
   gather(s, p.id, &all)
   let on = stack(p.f.on)
   let way = p.f.way
-  if p.f.scrapes and p.f.state & .flies != .none { Stages.move_sound(&s, slot, 0, on.at, on.ahead, 0x7D) }
+  if p.f.scrapes and p.f.state & .flies != .none and s.is_played {
+    Stages.move_sound(&s, slot, 0, on.at, on.ahead, 0x7D)
+  }
   CraftFlights.fly(&p.f, stick_of(s, pad), spots, s.ground, &s.bodies, &s.balls, all.at[0..all.count], p.bounds, time)
-  let did = p.f.did
+  var did = p.f.did
+  if did & .begins_to_scrape != .none and not s.is_played {
+    // Once the level is over, nobody hears it scrape.
+    p.f.scrapes = false
+    did = did & ~(.begins_to_scrape | .ends_scraping)
+  }
   if did & .flies_on != .none { Zones.pass(s.things[..], &s.mission, &s.zones, p.f.heads_for) }
   if did & .stirs_dust != .none and s.sight != .inside { stir(&s, p, on, way) }
   if did & .begins_to_scrape != .none {
@@ -1197,21 +1265,28 @@ export positional fn end_flight(s: &Stages.Stage, p: &Pilot, pad: Pad) {
   if did & .explodes != .none {
     burst(&s, &p, did & .grazes != .none)
     if not p.was_down { say_end(&s) }
-    if not p.was_down { stop_trails(&s, &p) }
+    if not p.was_down {
+      p.has_no_trails = true
+      stop_trails(&s, &p)
+    }
   } else if did & .begins_to_fall != .none {
     begin_fall(&s, &p)
+    p.has_no_trails = true
     stop_trails(&s, &p)
   }
   p.was_down = p.f.state & (.falls | .lies | .gone) != .none
   show(&s, p)
-  if s.make != .xwing and s.make != .speeder and p.f.state & .flies != .none {
+  // One that falls still moves its flaps as the stick says.
+  if s.make != .xwing and s.make != .speeder {
     if Helms.move_flaps(p.f, &p.h, keys_of(pad), pad.x) { move_parts(&s, p, slot) }
   }
   watch(s, &p, pad)
   let far = Helms.distance(s.make)
   let near = if s.make == .vwing then n0_375 else far
   let is_calm = not is_on(pad, .left_brake) and not is_on(pad, .right_brake)
-  CraftCameras.set_distance(&p.cams, p.watched, far, near, Helms.stretch(p.f, p.h), is_calm, s.time)
+  if not s.will_wait {
+    CraftCameras.set_distance(&p.cams, p.watched, far, near, Helms.stretch(p.f, p.h), is_calm, s.time)
+  }
 }
 
 // ---- Its weapons
@@ -1359,7 +1434,7 @@ positional fn second_weapon(s: &Stages.Stage, p: &Pilot, pad: Pad, i: u32 in 0..
 }
 
 // Lets the trails of the craft begin and end.
-positional fn pass_trails(s: &Stages.Stage, p: &Pilot) {
+export positional fn pass_trails(s: &Stages.Stage, p: &Pilot) {
   let is_clear = s.level == 5 or s.level == 17
   let was = p.h.trail
   if not p.has_no_trails {
@@ -1480,7 +1555,6 @@ export positional fn arm(s: &Stages.Stage, p: &Pilot, pad: Pad) {
     if mode == 1 and is_on(pad, .fires) and not is_pausing and v.count == 0 and p.guns.is_hot {
       let _ = say_once(&s, &p, 0x12D, 0x211, 1)
     }
-    if is_on(pad, .changes) and not is_pausing and p.guns.mode == 1 { warn(&s, &p, 0x12C, 0x210, 9) }
   }
   p.goes_on = goes_on and flies
 }
@@ -1494,6 +1568,7 @@ export positional fn arm_second(s: &Stages.Stage, p: &Pilot, pad: Pad) {
     let all = marks[0..min(count.n, marks_most)]
     second_weapon(&s, &p, pad, 0, all)
     if s.make == .ywing { second_weapon(&s, &p, pad, 1, all) }
+    if s.make == .vwing and is_on(pad, .changes) and p.guns.mode == 1 { warn(&s, &p, 0x12C, 0x210, 9) }
   }
   move_turrets(&s, p, slot)
   pass_trails(&s, &p)
@@ -1573,6 +1648,8 @@ export positional fn see(s: &Stages.Stage, p: Pilot) {
   if s.cuts == p.cams.cuts { return }
   s.cuts = p.cams.cuts
   let now = p.cams.now
+  // Whoever comes later in this tick already goes by the new place.
+  s.eye = p.cams.all[now].frame
   s.ear = Frames.Point(x = p.cams.all[now].frame.m[9], y = p.cams.all[now].frame.m[10], z = p.cams.all[now].frame.m[11])
   s.jumps = true
   s.jumps_to = s.ear
@@ -1584,11 +1661,98 @@ positional fn forget_prey(s: &Stages.Stage, p: &Pilot) {
 /// Once no camera looks at whoever is on the cable any more, nobody needs to know who that is.
 export positional fn settle(s: &Stages.Stage, p: &Pilot) {
   if p.tow.watches != nothing and not CraftCameras.looks_at_prey(p.cams) { forget_prey(&s, &p) }
+  if p.shows != nothing and not CraftCameras.shows_other(p.cams) { forget_other(&s, &p) }
+}
+positional fn forget_other(s: &Stages.Stage, p: &Pilot) {
+  Actors.free_list(&s.pool, p.shows)
+  p.shows = nothing
+}
+
+// ---- What a mission shows
+
+const camera_lasts: u32 = 0x60
+const camera_looks_at: u32 = 0x64
+/// What the record of a camera says after that: its name is where the next one of them is, or where the player goes on.
+export const camera_goes_on: u32 = 0x68
+
+/// Has a camera of the level show something, whose record is at [record], or the fall of whoever is on the cable.
+export positional fn show_film(s: &Stages.Stage, p: &Pilot, pad: Pad, record: u32, is_fall: bool) {
+  p.looks_on = nothing
+  p.cams.hides_view = true
+  for i in 0..2 { rest_launcher(&s, &p, i) }
+  watch(s, &p, pad)
+  if is_fall {
+    CraftCameras.show_fall(&p.cams, p.watched, s.ground, &s.dice)
+  } else {
+    let things = s.things[..]
+    let on = stack(Frames.Frame)
+    let angles = Cartridges.point_at(things, wrap(record + 0x1C))
+    Frames.set_euler(&on, nowhere, nowhere)
+    Frames.turn_by(&on, .x, angles.x)
+    Frames.turn_by(&on, .y, angles.y)
+    Frames.turn_by(&on, .z, angles.z)
+    put_place(&on, Cartridges.point_at(things, wrap(record + 0x10)))
+    // When one cuts another short, the original never gives the list of that one back.
+    p.shows = nothing
+    let name = Levels.text_of(things, record, camera_looks_at)
+    if length(name) > 0 and name[0] != '-' {
+      if let found = Levels.find(things, name) {
+        let id = Cartridges.half_at(things, wrap(found.at + 6))
+        if let of = Stages.slot_of(s, u16(id & 0xFFFF)) {
+          if s.pool.actors[of].has_body {
+            p.shows = Actors.follow(&s.pool, u16(id & 0xFFFF))
+            watch(s, &p, pad)
+          }
+        }
+      }
+    }
+    CraftCameras.show_from(
+      &p.cams,
+      p.watched,
+      s.ground,
+      on,
+      Cartridges.single_at(things, wrap(record + camera_lasts)),
+      p.shows != nothing,
+    )
+  }
+  settle(&s, &p)
+  see(&s, p)
+}
+/// The camera has shown it, and nobody needs to know any more at whom it looked.
+export positional fn stop_showing(s: &Stages.Stage, p: &Pilot) {
+  p.looks_on = nothing
+  if p.shows != nothing {
+    p.looks_on = Actors.followed(s.pool, p.shows)
+    p.looks_at_prey = false
+    forget_other(&s, &p)
+  }
+  if p.tow.watches != nothing {
+    p.looks_on = Actors.followed(s.pool, p.tow.watches)
+    p.looks_at_prey = true
+    forget_prey(&s, &p)
+  }
+}
+/// Puts the craft where it begins, or begins again.
+export positional fn put_back(s: &Stages.Stage, p: &Pilot, comes_back: bool) {
+  place_at_start(s, &p, comes_back)
+  if let slot = Stages.slot_of(s, p.id) { s.pool.actors[slot].marks = s.pool.actors[slot].marks & ~.dead }
+  stand(&s, p)
+}
+/// The player flies on after something was shown.
+export positional fn fly_on(s: &Stages.Stage, p: &Pilot, pad: Pad) {
+  for i in 0..2 { Launchers.rest(&p.launchers[i], p.h.folded and p.h.fold.above(n0_95) and s.make == .xwing) }
+  stop_trails(&s, &p)
+  put_back(&s, &p, true)
+  stop_showing(&s, &p)
+  p.looks_on = nothing
+  watch(s, &p, pad)
+  CraftCameras.begin(&p.cams, p.has.setups, p.watched, s.ground)
+  see(&s, p)
 }
 /// Goes to the camera that the player asks for, and lets a tick pass for all of them.
 export positional fn look(s: &Stages.Stage, p: &Pilot, pad: Pad) {
   watch(s, &p, pad)
-  let is_flying = p.f.state & .flies != .none and p.f.state & .turns_back == .none
+  let is_flying = p.f.state & .flies != .none and p.f.state & .turns_back == .none and not s.is_still
   if is_flying {
     var b: CraftCameras.Button = .none
     if is_on(pad, .outside) {
@@ -1607,6 +1771,10 @@ export positional fn look(s: &Stages.Stage, p: &Pilot, pad: Pad) {
   if p.tow.watches != nothing and Actors.followed(s.pool, p.tow.watches) == nothing {
     CraftCameras.lose_prey(&p.cams)
     forget_prey(&s, &p)
+  }
+  if p.shows != nothing and Actors.followed(s.pool, p.shows) == nothing {
+    CraftCameras.lose_other(&p.cams)
+    forget_other(&s, &p)
   }
   let all = stack(Around)
   gather(s, p.id, &all)

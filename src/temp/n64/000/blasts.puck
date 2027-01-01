@@ -253,7 +253,8 @@ export positional fn picture_of(k: Stages.Spark, kind: Actors.Kind) -> u32 {
 
 // One with what the game gives it if nothing else is said. The caller changes that, for nothing goes on before the
 // next tick.
-positional fn spray(s: &Stages.Stage, at: Frames.Point) -> u32 in 0..most? {
+/// Something at [at] that sends out grains, as the original has it before whoever makes it says more.
+export positional fn spray(s: &Stages.Stage, at: Frames.Point) -> u32 in 0..most? {
   let slot = Stages.make(&s, .spray, .own, 15) else { return none }
   let p = &s.sprays[slot]
   p.radius = n5

@@ -1,0 +1,174 @@
+/// The words of what is said over the radio, written at the lower edge of the picture: up to three lines at a time,
+/// each part for as long as its share of the message. The original has this in `subtitles.c`.
+module Captions
+import Letters
+import Phrases
+import Singles
+
+// Numbers that the original writes out.
+const n2000000: Singles.Single = Singles.of("2000000")
+
+/// Which set of letters it writes with in the larger view.
+export const letters_of_large: u32 = 11
+export const ink: u32 = 0xFF00AFE1
+const letters_most: u32 = 300
+const lines_most: u32 = 3
+// The two that stay: the pad is missing, and this is only shown.
+const first_notice: u32 = 0x222
+const last_notice: u32 = 0x223
+
+/// How far the message is that the radio says now: how long it is in seconds, and whether it has begun.
+export struct Told { long: Singles.Single has_begun: bool = false }
+export struct Captions without == {
+  letters: [Letters.Letter; letters_most]     // Those of the whole message,
+  first: u32 = 0                              // and which of them are seen now.
+  count: u32 = 0
+  all: u32 = 0
+  done: u32 = 0                               // How many have been seen.
+  words: u32? = none                          // Which text it is.
+  is_laid: bool = false
+  part: u32 in 0..256 = 0                     // The part that is seen, beginning with 1.
+  lines: i32 = 0
+  line_high: i32 = 0
+  up: i32 = 0                                 // How far the last of the lines lies below the first, and one more.
+  x: i32 = 0                                  // Where it begins, from the lower left corner.
+  y: i32 = 0
+  wide: i32 = 0
+  left: Singles.Single                        // For how long this part is still seen.
+  long: Singles.Single
+}
+
+/// Begins with nothing to show.
+export positional fn begin(c: &Captions, f: Letters.Set) {
+  c.words = none
+  c.is_laid = false
+  c.part = 0
+  c.lines = 0
+  c.count = 0
+  c.all = 0
+  c.done = 0
+  c.up = 0
+  c.line_high = f.high + f.between_lines
+  c.left = Singles.zero
+  c.long = Singles.zero
+}
+/// Says where they stand in a view with so many points. [x] and [y] are in the 320 by 224 points that the original
+/// counts in, from the lower left corner.
+export positional fn put(c: &Captions, x: i32 in 0..320, y: i32 in -224..224, wide: i32, high: i32) {
+  let across = clamp(wide, 0, 4095)
+  c.x = (x + 24) * across / 320
+  c.y = y * clamp(high, 0, 4095) / 224
+  c.wide = across * 0x128 / 320 - c.x
+}
+/// Shows the words [n] as soon as the message begins.
+export positional fn show(c: &Captions, n: u32) {
+  c.words = n
+  c.part = 0
+  c.is_laid = false
+}
+export positional fn clear(c: &Captions) { c.words = none }
+
+/// Whether there is something to see, and where it lies, from the middle of the view.
+export struct Place { is_seen: bool = false x: i32 = 0 y: i32 = 0 }
+export positional fn place_of(c: Captions, wide: i32, high: i32) -> Place {
+  let n = c.words else { return Place() }
+  if c.part == 0 { return Place() }
+  var x: i32 = wrap(c.x - wide / 2)
+  if (n == first_notice or n == last_notice) and c.count != 0 {
+    // These stand at the right.
+    let last = c.letters[(c.first + c.count - 1) % letters_most].x
+    let second = c.letters[(c.first + 1) % letters_most].x
+    x = wrap(wide / 2 - i32(last) - i32(second) * 5)
+  }
+  return Place(is_seen = true, x = x, y = wrap(high / 2 + c.y + c.up))
+}
+
+positional fn begin_of(b: [u8], long: u32) -> [u8] { return b[0..long] else "" }
+// Breaks the text into lines, which lie one under the other.
+positional fn break_lines(c: &Captions, f: Letters.Set, text: [u8]) {
+  var line: i32 = 0
+  var back: i32 = 0
+  var word: u32 in 0..letters_most = 0        // The first letter of the last word.
+  var n: u32 in 0..letters_most = 0
+  for at in text {
+    if at == ' ' { word = n }
+    if f.letter_of[at] == Letters.no_letter { continue }
+    let own = &c.letters[n]
+    own.x = wrap(i16(i32(own.x) - back))
+    if i32(own.x) > c.wide {
+      wrap(line += c.line_high)
+      let to = c.letters[word].x
+      wrap(back += i32(to))
+      for i in word..n + 1 {
+        c.letters[i].x = wrap(c.letters[i].x - to)
+        c.letters[i].y = wrap(i16(line))
+      }
+    }
+    c.letters[n].y = wrap(i16(line))
+    n = min(n + 1, letters_most - 1)
+  }
+  c.lines = if c.line_high > 0 then wrap(line / c.line_high + 1) else 1
+}
+
+/// Lets [time] seconds pass. [told] is how far the message is.
+export positional fn update(
+  c: &Captions,
+  rom: [u8],
+  f: Letters.Set,
+  language: Phrases.Language,
+  told: Told,
+  time: Singles.Single,
+) {
+  let words = c.words else { return }
+  let stays = words == first_notice or words == last_notice
+  if not c.is_laid {
+    let room = stack([u8; 512])
+    let long = Phrases.words_of(rom, words, language, &room)
+    let text = begin_of(room[..], long)
+    c.all = Letters.lay(f, text, &c.letters)
+    if c.all == 0 {
+      c.words = none
+      return
+    }
+    c.is_laid = true
+    c.done = 0
+    c.first = 0
+    c.count = c.all
+    break_lines(&c, f, text)
+    c.part = 0
+  }
+  if c.part == 0 {
+    if not stays and not told.has_begun { return }
+    c.left = Singles.zero
+    c.long = if stays then n2000000 else told.long
+    c.part = 1
+  }
+  c.left = c.left.minus(time)
+  if c.left.above(Singles.zero) { return }
+  turn(&c)
+}
+// Goes on to the next lines, or ends.
+positional fn turn(c: &Captions) {
+  if c.done >= c.all {
+    c.words = none
+    return
+  }
+  if c.part >= 2 { c.first = sat(c.first + c.count) }
+  var line = c.letters[c.first % letters_most].y
+  var lines: u32 in 0..=lines_most = 1
+  var n: u32 = 1
+  while sat(n + c.done) < c.all bound letters_most else { } {
+    let y = c.letters[wrap(c.first + n) % letters_most].y
+    if y > line {
+      if lines >= lines_most { break }
+      line = y
+      lines = lines + 1
+    }
+    n = sat(n + 1)
+  }
+  c.done = sat(c.done + n)
+  c.count = n
+  c.up = wrap(0 - (c.line_high + i32(line)))
+  if c.done < c.all { c.part = min(c.part + 1, 255) }
+  c.left = c.long.times(Singles.whole(i32(lines))).over(Singles.whole(c.lines))
+}

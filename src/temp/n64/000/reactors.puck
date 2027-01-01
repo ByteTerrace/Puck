@@ -102,7 +102,20 @@ export struct Reactor without == {
 }
 export struct Plant { all: [Reactor; most] }
 
-export positional fn begin(s: &Stages.Stage, q: &Plant, c: &Minds.Council, slot: u32 in 0..most) {
+// In the film after the level it has but one plate left.
+positional fn lose_most(s: &Stages.Stage, t: &Reactor, y: &Scraps.Yard, slot: u32 in 0..most) {
+  for i in 0..plates_most - 1 {
+    t.left[i] = -1
+    let plate = stack(Scraps.thrown(&s))
+    plate.life = zero
+    let _ = Scraps.throw_off(&s, &y, slot, t.plates[i], plate)
+    Stages.destroy(&s, t.aims[i])
+    t.aims[i] = nothing
+  }
+  t.left[plates_most - 1] = 1
+  t.gone = plates_most - 1
+}
+export positional fn begin(s: &Stages.Stage, q: &Plant, y: &Scraps.Yard, c: &Minds.Council, slot: u32 in 0..most) {
   let t = &q.all[slot]
   let name = stack([u8; 64])
   let long = Commons.copy_text(s, slot, Commons.model_at, &name)
@@ -154,10 +167,15 @@ export positional fn begin(s: &Stages.Stage, q: &Plant, c: &Minds.Council, slot:
       bow = n0_6,
     ),
   )
-  Minds.make(&s, &c, slot, 0)
-  for i in 0..plates_most { t.left[i] = Commons.whole_of(s, slot, Commons.health_at + s.difficulty * 4) }
-  let _ = Minds.begin_health(&s, &c, slot)
-  Minds.set_side(&s, &c, slot, Aims.Side(u8(side & 3)))
+  if s.is_film {
+    // In the film before the level the original never says how much its plates hold, and with nothing there they stand still.
+    if s.is_after { lose_most(&s, &t, &y, slot) }
+  } else {
+    for i in 0..plates_most { t.left[i] = Commons.whole_of(s, slot, Commons.health_at + s.difficulty * 4) }
+    Minds.make(&s, &c, slot, 0)
+    let _ = Minds.begin_health(&s, &c, slot)
+    Minds.set_side(&s, &c, slot, Aims.Side(u8(side & 3)))
+  }
   Stages.light_lamps(&s, slot)
 }
 
@@ -230,7 +248,7 @@ export positional fn update(s: &Stages.Stage, q: &Plant, c: &Minds.Council, slot
     }
   }
   if Commons.word_of(s, slot, goes_far_at) == 0 { t.far.ticks = 0 } else if Commons.leaves(&s, slot, &t.far) { return }
-  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+  if not s.is_film and c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
 }
 
 export positional fn draw(s: &Stages.Stage, q: &Plant, y: Scraps.Yard, slot: u32 in 0..most) {
@@ -283,9 +301,11 @@ positional fn lose_plate(
   o.spin = n45
   o.life = n3_4
   t.pieces[1].who = Scraps.throw_off(&s, &y, slot, t.bottom, o)
-  for node in stack([t.ranks.target, t.ranks.side, t.ranks.wanted]) { Stages.leave(&s, slot, node) }
-  Stages.join(&s, slot, .others)
-  Commons.tell_end(&s, slot)
+  if not s.is_film {
+    for node in stack([t.ranks.target, t.ranks.side, t.ranks.wanted]) { Stages.leave(&s, slot, node) }
+    Stages.join(&s, slot, .others)
+    Commons.tell_end(&s, slot)
+  }
   Commons.hush(&s, slot)
 }
 /// It is hit, which only counts where a plate is.
@@ -298,7 +318,7 @@ export positional fn hit(
   by: Stages.Blow,
 ) {
   let t = &q.all[slot]
-  if Minds.health_of(s, c, slot) > 0 {
+  if s.is_film or Minds.health_of(s, c, slot) > 0 {
     Bolts.show_hit(&s, by)
     var plate = plates_most
     if by.has_place { for i in 0..plates_most { if Stages.is_part(s, slot, by.part, plate_names[i]) { plate = i } } }

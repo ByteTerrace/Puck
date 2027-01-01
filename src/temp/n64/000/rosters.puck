@@ -180,6 +180,14 @@ positional fn wingman_of(which: u32) -> Kind {
 const snow_at: u32 = 0x80092E40
 const always: Looks.Rules = Looks.Rules(0x100008)
 
+/// What the files get that are read for one thing alone, and those of all things that stand in a level.
+export positional fn plain_finish() -> ModelFiles.Finish {
+  return ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one))
+}
+export positional fn usual_finish() -> ModelFiles.Finish {
+  return ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = always)
+}
+
 positional fn has_lamps(level: u32) -> bool {
   return match level { 5, 6, 9, 11, 13, 14 { true } else { false } }
 }

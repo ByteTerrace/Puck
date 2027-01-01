@@ -1,0 +1,222 @@
+/// What one sees of one's own craft from inside: its cockpit, with the lights that blink in it and the screens that
+/// show the instruments. The original has this in `cockpit.c` and `hud_craft_overlay.c`.
+module Seats
+import Cartridges
+import Crafts
+import Dials
+import Frames
+import ModelFiles
+import Pilots
+import Radars
+import Rosters
+import Scenes
+import Singles
+import Stages
+
+const zero = Singles.zero
+const one = Singles.one
+const names_at: u32 = 0x800FBCEC
+const blinks_at: u32 = 0x800FBDF4
+const white_at: u32 = 0x800FC004
+const green_at: u32 = 0x800FC008
+const red_at: u32 = 0x800FC00C
+const lamps_at: u32 = 0x800FC010
+export const lamps_most: u32 = 6
+
+/// A surface of four corners that shows a picture of its own.
+export struct Glass { mesh: u32 in 0..Scenes.meshes_most = 0 corners: [u8; 4] is_there: bool = false }
+/// What a lamp does, one after the other.
+export enum Phase: u8 { dark = 0 comes = 1 shines = 2 goes = 3 }
+export struct Lamp without == {
+  glass: Glass
+  phase: Phase = .dark
+  left: Singles.Single                        // How long that lasts.
+  times: [Singles.Single; 4]
+  ink: u32 = 0
+}
+export struct Seat without == {
+  model: u16 = Rosters.nothing
+  craft: Crafts.Craft
+  screens: [Glass; Dials.screens_most]
+  has_screens: bool = false
+  lamps: [Lamp; lamps_most]
+  lamp_count: u32 in 0..=lamps_most = 0
+}
+
+// The screens, as [Dials.Dials.screens] has them.
+const screen_names: [[u8]; 7] = ["ckp_sy", "ckp_n0", "ckp_n1", "ckp_n3", "ckp_li", "ckp_sh", "ckp_kr"]
+const radar_name: [u8] = "ckp_ra"
+
+positional fn word(rom: [u8], at: u32) -> u32 { return Cartridges.word_at(rom, Cartridges.table_at(at)) }
+positional fn text_at(rom: [u8], at: u32) -> [u8] {
+  return Cartridges.name_at(rom, Cartridges.table_at(word(rom, at)), 16)
+}
+
+// ---- The beginning
+
+/// The mesh of a model with this name.
+export positional fn tagged(m: Crafts.Model, name: [u8]) -> u32 in 0..Scenes.meshes_most? {
+  for i in 0..m.tag_count {
+    var is = true
+    for k in 0..8u32 {
+      let c = name[k] else 0
+      if m.tags[i].name[k] != c { is = false }
+      if c == 0 { break }
+    }
+    let mesh = u32(m.tags[i].mesh)
+    if is and mesh < Scenes.meshes_most { return mesh }
+  }
+  return none
+}
+
+// Has a surface of the cockpit show a picture of its own instead of what it has.
+positional fn find_glass(s: Scenes.Scene, m: Crafts.Model, name: [u8], to: &Glass) {
+  to.is_there = false
+  let mesh = tagged(m, name) else { return }
+  to.mesh = mesh
+  to.is_there = true
+  let first = s.meshes[mesh].points
+  for side in 0..4u32 {
+    // From the upper left corner round to the lower left one.
+    let is_right = side == 1 or side == 2
+    let is_low = side >= 2
+    var best: u32 in 0..4 = 0
+    for i in 1..4u32 {
+      let a = s.points[first + i] else { break }
+      let b = s.points[first + best] else { break }
+      let fits_across = if is_right then a.x.at_least(b.x) else a.x.at_most(b.x)
+      let fits_down = if is_low then a.y.at_least(b.y) else a.y.at_most(b.y)
+      if fits_across and fits_down { best = i }
+    }
+    to.corners[side] = u8(best)
+  }
+}
+
+/// Reads the cockpit of a craft, and has the radar find its place in it. False if it isn't there.
+export positional fn begin(rom: [u8], c: &Seat, s: &Stages.Stage, w: &Rosters.Works, radar: &Radars.Radar) -> bool {
+  let name = text_at(rom, wrap(names_at + u32(u8(s.make)) * 4))
+  let path = stack([u8; 32])
+  let form: [u8] = "pl_crafts/"
+  for i in 0..10 { path[i] = form[i] }
+  var long: u32 in 0..=32 = 10
+  for letter in name {
+    if long >= 32 { break }
+    path[long] = letter
+    long += 1
+  }
+  let finish = stack(ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = .clear_air))
+  let first = s.library.count
+  c.model = Rosters.nothing
+  c.lamp_count = 0
+  c.has_screens = false
+  if not Rosters.read_pair(rom, path[0..long], finish, &w, &s.library) or first >= Rosters.models_most { return false }
+  c.model = u16(first)
+  Crafts.begin(&c.craft, s.library.models[first])
+  let lamps = word(rom, wrap(lamps_at + u32(u8(s.make)) * 4))
+  for i in 0..8u32 {
+    let at = wrap(lamps + i * 8)
+    if lamps == 0 or word(rom, at) == 0 or c.lamp_count >= lamps_most { break }
+    let of = text_at(rom, at)
+    let l = &c.lamps[c.lamp_count]
+    find_glass(w.scene, s.library.models[first], of, &l.glass)
+    if not l.glass.is_there { continue }
+    // How it blinks is said in the place that it has among those that are there.
+    let how = word(rom, wrap(lamps + c.lamp_count * 8 + 4)) >> 24
+    for k in 0..4u32 { l.times[k] = Singles.Single(bits = word(rom, wrap(blinks_at + how * 16 + k * 4))) }
+    l.phase = .dark
+    l.left = l.times[0]
+    let kind = of[5] else 'w'
+    l.ink = bswap(word(rom, if kind == 'r' then red_at else if kind == 'g' then green_at else white_at)) & 0xFFFFFF
+    c.lamp_count = min(c.lamp_count + 1, lamps_most)
+  }
+  for i in 0..Dials.screens_most { find_glass(w.scene, s.library.models[first], screen_names[i], &c.screens[i]) }
+  c.has_screens = c.screens[0].is_there and c.screens[6].is_there
+  if let rim = tagged(s.library.models[first], radar_name) {
+    Radars.sit(&radar, w.scene.points[w.scene.meshes[rim].points..][0..9] else [])
+    w.scene.meshes[rim].face_count = 0
+  }
+  return true
+}
+
+/// Lets a tick pass for the lamps.
+export positional fn update(c: &Seat, time: Singles.Single) {
+  for i in 0..c.lamp_count {
+    let l = &c.lamps[i]
+    l.left = l.left.minus(time)
+    if l.left.at_most(zero) {
+      l.phase = Phase((u8(l.phase) + 1) & 3)
+      l.left = l.times[u8(l.phase)]
+    }
+    let part = l.left.over(l.times[u8(l.phase)])
+    let much: u32 = match l.phase {
+      dark { 0 }
+      comes { wrap(one.minus(part).times(full).cut() & 255) }
+      shines { 255 }
+      goes { wrap(part.times(full).cut() & 255) }
+    }
+    l.ink = (l.ink & 0xFFFFFF) | (much << 24)
+  }
+}
+const full: Singles.Single = Singles.of("255")
+
+// ---- What is drawn
+
+// Shows a picture on a surface, or leaves it away. [top] and [bottom] say which part of it that is, from above.
+positional fn show(s: &Scenes.Scene, g: Glass, material: u16, ink: u32, top: i16, bottom: i16) {
+  if not g.is_there { return }
+  let m = &s.meshes[g.mesh]
+  m.rules = m.rules | .first_kind
+  m.face_count = min(m.face_count, 1)
+  let f = &s.faces[m.faces]
+  f.side = .see_through | .textured | .square | .two_sided
+  if material == Scenes.nothing { f.side = f.side | .hidden }
+  f.material = material
+  for k in 0..4u32 {
+    f.corners[k] = Scenes.Corner(
+      point = u16(g.corners[k]),
+      normal = 0,
+      ink = ink,
+      across = if k == 1 or k == 2 then 0x1000 else 0,
+      down = if k >= 2 then bottom else top,
+    )
+  }
+}
+// Where a figure begins and ends in the picture of all of them, which has 200 rows.
+positional fn figure_edge(n: u32) -> i16 { return wrap(i32(n * 4096 / (Dials.figure_high * 10 - 1))) }
+
+/// Puts the cockpit into the scene, if one sits in it and sees it. [pictures] has the materials of the instruments, and
+/// [glow] that of a lamp.
+export positional fn put(
+  s: &Scenes.Scene,
+  u: &Crafts.Used,
+  c: &Seat,
+  d: Dials.Dials,
+  l: Rosters.Library,
+  p: Pilots.Pilot,
+  pictures: [u16; Dials.pictures],
+  glow: u16,
+) {
+  if c.model >= Rosters.models_most { return }
+  c.craft.frames[0] = p.cockpit_on
+  for i in 0..c.lamp_count {
+    let is_dark = c.lamps[i].phase == .dark
+    show(&s, c.lamps[i].glass, if is_dark then Scenes.nothing else glow, c.lamps[i].ink, 0, 0x1000)
+  }
+  if c.has_screens {
+    for i in 0..Dials.screens_most {
+      let n = d.screens[i]
+      let material = pictures[n.what] else Scenes.nothing
+      let is_figure = n.what == Dials.figures
+      let first = u32(n.figure) * Dials.figure_high
+      show(
+        &s,
+        c.screens[i],
+        material,
+        n.ink,
+        if is_figure then figure_edge(first) else 0,
+        if is_figure then figure_edge(first + Dials.figure_high - 1) else 0x1000,
+      )
+    }
+  }
+  let _ = Crafts.put(&s, &u, c.craft, l.models[min(c.model, Rosters.models_most - 1)])
+}

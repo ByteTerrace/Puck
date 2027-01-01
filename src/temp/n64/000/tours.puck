@@ -5,26 +5,41 @@
 module Tours
 import Actors
 import Battles
+import Campaigns
+import Captions
 import Cartridges
 import Commons
 import CraftFlights
 import Crafts
+import Demos
+import Dials
 import Displays
 import Flipbooks
+import FilmPictures
+import FilmScripts
+import Films
 import Frames
 import Grips
 import Grounds
 import Halls
 import Jukeboxes
 import Lenses
+import Letters
 import Levels
 import Lights
 import Looks
+import Missions
+import ModelFiles
+import PauseMenus
+import Phrases
 import Pilots
 import PlayerDevices
 import Poses
+import Radars
 import Rosters
+import Saves
 import Scenes
+import Seats
 import Sights
 import Singles
 import Skies
@@ -34,11 +49,13 @@ import Textures
 import Vectors
 import Waters
 import Waves
+import Zones
 
 input player: PlayerDevices.State
 input rom: [u8]
 input words: [u8]
 input views: [u8]
+input lounge: Lounges
 
 // Numbers that the original writes out.
 const n0_003: Singles.Single = Singles.of("0.003")
@@ -54,6 +71,19 @@ const n0_016666667: Singles.Single = Singles.of("0.016666667")
 const n1_3333334: Singles.Single = Singles.of("1.3333334")
 const n0_008726646: Singles.Single = Singles.of("0.008726646")
 
+const n2: Singles.Single = Singles.of("2")
+const n1_3809524: Singles.Single = Singles.of("1.3809524")
+const sixteen: Singles.Single = Singles.of("16")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n0_00390625: Singles.Single = Singles.of("0.00390625")
+const n0_13: Singles.Single = Singles.of("0.13")
+const n0_55: Singles.Single = Singles.of("0.55")
+const n0_372: Singles.Single = Singles.of("0.372")
+const n200: Singles.Single = Singles.of("200")
+const n224: Singles.Single = Singles.of("224")
+const film_degrees: Singles.Single = Singles.of("62.3546")
+const film_strip: fixed64 = 0.241             // The console shows 170 lines of 224.
+
 const zero = Singles.zero
 const one = Singles.one
 
@@ -64,7 +94,8 @@ const skies_most: u32 = 256
 const clears_most: u32 = 2048
 const shapes_most: u32 = 8192
 const frames_most: u32 = 1024
-const sheet_most: u32 = 4194304
+const sheet_most: u32 = 2097152
+const overs_most: u32 = 640
 
 export struct Patch {
   column: i32 = 0
@@ -100,23 +131,55 @@ const on_ground: u32 = 32
 /// Where the picture of a texture lies, and how it goes on beyond its sides.
 export struct Sheet { first: u32 pitch: u32 wide: u32 deep: u32 marks: u32 }
 
-// So many samples come with each picture. That makes 22,080 in a second, and the game wants 22,047.
-const samples_each: u32 = 368
+/// A surface over the picture, whose corners are counted from its middle in 16 parts of a point, of 400 by 448.
+export struct Over {
+  at: [u32; 4]                                // Two numbers of 16 bits: x and y,
+  on: [u32; 4]                                // and the place on the picture, where 4096 is once across.
+  ink: u32
+  sheet: u32
+}
+
+// So many samples come with each picture, which makes 48,000 in a second.
+const samples_each: u32 = 800
 
 export state {
   is_read: bool = false
+  turn: u32 = 0                               // Which part of the game this is,
+  is_game: bool = false                       // if it is one, and not a level by itself.
+  is_awake: bool = false                      // There is a level or a film, and no menu.
   level: u32 in 0..Levels.levels_most = 0
   time: u32 = 0
   at: u32 = 0
   works: Rosters.Works
   battle: Battles.Battle                      // The level and, if somebody flies in it, whoever is there.
   display: Displays.Display
+  film: Films.Film                            // The film that is shown instead of the level,
+  reel: FilmPictures.Reel                     // and what it is drawn with.
+  is_film: bool = false
+  dials: Dials.Dials
+  radar_inks: [u32; 16]
+  letters: Letters.Set
+  book: Phrases.Book
+  captions: Captions.Captions                 // What is said, in words,
+  menu: PauseMenus.Menu                       // and the menu while the player has stopped the game.
+  wishes: PauseMenus.Wishes
+  says: u32? = none                           // The radio has begun with this message,
+  falls_silent: bool = false                  // or has broken off.
+  opens: u32 = 0                              // For a test, the menu opens by itself, and then this line of it.
   pad: Pilots.Pad
   grip: Grips.Grip
+  demo: Demos.Demo                            // A flight that the title shows.
+  rest: u32 = 0                               // So many ticks go by until it goes on.
+  lasts: Singles.Single                       // How long the last tick of the level was,
+  has_moved: bool = false                     // and whether it was just now.
   plays: bool = false
   is_inside: bool = false
   watches: u32 = 0
   away: u32 = 4
+  mark: u32 = 0
+  flights: u64 = 0                            // So many flights have begun.
+  ends_as: u32? = none                        // For a test, the flight ends by itself as this, and films are short.
+  is_short: bool = false
   shows: bool = false                         // Nobody flies, but some of all that one can do is done.
   is_wide: bool = true                        // The picture goes from one side of the window to the other.
   roster: Rosters.Roster
@@ -129,6 +192,8 @@ export state {
   frame: Frames.Frame
   failed: u32 = 0
   hall: Halls.Hall
+  song_ends: bool = false                     // A short song is over, for the next tick of the level.
+  has_flown: bool = false                     // Some level has been flown. Before that, films show a hit as a level does.
   is_silent: bool = false                     // Something of the sound isn't there.
   dice: u32 = 1
   sound: [i16x2; samples_each]
@@ -141,6 +206,9 @@ export state {
   patches: [Patch; tiles_drawn]
   shapes: [Shape; shapes_most]
   sheet_of: [u32; shapes_most]
+  overs: [Over; overs_most]
+  over_count: u32 in 0..=overs_most = 0
+  back_count: u32 in 0..=overs_most = 0       // The first ones of these stand behind everybody.
   sky_count: u32 in 0..=skies_most = 0
   clear_count: u32 in 0..=clears_most = 0
   solid_count: u32 in 0..=shapes_most = 0
@@ -154,6 +222,9 @@ export state {
   ahead: fixed64x3 = (0, 0, 1)
   half: fixed64 = 1                           // The tangent of half the angle of the view.
   bars: fixed64 = 0                           // How wide the picture is for its height, if not as the window.
+  strips: fixed64 = 0                         // Black strips over and under what a mission shows, as a part of half the picture,
+  curtain: fixed64 = 0                        // and how black all of it is.
+  is_left: bool = false                       // The player has left the film by a key.
   haze: u32 = 0
   haze_from: fixed64 = 1
   haze_to: fixed64 = 2
@@ -168,21 +239,6 @@ positional fn plain3(x: Singles.Single, y: Singles.Single, z: Singles.Single) ->
 // ---- Reading
 
 // Writes the first picture of each texture with its own colours.
-// The second picture can be half the size of the first one, and the console then mixes what lies between two points.
-positional fn grey_of(s: Textures.Store, t: Textures.Texture, x: u32 in 0..1024, y: u32 in 0..1024) -> u32 {
-  let down = t.grey_down
-  let step = 1u32 << down
-  let across = x & (step - 1)
-  let along = y & (step - 1)
-  let left = i32(x >> down)
-  let top = i32(y >> down)
-  let above = (Textures.grey_at(s, t, left, top) & 255) * (step - across)
-      + (Textures.grey_at(s, t, left + 1, top) & 255) * across
-  let below = (Textures.grey_at(s, t, left, top + 1) & 255) * (step - across)
-      + (Textures.grey_at(s, t, left + 1, top + 1) & 255) * across
-  return ((above * (step - along) + below * along) >> (down * 2)) & 255
-}
-
 positional fn unpack(own: &State) {
   own.colours_used = 0
   for i in 0..own.works.store.count {
@@ -203,17 +259,11 @@ positional fn unpack(own: &State) {
 // Writes the colours of a texture to a place.
 positional fn paint(own: &State, i: u32 in 0..Textures.textures_most, first: u32 in 0..=sheet_most) {
   let s = &own.works.store
-  let l = &s.textures[i].levels[0]
   let wide = min(s.textures[i].wide, 1024)
   let deep = min(s.textures[i].deep, 1024)
-  let has_grey = s.textures[i].marks & (Textures.Marks.has_grey4 | .has_grey8) != .none
-  let is_index = s.textures[i].form == .index4 or s.textures[i].form == .index8
   for y in 0..deep {
     for x in 0..wide {
-      var c = s.texels[wrap(l.first + y * l.wide + x)] else 0
-      if is_index { c = s.inks[wrap(s.textures[i].inks + c)] else 0 }
-      if has_grey { c = (c & 0xFFFFFF) | (grey_of(s, s.textures[i], x, y) << 24) }
-      if let place = &own.colours[first + y * wide + x] { place = c }
+      if let place = &own.colours[first + y * wide + x] { place = Textures.ink_at(s, s.textures[i], x, y) }
     }
   }
 }
@@ -272,6 +322,22 @@ positional fn number_behind(words: [u8], word: [u8]) -> u32? {
   }
   return none
 }
+// For a test, "ends 102" ends the first flight of a game as won, the second as lost and the third as one to try again, each
+// of them after four seconds.
+positional fn ending_of(words: [u8], n: u64) -> u32? {
+  var at: u64 = 0
+  var is_next = false
+  while at < length(words) bound 64 {
+    let end = Texts.end_of_word(words, at)
+    if is_next {
+      let digit = words[at..end][n] else { return none }
+      return if digit >= '0' and digit <= '5' then u32(digit - '0') else none
+    }
+    is_next = words[at..end] == "ends"
+    at = end + 1
+  }
+  return none
+}
 // With "beside 47" one begins next to the first thing of that kind, as the records of the level number them.
 positional fn begin_beside(b: &Battles.Battle, words: [u8]) {
   let kind = number_behind(words, "beside") else { return }
@@ -295,11 +361,25 @@ positional fn begin_beside(b: &Battles.Battle, words: [u8]) {
 }
 const n5: Singles.Single = Singles.of("5")
 
-positional fn read_level(rom: [u8], words: [u8], own: &State) {
+positional fn read_level(rom: [u8], words: [u8], own: &State, c: Campaigns.Campaign, k: Saves.Keeper) {
   let n = own.level
   let b = &own.battle
   let s = &b.stage
-  own.plays = Texts.has_word(words, "play")
+  Textures.clear(&own.works.store)
+  own.works.shelf = ModelFiles.Shelf()
+  // Nothing is left of the level before this one but how the dice lie.
+  let dice = s.dice.word
+  b = Battles.Battle()
+  s.dice.word = dice
+  own.is_film = if own.is_game then c.part == .film else Texts.has_word(words, "film")
+  own.demo.is_on = false
+  if own.is_film {
+    read_film(rom, words, &own, c, k)
+    return
+  }
+  own.ends_as = ending_of(words, own.flights)
+  wrap(own.flights += 1)
+  own.plays = own.is_game or Texts.has_word(words, "play")
   own.is_inside = Texts.has_word(words, "inside")
   own.shows = Texts.has_word(words, "show")
   own.is_wide = not own.plays or Texts.has_word(words, "wide")
@@ -313,16 +393,51 @@ positional fn read_level(rom: [u8], words: [u8], own: &State) {
   own.pad.buttons = 0
   own.pad.x = zero
   own.pad.y = zero
-  own.pad.marks = .levels_pitch | .levels_roll | .shows_cockpit | .looks_back
-  own.failed = if Battles.begin(rom, &b, &own.works, &own.pad, Pilots.Arms(kind = .torpedo, count = 6)) then 0 else 1
+  own.pad.marks = .levels_pitch | .levels_roll | .shows_cockpit | .looks_back | .shows_dials | .shows_marks
+  // With "better" the player has found what improves the crafts.
+  if Texts.has_word(words, "better") {
+    own.pad.marks = own.pad.marks
+        | .better_missiles
+        | .seeking_missiles
+        | .better_torpedoes
+        | .seeking_torpedoes
+        | .seeking_clusters
+        | .better_bombs
+  }
+  own.wishes = PauseMenus.Wishes()
+  s.gifts = 0
+  b.story.is_again = own.is_game and c.is_again
+  if own.is_game { take_settings(rom, &own, c, k) }
+  if own.is_game and c.is_shown { s.dice.word = 1 }
+  own.has_flown = true
+  own.failed = if Missions.begin(
+    rom,
+    &b,
+    &own.works,
+    &own.pad,
+    Pilots.usual_arms(n, if n == 20 then .xwing else s.make, own.pad.marks, false),
+    not Texts.has_word(words, "plain"),
+  ) then 0
+      else 1
+  if own.is_game { b.lives = k.career.lives }
+  b.is_recorded = false
+  if own.is_game and c.is_shown { begin_shown(rom, &own, k) }
+  Dials.begin(rom, &own.dials, b, own.pad)
+  Radars.read_inks(rom, n, &own.radar_inks)
+  Letters.read(rom, Captions.letters_of_large, &own.letters)
+  Captions.begin(&own.captions, own.letters)
+  PauseMenus.begin(&own.menu)
+  if not Phrases.read(rom, "game_TXT", .english, &own.book) { own.failed = own.failed | 4 }
+  own.opens = number_behind(words, "menu") else 0
   own.watches = number_behind(words, "watch") else 0
   own.away = number_behind(words, "away") else 4
+  own.mark = number_behind(words, "mark") else 0
   if own.plays { begin_beside(&b, words) }
   Skies.read(rom, n, s.night, &own.sky, &own.works, &s.library)
   if own.plays {
     // What belongs to one picture alone comes behind all else in the scene.
-    Grips.begin(&own.grip, own.pad)
-    if not Displays.begin(rom, &own.display, &b, &own.works) { own.failed = own.failed | 2 }
+    Grips.begin(&own.grip, own.pad, s.make == .ywing)
+    if not Displays.begin(rom, &own.display, &b, &own.works, &own.dials, own.letters) { own.failed = own.failed | 2 }
   } else {
     Rosters.read_actors(s.things[..], n, s.library, &own.roster)
     for i in 0..own.roster.count {
@@ -340,11 +455,142 @@ positional fn read_level(rom: [u8], words: [u8], own: &State) {
   )
   own.is_silent = not Halls.begin(&own.hall, &own.works.desk, rom, n, s.things[..])
   // Those that are there from the beginning have asked for their sounds already.
-  if own.plays { Halls.hear(&own.hall, &s) }
+  if own.plays {
+    PauseMenus.sound_again(&b, own.wishes)
+    Halls.hear(&own.hall, &own.works.desk, rom, &s)
+  }
   unpack(&own)
   read_pages(rom, &own)
   own.haze = Levels.table_of(rom, n).haze
   own.high = plain(s.ground.height)
+}
+// Has the level begin as the game wants it, with what the player has chosen and won.
+positional fn take_settings(rom: [u8], own: &State, c: Campaigns.Campaign, k: Saves.Keeper) {
+  let b = &own.battle
+  b.stage.make = CraftFlights.Make(k.player.craft) else CraftFlights.Make.xwing
+  b.stage.gifts = k.player.codes
+  b.stage.begins_all = false
+  let table = Cartridges.word_at(rom, wrap(Cartridges.table_at(keys_at) + u32(k.player.control % 4) * 4))
+  for i in 0..Pilots.keys_most {
+    own.pad.keys[i] = u16(Cartridges.half_at(rom, wrap(Cartridges.table_at(table) + i * 2)))
+  }
+  own.pad.marks = Pilots.Marks(k.player.marks)
+  own.wishes = PauseMenus.Wishes(
+    music = k.player.volumes[0],
+    effects = k.player.volumes[1],
+    speech = k.player.volumes[2],
+    marks = PauseMenus.Wish(u32(k.player.wishes)),
+  )
+  // The title shows a flight with the keys as they are at first. The level still begins with the marks of the player.
+  if c.is_shown { for i in 0..Pilots.keys_most { own.pad.keys[i] = Pilots.usual_keys[i] } }
+}
+// Has the player's place be taken by a flight that somebody flew once.
+positional fn begin_shown(rom: [u8], own: &State, k: Saves.Keeper) {
+  own.pad.marks = Pilots.Marks(0x11B) | (own.pad.marks & .banks)
+  own.wishes = PauseMenus.Wishes(marks = .no_captions)
+  own.battle.stage.dice.word = 1
+  own.battle.is_recorded = true
+  own.failed = own.failed | (if Demos.begin(rom, &own.demo, u32(k.player.shown_flight), &own.works) then 0 else 8)
+}
+const keys_at: u32 = 0x800FB6C0
+
+// Reads a film and the level that it plays in. The words "after" and "special" ask for those films, and "bronze", "silver"
+// and "gold" for what has been won in the last one.
+positional fn read_film(rom: [u8], words: [u8], own: &State, c: Campaigns.Campaign, k: Saves.Keeper) {
+  let n = own.level
+  let b = &own.battle
+  let s = &b.stage
+  own.plays = false
+  own.is_wide = Texts.has_word(words, "wide")
+  own.is_short = Texts.has_word(words, "short")
+  s.level = n
+  s.make = .xwing
+  for i in 0..9 { if Texts.has_word(words, crafts_by_name[i]) { s.make = CraftFlights.Make(u8(i)) } }
+  var kind: FilmScripts.Kind = if Texts.has_word(words, "special") then .special
+      else if Texts.has_word(words, "after") then .after
+      else .before
+  var medal: Films.Medal = if Texts.has_word(words, "gold") then .gold
+      else if Texts.has_word(words, "silver") then .silver
+      else if Texts.has_word(words, "bronze") then .bronze
+      else .nothing
+  var has_car = Texts.has_word(words, "car")
+  own.wishes = PauseMenus.Wishes()
+  if own.is_game {
+    kind = c.kind
+    s.make = CraftFlights.Make(k.player.craft) else CraftFlights.Make.xwing
+    medal = Films.Medal(u8(Campaigns.medal_of(k))) else Films.Medal.nothing
+    has_car = k.player.codes & 2 != 0
+    for i in 0..Pilots.keys_most { own.pad.keys[i] = Pilots.usual_keys[i] }
+    own.wishes = PauseMenus.Wishes(marks = PauseMenus.Wish(u32(k.player.wishes)))
+    // The films without a level, and those of a flight that is shown, are as loud as can be.
+    if kind != .special and k.player.wishes & .shows_flight == .none {
+      own.wishes.music = k.player.volumes[0]
+      own.wishes.effects = k.player.volumes[1]
+      own.wishes.speech = k.player.volumes[2]
+    }
+  } else {
+    s.dice.word = 1
+  }
+  own.failed = if Films.begin(rom, &own.film, &b, &own.works, kind, s.make, medal, has_car) then 0 else 1
+  s.is_played = not own.has_flown
+  Dials.begin(rom, &own.dials, b, own.pad)
+  Letters.read(rom, Captions.letters_of_large, &own.letters)
+  Captions.begin(&own.captions, own.letters)
+  PauseMenus.begin(&own.menu)
+  if not Phrases.read(rom, "game_TXT", .english, &own.book) { own.failed = own.failed | 4 }
+  let sky: u32 in 0..Levels.levels_most = if n == logos then 0 else if Films.is_for_medals(own.film) then 5 else n
+  Skies.read(rom, sky, s.night, &own.sky, &own.works, &s.library)
+  if Films.is_for_medals(own.film) {
+    own.sky.off = Singles.of("7")
+    own.sky.by = Singles.of("1.5")
+    own.sky.count = 0
+  }
+  if not FilmPictures.begin(rom, &own.reel, &own.display, &own.film, &b, &own.works, &own.dials, own.letters) {
+    own.failed = own.failed | 2
+  }
+  Levels.read_album(
+    rom,
+    n,
+    &own.works.desk,
+    &own.works.room,
+    Levels.pages_of(rom, n, &own.works.desk, &own.works.room),
+    &own.album,
+  )
+  own.is_silent = not Halls.begin_film(&own.hall, &own.works.desk, rom, own.film.script)
+  if own.is_game { PauseMenus.sound_again(&b, own.wishes) }
+  Halls.hear(&own.hall, &own.works.desk, rom, &s)
+  unpack(&own)
+  read_pages(rom, &own)
+  own.haze = Films.haze_of(own.film, Levels.table_of(rom, n).haze)
+  own.high = plain(s.ground.height)
+}
+const logos: u32 = 19
+const shown_notice: u32 = 0x223               // What stands under a flight that is only shown.
+// Lets the film go on by the tick of the console, as [fly] does with a level.
+positional fn show_film(own: &State, rom: [u8], player: PlayerDevices.State, may_leave: bool) {
+  Grips.hold(&own.grip, player)
+  if own.time & 1 != 0 { return }
+  let b = &own.battle
+  let f = &own.film
+  Grips.take(&own.grip, &own.pad, n0_033333335)
+  // Like the original, which lets nobody skip what they have not seen once. Here all have been.
+  let skips = ((if own.is_game then may_leave else own.time > 60) and own.pad.buttons & 0x9000 != 0)
+      or (own.is_short and own.time > 120)
+  own.is_left = own.is_left or skips
+  if Films.begin_tick(rom, &f, &b, n0_033333335, skips, own.pad) {
+    Films.update(&f, &b, own.pad)
+    Films.come_near(&b, own.pad)
+    write_captions(rom, &own)
+    Films.draw(&f, &b, own.pad)
+    FilmPictures.go_on(&own.reel, &own.display, &f, n0_033333335)
+    Displays.go_on(&own.display, &own.works.store, b, n0_033333335)
+    if f.is_ending { Halls.set_bright(&own.hall, Films.bright_of(f)) }
+    Halls.hear(&own.hall, &own.works.desk, rom, &b.stage)
+  }
+  own.curtain = if f.blank > 0 then 1 else plain(one.minus(Films.bright_of(f)))
+  f.blank = max(f.blank, 1) - 1
+  own.haze = Films.haze_of(f, own.haze)
+  if f.is_over { own.is_read = false }
 }
 const crafts_by_name: [[u8]; 9] = ["xwing", "ywing", "awing", "vwing", "speeder", "falcon", "tie", "t16", "naboo"]
 
@@ -502,6 +748,182 @@ positional fn draw_ground(own: &State) {
   }
 }
 
+// ---- The instruments
+
+positional fn in_16(x: Singles.Single) -> i16 { return i16(clamp(x.times(sixteen).cut(), -32000, 32000)) }
+positional fn texture_of(own: &State, material: u16) -> u32 {
+  return if material < Looks.materials_most then own.works.scene.materials[material].texture else Textures.nothing
+}
+// Lays a picture over all else, or the part of it between two of its rows.
+positional fn add_over(
+  own: &State,
+  x: Singles.Single,
+  y: Singles.Single,
+  wide: Singles.Single,
+  high: Singles.Single,
+  material: u16,
+  first: u32,
+  rows: u32,
+  ink: u32,
+) {
+  let t = texture_of(&own, material)
+  let n = own.over_count
+  if t >= Textures.textures_most or n >= overs_most { return }
+  let across = own.sheets[t].wide
+  let down = own.sheets[t].deep
+  let high_rows = if rows == 0 then down else rows
+  let right = in_16(x.plus(wide.times(Singles.whole(i32(min(across, 1024))))))
+  let bottom = in_16(y.plus(high.times(Singles.whole(i32(min(high_rows, 1024))))))
+  let o = &own.overs[n]
+  o.at = [pair(in_16(x), in_16(y)), pair(right, in_16(y)), pair(right, bottom), pair(in_16(x), bottom)]
+  let end = edge_of(across, across)
+  let top = edge_of(first, down)
+  let low = edge_of(if rows == 0 then down else wrap(first + rows - 1), down)
+  o.on = [pair(0, top), pair(end, top), pair(end, low), pair(0, low)]
+  o.ink = ink
+  o.sheet = t
+  own.over_count = n + 1
+}
+positional fn edge_of(n: u32, side: u32) -> i16 {
+  return i16((min(n & 0x3FF, 1023) * 4096 / max(side & 0x7FF, 2)) & 0x3FFF)
+}
+positional fn paint_radar(own: &State) {
+  let t = texture_of(&own, own.display.radar[0])
+  if t >= Textures.textures_most { return }
+  let first = own.sheets[t].first
+  for i in 0..Radars.bytes {
+    let byte = own.dials.radar.picture[i]
+    if let to = &own.colours[first + i * 2] { to = own.radar_inks[byte >> 4] }
+    if let to = &own.colours[first + i * 2 + 1] { to = own.radar_inks[byte & 15] }
+  }
+}
+// The radar over the picture stands a little way before the camera, and a slice of it is a surface whose last two corners
+// are the same.
+positional fn add_slice(own: &State, s: Radars.Slice, material: u16) {
+  let t = texture_of(&own, material)
+  let n = own.over_count
+  if t >= Textures.textures_most or n >= overs_most { return }
+  let o = &own.overs[n]
+  let turn = own.battle.stage.lens.degrees.times(n0_008726646)
+  let deep = Waves.cosine(turn).over(Waves.sine(turn)).over(n0_9)
+  for k in 0..4 {
+    let c = min(k, 2)
+    let p = own.dials.radar.flat[min(s.corners[c], 10)]
+    let x = Singles.whole(p.x).times(n0_00390625).times(n0_13).plus(n0_55).times(deep).over(n1_3809524).times(n200)
+    let y = Singles.whole(p.y).times(n0_00390625).times(n0_13).minus(n0_372).times(deep).times(n224)
+    o.at[k] = pair(in_16(x), in_16(y))
+    o.on[k] = pair(s.across[c], s.down[c])
+  }
+  o.ink = s.ink
+  o.sheet = t
+  own.over_count = n + 1
+}
+// Brings what the instruments show into the list for the card.
+positional fn lay_over(own: &State) {
+  own.over_count = 0
+  own.back_count = 0
+  if own.is_film {
+    for i in 0..FilmPictures.signs_most {
+      let g = &own.reel.signs[i]
+      if g.is_shown {
+        add_over(&own, g.x, g.y, g.wide, g.high, own.reel.pictures[i].material, 0, 0, 0xFFFFFF | (g.clear << 24))
+      }
+    }
+    own.back_count = own.over_count
+    lay_captions(&own)
+    return
+  }
+  let d = &own.dials
+  if d.shows_radar { paint_radar(&own) }
+  if d.shows_radar and not d.radar.is_in_seat {
+    for i in 0..Radars.corners { add_slice(&own, d.radar.disc[i], own.display.radar[0]) }
+    for i in 0..d.radar.wedge_count {
+      add_slice(&own, d.radar.wedge[(i + Radars.corners - d.radar.wedge_count) & 7], own.display.radar[1])
+    }
+  }
+  for i in 0..d.sign_count {
+    let g = &d.signs[i]
+    // What wipes all away comes over the menu.
+    if g.slot == 0 { lay_menu(&own) }
+    for k in 0..u32(g.count) bound 4 {
+      let is_figure = u32(g.what) == Dials.figures
+      let material = own.display.dials[u32(g.what) + (if u32(g.what) == Dials.radar_frame then k else 0)]
+          else Scenes.nothing
+      add_over(
+        &own,
+        g.x.plus(Singles.whole(i32(k * g.step_x)).times(g.wide)),
+        g.y.plus(Singles.whole(i32(k * g.step_y)).times(g.high)),
+        g.wide,
+        g.high,
+        material,
+        if is_figure then u32(g.figures[k & 1]) * Dials.figure_high else 0,
+        if is_figure then Dials.figure_high else 0,
+        g.ink,
+      )
+    }
+  }
+  if not d.wipe.above(zero) { lay_menu(&own) }
+  lay_captions(&own)
+}
+
+// Lays a letter of a text over all else.
+positional fn add_letter(
+  own: &State,
+  l: Letters.Letter,
+  x: Singles.Single,
+  y: Singles.Single,
+  wide: Singles.Single,
+  high: Singles.Single,
+  ink: u32,
+) {
+  let n = own.over_count
+  if l.what >= Letters.first_mark or n >= overs_most { return }
+  let t = texture_of(&own, own.display.words)
+  if t >= Textures.textures_most { return }
+  let rows = own.letters.rows
+  let to_x = x.plus(Singles.whole(i32(l.x)).times(wide))
+  let to_y = y.plus(Singles.whole(i32(l.y)).times(high))
+  let end_x = to_x.plus(Singles.whole(own.letters.wide).times(wide))
+  let end_y = to_y.plus(Singles.whole(i32(rows)).times(high))
+  let o = &own.overs[n]
+  o.at = [
+    pair(in_16(to_x), in_16(to_y)),
+    pair(in_16(end_x), in_16(to_y)),
+    pair(in_16(end_x), in_16(end_y)),
+    pair(in_16(to_x), in_16(end_y))
+  ]
+  let end = edge_of(u32(own.letters.wide), Displays.letters_wide)
+  let top = edge_of(l.what * rows, own.sheets[t].deep)
+  let low = edge_of(l.what * rows + rows, own.sheets[t].deep)
+  o.on = [pair(0, top), pair(end, top), pair(end, low), pair(0, low)]
+  o.ink = ink
+  o.sheet = t
+  own.over_count = n + 1
+}
+positional fn lay_menu(own: &State) {
+  for i in 0..own.menu.line_count {
+    let l = &own.menu.lines[min(wrap(own.menu.line_count - 1 - i), PauseMenus.lines_most - 1)]
+    if l.is_bar {
+      add_over(&own, l.x, l.y, l.wide, l.high, own.display.dials[Dials.black], 0, 0, l.ink)
+      continue
+    }
+    for k in 0..l.count { add_letter(&own, l.letters[k], l.x, l.y, l.wide, l.high, l.ink) }
+  }
+}
+// Whether the picture is as low as that of a film.
+positional fn is_low(own: &State) -> bool { return own.battle.is_shown or (own.is_film and own.level != logos) }
+positional fn lay_captions(own: &State) {
+  let c = &own.captions
+  let high = if is_low(&own) then own.dials.high * 170 / 224 else own.dials.high
+  let place = Captions.place_of(c, own.dials.wide, high)
+  if not place.is_seen { return }
+  for k in 0..c.count bound 300 {
+    if let l = c.letters[c.first + k] {
+      add_letter(&own, l, Singles.whole(place.x), Singles.whole(place.y), one, one, Captions.ink)
+    }
+  }
+}
+
 // Has the camera look at the first thing of a kind instead of the player's craft, as the word "watch" asks.
 positional fn watch(b: &Battles.Battle, kind: u32, away: u32) {
   let s = &b.stage
@@ -524,25 +946,103 @@ positional fn watch(b: &Battles.Battle, kind: u32, away: u32) {
   }
 }
 
+// Shows the words of what the radio has begun to say since the last tick.
+positional fn write_captions(rom: [u8], own: &State) {
+  let b = &own.battle
+  let c = &own.captions
+  let is_film = b.is_shown or own.is_film
+  Captions.put(
+    &c,
+    if is_film or b.stage.make == .speeder then 0 else 36,
+    if is_film then -4 else -10,
+    own.dials.wide,
+    own.dials.high,
+  )
+  if let n = own.says {
+    if own.wishes.marks & .no_captions == .none { Captions.show(&c, Radios.index_of(rom, n)) }
+  }
+  if own.falls_silent { Captions.clear(&c) }
+  if own.demo.is_on and c.words != shown_notice { Captions.show(&c, shown_notice) }
+  own.says = none
+  own.falls_silent = false
+  let far = Radios.progress_of(own.hall.radio, own.hall.speaker)
+  let told = Captions.Told(long = far.time, has_begun = far.said.above(zero))
+  Captions.update(&c, rom, own.letters, .english, told, if own.is_film then n0_033333335 else own.lasts)
+}
+// For a test the game is stopped after three seconds, and a line of its menu is opened.
+positional fn open_menu(own: &State) {
+  let t = own.time
+  if t / 4 == 45 { own.grip.buttons = own.grip.buttons | .start }
+  if t >= 300 and t < 300 + (own.opens - 1) * 40 and t % 40 < 8 { own.grip.buttons = own.grip.buttons | .down }
+  if own.opens > 1 and t / 4 == 65 + own.opens * 10 { own.grip.buttons = own.grip.buttons | .first }
+}
+
+// Whether anything is pressed, which ends a flight that is only shown.
+positional fn is_pressed(d: PlayerDevices.State) -> bool {
+  return d.struck.x != 0 or d.struck.y != 0 or d.struck.z != 0 or d.struck.w != 0 or d.gamepad.pressed != .none
+}
 // Lets the level go on by the tick of the console, which is as long as two of this program.
-positional fn fly(own: &State, player: PlayerDevices.State) {
-  if own.shows { Grips.show(&own.grip, own.time) } else { Grips.hold(&own.grip, player) }
+positional fn fly(own: &State, rom: [u8], player: PlayerDevices.State) {
+  if own.shows and (own.opens == 0 or own.time < 180) {
+    Grips.show(&own.grip, own.time)
+  } else {
+    Grips.hold(&own.grip, player)
+  }
   // With "inside" one sits in the craft soon after the beginning.
   if own.is_inside and own.time / 2 % 60 == 59 and own.battle.stage.sight != .inside {
     own.grip.buttons = own.grip.buttons | .up
   }
-  if own.time & 1 != 0 { return }
+  if own.opens != 0 { open_menu(&own) }
+  own.lasts = n0_033333335
+  own.has_moved = false
   let b = &own.battle
-  Grips.take(&own.grip, &own.pad, n0_033333335)
-  Battles.update(&b, &own.pad, n0_033333335)
-  Battles.look(&b, own.pad)
+  if own.demo.is_on {
+    // Each picture of it lasted as long as the console had needed for it.
+    own.rest = sat(own.rest - 1)
+    if own.rest != 0 { return }
+    own.lasts = Demos.take(&own.demo, &own.grip, &b, is_pressed(player))
+    Grips.take(&own.grip, &own.pad, own.lasts)
+    own.rest = max(Demos.ticks_of(own.lasts), 1)
+  } else {
+    if own.time & 1 != 0 { return }
+    // While a mission shows something, nobody flies.
+    if b.mode == .shows { Grips.rest(&own.grip) }
+    Grips.take(&own.grip, &own.pad, n0_033333335)
+  }
+  own.has_moved = true
+  b.is_black = sat(b.is_black - 1)
+  b.is_quiet = Halls.is_quiet(own.hall)
+  if own.song_ends { b.asks = b.asks | .song_ends }
+  own.song_ends = false
+  // For a test, "mark 35" sets that mark of the mission after two seconds.
+  if own.time == 120 and own.mark != 0 { Zones.set(&b.stage.mission, own.mark, 1) }
+  if let as = own.ends_as {
+    if own.time == 240 {
+      b.result = Battles.Result(u8(as & 7)) else Battles.Result.none
+      b.asks = b.asks | .leaves
+    }
+  }
+  Missions.update(&b, &own.pad, own.lasts)
+  if not b.stage.is_still { Seats.update(&own.display.seat, own.lasts) }
+  Dials.update(rom, &own.dials, b, own.pad, own.lasts)
+  write_captions(rom, &own)
+  let talks = Radios.is_said(own.hall.radio, own.hall.speaker, own.hall.radio.slot)
+  PauseMenus.update(rom, &own.menu, &b, &own.pad, &own.wishes, talks, own.lasts)
+  Grips.open(&own.grip, own.menu.step != .away)
+  own.pad.marks = own.pad.marks | Pilots.Marks(b.stage.finds)
+  Missions.look(&b, own.pad)
   Battles.come_near(&b, own.pad)
   if own.watches != 0 { watch(&b, own.watches, own.away) }
   Battles.draw(&b, own.pad)
-  Displays.go_on(&own.display, &own.works.store, b, n0_033333335)
-  Halls.hear(&own.hall, &b.stage)
-  // The last craft is lost, so all begins again.
-  if b.asks & .leaves != .none { own.is_read = false }
+  Dials.draw(rom, &own.dials, b, own.pad)
+  PauseMenus.draw(rom, &own.menu, own.letters, own.book, b, own.pad, own.wishes, own.dials.wide, own.dials.high)
+  Displays.go_on(&own.display, &own.works.store, b, own.lasts)
+  Halls.hear(&own.hall, &own.works.desk, rom, &b.stage)
+  // The level is over, and begins again.
+  if b.stage.is_over {
+    Missions.end(&b)
+    own.is_read = false
+  }
 }
 // Has whatever stands in the level in the scene.
 positional fn stand(own: &State, v: Scenes.View, u: &Crafts.Used) {
@@ -560,21 +1060,83 @@ positional fn stand(own: &State, v: Scenes.View, u: &Crafts.Used) {
   own.turns = both
 }
 
+// Nothing is seen or heard of this while there are menus.
+positional fn sleep(own: &State) {
+  own.is_awake = false
+  own.plays = false
+  own.is_film = false
+  own.used = 0
+  own.over_count = 0
+  own.back_count = 0
+  own.sky_count = 0
+  own.clear_count = 0
+  own.solid_count = 0
+  own.bars = 0
+  own.strips = 0
+  own.curtain = 0
+}
+// Which part of the game this is, if it has come to another one. True as long as there is a level or a film.
+positional fn is_wanted(own: &State, c: Campaigns.Campaign) -> bool {
+  own.is_game = Lounges.is_game(c)
+  if not own.is_game { return true }
+  if c.part != .film and c.part != .flight { return false }
+  if own.turn != c.turn {
+    own.turn = c.turn
+    own.is_read = false
+  }
+  return true
+}
+
 tick {
+  let is_mine = is_wanted(&state, lounge.campaign)
+  if not is_mine {
+    sleep(&state)
+    for i in 0..samples_each { sound[i] = lounge.sound[i] }
+    return
+  }
+  is_awake = true
   if not is_read {
     is_read = true
+    time = 0
+    rest = 0
+    is_left = false
     let wanted = u32(Texts.parse_u64(text = words[0..Texts.end_of_word(words, 0)]) else 0) else 0
-    level = min(wanted, Levels.levels_most - 1)
-    read_level(rom, words, &state)
+    level = min(if is_game then lounge.campaign.level else wanted, Levels.levels_most - 1)
+    battle.stage.dice.word = lounge.lobby.dice.word
+    read_level(rom, words, &state, lounge.campaign, lounge.lobby.keeper)
   }
   let v = stack(Scenes.View)
   v.lens.near = n0_125
   v.lens.wide = n1_7777778
   if plays {
-    fly(&state, player)
-    if not is_read { return }
+    fly(&state, rom, player)
+    if not is_read {
+      if is_game {
+        if not demo.is_on {
+          lounge.keep(u32(pad.marks), u32(wishes.marks), (wishes.music, wishes.effects, wishes.speech, 0))
+        }
+        lounge.set_dice(battle.stage.dice.word)
+        lounge.end_flight(rom, battle)
+      }
+      return
+    }
     frame.m = battle.stage.eye.m
     v.lens = battle.stage.lens
+    // What a mission shows is flatter, so the picture goes on behind the strips.
+    if battle.is_shown {
+      v.lens.degrees = film_degrees
+      v.lens.wide = n1_3809524
+    }
+  } else if is_film {
+    show_film(&state, rom, player, Campaigns.may_leave(lounge.campaign, lounge.lobby.keeper, u32(max(film.picture, 0))))
+    if not is_read {
+      if is_game {
+        lounge.set_dice(battle.stage.dice.word)
+        lounge.end_film(rom, is_left)
+      }
+      return
+    }
+    Films.write_camera(film, battle.stage, &frame, &v.lens)
   } else if length(views) != 0 {
     // A recording has 30 pictures in a second.
     let goes_on = follow(views, &state, &v.lens)
@@ -584,21 +1146,27 @@ tick {
   }
   let step = n0_016666667
   let s = &battle.stage
-  if not plays { Waters.pass(&s.sea, step) }
+  if not plays and not is_film { Waters.pass(&s.sea, step) }
   Lights.paint_sea(&s.night, s.ground, s.sea)
   Levels.turn_pages(&album, step)
 
   let own = stack(Sprays.Dice(word = dice))
   let signs = Jukeboxes.Signs(flags = s.mission.marks[..], counters = s.mission.counters[..])
   // A level that is flown moves its camera in every other tick of this world.
-  let moved = if not plays then step else if time & 1 == 0 then n0_033333335 else zero
-  if plays and s.jumps and time & 1 == 0 { Halls.jump(&hall, s.jumps_to) }
+  let moved = if not plays and not is_film then step
+      else if demo.is_on then (if has_moved then lasts else zero)
+      else if time & 1 == 0 then n0_033333335
+      else zero
+  if plays and s.jumps and moved.above(zero) { Halls.jump(&hall, s.jumps_to) }
   Halls.advance(&hall, &works.desk, rom, level, frame, moved, signs, &own)
+  if let n = hall.radio.caption { says = n }
+  if hall.radio.ends_caption { falls_silent = true }
   dice = own.word
-  Halls.play(&hall, rom, &sound)
+  if hall.jukebox.is_over { song_ends = true }
+  Halls.stream(&hall, rom, 48000, &sound)
 
   let y = frame.m[10]
-  let reach = Levels.reach_of(level, y)
+  let reach = if is_film then Levels.reach_between(level, y, film.near, film.far) else Levels.reach_of(level, y)
   v.lens.far = Levels.end_of(reach)
   v.projection = Lenses.projection_of(v.lens)
   let how = stack(Sights.Detail(
@@ -611,11 +1179,20 @@ tick {
   Sights.look(&sight, s.ground, frame, v.lens.degrees, how)
   if Lights.tiles_left(s.night) < tiles_drawn { Lights.forget_tiles(&s.night) }
   draw_ground(&state)
+  // The medals are given out in space.
+  if is_film and film.hides_first { used = 0 }
 
   let scene = &works.scene
   let u = stack(Crafts.Used(nodes = 0, things = 0))
   if plays {
-    Displays.put(&display, &scene, &battle, pad)
+    Displays.put(&display, &scene, &battle, pad, dials)
+    Displays.put_menu(&display, &scene, menu, battle.stage)
+    lay_over(&state)
+    turn_pages(&state)
+    u = display.used
+  } else if is_film {
+    FilmPictures.put(reel, &display, &scene, &film, &battle, pad, dials)
+    lay_over(&state)
     turn_pages(&state)
     u = display.used
   } else {
@@ -623,12 +1200,13 @@ tick {
   }
   let on = stack(Poses.Pose)
   Poses.set_frame(&on, frame)
-  Skies.draw(sky, on, s.library, &scene, &u)
+  let has_sky = not is_film or level != logos
+  if has_sky { Skies.draw(sky, on, s.library, &scene, &u) }
   let air = stack(Looks.Air)
   air.has_fog = true
   air.edges = 1
   Scenes.draw(&picture, scene, works.store, air, v)
-  sort(&state, sky.count + 1)
+  sort(&state, if has_sky then sky.count + 1 else 0)
 
   middle = plain3(sight.middle.x, sight.middle.y, sight.middle.z)
   eye = plain3(frame.m[9], frame.m[10], frame.m[11])
@@ -640,11 +1218,18 @@ tick {
   haze_to = plain(v.lens.far)
   haze_from = plain(Levels.haze_from(level, v.lens.far))
   bars = if is_wide then 0 else plain(v.lens.wide)
+  strips = if (plays and battle.is_shown) or (is_film and level != logos) then film_strip else 0
+  if not is_film { curtain = if plays and battle.is_black > 0 then 1 else 0 }
   time = wrap(time + 1)
 }
 
-pass background: graphics(screen, depth, clear = (0, 0, 0, 1)) {
-  vertex(i: vertex_index) -> position { (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1, 0, 1) }
+pass background: graphics(screen, depth) {
+  vertex(i: vertex_index) -> position {
+    if not latest(is_awake) {
+      return (2, 2, 0, 1)
+    }
+    (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1, 0, 1)
+  }
   fragment() -> color0 { (light(ink_of(latest(haze))), 1) }
   draw 3
 }
@@ -874,6 +1459,40 @@ pass skies: graphics(screen, depth, blend = over) {
   draw 6, instances = 256
 }
 
+// The signs that stand behind everybody.
+pass signs: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x2, ink: float32x4, own: u32) {
+    let k = clamp(n, 0, i32(overs_most) - 1)
+    if u32(k) >= latest(over_count) or u32(k) >= latest(back_count) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0, 0), 0) }
+    let c = order[i]
+    let p = latest(overs[k].at[c])
+    let on = latest(overs[k].on[c])
+    let x = part(p & 0xFFFF) * 16 / 200 * film_wide * screen_size.y / screen_size.x
+    let y = part(p >> 16) * 16 / 224
+    (
+      (x, y, 0.0001 + float32(k) * 0.00001, 1),
+      (part(on & 0xFFFF) / 16, part(on >> 16) / 16),
+      colour_of(latest(overs[k].ink)),
+      u32(k)
+    )
+  }
+  fragment(on: float32x2, ink: float32x4, own: u32) -> color0 {
+    let s = latest(overs[min(own, overs_most - 1)].sheet)
+    let k = min(s, Textures.textures_most - 1)
+    let from = (
+      latest(sheets[k].first),
+      latest(sheets[k].pitch) | (latest(sheets[k].deep) << 16),
+      latest(sheets[k].wide),
+      latest(sheets[k].marks)
+    )
+    var t: float32x4 = (0, 0, 0, 0)
+    for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, on, n)])) * weight_of(from, on, n) }
+    let much = clamp(t.w * ink.w, 0, 1)
+    if much < 0.004 { discard }
+    mixed((t.x * ink.x, t.y * ink.y, t.z * ink.z), much, latest(haze))
+  }
+  draw 6, instances = 4
+}
 pass land: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x3, page: u32) {
     let k = min(u32(n), tiles_drawn - 1)
@@ -988,6 +1607,59 @@ pass clears: graphics(screen, depth, blend = over) {
   draw 6, instances = 2048
 }
 
+// The instruments, one over the other.
+pass instruments: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x2, ink: float32x4, own: u32) {
+    let k = clamp(n, 0, i32(overs_most) - 1)
+    if u32(k) >= latest(over_count) or u32(k) < latest(back_count) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0, 0), 0) }
+    let c = order[i]
+    let p = latest(overs[k].at[c])
+    let on = latest(overs[k].on[c])
+    let x = part(p & 0xFFFF) * 16 / 200 * film_wide * screen_size.y / screen_size.x
+    let y = part(p >> 16) * 16 / 224
+    (
+      (x, y, 0.9 + float32(k) * 0.0001, 1),
+      (part(on & 0xFFFF) / 16, part(on >> 16) / 16),
+      colour_of(latest(overs[k].ink)),
+      u32(k)
+    )
+  }
+  fragment(on: float32x2, ink: float32x4, own: u32) -> color0 {
+    let s = latest(overs[min(own, overs_most - 1)].sheet)
+    let k = min(s, Textures.textures_most - 1)
+    let from = (
+      latest(sheets[k].first),
+      latest(sheets[k].pitch) | (latest(sheets[k].deep) << 16),
+      latest(sheets[k].wide),
+      latest(sheets[k].marks)
+    )
+    var t: float32x4 = (0, 0, 0, 0)
+    for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, on, n)])) * weight_of(from, on, n) }
+    let much = clamp(t.w * ink.w, 0, 1)
+    if much < 0.004 { discard }
+    mixed((t.x * ink.x, t.y * ink.y, t.z * ink.z), much, latest(haze))
+  }
+  draw 6, instances = 640
+}
+const film_wide: float32 = 1.3809524
+
+// What a mission shows lies between two strips, and the picture is black while the camera changes and as the level ends.
+pass curtains: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, much: float32) {
+    let c = corners[i % 6]
+    let across = float32(c.x * 2 - 1)
+    if n == 2 {
+      if shown(curtain) <= 0 { return ((2, 2, 0, 1), 0) }
+      return ((across, float32(c.y * 2 - 1), 1, 1), clamp(shown(curtain), 0, 1))
+    }
+    if shown(strips) <= 0 { return ((2, 2, 0, 1), 0) }
+    let down: float32 = if c.y == 0 then 1 - shown(strips) else 1
+    ((across, if n == 0 then down else -down, 1, 1), 1)
+  }
+  fragment(much: float32) -> color0 { (0, 0, 0, much) }
+  draw 6, instances = 3
+}
+
 // What the console's picture has no room for stays black.
 pass sides: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> position {
@@ -999,15 +1671,4 @@ pass sides: graphics(screen, depth) {
   }
   fragment() -> color0 { (0, 0, 0, 1) }
   draw 6, instances = 2
-}
-
-world tour {
-  rate 60
-  seat player
-  data rom
-  data words
-  data views
-  Tours(player = player, rom = rom, words = words, views = views)
-  export sound = Tours.sound
-  budget { cpu 192 MiB, gpu 160 MiB }
 }

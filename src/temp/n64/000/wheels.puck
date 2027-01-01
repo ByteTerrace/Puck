@@ -1,0 +1,248 @@
+/// The wheel of letters with which a name or a code is written: it turns under the stick, and the letter in front is
+/// taken. Behind it stands a helmet where codes are written. The original has this in `title_frontend.c`.
+module Wheels
+import Cartridges
+import Doubles
+import Frames
+import Letters
+import Lobbies
+import Menus
+import Sheets
+import Singles
+import Slots
+import Waves
+
+// Numbers that the original writes out.
+const n0_65: Singles.Single = Singles.of("0.65")
+const less14: Singles.Single = Singles.of("-14")
+const n86_8997: Singles.Single = Singles.of("86.8997")
+const n6_2: Singles.Single = Singles.of("6.2")
+const n6_2831855: Singles.Single = Singles.of("6.2831855")
+const n2: Singles.Single = Singles.of("2")
+const n29: Singles.Single = Singles.of("29")
+const n0_108330786: Singles.Single = Singles.of("0.108330786")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n80: Singles.Single = Singles.of("80")
+const less0_5: Singles.Single = Singles.of("-0.5")
+const n0_5: Singles.Single = Singles.of("0.5")
+const long_5: Doubles.Double = Doubles.of("5")
+const long_25: Doubles.Double = Doubles.of("25")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_12: Singles.Single = Singles.of("0.12")
+const n0_11: Singles.Single = Singles.of("0.11")
+const n45: Singles.Single = Singles.of("45")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n35: Singles.Single = Singles.of("35")
+const n4_5: Singles.Single = Singles.of("4.5")
+const n2_41421008: Singles.Single = Singles.of("2.41421008")
+const n2_41421: Singles.Single = Singles.of("2.41421")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n150: Singles.Single = Singles.of("150")
+const less150: Singles.Single = Singles.of("-150")
+const less20: Singles.Single = Singles.of("-20")
+const n20: Singles.Single = Singles.of("20")
+const n12_413794: Singles.Single = Singles.of("12.413794")
+const n10: Singles.Single = Singles.of("10")
+const n25: Singles.Single = Singles.of("25")
+const n360: Singles.Single = Singles.of("360")
+const n30: Singles.Single = Singles.of("30")
+const n3_2: Singles.Single = Singles.of("3.2")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_34: Singles.Single = Singles.of("0.34")
+const n69_69: Singles.Single = Singles.of("69.69")
+const n0_8172: Singles.Single = Singles.of("0.8172")
+const n0_41421008: Singles.Single = Singles.of("0.41421008")
+const n0_35: Singles.Single = Singles.of("0.35")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n7_2: Singles.Single = Singles.of("7.2")
+const n255: Singles.Single = Singles.of("255")
+const n270: Singles.Single = Singles.of("270")
+const n0_04027778: Singles.Single = Singles.of("0.04027778")
+const n0_75: Singles.Single = Singles.of("0.75")
+
+const zero = Singles.zero
+const one = Singles.one
+
+export const letters_most: u32 = 29
+const letters_at: u32 = 0x800BDFE4
+const light_at: u32 = 0x800BDFE8
+/// Which things the helmet and the pad are.
+export const helmet: u32 = 1
+export const pad: u32 = 2
+
+export struct Wheel without == {
+  letters: [u8; letters_most]
+  wide: [u32; letters_most]
+  corners: [Frames.Point; letters_most * 4]
+  before: [Frames.Point; letters_most * 4]    // The corners before the letter in front has beaten, which the shadow shows with a helmet there.
+  ahead: [Frames.Point; letters_most]
+  clear: u32 in 0..256 = 255                  // How clear all of it is.
+  speed: Singles.Single
+  angle: Singles.Single
+  time: Singles.Single                        // How long the letter in front has been there.
+  high: Singles.Single
+  lean: Singles.Single
+  front: u32 in 0..256 = 0
+  light: Lobbies.Light
+}
+
+/// Reads a lamp as the cartridge has it.
+export positional fn read_light(rom: [u8], address: u32) -> Lobbies.Light {
+  let at = Cartridges.menu_table_at(address)
+  return Lobbies.Light(
+    kind = u8(Cartridges.byte_at(rom, wrap(at + 8))),
+    at = Cartridges.point_at(rom, wrap(at + 12)),
+    ahead = Cartridges.point_at(rom, wrap(at + 24)),
+    ink = Cartridges.point_at(rom, wrap(at + 36)),
+    far = Cartridges.single_at(rom, wrap(at + 48)),
+    strong = Cartridges.single_at(rom, wrap(at + 52)),
+  )
+}
+export positional fn begin(l: Lobbies.Lobby, w: &Wheel, rom: [u8]) {
+  let name = Cartridges.menu_table_at(Cartridges.word_at(rom, Cartridges.menu_table_at(letters_at)))
+  for i in 0..letters_most {
+    w.letters[i] = u8(Cartridges.byte_at(rom, wrap(name + i)))
+    w.wide[i] = 0
+    for n in 0..Letters.letters_most {
+      if n < l.board.hands[Menus.large].letters.count and l.board.hands[Menus.large].letters.codes[n] == w.letters[i] {
+        w.wide[i] = u32(l.board.hands[Menus.large].letters.widths[n])
+        break
+      }
+    }
+  }
+  w.time = zero
+  w.front = 0
+  w.clear = 255
+  w.light = read_light(rom, light_at)
+  for i in 0..letters_most { shape(&w, i, one) }
+  set(&w, n0_65, less14)
+}
+/// Where it stands, and how much it leans.
+export positional fn set(w: &Wheel, high: Singles.Single, lean: Singles.Single) {
+  w.speed = zero
+  w.high = high
+  w.lean = lean
+  w.angle = n86_8997
+}
+positional fn shape(w: &Wheel, n: u32, scale: Singles.Single) {
+  if n >= letters_most { return }
+  let angle = Singles.whole(i32(n)).times(n6_2831855).over(n29).minus(n0_108330786)
+  let x = n2.times(Waves.cosine(angle))
+  let z = n2.times(Waves.sine(angle))
+  let ahead = Frames.unit(Frames.Point(x = x, y = zero, z = z))
+  let side = Frames.scaled(
+    Frames.cross(ahead, Frames.Point(x = zero, y = one, z = zero)),
+    Singles.whole(i32(w.wide[n] & 255)).over(n80),
+  )
+  for k in 0..4u32 {
+    let is_left = k % 2 == 0
+    w.corners[n * 4 + k] = Frames.Point(
+      x = x.plus((if is_left then side.x.negated() else side.x).times(scale)),
+      y = Singles.whole(i32(k / 2)).plus(less0_5).times(n0_5).times(scale),
+      z = z.plus((if is_left then side.z.negated() else side.z).times(scale)),
+    )
+  }
+  w.ahead[n] = Frames.unit(Frames.Point(x = x.negated(), y = zero, z = z.negated()))
+}
+// Slows down by a fifth, in the longer numbers.
+positional fn slower(speed: Singles.Single) -> Singles.Single {
+  let by = Doubles.longer(speed.size_of()).times(long_5).over(long_25)
+  return (if speed.less(zero) then Doubles.longer(speed).plus(by) else Doubles.longer(speed).minus(by)).shorter()
+}
+positional fn put_helmet(l: &Lobbies.Lobby, clock: Singles.Single, part: Singles.Single) {
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.nothing)
+  l.view.thing_count = 0
+  if not part.above(n0_05) { return }
+  let frame = stack(Frames.Frame())
+  Frames.set_scale(&frame, part.times(n0_12), part.times(n0_11), part.times(n0_12))
+  Frames.turn_by(&frame, .x, Waves.sine(clock.over(n45)).times(n2).plus(n2_5))
+  Frames.turn_by(&frame, .y, Waves.sine(clock.over(n35)).times(n4_5))
+  Slots.move_by(&frame, Frames.Point(x = zero, y = n0_1, z = n2_41421008))
+  Lobbies.put(&l.view, .model, helmet, 1, frame)
+  Lobbies.put(&l.view, .model, helmet, 0, frame)
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.nothing)
+  l.view.thing_count = 0
+  Lobbies.put(&l.view, .model, helmet, 3, frame)
+  Lobbies.put(&l.view, .model, helmet, 2, frame)
+}
+/// Turns the wheel, [part] of which is there, and gives the letter in front. [clock] counts 30ths.
+export positional fn update(
+  l: &Lobbies.Lobby,
+  w: &Wheel,
+  clock: Singles.Single,
+  part: Singles.Single,
+  takes_keys: bool,
+  has_helmet: bool,
+  beats: bool,
+) -> u32 in 0..letters_most {
+  if takes_keys and Lobbies.is_held(l, Lobbies.any_right) {
+    w.speed = w.speed.plus(n7_5)
+    if w.speed.above(n150) { w.speed = n150 }
+  } else if takes_keys and Lobbies.is_held(l, Lobbies.any_left) {
+    w.speed = w.speed.minus(n7_5)
+    if w.speed.less(less150) { w.speed = less150 }
+  } else if not w.speed.same(zero) {
+    if w.speed.less(zero) {
+      w.speed = slower(w.speed)
+      if w.speed.above(less20) { w.speed = less20 }
+    } else if w.speed.above(zero) {
+      w.speed = slower(w.speed)
+      if w.speed.less(n20) { w.speed = n20 }
+    }
+    let stop = w.angle.minus(Lobbies.rest(w.angle, n12_413794)).plus(n10)
+    if w.speed.size_of().less(n25) {
+      let is_near = if w.angle.less(stop) then stop.minus(w.angle).less(n0_5) else w.angle.minus(stop).less(n0_5)
+      if is_near {
+        w.angle = stop
+        w.speed = zero
+      }
+    }
+  }
+  w.angle = w.angle.plus(l.time.times(w.speed))
+  if w.angle.less(zero) { w.angle = w.angle.plus(n360) }
+  if w.angle.at_least(n360) { w.angle = w.angle.minus(n360) }
+  if part.above(n0_05) {
+    let seconds = clock.over(n30)
+    let wave = Waves.sine(seconds.times(n3_2))
+    let frame = stack(Frames.Frame())
+    Frames.set_scale(&frame, n0_34, n0_34, n0_34)
+    Frames.turn_by(&frame, .y, w.angle.plus(one.minus(part).times(n69_69)))
+    Frames.turn_by(&frame, .x, w.lean)
+    Slots.move_by(&frame, Frames.Point(x = zero, y = w.high, z = n2_41421.minus(one.minus(part).times(n0_8172))))
+    w.light.at = Frames.Point(x = zero, y = w.high, z = n0_41421008)
+    w.light.ink = Frames.Point(
+      x = wave.times(n0_35).plus(n1_1),
+      y = wave.times(n0_3).plus(n1_1),
+      z = wave.times(n0_25).plus(n1_1),
+    )
+    w.light.far = Waves.sine(seconds.times(n7_2)).times(n7_5).plus(n20)
+    l.view.lights[0] = w.light
+    l.view.light_count = 1
+    if part.less(one) { w.clear = Sheets.byte_of(part.times(n255)) }
+    Lobbies.put(&l.view, .wheel_shade, if has_helmet then 1 else 0, 0, frame)
+    if has_helmet {
+      for i in 0..letters_most * 4 { w.before[i] = w.corners[i] }
+      put_helmet(&l, clock, part)
+    }
+    Lobbies.put(&l.view, .wheel, 0, 0, frame)
+  } else {
+    w.front = 0xFF
+    w.time = zero
+  }
+  let turned = Lobbies.rest(w.angle.plus(n270).plus(n0_04027778), n360).over(n360).times(n29).plus(n0_75)
+  let now = Sheets.byte_of(turned)
+  let front = (if now >= letters_most then now - letters_most else now) % letters_most
+  if front != w.front {
+    if w.front != 0xFF {
+      shape(&w, w.front, one)
+      Lobbies.sound(&l, 0x79, 0x6E)
+    }
+    w.front = front
+    w.time = zero
+  }
+  shape(&w, front, if beats then Waves.sine(w.time.times(n6_2)).times(n0_2).plus(n0_1).times(part).plus(one) else one)
+  w.time = w.time.plus(l.time)
+  return front
+}

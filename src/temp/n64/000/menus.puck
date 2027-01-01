@@ -1,0 +1,817 @@
+/// A page of the title: its name, and what one can choose on it. The original has this in `title_frontend.c`.
+module Menus
+import Cartridges
+import Frames
+import Lobbies
+import Saves
+import Sheets
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n1_2: Singles.Single = Singles.of("1.2")
+const n254: Singles.Single = Singles.of("254")
+const n2: Singles.Single = Singles.of("2")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n1_4: Singles.Single = Singles.of("1.4")
+const less256: Singles.Single = Singles.of("-256")
+const n255: Singles.Single = Singles.of("255")
+const n85: Singles.Single = Singles.of("85")
+const n20: Singles.Single = Singles.of("20")
+const n55: Singles.Single = Singles.of("55")
+const n5: Singles.Single = Singles.of("5")
+const n10: Singles.Single = Singles.of("10")
+const n250: Singles.Single = Singles.of("250")
+const n50: Singles.Single = Singles.of("50")
+const n1_75: Singles.Single = Singles.of("1.75")
+const n14: Singles.Single = Singles.of("14")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n1_1: Singles.Single = Singles.of("1.1")
+
+const zero = Singles.zero
+const one = Singles.one
+const pi: Singles.Single = Singles.of("3.1415927")
+const panes_most = Sheets.panes_most
+
+/// The sets of letters: a large one, a small one, and one for lists.
+export const large: u32 = 5
+export const small: u32 = 8
+export const listed: u32 = 11
+/// The lists of sheets: most of them, those before all else, and those of the list of the best.
+export const usual: u32 = 0
+export const front: u32 = 1
+export const top: u32 = 2
+// Which texts of the large letters are no items.
+const shade_layer: u32 = 8
+const title_layer: u32 = 9
+const title_shade: u32 = 10
+const news_layer: u32 = 11
+const news_shade: u32 = 12
+
+/// The pages.
+export enum Leaf: u8 {
+  title = 0
+  pilots = 1
+  options = 2
+  game = 3
+  best = 4
+  pad = 5
+  sound = 6
+  codes = 7
+  rogues = 8
+  language = 9
+  forget_best = 10
+  showroom = 11
+  concerts = 12
+  films = 13
+}
+/// What happens when something is chosen.
+export enum Does: u8 {
+  nothing = 0
+  opens = 1
+  plays = 2
+  takes_pilot = 3
+  turns = 5
+  leaves_rogue = 6
+  last_rogue = 7
+  next_rogue = 8
+  forgets_pilot = 9
+  keeps_name = 11
+  drops_name = 12
+  asks = 13
+  forgets_game = 14
+  forgets_sound = 15
+  is_sure = 16
+  is_not_sure = 17
+  tries_code = 18
+  leaves_code = 19
+  writes_code = 20
+  music = 21
+  effects = 22
+  speech = 23
+  speaks = 24
+  goes_back = 25
+  shows_rooms = 26
+  forgets_best = 27
+  last_song = 28
+  next_song = 29
+  plays_song = 30
+}
+/// Where the words of an item come from.
+export enum From: u8 { nothing = 0 phrase = 1 name = 2 code = 3 made = 4 made_too = 5 less = 6 more = 7 song = 8 }
+export struct Said { from: From = .nothing n: u32 = 0 }
+export const items_most: u32 = 8
+export struct Item without == {
+  said: Said
+  does: Does = .nothing
+  x: i32 in -32768..32768 = 0
+  y: i32 in -32768..32768 = 0
+  scale: Singles.Single
+  param: u32 = 0
+  at_x: Singles.Single                        // Where it rests.
+  at_y: Singles.Single
+}
+export struct Page without == {
+  title: Said
+  leaf: Leaf = .title
+  back: Leaf = .title                         // Where one comes from.
+  items: [Item; items_most]
+  x: i32 in -32768..32768 = 0
+  y: i32 in -32768..32768 = 0
+  chosen: u32 in 0..items_most = 0
+  count: u32 in 0..=items_most = 0
+  base: i32 in -32768..32768 = 0
+  seen: u32 = 0                               // Which items have any words, one bit for each.
+  shade: Singles.Single                       // How far the shadow of the chosen one falls.
+  phase: Singles.Single                       // How bright it is, which goes up and down.
+  fade: Singles.Single                        // How much of the title is still there while another one comes.
+  news: Said
+  title_x: Singles.Single
+  title_y: Singles.Single
+}
+/// A pilot of the book, as the page shows him.
+export struct Card without == { name: [u8; 4] rank: u32 in 0..256 = 0 is_there: bool = false }
+export struct Inks {
+  black: u32 = 0
+  pale: u32 = 0
+  white: u32 = 0
+  gold: u32 = 0
+  dark_gold: u32 = 0
+  light_blue: u32 = 0
+  blue: u32 = 0
+  green: u32 = 0
+  red: u32 = 0
+  amber: u32 = 0
+  mine: u32 = 0
+  bright_red: u32 = 0
+}
+export struct Menu without == {
+  page: Page
+  saved: Page                                 // What the page was before it asked whether one is sure.
+  inks: Inks
+  cards: [Card; Saves.pilots_most]
+  turn: u32 in 0..Saves.pilots_most = 0       // How far the pilots have been turned around.
+  rogue: u32 in 0..6 = 0                      // Of whom one reads.
+  last_item: i32 in -1..items_most = 0
+  is_turning: bool = false                    // One goes from one to the next.
+  is_mute: bool = false
+  code: [u8; 9]
+  made: Lobbies.Line
+  made_too: Lobbies.Line
+  song: u32 in 0..64 = 0
+}
+
+const inks_at: u32 = 0x800BDC60
+export positional fn ink_at(rom: [u8], address: u32) -> u32 {
+  let word = Cartridges.word_at(rom, Cartridges.menu_table_at(address))
+  return (word >> 24) | ((word >> 8) & 0xFF00) | ((word << 8) & 0xFF0000) | (word << 24)
+}
+export positional fn read_inks(rom: [u8]) -> Inks {
+  return Inks(
+    black = ink_at(rom, inks_at),
+    pale = ink_at(rom, inks_at + 4),
+    white = ink_at(rom, inks_at + 8),
+    gold = ink_at(rom, inks_at + 12),
+    dark_gold = ink_at(rom, inks_at + 16),
+    light_blue = ink_at(rom, inks_at + 20),
+    blue = ink_at(rom, inks_at + 24),
+    green = ink_at(rom, inks_at + 28),
+    red = ink_at(rom, inks_at + 32),
+    amber = ink_at(rom, inks_at + 36),
+    mine = ink_at(rom, inks_at + 40),
+    bright_red = ink_at(rom, inks_at + 44),
+  )
+}
+
+// Whom one can read about.
+export struct Rogue {
+  title: u32 = 0 wide: u32 = 0 high: u32 = 0 x: i32 = 0 y: i32 = 0 title_x: i32 in -32768..32768 = 0 words: u32 = 0
+  first: u32 = 0 lines: u32 = 0
+}
+const rogues_at: u32 = 0x800BDC90
+positional fn place_of(n: u32 in 0..6) -> u32 { return wrap(Cartridges.menu_table_at(rogues_at) + n * 36) }
+export positional fn rogue_of(rom: [u8], n: u32 in 0..6) -> Rogue {
+  let at = place_of(n)
+  return Rogue(
+    title = Cartridges.half_at(rom, at),
+    wide = Cartridges.half_at(rom, wrap(at + 8)),
+    high = Cartridges.half_at(rom, wrap(at + 10)),
+    x = Cartridges.signed_half_at(rom, wrap(at + 12)),
+    y = Cartridges.signed_half_at(rom, wrap(at + 14)),
+    title_x = Cartridges.signed_half_at(rom, wrap(at + 16)),
+    words = Cartridges.half_at(rom, wrap(at + 18)),
+    first = Cartridges.half_at(rom, wrap(at + 20)),
+    lines = Cartridges.half_at(rom, wrap(at + 22)),
+  )
+}
+export positional fn picture_of(rom: [u8], n: u32 in 0..6) -> [u8] {
+  return Cartridges.name_at(rom, Cartridges.menu_table_at(Cartridges.word_at(rom, wrap(place_of(n) + 4))), 31)
+}
+/// Which messages are heard of a pilot.
+export positional fn said_of(rom: [u8], n: u32 in 0..6, to: &[u16; 8]) {
+  for i in 0..8u32 { to[i] = if i < 6 then u16(Cartridges.half_at(rom, wrap(place_of(n) + 24 + i * 2))) else 0xFFFF }
+}
+
+// What can be switched on and off.
+export struct Switch { off: u32 on: u32 is_wish: bool bit: u32 in 0..32 leaf: u32 is_second: bool }
+const switches_at: u32 = 0x800BDD68
+const switches_most: u32 = 7
+export positional fn switch_of(rom: [u8], n: u32) -> Switch {
+  let at = wrap(Cartridges.menu_table_at(switches_at) + n * 12)
+  return Switch(
+    off = Cartridges.half_at(rom, at),
+    on = Cartridges.half_at(rom, wrap(at + 2)),
+    is_wish = Cartridges.byte_at(rom, wrap(at + 4)) != 0,
+    bit = Cartridges.half_at(rom, wrap(at + 6)) & 31,
+    leaf = Cartridges.half_at(rom, wrap(at + 8)),
+    is_second = Cartridges.byte_at(rom, wrap(at + 11)) != 0,
+  )
+}
+positional fn is_on(k: Saves.Keeper, s: Switch) -> bool {
+  let word = if s.is_wish then u32(k.player.wishes) else k.player.marks
+  return ((word >> s.bit) & 1) != 0
+}
+
+// Words.
+
+const songs_at: u32 = 0x800BE230
+/// The name of a song in the concert hall, and which one it is.
+export positional fn song_name(rom: [u8], n: u32) -> [u8] {
+  return Cartridges.name_at(
+    rom,
+    Cartridges.menu_table_at(Cartridges.word_at(rom, wrap(Cartridges.menu_table_at(songs_at) + n * 8))),
+    31,
+  )
+}
+export positional fn song_of(rom: [u8], n: u32) -> u32 {
+  return Cartridges.word_at(rom, wrap(Cartridges.menu_table_at(songs_at) + n * 8 + 4))
+}
+/// What an item says.
+export positional fn words_of(l: Lobbies.Lobby, m: Menu, rom: [u8], s: Said) -> [u8] {
+  match s.from {
+    nothing { return "" }
+    phrase { return Lobbies.words(l, s.n) }
+    name { return Cartridges.name_at(m.cards[s.n % Saves.pilots_most].name[..], 0, 4) }
+    code { return m.code[0..8] }
+    made { return Lobbies.line_of(m.made) }
+    made_too { return Lobbies.line_of(m.made_too) }
+    less { return "<<<" }
+    more { return ">>>" }
+    song { return song_name(rom, m.song) }
+  }
+}
+export positional fn phrase(n: u32) -> Said { return Said(from = .phrase, n = n) }
+/// Writes an item in its place.
+export positional fn write_item(l: &Lobbies.Lobby, m: &Menu, rom: [u8], n: u32 in 0..items_most) {
+  let i = m.page.items[n].said
+  let x = m.page.items[n].x - 256
+  let y = m.page.items[n].y + m.page.base + (i32(n) * 36 - i32(m.page.count) * 18)
+  Sheets.write(&l.board, large, words_of(l, m, rom, i), n, x, y)
+  let _ = Sheets.centre(&l.board, large, n, m.page.items[n].scale)
+}
+positional fn note_place(l: Lobbies.Lobby, m: &Menu, n: u32 in 0..items_most) {
+  let pane = Sheets.pane_of(l.board, large, n)
+  if pane < panes_most {
+    m.page.items[n].at_x = l.board.panes[pane].x
+    m.page.items[n].at_y = l.board.panes[pane].y
+  }
+}
+/// Writes the items of [which], one bit for each. With [hides] they are not seen yet.
+export positional fn write_items(l: &Lobbies.Lobby, m: &Menu, rom: [u8], which: u32, hides: bool) {
+  for n in 0..items_most {
+    if n >= m.page.count or ((which >> n) & 1) == 0 { continue }
+    write_item(&l, &m, rom, n)
+    if hides { Sheets.fade(&l.board, large, n, 0) }
+    note_place(l, &m, n)
+  }
+}
+
+/// Writes how many medals of each kind a pilot has.
+positional fn write_medals(l: &Lobbies.Lobby, m: Menu, pilot: u32 in 0..Saves.pilots_most, has_any: bool) {
+  let counts = stack([u32; 4])
+  if has_any {
+    let medals = stack([u8; Saves.levels_most])
+    Saves.medals_of(l.keeper.book.pilots[pilot], &medals)
+    for i in 0..Saves.levels_most { wrap(counts[medals[i] & 3] += 1) }
+  }
+  let t = stack(Lobbies.Line())
+  Lobbies.add_text(&t, "~")
+  Lobbies.add_number(&t, counts[3])
+  Lobbies.add_text(&t, "\n\n~~~~~~~~~")
+  Lobbies.add_number(&t, counts[2])
+  Lobbies.add_text(&t, "\n\n~~~~~~~~")
+  Lobbies.add_number(&t, counts[1])
+  Sheets.write(&l.board, small, "\u{4}\n\n\n\u{3}\n\n\n\u{2}", 1, -0x74, -0x7F)
+  Sheets.write(&l.board, small, Lobbies.line_of(t), 2, -0x7C, -0x7F)
+  Sheets.write(&l.board, small, Lobbies.line_of(t), 3, -0x7B, -0x7D)
+  let first = Sheets.pane_of(l.board, small, 1)
+  let second = Sheets.pane_of(l.board, small, 2)
+  let third = Sheets.pane_of(l.board, small, 3)
+  Sheets.reorder(&l.board, usual, first, 0xF)
+  Sheets.reorder(&l.board, usual, second, 0xA)
+  Sheets.reorder(&l.board, usual, third, 0xC)
+  Sheets.tint(&l.board, small, 1, m.inks.pale)
+  Sheets.tint(&l.board, small, 2, m.inks.pale)
+  Sheets.tint(&l.board, small, 3, m.inks.black)
+  let _ = Sheets.centre(&l.board, small, 1, one)
+  let _ = Sheets.centre(&l.board, small, 2, n1_2)
+  let _ = Sheets.centre(&l.board, small, 3, n1_2)
+  fade_medals(&l, zero)
+}
+export positional fn show_medals(l: &Lobbies.Lobby, m: Menu, pilot: u32 in 0..Saves.pilots_most, has_any: bool) {
+  write_medals(&l, m, pilot, has_any)
+}
+export positional fn fade_medals(l: &Lobbies.Lobby, to: Singles.Single) {
+  let clear = Sheets.byte_of(to.times(n254))
+  for i in 1..4u32 { Sheets.fade(&l.board, small, i, clear) }
+}
+/// Puts the pilot who stands in front on the page, and the two others, and gives who he is.
+export positional fn take_cards(l: &Lobbies.Lobby, m: &Menu) -> u32 in 0..Saves.pilots_most {
+  let n = (3 - m.turn) % 3
+  m.page.items[0].said = Said(from = .name, n = n)
+  m.page.items[1].said = phrase(m.cards[n].rank + 0xA6)
+  m.page.items[2].said = Said(from = .name, n = (n + 1) % 3)
+  m.page.items[3].said = Said(from = .name, n = (n + 2) % 3)
+  write_medals(&l, m, n, m.cards[n].is_there)
+  return n
+}
+/// Writes the name of the way in which the pad is held.
+export positional fn make_pad_title(l: Lobbies.Lobby, m: &Menu) {
+  m.made.long = 0
+  let whose = u32(l.keeper.player.control) + 0x93
+  let is_other = l.keeper.player.language == 2
+  Lobbies.add_text(&m.made, Lobbies.words(l, if is_other then 0xC7 else whose))
+  Lobbies.add_text(&m.made, " ")
+  Lobbies.add_text(&m.made, Lobbies.words(l, if is_other then whose else 0xC7))
+}
+
+positional fn add(m: &Menu, said: Said, does: Does, param: u32) {
+  let n = m.page.count
+  if n >= items_most { return }
+  m.page.items[n].said = said
+  m.page.items[n].does = does
+  if param != keeps { m.page.items[n].param = param }
+  m.page.count = n + 1
+}
+// An item without words. What it does stays what it was on the page before.
+positional fn add_gap(m: &Menu) {
+  let n = m.page.count
+  if n >= items_most { return }
+  m.page.items[n].said = Said()
+  m.page.count = n + 1
+}
+positional fn add_open(m: &Menu, n: u32, leaf: Leaf) { add(&m, phrase(n), .opens, u32(u8(leaf))) }
+positional fn add_plain(m: &Menu, n: u32, does: Does) { add(&m, phrase(n), does, keeps) }
+const keeps: u32 = 0xFFFFFFFF
+positional fn place(m: &Menu, n: u32 in 0..items_most, x: i32 in -1024..1024, y: i32 in -1024..1024) {
+  m.page.items[n].x = x
+  m.page.items[n].y = y
+}
+positional fn add_switches(l: Lobbies.Lobby, m: &Menu, rom: [u8], leaf: u32) {
+  for i in 0..switches_most {
+    let s = switch_of(rom, i)
+    if s.leaf != leaf or s.is_second { continue }
+    if s.bit == 0 and s.is_wish and not l.keeper.player.has_more_room { continue }
+    add(&m, phrase(if is_on(l.keeper, s) then s.on else s.off), .turns, i)
+  }
+}
+/// Writes again what can be switched on and off.
+export positional fn update_switches(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  for n in 0..items_most {
+    if m.page.items[n].does != .turns { continue }
+    let s = switch_of(rom, m.page.items[n].param)
+    let on = is_on(l.keeper, s) or (s.is_wish and s.bit == 4 and m.is_mute)
+    m.page.items[n].said = phrase(if on then s.on else s.off)
+    Sheets.write(
+      &l.board,
+      large,
+      words_of(l, m, rom, m.page.items[n].said),
+      n,
+      -256,
+      m.page.base + (i32(n) * 36 - i32(m.page.count) * 18),
+    )
+  }
+}
+const languages_at: u32 = 0x800BDDBC
+
+/// Turns to a page. [must_choose] leaves no way back from the languages.
+export positional fn open(l: &Lobbies.Lobby, m: &Menu, rom: [u8], leaf: Leaf, must_choose: bool) {
+  let p = &m.page
+  p.back = leaf
+  p.leaf = leaf
+  p.base = 0x28
+  p.fade = zero
+  p.news = Said()
+  for i in 0..items_most {
+    p.items[i].x = 0
+    p.items[i].y = 0
+    p.items[i].scale = one
+  }
+  p.x = 0
+  p.y = 0
+  p.chosen = 0
+  p.count = 0
+  match leaf {
+    title {
+      p.title = Said()
+      p.base = 0xA5
+      add_open(&m, 0xB6, .pilots)
+      add_open(&m, 0xB7, .options)
+      m.page.items[0].x = -0x9C
+      m.page.items[1].x = -0x8F
+    }
+    pilots {
+      p.title = phrase(0xBC)
+      p.base = -0x23
+      add(&m, Said(), .takes_pilot, keeps)
+      for _ in 0..3 { add(&m, Said(), .nothing, keeps) }
+      add_plain(&m, 0xBD, .forgets_pilot)
+      let _ = take_cards(&l, &m)
+      place(&m, 0, 0, 0x8C)
+      place(&m, 1, 0, 0x87)
+      place(&m, 2, -0x46, 0xBB)
+      place(&m, 3, 0x46, 0x97)
+      place(&m, 4, 0, 0x9F)
+      m.page.items[0].scale = n0_9
+      for i in 1..4 { m.page.items[i].scale = n0_6 }
+    }
+    options {
+      p.back = .title
+      p.title = phrase(0xB7)
+      let has_rooms = (l.keeper.player.codes & 0x180000) != 0
+      add_open(&m, 0xC0, .rogues)
+      add_open(&m, 0xC1, .best)
+      if has_rooms { add_plain(&m, 0xF1, .shows_rooms) }
+      add_open(&m, 0xC3, .codes)
+      if not has_rooms { add_gap(&m) }
+      add_open(&m, 0xC4, .game)
+      add_open(&m, 0xC5, .sound)
+      add_open(&m, 0xC6, .pad)
+      add_plain(&m, 0xB8, .goes_back)
+      m.page.base = if has_rooms then 0x14 else 0x1E
+      m.page.y = 0xA
+      for i in 4..8 { m.page.items[i].y = if has_rooms then 0x14 else -0xA }
+    }
+    game {
+      p.back = .options
+      p.title = phrase(0xC4)
+      add_switches(l, &m, rom, 3)
+      m.made.long = 0
+      Lobbies.add_text(&m.made, Lobbies.words(l, 0xC8))
+      Lobbies.add_text(&m.made, ": ")
+      Lobbies.add_text(
+        &m.made,
+        Lobbies.words(
+          l,
+          Cartridges.half_at(rom, wrap(Cartridges.menu_table_at(languages_at) + u32(l.keeper.player.language) * 2)),
+        ),
+      )
+      add_gap(&m)
+      add_plain(&m, 0xC9, .forgets_game)
+      add_plain(&m, 0xB8, .goes_back)
+    }
+    best {
+      p.back = .options
+      p.title = phrase(0xC1)
+      add_plain(&m, 0xB8, .goes_back)
+      m.page.base = -0x5A
+      m.page.items[0].y = 0xFA
+    }
+    rogues {
+      let r = rogue_of(rom, m.rogue)
+      p.back = .options
+      p.title = phrase(r.title)
+      p.base = -0x28
+      if m.rogue > 0 { add(&m, Said(from = .less), .last_rogue, keeps) } else { add(&m, Said(), .nothing, keeps) }
+      add_plain(&m, 0xB8, .leaves_rogue)
+      let last: u32 = if Saves.has_seen(l.keeper, 0x26) then 5 else 4
+      if m.rogue < last { add(&m, Said(from = .more), .next_rogue, keeps) } else { add(&m, Said(), .nothing, keeps) }
+      place(&m, 0, -0x80, 0x10B)
+      place(&m, 1, 0, 0xE7)
+      place(&m, 2, 0x80, 0xC3)
+      m.page.x = wrap(i16(r.title_x + 0x80))
+      m.page.y = -0xA
+      let last_item = m.last_item
+      m.page.chosen = if last_item >= 0 and length(words_of(l, m, rom, m.page.items[last_item].said)) != 0
+          then u32(last_item)
+          else 1
+    }
+    pad {
+      p.back = .options
+      make_pad_title(l, &m)
+      m.page.title = Said(from = .made)
+      m.page.base = -0x5A
+      add_plain(&m, 0xB8, .goes_back)
+      m.page.items[0].y = 0x109
+    }
+    sound {
+      p.back = .options
+      p.title = phrase(0xC5)
+      add_plain(&m, 0xCA, .music)
+      add_plain(&m, 0xCB, .effects)
+      add_plain(&m, 0xCC, .speech)
+      add_switches(l, &m, rom, 6)
+      add_gap(&m)
+      add_plain(&m, 0xC9, .forgets_sound)
+      add_plain(&m, 0xB8, .goes_back)
+    }
+    codes {
+      p.back = .options
+      p.title = phrase(0xC3)
+      p.base = -0x19
+      for i in 0..8 { m.code[i] = '-' }
+      add(&m, Said(from = .code), .writes_code, keeps)
+      add_gap(&m)
+      add_plain(&m, 0xCF, .tries_code)
+      add_plain(&m, 0xB8, .leaves_code)
+      m.page.items[2].y = 0x8E
+      place(&m, 3, -4, 0xA5)
+      m.page.items[0].scale = n1_4
+    }
+    language {
+      p.back = .game
+      p.title = phrase(0xC8)
+      for i in 0..3u32 { add(&m, phrase(0x8E + i), .speaks, i) }
+      if not must_choose { add_plain(&m, 0xB8, .goes_back) }
+    }
+    showroom {
+      p.title = phrase(0xF1)
+      add_open(&m, 0xF2, .concerts)
+      add_open(&m, 0xF3, .films)
+      add_plain(&m, 0xB8, .goes_back)
+      for i in 0..3 { m.page.items[i].scale = n0_9 }
+    }
+    concerts {
+      p.title = Said()
+      p.back = .showroom
+      add(&m, Said(from = .less), .last_song, keeps)
+      add(&m, Said(from = .song), .plays_song, keeps)
+      add(&m, Said(from = .more), .next_song, keeps)
+      place(&m, 0, -0xC8, 0x7D)
+      place(&m, 1, 0, 0x59)
+      place(&m, 2, 0xC8, 0x35)
+      m.page.chosen = 2
+      for i in 0..3 { m.page.items[i].scale = n0_9 }
+    }
+    films {
+      p.title = Said()
+      add_open(&m, 0xB8, .showroom)
+    }
+    forget_best {
+      p.back = .best
+      m.made_too.long = 0
+      Lobbies.add_text(&m.made_too, Lobbies.words(l, 0xBE))
+      Lobbies.add_text(&m.made_too, " ")
+      Lobbies.add_text(&m.made_too, Lobbies.words(l, 0xC1))
+      m.page.title = Said(from = .made_too)
+      m.page.base = 0x55
+      add_plain(&m, 0xD2, .forgets_best)
+      add_open(&m, 0xD3, .best)
+      place(&m, 0, -0x66, 0)
+      place(&m, 1, 0x66, -0x24)
+      m.page.chosen = 1
+    }
+  }
+  write_page(&l, &m, rom)
+}
+positional fn write_page(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  let count = m.page.count
+  m.page.seen = 0
+  for i in 0..items_most {
+    if i < count and length(words_of(l, m, rom, m.page.items[i].said)) != 0 { m.page.seen = m.page.seen | (1 << i) }
+  }
+  while ((m.page.seen >> m.page.chosen) & 1) == 0
+      or m.page.items[m.page.chosen].does == .nothing bound items_most else { } {
+    m.page.chosen = min(m.page.chosen + 1, items_most - 1)
+  }
+  for i in 0..items_most {
+    if i < count and ((m.page.seen >> i) & 1) != 0 and m.page.items[i].does == .goes_back {
+      m.page.items[i].y = clamp(m.page.items[i].y + 0x12, -32768, 32767)
+    }
+  }
+  write_items(&l, &m, rom, (1 << count) - 1, true)
+  let high = m.page.base - 0x48 - i32(count) * 0x12 + m.page.y
+  let left = m.page.x - 0x100
+  Sheets.write(&l.board, large, words_of(l, m, rom, m.page.title), title_layer, left, high)
+  Sheets.tint(&l.board, large, title_layer, m.inks.gold)
+  let pane = Sheets.pane_of(l.board, large, title_layer)
+  if pane < panes_most {
+    m.page.title_x = l.board.panes[pane].x
+    m.page.title_y = l.board.panes[pane].y
+  }
+  m.page.shade = zero
+  let x = Singles.whole(m.page.items[0].x).plus(less256).cut()
+  let y = Singles.whole(m.page.base - i32(count) * 0x12).plus(m.page.shade).plus(Singles.whole(m.page.items[0].y)).cut()
+  Sheets.write(&l.board, large, words_of(l, m, rom, m.page.items[0].said), shade_layer, x, y)
+  Sheets.fade(&l.board, large, shade_layer, 0)
+  Sheets.write(&l.board, large, words_of(l, m, rom, m.page.title), title_shade, left, high)
+  Sheets.fade(&l.board, large, title_shade, 0)
+}
+
+// A color between 0 and 255 in each of its parts.
+positional fn pulse_part(
+  ink: u32,
+  shift: u32 in 0..32,
+  by: Singles.Single,
+  wide: Singles.Single,
+  less: Singles.Single,
+) -> u32 {
+  let it = i32(wrap(i16(Singles.whole(i32((ink >> shift) & 255)).plus(by.times(wide)).minus(less).cut())))
+  return u32(clamp(it, 0, 255)) << shift
+}
+positional fn clear_of(l: Lobbies.Lobby, layer: u32) -> Singles.Single {
+  return Singles.whole(i32(Sheets.clear_of(l.board, Sheets.pane_of(l.board, large, layer)))).over(n255)
+}
+/// How clear the shadow under the chosen item is.
+export positional fn fade_shade(l: &Lobbies.Lobby, m: Menu, part: Singles.Single) {
+  let of = clear_of(l, m.page.chosen)
+  Sheets.fade(&l.board, large, shade_layer, Sheets.byte_of(part.times(n85).times(of)))
+}
+// Lays a shadow under a text.
+positional fn shadow(l: &Lobbies.Lobby, layer: u32, of: u32, by: Singles.Single, ink: u32) {
+  let to = Sheets.pane_of(l.board, large, layer)
+  let from = Sheets.pane_of(l.board, large, of)
+  if to >= panes_most or from >= panes_most { return }
+  l.board.panes[to] = l.board.panes[from]
+  l.board.panes[to].x = l.board.panes[from].x.plus(by)
+  l.board.panes[to].y = l.board.panes[from].y.plus(by)
+  l.board.panes[to].ink = ink
+}
+/// Moves the page on. [part] of it is there. With [comes] how clear the items are changes, and with [slides] they come
+/// from both sides. [behind] is the picture behind them, which is darker while one reads.
+export positional fn update(l: &Lobbies.Lobby, m: &Menu, part: Singles.Single, comes: bool, slides: bool, behind: u32) {
+  m.page.phase = m.page.phase.plus(n2.times(l.time))
+  let wave = part.times(Waves.sine(m.page.phase.times(pi).plus(pi)))
+  let gold = m.inks.gold
+  let pulse = pulse_part(gold, 0, wave, n20, n20)
+      | pulse_part(gold, 8, wave, n55, n55)
+      | pulse_part(gold, 16, wave, n10, zero)
+  var flips = false
+  var slide = n250
+  let clear = Sheets.byte_of(Lobbies.ease(part).times(n254))
+  let away = Lobbies.ease(one.minus(part))
+  if slides {
+    let pane = Sheets.pane_of(l.board, large, title_layer)
+    if pane < panes_most { l.board.panes[pane].x = m.page.title_x.plus(away.times(slide)) }
+    flips = true
+    slide = slide.plus(n50)
+    if m.page.leaf == .rogues and behind < panes_most {
+      let dark = Sheets.byte_of(one.minus(Lobbies.ease(if m.is_turning then one else part).over(n1_75)).times(n255))
+      l.board.panes[behind].look = l.board.panes[behind].look | .tinted
+      l.board.panes[behind].ink = dark | (dark << 8) | (dark << 16) | 0xFF000000
+    }
+  }
+  for i in 0..items_most {
+    if i >= m.page.count or ((m.page.seen >> i) & 1) == 0 { continue }
+    var ink = if i == m.page.chosen then pulse else m.inks.dark_gold
+    if m.page.items[i].does == .nothing { ink = gold }
+    if m.page.leaf == .pilots and m.page.chosen == 0 and i == 1 { ink = pulse }
+    Sheets.tint(&l.board, large, i, ink)
+    if not comes { continue }
+    Sheets.fade(&l.board, large, i, clear)
+    if not slides { continue }
+    let pane = Sheets.pane_of(l.board, large, i)
+    if pane < panes_most {
+      l.board.panes[pane].x = m.page.items[i].at_x.plus((if flips then away.negated() else away).times(slide))
+    }
+    flips = not flips
+    slide = slide.plus(n50)
+  }
+  if m.page.shade.less(n5) or part.less(one) {
+    m.page.shade = m.page.shade.plus(l.time.times(n14))
+    if m.page.shade.at_least(n5) { m.page.shade = n5 }
+    shadow(&l, title_shade, title_layer, part.times(n5), m.inks.black)
+    shadow(&l, shade_layer, m.page.chosen, m.page.shade, m.inks.black)
+  }
+  fade_shade(&l, m, part)
+  Sheets.fade(&l.board, large, title_shade, Sheets.byte_of(part.times(n85)))
+  Sheets.fade(&l.board, large, title_layer, clear)
+}
+/// Has another title come.
+export positional fn announce(m: &Menu, news: Said) { if m.page.fade.same(zero) { m.page.news = news } }
+export positional fn update_news(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  let pane = Sheets.pane_of(l.board, large, title_layer)
+  if pane >= panes_most { return }
+  let y = l.board.panes[pane].y
+  if m.page.news.from != .nothing and m.page.fade.same(zero) {
+    Sheets.write(&l.board, large, words_of(l, m, rom, m.page.news), news_layer, -0x100, y.cut())
+    Sheets.write(&l.board, large, words_of(l, m, rom, m.page.news), news_shade, -0xFB, y.plus(n5).cut())
+    let _ = Sheets.centre(&l.board, large, news_layer, one)
+    Sheets.tint(&l.board, large, news_layer, m.inks.gold)
+    m.page.fade = one
+  }
+  if not m.page.fade.above(zero) { return }
+  m.page.fade = m.page.fade.minus(l.time)
+  if m.page.fade.less(zero) { m.page.fade = zero }
+  let fade = m.page.fade
+  Sheets.fade(&l.board, large, title_layer, Sheets.byte_of(fade.times(n254)))
+  Sheets.fade(&l.board, large, title_shade, Sheets.byte_of(fade.times(n85)))
+  Sheets.fade(&l.board, large, news_layer, Sheets.byte_of(one.minus(fade).times(n254)))
+  Sheets.fade(&l.board, large, news_shade, Sheets.byte_of(one.minus(fade).times(n85)))
+  if not fade.same(zero) { return }
+  let last = l.board.panes[pane].y
+  Sheets.write(&l.board, large, words_of(l, m, rom, m.page.news), title_layer, -0x100, last.cut())
+  Sheets.write(&l.board, large, words_of(l, m, rom, m.page.news), title_shade, -0xFB, last.plus(n5).cut())
+  Sheets.fade(&l.board, large, title_layer, 0xFE)
+  Sheets.fade(&l.board, large, title_shade, 0x55)
+  Sheets.fade(&l.board, large, news_layer, 0)
+  Sheets.fade(&l.board, large, news_shade, 0)
+  m.page.news = Said()
+}
+
+positional fn rewrite(l: &Lobbies.Lobby, m: &Menu, rom: [u8], which: u32) { write_items(&l, &m, rom, which, false) }
+/// Asks on the page of the pilots whether one is sure. [first] is what the name does now, and [yes] is chosen, or no.
+export positional fn ask_pilot(l: &Lobbies.Lobby, m: &Menu, rom: [u8], first: Does, yes: bool) {
+  m.page.items[2].said = phrase(0xD0)
+  m.page.items[3].said = phrase(0xD2)
+  m.page.items[4].said = phrase(0xD3)
+  m.page.items[3].does = .keeps_name
+  m.page.items[4].does = .drops_name
+  place(&m, 2, 0, 0x98)
+  place(&m, 3, -0x34, 0xA2)
+  place(&m, 4, 0x34, 0x7E)
+  m.page.items[0].does = first
+  m.page.items[2].does = .nothing
+  m.page.items[2].scale = one
+  m.page.items[3].scale = n0_8
+  m.page.items[4].scale = n0_8
+  m.page.chosen = if yes then 3 else 4
+  m.page.seen = m.page.seen | 0x1C
+  rewrite(&l, &m, rom, 0x1C)
+  m.page.shade = zero
+}
+/// Asks a second time.
+export positional fn ask_again(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  m.page.items[2].said = phrase(0xD1)
+  m.page.items[2].scale = n1_2
+  rewrite(&l, &m, rom, 4)
+}
+/// Goes back to the pilots.
+export positional fn show_pilots(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  m.page.items[4].said = phrase(0xBD)
+  let _ = take_cards(&l, &m)
+  m.page.items[0].does = .takes_pilot
+  m.page.items[4].does = .forgets_pilot
+  place(&m, 2, -0x46, 0xBB)
+  place(&m, 3, 0x46, 0x97)
+  place(&m, 4, 0, 0x9F)
+  m.page.items[2].does = .nothing
+  m.page.items[3].does = .nothing
+  m.page.chosen = 0
+  m.page.items[2].scale = n0_6
+  m.page.items[3].scale = n0_6
+  m.page.items[4].scale = one
+  rewrite(&l, &m, rom, 0x1F)
+  m.page.shade = zero
+}
+/// Asks on another page whether one is sure, and keeps what it was.
+export positional fn ask_settings(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  copy_page(m.page, &m.saved)
+  m.page.items[0].said = phrase(0xD0)
+  m.page.items[1].said = phrase(0xD2)
+  m.page.items[2].said = phrase(0xD3)
+  m.page.items[0].does = .nothing
+  m.page.items[1].does = .is_sure
+  m.page.items[2].does = .is_not_sure
+  place(&m, 0, 0, 0x25)
+  place(&m, 1, -0x34, 0x2F)
+  place(&m, 2, 0x34, 0xB)
+  m.page.chosen = 2
+  m.page.seen = 7
+  m.page.items[0].scale = n1_1
+  m.page.items[1].scale = n0_9
+  m.page.items[2].scale = n0_9
+  write_items(&l, &m, rom, 7, true)
+  m.page.shade = zero
+}
+export positional fn show_settings(l: &Lobbies.Lobby, m: &Menu, rom: [u8]) {
+  copy_page(m.saved, &m.page)
+  write_items(&l, &m, rom, m.page.seen, false)
+  update_switches(&l, &m, rom)
+}
+positional fn copy_page(from: Page, to: &Page) { to = from }
+
+/// Goes from one item to the next, or back.
+export positional fn step(m: &Menu, rom: [u8], is_back: bool) {
+  let count = m.page.count
+  for _ in 0..16 {
+    if is_back {
+      m.page.chosen = if m.page.chosen > 0 then m.page.chosen - 1
+          else (if count > 0 then min(count - 1, items_most - 1) else 0)
+    } else {
+      m.page.chosen = if m.page.chosen + 1 >= count then 0 else min(m.page.chosen + 1, items_most - 1)
+    }
+    let n = m.page.chosen
+    let does = m.page.items[n].does
+    if m.is_mute and does == .turns {
+      let s = switch_of(rom, m.page.items[n].param)
+      if s.is_wish and s.bit == 4 { continue }
+    }
+    if ((m.page.seen >> n) & 1) != 0 and does != .nothing and does != .asks { return }
+  }
+}
+/// One of a row of numbers of the cartridge.
+export positional fn sample_of(rom: [u8], address: u32, n: u32) -> u16 {
+  return u16(Cartridges.half_at(rom, wrap(Cartridges.menu_table_at(address) + n * 2)))
+}

@@ -104,8 +104,16 @@ positional fn let_go(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
   p.h.tows = false
   Pilots.watch(s, &p, pad)
   CraftCameras.leave_prey(&p.cams, p.watched, s.ground)
+  p.cams.hides_view = false
   Pilots.settle(&s, &p)
   Pilots.see(&s, p)
+}
+
+/// Lets a tick pass for the cable alone, while somebody falls over it.
+export positional fn hang(s: &Stages.Stage, p: &Pilots.Pilot) {
+  let slot = Stages.slot_of(s, p.id) else { return }
+  let hook = if let m = Stages.mount_of(s, slot, "scnd", 0) then Stages.mounted(s, slot, m).at else p.f.on.at
+  Cables.update(&p.tow.cable, hook, p.tow.legs, s.ground, s.time)
 }
 
 /// Lets a tick pass for the cable, and says in [Cables.Tow.word] what whoever is on it has to be told.
@@ -154,6 +162,7 @@ export positional fn update(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad)
   }
   if not t.time.above(n0_5) { return }
   t.word = .falls
+  p.cams.hides_view = false
   Cables.tie(&t.cable)
   t.is_on = false
   p.h.tows = false

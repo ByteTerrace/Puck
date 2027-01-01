@@ -368,16 +368,16 @@ positional fn draw_mesh(
   let first = p.drawn_count
   if has_solid {
     p.blend_key = 0
-    var last = nothing
+    var last = greatest(u32)
     var look: u16 = 0
     for b in 0..rows {
       if p.texture_stamps[b] != stamp { continue }
       var i = p.texture_heads[b]
       // The material of the first face is for all of them, and stays if the ones before had it too, texture or not.
       let material = s.faces[m.faces + i].material else 0
-      if material != last {
+      if u32(material) != last {
         look = look_for(&p, t, a, if b < 2 then Textures.nothing else texture_of(s, material), m.rules, .surface, false)
-        last = material
+        last = u32(material)
       }
       for _ in 0..faces_most {
         if i == nothing { break }
@@ -389,7 +389,7 @@ positional fn draw_mesh(
   let middle = p.drawn_count
   if has_clear {
     p.blend_key = 0
-    var last = nothing
+    var last = greatest(u32)
     var look: u16 = 0
     var is_smooth = false
     for back_b in 0..1024u32 {
@@ -401,13 +401,13 @@ positional fn draw_mesh(
         let k = m.faces + i
         if k < faces_most {
           let material = s.faces[k].material
-          if material != last {
+          if u32(material) != last {
             let has_one = s.faces[k].side & .textured != .none
             let texture = if has_one then texture_of(s, material) else Textures.nothing
             look = look_for(&p, t, a, texture, m.rules, .surface, true)
             // Whether colours go from corner to corner changes with the material alone.
             is_smooth = b >= 0x200
-            last = material
+            last = u32(material)
           }
           draw_face(&p, s, a, m, s.faces[k], stamp, look, is_smooth, far)
         }
@@ -635,9 +635,9 @@ positional fn draw_flock(
           if i == nothing { break }
           if f.first + i < sprites_most and is_turned(s.sprites[f.first + i].turn) == (turned != 0) {
             let material = s.sprites[f.first + i].material
-            if material != last {
+            if u32(material) != last {
               look = look_for(&p, t, a, texture_of(s, material), rules, kind, true)
-              last = material
+              last = u32(material)
             }
             draw_sprite(&p, v, s.sprites[f.first + i], look, front)
           }

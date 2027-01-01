@@ -1,0 +1,647 @@
+/// Who is in a film between two levels: crafts and other models that hang on groups, and go where the script has them.
+/// The original has this in `cutscenes.c`.
+module Casts
+import Actors
+import Cartridges
+import CraftFlights
+import Crafts
+import Devastators
+import FilmScripts
+import Frames
+import Gaits
+import Hulls
+import Lenses
+import Looks
+import ModelFiles
+import Pilots
+import Poses
+import Rosters
+import Shadows
+import Singles
+import Stages
+
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const zero = Singles.zero
+const one = Singles.one
+const quarter: Singles.Single = Singles.of("0.25")
+const two_ninths: Singles.Single = Singles.of("0.22222222")
+const half_turn: Singles.Single = Singles.of("180")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n5: Singles.Single = Singles.of("5")
+const n6: Singles.Single = Singles.of("6")
+const n7: Singles.Single = Singles.of("7")
+const fifth: Singles.Single = Singles.of("0.2")
+const less0_1: Singles.Single = Singles.of("-0.1")
+const less0_4: Singles.Single = Singles.of("-0.4")
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+// ---- The crafts that there are
+
+/// What can be in a film, as the cartridge counts it.
+export enum Craft: u8 {
+  awing = 0 vwing = 1 xwing = 2 ywing = 3 speeder = 4 falcon = 5 naboo = 6 tie = 7 bomber = 8 interceptor = 9
+  defender = 10 giant = 11
+  scout = 12 light_walker = 13 devastator = 14 shuttle = 15 heavy_shuttle = 16 raptor = 17 engine = 18 car = 19
+  wagon = 20
+  our_engine = 21 our_car = 22 our_wagon = 23 transport = 24 small_speeder = 25 cloud_car = 26 medal = 27 t16 = 28
+  factor = 29 turret = 30
+  nothing = 31
+}
+const crafts_at: u32 = 0x800A090C
+const craft_size: u32 = 0x5C
+const shades_at: u32 = 0x800A148C
+const shade_size: u32 = 20
+
+export flags Marks: u8 {
+  none = 0
+  flames = 0x1
+  sounds = 0x2
+  shade = 0x4
+  plain = 0x10                              // One of a kind, without lamps.
+  clear_air = 0x20
+  always = 0x40
+}
+
+/// What each craft sounds like.
+struct Voice without == {
+  reach: Singles.Single bow: Singles.Single effect: u16 group: u16 loudest: u8 softest: u8 now: u8
+}
+positional fn voice_of(c: Craft) -> Voice? {
+  return match c {
+    awing {
+      Voice(
+        reach = Singles.of("10"),
+        bow = Singles.of("0.3"),
+        effect = 0x0E,
+        group = 0,
+        loudest = 0x78,
+        softest = 0,
+        now = 0x5A,
+      )
+    }
+    speeder {
+      Voice(reach = Singles.of("10"), bow = zero, effect = 0x12, group = 0, loudest = 0x78, softest = 0, now = 0x5A)
+    }
+    vwing {
+      Voice(
+        reach = Singles.of("10"),
+        bow = Singles.of("0.3"),
+        effect = 0x11,
+        group = 0,
+        loudest = 0x78,
+        softest = 0,
+        now = 0x64,
+      )
+    }
+    xwing {
+      Voice(
+        reach = Singles.of("10"),
+        bow = Singles.of("0.5"),
+        effect = 0x0D,
+        group = 0,
+        loudest = 0x78,
+        softest = 0,
+        now = 0x64,
+      )
+    }
+    ywing {
+      Voice(
+        reach = Singles.of("10"),
+        bow = Singles.of("0.3"),
+        effect = 0x10,
+        group = 0,
+        loudest = 0x78,
+        softest = 0,
+        now = 0x64,
+      )
+    }
+    falcon {
+      Voice(
+        reach = Singles.of("12"),
+        bow = Singles.of("0.6"),
+        effect = 0x2D,
+        group = 0,
+        loudest = 0x78,
+        softest = 0,
+        now = 0x78,
+      )
+    }
+    naboo {
+      Voice(
+        reach = Singles.of("10"),
+        bow = Singles.of("0.7"),
+        effect = 0x6E,
+        group = 0,
+        loudest = 0x5A,
+        softest = 0,
+        now = 0x6E,
+      )
+    }
+    tie, bomber, interceptor, defender {
+      Voice(
+        reach = Singles.of("21"),
+        bow = Singles.of("0.6"),
+        effect = 6,
+        group = 1,
+        loudest = 0x7F,
+        softest = 0x28,
+        now = 0x7F,
+      )
+    }
+    shuttle, heavy_shuttle, raptor {
+      Voice(
+        reach = Singles.of("10"),
+        bow = Singles.of("0.4"),
+        effect = 0x38,
+        group = 1,
+        loudest = 0x5A,
+        softest = 0x28,
+        now = 0x78,
+      )
+    }
+    devastator {
+      Voice(
+        reach = Singles.of("34"),
+        bow = Singles.of("0.8"),
+        effect = 0x37,
+        group = 1,
+        loudest = 0x7F,
+        softest = 0x50,
+        now = 0x7F,
+      )
+    }
+    else { none }
+  }
+}
+
+// ---- Who is there
+
+export const members_most = FilmScripts.things_most
+const films_most: u32 = 3
+
+export struct Member without == {
+  craft: Craft = .awing
+  marks: Marks = .none
+  is_model: bool = false
+  model: u16 = nothing
+  under: u32 in 0..members_most? = none     // The group that it hangs on.
+  is_hidden: bool = false
+  is_seen: bool = false                     // It is drawn in this tick.
+  look: Crafts.Craft                        // Its parts, or the frame of a group as the first of them.
+  scale: Singles.Single
+  size: Singles.Single                      // What the cartridge says of how large the craft is, or 0.
+  pace: Singles.Single                      // How often its film runs in all of this one.
+  world: Frames.Frame
+  at: Frames.Point                          // Where it is, and was when it was last heard.
+  was: Frames.Point
+  shade: Shadows.Shadow
+  shade_aside: Singles.Single
+  shade_ahead: Singles.Single
+  lamps: i32 = 0                            // When its lamps began.
+  flames: [Pilots.Flame; 2]
+  spray: u16 = nothing                      // The list that has the smoke behind it,
+  vortices: [u16; 4]                        // and the actors under a World Devastator.
+  loudness: u8 = 0
+}
+export struct Cast without == {
+  all: [Member; members_most]
+  count: u32 in 0..=members_most = 0
+  has_begun: bool = false                   // The groups have their members from the end of the first tick on.
+  grows: Singles.Single                     // How much larger the medal is than it would be.
+  steps: Gaits.Store
+}
+
+positional fn is_same(a: [u8], b: [u8]) -> bool {
+  for i in 0..32u32 {
+    let x = a[i] else 0
+    if x != (b[i] else 0) { return false }
+    if x == 0 { return true }
+  }
+  return true
+}
+positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+
+/// How the player's craft is called in a script.
+export positional fn path_of(make: CraftFlights.Make) -> [u8] {
+  return match make {
+    xwing { "pl_crafts/xwing" }
+    ywing { "pl_crafts/ywing" }
+    awing { "pl_crafts/awing" }
+    vwing { "pl_crafts/vwing" }
+    speeder { "pl_crafts/snowspeeder" }
+    falcon { "pl_crafts/falcon" }
+    tie { "tie_inter" }
+    t16 { "pl_crafts/t16" }
+    naboo { "pl_crafts/koelsch" }
+  }
+}
+/// Gives something in a script another name.
+export positional fn rename(t: &FilmScripts.Thing, name: [u8]) {
+  let long = min(length(name), 31)
+  for i in 0..32 { t.name[i] = if i < long then name[i] else 0 }
+  t.name_length = u32(long)
+}
+
+// What is left of a name without the number behind it.
+positional fn stem_of(t: FilmScripts.Thing) -> u32 in 0..=31 {
+  var long = t.name_length
+  if long == 0 or is_same(t.name[..], "pl_crafts/t16") or not is_digit(t.name[long - 1]) { return long }
+  while long > 1 and (is_digit(t.name[long - 1]) or t.name[long - 1] == '_') bound 32 else { } { long -= 1 }
+  return long
+}
+
+/// Reads the models of all that are in a script and has them wait. [changes_car] is for the film in which the car
+/// stands in for the V-wing. False if something is missing.
+export positional fn begin(
+  rom: [u8],
+  s: &Stages.Stage,
+  w: &Rosters.Works,
+  script: FilmScripts.Script,
+  q: &Devastators.Fleet,
+  c: &Cast,
+  changes_car: bool,
+) -> bool {
+  c.count = script.thing_count
+  c.has_begun = false
+  c.grows = zero
+  Gaits.read(rom, &w, &c.steps)
+  var is_good = true
+  let finish = stack(ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one)))
+  let has_read = stack([bool; 32])
+  for pass in 0..2u32 {
+    for i in 0..c.count {
+      let m = &c.all[i]
+      if pass == 0 {
+        begin_member(&m)
+        m.under = script.things[i].under
+        m.is_model = script.things[i].is_model
+      }
+      if not script.things[i].is_model { continue }
+      let stem = stem_of(script.things[i])
+      let path = stack([u8; 32])
+      for k in 0..stem { path[k] = script.things[i].name[k] }
+      var first: u32 = 0
+      for k in 0..stem { if path[k] == '/' { first = k + 1 } }
+      let is_low = (path[first] else 0) == 'l' and (path[wrap(first + 1)] else 0) == '_'
+      if is_low { first = wrap(first + 2) }
+      let name: [u8] = path[min(first, 31)..]
+      var n: u32 = 0
+      while n < 31 bound 31 else { } {
+        if is_same(
+          Cartridges.name_at(rom, wrap(Cartridges.film_table_at(crafts_at) + n * craft_size + 0x20), 16),
+          name,
+        ) {
+          break
+        }
+        n += 1
+      }
+      let row = wrap(Cartridges.film_table_at(crafts_at) + n * craft_size)
+      let marks = Marks(u8(Cartridges.word_at(rom, wrap(row + 0x58)) & 0x77))
+      if pass == 0 {
+        // Those with an `l_` in front are in the level's own file.
+        if is_low and first == 2 { continue }
+        let own = Cartridges.name_at(rom, row, 32)
+        var from: [u8] = if length(own) != 0 then own else path[0..stem]
+        if changes_car and is_same(from, "pl_crafts/vwing") { from = "pl_crafts/rmobil" }
+        // The cars of a train share one.
+        var has = false
+        for k in 0..n {
+          if has_read[k & 31]
+              and length(own) != 0
+              and is_same(
+                Cartridges.name_at(rom, wrap(Cartridges.film_table_at(crafts_at) + k * craft_size), 32),
+                own,
+              ) {
+            has = true
+          }
+        }
+        if has or has_read[n & 31] { continue }
+        has_read[n & 31] = true
+        let rules: Looks.Rules = if marks & .always != .none then Looks.Rules(0x100008) else .none
+        finish.rules = if marks & .clear_air != .none then rules | .clear_air else rules
+        if not Rosters.read_pair(rom, from, finish, &w, &s.library) { is_good = false }
+        continue
+      }
+      m.craft = Craft(u8(n)) else .nothing
+      m.marks = marks
+      m.size = Cartridges.single_at(rom, wrap(row + 0x54))
+      m.model = Rosters.find(s.library, name)
+      if m.model >= Rosters.models_most {
+        is_good = false
+        continue
+      }
+      Crafts.begin(&m.look, s.library.models[m.model])
+      if marks & .plain == .none { m.lamps = Stages.throw(&s) & 0x7FF }
+      if marks & .flames != .none {
+        m.flames[0] = Pilots.count_flame(w.scene, s.library.models[min(m.model, Rosters.models_most - 1)], "eng_a")
+        m.flames[1] = Pilots.count_flame(w.scene, s.library.models[min(m.model, Rosters.models_most - 1)], "eng_b")
+      }
+      if marks & .shade != .none {
+        let of = wrap(Cartridges.film_table_at(shades_at) + n * shade_size)
+        Shadows.begin(
+          &m.shade,
+          u8(Cartridges.half_at(rom, wrap(of + 2)) & 255),
+          Cartridges.single_at(rom, wrap(of + 4)),
+          Cartridges.single_at(rom, wrap(of + 8)),
+        )
+        m.shade.high = n7
+        m.shade.lean = fifth
+        m.shade_aside = Cartridges.single_at(rom, wrap(of + 12))
+        m.shade_ahead = Cartridges.single_at(rom, wrap(of + 16))
+      }
+      if m.craft == .devastator {
+        for k in 0..4u32 {
+          let mouth = mount_of(c, s, i, mouths[k], 0) else { continue }
+          if let slot = Devastators.begin_film_vortex(&s, &q, k, mounted(c, s, i, mouth)) {
+            m.vortices[k] = s.pool.actors[slot].id
+          }
+        }
+      }
+    }
+  }
+  return is_good
+}
+const mouths: [[u8]; 4] = ["01", "02", "03", "04"]
+positional fn begin_member(m: &Member) {
+  m = Member(
+    look = Crafts.Craft(level = 0, is_seen = false),
+    scale = zero,
+    size = zero,
+    pace = n5,
+    at = nowhere,
+    was = nowhere,
+    world = Frames.Frame(),
+    shade_aside = zero,
+    shade_ahead = zero,
+    shade = Shadows.Shadow(
+      aside = zero,
+      ahead = zero,
+      wide = zero,
+      long = zero,
+      lean = zero,
+      high = zero,
+      most = zero,
+      wait = 0,
+      shown = 0,
+      at = nowhere,
+      clear = 0,
+    ),
+  )
+  Frames.set_place(&m.look.frames[0], nowhere)
+  Frames.set_place(&m.world, nowhere)
+  for k in 0..4 { m.vortices[k] = nothing }
+}
+
+/// A mount of somebody's model by its name.
+export positional fn mount_of(
+  c: Cast,
+  s: Stages.Stage,
+  i: u32 in 0..members_most,
+  name: [u8],
+  which: u32,
+) -> u32 in 0..Crafts.mounts_most? {
+  let n = c.all[i].model
+  if n >= Rosters.models_most { return none }
+  for k in 0..s.library.models[n].set_count {
+    if not is_same(s.library.models[n].sets[k].name[..], name) { continue }
+    let count = s.library.models[n].sets[k].count
+    if which >= count { return none }
+    let at = wrap(s.library.models[n].sets[k].first + which)
+    return if at < Crafts.mounts_most then at else none
+  }
+  return none
+}
+/// Where such a mount is now, with the groups as they stand.
+export positional fn mounted(
+  c: Cast,
+  s: Stages.Stage,
+  i: u32 in 0..members_most,
+  mount: u32 in 0..Crafts.mounts_most,
+) -> Poses.Pose {
+  let n = min(c.all[i].model, Rosters.models_most - 1)
+  let of = s.library.models[n].mounts[mount]
+  let at = stack(Frames.Frame)
+  Crafts.place_of(c.all[i].look, s.library.models[n], min(of.part, u8(Crafts.parts_most - 1)), &at)
+  var over: u32 in 0..members_most? = none
+  if c.has_begun { over = c.all[i].under }
+  for _ in 0..8u32 {
+    let g = over else { break }
+    Frames.product(c.all[g].look.frames[0], at, &at)
+    over = c.all[g].under
+  }
+  return Poses.Pose(
+    at = Frames.moved(at, of.at),
+    ahead = Frames.unit(Frames.turned(at, of.ahead)),
+    up = Frames.unit(Frames.turned(at, of.up)),
+  )
+}
+
+// ---- Each tick
+
+// Where the script has something at [now].
+positional fn stand(
+  c: &Cast,
+  script: FilmScripts.Script,
+  t: FilmScripts.Thing,
+  i: u32 in 0..members_most,
+  now: Singles.Single,
+  straight: bool,
+) {
+  let m = &c.all[i]
+  var at = nowhere
+  var scale = one
+  var pivot = nowhere
+  var axis = nowhere
+  var angle = zero
+  if t.moves {
+    at = FilmScripts.point_at(script, t.place, now, n6, straight, false)
+    scale = FilmScripts.value_at(script, t.scale, now, n6, straight, false)
+    pivot = FilmScripts.point_at(script, t.pivot, now, n3_5, straight, false)
+    axis = FilmScripts.point_at(script, t.axis, now, n3_5, straight, true)
+    angle = FilmScripts.value_at(script, t.angle, now, n3_5, straight, true)
+  } else {
+    at = FilmScripts.still(t.place)
+    scale = Singles.Single(bits = t.scale)
+    pivot = FilmScripts.still(t.pivot)
+    axis = FilmScripts.still(t.axis)
+    angle = Singles.Single(bits = t.angle)
+  }
+  at = at.scaled(quarter)
+  pivot = pivot.scaled(quarter)
+  if not t.is_model {
+    scale = one
+  } else if t.name[0] == 'l' and t.name[1] == '_' {
+    scale = m.size
+  } else {
+    scale = scale.times(two_ninths)
+    if not m.size.same(zero) { scale = scale.times(m.size) }
+  }
+  m.scale = scale
+  let f = &m.look.frames[0]
+  Frames.set_place(&f, Frames.Point(x = pivot.x.negated(), y = pivot.y.negated(), z = pivot.z.negated()))
+  if m.craft == .cloud_car or m.craft == .medal { Frames.turn_by(&f, .y, half_turn) }
+  let q = stack(Frames.Quat)
+  Frames.quat_around(axis, angle, &q)
+  let by = stack(Frames.Frame)
+  Frames.set_quat(&by, q)
+  Frames.product(by, f, &f)
+  Frames.scale_by(&f, scale, scale, scale)
+  if m.craft == .medal { Frames.scale_by(&f, c.grows, c.grows, c.grows) }
+  Crafts.move_by(&f, pivot.sum(at))
+}
+positional fn place(c: &Cast, i: u32 in 0..members_most) {
+  let m = &c.all[i]
+  Frames.set_place(&m.world, nowhere)
+  if not m.is_model {
+    m.at = nowhere
+    return
+  }
+  let chain = stack([u32 in 0..members_most; 8])
+  var long: u32 in 0..=8 = 0
+  var over: u32 in 0..members_most? = none
+  if c.has_begun { over = m.under }
+  while long < 8 bound 8 else { } {
+    let g = over else { break }
+    chain[long] = g
+    long += 1
+    over = c.all[g].under
+  }
+  for k in 0..long {
+    let g = chain[long - 1 - k]
+    Frames.product(m.world, c.all[g].look.frames[0], &m.world)
+  }
+  Frames.product(m.world, m.look.frames[0], &m.world)
+  m.at = Frames.Point(x = m.world.m[9], y = m.world.m[10], z = m.world.m[11])
+}
+
+positional fn film_of(c: Craft) -> Gaits.Film? {
+  return match c { giant { .giant_walks } scout { .scout_walks } light_walker { .light_walks } else { none } }
+}
+
+/// Everybody goes on to [now], from 0 to 1, seen by the camera of [s].
+export positional fn update(
+  s: &Stages.Stage,
+  q: &Devastators.Fleet,
+  script: FilmScripts.Script,
+  c: &Cast,
+  now: Singles.Single,
+  straight: bool,
+) {
+  for i in 0..c.count { stand(&c, script, script.things[i], i, now, straight) }
+  for i in 0..c.count { place(&c, i) }
+  c.has_begun = true
+  for i in 0..c.count {
+    let m = &c.all[i]
+    if not m.is_model or m.marks & .shade == .none or m.is_hidden { continue }
+    let on = stack(Poses.Pose(at = nowhere, ahead = nowhere, up = nowhere))
+    on.set_frame(m.world)
+    on.at.x = on.at.x.plus(m.shade_aside)
+    on.at.z = on.at.z.plus(m.shade_ahead)
+    let _ = Shadows.throw(
+      &m.shade,
+      s.ground,
+      on,
+      true,
+      s.night.sun_from,
+      s.lens,
+      Stages.eye_at(s),
+      s.ticks,
+      &s.asked,
+      &s.dice,
+    )
+  }
+  for i in 0..c.count {
+    let m = &c.all[i]
+    m.is_seen = false
+    if not m.is_model or m.model >= Rosters.models_most { continue }
+    let n = min(m.model, Rosters.models_most - 1)
+    if not Lenses.sees_ball(s.lens, m.at, s.library.models[n].reach.times(m.scale)).is or m.is_hidden { continue }
+    m.is_seen = true
+    if let film = film_of(m.craft) {
+      Gaits.pose(c.steps, &m.look, s.library.models[n], film, Frames.rest_of(now.times(m.pace), one))
+    }
+    if m.marks & .flames != .none {
+      let flicker = m.flames[if s.ticks & 1 != 0 then 0 else 1].count
+      for _ in 0..flicker bound 64 { let _ = Stages.throw(&s) }
+    }
+  }
+  for i in 0..c.count {
+    if c.all[i].craft != .devastator { continue }
+    for k in 0..4u32 {
+      let slot = Stages.slot_of(s, c.all[i].vortices[k]) else { continue }
+      if let mouth = mount_of(c, s, i, mouths[k], 0) { q.parts[slot].mouth = mounted(c, s, i, mouth) }
+    }
+  }
+}
+
+/// The smoke behind each goes along with it.
+export positional fn move_smoke(s: &Stages.Stage, c: &Cast) {
+  for i in 0..c.count {
+    let m = &c.all[i]
+    if m.spray == nothing { continue }
+    if let slot = Stages.slot_of(s, Actors.followed(s.pool, m.spray)) {
+      s.sprays[slot].at = Frames.moved(m.world, Frames.Point(x = zero, y = less0_1, z = less0_4))
+    } else {
+      Actors.free_list(&s.pool, m.spray)
+      m.spray = nothing
+    }
+  }
+}
+/// Ends it.
+export positional fn end_smoke(s: &Stages.Stage, m: &Member) {
+  if m.spray == nothing { return }
+  let id = Actors.followed(s.pool, m.spray)
+  if id != nothing { Stages.destroy(&s, id) }
+  Actors.free_list(&s.pool, m.spray)
+  m.spray = nothing
+}
+
+// ---- What is heard
+
+/// Has everybody heard from now on.
+export positional fn begin_sounds(s: &Stages.Stage, c: &Cast) {
+  for i in 0..c.count {
+    let m = &c.all[i]
+    if m.marks & .sounds == .none { continue }
+    let v = voice_of(m.craft) else { continue }
+    m.loudness = v.now
+    Stages.note(
+      &s,
+      Stages.Sound(
+        place = u16(Stages.film_places + i),
+        effect = v.effect,
+        loudest = v.loudest,
+        softest = v.softest,
+        flags = 15,
+        group = v.group,
+        at = m.at,
+        way = nowhere,
+        reach = v.reach,
+        bow = v.bow,
+      ),
+    )
+  }
+}
+/// Moves the sounds along.
+export positional fn move_sounds(s: &Stages.Stage, c: &Cast) {
+  for i in 0..c.count {
+    let m = &c.all[i]
+    if m.marks & .sounds == .none { continue }
+    var way = m.at.difference(m.was)
+    if s.time.above(zero) { way = way.scaled(one.over(s.time)) }
+    m.was = m.at
+    Stages.note(
+      &s,
+      Stages.Sound(
+        does = .moves,
+        place = u16(Stages.film_places + i),
+        loudest = if m.is_hidden then 0 else m.loudness,
+        at = m.at,
+        way = way,
+        reach = zero,
+        bow = zero,
+      ),
+    )
+  }
+}

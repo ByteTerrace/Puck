@@ -1,0 +1,112 @@
+/// A convoy of transports that the player sees through to Barkhesh.
+module MissionBarkhesh
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2: Singles.Single = Singles.of("2")
+const n3: Singles.Single = Singles.of("3")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const mission_ended: u32 = 0
+const unused_state: u32 = 1
+const init_flag: u32 = 2
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  convoy_loss2 = 0 convoy_loss3 = 1 convoy_starts = 2 tie_wave_alert = 3 turret_zone_cue = 4 canyon_ambush_cue = 5
+  final_approach_cue = 6
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[mission_ended] = 0
+  b.story.facts[unused_state] = 0
+  b.story.facts[init_flag] = 1
+  Scripts.say_after(&b, 0x2F, n2)
+  Scripts.say_after(&b, 0x100, zero)
+  Scripts.when(&b, u8(Cue.convoy_loss2), 0, 0, 0xD, 2)
+  Scripts.when(&b, u8(Cue.convoy_loss3), 0, 0, 0xD, 3)
+  Scripts.when(&b, u8(Cue.convoy_starts), 7, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.tie_wave_alert), 0, 0, 0xA, 1)
+  Scripts.when(&b, u8(Cue.turret_zone_cue), 0, 0, 0x32, 1)
+  Scripts.when(&b, u8(Cue.canyon_ambush_cue), 5, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.final_approach_cue), 0xE, 1, 0, 0)
+  b.story.facts[mission_ended] = 0
+  b.story.facts[unused_state] = 0
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  var win_flag: i32 = 0
+  if b.story.facts[mission_ended] == 0 {
+    if Scripts.counter(b, 0xD) >= 5 {
+      Scripts.fail(&b)
+      Scripts.say_after(&b, 0x50, one)
+      b.story.facts[mission_ended] = 1
+    }
+    win_flag = Scripts.mark_of(b, 6)
+    if win_flag == 1 {
+      b.story.facts[mission_ended] = win_flag
+      Scripts.win(&b)
+      Scripts.reward(&b, 1)
+    }
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let destroyed_a = Scripts.counter(b, 0x28)
+  let convoy_lost = Scripts.counter(b, 0xD)
+  Scripts.set_saved(&b, wrap(0x13 - (destroyed_a + convoy_lost + Scripts.counter(b, 0x29))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    convoy_loss2 { convoy_loss2(&b) }
+    convoy_loss3 { convoy_loss3(&b) }
+    convoy_starts { convoy_starts(&b) }
+    tie_wave_alert { tie_wave_alert(&b) }
+    turret_zone_cue { turret_zone_cue(&b) }
+    canyon_ambush_cue { canyon_ambush_cue(&b) }
+    final_approach_cue { final_approach_cue(&b) }
+  }
+}
+
+positional fn convoy_loss2(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xB, zero)
+}
+
+positional fn convoy_starts(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x4C, zero)
+  Scripts.say_after(&b, 0x29C, n3)
+  Scripts.queue_song(&b, "MUSICRNG_ConvoyStart", 0)
+}
+
+positional fn tie_wave_alert(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x21C, one)
+}
+
+positional fn turret_zone_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x4D, n0_5)
+}
+
+positional fn canyon_ambush_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1F8, n0_3)
+}
+
+positional fn convoy_loss3(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x22C, n0_5)
+}
+
+positional fn final_approach_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x21C, zero)
+  Scripts.say_after(&b, 0x4D, n2)
+}

@@ -578,6 +578,27 @@ positional fn shoot(s: &Stages.Stage, t: &Car, m: Mounting, c: &Minds.Council, s
   pull_heavy(&s, &t, m, &c, slot)
 }
 
+/// Has a train go over to another speed in [time] seconds, and with an engine all cars that run.
+export positional fn drive(
+  s: &Stages.Stage,
+  q: &Railway,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  speed: Singles.Single,
+  is_part: bool,
+  time: Singles.Single,
+) {
+  let t = &q.all[slot]
+  if is_engine(t.make) and t.looks_in <= 0 {
+    for i in 0..t.car_count {
+      if not t.runs[i] { continue }
+      let of = Stages.slot_of(s, t.cars[i]) else { continue }
+      Moves.change_speed(&c, of, speed, is_part, time)
+    }
+  }
+  Moves.change_speed(&c, slot, speed, is_part, time)
+}
+
 // ---- Its cars
 
 // Where a record says how many cars follow, and where the number of the next one is.

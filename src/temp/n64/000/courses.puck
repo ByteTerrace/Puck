@@ -1,0 +1,149 @@
+/// A test of the course of the game: it writes a line whenever another screen, film or flight begins, with what the
+/// game knows by then. `--export told=file` gives these lines. The words are those of `games.puck`, and mostly press
+/// keys.
+module Courses
+import Campaigns
+import PlayerDevices
+import Rounds
+import Saves
+import Texts
+
+input lounge: Lounges
+input tour: Tours
+input words: [u8]
+
+const letters_most: u32 = 65536
+const line_most: u32 = 400
+const samples_each: u32 = 800
+const heard_most: u32 = 480000
+export state {
+  time: u32 = 0
+  turn: u32 = 0
+  entered: u32 = 0
+  told: [u8; letters_most]
+  used: u32 in 0..=letters_most = 0
+  loud: [u32; 8192]                           // How loud each quarter of a second was, as the sum of its squares.
+  sum: u64 = 0
+  heard: [i16x2; heard_most]                  // Ten seconds from the tick behind the word "hear".
+  from: u32? = none
+}
+const screens: [[u8]; 11] = [
+  "hangar",
+  "bridge",
+  "title",
+  "tally",
+  "-",
+  "-",
+  "story",
+  "-",
+  "credits",
+  "legal",
+  "concert",
+]
+
+positional fn write_line(
+  to: &Texts.Writer,
+  time: u32,
+  c: Campaigns.Campaign,
+  r: Rounds.Round,
+  k: Saves.Keeper,
+  dice: u32,
+  failed: u32,
+) {
+  to.write_number(time)
+  match c.part {
+    nothing { to.write(" nothing") }
+    menus {
+      to.write(" ")
+      to.write(screens[u8(r.screen)] else "-")
+      to.write(" told ")
+      to.write_number(r.was_told)
+    }
+    film {
+      to.write(if c.kind == .before then " film before " else if c.kind == .after then " film after " else " film ")
+      to.write_number(c.level)
+    }
+    flight {
+      to.write(if c.is_shown then " shown flight " else " flight ")
+      to.write_number(c.level)
+    }
+  }
+  to.write(": craft ")
+  to.write_number(k.player.craft)
+  to.write(" level ")
+  to.write_number(k.player.level)
+  to.write(" marks ")
+  to.write_number(k.player.marks)
+  to.write(" wishes ")
+  to.write_number(u32(k.player.wishes))
+  to.write(" lives ")
+  to.write_number(u32(max(k.career.lives, 0)))
+  to.write(" highest ")
+  to.write_number(k.career.highest)
+  to.write(" status ")
+  to.write_number(k.career.status)
+  to.write(" dice ")
+  to.write_number(dice)
+  to.write(" failed ")
+  to.write_number(failed)
+  to.write("\n")
+}
+
+// The number behind a word.
+positional fn number_behind(words: [u8], word: [u8]) -> u32? {
+  var at: u64 = 0
+  var is_next = false
+  while at < length(words) bound 64 {
+    let end = Texts.end_of_word(words, at)
+    if is_next {
+      let n = Texts.parse_u64(text = words[at..end]) else { return none }
+      return u32(min(n, 0xFFFFFF))
+    }
+    is_next = words[at..end] == word
+    at = end + 1
+  }
+  return none
+}
+
+tick {
+  if time == 0 { from = number_behind(words, "hear") }
+  for i in 0..samples_each {
+    let both = tour.sound[i]
+    sum = sat(sum + u64(i32(both.x) * i32(both.x)))
+    if let first = from {
+      if time >= first { if let place = &heard[u64(time - first) * samples_each + i] { place = both } }
+    }
+  }
+  if time % 15 == 14 {
+    if let place = &loud[time / 15] { place = u32(min(sum / (samples_each * 15), 0xFFFFFFFF)) }
+    sum = 0
+  }
+  wrap(time += 1)
+  // The menus begin a tick later.
+  if lounge.campaign.part == .menus and lounge.turn != lounge.campaign.turn { return }
+  let is_new = lounge.campaign.turn != turn or (lounge.campaign.part == .menus and lounge.round.entered != entered)
+  if not is_new { return }
+  turn = lounge.campaign.turn
+  entered = lounge.round.entered
+  let place = &told[used..][0..line_most] else { return }
+  let to = stack(Texts.Writer(to = place))
+  write_line(&to, time, lounge.campaign, lounge.round, lounge.lobby.keeper, lounge.lobby.dice.word, tour.failed)
+  used = min(used + u32(min(to.used, line_most)), letters_most)
+}
+
+world course {
+  rate 60
+  seat player
+  data rom
+  data words
+  data views
+  data book
+  Lounges(player = player, rom = rom, words = words, book = book)
+  Tours(player = player, rom = rom, words = words, views = views, lounge = Lounges)
+  Courses(lounge = Lounges, tour = Tours, words = words)
+  export told = Courses.told
+  export loud = Courses.loud
+  export heard = Courses.heard
+  export written = Lounges.written
+  budget { cpu 256 MiB, gpu 180 MiB }
+}

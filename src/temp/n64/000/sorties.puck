@@ -4,15 +4,30 @@
 module Sorties
 import Actors
 import Battles
+import Captions
+import Missions
 import CraftFlights
+import Demos
+import Dials
 import Frames
+import Grips
+import Letters
 import Levels
+import Launchers
+import PauseMenus
+import Phrases
 import Pilots
+import Radars
+import Recordings
 import Rosters
+import Seats
 import Singles
+import SongPlaces
 import Sprays
 import Stages
+import Stories
 import Texts
+import Zones
 input rom: [u8]
 input things: [u8]
 input words: [u8]
@@ -22,222 +37,239 @@ const most = Actors.actors_most
 
 export state {
   battle: Battles.Battle
+  dials: Dials.Dials
+  is_drawn: bool = false                      // The recording had the instruments before the rest of this tick's picture.
+  seat: Seats.Seat
+  is_demo: bool = false                       // It is a flight that the title shows, and nobody's.
+  demo: Demos.Demo
+  grip: Grips.Grip
+  held: [Singles.Single; 16]
+  captions: Captions.Captions
+  menu: PauseMenus.Menu
+  wishes: PauseMenus.Wishes
+  book: Phrases.Book
+  letters: Letters.Set
+  knows_wishes: bool = false
+  unset_angle: u32? = none
+  is_passed: bool = false                     // The first part of this tick has come. A level that waits leaves it out.
   works: Rosters.Works
   pad: Pilots.Pad
   at: u32 = 0
-  tick_count: u32 = 0
-  words_met: u32 = 0
-  words_wrong: u32 = 0
-  told: u32 = 0
+  tally: Recordings.Tally
   is_over: bool = false
-  heard: [Heard; heard_most]                  // What the original has asked its sound for in this tick.
-  heard_count: u32 in 0..=heard_most = 0
-  heard_at: u32 in 0..=heard_most = 0
   struck: bool = false
-  buffers: [u32; Stages.places_most]          // Where the original keeps the sound that goes on in one of the port's places.
-  all_heard: bool = false                     // The recording tells of moves and of pitches too.
   lines: [u8; 262144]
   used: u32 in 0..=262144 = 0
 }
 
-const heard_most: u32 = 512
-export struct Heard { kind: u32 words: [u32; 16] }
-
-struct Reader { from: [u8] at: u32 }
-positional fn next(r: &Reader) -> u32 {
-  let word = r.from[r.at..][0..4] else { return 0 }
-  r.at += 4
-  return load(u32, word)
-}
-positional fn number(r: &Reader) -> Singles.Single { return Singles.Single(bits = next(&r)) }
-
-positional fn write_word(to: &Texts.Writer, n: u32) {
-  to.write(Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
-}
-
-const tells_most: u32 = 60
-// Says that a word is another one. [what] is its name.
-positional fn tell(own: &State, to: &Texts.Writer, phase: u32, id: u32, what: [u8], mine: u32, right: u32) {
-  own.words_wrong = sat(own.words_wrong + 1)
-  if own.told >= tells_most { return }
-  own.told += 1
-  to.write("tick ")
-  to.write_number(own.tick_count)
-  to.write(" phase ")
-  to.write_number(phase)
-  to.write(" of ")
-  to.write_number(id)
-  to.write(" ")
-  to.write(what)
-  to.write(": ")
-  write_word(&to, mine)
-  to.write(" but ")
-  write_word(&to, right)
-  to.write("\n")
-}
-positional fn compare(own: &State, to: &Texts.Writer, phase: u32, id: u32, what: [u8], mine: u32, right: u32) {
-  own.words_met = sat(own.words_met + 1)
-  if mine != right { tell(&own, &to, phase, id, what, mine, right) }
-}
-
-const names: [[u8]; 12] = [
-  "x",
-  "y",
-  "z",
-  "ahead x",
-  "ahead y",
-  "ahead z",
-  "up x",
-  "up y",
-  "up z",
-  "way x",
-  "way y",
-  "way z",
-]
-
-// Everybody that is there, in the order of the list of all.
-positional fn compare_things(own: &State, to: &Texts.Writer, r: &Reader, phase: u32) {
-  let count = next(&r)
-  var node = Actors.behind(own.battle.stage.pool, u16(Actors.List.all))
-  for _ in 0..count bound 256 {
-    let head = next(&r)
-    let kind = next(&r)
-    let marks = next(&r)
-    let health = next(&r)
-    let slot = Actors.slot_of(own.battle.stage.pool, node) else {
-      tell(&own, &to, phase, head & 0xFFFF, "nobody, but the kind", 0, kind)
-      for _ in 0..12 { let _ = next(&r) }
-      continue
-    }
-    let a = &own.battle.stage.pool.actors[slot]
-    let id = u32(a.id)
-    compare(&own, &to, phase, id, "head", id | (u32(a.first) << 16), head)
-    compare(&own, &to, phase, id, "kind", u32(u8(a.kind)), kind)
-    let mine = u32(u16(a.marks)) | (if a.has_pose then 0x10000 else 0)
-    compare(&own, &to, phase, id, "marks", mine, marks & 0x1FFFF)
-    compare(&own, &to, phase, id, "health", Battles.health_of(own.battle, slot), health)
-    let has_pose = marks & 0x10000 != 0 and a.has_pose
-    let p = stack([Frames.Point; 4])
-    p[0] = a.on.at
-    p[1] = a.on.ahead
-    p[2] = a.on.up
-    p[3] = a.way
-    let is_bare = a.kind == .place
-        or a.kind == .generator
-        or (a.kind == .scenery and own.battle.town.all[slot].is_simple)
-    for i in 0..4 {
-      let x = next(&r)
-      let y = next(&r)
-      let z = next(&r)
-      // Of a place for a song, and of the simplest things, the original only sets where they are.
-      if not has_pose or (i != 0 and is_bare) { continue }
-      compare(&own, &to, phase, id, names[i * 3], p[i].x.bits, x)
-      compare(&own, &to, phase, id, names[i * 3 + 1], p[i].y.bits, y)
-      compare(&own, &to, phase, id, names[i * 3 + 2], p[i].z.bits, z)
-    }
-    node = Actors.behind(own.battle.stage.pool, node)
-  }
-  while node != nothing bound 256 else { } {
-    if let slot = Actors.slot_of(own.battle.stage.pool, node) {
-      let a = &own.battle.stage.pool.actors[slot]
-      tell(&own, &to, phase, u32(a.id), "one too many", u32(u8(a.kind)), 0)
-    }
-    node = Actors.behind(own.battle.stage.pool, node)
-  }
-}
-
-positional fn begin(rom: [u8], own: &State, r: &Reader) -> bool {
+const shown_levels: [u32; 6] = [0, 5, 7, 10, 11, 17]
+positional fn begin(rom: [u8], own: &State, r: &Recordings.Reader, is_demo: bool) -> bool {
   let s = &own.battle.stage
-  s.level = min(next(&r), Levels.levels_most - 1)
-  s.make = CraftFlights.Make(u8(next(&r) % 9))
-  let how = next(&r)
+  s.level = min(Recordings.next(&r), Levels.levels_most - 1)
+  s.make = CraftFlights.Make(u8(Recordings.next(&r) % 9))
+  let how = Recordings.next(&r)
   s.difficulty = how & 3
   s.is_frail = how & 0x100 != 0
   s.begins_all = how & 0x200 != 0
+  own.tally.all_songs = how & 0x800 != 0
   let here = r.at
-  let count = next(&r)
+  let count = Recordings.next(&r)
   r.at = wrap(r.at + min(count, 4096) * 64)
   // What the player wants, and what the craft takes along, comes in a record of its own.
-  let long = next(&r)
+  let long = Recordings.next(&r)
   let _ = long
-  let kind = next(&r)
+  let kind = Recordings.next(&r)
   if kind != 15 { return false }
-  for i in 0..Pilots.keys_most { own.pad.keys[i] = u16(next(&r) & 0xFFFF) }
-  own.pad.marks = Pilots.Marks(next(&r) & 0x0180037F)
-  let _ = next(&r)
-  let _ = next(&r)
-  s.gifts = next(&r)
-  let _ = next(&r)
+  for i in 0..Pilots.keys_most { own.pad.keys[i] = u16(Recordings.next(&r) & 0xFFFF) }
+  own.pad.marks = Pilots.Marks(Recordings.next(&r) & 0x0181FFFF)
+  let more = Recordings.next(&r)
+  let _ = Recordings.next(&r)
+  s.gifts = Recordings.next(&r)
+  let loop_marks = Recordings.next(&r)
+  own.pad.marks = own.pad.marks | Pilots.Marks(more & 0x0181FFFF)
+  // A flight that the title shows flies with marks of its own, but the level has been read with those of the player.
+  let flies_with = own.pad.marks
+  if is_demo { own.pad.marks = Pilots.Marks(0x19B) }
+  own.is_demo = is_demo
+  own.battle.is_recorded = is_demo
   let state = stack([u32; 8])
-  for i in 0..8 { state[i] = next(&r) }
+  for i in 0..8 { state[i] = Recordings.next(&r) }
   s.dice.word = 1
-  let is_good = Battles.begin(
+  let is_good = Missions.begin(
     rom,
     &own.battle,
     &own.works,
     &own.pad,
-    Pilots.Arms(kind = .nothing, count = u8(state[3] & 255)),
+    arms_of(own.pad.marks, state[2], state[3], loop_marks),
+    how & 0x400 != 0,
   )
+  if is_demo {
+    own.pad.marks = flies_with
+    s.dice.word = 1
+    for i in 0..6 { if shown_levels[i] == s.level { let _ = Demos.begin(rom, &own.demo, i, &own.works) } }
+    Grips.begin(&own.grip, own.pad, s.make == .ywing)
+  }
   own.battle.lives = i8(i32(state[0] & 127))
   r.at = here
+  if is_good {
+    Dials.begin(rom, &own.dials, own.battle, own.pad)
+    Letters.read(rom, Captions.letters_of_large, &own.letters)
+    Captions.begin(&own.captions, own.letters)
+    let _ = Phrases.read(rom, "game_TXT", .english, &own.book)
+    put_captions(&own)
+    PauseMenus.begin(&own.menu)
+    if not own.battle.pilot.walks { let _ = Seats.begin(rom, &own.seat, &s, &own.works, &own.dials.radar) }
+  }
   return is_good
 }
+positional fn put_captions(own: &State) {
+  let b = &own.battle
+  let is_low = b.is_shown or b.stage.make == .speeder
+  Captions.put(&own.captions, if is_low then 0 else 36, if b.is_shown then -4 else -10, own.dials.wide, own.dials.high)
+}
+positional fn arms_of(has: Pilots.Marks, which: u32, count: u32, loop_marks: u32) -> Pilots.Arms {
+  let kind = Launchers.Kind(u8(which & 255)) else .nothing
+  return Pilots.Arms(
+    kind = kind,
+    count = u8(count & 255),
+    is_better = Pilots.is_better(kind, has),
+    on_release = loop_marks & 0x400 != 0,
+  )
+}
 
-positional fn step(rom: [u8], words_of_line: [u8], own: &State, r: &Reader, to: &Texts.Writer, kind: u32, long: u32) {
+positional fn step(
+  rom: [u8],
+  words_of_line: [u8],
+  own: &State,
+  r: &Recordings.Reader,
+  to: &Texts.Writer,
+  kind: u32,
+  long: u32,
+) {
   let s = &own.battle.stage
+  let end = wrap(r.at + long * 4 - 8)
   match kind {
     10 {
-      if not begin(rom, &own, &r) { to.write("something of the level is missing\n") }
-      compare_things(&own, &to, &r, 0)
+      if not begin(rom, &own, &r, Texts.has_word(words_of_line, "demo")) {
+        to.write("something of the level is missing\n")
+      }
+      Recordings.compare_things(&own.tally, &to, &own.battle, &r, 0)
     }
     11 {
       // What began with the level.
-      if own.tick_count == 0 {
-        if Texts.has_word(words_of_line, "sounds") { compare_sounds(&own, &to, true) }
-        own.heard_count = 0
-        own.heard_at = 0
+      if own.tally.tick_count == 0 {
+        if Texts.has_word(words_of_line, "sounds") { Recordings.compare_sounds(&own.tally, &to, &s, true) }
+        own.tally.heard_count = 0
+        own.tally.heard_at = 0
       }
-      own.tick_count = sat(own.tick_count + 1)
-      s.time = number(&r)
-      compare(&own, &to, 0, 0, "dice", s.dice.word, next(&r))
-      let mode = next(&r)
-      if mode > 1 {
-        // The level is over.
+      own.tally.tick_count = sat(own.tally.tick_count + 1)
+      s.time = Recordings.number(&r)
+      own.is_passed = false
+      let dice = Recordings.next(&r)
+      let mode = Recordings.next(&r)
+      if own.battle.stage.is_over {
+        // The level has been left, and another one begins.
         own.is_over = true
         return
       }
-      compare(&own, &to, 0, 0, "mode", u32(u8(own.battle.mode)), mode)
-      let _ = next(&r)
-      own.pad.buttons = u16(next(&r) & 0xFFFF)
-      own.pad.x = number(&r)
-      own.pad.y = number(&r)
-      for i in 0..16 { own.pad.times[i] = number(&r) }
-      let _ = next(&r)
+      Recordings.compare(&own.tally, &to, 0, 0, "dice", s.dice.word, dice)
+      if not own.tally.all_songs {
+        // An older recording doesn't say when the radio falls silent, and so lets the level end.
+        own.battle.is_quiet = false
+        if mode == 6 and (own.battle.mode == .is_lost or own.battle.mode == .is_won) {
+          Missions.leave(&own.battle, s.time)
+        }
+      }
+      Recordings.compare(&own.tally, &to, 0, 0, "mode", u32(u8(own.battle.mode)), mode)
+      let _ = Recordings.next(&r)
+      own.pad.buttons = u16(Recordings.next(&r) & 0xFFFF)
+      own.pad.x = Recordings.number(&r)
+      own.pad.y = Recordings.number(&r)
+      for i in 0..16 { own.pad.times[i] = Recordings.number(&r) }
+      let _ = Recordings.next(&r)
       // Nothing plays here, so the recording says when the song of a lost craft is over.
-      let asks = next(&r)
+      let asks = Recordings.next(&r)
+      if own.is_demo {
+        // The flight has its pictures and its buttons in a file of its own.
+        let buttons = own.pad.buttons
+        let x = own.pad.x
+        let y = own.pad.y
+        let times = stack([Singles.Single; 16])
+        for i in 0..16 {
+          times[i] = own.pad.times[i]
+          own.pad.times[i] = own.held[i]
+        }
+        let lasts = Demos.take(&own.demo, &own.grip, &own.battle, false)
+        Grips.take(&own.grip, &own.pad, lasts)
+        Recordings.compare(&own.tally, &to, 0, 0, "how long it lasts", lasts.bits, s.time.bits)
+        Recordings.compare(&own.tally, &to, 0, 0, "buttons", own.pad.buttons, buttons)
+        Recordings.compare(&own.tally, &to, 0, 0, "stick", own.pad.x.bits, x.bits)
+        Recordings.compare(&own.tally, &to, 0, 0, "stick up", own.pad.y.bits, y.bits)
+        for i in 0..16u32 {
+          Recordings.compare(&own.tally, &to, 0, i, "held for", own.pad.times[i].bits, times[i].bits)
+        }
+        for i in 0..16 { own.held[i] = own.pad.times[i] }
+      }
       if asks & 0x100 != 0 { own.battle.asks = own.battle.asks | .song_ends }
-      // A film is shown, or the level is over.
-      if asks & 0xCD != 0 { own.is_over = true }
+      // Without its mission a recording leaves out what would be shown.
+      if not own.battle.story.is_told { own.battle.asks = own.battle.asks & ~(.shows | .shown) }
+      if asks & 0xC0 != 0 and not own.battle.story.is_told { own.is_over = true }
+      if own.tally.all_songs { own.battle.is_quiet = Recordings.next(&r) != 0 }
     }
-    14 { hear(&own, &r, long) }
-    18 { Battles.move_player(&own.battle, point(&r)) }
+    14 { Recordings.hear(&own.tally, &r, long) }
+    18 { Battles.move_player(&own.battle, Recordings.point(&r)) }
     19 {
-      let id = u16(next(&r) & 0xFFFF)
-      Battles.have_wait(&own.battle, id, number(&r))
+      let id = u16(Recordings.next(&r) & 0xFFFF)
+      Battles.have_wait(&own.battle, id, Recordings.number(&r))
     }
-    22 { Battles.fail_shield(&own.battle, u16(next(&r) & 0xFFFF)) }
-    21 { Battles.trip(&own.battle, u16(next(&r) & 0xFFFF)) }
+    24 {
+      // Something of the mission was changed from nowhere, or what it has asked for was called off.
+      let what = Recordings.next(&r)
+      let n = Recordings.next(&r)
+      let value = Recordings.next(&r)
+      match what {
+        0 {
+          if n == 0 or n & 0x40 != 0 { own.battle.asks = own.battle.asks & ~.shows }
+          if n & 0x80 != 0 { own.battle.asks = own.battle.asks & ~.shown }
+          if n == 0 or n & 0xC != 0 { own.battle.asks = own.battle.asks & ~(.wins | .loses) }
+        }
+        1 { Zones.set(&s.mission, n, wrap(u8(value))) }
+        else { if let c = &s.mission.counters[wrap(n - 1)] { c = wrap(i32(value)) } }
+      }
+    }
+    23 { compare_mission(&own, &to, &r, end) }
+    25 {
+      Battles.draw(&own.battle, own.pad)
+      own.is_drawn = true
+      if s.level != 20 { compare_dials(rom, &own, &to, &r) }
+    }
+    26 { compare_texts(rom, &own, &to, &r) }
+    35 { Recordings.compare_effects(&own.tally, &to, &s, &r) }
+    36 { Recordings.compare_parts(&own.tally, &to, s, &r) }
+    37 { Recordings.compare_grains(&own.tally, &to, s, &r) }
+    27 {
+      compare_written(rom, &own, &to, &r)
+      // The last part of a tick isn't there while the level waits.
+      if not own.is_passed {
+        if Texts.has_word(words_of_line, "sounds") { Recordings.compare_sounds(&own.tally, &to, &s, true) }
+        own.tally.heard_count = 0
+        own.tally.heard_at = 0
+        own.is_drawn = false
+      }
+    }
+    22 { Battles.fail_shield(&own.battle, u16(Recordings.next(&r) & 0xFFFF)) }
+    21 { Battles.trip(&own.battle, u16(Recordings.next(&r) & 0xFFFF)) }
     17 {
       // Somebody was hit from nowhere.
       if not own.struck { s.sound_count = 0 }
       own.struck = true
-      let id = u16(next(&r) & 0xFFFF)
-      let shot = Shots.Kind(u8(next(&r) & 0xFF)) else .nothing
-      let harm = u16(next(&r) & 0xFFFF)
-      let at = point(&r)
-      let normal = point(&r)
-      let room = number(&r)
-      let part = Battles.part_of(own.battle, id, name_of_part(next(&r)))
+      let id = u16(Recordings.next(&r) & 0xFFFF)
+      let shot = Shots.Kind(u8(Recordings.next(&r) & 0xFF)) else .nothing
+      let harm = u16(Recordings.next(&r) & 0xFFFF)
+      let at = Recordings.point(&r)
+      let normal = Recordings.point(&r)
+      let room = Recordings.number(&r)
+      let part = Battles.part_of(own.battle, id, name_of_part(Recordings.next(&r)))
       Battles.strike(
         &own.battle,
         id,
@@ -246,37 +278,45 @@ positional fn step(rom: [u8], words_of_line: [u8], own: &State, r: &Reader, to: 
       )
     }
     12 {
-      let phase = next(&r)
+      let phase = Recordings.next(&r)
       match phase {
         1 {
           if s.sound_count != 0 and own.struck and Texts.has_word(words_of_line, "sounds") {
-            compare_sounds(&own, &to, false)
+            Recordings.compare_sounds(&own.tally, &to, &s, false)
           }
           own.struck = false
-          Battles.update(&own.battle, &own.pad, s.time)
+          own.is_passed = true
+          pass(rom, &own)
         }
-        2 { Battles.look(&own.battle, own.pad) }
+        2 { Missions.look(&own.battle, own.pad) }
         3 { Battles.come_near(&own.battle, own.pad) }
-        else { Battles.draw(&own.battle, own.pad) }
+        else {
+          if not own.is_drawn { Battles.draw(&own.battle, own.pad) }
+          own.is_drawn = false
+        }
       }
-      compare(&own, &to, phase, 0, "dice", s.dice.word, next(&r))
+      Recordings.compare(&own.tally, &to, phase, 0, "dice", s.dice.word, Recordings.next(&r))
       for i in 0..12 {
-        let right = next(&r)
-        if phase == 2 { compare(&own, &to, phase, i, "of the camera", s.eye.m[i].bits, right) }
+        let right = Recordings.next(&r)
+        if phase == 2 { Recordings.compare(&own.tally, &to, phase, i, "of the camera", s.eye.m[i].bits, right) }
       }
-      if phase == 1 or phase == 3 { compare_things(&own, &to, &r, phase) } else { let _ = next(&r) }
+      if phase == 1 or phase == 3 {
+        Recordings.compare_things(&own.tally, &to, &own.battle, &r, phase)
+      } else {
+        let _ = Recordings.next(&r)
+      }
       if phase == 1 {
         let f = &own.battle.pilot.f
-        compare(&own, &to, phase, 0, "health", f.health.bits, next(&r))
-        compare(&own, &to, phase, 0, "speed", f.speed.bits, next(&r))
-        compare(&own, &to, phase, 0, "state", u32(u16(f.state)), next(&r))
-        for _ in 0..4 { let _ = next(&r) }
-        compare(&own, &to, phase, 0, "free grains", Sprays.count_free(s.grains), next(&r))
+        Recordings.compare(&own.tally, &to, phase, 0, "health", f.health.bits, Recordings.next(&r))
+        Recordings.compare(&own.tally, &to, phase, 0, "speed", f.speed.bits, Recordings.next(&r))
+        Recordings.compare(&own.tally, &to, phase, 0, "state", u32(u16(f.state)), Recordings.next(&r))
+        for _ in 0..4 { let _ = Recordings.next(&r) }
+        Recordings.compare(&own.tally, &to, phase, 0, "free grains", Sprays.count_free(s.grains), Recordings.next(&r))
       }
       if phase >= 4 {
-        if Texts.has_word(words_of_line, "sounds") { compare_sounds(&own, &to, true) }
-        own.heard_count = 0
-        own.heard_at = 0
+        if Texts.has_word(words_of_line, "sounds") { Recordings.compare_sounds(&own.tally, &to, &s, true) }
+        own.tally.heard_count = 0
+        own.tally.heard_at = 0
       }
       // A wrong throw would spoil all that comes after it.
       s.dice.word = s.dice.word
@@ -285,129 +325,426 @@ positional fn step(rom: [u8], words_of_line: [u8], own: &State, r: &Reader, to: 
   }
 }
 
-// ---- What is heard
-
-// The numbers of the notes that the original writes of its sound.
-const starts: u32 = 60
-const bends: u32 = 65
-const begins: u32 = 70
-const ends: u32 = 71
-const moves: u32 = 72
-const says: u32 = 123
-positional fn hear(own: &State, r: &Reader, long: u32) {
-  let kind = next(&r)
-  if kind == bends or kind == moves { own.all_heard = true }
-  if own.heard_count >= heard_most { return }
-  let to = &own.heard[own.heard_count]
-  to.kind = kind
-  for i in 0..16u32 { to.words[i] = if i + 3 < long then next(&r) else 0 }
-  own.heard_count = min(own.heard_count + 1, heard_most)
-}
-positional fn kind_of(does: Stages.Does) -> u32 {
-  return match does { begins { begins } moves { moves } stops { ends } rings { starts } says { says } bends { bends } }
+// The first part of a tick.
+positional fn pass(rom: [u8], own: &State) {
+  let time = own.battle.stage.time
+  Missions.update(&own.battle, &own.pad, time)
+  if not own.battle.stage.is_still { Seats.update(&own.seat, time) }
+  Dials.update(rom, &own.dials, own.battle, own.pad, time)
 }
 
-const heard_names: [[u8]; 13] = [
-  "sound place",
-  "sound x",
-  "sound y",
-  "sound z",
-  "sound way x",
-  "sound way y",
-  "sound way z",
-  "reach",
-  "bow",
-  "flags",
-  "effect",
-  "loudest",
-  "softest",
-]
-// Holds what the port asks for in a tick against what the original did, one after the other.
-positional fn compare_sounds(own: &State, to: &Texts.Writer, is_all: bool) {
-  let s = &own.battle.stage
-  // Whoever is hit from nowhere has asked for something before the tick begins.
-  var n: u32 in 0..=heard_most = own.heard_at
-  own.heard_at = heard_most
-  for i in 0..s.sound_count {
-    let o = &s.sounds[i]
-    let kind = kind_of(o.does)
-    if (kind == bends or kind == moves) and not own.all_heard { continue }
-    if n >= own.heard_count {
-      tell(&own, &to, 4, kind, "a sound too many", o.effect, 0)
-      return
-    }
-    let right = &own.heard[n]
-    n += 1
-    compare(&own, &to, 4, n, "what the sound does", kind, right.kind)
-    if kind != right.kind { return }
-    let w = &right.words
-    match o.does {
-      begins {
-        compare(
-          &own,
-          &to,
-          4,
-          n,
-          heard_names[0],
-          if o.place == Stages.no_place then 0 else 1,
-          if w[0] == 0 then 0 else 1,
-        )
-        if o.place < Stages.places_most { own.buffers[o.place] = w[0] }
-        let mine = stack([u32; 13])
-        mine[1] = o.at.x.bits
-        mine[2] = o.at.y.bits
-        mine[3] = o.at.z.bits
-        mine[4] = o.way.x.bits
-        mine[5] = o.way.y.bits
-        mine[6] = o.way.z.bits
-        mine[7] = o.reach.bits
-        mine[8] = o.bow.bits
-        mine[9] = o.flags
-        mine[10] = o.effect
-        mine[11] = o.loudest
-        mine[12] = o.softest
-        // The original never sets how the hook of a cable goes that gets hold of a leg.
-        if o.effect == 0x69 { for k in 4..7 { mine[k] = w[k] } }
-        for k in 1..13u32 { compare(&own, &to, 4, o.effect, heard_names[k], mine[k], w[if k >= 11 then k + 1 else k]) }
-        if w[11] & 0x80000000 == 0 { compare(&own, &to, 4, o.effect, "group", o.group, w[11]) }
-      }
-      moves {
-        if o.place < Stages.places_most {
-          compare(&own, &to, 4, o.place, "place that moves", own.buffers[o.place], w[0])
-        }
-        compare(&own, &to, 4, o.place, "moves x", o.at.x.bits, w[1])
-        compare(&own, &to, 4, o.place, "moves z", o.at.z.bits, w[3])
-        compare(&own, &to, 4, o.place, "moves way x", o.way.x.bits, w[4])
-        compare(&own, &to, 4, o.place, "moves loudest", o.loudest, w[7])
-      }
-      stops {
-        if o.place < Stages.places_most {
-          compare(&own, &to, 4, o.place, "place that ends", own.buffers[o.place], w[0])
-        }
-      }
-      rings {
-        compare(&own, &to, 4, n, "effect that starts", o.effect, w[0])
-        compare(&own, &to, 4, n, "how loud it starts", o.loudest, w[1])
-      }
-      says {
-        compare(&own, &to, 4, n, "message", o.effect, w[0])
-        compare(&own, &to, 4, n, "how loud it is said", o.loudest, w[1])
-        compare(&own, &to, 4, n, "how it is said", o.flags, w[3])
-      }
-      bends { compare(&own, &to, 4, o.place, "pitch", o.effect, w[1]) }
+// What the mission knows after a tick.
+positional fn compare_mission(own: &State, to: &Texts.Writer, r: &Recordings.Reader, end: u32) {
+  let b = &own.battle
+  for i in 0..128u32 {
+    Recordings.compare(&own.tally, &to, 1, i + 1, "mark", b.stage.mission.marks[i], Recordings.next(&r))
+  }
+  for i in 0..128u32 {
+    Recordings.compare(&own.tally, &to, 1, i + 1, "counter", wrap(b.stage.mission.counters[i]), Recordings.next(&r))
+  }
+  let y = &b.story
+  for i in 0..8u32 { Recordings.compare(&own.tally, &to, 1, i, "timer", y.timers[i].bits, Recordings.next(&r)) }
+  Recordings.compare(&own.tally, &to, 1, 0, "time of the level", y.time.bits, Recordings.next(&r))
+  for i in 0..Stories.calls_most {
+    let c = &y.calls[i]
+    Recordings.compare(
+      &own.tally,
+      &to,
+      1,
+      i,
+      "what waits",
+      if not c.is_set then 0 else if c.waits then 2 else 1,
+      Recordings.next(&r),
+    )
+    Recordings.compare(
+      &own.tally,
+      &to,
+      1,
+      i,
+      "for what it waits",
+      if not c.is_set then 0 else if c.waits then c.left.bits else c.mark | (u32(c.to) << 8) | (u32(c.counter) << 16),
+      Recordings.next(&r),
+    )
+    Recordings.compare(
+      &own.tally,
+      &to,
+      1,
+      i,
+      "how much of it",
+      if not c.is_set or c.waits then 0 else wrap(u32(c.least)),
+      Recordings.next(&r),
+    )
+  }
+  Recordings.compare(&own.tally, &to, 1, 0, "mode", u32(u8(b.mode)), Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "step of the mode", b.step, Recordings.next(&r))
+  let since = Recordings.next(&r)
+  if b.mode == .loses_craft or b.mode == .ends {
+    Recordings.compare(&own.tally, &to, 1, 0, "time of the mode", b.since.bits, since)
+  }
+  Recordings.compare(&own.tally, &to, 1, 0, "turn of lasers", b.stage.tie_turn.bits, Recordings.next(&r))
+  for i in 0..6u32 {
+    Recordings.compare(&own.tally, &to, 1, i, "sign", if b.stage.acts[i] then 1 else 0, Recordings.next(&r))
+  }
+  Recordings.compare(&own.tally, &to, 1, 0, "goals done", y.goals_done, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "goals open", y.goals_open, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "how many were saved", y.saved, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "asks", u32(b.asks) & 0x8F, Recordings.next(&r) & 0x8F)
+  // Older recordings end here.
+  if r.at >= end { return }
+  Recordings.compare(&own.tally, &to, 1, 0, "shots fired", b.stage.shots_fired, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "shots that met", b.stage.shots_met, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "kills", b.stage.kills & 0xFFFF, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 1, 0, "found", b.stage.found_count & 255, Recordings.next(&r))
+  Recordings.compare(
+    &own.tally,
+    &to,
+    1,
+    0,
+    "improvements",
+    (u32(own.pad.marks) | b.stage.finds) & 0x7FFE00,
+    Recordings.next(&r),
+  )
+}
+
+// ---- What is written over the picture
+
+positional fn compare_texts(rom: [u8], own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let b = &own.battle
+  let time = b.stage.time
+  let count = Recordings.next(&r)
+  let w = stack([u32; 24])
+  for i in 0..count bound 64 { w[min(i, 23)] = Recordings.next(&r) }
+  let asked = Recordings.next(&r)
+  let m = stack([u32; 26])
+  for i in 0..22 { m[i] = Recordings.next(&r) }
+  if not own.knows_wishes {
+    own.knows_wishes = true
+    own.wishes.music = u8(m[13] & 255)
+    own.wishes.effects = u8((m[13] >> 8) & 255)
+    own.wishes.speech = u8((m[13] >> 16) & 255)
+    own.wishes.marks = PauseMenus.Wish(m[14] & 0x98)
+    // The original never sets this before it shows it.
+    own.menu.told = u8(m[6] & 255)
+  }
+  if not own.is_passed { pass(rom, &own) }
+  // The radio doesn't play here, so the recording says what it has begun to say.
+  put_captions(&own)
+  if w[1] != 0xFFFFFFFF { Captions.show(&own.captions, w[1]) }
+  if w[2] != 0 { Captions.clear(&own.captions) }
+  if own.is_demo and own.captions.words != 0x223 { Captions.show(&own.captions, 0x223) }
+  let told = Captions.Told(long = Singles.Single(bits = w[4]), has_begun = w[3] == 2)
+  let c = &own.captions
+  Captions.update(&c, rom, own.letters, .english, told, time)
+  let words = c.words else 0xFFFF
+  Recordings.compare(&own.tally, &to, 6, 0, "words", words, w[5])
+  if words != 0xFFFF and words == w[5] {
+    Recordings.compare(&own.tally, &to, 6, 0, "part of the words", c.part, w[7])
+    Recordings.compare(&own.tally, &to, 6, 0, "lines", wrap(u32(c.lines)) & 255, w[8])
+    Recordings.compare(&own.tally, &to, 6, 0, "how high a line is", wrap(u32(c.line_high)) & 255, w[9])
+    Recordings.compare(&own.tally, &to, 6, 0, "how far up the words are", wrap(u32(c.up)) & 0xFFFF, w[10])
+    Recordings.compare(&own.tally, &to, 6, 0, "letters seen", c.done, w[11])
+    Recordings.compare(&own.tally, &to, 6, 0, "letters", c.all, w[12])
+    Recordings.compare(&own.tally, &to, 6, 0, "x of the words", wrap(u32(c.x)) & 0xFFFF, w[13])
+    Recordings.compare(&own.tally, &to, 6, 0, "y of the words", wrap(u32(c.y)) & 0xFFFF, w[14])
+    Recordings.compare(&own.tally, &to, 6, 0, "how wide the words are", wrap(u32(c.wide)) & 0xFFFF, w[15])
+    if c.part != 0 {
+      Recordings.compare(&own.tally, &to, 6, 0, "time of the words", c.left.bits, w[16])
+      Recordings.compare(&own.tally, &to, 6, 0, "how long the words are", c.long.bits, w[17])
     }
   }
-  own.heard_at = n
-  if is_all and n < own.heard_count {
-    tell(
-      &own,
+  let menu = &own.menu
+  PauseMenus.update(rom, &menu, &b, &own.pad, &own.wishes, asked == 2, time)
+  Recordings.compare(&own.tally, &to, 6, 1, "step of the menu", u32(u8(menu.step)), m[0])
+  if menu.step != .away or m[0] != 0 {
+    Recordings.compare(&own.tally, &to, 6, 1, "which line", wrap(u32(menu.chosen)) & 0xFFFF, m[1])
+    Recordings.compare(&own.tally, &to, 6, 1, "which menu", menu.list, m[2])
+    Recordings.compare(&own.tally, &to, 6, 1, "key", if menu.is_held then 1 else 0, m[3])
+    Recordings.compare(&own.tally, &to, 6, 1, "when it is kept", menu.keeps_in, m[4])
+    Recordings.compare(&own.tally, &to, 6, 1, "next goal", menu.hint, m[5])
+    Recordings.compare(&own.tally, &to, 6, 1, "goal that is told", menu.told, m[6])
+    Recordings.compare(&own.tally, &to, 6, 1, "until a goal is told", menu.hint_left.bits, m[7])
+    Recordings.compare(&own.tally, &to, 6, 1, "how much of the menu", menu.fade.bits, m[8])
+    Recordings.compare(&own.tally, &to, 6, 1, "turn of the light", menu.spin.bits, m[9])
+    Recordings.compare(&own.tally, &to, 6, 1, "blinking", menu.blink.bits, m[10])
+    Recordings.compare(&own.tally, &to, 6, 1, "rest of a key", menu.rest.bits, m[11])
+    Recordings.compare(&own.tally, &to, 6, 1, "sway", menu.sway.bits, m[12])
+  }
+  let loud = u32(own.wishes.music) | (u32(own.wishes.effects) << 8) | (u32(own.wishes.speech) << 16)
+  Recordings.compare(&own.tally, &to, 6, 2, "how loud it is to be", loud, m[13])
+  Recordings.compare(&own.tally, &to, 6, 2, "wishes", u32(own.wishes.marks), m[14] & 0x98)
+  Recordings.compare(&own.tally, &to, 6, 2, "how it is flown", u32(own.pad.marks) & 0xFF, m[15] & 0xFF)
+  Recordings.compare(&own.tally, &to, 6, 2, "mode", u32(u8(b.mode)), m[17])
+  Recordings.compare(&own.tally, &to, 6, 2, "asks", u32(b.asks) & 0x31, m[18] & 0x31)
+}
+positional fn compare_letters(
+  own: &State,
+  to: &Texts.Writer,
+  r: &Recordings.Reader,
+  id: u32,
+  count: u32,
+  line: [Letters.Letter],
+  skips_words: bool,
+) {
+  let right = Recordings.next(&r)
+  Recordings.compare(&own.tally, &to, 7, id, "how many letters", count, right)
+  for i in 0..right bound 512 {
+    let what = Recordings.next(&r)
+    let at = Recordings.next(&r)
+    if i >= count { continue }
+    let l = line[i] else { continue }
+    if not skips_words { Recordings.compare(&own.tally, &to, 7, id, "letter", l.what, what) }
+    Recordings.compare(
+      &own.tally,
       &to,
-      4,
-      own.heard[n].kind,
-      "a sound too few",
-      0,
-      own.heard[n].words[if own.heard[n].kind == begins then 10 else 0],
+      7,
+      id,
+      "place of a letter",
+      (wrap(u32(i32(l.x))) & 0xFFFF) | (wrap(u32(i32(l.y))) << 16),
+      at,
     )
+  }
+}
+positional fn compare_written(rom: [u8], own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let high = if own.battle.is_shown then own.dials.high * 170 / 224 else own.dials.high
+  let c = &own.captions
+  let place = Captions.place_of(c, own.dials.wide, high)
+  let is_up = Recordings.next(&r)
+  Recordings.compare(&own.tally, &to, 7, 0, "whether words are seen", if place.is_seen then 1 else 0, is_up)
+  if is_up != 0 {
+    Recordings.compare(&own.tally, &to, 7, 0, "words x", Singles.whole(place.x).bits, Recordings.next(&r))
+    Recordings.compare(&own.tally, &to, 7, 0, "words y", Singles.whole(place.y).bits, Recordings.next(&r))
+    for _ in 0..2 { let _ = Recordings.next(&r) }
+    Recordings.compare(&own.tally, &to, 7, 0, "words ink", Captions.ink, Recordings.next(&r))
+    let _ = Recordings.next(&r)
+    compare_letters(&own, &to, &r, 0, c.count, c.letters[c.first..] else [], false)
+  }
+  let m = &own.menu
+  PauseMenus.draw(rom, &m, own.letters, own.book, own.battle, own.pad, own.wishes, own.dials.wide, own.dials.high)
+  let count = Recordings.next(&r)
+  Recordings.compare(&own.tally, &to, 7, 1, "lines of the menu", m.line_count, count)
+  for _ in 0..count bound 16 {
+    let n = Recordings.next(&r) & 15
+    let l = &m.lines[n]
+    Recordings.compare(&own.tally, &to, 7, n, "line x", l.x.bits, Recordings.next(&r))
+    Recordings.compare(&own.tally, &to, 7, n, "line y", l.y.bits, Recordings.next(&r))
+    Recordings.compare(&own.tally, &to, 7, n, "line wide", l.wide.bits, Recordings.next(&r))
+    Recordings.compare(&own.tally, &to, 7, n, "line high", l.high.bits, Recordings.next(&r))
+    Recordings.compare(&own.tally, &to, 7, n, "line ink", l.ink, Recordings.next(&r))
+    let _ = Recordings.next(&r)
+    compare_letters(&own, &to, &r, n, l.count, l.letters[..], l.is_bar)
+  }
+  if Recordings.next(&r) == 0 { return }
+  Recordings.compare(&own.tally, &to, 7, 1, "how dark it is", m.shade, Recordings.next(&r))
+  for i in 0..12 {
+    let right = Recordings.next(&r)
+    if m.has_sign { Recordings.compare(&own.tally, &to, 7, i, "sign", m.sign.m[i].bits, right) }
+  }
+  if m.has_sign {
+    Recordings.compare(&own.tally, &to, 7, 1, "light x", m.light.x.bits, Recordings.next(&r))
+    Recordings.compare(&own.tally, &to, 7, 1, "light y", m.light.y.bits, Recordings.next(&r))
+  }
+}
+
+// ---- What the instruments show
+
+// Which number the recording has for a picture, or for one of its parts.
+positional fn picture_of(what: u32 in 0..256, figure: u32, part: u32 in 0..4) -> u32 {
+  if figure < 10 { return 16 + figure }
+  if what >= Dials.marks { return 48 + what - Dials.marks }
+  return match what { 0, 1 { 1 + what } 2 { 3 + part } else { 1 + what } }
+}
+// Goes from the recording's last one to its first, since the last one is drawn first there.
+positional fn compare_dials(rom: [u8], own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let d = &own.dials
+  Dials.draw(rom, &d, own.battle, own.pad)
+  for _ in 0..3 { let _ = Recordings.next(&r) }
+  let hides = Recordings.next(&r) & 0x180 != 0
+  Recordings.compare(
+    &own.tally,
+    &to,
+    5,
+    0,
+    "whether they are hidden",
+    if Dials.is_hidden(own.battle, own.pad) then 1 else 0,
+    if hides then 1 else 0,
+  )
+  Recordings.compare(&own.tally, &to, 5, 0, "how clear they are", d.clear.bits, Recordings.next(&r))
+  let _ = Recordings.next(&r)
+  let list = Recordings.next(&r)
+  Recordings.compare(
+    &own.tally,
+    &to,
+    5,
+    0,
+    "radar",
+    if not d.shows_radar then 0 else if d.radar.is_in_seat then 2 else 3,
+    list,
+  )
+  let count = Recordings.next(&r)
+  Recordings.compare(&own.tally, &to, 5, 0, "how many pictures", d.sign_count, count)
+  for i in 0..count bound 64 {
+    let g = &d.signs[min(wrap(count - 1 - i), 31)]
+    let head = Recordings.next(&r)
+    let words = stack([u32; 6])
+    for k in 0..6 { words[k] = Recordings.next(&r) }
+    if wrap(count - 1 - i) >= d.sign_count { continue }
+    let id = u32(g.slot)
+    let mine = id | (if g.step_y != 0 then (u32(g.count) << 16) | 0x100 else 0x10000 | (u32(g.count) << 8))
+    Recordings.compare(&own.tally, &to, 5, id, "picture", mine, head)
+    Recordings.compare(&own.tally, &to, 5, id, "picture x", g.x.bits, words[0])
+    Recordings.compare(&own.tally, &to, 5, id, "picture y", g.y.bits, words[1])
+    Recordings.compare(&own.tally, &to, 5, id, "picture wide", g.wide.bits, words[2])
+    Recordings.compare(&own.tally, &to, 5, id, "picture high", g.high.bits, words[3])
+    Recordings.compare(&own.tally, &to, 5, id, "picture ink", g.ink, words[4])
+    var all: u32 = 0
+    for k in 0..u32(g.count) bound 4 {
+      all = all | ((picture_of(g.what, if k < 2 then u32(g.figures[k & 1]) else 255, k) & 255) << ((k & 3) * 8))
+    }
+    // Without the game around it, a flight goes on below no lives, where the original shows whatever stands before its figures.
+    if id != Dials.s_lives or own.battle.lives >= 0 {
+      Recordings.compare(&own.tally, &to, 5, id, "what it shows", all, words[5])
+    }
+  }
+  for _ in 0..12 { let _ = Recordings.next(&r) }
+  compare_radar(&own, &to, &r)
+  let has = Recordings.next(&r)
+  Recordings.compare(
+    &own.tally,
+    &to,
+    5,
+    0,
+    "cockpit",
+    (if own.seat.has_screens then 1 else 0) | (if d.radar.has_seat then 0x100 else 0),
+    has,
+  )
+  if has & 1 != 0 {
+    for i in 0..Dials.screens_most {
+      let c = d.screens[i]
+      Recordings.compare(
+        &own.tally,
+        &to,
+        5,
+        i,
+        "screen",
+        if c.what == 0xFF then 0 else picture_of(c.what, if c.what == Dials.figures then c.figure else 255, 0),
+        Recordings.next(&r),
+      )
+      Recordings.compare(&own.tally, &to, 5, i, "ink of a screen", c.ink, Recordings.next(&r))
+    }
+  }
+  Recordings.compare(&own.tally, &to, 5, 0, "how clear the craft is", d.places[2].ink >> 24, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 5, 0, "wipe", d.wipe.bits, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 5, 0, "age", d.age, Recordings.next(&r))
+  let lamps = Recordings.next(&r)
+  Recordings.compare(&own.tally, &to, 5, 0, "how many lamps", own.seat.lamp_count, lamps)
+  for i in 0..lamps bound 8 {
+    let ink = Recordings.next(&r)
+    if i < Seats.lamps_most {
+      Recordings.compare(
+        &own.tally,
+        &to,
+        5,
+        i,
+        "lamp",
+        if own.seat.lamps[i].phase == .dark then 0 else own.seat.lamps[i].ink,
+        ink,
+      )
+    }
+  }
+}
+positional fn pair(a: i16, b: i16) -> u32 {
+  let low: u16 = wrap(a)
+  let high: u16 = wrap(b)
+  return u32(low) | (u32(high) << 16)
+}
+positional fn compare_slice(
+  own: &State,
+  to: &Texts.Writer,
+  r: &Recordings.Reader,
+  n: u32,
+  s: Radars.Slice,
+  is_disc: bool,
+) {
+  Recordings.compare(&own.tally, &to, 6, n, "kind of slice", if is_disc then 1 else 0, Recordings.next(&r))
+  Recordings.compare(
+    &own.tally,
+    &to,
+    6,
+    n,
+    "corners",
+    u32(s.corners[0]) | (u32(s.corners[1]) << 8) | (u32(s.corners[2]) << 16),
+    Recordings.next(&r),
+  )
+  for k in 0..3 {
+    Recordings.compare(&own.tally, &to, 6, n, "place on the picture", pair(s.across[k], s.down[k]), Recordings.next(&r))
+  }
+  Recordings.compare(&own.tally, &to, 6, n, "ink", s.ink, Recordings.next(&r))
+}
+positional fn compare_radar(own: &State, to: &Texts.Writer, r: &Recordings.Reader) {
+  let d = &own.dials.radar
+  for i in 0..512u32 {
+    let at = i * 4
+    Recordings.compare(
+      &own.tally,
+      &to,
+      6,
+      i,
+      "picture of the radar",
+      u32(d.picture[at])
+          | (u32(d.picture[at + 1]) << 8)
+          | (u32(d.picture[at + 2]) << 16)
+          | (u32(d.picture[at + 3]) << 24),
+      Recordings.next(&r),
+    )
+  }
+  Recordings.compare(
+    &own.tally,
+    &to,
+    6,
+    0,
+    "middle",
+    (wrap(u32(d.column)) & 0xFFFF) | (wrap(u32(d.row)) << 16),
+    Recordings.next(&r),
+  )
+  Recordings.compare(&own.tally, &to, 6, 0, "dots", d.dot_count, Recordings.next(&r))
+  let none_now: u32 = 0xFFFFFFFF
+  Recordings.compare(
+    &own.tally,
+    &to,
+    6,
+    0,
+    "where it points",
+    if let n = d.now then n else none_now,
+    Recordings.next(&r),
+  )
+  // The original never sets where it points before it has anything to point to.
+  let angle = Recordings.next(&r)
+  let spread = Recordings.next(&r)
+  if own.unset_angle == none { own.unset_angle = angle }
+  if d.now != none and (own.unset_angle else 0) != angle {
+    Recordings.compare(&own.tally, &to, 6, 0, "angle", d.angle.bits, angle)
+    Recordings.compare(&own.tally, &to, 6, 0, "spread", d.spread.bits, spread)
+  }
+  Recordings.compare(&own.tally, &to, 6, 0, "clear", d.clear.bits, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 6, 0, "since", d.since.bits, Recordings.next(&r))
+  Recordings.compare(&own.tally, &to, 6, 0, "in the cockpit", if d.is_in_seat then 1 else 0, Recordings.next(&r))
+  for i in 0..11u32 {
+    let p = if d.is_in_seat then d.seat[i] else d.flat[i]
+    let xy = Recordings.next(&r)
+    let z = Recordings.next(&r)
+    if (i == 8 or i == 9) and d.wedge_count == 0 { continue }
+    Recordings.compare(&own.tally, &to, 6, i, "corner", pair(p.x, p.y), xy)
+    Recordings.compare(&own.tally, &to, 6, i, "depth of a corner", pair(p.z, 0), z)
+  }
+  let count = Recordings.next(&r)
+  Recordings.compare(&own.tally, &to, 6, 0, "slices", d.wedge_count + Radars.corners, count)
+  let wedges = max(count, 8) - 8
+  for i in 0..count bound 16 {
+    if i < wedges {
+      compare_slice(&own, &to, &r, i, d.wedge[(i + 8 - min(wedges, 8)) & 7], false)
+    } else {
+      compare_slice(&own, &to, &r, i, d.disc[(i - wedges) & 7], true)
+    }
   }
 }
 
@@ -431,35 +768,29 @@ const parts: [[u8]; 16] = [
   "f_04",
 ]
 positional fn name_of_part(n: u32) -> [u8] { return parts[n & 15] }
-positional fn point(r: &Reader) -> Frames.Point {
-  let x = number(&r)
-  let y = number(&r)
-  return Frames.Point(x = x, y = y, z = number(&r))
-}
-
 tick {
   if not is_over {
     let to = stack(Texts.Writer(to = &lines[used..]))
-    let r = stack(Reader(from = things, at = at))
+    let r = stack(Recordings.Reader(from = things, at = at))
     for _ in 0..160 {
       let from = r.at
-      let long = next(&r)
+      let long = Recordings.next(&r)
       if long == 0 or u64(from) + u64(long) * 4 > length(things) {
         is_over = true
         break
       }
-      let kind = next(&r)
+      let kind = Recordings.next(&r)
       step(rom, words, &state, &r, &to, kind, long)
       if is_over { break }
       r.at = wrap(from + min(long, 262144) * 4)
     }
     at = r.at
     if is_over {
-      to.write_number(tick_count)
+      to.write_number(tally.tick_count)
       to.write(" ticks, ")
-      to.write_number(words_met)
+      to.write_number(tally.words_met)
       to.write(" words, wrong: ")
-      to.write_number(words_wrong)
+      to.write_number(tally.words_wrong)
       to.write("\n")
     }
     used = u32(min(used + to.used, 262144))

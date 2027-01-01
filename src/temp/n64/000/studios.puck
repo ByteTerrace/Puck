@@ -12,20 +12,17 @@ import Unzips
 // Numbers that the original writes out.
 const n4096: Singles.Single = Singles.of("4096")
 
-// The instruments and the songs go on once for each two blocks.
-const blocks_each: u32 = Instruments.samples_each / Mixers.block
-
 export struct Studio without == {
   bank: Banks.Bank
   board: Mixers.Board
   band: Instruments.Band
   songs: Songs.Player
   space: Emitters.Space
-  left: u32 = blocks_each
+  left: u32 = 2
   is_on: bool = false
 }
 /// How many voices there are, and how many of them music and effects may have.
-export struct Size { voices: u32 = 20 music: u32 = 16 effects: u32 = 7 }
+export struct Size { voices: u32 = 20 music: u32 = 16 effects: u32 = 7 rate: u32 in 1..=65535 = Mixers.usual_rate }
 
 /// Reads what the cartridge has, and is silent. False if it isn't there.
 export positional fn begin(s: &Studio, d: &Unzips.Desk, rom: [u8], size: Size) -> bool {
@@ -37,10 +34,11 @@ export positional fn begin(s: &Studio, d: &Unzips.Desk, rom: [u8], size: Size) -
 export positional fn restart(s: &Studio, rom: [u8], size: Size) {
   Banks.forget(&s.bank)
   Mixers.begin(&s.board, rom)
-  Instruments.begin(&s.band, rom, size.voices, size.music, size.effects)
+  s.board.rate = size.rate
+  Instruments.begin(&s.band, rom, size.voices, size.music, size.effects, size.rate)
   Songs.begin(&s.songs)
   Emitters.begin(&s.space)
-  s.left = blocks_each
+  s.left = Mixers.blocks_of(size.rate)
   s.is_on = true
 }
 /// Has the sounds of a group there.
@@ -68,7 +66,7 @@ export positional fn step(s: &Studio) {
   if not s.is_on { return }
   s.left = sat(s.left - 1)
   if s.left == 0 {
-    s.left = blocks_each
+    s.left = Mixers.blocks_of(s.board.rate)
     advance(&s)
   }
 }
@@ -93,7 +91,7 @@ export positional fn speak(
     Mixers.Sample(info = rate | 0x400000, address = address, length = length, loop_length = length, form = .plain),
     true,
   )
-  let pitch = Singles.packed(0, 0, rate).over(Singles.packed(0, 0, Mixers.rate)).times(n4096).cut()
+  let pitch = Singles.packed(0, 0, rate).over(Singles.packed(0, 0, s.board.rate)).times(n4096).cut()
   Mixers.set_pitch(&s.board, n, wrap(u32(pitch)) & 0xFFFF)
   Mixers.set_volume(&s.board, n, loud << 16, side << 16, back << 16, 0)
   Mixers.start(&s.board, n)

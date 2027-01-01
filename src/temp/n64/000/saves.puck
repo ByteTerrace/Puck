@@ -1,0 +1,659 @@
+/// What the game keeps between flights: how it is played, the three pilots with their medals, the ten best, and which
+/// codes are in force. The original has this in `save_eeprom.c`, `save_manager.c`, `medal_info.c` and `cheats.c`.
+module Saves
+import Cartridges
+import Levels
+import Singles
+
+// Numbers that the original writes out.
+const n60: Singles.Single = Singles.of("60")
+
+export const levels_most: u32 = 19
+export const pilots_most: u32 = 3
+export const records_most: u32 = 10
+/// How many bytes of the cartridge's memory it takes up.
+export const size: u32 = 0xB0
+const magic: u8 = 0x6C
+
+/// How the game is played and heard, one bit for each.
+export flags Wish: u32 {
+  none = 0
+  high_lines = 0x1
+  no_music = 0x2
+  no_effects = 0x4
+  no_speech = 0x8
+  no_captions = 0x10
+  shows_flight = 0x20                         // The title has waited so long that a flight is shown.
+  one_ear = 0x80
+  hears_music = 0x200                         // The player wants the hall of music,
+  sees_films = 0x400                          // and from there the films,
+  leaves_films = 0x800                        // or no more of them.
+}
+/// What a pilot has earned, and how he flies.
+export const upgrades: u32 = 0x7FFE00
+const usual_marks: u32 = 0x19B
+const kept_marks: u32 = 0xAB
+/// The marks of a pilot that open the secret levels and crafts.
+export const opens_canyon: u32 = 0x100000
+export const opens_trench: u32 = 0x200000
+export const opens_hoth: u32 = 0x400000
+export const opens_falcon: u32 = 0x20000
+export const opens_tie: u32 = 0x40000
+export const opens_all: u32 = 0x80000
+/// What codes do.
+export const codes_most: u32 = 29
+export const code_all_levels: u32 = 0x1
+export const code_falcon: u32 = 0x4
+export const code_tie: u32 = 0x8
+export const code_music: u32 = 0x20
+export const code_concert: u32 = 0x80000
+export const code_films: u32 = 0x100000
+export const code_credits: u32 = 0x200000
+export const code_upgrades: u32 = 0x1000000
+export const code_on_foot: u32 = 0x2000000
+export const code_canyon: u32 = 0x4000000
+export const code_trench: u32 = 0x8000000
+export const code_hoth: u32 = 0x10000000
+const secret_code: u32 = 4
+const first_head: u32 = 7
+const last_head: u32 = 18
+
+export struct Pilot without == {
+  name: [u8; 4]
+  rank: u8 = 0
+  done: u8 = 0                                // How many levels are won.
+  medals: [u8; 5]                             // Two bits for each level.
+  marks: u32 = 0
+  owner: u8 = 0                               // A number that no other pilot and no record has.
+}
+export struct Record without == {
+  name: [u8; 3]
+  level: u8 = 0
+  medals: u16 = 0                             // How many of bronze, of silver and of gold, five bits each.
+  owner: u8 = 0
+}
+/// What is written into the cartridge.
+export struct Book without == {
+  wishes: Wish = .none
+  marks: u32 = 0
+  codes: u32 = 0
+  music: u8 = 0
+  effects: u8 = 0
+  speech: u8 = 0
+  control: u8 = 0
+  pilots: [Pilot; pilots_most]
+  used: u8 = 0                                // Which pilots are there, one bit for each.
+  now: u8 = 0                                 // Who has flown last.
+  records: [Record; records_most]
+  magic: u8 = 0
+  seen: [u8; 5]                               // Which films and texts have been seen.
+  language: u8 = 0
+  has_more_room: bool = false                 // The console had its memory pack,
+  key: u32 = 0
+}
+/// Who plays now, and where.
+export struct Player without == {
+  level: u8 = 0
+  craft: u8 = 0
+  difficulty: u8 = 0
+  second: u8 = 0
+  pilot: u8 = 0
+  control: u8 = 0
+  language: u8 = 0
+  name: [u8; 4]
+  marks: u32 = 0
+  wishes: Wish = .none
+  shown_flight: u8 = 0                        // Which flight the title shows next,
+  shown_round: u8 = 0                         // and in which round.
+  has_no_pad: bool = false
+  codes: u32 = 0
+  volumes: [u8; 3]                            // Of the music, of what makes a noise, and of speech.
+  has_more_room: bool = false
+  place: u8 = 0                               // Which place among the best the player has, 0 being none.
+  key: u32 = 0
+}
+/// How far the pilot has got.
+export struct Career without == {
+  lives: i8 = 0
+  rank: u8 = 0
+  second: u8 = 0
+  shots: u8 = 0
+  status: u8 = 0                              // How the last flight ended.
+  goals: [u8; 3]
+  medals: [u8; levels_most]
+  highest: u8 = 0
+  from_start: u8 = 0
+  is_new: u8 = 0
+  had_bridge: u8 = 0
+  had_hangar: u8 = 0
+  owner: u8 = 0
+  has_opened: bool = false                    // The medals have just opened a secret level.
+}
+/// What a flight has come to.
+export struct Flight without == {
+  time: u32 = 0
+  fired: u32 = 0
+  hit: u32 = 0
+  kills: u16 = 0
+  friends: u8 = 0
+  bonuses: u8 = 0
+}
+/// All of it.
+export struct Keeper without == {
+  book: Book
+  player: Player
+  career: Career
+  flight: Flight
+  demands: [[Demand; 3]; levels_most]         // What the medals need.
+  last_marks: u32 = 0                         // What the pilot had earned before the flight.
+  has_changed: bool = false                   // The book is to be written.
+}
+
+// Medals.
+
+export positional fn medals_of(p: Pilot, to: &[u8; levels_most]) {
+  for i in 0..levels_most { to[i] = (p.medals[i / 4] >> ((i % 4) * 2)) & 3 }
+}
+positional fn pack_medals(p: &Pilot, of: [u8; levels_most]) {
+  for i in 0..5 { p.medals[i] = 0 }
+  for i in 0..levels_most { p.medals[i / 4] = p.medals[i / 4] | ((of[i] & 3) << ((i % 4) * 2)) }
+}
+/// The rank that a pilot's medals are worth.
+export positional fn rank_of(medals: [u8; levels_most]) -> u8 {
+  var all: u8 = 0
+  for m in medals { if m != 0 { wrap(all += 1 << ((m - 1) & 7)) } }
+  return min(all >> 2, 15)
+}
+/// What one has to do for a medal.
+export struct Demand without == { time: u32 = 0 kills: u32 = 0 aim: u32 = 0 friends: u32 = 0 bonuses: u32 = 0 }
+/// Reads what each medal of each level needs, from the unpacked bytes of `medal_info`.
+export positional fn read_demands(k: &Keeper, file: [u8]) {
+  for level in 0..levels_most {
+    for n in 0..3u32 {
+      let at = (level * 3 + n) * 12
+      k.demands[level][n] = Demand(
+        time = u32(max(Cartridges.single_at(file, at).times(n60).cut(), 0)),
+        kills = Cartridges.half_at(file, at + 4),
+        aim = Cartridges.byte_at(file, at + 7),
+        friends = Cartridges.byte_at(file, at + 9),
+        bonuses = Cartridges.byte_at(file, at + 11),
+      )
+    }
+  }
+}
+/// Of the medal [n] in a level, from 1 for bronze to 3 for gold.
+export positional fn demand_of(k: Keeper, level: u32, n: u32) -> Demand {
+  return k.demands[min(level, levels_most - 1)][(max(n, 1) - 1) % 3]
+}
+/// How many of a hundred shots have hit.
+export positional fn aim_of(f: Flight) -> u32 {
+  return if f.fired == 0 then 0 else min((wrap(f.hit * 100) / f.fired) & 255, 100)
+}
+/// Which of the five demands a flight has met, one bit for each.
+export positional fn met_by(f: Flight, d: Demand) -> u32 {
+  var met: u32 = 0x1F
+  if f.time > d.time { met = met & 0xFE }
+  if u32(f.kills) < d.kills { met = met & 0xFD }
+  if aim_of(f) < d.aim { met = met & 0xFB }
+  if u32(f.friends) < d.friends { met = met & 0xF7 }
+  if u32(f.bonuses) < d.bonuses { met = met & 0xEF }
+  return met
+}
+/// Which medal a flight is worth.
+export positional fn medal_for(k: Keeper, level: u32, f: Flight) -> u32 {
+  if level == 16 { return u32(f.friends) }
+  for i in 0..3u32 { if met_by(f, demand_of(k, level, 3 - i)) == 0x1F { return 3 - i } }
+  return 0
+}
+const opened: [[u32; 3]; 2] = [[opens_canyon, opens_trench, opens_hoth], [opens_falcon, opens_tie, opens_all]]
+/// Gives the pilot what all the medals together are worth.
+export positional fn open_for_medals(k: &Keeper) {
+  k.career.has_opened = false
+  for part in 0..2u32 {
+    var least: u8 = 3
+    for i in 0..levels_most { if (i < 16) == (part == 0) { least = min(least, k.career.medals[i]) } }
+    for i in 0..3u32 {
+      if u32(least) <= i { continue }
+      if part == 0 and (k.player.marks & opened[part][i]) == 0 { k.career.has_opened = true }
+      k.player.marks = k.player.marks | opened[part][i]
+    }
+  }
+}
+
+// Which crafts fly where.
+
+const usual_crafts_at: u32 = 0x80092D20
+// What marks and codes add, and what a level takes away.
+positional fn more_crafts(k: Keeper, crafts: u32) -> u32 {
+  let marks = k.player.marks
+  let codes = k.player.codes
+  var out = crafts
+  if (marks & opens_all) != 0 { out = out | 0x7F }
+  if (codes & code_falcon) != 0 or (marks & opens_falcon) != 0 { out = out | 0x20 }
+  if (codes & code_tie) != 0 or (marks & opens_tie) != 0 { out = out | 0x40 }
+  return out
+}
+positional fn fewer_crafts(level: u32, crafts: u32) -> u32 {
+  match level {
+    3, 6, 11, 18 { return crafts & 0x10 }
+    8 { return crafts & 3 }
+    10 { return crafts & ~u32(0x18) }
+    16 { return crafts & 0x80 }
+    17 { return crafts & 0x101 }
+    else { return crafts }
+  }
+}
+/// The craft that a level is meant for.
+export positional fn usual_craft(rom: [u8], level: u32) -> u32 in 0..32 {
+  return Cartridges.word_at(rom, wrap(Cartridges.table_at(usual_crafts_at) + level * 4)) & 31
+}
+/// Which crafts the player may take into a level, one bit for each. 256 says that it has been won.
+export positional fn crafts_of(rom: [u8], k: Keeper, level: u32) -> u32 {
+  var out: u32 = 1 << usual_craft(rom, level)
+  let highest = u32(k.career.highest)
+  if level < highest and (out & 0xD) != 0 {
+    if highest >= 5 { out = out | 4 }
+    if highest >= 10 { out = out | 8 }
+    if highest >= 15 { out = out | 1 }
+  }
+  out = more_crafts(k, out)
+  if level < highest { out = out | 0x100 }
+  return fewer_crafts(level, out)
+}
+/// Which ones are shown for a level, also those that aren't there yet.
+export positional fn crafts_shown(rom: [u8], k: Keeper, level: u32) -> u32 {
+  var out: u32 = 1 << usual_craft(rom, level)
+  if (out & 0xD) != 0 { out = out | 0xD }
+  out = more_crafts(k, out)
+  if (out & 1) != 0 { out = out | 0x100 }
+  return fewer_crafts(level, out)
+}
+
+/// Which weapon is loaded beside the lasers, or 255 for none.
+export positional fn second_of(k: Keeper, level: u32, craft: u32) -> u8 {
+  let marks = k.player.marks
+  return match craft {
+    0 { if level == 8 then 1 else if (marks & 0x2000) != 0 then 8 else 5 }
+    1 { 4 }
+    2 { if (marks & 0x800) != 0 then 3 else 2 }
+    3 { if (marks & 0x4000) != 0 then 9 else 7 }
+    4 { 6 }
+    5, 8 { 8 }
+    else { 255 }
+  }
+}
+// The best.
+
+positional fn worth(medals: u16) -> u32 {
+  let m = u32(medals)
+  return ((m & 0x1F) + ((m >> 4) & 0x3E) + ((m >> 8) & 0x7C)) * 2
+}
+positional fn worth_of(k: Keeper, n: u32 in 0..records_most) -> u32 {
+  return wrap(worth(k.book.records[n].medals) + (if k.book.records[n].owner == k.career.owner then 1 else 0))
+}
+positional fn copy_record(k: &Keeper, from: u32 in 0..records_most, to: u32 in 0..records_most) {
+  k.book.records[to] = k.book.records[from]
+}
+positional fn write_record(k: &Keeper, n: u32 in 0..records_most, medals: u16, level: u8) {
+  let r = &k.book.records[n]
+  for i in 0..3 { r.name[i] = k.player.name[i] }
+  r.level = level
+  r.medals = medals
+  r.owner = k.career.owner
+}
+/// Puts the pilot among the best, where the medals reach.
+export positional fn submit(k: &Keeper, level: u8) {
+  var medals: u16 = 0
+  for m in k.career.medals { if m != 0 { wrap(medals += 1 << (((m - 1) & 3) * 5)) } }
+  var has = false
+  for i in 0..records_most {
+    if k.book.records[i].owner == k.career.owner {
+      write_record(&k, i, medals, level)
+      has = true
+      break
+    }
+  }
+  if not has {
+    for i in 0..records_most {
+      if worth(medals) < worth_of(k, i) { continue }
+      for n in 0..records_most - 1 {
+        let to = records_most - 1 - n
+        if to > i { copy_record(&k, to - 1, to) }
+      }
+      write_record(&k, i, medals, level)
+      break
+    }
+  }
+  for i in 0..records_most {
+    for j in 0..records_most {
+      if j <= i or worth_of(k, i) >= worth_of(k, j) { continue }
+      let a = k.book.records[i].medals
+      let owner = k.book.records[i].owner
+      let of = k.book.records[i].level
+      let name = stack([u8; 3])
+      for n in 0..3 { name[n] = k.book.records[i].name[n] }
+      copy_record(&k, j, i)
+      for n in 0..3 { k.book.records[j].name[n] = name[n] }
+      k.book.records[j].level = of
+      k.book.records[j].medals = a
+      k.book.records[j].owner = owner
+    }
+  }
+  k.player.place = 0
+  for i in 0..records_most {
+    if k.book.records[i].owner == k.career.owner {
+      k.player.place = u8(i + 1)
+      break
+    }
+  }
+}
+const usual_names_at: u32 = 0x80093C64
+/// Begins the list of the best anew. Who owned a record still does.
+export positional fn forget_records(rom: [u8], k: &Keeper) {
+  for i in 0..records_most {
+    let name = Cartridges.table_at(Cartridges.word_at(rom, wrap(Cartridges.table_at(usual_names_at) + i * 4)))
+    for n in 0..3u32 { k.book.records[i].name[n] = u8(Cartridges.byte_at(rom, wrap(name + n))) }
+    k.book.records[i].medals = u16(9 - i)
+    k.book.records[i].level = u8(9 - i)
+  }
+}
+
+// Codes.
+
+const codes_at: u32 = 0x800940D0
+const kept_codes_at: u32 = 0x80094144
+positional fn is_kept(rom: [u8], code: u32) -> bool {
+  for i in 0..codes_most {
+    let it = Cartridges.byte_at(rom, wrap(Cartridges.table_at(kept_codes_at) + i))
+    if it == 0xFF { return false }
+    if it == code { return true }
+  }
+  return false
+}
+positional fn kept_of(rom: [u8], codes: u32) -> u32 {
+  var kept: u32 = 0
+  for i in 0..codes_most { if ((codes >> i) & 1) != 0 and is_kept(rom, i) { kept = kept | (1 << i) } }
+  return kept
+}
+// What the eight letters of a code come to.
+positional fn sum_of(code: [u8]) -> u32 {
+  var sum: u32 = 0xFAC5FAC5
+  for i in 0..8 {
+    var c = (sum ^ u32(code[i] else 0)) & 0xFF
+    for _ in 0..8 { c = if (c & 1) != 0 then (c >> 1) ^ 0xEDB88320 else c >> 1 }
+    sum = c ^ (sum >> 8)
+  }
+  return sum
+}
+export enum Answer: u8 { unknown = 0 is_on = 1 is_off = 2 }
+export struct Told { answer: Answer = .unknown is_kept: bool = false }
+/// Puts a code of eight letters in force.
+export positional fn take_code(rom: [u8], k: &Keeper, code: [u8]) -> Told {
+  let sum = sum_of(code)
+  for i in 0..codes_most {
+    if Cartridges.word_at(rom, wrap(Cartridges.table_at(codes_at) + i * 4)) != sum { continue }
+    k.player.codes = k.player.codes | (1 << i)
+    // Only one of the heads on the title can be there.
+    if i >= first_head and i <= last_head {
+      for n in first_head..=last_head { k.player.codes = k.player.codes & ~(1 << n) }
+      k.player.codes = k.player.codes | (1 << i)
+    }
+    return Told(answer = if i == secret_code then .unknown else .is_on, is_kept = is_kept(rom, i))
+  }
+  return Told()
+}
+
+// Pilots.
+
+positional fn free_owner(k: Keeper) -> u8 {
+  for id in 1..255u32 {
+    var is_used = false
+    for i in 0..pilots_most { if u32(k.book.pilots[i].owner) == id { is_used = true } }
+    for i in 0..records_most { if u32(k.book.records[i].owner) == id { is_used = true } }
+    if not is_used { return u8(id) }
+  }
+  return 255
+}
+positional fn write_book(k: &Keeper) {
+  k.book.magic = magic
+  k.book.has_more_room = k.player.has_more_room
+  k.book.key = k.player.key
+  k.has_changed = true
+}
+/// Keeps how the game is played.
+export positional fn keep_wishes(rom: [u8], k: &Keeper) {
+  k.book.wishes = k.player.wishes
+  k.book.marks = k.player.marks & kept_marks
+  k.book.music = k.player.volumes[0]
+  k.book.effects = k.player.volumes[1]
+  k.book.speech = k.player.volumes[2]
+  k.book.control = k.player.control
+  k.book.language = k.player.language
+  k.book.codes = kept_of(rom, k.player.codes)
+  write_book(&k)
+}
+/// Plays as the book says.
+export positional fn read_wishes(rom: [u8], k: &Keeper) {
+  k.player.wishes = k.book.wishes
+  k.player.marks = (k.player.marks & ~kept_marks) | (k.book.marks & kept_marks)
+  k.player.volumes[0] = k.book.music
+  k.player.volumes[1] = k.book.effects
+  k.player.volumes[2] = k.book.speech
+  k.player.control = k.book.control
+  k.player.language = k.book.language
+  k.player.codes = kept_of(rom, k.book.codes)
+  if k.player.has_more_room == k.book.has_more_room { return }
+  k.player.wishes = if k.player.has_more_room then k.player.wishes | .high_lines else k.player.wishes & ~Wish.high_lines
+  keep_wishes(rom, &k)
+}
+/// Marks a film or a text as seen.
+export positional fn mark_seen(k: &Keeper, n: u32 in 0..40) {
+  if has_seen(k, n) { return }
+  k.book.seen[n / 8] = k.book.seen[n / 8] | (1 << (n % 8))
+  write_book(&k)
+}
+export positional fn has_seen(k: Keeper, n: u32 in 0..40) -> bool { return ((k.book.seen[n / 8] >> (n % 8)) & 1) != 0 }
+/// Writes down how far the pilot is.
+export positional fn keep_pilot(k: &Keeper, n: u32 in 0..pilots_most) {
+  let p = &k.book.pilots[n]
+  // The letters after the end of a shorter name stay.
+  for i in 0..4 {
+    p.name[i] = k.player.name[i]
+    if p.name[i] == 0 { break }
+  }
+  p.rank = k.career.rank
+  p.done = min(k.career.highest, 16)
+  p.marks = k.player.marks & upgrades
+  p.owner = k.career.owner
+  pack_medals(&p, k.career.medals)
+  k.book.now = u8(n)
+  k.book.used = k.book.used | (1 << n)
+  write_book(&k)
+}
+export positional fn has_pilot(k: Keeper, n: u32 in 0..pilots_most) -> bool { return ((k.book.used >> n) & 1) != 0 }
+/// Begins with a new pilot.
+export positional fn begin_pilot(k: &Keeper, name: [u8], n: u32 in 0..pilots_most) {
+  k.career.lives = 3
+  k.career.rank = 0
+  for i in 0..4 {
+    k.player.name[i] = name[i] else 0
+    if k.player.name[i] == 0 { break }
+  }
+  k.player.marks = k.player.marks & 0xFF8001FF
+  k.career.highest = 0
+  for i in 0..levels_most { k.career.medals[i] = 0 }
+  k.player.level = 0
+  k.player.pilot = u8(n)
+  k.career.is_new = 1
+  if (k.player.codes & code_upgrades) != 0 { k.player.marks = k.player.marks | 0x1FE00 }
+  k.career.owner = free_owner(k)
+  keep_pilot(&k, n)
+}
+/// Goes on with one of the book.
+export positional fn take_pilot(k: &Keeper, n: u32 in 0..pilots_most) {
+  k.career.lives = 3
+  k.career.rank = k.book.pilots[n].rank
+  for i in 0..4 {
+    k.player.name[i] = k.book.pilots[n].name[i]
+    if k.player.name[i] == 0 { break }
+  }
+  k.player.marks = (k.player.marks & ~upgrades) | (k.book.pilots[n].marks & upgrades)
+  k.career.highest = k.book.pilots[n].done
+  k.player.level = k.book.pilots[n].done
+  k.career.owner = k.book.pilots[n].owner
+  k.player.pilot = u8(n)
+  medals_of(k.book.pilots[n], &k.career.medals)
+  k.career.is_new = 1
+  if (k.player.codes & code_upgrades) != 0 { k.player.marks = k.player.marks | 0x1FE00 }
+  if u32(k.book.now) != n {
+    k.book.now = u8(n)
+    write_book(&k)
+  }
+}
+export positional fn forget_pilot(k: &Keeper, n: u32 in 0..pilots_most) {
+  k.book.pilots[n] = Pilot()
+  k.book.used = k.book.used & ~(1 << n)
+  write_book(&k)
+}
+/// No pilot has won more than all the levels.
+export positional fn mend_pilot(k: &Keeper, n: u32 in 0..pilots_most) {
+  k.book.pilots[n].done = min(k.book.pilots[n].done, 16)
+}
+
+// The usual.
+
+export positional fn forget_wishes(k: &Keeper) {
+  k.player.marks = usual_marks
+  k.player.wishes = if k.player.has_more_room then k.player.wishes | .high_lines else k.player.wishes & ~Wish.high_lines
+}
+export positional fn forget_volumes(k: &Keeper) {
+  for i in 0..3 { k.player.volumes[i] = 127 }
+  k.player.wishes = (k.player.wishes & ~Wish(0x8C)) | .no_captions
+}
+/// Begins with a new book.
+export positional fn begin(rom: [u8], k: &Keeper, has_more_room: bool) {
+  k.player = Player(
+    marks = usual_marks,
+    wishes = .no_captions,
+    has_more_room = has_more_room,
+    volumes = [127, 127, 127],
+  )
+  if has_more_room { k.player.wishes = k.player.wishes | .high_lines }
+  k.career = Career()
+  k.flight = Flight()
+  k.book = Book()
+  forget_records(rom, &k)
+  write_book(&k)
+  keep_wishes(rom, &k)
+}
+/// Begins with a book that was written before, if it is one.
+export positional fn begin_with(rom: [u8], k: &Keeper, has_more_room: bool, from: [u8]) {
+  begin(rom, &k, has_more_room)
+  if length(from) < 0xA3 or from[0xA2] != magic { return }
+  read(from, &k.book)
+  read_wishes(rom, &k)
+}
+/// Notes what is switched off because it's silent anyway.
+export positional fn mark_volumes(k: &Keeper) {
+  var w = k.player.wishes & ~Wish(0xE)
+  if k.player.volumes[0] == 0 { w = w | .no_music }
+  if k.player.volumes[1] == 0 { w = w | .no_effects }
+  if k.player.volumes[2] == 0 { w = w | .no_speech }
+  k.player.wishes = w
+}
+/// Goes on to the next flight that the title shows. They come in five rounds of five.
+export positional fn show_next(k: &Keeper) {
+  let p = &k.player
+  p.shown_flight = (p.shown_flight + 1) % 6
+  if p.shown_flight != 5 { return }
+  if p.shown_round < 4 {
+    p.shown_round = p.shown_round + 1
+    p.shown_flight = 0
+  } else {
+    p.shown_round = 0
+  }
+}
+/// What a flight in this level earns besides its medal.
+export positional fn earn(k: &Keeper, level: u32) {
+  if level == 4 { k.player.marks = k.player.marks | 0x1000 }
+  if level == 9 { k.player.marks = k.player.marks | 0x400 }
+}
+
+// ---- The book and who plays, as the original keeps them in its memory
+
+positional fn put_word(to: &[u8], at: u64, n: u32) {
+  for i in 0..4u64 { if at + i < length(to) { to[at + i] = u8((n >> (i * 8)) & 255) } }
+}
+positional fn put_byte(to: &[u8], at: u64, n: u8) { if at < length(to) { to[at] = n } }
+positional fn word_of(from: [u8], at: u64) -> u32 {
+  let place = from[at..][0..4] else { return 0 }
+  return load(u32, place)
+}
+positional fn byte_of(from: [u8], at: u64) -> u8 { return from[at] else 0 }
+/// Writes the book into [size] bytes. What it doesn't have a name for is left as it is.
+export positional fn write(to: &[u8], b: Book) {
+  put_word(&to, 0, u32(b.wishes))
+  put_word(&to, 4, b.marks)
+  put_word(&to, 8, b.codes)
+  put_byte(&to, 0x10, b.music)
+  put_byte(&to, 0x11, b.effects)
+  put_byte(&to, 0x12, b.speech)
+  put_byte(&to, 0x13, b.control)
+  for i in 0..pilots_most {
+    let at = 0x14 + u64(i) * 20
+    for n in 0..4 { put_byte(&to, at + n, b.pilots[i].name[n]) }
+    put_byte(&to, at + 4, b.pilots[i].rank)
+    put_byte(&to, at + 5, b.pilots[i].done)
+    for n in 0..5 { put_byte(&to, at + 6 + n, b.pilots[i].medals[n]) }
+    put_word(&to, at + 12, b.pilots[i].marks)
+    put_byte(&to, at + 16, b.pilots[i].owner)
+  }
+  put_byte(&to, 0x50, b.used)
+  put_byte(&to, 0x51, b.now)
+  for i in 0..records_most {
+    let at = 0x52 + u64(i) * 8
+    for n in 0..3 { put_byte(&to, at + n, b.records[i].name[n]) }
+    put_byte(&to, at + 3, b.records[i].level)
+    put_byte(&to, at + 4, u8(b.records[i].medals & 255))
+    put_byte(&to, at + 5, u8(b.records[i].medals >> 8))
+    put_byte(&to, at + 6, b.records[i].owner)
+  }
+  put_byte(&to, 0xA2, b.magic)
+  for n in 0..5 { put_byte(&to, 0xA3 + n, b.seen[n]) }
+  put_byte(&to, 0xA8, b.language)
+  put_byte(&to, 0xA9, if b.has_more_room then 1 else 0)
+  put_word(&to, 0xAC, b.key)
+}
+/// Reads such a book.
+export positional fn read(from: [u8], b: &Book) {
+  b.wishes = Wish(word_of(from, 0))
+  b.marks = word_of(from, 4)
+  b.codes = word_of(from, 8)
+  b.music = byte_of(from, 0x10)
+  b.effects = byte_of(from, 0x11)
+  b.speech = byte_of(from, 0x12)
+  b.control = byte_of(from, 0x13)
+  for i in 0..pilots_most {
+    let at = 0x14 + u64(i) * 20
+    for n in 0..4 { b.pilots[i].name[n] = byte_of(from, at + n) }
+    b.pilots[i].rank = byte_of(from, at + 4)
+    b.pilots[i].done = byte_of(from, at + 5)
+    for n in 0..5 { b.pilots[i].medals[n] = byte_of(from, at + 6 + n) }
+    b.pilots[i].marks = word_of(from, at + 12)
+    b.pilots[i].owner = byte_of(from, at + 16)
+  }
+  b.used = byte_of(from, 0x50)
+  b.now = byte_of(from, 0x51)
+  for i in 0..records_most {
+    let at = 0x52 + u64(i) * 8
+    for n in 0..3 { b.records[i].name[n] = byte_of(from, at + n) }
+    b.records[i].level = byte_of(from, at + 3)
+    b.records[i].medals = u16(byte_of(from, at + 4)) | (u16(byte_of(from, at + 5)) << 8)
+    b.records[i].owner = byte_of(from, at + 6)
+  }
+  b.magic = byte_of(from, 0xA2)
+  for n in 0..5 { b.seen[n] = byte_of(from, 0xA3 + n) }
+  b.language = byte_of(from, 0xA8)
+  b.has_more_room = byte_of(from, 0xA9) != 0
+  b.key = word_of(from, 0xAC)
+}

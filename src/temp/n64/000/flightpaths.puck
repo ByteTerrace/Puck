@@ -47,9 +47,10 @@ export struct Wait without == { left: Singles.Single flag: u8 = 0 to: u8 = 0 cou
 const no_wait: Wait = Wait(left = zero)
 
 /// What a path can set off.
-export enum What: u8 { note = 0 speed = 1 swing = 2 leave = 3 target = 4 wait = 5 nose = 6 tell = 7 }
+export enum What: u8 { note = 0 speed = 1 swing = 2 leave = 3 target = 4 wait = 5 nose = 6 tell = 7 nothing = 8 }
 
-/// Something that happens on a path at [when]. The notes are for whoever follows it to read.
+/// Something that happens on a path at [when]. The notes are for whoever follows it to read, and nothing more than its
+/// flag and count comes of [What.nothing].
 export struct Event without == {
   when: Singles.Single
   what: What = .note
@@ -347,6 +348,7 @@ positional fn happen(
   said.event = number
   let keeps = (ways & .keeps) != .none
   match e.what {
+    nothing { }
     note, tell { said.did = said.did | .has_event }
     speed {
       if keeps { return }
