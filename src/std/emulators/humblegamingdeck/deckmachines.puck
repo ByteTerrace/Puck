@@ -35,6 +35,8 @@ export enum Use: u8 {
 
 export struct Pad {
   buttons: Buttons
+  /// A seven-pin Vaus in place of the pad. The dial gives the raw serial byte and A is its button.
+  paddle: u8? = none
   shift: u8 = 0
   bit: u8 in 0..2 = 0            // what it gave last
   read_at: u64 = 0               // the cycle of that read, and one more
@@ -267,7 +269,7 @@ export positional fn begin_cycle(deck: &Machine, is_get: bool) {
   if not is_get {
     // The pads see the line that a write to $4016 set only from such a cycle on.
     deck.strobe = deck.strobe_written
-    if deck.strobe { for i in 0..2 { deck.pads[i].shift = u8(deck.pads[i].buttons) } }
+    if deck.strobe { for i in 0..2 { deck.pads[i].shift = deck.pads[i].paddle else u8(deck.pads[i].buttons) } }
   }
   let wanted = deck.processor.access()
   let sample_asks = deck.sound.samples.asks
@@ -398,16 +400,50 @@ example {
 }
 
 // A pad moves on as its read ends. Reads in cycles that follow each other are one for it.
-positional fn pad_bit(deck: &Machine, port: u32 in 0..2) -> u8 in 0..2 {
+positional fn pad_bit(deck: &Machine, port: u32 in 0..2) -> u8 in 0..32 {
   let pad = &deck.pads[port]
   let cycle = deck.now / cycle_length(deck)
   let goes_on = pad.read_at == cycle
   pad.read_at = cycle + 1
+  // The Vaus drives D4 most significant bit first. D3 is the live button even after all eight reads.
+  if let dial = pad.paddle {
+    if not goes_on {
+      if deck.strobe { pad.shift = dial }
+      pad.bit = pad.shift >> 7
+      if not deck.strobe { pad.shift = pad.shift << 1 }
+    }
+    return (pad.bit << 4) | (if pad.buttons & .a != .none then 8 else 0)
+  }
   if goes_on { return pad.bit }
   if deck.strobe { pad.shift = u8(pad.buttons) }
   pad.bit = pad.shift & 1
   if not deck.strobe { pad.shift = (pad.shift >> 1) | 0x80 }
   return pad.bit
+}
+
+example {
+  let deck = stack(Machine)
+  deck.pads[1].paddle = 0xA6
+  deck.press(1, .a)
+  deck.strobe_written = true
+  deck.begin_cycle(false)
+  deck.strobe_written = false
+  deck.begin_cycle(false)
+  deck.pads[1].paddle = 0
+  deck.now = 24
+  deck.pad_bit(1) == 0x18
+  deck.now = 36
+  deck.pad_bit(1) == 0x18
+  deck.press(1, .none)
+  let expected = stack([0u8, 16, 0, 0, 16, 16, 0])
+  for i in 0..length(expected) {
+    deck.now = 36 + (i + 1) * 24
+    deck.pad_bit(1) == expected[i]
+  }
+  deck.press(1, .a)
+  deck.now = 36 + 8 * 24
+  deck.pad_bit(1) == 8
+  deck.pads[0].paddle == none
 }
 
 positional fn write(deck: &Machine, chips: DeckBoards.Chips, address: u16, value: u8) {
