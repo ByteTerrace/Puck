@@ -17,6 +17,7 @@ import EditorKeys
 import EditorLists
 import EditorMoves
 import EditorPictures
+import EditorSeeks
 import EditorSnippets
 import EditorTexts
 import EditorTints
@@ -27,6 +28,8 @@ import Requests
 import Styles
 import Texts
 import Utf16
+import Utf8
+import Views
 
 export const page = HtmlTexts.Document(title = "Puck", language = "en", icon = "data:,")
 
@@ -40,7 +43,7 @@ export enum Class: u8 {
   comment = 36 doc = 37 text = 38 escape = 39 number = 40 keyword = 41 flow = 42 builtin = 43 scope = 44 type = 45
   call = 46 parameter = 47 property = 48 member = 49 link = 50
   ghost = 51 wrong = 52 warning = 53 remark = 54 same = 55 pair = 56 stop = 57 found = 58 found_now = 59
-  small_offers = 60 small_card = 61 picked = 62 caret = 63
+  small_offers = 60 small_card = 61 picked = 62 caret = 63 row_of_parts = 64
 }
 
 // A card with words that is at most so high.
@@ -239,7 +242,8 @@ export const styles: [Styles.Style; Class] = [
   small_offers = Styles.Style(flow = .column, most_height = .rem(5), overflow = .scrolled),
   small_card = card_of(.rem(5)),
   picked = lit(0xBFD7F2, 0x35507A),
-  caret = Styles.Style(width = .px(2), background = .text)
+  caret = Styles.Style(width = .px(2), background = .text),
+  row_of_parts = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375))
 ]
 
 // The class of each tint.
@@ -274,7 +278,7 @@ export enum Command: u8 {
   delete_lines = 33 open_below = 34 open_above = 35 select_lines = 36 partner = 37 fold = 38 unfold = 39
   fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
   page_up = 45 page_down = 46 select_up = 47 select_down = 48 tries = 49
-  add_next = 50 add_all = 51 add_above = 52 add_below = 53 add_ends = 54
+  add_next = 50 add_all = 51 add_above = 52 add_below = 53 add_ends = 54 find_all = 55
 }
 
 positional struct Way {
@@ -315,6 +319,7 @@ const ways: [Way] = [
   (.find, "Find", "Ctrl+F", .none, 'f', .command),
   (.replace, "Find and replace", "Ctrl+H", .none, 'h', .command),
   (.replace, "", "", .none, 'f', .command | .alt),
+  (.find_all, "Find in all files", "Ctrl+Shift+F", .none, 'f', .command | .shift),
   (.next_found, "Go to the next match", "F3", .f3, 0, .none),
   (.last_found, "Go to the match before", "Shift+F3", .f3, 0, .shift),
   (.undo, "Undo", "Ctrl+Z", .none, 'z', .command),
@@ -359,11 +364,8 @@ const most_found: u32 = 8192
 export struct Finder {
   is_on: bool = false
   replaces: bool = false
-  /// Whether capitals and small letters differ.
-  is_exact: bool = false
-  /// Whether only whole words count.
-  is_word: bool = false
-  query: Parts.Written(256)
+  query: EditorSeeks.Query
+  room: EditorSeeks.Room
   with: Parts.Written(256)
   count: u32 in 0..=most_found = 0
   /// Counts up when its field gets the focus.
@@ -374,11 +376,26 @@ export struct Finder {
   found: [Parts.Span; most_found]
 }
 
+/// What the user looks for in all files, whose matches are the rows of [EditorAids.Aids]. It is the query of [Finder].
+export struct Gatherer {
+  /// Counts the queries, so that the page is asked for the last one alone.
+  nth: u32 = 0
+  /// Whether the page still brings files.
+  is_on: bool = false
+  places: u32 = 0
+  files: u32 = 0
+  /// The same in files that can be edited, and their paths, each on a line.
+  own_places: u32 = 0
+  own_files: u32 = 0
+  own: Parts.Written(65536)
+}
+
 /// Whether the page has to bring a language server.
 export struct Model {
   desk: EditorDesks.Desk
   aids: EditorAids.Aids
   finder: Finder
+  gatherer: Gatherer
   files: Parts.Written(65536)          /// The paths that the page can open, one on a line.
   /// The piece of the text in sight: its first line and column, and how many there are.
   top: u32 = 0
@@ -411,6 +428,7 @@ export struct Model {
   is_said: bool = false                // whether the messages in [EditorWires.Wire.out] went
   starts: bool = false
   saves: bool = false
+  gathers: bool = false
   shows_file: bool = false
   sets: bool = false
   wants: Parts.Written(EditorDesks.most_path)
@@ -424,7 +442,8 @@ export enum Event {
   stop_next stop_back
   pick(u32) pick_up pick_down pick_take query close
   answer send
-  seek seek_with seek_next seek_last seek_exact seek_word change_one change_all seek_close
+  seek seek_with seek_next seek_last seek_exact seek_word seek_pattern change_one change_all seek_close
+  gather(u32) change_files
   try_block(u32) fold_at(u32)
   settle(u32) refresh(u32) moved(u32) save_late(u32) forgive
   card_rested
@@ -441,9 +460,11 @@ export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
 /// - `edited`: `file` has the text `text` now.
 /// - `saved`: the user saved the `file`.
 /// - `wants`: the editor needs the `file` beside the one that it shows. The page tells `file`, or `missing`.
+/// - `gathers`: the editor looks for something in all files. The page tells `texts` for them, and then `gathered`. It
+///   begins again when it hears this once more.
 /// - `sets`: the user changed the settings, which are `text` now. [hear_settings] takes them back another day.
 /// - `shows`: the editor shows this `file` now, since the user went there.
-export enum Saying { starts server edited saved wants shows sets }
+export enum Saying { starts server edited saved wants shows gathers sets }
 export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
 
 // ---- What the page tells
@@ -455,6 +476,7 @@ positional fn open_event(model: &Model) {
   model.is_said = false
   model.starts = false
   model.saves = false
+  model.gathers = false
   model.shows_file = false
   model.sets = false
   model.wants.set("")
@@ -508,6 +530,44 @@ export fn hear_missing(model: &Model, file: [u8]) {
 positional fn drop_wants(model: &Model) {
   model.aids.jump.is_on = false
   model.aids.rework.is_on = false
+}
+
+/// Takes some files after the editor [Saying.gathers] them: their paths, each on a line, and their texts with a byte 0
+/// between two. [fixed] says that they can only be read.
+export fn hear_texts(model: &Model, files: [u8], texts: [u8], fixed: bool, do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let of = &model.gatherer
+  if not of.is_on or model.aids.pick != .found { return }
+  let chosen = model.aids.rows.chosen
+  let paths = stack(Texts.Cursor(rest = files))
+  let all = stack(Texts.Cursor(rest = texts))
+  let spans = stack([Parts.Span; 1024])
+  var path: [u8] = ""
+  var text: [u8] = ""
+  EditorSeeks.find_each(
+    model.finder.query,
+    &model.finder.room,
+    &spans,
+    () {
+      let is_over = paths.rest == ""
+      path = paths.read_part('\n')
+      text = all.read_part('\0')
+      // The editor knows better what is in a file that is open.
+      let n = model.desk.find(path)
+      if n < EditorDesks.most_documents { text = model.desk.documents[n].text.shown() }
+      if is_over then none else text
+    },
+    (found) { if found.count > 0 { gather(&model, path, text, fixed, spans[0..found.count] else spans) } },
+  )
+  model.aids.rows.filter("")
+  model.aids.rows.chosen = chosen
+  go_on(&model, &do)
+}
+/// Says that there are no more files.
+export fn hear_gathered(model: &Model, do: &Requests.Wants(Event)) {
+  open_event(&model)
+  model.gatherer.is_on = false
+  go_on(&model, &do)
 }
 
 /// Takes the paths of all files that the page can open, one on a line.
@@ -680,19 +740,27 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     pick_take { take_pick(&model, &do) }
     query {
       model.aids.query.set(value)
-      model.aids.rows.filter(value)
+      if model.aids.pick == .found {
+        model.finder.query.text.set(value)
+        seek_again(&model, &do)
+      } else {
+        model.aids.rows.filter(value)
+      }
       // The server knows more names than the list has room for, so it looks for them itself.
       if model.aids.pick == .all_symbols { ask_symbols(&model, false) }
     }
     close { model.aids.pick = .none model.aids.question = .none }
     answer { model.aids.answer.set(value) }
     send { send(&model) }
-    seek { model.finder.query.set(value) seek(&model, true) }
+    seek { model.finder.query.text.set(value) seek(&model, true) }
     seek_with { model.finder.with.set(value) }
     seek_next { go_to_found(&model, 1) }
     seek_last { go_to_found(&model, -1) }
-    seek_exact { model.finder.is_exact = not model.finder.is_exact seek(&model, true) }
-    seek_word { model.finder.is_word = not model.finder.is_word seek(&model, true) }
+    seek_exact { model.finder.query.is_exact = not model.finder.query.is_exact seek_again(&model, &do) }
+    seek_word { model.finder.query.is_word = not model.finder.query.is_word seek_again(&model, &do) }
+    seek_pattern { model.finder.query.is_pattern = not model.finder.query.is_pattern seek_again(&model, &do) }
+    gather(nth) { if nth == model.gatherer.nth { begin_gathering(&model) } }
+    change_files { change_files(&model) }
     change_one { change_found(&model, false) }
     change_all { change_found(&model, true) }
     seek_close { model.finder.is_on = false model.finder.count = 0 model.focuses = wrap(model.focuses + 1) }
@@ -765,7 +833,7 @@ positional fn close_event(model: &Model, do: &Requests.Wants(Event)) {
       let text = &desk.documents[n].text
       let to = EditorWires.byte_at(text, aids.jump.line, aids.jump.unit)
       EditorCarets.drop(&desk)
-      text.select(to, to)
+      text.select(to, sat(to + aids.jump.bytes))
       model.focuses = wrap(model.focuses + 1)
       reveal(&model, 9)
     } else if not aids.jump.is_asked {
@@ -774,7 +842,8 @@ positional fn close_event(model: &Model, do: &Requests.Wants(Event)) {
     }
   }
   if aids.rework.is_on {
-    let path = EditorAids.step(&desk, &aids, stack([u8; EditorDesks.most_path]))
+    let room = stack([u8; EditorDesks.most_path])
+    let path = if aids.rework.is_found then change_next_file(&model, &room) else EditorAids.step(&desk, &aids, &room)
     if path != "" and not aids.rework.is_asked {
       aids.rework.is_asked = true
       model.wants.set(path)
@@ -1026,6 +1095,13 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     aids.pick = .files
     return
   }
+  if what == .find_all {
+    if let one = &shown(&model)[0] { query_of_text(&model, one.text) }
+    aids.query.set(model.finder.query.text.shown())
+    aids.pick = .found
+    begin_gathering(&model)
+    return
+  }
   if what == .tries {
     desk.tries_on_save = not desk.tries_on_save
     model.sets = true
@@ -1090,11 +1166,7 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     find, replace {
       model.finder.is_on = true
       model.finder.replaces = what == .replace
-      let span = text.selected()
-      let chosen = text.bytes_of(span)
-      if chosen != "" and length(chosen) <= 256 and not any(for c in chosen where c == '\n') {
-        model.finder.query.set(chosen)
-      }
+      query_of_text(&model, text)
       model.finder.focuses = wrap(model.finder.focuses + 1)
       seek(&model, false)
     }
@@ -1250,10 +1322,14 @@ positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   match pick {
-    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.add_ends))), &do) }
+    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.find_all))), &do) }
     symbols {
       let one = &shown(&model)[0] else { return }
       EditorAids.go_to(&aids, one.path.shown(), row.line, row.unit)
+    }
+    found {
+      EditorAids.go_to(&aids, aids.rows.text(row.more), row.line, row.unit)
+      aids.jump.bytes = row.sort % most_mark
     }
     files, places, all_symbols, problems { EditorAids.go_to(&aids, aids.rows.text(row.more), row.line, row.unit) }
     fixes { EditorAids.take_fix(&model.desk, &aids, row) }
@@ -1292,33 +1368,193 @@ positional fn seek(model: &Model, goes: bool) {
   of.count = 0
   of.is_more = false
   let one = &shown(&model)[0] else { return }
-  let query = of.query.shown()
-  if not of.is_on or query == "" { return }
-  let all = one.text.shown()
-  let small = Texts.lowercase(c = query[0] else 0)
-  let large = Texts.uppercase(c = query[0] else 0)
-  var at: u64 = 0
-  while at + length(query) <= length(all) bound EditorTexts.most_bytes + 1 {
-    let rest = all[at..]
-    let here: u64? = if of.is_exact then (if let k = Texts.find(text = rest, part = query) then u64(k) else none)
-        else first_position(for c in rest where c == small or c == large)
-    at += here else { break }
-    let piece = all[at..at + length(query)] else ""
-    let is_it = piece == query or (not of.is_exact and Texts.is_same_word(a = piece, b = query))
-    let is_apart = not of.is_word
-        or ((not Texts.is_name_byte(c = all[sat(at - 1)] else ' ') or at == 0)
-            and not Texts.is_name_byte(c = all[at + length(query)] else ' '))
-    if not is_it or not is_apart { at += 1 continue }
-    if of.count >= most_found { of.is_more = true break }
-    of.found[of.count] = Parts.Span(from = sat(u32(at)), bytes = u32(length(query)))
-    of.count += 1
-    at += length(query)
-  }
+  if not of.is_on { return }
+  let found = EditorSeeks.find(of.query, &of.room, one.text.shown(), &of.found)
+  of.count = min(found.count, most_found)
+  of.is_more = found.is_more
   let from = one.text.selected().from
   of.now = 0
   for k in 0..of.count { if of.found[k].from < from { of.now = k + 1 } }
   if of.now >= of.count { of.now = 0 }
   if goes { select_found(&model) }
+}
+
+// Looks again after the user changed how.
+positional fn seek_again(model: &Model, do: &Requests.Wants(Event)) {
+  if model.aids.pick != .found { seek(&model, true) return }
+  model.gatherer.nth = wrap(model.gatherer.nth + 1)
+  do.after(200, .gather(model.gatherer.nth))
+}
+
+// Takes what is selected in a line of the text as what the user looks for.
+positional fn query_of_text(model: &Model, text: EditorTexts.Text) {
+  let chosen = text.bytes_of(text.selected())
+  if chosen == "" or length(chosen) > 256 or any(for c in chosen where c == '\n') { return }
+  model.finder.query.text.set(chosen)
+  model.finder.query.is_pattern = false
+}
+
+// ---- Finding in all files
+
+// What a row of the list has of its match: how many bytes it has, and [most_mark] times the place where it begins in the
+// words of the row.
+const most_mark: u32 = 65536
+// How many bytes of a line a row shows, and of those in front of its match.
+const row_bytes: u32 = 200
+const row_front: u32 = 60
+
+positional fn begin_gathering(model: &Model) {
+  let of = &model.gatherer
+  model.aids.rows.clear()
+  of.places = 0
+  of.files = 0
+  of.own_places = 0
+  of.own_files = 0
+  of.own.set("")
+  // What is no pattern shows at once.
+  let _ = EditorSeeks.find(model.finder.query, &model.finder.room, "", &model.finder.found)
+  of.is_on = model.finder.query.text.count > 0 and model.finder.room.fault.count == 0
+  model.gathers = of.is_on
+}
+
+// Adds the matches [spans] of a file to the list.
+positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, spans: [Parts.Span]) {
+  let of = &model.gatherer
+  let many = u32(length(spans))
+  sat(of.places += many)
+  sat(of.files += 1)
+  if not is_fixed {
+    sat(of.own_places += many)
+    sat(of.own_files += 1)
+    append(&of.own, path)
+    append(&of.own, "\n")
+  }
+  let rows = &model.aids.rows
+  let kept = rows.keep(path)
+  // The files beside the one that is shown come first, and the library last.
+  let now = (if let one = &shown(&model)[0] then one.path.shown() else "")
+  let folder = length(now) - length(Texts.last_part(now, '/'))
+  let is_near = Texts.starts_with(text = path, front = now[0..folder])
+  var line: u32 = 0
+  var from: u64 = 0
+  for it in spans {
+    // The matches come in order, so each goes on from the one before it.
+    while true bound EditorTexts.most_lines {
+      let end = from + Texts.end_of_part(text[from..] else "", '\n')
+      if it.from <= end or end >= length(text) { break }
+      from = end + 1
+      sat(line += 1)
+    }
+    let all = text[from..] else ""
+    let own = all[0..Texts.end_of_part(all, '\n')]
+    let at = sat(u32(it.from - i64(from)))
+    let blanks = u32(first_position(for c in own where not Texts.is_blank(c = c)) else 0)
+    var start = min(if at > row_front + blanks then sat(at - row_front) else blanks, at)
+    while start < at and Utf8.is_tail(own[start] else 0) bound 4 { start += 1 }
+    var end = min(u64(start) + row_bytes, length(own))
+    while end < length(own) and end > start and Utf8.is_tail(own[end]) bound 4 { end -= 1 }
+    let words = own[start..end] else ""
+    let w = stack(Texts.Writer(to = stack([u8; 300])))
+    w.write(Texts.last_part(path, '/'))
+    w.write(":")
+    w.write_number(u64(line) + 1)
+    let was = rows.count
+    rows.add(
+      words,
+      w.shortened(),
+      "",
+      EditorLists.Row(
+        sort = (at - start) % 1024 * most_mark + min(it.bytes, most_mark - 1),
+        line = line,
+        unit = sat(u32(Utf16.units_of(own[0..at] else ""))),
+        order = if is_near then 0 else if is_fixed then 2 else 1,
+      ),
+    )
+    if rows.count > was { rows.rows[was % EditorAids.most_rows].more = kept }
+  }
+}
+
+positional fn append(to: &Parts.Written(65536), text: [u8]) {
+  let from = to.count
+  let end = from + length(text)
+  if end > 65536 { return }
+  Views.copy(to = &to.bytes[from..end], from = text) else { return }
+  to.count = clamp(end)
+}
+
+// Puts something else for all matches in the files that can be edited.
+positional fn change_files(model: &Model) {
+  let aids = &model.aids
+  if model.gatherer.own_files == 0 or aids.rework.is_on { return }
+  aids.pick = .none
+  model.focuses = wrap(model.focuses + 1)
+  aids.rework.changes.set(model.gatherer.own.shown())
+  aids.rework.done = 0
+  aids.rework.edits = 0
+  aids.rework.is_asked = false
+  aids.rework.is_found = true
+  aids.rework.is_on = true
+}
+
+// Does so in the files that are open. Returns the path of the next file that the page has to bring, or "" once all are
+// done.
+positional fn change_next_file(model: &Model, room: &[u8; EditorDesks.most_path]) -> [u8] {
+  let of = &model.aids.rework
+  let paths = stack(Texts.Cursor(rest = of.changes.shown()))
+  var nth: u32 = 0
+  while paths.rest != "" bound 65536 {
+    let path = paths.read_part('\n')
+    nth += 1
+    if nth <= of.done { continue }
+    let n = model.desk.find(path)
+    if n >= EditorDesks.most_documents {
+      let w = stack(Texts.Writer(to = &room))
+      w.write(path)
+      return w.written() else ""
+    }
+    sat(of.edits += change_all_in(&model, n))
+    of.done = nth
+    of.is_asked = false
+  }
+  EditorAids.end_rework(&model.aids)
+  return ""
+}
+
+// Puts something else for all matches in the text [n], from the end to the front, so that the places of the others stay.
+// Returns how many there were.
+positional fn change_all_in(model: &Model, n: u32 in 0..EditorDesks.most_documents) -> u32 {
+  let of = &model.finder
+  let one = &model.desk.documents[n]
+  if one.is_fixed { return 0 }
+  let found = EditorSeeks.find(of.query, &of.room, one.text.shown(), &of.found)
+  let count = min(found.count, most_found)
+  of.count = 0
+  one.text.begin()
+  let was = one.text.selection
+  var by = was
+  for i in 0..count {
+    let it = of.found[(count - 1 - i) % most_found]
+    let change = put_instead(&model, n, it) else { continue }
+    by = Parts.Selection(anchor = EditorTexts.moved(change, by.anchor), caret = EditorTexts.moved(change, by.caret))
+  }
+  one.text.select(by.anchor, by.caret)
+  if count > 0 { one.text.note_selection() }
+  return count
+}
+
+// Puts what the user wants for one match.
+positional fn put_instead(
+  model: &Model,
+  n: u32 in 0..EditorDesks.most_documents,
+  it: Parts.Span,
+) -> EditorTexts.Change? {
+  let was = model.desk.documents[n].text.bytes_of(it)
+  let w = stack(Texts.Writer(to = stack([u8; 65536])))
+  EditorSeeks.write_instead(&w, model.finder.query, model.finder.with.shown(), was)
+  let with = w.written() else { return none }
+  let end = sat(it.from + it.bytes)
+  if not model.desk.put(n, it.from, end, with, .other) { return none }
+  return EditorTexts.Change(start = it.from, end = end, now_end = sat(u32(it.from + length(with))))
 }
 
 positional fn select_found(model: &Model) {
@@ -1350,20 +1586,17 @@ positional fn change_found(model: &Model, is_all: bool) {
     if one.text.selected() != of.found[of.now % most_found] { select_found(&model) return }
     let it = of.found[of.now % most_found]
     one.text.begin()
-    model.desk.put(model.desk.now, it.from, sat(it.from + it.bytes), of.with.shown(), .other)
+    let _ = put_instead(&model, model.desk.now % EditorDesks.most_documents, it)
     seek(&model, true)
     return
   }
-  one.text.begin()
-  let count = of.count
-  for i in 0..count {
-    let it = of.found[(count - 1 - i) % most_found]
-    model.desk.put(model.desk.now, it.from, sat(it.from + it.bytes), of.with.shown(), .other)
-  }
+  EditorCarets.drop(&model.desk)
+  let is_more = of.is_more
+  let count = change_all_in(&model, model.desk.now % EditorDesks.most_documents)
   let w = stack(Texts.Writer(to = stack([u8; 128])))
   w.write_number(count)
   w.write(if count == 1 then " place changed" else " places changed")
-  if of.is_more { w.write(". There are more: change all again") }
+  if is_more { w.write(". There are more: change all again") }
   model.aids.say(w.shortened())
   seek(&model, false)
 }
@@ -1382,6 +1615,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   let now = model.desk.now % EditorDesks.most_documents
   let path = model.desk.documents[now].path.shown()
   if model.saves { say(said = Said(what = .saved, file = path)) }
+  if model.gathers { say(said = Said(what = .gathers)) }
   if model.shows_file { say(said = Said(what = .shows, file = path)) }
   if model.sets {
     let w = stack(Texts.Writer(to = stack([u8; 8192])))
@@ -1931,14 +2165,16 @@ positional fn show_words(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) 
 
 positional fn show_finder(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
   ui.controls(.bar, "Find", () {
-    ui.field(.input, .seek, Parts.Field(value = model.finder.query.shown(), hint = "Find", label = "Find"))
+    ui.field(.input, .seek, Parts.Field(value = model.finder.query.text.shown(), hint = "Find", label = "Find"))
     ui.focus_by(model.finder.focuses)
     ui.on_key(.enter, .seek_next)
     ui.on_key(.down, .seek_next)
     ui.on_key(.up, .seek_last)
     ui.on_chord(Parts.Chord(key = .enter, held = .shift), .seek_last)
-    let w = stack(Texts.Writer(to = stack([u8; 64])))
-    if model.finder.query.count > 0 {
+    let w = stack(Texts.Writer(to = stack([u8; 200])))
+    if model.finder.room.fault.count > 0 {
+      w.write(model.finder.room.fault.shown())
+    } else if model.finder.query.text.count > 0 {
       if model.finder.count == 0 {
         w.write("Nothing")
       } else {
@@ -1949,18 +2185,7 @@ positional fn show_finder(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       }
     }
     ui.status(.note, w.shortened())
-    ui.press_button(
-      .button,
-      "Aa",
-      .seek_exact,
-      Parts.Press(is_chosen = model.finder.is_exact, label = "Match case", tip = "Match case"),
-    )
-    ui.press_button(
-      .button,
-      "|ab|",
-      .seek_word,
-      Parts.Press(is_chosen = model.finder.is_word, label = "Whole words", tip = "Whole words"),
-    )
+    how_buttons(&ui, model)
     ui.press_button(.button, "\u{2191}", .seek_last, Parts.Press(label = "The match before", tip = "The match before"))
     ui.press_button(.button, "\u{2193}", .seek_next, Parts.Press(label = "The next match", tip = "The next match"))
     if model.finder.replaces {
@@ -1976,6 +2201,22 @@ positional fn show_finder(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
     ui.press_button(.button, "\u{00D7}", .seek_close, Parts.Press(label = "Close", tip = "Close"))
   })
   ui.on_key(.escape, .seek_close)
+}
+
+// The buttons for how the editor looks for something.
+positional fn how_buttons(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  how_button(&ui, "Aa", "Match case", .seek_exact, model.finder.query.is_exact)
+  how_button(&ui, "|ab|", "Whole words", .seek_word, model.finder.query.is_word)
+  how_button(&ui, ".*", "Pattern", .seek_pattern, model.finder.query.is_pattern)
+}
+positional fn how_button(
+  ui: &Parts.Ui(Class, Event, nodes, bytes),
+  sign: [u8],
+  says: [u8],
+  event: Event,
+  is_chosen: bool,
+) {
+  ui.press_button(.button, sign, event, Parts.Press(is_chosen = is_chosen, label = says, tip = says))
 }
 
 positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
@@ -2029,6 +2270,7 @@ const pick_titles: [[u8]; EditorAids.Pick] = [
   fixes = "Fixes",
   problems = "Problems",
   files = "Files",
+  found = "Find in all files",
 ]
 
 positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
@@ -2039,13 +2281,19 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       ui.field(
         .input,
         .query,
-        Parts.Field(value = model.aids.query.shown(), hint = "Type to choose", label = title, is_first = true),
+        Parts.Field(
+          value = model.aids.query.shown(),
+          hint = if model.aids.pick == .found then "Find" else "Type to choose",
+          label = title,
+          is_first = true,
+        ),
       )
       ui.on_key(.up, .pick_up)
       ui.on_key(.down, .pick_down)
       ui.on_key(.enter, .pick_take)
+      if model.aids.pick == .found { show_gatherer(&ui, model) }
       if model.aids.rows.shown_count == 0 {
-        ui.paragraph(.note, "Nothing matches")
+        if model.aids.pick != .found { ui.paragraph(.note, "Nothing matches") }
       } else {
         ui.offers(.rows, title, () {
           for k in 0..model.aids.rows.shown_count {
@@ -2056,7 +2304,11 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
               .pick(k),
               k == model.aids.rows.chosen,
               () {
-                ui.text(none, model.aids.rows.text(row.label))
+                if model.aids.pick == .found {
+                  show_found(&ui, model.aids.rows.text(row.label), row.sort)
+                } else {
+                  ui.text(none, model.aids.rows.text(row.label))
+                }
                 ui.text(.offer_detail, model.aids.rows.text(row.detail))
               },
             )
@@ -2069,6 +2321,57 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       }
       if model.aids.pick == .commands { ui.paragraph(.note, "On a Mac, use the \u{2318} key for Ctrl.") }
     })
+  })
+}
+
+// How the editor looks, what came of it, and what to put instead.
+positional fn show_gatherer(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
+  ui.group(.row_of_parts, () {
+    how_buttons(&ui, model)
+    let w = stack(Texts.Writer(to = stack([u8; 200])))
+    if model.finder.room.fault.count > 0 {
+      w.write(model.finder.room.fault.shown())
+    } else if model.finder.query.text.count > 0 {
+      w.write_number(model.gatherer.places)
+      w.write(if model.gatherer.places == 1 then " place in " else " places in ")
+      w.write_number(model.gatherer.files)
+      w.write(if model.gatherer.files == 1 then " file" else " files")
+      if model.gatherer.is_on { w.write("\u{2026}") }
+    }
+    ui.status(.note, w.shortened())
+  })
+  ui.group(.row_of_parts, () {
+    ui.field(
+      .input,
+      .seek_with,
+      Parts.Field(value = model.finder.with.shown(), hint = "Replace with", label = "Replace with"),
+    )
+    let w = stack(Texts.Writer(to = stack([u8; 64])))
+    w.write("Replace ")
+    w.write_number(model.gatherer.own_places)
+    w.write(" in ")
+    w.write_number(model.gatherer.own_files)
+    w.write(if model.gatherer.own_files == 1 then " file" else " files")
+    ui.press_button(
+      .button,
+      w.shortened(),
+      .change_files,
+      Parts.Press(
+        is_disabled = model.gatherer.is_on or model.gatherer.own_files == 0,
+        tip = "Library files can only be read",
+      ),
+    )
+  })
+}
+
+// A line with its match, which [mark] has as [most_mark] says.
+positional fn show_found(ui: &Parts.Ui(Class, Event, nodes, bytes), words: [u8], mark: u32) {
+  let from = min(mark / most_mark, length(words))
+  let end = min(from + mark % most_mark, length(words))
+  ui.passage(.card_code, () {
+    ui.words(words[0..from])
+    ui.strong(words[from..end])
+    ui.words(words[end..])
   })
 }
 

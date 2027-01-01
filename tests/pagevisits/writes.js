@@ -221,6 +221,36 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   key('Escape');
   holds('Escape closes the field', one('.bar'), null);
 
+  key('f', command);
+  press(one('[aria-label="Match case"]'));
+  press(one('[aria-label=Pattern]'));
+  put(one('input[aria-label=Find]'), '\\(1, [23]\\)|^EX\\w+');
+  holds('a pattern finds more than one thing', one('.bar .note').textContent, got => got.endsWith(' of 6'));
+  put(one('input[aria-label=Find]'), '(1');
+  holds('and what is none says why', one('.bar .note').textContent, got => got.startsWith('byte '));
+  press(one('[aria-label=Pattern]'));
+  key('Escape');
+
+  // ---- Finding in all files
+  await choose(text.indexOf('add(a') + 1);
+  key('F', { ...command, shiftKey: true });
+  await sleep(20);
+  put(one('dialog input'), 'example {');
+  await comes('files come, this one among them', () => every('dialog .offer').some(row => row.textContent.endsWith('trial.puck:8')));
+  await comes('and the library too', () => /^\d+ places in \d\d+ files$/.test(one('dialog .note').textContent));
+  put(one('dialog input'), 'positional fn other() -> u64');
+  await comes('a longer query finds less', () => one('dialog .note').textContent === '1 place in 1 file');
+  holds('each row shows what it found', one('dialog .offer strong').textContent, 'positional fn other() -> u64');
+  key('Enter', {}, one('dialog input'));
+  await comes('and leads there', () => chosen() === 'positional fn other() -> u64');
+  key('F', { ...command, shiftKey: true });
+  put(one('dialog input'), 'fn other() -> u64');
+  put(one('dialog input[aria-label="Replace with"]'), 'fn another() -> u64');
+  await comes('something else can go there', () => every('dialog button').find(button => button.textContent === 'Replace 1 in 1 file')?.disabled === false);
+  press(every('dialog button').find(button => button.textContent === 'Replace 1 in 1 file'));
+  await comes('in each file', () => now().includes('positional fn another()'));
+  undo('which is undone');
+
   // ---- Folding
   // The marks go along with an edit as well as they can, until the server says where they are.
   await comes('what can be folded has its mark', () => one('.fold')?.getAttribute('aria-label') === 'Fold line 4');

@@ -116,7 +116,7 @@ export positional fn marks(
   for nth in 0..desk.other_count {
     let it = desk.others[nth]
     let from = min(it.anchor, it.caret)
-    let span = Parts.Span(from = from, bytes = sat(max(it.anchor, it.caret) - from))
+    let span = Parts.Span(from = from, bytes = max(it.anchor, it.caret) - from)
     if put(&looks, own, span, u8(Mark.picked)) { is_any = true }
   }
   if not is_any { return }

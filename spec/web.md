@@ -333,6 +333,7 @@ The element sends these events. `detail` has `file`, an absolute path, and `text
 | `saved` | The user saved `file`. An `edited` event comes first if the page does not have the text yet. |
 | `wants` | The editor needs the content of `file`, for example to go to a definition or to rename in it. |
 | `shows` | The editor shows `file` now, because the user went there. |
+| `gathers` | The editor looks for something in all files. The page brings them with `texts`, and begins again if this comes once more. |
 | `sets` | `text` has the settings, which the page stores. |
 
 The page calls `editor.tell(name, …)`:
@@ -343,6 +344,8 @@ The page calls `editor.tell(name, …)`:
 | `file` with the same, or `missing` with a file | answers `wants`, or brings a new text of an open file, which the user can undo |
 | `changed` with a file | the content of a file that is not open changed, so the server has to read it again |
 | `files` with paths, one on each line | the files that the user can open by name |
+| `texts` with paths, one on each line, their texts with a byte 0 between two, and whether they are read-only | some of the files that the editor `gathers` |
+| `gathered` | There are no more of them. |
 | `up` | The server runs and has received nothing yet. |
 | `server` with bytes of its output | They may end anywhere, but not inside a character. |
 | `down` with a reason, or "" | The server ended. The editor asks for it again after the next edit, at most five times in three minutes, and the user can start it at any time. |

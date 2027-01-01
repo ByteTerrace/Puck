@@ -26,7 +26,7 @@ const snippet_kind: u32 = 15
 
 /// What the list in the dialog is for.
 export enum Pick: u8 {
-  none = 0 commands = 1 symbols = 2 places = 3 all_symbols = 4 fixes = 5 problems = 6 files = 7
+  none = 0 commands = 1 symbols = 2 places = 3 all_symbols = 4 fixes = 5 problems = 6 files = 7 found = 8
 }
 
 /// What a question in a dialog is for.
@@ -38,6 +38,8 @@ export struct Jump {
   path: Parts.Written(EditorDesks.most_path)
   line: u32 = 0
   unit: u32 = 0
+  /// How many bytes are selected there.
+  bytes: u32 = 0
   /// Whether the page was asked for the file.
   is_asked: bool = false
 }
@@ -49,6 +51,8 @@ export struct Rework {
   done: u32 = 0
   edits: u32 = 0
   is_asked: bool = false
+  /// Whether it puts something else for what the user found. [changes] has the paths then, each on a line.
+  is_found: bool = false
   /// The member `changes` of the answer, as it came.
   changes: Parts.Written(524288)
 }
@@ -721,6 +725,7 @@ export positional fn go_to(aids: &Aids, path: [u8], line: u32, unit: u32) {
   aids.jump.is_on = aids.jump.path.set(path)
   aids.jump.line = line
   aids.jump.unit = unit
+  aids.jump.bytes = 0
   aids.jump.is_asked = false
 }
 
@@ -815,6 +820,7 @@ export positional fn rework(desk: &EditorDesks.Desk, aids: &Aids, edit: Json.Val
   aids.rework.done = 0
   aids.rework.edits = 0
   aids.rework.is_asked = false
+  aids.rework.is_found = false
   aids.rework.is_on = true
   step(&desk, &aids, stack([u8; EditorDesks.most_path]))
 }
@@ -837,6 +843,12 @@ export positional fn step(desk: &EditorDesks.Desk, aids: &Aids, room: &[u8; Edit
     of.done = nth
     of.is_asked = false
   }
+  end_rework(&aids)
+  return ""
+}
+/// Ends the edits and says how many there were.
+export positional fn end_rework(aids: &Aids) {
+  let of = &aids.rework
   of.is_on = false
   let w = stack(Texts.Writer(to = stack([u8; 128])))
   w.write_number(of.edits)
@@ -844,5 +856,4 @@ export positional fn step(desk: &EditorDesks.Desk, aids: &Aids, room: &[u8; Edit
   w.write_number(of.done)
   w.write(if of.done == 1 then " file" else " files")
   say(&aids, w.shortened())
-  return ""
 }
