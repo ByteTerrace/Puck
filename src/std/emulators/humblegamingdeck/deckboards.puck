@@ -92,6 +92,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
   )
   match of.kind {
     plain, uxrom, cnrom, axrom, dreams, bnrom { }
+    action53 { of.registers[3] = 0xFF }
     vrc2a { of.protects = 1 }
     mmc1 { of.registers[control] = 0x0C }
     mmc3 {
@@ -122,6 +123,21 @@ positional fn map(of: &Board) {
       let first: u32 = if of.programs == DeckCartridges.nrom368 then 2 else 0
       for i in 0..4 { of.program_windows[i] = program_at(of, first + i, program_window) }
       set_patterns(&of, 0, 8, 0)
+    }
+    action53 {
+      let mode = of.registers[2]
+      of.wiring = match mode & 3 { 0 { .low } 1 { .high } 2 { .vertical } else { .horizontal } }
+      let base = u32(of.registers[3]) * 2
+      let inner = u32(of.registers[1] & 15)
+      let mask = (2u32 << ((mode >> 4) & 3)) - 1
+      for half in 0..2u32 {
+        // A fixed half uses only the outer bank and CPU A14.
+        let fixed = mode & 8 != 0 and half == ((mode >> 2) & 1)
+        let bank = if mode & 8 == 0 then inner * 2 + half else inner
+        let number = if fixed then base + half else (base & ~mask) | (bank & mask)
+        for i in 0..2 { of.program_windows[2 * half + i] = program_at(of, number, 16384) + i * program_window }
+      }
+      set_patterns(&of, 0, 8, u32(of.registers[0] & 3) * 8192)
     }
     vrc2a {
       let last = max(of.programs / program_window, 2)
@@ -223,6 +239,34 @@ example {
   }
 }
 
+// Streemerz_bundle boots in the last bank and can choose a 32 KiB pair and a CHR RAM page.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = [])
+  b.begin(DeckCartridges.Cartridge(board = .action53, programs = 524288, drawn = 32768))
+  b.program_windows[2] == 31 * 16384
+  b.write(chips, 0x5000, 0x81, 0)
+  b.write(chips, 0x8000, 5, 0)
+  b.write(chips, 0x5000, 0, 0)
+  b.write(chips, 0xFFFF, 0x13, 0)
+  b.program_windows[0] == 5 * 32768 and b.wiring == .high and b.pattern_windows[0] == 3 * 8192
+}
+
+// test28 switches each 16 KiB half independently, keeping the other at the outer bank.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = [])
+  b.begin(DeckCartridges.Cartridge(board = .action53, programs = 524288, drawn = 32768))
+  b.write(chips, 0x5FFF, 0x80, 0)
+  b.write(chips, 0x8000, 0x3E, 0)
+  b.write(chips, 0x5000, 1, 0)
+  b.write(chips, 0x8000, 0x13, 0)
+  b.program_windows[0] == 19 * 16384 and b.program_windows[2] == 31 * 16384 and b.wiring == .vertical
+  b.write(chips, 0x5000, 0x80, 0)
+  b.write(chips, 0x8000, 0x3B, 0)
+  b.program_windows[0] == 30 * 16384 and b.program_windows[2] == 19 * 16384 and b.wiring == .horizontal
+}
+
 // An MMC1 with more than 256 KiB of programs has the last line of its pattern banks choose the half, so where the two
 // halves of the patterns have their own banks the programs follow line 12 of the picture unit.
 positional fn outer(of: Board) -> u8 {
@@ -260,7 +304,7 @@ positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
   if address < 0x6000 or of.ram == 0 { return none }
   let inside: u32 = address & 0x1FFF
   match of.kind {
-    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a, action53 { }
     mmc1 {
       if of.registers[program] & 0x10 != 0 or (of.guards and outer(of) & 0x10 != 0) { return none }
       let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1
@@ -294,6 +338,7 @@ export positional fn plain_ram(of: Board) -> u32? {
 export positional fn shows(of: Board, address: u16, value: u8) -> bool {
   match of.kind {
     plain { return false }
+    action53 { return true }
     vrc2a { return address >= 0x9000 and address < 0xF000 and address >> 12 != 10 }
     mmc1 { return (address >> 13) & 3 != program or follows_line(of = of) }
     mmc3 {
@@ -349,6 +394,10 @@ example {
 /// row.
 export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cycle: u64) {
   if address < 0x8000 {
+    if of.kind == .action53 and address >= 0x5000 and address < 0x6000 {
+      of.select = ((value >> 6) & 2) | (value & 1)
+      return
+    }
     if of.kind == .vrc2a and address >= 0x6000 and address < 0x7000 { of.latch = value & 1 return }
     let at = ram_at(of, address, true) else {
       if address >= 0x6000 { chips.unclaimed[address - 0x6000] = value else { return } }
@@ -359,6 +408,13 @@ export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cy
   }
   match of.kind {
     plain { }
+    action53 {
+      of.registers[of.select & 3] = value
+      if of.select < 2 and of.registers[2] & 2 == 0 {
+        of.registers[2] = (of.registers[2] & 0xFE) | ((value >> 4) & 1)
+      }
+      map(&of)
+    }
     vrc2a {
       let port = address >> 12
       if port == 8 {
@@ -530,7 +586,7 @@ export positional fn see(of: &Board, address: u16, now: u64) {
   of.line = line
   of.low_since = if line then 0 else now
   match of.kind {
-    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a { }
+    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a, action53 { }
     mmc1 { if of.programs > 1 << 18 { map_serial_programs(&of) } }
     mmc3 { if line and falls_between(since, now, of.is_pal) >= falls_least { count_line(&of) } }
   }

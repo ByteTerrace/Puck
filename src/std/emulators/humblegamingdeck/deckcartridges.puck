@@ -14,6 +14,7 @@ export enum Board: u8 {
   dreams = 6    /// Color Dreams, with separate program and pattern fields in one latch.
   bnrom = 7     /// A whole 32 KiB program bank with fixed mirroring.
   vrc2a = 8     /// Konami VRC2 with swapped register address lines.
+  action53 = 9    /// A multicart with an outer bank and a programmable inner mapper.
 }
 
 /// Chips sharing mapper 4. The numbers are their NES 2.0 submappers. Legacy headers have no such number.
@@ -132,6 +133,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     7 { .axrom }
     11 { .dreams }
     22 { .vrc2a }
+    28 { .action53 }
     34 { .bnrom }
     else { return .board }
   }
@@ -154,7 +156,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
   // The numbers 1, 2 and 4 of an MMC1 only said what the sizes of its chips say.
   to.is_whole = to.board == .mmc1 and submapper == 5
   let is_known = match to.board {
-    plain, dreams, vrc2a { submapper == 0 }
+    plain, dreams, vrc2a, action53 { submapper == 0 }
     bnrom { submapper == 0 or submapper == 2 }
     mmc1 { submapper != 3 and submapper <= 5 }
     mmc3 { true }
@@ -183,7 +185,8 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     let ram = if ((to.board == .plain and programs == nrom368)
         or to.board == .bnrom
         or to.board == .dreams
-        or to.board == .vrc2a)
+        or to.board == .vrc2a
+        or to.board == .action53)
         and h[8] == 0
         and not has_battery then 0
         else if to.chip == .mmc6 then mmc6_ram
@@ -191,7 +194,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
     to.work = if has_battery then 0 else ram
     to.kept = if has_battery then ram else 0
     to.drawn_kept = 0
-    to.drawn = if patterns == 0 then 8192 else 0
+    to.drawn = if patterns != 0 then 0 else if to.board == .action53 then 32768 else 8192
     to.region = match h[10] & 3 { 0 { if h[9] & 1 != 0 then .pal else .ntsc } 2 { .pal } else { .both } }
   }
   to.wiring = if h[6] & 8 != 0 then .four else if h[6] & 1 != 0 then .vertical else .horizontal
@@ -301,6 +304,14 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
     mmc3 { c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 18 and ram <= 8192 }
     uxrom { c.programs % 16384 == 0 and c.programs <= programs_of_uxrom and patterns == 8192 and ram <= 8192 }
     cnrom { (c.programs == 16384 or c.programs == 32768) and patterns <= 1 << 17 and ram <= 8192 }
+    action53 {
+      is_power(c.programs)
+          and c.programs >= 32768
+          and c.programs <= 1 << 23
+          and c.drawn == 32768
+          and ram == 0
+          and c.wiring != .four
+    }
     vrc2a {
       c.programs >= 16384
           and c.programs <= 1 << 18
