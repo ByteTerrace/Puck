@@ -23,10 +23,16 @@ const nowhere: u32 = Pir.nowhere
 const most_steps: u32 = 4096
 const most_depth: u32 = 32
 const most_bytes: u32 = 1024
+// Keep local buffer numbers distinct from all 64-bit caller addresses, even a null
+// address or a view into another argument. No stack number may escape or be cast.
+const local_bits: u32 = bits(u32)
 const most_gates: u32 = 32768
 const search: u64 = 100000
 
-export struct Side { code: Pir.Module rows: [u32] known: [bool] = [] }
+// The entries live for the whole command. Only addresses mentioned in the current
+// circuit need clearing before the next comparison.
+export struct Table { same: bool word: Spans.Span next: u32? }
+export struct Side { code: Pir.Module rows: [u32] known: [bool] = [] tables: &[Table] = [] }
 
 export struct Answer {
   why: [u8] = ""
@@ -57,6 +63,8 @@ struct Turn {
 }
 
 struct Walk {
+  tables: &[Table]
+  last: u32?
   used_call: bool
   turns: Lists.List(Turn)
   done: u32
@@ -129,7 +137,7 @@ positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> 
 // only the match, never the program. Include the size of a claimed readable extent.
 positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spans.Span, wide: u32) -> Spans.Span? {
   let c = &w.proof.c
-  let reads = s.op == .load or (s.op == .call and value.count == 0)
+  let reads = s.op == .load or s.op == .lookup or (s.op == .call and value.count == 0)
   if not w.behind {
     let word = if reads then Circuits.inputs(&c, wide) else value
     c.room.push(&w.touches, Touch(path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap))
@@ -143,6 +151,7 @@ positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spa
   }
   require(&w, prior.path, path)
   require(&w, path, prior.path)
+  if prior.address_bits.count != at.count { return none }
   require(&w, path, Circuits.same(&c, prior.address_bits, at))
   if not reads { require(&w, path, Circuits.same(&c, prior.word, value)) }
   return prior.word
@@ -187,7 +196,7 @@ positional fn buffer(w: &Walk, s: Pir.Step, count: Spans.Span, path: u32) -> Spa
   }
   let id = w.buffers.count
   c.room.push(&w.buffers, bytes)
-  return Circuits.number(&c, id, Kinds.Kind.ptr.width())
+  return Circuits.number(&c, id, local_bits)
 }
 
 positional fn access(
@@ -200,7 +209,8 @@ positional fn access(
 ) -> Spans.Span? {
   if s.extra.count != 0 or s.number < 0 or wide == 0 or wide % 8 != 0 { return none }
   let c = &w.proof.c
-  if w.outside {
+  if pointer.count != local_bits {
+    if not w.outside or pointer.count != Kinds.Kind.ptr.width() { return none }
     return touch(&w, s, path, moved(&c, pointer, s.number), value, wide)
   }
   var result = Circuits.number(&c, 0, wide)
@@ -234,6 +244,26 @@ positional fn fits(c: &Circuits.Circuit, full: Spans.Span, to: Kinds.Kind) -> u3
   return Circuits.same(&c, full, Circuits.wide(&c, low, full.count, to.has_sign()))
 }
 
+// An address can be shared only for the same immutable data. A cell, a function
+// or a table with different bytes has no entry. The placement itself is arbitrary.
+positional fn table_word(w: &Walk, s: Pir.Step, index: Spans.Span, path: u32, wide: u32) -> Spans.Span? {
+  let table = w.tables[s.symbol] else { return none }
+  if not table.same { w.why = "unknown or changed table" return none }
+  w.outside = true
+  let c = &w.proof.c
+  if s.op == .lookup {
+    let key = Circuits.joined(&c, index, Circuits.number(&c, s.symbol, 32))
+    return touch(&w, s, path, key, Spans.Span(), wide)
+  }
+  let entry = &w.tables[s.symbol] else { return none }
+  if entry.word.count == 0 {
+    entry.next = w.last
+    w.last = s.symbol
+    entry.word = Circuits.inputs(&c, wide)
+  }
+  return entry.word
+}
+
 positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, to: Kinds.Kind) -> Spans.Span? {
   let c = &w.proof.c
   let op = s.op
@@ -245,8 +275,11 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   let wide = to.width()
   let from = kind(&f, a)
   let by = kind(&f, b)
-  if (w.outside or w.in_turn) and op == .stack { w.why = "mixed stack and caller memory" return none }
-  if w.outside and (op == .offset or op == .index) { return address_of(&w, s, x, y, path) }
+  if op == .address or op == .lookup { return table_word(&w, s, x, path, wide) }
+  if w.in_turn and op == .stack { w.why = "stack in an inductive turn" return none }
+  if w.outside and x.count == Kinds.Kind.ptr.width() and (op == .offset or op == .index) {
+    return address_of(&w, s, x, y, path)
+  }
   if w.outside and op == .constant and to == .ptr { return Circuits.number(&c, 0, wide) }
   if op == .load and to == .bool {
     let byte = access(&w, path, s, x, Spans.Span(), 8) else { return none }
@@ -254,6 +287,7 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   }
   if w.outside and op == .load { return access(&w, path, s, x, Spans.Span(), wide) }
   if op == .stack { return buffer(&w, s, x, path) }
+  if op == .select and y.count != z.count { w.why = "choice between stack and caller memory" return none }
   if op == .select { return Circuits.chosen(&c, Circuits.at(&c, x, 0), y, z) }
   if not to.is_integer() and to != .bool { return none }
   if op == .load { return access(&w, path, s, x, Spans.Span(), wide) }
@@ -375,6 +409,7 @@ positional fn switch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Spa
         let at_result = u64(s.results.at) + k
         let word = result[k] else { return false }
         let had = f.words[at_result] else { return false }
+        if any_arm and had.count != word.count { return false }
         f.words[at_result] = (if any_arm then Circuits.chosen(&c, test, word, had) else word) else { return false }
       }
       any_arm = true
@@ -391,6 +426,7 @@ positional fn carried_on(c: &Circuits.Circuit, now: [Spans.Span], next: [Spans.S
   let kept = stack(Lists.List(Spans.Span))
   for k in 0..length(now) {
     let word = next[k] else { return none }
+    if now[k].count != word.count { return none }
     c.room.push(&kept, Circuits.chosen(&c, active, word, now[k]))
   }
   return kept.used()
@@ -519,6 +555,7 @@ positional fn write(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) ->
   let a = args[0] else { return false }
   let x = f.words[a] else { return false }
   let stored = kind(&f, a)
+  if stored == .ptr and x.count == local_bits { return fail(&w, "escaping stack pointer") }
   let data = if stored == .bool then Circuits.wide(&w.proof.c, x, 8, false) else x
   if (not w.outside and not stored.is_integer() and stored != .bool)
       or access(&w, path, s, pointer, data, data.count) == none {
@@ -536,7 +573,8 @@ positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32
     if w.why == "" { w.why = Steps.word_of(s.op) }
     return false
   }
-  if word.count != target.kind.width() { return fail(&w, "wrong result width") }
+  let local = target.kind == .ptr and word.count == local_bits
+  if not local and word.count != target.kind.width() { return fail(&w, "wrong result width") }
   f.words[v] = word else { return false }
   return true
 }
@@ -549,8 +587,8 @@ positional fn reuse(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) ->
   let symbol = Circuits.number(&c, s.symbol, 32)
   if touch(&w, s, path, symbol, symbol, 32) == none { return false }
   for a in args {
-    if not w.outside and kind(&f, a) == .ptr { return false }
     let word = f.words[a] else { return false }
+    if kind(&f, a) == .ptr and (not w.outside or word.count == local_bits) { return false }
     if touch(&w, s, path, symbol, word, word.count) == none { return false }
   }
   for k in 0..s.results.count {
@@ -726,6 +764,26 @@ export positional fn compare(
   name: [u8],
 ) -> Answer {
   let w = stack(Walk)
+  w.tables = before.tables
+  let answer = walked(&w, &before, &after, symbol, &room, desk, name)
+  while true bound nowhere {
+    let k = w.last else { break }
+    let t = &w.tables[k] else { return Answer(why = "missing table") }
+    w.last = t.next
+    t.word = Spans.Span()
+  }
+  return answer
+}
+
+positional fn walked(
+  w: &Walk,
+  before: &Side,
+  after: &Side,
+  symbol: u32,
+  room: &Supplies.Supply,
+  desk: &[u8],
+  name: [u8],
+) -> Answer {
   let p = &w.proof
   let c = &p.c
   let a = function(&before, symbol) else { return Answer(why = "missing original") }
@@ -783,7 +841,8 @@ export positional fn compare(
   if length(first) != length(last) or length(first) != a.gives.count { return refused(&w) }
   for k in 0..length(first) {
     let other = last[k] else { return refused(&w) }
-    if first[k].count != other.count { return refused(&w) }
+    let result = before.code.outcomes.get(u64(a.gives.at) + k) else { return refused(&w) }
+    if first[k].count != other.count or first[k].count != result.type.kind.width() { return refused(&w) }
     require(&w, yes, Circuits.same(&c, first[k], other))
   }
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }

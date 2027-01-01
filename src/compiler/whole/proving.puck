@@ -288,6 +288,28 @@ positional fn callees_first(side: &PassProofs.Side, roots: [Root], room: &Suppli
   return Graphs.postorder(of = &graph, from = &room.from)
 }
 
+// Compare a table once for all functions that mention it. A pass can move its bytes.
+positional fn same_tables(room: &Supplies.Supply, a: &Pir.Module, b: &Pir.Module) -> &[PassProofs.Table] {
+  let earlier: &[u32?] = room.zeros(a.symbols.count)
+  let same: &[PassProofs.Table] = room.zeros(a.symbols.count)
+  for k in 0..a.tables.count {
+    let t = a.tables.get(k) else { break }
+    earlier[t.name] = k else { continue }
+  }
+  for t in b.tables.used() {
+    let was: u32? = earlier[t.name] else { continue }
+    let k = was else { continue }
+    let first = a.tables.get(k) else { continue }
+    if t.type != first.type or t.count != first.count { continue }
+    let n = Pir.table_bytes(of = t)
+    let left = a.data.used()[first.at..first.at + n] else { continue }
+    let right = b.data.used()[t.at..t.at + n] else { continue }
+    let entry = &same[t.name] else { continue }
+    entry.same = left == right
+  }
+  return same
+}
+
 positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   let crew = Commands.deep_crew(&m)
   let order = Making.Order(is_library = true, crew = crew, all_functions = true, lines = true)
@@ -320,6 +342,7 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   Shell.warn(Swaps.kept_line(&h.room, h.kept_calls))
   Shell.warn(Polishing.untaken_words(&h.room, h.untaken))
   let after = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
+  before.tables = same_tables(&h.room, &before.code, &after.code)
   let sequence = callees_first(&after, roots.used(), &h.room) else {
     Shell.say("Could not order the calls.\n")
     return false

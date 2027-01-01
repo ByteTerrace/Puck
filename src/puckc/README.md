@@ -867,15 +867,18 @@ that may be unreachable leaves the proof open. The command visits callees before
 through calls left a function open it can use the proofs already in hand. Calls must then agree in
 order, function, arguments and guard, and both walks get the same arbitrary results.
 
-For references and views the
-walks must touch the same addresses in the same order under the same conditions, store the same bits
+For references and views the walks must touch the same addresses in the same order under the same conditions, store the same bits
 and agree on the claimed readable sizes. Each load gets arbitrary bits shared between the two walks.
 This covers aliases without assuming that references are disjoint. A sequence of such reads may be
-impossible in real memory, so a mismatch there leaves the proof open. Mixing these with local buffers
-also leaves it open. Each function gets one verdict. `PROVED` means
-all inputs agree. `DIFFERS` prints a witness and exits with 1. `NOT PROVED` names the reason, including a
+impossible in real memory, so a mismatch there leaves the proof open. A local buffer number is distinct
+from any caller address. A choice between the two leaves the proof open. The walks share symbolic
+addresses and elements of immutable tables only after the types, lengths and bytes agree.
+
+Each function gets one verdict. `PROVED` means all inputs agree. `DIFFERS` prints a witness and exits with 1. `NOT PROVED` names the reason, including a
 work limit, and counts toward the totals without failing the command. Compare the named results between
-heads to detect lost proofs. No functions or an incomplete report fails the command. `--out <folder>` writes the question of each proved function
+heads to detect lost proofs. No functions or an incomplete report fails the command.
+
+`--out <folder>` writes the question of each proved function
 as DIMACS (`.cnf`) and its LRAT proof (`.lrat`). The file's comments describe the inputs and assumptions.
 An outside checker can verify the clauses and proof. It still trusts the translation to gates.
 
