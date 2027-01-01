@@ -265,7 +265,7 @@ Evdevs.hear - 52571 52571 counted src/std/input/evdevs.puck
 Evdevs.open - 27828 27828 counted src/std/input/evdevs.puck
 Evdevs.reload - 39558000 39558000 counted src/std/input/evdevs.puck
 Evdevs.report_of - 49256 110971 counted src/std/input/evdevs.puck
-Fingerprints.begin - 1026799 1026799 elements src/std/contracts/fingerprints.puck
+Fingerprints.begin - 4342 4342 counted src/std/contracts/fingerprints.puck
 Fingerprints.of_state - 1686171 1686171 elements src/std/contracts/fingerprints.puck
 Fingerprints.page_count - 571 571 counted src/std/contracts/fingerprints.puck
 Fingerprints.page_of - 1199 1199 counted src/std/contracts/fingerprints.puck
@@ -859,7 +859,7 @@ SteamInputs.family_behind - 23771 23771 counted src/std/input/steaminputs.puck
 SteamInputs.is_turned_off - 60013599 60013599 elements src/std/input/steaminputs.puck
 SteamInputs.is_yes - 571 ? guess src/std/input/steaminputs.puck
 SteamInputs.read_behind - 145730483828 145770425428 elements src/std/input/steaminputs.puck
-SteamInputs.read_list - 374539665542 2317410018375371 elements src/std/input/steaminputs.puck
+SteamInputs.read_list - 24058728742 19785000411599 elements src/std/input/steaminputs.puck
 SteamInputs.withholds - 440056 440056 counted src/std/input/steaminputs.puck
 Steams.answer - 22628 22628 counted src/std/input/steams.puck
 Steams.begin - 285 285 counted src/std/input/steams.puck
