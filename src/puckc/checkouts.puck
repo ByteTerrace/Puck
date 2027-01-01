@@ -92,7 +92,7 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
 }
 
 /// What says that the environment has the variables [names], each in backticks, which nothing reads. It shows no value.
-export positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
+positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
   return room.joined([
     "puckc: nothing reads ", names,
     ", which the environment has. Of the names that begin with `PUCK_` these are read: `PUCK_LIVE_*`, ",

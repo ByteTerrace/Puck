@@ -404,9 +404,9 @@ export positional fn optional(s: &Subjects.Subject, of: u32) -> u32 {
 }
 
 /// Where a secret cannot be, and why, as a message says it.
-export const no_place: [u8] = "This type must be public\nnote: It cannot hold secrets.\nhelp: Use a local instead."
+const no_place: [u8] = "This type must be public\nnote: It cannot hold secrets.\nhelp: Use a local instead."
 export const in_memory: [u8] = "Memory cannot keep a view or reference to secrets\nnote: The last checks do not follow it there.\nhelp: Pass each view as a parameter."
-export const in_struct: [u8] = "A struct cannot store a view or reference to secrets\nhelp: Pass it separately."
+const in_struct: [u8] = "A struct cannot store a view or reference to secrets\nhelp: Pass it separately."
 
 positional fn no_secret(s: &Subjects.Subject, node: u32, say: [u8]) -> u32 {
   s.tell(.SEC05, node, say, "", "")
@@ -1273,7 +1273,7 @@ positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32
 // ---- Numbers
 
 /// The number left open that the name [node] stands for, or 0.
-export positional fn open_number(s: &Subjects.Subject, node: u32) -> u32 {
+positional fn open_number(s: &Subjects.Subject, node: u32) -> u32 {
   if (s.kind(node) != .Name and s.kind(node) != .NamedType) or s.count(node) != 0 { return 0 }
   let what = s.meaning(s.name(node, 0))
   return if what.means == .given and Amounts.is_one(&s.desk, what.at) then what.at else 0
@@ -1422,7 +1422,7 @@ export positional fn ungrouped(s: &Subjects.Subject, node: u32) -> u32 {
 }
 
 /// The operation of whole numbers that the sign [text] stands for.
-export positional fn operation(text: [u8]) -> Pir.Op {
+positional fn operation(text: [u8]) -> Pir.Op {
   return if text == "+" then .add
       else if text == "-" then .subtract
       else if text == "*" then .multiply

@@ -166,18 +166,6 @@ export positional fn firsts_of(d: &Draft, type: u32) -> [u32] {
   return t.firsts(type)
 }
 
-/// The number of the type [it].
-export positional fn typed(d: &Draft, it: Types.Type) -> u32 {
-  let t = &d.types[0] else { return 0 }
-  return t.enter(it)
-}
-
-/// The type of one number of [kind].
-export positional fn plain(d: &Draft, kind: Kinds.Kind) -> u32 {
-  let t = &d.types[0] else { return 0 }
-  return t.plain(kind)
-}
-
 /// The type of a place that has something of [type].
 export positional fn place_type(d: &Draft, type: u32, writes: bool) -> u32 {
   let t = &d.types[0] else { return 0 }
@@ -718,10 +706,10 @@ export positional fn variant(d: &Draft, type: u32, number: u32, atoms: [u32]) ->
 // ---- Numbers
 
 /// A whole number as a value and a constant beside it: `x + 3` is `x` and 3, and a constant is none and itself.
-export positional struct Term { of: u32 plus: Edges.End }
+positional struct Term { of: u32 plus: Edges.End }
 
 /// What the whole number [value] is beside another value.
-export positional fn term(d: &Draft, value: u32) -> Term {
+positional fn term(d: &Draft, value: u32) -> Term {
   if let number = d.constant(value) { return (nowhere, number) }
   let step = d.maker(value)
   if step.op == .add {
@@ -786,17 +774,6 @@ export positional fn make_fresh(d: &Draft, type: u32, atoms: [u32]) -> u32 {
   let at = d.make(type, atoms)
   if let one = &d.steps.used()[before] { one.flags = one.flags | .fresh }
   return at
-}
-
-/// The code as it is by now.
-export positional fn show(d: &Draft, to: &Core.Body) {
-  to.steps = d.steps.used()
-  to.values = d.values.used()
-  to.regions = d.regions.used()
-  to.operands = d.operands.used()
-  to.numbers = d.numbers.used()
-  to.ways = d.ways.used()
-  to.handed = d.handed.used()
 }
 
 /// What a draft was before [begin_whole].

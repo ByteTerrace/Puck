@@ -16,7 +16,7 @@ const most_again: u32 = 16
 
 /// Makes the input with the number [nth] of those that are drawn, the same one each time. Returns `false` where it
 /// finds none that the facts allow.
-export positional fn input(i: &Domains.Inputs, r: &Supplies.Supply, nth: u64, to: &Domains.Input) -> bool {
+positional fn input(i: &Domains.Inputs, r: &Supplies.Supply, nth: u64, to: &Domains.Input) -> bool {
   return drawn(&i, &r, nth, false, &to)
 }
 
@@ -70,7 +70,7 @@ positional fn draw_input(
 }
 
 /// How many inputs [input] draws at first. A number alone begins with all that are known.
-export positional fn first_draws(i: &Domains.Inputs) -> u64 {
+positional fn first_draws(i: &Domains.Inputs) -> u64 {
   let first = i.items.get(0) else { return 0 }
   return (u64(Domains.cases) + (if i.items.count == 1 and not first.many then first.known.count else 0))
 }

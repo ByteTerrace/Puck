@@ -1549,7 +1549,7 @@ positional fn is_so(p: &Program, n: &Names, one: Step) -> bool {
   return if one.is_equal then a == b else a < b
 }
 
-export positional fn run_function(p: &Program, n: &Names, own: u32 in 0..3) depth 24 bound 100000000 {
+positional fn run_function(p: &Program, n: &Names, own: u32 in 0..3) depth 24 bound 100000000 {
   let one = p.made[own]
   let was = p.is_in_loop
   p.is_in_loop = false

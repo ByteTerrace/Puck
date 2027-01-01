@@ -27,7 +27,7 @@ export const rows: u32 = 16
 /// How many strips are on offer.
 export const slots: u32 = 3
 /// The most draws that somebody can ask for in each tick.
-export const most_draws: u32 = 1048576
+const most_draws: u32 = 1048576
 const first_weights: [u32; Press.kinds] = [4, 5, 5, 4, 3, 2, 3, 2]
 /// What all weights are together, whatever is melted.
 export const total: u32 = 28

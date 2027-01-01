@@ -21,7 +21,6 @@ foreign c {
   fn call_3(a: ptr, b: ptr, c: ptr) -> u64
   fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
   fn call_5(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr) -> u64
-  fn call_6(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr) -> u64
   fn call_7(a: ptr, b: ptr, c: ptr, d: ptr, e: ptr, f: ptr, g: ptr) -> u64
 }
 
@@ -30,7 +29,6 @@ foreign c {
 export const not_found: u64 = 0x800000000000000E
 export const aborted: u64 = 0x8000000000000015
 export const unsupported: u64 = 0x8000000000000003
-export const buffer_too_small: u64 = 0x8000000000000005
 export const access_denied: u64 = 0x800000000000000F
 export const out_of_resources: u64 = 0x8000000000000009
 
@@ -41,12 +39,11 @@ export const runtime_services_at: u64 = 88
 export const boot_services_at: u64 = 96
 
 /// Where `OutputString` lies in `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL` (UEFI §12.4).
-export const output_string_at: u64 = 8
+const output_string_at: u64 = 8
 
 /// Where the functions of `EFI_BOOT_SERVICES` lie (UEFI §4.4): 24 bytes of header, then an address each.
 export const allocate_pages_at: u64 = 40
 export const free_pages_at: u64 = 48
-export const get_memory_map_at: u64 = 56
 export const allocate_pool_at: u64 = 64
 export const free_pool_at: u64 = 72
 export const create_event_at: u64 = 80
@@ -56,12 +53,12 @@ export const handle_protocol_at: u64 = 152
 export const exit_at: u64 = 216
 export const stall_at: u64 = 248
 export const set_watchdog_timer_at: u64 = 256
-export const connect_controller_at: u64 = 264
+const connect_controller_at: u64 = 264
 export const locate_handle_buffer_at: u64 = 312
-export const locate_protocol_at: u64 = 320
+const locate_protocol_at: u64 = 320
 
 /// Where those of `EFI_RUNTIME_SERVICES` lie (UEFI §4.5).
-export const get_time_at: u64 = 24
+const get_time_at: u64 = 24
 export const get_variable_at: u64 = 72
 export const reset_system_at: u64 = 104
 
@@ -76,8 +73,6 @@ export const any_pages: u64 = 0
 export const no_execute: u64 = 0x4000
 export const read_only: u64 = 0x20000
 export const read_protect: u64 = 0x2000
-export const set_memory_attributes_at: u64 = 8
-export const clear_memory_attributes_at: u64 = 16
 
 /// `EFI_RNG_PROTOCOL->GetRNG` (UEFI §37.5.2).
 export const get_rng_at: u64 = 8
@@ -87,7 +82,7 @@ export const reset_cold: u64 = 0
 export const reset_shutdown: u64 = 2
 
 /// `EFI_UNSPECIFIED_TIMEZONE` in `EFI_TIME` (UEFI §8.3).
-export const unspecified_timezone: i16 = 0x07FF
+const unspecified_timezone: i16 = 0x07FF
 
 /// Where the members of `EFI_LOADED_IMAGE_PROTOCOL` lie (UEFI §9.1.1).
 export const device_handle_at: u64 = 24
@@ -132,7 +127,7 @@ export const serial_io: [u8; 16] = [
 export const memory_attribute: [u8; 16] = [
   0xF6, 0x0C, 0x56, 0xF4, 0xEC, 0x40, 0x4A, 0x4B, 0xA1, 0x92, 0xBF, 0x1D, 0x57, 0xD0, 0xB1, 0x89
 ]
-export const random_numbers: [u8; 16] = [
+const random_numbers: [u8; 16] = [
   0xA5, 0xBC, 0x52, 0x31, 0xDE, 0xEA, 0x3D, 0x43, 0x86, 0x2E, 0xC0, 0x1C, 0xDC, 0x29, 0x1F, 0x44
 ]
 

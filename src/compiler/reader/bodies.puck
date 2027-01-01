@@ -86,7 +86,7 @@ positional fn statements(c: &Writing.Writer, node: u32, last: u32) {
 }
 
 /// Does what the statement [node] says.
-export positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
+positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
   let sense = c.sense
   c.sense = Writing.Sense()
   c.draft.node = node
@@ -1493,7 +1493,7 @@ positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most
 }
 
 /// The value of the type [type] that [found] is as a place stores it, or [nowhere].
-export positional fn stored(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+positional fn stored(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
   return Settling.stored(&c, again(&c, found, type), type, node)
 }
 
@@ -1915,7 +1915,7 @@ positional fn side(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
 }
 
 // Also for `identity`, with the nodes that it compares.
-export positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Writing.Found {
+positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Writing.Found {
   // `x == none` asks whether something is there.
   let asked = Operating.asks_none(&c, node)
   if asked != nowhere {

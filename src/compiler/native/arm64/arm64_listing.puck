@@ -348,7 +348,7 @@ positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, toke
 
 /// Puts the text of the instruction [word], which is one of the [row] and lies at [at], at the end of [to]. A place in
 /// the code is told by its address, or by [name] if that is not empty: what the instruction refers to outside itself.
-export fn write(r: &Supplies.Supply, to: &Lists.List(u8), row: u16, word: u32, at: i64, name: [u8]) {
+fn write(r: &Supplies.Supply, to: &Lists.List(u8), row: u16, word: u32, at: i64, name: [u8]) {
   let o = One(row = row, word = word, at = at)
   let called = Arm64Instructions.name_of(row)
   say(&r, &to, called)

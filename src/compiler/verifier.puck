@@ -770,24 +770,6 @@ positional fn fit(c: &Check) -> Fit {
   return Fit(wrong = wrong, gives_well = gives_well, is_whole = c.is_whole(row))
 }
 
-/// Whether [step] can take operands of [types] and give a [type]. That is for a step with one result that names nothing
-/// and has no numbers.
-export positional fn takes(step: Pir.Step, types: [Pir.Type], type: Pir.Type) -> bool {
-  let values = stack([Pir.Value; 4])
-  let operands = stack([0u32, 1, 2])
-  let count = min(length(types), 3)
-  for k in 0..count { values[k].type = types[k] else { break } }
-  values[3].type = type
-  let c = stack(Check)
-  c.body.values = values
-  c.body.operands = operands
-  c.step = step
-  c.step.operands = Spans.Span(at = 0, count = count)
-  c.step.results = Spans.Span(at = 3, count = 1)
-  let found = c.fit()
-  return found.wrong == 0 and found.gives_well and found.is_whole
-}
-
 // Holds the step to its row in [Steps.all].
 positional fn check_types(c: &Check) {
   let step = c.step

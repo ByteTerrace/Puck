@@ -9,7 +9,7 @@ import Bounces
 input court: Court
 
 /// So many balls have a ghost, and one can wind back by so many ticks before the first of them is forgotten.
-export const most: u32 = 32
+const most: u32 = 32
 const rows: u32 = 256
 const nowhere: fixed64x2 = (100, 100)
 

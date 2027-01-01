@@ -16,7 +16,7 @@ import Paths
 export const most_open: u64 = 256
 
 /// The most bytes of a path.
-export const longest_path: u64 = 1023
+const longest_path: u64 = 1023
 
 foreign puck {
   fn take(bytes: u64) -> ptr

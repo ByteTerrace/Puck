@@ -156,7 +156,7 @@ fn entry(call: HostTables.Call) -> ptr {
 }
 
 /// Reserves the memory that protected calls need ([Faults]). Returns `false` if the OS refuses it.
-export fn prepare_calls() -> bool {
+fn prepare_calls() -> bool {
   let memory = Os.reserve(bytes = Faults.room)
   if memory == null { return false }
   Faults.begin(memory = memory)

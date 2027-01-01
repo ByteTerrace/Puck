@@ -79,6 +79,26 @@ these.
 or to no heading. Run it after a heading or a file gets another name. Give it files or directories, or omit paths for the checkout including the skills.
 It skips `out` and other hidden directories in a checkout scan. Source options such as `--fix` and `--json` cannot accompany `--links`.
 
+`puckc check --unreached` follows each checkout program and world separately. Give it paths to
+check one program instead. It uses the same resolved names as `ask`. Calls, function addresses,
+types, constants and member references count. Imports alone, local names, strings and comments
+do not. An entry and its callable exports, the instances and exports of a world, the entry of
+a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
+start the search. A system's `holds` table supplies the service functions. The tick and shader
+bodies of an overload share a name. Unlisted source folders have their own scope. In interface
+templates the check includes generated `hear_` calls and the capacities read from `view`,
+resolves qualified names of imports and binds
+`{Name}` to the interface modules. It considers every conditional branch of a template.
+
+A module or function can be `unreached and untested`, reached by test blocks (`tests only`),
+or reached by a program under `tests` (`trials only`) without being reached by the product.
+A function, type or constant exported but named only locally is marked `only within module`.
+Types exposed through public signatures and fields count as uses by their callers (T029).
+The checkout report lists standard library findings separately. Trial programs count as programs.
+The command ends with 1 for other non-library findings or if the search cannot finish.
+The report describes the checked sources. Edits a trial makes to its own copy at run time are
+outside the search.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 

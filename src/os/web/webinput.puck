@@ -43,7 +43,7 @@ export struct Heard {
 }
 
 /// The number that stands for all keys.
-export const every_key: u32 = greatest(u32)
+const every_key: u32 = greatest(u32)
 
 // The keys of a keyboard by the numbers that their places have on every system.
 positional struct Place { name: [u8] number: u8 }

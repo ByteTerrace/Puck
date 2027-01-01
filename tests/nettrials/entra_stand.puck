@@ -25,10 +25,10 @@ export const public_client: [u8] = "aaaaaaaa-0000-4000-8000-000000000002"
 export const machine: [u8] = "aaaaaaaa-0000-4000-8000-000000000003"
 
 /// The scope of the server that calls others on behalf of its caller.
-export const api: [u8] = "api://made-up-server"
+const api: [u8] = "api://made-up-server"
 
 /// Who signs in.
-export const user: [u8] = "somebody@example.com"
+const user: [u8] = "somebody@example.com"
 
 /// What a host wants to see in the header that it gave its programs.
 export const word: [u8] = "made-up-word-of-the-host"

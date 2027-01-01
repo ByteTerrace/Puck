@@ -168,7 +168,7 @@ fn posed(look: Look) -> Bones {
 }
 
 /// How far [p] is from a rod that is [ra] thick at [a] and [rb] at [b].
-export fn rod(p: float32x2, a: float32x2, b: float32x2, ra: float32, rb: float32) -> float32 {
+fn rod(p: float32x2, a: float32x2, b: float32x2, ra: float32, rb: float32) -> float32 {
   let d = b - a
   let q = p - a
   let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)

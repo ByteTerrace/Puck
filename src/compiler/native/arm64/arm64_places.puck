@@ -67,7 +67,7 @@ export const second_vector: u32 = 31
 export const spare_vector: u32 = 29
 
 /// The number of `v0` among the registers of [Allot] and of a convention.
-export const vector_base: u32 = 32
+const vector_base: u32 = 32
 
 const x8: u32 = 8
 const x15: u32 = 15

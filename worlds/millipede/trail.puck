@@ -43,7 +43,7 @@ export struct Trail {
   is_rut_new: bool = true
 }
 
-export fn add_puff(trail: &Trail, ticks: u32, at: fixed64x3, way: fixed64x3, kind: Puffs, size: fixed64) {
+fn add_puff(trail: &Trail, ticks: u32, at: fixed64x3, way: fixed64x3, kind: Puffs, size: fixed64) {
   trail.puffs[trail.puff] = Puff(at = at, way = clamp(way), born = ticks, kind = kind, size = clamp(size))
   trail.puff = (trail.puff + 1) % puffs_most
 }

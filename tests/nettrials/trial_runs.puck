@@ -177,12 +177,6 @@ export positional fn count(r: &Run, name: [u8]) -> u64 {
   return Texts.parse_u64(text = text) else 0
 }
 
-/// Returns the text that the stand-ins keep under [name].
-export positional fn text_of(r: &Run, name: [u8]) -> [u8] {
-  let j = &side(&r)[0]
-  return tell(&r, .page, j.room.joined(["text?name=", encoded(&r, name)]))
-}
-
 /// Has the clocks of the stand-ins and of [j] go [seconds] ahead, and those of all jobs after it.
 export positional fn step(r: &Run, j: &Jobs.Job, seconds: u32) {
   let own = &side(&r)[0]

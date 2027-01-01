@@ -131,7 +131,7 @@ positional fn of_member(body: &Core.Body, one: Core.Step, other: u32) -> bool {
 
 /// Whether the two values are one by the way they are made. A place that is read twice gives the same as long as
 /// nothing between the two can have changed it.
-export positional fn is_same(body: &Core.Body, a: u32, b: u32) -> bool depth 12 bound greatest(u32) {
+positional fn is_same(body: &Core.Body, a: u32, b: u32) -> bool depth 12 bound greatest(u32) {
   if a == b { return true }
   let one = body.value(a)
   let other = body.value(b)

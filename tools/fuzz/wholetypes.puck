@@ -138,7 +138,7 @@ positional fn member(t: &Types, d: &Decisions.Decisions, k: u32, style: u32) -> 
 }
 
 /// How many bits a value of [type] has, at least about.
-export positional fn bits_of(t: &Types, type: Type) -> u32 {
+positional fn bits_of(t: &Types, type: Type) -> u32 {
   if type.sort == .plain or type.sort == .maybe {
     let plain = plains[type.of] else { return 0 }
     return plain.bits * plain.lanes + (if type.sort == .maybe then 8 else 0)

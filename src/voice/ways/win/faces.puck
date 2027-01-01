@@ -24,7 +24,6 @@ foreign c {
   fn p1(a: ptr) -> ptr
   fn u1(a: ptr) -> u32
   fn i1(a: i32) -> i32
-  fn v1(a: ptr)
   fn class(a: ptr) -> u16
   fn create(
     ex: u32,
@@ -103,8 +102,6 @@ foreign c {
   fn at_x(of: ptr, x: i32, letter: ptr, behind: ptr) -> i32
   fn pad(number: u32, to: ptr) -> u32
   fn key_is(code: i32) -> u16
-  fn touch(id: u32, to: ptr) -> i32
-  fn to_client(window: ptr, at_place: ptr) -> i32
   fn capture(window: ptr) -> ptr
   fn uncapture() -> i32
   fn open_shell(window: ptr, what: ptr, file: ptr, with: ptr, folder: ptr, how: i32) -> u64
@@ -113,10 +110,6 @@ foreign c {
   fn clip_get(format: u32) -> ptr
   fn clip_put(format: u32, data: ptr) -> ptr
   fn memory(flags: u32, bytes: u64) -> ptr
-  fn set_title(window: ptr, text: ptr) -> i32
-  fn get_style(window: ptr, index: i32) -> i64
-  fn set_style(window: ptr, index: i32, value: i64) -> i64
-  fn pick(ask: ptr) -> i32
   fn context(window: ptr) -> ptr
   fn uncontext(window: ptr, context_: ptr) -> i32
   fn form(context_: ptr, to: ptr) -> i32
@@ -142,7 +135,7 @@ struct Class {
 struct Posted { window: ptr message: u32 wide: u64 long: u64 time: u32 x: i32 y: i32 }
 struct Info { size: u32 = 40 wide: i32 high: i32 planes: u16 = 1 bits: u16 = 32 rest: [u32; 6] colors: [u32; 4] }
 
-export const fonts_most: u32 = 32
+const fonts_most: u32 = 32
 export struct Font { size: u32 = 0 bold: bool = false of: ptr = null }
 
 /// A window. There is one, and a small one for the strip that lies above everything else.
@@ -209,7 +202,7 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   let aware = user("SetProcessDpiAwarenessContext")
   if aware != null { let _ = p1(at = aware, a = ptr(greatest(u64) - 3)) }
   store(ptr, address(current), address(f))
-  let instance = p1(at = kernel("GetModuleHandleW"), a = null)
+  let instance = GetModuleHandleW(name = null)
   let name = stack([u16; 32])
   let _ = wide_text("PuckVoice\0", &name)
   let c = stack(Class(
@@ -335,7 +328,7 @@ positional fn tell(f: &Face, kind: Devices.Kind, code: u16, value: i32) {
 }
 
 // A module that imports from a library by its name can be called by Windows as well.
-foreign win64 "kernel32.dll" { fn GetLastError() -> u32 }
+foreign win64 "kernel32.dll" { fn GetModuleHandleW(name: ptr) -> ptr }
 foreign win64 {
   fn hear(window: ptr, message: u32, wide: u64, long: u64) -> u64 {
     let at_face = load(ptr, address(current))
@@ -460,7 +453,6 @@ positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
 foreign c {
   fn timer(window: ptr, id: u64, ms: u32, call: ptr) -> u64
   fn again_with(given: ptr) -> u32
-  fn placement(window: ptr, to: ptr) -> i32
   fn on_screen(window: ptr, how: u32) -> ptr
   fn screen_info(screen: ptr, to: ptr) -> i32
   fn put_long(window: ptr, which: i32, value: u64) -> u64
@@ -666,12 +658,6 @@ positional fn blit(window: ptr, pixels: [u32], step: i32, x: i32, y: i32, w: i32
     use = 0,
   )
   let _ = undc(at = user("ReleaseDC"), window = window, dc_ = screen)
-}
-
-/// Waits until the picture is on the screen, so that the next one is not made too early. Without a desktop it returns.
-export positional fn settle() {
-  let flushes = Os.symbol(library = "dwmapi.dll", name = "DwmFlush")
-  if flushes != null { let _ = p0(at = flushes) }
 }
 
 /// Shows a small window of [w] by [h] pixels at [x], [y] of the screen above all others, which never takes the hands.

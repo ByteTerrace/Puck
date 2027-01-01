@@ -54,7 +54,7 @@ const scoop_points = 150
 /// What the scoop is worth when both suns are lit,
 export const eclipse_points = 2000
 /// more if all moons lie still then,
-export const still_points = 2000
+const still_points = 2000
 /// and during an eclipse.
 export const jackpot_points = 5000
 const meteor_points = 10
@@ -171,7 +171,7 @@ export struct Beads {
 
 /// What of a game a word of [Sums] stands for.
 export enum Part: u32 { places = 0 speeds = 1 flippers = 2 score = 3 books = 4 }
-export const parts = 5
+const parts = 5
 /// Bodies beyond these count in the totals but cannot be named.
 export const told_apart = 32
 
@@ -728,7 +728,7 @@ export struct Parting { part: Part body: u32 }
 
 /// Where two games part first, and which body it is about: its place on the table, or [told_apart] if it is none of
 /// them. Returns `none` if they are one.
-export fn parting(a: Sums, b: Sums) -> Parting? {
+fn parting(a: Sums, b: Sums) -> Parting? {
   for i in 0..parts {
     if a.of[i] == b.of[i] { continue }
     var body: u32 = told_apart
@@ -877,7 +877,7 @@ const game_key = stamp(text = game_text)
 const table_key = stamp(text = table_text)
 const field_key = stamp(text = field_text)
 const rubber_key = stamp(text = cushion_text)
-export const rules: u64 = game_key ^ rotl(table_key, 14) ^ field_key ^ rubber_key
+const rules: u64 = game_key ^ rotl(table_key, 14) ^ field_key ^ rubber_key
 
 tick {
   edited = edition != rules

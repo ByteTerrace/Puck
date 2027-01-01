@@ -3,6 +3,7 @@
 /// that is stretched over the window as the belts are.
 module GlovesSigns
 import Drawings
+import FontInks
 import GlovesLetters
 import Parts
 import Screens
@@ -21,7 +22,7 @@ const most_words: u32 = 160
 const most_tracks: u32 = 64
 const texels: u32 = length(GlovesLetters.ink)
 
-export enum Class: u8 {
+enum Class: u8 {
   page = 0
   head = 1
   title = 2
@@ -237,7 +238,7 @@ pass signs: graphics(screen, blend = over) {
   fragment(at: float32x2, nth: u32) -> color0 {
     let mark = latest(drawing.marks[nth % marks])
     let covers = Drawings.cover(at = at, pixel = float32(wide) / screen_size.x, mark = mark, read = (n) {
-      ((latest(ink[(n >> 2) % texels]) >> ((n & 3) * 8)) & 255) * 0x1010101
+      FontInks.from_word(latest(ink[(n >> 2) % texels]), n)
     })
     Drawings.ink(mark = mark, covers = covers)
   }

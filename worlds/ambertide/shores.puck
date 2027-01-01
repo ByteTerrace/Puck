@@ -19,7 +19,7 @@ const pan = 3300
 const top = 12400
 
 /// A place by its way from the middle: to the right as one sees it, and away.
-export positional fn aside(x: fixed64, y: fixed64) -> fixed64x2 in -96..=96 {
+positional fn aside(x: fixed64, y: fixed64) -> fixed64x2 in -96..=96 {
   let half: fixed64 = across / 2 - 0.5
   return (clamp((x - half - y + half) * 0.70710678), clamp((x - half + y - half) * 0.70710678))
 }

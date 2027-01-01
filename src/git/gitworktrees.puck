@@ -763,7 +763,7 @@ export positional fn find_changes(
 /// Returns whether all that was asked of [w] has an answer. It has none if the memory did not suffice or if a rule of
 /// `.gitignore` or `.gitattributes` takes too long to be held against a path. Ask it before you go by what was said of
 /// the files.
-export positional fn is_told(w: &Worktree, why: &GitTroubles.Trouble) -> bool {
+positional fn is_told(w: &Worktree, why: &GitTroubles.Trouble) -> bool {
   let short = w.room.short or w.index.room.short or w.places.room.short
   if short or any(for it in stack([w.ignores.room.short, w.treats.room.short, w.wanted.room.short]) { it }) {
     return GitTroubles.refuse(&why, .no_memory, "", w.top)

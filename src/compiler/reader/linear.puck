@@ -18,7 +18,7 @@ import Kinds
 const nowhere: u32 = Core.nowhere
 
 /// The most different numbers of one sum.
-export const most: u32 = 16
+const most: u32 = 16
 
 // How deep sums stand in each other.
 const most_deep: u32 = 48

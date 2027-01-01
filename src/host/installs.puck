@@ -23,7 +23,7 @@ import Texts
 import Views
 
 /// The bytes of [Record.channel], and of [Record.server].
-export const channel_room = 40
+const channel_room = 40
 export const server_room = 64
 
 /// The bytes of a [Record] from [Record.channel] to its digest.

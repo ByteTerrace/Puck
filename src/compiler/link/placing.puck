@@ -395,7 +395,7 @@ positional fn slot(l: &Linker, m: &Pir.Module, r: &Reached, name: u32) {
 }
 
 /// The code of the function [name] that an earlier link made, for the wide target or the other one.
-export positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
+positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
   let there = if wide then Linked.entry(&l.wide_at, name) else Linked.entry(&l.low_at, name)
   if there == 0 { return none }
   if wide { return l.wide.get(there - 1) }

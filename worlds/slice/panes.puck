@@ -5,7 +5,7 @@ module Panes
 import Integers
 
 /// How many corners a pane can have. A cut gives each half at most one more than the pane had.
-export const corners_most: u32 = 10
+const corners_most: u32 = 10
 /// How far the sheet reaches from its middle, and how far a line can.
 export const half: i32 = 12288
 export const reach: i32 = 65536
@@ -59,7 +59,7 @@ export fn make_whole(pane: &Pane) {
 }
 
 /// Twice the area of [of], counted anew from its corners.
-export fn twice_area(of: Pane) -> i64 {
+fn twice_area(of: Pane) -> i64 {
   var all: i64 = 0
   for i in 0..of.count {
     let a = corner(of, i)

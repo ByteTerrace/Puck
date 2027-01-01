@@ -330,7 +330,7 @@ positional fn computed(g: &CardCode.Graph, type: Pir.Type, index: u32) -> u32 {
 
 /// The name in front of those of ShaderMath where they stand in the module of a shader ([CardTarget]). No module of a
 /// program can have it.
-export const home: [u8] = "ShaderMath'"
+const home: [u8] = "ShaderMath'"
 
 // Who does [step]. The text of a page has no quotients of 64 bits.
 positional fn does(w: &Work, step: Pir.Step) -> CardSteps.Does {

@@ -10,22 +10,22 @@ import Springs
 import Vectors
 
 /// Driving feel and handling constants, grouped here so speed, weight and turning can be tuned in one place.
-export const top_speed: fixed64 = 26             /// Solo cab top speed in m/s (old: 21).
-export const reverse_speed: fixed64 = 9.5        /// Maximum reversing speed in m/s (old: 7).
-export const cab_thrust: fixed64 = 12            /// Base electric hub-motor acceleration in m/s^2 (old: 8).
-export const mass_per_car: fixed64 = 0.38        /// Added mass fraction per coupled trailer (old: 0.56).
-export const drag: fixed64 = 0.4                 /// Linear speed drag per second (old: 0.37).
-export const grade_pull: fixed64 = 15.5          /// Gravity resistance per unit slope in m/s^2 (old: 11).
-export const brake_force: fixed64 = 16           /// Base service-brake deceleration in m/s^2 (old: 15).
-export const coast_drag: fixed64 = 2.2           /// Rolling deceleration when off throttle in m/s^2 (old: 2.8).
-export const steer_rate: fixed64 = 0.28          /// Steering response per tick towards stick (old: 0.13).
-export const turn_base: fixed64 = 34             /// Low-speed cab turning circumference factor in m (old: 39).
-export const turn_per_car: fixed64 = 24          /// Added turning circumference per coupled car in m (old: 17).
-export const turn_speed: fixed64 = 1.5           /// Speed widening of the turning circle (old: 2).
-export const reverse_turn_base: fixed64 = 28     /// Nimbler low-speed turning factor while reversing (old: 39).
-export const suspension_hz: fixed64 = 1.65       /// Giant-tyre suspension natural frequency in Hz (old: 2.4).
-export const roll_gain: fixed64 = 0.022          /// Lateral-acceleration body roll scale (old: 0.00028*v^2).
-export const dip_gain: fixed64 = 0.22            /// Longitudinal squat and brake-dive scale (old: 0.13).
+const top_speed: fixed64 = 26             /// Solo cab top speed in m/s (old: 21).
+const reverse_speed: fixed64 = 9.5        /// Maximum reversing speed in m/s (old: 7).
+const cab_thrust: fixed64 = 12            /// Base electric hub-motor acceleration in m/s^2 (old: 8).
+const mass_per_car: fixed64 = 0.38        /// Added mass fraction per coupled trailer (old: 0.56).
+const drag: fixed64 = 0.4                 /// Linear speed drag per second (old: 0.37).
+const grade_pull: fixed64 = 15.5          /// Gravity resistance per unit slope in m/s^2 (old: 11).
+const brake_force: fixed64 = 16           /// Base service-brake deceleration in m/s^2 (old: 15).
+const coast_drag: fixed64 = 2.2           /// Rolling deceleration when off throttle in m/s^2 (old: 2.8).
+const steer_rate: fixed64 = 0.28          /// Steering response per tick towards stick (old: 0.13).
+const turn_base: fixed64 = 34             /// Low-speed cab turning circumference factor in m (old: 39).
+const turn_per_car: fixed64 = 24          /// Added turning circumference per coupled car in m (old: 17).
+const turn_speed: fixed64 = 1.5           /// Speed widening of the turning circle (old: 2).
+const reverse_turn_base: fixed64 = 28     /// Nimbler low-speed turning factor while reversing (old: 39).
+const suspension_hz: fixed64 = 1.65       /// Giant-tyre suspension natural frequency in Hz (old: 2.4).
+const roll_gain: fixed64 = 0.022          /// Lateral-acceleration body roll scale (old: 0.00028*v^2).
+const dip_gain: fixed64 = 0.22            /// Longitudinal squat and brake-dive scale (old: 0.13).
 
 /// Cab, sleeper, store and greenhouse, in that order regardless of where they are in a train.
 export const cars = 4
@@ -40,7 +40,7 @@ export const track = 2.62
 export const axle = 3.15
 export const tyre = 1.28
 export const tread = 0.47
-export const clearance = 2.35
+const clearance = 2.35
 export const roof = 2.75
 export const width = 3.14
 export const rate = 60
@@ -68,7 +68,7 @@ export struct Rig {
   count: u32 in 1..=cars = 1
   tail: u32 in 0..cars = 0
   tail_end: u32 in 0..2 = 1
-  speed: fixed64 in -9.5..=26 = 0
+  speed: fixed64 in -reverse_speed..=top_speed = 0
   steer: fixed64 in -1..=1 = 0
   work: fixed64 in 0..=1 = 0
   near: u32 in 0..cars? = none
@@ -177,7 +177,7 @@ positional fn apart(a: Frame, b: Frame, x: fixed64, y: fixed64, u: fixed64, v: f
 }
 
 /// True if the two car footprints share any interior.
-export positional fn overlap(a: Frame, b: Frame) -> bool {
+positional fn overlap(a: Frame, b: Frame) -> bool {
   return not apart(a, b, width, end, width, end) and not apart(b, a, width, end, width, end)
 }
 

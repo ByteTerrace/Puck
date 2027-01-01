@@ -1070,7 +1070,7 @@ const opaque: u32 = 0x3f800000
 /// draws on the processors and takes machine code.
 export const graphics_vulkan: u32 = 1
 export const graphics_web: u32 = 2
-export const graphics_processor: u32 = Blueprints.processor
+const graphics_processor: u32 = Blueprints.processor
 
 // Where the member [member] of the state that [layout] describes lies in it.
 positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {

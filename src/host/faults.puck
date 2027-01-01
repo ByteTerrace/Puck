@@ -143,8 +143,6 @@ cell state
 
 foreign puck {
   fn protect(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
-  // The same code, for a target that takes four numbers and gives one.
-  fn protect_given(call: ptr, target: ptr, a: u64, b: u64, c: u64, d: u64) -> u64
   fn protect_tick(call: ptr, target: ptr, context: ptr)
   fn leave(call: ptr)
 }
@@ -295,30 +293,6 @@ export fn run_trial(
   call.low = 0
   call.recorded = null
   return if call.cause == .none then result else none
-}
-
-/// Runs `target(a, b, c, d)` on [thread], which calls this from inside a call of its own ([run_trial]): code that the
-/// code of a trial made itself. It runs on the stack that the thread is on, its first [count] instructions one at a
-/// time, written down in the [Recorded] at [into] if that is not null. A fault ends it alone, and the call around it
-/// goes on as it was. Returns what [target] gave, or `none` after a fault, and where the thread runs no call.
-export fn run_inside(thread: u64, target: ptr, a: u64, b: u64, c: u64, d: u64, count: u64, into: ptr) -> u64? {
-  let at = running(thread = thread, from = 0, to = ranges)
-  // Where the system makes the calls itself, its function takes other arguments.
-  if at == null or not steps_alone() { return none }
-  let call = &Call(at)
-  // A handler finds the call by its thread, so this one takes the place of the one around it for as long as it runs.
-  let around = stack(Call)
-  around = call
-  call.cause = .none
-  call.stack = null
-  call.target = target
-  call.low = 0
-  call.steps = count
-  call.recorded = into
-  let result = protect_given(at = call.way_in(), call = at, target = target, a = a, b = b, c = c, d = d)
-  let cause = call.cause
-  call = around
-  return if cause == .none then result else none
 }
 
 /// Runs `target(context)` on this thread, whose OS identifier is [thread]. Returns true if [target] returned. If a

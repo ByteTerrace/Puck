@@ -11,7 +11,7 @@
 module InstantsWork
 import Texts
 
-export const turns_of_us: u32 = 400
+const turns_of_us: u32 = 400
 
 export fn worked(x: u64, turns: u32 in 0..=1000000) -> u64 {
   var y = x

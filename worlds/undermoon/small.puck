@@ -16,7 +16,7 @@ export const courage: u32 = 20
 const pace: fixed64 = 0.4
 const leap: fixed64 = 0.65
 /// How fast she goes, in metres a second.
-export const stride: fixed64 = 8
+const stride: fixed64 = 8
 // The lantern hangs from her: how hard it is drawn below her, and what the air takes of its swing.
 const pull: fixed64 = 9
 const drag: fixed64 = 1.2

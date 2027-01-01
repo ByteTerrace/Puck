@@ -39,7 +39,7 @@ import Views
 const nowhere: u32 = Core.nowhere
 
 /// The most different atoms of one sum.
-export const most: u32 = 16
+const most: u32 = 16
 
 /// The most lanes of a vector in the source: no name of a type says more. The wide vectors of a processor come up only
 /// behind the proof, where loops are made of blocks.
@@ -336,7 +336,7 @@ positional fn fact_of(r: &Relations, s: &Sum) -> Fact {
 export positional fn times_of(r: &Relations, use: Use) -> i256 { return (r.terms.get(use.term) else Term()).times }
 
 /// Has the lanes of [atom] be the four atoms from [first] on.
-export positional fn set_lanes(r: &Relations, atom: u32, first: u32) {
+positional fn set_lanes(r: &Relations, atom: u32, first: u32) {
   let had = r.lanes.get(atom) else nowhere
   if had == first { return }
   r.room.push(&r.log, Undo(what = .lanes, atom = atom, other = had))

@@ -14,8 +14,8 @@ export struct Column {
 }
 
 /// How far behind the lane the columns and the light are.
-export const column_depth: fixed64 = 12
-export const light_depth: fixed64 = 40
+const column_depth: fixed64 = 12
+const light_depth: fixed64 = 40
 export const share: fixed64 in 0..=0.75 = Layers.share(light = light_depth, caster = column_depth, receiver = 0)
 
 export const start: fixed64x2 = (2, 0)

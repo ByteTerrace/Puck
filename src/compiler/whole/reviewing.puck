@@ -38,6 +38,7 @@ import Systems
 import Texts
 import Trapping
 import TrialBooks
+import Unreached
 import Verdicts
 import Worldmaking
 
@@ -88,6 +89,7 @@ export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
   if CommandLines.given(&typed, CommandLine.opt_links) { return LinkChecks.links(&m, paths.used()) }
+  if CommandLines.given(&typed, CommandLine.opt_unreached) { return Unreached.check(&m, paths.used()) }
   let asked = stack(Asked())
   put_asked(&m, &typed, &asked)
   if let code = put_files(&m, &typed, &asked, &paths) { return code }

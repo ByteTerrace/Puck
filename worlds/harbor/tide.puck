@@ -33,7 +33,7 @@ export const nets_most: u32 = rods_most + 3 * 256
 /// How many rods the crew has, which have the first places.
 export const rods_most: u32 = 40
 /// How many nets there are for ships. More ships than that wait for each other.
-export const lines: u32 = 8
+const lines: u32 = 8
 export const all_fish: u32 = 2000
 
 export state {

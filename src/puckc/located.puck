@@ -137,10 +137,10 @@ positional fn slots(a: &Area, m: &Member) -> u32 in 0..=Measures.most_slots {
 
 /// The word of the arena that says whether the member lives, and its bit there.
 export positional fn word_of(m: &Member) -> u32 { return wrap(m.at + m.place / 64 * 8) }
-export positional fn bit_of(m: &Member) -> u64 { return 1u64 << (m.place & 63) }
+positional fn bit_of(m: &Member) -> u64 { return 1u64 << (m.place & 63) }
 
 /// Where the generation of the member lies.
-export positional fn age_at(a: &Area, m: &Member) -> u32 {
+positional fn age_at(a: &Area, m: &Member) -> u32 {
   return wrap(m.at + Measures.ages(slots = slots(&a, &m)) + m.place * 4)
 }
 
@@ -644,7 +644,7 @@ example {
 // ---- Scripts
 
 /// The tick at which the script at [l] goes on.
-export positional fn due(l: &Location, memory: [u8]) -> u64 { return long_at(memory, l.at) }
+positional fn due(l: &Location, memory: [u8]) -> u64 { return long_at(memory, l.at) }
 
 /// What the script at [l] does after [tick], or what is asked of it.
 export positional fn script_value(r: &Supplies.Supply, l: &Location, memory: [u8], tick: u64) -> [u8] {

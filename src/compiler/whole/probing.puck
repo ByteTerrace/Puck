@@ -44,7 +44,7 @@ export const count_at: u32 = 8
 export const mask_at: u32 = 16
 export const before_at: u32 = 32
 export const after_at: u32 = 56
-export const sum_at: u32 = 80
+const sum_at: u32 = 80
 export const events_before_at: u32 = 88
 export const events_after_at: u32 = 128
 /// How many events a loop counts at most.

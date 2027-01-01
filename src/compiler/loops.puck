@@ -424,7 +424,7 @@ positional fn indexes(step: Pir.Step) -> u32 {
 }
 
 /// Writes out the first [turns] turns of the loop [at] in its place, whatever its condition says.
-export positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
+positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
   let step = c.step(at)
   let flat = c.region(at)
   let like = c.params(step.region)[0] else nowhere

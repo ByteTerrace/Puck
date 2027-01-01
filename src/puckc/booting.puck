@@ -17,7 +17,7 @@ import Texts
 import UefiEmulator
 
 /// The store on a boot medium.
-export const store: [u8] = "/puck"
+const store: [u8] = "/puck"
 
 /// The line by which the launcher says that it ended, in front of its code.
 export const ended: [u8] = "puck: ended "
@@ -72,7 +72,7 @@ example {
 }
 
 /// Whether a copy of a store is whole: its [marker] tells the files and bytes that lie [there].
-export positional fn is_whole_copy(marker: [u8], there: UefiEmulator.Size) -> bool {
+positional fn is_whole_copy(marker: [u8], there: UefiEmulator.Size) -> bool {
   if not Texts.ends_with(text = marker, end = "\n") { return false }
   let rest = stack(Texts.Cursor(rest = marker[0..length(marker) - 1] else ""))
   let files = Texts.parse_u64(text = rest.read_part(' ')) else { return false }

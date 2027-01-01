@@ -409,7 +409,7 @@ positional fn head(v: &Ui, f: &Faces.Face, a: Painters.Area, text: [u8]) -> Pain
 
 // ---- Fields
 
-export positional fn words_in(x: Field) -> [u8] { return x.bytes[0..x.count] }
+positional fn words_in(x: Field) -> [u8] { return x.bytes[0..x.count] }
 
 export positional fn put_words(x: &Field, text: [u8]) {
   let count = min(length(text), field_most)

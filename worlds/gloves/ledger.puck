@@ -1,8 +1,10 @@
 /// An independent check of one seat from its samples alone. No device, binding or replay state enters the ledger.
 module Ledger
 import Controls
+import Devices
 import Gamepads
 import PlayerDevices
+import SplitMix64
 import TextInput
 import Utf8
 
@@ -217,3 +219,111 @@ example {
   b.read(now = PlayerDevices.State(gamepad = tap, presses = (256, 0, 0, 0))) == Fault()
   b.read(now = held).rule == .edge
 }
+
+struct Table { ring: Devices.Ring state: Devices.Connected books: [Book; 4] }
+
+// Any stream of events, in any order, gives records in which the ledger finds nothing.
+fn plays(seed: u64, ticks: u32 in 1..=64, most: u32 in 1..=4096) -> Fault {
+  let t = stack(Table)
+  t.ring.open(0)
+  let _ = t.ring.put(kind = .window, code = 1, device = 0, value = (1280 << 16) | 720, time = 0)
+  var n: u64 = 0
+  for tick in 0..ticks {
+    let count = u32(SplitMix64.at(seed = seed, index = n) % most)
+    wrap(n += 1)
+    for i in 0..count {
+      let r = SplitMix64.at(seed = seed, index = n)
+      wrap(n += 1)
+      let time = tick * 16667 + u32((r >> 40) % 16667)
+      let device = 1 + u32((r >> 8) % 5)
+      let pick = u32((r >> 12) % 64)
+      let on = i32((r >> 20) & 1)
+      let big = i32((r >> 24) & 0xFFFF)
+      match u32(r % 16) {
+        0 {
+          let _ = t.ring.put(
+            kind = .gamepad,
+            code = 5,
+            device = device,
+            value = if (r >> 21) & 3 == 0 then 0 else 1,
+            time = time,
+          )
+        }
+        1, 2, 3 { let _ = t.ring.put(kind = .button, code = u16(pick % 32), device = device, value = on, time = time) }
+        4 {
+          let _ = t.ring.put(
+            kind = .axis,
+            code = u16(pick % 6),
+            device = device,
+            value = if pick % 6 == 2 or pick % 6 == 5 then big / 2 else big - 32768,
+            time = time,
+          )
+        }
+        5, 6 { let _ = t.ring.put(kind = .key, code = u16(1 + pick), device = 0, value = on, time = time) }
+        7 { let _ = t.ring.put(kind = .pointer_button, code = u16(1 + pick % 5), device = 0, value = on, time = time) }
+        8, 9, 10 {
+          let _ = t.ring.put(
+            kind = .contact,
+            code = Devices.contact_code(
+              sort = if pick % 5 == 0 then .pen else .finger,
+              id = pick % 4,
+              phase = Devices.Phase(u16((r >> 20) & 3)),
+            ),
+            device = 0,
+            value = big,
+            time = time,
+          )
+        }
+        11, 12 {
+          let _ = t.ring.put(
+            kind = .contact,
+            code = Devices.contact_code(
+              sort = if on == 1 then .right_touchpad else .left_touchpad,
+              id = pick % 3,
+              phase = Devices.Phase(u16((r >> 21) & 3)),
+            ),
+            device = device,
+            value = big,
+            time = time,
+          )
+        }
+        13 {
+          let _ = t.ring.put(
+            kind = .window,
+            code = if on == 1 then 4 else 1,
+            device = 0,
+            value = if on == 1 then 0 else (i32(320 + pick * 10) << 16) | 480,
+            time = time,
+          )
+        }
+        14 { let _ = t.ring.put_scalar(kind = .text, scalar = 0x1F41F, time = time) }
+        else { let _ = t.ring.put(kind = .pointer, code = u16(pick % 4), device = 0, value = big, time = time) }
+      }
+    }
+    let _ = t.ring.take(&t.state)
+    let now = (tick + 1) * 16667
+    for k in 0..4 {
+      if t.state.has(player = k) {
+        let d = t.state.devices_of(player = k, now = now, moves = true)
+        var found = t.books[k].read(now = d)
+        if found.rule != .none {
+          found.player = k
+          found.tick = tick
+          return found
+        }
+      } else {
+        t.books[k] = Book()
+      }
+      t.state.rest(player = k, now = now)
+    }
+    let own = stack(TextInput.Text)
+    t.state.words_of(words = &own)
+    let said = writing(words = own, on = true)
+    if said.rule != .none { return said }
+  }
+  return Fault()
+}
+// A few events in each tick, some hundreds, and more than a ring can hold.
+property(seed: u64) { plays(seed = seed, ticks = 24, most = 12) == Fault() }
+property(seed: u64) { plays(seed = seed, ticks = 8, most = 200) == Fault() }
+property(seed: u64) { plays(seed = seed, ticks = 3, most = 4096) == Fault() }
