@@ -16,6 +16,10 @@ a history that it ends or goes on where it does not, has names that cannot be be
 became of a push. What [the tool of Git](../../tools/git/gitcommands.puck) does with its user's sign-in from one start to
 the next is in [`git_tool_trials.puck`](git_tool_trials.puck). On Linux take `src/host/linux` and `--platform linux`.
 
+For the REST API of GitHub the [stand-in](github_rest_stand.puck) keeps bare repositories of Git in `out/trial/github`,
+and the copies of them lie in `out/trial/rest`. Behind a run Git itself can judge both, with
+`git -C out/trial/github/somebody/garden.git fsck --strict`.
+
 `out/nettrials.exe live out/trial` goes to real accounts, by the variables that [`LiveTrials`](live_trials.puck) lists.
 
 ## In a page

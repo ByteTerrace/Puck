@@ -12,6 +12,8 @@ import Console
 import EntraStand
 import Environment
 import FileSystem
+import GitHubRestStand
+import GitHubRestTrials
 import GitHubStand
 import GitHubTrials
 import GitServerTrials
@@ -45,6 +47,8 @@ unsafe fn serve(given: ptr) {
     host { let _ = EntraStand.host(&t) }
     page { PageStand.page(&t) }
     github {
+      GitHubRestStand.answer(&t)
+      if t.status != 0 { return }
       GitHubStand.github(&t)
       GitStand.repository(&t)
     }
@@ -162,7 +166,9 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   }
   // The job that talks to the stand-ins about the trials is one of the run too.
   base.agent = s.mark
-  for text in stack(["made-up-refresh-", EntraStand.word, GitHubStand.token_front, GitHubStand.refresh_front]) {
+  for text in stack([
+    "made-up-refresh-", EntraStand.word, GitHubStand.token_front, GitHubStand.refresh_front, GitHubRestStand.token_front
+  ]) {
     base.room.push(&r.spoken, text)
   }
   StrangerTrials.all(&r)
@@ -170,6 +176,7 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   WireTrials.all(&r)
   StorageTrials.resumed(&r)
   GitHubTrials.all(&r)
+  GitHubRestTrials.all(&r, &p.system)
   GitServerTrials.all(&r, &p.system)
   AzureTrials.all(&r)
   GitToolTrials.all(&r)
