@@ -20,6 +20,9 @@ export struct Mark { from: u32 at: u32 stands: u8 part: u8 ends: bool }
 /// An instruction that names memory of the buffer [buffer] of the frame, or its address, at a label.
 export struct Naming { at: u32 buffer: u32 }
 
+/// The place, by a label, where the instructions of [statement] begin: where in the source a step comes from.
+export struct Begun { at: u32 statement: u32 }
+
 /// The sequences that are noted.
 export struct Work {
   steps: Lists.List(Unwinding.Step)  /// How the frames are made,
@@ -28,6 +31,7 @@ export struct Work {
   tells: bool                        /// Whether it is noted what names a buffer, for the last check for secrets,
   named: u32                         /// the buffer and 1 that the next instructions name, or 0,
   names: Lists.List(Naming)          /// and all that did.
+  begins: Lists.List(Begun)          /// Where the code of each step of the source begins, in the order of the code.
   returned: bool                     /// and whether it was given back and the code behind has it still.
   n: Arm64Assembler.Notes
   wrong: bool          /// Whether an instruction was asked for that the table does not have.

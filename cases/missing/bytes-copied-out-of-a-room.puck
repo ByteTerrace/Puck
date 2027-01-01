@@ -1,0 +1,47 @@
+// Missing: 32 bytes that are copied by value hold no view, whatever else lies in the room that they come from. Here that
+// room also has a list of views, and the copy of the bytes is taken for one of these. The same copy is right by
+// `Views.copy`, which the checker judges by what that function says of itself.
+module BytesCopiedOut
+import Arenas
+import Lists
+import Supplies
+import Views
+
+struct Digest { all: [u8; 32] }
+struct Parsed { names: Lists.List([u8]) text: [u8] }
+struct Facts { names: [[u8]] = [] code: [u8] = "" }
+
+positional fn read(text: [u8], to: &Parsed, room: &Supplies.Supply) {
+  to.text = room.copy(text)
+  room.push(&to.names, to.text)
+}
+
+positional fn of(p: &Parsed, room: &Supplies.Supply) -> Facts {
+  let names = stack(Lists.List([u8]))
+  for one in p.names.used() { room.push(&names, room.copy(one)) }
+  return Facts(names = names.used(), code = room.copy(p.text))
+}
+
+positional fn facts_of(text: [u8], room: &Supplies.Supply) -> Facts {
+  let parsed = stack(Parsed)
+  read(text, &parsed, &room)
+  return of(&parsed, &room)
+}
+
+positional fn digest(text: [u8], to: &Digest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = facts_of(text, &room)
+  to.all = one.code[0..32] else { return }  // says E011 "This view may outlive its local buffer"
+}
+
+positional fn digest_by_call(text: [u8], to: &Digest) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = facts_of(text, &room)
+  Views.copy(to = to.all, from = one.code) else { return }
+}
