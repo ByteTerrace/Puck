@@ -25,6 +25,9 @@ export const models: u32 = 14
 /// Whether [m] shows colours, runs at double speed and has the larger memories.
 export positional fn has_color(m: Model) -> bool { return rank(m) >= rank(Model.cgb_0) }
 
+/// How long the program is that [m] starts with.
+export positional fn firmware_size(m: Model) -> u32 { return if has_color(m) then 0x900 else 0x100 }
+
 /// Whether a sixteen-bit register that moves through the memory of the objects garbles it.
 export positional fn garbles_objects(m: Model) -> bool { return not has_color(m) }
 

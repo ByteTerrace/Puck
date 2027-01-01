@@ -1,0 +1,326 @@
+/// The Humble Gaming Brick: a whole machine with a cartridge in it, tick by tick of its clock. A tick is a fourth of a
+/// cycle of the processor. At plain speed it is a dot of the picture, and at double speed half of one.
+module BrickMachines
+import BrickBoards
+import BrickCartridges
+import BrickCopies
+import BrickGarbles
+import BrickInterrupts
+import BrickLights
+import BrickMemories
+import BrickModels
+import BrickPads
+import BrickPictures
+import BrickProcessors
+import BrickSerials
+import BrickSounds
+import BrickSpeeds
+import BrickStarts
+import BrickTimers
+import BrickTones
+
+/// Dots in a second.
+export const clock: u32 = 1 << 22
+
+/// All that the machine holds but the memory of the cartridge.
+export struct Machine {
+  /// Halves of a dot since power on.
+  now: u64 = 0
+  /// Whether a tick is half a dot. The processor takes a new speed over only as its cycle ends.
+  is_double: bool = false
+  owed: u32 in 0..=12 = 0        // ticks of cycles that have begun, which the other parts have not gone yet
+  /// Whether the start-up program still lies over the first bytes of the cartridge.
+  is_starting: bool = false
+  has_color: bool = false
+  sees_own_light: bool = false
+  processor: BrickProcessors.Processor
+  memory: BrickMemories.Memory
+  interrupts: BrickInterrupts.Interrupts
+  timer: BrickTimers.Timer
+  speed: BrickSpeeds.Speed
+  port: BrickSerials.Port
+  /// The machine at the other end of the cable. Whoever joins two of them copies what each one has to the other before
+  /// and behind each instruction.
+  far: BrickSerials.Far
+  light: BrickLights.Light
+  pad: BrickPads.Pad
+  objects: BrickCopies.Objects
+  blocks: BrickCopies.Blocks
+  picture: BrickPictures.Picture
+  sound: BrickSounds.Sound
+  board: BrickBoards.Board
+  spare: [u8; 4]                 // four registers at $FF72 that nothing uses
+}
+
+/// What comes out of the machine. None of it goes back in, but for the light that a gun sees on the screen.
+export struct Output {
+  /// The picture on its way. Each point is a number for [BrickColors.rgb_of].
+  screen: [u16; BrickPictures.pixels]
+  tones: BrickTones.Tones
+}
+
+/// Puts the cartridge that [cartridge] describes into [m] and switches it on. With [BrickBoards.Chips.firmware] it
+/// begins with that program, and without one as that would have left it.
+export positional fn begin(
+  m: &Machine,
+  model: BrickModels.Model,
+  cartridge: BrickCartridges.Cartridge,
+  chips: BrickBoards.Chips,
+) {
+  m = Machine()
+  m.has_color = BrickModels.has_color(model)
+  m.is_starting = length(chips.firmware) != 0
+  m.sees_own_light = BrickModels.sees_own_light(model) or cartridge.board == .huc1 or cartridge.board == .huc3
+  m.board.begin(cartridge, chips)
+  if not m.is_starting {
+    m.timer.counter = BrickStarts.counter(model, cartridge)
+    m.interrupts.asked = BrickInterrupts.blank
+    BrickStarts.set_registers(&m.processor, model, cartridge)
+    if BrickModels.deselects_pad(model) or (m.has_color and not cartridge.has_color) {
+      m.pad.select = BrickPads.neither
+    }
+  }
+  m.picture.begin(model, cartridge, m.is_starting)
+  m.sound.begin(model, m.timer.counter, m.is_starting)
+}
+
+// ---- Time
+
+/// Goes [ticks] ticks on, each one for itself.
+export positional fn advance(m: &Machine, chips: BrickBoards.Chips, out: &Output, ticks: u32) {
+  for _ in 0..ticks { go_on(&m, chips, &out) }
+}
+
+positional fn go_on(m: &Machine, chips: BrickBoards.Chips, out: &Output) {
+  let halves: u32 in 1..=2 = if m.is_double then 1 else 2
+  wrap(m.now += halves)
+  let is_between = m.now & 1 != 0
+  m.timer.step(m.speed, &m.interrupts)
+  m.speed.step(m.interrupts)
+  if not m.speed.is_stopped { m.port.step(m.timer.counter, &m.far, &m.interrupts) }
+  m.sound.step(m.timer.counter, m.speed.is_double, m.speed.is_stopped)
+  // A change of the speed can leave the clock between two dots. Then it is there in each tick of a whole one.
+  if is_between or not m.speed.is_double { m.sound.step_tones(m.speed.is_stopped) }
+  out.tones.step(m.sound, if m.speed.is_double then 1 else 2)
+  let to = stack(BrickCopies.Place)
+  match m.objects.step_objects(m.speed, m.has_color, &to) {
+    nothing { }
+    byte(value) { m.memory.objects[min(to.at, BrickMemories.objects_size - 1)] = value }
+    read(from) { m.memory.objects[min(to.at, BrickMemories.objects_size - 1)] = fetch(m, chips, out, from) }
+  }
+  if m.picture.is_colored or m.blocks.stage != .none or m.blocks.is_on {
+    match m.blocks.step_blocks(m.speed, m.picture.mode == BrickPictures.pause, &to) {
+      nothing { }
+      byte(value) { m.memory.video[m.memory.video_at(u16(to.at))] = value }
+      read(from) { m.memory.video[m.memory.video_at(u16(to.at))] = fetch(m, chips, out, from) }
+    }
+  }
+  // The rest goes by dots.
+  if halves == 1 and is_between { return }
+  if m.board.goes() { m.board.go(1) }
+  m.picture.step(m.memory, m.speed, &m.interrupts, &out.screen)
+}
+
+// ---- The bus
+
+/// Whether infrared light falls on the machine: that of another one, its own where it sees that, or a bright place on
+/// the screen that a light gun points at.
+export positional fn sees_light(m: Machine, out: Output) -> bool {
+  if m.light.far or (m.sees_own_light and shines(m)) { return true }
+  let gun = m.light.gun
+  return gun.aims and BrickLights.is_bright(out.screen[gun.y * BrickPictures.wide + gun.x])
+}
+
+/// Whether it has a lamp on, its own or the one of the cartridge.
+export positional fn shines(m: Machine) -> bool { return m.light.shines() or m.board.lamp }
+
+// Returns what lies at [address] for everybody, which is what a copy finds there.
+positional fn fetch(m: Machine, chips: BrickBoards.Chips, out: Output, address: u16) -> u8 {
+  return if address < 0x8000 then m.board.read_program(chips, address)
+      else if address < 0xA000 then m.memory.video[m.memory.video_at(address)]
+      else if address < 0xC000 then m.board.read(chips, address, sees_light(m, out))
+      else m.memory.work[m.memory.work_at(address)]
+}
+
+positional fn store(m: &Machine, chips: BrickBoards.Chips, address: u16, value: u8) {
+  if address < 0x8000 {
+    m.board.write_control(address, value)
+  } else if address < 0xA000 {
+    if not m.picture.closes_video_to_writes() { m.memory.video[m.memory.video_at(address)] = value }
+  } else if address < 0xC000 {
+    m.board.write(chips, address, value)
+  } else {
+    m.memory.work[m.memory.work_at(address)] = value
+  }
+}
+
+// The start-up program leaves the description of the cartridge open.
+positional fn lies_over(m: Machine, address: u16) -> bool {
+  return address < 0x100 or (m.has_color and address >= 0x200 and address < 0x900)
+}
+
+/// Returns what the processor reads at [address].
+export positional fn read(m: &Machine, chips: BrickBoards.Chips, out: Output, address: u16) -> u8 {
+  if address < 0xFE00 {
+    if m.has_color and m.objects.is_on {
+      match m.objects.clash_of_read(address) {
+        none { }
+        lost { return 0xFF }
+        moved(from) { return fetch(m, chips, out, from) }
+        spoils(from) { return fetch(m, chips, out, from) }
+      }
+    }
+    if m.is_starting and lies_over(m, address) { return chips.firmware[address] else 0xFF }
+    if address >= 0x8000 and address < 0xA000 and m.picture.closes_video_to_reads() { return 0xFF }
+    return fetch(m, chips, out, address)
+  }
+  if address < 0xFF00 {
+    if m.objects.is_on { return 0xFF }
+    if m.picture.closes_objects_to_reads() {
+      // Here the processor looks at the bus two ticks after it set the address.
+      if let row = m.picture.row_to_garble(2) { BrickGarbles.read(&m.memory, row) }
+      return 0xFF
+    }
+    return m.memory.objects[address - 0xFE00] else 0xFF
+  }
+  if address < 0xFF80 { return read_register(m, out, u8(address & 0x7F)) }
+  return m.memory.high[address - 0xFF80] else m.interrupts.enabled
+}
+
+/// Writes [value] at [address].
+export positional fn write(m: &Machine, chips: BrickBoards.Chips, address: u16, value: u8) {
+  if address < 0xFE00 {
+    if m.has_color and m.objects.is_on {
+      match m.objects.clash_of_write(address) {
+        none { }
+        lost { return }
+        moved(to) {
+          store(&m, chips, to, value)
+          return
+        }
+        spoils(to) {
+          store(&m, chips, to, value)
+          m.objects.is_spoilt = true
+          return
+        }
+      }
+    }
+    store(&m, chips, address, value)
+  } else if address < 0xFF00 {
+    if m.objects.holds_objects() { return }
+    if m.picture.closes_objects_to_writes() {
+      if let row = m.picture.row_to_garble(0) { BrickGarbles.write(&m.memory, row) }
+    } else {
+      m.memory.objects[address - 0xFE00] = value else { return }
+    }
+  } else if address < 0xFF80 {
+    write_register(&m, u8(address & 0x7F), value)
+  } else {
+    if address == 0xFFFF { m.interrupts.enabled = value }
+    m.memory.high[address - 0xFF80] = value else { return }
+  }
+}
+
+/// Says that a register of the processor with [address] in it goes up or down.
+export positional fn note_address(m: &Machine, address: u16) {
+  if address < 0xFE00 or address >= 0xFF00 or m.objects.holds_objects() { return }
+  if let row = m.picture.row_to_garble(0) { BrickGarbles.write(&m.memory, row) }
+}
+
+// ---- The registers, by the lower byte of their address
+
+const pad: u8 = 0x00
+const port_first: u8 = 0x01
+const timer_first: u8 = 0x04
+const interrupts_asked: u8 = 0x0F
+const sound_first: u8 = 0x10
+const sound_end: u8 = 0x40
+export const picture_first: u8 = BrickPictures.control
+export const picture_last: u8 = BrickPictures.window_x
+const objects: u8 = 0x46
+const knows_colors: u8 = 0x4C
+const knows_none: u8 = 0x04              // in that one, for a cartridge without colours
+const speed: u8 = 0x4D
+const video_bank: u8 = 0x4F
+const started: u8 = 0x50
+const blocks_first: u8 = 0x51
+const light: u8 = 0x56
+const colors_first: u8 = 0x68
+const object_order: u8 = 0x6C
+const work_bank: u8 = 0x70
+const spare_first: u8 = 0x72
+const levels_first: u8 = 0x76
+
+positional fn read_register(m: Machine, out: Output, register: u8 in 0..0x80) -> u8 {
+  if register >= sound_first and register < sound_end { return m.sound.read(register - sound_first) }
+  match register {
+    pad { return m.pad.read() }
+    port_first..=0x02 { return m.port.read(register - port_first, m.picture.is_colored) }
+    timer_first..=0x07 { return m.timer.read(register - timer_first) }
+    interrupts_asked { return 0xE0 | m.interrupts.asked }
+    objects { return m.objects.register }
+    picture_first..=0x45, 0x47..=picture_last { return m.picture.read(register) }
+    started { return if m.is_starting then 0xFE else 0xFF }
+    else { }
+  }
+  if not m.has_color { return 0xFF }
+  match register {
+    video_bank { return 0xFE | u8(m.memory.video_bank) }
+    colors_first..=0x6B { return m.picture.read(register) }
+    0x72, 0x73 { return m.spare[register - spare_first] }
+    0x75 { return 0x8F | m.spare[3] }
+    levels_first..=0x77 {
+      let first: u32 in 0..=2 = if register == levels_first then 0 else 2
+      return m.sound.level(first) | (m.sound.level(first + 1) << 4)
+    }
+    else { }
+  }
+  // The rest is there only for cartridges that know of it.
+  if not m.picture.is_colored { return 0xFF }
+  return match register {
+    speed { m.speed.read() }
+    blocks_first..=0x55 { m.blocks.read(register - blocks_first) }
+    light { m.light.read(sees_light(m, out)) }
+    object_order { 0xFE }
+    work_bank { 0xF8 | u8(m.memory.work_bank) }
+    0x74 { m.spare[2] }
+    else { 0xFF }
+  }
+}
+
+positional fn write_register(m: &Machine, register: u8 in 0..0x80, value: u8) {
+  if register >= sound_first and register < sound_end {
+    m.sound.write(register - sound_first, value, m.timer.counter, m.speed.is_double)
+    return
+  }
+  match register {
+    pad { m.pad.write(value, &m.interrupts) }
+    port_first..=0x02 { m.port.write(register - port_first, value, m.picture.is_colored) }
+    timer_first..=0x07 { m.timer.write(register - timer_first, value) }
+    interrupts_asked { m.interrupts.asked = value & 0x1F }
+    objects { m.objects.write_objects(value) }
+    picture_first..=0x45, 0x47..=picture_last { m.picture.write(register, value, m.speed) }
+    started { if value != 0 { m.is_starting = false } }
+    0x72..=0x75 { m.spare[register - spare_first] = value }
+    else { if m.has_color { write_color_register(&m, register, value) } }
+  }
+}
+
+positional fn write_color_register(m: &Machine, register: u8 in 0..0x80, value: u8) {
+  match register {
+    video_bank { m.memory.video_bank = value & 1 }
+    colors_first..=0x6B { m.picture.write(register, value, m.speed) }
+    knows_colors { if m.is_starting { m.picture.show_colors(value & knows_none == 0) } }
+    else { }
+  }
+  if not m.picture.is_colored { return }
+  match register {
+    speed { m.speed.is_armed = value & 1 != 0 }
+    blocks_first..=0x55 {
+      m.blocks.write(register - blocks_first, value, m.picture.mode == BrickPictures.pause)
+    }
+    light { m.light.register = value }
+    work_bank { m.memory.choose_work(value) }
+    else { }
+  }
+}

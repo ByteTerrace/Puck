@@ -8,7 +8,7 @@ export flags Buttons: u8 {
 }
 
 export struct Pad {
-  buttons: Buttons
+  buttons: Buttons = .none
   select: u8 in 0..=0x30 = 0     // The groups whose bit is 0 are the ones that answer.
   lines: u8 in 0..16 = 0x0F      // as they were last, 0 for a button that is down
 }

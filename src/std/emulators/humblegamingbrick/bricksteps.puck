@@ -1,0 +1,413 @@
+/// What each instruction does, and when. A cycle of the processor is four ticks, and an access to the bus is not at its
+/// start: a byte that is read comes two ticks behind the address, and one that is written is there with it. So a cycle
+/// is not gone at once. [BrickMachines.Machine.owed] has the ticks that have begun, and the next access or the end of
+/// the instruction has the other parts go them.
+module BrickSteps
+import BrickBoards
+import BrickInterrupts
+import BrickMachines
+import BrickPads
+import BrickPictures
+import BrickProcessors
+
+const cycle: u32 = 4
+const read_wait: u32 = 2
+
+// ---- The bus
+
+positional fn settle(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) {
+  let ticks = m.owed
+  m.owed = 0
+  BrickMachines.advance(&m, chips, &out, ticks)
+}
+
+positional fn read(
+  m: &BrickMachines.Machine,
+  chips: BrickBoards.Chips,
+  out: &BrickMachines.Output,
+  address: u16,
+) -> u8 {
+  BrickMachines.advance(&m, chips, &out, m.owed + read_wait)
+  m.owed = cycle - read_wait
+  return BrickMachines.read(&m, chips, out, address)
+}
+
+positional fn write(
+  m: &BrickMachines.Machine,
+  chips: BrickBoards.Chips,
+  out: &BrickMachines.Output,
+  address: u16,
+  value: u8,
+) {
+  if address >= 0xFF00 | u16(BrickMachines.picture_first) and address <= 0xFF00 | u16(BrickMachines.picture_last) {
+    write_picture(&m, chips, &out, address, value)
+    return
+  }
+  settle(&m, chips, &out)
+  BrickMachines.write(&m, chips, address, value)
+  m.owed = cycle
+}
+
+// The picture unit takes its registers at times of its own, some of them before the cycle of the write begins.
+positional fn write_picture(
+  m: &BrickMachines.Machine,
+  chips: BrickBoards.Chips,
+  out: &BrickMachines.Output,
+  address: u16,
+  value: u8,
+) {
+  let lead = m.picture.announce(u8(address & 0xFF), value, m.speed)
+  let early: i32 in 0..=2 = if lead.ticks <= m.owed then i32(lead.ticks) else 0
+  BrickMachines.advance(&m, chips, &out, i32(m.owed) - early)
+  var gone = -early
+  if lead.settles {
+    m.picture.settle()
+    BrickMachines.advance(&m, chips, &out, 1)
+    gone += 1
+  }
+  BrickMachines.write(&m, chips, address, value)
+  m.owed = u32(i32(cycle) - gone)
+}
+
+// A cycle in which the processor works alone.
+positional fn think(m: &BrickMachines.Machine) { m.owed = min(m.owed + cycle, 12) }
+
+positional fn idle(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) {
+  settle(&m, chips, &out)
+  BrickMachines.advance(&m, chips, &out, cycle)
+}
+
+positional fn note(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output, address: u16) {
+  if not m.picture.garbles { return }
+  settle(&m, chips, &out)
+  m.note_address(address)
+}
+
+// ---- What an instruction reads and keeps
+
+positional fn next_byte(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) -> u8 {
+  let value = read(&m, chips, &out, m.processor.pc)
+  wrap(m.processor.pc += 1)
+  return value
+}
+
+positional fn next_word(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) -> u16 {
+  let low = next_byte(&m, chips, &out)
+  return low | (u16(next_byte(&m, chips, &out)) << 8)
+}
+
+positional fn pop(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) -> u16 {
+  let low = read(&m, chips, &out, m.processor.sp)
+  wrap(m.processor.sp += 1)
+  let high = read(&m, chips, &out, m.processor.sp)
+  wrap(m.processor.sp += 1)
+  return low | (u16(high) << 8)
+}
+
+positional fn push_byte(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output, value: u8) {
+  wrap(m.processor.sp -= 1)
+  write(&m, chips, &out, m.processor.sp, value)
+}
+
+positional fn push(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output, value: u16) {
+  note(&m, chips, &out, m.processor.sp)
+  think(&m)
+  push_byte(&m, chips, &out, u8(value >> 8))
+  push_byte(&m, chips, &out, u8(value & 0xFF))
+}
+
+const at_hl: u32 = 6             // the one of the eight places for a byte that is no register
+
+positional fn get(
+  m: &BrickMachines.Machine,
+  chips: BrickBoards.Chips,
+  out: &BrickMachines.Output,
+  place: u32 in 0..8,
+) -> u8 {
+  let p = m.processor
+  return match place {
+    0 { p.b }
+    1 { p.c }
+    2 { p.d }
+    3 { p.e }
+    4 { p.h }
+    5 { p.l }
+    at_hl { read(&m, chips, &out, p.hl()) }
+    else { p.a }
+  }
+}
+
+positional fn put(
+  m: &BrickMachines.Machine,
+  chips: BrickBoards.Chips,
+  out: &BrickMachines.Output,
+  place: u32 in 0..8,
+  value: u8,
+) {
+  match place {
+    0 { m.processor.b = value }
+    1 { m.processor.c = value }
+    2 { m.processor.d = value }
+    3 { m.processor.e = value }
+    4 { m.processor.h = value }
+    5 { m.processor.l = value }
+    at_hl { write(&m, chips, &out, m.processor.hl(), value) }
+    else { m.processor.a = value }
+  }
+}
+
+// ---- One step
+
+/// Goes one instruction on, or one cycle in which the processor stands still, or into an interrupt.
+export positional fn step(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) {
+  if begins(&m, chips, &out) {
+    let opcode = read(&m, chips, &out, m.processor.pc)
+    if m.processor.repeats { m.processor.repeats = false } else { wrap(m.processor.pc += 1) }
+    if opcode == 0x76 { wait(&m, chips, &out) } else { run(&m, chips, &out, opcode) }
+  }
+  settle(&m, chips, &out)
+}
+
+// Does what comes before an instruction. Returns whether there is one in this step.
+positional fn begins(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) -> bool {
+  if m.processor.is_jammed {
+    idle(&m, chips, &out)
+    return false
+  }
+  if m.speed.is_changing() {
+    idle(&m, chips, &out)
+    m.is_double = m.speed.is_double
+    if not m.speed.blocks_interrupts and m.interrupts.pending() != 0 { m.speed.cut_short() }
+    return false
+  }
+  if m.speed.is_stopped {
+    if m.pad.buttons == BrickPads.Buttons.none {
+      idle(&m, chips, &out)
+      return false
+    }
+    m.speed.is_stopped = false
+  }
+  if m.processor.is_halted {
+    if m.interrupts.pending() == 0 {
+      idle(&m, chips, &out)
+      return false
+    }
+    m.processor.is_halted = false
+    m.blocks.wake(is_between(m))
+  }
+  // A copy that only waits for the bus comes behind an interrupt, and one that has it comes first.
+  if m.processor.takes and not m.speed.blocks_interrupts and m.interrupts.pending() != 0 and not m.blocks.is_locked() {
+    interrupt(&m, chips, &out)
+    return false
+  }
+  if m.blocks.holds_processor() {
+    m.blocks.is_let = true
+    idle(&m, chips, &out)
+    return false
+  }
+  // What EI said counts for the instruction behind the next one, and a HALT there already knows of it.
+  if m.processor.takes_soon {
+    m.processor.takes_soon = false
+    m.processor.takes = true
+  }
+  return true
+}
+
+positional fn is_between(m: BrickMachines.Machine) -> bool { return m.picture.mode == BrickPictures.pause }
+
+const first_vector: u16 = 0x40
+
+// Which interrupt it is turns out late, between the two bytes of the address that goes onto the stack. One of these can
+// land on the register that says who may ask, and where nobody is left then the processor goes to address 0.
+positional fn interrupt(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) {
+  m.processor.takes = false
+  think(&m)
+  note(&m, chips, &out, m.processor.sp)
+  think(&m)
+  push_byte(&m, chips, &out, u8(m.processor.pc >> 8))
+  settle(&m, chips, &out)
+  let enabled = m.interrupts.enabled
+  push_byte(&m, chips, &out, u8(m.processor.pc & 0xFF))
+  settle(&m, chips, &out)
+  let who = m.interrupts.asked & enabled
+  if who == 0 {
+    m.processor.pc = 0
+  } else {
+    let nth = tzcnt(who)
+    m.interrupts.asked = m.interrupts.asked & ((who - 1) | ~who)
+    m.processor.pc = first_vector + 8 * nth
+  }
+  think(&m)
+}
+
+positional fn halt(m: &BrickMachines.Machine) {
+  m.processor.is_halted = true
+  m.blocks.halt(is_between(m))
+}
+
+// STOP is two bytes long, but for an interrupt that already asks. It changes the speed, or has everything stand still
+// until somebody presses a button, and on the older machines is a HALT.
+positional fn stop(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) {
+  settle(&m, chips, &out)
+  if m.interrupts.pending() == 0 {
+    let _ = next_byte(&m, chips, &out)
+  }
+  settle(&m, chips, &out)
+  if not m.has_color {
+    halt(&m)
+  } else if m.speed.is_armed {
+    m.speed.begin()
+  } else {
+    m.speed.is_stopped = true
+  }
+}
+
+positional fn wait(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output) {
+  settle(&m, chips, &out)
+  if m.interrupts.pending() == 0 {
+    halt(&m)
+  } else if m.processor.takes {
+    // The interrupt comes first, and returns to this same HALT.
+    wrap(m.processor.pc -= 1)
+  } else {
+    // One that asks and is not taken has the next byte read twice.
+    m.processor.repeats = true
+  }
+}
+
+positional fn jump(m: &BrickMachines.Machine, to: u16) {
+  m.processor.pc = to
+  think(&m)
+}
+
+positional fn run(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output, opcode: u8) {
+  let low: u32 in 0..8 = opcode & 7
+  let middle: u32 in 0..8 = (opcode >> 3) & 7
+  let place: u32 in 0..4 = (opcode >> 4) & 3
+  let p = &m.processor
+  match opcode {
+    0x76 { }
+    0x40..=0x75, 0x77..=0x7F { put(&m, chips, &out, middle, get(&m, chips, &out, low)) }
+    0x80..=0xBF { p.work(middle, get(&m, chips, &out, low)) }
+    0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE { p.work(middle, next_byte(&m, chips, &out)) }
+    0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C {
+      let value = get(&m, chips, &out, middle)
+      put(&m, chips, &out, middle, p.raised(value))
+    }
+    0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D {
+      let value = get(&m, chips, &out, middle)
+      put(&m, chips, &out, middle, p.lowered(value))
+    }
+    0x06, 0x0E, 0x16, 0x1E, 0x26, 0x2E, 0x36, 0x3E { put(&m, chips, &out, middle, next_byte(&m, chips, &out)) }
+    0xCB { run_bits(&m, chips, &out, next_byte(&m, chips, &out)) }
+    0x00 { }
+    0x10 { stop(&m, chips, &out) }
+    0x01, 0x11, 0x21, 0x31 { p.set_pair(place, next_word(&m, chips, &out)) }
+    0x02, 0x12 { write(&m, chips, &out, p.pair(place), p.a) }
+    0x0A, 0x1A { p.a = read(&m, chips, &out, p.pair(place)) }
+    0x22, 0x32 {
+      let at = p.hl()
+      write(&m, chips, &out, at, p.a)
+      p.set_hl(if opcode == 0x22 then wrap(at + 1) else wrap(at - 1))
+    }
+    0x2A, 0x3A {
+      let at = p.hl()
+      p.a = read(&m, chips, &out, at)
+      p.set_hl(if opcode == 0x2A then wrap(at + 1) else wrap(at - 1))
+    }
+    0x03, 0x13, 0x23, 0x33, 0x0B, 0x1B, 0x2B, 0x3B {
+      let value = p.pair(place)
+      note(&m, chips, &out, value)
+      p.set_pair(place, if opcode & 8 == 0 then wrap(value + 1) else wrap(value - 1))
+      think(&m)
+    }
+    0x09, 0x19, 0x29, 0x39 {
+      p.add_to_hl(p.pair(place))
+      think(&m)
+    }
+    0x07, 0x0F, 0x17, 0x1F { p.turn_a(middle & 3) }
+    0x27 { p.adjust() }
+    0x2F {
+      p.a = ~p.a
+      p.f = p.f | BrickProcessors.subtracts | BrickProcessors.half
+    }
+    0x37 { p.f = (p.f & BrickProcessors.zero) | BrickProcessors.carry }
+    0x3F { p.f = (p.f & (BrickProcessors.zero | BrickProcessors.carry)) ^ BrickProcessors.carry }
+    0x08 {
+      let at = next_word(&m, chips, &out)
+      write(&m, chips, &out, at, u8(p.sp & 0xFF))
+      write(&m, chips, &out, wrap(at + 1), u8(p.sp >> 8))
+    }
+    0x18, 0x20, 0x28, 0x30, 0x38 {
+      let offset = next_byte(&m, chips, &out)
+      if opcode == 0x18 or p.holds(middle & 3) { jump(&m, BrickProcessors.moved(p.pc, offset)) }
+    }
+    0xC2, 0xC3, 0xCA, 0xD2, 0xDA {
+      let to = next_word(&m, chips, &out)
+      if opcode == 0xC3 or p.holds(middle & 3) { jump(&m, to) }
+    }
+    0xE9 { p.pc = p.hl() }
+    0xC4, 0xCC, 0xCD, 0xD4, 0xDC {
+      let to = next_word(&m, chips, &out)
+      if opcode == 0xCD or p.holds(middle & 3) {
+        push(&m, chips, &out, p.pc)
+        p.pc = to
+      }
+    }
+    0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF {
+      push(&m, chips, &out, p.pc)
+      p.pc = opcode & 0x38
+    }
+    0xC0, 0xC8, 0xD0, 0xD8 {
+      think(&m)
+      if p.holds(middle & 3) { jump(&m, pop(&m, chips, &out)) }
+    }
+    0xC9, 0xD9 {
+      jump(&m, pop(&m, chips, &out))
+      if opcode == 0xD9 { p.takes = true }
+    }
+    0xC1, 0xD1, 0xE1 { p.set_pair(place, pop(&m, chips, &out)) }
+    0xF1 { p.set_af(pop(&m, chips, &out)) }
+    0xC5, 0xD5, 0xE5 { push(&m, chips, &out, p.pair(place)) }
+    0xF5 { push(&m, chips, &out, p.af()) }
+    0xE0 { write(&m, chips, &out, 0xFF00 | u16(next_byte(&m, chips, &out)), p.a) }
+    0xF0 { p.a = read(&m, chips, &out, 0xFF00 | u16(next_byte(&m, chips, &out))) }
+    0xE2 { write(&m, chips, &out, 0xFF00 | u16(p.c), p.a) }
+    0xF2 { p.a = read(&m, chips, &out, 0xFF00 | u16(p.c)) }
+    0xEA { write(&m, chips, &out, next_word(&m, chips, &out), p.a) }
+    0xFA { p.a = read(&m, chips, &out, next_word(&m, chips, &out)) }
+    0xE8 {
+      p.sp = p.sp_with(next_byte(&m, chips, &out))
+      think(&m)
+      think(&m)
+    }
+    0xF8 {
+      p.set_hl(p.sp_with(next_byte(&m, chips, &out)))
+      think(&m)
+    }
+    0xF9 {
+      note(&m, chips, &out, p.hl())
+      p.sp = p.hl()
+      think(&m)
+    }
+    0xF3 {
+      p.takes = false
+      p.takes_soon = false
+    }
+    // A second one does not put it off.
+    0xFB { if not p.takes { p.takes_soon = true } }
+    0xD3, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD { p.is_jammed = true }
+  }
+}
+
+positional fn run_bits(m: &BrickMachines.Machine, chips: BrickBoards.Chips, out: &BrickMachines.Output, opcode: u8) {
+  let place: u32 in 0..8 = opcode & 7
+  let nth: u32 in 0..8 = (opcode >> 3) & 7
+  let value = get(&m, chips, &out, place)
+  match opcode >> 6 {
+    0 { put(&m, chips, &out, place, m.processor.shifted(nth, value)) }
+    1 { m.processor.test(nth, value) }
+    2 { put(&m, chips, &out, place, value & ~(1u8 << nth)) }
+    else { put(&m, chips, &out, place, value | (1u8 << nth)) }
+  }
+}
