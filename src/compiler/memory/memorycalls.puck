@@ -91,13 +91,14 @@ struct Point {
   marks: &[u32?]
   queued: bool = false
 }
-struct Wait { entry: Entry caller: u32 }
+
 struct Walk {
   room: Supplies.Supply
   known: Maps.Map(Key, u32)
   points: Lists.List(Point)
   todo: Lists.List(u32)
-  waiting: Lists.List(Wait)
+  waiting: Maps.Map(Entry, Lists.List(u32))
+  answers: Maps.Map(Entry, Lists.List(u32))
   faults: Lists.List(MemoryStates.Fault)
 }
 
@@ -107,6 +108,16 @@ positional fn queue(q: &Walk, at: u32) {
     p.queued = true
     q.room.push(&q.todo, at)
   }
+}
+
+// Only a call and an exit for the same entry can wake each other. Index both sides
+// so that adding an edge need not search the graph or revisit unrelated entries.
+positional fn register(room: &Supplies.Supply, index: &Maps.Map(Entry, Lists.List(u32)), entry: Entry, at: u32) {
+  let row = stack(Lists.List(u32))
+  if let had = index.get(entry) { row = had }
+  if any(for n in row.used() where n == at) { return }
+  room.push(&row, at)
+  if not Growable.put(into = &index, key = entry, value = row, from = &room.from) { room.mark_short() }
 }
 
 // A mark that differs between ways protects nothing at the join. The same slot can be
@@ -140,24 +151,23 @@ positional fn reach(q: &Walk, key: Key, s: &MemoryStates.State, marks: [u32?]) {
   let k = q.room.put(&q.points, fresh)
   if q.room.short { return }
   if not Growable.put(into = &q.known, key = key, value = k, from = &q.room.from) { q.room.mark_short() return }
+  if key.answer != none and key.entry.block != none { register(&q.room, &q.answers, key.entry, k) }
   queue(&q, k)
 }
 
 // Register before asking for the entry. The first return wakes every waiting call.
 // A new caller of an old entry also needs the answers that have already arrived.
 positional fn call(q: &Walk, k: u32, key: Key, entry: Entry, after: u32, s: &MemoryStates.State, marks: [u32?]) {
-  let wait = Wait(entry = entry, caller = k)
-  if not any(for x in q.waiting.used() where x == wait) { q.room.push(&q.waiting, wait) }
+  register(&q.room, &q.waiting, entry, k)
   reach(&q, Key(entry = entry, at = 0, test = entry.test), &s, [])
-  for i in 0..q.points.count {
-    let result = &q.points.used()[i] else { break }
-    if result.key.entry != entry or result.key.answer == none { continue }
-    // Copy before reach can grow the list of points.
+  let answers = q.answers.get(entry) else { return }
+  for i in stack(answers).used() {
+    let result = &q.points.used()[i] else { q.room.mark_short() return }
+    // The row of a point can move. Its lists stay in the arena and reach only reads them.
     let saved = stack(MemoryStates.State)
     MemoryStates.borrow(&result.state, &saved, &q.room)
-    MemoryStates.fork(&saved, &s)
-    if s.room.short { q.room.mark_short() return }
-    reach(&q, Key(entry = key.entry, at = after, test = result.key.test), &s, marks)
+    let next = Key(entry = key.entry, at = after, test = result.key.test)
+    reach(&q, next, &saved, marks)
   }
 }
 
@@ -319,7 +329,8 @@ positional fn walk(
     at = key.at
     if let answer = key.answer {
       if key.entry.block != none {
-        for wait in q.waiting.used() { if wait.entry == key.entry { queue(&q, wait.caller) } }
+        let waiting = q.waiting.get(key.entry) else { break }
+        for caller in stack(waiting).used() { queue(&q, caller) }
       } else if wanted == none or wanted == answer {
         if arrived { let _ = MemoryStates.join(&s, &saved) } else { MemoryStates.fork(&saved, &s) }
         arrived = true
@@ -785,4 +796,24 @@ example {
   t.s.faults.count == 0 and MemoryStates.use(&t.s, scratch) and not MemoryStates.use(&t.s, kept)
   MemoryStates.reset(&t.w, &t.s, desk, none)
   not MemoryStates.use(&t.s, scratch)
+}
+
+// Two entries of one block must not exchange their answers. The second call sees
+// an ended view. Its answer must not wake the first call with that state.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let either: [Step] = [Step(does = .returns, or_else = 1), Step(does = .returns, answer = 1)]
+  call.blocks[0] = either
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .runs),
+    Step(does = .uses),
+    Step(does = .resets),
+    Step(does = .runs)
+  ]
+  apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 0
+  not MemoryStates.use(&t.s, view)
 }
