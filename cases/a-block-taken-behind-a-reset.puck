@@ -1,0 +1,13 @@
+// A call can return a fresh block from the arena it just reset.
+module ABlockTakenBehindAReset
+import Arenas
+
+fn replace(a: &Arenas.Arena) -> [u32] {
+  a.reset(0)
+  return alloc([u32; 1], &a.source) else []
+}
+
+export fn fresh(a: &Arenas.Arena) -> u32 {
+  let one = replace(a = &a)
+  return one[0] else 0
+}

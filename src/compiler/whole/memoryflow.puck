@@ -123,7 +123,9 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
   if name.is == .frame and (does == .returns or does == .puts or does == .borrows) {
     fail(&g, at, "E011", "copy the local buffer to memory of the caller", g.body.value(name.v).of)
   }
-  if name.is != .block { return }
+  // Reads of a block born in this function have already been checked here.
+  // Its source is an argument but the caller never supplied the block.
+  if name.is != .block or does == .reads or does == .after { return }
   let p = &g.places[name.v] else { return }
   for source in p.sources.used() {
     if let from = role(&g, source) {
@@ -504,7 +506,9 @@ positional fn ends(g: &Graph, cut: End, name: Origin) -> bool {
       if token.is == .mark and any(for of in names(&g, g.body.read(mark, 0)) where of == cut.of) { return false }
     }
   }
-  return born <= cut.at or ((g.later[born] else false) and (g.later[cut.at] else false))
+  // A callee checks its own allocations against its releases in their actual
+  // order. The returned block starts at the exit, after those releases.
+  return born < cut.at or ((g.later[born] else false) and (g.later[cut.at] else false))
 }
 
 // A use in the callee following an end of another formal is a requirement
