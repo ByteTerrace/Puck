@@ -12,6 +12,7 @@ module XtensaAssembler
 import Arenas
 import Bits
 import Lists
+import Memory
 import Supplies
 import XtensaInstructions
 
@@ -124,9 +125,67 @@ positional fn shortened(row: u16, word: u32) -> Short {
   return Short(row = row, word = word)
 }
 
-/// Notes the instruction of the [row] with [values] in its [fields], in its short form if it has one.
+// The instructions that read and write memory, each with how many bytes: the address is `s` and `i` as many times that.
+positional struct Access { row: u16 bytes: u32 writes: bool }
+const accesses: [Access] = [
+  (row("l8ui"), 1, false), (row("l16ui"), 2, false), (row("l16si"), 2, false), (l32i, 4, false), (l32i_n, 4, false),
+  (row("lsi"), 4, false), (row("s8i"), 1, true), (row("s16i"), 2, true), (s32i, 4, true), (s32i_n, 4, true),
+  (row("ssi"), 4, true)
+]
+const memw: u16 = row("memw")
+const float_read: u16 = row("lsi")
+
+// Whether two accesses can meet in one word, where the register of their addresses holds the same. They cannot if they
+// lie a word apart.
+positional fn can_meet(a: Access, a_word: u32, b: Access, b_word: u32) -> bool {
+  let from = u64(XtensaInstructions.field(a.row, a_word, 'i')) * a.bytes
+  let to = u64(XtensaInstructions.field(b.row, b_word, 'i')) * b.bytes
+  return from < sat(to + 4) and to < sat(from + 4)
+}
+
+// Whether the read [word] may find, of a write before it, other bytes than the code says. The ESP32 up to revision 1
+// loses a write to the memory of the board, or reads what was there before it, if a read of the same address follows
+// it while both are in its pipeline, with fewer than four instructions between, and either is narrower than four bytes
+// (ESP32 Series SoC Errata, CPU-3.9). A jump that is taken empties the pipeline. Both with four bytes need an interrupt
+// for it, and nothing here turns one on.
+positional fn comes_too_early(n: &Notes, word: u32, read: Access) -> bool {
+  let notes = n.all.used()
+  var left: u64 = length(notes)
+  var between: u32 = 0
+  // Whether what was passed leaves the register of the address as it was.
+  var same_base = true
+  let base = XtensaInstructions.field(read.row, word, 's')
+  while left != 0 and between < 4 unbounded {
+    left = left - 1
+    let one = notes[left]
+    if one.how == .bind { continue }
+    if one.row == memw or one.how == .jump or one.how == .call or one.how == .fill { return false }
+    let access = first(for it in accesses where it.row == one.row) else {
+      same_base = false
+      between = between + 1
+      continue
+    }
+    if access.writes and (access.bytes < 4 or read.bytes < 4) {
+      let is_known = same_base and XtensaInstructions.field(one.row, one.word, 's') == base
+      if not is_known or can_meet(access, one.word, read, word) { return true }
+    }
+    if not access.writes and one.row != float_read and XtensaInstructions.field(one.row, one.word, 't') == base {
+      same_base = false
+    }
+    between = between + 1
+  }
+  return false
+}
+
+/// Notes the instruction of the [row] with [values] in its [fields], in its short form if it has one. A read that could
+/// come too early behind a write gets a `memw` in front, which waits until all before it is done.
 export positional fn put(n: &Notes, row: u16, fields: [u8], values: [u32]) {
   let one = shortened(row, XtensaInstructions.made(row, fields, values))
+  if let access = first(for it in accesses where it.row == one.row and not it.writes) {
+    if comes_too_early(&n, one.word, access) {
+      n.room.push(&n.all, Note(word = XtensaInstructions.made(memw, "", []), row = memw))
+    }
+  }
   n.room.push(&n.all, Note(word = one.word, row = one.row))
 }
 
@@ -361,4 +420,37 @@ example {
   taken(beqz, "s", [2], 2046) == 3 and taken(beqz, "s", [2], 2050) == 6
   let blt = row("blt")
   taken(blt, "st", [2, 3], 128) == 3 and taken(blt, "st", [2, 3], 130) == 6
+}
+
+// A read behind a write gets a `memw` in front where the chip could mix them up, and only there.
+positional fn waits(n: &Notes, room: &Memory.Source, write: Tried, between: [u8], read: Tried) -> bool {
+  n.all.count = 0
+  n.room.open(&room)
+  put(&n, row(write.name), "tsi", [2, write.base, write.at])
+  for one in between {
+    if one == 'n' { put(&n, or_, "rst", [6, 7, 7]) }
+    if one == 'b' { put(&n, addi, "tsi", [3, 3, 1]) }
+    if one == 'j' { jump(&n, 0) }
+  }
+  let before = n.all.count
+  put(&n, row(read.name), "tsi", [4, read.base, read.at])
+  return n.all.count - before == 2
+}
+struct Tried { name: [u8] base: u32 = 3 at: u32 = 0 }
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let n = stack(Notes)
+  let byte = Tried(name = "s8i", at = 5)
+  let word = Tried(name = "s32i", at = 1)
+  let word_read = Tried(name = "l32i", at = 1)
+  waits(&n, &arena.source, byte, "", word_read) and waits(&n, &arena.source, word, "", Tried(name = "l8ui", at = 7))
+  waits(&n, &arena.source, byte, "nnn", word_read) and not waits(&n, &arena.source, byte, "nnnn", word_read)
+  // Another place behind the same register, and another register or one that changed in between.
+  not waits(&n, &arena.source, byte, "", Tried(name = "l32i", at = 3))
+  waits(&n, &arena.source, byte, "", Tried(name = "l32i", base = 5, at = 3))
+  waits(&n, &arena.source, byte, "b", Tried(name = "l32i", at = 3))
+  // Words alone, a float among them, and a jump that is taken.
+  not waits(&n, &arena.source, word, "", word_read) and not waits(&n, &arena.source, word, "", Tried(name = "lsi", at = 1))
+  not waits(&n, &arena.source, byte, "j", word_read)
 }

@@ -195,23 +195,55 @@ fn @chip_stopped(%words: u32, %at: u32, %cause: u32, %address: u32, %from: u32, 
   return
 }
 
-# Opens the memory beside the chip, which shares the wires of the flash: how it is read, the pages of its window, and
+# Has the processor run at 240 MHz (`rtc_clk.c` there), and then opens the memory beside the chip, which shares the wires of the flash: how it is read, the pages of its window, and
 # the cache in front of it, as the driver of ESP-IDF v6 has it for both memories at 40 MHz (`esp_psram_impl_quad.c`).
 # While it runs the flash cannot be read, so it runs from a copy of itself in the memory for code, and calls nothing.
 # Returns what the memory says of itself, or 0 if none is there.
 fn @chip_opens() -> (u32) effect node {
+  %n1072955392 = const u64 1072955392
+  %n1073111040 = const u64 1073111040
+  %n1072988160 = const u64 1072988160
+  %n1610670080 = const u64 1610670080
+  %n1072693248 = const u64 1072693248
   %n1072967680 = const u64 1072967680
   %n1072963584 = const u64 1072963584
   %n1072971776 = const u64 1072971776
   %n1072992256 = const u64 1072992256
-  %n1072693248 = const u64 1072693248
+  %u32.0 = const u32 0
+  %u32.268369920 = const u32 268369920
+  %u32.4294966272 = const u32 4294966272
+  %u32.39 = const u32 39
+  %u32.3892314111 = const u32 3892314111
+  %u32.4294952959 = const u32 4294952959
+  %u32.8192 = const u32 8192
   %u32.1 = const u32 1
+  %u32.1000 = const u32 1000
+  %u32.1344 = const u32 1344
+  %u32.4294705151 = const u32 4294705151
+  %u32.4294965951 = const u32 4294965951
+  %u32.18350182 = const u32 18350182
+  %u32.33554432 = const u32 33554432
+  %u32.18874726 = const u32 18874726
+  %u32.26870886 = const u32 26870886
+  %u32.16779878 = const u32 16779878
+  %u32.16780390 = const u32 16780390
+  %u32.14336 = const u32 14336
+  %u32.200 = const u32 200
+  %u32.29559654 = const u32 29559654
+  %u32.24381798 = const u32 24381798
+  %u32.16777830 = const u32 16777830
+  %u32.18613094 = const u32 18613094
+  %u32.29754726 = const u32 29754726
+  %u32.4000 = const u32 4000
+  %u32.2 = const u32 2
+  %u32.79 = const u32 79
+  %u32.134217728 = const u32 134217728
+  %u32.2000 = const u32 2000
   %u32.4286578687 = const u32 4286578687
   %u32.3221224959 = const u32 3221224959
   %u32.3758096383 = const u32 3758096383
   %u32.4294967118 = const u32 4294967118
   %u32.4194303999 = const u32 4194303999
-  %u32.0 = const u32 0
   %u32.268435456 = const u32 268435456
   %u32.156 = const u32 156
   %u32.536870912 = const u32 536870912
@@ -221,7 +253,6 @@ fn @chip_opens() -> (u32) effect node {
   %u32.225 = const u32 225
   %u32.8388608 = const u32 8388608
   %u32.16777216 = const u32 16777216
-  %u32.2 = const u32 2
   %u32.8 = const u32 8
   %u32.4 = const u32 4
   %u32.4294967040 = const u32 4294967040
@@ -244,7 +275,6 @@ fn @chip_opens() -> (u32) effect node {
   %u32.137 = const u32 137
   %u32.4294938623 = const u32 4294938623
   %u32.4096 = const u32 4096
-  %u32.8192 = const u32 8192
   %u32.262144 = const u32 262144
   %u32.268435455 = const u32 268435455
   %u32.134156287 = const u32 134156287
@@ -259,7 +289,6 @@ fn @chip_opens() -> (u32) effect node {
   %u32.16384 = const u32 16384
   %u32.4294950911 = const u32 4294950911
   %u32.4294967294 = const u32 4294967294
-  %u32.268369920 = const u32 268369920
   %u32.4026531840 = const u32 4026531840
   %u32.2080374784 = const u32 2080374784
   %u32.2667577344 = const u32 2667577344
@@ -284,463 +313,603 @@ fn @chip_opens() -> (u32) effect node {
   %u32.4294899711 = const u32 4294899711
   %n1072763392 = const u64 1072763392
   %u32.4294966784 = const u32 4294966784
-  %at0 = convert ptr, %n1072967680
-  %at1 = convert ptr, %n1072963584
-  %at2 = convert ptr, %n1072971776
-  %at3 = convert ptr, %n1072992256
+  %at0 = convert ptr, %n1072955392
+  %at1 = convert ptr, %n1073111040
+  %at2 = convert ptr, %n1072988160
+  %at3 = convert ptr, %n1610670080
   %at4 = convert ptr, %n1072693248
-  store.release %at0 + 252, %u32.1
-  %v1 = load.acquire u32, %at1 + 28
-  %v2 = and %v1, %u32.4286578687
-  store.release %at1 + 28, %v2
-  %v3 = load.acquire u32, %at1 + 56
-  %v4 = and %v3, %u32.3221224959
-  store.release %at1 + 56, %v4
-  %v5 = load.acquire u32, %at1 + 52
-  %v6 = and %v5, %u32.3758096383
-  store.release %at1 + 52, %v6
-  %v7 = load.acquire u32, %at1 + 28
-  %v8 = and %v7, %u32.4294967118
-  store.release %at1 + 28, %v8
-  %v9 = load.acquire u32, %at1 + 8
-  %v10 = and %v9, %u32.4194303999
-  store.release %at1 + 8, %v10
-  store.release %at1 + 32, %u32.0
-  store.release %at2 + 36, %u32.268435456
-  store.release %at2 + 1440, %u32.0
-  store.release %at2 + 1200, %u32.156
-  store.release %at2 + 36, %u32.536870912
-  store.release %at2 + 1444, %u32.224
-  store.release %at2 + 1204, %u32.157
-  store.release %at2 + 36, %u32.131072
-  store.release %at2 + 1396, %u32.225
-  %v11 = load.acquire u32, %at0 + 8
-  %v12 = and %v11, %u32.8388608
-  %v13 = ne %v12, %u32.0
-  %v14 = and %v11, %u32.16777216
-  %v15 = ne %v14, %u32.0
-  %v16 = select %v13, %u32.2, %u32.8
-  %v17 = select %v15, %u32.4, %v16
-  %v18 = load.acquire u32, %at0 + 32
-  %v19 = and %v18, %u32.4294967040
-  %v20 = and %v19, %u32.67108863
-  %v21 = or %v20, %u32.1811939328
-  %v22 = select %v13, %v21, %v19
-  %v23 = select %v15, %v19, %v22
-  %v24 = or %v23, %v17
-  store.release %at0 + 32, %v24
-  store.release %at0 + 24, %u32.4097
-  store.release %at1 + 24, %u32.4097
-  %v25 = load.acquire u32, %at3 + 96
-  %v26 = and %v25, %u32.4294964223
-  %v27 = or %v26, %u32.2048
-  store.release %at3 + 96, %v27
-  %v28 = load.acquire u32, %at3 + 80
-  %v29 = and %v28, %u32.4294964223
-  %v30 = or %v29, %u32.2048
-  store.release %at3 + 80, %v30
-  %v31 = load.acquire u32, %at0 + 28
-  %v32 = or %v31, %u32.536870912
-  store.release %at0 + 28, %v32
-  store.release %at2 + 36, %u32.2048
-  store.release %at2 + 1372, %u32.5
-  store.release %at2 + 36, %u32.65536
-  store.release %at2 + 1392, %u32.6
-  store.release %at2 + 36, %u32.128
-  store.release %at2 + 1356, %u32.1
-  store.release %at2 + 308, %u32.135
-  store.release %at2 + 36, %u32.256
-  store.release %at2 + 1360, %u32.2
-  store.release %at2 + 312, %u32.136
-  store.release %at2 + 36, %u32.1024
-  store.release %at2 + 1368, %u32.4
-  store.release %at2 + 320, %u32.138
-  store.release %at2 + 36, %u32.512
-  store.release %at2 + 1364, %u32.3
-  store.release %at2 + 316, %u32.137
-  %v33 = load.acquire u32, %at3 + 96
-  %v34 = and %v33, %u32.4294938623
-  %v35 = or %v34, %u32.4096
-  store.release %at3 + 96, %v35
-  %v36 = load.acquire u32, %at3 + 92
-  %v37 = and %v36, %u32.4294938623
-  %v38 = or %v37, %u32.8192
-  store.release %at3 + 92, %v38
-  %v39 = load.acquire u32, %at3 + 76
-  %v40 = and %v39, %u32.4294938623
-  %v41 = or %v40, %u32.8192
-  store.release %at3 + 76, %v41
-  %v42 = load.acquire u32, %at3 + 80
-  %v43 = and %v42, %u32.4294938623
-  %v44 = or %v43, %u32.8192
-  store.release %at3 + 80, %v44
-  %v45 = load.acquire u32, %at3 + 100
-  %v46 = and %v45, %u32.4294938623
-  %v47 = or %v46, %u32.8192
-  store.release %at3 + 100, %v47
-  %v48 = load.acquire u32, %at3 + 104
-  %v49 = and %v48, %u32.4294938623
-  %v50 = or %v49, %u32.8192
-  store.release %at3 + 104, %v50
-  %v51 = load.acquire u32, %at3 + 84
-  %v52 = and %v51, %u32.4294938623
-  %v53 = or %v52, %u32.8192
-  store.release %at3 + 84, %v53
-  %v54 = load.acquire u32, %at3 + 88
-  %v55 = and %v54, %u32.4294938623
-  %v56 = or %v55, %u32.8192
-  store.release %at3 + 88, %v56
-  %w57 = loop unbounded carry(%i58: u32 = %u32.0) -> (u32) {
-    %s59 = load.acquire u32, %at1 + 0
-    %b60 = and %s59, %u32.262144
-    %k61 = ne %b60, %u32.0
-    next %i58 while %k61
+  %at5 = convert ptr, %n1072967680
+  %at6 = convert ptr, %n1072963584
+  %at7 = convert ptr, %n1072971776
+  %at8 = convert ptr, %n1072992256
+  %w1 = loop unbounded carry(%i2: u32 = %u32.0) -> (u32) {
+    %s3 = load.acquire u32, %at0 + 28
+    %b4 = and %s3, %u32.268369920
+    %k5 = ne %b4, %u32.0
+    next %i2 while %k5
   }
-  %v62 = load.acquire u32, %at1 + 28
-  %v63 = load.acquire u32, %at1 + 32
-  %v64 = load.acquire u32, %at1 + 36
-  %v65 = load.acquire u32, %at1 + 36
-  %v66 = and %v65, %u32.268435455
-  store.release %at1 + 36, %v66
-  %v67 = load.acquire u32, %at1 + 28
-  %v68 = and %v67, %u32.134156287
-  %v69 = or %v68, %u32.134250496
-  store.release %at1 + 28, %v69
-  %v70 = load.acquire u32, %at1 + 32
-  %v71 = and %v70, %u32.67108608
-  store.release %at1 + 32, %v71
-  %v72 = load.acquire u32, %at1 + 40
-  %v73 = and %v72, %u32.4278190080
-  %v74 = or %v73, %u32.15
-  store.release %at1 + 40, %v74
-  store.release %at1 + 128, %u32.62720
-  %v75 = load.acquire u32, %at1 + 44
-  %v76 = and %v75, %u32.4278190080
-  store.release %at1 + 44, %v76
-  %v77 = load.acquire u32, %at1 + 52
-  %v78 = and %v77, %u32.4294967293
-  %v79 = or %v78, %u32.1
-  store.release %at1 + 52, %v79
-  %v80 = load.acquire u32, %at1 + 8
-  %v81 = load.acquire u32, %at1 + 8
-  %v82 = and %v81, %u32.4268736511
-  %v83 = or %v82, %u32.16777216
-  store.release %at1 + 8, %v83
-  %w84 = loop unbounded carry(%i85: u32 = %u32.0) -> (u32) {
-    %s86 = load.acquire u32, %at0 + 248
-    %b87 = and %s86, %u32.4294967295
-    %k88 = ne %b87, %u32.0
-    next %i85 while %k88
+  %v6 = load.acquire u32, %at1 + 0
+  %v7 = and %v6, %u32.4294966272
+  store.release %at1 + 0, %v7
+  store.release %at1 + 4, %u32.39
+  %v8 = load.acquire u32, %at2 + 112
+  %v9 = and %v8, %u32.3892314111
+  store.release %at2 + 112, %v9
+  %v10 = load.acquire u32, %at2 + 124
+  %v11 = and %v10, %u32.4294952959
+  %v12 = or %v11, %u32.8192
+  store.release %at2 + 124, %v12
+  %w13 = loop bound 1000 carry(%i14: u32 = %u32.0) -> (u32) {
+    %s17 = load.acquire u32, %at2 + 112
+    %m15 = add.wrap %i14, %u32.1
+    %k16 = lt %m15, %u32.1000
+    next %m15 while %k16
   }
-  %v89 = load.acquire u32, %at4 + 188
-  %v90 = or %v89, %u32.16384
-  store.release %at4 + 188, %v90
-  %v91 = load.acquire u32, %at1 + 0
-  %v92 = or %v91, %u32.262144
-  store.release %at1 + 0, %v92
-  %w93 = loop unbounded carry(%i94: u32 = %u32.0) -> (u32) {
-    %s95 = load.acquire u32, %at1 + 0
-    %b96 = and %s95, %u32.262144
-    %k97 = ne %b96, %u32.0
-    next %i94 while %k97
+  %v18 = load.acquire u32, %at2 + 0
+  %v19 = or %v18, %u32.1344
+  store.release %at2 + 0, %v19
+  %v20 = load.acquire u32, %at2 + 0
+  %v21 = and %v20, %u32.4294705151
+  store.release %at2 + 0, %v21
+  %v22 = load.acquire u32, %at2 + 0
+  %v23 = and %v22, %u32.4294965951
+  store.release %at2 + 0, %v23
+  store.release %at3 + 16, %u32.18350182
+  %w24 = loop unbounded carry(%i25: u32 = %u32.0) -> (u32) {
+    %s26 = load.acquire u32, %at3 + 16
+    %b27 = and %s26, %u32.33554432
+    %k28 = ne %b27, %u32.0
+    next %i25 while %k28
   }
-  %v98 = load.acquire u32, %at4 + 188
-  %v99 = and %v98, %u32.4294950911
-  store.release %at4 + 188, %v99
-  store.release %at1 + 8, %v80
-  %v100 = load.acquire u32, %at1 + 52
-  %v101 = and %v100, %u32.4294967294
-  %v102 = or %v101, %u32.2
-  store.release %at1 + 52, %v102
-  store.release %at1 + 28, %v62
-  store.release %at1 + 32, %v63
-  store.release %at1 + 36, %v64
-  %w103 = loop unbounded carry(%i104: u32 = %u32.0) -> (u32) {
-    %s105 = load.acquire u32, %at1 + 0
-    %b106 = and %s105, %u32.262144
-    %k107 = ne %b106, %u32.0
-    next %i104 while %k107
+  store.release %at3 + 16, %u32.18874726
+  %w29 = loop unbounded carry(%i30: u32 = %u32.0) -> (u32) {
+    %s31 = load.acquire u32, %at3 + 16
+    %b32 = and %s31, %u32.33554432
+    %k33 = ne %b32, %u32.0
+    next %i30 while %k33
   }
-  %v108 = load.acquire u32, %at1 + 28
-  %v109 = load.acquire u32, %at1 + 32
-  %v110 = load.acquire u32, %at1 + 36
-  %v111 = load.acquire u32, %at1 + 36
-  %v112 = and %v111, %u32.268369920
-  %v113 = or %v112, %u32.268435456
-  store.release %at1 + 36, %v113
-  %v114 = load.acquire u32, %at1 + 28
-  %v115 = and %v114, %u32.134156287
-  %v116 = or %v115, %u32.4026531840
-  store.release %at1 + 28, %v116
-  %v117 = load.acquire u32, %at1 + 32
-  %v118 = and %v117, %u32.67108608
-  %v119 = or %v118, %u32.2080374784
-  store.release %at1 + 32, %v119
-  store.release %at1 + 4, %u32.2667577344
-  %v120 = load.acquire u32, %at1 + 40
-  %v121 = and %v120, %u32.4278190080
-  store.release %at1 + 40, %v121
-  %v122 = load.acquire u32, %at1 + 44
-  %v123 = and %v122, %u32.4278190080
-  %v124 = or %v123, %u32.63
-  store.release %at1 + 44, %v124
-  store.release %at1 + 128, %u32.0
-  store.release %at1 + 132, %u32.0
-  store.release %at1 + 136, %u32.0
-  store.release %at1 + 140, %u32.0
-  store.release %at1 + 144, %u32.0
-  store.release %at1 + 148, %u32.0
-  store.release %at1 + 152, %u32.0
-  store.release %at1 + 156, %u32.0
-  store.release %at1 + 160, %u32.0
-  store.release %at1 + 164, %u32.0
-  store.release %at1 + 168, %u32.0
-  store.release %at1 + 172, %u32.0
-  store.release %at1 + 176, %u32.0
-  store.release %at1 + 180, %u32.0
-  store.release %at1 + 184, %u32.0
-  store.release %at1 + 188, %u32.0
-  %v125 = load.acquire u32, %at1 + 52
-  %v126 = and %v125, %u32.4294967293
-  %v127 = or %v126, %u32.1
-  store.release %at1 + 52, %v127
-  %v128 = load.acquire u32, %at1 + 8
-  %v129 = load.acquire u32, %at1 + 8
-  %v130 = and %v129, %u32.4268736511
-  store.release %at1 + 8, %v130
-  %w131 = loop unbounded carry(%i132: u32 = %u32.0) -> (u32) {
-    %s133 = load.acquire u32, %at0 + 248
-    %b134 = and %s133, %u32.4294967295
-    %k135 = ne %b134, %u32.0
-    next %i132 while %k135
+  store.release %at3 + 16, %u32.26870886
+  %w34 = loop unbounded carry(%i35: u32 = %u32.0) -> (u32) {
+    %s36 = load.acquire u32, %at3 + 16
+    %b37 = and %s36, %u32.33554432
+    %k38 = ne %b37, %u32.0
+    next %i35 while %k38
   }
-  %v136 = load.acquire u32, %at4 + 188
-  %v137 = or %v136, %u32.16384
-  store.release %at4 + 188, %v137
-  %v138 = load.acquire u32, %at1 + 0
-  %v139 = or %v138, %u32.262144
-  store.release %at1 + 0, %v139
-  %w140 = loop unbounded carry(%i141: u32 = %u32.0) -> (u32) {
-    %s142 = load.acquire u32, %at1 + 0
-    %b143 = and %s142, %u32.262144
-    %k144 = ne %b143, %u32.0
-    next %i141 while %k144
+  store.release %at3 + 16, %u32.16779878
+  %w39 = loop unbounded carry(%i40: u32 = %u32.0) -> (u32) {
+    %s41 = load.acquire u32, %at3 + 16
+    %b42 = and %s41, %u32.33554432
+    %k43 = ne %b42, %u32.0
+    next %i40 while %k43
   }
-  %v145 = load.acquire u32, %at4 + 188
-  %v146 = and %v145, %u32.4294950911
-  store.release %at4 + 188, %v146
-  store.release %at1 + 8, %v128
-  %v147 = load.acquire u32, %at1 + 52
-  %v148 = and %v147, %u32.4294967294
-  %v149 = or %v148, %u32.2
-  store.release %at1 + 52, %v149
-  %v150 = load.acquire u32, %at1 + 128
-  store.release %at1 + 28, %v108
-  store.release %at1 + 32, %v109
-  store.release %at1 + 36, %v110
-  %w151 = loop unbounded carry(%i152: u32 = %u32.0) -> (u32) {
-    %s153 = load.acquire u32, %at1 + 0
-    %b154 = and %s153, %u32.262144
-    %k155 = ne %b154, %u32.0
-    next %i152 while %k155
+  store.release %at3 + 16, %u32.16780390
+  %w44 = loop unbounded carry(%i45: u32 = %u32.0) -> (u32) {
+    %s46 = load.acquire u32, %at3 + 16
+    %b47 = and %s46, %u32.33554432
+    %k48 = ne %b47, %u32.0
+    next %i45 while %k48
   }
-  %v156 = load.acquire u32, %at1 + 28
-  %v157 = load.acquire u32, %at1 + 32
-  %v158 = load.acquire u32, %at1 + 36
-  %v159 = load.acquire u32, %at1 + 36
-  %v160 = and %v159, %u32.268369920
-  %v161 = or %v160, %u32.268435456
-  store.release %at1 + 36, %v161
-  %v162 = load.acquire u32, %at1 + 28
-  %v163 = and %v162, %u32.134156287
-  %v164 = or %v163, %u32.4026531840
-  store.release %at1 + 28, %v164
-  %v165 = load.acquire u32, %at1 + 32
-  %v166 = and %v165, %u32.67108608
-  %v167 = or %v166, %u32.2080374784
-  store.release %at1 + 32, %v167
-  store.release %at1 + 4, %u32.2667577344
-  %v168 = load.acquire u32, %at1 + 40
-  %v169 = and %v168, %u32.4278190080
-  store.release %at1 + 40, %v169
-  %v170 = load.acquire u32, %at1 + 44
-  %v171 = and %v170, %u32.4278190080
-  %v172 = or %v171, %u32.63
-  store.release %at1 + 44, %v172
-  store.release %at1 + 128, %u32.0
-  store.release %at1 + 132, %u32.0
-  store.release %at1 + 136, %u32.0
-  store.release %at1 + 140, %u32.0
-  store.release %at1 + 144, %u32.0
-  store.release %at1 + 148, %u32.0
-  store.release %at1 + 152, %u32.0
-  store.release %at1 + 156, %u32.0
-  store.release %at1 + 160, %u32.0
-  store.release %at1 + 164, %u32.0
-  store.release %at1 + 168, %u32.0
-  store.release %at1 + 172, %u32.0
-  store.release %at1 + 176, %u32.0
-  store.release %at1 + 180, %u32.0
-  store.release %at1 + 184, %u32.0
-  store.release %at1 + 188, %u32.0
-  %v173 = load.acquire u32, %at1 + 52
-  %v174 = and %v173, %u32.4294967293
-  %v175 = or %v174, %u32.1
-  store.release %at1 + 52, %v175
-  %v176 = load.acquire u32, %at1 + 8
-  %v177 = load.acquire u32, %at1 + 8
-  %v178 = and %v177, %u32.4268736511
-  store.release %at1 + 8, %v178
-  %w179 = loop unbounded carry(%i180: u32 = %u32.0) -> (u32) {
-    %s181 = load.acquire u32, %at0 + 248
-    %b182 = and %s181, %u32.4294967295
-    %k183 = ne %b182, %u32.0
-    next %i180 while %k183
+  %w49 = loop bound 1000 carry(%i50: u32 = %u32.0) -> (u32) {
+    %s53 = load.acquire u32, %at2 + 112
+    %m51 = add.wrap %i50, %u32.1
+    %k52 = lt %m51, %u32.1000
+    next %m51 while %k52
   }
-  %v184 = load.acquire u32, %at4 + 188
-  %v185 = or %v184, %u32.16384
-  store.release %at4 + 188, %v185
-  %v186 = load.acquire u32, %at1 + 0
-  %v187 = or %v186, %u32.262144
-  store.release %at1 + 0, %v187
-  %w188 = loop unbounded carry(%i189: u32 = %u32.0) -> (u32) {
-    %s190 = load.acquire u32, %at1 + 0
-    %b191 = and %s190, %u32.262144
-    %k192 = ne %b191, %u32.0
-    next %i189 while %k192
+  %v54 = load.acquire u32, %at2 + 124
+  %v55 = and %v54, %u32.4294952959
+  %v56 = or %v55, %u32.14336
+  store.release %at2 + 124, %v56
+  %w57 = loop bound 200 carry(%i58: u32 = %u32.0) -> (u32) {
+    %s61 = load.acquire u32, %at2 + 112
+    %m59 = add.wrap %i58, %u32.1
+    %k60 = lt %m59, %u32.200
+    next %m59 while %k60
   }
-  %v193 = load.acquire u32, %at4 + 188
-  %v194 = and %v193, %u32.4294950911
-  store.release %at4 + 188, %v194
-  store.release %at1 + 8, %v176
-  %v195 = load.acquire u32, %at1 + 52
-  %v196 = and %v195, %u32.4294967294
-  %v197 = or %v196, %u32.2
-  store.release %at1 + 52, %v197
-  %v198 = load.acquire u32, %at1 + 128
-  store.release %at1 + 28, %v156
-  store.release %at1 + 32, %v157
-  store.release %at1 + 36, %v158
-  %v199 = shr %v198, %u32.8
-  %v200 = and %v199, %u32.255
-  %v201 = shr %v198, %u32.16
-  %v202 = and %v201, %u32.255
-  %v203 = eq %v200, %u32.93
-  %v204 = ne %v202, %u32.32
-  %v205 = select %v204, %u32.256, %u32.0
-  store.release %at2 + 1440, %v205
-  %v206 = select %v204, %u32.256, %u32.224
-  store.release %at2 + 1444, %v206
-  %v207 = select %v204, %u32.0, %u32.225
-  store.release %at2 + 1396, %v207
-  %v208 = select %v204, %u32.48, %u32.0
-  %v209 = load.acquire u32, %at1 + 28
-  %v210 = and %v209, %u32.4294967247
-  %v211 = or %v210, %v208
-  store.release %at1 + 28, %v211
-  %v212 = load.acquire u32, %at1 + 20
-  %v213 = and %v212, %u32.4294967040
-  %v214 = select %v204, %v213, %v212
-  store.release %at1 + 20, %v214
-  %v215 = select %v204, %u32.48, %u32.0
-  %v216 = load.acquire u32, %at0 + 28
-  %v217 = and %v216, %u32.4294967247
-  %v218 = or %v217, %v215
-  store.release %at0 + 28, %v218
-  %v219 = load.acquire u32, %at0 + 20
-  %v220 = and %v219, %u32.4294967040
-  %v221 = select %v204, %v220, %v219
-  store.release %at0 + 20, %v221
-  %w222 = loop unbounded carry(%i223: u32 = %u32.0) -> (u32) {
-    %s224 = load.acquire u32, %at1 + 0
-    %b225 = and %s224, %u32.262144
-    %k226 = ne %b225, %u32.0
-    next %i223 while %k226
+  store.release %at3 + 16, %u32.29559654
+  %w62 = loop unbounded carry(%i63: u32 = %u32.0) -> (u32) {
+    %s64 = load.acquire u32, %at3 + 16
+    %b65 = and %s64, %u32.33554432
+    %k66 = ne %b65, %u32.0
+    next %i63 while %k66
   }
-  %v227 = load.acquire u32, %at1 + 28
-  %v228 = load.acquire u32, %at1 + 32
-  %v229 = load.acquire u32, %at1 + 36
-  %v230 = select %v204, %u32.0, %u32.268435456
-  %v231 = load.acquire u32, %at1 + 36
-  %v232 = and %v231, %u32.268369920
-  %v233 = or %v232, %v230
-  store.release %at1 + 36, %v233
-  %v234 = select %v204, %u32.1073741824, %u32.3221225472
-  %v235 = load.acquire u32, %at1 + 28
-  %v236 = and %v235, %u32.134156287
-  %v237 = or %v236, %v234
-  store.release %at1 + 28, %v237
-  %v238 = load.acquire u32, %at1 + 32
-  %v239 = and %v238, %u32.67108608
-  %v240 = or %v239, %u32.469762048
-  store.release %at1 + 32, %v240
-  store.release %at1 + 4, %u32.889192448
-  %v241 = load.acquire u32, %at1 + 40
-  %v242 = and %v241, %u32.4278190080
-  store.release %at1 + 40, %v242
-  %v243 = load.acquire u32, %at1 + 44
-  %v244 = and %v243, %u32.4278190080
-  store.release %at1 + 44, %v244
-  %v245 = load.acquire u32, %at1 + 52
-  %v246 = and %v245, %u32.4294967293
-  %v247 = or %v246, %u32.1
-  store.release %at1 + 52, %v247
-  %v248 = load.acquire u32, %at1 + 8
-  %v249 = load.acquire u32, %at1 + 8
-  %v250 = and %v249, %u32.4268736511
-  store.release %at1 + 8, %v250
-  %w251 = loop unbounded carry(%i252: u32 = %u32.0) -> (u32) {
-    %s253 = load.acquire u32, %at0 + 248
-    %b254 = and %s253, %u32.4294967295
-    %k255 = ne %b254, %u32.0
-    next %i252 while %k255
+  store.release %at3 + 16, %u32.24381798
+  %w67 = loop unbounded carry(%i68: u32 = %u32.0) -> (u32) {
+    %s69 = load.acquire u32, %at3 + 16
+    %b70 = and %s69, %u32.33554432
+    %k71 = ne %b70, %u32.0
+    next %i68 while %k71
   }
-  %v256 = load.acquire u32, %at4 + 188
-  %v257 = or %v256, %u32.16384
-  store.release %at4 + 188, %v257
-  %v258 = load.acquire u32, %at1 + 0
-  %v259 = or %v258, %u32.262144
-  store.release %at1 + 0, %v259
-  %w260 = loop unbounded carry(%i261: u32 = %u32.0) -> (u32) {
-    %s262 = load.acquire u32, %at1 + 0
-    %b263 = and %s262, %u32.262144
-    %k264 = ne %b263, %u32.0
-    next %i261 while %k264
+  store.release %at3 + 16, %u32.16777830
+  %w72 = loop unbounded carry(%i73: u32 = %u32.0) -> (u32) {
+    %s74 = load.acquire u32, %at3 + 16
+    %b75 = and %s74, %u32.33554432
+    %k76 = ne %b75, %u32.0
+    next %i73 while %k76
   }
-  %v265 = load.acquire u32, %at4 + 188
-  %v266 = and %v265, %u32.4294950911
-  store.release %at4 + 188, %v266
-  store.release %at1 + 8, %v248
-  %v267 = load.acquire u32, %at1 + 52
-  %v268 = and %v267, %u32.4294967294
-  %v269 = or %v268, %u32.2
-  store.release %at1 + 52, %v269
-  store.release %at1 + 28, %v227
-  store.release %at1 + 32, %v228
-  store.release %at1 + 36, %v229
-  %v270 = load.acquire u32, %at0 + 1020
-  %v271 = and %v270, %u32.1073741823
-  store.release %at0 + 1020, %v271
-  %v272 = load.acquire u32, %at0 + 84
-  %v273 = and %v272, %u32.4026548221
-  %v274 = or %v273, %u32.365002804
-  store.release %at0 + 84, %v274
-  %v275 = select %v204, %u32.1879048427, %u32.4026592000
-  %v276 = load.acquire u32, %at0 + 92
-  %v277 = and %v276, %u32.268369920
-  %v278 = or %v277, %v275
-  store.release %at0 + 92, %v278
-  %v279 = select %v204, %u32.1879048248, %u32.4026546176
-  %v280 = load.acquire u32, %at0 + 96
-  %v281 = and %v280, %u32.268369920
-  %v282 = or %v281, %v279
-  store.release %at0 + 96, %v282
-  %v283 = load.acquire u32, %at4 + 64
-  %v284 = and %v283, %u32.4294899711
-  store.release %at4 + 64, %v284
-  %v285 = load.acquire u32, %at4 + 68
-  %v286 = or %v285, %u32.63
-  store.release %at4 + 68, %v286
+  store.release %at3 + 16, %u32.18613094
+  %w77 = loop unbounded carry(%i78: u32 = %u32.0) -> (u32) {
+    %s79 = load.acquire u32, %at3 + 16
+    %b80 = and %s79, %u32.33554432
+    %k81 = ne %b80, %u32.0
+    next %i78 while %k81
+  }
+  store.release %at3 + 16, %u32.29754726
+  %w82 = loop unbounded carry(%i83: u32 = %u32.0) -> (u32) {
+    %s84 = load.acquire u32, %at3 + 16
+    %b85 = and %s84, %u32.33554432
+    %k86 = ne %b85, %u32.0
+    next %i83 while %k86
+  }
+  %w87 = loop bound 4000 carry(%i88: u32 = %u32.0) -> (u32) {
+    %s91 = load.acquire u32, %at2 + 112
+    %m89 = add.wrap %i88, %u32.1
+    %k90 = lt %m89, %u32.4000
+    next %m89 while %k90
+  }
+  store.release %at4 + 60, %u32.2
+  store.release %at1 + 8, %u32.79
+  %v92 = load.acquire u32, %at2 + 112
+  %v93 = and %v92, %u32.3892314111
+  %v94 = or %v93, %u32.134217728
+  store.release %at2 + 112, %v94
+  %w95 = loop bound 2000 carry(%i96: u32 = %u32.0) -> (u32) {
+    %s99 = load.acquire u32, %at2 + 112
+    %m97 = add.wrap %i96, %u32.1
+    %k98 = lt %m97, %u32.2000
+    next %m97 while %k98
+  }
+  store.release %at5 + 252, %u32.1
+  %v100 = load.acquire u32, %at6 + 28
+  %v101 = and %v100, %u32.4286578687
+  store.release %at6 + 28, %v101
+  %v102 = load.acquire u32, %at6 + 56
+  %v103 = and %v102, %u32.3221224959
+  store.release %at6 + 56, %v103
+  %v104 = load.acquire u32, %at6 + 52
+  %v105 = and %v104, %u32.3758096383
+  store.release %at6 + 52, %v105
+  %v106 = load.acquire u32, %at6 + 28
+  %v107 = and %v106, %u32.4294967118
+  store.release %at6 + 28, %v107
+  %v108 = load.acquire u32, %at6 + 8
+  %v109 = and %v108, %u32.4194303999
+  store.release %at6 + 8, %v109
+  store.release %at6 + 32, %u32.0
+  store.release %at7 + 36, %u32.268435456
+  store.release %at7 + 1440, %u32.0
+  store.release %at7 + 1200, %u32.156
+  store.release %at7 + 36, %u32.536870912
+  store.release %at7 + 1444, %u32.224
+  store.release %at7 + 1204, %u32.157
+  store.release %at7 + 36, %u32.131072
+  store.release %at7 + 1396, %u32.225
+  %v110 = load.acquire u32, %at5 + 8
+  %v111 = and %v110, %u32.8388608
+  %v112 = ne %v111, %u32.0
+  %v113 = and %v110, %u32.16777216
+  %v114 = ne %v113, %u32.0
+  %v115 = select %v112, %u32.2, %u32.8
+  %v116 = select %v114, %u32.4, %v115
+  %v117 = load.acquire u32, %at5 + 32
+  %v118 = and %v117, %u32.4294967040
+  %v119 = and %v118, %u32.67108863
+  %v120 = or %v119, %u32.1811939328
+  %v121 = select %v112, %v120, %v118
+  %v122 = select %v114, %v118, %v121
+  %v123 = or %v122, %v116
+  store.release %at5 + 32, %v123
+  store.release %at5 + 24, %u32.4097
+  store.release %at6 + 24, %u32.4097
+  %v124 = load.acquire u32, %at8 + 96
+  %v125 = and %v124, %u32.4294964223
+  %v126 = or %v125, %u32.2048
+  store.release %at8 + 96, %v126
+  %v127 = load.acquire u32, %at8 + 80
+  %v128 = and %v127, %u32.4294964223
+  %v129 = or %v128, %u32.2048
+  store.release %at8 + 80, %v129
+  %v130 = load.acquire u32, %at5 + 28
+  %v131 = or %v130, %u32.536870912
+  store.release %at5 + 28, %v131
+  store.release %at7 + 36, %u32.2048
+  store.release %at7 + 1372, %u32.5
+  store.release %at7 + 36, %u32.65536
+  store.release %at7 + 1392, %u32.6
+  store.release %at7 + 36, %u32.128
+  store.release %at7 + 1356, %u32.1
+  store.release %at7 + 308, %u32.135
+  store.release %at7 + 36, %u32.256
+  store.release %at7 + 1360, %u32.2
+  store.release %at7 + 312, %u32.136
+  store.release %at7 + 36, %u32.1024
+  store.release %at7 + 1368, %u32.4
+  store.release %at7 + 320, %u32.138
+  store.release %at7 + 36, %u32.512
+  store.release %at7 + 1364, %u32.3
+  store.release %at7 + 316, %u32.137
+  %v132 = load.acquire u32, %at8 + 96
+  %v133 = and %v132, %u32.4294938623
+  %v134 = or %v133, %u32.4096
+  store.release %at8 + 96, %v134
+  %v135 = load.acquire u32, %at8 + 92
+  %v136 = and %v135, %u32.4294938623
+  %v137 = or %v136, %u32.8192
+  store.release %at8 + 92, %v137
+  %v138 = load.acquire u32, %at8 + 76
+  %v139 = and %v138, %u32.4294938623
+  %v140 = or %v139, %u32.8192
+  store.release %at8 + 76, %v140
+  %v141 = load.acquire u32, %at8 + 80
+  %v142 = and %v141, %u32.4294938623
+  %v143 = or %v142, %u32.8192
+  store.release %at8 + 80, %v143
+  %v144 = load.acquire u32, %at8 + 100
+  %v145 = and %v144, %u32.4294938623
+  %v146 = or %v145, %u32.8192
+  store.release %at8 + 100, %v146
+  %v147 = load.acquire u32, %at8 + 104
+  %v148 = and %v147, %u32.4294938623
+  %v149 = or %v148, %u32.8192
+  store.release %at8 + 104, %v149
+  %v150 = load.acquire u32, %at8 + 84
+  %v151 = and %v150, %u32.4294938623
+  %v152 = or %v151, %u32.8192
+  store.release %at8 + 84, %v152
+  %v153 = load.acquire u32, %at8 + 88
+  %v154 = and %v153, %u32.4294938623
+  %v155 = or %v154, %u32.8192
+  store.release %at8 + 88, %v155
+  %w156 = loop unbounded carry(%i157: u32 = %u32.0) -> (u32) {
+    %s158 = load.acquire u32, %at6 + 0
+    %b159 = and %s158, %u32.262144
+    %k160 = ne %b159, %u32.0
+    next %i157 while %k160
+  }
+  %v161 = load.acquire u32, %at6 + 28
+  %v162 = load.acquire u32, %at6 + 32
+  %v163 = load.acquire u32, %at6 + 36
+  %v164 = load.acquire u32, %at6 + 36
+  %v165 = and %v164, %u32.268435455
+  store.release %at6 + 36, %v165
+  %v166 = load.acquire u32, %at6 + 28
+  %v167 = and %v166, %u32.134156287
+  %v168 = or %v167, %u32.134250496
+  store.release %at6 + 28, %v168
+  %v169 = load.acquire u32, %at6 + 32
+  %v170 = and %v169, %u32.67108608
+  store.release %at6 + 32, %v170
+  %v171 = load.acquire u32, %at6 + 40
+  %v172 = and %v171, %u32.4278190080
+  %v173 = or %v172, %u32.15
+  store.release %at6 + 40, %v173
+  store.release %at6 + 128, %u32.62720
+  %v174 = load.acquire u32, %at6 + 44
+  %v175 = and %v174, %u32.4278190080
+  store.release %at6 + 44, %v175
+  %v176 = load.acquire u32, %at6 + 52
+  %v177 = and %v176, %u32.4294967293
+  %v178 = or %v177, %u32.1
+  store.release %at6 + 52, %v178
+  %v179 = load.acquire u32, %at6 + 8
+  %v180 = load.acquire u32, %at6 + 8
+  %v181 = and %v180, %u32.4268736511
+  %v182 = or %v181, %u32.16777216
+  store.release %at6 + 8, %v182
+  %w183 = loop unbounded carry(%i184: u32 = %u32.0) -> (u32) {
+    %s185 = load.acquire u32, %at5 + 248
+    %b186 = and %s185, %u32.4294967295
+    %k187 = ne %b186, %u32.0
+    next %i184 while %k187
+  }
+  %v188 = load.acquire u32, %at4 + 188
+  %v189 = or %v188, %u32.16384
+  store.release %at4 + 188, %v189
+  %v190 = load.acquire u32, %at6 + 0
+  %v191 = or %v190, %u32.262144
+  store.release %at6 + 0, %v191
+  %w192 = loop unbounded carry(%i193: u32 = %u32.0) -> (u32) {
+    %s194 = load.acquire u32, %at6 + 0
+    %b195 = and %s194, %u32.262144
+    %k196 = ne %b195, %u32.0
+    next %i193 while %k196
+  }
+  %v197 = load.acquire u32, %at4 + 188
+  %v198 = and %v197, %u32.4294950911
+  store.release %at4 + 188, %v198
+  store.release %at6 + 8, %v179
+  %v199 = load.acquire u32, %at6 + 52
+  %v200 = and %v199, %u32.4294967294
+  %v201 = or %v200, %u32.2
+  store.release %at6 + 52, %v201
+  store.release %at6 + 28, %v161
+  store.release %at6 + 32, %v162
+  store.release %at6 + 36, %v163
+  %w202 = loop unbounded carry(%i203: u32 = %u32.0) -> (u32) {
+    %s204 = load.acquire u32, %at6 + 0
+    %b205 = and %s204, %u32.262144
+    %k206 = ne %b205, %u32.0
+    next %i203 while %k206
+  }
+  %v207 = load.acquire u32, %at6 + 28
+  %v208 = load.acquire u32, %at6 + 32
+  %v209 = load.acquire u32, %at6 + 36
+  %v210 = load.acquire u32, %at6 + 36
+  %v211 = and %v210, %u32.268369920
+  %v212 = or %v211, %u32.268435456
+  store.release %at6 + 36, %v212
+  %v213 = load.acquire u32, %at6 + 28
+  %v214 = and %v213, %u32.134156287
+  %v215 = or %v214, %u32.4026531840
+  store.release %at6 + 28, %v215
+  %v216 = load.acquire u32, %at6 + 32
+  %v217 = and %v216, %u32.67108608
+  %v218 = or %v217, %u32.2080374784
+  store.release %at6 + 32, %v218
+  store.release %at6 + 4, %u32.2667577344
+  %v219 = load.acquire u32, %at6 + 40
+  %v220 = and %v219, %u32.4278190080
+  store.release %at6 + 40, %v220
+  %v221 = load.acquire u32, %at6 + 44
+  %v222 = and %v221, %u32.4278190080
+  %v223 = or %v222, %u32.63
+  store.release %at6 + 44, %v223
+  store.release %at6 + 128, %u32.0
+  store.release %at6 + 132, %u32.0
+  store.release %at6 + 136, %u32.0
+  store.release %at6 + 140, %u32.0
+  store.release %at6 + 144, %u32.0
+  store.release %at6 + 148, %u32.0
+  store.release %at6 + 152, %u32.0
+  store.release %at6 + 156, %u32.0
+  store.release %at6 + 160, %u32.0
+  store.release %at6 + 164, %u32.0
+  store.release %at6 + 168, %u32.0
+  store.release %at6 + 172, %u32.0
+  store.release %at6 + 176, %u32.0
+  store.release %at6 + 180, %u32.0
+  store.release %at6 + 184, %u32.0
+  store.release %at6 + 188, %u32.0
+  %v224 = load.acquire u32, %at6 + 52
+  %v225 = and %v224, %u32.4294967293
+  %v226 = or %v225, %u32.1
+  store.release %at6 + 52, %v226
+  %v227 = load.acquire u32, %at6 + 8
+  %v228 = load.acquire u32, %at6 + 8
+  %v229 = and %v228, %u32.4268736511
+  store.release %at6 + 8, %v229
+  %w230 = loop unbounded carry(%i231: u32 = %u32.0) -> (u32) {
+    %s232 = load.acquire u32, %at5 + 248
+    %b233 = and %s232, %u32.4294967295
+    %k234 = ne %b233, %u32.0
+    next %i231 while %k234
+  }
+  %v235 = load.acquire u32, %at4 + 188
+  %v236 = or %v235, %u32.16384
+  store.release %at4 + 188, %v236
+  %v237 = load.acquire u32, %at6 + 0
+  %v238 = or %v237, %u32.262144
+  store.release %at6 + 0, %v238
+  %w239 = loop unbounded carry(%i240: u32 = %u32.0) -> (u32) {
+    %s241 = load.acquire u32, %at6 + 0
+    %b242 = and %s241, %u32.262144
+    %k243 = ne %b242, %u32.0
+    next %i240 while %k243
+  }
+  %v244 = load.acquire u32, %at4 + 188
+  %v245 = and %v244, %u32.4294950911
+  store.release %at4 + 188, %v245
+  store.release %at6 + 8, %v227
+  %v246 = load.acquire u32, %at6 + 52
+  %v247 = and %v246, %u32.4294967294
+  %v248 = or %v247, %u32.2
+  store.release %at6 + 52, %v248
+  %v249 = load.acquire u32, %at6 + 128
+  store.release %at6 + 28, %v207
+  store.release %at6 + 32, %v208
+  store.release %at6 + 36, %v209
+  %w250 = loop unbounded carry(%i251: u32 = %u32.0) -> (u32) {
+    %s252 = load.acquire u32, %at6 + 0
+    %b253 = and %s252, %u32.262144
+    %k254 = ne %b253, %u32.0
+    next %i251 while %k254
+  }
+  %v255 = load.acquire u32, %at6 + 28
+  %v256 = load.acquire u32, %at6 + 32
+  %v257 = load.acquire u32, %at6 + 36
+  %v258 = load.acquire u32, %at6 + 36
+  %v259 = and %v258, %u32.268369920
+  %v260 = or %v259, %u32.268435456
+  store.release %at6 + 36, %v260
+  %v261 = load.acquire u32, %at6 + 28
+  %v262 = and %v261, %u32.134156287
+  %v263 = or %v262, %u32.4026531840
+  store.release %at6 + 28, %v263
+  %v264 = load.acquire u32, %at6 + 32
+  %v265 = and %v264, %u32.67108608
+  %v266 = or %v265, %u32.2080374784
+  store.release %at6 + 32, %v266
+  store.release %at6 + 4, %u32.2667577344
+  %v267 = load.acquire u32, %at6 + 40
+  %v268 = and %v267, %u32.4278190080
+  store.release %at6 + 40, %v268
+  %v269 = load.acquire u32, %at6 + 44
+  %v270 = and %v269, %u32.4278190080
+  %v271 = or %v270, %u32.63
+  store.release %at6 + 44, %v271
+  store.release %at6 + 128, %u32.0
+  store.release %at6 + 132, %u32.0
+  store.release %at6 + 136, %u32.0
+  store.release %at6 + 140, %u32.0
+  store.release %at6 + 144, %u32.0
+  store.release %at6 + 148, %u32.0
+  store.release %at6 + 152, %u32.0
+  store.release %at6 + 156, %u32.0
+  store.release %at6 + 160, %u32.0
+  store.release %at6 + 164, %u32.0
+  store.release %at6 + 168, %u32.0
+  store.release %at6 + 172, %u32.0
+  store.release %at6 + 176, %u32.0
+  store.release %at6 + 180, %u32.0
+  store.release %at6 + 184, %u32.0
+  store.release %at6 + 188, %u32.0
+  %v272 = load.acquire u32, %at6 + 52
+  %v273 = and %v272, %u32.4294967293
+  %v274 = or %v273, %u32.1
+  store.release %at6 + 52, %v274
+  %v275 = load.acquire u32, %at6 + 8
+  %v276 = load.acquire u32, %at6 + 8
+  %v277 = and %v276, %u32.4268736511
+  store.release %at6 + 8, %v277
+  %w278 = loop unbounded carry(%i279: u32 = %u32.0) -> (u32) {
+    %s280 = load.acquire u32, %at5 + 248
+    %b281 = and %s280, %u32.4294967295
+    %k282 = ne %b281, %u32.0
+    next %i279 while %k282
+  }
+  %v283 = load.acquire u32, %at4 + 188
+  %v284 = or %v283, %u32.16384
+  store.release %at4 + 188, %v284
+  %v285 = load.acquire u32, %at6 + 0
+  %v286 = or %v285, %u32.262144
+  store.release %at6 + 0, %v286
+  %w287 = loop unbounded carry(%i288: u32 = %u32.0) -> (u32) {
+    %s289 = load.acquire u32, %at6 + 0
+    %b290 = and %s289, %u32.262144
+    %k291 = ne %b290, %u32.0
+    next %i288 while %k291
+  }
+  %v292 = load.acquire u32, %at4 + 188
+  %v293 = and %v292, %u32.4294950911
+  store.release %at4 + 188, %v293
+  store.release %at6 + 8, %v275
+  %v294 = load.acquire u32, %at6 + 52
+  %v295 = and %v294, %u32.4294967294
+  %v296 = or %v295, %u32.2
+  store.release %at6 + 52, %v296
+  %v297 = load.acquire u32, %at6 + 128
+  store.release %at6 + 28, %v255
+  store.release %at6 + 32, %v256
+  store.release %at6 + 36, %v257
+  %v298 = shr %v297, %u32.8
+  %v299 = and %v298, %u32.255
+  %v300 = shr %v297, %u32.16
+  %v301 = and %v300, %u32.255
+  %v302 = eq %v299, %u32.93
+  %v303 = ne %v301, %u32.32
+  %v304 = select %v303, %u32.256, %u32.0
+  store.release %at7 + 1440, %v304
+  %v305 = select %v303, %u32.256, %u32.224
+  store.release %at7 + 1444, %v305
+  %v306 = select %v303, %u32.0, %u32.225
+  store.release %at7 + 1396, %v306
+  %v307 = select %v303, %u32.48, %u32.0
+  %v308 = load.acquire u32, %at6 + 28
+  %v309 = and %v308, %u32.4294967247
+  %v310 = or %v309, %v307
+  store.release %at6 + 28, %v310
+  %v311 = load.acquire u32, %at6 + 20
+  %v312 = and %v311, %u32.4294967040
+  %v313 = select %v303, %v312, %v311
+  store.release %at6 + 20, %v313
+  %v314 = select %v303, %u32.48, %u32.0
+  %v315 = load.acquire u32, %at5 + 28
+  %v316 = and %v315, %u32.4294967247
+  %v317 = or %v316, %v314
+  store.release %at5 + 28, %v317
+  %v318 = load.acquire u32, %at5 + 20
+  %v319 = and %v318, %u32.4294967040
+  %v320 = select %v303, %v319, %v318
+  store.release %at5 + 20, %v320
+  %w321 = loop unbounded carry(%i322: u32 = %u32.0) -> (u32) {
+    %s323 = load.acquire u32, %at6 + 0
+    %b324 = and %s323, %u32.262144
+    %k325 = ne %b324, %u32.0
+    next %i322 while %k325
+  }
+  %v326 = load.acquire u32, %at6 + 28
+  %v327 = load.acquire u32, %at6 + 32
+  %v328 = load.acquire u32, %at6 + 36
+  %v329 = select %v303, %u32.0, %u32.268435456
+  %v330 = load.acquire u32, %at6 + 36
+  %v331 = and %v330, %u32.268369920
+  %v332 = or %v331, %v329
+  store.release %at6 + 36, %v332
+  %v333 = select %v303, %u32.1073741824, %u32.3221225472
+  %v334 = load.acquire u32, %at6 + 28
+  %v335 = and %v334, %u32.134156287
+  %v336 = or %v335, %v333
+  store.release %at6 + 28, %v336
+  %v337 = load.acquire u32, %at6 + 32
+  %v338 = and %v337, %u32.67108608
+  %v339 = or %v338, %u32.469762048
+  store.release %at6 + 32, %v339
+  store.release %at6 + 4, %u32.889192448
+  %v340 = load.acquire u32, %at6 + 40
+  %v341 = and %v340, %u32.4278190080
+  store.release %at6 + 40, %v341
+  %v342 = load.acquire u32, %at6 + 44
+  %v343 = and %v342, %u32.4278190080
+  store.release %at6 + 44, %v343
+  %v344 = load.acquire u32, %at6 + 52
+  %v345 = and %v344, %u32.4294967293
+  %v346 = or %v345, %u32.1
+  store.release %at6 + 52, %v346
+  %v347 = load.acquire u32, %at6 + 8
+  %v348 = load.acquire u32, %at6 + 8
+  %v349 = and %v348, %u32.4268736511
+  store.release %at6 + 8, %v349
+  %w350 = loop unbounded carry(%i351: u32 = %u32.0) -> (u32) {
+    %s352 = load.acquire u32, %at5 + 248
+    %b353 = and %s352, %u32.4294967295
+    %k354 = ne %b353, %u32.0
+    next %i351 while %k354
+  }
+  %v355 = load.acquire u32, %at4 + 188
+  %v356 = or %v355, %u32.16384
+  store.release %at4 + 188, %v356
+  %v357 = load.acquire u32, %at6 + 0
+  %v358 = or %v357, %u32.262144
+  store.release %at6 + 0, %v358
+  %w359 = loop unbounded carry(%i360: u32 = %u32.0) -> (u32) {
+    %s361 = load.acquire u32, %at6 + 0
+    %b362 = and %s361, %u32.262144
+    %k363 = ne %b362, %u32.0
+    next %i360 while %k363
+  }
+  %v364 = load.acquire u32, %at4 + 188
+  %v365 = and %v364, %u32.4294950911
+  store.release %at4 + 188, %v365
+  store.release %at6 + 8, %v347
+  %v366 = load.acquire u32, %at6 + 52
+  %v367 = and %v366, %u32.4294967294
+  %v368 = or %v367, %u32.2
+  store.release %at6 + 52, %v368
+  store.release %at6 + 28, %v326
+  store.release %at6 + 32, %v327
+  store.release %at6 + 36, %v328
+  %v369 = load.acquire u32, %at5 + 1020
+  %v370 = and %v369, %u32.1073741823
+  store.release %at5 + 1020, %v370
+  %v371 = load.acquire u32, %at5 + 84
+  %v372 = and %v371, %u32.4026548221
+  %v373 = or %v372, %u32.365002804
+  store.release %at5 + 84, %v373
+  %v374 = select %v303, %u32.1879048427, %u32.4026592000
+  %v375 = load.acquire u32, %at5 + 92
+  %v376 = and %v375, %u32.268369920
+  %v377 = or %v376, %v374
+  store.release %at5 + 92, %v377
+  %v378 = select %v303, %u32.1879048248, %u32.4026546176
+  %v379 = load.acquire u32, %at5 + 96
+  %v380 = and %v379, %u32.268369920
+  %v381 = or %v380, %v378
+  store.release %at5 + 96, %v381
+  %v382 = load.acquire u32, %at4 + 64
+  %v383 = and %v382, %u32.4294899711
+  store.release %at4 + 64, %v383
+  %v384 = load.acquire u32, %at4 + 68
+  %v385 = or %v384, %u32.63
+  store.release %at4 + 68, %v385
   %pages = convert ptr, %n1072763392
   %all = loop bound 128 carry(%page: u32 = %u32.0) -> (u32) {
     %which = convert u64, %page
@@ -750,14 +919,14 @@ fn @chip_opens() -> (u32) effect node {
     %more = lt %next, %u32.128
     next %next while %more
   }
-  %v287 = load.acquire u32, %at4 + 68
-  %v288 = and %v287, %u32.4294966784
-  store.release %at4 + 68, %v288
-  %v289 = load.acquire u32, %at0 + 52
-  %v290 = and %v289, %u32.4294967293
-  store.release %at0 + 52, %v290
-  %v291 = select %v203, %v198, %u32.0
-  return %v291
+  %v386 = load.acquire u32, %at4 + 68
+  %v387 = and %v386, %u32.4294966784
+  store.release %at4 + 68, %v387
+  %v388 = load.acquire u32, %at5 + 52
+  %v389 = and %v388, %u32.4294967293
+  store.release %at5 + 52, %v389
+  %v390 = select %v302, %v297, %u32.0
+  return %v390
 }
 
 """

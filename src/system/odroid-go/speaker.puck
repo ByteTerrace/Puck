@@ -1,0 +1,144 @@
+/// The speaker of the ODROID-GO: 48,000 samples a second through the DMA of I2S0 and the second of the chip's two
+/// converters to a voltage, which has 8 bits, to an amplifier that another pin turns on (schematic of the board).
+///
+/// The sound lies in [blocks] pieces that go round. Behind each comes one of silence that follows itself, until the piece
+/// after it is there. So nothing is heard twice where a program is late, and the first sound after that is not lost.
+module Speaker
+import Chip
+import EspMemory
+
+export const rate: u32 = 48000
+/// How many samples a piece has, which is 2.7 ms, and how many pieces there are.
+export const block: u32 = 128
+export const blocks: u32 = 31
+
+const amplifier_pin: u32 = 25
+
+// The words of I2S0 (ESP32 Technical Reference Manual, §12.7).
+const sound: u32 = 0x3FF4F000
+const run_at: u32 = 0x08
+const queue_at: u32 = 0x20
+const channels_at: u32 = 0x2C
+const list_at: u32 = 0x30
+const ended_at: u32 = 0x3C
+const dma_at: u32 = 0x60
+const converters_at: u32 = 0xA8
+const clock_at: u32 = 0xAC
+const widths_at: u32 = 0xB0
+
+// 160 MHz through 104 1/6, then through 16 for a bit and through 32 for a sample (§12.3).
+const clock_48000: u32 = (1 << 20) | (6 << 14) | (1 << 8) | 104
+const widths_16: u32 = (16 << 18) | (16 << 12) | (16 << 6) | 16
+const resets: u32 = 15
+const right_first: u32 = 1 << 8
+const runs: u32 = 1 << 4
+const queue_of_dma: u32 = (1 << 19) | (1 << 12) | (32 << 6) | 32
+const list_starts: u32 = 1 << 29
+const ends_when_sent: u32 = 1 << 8
+
+// The clock of the part (§5.7), and the words for the converter at pin 26 (§29.5, §31.3). Half of the supply is silence.
+const clocks_at: u32 = 0xC0
+const resets_at: u32 = 0xC4
+const own_bit: u32 = 1 << 4
+const pad: u32 = Chip.clock + 0x488
+const pad_bits: u32 = (1 << 10) | (1 << 17) | (1 << 18) | (255 << 19) | (3 << 27)
+const pad_on: u32 = (1 << 10) | (1 << 17) | (1 << 18) | (128 << 19)
+const converter_at: u32 = 0x98
+const from_dma: u32 = (1 << 22) | (1 << 25)
+
+// The lists lie behind those of the screen: for each piece one of it and one of its silence, 12 bytes each.
+const lists: u32 = EspMemory.lists_at + 640
+const list_bytes: u32 = 12
+const piece_bytes: u32 = block * 4
+const silence: u32 = EspMemory.sound_at + blocks * piece_bytes
+const dma_has_it: u32 = 1 << 31
+const is_last: u32 = 1 << 30
+const silent: u32 = 0x80008000
+
+// Which piece is written next, how many of its samples are there, and what the last one lost when it became 8 bits.
+struct Place { next: u32 in 0..blocks within: u32 in 0..block lost: i32 }
+unsafe { cell place }
+
+positional fn list_of(piece: u32 in 0..blocks, is_silence: bool) -> u32 {
+  return lists + piece * (2 * list_bytes) + (if is_silence then list_bytes else 0u32)
+}
+
+positional fn put_list(at: u32, from: u32, next: u32) {
+  Chip.write(at, 4, from)
+  Chip.write(at, 8, next)
+  Chip.write(at, 0, dma_has_it | is_last | (piece_bytes << 12) | piece_bytes)
+}
+
+/// Turns the sound on, with silence.
+export fn start() {
+  for k in 0..block { Chip.write(silence, 4 * k, silent) }
+  for k in 0..blocks {
+    let quiet = list_of(k, true)
+    put_list(quiet, silence, quiet)
+  }
+  Chip.change(Chip.shared, clocks_at, own_bit, own_bit)
+  Chip.change(Chip.shared, resets_at, own_bit, own_bit)
+  Chip.change(Chip.shared, resets_at, own_bit, 0)
+  Chip.change(pad, 0, pad_bits, pad_on)
+  Chip.change(Chip.analog, converter_at, from_dma, from_dma)
+  Chip.write(sound, run_at, resets)
+  Chip.write(sound, run_at, right_first)
+  Chip.write(sound, clock_at, clock_48000)
+  Chip.write(sound, widths_at, widths_16)
+  Chip.write(sound, converters_at, 1 << 5)
+  Chip.write(sound, channels_at, 0)
+  Chip.write(sound, queue_at, queue_of_dma)
+  Chip.write(sound, dma_at, 15)
+  Chip.write(sound, dma_at, ends_when_sent)
+  // It starts in the silence of the last piece, which the first one follows.
+  Chip.write(sound, list_at, list_starts | (list_of(blocks - 1, true) & 0xFFFFF))
+  Chip.write(sound, run_at, right_first | runs)
+  unsafe { Place(address(place)) = Place(next = 0, within = 0, lost = 0) }
+  Chip.drive(amplifier_pin, true)
+}
+
+// The piece whose sound or silence ended last.
+fn ended() -> u32 in 0..blocks {
+  let at = Chip.read(sound, ended_at)
+  if at < lists { return blocks - 1 }
+  return min((at - lists) / (2 * list_bytes), blocks - 1)
+}
+
+/// How many samples [say] takes now.
+export fn room() -> u32 {
+  let here = unsafe { Place(address(place)) }
+  // The one after the piece that ended can be on its way, and its silence is needed until the next one is there.
+  let free = (ended() + (2 * blocks - 1) - here.next) % blocks
+  return sat(free * block - here.within)
+}
+
+/// Lets [samples] be heard behind what is there, as far as there is [room], and gives how many it took.
+export positional fn say(samples: [i16]) -> u32 {
+  let most = room()
+  var here = unsafe { Place(address(place)) }
+  var count: u32 = 0
+  for one in samples {
+    if count >= most { break }
+    // The converter has the 8 upper bits. What it loses goes to the next sample, so that quiet sounds stay.
+    let whole = clamp(i32(one) + 32768 + here.lost, 0, 65535)
+    let heard = whole & 0xFF00
+    here.lost = whole - heard
+    Chip.write(EspMemory.sound_at + here.next * piece_bytes, here.within * 4, wrap(u32(heard) * 0x10001))
+    count = sat(count + 1)
+    if here.within + 1 < block {
+      here.within = here.within + 1
+      continue
+    }
+    here.within = 0
+    let quiet = list_of(here.next, true)
+    Chip.write(quiet, 8, quiet)
+    let mine = list_of(here.next, false)
+    put_list(mine, EspMemory.sound_at + here.next * piece_bytes, quiet)
+    let before = if here.next == 0 then blocks - 1 else here.next - 1
+    Chip.write(list_of(before, false), 8, mine)
+    Chip.write(list_of(before, true), 8, mine)
+    here.next = if here.next + 1 < blocks then here.next + 1 else 0
+  }
+  unsafe { Place(address(place)) = here }
+  return count
+}

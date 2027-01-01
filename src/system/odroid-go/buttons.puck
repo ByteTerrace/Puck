@@ -1,0 +1,93 @@
+/// What is held on the ODROID-GO. Its six buttons join a pin to ground. The cross joins one of two pins to the supply, or
+/// to half of it for the other side, so these are measured (schematic of the board).
+module Buttons
+import Chip
+
+export flags Held: u32 {
+  none = 0
+  up = 1 down = 2 left = 4 right = 8
+  a = 16 b = 32
+  menu = 64 volume = 128 select = 256 start = 512
+}
+
+const volume_pin: u32 = 0
+const menu_pin: u32 = 13
+const select_pin: u32 = 27
+const a_pin: u32 = 32
+const b_pin: u32 = 33
+const start_pin: u32 = 39
+
+// The pads of the first converter (ESP32 Technical Reference Manual, §29.3.3): 6 is pin 34, which has left and right, 7 is
+// pin 35, which has up and down, and 0 is pin 36, which has half of the battery.
+const sideways: u32 = 6
+const upright: u32 = 7
+const battery: u32 = 0
+
+// The words of the converters and of the pads that go to them (§29.5, §31.3).
+const control_at: u32 = 0
+const wait_at: u32 = 8
+const power_at: u32 = 0xC
+const width_at: u32 = 0x2C
+const reach_at: u32 = 0x34
+const busy_at: u32 = 0x3C
+const measure_at: u32 = 0x54
+const amplifier_at: u32 = 0x10
+const pads: u32 = Chip.clock + 0x400
+const pad_36_at: u32 = 0x7C
+const pads_34_35_at: u32 = 0x80
+
+// The program has the converter, and not the small processor beside it.
+const by_program: u32 = (1 << 31) | (1 << 18)
+const measures: u32 = 1 << 17
+const is_measured: u32 = 1 << 16
+
+/// Has the pins be read, once.
+export fn start() {
+  Chip.listen(volume_pin, .none)
+  Chip.listen(start_pin, .none)
+  Chip.listen(menu_pin, .up)
+  Chip.listen(select_pin, .up)
+  Chip.listen(a_pin, .up)
+  Chip.listen(b_pin, .up)
+  // Pins 34, 35 and 36 go to the converter.
+  Chip.change(pads, pads_34_35_at, 3 << 28, 3 << 28)
+  Chip.change(pads, pad_36_at, 1 << 27, 1 << 27)
+  // The amplifier in front of it stays off, and its steps take no time. The converter stays on.
+  Chip.change(Chip.analog, amplifier_at, 0xFFF0, 0)
+  Chip.write(Chip.analog, wait_at, (1 << 16) | 1)
+  Chip.change(Chip.analog, power_at, (15 << 16) | 0xFFFF, (3 << 18) | (2 << 16) | 1)
+  // 12 bits, at the whole clock, and not upside down.
+  Chip.change(Chip.analog, control_at, (1 << 28) | (1 << 27) | (3 << 16) | 0xFF, (1 << 28) | (3 << 16) | 1)
+  Chip.change(Chip.analog, width_at, 3, 3)
+  // All of these reach up to the supply.
+  let all = (3u32 << (2 * sideways)) | (3 << (2 * upright)) | (3 << (2 * battery))
+  Chip.change(Chip.analog, reach_at, all, all)
+}
+
+// What the converter finds at the pad [pad], from 0 to 4095.
+positional fn measure(pad: u32 in 0..8) -> u32 {
+  while (Chip.read(Chip.analog, busy_at) >> 22) & 255 != 0 unbounded { }
+  let chosen = by_program | (1u32 << (19 + pad))
+  Chip.write(Chip.analog, measure_at, chosen)
+  Chip.write(Chip.analog, measure_at, chosen | measures)
+  while Chip.read(Chip.analog, measure_at) & is_measured == 0 unbounded { }
+  return Chip.read(Chip.analog, measure_at) & 4095
+}
+
+// Which side of the cross a voltage is: the supply, half of it, or none.
+positional fn side(pad: u32 in 0..8, at_supply: Held, at_half: Held) -> Held {
+  let found = measure(pad)
+  return if found >= 3000 then at_supply else if found >= 1000 then at_half else .none
+}
+
+/// What is held now.
+export fn held() -> Held {
+  var all: Held = side(upright, .up, .down) | side(sideways, .left, .right)
+  if not Chip.is_high(a_pin) { all = all | .a }
+  if not Chip.is_high(b_pin) { all = all | .b }
+  if not Chip.is_high(menu_pin) { all = all | .menu }
+  if not Chip.is_high(volume_pin) { all = all | .volume }
+  if not Chip.is_high(select_pin) { all = all | .select }
+  if not Chip.is_high(start_pin) { all = all | .start }
+  return all
+}

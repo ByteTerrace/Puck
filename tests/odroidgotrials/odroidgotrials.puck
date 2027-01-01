@@ -1,0 +1,176 @@
+/// Tries an ODROID-GO on itself: the processor by the [Sums](../processorsums/sums.puck) that the interpreter knows, all
+/// of its memory, and then the screen, the buttons and the sound, which only somebody who holds it can judge.
+///
+///     puckc link tests/odroidgotrials tests/processorsums/sums.puck src/std --platform odroid-go --out-file odroidgo.bin
+///
+/// The screen and the serial port tell the same. A sum is a letter, green where it is right. Then whatever is held lights
+/// up, `A` and `B` sound, and the blue light shines with `MENU`. `SELECT` and `START` together end the program with the
+/// count of what was wrong.
+module OdroidGoTrials
+import BoardMemory
+import Buttons
+import Chip
+import Console
+import DotLetters
+import Memory
+import Program
+import Screen
+import Speaker
+import Sums
+import SystemErrors
+import Time
+
+const white: u16 = Screen.color(255, 255, 255)
+const gray: u16 = Screen.color(90, 90, 110)
+const dark: u16 = Screen.color(24, 24, 40)
+const green: u16 = Screen.color(60, 230, 90)
+const red: u16 = Screen.color(255, 70, 50)
+const amber: u16 = Screen.color(255, 190, 40)
+const ground: u16 = Screen.color(8, 8, 16)
+const light_pin: u32 = 2
+
+positional fn box(left: u32, top: u32, wide: u32, high: u32, color: u16) {
+  let all = unsafe { Screen.pixels() }
+  for y in top..min(sat(top + high), Screen.height) {
+    for x in left..min(sat(left + wide), Screen.width) { if let one = &all[y * Screen.width + x] { one = color } }
+  }
+}
+
+// Writes [words] with dots of [each] pixels, and gives where the next letter would stand.
+positional fn write(left: u32, top: u32, each: u32 in 1..=8, color: u16, words: [u8]) -> u32 {
+  var x = left
+  for letter in words {
+    let dots = DotLetters.dots(code = letter)
+    for k in 0..DotLetters.width * DotLetters.height {
+      if (dots >> (DotLetters.width * DotLetters.height - 1 - k)) & 1 == 0 { continue }
+      box(sat(x + k % DotLetters.width * each), sat(top + k / DotLetters.width * each), each, each, color)
+    }
+    x = sat(x + (DotLetters.width + 1) * each)
+  }
+  return x
+}
+
+// What is held, and where it is drawn: the cross and the buttons as they lie on the board.
+positional struct Place { held: Buttons.Held left: u32 top: u32 wide: u32 name: [u8] }
+const places: [Place] = [
+  (.up, 50, 132, 26, "U"), (.left, 22, 160, 26, "L"), (.right, 78, 160, 26, "R"), (.down, 50, 188, 26, "D"),
+  (.menu, 122, 134, 86, "MENU"), (.volume, 122, 162, 86, "VOLUME"), (.select, 122, 190, 86, "SELECT"),
+  (.start, 122, 218, 86, "START"), (.b, 222, 176, 34, "B"), (.a, 268, 152, 34, "A")
+]
+
+// A tone: where in its wave of 2^32 it is.
+struct Tone { at: u32 }
+
+// A tone of [pitch] Hz goes on.
+positional fn sound(tone: &Tone, pitch: u32 in 0..=20000) {
+  let some = stack([i16; 64])
+  let step = u32(u64(pitch) * 4294967296 / Speaker.rate)
+  while Speaker.room() >= 64 bound 64 {
+    for k in 0..64u32 {
+      // A wave of straight lines up and down, quiet enough for a speaker of this size.
+      let here = i32(tone.at >> 16)
+      some[k] = if pitch == 0 then 0 else wrap(i16((if here < 32768 then here else 65535 - here) / 2 - 8192))
+      tone.at = wrap(tone.at + step)
+    }
+    if Speaker.say(some) != 64 { break }
+  }
+}
+
+// Writes each word of [count] at [from], and reads it back, whole and in parts. Gives how many came back wrong.
+positional unsafe fn wrong_words(from: ptr, count: u64 in 0..=1048576) -> u64 {
+  var wrong: u64 = 0
+  for k in 0..count { store(u32, from + k * 4, wrap(u32(k)) ^ 0xA5C3960F) }
+  for k in 0..count {
+    let at = from + k * 4
+    let known: u32 = wrap(u32(k)) ^ 0xA5C3960F
+    if load(u32, at) != known { sat(wrong += 1) }
+    // A byte and the word around it at once, which the first of these chips mix up if nobody waits (see
+    // `XtensaAssembler`).
+    store(u8, at + (k & 3), wrap(u8(k)))
+    let shift = (u32(k & 3)) * 8
+    let now = load(u32, at)
+    if now != (known & ~(255u32 << shift)) | (u32(wrap(u8(k))) << shift) { sat(wrong += 1) }
+    store(u32, at, known)
+    if load(u16, at + 2) != wrap(u16(known >> 16)) { sat(wrong += 1) }
+  }
+  return wrong
+}
+
+// The most memory that was there in one piece, and how many words of it came back wrong.
+struct Tried { bytes: u64 wrong: u64 }
+fn try_memory() -> Tried {
+  for k in 0..64u64 {
+    let bytes = (64 - k) << 16
+    let from = unsafe { BoardMemory.take(bytes) }
+    if unsafe { from == null } { continue }
+    let wrong = unsafe { wrong_words(from, bytes / 4) }
+    unsafe { BoardMemory.give(from) }
+    return Tried(bytes = bytes, wrong = wrong)
+  }
+  return Tried(bytes = 0, wrong = 0)
+}
+
+entry(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
+  box(0, 0, Screen.width, Screen.height, ground)
+  let _ = write(12, 10, 5, amber, "PUCK")
+  let _ = write(150, 14, 2, white, "ON ODROID-GO")
+  let _ = write(150, 30, 1, gray, "TRYING THE PROCESSOR AND ITS MEMORY")
+  Screen.start()
+  Chip.drive(light_pin, true)
+  Console.write("puck: trying an ODROID-GO\n")
+  var others: u32 = 0
+  // Each sum as a letter.
+  let began = Time.timer()
+  for nth in 0..Sums.count {
+    let one = Sums.sum(nth)
+    let is_right = one.found == one.known
+    if not is_right { sat(others += 1) }
+    let _ = write(12 + nth * 18, 54, 2, if is_right then green else red, [one.letter])
+    Console.write(p.room.joined([if is_right then "sum right " else "sum WRONG ", [one.letter], "\n"]))
+    Screen.show()
+  }
+  let took = Time.timer().since(began).whole_microseconds()
+  // All the memory that nobody has.
+  let tried_from = Time.timer()
+  let tried = try_memory()
+  let tried_for = Time.timer().since(tried_from).whole_microseconds()
+  let is_right = tried.wrong == 0 and tried.bytes != 0
+  if not is_right { sat(others += 1) }
+  let memory = p.room.joined([p.room.decimal(tried.bytes / 1024), " KB ", if is_right then "RIGHT" else "WRONG"])
+  let _ = write(12, 76, 2, if is_right then green else red, memory)
+  let speeds = p.room.joined(["SUMS ", p.room.decimal(took / 1000), " MS  MEMORY ", p.room.decimal(tried_for / 1000), " MS"])
+  let _ = write(12, 96, 1, gray, speeds)
+  Console.write(p.room.joined([memory, "\n", speeds, "\n"]))
+  let verdict = if others == 0 then "ALL RIGHT" else "SOMETHING IS WRONG"
+  let _ = write(12, 108, 2, if others == 0 then green else red, verdict)
+  Console.write(p.room.joined([verdict, "\n"]))
+  box(150, 30, 170, 6, ground)
+  let _ = write(150, 30, 1, gray, "HOLD ANY BUTTON")
+  Chip.drive(light_pin, false)
+  Buttons.start()
+  Speaker.start()
+  let tone = stack(Tone)
+  var last: Buttons.Held = .none
+  var is_new = true
+  while true unbounded {
+    let held = Buttons.held()
+    if held != last or is_new {
+      for one in places {
+        let is_held = held & one.held != .none
+        box(one.left, one.top, one.wide, 22, if is_held then amber else dark)
+        let _ = write(one.left + 6, one.top + 6, 2, if is_held then ground else gray, one.name)
+      }
+      Chip.set_pin(light_pin, held & .menu != .none)
+      last = held
+      is_new = false
+    }
+    sound(&tone, if held & .a != .none then 440u32 else if held & .b != .none then 660 else 0)
+    Screen.show()
+    if held & .select != .none and held & .start != .none { break }
+  }
+  Screen.wait()
+  return p.end(others)
+}
