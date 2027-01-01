@@ -18,7 +18,6 @@
 /// Costs a look at each loop, and a copy of each that hands on such a number.
 module Priors
 import Edited
-import Keeps
 import Lanewise
 import Lists
 import Pir
@@ -42,11 +41,17 @@ export positional fn run(c: &Edited.Code, ordered: bool, masks: bool, params: [P
     if ordered and c.step(at).traits & .quiet == .none { continue }
     let found = stack(Handed)
     if not look(&c, at, &found) { continue }
-    let yes = Keeps.copied(&c, at)
+    let yes = c.copied(at)
     let truth = Pir.single(kind = .bool)
     // The question, until it is known that the copy stays.
-    let unasked = put(&c, Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, at)
-    let around = Keeps.choose(&c, at, yes, unasked)
+    let unasked = c.put_before(
+      Pir.Step(op = .constant, extra = c.lanes_of(1, truth)),
+      c.no_values(),
+      truth,
+      "prior",
+      at,
+    )
+    let around = c.choose(at, yes, unasked)
     let copy = c.ends(yes).first
     redo(&c, copy, &found)
     for one in c.order(0) { c.settle(one) }
@@ -58,20 +63,6 @@ export positional fn run(c: &Edited.Code, ordered: bool, masks: bool, params: [P
     if how != .stays { differs = true }
   }
   return differs
-}
-
-// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
-positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
-  let value = c.fresh(type, nowhere, "prior", c.values.count)
-  let _ = c.add(row, reads, [value], at)
-  return value
-}
-
-// Whether [value] is made in the region [body], or handed to it.
-positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
-  let maker = c.maker(value)
-  if maker != nowhere { return c.within(maker, body) }
-  return (c.values.get(value) else Pir.Value(region = body)).region == body
 }
 
 // ---- Which loops
@@ -96,7 +87,7 @@ positional fn look(c: &Edited.Code, at: u32, to: &Handed) -> bool {
   if asks == nowhere or c.step(asks).op != .less { return false }
   let after = c.stand(c.read_at(asks, 0))
   let adds = c.maker(after)
-  if adds == nowhere or c.step(adds).op != .add or not is_in(&c, after, body) { return false }
+  if adds == nowhere or c.step(adds).op != .add or not c.is_in(after, body) { return false }
   if (c.known(c.stand(c.read_at(adds, 1)))[0] else 0) != 1 { return false }
   let counter = c.stand(c.read_at(adds, 0))
   to.counter = Edited.place_in(c.carried(at), counter)
@@ -105,7 +96,7 @@ positional fn look(c: &Edited.Code, at: u32, to: &Handed) -> bool {
   for k in 0..count {
     if k == to.counter { continue }
     let next = c.stand(c.end_read(body, k))
-    if c.maker(next) == nowhere or not is_in(&c, next, body) { continue }
+    if c.maker(next) == nowhere or not c.is_in(next, body) { continue }
     if leads(&c, body, next, counter) { c.room.push(&to.places, k) }
   }
   return to.places.count != 0
@@ -122,7 +113,7 @@ positional fn leads(c: &Edited.Code, body: u32, value: u32, counter: u32) -> boo
     if not any(for v in c.gives(at) { c.is_marked(v) }) { continue }
     for read in c.reads(at) {
       let v = c.stand(read)
-      if not is_in(&c, v, body) or v == counter { continue }
+      if not c.is_in(v, body) or v == counter { continue }
       if c.maker(v) == nowhere { return false }
       c.mark(v)
     }
@@ -150,10 +141,10 @@ positional fn redo(c: &Edited.Code, at: u32, found: &Handed) {
   for one in slots.used() { c.room.push(&nexts, c.now(renaming, one.next)) }
   let asks = c.maker(c.now(renaming, c.read_at(last, slots.count)))
   let truth = Pir.single(kind = .bool)
-  let is_over = put(&c, Pir.Step(op = .at_least), [c.read_at(asks, 0), c.read_at(asks, 1)], truth, at)
+  let is_over = c.put_before(Pir.Step(op = .at_least), [c.read_at(asks, 0), c.read_at(asks, 1)], truth, "prior", at)
   let over = c.region(nowhere)
   let _ = c.append(Pir.Step(op = .yield), nexts.used(), c.no_values(), over)
-  let ends = Keeps.choose(&c, at, over, is_over)
+  let ends = c.choose(at, over, is_over)
   if let row = &c.steps.used()[ends] { row.answers = .learnt }
   c.set_reads(at, nexts.used())
   // In the others the count less 1 stands for the count of the turn before, and behind the loop for that of the last.
@@ -183,8 +174,8 @@ positional fn again(c: &Edited.Code, body: u32, value: u32, counter: u32, count:
   let type = c.type(counter)
   // The greatest number of the type more, which wraps, is one less.
   let ones: u128 = (1 << (type.kind.bytes() * 8)) - 1 else greatest(u64)
-  let less = put(&c, Pir.Step(op = .constant, extra = c.lanes_of(ones, type)), c.no_values(), type, at)
-  let prior = put(&c, Pir.Step(op = .add, mode = .wrap), [count, less], type, at)
+  let less = c.put_before(Pir.Step(op = .constant, extra = c.lanes_of(ones, type)), c.no_values(), type, "prior", at)
+  let prior = c.put_before(Pir.Step(op = .add, mode = .wrap), [count, less], type, "prior", at)
   let _ = leads(&c, body, value, counter)
   let needed = stack(Lists.List(u32))
   for one in c.own(body) { if any(for v in c.gives(one) { c.is_marked(v) }) { c.room.push(&needed, one) } }
