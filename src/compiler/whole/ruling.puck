@@ -130,7 +130,9 @@ positional fn settled(
   return proved
 }
 
-positional fn task_at(at: u64) -> &[Task] where length(result) == 1 { return unsafe { view_from_pointer(&[Task], ptr(at), 1) } }
+positional fn task_at(at: u64) -> &[Task] where length(result) == 1 {
+  return unsafe { view_from_pointer(&[Task], ptr(at), 1) }
+}
 
 unsafe fn work_on(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Task], given, 1)[0]

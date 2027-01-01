@@ -43,7 +43,9 @@ unsafe fn ration_resize(of: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
 
 positional fn rationed(r: &Ration, inner: &Arenas.Arena, left: u32) -> Memory.Source {
   unsafe { r = Ration(inner = address(inner), left = left) }
-  return unsafe { Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true) }
+  return unsafe {
+    Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true)
+  }
 }
 
 // The two numbers that the functions run with, a pair after the other. Their addresses are those of `MemoryTrials`.

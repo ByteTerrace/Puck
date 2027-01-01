@@ -1,5 +1,3 @@
-// edits mend it
-module Wrong
+module PrivateView
 struct Box { view: [u8] }
-// says R011 placeholder
 fn f(r: &Box) -> u8 { if length(r.view) > 0 { return r.view[0] } return 0 }

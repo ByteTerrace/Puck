@@ -463,14 +463,9 @@ positional fn recorded(
     m.room.push(&words, Shell.Path(text = m.room.decimal(tick)))
   }
   let told = stack(Lists.List(u8))
-  let watcher = unsafe { stack(Stores.Watcher(
-    given = null,
-    begun = null,
-    stopped = null,
-    ended = null,
-    most = none,
-    quiet = true,
-  )) }
+  let watcher = unsafe {
+    stack(Stores.Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = true))
+  }
   let _ = unsafe { Performing.play_watched(&m, words.used(), &told, address(watcher)) }
   let lines = stack(Texts.Cursor(rest = told.used()))
   while length(lines.rest) > 0 bound greatest(u32) {

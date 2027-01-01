@@ -211,23 +211,25 @@ positional fn put_headers(f: &File, entry: u32, subsystem: Subsystem) {
   let code = f.sections[0]
   unsafe { store(u16, base, dos_magic) }
   unsafe { store(u32, base + headers_place, u32(headers_at)) }
-  unsafe { Headers(base + headers_at) = Headers(
-    machine = Binaries.machine(f.chip).pe,
-    section_count = f.count,
-    code_size = code.held,
-    data_size = clamp(i64(f.tape.used) - code.offset - code.held),
-    entry = entry,
-    code = code.at,
-    image_size = clamp(f.at),
-    headers_size = code.offset,
-    subsystem = subsystem,
-    traits = if f.by_firmware then traits_of_uefi else traits_of_windows,
-    imports = f.imports,
-    resources = f.resources,
-    exceptions = f.exceptions,
-    relocations = f.relocations,
-    slots = f.slots,
-  ) }
+  unsafe {
+    Headers(base + headers_at) = Headers(
+      machine = Binaries.machine(f.chip).pe,
+      section_count = f.count,
+      code_size = code.held,
+      data_size = clamp(i64(f.tape.used) - code.offset - code.held),
+      entry = entry,
+      code = code.at,
+      image_size = clamp(f.at),
+      headers_size = code.offset,
+      subsystem = subsystem,
+      traits = if f.by_firmware then traits_of_uefi else traits_of_windows,
+      imports = f.imports,
+      resources = f.resources,
+      exceptions = f.exceptions,
+      relocations = f.relocations,
+      slots = f.slots,
+    )
+  }
   for i in 0..f.count { unsafe { Section(base + sections_at + size(Section) * i) = f.sections[i] } }
 }
 

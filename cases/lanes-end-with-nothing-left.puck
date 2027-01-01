@@ -3,7 +3,7 @@
 /// four blocks is held against the same work done one element after the other by a function that calls itself and then
 /// adds, of which no pass makes lanes, for each width. A trial puts what it is given at the end of pages that nothing
 /// lies behind, or at the beginning of pages that nothing lies in front of, so the last element of a view here is the
-/// last one that may be read or written. This module is raw since a property gives views to read alone.
+/// last one that may be read or written.
 // puckc check --passes
 // puckc ask LanesEndWithNothingLeft.total --code --isa upper prints 1 time "and {..}, 7"
 // puckc ask LanesEndWithNothingLeft.set_bytes --code --isa upper prints 1 time "and {..}, 63"

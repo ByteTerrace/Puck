@@ -260,7 +260,7 @@ positional fn begins_item(line: [u8]) -> bool {
   let n = word_length(line)
   let word = line[0..n] else ""
   if n == 0 { return false }
-  let is_word = any(for one in Grammar.items { one == word }) or Texts.has_word("module interface world node raw", word)
+  let is_word = any(for one in Grammar.items { one == word }) or Texts.has_word("module interface world node", word)
   if not is_word { return false }
   var k = n
   while (line[k] else 0) == ' ' bound greatest(u32) { k = sat(k + 1) }

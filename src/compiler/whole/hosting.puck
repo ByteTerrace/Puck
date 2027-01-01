@@ -74,13 +74,15 @@ export struct Host {
   in_page: bool = false
 }
 
-unsafe { foreign puck {
-  fn place(bytes: ptr, count: u64, executable: u64) -> ptr
-  fn release(copy: ptr)
-  fn call(target: ptr, frame: ptr, ended: ptr) -> u32
-  fn enter(seat: u32)
-  fn give(seat: u32, slot: u32, from: ptr, bytes: u64)
-} }
+unsafe {
+  foreign puck {
+    fn place(bytes: ptr, count: u64, executable: u64) -> ptr
+    fn release(copy: ptr)
+    fn call(target: ptr, frame: ptr, ended: ptr) -> u32
+    fn enter(seat: u32)
+    fn give(seat: u32, slot: u32, from: ptr, bytes: u64)
+  }
+}
 
 /// A program that lies where it can run.
 export struct Spot {
@@ -131,13 +133,15 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
     return none
   }
   unsafe { enter(at = host.enter, seat = 0) }
-  return unsafe { Spot(
-    at = at,
-    data = data,
-    bytes = min(u64(image.data), 2147479551),
-    constants = code,
-    length = min(length(image.constants), 2147479551),
-  ) }
+  return unsafe {
+    Spot(
+      at = at,
+      data = data,
+      bytes = min(u64(image.data), 2147479551),
+      constants = code,
+      length = min(length(image.constants), 2147479551),
+    )
+  }
 }
 
 /// Has the thread that calls this make the calls of the seat [seat] from here on ([Ended.seat]).
@@ -160,7 +164,9 @@ export positional fn constants(spot: Spot) -> &[u8] {
 }
 
 /// Puts zeros into all cells.
-export positional fn clear(spot: Spot) { unsafe { Bytes.fill(to = spot.at + spot.data, value = 0, count = spot.bytes) } }
+export positional fn clear(spot: Spot) {
+  unsafe { Bytes.fill(to = spot.at + spot.data, value = 0, count = spot.bytes) }
+}
 
 /// Calls the function that begins [offset] bytes into the code with [frame], on a stack of its own, and says in [ended]
 /// how that ended. [ended] keeps its room for words.
@@ -170,7 +176,9 @@ export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ende
   ended.address = 0
   ended.is_first = true
   unsafe { lend(host, ended.seat, 0, address(frame), length(frame)) }
-  unsafe { ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended)) }
+  unsafe {
+    ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+  }
 }
 
 /// Does what [run] does for a call behind one of [run] of the same function, on the stack that is there.
@@ -179,7 +187,9 @@ export positional fn run_again(host: Host, spot: Spot, offset: u32, frame: &[u8]
   ended.count = 0
   ended.address = 0
   unsafe { lend(host, ended.seat, 0, address(frame), length(frame)) }
-  unsafe { ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended)) }
+  unsafe {
+    ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+  }
 }
 
 export positional fn close(host: Host, spot: Spot) { unsafe { release(at = host.release, copy = spot.at) } }

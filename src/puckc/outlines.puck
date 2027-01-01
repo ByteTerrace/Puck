@@ -122,7 +122,7 @@ export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
     while item != nowhere bound nowhere {
       let what = tree.kind(item)
       let name = name_of(&tree, item)
-      if name != "" and what != .Import and what != .Error and what != .Missing and what != .Takes and what != .Raw {
+      if name != "" and what != .Import and what != .Error and what != .Missing and what != .Takes {
         open_symbol(&d, &tree, item, name, is_item)
         is_item = false
         d.reply.write(",\"children\":[")
@@ -186,12 +186,7 @@ export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
         while item != nowhere and found < most_found bound nowhere {
           let name = if item == top then home else tree.titled(item)
           let what = tree.kind(item)
-          let is_named = name != ""
-              and what != .Import
-              and what != .Error
-              and what != .Missing
-              and what != .Takes
-              and what != .Raw
+          let is_named = name != "" and what != .Import and what != .Error and what != .Missing and what != .Takes
           if is_named and rank_of(name, asked) == rank {
             if uri == "" { uri = FileNames.uri_of(d.disk, one.path, &d.shell()[0].room) }
             if found > 0 { d.reply.write(",") }

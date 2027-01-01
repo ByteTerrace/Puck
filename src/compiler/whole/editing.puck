@@ -509,7 +509,9 @@ positional fn settle_imports(e: &Work, m: &Shell.Shell) -> bool {
   for one in t.pages.used() { if not is_plan(one.kind) { known.add(one.name, &t.room) } }
   for source in 0..t.sources.count {
     if not e.own.is_edited(source) { continue }
-    let file = unsafe { u64(Files.read(source = Alterations.applied(&t, &e.own.edits, source), asked = .tree, by = &m.system)) }
+    let file = unsafe {
+      u64(Files.read(source = Alterations.applied(&t, &e.own.edits, source), asked = .tree, by = &m.system))
+    }
     if file == 0 { return false }
     t.owns(file)
     let now = &KeptFiles.tree_at(file)[0].tree

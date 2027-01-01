@@ -7,8 +7,7 @@
 ///     for one in table.incoming(page) { ... }
 ///     table.close()
 ///
-/// A source gets its tree once somebody asks for that ([tree]), since most commands look into few of them. The module
-/// is raw because trees lie at addresses.
+/// A source gets its tree once somebody asks for that ([tree]), since most commands look into few of them.
 module Symbols
 import Arenas
 import Comments
@@ -133,6 +132,7 @@ export positional fn text_of(t: &Table, at: u32) -> [u8] {
 export positional fn next_item(tree: &Grammar.Tree, page: u32, item: u32) -> u32 {
   let end = tree.node(page).next
   var at = if item == nowhere then wrap(page + 1) else tree.node(item).next
+  if at < end and tree.kind(at) == .Unsafe { at = wrap(at + 1) }
   if at < end and tree.kind(at) == .Foreign { at = wrap(at + 1) }
   return if at < end then at else nowhere
 }

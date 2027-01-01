@@ -1,6 +1,5 @@
 /// Maps all code images of a plan atomically (`spec/image.md` §5): verifies all images, allocates code-pool space,
-/// binds imports, applies page protections, and registers unwind tables. This module is `raw` because mapped code uses
-/// raw addresses.
+/// binds imports, applies page protections, and registers unwind tables.
 module Map
 import ContentStore
 import FileAccess
@@ -84,7 +83,7 @@ fn check(plan: &Plan.Plan, entries: &[Entry]) -> HostTables.Refusal {
     if refused != .none { return refused }
     // Code for ISA 2 under another number would run on a processor without it.
     if e.image.isa != next.isa { return .header }
-    if e.image.raw and not plan.node { return .raw }
+    if e.image.needs_node and not plan.node { return .node_effect }
     if not e.paired(plan.codes) { return .slot }
   }
   return .none
@@ -133,9 +132,11 @@ fn fill(entries: &[Entry]) -> HostTables.Refusal {
     let code = e.image.constants_at
     let rest: u32 = wrap(e.image.extent - code)
     // Modules containing only state or generic functions emit zero code bytes.
-    if unsafe { (code > 0 and not Os.protect(at = e.at, bytes = code, executable = true))
-        or (rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false))
-        or not Os.add_unwind(rows = e.at + e.image.unwind_at, count = e.image.unwind, base = e.at) } {
+    if unsafe {
+      (code > 0 and not Os.protect(at = e.at, bytes = code, executable = true))
+          or (rest > 0 and not Os.protect(at = e.at + code, bytes = rest, executable = false))
+          or not Os.add_unwind(rows = e.at + e.image.unwind_at, count = e.image.unwind, base = e.at)
+    } {
       return .pages
     }
     e.unwinds = e.image.unwind > 0

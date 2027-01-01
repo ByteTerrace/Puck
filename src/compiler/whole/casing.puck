@@ -709,12 +709,10 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     let front = typed[0..cut + 1] else ""
     let behind = typed[cut + 1..] else ""
     let words = m.room.joined([front, "--cache-read-only\0", held, behind, copy, "\0"])
-    let code: u32 = unsafe { Os.run_program_into(
-      path = address(m.room.joined([m.own_path(), "\0"])),
-      arguments = words,
-      to = file,
-    )
-        else greatest(u32) }
+    let code: u32 = unsafe {
+      Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
+          else greatest(u32)
+    }
     if file != 0 { Os.close(file = file) }
     let said = m.read(log) else ""
     // What counted nothing has neither passed nor failed. [Eaching] counts these lines and names them.
@@ -790,7 +788,7 @@ positional fn is_program(block: [u8]) -> bool {
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.trimmed(line) == "" or Texts.starts_with(text = Texts.trimmed(line), front = "//") { continue }
-    return Texts.starts_with(text = line, front = "module ") or Texts.starts_with(text = line, front = "raw module ")
+    return Texts.starts_with(text = line, front = "module ")
   }
   return false
 }

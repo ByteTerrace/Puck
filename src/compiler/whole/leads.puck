@@ -20,7 +20,7 @@ export positional fn lead_at(tree: &Grammar.Tree, id: u32) -> Lead? {
   let first = tree.node(id).first
   if kind == .Module {
     // The interface that it implements, if it does.
-    let skips: u32 = if tree.tokens.text(first) == "raw" then 3 else 2
+    let skips: u32 = 2
     if tree.tokens.text(sat(first + skips)) != "implements" { return none }
     return Lead(token = sat(sat(first + skips) + 1), is_interface = true)
   }

@@ -288,7 +288,7 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
       else Operators.bare(&c, Settling.inner_of(&c, want))
   let own = Builtins.row(at)
   let state = stack(Invoked(node = node, at = at, args = args, want = want, ends = ends, is_placed = is_placed))
-  if own.does == .address and own.is_raw and c.plays and not c.s.permits(node) {
+  if own.does == .address and own.needs_scope and c.plays and not c.s.permits(node) {
     // The simulation has to give the address up even inside an unsafe block.
     c.s.tell(
       .E002,
@@ -297,7 +297,7 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
       "",
       "",
     )
-  } else if own.is_raw {
+  } else if own.needs_scope {
     c.s.needs_unsafe(node, c.s.kept.joined(["`", c.s.word(node, 0), "`"]))
   }
   match own.does {
@@ -1319,7 +1319,7 @@ positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 // The address of a cell is that of its words, and nothing is read for it.
 positional fn begins_address(c: &Writing.Writer, state: &Invoked) {
   takes_parts(&c, &state, 1)
-  if not Builtins.row(state.at).is_raw { return }
+  if not Builtins.row(state.at).needs_scope { return }
   let one = argument(&c, &state, 0)
   if c.s.kind(one) != .Name or c.draft.find(c.s.name(one, 0)) != nowhere { return }
   let what = c.s.meaning(c.s.name(one, 0))
@@ -1349,7 +1349,7 @@ positional fn interface_digest(c: &Writing.Writer) -> Writing.Found {
 positional fn ends_address(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let one = argument(&c, &state, 0)
   var found = state.found[0] else Writing.Found()
-  if Builtins.row(state.at).is_raw { return Addressing.address(&c, state.node, one, found) }
+  if Builtins.row(state.at).needs_scope { return Addressing.address(&c, state.node, one, found) }
   let f = c.s.m.functions.get(found.at) else Modules.Function()
   if found.is != .function or f.opens != 0 or f.first != nowhere or f.twin != nowhere {
     c.s.tell(.T001, one, "`function_entry` needs a function with one fixed signature", "", "")
@@ -1420,7 +1420,7 @@ positional fn given_addressed(c: &Writing.Writer, state: &Invoked, k: u64) {
 positional fn ends_addressed(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let own = Builtins.row(state.at)
   if state.is_wrong or not c.s.is_known(state.due) { return c.broken() }
-  if own.does == .claim and not own.is_raw { return Addressing.view_as(&c, state.node, state.due, state.taken) }
+  if own.does == .claim and not own.needs_scope { return Addressing.view_as(&c, state.node, state.due, state.taken) }
   return if own.does == .claim then Addressing.view(&c, state.node, state.due, state.taken)
       else Addressing.made(&c, state.node, own, state.due, state.taken)
 }
