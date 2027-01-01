@@ -16,10 +16,9 @@ file leaves the chip unspecified, the machine uses standard MMC3. Add `--text ma
 `--text mapper4=mmc3-alt` to the first command to choose another chip for such a file. Each choice has its own
 place for saves. MMC6 has 1 KiB of memory in two separately protected halves, mirrored from `$7000` to `$7FFF`.
 
-A file marked PAL selects the PAL audio unit. For a file with a missing or incorrect region, add `--text apu=pal`
-or `--text apu=ntsc`. Clear the choice with `--text apu=` to follow the header again. Changing it restarts the
-machine with the same battery. This selects the frame counter, noise and sample periods in processor cycles.
-The processor clock and video timing remain NTSC.
+A file marked PAL selects the PAL console. For a file with a missing or incorrect region, add `--text region=pal`
+or `--text region=ntsc`. Use `--text region=` to follow the header again. Changing the region restarts the
+machine with the same battery. The processor, picture unit, sound and cartridge all follow the selected clock.
 
 | The old pad | Keys | A gamepad |
 |---|---|---|
@@ -36,14 +35,21 @@ the game anew with it. `--export kept=game.sav` takes one out. The file holds ex
 including trailing zeros. With a nonempty file of the wrong size the console waits and shows a message. Supply the
 right file or remove the input with `--data battery=` to resume. An empty input leaves the battery alone.
 
-The machine keeps its own time, 236,250,000 ticks of its clock in eleven seconds. It finishes about 60.0988 pictures
-a second. The world shows the last whole picture 60 times a second. About once in 10.1 seconds two pictures finish in
-one world tick, so a scrolling background moves twice as far in one step. Both pictures ran and the sound plays through.
-The world can tell which it missed by reading `deck.machine.picture.count` before and after the tick. If the count goes
-from 610 to 612, it showed 612 and passed over 611. Only the last picture is kept.
+The machine keeps its own time. The world shows the last whole picture 60 times a second. With NTSC it sometimes
+finishes two pictures in one world tick. With PAL it shows a picture twice about once every six ticks. Read
+`deck.machine.picture.count` before and after a tick to tell how many finished. The sound plays through in either case.
 
-For even scrolling on a 60 Hz screen, give the instance of `HumbleGamingDeck` the input `even = true`. It then runs
-one picture a tick. Games run about 0.16% slower and tones are that much lower.
+| Console | Master ticks per second | Ticks per CPU cycle | Ticks per dot | Dots per line | Lines | Pictures per second |
+|---|---|---|---|---|---|---|
+| NTSC | 236,250,000 / 11 | 12 | 4 | 341 | 262 | 60.0988 with rendering on |
+| PAL | 53,203,425 / 2 | 16 | 5 | 341 | 312 | 50.0070 |
+
+PAL keeps every dot, including on odd pictures. Blanking begins on line 241. The picture unit refreshes sprite
+memory on lines 265 through 310 and prepares the next picture on line 311. It blanks the top row and two pixels on
+each side, and exchanges the red and green emphasis bits. The PAL palette uses a color reference shifted by −15°.
+
+The input `even = true` runs one picture per world tick. At 60 Hz it slows NTSC by about 0.16% and speeds PAL up
+by about 20%. For one PAL picture per tick near the console's speed, use a world rate of 50 Hz.
 
 ## In a world of your own
 
@@ -53,7 +59,8 @@ one picture a tick. Games run about 0.16% slower and tones are that much lower.
 if let why = Decks.insert(&deck, cartridge, DeckMachines.PowerOn()) { return }
 Decks.press(&deck, 0, .a | .right)                          // what the first player holds from now on
 Decks.run_tick(&deck, cartridge, rate)                      // the world's ticks per second
-let color = DeckColors.colors[deck.picture[y * Decks.wide + x] & 511]
+let code = deck.picture[y * Decks.wide + x] & 511
+let color = if deck.machine.picture.is_pal then DeckColors.pal_colors[code] else DeckColors.colors[code]
 if not Decks.hear(&deck, &samples) { return }               // the interval overflowed
 let save = Decks.kept(&deck)                                // the memory that the battery keeps
 ```
@@ -62,21 +69,21 @@ To choose the chip in your own world, pass `DeckMachines.PowerOn(mapper4 = DeckC
 or use `DeckCartridges.Mapper4.alternate`. A choice that conflicts with the board or a named chip in the file
 returns `Refusal.board`.
 
-`DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses how the picture clock lies to the processor's (0 to 3) and the
+`DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses the clock alignment (0 to 3 on NTSC, 0 to 4 on PAL) and the
 byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
-Use `DeckMachines.PowerOn(pal_apu = true)` for PAL audio or `false` for NTSC audio. Without a choice, a file
-marked for both regions or for the Dendy uses NTSC audio.
+Use `DeckMachines.PowerOn(pal = true)` for PAL or `false` for NTSC. Without a choice, a file marked for both
+regions or for the Dendy uses NTSC.
 
 Give `Decks.run_tick` the rate of the world, a divisor of 50,400. The module takes it as an input alongside the world's
-`rate` declaration. Each tick adds 236,250,000 to the remainder, divides by eleven times the rate and keeps the new
-remainder in the deck. At 60 Hz that is 3,937,500/11 clock ticks each time. At higher rates a tick may finish no picture.
+`rate` declaration. Each tick divides the master frequency by the world rate, carrying the exact remainder to the
+next tick. At 60 Hz that gives 3,937,500/11 master ticks on NTSC and 53,203,425/120 on PAL.
 `Decks.run_picture` goes to the next whole picture instead. `Decks.run` takes any number of clock ticks.
 
 With `deck.tones.is_on = true`, call `Decks.hear` once each tick. At 60 Hz its 800 samples give exactly 48,000 a second.
 Each call takes the processor cycles completed since the last one. A cycle still under way belongs to the next call,
 and a change of level that rings into the next tick carries over too. At 120 Hz give it 400 samples. Where the rate
-does not divide 48,000, choose a whole buffer size and the host resamples. Below 55 Hz, run and hear in shorter pieces
-so the 32,768 places for changes cannot fill, for example twice at 100 Hz for one tick at 50 Hz. If a change does
+does not divide 48,000, choose a whole buffer size and the host resamples. Below 54 Hz on NTSC or 50 Hz on PAL,
+run and hear in shorter pieces so the 33,253 places for changes cannot fill. If a change does
 not fit, `hear` returns false and fills the buffer with silence. The next interval starts at the last known level.
 
 A `Deck` holds no address. So `copy = deck` is a save of the whole machine at any tick, and as many decks as you like run
@@ -96,6 +103,7 @@ are when boards, regions or channels are added. The fields within a machine are 
 | [`DeckSounds`](decksounds.puck), [`DeckTones`](decktones.puck) | the five channels, and the samples that are made of them |
 | [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | the boards NROM, MMC1, UxROM, CNROM, MMC3 (including alternate MMC3 and MMC6) and AxROM, and the file, as iNES or NES 2.0 |
 | [`DeckMachines`](deckmachines.puck) | all of it together, tick by tick: who has the bus, and when who sees what |
+| [`DeckClocks`](deckclocks.puck) | crystal frequencies and processor dividers |
 | [`DeckRunners`](deckrunners.puck), [`DeckLines`](decklines.puck) | the same, fast |
 
 `DeckMachines.step` is what the machine is. One reads there what happens in which tick, and everything that is known of the
@@ -114,7 +122,8 @@ two against each other, with cartridges that they make by chance and with real o
 ## How right it is
 
 The native trials compare the processor with the single-step vectors and the nestest log. AccuracyCoin and the
-40 cartridges of blargg run at each of the four alignments of the processor and picture clocks, both ways.
+30 NTSC cartridges of blargg run at all four clock alignments. The ten PAL tests run at all five. Each runs
+both tick by tick and with acceleration.
 
 | | |
 |---|---|
@@ -122,9 +131,9 @@ The native trials compare the processor with the single-step vectors and the nes
 | [the vectors for one step of a 6502](https://github.com/SingleStepTests/65x02), `nes6502` | 2,560,000 of 2,560,000, each cycle |
 | `nestest` against its log | all 8,991 lines |
 | `cpu_interrupts_v2`, `ppu_vbl_nmi`, `apu_test`, `mmc3_test_2` and `mmc3_test/6-MMC6` of blargg | 30 of 30 |
-| `pal_apu_tests` of blargg with PAL audio | 10 of 10 |
+| `pal_apu_tests` of blargg on PAL | 10 of 10 |
 
-It is an RP2A03G with an RP2C02G. Where revisions of the chips differ, that one decides. Where a real chip does something
+NTSC uses the RP2A03G and RP2C02G, PAL the RP2A07 and RP2C07. Where a real chip does something
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
 [The collection](https://github.com/christopherpow/nes-test-roms) that includes nestest and blargg's tests has 290 cartridges.
@@ -135,7 +144,7 @@ only the results at `$6000` as verdicts. A refusal or a missing verdict fails th
 
 - 15 are refused. 13 want another board, such as MMC5 or Color Dreams, one does not begin as such a file does, and the
   header of one has 1 KiB of patterns.
-- The ten `pal_apu_tests` use the PAL audio unit. They print a result and store it at `$F8`, so they are among the
+- The ten `pal_apu_tests` run on PAL. They print a result and store it at `$F8`, so they are among the
   161 with no verdict at `$6000`. The separate `pal-apu` command checks both outputs.
 
 [Holy Mapperel](https://github.com/pinobatch/holy-mapperel) (zlib) finds out on which board it is, and tries all of its
@@ -154,7 +163,7 @@ that `ANE` and `LXA` find high. The vectors want another number there and get it
   asks a board four things: which memory lies at an address (`program_windows` and `pattern_windows`), whether it watches
   the lines of the picture (`watches`), whether a write to it can be seen (`shows`), and whether plain memory lies at an
   address (`plain_ram`). A board that says yes too often is slower and never wrong.
-- **PAL and Dendy clocks:** the numbers of lines and dots, the ticks of a processor cycle and the master clock rate.
+- **Dendy:** the processor divider and the start of blanking differ from the PAL console.
 - **Sound on the cartridge:** a board that has some calls `DeckTones.change` with what it adds to the mix.
 
 ## Origin

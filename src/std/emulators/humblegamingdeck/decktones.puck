@@ -5,12 +5,13 @@
 /// that high tones do not come back as false low ones.
 module DeckTones
 import Angles
+import DeckClocks
 import Views
 
 /// The mix with all channels at their loudest.
 export const loudest: u32 = 30000
-// More changes than a picture has cycles.
-const most_changes: u32 = 1 << 15
+// A change every cycle for a full PAL picture or a 50 Hz tick, whichever lasts longer.
+const most_changes: u32 = 1 + u32(DeckClocks.pal_clock / (DeckClocks.pal_seconds * DeckClocks.pal_cycle * 50))
 
 /// One of what was noted.
 export struct Change { at: u32 level: u32 in 0..=2 * loudest = 0 }
@@ -20,6 +21,7 @@ export struct Change { at: u32 level: u32 in 0..=2 * loudest = 0 }
 export struct Tones {
   /// Whether anything is noted at all.
   is_on: bool = false
+  is_pal: bool = false
   begun: u64 = 0                 // the cycle of the processor from which the changes count
   level: u32 in 0..=2 * loudest = 0               // the mix as it was last noted
   count: u32 in 0..=most_changes = 0
@@ -143,19 +145,20 @@ positional fn wave(part: i64 in -5000000..=5000000, turn: i64 in 1..=6400) -> i6
 /// sides, and begins to note anew. If the interval overflowed, returns false and gives silence. The next interval
 /// starts at the last known level, without a step from zero.
 export positional fn take(t: &Tones, now: u64, to: &[i16]) -> bool {
+  let span = if t.is_pal then DeckClocks.pal_cycle else ticks
   if t.overflowed {
     Views.fill(to = &to, value = 0)
-    t = Tones(is_on = t.is_on, level = t.level, before = t.level, begun = now / ticks)
+    t = Tones(is_on = t.is_on, is_pal = t.is_pal, level = t.level, before = t.level, begun = now / span)
     return false
   }
-  let cycles = max(sat(now / ticks - t.begun), 1)
+  let cycles = max(sat(now / span - t.begun), 1)
   let count = min(length(to), 1 << 31)
   // The samples in a cycle, times 2^32.
   let pace = (count << 32) / cycles
   let filters = Filters(
-    slow = part_of(90, cycles, count),
-    slower = part_of(440, cycles, count),
-    soft = part_of(14000, cycles, count),
+    slow = part_of(90, cycles, count, t.is_pal),
+    slower = part_of(440, cycles, count, t.is_pal),
+    soft = part_of(14000, cycles, count, t.is_pal),
   )
   let row = stack([i32; block + reach])
   for i in 0..reach { row[i] = t.tail[i] }
@@ -188,21 +191,30 @@ export positional fn take(t: &Tones, now: u64, to: &[i16]) -> bool {
   }
   for i in 0..reach { t.tail[i] = row[i] }
   t.count = 0
-  t.begun = now / ticks
+  t.begun = now / span
   return true
 }
 
-const ticks: u64 = 12
+const ticks: u64 = DeckClocks.cycle_ticks
 
 // How much of the way to its goal each filter goes with a sample, times 2^24.
 struct Filters { slow: i64 in 0..=1 << 24 slower: i64 in 0..=1 << 24 soft: i64 in 0..=1 << 24 }
 
 // That is 1 less the power of e that is -[hertz] in radians a sample, by the fraction of Padé for that.
-positional fn part_of(hertz: u64 in 1..=14000, cycles: u64, count: u64) -> i64 in 0..=1 << 24 {
-  let turns = u256(hertz) * cycles * 11 * u256((2 * Angles.pi) >> 40)
-  let w = u64(min((turns >> 16) / (u256(max(count, 1)) * 19687500), 4 << 24))
+positional fn part_of(hertz: u64 in 1..=14000, cycles: u64, count: u64, pal: bool) -> i64 in 0..=1 << 24 {
+  let seconds = if pal then DeckClocks.pal_seconds * DeckClocks.pal_cycle else DeckClocks.clock_seconds
+  let rate = if pal then DeckClocks.pal_clock else DeckClocks.clock / DeckClocks.cycle_ticks
+  let turns = u256(hertz) * cycles * seconds * u256((2 * Angles.pi) >> 40)
+  let w = u64(min((turns >> 16) / (u256(max(count, 1)) * rate), 4 << 24))
   let square = (w * w) >> 24
   return i64(min(((12 * w) << 24) / ((12 << 24) + 6 * w + square), 1 << 24))
+}
+
+// Equal sample rates give the same filter at exact multiples of both crystal periods.
+example {
+  for hertz in 439..=441u64 {
+    part_of(hertz, 53203425, 32 * 48000, true) == part_of(hertz, 19687500, 11 * 48000, false)
+  }
 }
 
 // Adds up the changes in [row], and has the three filters of the console: two that let no slow change pass, and one that

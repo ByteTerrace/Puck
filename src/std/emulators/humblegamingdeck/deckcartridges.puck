@@ -31,7 +31,7 @@ export enum Wiring: u8 {
   four = 4             /// Four pages, two of them on the board.
 }
 
-/// What the file says of where its game was sold. The machine keeps the time of a 2C02 whatever it says.
+/// The region in the file. PAL selects the 2A07 and 2C07. The other values default to the NTSC console.
 export enum Region: u8 { ntsc = 0 pal = 1 both = 2 dendy = 3 }
 
 /// Why a file is no cartridge of this machine.

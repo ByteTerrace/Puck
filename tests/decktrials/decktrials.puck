@@ -31,13 +31,13 @@ unsafe fn command(start: ptr) -> u32 {
   if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
   let first = words.get(0) else {
     Console.write_error("decktrials steps <file>...\ndecktrials log <nestest.nes> <nestest.log>\n")
-    Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal-apu] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
+    Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
     Console.write_error("decktrials pal-apu <phase> <ten cartridges>\nThe same as verdicts-plain, pal-apu-plain and coin-plain, tick by tick\n")
-    Console.write_error("decktrials lockstep <seed> <pictures> <cartridge>...\n")
+    Console.write_error("decktrials lockstep <seed> <pictures> [--pal] <cartridge>...\n")
     Console.write_error("decktrials speed <pictures> <cartridge>...\n")
     Console.write_error("decktrials speed-heard <pictures> <cartridge>...\n")
     Console.write_error("decktrials hear <ticks> <cartridge>\n")
-    Console.write_error("decktrials wild <first seed> <count> <pictures>\n")
+    Console.write_error("decktrials wild <first seed> <count> <pictures> [--pal]\n")
     return p.end(2)
   }
   var is_right = false
@@ -144,10 +144,11 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
   if stand.begin(image, 0) != none { return false }
   let deck = &stand.deck
   // The machine of the log starts a picture as its power comes on.
-  deck.picture.line = DeckPictures.ready_line
+  deck.picture.line = deck.picture.last_line()
   deck.picture.dot = DeckPictures.dots - 1
   deck.picture.is_odd = true
-  stand.step(84)
+  let cycle = u32(deck.cycle_length())
+  stand.step(7 * cycle)
   deck.processor.pc = 0xC000
   let lines = stack(Texts.Cursor(rest = text))
   var count: u32 = 0
@@ -161,7 +162,7 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
         and cpu.y == number_behind(line, "Y:", true)
         and cpu.flags == number_behind(line, " P:", true)
         and cpu.s == number_behind(line, "SP:", true)
-        and deck.now / 12 == number_behind(line, "CYC:", false)
+        and deck.now / cycle == number_behind(line, "CYC:", false)
         and same_position(deck.picture, line)
     if not is_same {
       Console.write(line)
@@ -174,13 +175,13 @@ positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
       Console.write(",")
       Console.write_number(next_dot(deck.picture))
       Console.write(" CYC:")
-      Console.write_number(deck.now / 12)
+      Console.write_number(deck.now / cycle)
       Console.write("\n")
       return false
     }
     count += 1
-    stand.step(12)
-    while not cpu.is_at_opcode() bound 20 { stand.step(12) }
+    stand.step(cycle)
+    while not cpu.is_at_opcode() bound 20 { stand.step(cycle) }
   }
   Console.write_number(count)
   Console.write(" lines are the same\n")
@@ -192,7 +193,7 @@ positional fn next_dot(p: DeckPictures.Picture) -> u32 {
   return if p.skips then 0 else (p.dot + 1) % DeckPictures.dots
 }
 positional fn next_line(p: DeckPictures.Picture) -> u32 {
-  return if next_dot(p) == 0 then (p.line + 1) % DeckPictures.lines else p.line
+  return if next_dot(p) == 0 then (p.line + 1) % (p.last_line() + 1) else p.line
 }
 positional fn same_position(p: DeckPictures.Picture, line: [u8]) -> bool {
   let from = Texts.find(text = line, part = "PPU:") else { return false }
@@ -218,15 +219,15 @@ example {
 // Runs cartridges that write what they found to $6000, or else on the screen.
 positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
   let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
-  if phase > 3 { Console.write_error("phase must be 0 to 3\n") return false }
+  if phase > 4 { Console.write_error("phase must be 0 to 4\n") return false }
   var are_right = true
   let stand = stack(Stands.Stand)
   stand.is_plain = is_plain
   let option = words[1].text else ""
   if option == "--mmc6" { stand.mapper4 = DeckCartridges.Mapper4.mmc6 }
   if option == "--mmc3-alt" { stand.mapper4 = DeckCartridges.Mapper4.alternate }
-  if option == "--pal-apu" { stand.pal_apu = true }
-  let first: u32 = if stand.mapper4 == none and stand.pal_apu == none then 1 else 2
+  if option == "--pal" { stand.pal = true }
+  let first: u32 = if stand.mapper4 == none and stand.pal == none then 1 else 2
   let files = words[first..] else []
   if length(files) == 0 { Console.write_error("expected a cartridge\n") return false }
   let output = stack([u8; report_bytes])
@@ -239,6 +240,11 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
       are_right = false
       continue
     }
+    if phase >= stand.deck.picture.dot_ticks() {
+      Console.write("invalid phase for this region\n")
+      are_right = false
+      continue
+    }
     if stand.cartridge.chip == .mmc6 {
       Views.fill(to = &output, value = 0xFF)
       stand.chips.unclaimed = &output
@@ -246,7 +252,7 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
     var status: u8? = none
     var resets_at: u32 = 0
     for picture in 0..4000u32 {
-      stand.go(Stands.picture_ticks)
+      stand.go(stand.frame_ticks())
       let has_signature = reported(&stand, 0x6001) == 0xDE
           and reported(&stand, 0x6002) == 0xB0
           and reported(&stand, 0x6003) == 0x61
@@ -260,9 +266,10 @@ positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_pl
         if resets_at == 0 { resets_at = picture + 10 }
         if resets_at == picture {
           // The button comes between two cycles, and the program has to come as far as to take its word back.
-          stand.go((DeckMachines.cycle_ticks - stand.deck.now % DeckMachines.cycle_ticks) & 15)
+          let cycle = stand.deck.cycle_length()
+          stand.go(u32(cycle - stand.deck.now % cycle))
           stand.deck.reset()
-          stand.go(Stands.picture_ticks * 4)
+          stand.go(stand.frame_ticks() * 4)
           resets_at = 0
         }
       }
@@ -365,19 +372,19 @@ example {
 
 positional fn pal_apu(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
   let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
-  if phase > 3 { Console.write_error("phase must be 0 to 3\n") return false }
+  if phase > 4 { Console.write_error("phase must be 0 to 4\n") return false }
   let files = words[1..] else []
   if length(files) != pal_cases { Console.write_error("expected all ten PAL APU tests\n") return false }
   let stand = stack(Stands.Stand)
   stand.is_plain = is_plain
-  stand.pal_apu = true
+  stand.pal = true
   let seen = stack([bool; pal_cases])
   for file in files {
     let image = read(&p, file.text) else { return false }
     Console.write(Texts.last_part(file.text, '/'))
     if stand.begin(image, u32(phase)) != none { Console.write(": refused\n") continue }
     for _ in 0..1800 {
-      stand.go(Stands.picture_ticks)
+      stand.go(stand.frame_ticks())
       let line = Texts.trimmed(stand.deck.picture.memory[result_row..result_row + 32])
       if line == "PASSED" or Texts.starts_with(text = line, front = "FAILED: #") { break }
     }
@@ -407,14 +414,14 @@ positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain:
   let stand = stack(Stands.Stand)
   stand.is_plain = is_plain
   if stand.begin(image, u32(phase & 3)) != none { return false }
-  for _ in 0..120 { stand.go(Stands.picture_ticks) }
+  for _ in 0..120 { stand.go(stand.frame_ticks()) }
   DeckMachines.press(&stand.deck, 0, .start)
-  for _ in 0..4 { stand.go(Stands.picture_ticks) }
+  for _ in 0..4 { stand.go(stand.frame_ticks()) }
   DeckMachines.press(&stand.deck, 0, .none)
   // At its end the cartridge puts a jump to its menu at $0700.
   var pictures: u32 = 0
   while not coin_finished(&stand) and pictures < 4500 bound 4500 {
-    stand.go(Stands.picture_ticks)
+    stand.go(stand.frame_ticks())
     pictures += 1
   }
   var passed: u32 = 0
@@ -477,7 +484,7 @@ positional fn agree(
 ) -> bool {
   var seed = first_seed
   let starts = seed == 0
-  let phase = u32(WildCartridges.after(seed) & 3)
+  let phase = u32(WildCartridges.after(seed) % (if plain.pal == true then 5 else 4))
   if not begin_pair(&plain, &fast, image, phase) {
     Console.write("refused\n")
     return false
@@ -486,7 +493,7 @@ positional fn agree(
     plain.stir(seed)
     fast.stir(seed)
   }
-  let end = pictures * Stands.picture_ticks else { return false }
+  let end = pictures * plain.frame_ticks() else { return false }
   let kept = stack(Stands.Moment)
   while plain.deck.now < end bound 10000000 {
     seed = WildCartridges.after(seed)
@@ -495,9 +502,9 @@ positional fn agree(
           0 { 40 }
           1 { 1400 }
           2, 3 { 40000 }
-          else { if jolts then 100000 else 2 * Stands.picture_ticks }
+          else { if jolts then 100000 else 2 * plain.frame_ticks() }
         }))
-    let picture = plain.deck.now / Stands.picture_ticks
+    let picture = plain.deck.now / plain.frame_ticks()
     if starts or (seed >> 40) & 7 == 0 {
       let chosen = DeckMachines.Buttons(u8((seed >> 48) & 0xFF))
       let buttons = if not starts then chosen else if picture >= 120 and picture < 126 then .start else .none
@@ -537,7 +544,7 @@ positional fn agree(
     Console.write_number(kept.deck.now)
     Console.write(", so many further and what stands there: ")
     for _ in 0..bad {
-      if plain.deck.now % DeckMachines.cycle_ticks == 0
+      if plain.deck.now % plain.deck.cycle_length() == 0
           and plain.deck.processor.step == 0
           and plain.deck.now + 1700 > kept.deck.now + bad {
         Console.write("\n  ")
@@ -626,7 +633,7 @@ positional fn agree(
   return true
 }
 
-positional fn begin_pair(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], phase: u32 in 0..4) -> bool {
+positional fn begin_pair(plain: &Stands.Stand, fast: &Stands.Stand, image: [u8], phase: u32 in 0..5) -> bool {
   return plain.begin(image, phase) == none and fast.begin(image, phase) == none
 }
 
@@ -657,7 +664,10 @@ positional fn lockstep(p: &Program.Program, words: [Environment.Argument]) -> bo
   let plain = stack(Stands.Stand)
   let fast = stack(Stands.Stand)
   var are_right = true
-  let files = words[2..] else []
+  let pal = (words[2].text else "") == "--pal"
+  if pal { plain.pal = true fast.pal = true }
+  let start: u32 = if pal then 3 else 2
+  let files = words[start..] else []
   if comparison_count(length(files), pictures) == none {
     Console.write_error("expected 1 to 1000000 cartridges and 1 to 100000 pictures\n")
     return false
@@ -682,6 +692,7 @@ positional fn wild(words: [Environment.Argument]) -> bool {
   }
   let plain = stack(Stands.Stand)
   let fast = stack(Stands.Stand)
+  if (words[3].text else "") == "--pal" { plain.pal = true fast.pal = true }
   let image = stack([u8; WildCartridges.most])
   var right: u64 = 0
   for i in 0..count {
@@ -715,7 +726,7 @@ positional fn speed(p: &Program.Program, words: [Environment.Argument], is_heard
     for i in 0..2 * pictures {
       if i == pictures { began = Time.timer() }
       stand.deck.press(0, if i % 120 < 8 then .start else if i % 120 < 60 then .right | .a else .left | .b)
-      stand.run(Stands.picture_ticks)
+      stand.run(stand.frame_ticks())
       if is_heard and not stand.tones.take(stand.deck.now, &samples) {
         Console.write_error("sound buffer overflow\n")
         return false
@@ -744,7 +755,7 @@ positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
   if stand.begin(image, 0) != none { return false }
   stand.tones.is_on = true
   let samples = stack([i16; heard])
-  let clock = stack(Decks.Clock)
+  let clock = stack(Decks.Clock(is_pal = stand.deck.picture.is_pal))
   for i in 0..min(ticks, 100000) {
     stand.deck.press(0, if i % 120 < 8 then .start else .none)
     stand.run(Decks.ticks_for(&clock, rate))

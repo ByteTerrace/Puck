@@ -25,6 +25,7 @@ const window_most: u32 = DeckCartridges.file_most + DeckCartridges.chip_most
 
 /// What a board has in its registers, and what follows from them.
 export struct Board {
+  is_pal: bool = false
   kind: DeckCartridges.Board = .plain
   chip: DeckCartridges.Mapper4 = .standard
   conflicts: bool = false
@@ -406,23 +407,34 @@ export positional fn see(of: &Board, address: u16, now: u64) {
   match of.kind {
     plain, uxrom, cnrom, axrom { }
     mmc1 { if of.programs > 1 << 18 { map_serial_programs(&of) } }
-    mmc3 { if line and falls_between(since, now) >= falls_least { count_line(&of) } }
+    mmc3 { if line and falls_between(since, now, of.is_pal) >= falls_least { count_line(&of) } }
   }
 }
 
 // How often M2 has fallen between two ticks, counting only falls whose rise was in there too.
-positional fn falls_between(from: u64, to: u64) -> u64 {
+positional fn falls_between(from: u64, to: u64, pal: bool) -> u64 {
   if from > 1 << 62 or to > 1 << 62 { return falls_least }
   // The first cycle whose rise is not before [from], and the cycle that [to] lies in.
-  let first = (2 * from + cycle_half_ticks - 1 - rise) / cycle_half_ticks
+  // On the 2A07 M2 stays high for 19 half ticks out of 32.
+  let span = if pal then 32u64 else cycle_half_ticks
+  let rises = if pal then 13u64 else rise
+  let first = (2 * from + span - 1 - rises) / span
   let last = max(2 * to, 1) - 1
-  return sat(last / cycle_half_ticks - first)
+  return sat(last / span - first)
 }
 
 example {
   // Ticks 0 to 12 are a cycle that rises at 4.5 and falls at 12. The fall on the last tick itself is not over.
-  falls_between(0, 12) == 0 and falls_between(0, 13) == 1 and falls_between(4, 13) == 1 and falls_between(5, 13) == 0
-  falls_between(5, 25) == 1 and falls_between(0, 37) == 3
+  falls_between(0, 12, false) == 0
+      and falls_between(0, 13, false) == 1
+      and falls_between(4, 13, false) == 1
+      and falls_between(5, 13, false) == 0
+  falls_between(5, 25, false) == 1 and falls_between(0, 37, false) == 3
+}
+
+example {
+  falls_between(0, 48, true) == 2 and falls_between(0, 49, true) == 3
+  falls_between(6, 17, true) == 1 and falls_between(7, 17, true) == 0
 }
 
 positional fn count_line(of: &Board) {
