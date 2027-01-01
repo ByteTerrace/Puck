@@ -626,7 +626,6 @@ fn window_area() -> ptr { return stage() + size(Stages.Stage) }
 // What belongs to a generation.
 positional fn kit(g: &Generation) -> ptr { return ptr(g.kit.at) }
 positional fn kit_of(w: &World) -> ptr { return kit(&w.generations[w.current]) }
-positional fn ports_of(w: &World) -> &[Plans.Port] { return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.ports }
 positional fn asks_of(w: &World) -> &[Plans.Ask] { return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.asks }
 positional fn answers_of(w: &World) -> &[Plans.Answer] {
   return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answers
