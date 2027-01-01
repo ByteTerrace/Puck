@@ -1588,7 +1588,7 @@ positional fn files_below(
         .more,
         "\u{22EF}",
         .options(index),
-        Parts.Press(label = label.shortened(), tip = "File actions. Shift + right-click for the browser menu"),
+        Parts.Press(label = label.shortened(), tip = label.shortened()),
       )
     })
   }

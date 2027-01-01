@@ -23,12 +23,35 @@ export function make(parent, tag, text = '') {
   return part;
 }
 
+// Keep the search field's editing keys and skip actions in hidden groups.
+export function menuKeys(menu, event) {
+  if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+  const key = event.key;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
+  if (event.target.type === 'search' && (key === 'Home' || key === 'End')) return;
+  const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled')].filter(row => !row.closest('[hidden]'));
+  if (!rows.length) return;
+  const n = rows.indexOf(document.activeElement);
+  const index = { ArrowDown: n + 1, ArrowUp: n < 0 ? -1 : n - 1, Home: 0, End: rows.length - 1 }[key];
+  event.preventDefault();
+  rows[(index + rows.length) % rows.length].focus();
+}
+
 export function popover(host, label, title) {
   const trigger = make(host, 'button');
   make(trigger, 'span', label);
   trigger.setAttribute('aria-label', label);
   const menu = make(host, 'div');
   menu.popover = 'auto';
+  trigger.addEventListener('keydown', event => {
+    if (menu.matches(':popover-open')) menuKeys(menu, event);
+  });
+  menu.addEventListener('keydown', event => menuKeys(menu, event));
+  menu.addEventListener('toggle', event => {
+    if (event.newState === 'open' && trigger.matches(':focus-visible')) {
+      menu.querySelector('button:enabled:not([hidden]), [role=switch]')?.focus();
+    }
+  });
   trigger.popoverTargetElement = menu;
   trigger.title = title;
   const position = () => {
@@ -78,7 +101,7 @@ export function settings(at) {
   make(menu, 'h3', 'Preview');
   const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
   make(menu, 'h3', 'Files');
-  const native = option('native', 'Use browser context menu', 'Keep right-click for Inspect. The ⋯ button still opens file actions.');
+  const native = option('native', 'Use browser context menu', 'Shift + right-click always opens the browser menu. Use ⋯ for file actions.');
   const foot = make(menu, 'div');
   const status = make(foot, 'small', 'Saved in this browser');
   status.setAttribute('role', 'status');
@@ -131,7 +154,8 @@ export function desk() {
     try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* Keep this tab's layout. */ }
     if (menu.matches(':popover-open')) menu.hidePopover();
   };
-  make(menu, 'strong', 'Workspace layout');
+  menu.setAttribute('aria-label', 'Workspace layout');
+  menu.setAttribute('role', 'group');
   const choices = make(menu, 'div');
   const buttons = presets.map(([label, side, order, primary, secondary]) => {
     const button = make(choices, 'button'), icon = make(button, 'span');
@@ -145,7 +169,7 @@ export function desk() {
     button.onclick = () => choose([side, order, primary, secondary]);
     return button;
   });
-  make(menu, 'p', 'Drag a pane header to dock it. Drop in the center to swap. Double-click a divider to balance it.');
+  make(menu, 'hr');
   make(menu, 'button', 'Reset layout').onclick = () => choose(presets[2].slice(1));
 
   const bars = [0,1].map(index => {
@@ -229,12 +253,12 @@ export function desk() {
     grips[from] = trigger;
     trigger.className = 'dock-grip';
     options.className = 'dock-options';
-    make(options, 'strong', 'Move ' + name);
-    make(options, 'p', 'Drag the header or choose a position.');
+    options.setAttribute('role', 'group');
+    options.setAttribute('aria-label', 'Move ' + name);
     for (const [id, target] of Object.entries(names)) {
       if (id === from) continue;
       const group = make(options, 'fieldset');
-      make(group, 'legend', target);
+      make(group, 'legend', 'Relative to ' + target);
       for (const [edge, label] of directions) {
         const button = make(group, 'button', label);
         button.setAttribute('aria-label', edge ? label + (vertical(edge) ? ' of ' : ' ') + target : 'Swap with ' + target);
