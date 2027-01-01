@@ -29,7 +29,11 @@ export enum Is: u8 { live = 0 over = 1 }
 
 /// The place [place] can show the version [version], which is [is] then. With a [choice] it says so only of the ways on
 /// which that choice came out as [value] says ([join_as]); without one, of all ways.
-export struct Fact { place: u32 version: u32 is: Is choice: u32? = none value: bool = false }
+export struct Fact {
+  place: u32 version: u32 is: Is choice: u32? = none value: bool = false
+  /// This place still shows the whole allocation on the ways where it shows this version.
+  whole: bool = false
+}
 
 /// A choice between two ways and how it came out: what an operation is done under ([assume]).
 export struct Chosen { choice: u32 value: bool }
@@ -43,10 +47,9 @@ export enum Stands: u8 {
 /// The holder [holder] can be open by the opening [opening], or dead with it. A holder without a standing is closed.
 export struct Standing { holder: u32 stands: Stands opening: u32 }
 
-/// A memory. A block has the opening that gave it, and one that was resized has the version that it was before.
+/// A memory. The opening identifies its provider. Resizing can have several predecessors at a join.
 export struct Version {
   opening: u32? = none
-  from: u32? = none
   /// Whether it stands for the blocks that a step took in all turns before the one at hand. One of them that ends
   /// leaves the others, so no place that shows it is known to show the one that ended.
   many: bool = false
@@ -70,6 +73,8 @@ const first_inside: u32 = 1 << 20
 /// The versions of a step that takes a block in a loop, by the opening [opening]: [now] for the turn at hand, and
 /// [earlier] for all turns before it.
 export struct Step { step: u32 opening: u32 now: u32 earlier: u32 }
+export struct MarkSite { site: u32 opening: u32 mark: u32 }
+export struct ResizeEdge { before: u32 after: u32 }
 
 /// One time that a holder was opened: over the version [over], if it lies over memory of somebody else; taking from the
 /// holder that the opening [backing] opened, if it goes on in another one; and with the address of the version [on], if
@@ -83,6 +88,9 @@ export struct World {
   openings: Lists.List(Opening)
   marks: Lists.List(u32)
   steps: Lists.List(Step)
+  sites: Lists.List(MarkSite)
+  resized: Lists.List(ResizeEdge)
+  history: Lists.List(u32)
   contents: Lists.List(Content)
 }
 
@@ -141,6 +149,9 @@ export positional fn open(w: &World, from: &Memory.Source) {
   w.openings = stack(Lists.List(Opening))
   w.marks = stack(Lists.List(u32))
   w.steps = stack(Lists.List(Step))
+  w.sites = stack(Lists.List(MarkSite))
+  w.resized = stack(Lists.List(ResizeEdge))
+  w.history = stack(Lists.List(u32))
   w.contents = stack(Lists.List(Content))
 }
 
@@ -253,16 +264,30 @@ positional fn shares(w: &World, one: u32, other: u32) -> bool {
   return one == other or came_from(&w, one, other) or came_from(&w, other, one)
 }
 
-// Whether [late] was resized from [early], through any number of blocks between.
-positional fn came_from(w: &World, late: u32, early: u32) -> bool {
-  var at = late
-  for _ in 0..w.versions.count {
-    let block = w.versions.get(at) else { break }
-    let before = block.from else { break }
-    if before == early { return true }
-    at = before
+positional fn link(w: &World, before: u32, after: u32) {
+  if before == after { return }
+  let edge = ResizeEdge(before = before, after = after)
+  if not any(for x in w.resized.used() where x == edge) { w.room.push(&w.resized, edge) }
+}
+
+// The same two sites can resize one another. Visit each version only once.
+// The scratch list is valid until the next query on this world.
+positional fn history(w: &World, block: u32) {
+  w.history.clear()
+  w.room.push(&w.history, block)
+  var k: u32 = 0
+  while k < w.history.count bound greatest(u32) {
+    let v = w.history.get(k) else { w.room.mark_short() return }
+    wrap(k += 1)
+    for edge in w.resized.used() {
+      if edge.after == v and not is_in(&w.history, edge.before) { w.room.push(&w.history, edge.before) }
+    }
   }
-  return false
+}
+
+positional fn came_from(w: &World, late: u32, early: u32) -> bool {
+  history(&w, late)
+  return is_in(&w.history, early)
 }
 
 /// Writes what [from] shows into the slot [slot] of the memory that [through] shows. Returns what [use] of [through]
@@ -387,7 +412,7 @@ export positional fn frame(w: &World, s: &State) -> u32 {
 /// Has [place] show the version [version] and nothing else: a write that surely goes there.
 export positional fn hold(s: &State, place: u32, version: u32) {
   clear(&s, place)
-  s.room.push(&s.facts, Fact(place = place, version = version, is = .live))
+  s.room.push(&s.facts, Fact(place = place, version = version, is = .live, whole = is_in(&s.whole, version)))
 }
 
 /// Has [place] show nothing.
@@ -408,7 +433,9 @@ export positional fn put_too(s: &State, to: u32, from: u32) {
   for k in 0..count {
     let f = s.facts.get(k) else { break }
     if f.place == from {
-      learn(&s, Fact(place = to, version = f.version, is = f.is, choice = f.choice, value = f.value))
+      var copy = f
+      copy.place = to
+      learn(&s, copy)
     }
   }
 }
@@ -576,6 +603,10 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     fails(&s, .unusable, holder)
     return none
   }
+  return fresh(&w, &s, by, step).now
+}
+
+positional fn fresh(w: &World, s: &State, by: u32, step: u32) -> Step {
   var found: Step? = none
   for one in w.steps.used() { if one.step == step and one.opening == by { found = one } }
   let known = found else {
@@ -584,7 +615,7 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     w.room.push(&w.steps, Step(step = step, opening = by, now = now, earlier = earlier))
     s.room.push(&s.given, now)
     s.room.push(&s.whole, now)
-    return now
+    return Step(step = step, opening = by, now = now, earlier = earlier)
   }
   // What is known of all of the earlier ones is what was known of them and holds of this one too.
   let had = lives(&s, known.earlier)
@@ -594,10 +625,21 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     if f.version != known.now { continue }
     let _ = s.facts.set(
       index = k,
-      item = Fact(place = f.place, version = known.earlier, is = f.is, choice = f.choice, value = f.value),
+      item = Fact(
+        place = f.place,
+        version = known.earlier,
+        is = f.is,
+        choice = f.choice,
+        value = f.value,
+        whole = f.whole,
+      ),
     )
   }
   dedupe(&s)
+  for edge in w.resized.used() {
+    if edge.after == known.now { link(&w, edge.before, known.earlier) }
+    if edge.before == known.now { link(&w, known.earlier, edge.after) }
+  }
   hand_on(&w, &s, known.now, known.earlier)
   for k in 0..w.contents.count {
     let one = w.contents.get(k) else { break }
@@ -619,17 +661,35 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
   if stays_whole { add(&s, &s.whole, known.earlier) } else { drop(&s.whole, known.earlier) }
   add(&s, &s.given, known.now)
   add(&s, &s.whole, known.now)
-  return known.now
+  return known
 }
 
 /// Returns a mark of [holder]: all that it gave so far lies before it. Returns `none` with a fault [Why.unusable] if
 /// the holder may be closed or dead.
 export positional fn mark(w: &World, s: &State, holder: u32) -> u32? {
+  return mark_at(&w, &s, holder, none)
+}
+
+/// A repeat of the same mark replaces its guarantees on this path only.
+export positional fn mark_at(w: &World, s: &State, holder: u32, site: u32?) -> u32? {
   let by = opening_of(&s, holder) else {
     fails(&s, .unusable, holder)
     return none
   }
-  let made = w.room.put(&w.marks, by)
+  var found: u32? = none
+  if let at = site {
+    for one in w.sites.used() {
+      if one.site == at and one.opening == by { found = one.mark break }
+    }
+  }
+  let made = found else w.room.put(&w.marks, by)
+  if found != none {
+    drop(&s.alive, made)
+    let _ = s.befores.remove_where(predicate = (it) { it.mark == made })
+    let _ = s.earliers.remove_where(predicate = (it) { it.mark == made or it.earlier == made })
+  } else if let at = site {
+    w.room.push(&w.sites, MarkSite(site = at, opening = by, mark = made))
+  }
   for v in s.given.used() { if has_block(&w, v, by) { s.room.push(&s.befores, Before(mark = made, version = v)) } }
   for other in s.alive.used() {
     if w.marks.get(other) == by { s.room.push(&s.earliers, Earlier(mark = made, earlier = other)) }
@@ -659,7 +719,14 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
       let _ = s.facts.set(index = k, item = gone)
     } else if f.choice == none {
       // It is gone on the ways of this outcome, and as it was on those of the other.
-      let stays = Fact(place = f.place, version = version, is = .live, choice = now.choice, value = not now.value)
+      let stays = Fact(
+        place = f.place,
+        version = version,
+        is = .live,
+        choice = now.choice,
+        value = not now.value,
+        whole = f.whole,
+      )
       let _ = s.facts.set(index = k, item = stays)
       learn(&s, Fact(place = f.place, version = version, is = .over, choice = now.choice, value = now.value))
     } else {
@@ -808,17 +875,34 @@ export positional fn write_under(w: &World, s: &State, place: u32) -> bool {
 /// readable where the holder keeps old places, and may be over where it gives them away. With [Resized.unknown] it may
 /// be over in either. The old version is whole no more in any case.
 export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: Resized, before: Meanings.Old) -> u32? {
+  return resize_at(&w, &s, holder, place, how, before, none)
+}
+
+/// As [resize], with a stable site when the same operation can be visited again.
+export positional fn resize_at(
+  w: &World,
+  s: &State,
+  holder: u32,
+  place: u32,
+  how: Resized,
+  before: Meanings.Old,
+  site: u32?,
+) -> u32? {
   let by = opening_of(&s, holder) else {
     fails(&s, .unusable, holder)
     return none
   }
   if not use(&s, place) { return none }
   let blocks = stack(Lists.List(u32))
-  for f in s.facts.used() { if f.place == place { s.room.push(&blocks, f.version) } }
-  let is_whole = all(for v in blocks.used() {
-    is_in(&s.whole, v) and (w.versions.get(v) else Version()).opening == by
-  })
-  if blocks.count == 0 or not is_whole {
+  for f in s.facts.used() {
+    if f.place != place or is_aside(&s, f) { continue }
+    if not f.whole or (w.versions.get(f.version) else Version()).opening != by {
+      fails(&s, .not_whole, place)
+      return none
+    }
+    add(&s, &blocks, f.version)
+  }
+  if blocks.count == 0 {
     fails(&s, .not_whole, place)
     return none
   }
@@ -826,16 +910,22 @@ export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: 
   // The place shows one of them on each way. Which one another place shows is then not known to be the one that ends.
   let is_one = blocks.count == 1
   for block in blocks.used() {
-    // Of several, each is the one that is resized on some way and untouched on the others, where it stays whole.
-    // No place shows it without a doubt from here on, so nothing is resized through it again.
-    if is_one { drop(&s.whole, block) }
-    // A block that came from one of several has no single version before it, so those may be gone from here on.
-    if not (ends or how == .unknown or before == .given or not is_one) { continue }
-    var at: u32? = block
-    for _ in 0..w.versions.count {
-      let v = at else { break }
-      end(&w, &s, v, ends and is_one)
-      at = (w.versions.get(v) else Version()).from
+    // A copy kept across a growth no longer owns the entire block. At
+    // a loop join the unresized alternative of the original place still does.
+    drop(&s.whole, block)
+    for k in 0..s.facts.count {
+      var f = s.facts.get(k) else { s.room.mark_short() return none }
+      if f.version == block and not is_aside(&s, f) {
+        f.whole = false
+        let _ = s.facts.set(index = k, item = f)
+      }
+    }
+    if not (ends or how == .unknown or before == .given) { continue }
+    history(&w, block)
+    var certain = ends and is_one
+    for v in w.history.used() {
+      end(&w, &s, v, certain)
+      if count(for edge in w.resized.used() where edge.after == v) > 1 { certain = false }
     }
   }
   if ends {
@@ -848,12 +938,19 @@ export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: 
     dedupe(&s)
   }
   if how == .freed { return none }
-  let from: u32? = if ends or not is_one then none else blocks.get(0)
-  let made = w.room.put(&w.versions, Version(opening = by, from = from))
-  s.room.push(&s.given, made)
-  s.room.push(&s.whole, made)
+  let stable: Step? = if let at = site then fresh(&w, &s, by, at) else none
+  let made = if let step = stable then step.now else w.room.put(&w.versions, Version(opening = by))
+  if stable == none {
+    s.room.push(&s.given, made)
+    s.room.push(&s.whole, made)
+  }
   // What fits into the new block is in it, moved or not.
-  for block in blocks.used() { hand_on(&w, &s, block, made) }
+  for block in blocks.used() {
+    var prior = block
+    if let step = stable { if block == step.now { prior = step.earlier } }
+    if not ends { link(&w, prior, made) }
+    hand_on(&w, &s, prior, made)
+  }
   return made
 }
 
@@ -938,7 +1035,7 @@ export positional fn join_as(s: &State, other: &State, choice: u32) {
     if f.choice != none or any(for x in other.facts.used() where x == f) { continue }
     let _ = s.facts.set(
       index = k,
-      item = Fact(place = f.place, version = f.version, is = f.is, choice = choice, value = false),
+      item = Fact(place = f.place, version = f.version, is = f.is, choice = choice, value = false, whole = f.whole),
     )
   }
   for f in other.facts.used() {
@@ -947,7 +1044,10 @@ export positional fn join_as(s: &State, other: &State, choice: u32) {
       s.room.push(&s.facts, f)
       continue
     }
-    s.room.push(&s.facts, Fact(place = f.place, version = f.version, is = f.is, choice = choice, value = true))
+    s.room.push(
+      &s.facts,
+      Fact(place = f.place, version = f.version, is = f.is, choice = choice, value = true, whole = f.whole),
+    )
   }
   let all = stack(State)
   begin(&all, &s.room.from)
@@ -1033,6 +1133,29 @@ positional fn regrown(
   let made = resize(&w, &s, holder, place, how, before) else { return false }
   hold(&s, to, made)
   return true
+}
+
+// Reusing a site replaces the old mark only for its opening.
+example {
+  let room = stack(Arenas.Arena)
+  room.over(stack([u8; 32768]))
+  let w = stack(World)
+  open(&w, &room.source)
+  let s = stack(State)
+  begin(&s, &room.source)
+  mark_at(&w, &s, arena, 0) == none and s.has(.unusable)
+  opened(&w, &s, arena, none, none) != none
+  opened(&w, &s, other_arena, none, none) != none
+  let first = mark_at(&w, &s, arena, 0) else { return false }
+  let second = mark_at(&w, &s, arena, 1) else { return false }
+  let other = mark_at(&w, &s, other_arena, 0) else { return false }
+  first != second and first != other and second != other
+  took(&w, &s, arena, a)
+  mark_at(&w, &s, arena, 0) == first and w.marks.count == 3
+  took(&w, &s, arena, b)
+  reset(&w, &s, arena, first)
+  use(&s, a) and not use(&s, b)
+  is_in(&s.alive, second) and is_in(&s.alive, other)
 }
 
 // Marks inside marks. A reset to the inner one ends what came behind it, one to the outer one what came behind that,

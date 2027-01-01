@@ -241,7 +241,7 @@ positional fn effect(
       let holder = given.holders[one.holder] else { return false }
       let slot = one.mark else { return false }
       if slot >= length(marks) { return false }
-      marks[slot] = MemoryStates.mark(&w, &s, holder)
+      marks[slot] = MemoryStates.mark_at(&w, &s, holder, site)
     }
     resets {
       let holder = given.holders[one.holder] else { return false }
@@ -262,7 +262,7 @@ positional fn effect(
       let holder = given.holders[one.holder] else { return false }
       let place = given.places[one.place] else { return false }
       let other = given.places[one.from] else { return false }
-      if let block = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
+      if let block = MemoryStates.resize_at(&w, &s, holder, other, .longer, one.before, site) {
         MemoryStates.hold(&s, place, block)
       }
     }
@@ -373,7 +373,13 @@ positional fn walk(
       reach(&q, Key(entry = key.entry, at = 0, test = test, answer = one.answer), &here, [])
       continue
     }
+    let edges = w.resized.count
     if not effect(&w, &here, &given, one, site, marks) { break }
+    // A later path can supply another predecessor for an existing version.
+    // Revisit releases even when the name of their input did not change.
+    if w.resized.count != edges {
+      for i in 0..q.points.count { queue(&q, i) }
+    }
     match one.does {
       writes_under, secret { test = none }
       changes, takes, copies, grows, borrows {
@@ -920,4 +926,61 @@ example {
   MemoryStates.begin(&t.s, &dry.source)
   not apply(&t.w, &t.s, [], &call)
   t.s.has(.unfinished)
+}
+
+// A mark and a resize inside a loop use a bounded set of names. A second
+// iteration must still expire the copy made before growing the block.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  let call = stack(Handed(places = stack([view, kept]), holders = stack([desk])))
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .passes, or_else = 6),
+    Step(does = .marks, mark = 0),
+    Step(does = .copies, place = 1),
+    Step(does = .grows, before = .given),
+    Step(does = .passes, jumps = 1),
+    Step(does = .uses)
+  ]
+  apply(&t.w, &t.s, run, &call)
+  not t.s.has(.unfinished)
+  not t.s.has(.over)
+  not t.s.has(.not_whole)
+  not t.s.has(.unusable)
+  t.s.faults.count == 0
+  t.w.marks.count == 1 and t.w.steps.count == 2
+  not MemoryStates.use(&t.s, kept) and t.s.has(.over)
+}
+
+// Either old block may be the one that grew in place. Both old views
+// are readable until the new block is freed.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 131072]))
+  let call = stack(Handed(places = stack([view, kept, scratch]), holders = stack([desk])))
+  let graph: [Step] = [
+    Step(does = .takes),
+    Step(does = .takes, place = 1),
+    Step(does = .copies, place = 2, jumps = 4, or_else = 3),
+    Step(does = .copies, place = 2, from = 1),
+    Step(does = .grows, place = 2, from = 2),
+    Step(does = .uses),
+    Step(does = .uses, place = 1),
+    Step(does = .frees, place = 2)
+  ]
+  apply(&t.w, &t.s, graph, &call)
+  t.s.faults.count == 0 and not t.s.has(.unfinished)
+  not MemoryStates.use(&t.s, view) and not MemoryStates.use(&t.s, kept)
+}
+
+// A chain of diamonds shares each suffix. Each arm adds a real alternative.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 1000000]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let steps = stack([Step; 60])
+  for k in 0..60u32 { steps[k] = Step(does = .takes, or_else = k + 1) }
+  apply(&t.w, &t.s, steps, &call)
+  t.w.steps.count == 60 and not t.s.has(.unfinished) and t.s.faults.count == 0
 }
