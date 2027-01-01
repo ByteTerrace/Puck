@@ -2,7 +2,7 @@
 /// tick, so that what scrolls does so evenly. That is a six hundredth slower than the machine was. What the battery of
 /// a cartridge keeps stays when another one is played, for the last eight of them. A save of another program can be
 /// given as `battery`, and what the battery keeps comes out as `kept`.
-module Deck
+module HumbleGamingDeck
 import DeckCartridges
 import DeckColors
 import DeckMachines
@@ -237,13 +237,13 @@ pass screen_of_console: graphics(screen, clear = (0, 0, 0, 1)) {
   draw 3
 }
 
-world deck {
+world humblegamingdeck {
   rate 60
   seat players
   data cartridge
   data battery
-  Deck(players = players, cartridge = cartridge, battery = battery)
-  export sound = Deck.sound
-  export kept = Deck.kept
+  HumbleGamingDeck(players = players, cartridge = cartridge, battery = battery)
+  export sound = HumbleGamingDeck.sound
+  export kept = HumbleGamingDeck.kept
   budget { cpu 16 MiB, gpu 4 MiB }
 }

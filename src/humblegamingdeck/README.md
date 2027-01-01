@@ -1,15 +1,15 @@
 # Humble Gaming Deck
 
 A machine that plays the cartridges of the Nintendo Entertainment System, cycle by cycle, with the picture dot by dot. It
-is a part of the engine that any world can take, and a [world](deck.puck) that plays a file which you give it. No game is
-here.
+is a part of the engine that any world can take, and a [world](humblegamingdeck.puck) that plays a file which you give
+it. No game is here.
 
 ## Playing
 
-    puckc run src/deck --data cartridge=game.nes
-    puckc page src/deck --serve
+    puckc run src/humblegamingdeck --data cartridge=game.nes
+    puckc page src/humblegamingdeck --serve
 
-The second command gives a page at `http://127.0.0.1:8080/?play=deck` that asks for the file.
+The second command gives a page at `http://127.0.0.1:8080/?play=humblegamingdeck` that asks for the file.
 
 | The old pad | Keys | A gamepad |
 |---|---|---|
