@@ -1,7 +1,7 @@
 /// Shows [{Name}] on a `<canvas>`: the same view, styles and events as the page, with layout and painting done entirely
 /// by this program. The canvas also contains the page itself as invisible elements, for screen readers and for the
 /// keyboard (`canvas.js`).
-module {Name}Canvas takes Arenas, {Name}Canvas, {Name}Steps
+module {Name}Canvas
 import Arenas
 import Drawings
 import FontInks

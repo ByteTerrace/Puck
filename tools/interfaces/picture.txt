@@ -1,5 +1,5 @@
 /// Draws [{Name}] without a browser or a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
-module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module {Name}Picture
 import Console
 import Drawings
 import FontInks

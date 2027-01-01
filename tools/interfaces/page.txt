@@ -1,5 +1,5 @@
 /// Writes the page of [{Name}]: `<program> <folder>` creates `{index}` and `{name}.css` in that folder.
-module {Name}Page takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module {Name}Page
 import Reviews
 import Console
 %effects:import Requests
