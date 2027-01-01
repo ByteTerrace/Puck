@@ -974,15 +974,7 @@ export positional fn go(
   by: &Pages.System,
   way: Way,
 ) -> bool {
-  if not s.is_ready {
-    // Where there is no block, each of them ran: a check of two ISAs holds what this says against the first
-    // ([hold_for_both]), and keeps no verdict of what did not run.
-    if s.all.count == 0 and length(told.units) == 0 {
-      told.units = h.program.room.zeros(h.program.units.count)
-      told.is_whole = true
-    }
-    return true
-  }
+  if not s.is_ready { return true }
   let tries = tries_of(s.asked, way)
   let before = h.program.wrong
   let room = &s.room

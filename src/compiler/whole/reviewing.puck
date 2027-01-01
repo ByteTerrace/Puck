@@ -442,7 +442,8 @@ positional fn reading(
     let _ = Examining.go(&s, &h, crew, &found, own, &m.system, way)
     add(&m, &round.more, found)
     if way == .usual_upper {
-      Examining.hold_for_both(&told, found)
+      // Of a program without blocks [Examining.go] says nothing, and [Examining.begin] said that each ran.
+      if s.all.count != 0 { Examining.hold_for_both(&told, found) }
       Verdicts.take_halves(&m, &v, found.halves.used(), true)
       say_upper_halves(&m, &v, &round, own, tries, steps)
     } else {
