@@ -382,7 +382,7 @@ positional fn instructions(
   return not p.room.short
 }
 
-// Writes the line of the source that the instructions from [at] on are of, if that is another one than [last].
+// Writes the line of the source at [mark] if that is another one than [last].
 positional fn head(p: &Excerpts.Page, s: &Sourcing.Program, mark: u32, last: &Written) {
   let there = written(&s, mark) else { return }
   if there.path == last.path and there.line == last.line { return }
