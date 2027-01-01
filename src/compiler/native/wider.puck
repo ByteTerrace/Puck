@@ -3,10 +3,10 @@
 /// run as many turns at once as a register has lanes ([Lanewise]). Both take 64 bytes where the processor has AVX-512.
 /// Ahead of them the loops that gather a bit for each element of a block become a few steps without a loop
 /// ([Positions]). In front of the lanes, places in memory that each turn of a loop stores go into registers ([Keeps]),
-/// and ahead of that a loop asks in front of it what all its turns would answer alike ([Guards]). `and`, `or` and `xor`
-/// of the four words of a long number become one step ([Sidewise]), and two such numbers that a loop compares are read
-/// as two vectors ([FourWords]). In between, the addresses of elements that a loop goes through go on by themselves
-/// ([Paces]).
+/// ahead of that a loop asks in front of it what all its turns would answer alike ([Guards]), and what one turn has
+/// from the turn before is worked out again ([Priors]). `and`, `or` and `xor` of the four words of a long number become
+/// one step ([Sidewise]), and two such numbers that a loop compares are read as two vectors ([FourWords]). In between,
+/// the addresses of elements that a loop goes through go on by themselves ([Paces]).
 ///
 /// A function that has to do with secrets is left as it is. Nothing here makes a jump or an address of a value, but
 /// pieces are wider than what the source says is secret, and the last check on bytes would have to follow them.
@@ -26,6 +26,7 @@ import Paces
 import Pages
 import Pir
 import Positions
+import Priors
 import Purposes
 import Sidewise
 import StructCopies
@@ -65,11 +66,13 @@ positional fn readies(
   if loops { let _ = Guards.split(&c) }
   // In front of the lanes, which may take the turns that ask nothing.
   if turns { let _ = Drains.run(&c, f.effect == .node) }
+  // A number that a turn has from the one before it keeps a loop out of the lanes too.
+  let redone = turns and Priors.run(&c, f.effect == .node, masks, params)
   // In code of a node too, where only what no other thread sees is kept.
   let kept = loops and stores and Keeps.run(&c, f.effect == .node, masks, params)
   // Two members copied together can be one whole lane. Join them before [Lanewise] checks the stride.
   if turns and stores and StructCopies.run(&c, f.effect == .node, if masks then 64 else 32) { return true }
-  return kept
+  return kept or redone
 }
 
 /// Adds to [to], whose room is [room], what [run] would find of each loop of [body], which shows the code of [f], on a
