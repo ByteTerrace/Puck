@@ -6,7 +6,7 @@
 no data of the game: where the originals read tables of the cartridge, `reference.c` has values of its own, and the
 ground is that of [Landscapes](../landscapes.puck).
 
-    sh build.sh ../../../../n64-rs-decomp /tmp/reference
+    sh build.sh ../../../../../../n64-rs-decomp /tmp/reference
     /tmp/reference/reference 400 > reference.txt
     puckc run $(ls src/temp/n64/000/*.puck | grep -v 'flyover\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals\|sorties') --ticks 11604 --fresh --text "words=400" --export lines=port.txt
     tr -d '\0' < port.txt | diff - reference.txt
@@ -102,3 +102,29 @@ they don't in the original.
 Where the original takes a value from a table without looking how long that is, the port does as the memory there
 would have it (`Instruments`, keys far above the one that was recorded). In one case it doesn't: when more places are
 left than were entered, the original reads what lies before its list of songs. The game's own places can't do that.
+
+## What happens in a level that is flown
+
+`tracing_things.c` goes into that build too, with the game's own sine (`tracing.patch` names it `game_sinf.c` and
+`game_cosf.c`; they are the files that `build.sh` makes of `sinf.c` and `cosf.c`). With `RS_THINGS=<file>` it writes for
+each tick what the player holds and the word of the dice, and after each part of the tick who is there, where, how
+harmed and in which state, the numbers that each keeps to itself, the camera, and each sound that was asked for.
+
+    puckc run $(ls src/temp/n64/000/*.puck | grep -v 'flyover\|trial\|probes\|replay\|stock\|vistas\|tours\|concerts\|playbacks\|recitals') \
+      --ticks 1500 --fresh --data rom=rogue.z64 --data things=things.bin --text "words=sounds" --export lines=lines.txt
+
+flies the level again from its beginning. Nothing is handed over but the buttons, so one wrong number spoils all that
+comes after it. The last line counts the words that were compared and those that were wrong. Without `sounds` it leaves
+out what is heard.
+
+A level that is left alone shows little. So more words change what happens in it, on both sides alike:
+
+| Variable | What it does |
+|---|---|
+| `RS_KEEP=<kinds>` | leaves out who isn't of these kinds, for as long as the port doesn't have the others |
+| `RS_PLAIN=1` | leaves out the mission, which the port doesn't have yet |
+| `RS_ALL=1`, `RS_WAITS=1` | Everybody is there at once, whatever the mission says. Now and then somebody has to wait. |
+| `RS_PLACE=<kind>,<n>` | The craft begins beside the <n>th thing of that kind. |
+| `RS_STRIKE=<ticks>`, `RS_PREFER=<kinds>`, `RS_AIM=<number>` | Somebody is hit from nowhere every so many ticks, most often one of these kinds. The number begins the dice for that, and says from which side one begins. |
+| `RS_TRIP=1`, `RS_TOW=<n>`, `RS_FAILS=1` | trips walkers, ties them up with a cable, lets a shield fail |
+| `RS_DEADLY=1`, `RS_FRAIL=1`, `RS_UNHARMED=1` | Each hit is a heavy one. Everybody breaks at the first hit. The player can't be harmed. |

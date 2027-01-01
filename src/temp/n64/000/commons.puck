@@ -117,7 +117,17 @@ export positional fn even(by: Singles.Single) -> Frames.Point { return Frames.Po
 
 /// Lets one that hovers go up and down. [phase] says where it is with that, from -1 to 1.
 export positional fn bob(s: &Stages.Stage, slot: u32 in 0..most, phase: &Singles.Single, high: Singles.Single) {
-  phase = phase.plus(s.time)
+  bob_at(&s, slot, &phase, high, one)
+}
+/// The same at another speed.
+export positional fn bob_at(
+  s: &Stages.Stage,
+  slot: u32 in 0..most,
+  phase: &Singles.Single,
+  high: Singles.Single,
+  rate: Singles.Single,
+) {
+  phase = phase.plus(s.time.times(rate))
   if phase.above(one) { phase = phase.minus(n2) }
   let on = &s.pool.actors[slot].on
   let m = stack(Frames.Frame)
@@ -234,7 +244,8 @@ export positional fn fell_in_place(s: &Stages.Stage, slot: u32 in 0..most, r: Ra
   Stages.leave(&s, slot, r.wanted)
   tell_end(&s, slot)
 }
-positional fn tell_end(s: &Stages.Stage, slot: u32 in 0..most) {
+/// Tells the mission that one has fallen, for which the player gets something.
+export positional fn tell_end(s: &Stages.Stage, slot: u32 in 0..most) {
   Minds.tell_mission(&s, slot, gains_at)
   Minds.count_kill(&s, slot)
   s.pool.actors[slot].marks = s.pool.actors[slot].marks | .dead
@@ -261,7 +272,7 @@ export struct Pieces without == {
   drops_speed: Singles.Single = Singles.zero
 }
 export positional fn scatter(s: &Stages.Stage, at: Frames.Point, count: i32, p: Pieces) {
-  for _ in 0..count bound 32 {
+  for _ in 0..count bound 128 {
     let out = Stages.throw_way(&s, 0, p.cone, 0, 0)
     let from = out.scaled(p.from).sum(at)
     let way = Stages.throw_length(&s, out, p.slow, p.fast)

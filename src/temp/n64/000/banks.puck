@@ -6,7 +6,7 @@
 /// is in none of them can't be heard. What two groups share is there until both are gone.
 module Banks
 import Cartridges
-import Inflates
+import Unzips
 
 const project_most: u32 = 49152
 const pool_most: u32 = 40960
@@ -54,7 +54,7 @@ export struct Bank without == {
 }
 
 /// Reads the files that all groups come from. False if one of them isn't there.
-export positional fn begin(b: &Bank, d: &Inflates.Desk, rom: [u8]) -> bool {
+export positional fn begin(b: &Bank, d: &Unzips.Desk, rom: [u8]) -> bool {
   forget(&b)
   b.songs_used = 0
   for i in 0..songs_most { b.shelves[i] = Shelf() }
@@ -412,7 +412,7 @@ export positional fn setup_of(b: Bank, group: u32, song: u32) -> Setup? {
 
 const song_names_at: u32 = 0x80092ED4
 /// Has the song with this number there. False if there is no such song, or no room.
-export positional fn load_song(b: &Bank, d: &Inflates.Desk, rom: [u8], song: u32) -> bool {
+export positional fn load_song(b: &Bank, d: &Unzips.Desk, rom: [u8], song: u32) -> bool {
   if song >= songs_most { return false }
   if b.shelves[song].long != 0 { return true }
   var at = Cartridges.table_at(song_names_at)

@@ -1,0 +1,740 @@
+/// The large walkers of the empire on four legs. They walk along their path whatever comes, turn their head to a target
+/// and fire two guns. Shots hurt them best at the neck, and one that is tripped falls. The original has them in
+/// `atat.c`.
+module Striders
+import Actors
+import Aims
+import Anchors
+import Blasts
+import Bolts
+import Cartridges
+import Commons
+import Crafts
+import Doubles
+import FlightPaths
+import Frames
+import Gaits
+import Grounds
+import Heads
+import Hulls
+import Lenses
+import Minds
+import Moves
+import PathFiles
+import Poses
+import Rosters
+import Scraps
+import Shadows
+import Singles
+import Stages
+
+// Numbers that the original writes out.
+const less0_851765: Singles.Single = Singles.of("-0.851765")
+const n55_2586: Singles.Single = Singles.of("55.2586")
+const less33_5938: Singles.Single = Singles.of("-33.5938")
+const n22: Singles.Single = Singles.of("22")
+const n9: Singles.Single = Singles.of("9")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n5: Singles.Single = Singles.of("5")
+const n30: Singles.Single = Singles.of("30")
+const n0_06666667: Singles.Single = Singles.of("0.06666667")
+const n20: Singles.Single = Singles.of("20")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n3: Singles.Single = Singles.of("3")
+const n15: Singles.Single = Singles.of("15")
+const less20: Singles.Single = Singles.of("-20")
+const less5: Singles.Single = Singles.of("-5")
+const n12: Singles.Single = Singles.of("12")
+const n32: Singles.Single = Singles.of("32")
+const n7: Singles.Single = Singles.of("7")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n64: Singles.Single = Singles.of("64")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_042175: Singles.Single = Singles.of("0.042175")
+const n0_3239: Singles.Single = Singles.of("0.3239")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_42: Singles.Single = Singles.of("0.42")
+const n0_68: Singles.Single = Singles.of("0.68")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_92: Singles.Single = Singles.of("0.92")
+const n80: Singles.Single = Singles.of("80")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n23_71073: Singles.Single = Singles.of("23.71073")
+const n4: Singles.Single = Singles.of("4")
+const n2_2: Singles.Single = Singles.of("2.2")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n3_3: Singles.Single = Singles.of("3.3")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n4_9: Singles.Single = Singles.of("4.9")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n8: Singles.Single = Singles.of("8")
+const n25_6: Singles.Single = Singles.of("25.6")
+const n213_33333: Singles.Single = Singles.of("213.33333")
+const n38_4: Singles.Single = Singles.of("38.4")
+const n35: Singles.Single = Singles.of("35")
+const n0_125: Singles.Single = Singles.of("0.125")
+const n12_8: Singles.Single = Singles.of("12.8")
+const n42_666668: Singles.Single = Singles.of("42.666668")
+const n320: Singles.Single = Singles.of("320")
+const long_15: Doubles.Double = Doubles.of("15")
+const long_12: Doubles.Double = Doubles.of("12")
+const long_2: Doubles.Double = Doubles.of("2")
+const long_1: Doubles.Double = Doubles.of("1")
+const long_0_3: Doubles.Double = Doubles.longer(Singles.of("0.3"))
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const ten: Singles.Single = Singles.of("10")
+const loud: Singles.Single = Singles.of("24")
+
+// Where a record says what.
+const kept_at: u32 = 0x4C                     // What it remembers of its fall.
+const goes_far_at: u32 = 0x88
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const lift_at: u32 = 0x94
+const lift_roll_at: u32 = 0x98
+const after_at: u32 = 0x9C
+const side_at: u32 = 0xA0
+const is_wanted_at: u32 = 0xA4
+const goal_at: u32 = 0xA8
+const other_goal_at: u32 = 0xAC
+const cone_at: u32 = 0xB0
+const far_at: u32 = 0xB4
+const turn_rate_at: u32 = 0xB8
+const player_cone_at: u32 = 0xBC
+const player_far_at: u32 = 0xC0
+const period_at: u32 = 0xC4
+const rests_at: u32 = 0xC8
+const shots_at: u32 = 0xCC
+const varies_at: u32 = 0xD0
+const strength_at: u32 = 0xD8
+const left_at: u32 = 0xDC                     // What it can still take once it is down: a part of it, or so much.
+// What it remembers: it has fallen, and it has lost its head.
+const has_fallen: u32 = 0x80000000
+const has_no_head: u32 = 0x40000000
+
+export enum State: u8 { walks = 0 falls = 1 is_down = 2 is_headless = 3 has_burst = 4 }
+export struct Strider without == {
+  state: State = .walks
+  size: Commons.Size
+  head: Heads.Head
+  gait: Gaits.Gait
+  fastest: Singles.Single                     // How fast its head turns, and once it has burst how long it is still there.
+  is_tripped: bool = false                    // It is to fall at the end of this step.
+  is_beaten: bool = false                     // It has fallen, or was down from the first.
+  is_destroyed: bool = false
+  thuds: u8 = 0                               // How far its fall is.
+  neck_part: u32 in 0..Crafts.parts_most = 0
+  head_part: u32 in 0..Crafts.parts_most = 0
+  body_mount: u32 in 0..Crafts.mounts_most? = none
+  head_mount: u32 in 0..Crafts.mounts_most? = none
+  gun_mounts: [u32 in 0..Crafts.mounts_most?; 2]
+  feet: [u32 in 0..Crafts.mounts_most?; 4]
+  foot: u8 = 0                                // The one under which somebody can stand in this tick.
+  body_goal: u16 = nothing                    // What missiles aim at.
+  head_goal: u16 = nothing
+  can_be_towed: u16 = nothing
+  usual_speed: Singles.Single                 // How fast it goes once a cable lets go of it.
+  tied_by: u16 = nothing                      // Whose cable it falls over, and which one of that.
+  tied_with: u32 = 0
+  far: Commons.Away = Commons.Away(ticks = 0)
+  ranks: Commons.Ranks = Commons.Ranks()
+}
+export struct Parade { all: [Strider; most] shot_size: Frames.Point }
+
+const model_name: [u8; 4] = "atat"
+/// Reads from the cartridge what is the same for all of them.
+export positional fn read(rom: [u8], l: &Rosters.Library, p: &Parade) {
+  p.shot_size = Cartridges.point_at(rom, Cartridges.table_at(0x800FC214))
+  let n = Rosters.find(l, model_name)
+  if n >= Rosters.models_most { return }
+  for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(0x800FC200) + k * 4)) }
+}
+
+// ---- The beginning
+
+export positional fn begin(
+  s: &Stages.Stage,
+  p: &Parade,
+  films: Gaits.Store,
+  y: &Scraps.Yard,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  born: Minds.Born,
+) {
+  let t = &p.all[slot]
+  s.pool.actors[slot].marks = s.pool.actors[slot].marks | .hidden
+  let is_alive = Commons.whole_of(s, slot, Commons.health_at + s.difficulty * 4) > 0
+  let kept = Commons.word_of(s, slot, kept_at)
+  let size = stack(Commons.set_down(&s, slot, model_name, true))
+  let name = stack([u8; 64])
+  var long = Commons.copy_text(s, slot, path_at, &name)
+  if born.maker != 0 {
+    s.pool.actors[slot].on.at = if born.on_path then born.at else Commons.nowhere
+    name[0] = '-'
+    if born.on_path { for k in 0..64 { name[k] = born.name[k] } }
+    long = if born.on_path then born.long else 1
+    Commons.lay(&s, slot, size, true)
+  }
+  t.state = .walks
+  t.size = size
+  t.head = Heads.Head(yaw = zero, pitch = zero)
+  t.fastest = zero
+  t.is_tripped = false
+  t.is_beaten = false
+  t.is_destroyed = false
+  t.thuds = 0
+  t.neck_part = Stages.part_of(s, slot, "joint_4")
+  t.head_part = Stages.part_of(s, slot, "head")
+  t.body_mount = Stages.mount_of(s, slot, "sb", 0)
+  t.head_mount = Stages.mount_of(s, slot, "sh", 0)
+  t.gun_mounts[0] = Stages.mount_of(s, slot, "a", 0)
+  t.gun_mounts[1] = Stages.mount_of(s, slot, "b", 0)
+  t.feet[0] = Stages.mount_of(s, slot, "sf1", 0)
+  t.feet[1] = Stages.mount_of(s, slot, "sf2", 0)
+  t.feet[2] = Stages.mount_of(s, slot, "sf3", 0)
+  t.feet[3] = Stages.mount_of(s, slot, "sf4", 0)
+  t.foot = 0
+  t.body_goal = nothing
+  t.head_goal = nothing
+  t.can_be_towed = nothing
+  t.far = Commons.Away(ticks = 0)
+  t.ranks = Commons.Ranks()
+  let is_empire = Commons.word_of(s, slot, side_at) == 1
+  t.ranks.solid = Commons.enter(&s, slot, .solid)
+  if is_alive {
+    t.ranks.side = Commons.enter(&s, slot, if is_empire then .enemies_on_ground else .friends_on_ground)
+    if Commons.word_of(s, slot, is_wanted_at) != 0 {
+      t.ranks.wanted = Commons.enter(&s, slot, if is_empire then .marked_enemies else .marked_friends)
+    }
+    if kept & has_no_head == 0 {
+      t.body_goal = Anchors.fix(&s, slot, t.body_mount, Frames.Point(x = zero, y = size.scale.times(less20), z = zero))
+      t.head_goal = Anchors.fix(&s, slot, t.head_mount, Frames.Point(x = zero, y = size.scale.times(less5), z = zero))
+    }
+    if kept & (has_fallen | has_no_head) == 0 {
+      t.ranks.target = Commons.enter(&s, slot, if is_empire then .fifth_wanted else .fourth_wanted)
+    }
+  } else {
+    let _ = Commons.enter(&s, slot, .others)
+  }
+  let shadow = &s.shadows[slot]
+  Shadows.begin(&shadow, 11, size.scale.times(n12), size.scale.times(n32))
+  shadow.high = n7
+  shadow.ahead = size.scale.times(zero)
+  shadow.lean = zero
+  shadow.most = n0_6
+  think(&s, &t, &c, slot, born)
+  let stands = is_alive and kept & has_fallen == 0
+  if stands and (name[0] != '-' or long == 0) {
+    if let n = PathFiles.named(s.things[..], name[0..long]) {
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = Commons.single_of(s, slot, speed_at),
+          after = Commons.single_of(s, slot, after_at),
+          lift = Commons.single_of(s, slot, lift_at),
+          lift_roll = Commons.single_of(s, slot, lift_roll_at),
+          leaning = zero,
+        ),
+        false,
+      )
+      Moves.set_ways(&c, slot, .on_ground | .keeps)
+    }
+  }
+  let often = (if stands then often_walks else often_dies).over(size.scale)
+  let now = if stands then Stages.around(&s).over(n64).size_of() else one
+  Gaits.begin(
+    &t.gait,
+    films,
+    if stands then .giant_walks else .giant_dies,
+    now,
+    often,
+    Commons.single_of(s, slot, speed_at),
+  )
+  if stands {
+    t.can_be_towed = Commons.enter(&s, slot, .can_be_towed)
+  } else {
+    s.bodies[slot].doubled = true
+    t.is_beaten = true
+    Minds.let_go(&s, &c, slot)
+    s.pool.actors[slot].marks = s.pool.actors[slot].marks | .dead
+  }
+  if t.state != .is_headless and kept & has_no_head == 0 {
+    Gaits.stand_at(&t.gait, now)
+  } else {
+    t.gait.shown = one
+    lose_head(&s, t, &y, slot)
+  }
+}
+const often_walks: Singles.Single = Singles.of("0.0379575")
+const often_dies: Singles.Single = Singles.of("0.101220004")
+
+positional fn think(s: &Stages.Stage, t: &Strider, c: &Minds.Council, slot: u32 in 0..most, born: Minds.Born) {
+  Minds.make(&s, &c, slot, born.maker)
+  let health = Minds.begin_health(&s, &c, slot)
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
+  if health <= 0 {
+    t.state = .is_headless
+    return
+  }
+  if Commons.word_of(s, slot, kept_at) & has_fallen != 0 {
+    t.state = .is_down
+    return
+  }
+  let d = s.difficulty * 4
+  t.fastest = Commons.single_of(s, slot, turn_rate_at + d).times(n3)
+  Aims.begin_target(
+    &c.all[slot].target,
+    Commons.single_of(s, slot, cone_at + d),
+    Commons.single_of(s, slot, far_at + d),
+    Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d),
+    &s.dice,
+  )
+  Aims.begin_gun(
+    &c.all[slot].guns[0],
+    Commons.single_of(s, slot, period_at),
+    Commons.single_of(s, slot, rests_at),
+    Commons.single_of(s, slot, shots_at),
+    Commons.single_of(s, slot, varies_at),
+    ten,
+    n15,
+    zero,
+  )
+  c.all[slot].guns[0].strength = Commons.single_of(s, slot, strength_at)
+}
+
+positional fn at_mount(s: Stages.Stage, slot: u32 in 0..most, mount: u32 in 0..Crafts.mounts_most?) -> Poses.Pose {
+  return if let m = mount then Stages.mounted(s, slot, m) else s.pool.actors[slot].on
+}
+// Its head comes off, and is gone by the next tick.
+positional fn lose_head(s: &Stages.Stage, t: Strider, y: &Scraps.Yard, slot: u32 in 0..most) {
+  let o = stack(Scraps.thrown(&s))
+  o.life = zero
+  let _ = Scraps.throw_off(&s, &y, slot, t.neck_part, o)
+}
+
+// ---- Its head and its guns
+
+positional fn end_turning(s: &Stages.Stage, slot: u32 in 0..most) {
+  if s.belongs[slot].sounds[0] { Stages.stop_sound(&s, slot, 0) }
+}
+// Where its target is as its body sees it, or straight ahead without one.
+positional fn way_to(s: &Stages.Stage, t: Strider, c: &Minds.Council, slot: u32 in 0..most) -> Frames.Point {
+  let on = s.pool.actors[slot].on
+  let of = Minds.target_of(&s, &c, slot) else { return Heads.ahead }
+  let to = Poses.seen_from(on, Aims.ahead_of(on.at, Stages.middle_of(s, of), s.pool.actors[of].way, ten))
+  return to.sum(Frames.Point(
+    x = t.size.scale.times(less0_851765),
+    y = t.size.scale.times(n55_2586),
+    z = t.size.scale.times(less33_5938),
+  )).unit()
+}
+positional fn within(x: Singles.Single, by: Singles.Single) -> Singles.Single {
+  return if x.above(by) then by else if x.less(by.negated()) then by.negated() else x
+}
+positional fn turn(s: &Stages.Stage, t: &Strider, c: &Minds.Council, slot: u32 in 0..most) {
+  let on = s.pool.actors[slot].on
+  let sees = Minds.sees_target(&s, &c, slot, on, .all)
+  let to = if sees then way_to(&s, t, &c, slot) else Heads.ahead
+  let far = Heads.turn(&t.head, to, Heads.ahead, zero, t.fastest.times(s.time))
+  if not Heads.is_turning(far) or not far.above(n5) {
+    end_turning(&s, slot)
+  } else if not s.belongs[slot].sounds[0] {
+    Stages.begin_sound(
+      &s,
+      slot,
+      0,
+      Stages.Sound(
+        effect = 0x48,
+        loudest = 0x6E,
+        softest = 0x28,
+        flags = 7,
+        group = 1,
+        at = on.at,
+        way = s.pool.actors[slot].way,
+        reach = n9,
+        bow = n0_1,
+      ),
+    )
+  }
+  if sees and Heads.is_turning(far) {
+    t.head.yaw = within(t.head.yaw, n22)
+    t.head.pitch = within(t.head.pitch, n30)
+  }
+}
+
+positional fn shoot(s: &Stages.Stage, t: Strider, c: &Minds.Council, slot: u32 in 0..most, size: Frames.Point) {
+  if Minds.target_of(&s, &c, slot) == none { return }
+  if not Minds.sees_target(&s, &c, slot, stack(at_mount(s, slot, t.gun_mounts[0])), .player) { return }
+  let part = Aims.pull(&c.all[slot].guns[0], s.time) else { return }
+  if part == 0 { Aims.follow_up(&c.all[slot].guns[0], n0_06666667) }
+  let on = stack(at_mount(s, slot, t.gun_mounts[if part == 0 then 0 else 1]))
+  if Minds.is_free(&s, &c, slot, 0, on) {
+    let id = Minds.fire(&s, c, slot, Minds.Order(kind = .heavy, on = on, size = size, speed = ten, is_lit = true))
+    Bolts.aim_laser(&s, id, c.all[slot].target.id, n5, ten)
+    Commons.hear(&s, slot, n20, n0_4, 0xC, 0x78, 0x28)
+  }
+  Aims.finish(&c.all[slot].guns[0], &s.dice)
+}
+
+// ---- Its legs
+
+positional fn walk(s: &Stages.Stage, t: &Strider, films: Gaits.Store, c: &Minds.Council, slot: u32 in 0..most) {
+  let g = &t.gait
+  Moves.pass_zones(&s, slot)
+  let _ = Moves.go(&s, &c, slot)
+  g.now = g.now.plus(s.time.over(g.long))
+  if t.is_tripped { g.now = one }
+  if g.now.at_least(one) {
+    g.now = g.now.minus(one)
+    if t.is_beaten {
+      if t.is_tripped and t.tied_by != nothing { s.loose_cable = t.tied_with }
+      t.state = .falls
+      s.bodies[slot].doubled = true
+      Gaits.turn_to(&g, films, .giant_dies, often_dies.over(t.size.scale))
+      Commons.hear(&s, slot, loud, n0_8, 0x5F, 0x7F, 0x7F)
+      t.thuds = 0
+      Minds.keep_place(&s, slot)
+      return
+    }
+  }
+  match Gaits.pass_steps(&g, films, s.time, true, false) {
+    neither { }
+    first { Commons.hear(&s, slot, loud, half, 7, 0x7F, 0x5A) }
+    second { Commons.hear(&s, slot, n15, n0_6, 8, 0x78, 0x28) }
+  }
+}
+/// Where it sets down a foot, and how wide that is. Somebody can stand under each of them in every fourth tick.
+export struct Foot without == { at: Frames.Point wide: Singles.Single }
+positional fn set_foot(s: Stages.Stage, t: &Strider, slot: u32 in 0..most) -> Foot {
+  let at = at_mount(s, slot, t.feet[t.foot & 3]).at
+  t.foot = (t.foot + 1) & 3
+  return Foot(at = at, wide = t.size.scale.over(n0_042175).times(n0_3239))
+}
+/// Whether somebody stands under a foot.
+export positional fn is_under(f: Foot, at: Frames.Point) -> bool {
+  let by = at.difference(f.at)
+  return by.y.less(n0_05) and by.x.times(by.x).plus(by.z.times(by.z)).at_most(f.wide.times(f.wide))
+}
+/// Has it stand still while somebody goes around it with a cable.
+export positional fn halt(p: &Parade, c: &Minds.Council, slot: u32 in 0..most) {
+  p.all[slot].usual_speed = Moves.speed_of(c, slot)
+  Moves.set_speed(&c, slot, zero)
+}
+/// Has it go on again.
+export positional fn go_on(p: &Parade, c: &Minds.Council, slot: u32 in 0..most) {
+  Moves.set_speed(&c, slot, p.all[slot].usual_speed)
+}
+/// Has it fall at the end of this step, as one does whose legs are tied together.
+export positional fn trip(s: &Stages.Stage, p: &Parade, c: &Minds.Council, slot: u32 in 0..most, by: u16, cable: u32) {
+  let t = &p.all[slot]
+  t.tied_by = by
+  t.tied_with = cable
+  t.is_beaten = true
+  t.is_tripped = true
+  Commons.put_word(&s, slot, kept_at, Commons.word_of(s, slot, kept_at) | has_fallen)
+  Stages.leave(&s, slot, t.can_be_towed)
+  t.can_be_towed = nothing
+  Minds.let_go(&s, &c, slot)
+  s.pool.actors[slot].marks = s.pool.actors[slot].marks | .dead
+}
+
+// ---- Its fall
+
+// The dust that its body presses out from under it.
+positional fn press_dust(s: &Stages.Stage, t: Strider, slot: u32 in 0..most) {
+  let middle = at_mount(s, slot, t.body_mount).at
+  let f = stack(Blasts.footprint(s, slot, n0_7))
+  let from = Frames.Point(
+    x = middle.x.minus(f.across.x.times(half)).minus(f.along.x.times(half)),
+    y = zero,
+    z = middle.z.minus(f.across.z.times(half)).minus(f.along.z.times(half)),
+  )
+  for i in 0..3i32 {
+    let step = Singles.whole(i)
+    let near = Frames.Point(
+      x = from.x.plus(f.along.x.times(half).times(step)),
+      y = zero,
+      z = from.z.plus(f.along.z.times(half).times(step)),
+    )
+    let across = Frames.Point(
+      x = from.x.plus(f.across.x).plus(f.along.x.times(half).times(step)),
+      y = zero,
+      z = from.z.plus(f.across.z).plus(f.along.z.times(half).times(step)),
+    )
+    for at in stack([near, across]) {
+      Blasts.dust_out(&s, Frames.Point(x = at.x, y = Stages.height(s, at.x, at.z), z = at.z))
+    }
+  }
+}
+positional fn tell_mission(s: &Stages.Stage, slot: u32 in 0..most) { Minds.tell_mission(&s, slot, Commons.gains_at) }
+positional fn thud(s: &Stages.Stage, t: &Strider, slot: u32 in 0..most) {
+  let now = t.gait.now
+  if t.thuds < 2 {
+    if not now.above(if t.thuds == 0 then n0_42 else n0_68) { return }
+    t.thuds += 1
+    Commons.hear(&s, slot, loud, n0_8, 0x60, 0x7F, 0x7F)
+    return
+  }
+  if t.thuds == 2 and now.above(n0_75) {
+    t.thuds = 3
+    press_dust(&s, t, slot)
+  }
+  if t.thuds < 4 and now.above(n0_92) {
+    t.thuds += 1
+    Commons.hear(&s, slot, loud, n0_6, 0x76, 0x7D, 0x7D)
+  }
+}
+// True if the fall was too much for it.
+positional fn lie_down(s: &Stages.Stage, t: &Strider, c: &Minds.Council, slot: u32 in 0..most) -> bool {
+  t.gait.now = one
+  t.state = .is_down
+  let health = Minds.health_of(s, c, slot)
+  let left = Commons.single_of(s, slot, left_at)
+  if left.above(zero) and left.less(one) {
+    let _ = Minds.harm(&s, &c, slot, Singles.whole(health).times(left).cut())
+  } else if left.same(zero) {
+    let _ = Minds.harm(&s, &c, slot, wrap(health + 10))
+    burst(&s, t, slot)
+    t.state = .has_burst
+    t.fastest = one
+    t.is_destroyed = true
+    return true
+  } else if health > left.cut() {
+    let _ = Minds.harm(&s, &c, slot, wrap(health - left.cut()))
+  }
+  tell_mission(&s, slot)
+  Minds.count_kill(&s, slot)
+  Stages.leave(&s, slot, t.ranks.target)
+  t.ranks.target = nothing
+  return false
+}
+positional fn fall(s: &Stages.Stage, t: &Strider, c: &Minds.Council, slot: u32 in 0..most) -> bool {
+  t.gait.now = t.gait.now.plus(s.time.over(t.gait.long))
+  thud(&s, &t, slot)
+  if t.gait.now.above(one) and lie_down(&s, &t, &c, slot) { return true }
+  Gaits.stand(&t.gait)
+  Minds.look(&s, &c, slot, .nothing, .nothing, s.time)
+  turn(&s, &t, &c, slot)
+  return false
+}
+
+// ---- Its end
+
+// What is thrown about when its body bursts, and when its head does.
+positional fn burst(s: &Stages.Stage, t: Strider, slot: u32 in 0..most) {
+  let on = stack(at_mount(s, slot, t.body_mount))
+  let wide = t.size.scale.times(n23_71073)
+  Blasts.pulse(&s, on.at, Blasts.Spread(from = wide.times(ten), to = wide.times(n30), life = half))
+  Blasts.explode(&s, on.at, t.size.reach.times(n4))
+  Blasts.light_up(&s, s.pool.actors[slot].on.at, 0)
+  Commons.hear(&s, slot, loud, n0_6, 0x20, 0x7D, 0x50)
+  Blasts.ring(&s, .fire, true, on.at, none, wide.times(n2_2), wide.times(n3_5), one, one)
+  Blasts.ring(&s, .flash, true, on.at, none, wide.times(two), wide.times(n3_3), one, n0_9)
+  Blasts.ring_in(&s, Blasts.brown, .second, false, on.at, none, wide, wide.times(n4_9), n1_5, two)
+  Commons.scatter(
+    &s,
+    on.at,
+    80,
+    Commons.Pieces(
+      from = t.size.reach.times(half),
+      cone = 160,
+      slow = n1_5,
+      fast = n3,
+      rate = long_15,
+      rate_by = n8,
+      size = long_2,
+      size_by = n25_6,
+      life = long_0_3,
+      life_by = n213_33333,
+    ),
+  )
+  Blasts.mark(&s, on, t.size.scale.times(n38_4), t.size.scale.times(n64))
+  Blasts.mark(&s, stack(at_mount(s, slot, t.head_mount)), t.size.scale.times(n30), t.size.scale.times(n35))
+}
+positional fn burst_head(s: &Stages.Stage, t: Strider, slot: u32 in 0..most) {
+  let on = stack(at_mount(s, slot, t.head_mount))
+  let wide = t.size.scale.times(n23_71073)
+  Commons.hear(&s, slot, loud, n0_6, 0x20, 0x7D, 0x50)
+  let middle = Frames.Point(x = on.at.x, y = on.at.y.minus(half), z = on.at.z)
+  Blasts.explode(&s, middle, wide.times(n3))
+  Blasts.ring(&s, .fire, false, middle, none, wide.times(n0_4), wide.times(n0_7), one, one)
+  let _ = Blasts.cloud(&s, on.at, nothing, two, wide, n0_8, n0_6)
+  Commons.scatter(
+    &s,
+    middle,
+    12,
+    Commons.Pieces(
+      from = t.size.reach.times(n0_125),
+      cone = 160,
+      slow = n1_5,
+      fast = n3,
+      rate = long_12,
+      rate_by = n12_8,
+      size = long_1,
+      size_by = n42_666668,
+      life = long_0_3,
+      life_by = n320,
+    ),
+  )
+  Blasts.light_up(&s, s.pool.actors[slot].on.at, 0)
+  Blasts.mark(&s, on, t.size.scale.times(n30), t.size.scale.times(n35))
+  Commons.put_word(&s, slot, kept_at, Commons.word_of(s, slot, kept_at) | has_no_head)
+}
+// How much of a shot it feels there.
+positional fn feels(s: Stages.Stage, t: Strider, slot: u32 in 0..most, part: u8) -> Singles.Single {
+  if Stages.is_part(s, slot, part, "head") { return n0_6 }
+  if Stages.is_part(s, slot, part, "neck") { return one }
+  return if t.state == .walks then n0_1 else n0_2
+}
+/// It is hit.
+export positional fn hit(
+  s: &Stages.Stage,
+  p: &Parade,
+  y: &Scraps.Yard,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  by: Stages.Blow,
+) {
+  let t = &p.all[slot]
+  Bolts.show_hit(&s, by)
+  Commons.hear(&s, slot, n20, half, 0x29, 0x78, 0x50)
+  if Minds.health_of(s, c, slot) > 0 { suffer(&s, &t, &y, &c, slot, by) }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
+positional fn suffer(
+  s: &Stages.Stage,
+  t: &Strider,
+  y: &Scraps.Yard,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  by: Stages.Blow,
+) {
+  let harm = if t.state == .is_headless or t.state == .has_burst then i32(by.harm)
+      else Singles.whole(i32(by.harm)).times(feels(s, t, slot, by.part)).cut() & 0xFFFF
+  if Minds.harm(&s, &c, slot, harm) > 0 { return }
+  let is_head = Stages.is_part(s, slot, by.part, "head") or Stages.is_part(s, slot, by.part, "neck")
+  if t.state == .walks or not is_head {
+    if not t.is_beaten { tell_mission(&s, slot) }
+    burst(&s, t, slot)
+    t.is_destroyed = true
+    Stages.destroy(&s, s.pool.actors[slot].id)
+  } else {
+    end_turning(&s, slot)
+    burst_head(&s, t, slot)
+    lose_head(&s, t, &y, slot)
+    t.state = .is_headless
+    s.bodies[slot].doubled = false
+    if t.head_goal != nothing { Stages.destroy(&s, t.head_goal) }
+    t.head_goal = nothing
+    // Its body stays, and takes 500 more.
+    let left = Minds.health_of(s, c, slot)
+    let _ = Minds.harm(&s, &c, slot, wrap(left - 500))
+  }
+  Minds.let_go(&s, &c, slot)
+  s.pool.actors[slot].marks = s.pool.actors[slot].marks | .dead
+}
+/// It goes, and may come back where its record says.
+export positional fn bury(s: &Stages.Stage, p: &Parade, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &p.all[slot]
+  if t.body_goal != nothing { Stages.destroy(&s, t.body_goal) }
+  if t.head_goal != nothing { Stages.destroy(&s, t.head_goal) }
+  t.body_goal = nothing
+  t.head_goal = nothing
+  Minds.bury(&s, &c, slot, t.is_destroyed, false, Commons.gains_at)
+}
+
+// ---- A tick
+
+/// The first part of a tick. It gives where it steps, if it does. Without a second part [goes_on] is false.
+export positional fn begin_tick(
+  s: &Stages.Stage,
+  p: &Parade,
+  films: Gaits.Store,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  goes_on: &Flag,
+) -> Foot? {
+  goes_on.is = false
+  let t = &p.all[slot]
+  match t.state {
+    walks {
+      walk(&s, &t, films, &c, slot)
+      Gaits.stand(&t.gait)
+      Minds.look(&s, &c, slot, Commons.goal_of(s, slot, goal_at), Commons.goal_of(s, slot, other_goal_at), s.time)
+      turn(&s, &t, &c, slot)
+      shoot(&s, t, &c, slot, p.shot_size)
+      goes_on.is = true
+      return set_foot(s, &t, slot)
+    }
+    falls { if fall(&s, &t, &c, slot) { return none } }
+    is_down {
+      t.gait.shown = one
+      if Minds.health_of(s, c, slot) <= 0 {
+        burst(&s, t, slot)
+        Stages.destroy(&s, s.pool.actors[slot].id)
+        return none
+      }
+    }
+    is_headless { }
+    has_burst {
+      t.fastest = t.fastest.minus(s.time)
+      if t.fastest.at_most(zero) { Stages.destroy(&s, s.pool.actors[slot].id) }
+      return none
+    }
+  }
+  goes_on.is = true
+  return none
+}
+export struct Flag { is: bool }
+/// And the second.
+export positional fn end_tick(s: &Stages.Stage, p: &Parade, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &p.all[slot]
+  if Commons.word_of(s, slot, goes_far_at) == 0 { t.far.ticks = 0 } else if Commons.leaves(&s, slot, &t.far) { return }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+
+// Its parts as they stand now. Where the ground hides it the legs rest, though the neck goes on turning.
+positional fn pose(s: &Stages.Stage, t: Strider, films: Gaits.Store, slot: u32 in 0..most) {
+  let on = s.pool.actors[slot].on
+  let eye = Stages.eye_at(s)
+  let there = Frames.Point(x = on.at.x, y = on.at.y.minus(t.size.scale.times(n80)), z = on.at.z)
+  if not Grounds.is_between(s.ground, eye, there.difference(eye), &stack(Grounds.Hit)) {
+    Gaits.show(&s, films, slot, t.gait.film, t.gait.shown)
+  }
+  let pivot = s.library.models[min(s.pool.actors[slot].model, Rosters.models_most - 1)].joints[t.neck_part].pivot
+  let m = stack(Frames.Frame)
+  m.m = s.crafts[slot].frames[t.neck_part].m
+  Crafts.move_by(&m, Frames.Point(x = pivot.x.negated(), y = pivot.y.negated(), z = pivot.z.negated()))
+  Frames.turn_by(&m, .x, t.head.pitch.times(half))
+  Crafts.move_by(&m, pivot)
+  let turned = stack(Frames.Frame)
+  let was = stack(Frames.Frame)
+  Frames.set_turn(&turned, .y, t.head.yaw.times(n0_25))
+  was.m = m.m
+  Frames.product(was, turned, &m)
+  Stages.set_part(&s, slot, t.neck_part, m)
+  Stages.bend(&s, slot, t.head_part, t.head.pitch.times(half), t.head.yaw, none, false)
+}
+export positional fn draw(s: &Stages.Stage, p: &Parade, films: Gaits.Store, slot: u32 in 0..most) {
+  let t = &p.all[slot]
+  if t.state == .has_burst { return }
+  let is_seen = Lenses.sees_ball(s.lens, s.pool.actors[slot].on.at, t.size.reach).is
+  if is_seen and t.state != .is_headless { pose(&s, t, films, slot) }
+  Stages.let_ball_go(&s, slot)
+  Stages.stand(&s, slot, Commons.even(t.size.scale))
+  if is_seen { let _ = Stages.is_drawn(&s, slot, t.size.reach) }
+  Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x64)
+  Stages.shade_from(&s, slot, stack(at_mount(s, slot, t.body_mount)))
+}

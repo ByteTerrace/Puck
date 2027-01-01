@@ -67,10 +67,10 @@ export positional fn put_remark(f: &Facts, by: By, one: Looks.Message) {
   let r = &f.room
   let made = stack(Remark)
   made.by = by
-  made.code = Said.name_of(said.code)
+  made.code = if one.reason == "" then Said.name_of(said.code) else ""
   made.start = said.start
   made.end = said.end
-  made.problem = r.copy(part(one.words, said.problem))
+  made.problem = r.copy(if one.reason == "" then part(one.words, said.problem) else one.reason)
   made.note = r.copy(part(one.words, said.note))
   made.help = r.copy(part(one.words, said.help))
   made.is_remark = one.is_remark

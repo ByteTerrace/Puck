@@ -1,6 +1,6 @@
 // Holds `puckc language` against `puckc check` over drawn sessions: edits, openings, closings, files that change, go and
 // come under it, and questions at any place. What the editor shows in the end has to be what the command says of the
-// same texts, every answer has to name places that are there, and the server has to leave when it is told to.
+// same texts (with the one case that [Session.checked] writes down), every answer has to name places that are there, and the server has to leave when it is told to.
 //   node test/drawn.js [seed] [sessions] [steps]      PUCKC names the program ([puckc.js]).
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -26,6 +26,30 @@ let state = 1;
 const draw = below => { state = (state * 48271) % 2147483647; return state % below; };
 const one_of = list => list[draw(list.length)];
 const words = ['Sums', 'Pairs', 'Counts', 'next', 'most', 'twice', 'a', 'n', 'zz', '0', '1', '99', '300', 'u32', 'u8', '{', '}', '(', ')', '.', ',', '==', '+', '-', '"', '//', '///', '\n', 'let x = 1', 'return', 'module Zz', 'import Alone', 'import Sums', 'Way', 'é', '😀', ' ', 'if', 'export ', 'true', 'Sums.next(1)', 'example { 1 == 2 }', '[nobody]'];
+
+// The text without each block of tests in which one of the places [mistakes] lies, with blanks in its place, and where the
+// first of these begins. A block goes to the last brace that closes in front of the next line that begins an item, or
+// else to that line.
+function without_torn(text, mistakes) {
+  const item = /^ *(\/\/\/|(module|interface|world|node|raw|import|input|state|random|const|struct|enum|flags|begin|tick|migrate|fn|positional|discrete|export|foreign|cell|entry|pass|example|property|identity|workload|script|rules)(?= +[A-Za-z_]| *\{| *\())/gm;
+  const lines = [...text.matchAll(item)].map(x => x.index);
+  let at, now = text;
+  for (const { index: begin } of text.matchAll(/example|property|identity/g)) {
+    // The word of a test stands at the front of its line, or in front of its brace; not in a comment, and not where
+    // it stands for a type or a value.
+    const before = text.slice(text.lastIndexOf('\n', begin) + 1, begin);
+    const is_front = /^[ (]*$|\}\W*$/.test(before), is_braced = /^\w* *\{/.test(text.slice(begin));
+    if (!is_front && (!is_braced || before.includes('//') || /([:=,>]|\b(let|var|const)) *$/.test(before))) continue;
+    const next = lines.find(x => x > begin) ?? text.length;
+    const closed = text.lastIndexOf('}', next - 1);
+    const end = closed > begin ? closed + 1 : next;
+    // A mistake at the word itself, where the word stands in a line of code, is one of that code.
+    if (!mistakes.some(m => (is_front ? m >= begin : m > begin) && m <= end)) continue;
+    at ??= begin;
+    now = now.slice(0, begin) + now.slice(begin, end).replace(/[^\r\n]/gu, c => ' '.repeat(Buffer.byteLength(c))) + now.slice(end);
+  }
+  return { text: now, at };
+}
 
 let server;  // for what is said of a fault
 class Fault extends Error {}
@@ -211,29 +235,75 @@ class Session {
       else this.put(name, token.index, token.index, one_of(tokens.length ? tokens : [['']])[0]);
     }
   }
-  // What the command says of the texts, by file.
-  async checked() {
+  // One run of `check` over [texts]: its messages by file, and the files at whose torn test it ended. [of] has the texts
+  // whose places the messages are given in, with the same bytes where nothing was blanked.
+  async run_check(texts, of = texts) {
     const copy = path.join(this.folder, 'copy');
     fs.rmSync(copy, { recursive: true, force: true });
     fs.mkdirSync(copy);
-    const texts = this.now();
     for (const [name, text] of texts) fs.writeFileSync(path.join(copy, name), text);
     // Not `spawnSync`, which would hold up what the server says meanwhile.
     const run = await new Promise(done => execFile(this.puckc, ['check', '--json', copy], { cwd: this.folder, timeout: 60000, maxBuffer: 1 << 26 }, (error, stdout, stderr) => done({ error, stdout, stderr })));
     const why = unended(run);
     if (why) throw new Fault(why);
     const all = new Map([...texts.keys()].map(name => [name, []]));
-    for (const line of (run.stdout + run.stderr).split(/\r?\n/)) {
+    const said = run.stdout + run.stderr;
+    for (const line of said.split(/\r?\n/)) {
       if (!line.startsWith('{"code"')) continue;
       const one = JSON.parse(line), name = path.basename(one.path);
       // What only running shows is said where somebody tries the blocks.
       if (one.code === 'X004' || one.code === 'X011' || one.severity !== 'error' && !all.has(name)) continue;
       if (!all.has(name)) throw new Fault(`the check names a file that is none of these: ${line}`);
-      const bytes = Buffer.from(texts.get(name));
-      const show = at => { const { line, character } = this.place(texts.get(name), bytes.subarray(0, at).toString().length); return `${line + 1}:${character + 1}`; };
-      all.get(name).push(`${show(one.start)}-${show(Math.max(one.start, one.end))} ${one.code} ${one.problem}`);
+      const bytes = Buffer.from(of.get(name));
+      const at = byte => bytes.subarray(0, byte).toString().length;
+      const end = Math.max(one.start, one.end);
+      const from = Buffer.from(texts.get(name)).subarray(0, one.start).toString().length;
+      all.get(name).push({ from, code: one.code, line: this.line(of.get(name), at(one.start), at(end), one.code, one.problem) });
     }
-    return all;
+    const torn = /the check ended at the syntax, which is wrong in a test of (.*?)\. Of the /.exec(said)?.[1].split(', ').map(x => path.basename(x.replace(/\\+/g, '/'))) ?? [];
+    return { all, torn };
+  }
+  line(text, from, to, code, problem) {
+    const show = at => { const { line, character } = this.place(text, at); return `${line + 1}:${character + 1}`; };
+    return `${show(from)}-${show(to)} ${code} ${problem}`;
+  }
+  // What the editor has to show of the texts, by file. That is what the command says of them, but for one case: `check`
+  // ends where the syntax of a test is wrong, and the editor goes on. Then it has to show exactly
+  //   - what `check` says of the texts, which is the syntax alone,
+  //   - what `check` says of the texts without their torn tests ([without_torn]), but no `E018` of a file that had one,
+  //     and of such a file nothing at all of this where its torn test left a mistake of syntax behind,
+  //   - and for each file with a torn test one line, at the word that begins its first one, which says why.
+  async checked() {
+    const texts = this.now();
+    const first = await this.run_check(texts);
+    const want = new Map([...first.all].map(([name, list]) => [name, list.map(x => x.line)]));
+    if (!first.torn.length) return want;
+    let without = texts, rest = first;
+    const had = new Map();
+    for (let turn = 0; rest.torn.length; turn++) {
+      if (turn === 4) throw new Fault(`the torn tests of ${rest.torn} do not end`);
+      without = new Map(without);
+      for (const name of rest.torn) {
+        const { text, at } = without_torn(without.get(name), (turn ? rest : first).all.get(name).filter(x => /^[SL]|^X001/.test(x.code)).map(x => x.from));
+        if (at === undefined) throw new Fault(`no torn test is found in\n${without.get(name)}`);
+        without.set(name, text);
+        if (!had.has(name)) had.set(name, { at, is_bounded: true });
+      }
+      rest = await this.run_check(without, texts);
+    }
+    const syntax = new Set([...first.all.values()].flatMap(list => list.map(x => x.line)));
+    for (const [name, list] of rest.all) {
+      const torn = had.get(name);
+      if (torn && list.some(x => /^[SL]\d/.test(x.code) && !syntax.has(x.line))) torn.is_bounded = false;
+      if (torn && !torn.is_bounded) continue;
+      for (const x of list) if (!(torn && x.code === 'E018') && !want.get(name).includes(x.line)) want.get(name).push(x.line);
+    }
+    for (const [name, { at, is_bounded }] of had) {
+      const text = texts.get(name);
+      const why = is_bounded ? 'This test does not read, so it is neither judged nor run. All else is judged without it' : 'The syntax is wrong here and puckc cannot tell where this test ends, so nothing more of this file is judged';
+      want.get(name).push(this.line(text, at, at + /^\w*/.exec(text.slice(at))[0].length, '', why));
+    }
+    return want;
   }
   // Holds what the editor shows against the check of all texts as they are now. Nothing is put back first.
   async settle(what) {

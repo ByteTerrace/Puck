@@ -1,12 +1,12 @@
 /// The sky of a level: a dome that goes along with the camera, and what hangs in it. The original has this in
 /// `sky_weather.c`.
 module Skies
-import Blueprints
 import Crafts
 import Frames
 import Levels
 import Lights
 import Looks
+import ModelFiles
 import Poses
 import Rosters
 import Scenes
@@ -72,7 +72,7 @@ positional fn hang(
   w: &Rosters.Works,
   l: &Rosters.Library,
 ) {
-  let finish = stack(Blueprints.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = Looks.Rules(0x170008)))
+  let finish = stack(ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one), rules = Looks.Rules(0x170008)))
   if Rosters.find(l, name) == Rosters.nothing and not Rosters.read_pair(rom, path, finish, &w, &l) { return }
   let m = &s.moons[s.count] else { return }
   m.model = Rosters.find(l, name)
@@ -95,7 +95,7 @@ export positional fn read(
   let form: [u8] = "level/sky_0"
   for i in 0..11 { path[i] = form[i] }
   path[10] = Levels.letter_of(sky_of(level))
-  let finish = stack(Blueprints.Finish(
+  let finish = stack(ModelFiles.Finish(
     tint = Frames.Point(x = one, y = one, z = one),
     rules = Looks.Rules(t.dome | 0x3D0008),
   ))

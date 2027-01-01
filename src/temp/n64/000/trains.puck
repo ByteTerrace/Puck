@@ -1,0 +1,854 @@
+/// The trains: that of the Empire, whose engine and guard car fire, and that of the rebels. The cars follow a path one
+/// by one, and those that are shot burn, become a wreck that rolls along, and fall off once all behind them have. The
+/// original has them in `train.c`.
+module Trains
+import Actors
+import Aims
+import Blasts
+import Bolts
+import Cartridges
+import Commons
+import Crafts
+import Doubles
+import Frames
+import Heads
+import Levels
+import Minds
+import Moves
+import PathFiles
+import Poses
+import Rosters
+import Shadows
+import Shots
+import Singles
+import Stages
+import Waves
+import Zones
+
+// Numbers that the original writes out.
+const n320: Singles.Single = Singles.of("320")
+const n3: Singles.Single = Singles.of("3")
+const n10: Singles.Single = Singles.of("10")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n15: Singles.Single = Singles.of("15")
+const n50: Singles.Single = Singles.of("50")
+const n5: Singles.Single = Singles.of("5")
+const n8: Singles.Single = Singles.of("8")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n30: Singles.Single = Singles.of("30")
+const n0_033333335: Singles.Single = Singles.of("0.033333335")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_31: Singles.Single = Singles.of("0.31")
+const n6: Singles.Single = Singles.of("6")
+const n180: Singles.Single = Singles.of("180")
+const n18: Singles.Single = Singles.of("18")
+const n2: Singles.Single = Singles.of("2")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n640: Singles.Single = Singles.of("640")
+const n0_015625: Singles.Single = Singles.of("0.015625")
+const long_1: Doubles.Double = Doubles.of("1")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n0_00001: Singles.Single = Singles.of("0.00001")
+const less5: Singles.Single = Singles.of("-5")
+const n4: Singles.Single = Singles.of("4")
+const long_20: Doubles.Double = Doubles.of("20")
+const long_2: Doubles.Double = Doubles.of("2")
+const n6_4: Singles.Single = Singles.of("6.4")
+const n25_6: Singles.Single = Singles.of("25.6")
+const n213_33333: Singles.Single = Singles.of("213.33333")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n0_05: Singles.Single = Singles.of("0.05")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const half_turn = Frames.half_turn
+const pi: Singles.Single = Singles.of("3.1415927")
+const loud: Singles.Single = Singles.of("24")
+
+// Where a record says what.
+const goes_far_at: u32 = 0x88
+const path_at: u32 = 0x8C
+const speed_at: u32 = 0x90
+const lift_at: u32 = 0x94
+const lift_roll_at: u32 = 0x98
+const after_at: u32 = 0x9C
+const rocks_at: u32 = 0xA0
+const side_at: u32 = 0xA4
+const is_wanted_at: u32 = 0xA8
+const stunned_gains_at: u32 = 0xAC            // What the mission learns when ions take its guns.
+const engines_at: u32 = 0xC4                  // How much of them that takes.
+const goal_at: u32 = 0xC8
+const other_goal_at: u32 = 0xCC
+const cone_at: u32 = 0xD0
+const far_at: u32 = 0xD4
+const turn_rate_at: u32 = 0xD8
+const player_cone_at: u32 = 0xDC
+const player_far_at: u32 = 0xE0
+const gun_at: u32 = 0xE4
+const lead_at: u32 = 0xF4
+const back_cone_at: u32 = 0xF8                // The same for the guns that look back:
+const back_far_at: u32 = 0xFC                 // whom they turn to,
+const back_fire_cone_at: u32 = 0x100          // and whom they fire at.
+const back_fire_far_at: u32 = 0x104
+const heavy_gun_at: u32 = 0x108
+const engine_harm_at: u32 = 0x11C             // What has to happen first before the engine can be harmed,
+const engine_opens_at: u32 = 0x128            // and before its hatch opens.
+const rebel_harm_at: u32 = 0xC8
+
+export enum Make: u8 { engine = 0 guard = 1 container = 2 rebel_engine = 3 rebel_cargo = 4 }
+const makes: u32 = 5
+export positional fn make_of(kind: u32) -> Make? {
+  return match kind {
+    0x2F { .engine }
+    0x30 { .guard }
+    0x31 { .container }
+    0x34 { .rebel_engine }
+    0x35 { .rebel_cargo }
+    else { none }
+  }
+}
+const models: [[u8]; 5] = ["tr_engine", "tr_defense", "tr_container", "r_tr_engine", "r_tr_cargo"]
+const bases: [[u8]; 3] = ["tp_trn", "tp_trn_2", "tp_trn_3"]
+const engine_barrels: [[u8]; 3] = ["tp_trn", "tp_trn_2", ""]
+const engine_muzzles: [[u8]; 3] = ["br_trn", "br_trn_2", ""]
+const guard_barrels: [[u8]; 3] = ["br_trn", "br_trn_2", "arm_trn"]
+
+export enum State: u8 { runs = 0 burns = 1 is_wreck = 2 falls = 3 }
+export const cars_most: u32 = 16
+export struct Car without == {
+  make: Make = .engine
+  state: State = .runs
+  size: Commons.Size
+  phase: Singles.Single                       // Where it is with rocking.
+  heads: [Heads.Head; 3]
+  recoils: [Heads.Recoil; 3]
+  bases: [u32 in 0..Crafts.parts_most; 3]     // The parts that turn, those that point up and down, and those that kick back.
+  barrels: [u32 in 0..Crafts.parts_most; 3]
+  muzzles: [u32 in 0..Crafts.parts_most; 3]
+  heavy: u32 in 0..5 = 0                      // From which of its tubes the next missile comes.
+  has_opened: bool = false
+  is_stunned: bool = false                    // Ions have taken its guns.
+  loudest: u8 = 0
+  // Once it burns.
+  smokes: bool = false
+  blasts: i32 = 0                             // So many more,
+  next: Singles.Single                        // and when the next one comes.
+  may_fall: bool = false
+  sinks: Singles.Single
+  spin: Singles.Single
+  turns_left: bool = false
+  // Of an engine: its cars, from first to last, and which of them have not yet fallen.
+  looks_in: i32 = 3
+  cars: [u16; cars_most]
+  runs: [bool; cars_most]
+  car_count: u32 in 0..=cars_most = 0
+  far: Commons.Away = Commons.Away(ticks = 0)
+  ranks: Commons.Ranks = Commons.Ranks()
+}
+// What the original keeps of each make: how large its shots are and how fast, where its guns are, from where they turn
+// and how far, and how far they kick back.
+export struct Mounting without == {
+  shots: [Frames.Point; 3]
+  speeds: [Singles.Single; 3]
+  guns: [Frames.Point; 3]
+  from: [Singles.Single; 3]
+  right: [Singles.Single; 3]
+  left: [Singles.Single; 3]
+  down: [Singles.Single; 3]
+  up: [Singles.Single; 3]
+  kicks: [Singles.Single; 3]
+}
+export struct Railway {
+  all: [Car; most]
+  mountings: [Mounting; 5]
+  shades: [Shadows.Cast; 5]
+  said: [Singles.Single; 2]                   // When the player was last told off for hitting one, of the Empire and of the rebels.
+}
+
+const distances_at: u32 = 0x800FC6F0
+const shades_at: u32 = 0x800FC704
+const shots_at: u32 = 0x800FC790
+const mountings_at: u32 = 0x800FC880
+positional fn read_three(rom: [u8], at: u32, to: &[Singles.Single; 3]) {
+  for i in 0..3u32 { to[i] = Cartridges.single_at(rom, wrap(at + i * 4)) }
+}
+/// Reads from the cartridge what is the same for all of a make.
+export positional fn read(rom: [u8], l: &Rosters.Library, q: &Railway) {
+  q.said = [zero, zero]
+  for i in 0..makes {
+    let m = &q.mountings[i]
+    let shots = wrap(Cartridges.table_at(shots_at) + i * 48)
+    let at = wrap(Cartridges.table_at(mountings_at) + i * 144 + 36)
+    for k in 0..3u32 {
+      m.shots[k] = Cartridges.point_at(rom, wrap(shots + k * 12))
+      m.guns[k] = Cartridges.point_at(rom, wrap(at + k * 12))
+    }
+    read_three(rom, wrap(shots + 36), &m.speeds)
+    read_three(rom, wrap(at + 36), &m.from)
+    read_three(rom, wrap(at + 48), &m.right)
+    read_three(rom, wrap(at + 60), &m.left)
+    read_three(rom, wrap(at + 72), &m.down)
+    read_three(rom, wrap(at + 84), &m.up)
+    read_three(rom, wrap(at + 96), &m.kicks)
+    q.shades[i] = Shadows.read_cast(rom, shades_at, i)
+    let n = Rosters.find(l, models[i])
+    if n >= Rosters.models_most { continue }
+    for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4)) }
+  }
+}
+
+export positional fn begin(s: &Stages.Stage, q: &Railway, c: &Minds.Council, slot: u32 in 0..most, make: Make) {
+  let t = &q.all[slot]
+  let i = u8(make) % 5
+  let size = stack(Commons.set_down(&s, slot, models[i], true))
+  let level = Heads.Head(yaw = zero, pitch = zero)
+  t.make = make
+  t.state = .runs
+  t.size = size
+  t.phase = zero
+  t.heavy = 0
+  t.has_opened = false
+  t.is_stunned = false
+  t.loudest = 0
+  t.smokes = false
+  t.blasts = 0
+  t.next = zero
+  t.may_fall = false
+  t.sinks = zero
+  t.spin = zero
+  t.turns_left = false
+  t.looks_in = 3
+  t.car_count = 0
+  t.far.ticks = 0
+  for k in 0..3 {
+    t.heads[k] = level
+    t.recoils[k] = Heads.Recoil()
+    t.bases[k] = if make == .guard then Stages.part_of(s, slot, bases[k]) else 0
+    t.barrels[k] = if make == .guard then Stages.part_of(s, slot, guard_barrels[k])
+        else if make == .engine and k < 2 then Stages.part_of(s, slot, engine_barrels[k])
+        else 0
+    t.muzzles[k] = if make == .engine and k < 2 then Stages.part_of(s, slot, engine_muzzles[k]) else 0
+  }
+  let is_empire = Commons.word_of(s, slot, side_at) == 1
+  t.ranks = Commons.enlist(
+    &s,
+    slot,
+    if is_empire then .fifth_wanted else .fourth_wanted,
+    if is_empire then .enemies_on_ground else .friends_on_ground,
+    is_empire,
+    Commons.word_of(s, slot, is_wanted_at) != 0,
+  )
+  think(&s, make, q.mountings[i], &c, slot)
+  if make == .engine { q.said[0] = zero }
+  if make == .rebel_engine { q.said[1] = zero }
+  t.phase = Stages.around(&s).over(n320).size_of()
+  let path = Levels.text_of(s.things[..], s.records[slot], path_at)
+  if (path[0] else 0) != '-' {
+    if let n = PathFiles.named(s.things[..], path) {
+      Moves.attach(
+        &s,
+        &c,
+        slot,
+        n,
+        Moves.Start(
+          speed = Commons.single_of(s, slot, speed_at),
+          after = Commons.single_of(s, slot, after_at),
+          lift = Commons.single_of(s, slot, lift_at),
+          lift_roll = Commons.single_of(s, slot, lift_roll_at),
+          leaning = zero,
+        ),
+        false,
+      )
+      Moves.set_ways(&c, slot, .tells_speed | .tells_start)
+    }
+    if is_engine(make) {
+      Stages.begin_sound(
+        &s,
+        slot,
+        0,
+        Stages.Sound(
+          effect = 0x44,
+          loudest = 0x78,
+          softest = 0,
+          flags = 0xF,
+          group = 1,
+          at = s.pool.actors[slot].on.at,
+          way = s.pool.actors[slot].way,
+          reach = n10,
+          bow = n0_6,
+        ),
+      )
+    }
+  }
+  Shadows.begin_cast(&s.shadows[slot], q.shades[i], size.scale)
+}
+positional fn is_engine(make: Make) -> bool { return make == .engine or make == .rebel_engine }
+positional fn begin_gun(
+  s: Stages.Stage,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  gun: u32 in 0..Minds.guns_most,
+  at: u32,
+  speed: Singles.Single,
+  far: Singles.Single,
+) {
+  Aims.begin_gun(
+    &c.all[slot].guns[gun],
+    Commons.single_of(s, slot, at),
+    Commons.single_of(s, slot, wrap(at + 4)),
+    Commons.single_of(s, slot, wrap(at + 8)),
+    Commons.single_of(s, slot, wrap(at + 12)),
+    speed,
+    far,
+    zero,
+  )
+}
+positional fn look_for(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, cone: Singles.Single) {
+  let d = s.difficulty * 4
+  Aims.begin_target(
+    &c.all[slot].target,
+    cone,
+    Commons.single_of(s, slot, far_at + d),
+    Commons.single_of(s, slot, player_cone_at + d),
+    Commons.single_of(s, slot, player_far_at + d),
+    &s.dice,
+  )
+}
+positional fn think(s: &Stages.Stage, make: Make, m: Mounting, c: &Minds.Council, slot: u32 in 0..most) {
+  Minds.make(&s, &c, slot, 0)
+  let _ = Minds.begin_health(&s, &c, slot)
+  Minds.set_side(&s, &c, slot, Aims.Side(u8(Commons.word_of(s, slot, side_at) & 3)))
+  if make != .engine and make != .guard { return }
+  look_for(&s, &c, slot, Commons.single_of(s, slot, cone_at + s.difficulty * 4))
+  begin_gun(s, &c, slot, 0, gun_at, m.speeds[0], n15)
+  begin_gun(s, &c, slot, 1, gun_at, m.speeds[1], n15)
+  begin_gun(s, &c, slot, 2, heavy_gun_at, m.speeds[2], n50)
+}
+
+// ---- Its guns
+
+positional fn whirr(s: &Stages.Stage, slot: u32 in 0..most) {
+  if s.belongs[slot].sounds[1] { return }
+  Stages.begin_sound(
+    &s,
+    slot,
+    1,
+    Stages.Sound(
+      effect = 0x26,
+      loudest = 0x6E,
+      softest = 0x28,
+      flags = 7,
+      group = 1,
+      at = s.pool.actors[slot].on.at,
+      way = s.pool.actors[slot].way,
+      reach = n8,
+      bow = n0_1,
+    ),
+  )
+}
+positional fn behind(on: Poses.Pose) -> Poses.Pose {
+  return Poses.Pose(
+    at = on.at,
+    ahead = Frames.Point(x = on.ahead.x.negated(), y = on.ahead.y.negated(), z = on.ahead.z.negated()),
+    up = on.up,
+  )
+}
+positional fn within(x: &Singles.Single, greatest: Singles.Single, least: Singles.Single) -> bool {
+  if x.above(greatest) { x = greatest } else if x.less(least) { x = least } else { return true }
+  return false
+}
+// How far a gun that looks back can turn. It answers whether it could turn as far as it wanted.
+positional fn within_back(h: &Heads.Head, m: Mounting, i: u32 in 0..3) -> bool {
+  var is_free = true
+  if h.yaw.above(half_turn) {
+    if Frames.turn.minus(h.yaw).above(m.right[i]) {
+      h.yaw = Frames.turn.minus(m.right[i])
+      is_free = false
+    }
+  } else if h.yaw.above(m.right[i]) {
+    h.yaw = m.right[i]
+    is_free = false
+  }
+  if h.pitch.above(half_turn) {
+    if Frames.turn.minus(h.pitch).above(m.down[i]) {
+      h.pitch = Frames.turn.minus(m.down[i])
+      is_free = false
+    }
+  } else if h.pitch.negated().less(m.up[i]) {
+    h.pitch = m.up[i].negated()
+    is_free = false
+  }
+  return is_free
+}
+positional fn sees(s: &Stages.Stage, t: Car, c: &Minds.Council, slot: u32 in 0..most, i: u32) -> bool {
+  let on = s.pool.actors[slot].on
+  if t.make == .engine or i == 0 { return Minds.sees_target(&s, &c, slot, on, .all) }
+  let d = s.difficulty * 4
+  return Minds.sees_within(
+    &s,
+    &c,
+    slot,
+    behind(on),
+    Commons.single_of(s, slot, back_far_at + d),
+    Commons.single_of(s, slot, back_cone_at + d),
+  )
+}
+// A gun turns toward where its target is, or else back to where it began.
+positional fn turn(s: &Stages.Stage, t: &Car, m: Mounting, c: &Minds.Council, slot: u32 in 0..most, i: u32 in 0..3) {
+  let on = s.pool.actors[slot].on
+  let fastest = Commons.single_of(s, slot, turn_rate_at + s.difficulty * 4).times(s.time.times(n30))
+  let h = &t.heads[i]
+  let is_seen = sees(&s, t, &c, slot, i)
+  var far = zero
+  var is_free = true
+  if is_seen {
+    let at = Minds.aim_at(&s, &c, slot) else { return }
+    let frame = stack(Frames.Frame)
+    let back = stack(Frames.Frame)
+    Poses.write_frame(on, Commons.even(one), &frame)
+    Frames.inverse(frame, &back)
+    let to = Frames.moved(back, at)
+    let off = m.guns[i].scaled(t.size.scale)
+    if t.make == .engine {
+      far = Heads.tilt(&h, Frames.Point(x = zero, y = to.y.plus(off.y), z = to.z.plus(off.z)).unit(), fastest)
+      if Heads.is_turning(far) { is_free = within(&h.pitch, m.down[i], m.up[i]) }
+    } else {
+      far = Heads.turn(&h, to.sum(off).unit(), Heads.ahead, m.from[i], fastest)
+      if Heads.is_turning(far) {
+        if m.from[i].same(zero) {
+          is_free = within(&h.yaw, m.right[i], m.left[i])
+          is_free = within(&h.pitch, m.down[i], m.up[i]) and is_free
+        } else {
+          is_free = within_back(&h, m, i)
+        }
+      }
+    }
+  } else {
+    far = Heads.turn(&h, Heads.ahead, Heads.ahead, zero, fastest)
+  }
+  if not Heads.is_turning(far) {
+    if s.belongs[slot].sounds[1] { Stages.stop_sound(&s, slot, 1) }
+  } else if is_free and far.above(n10) {
+    whirr(&s, slot)
+  }
+}
+
+positional fn aim(
+  s: &Stages.Stage,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  name: [u8],
+  i: u32,
+  speed: Singles.Single,
+) -> Poses.Pose {
+  let on = stack(s.pool.actors[slot].on)
+  if let mount = Stages.mount_of(s, slot, name, i) { on = Stages.mounted(s, slot, mount) }
+  let turn = Commons.single_of(s, slot, lead_at + s.difficulty * 4)
+  if not turn.same(zero) { Minds.lead(&s, &c, slot, &on, speed, turn) }
+  return on
+}
+positional fn send(
+  s: &Stages.Stage,
+  m: Mounting,
+  c: Minds.Council,
+  slot: u32 in 0..most,
+  gun: u32 in 0..3,
+  on: Poses.Pose,
+  far: Singles.Single,
+) {
+  let _ = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(kind = .green, on = on, size = m.shots[gun], speed = m.speeds[gun], far = far),
+  )
+}
+// The engine fires its barrels one after another: four before, and two behind these.
+positional fn fire_row(
+  s: &Stages.Stage,
+  t: &Car,
+  m: Mounting,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  gun: u32 in 0..2,
+  part: u32,
+) {
+  if (gun == 0 and part != 3) or (gun == 1 and part == 0) { Aims.follow_up(&c.all[slot].guns[gun], n0_033333335) }
+  if part == 0 { t.recoils[gun].fired = zero }
+  let on = stack(aim(&s, &c, slot, if gun == 0 then "a" else "b", part, m.speeds[gun]))
+  if not Minds.is_free(&s, &c, slot, gun, on) { return }
+  send(&s, m, c, slot, gun, on, Minds.room_of(c, slot, gun))
+  Commons.hear(&s, slot, n15, if gun == 0 then n0_31 else n0_3, if gun == 0 then 0x1C else 0xC, 0x6E, 0x28)
+}
+// The guard car fires two at once.
+positional fn fire_pair(
+  s: &Stages.Stage,
+  t: &Car,
+  m: Mounting,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  gun: u32 in 0..2,
+) {
+  let name: [u8] = if gun == 0 then "a" else "b"
+  let first = stack(aim(&s, &c, slot, name, 0, m.speeds[gun]))
+  let second = stack(aim(&s, &c, slot, name, 1, m.speeds[gun]))
+  if not Minds.is_free(&s, &c, slot, gun, first) { return }
+  let far = Minds.room_of(c, slot, gun)
+  if not Minds.is_free(&s, &c, slot, gun, second) { return }
+  t.recoils[gun].fired = zero
+  send(&s, m, c, slot, gun, first, far)
+  send(&s, m, c, slot, gun, second, Minds.room_of(c, slot, gun))
+  Commons.hear(&s, slot, n15, n0_3, 0xC, 0x6E, 0x28)
+}
+// Missiles: those of the engine rise from its hatch and go after whom it aims at.
+positional fn launch(s: &Stages.Stage, t: &Car, m: Mounting, c: &Minds.Council, slot: u32 in 0..most) {
+  let is_engine = t.make == .engine
+  let on = stack(s.pool.actors[slot].on)
+  if is_engine {
+    if let mount = Stages.mount_of(s, slot, "c", t.heavy) { on = Stages.mounted(s, slot, mount) }
+  } else {
+    on = aim(&s, &c, slot, "c", t.heavy, m.speeds[2])
+  }
+  t.heavy = if is_engine then (t.heavy + 1) % 5 else (t.heavy & 1) ^ 1
+  if not Minds.is_free(&s, &c, slot, 2, on) { return }
+  let id = Minds.fire(
+    &s,
+    c,
+    slot,
+    Minds.Order(kind = .chaser, on = on, speed = m.speeds[2], far = Minds.room_of(c, slot, 2)),
+  )
+  if is_engine and id != nothing {
+    Bolts.aim_missile(
+      &s,
+      id,
+      c.all[slot].target.id,
+      Shots.Aim(turn_rate = n10, most = n6, pause = n0_033333335, life = n5),
+    )
+  }
+  Commons.hear(&s, slot, n15, n0_3, 0x2F, 0x6E, 0x28)
+}
+positional fn pull_heavy(s: &Stages.Stage, t: &Car, m: Mounting, c: &Minds.Council, slot: u32 in 0..most) {
+  if Aims.pull(&c.all[slot].guns[2], s.time) == none { return }
+  launch(&s, &t, m, &c, slot)
+  Aims.finish(&c.all[slot].guns[2], &s.dice)
+}
+positional fn has_come(s: Stages.Stage, slot: u32 in 0..most, at: u32) -> bool {
+  return Zones.allows(
+    s.mission,
+    Commons.word_of(s, slot, at),
+    Commons.word_of(s, slot, wrap(at + 4)),
+    Commons.whole_of(s, slot, wrap(at + 8)),
+  )
+}
+positional fn shoot(s: &Stages.Stage, t: &Car, m: Mounting, c: &Minds.Council, slot: u32 in 0..most) {
+  let is_engine = t.make == .engine
+  let d = s.difficulty * 4
+  for i in 0..(if is_engine then 2 else 3) bound 3 {
+    if Minds.target_of(&s, &c, slot) == none { continue }
+    let k = u32(i) % 3
+    let looks = stack(Heads.looking(t.heads[k], s.pool.actors[slot].on))
+    let far = Commons.single_of(s, slot, back_fire_far_at + d)
+    let cone = Commons.single_of(s, slot, back_fire_cone_at + d)
+    let is_seen = if k == 0 then Minds.sees_target(&s, &c, slot, looks, .player)
+        else Minds.sees_within(&s, &c, slot, if is_engine then looks else behind(looks), far, cone)
+    if not is_seen { continue }
+    if k == 2 {
+      pull_heavy(&s, &t, m, &c, slot)
+      continue
+    }
+    let gun = k & 1
+    let part = Aims.pull(&c.all[slot].guns[gun], s.time) else { continue }
+    if is_engine { fire_row(&s, &t, m, &c, slot, gun, u32(part)) } else { fire_pair(&s, &t, m, &c, slot, gun) }
+    Aims.finish(&c.all[slot].guns[gun], &s.dice)
+  }
+  if not is_engine or not has_come(s, slot, engine_opens_at) { return }
+  if not t.has_opened {
+    // The hatch opens, and from then on it looks to all sides.
+    t.has_opened = true
+    look_for(&s, &c, slot, n180)
+  }
+  pull_heavy(&s, &t, m, &c, slot)
+}
+
+// ---- Its cars
+
+// Where a record says how many cars follow, and where the number of the next one is.
+positional fn next_at(kind: u32) -> u32 {
+  return match kind { 0x2F { 0x134 } 0x30 { 0x11C } 0x34 { 0xD4 } else { 0xC8 } }
+}
+// Finds all that follow an engine, each from what stands with the one before it.
+positional fn find_cars(s: Stages.Stage, t: &Car, slot: u32 in 0..most) {
+  if t.looks_in <= 0 { return }
+  t.looks_in -= 1
+  if t.looks_in > 0 { return }
+  let things = s.things[..]
+  t.car_count = 0
+  var record = s.records[slot]
+  for i in 0..cars_most {
+    let at = wrap(record + next_at(Cartridges.half_at(things, record)))
+    if Cartridges.word_at(things, at) == 0 { return }
+    record = Levels.record_at(
+      things,
+      .actor,
+      Cartridges.half_at(things, wrap(at + Cartridges.word_at(things, wrap(at + 4)) + 2)),
+    )
+    t.cars[i] = u16(Cartridges.half_at(things, wrap(record + 6)) & 0xFFFF)
+    t.runs[i] = true
+    t.car_count = i + 1
+  }
+}
+// From the last one on, all cars that burn may fall.
+positional fn let_fall(s: Stages.Stage, q: &Railway, c: Minds.Council, slot: u32 in 0..most) {
+  if q.all[slot].looks_in > 0 { return }
+  for back in 0..q.all[slot].car_count {
+    let i = min(wrap(q.all[slot].car_count - 1 - back), cars_most - 1)
+    if not q.all[slot].runs[i] { continue }
+    let of = Stages.slot_of(s, q.all[slot].cars[i]) else { return }
+    if Minds.health_of(s, c, of) > 0 { return }
+    q.all[slot].runs[i] = false
+    if s.pool.actors[of].kind == .train { q.all[of].may_fall = true }
+  }
+}
+
+// ---- What it does
+
+positional fn stand(s: &Stages.Stage, t: Car, m: Mounting, c: Minds.Council, slot: u32 in 0..most) {
+  if Minds.health_of(s, c, slot) > 0 {
+    for i in 0..3 {
+      let back = t.recoils[i].now.negated().times(m.kicks[i])
+      let has_muzzle = t.muzzles[i] != 0
+      Stages.bend(&s, slot, t.bases[i], none, t.heads[i].yaw, none, false)
+      if has_muzzle {
+        Stages.bend(&s, slot, t.barrels[i], t.heads[i].pitch, none, none, false)
+        Stages.bend(&s, slot, t.muzzles[i], none, none, Frames.Point(x = zero, y = zero, z = back), false)
+      } else {
+        Stages.kick(&s, slot, t.barrels[i], back, t.heads[i].pitch)
+      }
+    }
+  }
+  Stages.stand(&s, slot, Commons.even(t.size.scale))
+}
+positional fn roll(s: &Stages.Stage, t: &Car, slot: u32 in 0..most) {
+  t.phase = t.phase.plus(s.time)
+  if t.phase.above(one) { t.phase = t.phase.minus(n2) }
+  let at = &s.pool.actors[slot].on.at
+  at.y = at.y.plus(Waves.sine(t.phase.times(pi)).times(Commons.single_of(s, slot, rocks_at)).times(n0_25))
+}
+positional fn burn(s: &Stages.Stage, t: &Car, slot: u32 in 0..most) {
+  if not t.smokes {
+    t.smokes = true
+    Blasts.smoke_of_car(&s, s.pool.actors[slot].on, s.pool.actors[slot].id)
+    return
+  }
+  t.next = t.next.minus(s.time)
+  if not t.next.at_most(zero) { return }
+  t.next = Singles.whole(Stages.throw(&s) % 4).times(n0_033333335)
+  wrap(t.blasts -= 1)
+  let at = s.pool.actors[slot].on.at
+  if t.blasts > 0 {
+    let x = at.x.plus(Stages.around(&s).over(n640))
+    let z = at.z.plus(Stages.around(&s).times(n0_015625))
+    let size = Doubles.longer(Stages.around(&s).times(n0_015625).size_of()).plus(long_1).shorter()
+    Blasts.explode(&s, Frames.Point(x = x, y = at.y.minus(n0_6), z = z), size)
+    Commons.hear(&s, slot, loud, n0_4, 0x29, 0x6E, 0x50)
+    return
+  }
+  Blasts.explode(&s, at, t.size.reach.times(n3))
+  Commons.hear(&s, slot, loud, half, 0x22, 0x7D, 0x50)
+  if is_engine(t.make) {
+    t.may_fall = true
+  } else {
+    let _ = Stages.dress(&s, slot, if t.make == .rebel_cargo then "r_tr_dst" else "tr_destro")
+    Stages.stand(&s, slot, Commons.even(t.size.scale))
+  }
+  t.state = if t.may_fall then .falls else .is_wreck
+  t.sinks = zero
+  t.spin = zero
+  t.turns_left = Stages.throw(&s) & 1 == 0
+}
+// It falls with its nose down and spins. True once it is on the ground.
+positional fn fall(s: &Stages.Stage, t: &Car, slot: u32 in 0..most) -> bool {
+  let a = &s.pool.actors[slot]
+  let down = Frames.Point(x = zero, y = one, z = zero)
+  let off = Frames.arc_cosine(Frames.dot(down, a.on.ahead)).times(Frames.radian)
+  if off.size_of().above(one) {
+    let axis = Frames.cross(a.on.ahead, down)
+    if axis.length_of().above(n0_00001) {
+      let nose = stack(Frames.Quat)
+      let spin = stack(Frames.Quat)
+      let both = stack(Frames.Quat)
+      Frames.quat_around_unit(
+        axis,
+        if off.less(zero) then (if off.less(less5) then less5 else off) else if off.above(n5) then n5 else off,
+        &nose,
+      )
+      Frames.quat_around_unit(
+        Frames.Point(x = zero, y = zero, z = if t.turns_left then one.negated() else one),
+        t.spin,
+        &spin,
+      )
+      t.spin = t.spin.plus(s.time.times(n10))
+      Frames.quat_product(spin, nose, &both)
+      a.on.ahead = Frames.quat_turned(both, a.on.ahead)
+      a.on.up = Frames.quat_turned(both, a.on.up)
+      a.on.straighten()
+    }
+  }
+  t.sinks = t.sinks.plus(s.time.times(n0_6))
+  a.way.y = a.way.y.plus(t.sinks)
+  a.on.at = Frames.reached(a.on.at, s.time, a.way)
+  let ground = Stages.height(s, a.on.at.x, a.on.at.z)
+  if not ground.at_most(a.on.at.y) { return false }
+  a.on.at.y = ground
+  return true
+}
+positional fn burst(s: &Stages.Stage, t: Car, slot: u32 in 0..most) {
+  let on = s.pool.actors[slot].on
+  let reach = t.size.reach
+  let count = Stages.throw(&s) % 5 + 5
+  Commons.scatter(
+    &s,
+    on.at,
+    count,
+    Commons.Pieces(
+      from = reach.times(half),
+      cone = 90,
+      slow = n3,
+      fast = n4,
+      rate = long_20,
+      rate_by = n6_4,
+      size = long_2,
+      size_by = n25_6,
+      life = Commons.long_of("0.3"),
+      life_by = n213_33333,
+    ),
+  )
+  let _ = Blasts.cloud(&s, on.at, nothing, n2, n1_5, n1_2, n0_8)
+  // The middle of its model is meant, though the original adds that as the train itself sees it.
+  let size = stack(Frames.Point)
+  let middle = Blasts.box_of(s, slot, &size)
+  Blasts.ring_sized(
+    &s,
+    .fire,
+    Poses.Pose(at = on.at.sum(middle), ahead = on.ahead, up = on.up),
+    size,
+    reach.times(n0_7),
+    reach.times(n1_1),
+    half,
+  )
+  Blasts.explode(&s, on.at, reach.times(n3_5))
+  Commons.hear(&s, slot, loud, half, 0x22, 0x7D, 0x50)
+  Stages.destroy(&s, s.pool.actors[slot].id)
+}
+
+export positional fn update(s: &Stages.Stage, q: &Railway, c: &Minds.Council, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  let make = t.make
+  let m = u8(make) % 5
+  for i in 0..3 { Heads.recover(&t.recoils[i], s.time) }
+  if t.state == .falls {
+    let is_down = fall(&s, &t, slot)
+    stand(&s, t, q.mountings[m], c, slot)
+    if is_down {
+      burst(&s, t, slot)
+      return
+    }
+  } else {
+    if t.state == .runs { Moves.pass_zones(&s, slot) }
+    let _ = Moves.go(&s, &c, slot)
+    roll(&s, &t, slot)
+    stand(&s, t, q.mountings[m], c, slot)
+    match t.state {
+      runs {
+        if is_engine(make) {
+          find_cars(s, &t, slot)
+          let_fall(s, &q, c, slot)
+        }
+        if (make == .engine or make == .guard) and not q.all[slot].is_stunned {
+          Minds.look(&s, &c, slot, Commons.goal_of(s, slot, goal_at), Commons.goal_of(s, slot, other_goal_at), s.time)
+          for i in 0..(if make == .engine then 2 else 3) bound 3 {
+            turn(&s, &q.all[slot], q.mountings[m], &c, slot, u32(i) % 3)
+          }
+          shoot(&s, &q.all[slot], q.mountings[m], &c, slot)
+        }
+      }
+      burns { burn(&s, &t, slot) }
+      is_wreck { if t.may_fall { t.state = .falls } }
+      falls { }
+    }
+  }
+  if Commons.word_of(s, slot, goes_far_at) == 0 {
+    q.all[slot].far.ticks = 0
+  } else if Commons.leaves(&s, slot, &q.all[slot].far) {
+    return
+  }
+  if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
+}
+
+export positional fn draw(s: &Stages.Stage, q: Railway, slot: u32 in 0..most) {
+  Stages.move_sound(&s, slot, 1, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x6E)
+  Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x78)
+  let _ = Stages.is_drawn(&s, slot, q.all[slot].size.reach)
+  Stages.shade(&s, slot)
+}
+
+// ---- What is done to it
+
+positional fn tell_off(s: &Stages.Stage, t: Car, said: &[Singles.Single; 2], by: Stages.Blow) {
+  if by.from == nothing or by.shooter != s.player { return }
+  let is_rebel = t.make == .rebel_engine or t.make == .rebel_cargo
+  if not is_rebel and by.kind == .ion { return }
+  let what: u16 = if not is_rebel then 0x15D else if Stages.throw(&s) & 1 != 0 then 0xAA else 0xC4
+  let last = &said[if is_rebel then 1 else 0]
+  if not s.clock.minus(last).at_least(n10) { return }
+  last = s.clock
+  Stages.say(&s, what, 0x73, 2)
+}
+positional fn stun(s: &Stages.Stage, t: &Car, slot: u32 in 0..most, by: Stages.Blow) {
+  if by.has_place { Blasts.flash_small(&s, by.at.difference(by.normal.scaled(n0_05)), n0_4) }
+  Commons.hear(&s, slot, n18, n0_3, 0x34, 0x78, 0x50)
+  if t.is_stunned { return }
+  let at = engines_at + s.difficulty * 4
+  let left: i32 = wrap(Commons.whole_of(s, slot, at) - i32(by.harm))
+  Commons.put_word(&s, slot, at, wrap(u32(left)))
+  if left > 0 { return }
+  t.is_stunned = true
+  Minds.tell_mission(&s, slot, stunned_gains_at)
+  for _ in 0..6 { Blasts.arcs(&s, none, s.pool.actors[slot].id, n0_4, true) }
+}
+positional fn may_be_harmed(s: Stages.Stage, make: Make, slot: u32 in 0..most) -> bool {
+  return match make {
+    engine { has_come(s, slot, engine_harm_at) }
+    rebel_engine { has_come(s, slot, rebel_harm_at) }
+    else { true }
+  }
+}
+/// It is hit.
+export positional fn hit(s: &Stages.Stage, q: &Railway, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
+  let t = &q.all[slot]
+  tell_off(&s, t, &q.said, by)
+  if by.kind == .ion {
+    stun(&s, &t, slot, by)
+  } else if (by.kind != .chaser or by.shooter != s.pool.actors[slot].id) and Minds.health_of(s, c, slot) > 0 {
+    Bolts.show_hit(&s, by)
+    Commons.hear(&s, slot, loud, n0_4, 0x29, 0x6E, 0x50)
+    if may_be_harmed(s, t.make, slot) and Minds.harm(&s, &c, slot, i32(by.harm)) <= 0 {
+      t.state = .burns
+      t.blasts = Stages.throw(&s) % 8 + 10
+      t.smokes = false
+      t.next = zero
+      Commons.fell_in_place(&s, slot, t.ranks)
+      Minds.let_go(&s, &c, slot)
+      Commons.hush(&s, slot)
+    }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}

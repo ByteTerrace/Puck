@@ -5,13 +5,13 @@
 module Jukeboxes
 import Banks
 import Cartridges
-import Inflates
 import Instruments
 import Levels
 import Singles
 import Songs
 import Sprays
 import Studios
+import Unzips
 
 // Numbers that the original writes out.
 const n1000: Singles.Single = Singles.of("1000")
@@ -226,7 +226,7 @@ export positional fn load_short(bank: &Banks.Bank) -> bool {
 }
 
 positional fn is_there(s: Studios.Studio, id: u32) -> bool { return Songs.is_there(s.songs, id) }
-positional fn start(s: &Studios.Studio, d: &Inflates.Desk, rom: [u8], e: Entry) -> u32 {
+positional fn start(s: &Studios.Studio, d: &Unzips.Desk, rom: [u8], e: Entry) -> u32 {
   let _ = Banks.load_song(&s.bank, &d, rom, e.song)
   let id = Songs.play(&s.songs, &s.band, s.bank, e.group, e.song, Songs.Opening())
   Instruments.fade(&s.band, e.loud, 0, Instruments.usual_music, .nothing, 0)
@@ -273,7 +273,7 @@ positional fn leave(j: &Jukebox, is_mute: bool) {
 
 // ---- From one song to the next
 
-positional fn change(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8]) {
+positional fn change(j: &Jukebox, s: &Studios.Studio, d: &Unzips.Desk, rom: [u8]) {
   for i in 0..shelf_most { if j.left[i].key != nobody { j.left[i].age = wrap(j.left[i].age + 1) } }
   let place: u32 in 0..shelf_most? = find_left(j, key_of(j.next))
   if not j.is_playing {
@@ -335,7 +335,7 @@ positional fn change(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u
   j.is_changing = false
   j.is_ending = false
 }
-positional fn cross(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8], place: u32 in 0..shelf_most?) {
+positional fn cross(j: &Jukebox, s: &Studios.Studio, d: &Unzips.Desk, rom: [u8], place: u32 in 0..shelf_most?) {
   var ways = if j.next.ends_former then 0u32 else if j.next.mutes_former then Songs.mutes_former else Songs.holds_former
   if j.next.at_mark { ways = ways | Songs.waits_for_mark }
   var to: u32 = 0
@@ -656,7 +656,7 @@ export positional fn stop(j: &Jukebox, s: &Studios.Studio) {
   forget(&j)
 }
 /// Begins again with the first song.
-export positional fn restart(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk, rom: [u8]) {
+export positional fn restart(j: &Jukebox, s: &Studios.Studio, d: &Unzips.Desk, rom: [u8]) {
   if not j.has_begun { return }
   copy(j.first, &j.next)
   copy(j.first, &j.saved)
@@ -668,7 +668,7 @@ export positional fn restart(j: &Jukebox, s: &Studios.Studio, d: &Inflates.Desk,
 export positional fn advance(
   j: &Jukebox,
   s: &Studios.Studio,
-  d: &Inflates.Desk,
+  d: &Unzips.Desk,
   rom: [u8],
   level: u32,
   signs: Signs,

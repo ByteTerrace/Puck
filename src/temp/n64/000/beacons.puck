@@ -1,0 +1,168 @@
+/// The small lights that stand on ships, buildings and platforms, and blink there. Which kinds of them a model has is
+/// said in the cartridge, and where they stand is said by the mounts of the model. The original has this in
+/// `shockwave_fx.c` and `sfx_spawners.c`.
+module Beacons
+import Actors
+import Cartridges
+import Crafts
+import Rosters
+import Shines
+import Singles
+import Stages
+
+const most = Actors.actors_most
+export const kinds: u32 = 19
+/// So many of them a model can have.
+export const beacons_most: u32 = 12
+
+const names_at: u32 = 0x80093E1C
+const inks_at: u32 = 0x80093D38
+const sizes_at: u32 = 0x80093D84
+const before_at: u32 = 0x80093DD0
+const speeds_at: u32 = 0x80093CA0
+const half: Singles.Single = Singles.of("0.5")
+const n1_1: Singles.Single = Singles.of("1.1")
+
+/// What the lights of one kind do now.
+export struct Blink { phase: Shines.Phase = .on steps: i16 }
+export struct Lights without == {
+  has: [u32; Rosters.models_most]             // The groups that a model has, a bit for each.
+  inks: [u32; kinds]
+  sizes: [Singles.Single; kinds]
+  before: [Singles.Single; kinds]
+  speeds: [[u16; 4]; kinds]                   // Of each phase, in 256 parts of it in a second.
+  owners: [u16; most]                         // Whose lights stand in a place now.
+  blinks: [[Blink; kinds]; most]
+}
+/// One of them: the mount that it stands on, and what it is.
+export struct Beacon { mount: u32 in 0..Crafts.mounts_most kind: u32 in 0..kinds is_wide: bool }
+
+struct Group { bit: u32 name: [u8] kind: u32 in 0..kinds is_wide: bool are_many: bool }
+// What each bit of a model stands for, in the order of the original.
+const groups: [Group; 24] = [
+  Group(bit = 0x1, name = "glwa", kind = 0, is_wide = false, are_many = false),
+  Group(bit = 0x200, name = "glwa", kind = 11, is_wide = false, are_many = false),
+  Group(bit = 0x20, name = "glwa", kind = 5, is_wide = false, are_many = false),
+  Group(bit = 0x4000, name = "glwa", kind = 15, is_wide = false, are_many = false),
+  Group(bit = 0x2, name = "glwb", kind = 3, is_wide = false, are_many = false),
+  Group(bit = 0x400, name = "glwb", kind = 12, is_wide = false, are_many = false),
+  Group(bit = 0x4, name = "glwa", kind = 1, is_wide = false, are_many = true),
+  Group(bit = 0x4, name = "glwb", kind = 1, is_wide = false, are_many = true),
+  Group(bit = 0x4, name = "glwc", kind = 1, is_wide = false, are_many = true),
+  Group(bit = 0x8, name = "glwa", kind = 4, is_wide = false, are_many = false),
+  Group(bit = 0x10, name = "glwa", kind = 6, is_wide = false, are_many = false),
+  Group(bit = 0x40, name = "glwa", kind = 7, is_wide = false, are_many = false),
+  Group(bit = 0x80, name = "glwb", kind = 0, is_wide = false, are_many = false),
+  Group(bit = 0x100, name = "glwa", kind = 10, is_wide = false, are_many = true),
+  Group(bit = 0x100, name = "glwb", kind = 9, is_wide = true, are_many = true),
+  Group(bit = 0x800, name = "glwa", kind = 12, is_wide = false, are_many = false),
+  Group(bit = 0x1000, name = "glwa", kind = 13, is_wide = false, are_many = false),
+  Group(bit = 0x2000, name = "glwa", kind = 14, is_wide = false, are_many = false),
+  Group(bit = 0x8000, name = "glwa", kind = 16, is_wide = true, are_many = false),
+  Group(bit = 0x10000, name = "glwb", kind = 2, is_wide = false, are_many = false),
+  Group(bit = 0x10000, name = "glwa", kind = 12, is_wide = false, are_many = false),
+  Group(bit = 0x20000, name = "glwa", kind = 17, is_wide = false, are_many = false),
+  Group(bit = 0x40000, name = "glwa", kind = 18, is_wide = false, are_many = false),
+  Group(bit = 0x80000, name = "glwb", kind = 18, is_wide = false, are_many = false)
+]
+
+/// Reads what the cartridge says of them for the models of a level.
+export positional fn begin(rom: [u8], l: &Lights, library: Rosters.Library) {
+  for i in 0..Rosters.models_most { l.has[i] = 0 }
+  for i in 0..most { l.owners[i] = Actors.nothing }
+  for i in 0..64u32 {
+    let at = wrap(Cartridges.table_at(names_at) + i * 8)
+    let name = Cartridges.word_at(rom, at)
+    if name == 0 { break }
+    let model = Rosters.find(library, Cartridges.name_at(rom, Cartridges.table_at(name), 16))
+    if model < Rosters.models_most { l.has[model] = l.has[model] | Cartridges.word_at(rom, wrap(at + 4)) }
+  }
+  for i in 0..kinds {
+    // The cartridge has the red one first.
+    l.inks[i] = bswap(Cartridges.word_at(rom, wrap(Cartridges.table_at(inks_at) + i * 4)))
+    let size = Singles.Single(bits = Cartridges.word_at(rom, wrap(Cartridges.table_at(sizes_at) + i * 4)))
+    l.sizes[i] = if size.above(half) then size else size.times(n1_1)
+    l.before[i] = Singles.Single(bits = Cartridges.word_at(rom, wrap(Cartridges.table_at(before_at) + i * 4)))
+    for k in 0..4 {
+      l.speeds[i][k] = u16(Cartridges.half_at(rom, wrap(Cartridges.table_at(speeds_at) + i * 8 + u32(k) * 2)) & 0xFFFF)
+    }
+  }
+}
+
+positional fn set_of(m: Crafts.Model, name: [u8]) -> u32 in 0..Crafts.sets_most? {
+  for i in 0..m.set_count {
+    var is = true
+    for k in 0..8u32 {
+      let c = name[k] else 0
+      if m.sets[i].name[k] != c { is = false }
+      if c == 0 { break }
+    }
+    if is { return i }
+  }
+  return none
+}
+
+struct List { count: u32 in 0..=beacons_most = 0 is_list: bool = false }
+positional fn add_group(g: Group, m: Crafts.Model, to: &[Beacon; beacons_most], n: &List) {
+  let which = set_of(m, g.name) else {
+    // A group without a place takes the ones before it away.
+    n.count = 0
+    n.is_list = false
+    return
+  }
+  let count = min(m.sets[which].count, Crafts.mounts_most)
+  if count == 0 {
+    n.count = 0
+    n.is_list = false
+    return
+  }
+  let are_many = count >= 2 or g.are_many
+  // One that stands alone gives its place to the next one.
+  if not n.is_list { n.count = 0 }
+  if are_many { n.is_list = true }
+  for i in 0..count {
+    if n.count >= beacons_most { return }
+    let mount = wrap(m.sets[which].first + i)
+    if mount < Crafts.mounts_most { to[n.count] = Beacon(mount = mount, kind = g.kind, is_wide = g.is_wide) }
+    n.count = min(n.count + 1, beacons_most)
+  }
+}
+/// Writes the lights that a model has, and gives how many.
+export positional fn list(
+  l: Lights,
+  library: Rosters.Library,
+  model: u16,
+  to: &[Beacon; beacons_most],
+) -> u32 in 0..=beacons_most {
+  if model >= Rosters.models_most { return 0 }
+  let has = l.has[model]
+  if has & 0xFFFFF == 0 { return 0 }
+  let n = stack(List)
+  for i in 0..length(groups) {
+    let g = groups[i]
+    if has & g.bit != 0 { add_group(g, library.models[model], &to, &n) }
+  }
+  return n.count
+}
+
+/// Has them all blink on, whether they are seen or not.
+export positional fn blink(l: &Lights, s: Stages.Stage, time: Singles.Single) {
+  for slot in 0..most {
+    let model = s.pool.actors[slot].model
+    if model >= Rosters.models_most or l.has[model] == 0 { continue }
+    let id = s.pool.actors[slot].id
+    if l.owners[slot] != id {
+      l.owners[slot] = id
+      for i in 0..kinds { l.blinks[slot][i] = Blink(phase = .on, steps = i16(s.lamp_times[slot] & 0x7FF)) }
+    }
+    for i in 0..kinds {
+      let b = &l.blinks[slot][i]
+      let speed = Singles.whole(i32(l.speeds[i][u8(b.phase)]))
+      b.steps = wrap(Singles.whole(i32(b.steps)).plus(speed.times(time)).cut())
+      if b.steps > 0x100 {
+        b.steps = 0
+        b.phase = Shines.Phase((u8(b.phase) + 1) & 3)
+      }
+    }
+  }
+}

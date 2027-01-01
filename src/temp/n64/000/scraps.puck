@@ -1,0 +1,165 @@
+/// Parts that come off a model and fly away by themselves, such as the head of a walker. The original has them in
+/// `sfx_obj.c`.
+module Scraps
+import Actors
+import Blasts
+import Crafts
+import Frames
+import Grounds
+import Poses
+import Singles
+import Stages
+
+const less0_05: Singles.Single = Singles.of("-0.05")
+const n8: Singles.Single = Singles.of("8")
+const n4: Singles.Single = Singles.of("4")
+const n360: Singles.Single = Singles.of("360")
+const less2: Singles.Single = Singles.of("-2")
+const n0_040000003: Singles.Single = Singles.of("0.040000003")
+const n0_01: Singles.Single = Singles.of("0.01")
+const n0_25: Singles.Single = Singles.of("0.25")
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+/// How one flies off.
+export struct Order without == {
+  way: Frames.Point
+  gravity: Singles.Single = n8
+  life: Singles.Single = less2                // How long it is there. Below 0 it stays until it has bounced so often.
+  bounce: Singles.Single = half
+  offset: Frames.Point = Frames.Point(x = zero, y = less0_05, z = zero)
+  spin: Singles.Single = n360
+}
+export struct Scrap without == {
+  of: u16 = nothing
+  part: u32 in 0..Crafts.parts_most = 0
+  order: Order
+  place: Frames.Frame                         // The part as it was in the world, around its own middle.
+  axis: Frames.Point
+  age: Singles.Single
+}
+export struct Yard { all: [Scrap; most] }
+
+/// An order as the original begins each with: up and aside as chance has it.
+export positional fn thrown(s: &Stages.Stage) -> Order {
+  let m = stack(Frames.Frame)
+  Frames.set_turn(&m, .x, Singles.whole(Stages.throw(&s) % 45))
+  Frames.turn_by(&m, .y, Singles.whole(Stages.throw(&s)))
+  return Order(
+    way = Frames.Point(x = m.m[1].negated().times(n4), y = m.m[4].negated().times(n4), z = m.m[7].negated().times(n4)),
+  )
+}
+
+positional fn axis_of(way: Frames.Point) -> Frames.Point {
+  var axis = Frames.Point(x = way.z.negated(), y = zero, z = way.x)
+  if axis.x.same(zero) and axis.z.same(zero) { axis.x = one }
+  return axis.unit()
+}
+/// Has a part come off, with all that hangs on it, and gives the number of the piece.
+export positional fn throw_off(
+  s: &Stages.Stage,
+  y: &Yard,
+  on: u32 in 0..most,
+  part: u32 in 0..Crafts.parts_most,
+  o: Order,
+) -> u16 {
+  let slot = Stages.make(&s, .part, .large, wrap(s.pool.actors[on].first + 1)) else { return nothing }
+  let k = &y.all[slot]
+  k.of = s.pool.actors[on].id
+  k.part = part
+  k.order = o
+  k.axis = axis_of(o.way)
+  k.age = zero
+  Stages.follow(&s, slot, k.of)
+  Stages.place_of_part(s, on, part, &k.place)
+  let a = &s.pool.actors[slot]
+  a.has_pose = true
+  a.on = Poses.Pose(
+    at = Frames.Point(x = k.place.m[9], y = k.place.m[10], z = k.place.m[11]),
+    ahead = Frames.Point(x = zero, y = zero, z = one),
+    up = Frames.Point(x = zero, y = one, z = zero),
+  )
+  a.way = o.way
+  k.place.m[9] = o.offset.x.negated()
+  k.place.m[10] = o.offset.y.negated()
+  k.place.m[11] = o.offset.z.negated()
+  Stages.cut_off(&s, on, part)
+  Stages.join(&s, slot, .others)
+  show(&s, y, slot)
+  return a.id
+}
+/// Puts the part where its piece is now.
+export positional fn show(s: &Stages.Stage, y: Yard, slot: u32 in 0..most) {
+  let on = Stages.slot_of(s, y.all[slot].of) else { return }
+  let m = stack(Frames.Frame)
+  Poses.write_frame(s.pool.actors[slot].on, Frames.Point(x = one, y = one, z = one), &m)
+  Crafts.move_by(&m, y.all[slot].order.offset)
+  let to = stack(Frames.Frame)
+  Frames.product(m, y.all[slot].place, &to)
+  Stages.set_part(&s, on, y.all[slot].part, to)
+}
+
+/// Lets a tick pass for one. True once its time is over. Then it goes, unless whoever it came from still needs it.
+export positional fn update(s: &Stages.Stage, y: &Yard, slot: u32 in 0..most) -> bool {
+  let k = &y.all[slot]
+  let a = &s.pool.actors[slot]
+  let o = &k.order
+  if Stages.followed(s, slot) == nothing {
+    Stages.destroy(&s, a.id)
+    return false
+  }
+  if not a.has_pose { return false }
+  if o.life.at_least(zero) {
+    o.life = o.life.minus(s.time)
+    if o.life.less(zero) { return true }
+  }
+  k.age = k.age.plus(s.time)
+  let hit = stack(Grounds.Hit)
+  let high = Grounds.height_at(s.ground, a.on.at.x.plus(o.offset.x), a.on.at.z.plus(o.offset.z), &hit)
+  if high.less(a.on.at.y.plus(o.offset.y).plus(zero)) and not meet_ground(&k, &a, hit) { return false }
+  a.on.at = Frames.Point(
+    x = a.on.at.x.plus(a.way.x.times(s.time)),
+    y = a.on.at.y.plus(a.way.y.times(s.time)),
+    z = a.on.at.z.plus(a.way.z.times(s.time)),
+  )
+  a.way.y = a.way.y.plus(o.gravity.times(s.time))
+  let q = stack(Frames.Quat)
+  Frames.quat_around_unit(k.axis, o.spin.times(s.time), &q)
+  a.on.ahead = Frames.quat_turned(q, a.on.ahead)
+  a.on.up = Frames.quat_turned(q, a.on.up)
+  a.on.straighten()
+  return false
+}
+// It bounces, unless it goes up already. False if that was its last time.
+positional fn meet_ground(k: &Scrap, a: &Actors.Actor, hit: Grounds.Hit) -> bool {
+  let o = &k.order
+  var long = a.way.length_of()
+  let way = a.way.unit()
+  let by = two.times(Frames.dot(way, hit.normal))
+  if not by.above(zero) { return true }
+  if k.age.less(n0_25) and a.way.x.times(a.way.x).plus(a.way.z.times(a.way.z)).less(n0_040000003) { long = zero }
+  k.age = zero
+  long = long.times(o.bounce)
+  if long.less(n0_01) {
+    a.way = nowhere
+    o.spin = zero
+    return true
+  }
+  if o.life.less(zero) {
+    o.life = o.life.plus(one)
+    if o.life.at_least(zero) {
+      o.life = zero
+      return false
+    }
+  }
+  a.way = Blasts.bounced(way, hit.normal, by, long)
+  k.axis = axis_of(a.way)
+  o.spin = o.spin.times(o.bounce)
+  return true
+}

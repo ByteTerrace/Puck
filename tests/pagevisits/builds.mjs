@@ -1,5 +1,5 @@
 // The compiler of a page builds that page, itself in it, and what it makes is held against the page that `puckc page`
-// made of the same sources. README.md beside it has the commands. It takes nothing but node:
+// made of the same sources with `--compiler-sources`. README.md beside it has the commands. It takes nothing but node:
 //
 //     node tests/pagevisits/builds.mjs <folder of the page>
 //     node tests/pagevisits/builds.mjs <puckc> <folder of the page> [<chrome>] [<options of puckc> ...]
@@ -19,6 +19,10 @@ const words = process.argv.slice(2);
 const puckc = words.length > 1 ? words.shift() : undefined;
 const folder = words.shift();
 if (!folder) throw new Error('expected the folder of a page');
+if (!readdirSync(folder).includes('tree')) {
+  console.log('FAIL  the page has no `tree`, the sources of the compiler: make it with `puckc page --compiler-sources`');
+  process.exit(1);
+}
 const given = words.length !== 0 && !words[0].startsWith('--') ? words.shift() : undefined;
 const chrome = given ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
 // The compiler that a page brings is not the one that made it: what it builds in lies under this.

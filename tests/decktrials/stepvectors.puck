@@ -1,0 +1,51 @@
+/// The vectors of [SingleStepTests](https://github.com/SingleStepTests/65x02), 10,000 for each opcode of the 2A03: the
+/// registers and the memory before one instruction and behind it, and what the bus did in each cycle.
+module StepVectors
+import DeckProcessors
+
+/// An address and the byte there.
+export positional struct Cell { address: u16 value: u8 }
+
+/// What the bus did in one cycle.
+export positional struct Cycle { address: u16 value: u8 kind: [u8] }
+
+/// The registers and the memory at one moment.
+export struct Moment { pc: u16 = 0 s: u8 = 0 a: u8 = 0 x: u8 = 0 y: u8 = 0 p: u8 = 0 ram: [Cell] = [] }
+
+/// One instruction.
+export struct Vector { name: [u8] = "" initial: Moment final: Moment cycles: [Cycle] = [] }
+
+/// The memory of the vectors, all of it RAM.
+export struct Memory { bytes: [u8; 65536] }
+
+/// Runs [vector] cycle by cycle in [memory]. Returns nothing, or what was not as it should be.
+export positional fn told(vector: Vector, memory: &Memory) -> [u8] {
+  for cell in vector.initial.ram { memory.bytes[cell.address] = cell.value }
+  let from = vector.initial
+  let cpu = stack(DeckProcessors.Processor(
+    a = from.a,
+    x = from.x,
+    y = from.y,
+    s = from.s,
+    flags = (from.p & ~DeckProcessors.pushed) | DeckProcessors.always,
+    pc = from.pc,
+    sequence = 0,
+  ))
+  for cycle in vector.cycles {
+    let asked = cpu.access()
+    if asked.address != cycle.address { return "address" }
+    if asked.writes != (cycle.kind == "write") { return "direction" }
+    if asked.writes { memory.bytes[asked.address] = asked.value }
+    let value = memory.bytes[asked.address]
+    if value != cycle.value { return "value" }
+    cpu.take(value)
+    cpu.end_cycle(irq = false, nmi = false)
+  }
+  if cpu.step != 0 and not cpu.is_jammed() { return "length" }
+  let to = vector.final
+  if cpu.a != to.a or cpu.x != to.x or cpu.y != to.y or cpu.s != to.s { return "registers" }
+  if cpu.flags != (to.p & ~DeckProcessors.pushed) | DeckProcessors.always { return "flags" }
+  if cpu.pc != to.pc { return "counter" }
+  for cell in to.ram { if memory.bytes[cell.address] != cell.value { return "memory" } }
+  return ""
+}

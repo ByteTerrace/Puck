@@ -1,0 +1,1009 @@
+/// The cameras of a flight: behind the craft at two distances, beside it, in the cockpit, one that stays where it is,
+/// and those that look on when it falls. Going from one to another takes a while, and that is a camera too.
+module CraftCameras
+import CraftFlights
+import Doubles
+import Frames
+import Grounds
+import Hulls
+import Singles
+import Sprays
+import Waves
+
+// Numbers that the original writes out.
+const n80: Singles.Single = Singles.of("80")
+const less45: Singles.Single = Singles.of("-45")
+const n45: Singles.Single = Singles.of("45")
+const n0_075: Singles.Single = Singles.of("0.075")
+const n0_3515625: Singles.Single = Singles.of("0.3515625")
+const long_240: Doubles.Double = Doubles.of("240")
+const n2: Singles.Single = Singles.of("2")
+const n3_1415927: Singles.Single = Singles.of("3.1415927")
+const long_0_5: Doubles.Double = Doubles.of("0.5")
+const n120: Singles.Single = Singles.of("120")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n8_75: Singles.Single = Singles.of("8.75")
+const n0_0001: Singles.Single = Singles.of("0.0001")
+const n1000: Singles.Single = Singles.of("1000")
+const n5: Singles.Single = Singles.of("5")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n0_046875: Singles.Single = Singles.of("0.046875")
+const n0_25: Singles.Single = Singles.of("0.25")
+const less7_5: Singles.Single = Singles.of("-7.5")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n64: Singles.Single = Singles.of("64")
+const n6: Singles.Single = Singles.of("6")
+const n6_4: Singles.Single = Singles.of("6.4")
+const long_10: Doubles.Double = Doubles.of("10")
+const long_0_25: Doubles.Double = Doubles.of("0.25")
+const n0_17777778: Singles.Single = Singles.of("0.17777778")
+const n1_0666667: Singles.Single = Singles.of("1.0666667")
+const n0_7111111: Singles.Single = Singles.of("0.7111111")
+const less0_125: Singles.Single = Singles.of("-0.125")
+const n0_625: Singles.Single = Singles.of("0.625")
+const n21_333334: Singles.Single = Singles.of("21.333334")
+const less0_375: Singles.Single = Singles.of("-0.375")
+const less0_75: Singles.Single = Singles.of("-0.75")
+const n0_05: Singles.Single = Singles.of("0.05")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const ninety = Frames.ninety
+const radian = Frames.radian
+const tick: Singles.Single = Singles.of("0.033333335")
+const near_zero: Singles.Single = Singles.of("0.01")
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+/// How a camera goes where it goes.
+export enum Kind: u8 {
+  fixed = 0
+  rides = 1                                 // On the craft,
+  turns = 2                                 // from a place of its own,
+  follows = 3
+  changes = 4                               // from one camera to another.
+}
+export enum Mode: u8 { free = 0 near = 1 behind = 2 inside = 3 circles = 4 }
+
+export flags State: u16 {
+  none = 0
+  on = 0x1
+  level = 0x2                               // It never leans.
+  keeps_behind = 0x8                        // It stays behind the craft and close to it.
+  apart = 0x10                              // Not one of those that the player picks.
+  leaves = 0x20                             // When [Camera.leaves_in] is over.
+  seeks = 0x40                              // It gets away from what stands between it and the craft.
+  flat = 0x200                              // It only takes the way of the craft, not its climb or lean.
+  stays = 0x400                             // It does not get nearer when the craft is far away.
+}
+
+/// Whose frame a camera hangs on or looks at.
+export enum Frame: u8 { nothing = 0 home = 1 craft = 2 prey = 3 tow = 4 }
+
+export struct Camera without == {
+  state: State
+  kind: Kind = .fixed
+  mode: Mode = .free
+  at: Frames.Point
+  angles: Frames.Point
+  frame: Frames.Frame
+  offset: Frames.Point                      // From what it hangs on,
+  offset_first: Frames.Point                // and without a held roll.
+  follows: Frame = .home
+  looks_at: Frame = .home
+  aim: Frames.Point                         // From what it looks at,
+  aim_first: Frames.Point                   // and without a held roll.
+  has_angles: bool = false                          // It takes the angles of the craft.
+  far: Singles.Single                       // How far it stays behind.
+  speed: Singles.Single
+  most: Singles.Single
+  first_speed: Singles.Single
+  last_time: Singles.Single                 // How long the last tick was.
+  rolling: Singles.Single                   // How long a roll has been held, up to a second.
+  leans: Singles.Single                     // How much of the lean of the craft it takes on in a tick.
+  hidden_for: Singles.Single
+  clear: Singles.Single                     // How far it stays above the ground.
+  from: u32 in 0..10 = 0                    // The two that it changes between.
+  to: u32 in 0..10 = 0
+  time: Singles.Single
+  lasts: Singles.Single
+  waits: Singles.Single
+  yaw: Singles.Single                       // Where the player looks,
+  pitch: Singles.Single
+  yaw_most: Singles.Single                  // and how far that goes.
+  pitch_least: Singles.Single
+  pitch_most: Singles.Single
+  circles_by: Singles.Single                // Degrees in a second, around the craft,
+  nears_by: Singles.Single                  // and how fast it gets away from it.
+  leaves_in: Singles.Single
+}
+
+// The first six belong to the craft, and the last of these stays where it is. The other four change, look on when
+// the craft falls, or show something else.
+const own: u32 = 6
+const changer: u32 = 6
+const onlooker: u32 = 7
+const outside: u32 = 5
+const tower: u32 = 9
+
+/// Whatever is watched, and how the player wants it.
+export struct Watched without == {
+  frame: Frames.Frame                       // The craft,
+  prey: Frames.Frame                        // whoever it has on its cable, and a place beyond the craft for that.
+  tow: Frames.Frame
+  angles: Frames.Point
+  make: CraftFlights.Make = .xwing
+  state: CraftFlights.State
+  is_dying: bool                            // The game waits until it is over.
+  stick: CraftFlights.Stick
+  is_level: bool                            // The camera never leans.
+  looks_back: bool                          // In the cockpit a look also goes back when the stick is let go.
+  looks_down: bool                          // At the sight for bombs of a Y-wing.
+  is_space: bool
+}
+/// What the camera sees, which says how near the ground can be.
+export struct View without == {
+  width: u32 = 320
+  height: u32 = 240
+  degrees: Singles.Single
+  near: Singles.Single
+}
+/// How far a player can look around in a cockpit, which is from the cartridge.
+export struct Limits without == { yaw: Singles.Single least: Singles.Single most: Singles.Single }
+
+export struct Cameras without == {
+  all: [Camera; 10]
+  now: u32 in 0..10 = 2
+  chosen: u32 in 0..6 = 0                   // Which one the player has picked.
+  view: View
+  limits: Limits
+  is_over: bool                             // A camera with [State.leaves] has shown all of it.
+  cuts: u32 = 0                             // How often it has jumped, and whoever hears through it along with it.
+  hides_view: bool                          // The one that stays was picked, so nothing is drawn over the picture.
+}
+
+positional fn reset(c: &Camera, state: State) {
+  c = Camera(state = state)
+  c.offset = nowhere
+  Frames.set_scale(&c.frame, one, one, one)
+  c.lasts = one
+  c.yaw_most = n80
+  c.pitch_least = less45
+  c.pitch_most = n45
+  c.last_time = tick
+  c.leans = n0_075
+  c.clear = n0_3515625
+}
+
+positional fn place(c: &Camera, at: Frames.Point) {
+  c.at = at
+  c.frame.m[9] = at.x
+  c.frame.m[10] = at.y
+  c.frame.m[11] = at.z
+}
+positional fn place_of(m: Frames.Frame) -> Frames.Point { return Frames.Point(x = m.m[9], y = m.m[10], z = m.m[11]) }
+positional fn ahead_of(m: Frames.Frame) -> Frames.Point { return Frames.Point(x = m.m[2], y = m.m[5], z = m.m[8]) }
+positional fn up_of(m: Frames.Frame) -> Frames.Point { return Frames.Point(x = m.m[1], y = m.m[4], z = m.m[7]) }
+positional fn is_nowhere(p: Frames.Point) -> bool { return p.x.same(zero) and p.y.same(zero) and p.z.same(zero) }
+
+positional fn frame_of(f: Frame, w: Watched, to: &Frames.Frame) {
+  match f {
+    craft { to.m = w.frame.m }
+    prey { to.m = w.prey.m }
+    tow { to.m = w.tow.m }
+    nothing, home { Frames.set_scale(&to, one, one, one) }
+  }
+}
+positional fn turn_to(m: &Frames.Frame, angles: Frames.Point) {
+  let at = place_of(m)
+  Frames.set_euler(&m, at, angles)
+}
+
+// ---- The ground
+
+// Keeps the corners of the picture out of the ground.
+positional fn clear_corners(c: &Camera, v: View, m: Grounds.Map) {
+  let by_height = long_240.over(Doubles.whole(i32(clamp(v.height, 1, 4096))))
+  let wide = Doubles.longer(Singles.whole(i32(clamp(v.width, 1, 4096))).negated())
+  let tall = Doubles.longer(Singles.whole(i32(clamp(v.height, 1, 4096))).negated())
+  let angle = v.degrees.plus(n2).times(half).times(n3_1415927).over(Frames.half_turn)
+  let to = Frames.Point(
+    x = wide.times(long_0_5).times(by_height).shorter(),
+    y = tall.times(long_0_5).times(by_height).shorter(),
+    z = n120.over(Waves.sine(angle).over(Waves.cosine(angle))),
+  ).unit()
+  let far = n2.times(v.near)
+  let a = to.scaled(far)
+  // The original leaves out the fourth.
+  let corners = stack([
+    Frames.moved(c.frame, a),
+    Frames.moved(c.frame, Frames.Point(x = a.x.negated(), y = a.y, z = a.z)),
+    Frames.moved(c.frame, Frames.Point(x = a.x.negated(), y = a.y.negated(), z = a.z))
+  ])
+  for corner in corners {
+    let way = corner.difference(c.at)
+    let hit = stack(Grounds.Hit)
+    if not Grounds.is_between(m, c.at, way, &hit) { continue }
+    let back = Frames.safe_unit(way)
+    let off = Frames.Point(x = back.x.negated(), y = back.y.negated(), z = back.z.negated())
+    place(&c, Frames.reached(hit.at, far, off))
+  }
+}
+
+positional fn stay_above(c: &Cameras, i: u32 in 0..10, w: Watched, m: Grounds.Map) {
+  if w.is_space or c.all[c.now].mode == .inside { return }
+  let it = &c.all[i]
+  if it.mode == .inside { return }
+  if it.state & .leaves == .none and i == c.now { clear_corners(&it, c.view, m) }
+  let hit = stack(Grounds.Hit)
+  let ground = Grounds.height_at(m, it.frame.m[9], it.frame.m[11], &hit)
+  if ground.minus(it.frame.m[10]).less(it.clear) {
+    let y = hit.at.y.minus(it.clear)
+    it.frame.m[10] = y
+    it.at.y = y
+  }
+}
+
+// ---- Where they go
+
+positional fn circle(c: &Camera, w: Watched, time: Singles.Single) {
+  let around = stack(Frames.Quat)
+  let over = stack(Frames.Quat)
+  let both = stack(Frames.Quat)
+  let turned = stack(Frames.Frame)
+  let on = stack(Frames.Frame)
+  frame_of(c.looks_at, w, &on)
+  Frames.quat_around_unit(Frames.Point(x = zero, y = one, z = zero), c.yaw, &around)
+  Frames.quat_around_unit(Frames.Point(x = one, y = zero, z = zero), c.pitch, &over)
+  Frames.quat_product(around, over, &both)
+  Frames.set_quat(&turned, both)
+  c.far = c.far.plus(c.nears_by.times(time))
+  let least: Singles.Single = n1_5
+  if c.far.less(least) {
+    c.far = least
+    c.nears_by = zero
+  }
+  place(&c, Frames.turned(turned, Frames.Point(x = zero, y = zero, z = c.far)).sum(place_of(on)))
+  c.yaw = c.yaw.plus(c.circles_by.times(time))
+  c.yaw = Frames.rest_of(c.yaw.plus(Frames.half_turn), Frames.turn).minus(Frames.half_turn)
+}
+
+// Gets nearer to a place behind the craft, the faster the farther it is.
+positional fn follow(c: &Cameras, i: u32 in 0..10, w: Watched, whole_time: Singles.Single) {
+  let it = &c.all[i]
+  var time = whole_time
+  let on = stack(Frames.Frame)
+  frame_of(it.follows, w, &on)
+  let to = if is_nowhere(it.offset) then place_of(on) else Frames.moved(on, it.offset)
+  if it.last_time.less(time) and not it.last_time.same(zero) {
+    // A tick that is longer than the last one goes the rest of its way straight ahead.
+    let way = Frames.safe_unit(to.difference(it.at))
+    place(&it, Frames.reached(it.at, it.speed.times(time.minus(it.last_time)), way))
+    time = it.last_time
+  }
+  it.last_time = time
+  let way = to.difference(it.at)
+  let far = way.length_of()
+  var wanted = zero
+  if far.above(near_zero) {
+    let apart = far.minus(it.far).size_of()
+    wanted = (if apart.above(one) then one else apart).times(it.most)
+    let more = wanted.minus(it.speed)
+    var step = it.most.times(time)
+    let least = more.size_of().times(time)
+    if least.less(step) { step = least }
+    if step.less(near_zero) { step = zero }
+    it.speed = if more.above(zero) then it.speed.plus(step) else it.speed.minus(step)
+    if wanted.less(it.speed) { it.speed = wanted }
+    place(&it, Frames.reached(it.at, it.speed.times(time), Frames.safe_unit(way)))
+  } else {
+    place(&it, to)
+  }
+  let now = &c.all[c.now]
+  if now.kind == .changes and now.to == i { it.speed = wanted }
+}
+
+positional fn ride(c: &Camera, w: Watched) {
+  let on = stack(Frames.Frame)
+  frame_of(c.follows, w, &on)
+  if c.state & .flat != .none {
+    c.at = place_of(on)
+    c.angles = Frames.Point(x = Frames.euler_of(on).x, y = zero, z = zero)
+    Frames.set_euler(&c.frame, c.at, c.angles)
+  } else {
+    c.frame.m = on.m
+  }
+  if c.has_angles {
+    c.angles = w.angles
+    c.at = place_of(on)
+  } else {
+    c.at = place_of(c.frame)
+    c.angles = Frames.euler_of(c.frame)
+  }
+  if not is_nowhere(c.offset) { put(&c.frame, Frames.moved(c.frame, c.offset)) }
+}
+positional fn put(m: &Frames.Frame, at: Frames.Point) {
+  m.m[9] = at.x
+  m.m[10] = at.y
+  m.m[11] = at.z
+}
+
+positional fn part_of(c: Camera) -> Singles.Single {
+  let part = c.time.over(c.lasts)
+  return if part.above(one) then one else part
+}
+
+positional fn go(c: &Cameras, i: u32 in 0..10, w: Watched, m: Grounds.Map, time: Singles.Single) {
+  let it = &c.all[i]
+  if w.is_dying and it.kind != .changes { return }
+  let before = it.at
+  match it.kind {
+    fixed { Frames.set_euler(&it.frame, it.at, it.angles) }
+    turns {
+      Frames.set_euler(&it.frame, it.at, it.angles)
+      if not is_nowhere(it.offset) { put(&it.frame, Frames.moved(it.frame, it.offset)) }
+    }
+    rides { ride(&it, w) }
+    follows { follow(&c, i, w, time) }
+    changes {
+      if not it.waits.above(zero) {
+        let from = place_of(c.all[it.from].frame)
+        let to = place_of(c.all[it.to].frame)
+        place(&it, Frames.reached(from, part_of(it), to.difference(from)))
+        if c.now == i { wrap(c.cuts += 1) }
+      }
+    }
+  }
+  if it.mode == .circles { circle(&it, w, time) }
+  let on = stack(Frames.Frame)
+  frame_of(it.looks_at, w, &on)
+  if it.state & .keeps_behind != .none {
+    let its = ahead_of(on)
+    let mine = ahead_of(it.frame)
+    let a = Frames.safe_unit(Frames.Point(x = its.x, y = zero, z = its.z))
+    let b = Frames.safe_unit(Frames.Point(x = mine.x, y = zero, z = mine.z))
+    if Frames.dot(a, b).less(zero) {
+      place(&it, before)
+    } else {
+      let near = Frames.moved(on, it.aim)
+      let way = it.at.difference(near)
+      let most: Singles.Single = n2_5
+      if not is_nowhere(way) and way.length_of().at_least(most) {
+        place(&it, Frames.reached(near, most, Frames.safe_unit(way)))
+      }
+    }
+  }
+  if it.mode == .free and it.state & (.apart | .stays) == .none {
+    let way = it.at.difference(Frames.moved(on, it.aim))
+    if not is_nowhere(way) and way.length_of().at_least(n8_75) {
+      it.frame.m = on.m
+      it.at = place_of(on)
+      wrap(c.cuts += 1)
+    }
+  }
+  stay_above(&c, i, w, m)
+}
+
+// ---- Where they look
+
+positional fn look_at(c: &Camera, to: Frames.Point, roll: Singles.Single) {
+  let way = to.difference(place_of(c.frame))
+  let far = way.length_of()
+  c.angles.z = roll
+  if not far.above(n0_0001) { return }
+  let by = one.over(far)
+  let unit = way.scaled(by)
+  c.angles.y = Frames.arc_sine(unit.y).times(radian)
+  c.angles.x = Frames.bearing(unit.x.negated(), unit.z).times(radian)
+}
+positional fn angle_between(a: Frames.Point, b: Frames.Point) -> Singles.Single {
+  return ninety.minus(Frames.arc_sine(Frames.dot(a, b)).times(radian))
+}
+positional fn turn_frame(m: &Frames.Frame, axis: Frames.Point, degrees: Singles.Single) {
+  if not degrees.size_of().above(near_zero) { return }
+  let q = stack(Frames.Quat)
+  let by = stack(Frames.Frame)
+  let at = place_of(m)
+  Frames.quat_around(axis, degrees, &q)
+  Frames.set_quat(&by, q)
+  Frames.product(by, m, &m)
+  put(&m, at)
+}
+
+// Behind the craft: it looks at it, and leans after it a little in each tick.
+positional fn look_after(c: &Camera, on: Frames.Frame, w: Watched) {
+  let mine = Frames.safe_unit(ahead_of(c.frame))
+  let way = Frames.safe_unit(place_of(on).difference(place_of(c.frame)))
+  turn_frame(&c.frame, Frames.safe_unit(Frames.cross(mine, way)), angle_between(mine, way))
+
+  let ahead = Frames.safe_unit(ahead_of(c.frame))
+  let its_ahead = Frames.safe_unit(ahead_of(on))
+  let q = stack(Frames.Quat)
+  let axis = Frames.safe_unit(Frames.cross(its_ahead, ahead))
+  Frames.quat_around(axis, angle_between(ahead, its_ahead).negated(), &q)
+  let up = Frames.safe_unit(Frames.quat_turned(q, Frames.safe_unit(up_of(c.frame))))
+  let its_up = Frames.safe_unit(up_of(on))
+  var angle = angle_between(up, its_up)
+  if Frames.dot(Frames.cross(up, its_up), its_ahead).less(zero) { angle = angle.negated() }
+  let banks = w.stick.wishes & .banks != .none
+  if not banks or (not w.stick.rolls and c.rolling.same(zero)) { angle = angle.times(c.leans) }
+  if banks and w.stick.rolls and not c.rolling.same(zero) and w.state & .turns_back == .none {
+    angle = angle.times(c.rolling)
+  }
+  turn_frame(&c.frame, Frames.safe_unit(ahead_of(c.frame)), angle)
+}
+
+positional fn aimed(c: Camera, w: Watched, to: &Frames.Frame) {
+  frame_of(c.looks_at, w, &to)
+  put(&to, Frames.moved(to, c.aim))
+}
+
+positional fn change(c: &Cameras, i: u32 in 0..10, w: Watched) {
+  let it = &c.all[i]
+  if it.waits.above(zero) {
+    it.frame.m = c.all[it.from].frame.m
+    return
+  }
+  let part = part_of(it)
+  if part.at_least(one) {
+    it.state = it.state & ~.on
+    c.now = it.to
+    let from = &c.all[it.from]
+    from.state = from.state & ~.on
+    return
+  }
+  let a = &c.all[it.from]
+  let b = &c.all[it.to]
+  if a.kind == .turns and b.kind == .turns and a.looks_at == b.looks_at {
+    let on = stack(Frames.Frame)
+    frame_of(a.looks_at, w, &on)
+    if not is_nowhere(a.aim) { put(&on, Frames.moved(on, a.aim)) }
+    look_at(&it, place_of(on), it.angles.z)
+  } else {
+    it.angles = Frames.mixed_euler(Frames.euler_of(a.frame), Frames.euler_of(b.frame), part)
+  }
+  turn_to(&it.frame, it.angles)
+}
+
+positional fn look(c: &Cameras, i: u32 in 0..10, w: Watched, time: Singles.Single) {
+  let it = &c.all[i]
+  if it.state & .leaves != .none {
+    it.leaves_in = it.leaves_in.minus(time)
+    if it.leaves_in.at_most(zero) {
+      c.is_over = true
+      it.leaves_in = n1000
+    }
+  }
+  match it.kind {
+    turns, follows {
+      let on = stack(Frames.Frame)
+      aimed(it, w, &on)
+      if it.mode == .near {
+        look_after(&it, on, w)
+      } else {
+        look_at(&it, place_of(on), zero)
+        turn_to(&it.frame, it.angles)
+      }
+      if it.has_angles and it.mode == .behind {
+        for k in 0..9 { it.frame.m[k] = on.m[k] }
+      }
+    }
+    rides {
+      if it.looks_at != .nothing {
+        let on = stack(Frames.Frame)
+        frame_of(it.looks_at, w, &on)
+        if not is_nowhere(it.aim) { put(&on, Frames.moved(on, it.aim)) }
+        look_at(&it, place_of(on), Frames.euler_of(on).z)
+        turn_to(&it.frame, it.angles)
+      }
+    }
+    changes { change(&c, i, w) }
+    fixed { Frames.set_euler(&it.frame, it.at, it.angles) }
+  }
+  it.at = place_of(it.frame)
+  it.angles = Frames.euler_of(it.frame)
+  if it.state & .level != .none or (w.is_level and it.mode != .inside and i != outside) {
+    it.angles.z = zero
+    turn_to(&it.frame, it.angles)
+  }
+}
+
+positional fn eased_back(x: Singles.Single, by: Singles.Single) -> Singles.Single {
+  if x.above(zero) {
+    let y = x.minus(by)
+    return if y.less(zero) then zero else y
+  }
+  let y = x.plus(by)
+  return if y.above(zero) then zero else y
+}
+
+// The player looks around with the stick.
+positional fn look_around(c: &Cameras, w: Watched, time: Singles.Single) {
+  let it = &c.all[c.now]
+  let is_inside = it.mode == .inside
+  it.yaw_most = if is_inside then c.limits.yaw else n80
+  it.pitch_least = if is_inside then c.limits.least else less45
+  it.pitch_most = if is_inside then c.limits.most else n45
+  if it.state & .apart != .none or w.is_dying or w.state & .flies == .none { return }
+  let step = time.times(ninety)
+  if it.mode == .near or it.mode == .behind or is_inside {
+    let x = w.stick.x
+    let y = w.stick.y
+    let has_x = w.stick.holds and not x.same(zero)
+    let has_y = w.stick.holds and not y.same(zero)
+    if has_x { it.yaw = it.yaw.plus(x.negated().times(ninety).times(time)) }
+    if has_y { it.pitch = it.pitch.plus(y.times(ninety).times(time)) }
+    if has_x or has_y {
+      if is_inside {
+        if it.pitch.less(it.pitch_least) { it.pitch = it.pitch_least }
+      } else if it.pitch.size_of().above(it.pitch_least.size_of()) {
+        it.pitch = if it.pitch.less(zero) then it.pitch_least else it.pitch_least.negated()
+      }
+      if it.yaw.size_of().above(it.yaw_most) {
+        it.yaw = if it.yaw.above(zero) then it.yaw_most else it.yaw_most.negated()
+      }
+    }
+    if it.pitch.above(it.pitch_most) { it.pitch = it.pitch_most }
+    if w.looks_back or not is_inside {
+      if not has_x { it.yaw = eased_back(it.yaw, step) }
+      if not has_y { it.pitch = eased_back(it.pitch, step) }
+    }
+    if w.make == .ywing and is_inside and w.looks_down { it.pitch = n45 }
+  }
+  let turned = stack(Frames.Frame)
+  let at = place_of(it.frame)
+  put(&it.frame, nowhere)
+  Frames.set_euler(&turned, nowhere, Frames.Point(x = it.yaw, y = if is_inside then it.pitch else zero, z = zero))
+  if is_inside {
+    let on = stack(Frames.Frame)
+    frame_of(it.follows, w, &on)
+    Frames.product(on, turned, &it.frame)
+  } else {
+    Frames.product(it.frame, turned, &it.frame)
+  }
+  put(&it.frame, at)
+}
+
+// Gets away from what stands between it and the craft, if that stays there for half a second.
+positional fn seek(
+  c: &Cameras,
+  w: Watched,
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
+  which: [u8],
+  time: Singles.Single,
+) {
+  let i = c.now
+  let it = &c.all[i]
+  if w.is_space or it.looks_at == .nothing { return }
+  let on = stack(Frames.Frame)
+  frame_of(it.looks_at, w, &on)
+  let to = Frames.moved(on, it.aim)
+  let way = it.at.difference(to)
+  let ground = stack(Grounds.Hit)
+  if Grounds.is_between(m, to, way, &ground) {
+    it.hidden_for = it.hidden_for.plus(time)
+    if it.hidden_for.above(half) {
+      place(&it, ground.at)
+      stay_above(&c, i, w, m)
+      wrap(c.cuts += 1)
+      it.hidden_for = zero
+    }
+    return
+  }
+  let hit = stack(Hulls.Hit)
+  for n in which {
+    if n >= length(bodies) { break }
+    Hulls.keep_ball(&bodies[n], &balls)
+    if not Hulls.meets(bodies[n], to, way, &hit) { continue }
+    it.hidden_for = it.hidden_for.plus(time)
+    if it.hidden_for.above(half) {
+      it.at.y = it.at.y.minus(time)
+      it.frame.m[10] = it.at.y
+      stay_above(&c, i, w, m)
+      wrap(c.cuts += 1)
+    }
+    return
+  }
+  it.hidden_for = zero
+}
+
+/// Lets a tick pass for all cameras that are on. [which] says where in [bodies] stands what can be in the way, without
+/// the craft itself.
+export positional fn update(
+  c: &Cameras,
+  w: Watched,
+  m: Grounds.Map,
+  bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
+  which: [u8],
+  time: Singles.Single,
+) {
+  c.is_over = false
+  for i in 0..10 {
+    let it = &c.all[i]
+    if it.state & .on == .none { continue }
+    if it.waits.above(zero) {
+      it.waits = it.waits.minus(time)
+      if it.waits.less(zero) {
+        it.time = it.waits.negated()
+        it.waits = zero
+      }
+    } else {
+      it.time = it.time.plus(time)
+    }
+    go(&c, i, w, m, time)
+    look(&c, i, w, time)
+  }
+  look_around(&c, w, time)
+  if c.all[c.now].state & .seeks != .none { seek(&c, w, m, &bodies, &balls, which, time) }
+}
+
+/// Says how far behind the craft the cameras stay, and how fast they get there. [is_calm] is that a Naboo fighter
+/// neither brakes nor speeds up.
+export positional fn set_distance(
+  c: &Cameras,
+  w: Watched,
+  far: Singles.Single,
+  near: Singles.Single,
+  scale: Singles.Single,
+  is_calm: bool,
+  time: Singles.Single,
+) {
+  let rolls = w.stick.wishes & .banks != .none and w.stick.rolls and w.state & .turns_back == .none
+  let grows = rolls and c.all[c.now].state & .apart == .none
+  for i in 0..own {
+    let it = &c.all[i]
+    if it.state & .on == .none or it.kind != .follows or it.looks_at != .craft { continue }
+    match it.mode {
+      behind { it.far = near.over(n5) }
+      inside { it.far = near }
+      free, near, circles {
+        it.far = far
+        it.most = scale.times(it.first_speed)
+      }
+    }
+    if grows {
+      it.rolling = it.rolling.plus(time)
+      if it.rolling.above(one) { it.rolling = one }
+    } else {
+      it.rolling = it.rolling.minus(time)
+      if it.rolling.less(zero) { it.rolling = zero }
+    }
+    if w.make == .naboo and i < 2 and w.stick.rolls { it.far = if is_calm then near.times(half) else near }
+    let a = Frames.Point(x = zero, y = zero, z = it.offset_first.z)
+    let b = Frames.Point(x = zero, y = zero, z = it.aim_first.z)
+    it.offset = Frames.reached(it.offset_first, it.rolling, a.difference(it.offset_first))
+    it.aim = Frames.reached(it.aim_first, it.rolling, b.difference(it.aim_first))
+  }
+}
+
+// ---- From one to another
+
+positional fn turn_off(c: &Cameras, i: u32 in 0..10) {
+  let it = &c.all[i]
+  it.state = it.state & ~.on
+  if it.kind == .changes {
+    c.all[it.from].state = c.all[it.from].state & ~.on
+    c.all[it.to].state = c.all[it.to].state & ~.on
+  }
+}
+positional fn take_view(c: &Cameras, i: u32 in 0..10, from: u32 in 0..10) {
+  c.all[i].frame.m = c.all[from].frame.m
+  c.all[i].at = place_of(c.all[i].frame)
+}
+positional fn cut_to(c: &Cameras, i: u32 in 0..10, w: Watched, m: Grounds.Map, keeps_view: bool) {
+  let before = c.now
+  if before == i { return }
+  turn_off(&c, before)
+  c.now = i
+  c.all[i].state = c.all[i].state | .on
+  if keeps_view { take_view(&c, i, before) }
+  if keeps_view or i < own {
+    c.all[i].speed = c.all[i].first_speed
+    c.all[i].most = c.all[i].first_speed
+  }
+  go(&c, i, w, m, tick)
+  look(&c, i, w, tick)
+  wrap(c.cuts += 1)
+}
+positional fn change_to(
+  c: &Cameras,
+  from: u32 in 0..10,
+  to: u32 in 0..10,
+  looks_at: Frame,
+  lasts: Singles.Single,
+  waits: Singles.Single,
+) {
+  if from == to { return }
+  let it = &c.all[changer]
+  it.kind = .changes
+  it.from = from
+  it.to = to
+  it.time = zero
+  it.lasts = lasts
+  it.waits = waits
+  it.looks_at = looks_at
+  it.state = it.state | .on
+  it.frame.m = c.all[from].frame.m
+  it.at = c.all[from].at
+  it.angles = c.all[from].angles
+  c.all[from].state = c.all[from].state | .on
+  c.all[to].state = c.all[to].state | .on
+  take_view(&c, to, from)
+  c.all[to].speed = c.all[to].first_speed
+  c.all[to].most = c.all[to].first_speed
+  c.now = changer
+  wrap(c.cuts += 1)
+}
+
+/// A button for the camera.
+export enum Button: u8 { none = 0 next = 1 outside = 2 first = 3 second = 4 third = 5 }
+
+positional fn put_on_craft(c: &Camera, w: Watched) {
+  c.frame.m = w.frame.m
+  c.at = place_of(w.frame)
+}
+/// Goes to the camera that the player asks for. [from_far] is for the level that has no use for the first two.
+export positional fn press(c: &Cameras, w: Watched, m: Grounds.Map, b: Button, from_far: bool) {
+  let i = c.now
+  let now = &c.all[i]
+  let is_apart = now.state & .apart != .none
+  let slot = if i < own then i else i - own
+  // The last of the four others shows something that the craft has caught, and can be left.
+  if (is_apart and (slot != 3 or now.state & .leaves != .none)) or w.is_dying { return }
+  if w.state & .turns_back != .none or w.state & .flies == .none { return }
+  let slow: Singles.Single = n0_75
+  match b {
+    none { }
+    outside {
+      let it = &c.all[outside]
+      it.state = it.state & ~.stays
+      put_on_craft(&it, w)
+      if i != outside {
+        cut_to(&c, outside, w, m, false)
+        c.hides_view = true
+      }
+      wrap(c.cuts += 1)
+    }
+    next {
+      if now.mode == .free { c.hides_view = false }
+      if is_apart {
+        if slot == 3 { cut_to(&c, c.chosen, w, m, true) }
+      } else if from_far and slot >= 4 {
+        change_to(&c, i, 2, .craft, slow, zero)
+        c.chosen = 2
+      } else if slot >= 4 {
+        put_on_craft(&c.all[0], w)
+        cut_to(&c, 0, w, m, false)
+        c.chosen = 0
+      } else {
+        let to = (slot + 1) % 5
+        change_to(&c, i, to, .craft, slow, zero)
+        c.chosen = to
+      }
+    }
+    first {
+      put_on_craft(&c.all[0], w)
+      cut_to(&c, 0, w, m, false)
+      c.chosen = 0
+      c.hides_view = false
+    }
+    second, third {
+      let to: u32 in 0..6 = if b == .second then 1 else 2
+      change_to(&c, i, to, .craft, slow, zero)
+      c.chosen = to
+      c.hides_view = false
+    }
+  }
+}
+
+/// How a camera of a craft is set up, which is from the cartridge.
+export struct Setup without == {
+  mode: Mode = .free
+  kind: Kind = .fixed
+  state: State
+  speed: Singles.Single
+  at: Frames.Point
+  angles: Frames.Point
+  offset: Frames.Point
+  aim: Frames.Point
+}
+
+/// Sets up all cameras for a craft that begins, or begins again. The first second shows it from outside.
+export positional fn begin(c: &Cameras, setups: [Setup; 6], w: Watched, m: Grounds.Map) {
+  let scale: Singles.Single = n0_046875
+  c.now = 2
+  for i in 0..10 { reset(&c.all[i], if i < own then .none else .apart) }
+  for i in 0..own {
+    let s = setups[i]
+    let it = &c.all[i]
+    it.mode = s.mode
+    it.kind = s.kind
+    it.state = s.state
+    it.speed = s.speed
+    it.most = s.speed
+    it.first_speed = s.speed
+    place(&it, s.at.scaled(scale))
+    it.angles = s.angles.scaled(scale)
+    it.offset = s.offset.scaled(scale)
+    it.offset_first = it.offset
+    it.aim = s.aim.scaled(scale)
+    it.aim_first = it.aim
+    match it.kind {
+      rides {
+        it.follows = .craft
+        it.looks_at = if it.mode == .inside then .nothing else .craft
+        if it.mode == .inside {
+          it.yaw_most = c.limits.yaw
+          it.pitch_least = c.limits.least
+          it.pitch_most = n5
+        }
+        it.has_angles = true
+        it.frame.m = w.frame.m
+        place(&it, Frames.moved(it.frame, it.offset))
+      }
+      turns, follows {
+        if it.mode == .behind { it.has_angles = true }
+        it.follows = .craft
+        it.looks_at = .craft
+        it.frame.m = w.frame.m
+        place(&it, Frames.moved(it.frame, s.at.scaled(n0_25)))
+      }
+      fixed, changes { }
+    }
+    it.leans = Singles.of(if w.make == .speeder then "0.065" else if w.make == .vwing then "0.05" else "0.075")
+    stay_above(&c, i, w, m)
+  }
+  let last = &c.all[outside]
+  last.state = last.state | .stays
+  c.now = outside
+  look(&c, outside, w, zero)
+  change_to(&c, outside, c.chosen, .craft, one, one)
+}
+
+// ---- Somebody on a cable
+
+/// Whether a camera looks at whoever is on the cable.
+export positional fn looks_at_prey(c: Cameras) -> bool { return c.all[tower].state & .on != .none }
+/// Has one follow the craft and look at whoever it has on its cable.
+export positional fn watch_prey(c: &Cameras, w: Watched, m: Grounds.Map) {
+  let it = &c.all[tower]
+  reset(&it, .on | .level | .apart)
+  it.kind = .follows
+  it.mode = .near
+  it.follows = .tow
+  it.looks_at = .prey
+  it.aim = Frames.Point(x = zero, y = less7_5, z = zero)
+  it.aim_first = it.aim
+  it.last_time = zero
+  it.far = half
+  it.most = n3_5
+  it.first_speed = n3_5
+  take_view(&c, tower, c.now)
+  it.angles = Frames.euler_of(it.frame)
+  if c.all[c.now].kind == .changes {
+    cut_to(&c, tower, w, m, true)
+  } else {
+    change_to(&c, c.now, tower, .nothing, one, zero)
+  }
+}
+/// Goes back to the camera that the player has picked.
+export positional fn leave_prey(c: &Cameras, w: Watched, m: Grounds.Map) { cut_to(&c, c.chosen, w, m, true) }
+/// Whoever it looked at is gone, so that it stays where it is.
+export positional fn lose_prey(c: &Cameras) {
+  c.all[tower].kind = .fixed
+  c.all[tower].mode = .free
+}
+
+// ---- The end of a craft
+
+/// Goes around what has exploded more slowly from tick to tick.
+export positional fn slow_circle(c: &Cameras) {
+  let it = &c.all[c.now]
+  if it.mode != .circles { return }
+  let by = it.circles_by
+  if by.less(zero) {
+    it.circles_by = by.plus(half)
+    if it.circles_by.above(zero) { it.circles_by = zero }
+  } else {
+    it.circles_by = by.minus(half)
+    if it.circles_by.less(zero) { it.circles_by = zero }
+  }
+}
+
+// A number from -64 to 63, divided.
+positional fn throw(d: &Sprays.Dice, by: Singles.Single) -> Singles.Single {
+  let n = Sprays.next(&d) & 0x7F
+  return Singles.whole(n).minus(n64).over(by)
+}
+positional fn throw_distance(d: &Sprays.Dice) -> Singles.Single {
+  let size = Doubles.longer(throw(&d, n6_4).size_of())
+  return size.plus(long_10).times(long_0_25).shorter()
+}
+
+positional fn begin_onlooker(it: &Camera) {
+  reset(&it, .on | .level | .apart | .seeks)
+  it.far = one
+  it.clear = n1_5
+}
+
+/// The craft explodes where it is, and a camera looks at that place from somewhere around it.
+export positional fn watch_burst(c: &Cameras, w: Watched, m: Grounds.Map, d: &Sprays.Dice) {
+  let it = &c.all[onlooker]
+  begin_onlooker(&it)
+  it.kind = .turns
+  it.far = throw_distance(&d)
+  it.yaw = throw(&d, n0_17777778).size_of()
+  it.pitch = throw(&d, n1_0666667).size_of()
+  take_view(&c, onlooker, c.now)
+  stay_above(&c, onlooker, w, m)
+  it.follows = .craft
+  it.looks_at = .craft
+  circle(&it, w, tick)
+  cut_to(&c, onlooker, w, m, false)
+}
+
+/// The craft falls, and one of four cameras looks on: from a place that it falls past, from around it, getting nearer
+/// or not, or from behind. In the cockpit it mostly stays there.
+export positional fn watch_fall(c: &Cameras, w: Watched, speed: Singles.Single, m: Grounds.Map, d: &Sprays.Dice) {
+  let mode = c.all[c.now].mode
+  if mode == .inside and Sprays.next(&d) & 3 != 0 { return }
+  let it = &c.all[onlooker]
+  begin_onlooker(&it)
+  let thrown = Sprays.next(&d) & 3
+  let how = if mode == .behind then 3 else thrown
+  let half_way = long_0_5
+  let by_64: Singles.Single = n64
+  it.kind = .turns
+  if how == 0 {
+    it.state = it.state | .keeps_behind
+    it.frame.m = w.frame.m
+    let ahead = ahead_of(w.frame)
+    var way = Frames.safe_unit(Frames.Point(x = ahead.x, y = zero, z = ahead.z))
+    let at = way.scaled(n2.times(speed)).sum(place_of(w.frame))
+    let q = stack(Frames.Quat)
+    Frames.quat_around_unit(Frames.Point(x = zero, y = one, z = zero), throw(&d, n0_7111111), &q)
+    way = Frames.safe_unit(Frames.Point(x = way.x, y = zero, z = way.z))
+    let far = Doubles.longer(throw(&d, by_64).size_of()).plus(Doubles.one).shorter()
+    put(&it.frame, Frames.quat_turned(q, way.scaled(far)).sum(at))
+    stay_above(&c, onlooker, w, m)
+  } else if how == 1 {
+    it.mode = .circles
+    it.far = throw_distance(&d)
+    it.nears_by = less0_125
+    it.yaw = throw(&d, n0_17777778).size_of()
+    let is_right = Doubles.longer(throw(&d, by_64).size_of()).less(half_way)
+    it.circles_by = Singles.of(if is_right then "45" else "-45")
+    it.pitch = n45
+  } else if how == 2 {
+    it.mode = .circles
+    it.most = n5
+    it.speed = it.most
+    it.far = throw_distance(&d)
+    it.yaw = throw(&d, n0_17777778).size_of()
+    if Doubles.longer(throw(&d, by_64).size_of()).less(half_way) { it.yaw = it.yaw.negated() }
+    it.pitch = throw(&d, n1_0666667).size_of()
+  } else {
+    it.kind = .follows
+    it.mode = .near
+    it.most = n6
+    it.speed = it.most
+    it.far = n0_625
+    let quarter: Singles.Single = n0_25
+    it.offset = Frames.Point(x = throw(&d, n21_333334).times(quarter), y = less0_375, z = less0_75)
+    it.leans = n0_05
+  }
+  if how != 0 { it.frame.m = c.all[c.now].frame.m }
+  it.at = place_of(it.frame)
+  it.offset_first = it.offset
+  stay_above(&c, onlooker, w, m)
+  it.follows = .craft
+  it.looks_at = .craft
+  it.last_time = zero
+  it.clear = n0_3515625
+  it.first_speed = it.most
+  cut_to(&c, onlooker, w, m, false)
+}

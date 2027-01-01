@@ -1,10 +1,10 @@
 /// How someone goes after the player through the air: it feels ahead for the ground and for things in its way, picks
 /// the freest side to get past them, stays in its area, and fits its speed to how far away the player is.
 module Chases
+import FlightPaths
 import Frames
 import Grounds
 import Hulls
-import Paths
 import Poses
 import Singles
 import Sprays
@@ -264,7 +264,7 @@ positional fn feel(
   bodies: [Hulls.Body],
   which: [u8],
   things: [Thing],
-  ways: Paths.Ways,
+  ways: FlightPaths.Ways,
 ) {
   for i in 0..rows { for j in 0..3 { s.grid[i][j] = free } }
   let side = Frames.cross(on.up, on.ahead)
@@ -626,7 +626,7 @@ export positional fn go(
   bodies: [Hulls.Body],
   which: [u8],
   things: [Thing],
-  ways: Paths.Ways,
+  ways: FlightPaths.Ways,
   d: &Sprays.Dice,
   time: Singles.Single,
 ) {

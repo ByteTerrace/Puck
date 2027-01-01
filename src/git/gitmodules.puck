@@ -5,6 +5,7 @@
 module GitModules
 import Arenas
 import GitConfigs
+import GitRules
 import GitTroubles
 import Memory
 import Supplies
@@ -130,18 +131,15 @@ positional fn has_newline(url: [u8]) -> bool {
   return false
 }
 
-// Older programs of Git count the bytes of a line of `.gitattributes` in a number that is too small.
-const most_line: u64 = 2048
-const most_attributes: u64 = 100 << 20
-
-/// Returns whether [text] may be a file `.gitattributes`: whether none of its lines is longer than Git takes.
+/// Returns whether [text] may be a file `.gitattributes`: whether none of its lines is longer than Git takes. Older
+/// programs of Git count its bytes in a number that is too small.
 export positional fn is_fit_for_attributes(text: [u8]) -> bool {
-  if length(text) > most_attributes { return false }
+  if length(text) > GitRules.most_text { return false }
   var start: u64 = 0
-  while length(text) - start >= most_line bound Views.most else { return true } {
+  while length(text) - start >= GitRules.most_line bound Views.most else { return true } {
     // The last end of a line in reach: only what is behind it can begin a long one.
-    var at = start + most_line - 1
-    while text[at] != '\n' bound most_line {
+    var at = start + GitRules.most_line - 1
+    while text[at] != '\n' bound GitRules.most_line {
       if at == start { return false }
       at -= 1
     }

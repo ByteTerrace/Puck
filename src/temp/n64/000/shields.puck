@@ -1,0 +1,305 @@
+/// The domes of the Empire that no shot goes through. They shimmer, light up where they are hit, and go once the
+/// mission has their generator fall. The original has them in `shield.c`.
+module Shields
+import Actors
+import Blasts
+import Cartridges
+import Commons
+import Frames
+import Levels
+import Minds
+import Rosters
+import Singles
+import Sprays
+import Stages
+import Waves
+import Zones
+
+// Numbers that the original writes out.
+const n128: Singles.Single = Singles.of("128")
+const n255: Singles.Single = Singles.of("255")
+const n0_00390625: Singles.Single = Singles.of("0.00390625")
+const n40000: Singles.Single = Singles.of("40000")
+const n180: Singles.Single = Singles.of("180")
+const n90: Singles.Single = Singles.of("90")
+const less90: Singles.Single = Singles.of("-90")
+const n50000: Singles.Single = Singles.of("50000")
+const less1: Singles.Single = Singles.of("-1")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n1_4: Singles.Single = Singles.of("1.4")
+const n16: Singles.Single = Singles.of("16")
+const n0_8: Singles.Single = Singles.of("0.8")
+const less256: Singles.Single = Singles.of("-256")
+
+const zero = Singles.zero
+const one = Singles.one
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const half: Singles.Single = Singles.of("0.5")
+const pi: Singles.Single = Singles.of("3.1415927")
+
+// Where a record says what.
+const goes_far_at: u32 = 0x6C
+const counter_at: u32 = 0x74                  // What has it go: a counter,
+const count_at: u32 = 0x78
+const mark_at: u32 = 0x7C                     // or a mark.
+const mark_to_at: u32 = 0x80
+
+/// Light that goes over a dome.
+export flags Ways: u8 { none = 0 is_there = 1 is_flat = 2 is_level = 4 }
+export struct Ripple without == {
+  ways: Ways = .none
+  from: u32 = 0                               // Where its two colours stand in the game's own table.
+  way: [i32; 3]                               // Where on the dome its middle is, in 256 parts.
+  least: Singles.Single                       // How far from there it still shines.
+  spin: Frames.Point                          // How fast that goes round, in degrees.
+  age: Singles.Single                         // In parts of its life.
+  rate: Singles.Single
+  bright: Singles.Single
+  clear: Singles.Single
+}
+export const ripples_most: u32 = 4
+export enum State: u8 { stands = 0 fails = 1 fades = 2 is_gone = 3 }
+export struct Shield without == {
+  state: State = .stands
+  reach: Singles.Single
+  scale: Singles.Single
+  left: Singles.Single
+  ripples: [Ripple; ripples_most]
+  falling: u32 in 0..=ripples_most = 0
+  far: Commons.Away = Commons.Away(ticks = 0)
+}
+export struct Domes {
+  all: [Shield; most]
+  red: u32
+  green: u32
+  hit_least: Singles.Single
+}
+
+const hits_at: u32 = 0x80093F80
+positional fn ink_at(rom: [u8], at: u32) -> u32 {
+  let word = Cartridges.word_at(rom, at)
+  return (word >> 24) | ((word >> 8) & 0xFF00) | ((word << 8) & 0xFF0000) | (word << 24)
+}
+/// Reads from the cartridge how one lights up when it is hit.
+export positional fn read(rom: [u8], q: &Domes) {
+  let at = Cartridges.table_at(hits_at)
+  q.hit_least = Cartridges.single_at(rom, at)
+  q.red = ink_at(rom, wrap(at + 4))
+  q.green = ink_at(rom, wrap(at + 8))
+}
+
+// ---- Its light
+
+positional fn free_ripple(r: [Ripple; ripples_most]) -> u32 in 0..ripples_most? {
+  for i in 0..ripples_most { if r[i].ways == .none { return i } }
+  return none
+}
+/// Begins a light in one of [count] colours, the first of which stands at [first] in the table.
+export positional fn begin_ripple(r: &Ripple, first: u32, count: i32, d: &Sprays.Dice) {
+  // Chance turns it, which comes to nothing, for the original turns it around the wrong axis.
+  let _ = Sprays.next(&d)
+  let pick = Sprays.next(&d) % max(count, 1)
+  r.ways = .is_there
+  r.from = wrap(first + u32(max(pick, 0)) * 8)
+  r.way[0] = 0
+  r.least = zero
+  r.spin = Commons.nowhere
+  r.age = zero
+  r.rate = one
+  r.bright = n128
+  r.clear = n255
+}
+/// Has the lights go on.
+export positional fn shine(all: &[Ripple; ripples_most], time: Singles.Single) {
+  for i in 0..ripples_most {
+    let r = &all[i]
+    if r.ways == .none { continue }
+    r.age = r.age.plus(r.rate.times(time))
+    if not r.age.less(one) {
+      r.ways = .none
+      continue
+    }
+    let m = stack(Frames.Frame)
+    Frames.set_turn(&m, .x, r.spin.x.times(time))
+    if not r.spin.y.same(zero) { Frames.turn_by(&m, .y, r.spin.y.times(time)) }
+    if not r.spin.z.same(zero) { Frames.turn_by(&m, .z, r.spin.z.times(time)) }
+    let to = Frames.turned(
+      m,
+      Frames.Point(x = Singles.whole(r.way[0]), y = Singles.whole(r.way[1]), z = Singles.whole(r.way[2])),
+    )
+    let long = to.length_of().times(n0_00390625)
+    if long.above(zero) {
+      r.way[0] = to.x.over(long).cut()
+      r.way[1] = to.y.over(long).cut()
+      r.way[2] = to.z.over(long).cut()
+    }
+    r.clear = r.bright.times(Waves.sine(r.age.times(pi)))
+  }
+}
+
+// ---- One that stands in the level
+
+const ring_colours: u32 = 0x18
+export positional fn begin(s: &Stages.Stage, q: &Domes, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  let _ = Stages.dress(&s, slot, "shield")
+  let n = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  let wide = Commons.single_of(s, slot, Commons.scale_at)
+  let a = &s.pool.actors[slot]
+  a.has_pose = true
+  a.on.at = Commons.point_of(s, slot, Commons.place_at)
+  a.on.ahead = Frames.Point(x = zero, y = zero, z = one)
+  a.on.up = Frames.Point(x = zero, y = one, z = zero)
+  a.way = Commons.nowhere
+  // What meets it is a ball around where it stands.
+  s.bodies[slot].count = 0
+  s.bodies[slot].wide = one
+  s.bodies[slot].middle = Commons.nowhere
+  s.belongs[slot].waits = true
+  t.state = .stands
+  t.left = zero
+  t.far.ticks = 0
+  t.falling = 0
+  for i in 0..ripples_most { t.ripples[i].ways = .none }
+  begin_ripple(&t.ripples[0], ring_colours, 1, &s.dice)
+  let r = &t.ripples[0]
+  r.least = n40000
+  r.way = [256, 0, 0]
+  r.spin.z = n180
+  r.ways = .is_there | .is_level
+  r.rate = zero
+  r.age = half
+  t.scale = one.over(s.library.models[n].radius).times(wide)
+  t.reach = s.library.models[n].reach.times(wide)
+  Stages.stand(&s, slot, Commons.even(t.scale))
+  Stages.join(&s, slot, .enemy_buildings)
+  Stages.join(&s, slot, .solid)
+}
+
+positional fn has_failed(s: Stages.Stage, slot: u32 in 0..most) -> bool {
+  let mark = Commons.word_of(s, slot, mark_at)
+  if mark != 0 and u32(Zones.mark_of(s.mission, mark)) == Commons.word_of(s, slot, mark_to_at) { return true }
+  let counter = Commons.word_of(s, slot, counter_at)
+  return counter != 0 and Zones.counter_of(s.mission, counter) >= Commons.whole_of(s, slot, count_at)
+}
+/// Has its generator fall, for a test.
+export positional fn fail(s: &Stages.Stage, slot: u32 in 0..most) {
+  Commons.put_word(&s, slot, mark_at, 1)
+  Commons.put_word(&s, slot, mark_to_at, u32(Zones.mark_of(s.mission, 1)))
+}
+// Light that goes round it, now and then.
+positional fn shimmer(s: &Stages.Stage, t: &Shield) {
+  t.left = t.left.minus(s.time)
+  if not t.left.less(zero) { return }
+  let i = free_ripple(t.ripples) else { return }
+  let r = &t.ripples[i]
+  begin_ripple(&r, 0, 3, &s.dice)
+  r.least = n40000
+  r.spin.y = Singles.whole(180 - Stages.throw(&s) % 360)
+  if r.spin.y.size_of().less(n90) { r.spin.y = r.spin.y.plus(if r.spin.y.less(zero) then less90 else n90) }
+  r.ways = .is_there | .is_flat
+  t.left = Singles.whole(Stages.throw(&s) & 0xFF).over(n255).plus(one)
+}
+export positional fn update(s: &Stages.Stage, q: &Domes, slot: u32 in 0..most) {
+  let t = &q.all[slot]
+  match t.state {
+    stands {
+      if Commons.word_of(s, slot, goes_far_at) != 0 and Commons.leaves(&s, slot, &t.far) { return }
+      if has_failed(s, slot) {
+        t.state = .fails
+        s.belongs[slot].waits = false
+      }
+      shimmer(&s, &t)
+    }
+    fails {
+      for i in 0..ripples_most {
+        if t.ripples[i].ways != .none and t.ripples[i].rate.same(zero) { t.ripples[i].rate = one }
+      }
+      if let i = free_ripple(t.ripples) {
+        let r = &t.ripples[i]
+        begin_ripple(&r, ring_colours, 1, &s.dice)
+        r.way = [0, -256, 0]
+        r.bright = n255
+        r.ways = .is_there | .is_level
+        r.least = n50000
+        r.age = half
+        r.rate = zero
+        t.left = one
+        t.state = .fades
+      }
+    }
+    fades {
+      t.falling = ripples_most
+      for i in 0..ripples_most {
+        if t.ripples[i].ways != .none and t.ripples[i].way[1] == -256 {
+          t.ripples[i].least = t.left.times(n50000)
+          t.falling = i
+          break
+        }
+      }
+      t.left = t.left.minus(s.time)
+      if t.left.less(less1) {
+        if t.falling < ripples_most { t.ripples[t.falling].rate = half }
+        t.state = .is_gone
+      }
+    }
+    is_gone {
+      var is_dark = true
+      for i in 0..ripples_most { if t.ripples[i].ways != .none { is_dark = false } }
+      if is_dark {
+        Stages.destroy(&s, s.pool.actors[slot].id)
+        return
+      }
+    }
+  }
+  shine(&t.ripples, s.time)
+}
+export positional fn draw(s: &Stages.Stage, q: Domes, slot: u32 in 0..most) {
+  let _ = Stages.is_drawn(&s, slot, q.all[slot].reach)
+}
+
+/// It lights up where it is hit, and nothing else comes of that.
+export positional fn hit(s: &Stages.Stage, q: &Domes, slot: u32 in 0..most, by: Stages.Blow) {
+  let g = glow_of(q)
+  light_from(&s, &q.all[slot].ripples, g, slot, by, q.all[slot].state == .stands)
+}
+/// The colours of what a shot does to a dome, and how far from there it shines.
+export struct Glow { red: u32 green: u32 least: Singles.Single }
+export positional fn glow_of(q: Domes) -> Glow { return Glow(red = q.red, green = q.green, least = q.hit_least) }
+/// The same for whoever else has a shield.
+export positional fn light_from(
+  s: &Stages.Stage,
+  all: &[Ripple; ripples_most],
+  g: Glow,
+  slot: u32 in 0..most,
+  by: Stages.Blow,
+  stands: bool,
+) {
+  if by.kind != .nothing and by.has_place {
+    let is_green = by.kind == .green or by.kind == .tie
+    let is_red = match by.kind { laser, homing, walker, heavy, trooper { true } else { false } }
+    Blasts.flash(&s, by.at, n0_2, n1_4, if is_green then g.green else if is_red then g.red else white)
+    Commons.hear(&s, slot, n16, n0_8, 0xB, 0x7F, 0x50)
+    if stands { light_up(&s, &all, g.least, slot, by.normal, is_green) }
+  }
+  if by.from != nothing { Stages.destroy(&s, by.from) }
+}
+const white: u32 = 0xFFFFFFFF
+// Begins the light where a shot has come from the way [normal] into somebody's dome.
+positional fn light_up(
+  s: &Stages.Stage,
+  all: &[Ripple; ripples_most],
+  least: Singles.Single,
+  slot: u32 in 0..most,
+  normal: Frames.Point,
+  is_green: bool,
+) {
+  let i = free_ripple(all) else { return }
+  let back = stack(Frames.Frame)
+  Frames.inverse(s.bodies[slot].parts[0].frame, &back)
+  let way = Frames.turned(back, normal).unit()
+  begin_ripple(&all[i], if is_green then 0x38 else 0x30, 1, &s.dice)
+  all[i].least = least
+  all[i].way = [way.x.times(less256).cut(), way.y.times(less256).cut(), way.z.times(less256).cut()]
+}
