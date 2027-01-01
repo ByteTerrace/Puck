@@ -8,6 +8,6 @@ pass car: graphics(screen, clear = (0, 0, 0, 1)) {
 world Tower {
   rate 60
   Lift()
-  budget { cpu 32 KiB, gpu 128 B }  // says BUD02 by compose
+  budget { cpu 32 KiB, gpu 4 B }  // says BUD02 by compose
 }
 // edits mend it
