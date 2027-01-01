@@ -75,9 +75,6 @@ const heard = (method, params) => {
     console_said.push({ level, text: url ? `${text} (${url})` : text });
   }
 };
-// Every page of `puckc page` has this one, so it is not Doom's: its server says of `panel.css` that it is bytes of no kind,
-// and the browser then takes no style from it.
-const of_every_page = one => /^Refused to apply style from .*\/panel\.css'.*'application\/octet-stream'/.test(one.text);
 
 const flags = is_wide ? ['--js-flags=--wasm-wide-arithmetic'] : [];
 const { home, command, connect, close, until, look } = browse({ puckc, folder, chrome, options, most, under: scratch, flags, heard });
@@ -372,9 +369,8 @@ try {
   console.log(`FAIL  ${error.message}`);
   try { console.log((await log()).slice(-3000)); await picture('failed'); } catch {}
 } finally {
-  const errors = console_said.filter(one => !of_every_page(one));
   for (const { level, text } of console_said) console.log(`      console ${level}: ${text.slice(0, 600)}`);
-  holds(`the console has no error of its own (${console_said.length} entries)`, !errors.some(one => one.level === 'error'));
+  holds(`the console has no error (${console_said.length} entries)`, !console_said.some(one => one.level === 'error'));
   await close();
   rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

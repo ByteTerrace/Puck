@@ -1,7 +1,7 @@
 # Visits to a page
 
 [`visits.mjs`](visits.mjs) opens a page of `puckc page` as a player does and looks at what the [page](../../spec/web.md)
-asks, plays and keeps. It drives a Chrome that nobody sees, with an empty profile that is gone at the end, and needs
+asks, plays and keeps, that it has its style sheet, and that a link opens the world that it names. It drives a Chrome that nobody sees, with an empty profile that is gone at the end, and needs
 Node and Chrome. The visit creates the profile beside the page folder under `out`.
 
 ```
@@ -116,7 +116,7 @@ It holds that:
 - the picture is neither blank nor uniform while the demo plays and while a player walks through a level
 - two edits of `doom.puck` in the page's editor tint the running game, which goes on from where the player stood and takes
   keys, without a reload
-- the console of the page has no error but the one that every page of `puckc page` has, for `panel.css`
+- the console of the page has no error
 
 It says how long a tick, a frame and each rebuild took, and what memory the page has at its end. It leaves its pictures
 and the states of both runs in `doom-pictures` beside the folder of the page. With `--wide` behind the other words, but

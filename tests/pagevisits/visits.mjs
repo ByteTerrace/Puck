@@ -114,6 +114,11 @@ const names = async () => {
   const source = await look(`document.querySelector('[aria-label=Source]').value`);
   holds('the name of a world of a folder of several opens that folder, at the source that declares it',
     (await log()).includes('world tide ') && /^world tide\b/m.test(source));
+  // The server says of each file what it is, or the browser takes no style from it.
+  holds('the page has its style sheet', await look(`[...document.styleSheets].some(one => {
+    // A sheet that the browser refused is listed, and does not give up its rules.
+    try { return one.href?.endsWith('/panel.css') && one.cssRules.length > 0; } catch { return false; }
+  })`));
   await look('window.was = true');
   await command('Page.navigate', { url: home + 'harbor' });
   await until('the page', async () => await look(`!window.was && document.readyState === 'complete'`));
