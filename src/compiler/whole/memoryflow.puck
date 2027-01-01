@@ -17,10 +17,13 @@ import Supplies
 import Types
 
 enum Kind { parameter contents frame block payload outside mark }
-struct Origin { is: Kind v: u32 previous: bool = false }
+struct Origin { is: Kind v: u32 previous: bool = false member: u32? = none }
+struct Field { number: u32 holds: Lists.List(Origin) }
 struct Place {
   names: Lists.List(Origin)
   holds: Lists.List(Origin)
+  whole: Lists.List(Origin)
+  fields: Lists.List(Field)
   below: Lists.List(Origin)
   sources: Lists.List(Origin)
   source: bool
@@ -29,7 +32,7 @@ struct Place {
 // Both sides of an effect are relative to the arguments. An allocation at the
 // callee is a different site at every call, even for a recursive result.
 export enum Does { returns reads puts ends frees grows borrows after runs }
-export struct Role { parameter: u32 inside: bool = false taken: bool = false }
+export struct Role { parameter: u32 inside: bool = false taken: bool = false member: u32? = none }
 export struct Effect { does: Does from: Role to: Role = Role(parameter = 0) }
 export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
 export struct Answer {
@@ -97,7 +100,7 @@ positional fn effect(g: &Graph, one: Effect) {
 
 positional fn role(g: &Graph, name: Origin) -> Role? {
   if name.is != .parameter and name.is != .contents { return none }
-  return Role(parameter = g.body.value(name.v).of, inside = name.is == .contents)
+  return Role(parameter = g.body.value(name.v).of, inside = name.is == .contents, member = name.member)
 }
 
 positional fn bind(g: &Graph, v: u32, name: Origin) {
@@ -105,8 +108,39 @@ positional fn bind(g: &Graph, v: u32, name: Origin) {
   add(&g, &p.sources, name)
 }
 
-// Loads from a formal include its incoming contents. Repeated loads through
-// that formal use the same symbol, even for arbitrarily many nested views.
+// Keep the outermost known field of a place. Substituting a field of the
+// caller for a formal makes that field outermost, whatever the callee saw.
+// A computed address without a known root can name any part of the place.
+positional fn project(g: &Graph, v: u32, name: Origin, field: u32?) -> Origin {
+  if name.is != .parameter and name.is != .frame { return name }
+  var place = v
+  var member: u32? = field
+  for _ in 0..length(g.body.values) {
+    if place == name.v {
+      var part = name
+      part.member = member
+      return part
+    }
+    let made = g.body.maker(place)
+    if made.op != .member { break }
+    member = made.number
+    place = g.body.read(made, 0)
+  }
+  return name
+}
+
+positional fn field_of(g: &Graph, p: &Place, number: u32) -> u32 {
+  for k in 0..p.fields.count {
+    let one = p.fields.get(k) else { break }
+    if one.number == number { return k }
+  }
+  let one = stack(Field)
+  one.number = number
+  return g.room.put(&p.fields, one)
+}
+
+// A read of the whole record sees every store. A read of a member sees
+// just its stores and any writes whose destination was not distinguished.
 positional fn contents(g: &Graph, name: Origin) -> [Origin] {
   let p = &g.places[name.v] else { return [] }
   if name.is == .contents {
@@ -114,7 +148,16 @@ positional fn contents(g: &Graph, name: Origin) -> [Origin] {
     return p.below.used()
   }
   if name.is == .parameter {
-    add(&g, &p.holds, Origin(is = .contents, v = name.v))
+    add(&g, &p.holds, Origin(is = .contents, v = name.v, member = name.member))
+  }
+  if let field = name.member {
+    let at = field_of(&g, &p, field)
+    let part = &p.fields.used()[at] else { g.room.mark_short() return [] }
+    if name.is == .parameter {
+      add(&g, &part.holds, Origin(is = .contents, v = name.v, member = field))
+    }
+    for item in p.whole.used() { add(&g, &part.holds, item) }
+    return part.holds.used()
   }
   return p.holds.used()
 }
@@ -168,7 +211,18 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
 
 positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
   let p = &g.places[to.v] else { return }
-  if to.is == .contents { add(&g, &p.below, name) } else { add(&g, &p.holds, name) }
+  if to.is == .contents {
+    add(&g, &p.below, name)
+  } else {
+    add(&g, &p.holds, name)
+    if let field = to.member {
+      let k = field_of(&g, &p, field)
+      let part = &p.fields.used()[k] else { g.room.mark_short() return }
+      add(&g, &part.holds, name)
+    } else {
+      add(&g, &p.whole, name)
+    }
+  }
   if p.source { bind(&g, to.v, name) }
   if let out = role(&g, to) {
     relate(&g, .puts, name, out, at)
@@ -297,7 +351,7 @@ positional fn actual(g: &Graph, at: u32, one: Role) -> [Origin] {
   if not one.inside { return names(&g, v) }
   g.arguments.count = 0
   for origin in names(&g, v) {
-    for item in contents(&g, origin) {
+    for item in contents(&g, project(&g, v, origin, one.member)) {
       if let had = incoming(&g, at, item) { g.room.push(&g.arguments, had) }
     }
   }
@@ -308,7 +362,8 @@ positional fn apply(g: &Graph, at: u32, answer: Answer) {
   let step = g.body.step(at)
   let all = stack(answer.effects)
   for one in all.used() {
-    let targets = names(&g, g.body.read(step, one.to.parameter))
+    let dest = g.body.read(step, one.to.parameter)
+    let targets = names(&g, dest)
     for origin in actual(&g, at, one.from) {
       let site = sat(u32(length(g.body.values)) + at)
       let name = if one.from.taken then take(&g, site, origin) else origin
@@ -316,7 +371,8 @@ positional fn apply(g: &Graph, at: u32, answer: Answer) {
         returns { give(&g, step.value, name) }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
         puts {
-          for to in targets {
+          for target in targets {
+            let to = project(&g, dest, target, one.to.member)
             // Writing an element through a view leaves the view itself
             // alone. The element can be in a block made by this very call.
             if one.to.inside {
@@ -485,10 +541,11 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       // can carry their memory across. The read itself still counts in losses.
       let bulk = step.op == .copy or step.op == .move_elements or step.op == .pack
       if bulk and not copied(&t, if step.op == .pack then step.other else step.type, Types.most_deep) { return }
-      for to in names(&g, first) {
+      for target in names(&g, first) {
+        let to = project(&g, first, target, none)
         for origin in names(&g, second) {
           if bulk {
-            for one in contents(&g, origin) { put(&g, to, one, at) }
+            for one in contents(&g, project(&g, second, origin, none)) { put(&g, to, one, at) }
           } else {
             put(&g, to, origin, at)
           }
@@ -500,7 +557,7 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       // another struct instead gives its contents, not the struct itself.
       if Givers.is_source(&t, g.body.value(result).type) { copy(&g, result, first) }
       for from in names(&g, first) {
-        load(&g, result, from)
+        load(&g, result, project(&g, first, from, none))
         relate(&g, .reads, from, Role(parameter = 0), at)
       }
     }
@@ -586,7 +643,12 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
 }
 
 positional fn ends(g: &Graph, cut: End, name: Origin) -> bool {
-  if cut.does == .frees or cut.does == .grows { return cut.of == name }
+  if cut.does == .frees or cut.does == .grows {
+    if cut.of.is == .contents and name.is == .contents and cut.of.v == name.v {
+      return cut.of.member == none or name.member == none or cut.of.member == name.member
+    }
+    return cut.of == name
+  }
   if name.is != .block { return false }
   let p = &g.places[name.v] else { return false }
   if not any(for of in p.sources.used() where of == cut.of) { return false }

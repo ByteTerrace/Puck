@@ -1,0 +1,18 @@
+// Appending to one member may move its backing block. A copy in another
+// member still belongs to the caller's supply.
+module AListBesideACopy
+import Lists
+import Supplies
+
+struct Parsed { names: Lists.List([u8]) text: [u8] }
+
+fn read(p: &Parsed, s: &Supplies.Supply, text: [u8]) {
+  p.text = s.copy(text)
+  s.push(&p.names, p.text)
+}
+
+fn first(s: &Supplies.Supply, text: [u8]) -> u8 {
+  let p = stack(Parsed)
+  read(p = &p, s = &s, text = text)
+  return p.text[0] else 0
+}
