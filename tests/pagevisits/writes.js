@@ -121,6 +121,12 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   // ---- A new name
   at = text.indexOf('other');
   await choose(at + 2);
+  editor.tell('symbol', 'rename', '8 0 1 1');
+  if (await comes('the menu can rename a module away from the caret', () => one('dialog form'))) {
+    holds('the pointer chooses the module', one('dialog input').value, 'Trial');
+    one('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+    holds('cancelling keeps the caret on the function', area().selectionStart, at + 2);
+  }
   key('F2');
   if (await comes('a name can be changed', () => one('dialog form'))) {
     holds('from what it is', one('dialog input').value, 'other');

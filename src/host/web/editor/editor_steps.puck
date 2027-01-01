@@ -248,6 +248,15 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Editor.hear_picker(model = &live.model, list = LivePages.piece(handed, 1) else "", do = &do)
     }
+    if name == "symbol" {
+      is_known = true
+      Editor.hear_symbol(
+        model = &live.model,
+        command = LivePages.piece(handed, 1) else "",
+        cell = LivePages.piece(handed, 2) else "",
+        do = &do,
+      )
+    }
     if not is_known { return 0 }
   }
   let answer = LivePages.step(

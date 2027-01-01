@@ -41,8 +41,23 @@ try {
   await window_of(1280, 900);
   for (const one of await among('return await writes(editor)')) holds(one.what, one.is_so, one.got);
 
-  // What the system writes into the field, as a key and as an input method do.
+  // Only a real pointer press and release exercise the browser's backdrop handling.
   await begin();
+  await among(`editor.shadowRoot.querySelector('textarea').focus(); editor.tell('picker', 'commands');`);
+  const palette = inside('dialog.palette[open]');
+  await until('the command palette opens', () => look(`Boolean(${palette})`));
+  const box = await look(`${palette}.getBoundingClientRect().toJSON()`);
+  const inset = 4; // Inside the padding, clear of the command rows.
+  for (const [x, stays] of [[box.left + inset, true], [box.left - inset, false]]) {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await command('Input.dispatchMouseEvent', { type, x, y: box.top + box.height / 2, button: 'left', clickCount: 1 });
+    }
+    holds(stays ? 'inside padding keeps the palette open' : 'a backdrop click closes the palette',
+      await look(`Boolean(${palette})`) === stays);
+  }
+  holds('dismissing the palette returns focus to the text', await look(`${field}.matches(':focus')`));
+
+  // What the system writes into the field, as a key and as an input method do.
   await among(`editor.tell('show', '/worlds/trial/keys.puck', 'module Keys\\n', false); await new Promise(done => setTimeout(done, 100));
     editor.shadowRoot.querySelector('textarea').focus(); editor.shadowRoot.querySelector('textarea').setSelectionRange(11, 11);`);
   await command('Input.insertText', { text: 'x' });
