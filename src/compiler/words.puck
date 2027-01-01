@@ -319,6 +319,13 @@ positional fn past(source: [u8], from: u32, class: Class) -> u32 {
   return at
 }
 
+// The first place from [from] on whose byte is neither of [class] nor the `_` that groups the digits of a number.
+positional fn past_grouped(source: [u8], from: u32, class: Class) -> u32 {
+  var at = from
+  while at < length(source) and (source[at] == '_' or is(source[at], class)) bound Views.most { at += 1 }
+  return at
+}
+
 // The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
   return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
@@ -398,8 +405,10 @@ export fn digits_of(number: [u8]) -> u32 where result <= length(number) {
   let n: u32 = length(number)
   let hex = Texts.starts_with(text = number, front = "0x")
   let class: Class = if hex then .hex else .digit
-  var digits = past(number, if hex then 2 else 0, class)
-  while not hex and digits < n and number[digits] == '.' bound Views.most { digits = past(number, digits + 1, .digit) }
+  var digits = past_grouped(number, if hex then 2 else 0, class)
+  while not hex and digits < n and number[digits] == '.' bound Views.most {
+    digits = past_grouped(number, digits + 1, .digit)
+  }
   if digits >= n { return n }
   // The `f` of `fixed32` or `float32` is a hexadecimal digit too, so a whole suffix comes first.
   var at: u64 = 0
@@ -446,10 +455,10 @@ positional fn number(s: &State) {
   let start = s.at
   let hex = s.byte(0) == '0' and s.byte(1) == 'x'
   if hex {
-    s.at = past(s.source, wrap(start + 2), .hex)
+    s.at = past_grouped(s.source, wrap(start + 2), .hex)
   } else {
-    s.at = past(s.source, start, .digit)
-    if s.byte(0) == '.' and is(s.byte(1), .digit) { s.at = past(s.source, wrap(s.at + 1), .digit) }
+    s.at = past_grouped(s.source, start, .digit)
+    if s.byte(0) == '.' and is(s.byte(1), .digit) { s.at = past_grouped(s.source, wrap(s.at + 1), .digit) }
   }
   s.at = past(s.source, s.at, .word)
   let text = s.source[start..s.at] else { return }
@@ -1195,6 +1204,8 @@ example {
   digits_of(number = "0x1f") == 4
   digits_of(number = "123u8") == 3
   digits_of(number = "123xyz") == 3
+  digits_of(number = "1_000") == 5 and digits_of(number = "0x00_FF") == 7
+  digits_of(number = "1_000.000_5fixed64") == 11
 }
 
 // Whether the token [index] of [made] is of the kind [kind].

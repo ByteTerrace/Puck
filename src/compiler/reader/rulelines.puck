@@ -439,7 +439,7 @@ positional fn note(s: &Subjects.Subject, l: &Line, node: u32) depth Rules.most b
     let other = asked(&s, &l, second, "bits")
     if one == 0 { return }
     if other != 0 { s.work.push(&l.pairs, Pair(one = one, other = other)) }
-    let bits = Texts.parse_u64(text = s.word(second, 0)) else 0
+    let bits = Texts.parse_grouped(text = s.word(second, 0)) else 0
     if let row = &l.types.used()[one] { if bits != 0 { row.bits = sat(u32(bits)) } }
     return
   }
@@ -929,7 +929,8 @@ positional fn literal(s: &Subjects.Subject, node: u32) -> i128 in -written..=wri
   let is_below = s.kind(at) == .Unary and s.word(at, 0) == "-"
   let digits = if is_below then ungrouped(&s, s.part(at, 0)) else at
   if s.kind(digits) != .Number { return none }
-  let size = Texts.parse_u64(text = s.word(digits, 0)) else { return none }
+  let wide = Texts.parse_grouped(text = s.word(digits, 0)) else { return none }
+  let size: u64 = wide else { return none }
   return if is_below then -i128(size) else i128(size)
 }
 
