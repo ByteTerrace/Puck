@@ -40,7 +40,7 @@ export struct Machine {
 
 /// The rows by the number of their [Chips.Chip]: AMD64 psABI 1.0, and ELF for the Arm 64-bit Architecture (AAELF64),
 /// whose pages have up to 64 KiB.
-export const machines: [Machine] = [
+const machines: [Machine] = [
   Machine(
     pe = 0x8664,
     elf = 62,
@@ -66,10 +66,10 @@ export const machines: [Machine] = [
 export positional fn machine(chip: Chips.Chip) -> Machine { return machines[u8(chip)] }
 
 /// The most functions that a program can have.
-export const most_functions: u32 = 1 << 24
+const most_functions: u32 = 1 << 24
 
 /// The most functions of the system that a program can call.
-export const most_imports: u32 = 1 << 20
+const most_imports: u32 = 1 << 20
 
 /// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
 export const most_bytes: u64 = 2147479551

@@ -240,7 +240,7 @@ positional fn put(c: &Writing.Writer, name: u32, means: Modules.Means, at: u32, 
 }
 
 /// Whether [name], which [node] declares, stands for nothing else in the module. If it does, it is told.
-export positional fn is_new(c: &Writing.Writer, name: u32, node: u32) -> bool {
+positional fn is_new(c: &Writing.Writer, name: u32, node: u32) -> bool {
   let own = c.s.declared(name)
   if own.means == .nothing { return c.s.text(name) != "" }
   let text = c.s.text(name)
@@ -416,7 +416,7 @@ positional fn constant(c: &Writing.Writer, node: u32) {
 }
 
 /// The marks that the words around the function [node] give it.
-export positional fn marks_of(c: &Writing.Writer, node: u32) -> Modules.Marks {
+positional fn marks_of(c: &Writing.Writer, node: u32) -> Modules.Marks {
   var marks: Modules.Marks = .none
   if c.s.tree.is_exported(node) { marks = marks | .exported }
   if c.s.tree.is_positional(node) { marks = marks | .positional }

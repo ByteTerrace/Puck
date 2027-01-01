@@ -24,10 +24,10 @@ export const conditions_at: u32 = 8
 export const most_conditions: u32 = 16
 /// Then whether both sides of a line with `=>` are the same, where the right one can stand for the left one, and in
 /// front of that, one after another, whatever has to hold for it.
-export const used_at: u32 = 24
-export const asks_at: u32 = 25
+const used_at: u32 = 24
+const asks_at: u32 = 25
 /// Then whether the line is at what stands behind its `via`.
-export const answer_at: u32 = 26
+const answer_at: u32 = 26
 const left_at: u32 = 32
 const right_at: u32 = 64
 // Then come the values of names, each with as much room.
@@ -37,14 +37,14 @@ const most_names: u32 = 7
 
 /// The number of the line on which [node] begins. A test of one line alone says nothing of where that stands: its code,
 /// which a module keeps, is the same as long as the line is.
-export positional fn line(c: &Writing.Writer, node: u32) -> u32 {
+positional fn line(c: &Writing.Writer, node: u32) -> u32 {
   if c.test.line != nowhere { return 1 }
   let from = c.s.tree.span(c.test.node).start
   return Texts.line_of(c.s.tree.tokens.source[from..] else "", sat(c.s.tree.span(node).start - from))
 }
 
 /// Writes [value] so many bytes behind the beginning of the report.
-export positional fn write(c: &Writing.Writer, value: u32, at: u32) {
+positional fn write(c: &Writing.Writer, value: u32, at: u32) {
   let d = &c.draft
   if c.test.report == nowhere or value == nowhere { return }
   let address = c.s.plain(.ptr)

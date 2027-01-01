@@ -176,7 +176,7 @@ export enum Way {
 /// How the blocks run in [way] where a check is asked for [asked]. Where that is ISA 2 or one instruction at a time,
 /// all ways do so but the plain one and the reader. Where it asks for both ISAs, the ways that end in `_upper` are
 /// those of ISA 2, and the others are of ISA 1.
-export positional fn tries_of(asked: Tries, way: Way) -> Tries {
+positional fn tries_of(asked: Tries, way: Way) -> Tries {
   var tries = Tries(least = asked.least, effort = asked.effort)
   let is_second = way == .usual_upper or way == .written_upper or way == .web_upper
   let base: Way = match way {

@@ -78,7 +78,7 @@ export const no_input: u32 = greatest(u32)
 /// [Kept.what] of a block that failed for no input: too few were made,
 export const too_few: u32 = 1
 /// or too few met a condition of an `identity`.
-export const rarely_met: u32 = 2
+const rarely_met: u32 = 2
 
 /// A block of a program. The one at `N` of [blocks] has the function `'asks.N`.
 export struct Block { version: Workers.Version = Workers.Version() test: Modules.Test = Modules.Test() }

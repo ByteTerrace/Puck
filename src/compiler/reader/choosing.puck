@@ -421,7 +421,7 @@ positional fn all_of(c: &Writing.Writer, node: u32) -> u32 {
 
 /// How many elements the view of [type] shows that the [ways] gave, where all of them show as many and that is known,
 /// or [nowhere].
-export positional fn same_count(c: &Writing.Writer, ways: [Way], type: u32) -> u32 {
+positional fn same_count(c: &Writing.Writer, ways: [Way], type: u32) -> u32 {
   let is = c.s.row(type).is
   if is.form != .view or is.marks & .sized != .none { return nowhere }
   let d = &c.draft
@@ -439,7 +439,7 @@ export positional fn same_count(c: &Writing.Writer, ways: [Way], type: u32) -> u
 }
 
 /// The type in which [a], or nothing for 0, and [b] meet, or 0 if they do not, which is told.
-export positional fn meeting(c: &Writing.Writer, a: u32, b: u32, node: u32) -> u32 {
+positional fn meeting(c: &Writing.Writer, a: u32, b: u32, node: u32) -> u32 {
   if a == 0 { return if Operators.kind_of(&c, b) == .none then b else Operators.bare(&c, b) }
   if a == b { return a }
   let x = Operators.kind_of(&c, a)
@@ -468,7 +468,7 @@ export positional fn meeting(c: &Writing.Writer, a: u32, b: u32, node: u32) -> u
 }
 
 /// The type of a choice of which each way is a number without one.
-export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32, node: u32) -> u32 {
+positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32, node: u32) -> u32 {
   let kind = Operators.kind_of(&c, want)
   // A number that has a type by itself, as the greatest one of a type, says it where what is wanted does not hold it,
   // as the `i32` of a `let` without a type. A place that cannot take that type says so itself.
@@ -528,12 +528,12 @@ positional fn own_of_numbers(c: &Writing.Writer, ways: [Way]) -> u32 {
   return best
 }
 
-export positional fn open_type(c: &Writing.Writer, found: Writing.Found) -> u32 {
+positional fn open_type(c: &Writing.Writer, found: Writing.Found) -> u32 {
   let _ = &c
   return if found.is == .value or found.is == .place then found.type else 0
 }
 
-export positional fn fitted_number(c: &Writing.Writer, own: Writing.Found, place: u32, node: u32) -> Writing.Found {
+positional fn fitted_number(c: &Writing.Writer, own: Writing.Found, place: u32, node: u32) -> Writing.Found {
   if own.is != .value and own.is != .exact { return own }
   // Where `none` can stand it has to fit what else can.
   let want = if c.s.row(place).is.form == .maybe then c.s.row(place).is.of else place

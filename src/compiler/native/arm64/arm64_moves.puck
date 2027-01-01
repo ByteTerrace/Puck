@@ -58,7 +58,7 @@ export const lr: u32 = Arm64Instructions.link_register
 export const zr: u32 = Arm64Instructions.zero_register
 export const sp: u32 = Arm64Instructions.zero_register
 export const at: u32 = 16
-export const by: u32 = 17
+const by: u32 = 17
 const t: u32 = 15
 const u: u32 = 8
 

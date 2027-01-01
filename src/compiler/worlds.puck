@@ -136,7 +136,7 @@ positional fn counted(w: &Work, n: u32, one: [u8]) -> [u8] {
 }
 
 /// The type [of] as an author would write it.
-export positional fn type_text(w: &Work, of: Wanted) -> [u8] {
+positional fn type_text(w: &Work, of: Wanted) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&w.book.supply.from)
   Interfaces.type_text(&p, w.types(of.module), of.type)
@@ -177,7 +177,7 @@ export positional fn parts(w: &Work, tree: &Grammar.Tree, id: u32, kind: Grammar
 }
 
 /// The earlier names that the part [id] says.
-export positional fn earlier(w: &Work, tree: &Grammar.Tree, id: u32) -> [[u8]] {
+positional fn earlier(w: &Work, tree: &Grammar.Tree, id: u32) -> [[u8]] {
   let was = stack(Lists.List([u8]))
   for lineage in w.parts(&tree, id, .Lineage) {
     for one in w.parts(&tree, lineage, .Name) { w.book.supply.push(&was, tree.text_of(one)) }
@@ -186,7 +186,7 @@ export positional fn earlier(w: &Work, tree: &Grammar.Tree, id: u32) -> [[u8]] {
 }
 
 /// The arguments of the instance [id]: each has its name as a token of its own, and its value as its first part.
-export positional fn arguments(w: &Work, tree: &Grammar.Tree, id: u32) -> [u32] {
+positional fn arguments(w: &Work, tree: &Grammar.Tree, id: u32) -> [u32] {
   let list = w.parts(&tree, id, .Arguments)[0] else { return [] }
   return w.parts(&tree, list, .Argument)
 }
@@ -204,7 +204,7 @@ positional fn is_named(tree: &Grammar.Tree, id: u32) -> bool {
 }
 
 /// The number of the module that the instance [id] is of, or [Blueprints.none].
-export positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
+positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
   let named = tree.own_name(id, if is_named(&tree, id) then 1 else 0)
   return first_position(for m in w.known where m.name == named) else Blueprints.none
 }
@@ -1009,7 +1009,7 @@ positional fn takes(w: &Work, module: u32) -> [[u8]] {
   return names.used()
 }
 /// The number that a module with scripts is given by itself: the rate of its world.
-export const rate_number = "'rate"
+const rate_number = "'rate"
 
 positional fn instance(w: &Work, id: u32) {
   let known = w.known

@@ -635,7 +635,7 @@ positional fn worked_out(c: &Writing.Writer, machine: &Machines.Machine, item: O
 }
 
 /// Reads the body of the function [at], whose numbers in types can take code to work out.
-export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
+positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
   // One that answers has the node of the function that it stands for, whose numbers were worked out with that.

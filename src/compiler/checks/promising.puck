@@ -587,7 +587,7 @@ positional fn results_of_routines(p: &Maker) -> u128 {
 
 /// Says that the call behind which the code is at [next] is the routine that writes zeros over the bytes at its first
 /// operand, as many as its second says.
-export positional fn erases(p: &Maker, next: u32) {
+positional fn erases(p: &Maker, next: u32) {
   let first = general(&p, 0, false) else { return }
   let second = general(&p, 1, false) else { return }
   let one = stack(Lastcheck.Called)
@@ -604,7 +604,7 @@ export positional fn erases(p: &Maker, next: u32) {
 }
 
 /// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
-export positional fn reveals(p: &Maker, next: u32) {
+positional fn reveals(p: &Maker, next: u32) {
   let first = general(&p, 0, false) else { return }
   let one = stack(Lastcheck.Called)
   one.next = next

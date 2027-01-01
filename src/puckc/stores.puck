@@ -178,7 +178,7 @@ example {
 
 // Takes away the worlds of the store and their saves. The objects stay. Returns `false` once it said why it did not. It
 // takes nothing away before it has seen all of it, so that a folder that cannot be read leaves the worlds whole.
-export positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
+positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not m.claim(root) { return false }
   for folder in world_folders { if not m.list_to_remove(m.room.joined([root, folder]), &files) { return false } }
@@ -191,10 +191,10 @@ export positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
 }
 
 // The text of [text] with a NUL behind it, which stays.
-export positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
+positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
 
 // What the store said last of a file that it could not open or write.
-export positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) else "" }
+positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) else "" }
 
 // How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
 const most_name: u64 = 32
@@ -248,7 +248,7 @@ example {
 }
 
 // Makes the entry of a new world of [family], whose draws follow from [seed].
-export positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
+positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
   let one = stack(Installs.World)
   Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = one.identity.federation)
   let room = &one.identity.family[0..length(family)] else { return false }
@@ -323,14 +323,14 @@ export struct Flight {
   ends_told: bool = false
 }
 
-export const zeros: [u8; 32] = [
+const zeros: [u8; 32] = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
 // Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
 // tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what
 // is left of the one that is there.
-export positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
+positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
   let all = stack(Installs.List)
   if Installs.list(maker = zeros, to = &all) != .whole { return none }
   var is_there = false
@@ -395,7 +395,7 @@ export positional fn digest_of(m: &Shell.Shell, bytes: [u8]) -> [u8] {
   return made
 }
 
-export positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
+positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
   let w = m.room.decimal(bytes)
   m.room.push(&to, ' ')
   m.room.push_all(&to, m.room.hex(digest))
@@ -448,13 +448,13 @@ export struct Given { name: [u8] text: [u8] is_file: bool }
 
 // What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
 // to `run` and to all of its group. Only what comes later asks for the end at once.
-export const one_asking: Durations.Duration = Durations.seconds(1)
+const one_asking: Durations.Duration = Durations.seconds(1)
 
 // More ticks than any run comes to, which so ends when somebody asks for that.
 export const no_end: u64 = 1 << 62
 
 // The checkpoint [digest] of the store, if it is whole.
-export positional fn checkpoint(
+positional fn checkpoint(
   m: &Shell.Shell,
   root: [u8],
   digest: [u8],
@@ -710,7 +710,7 @@ positional fn refused_in(line: [u8], name: [u8]) -> [u8] {
 // [seen] is the digest of what that build read, so an edit made while it worked is a change too.
 export struct Watch { seen: [u8; Pens.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
 
-export positional fn put_file(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], text: [u8]) {
+positional fn put_file(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], text: [u8]) {
   m.room.push_all(&to, path)
   m.room.push(&to, 0)
   m.room.push_all(&to, text)
@@ -750,7 +750,7 @@ export positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]
 
 // How long to wait before the next look, if the last one took [spent]: looking takes a tenth of the time of one
 // processor at most, and a save waits for 5 ms at most where the files are few.
-export fn pause(spent: Durations.Duration) -> Durations.Duration {
+fn pause(spent: Durations.Duration) -> Durations.Duration {
   let tenfold = spent.times(10) else Durations.longest
   return Durations.longer(Durations.shorter(tenfold, Durations.milliseconds(100)), Durations.milliseconds(5))
 }
@@ -1220,7 +1220,7 @@ export positional fn without_zeros(digits: [u8]) -> [u8] {
 
 /// The digits of the seed by which a run of the replay [bytes] plays. A replay in bytes names it in the identity of its
 /// world, for which [to] is room, and one for people says it in its [head].
-export positional fn seed_of_replay(bytes: [u8], head: &ReplayFiles.Head, to: &[u8; 32]) -> [u8] {
+positional fn seed_of_replay(bytes: [u8], head: &ReplayFiles.Head, to: &[u8; 32]) -> [u8] {
   if not Identities.is_replay(bytes = bytes) { return head.seed }
   let w = stack(Texts.Writer(to = to))
   Texts.write_hex(w = &w, bytes = Identities.ReplayHead(address(bytes)).identity.nonce)
@@ -2103,7 +2103,7 @@ positional fn install(
   return false
 }
 
-export positional fn plan_before(m: &Shell.Shell, root: [u8], entry: &Installs.World) -> [u8] {
+positional fn plan_before(m: &Shell.Shell, root: [u8], entry: &Installs.World) -> [u8] {
   if Views.is_zero(of = entry.older) { return "" }
   let one = &checkpoint(&m, root, m.room.copy(entry.older))[0] else { return "" }
   return m.room.hex(one.plan)

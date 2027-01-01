@@ -54,7 +54,7 @@ export struct Effects {
 }
 
 /// The effect of the function [at] of [m].
-export positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
+positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
   return (m.functions.get(at) else Modules.Function(effect = .node)).effect
 }
 

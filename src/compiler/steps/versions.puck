@@ -256,7 +256,7 @@ positional fn releases(v: &Versions) {
 }
 
 /// Makes the code of all that was asked for since, and of all that this calls.
-export positional fn makes(v: &Versions) {
+positional fn makes(v: &Versions) {
   notes(&v)
   while v.done < v.all.count bound greatest(u32) {
     let from = v.done

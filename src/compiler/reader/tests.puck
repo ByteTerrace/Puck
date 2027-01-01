@@ -287,7 +287,7 @@ positional fn can_draw(c: &Writing.Writer, type: u32, sort: Modules.Trial) -> bo
 
 /// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read.
 /// Of what [lies] in memory nothing is a view.
-export positional fn is_drawn(
+positional fn is_drawn(
   c: &Writing.Writer,
   type: u32,
   lies: bool,

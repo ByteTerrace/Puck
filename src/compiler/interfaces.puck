@@ -85,8 +85,8 @@ export const is_secret: u32 = 64
 export const follows: u32 = 128
 
 /// The kinds of numbers that no layout has: an open one, and an address.
-export const open_kind: u32 = 254
-export const pointer: u32 = 255
+const open_kind: u32 = 254
+const pointer: u32 = 255
 const truth: u32 = 1
 const half_long: u32 = 6
 const long: u32 = 8
@@ -232,8 +232,8 @@ export struct Constant { name: [u8] type: u32 lanes: [u256] }   /// [lanes] has 
 
 /// The marks of an interface: its module works with raw memory, it implements a declared interface, and that is raw.
 export const raw: u32 = 1
-export const implements: u32 = 2
-export const implements_raw: u32 = 4
+const implements: u32 = 2
+const implements_raw: u32 = 4
 // What the bytes have only if it is needed: the [Interface.numbers], lanes, askers and scripts.
 const has_numbers: u32 = 8
 const has_lanes: u32 = 16

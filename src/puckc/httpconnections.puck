@@ -12,7 +12,7 @@ import Texts
 import Views
 
 /// How long a connection stands on which nothing comes or goes.
-export const idle_timeout: Durations.Duration = Durations.minutes(5)
+const idle_timeout: Durations.Duration = Durations.minutes(5)
 
 const most_head: u64 = 8192
 

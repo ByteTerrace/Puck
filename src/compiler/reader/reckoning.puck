@@ -192,7 +192,7 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
 }
 
 /// Tells that [doubt] is nothing that is known while a module is checked.
-export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
+positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
   let node = doubt.node
   if doubt.says != "" {
     c.s.tell(

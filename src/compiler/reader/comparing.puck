@@ -635,7 +635,7 @@ positional fn bare_of(c: &Writing.Writer, type: u32) -> u32 {
 
 /// Whether two values of [type] can be compared as a whole: nothing in it is an address, and what lies in memory alone
 /// is the same just if its bytes are.
-export positional fn can_compare(c: &Writing.Writer, type: u32) -> bool {
+positional fn can_compare(c: &Writing.Writer, type: u32) -> bool {
   let row = c.s.row(type)
   if row.is.form == .plain { return not row.is.kind.is_float() or row.is.lanes == 1 }
   if row.is.form == .open { return true }

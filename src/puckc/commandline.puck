@@ -13,10 +13,10 @@ import Texts
 export const variable_front: [u8] = "PUCK_"
 
 /// Those that are read, each by its whole name, by the push hook of this repository.
-export const read_variables: [[u8]] = ["PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
+const read_variables: [[u8]] = ["PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
 
 /// What the names of the credentials and places of the live trials begin with, which stay in the environment.
-export const live_front: [u8] = "PUCK_LIVE_"
+const live_front: [u8] = "PUCK_LIVE_"
 
 /// Whether something reads the variable [name]. [any_case] says that the system takes a name in any case.
 export positional fn reads_variable(name: [u8], any_case: bool) -> bool {
@@ -43,13 +43,13 @@ export const profile_world_seconds: u32 = 10
 export const judge_least_runs: u32 = 2
 export const judge_most_runs: u32 = 64
 export const usual_random_seed: u32 = 1
-export const usual_hand_ticks: u32 = 900
-export const usual_pads: u32 = 1
+const usual_hand_ticks: u32 = 900
+const usual_pads: u32 = 1
 export const usual_seeds: u32 = 1
-export const usual_port: u32 = 8080
-export const usual_share: u32 = 5
-export const usual_layouts: u32 = 8
-export const usual_budget: u32 = 2
+const usual_port: u32 = 8080
+const usual_share: u32 = 5
+const usual_layouts: u32 = 8
+const usual_budget: u32 = 2
 /// A child can use any exit code. In particular its 2 says nothing about the arguments to puckc.
 export positional fn child_result(code: u32) -> u32 {
   return if code == success then success else failed
@@ -113,7 +113,7 @@ export const opt_out: CommandLines.Option = CommandLines.Option(
   kind = .text,
   says = "Use this directory for outputs and saves.",
 )
-export const opt_stdio: CommandLines.Option = CommandLines.Option(
+const opt_stdio: CommandLines.Option = CommandLines.Option(
   name = "--stdio",
   says = "Speak over standard input and output, which is what `language` does anyway.",
 )
@@ -168,7 +168,7 @@ export const opt_platform: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the target system.",
 )
-export const opt_platform_link: CommandLines.Option = CommandLines.Option(
+const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "windows|linux|web|uefi",
   kind = .choice,
@@ -180,7 +180,7 @@ export const opt_arch: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the processor of a program for UEFI. Without it that is x86-64.",
 )
-export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
+const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "web",
   kind = .choice,
@@ -282,7 +282,7 @@ export const opt_card: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Draw on the processors into memory, with no window, in place of the graphics card.",
 )
-export const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
+const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "web",
   kind = .choice,
@@ -857,23 +857,23 @@ export const opt_processor: CommandLines.Option = CommandLines.Option(
 
 export const verb_help: [u8] = "help"
 export const verb_run: [u8] = "run"
-export const verb_hand: [u8] = "hand"
-export const verb_replay: [u8] = "replay"
-export const verb_profile: [u8] = "profile"
-export const verb_why: [u8] = "why"
+const verb_hand: [u8] = "hand"
+const verb_replay: [u8] = "replay"
+const verb_profile: [u8] = "profile"
+const verb_why: [u8] = "why"
 export const verb_check: [u8] = "check"
-export const verb_explain: [u8] = "explain"
+const verb_explain: [u8] = "explain"
 export const verb_format: [u8] = "format"
 
 /// What `format --check` says in front of the path of a file that is not written as the formatter writes it.
 export const needs_formatting: [u8] = "needs formatting: "
 
-export const verb_build: [u8] = "build"
-export const verb_compose: [u8] = "compose"
-export const verb_page: [u8] = "page"
-export const verb_link: [u8] = "link"
-export const verb_cache: [u8] = "cache"
-export const verb_states: [u8] = "states"
+const verb_build: [u8] = "build"
+const verb_compose: [u8] = "compose"
+const verb_page: [u8] = "page"
+const verb_link: [u8] = "link"
+const verb_cache: [u8] = "cache"
+const verb_states: [u8] = "states"
 export const verb_ask: [u8] = "ask"
 export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
@@ -884,9 +884,9 @@ export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
 export const verb_mcp: [u8] = "mcp"
 export const verb_language: [u8] = "language"
-export const verb_measure: [u8] = "measure"
+const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
-export const verb_loops: [u8] = "loops"
+const verb_loops: [u8] = "loops"
 export const verb_emulate: [u8] = "emulate"
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -1354,7 +1354,7 @@ export positional fn nearest_verb(word: [u8]) -> [u8] {
 }
 
 /// Returns whether [word] is a version of Windows: four numbers from 0 to 65535 with dots between them.
-export positional fn is_version(word: [u8]) -> bool {
+positional fn is_version(word: [u8]) -> bool {
   let parts = stack(Texts.Cursor(rest = word))
   for i in 0..4 {
     var part = parts.rest

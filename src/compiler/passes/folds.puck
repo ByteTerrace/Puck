@@ -158,7 +158,7 @@ export positional fn two(p: &Pools.Pool, op: Pir.Op, mode: Pir.Mode, type: Pir.T
 }
 
 /// The value of [type] that [op] makes of [a].
-export positional fn one(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, a: u32) -> u32 {
+positional fn one(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, a: u32) -> u32 {
   let like = stack(Pools.Node)
   like = Pools.Node()
   like.op = op
@@ -529,7 +529,7 @@ export positional fn carried(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, kids: [
 // what they were made of: 64 bits of one number of 128, from some bit on, with the sign behind its last one.
 
 /// The 64 bits of the `i128` [of] from the bit [at] on.
-export struct Slice { of: u32 = nowhere at: u32 in 0..=127 = 0 }
+struct Slice { of: u32 = nowhere at: u32 in 0..=127 = 0 }
 
 const whole_type: Pir.Type = Pir.Type(kind = .i128, lanes = 1)
 const word_type: Pir.Type = Pir.Type(kind = .u64, lanes = 1)
@@ -891,7 +891,7 @@ positional fn low_zeros(p: &Pools.Pool, n: u32, left: u32 in 0..=3) -> u32 depth
 }
 
 /// Two numbers of one type.
-export struct Sides { a: u32 = 0 b: u32 = 0 }
+struct Sides { a: u32 = 0 b: u32 = 0 }
 
 // The same two numbers in a type of fewer bits, where they were made of that or need no more of it.
 positional fn narrower(p: &Pools.Pool, a: u32, b: u32) -> Sides? {
@@ -972,10 +972,10 @@ positional fn turned(p: &Pools.Pool, a: u32) -> u32 {
 // ---- Sums and other operations of two
 
 /// A number as another one and so much more. It [is_exact] where nothing was lost on the way.
-export struct Parted { base: u32 = nowhere more: i128 in -(1 << 65)..=1 << 65 = 0 is_exact: bool = false }
+struct Parted { base: u32 = nowhere more: i128 in -(1 << 65)..=1 << 65 = 0 is_exact: bool = false }
 
 /// The whole number [n] as another one and so much more.
-export positional fn parted(p: &Pools.Pool, n: u32) -> Parted {
+positional fn parted(p: &Pools.Pool, n: u32) -> Parted {
   let one = p.node(n)
   let plain = Parted(base = n, is_exact = one.range.is_known)
   if one.type.lanes != 1 or not one.type.kind.is_integer() { return plain }
@@ -1107,7 +1107,7 @@ positional fn held_twice(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, a: u32, b: 
 }
 
 /// A number as so many whole steps of a power of two, and what is left between two others.
-export struct Shares { whole: u32 = nowhere rest: Pools.Range = Pools.Range() is_known: bool = false }
+struct Shares { whole: u32 = nowhere rest: Pools.Range = Pools.Range() is_known: bool = false }
 
 // The number [n], which is [left] sums deep at most, in steps of 2^[by].
 positional fn shares_of(p: &Pools.Pool, n: u32, by: i128 in 0..=127, left: u32 in 0..=4) -> Shares depth left + 1 {
@@ -1298,7 +1298,7 @@ export positional fn below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> u32 {
 }
 
 /// The claim that [n] lies between two numbers, also where that is known: a division asks for it in writing.
-export positional fn claimed(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool) -> u32 {
+positional fn claimed(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool) -> u32 {
   let made = claim(&p, n, low, high, nonzero, nowhere, 0)
   let has = p.node(made)
   if has.op == .prove or has.op == .constant { return made }

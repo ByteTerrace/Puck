@@ -461,7 +461,7 @@ export positional fn parts(t: &Table, number: u32) -> [Part] {
 }
 
 /// The numbers and vectors that the run [number] lists.
-export positional fn leaves(t: &Table, number: u32) -> [Pir.Type] {
+positional fn leaves(t: &Table, number: u32) -> [Pir.Type] {
   let bytes = t.run(number)
   return view_from_pointer([Pir.Type], address(bytes), length(bytes) / size(Pir.Type))
 }
@@ -1096,7 +1096,7 @@ export positional fn enter_whole(t: &Table, kind: Kinds.Kind, low: u64, high: u6
 }
 
 /// The run that is the whole number [number], as [Type.low] has it.
-export positional fn enter_word(t: &Table, number: u64) -> u32 {
+positional fn enter_word(t: &Table, number: u64) -> u32 {
   let bytes = stack([u8; 16])
   store(u64, bytes, number)
   if number >> 63 == 0 { return t.enter_run(bytes[0..8]) }

@@ -37,7 +37,7 @@ export positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
 }
 
 /// Whether the places [a] and [b] can never be the same memory, by the way that leads to each.
-export positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
+positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
   let d = &c.draft
   let x = stack(Lists.List(u32))
   let y = stack(Lists.List(u32))
@@ -68,7 +68,7 @@ export positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
 }
 
 /// Puts the places on the way to [at] behind [to], from it up to where the way begins.
-export positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
+positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
   var one = at
   for _ in 0..Types.most_deep {
     c.draft.room.push(&to, one)
@@ -79,7 +79,7 @@ export positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
 }
 
 /// Whether the place [at] is one that the function was given: by a parameter, or as the state or an input.
-export positional fn is_handed(c: &Writing.Writer, at: u32) -> bool {
+positional fn is_handed(c: &Writing.Writer, at: u32) -> bool {
   let d = &c.draft
   let own = d.value(at)
   let whole = if own.is == .atom then d.value(own.of) else own
@@ -195,7 +195,7 @@ positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
   }
 }
 
-export positional fn cut_fixed(
+positional fn cut_fixed(
   c: &Writing.Writer,
   found: Writing.Found,
   op: Core.Op,
@@ -242,7 +242,7 @@ export positional fn wants_member_elements(c: &Writing.Writer, state: &Members, 
   return wants_elements(&c, Writing.Found(is = .place, type = part.type), found)
 }
 
-export positional fn put_made(
+positional fn put_made(
   c: &Writing.Writer,
   to: Writing.Found,
   found: Writing.Found,
@@ -388,7 +388,7 @@ positional fn is_copied_whole(c: &Writing.Writer, type: u32) -> bool {
   return is.form == .population and not any(for byte in c.s.text(is.name) { byte == '.' })
 }
 
-export positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.Found, node: u32) {
+positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.Found, node: u32) {
   let d = &c.draft
   let is = c.s.row(to.type).is
   let same = found.is == .place and (found.type == to.type or c.s.row(found.type).same == c.s.row(to.type).same)

@@ -127,7 +127,7 @@ const most_pages: u32 = 262144
 const no_memory: [u8] = "out of memory generating WebAssembly"
 
 /// What is settled of a module before its functions are written.
-export struct Plan {
+struct Plan {
   desk: WebDesk.Plan             /// What the code of each function is written with.
   constants: Lists.List(u8)
   imports: Lists.List(u8)
@@ -141,7 +141,7 @@ export struct Plan {
 }
 
 /// What [make] wrote of one function.
-export struct Part {
+struct Part {
   code: [u8]                     /// Its locals and instructions, with their size before them.
   hints: [u32]                   /// Where a jump stands that nearly always goes the first way.
   asked: [bool]                  /// By helper, whether the code calls it.
@@ -258,7 +258,7 @@ export positional fn write(
 
 /// Gives everything of [m] that has a number in the module of WebAssembly its number, in room from [room]. Returns
 /// `false` if the memory ran out.
-export positional fn plan(room: &Supplies.Supply, m: &Pir.Module, order: Order, p: &Plan) -> bool {
+positional fn plan(room: &Supplies.Supply, m: &Pir.Module, order: Order, p: &Plan) -> bool {
   let d = &p.desk
   d.names = CodeNames.index(&room, &m)
   d.helps = WebHelps.list(&room, WebHelps.lines)
@@ -352,7 +352,7 @@ positional fn in_lanes(
 
 /// Writes the code of the function in the row [row] of [m] to [part], whose bytes are kept in [keep]. All else lies in
 /// [scratch], which the caller can take back afterwards. It changes nothing of the plan.
-export positional fn make(
+positional fn make(
   p: &Plan,
   m: &Pir.Module,
   row: u32,
@@ -408,7 +408,7 @@ positional fn lower(
 
 /// Puts the module together of the plan and of what [make] wrote of each function, by its row. Returns `false`, and
 /// tells why, where there is no code for it.
-export positional fn join(
+positional fn join(
   p: &Plan,
   room: &Supplies.Supply,
   m: &Pir.Module,

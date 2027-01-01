@@ -90,7 +90,7 @@ export positional fn needs(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
 }
 
 // Whether [node] is the sum of an assignment such as `+=`, which has no operator of its own.
-export positional fn is_compound(s: &Subjects.Subject, node: u32) -> bool { return s.tree.adds(wrap(node - 1)) }
+positional fn is_compound(s: &Subjects.Subject, node: u32) -> bool { return s.tree.adds(wrap(node - 1)) }
 
 // A number of the right kind may lie outside of what its place declares.
 export positional fn ranged(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range, want: Bounds.Range) {

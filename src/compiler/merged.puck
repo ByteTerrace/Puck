@@ -17,7 +17,7 @@ export positional fn symbol_in(room: &Supplies.Supply, m: &Pir.Module, name: [u8
 
 /// Puts the symbols that [step] of [body] names behind [to]: what it calls and hands over, and the table, the cell or
 /// the function whose address it takes.
-export positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, step: Pir.Step, to: &Lists.List(u32)) {
+positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, step: Pir.Step, to: &Lists.List(u32)) {
   if step.op == .call or step.op == .lookup or step.op == .address or step.op == .split {
     c.room.push(&to, step.symbol)
   }
@@ -35,7 +35,7 @@ export positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body,
 export const hash_fold: [u8] = "MulCrc.fold_word"
 
 /// The same, by its bare name in its own module.
-export positional fn hash_step(room: &Supplies.Supply, m: &Pir.Module) -> u32 {
+positional fn hash_step(room: &Supplies.Supply, m: &Pir.Module) -> u32 {
   if let there = Pir.find(of = &m, name = hash_fold) { return there }
   return symbol_in(&room, &m, if Pir.text(of = &m, symbol = m.name) == "MulCrc" then "fold_word" else hash_fold)
 }

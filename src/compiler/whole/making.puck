@@ -211,7 +211,7 @@ export positional fn add_read(h: &Making, path: [u8], text: [u8], at: u64, is_as
 
 /// Notes a file as one that the program hangs on, for who adds it to [Making.program] later, once the cache has no
 /// program of it ([takes_whole]).
-export positional fn note_file(h: &Making, path: [u8], text: [u8], is_asked: bool) {
+positional fn note_file(h: &Making, path: [u8], text: [u8], is_asked: bool) {
   note(&h, path, "", u8(is_asked), text)
 }
 

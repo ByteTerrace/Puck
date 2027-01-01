@@ -52,7 +52,7 @@ export positional fn inner_of(c: &Writing.Writer, want: u32) -> u32 {
 }
 
 /// What stands for a value that is not there since something in it is wrong.
-export positional fn is_wrong(c: &Writing.Writer, found: Writing.Found) -> bool {
+positional fn is_wrong(c: &Writing.Writer, found: Writing.Found) -> bool {
   let _ = &c
   return found.is == .broken
 }
@@ -63,7 +63,7 @@ export positional fn waiting(c: &Writing.Writer, node: u32) -> Writing.Found {
 
 /// Whether what [node] gives can be another value behind a step that writes: it reads memory or a variable, or calls
 /// something.
-export positional fn may_differ(c: &Writing.Writer, node: u32) -> bool {
+positional fn may_differ(c: &Writing.Writer, node: u32) -> bool {
   return any(for at in node..max(node, c.s.tree.node(node).next) {
     (c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) != .Dotted)
         or (c.s.kind(at) == .Name and is_unsteady(&c, c.s.name(at, 0)))
@@ -71,7 +71,7 @@ export positional fn may_differ(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// Whether the name [name] stands for something that can change.
-export positional fn is_unsteady(c: &Writing.Writer, name: u32) -> bool {
+positional fn is_unsteady(c: &Writing.Writer, name: u32) -> bool {
   let at = c.draft.find(name)
   if at == nowhere {
     let what = c.s.meaning(name)
@@ -164,14 +164,14 @@ positional fn no_type(c: &Writing.Writer, node: u32) {
 }
 
 /// The address of the text [node] with a zero behind its last byte, for the [type] of an address.
-export positional fn text_at(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+positional fn text_at(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   let bytes = c.s.tree.tokens.value(c.s.tree.node(node).first)
   let whole = Constants.text(&c, c.s.kept.joined([bytes, "\0"]))
   return c.draft.pure(Core.Step(op = .address, type = type), stack([c.draft.atom(whole.value, 0)]))
 }
 
 /// The value [of], which may be none, as one of [type], whose range is wider.
-export positional fn retyped(c: &Writing.Writer, of: u32, type: u32) -> u32 {
+positional fn retyped(c: &Writing.Writer, of: u32, type: u32) -> u32 {
   let d = &c.draft
   let all = stack(Lists.List(u32))
   for k in 0..length(d.atoms_of(type)) { d.room.push(&all, d.atom(of, sat(u32(k)))) }
@@ -253,7 +253,7 @@ export positional fn view_in(c: &Writing.Writer, found: Writing.Found, type: u32
   return sized(&c, own.value, type, node)
 }
 
-export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
+positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
   c.s.book.number = 1
   c.s.tell(
     .N011,
@@ -266,7 +266,7 @@ export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
 }
 
 /// Whether elements of the type [from] can be shown as those of [to].
-export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bound 64 {
+positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bound 64 {
   if from == to or c.s.row(from).same == c.s.row(to).same { return true }
   let a = c.s.row(from).is
   let b = c.s.row(to).is
@@ -287,7 +287,7 @@ export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bo
 }
 
 /// The view [of] as one of [type], which can say how many elements there are.
-export positional fn sized(c: &Writing.Writer, of: u32, type: u32, node: u32) -> u32 {
+positional fn sized(c: &Writing.Writer, of: u32, type: u32, node: u32) -> u32 {
   if of == nowhere { return nowhere }
   let d = &c.draft
   let to = c.s.row(type).is
@@ -323,7 +323,7 @@ export positional fn whole_view(c: &Writing.Writer, at: u32, type: u32, writes: 
 }
 
 /// The place [found] where a reference of the type [type] is due.
-export positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
   let to = c.s.row(type).is
   if found.type != to.of and c.s.row(found.type).same != c.s.row(to.of).same {
     if Operators.tells_secrecy(&c, found.type, to.of, node) { return nowhere }

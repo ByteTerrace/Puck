@@ -706,10 +706,10 @@ export positional fn variant(d: &Draft, type: u32, number: u32, atoms: [u32]) ->
 // ---- Numbers
 
 /// A whole number as a value and a constant beside it: `x + 3` is `x` and 3, and a constant is none and itself.
-export positional struct Term { of: u32 plus: Edges.End }
+positional struct Term { of: u32 plus: Edges.End }
 
 /// What the whole number [value] is beside another value.
-export positional fn term(d: &Draft, value: u32) -> Term {
+positional fn term(d: &Draft, value: u32) -> Term {
   if let number = d.constant(value) { return (nowhere, number) }
   let step = d.maker(value)
   if step.op == .add {

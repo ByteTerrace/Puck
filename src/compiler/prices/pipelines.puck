@@ -59,7 +59,7 @@ const limits: u32 = 32
 const rsp: u32 = 4
 
 /// The name of what rsp is when a function begins.
-export const stack_name: i64 = 5
+const stack_name: i64 = 5
 
 // What a [Loosened.cell] has added for a word of the frame.
 const cell_of_word: i64 = 1 << 40
@@ -134,7 +134,7 @@ export struct Grown {
 }
 
 /// What grows by one with each element, and what does not grow.
-export const one_each: u64 = 65536
+const one_each: u64 = 65536
 export const never: u64 = greatest(u64)
 
 // The values of which [Grown] is kept: the last ones that anything is known of.
@@ -383,7 +383,7 @@ export positional fn learn(s: &State, opcode: u8, taken: bool) {
 }
 
 /// Forgets what a call leaves in the registers that it may change, and the flags.
-export positional fn forget(m: &Machine, s: &State) {
+positional fn forget(m: &Machine, s: &State) {
   // rax, rcx, rdx, rsi, rdi and r8 to r11.
   for r in 0..16 { if (0xFC7 >> r) & 1 != 0 { s.registers[r] = nobody(&m) } }
   s.compared = Compared()
@@ -1130,7 +1130,7 @@ export positional fn passes(s: &State, count: u32, mark: u32) {
 }
 
 /// The last jump was guessed wrong, and the right code comes [more] cycles later than behind others.
-export positional fn missed(m: &Machine, s: &State, more: u32) {
+positional fn missed(m: &Machine, s: &State, more: u32) {
   held(&s, wrap(s.judged + m.core.again + more), 0)
   // Nothing waits then.
   s.arrives = wrap(s.now - 1)

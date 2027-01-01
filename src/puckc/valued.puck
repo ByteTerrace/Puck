@@ -48,7 +48,7 @@ positional fn is_taken(h: Held, at: u32, slot: u32) -> bool {
 }
 
 /// The variant of the enum [of] with the number [number], or one without a name.
-export positional fn variant_of(text: [u8], of: Layouts.Type, number: u64) -> Layouts.Variant {
+positional fn variant_of(text: [u8], of: Layouts.Type, number: u64) -> Layouts.Variant {
   let r = stack(Readers.Reader)
   of.open_variants(text = text, r = &r)
   let one = stack(Layouts.Variant)
@@ -519,7 +519,7 @@ positional fn field_of(h: Held, of: Layouts.Type, name: [u8]) -> Layouts.Field {
 }
 
 /// The names of the members of the struct [of].
-export positional fn names_of(room: &Supplies.Supply, h: Held, of: Layouts.Type) -> [[u8]] {
+positional fn names_of(room: &Supplies.Supply, h: Held, of: Layouts.Type) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   let r = stack(Readers.Reader)
   r.open(h.text[of.of..] else "")

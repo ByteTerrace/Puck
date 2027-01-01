@@ -1,7 +1,7 @@
 /// The door to the shaders (`out/board/sketch.md`, "Targets"): a stage of a module of PIR becomes SPIR-V 1.6 for Vulkan
 /// or the text of WGSL for the web. It has the shape of the door of WebAssembly, so `Targets` only forwards to it.
 ///
-/// A step that a card has no instruction for is done by a function of ShaderMath ([Cards.home]), whose code has to
+/// A step that a card has no instruction for is done by a function of ShaderMath (`Cards.home`), whose code has to
 /// stand in the module. A step that no card has is refused, and [Made.mark] says where.
 module CardTarget
 import Cards

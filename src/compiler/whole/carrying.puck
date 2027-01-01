@@ -30,7 +30,7 @@ export struct Renamed {
 }
 
 /// What [line], which stands in the module [own], says once [all] have their new names.
-export positional fn turned(all: [Renamed], own: [u8], line: NameTable.Line) -> NameTable.Line {
+positional fn turned(all: [Renamed], own: [u8], line: NameTable.Line) -> NameTable.Line {
   if line.declared != 0 { return line }
   let home = if line.home == "" then own else line.home
   var made = line

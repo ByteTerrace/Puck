@@ -329,7 +329,7 @@ export positional fn same(a: Spot, b: Spot) -> bool {
 export positional fn is_vector(s: Spot) -> bool { return s.at == .register and Assembler.is_vector(s.register) }
 
 /// Whether it is a mask.
-export positional fn is_mask(s: Spot) -> bool { return s.at == .register and Assembler.is_mask(s.register) }
+positional fn is_mask(s: Spot) -> bool { return s.at == .register and Assembler.is_mask(s.register) }
 
 /// Whether it is a general register.
 export positional fn is_general(s: Spot) -> bool { return s.at == .register and Assembler.is_general(s.register) }

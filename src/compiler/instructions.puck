@@ -534,7 +534,7 @@ export struct Row {
 
 /// In place of what stands in the reg field: the member of a family, or a register.
 export const by_member: u8 = 8
-export const no_extension: u8 = 9
+const no_extension: u8 = 9
 
 /// Up to sixteen letters as one number, as [Row.name] holds them.
 export positional fn letters(text: [u8]) -> u128 {
@@ -818,7 +818,7 @@ export fn find(name: [u8]) -> Named? {
 export const no_row: u16 = greatest(u16)
 
 /// Which member of its family has the opcode [opcode] in [r], or `none` if none has.
-export positional fn member(r: Row, opcode: u8) -> u8? {
+positional fn member(r: Row, opcode: u8) -> u8? {
   let past: u8 = opcode - r.opcode else { return none }
   // An opcode with a register in it stands for eight.
   if past == 0 or (past < 8 and r.operands & 0xFF == 'o') { return 0 }
@@ -893,9 +893,9 @@ export const masked: u8 = 7
 /// The prefixes that can stand in front of an opcode (Intel SDM Vol. 2, chapter 2), the first bytes of the two forms of
 /// VEX and of EVEX, REX without its bits, and the escapes to the other opcode maps.
 export const operand_size_prefix: u8 = 0x66
-export const repne_prefix: u8 = 0xF2
+const repne_prefix: u8 = 0xF2
 export const rep_prefix: u8 = 0xF3
-export const lock_prefix: u8 = 0xF0
+const lock_prefix: u8 = 0xF0
 export const vex3_prefix: u8 = 0xC4
 export const vex2_prefix: u8 = 0xC5
 export const evex_prefix: u8 = 0x62

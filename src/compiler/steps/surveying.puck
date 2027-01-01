@@ -227,7 +227,7 @@ export positional fn brings(w: &Weaving.Loom) {
 const most_calls = 1 << 17
 
 // That the value [v] is made in the construct [of] and read behind it.
-export struct Brought { of: u32 = 0 v: u32 = 0 }
+struct Brought { of: u32 = 0 v: u32 = 0 }
 
 // Notes for each construct that the step [at] does not stand in, but the value [v] that it reads was made in, if each
 // way that goes behind it has the value. A way can leave several constructs at once, and what stands behind the inner

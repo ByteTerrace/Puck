@@ -49,7 +49,7 @@ const interface_digest_name: [u8] = "host_interface_hash"
 const most_told = 256
 
 /// Whether [node] is an operation that can leave its type, or the name of what one gave, as a `sat` goes around it.
-export positional fn saturates(c: &Writing.Writer, node: u32) -> bool {
+positional fn saturates(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
   match c.s.kind(one) {
     Binary {
@@ -71,10 +71,10 @@ export positional fn saturates(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// A conversion to a whole number: the type, and the node of what is converted.
-export struct Conversion { type: u32 = 0 of: u32 = nowhere }
+struct Conversion { type: u32 = 0 of: u32 = nowhere }
 
 /// The conversion that [node] is, to one whole number.
-export positional fn conversion_in(c: &Writing.Writer, node: u32) -> Conversion {
+positional fn conversion_in(c: &Writing.Writer, node: u32) -> Conversion {
   let one = Typing.ungrouped(&c.s, node)
   if c.s.kind(one) != .Invoke or c.s.kind(c.s.first(one)) != .Name { return Conversion() }
   let args = c.s.part(one, 1)
@@ -92,14 +92,14 @@ export positional fn conversion_in(c: &Writing.Writer, node: u32) -> Conversion 
 }
 
 /// The type that [node] is where a value could stand too, also with what it takes in brackets, or 0.
-export positional fn type_said(c: &Writing.Writer, node: u32) -> u32 {
+positional fn type_said(c: &Writing.Writer, node: u32) -> u32 {
   let type = Typing.type_in(&c.s, node)
   if type != 0 and (c.s.kind(node) == .Name or c.s.kind(node) == .Select) { return Typing.alone(&c.s, node, type) }
   return if type != 0 or c.s.kind(node) != .Invoke then type else Rooms.type_to_make(&c, node)
 }
 
 /// The random source that [node] names, by its number, or [nowhere], which is told.
-export positional fn source_of(c: &Writing.Writer, around: u32, node: u32, has_index: bool) -> u32 {
+positional fn source_of(c: &Writing.Writer, around: u32, node: u32, has_index: bool) -> u32 {
   let what = if c.s.kind(node) == .Name then c.s.meaning(c.s.name(node, 0)) else Modules.Meaning()
   if what.means != .random {
     c.s.tell(
@@ -140,7 +140,7 @@ export positional fn source_of(c: &Writing.Writer, around: u32, node: u32, has_i
 }
 
 /// What a letter of [HostTables.Entry.takes] stands for, or 0.
-export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
+positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
   return if sign == 'p' then c.s.plain(.ptr)
       else if sign == '4' then c.s.plain(.u32)
       else if sign == '8' then c.s.plain(.u64)
@@ -149,7 +149,7 @@ export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
 
 /// `stack(State)`: a state that begins as its fields say, and in a test then as the `begin` of its module does. Code of
 /// a module makes one of its own state alone, to try things on: nothing runs or saves it.
-export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
+positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
   if not c.is_test and (c.is_constant or type != c.s.m.state) {
     c.s.tell(
       .T026,
@@ -178,7 +178,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
       if other.state == type {
         let functions = other.functions.used()
         for k in 0..length(functions) {
-          // Its own `begin`, as [Playing.played] has it.
+          // Its own `begin`, as `Playing.played` has it.
           if functions[k].role != .begin or functions[k].marks & .imported != .none { continue }
           begin = Calling.imported(&c, from, wrap(u32(k)))
           inputs = length(other.inputs.used())
@@ -219,7 +219,7 @@ positional fn room_made(c: &Writing.Writer, at: u32, type: u32) -> Writing.Found
 }
 
 /// Whether [node] makes a whole number of one with a point, of the type that the place says.
-export positional fn makes_whole(c: &Writing.Writer, node: u32) -> bool {
+positional fn makes_whole(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
   if c.s.kind(one) != .Invoke or c.s.kind(c.s.first(one)) != .Name { return false }
   let what = c.s.called(c.s.name(c.s.first(one), 0))

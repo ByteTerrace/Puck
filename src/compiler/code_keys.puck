@@ -62,7 +62,7 @@ export positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text:
 }
 
 /// All of [type] in one word.
-export positional fn word_of(type: Pir.Type) -> u32 {
+positional fn word_of(type: Pir.Type) -> u32 {
   return u32(u8(type.kind)) | (u32(type.lanes) << 8) | (u32(type.open) << 16)
 }
 

@@ -294,7 +294,7 @@ example {
 }
 
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
-export positional fn is_remark(code: Code) -> bool {
+positional fn is_remark(code: Code) -> bool {
   return code == .E018 or code == .T043 or code == .T052 or code == .T053 or code == .X005
 }
 

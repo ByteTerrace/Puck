@@ -122,14 +122,14 @@ export positional fn not_made(c: &Writing.Writer, node: u32, type: u32) {
 
 /// Whether the module that is written makes ids of the type [type] from numbers. Of an open type each call that says
 /// which it is asks this ([Writing.converts]).
-export positional fn may_convert(c: &Writing.Writer, type: u32) -> bool {
+positional fn may_convert(c: &Writing.Writer, type: u32) -> bool {
   let is = c.s.row(type).is
   if is.form == .open or is.home == c.s.m.name { return true }
   return any(for one in c.s.types_in(is.called) { one == c.s.m.name })
 }
 
 /// Tells at [node] that the module that is written does not make ids of the type [type].
-export positional fn private(c: &Writing.Writer, node: u32, type: u32) {
+positional fn private(c: &Writing.Writer, node: u32, type: u32) {
   c.s.tell(
     .T055,
     node,
