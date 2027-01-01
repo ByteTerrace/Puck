@@ -2999,6 +2999,25 @@ positional fn binding(p: &Parser) {
   p.close(one, .Binding)
 }
 
+positional fn program_instance(p: &Parser) {
+  let from = p.mark()
+  p.take()
+  p.need(.Assign)
+  p.name("the module", "FileSystem")
+  p.need(.OpenParen)
+  while p.goes_on() and p.kind != .CloseParen bound Views.most {
+    p.once()
+    let argument = p.mark()
+    p.name("the interface", "Disk")
+    p.need(.Assign)
+    p.name("the implementation", "MemoryDisk")
+    p.close(argument, .Argument)
+    if not p.accept(.Comma) { break }
+  }
+  p.need(.CloseParen)
+  p.close(from, .Instance)
+}
+
 positional fn composition(p: &Parser) {
   let from = p.mark()
   let target = p.word == "target"
@@ -3009,14 +3028,18 @@ positional fn composition(p: &Parser) {
     p.resume(2)
     p.once()
     let one = p.mark()
-    if p.word == "bind" {
+    if target and p.word == "const" {
+      p.exportable()
+    } else if not target and p.kind == .Name and p.next == .Assign {
+      p.program_instance()
+    } else if p.word == "bind" {
       p.binding()
     } else if Texts.has_word(if target then "chip isa abi format entry" else "target entry", p.word) {
       p.take()
       p.name("the value", "Main")
       p.close(one, .Selection)
     } else {
-      p.stray_for(if target then "a target field or binding" else "a target, entry or binding")
+      p.stray_for(if target then "a target field, constant or binding" else "a target, entry, instance or binding")
       p.close(one, .Error)
     }
   }

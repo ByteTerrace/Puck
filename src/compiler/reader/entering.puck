@@ -240,7 +240,7 @@ positional fn put(c: &Writing.Writer, name: u32, means: Modules.Means, at: u32, 
     name = name,
     means = means,
     at = at,
-    is_exported = c.s.m.is_interface or c.s.tree.is_exported(node),
+    is_exported = c.s.m.is_interface or c.s.kind(c.s.node) == .Target or c.s.tree.is_exported(node),
   ))
 }
 
@@ -354,7 +354,7 @@ positional fn declared(c: &Writing.Writer, node: u32, sort: Modules.Sort) {
     name = name,
     node = node,
     sort = sort,
-    is_exported = c.s.m.is_interface or c.s.tree.is_exported(node),
+    is_exported = c.s.m.is_interface or c.s.kind(c.s.node) == .Target or c.s.tree.is_exported(node),
     is_positional = c.s.tree.is_positional(node),
   )
   put(&c, name, .type, c.s.kept.put(&c.s.m.declared, row), node)
@@ -399,7 +399,7 @@ positional fn constant(c: &Writing.Writer, node: u32) {
   let row = Modules.Constant(
     name = name,
     node = node,
-    is_exported = c.s.m.is_interface or c.s.tree.is_exported(node),
+    is_exported = c.s.m.is_interface or c.s.kind(c.s.node) == .Target or c.s.tree.is_exported(node),
     is_said = Typing.is_type(c.s.kind(c.s.first(node))),
     home = c.s.m.name,
   )

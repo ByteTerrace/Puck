@@ -1,0 +1,16 @@
+target Dock {
+  chip x86_64 isa baseline abi sysv format elf entry exit
+  const slash: bool = true
+  bind Disk = Local
+}
+program Copy { target Dock entry Main bind Disk = Memory }
+interface Disk { fn size() -> u32 pure }
+module Local implements Disk
+export fn size() -> u32 { return 7 }
+module Memory implements Disk
+export fn size() -> u32 { return 13 }
+module Main
+import Target
+fn number() -> u32 { return if Target.slash then Disk.size() else 0 }
+example { number() == 13 }
+entry(start: ptr) -> u32 { return number() }

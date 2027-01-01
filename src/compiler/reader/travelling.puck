@@ -14,7 +14,7 @@ const nowhere: u32 = Writing.nowhere
 /// Notes in [Modules.Module.stays] whether the bodies of the module [node] stay, and tells the first export that needs
 /// a body which its callers cannot have. Said once all bodies are read, and behind the modules that this one uses.
 export positional fn all(c: &Writing.Writer, node: u32) {
-  let separate = c.s.m.implements != 0 and not any(for one in c.s.others { one.provider == c.s.here })
+  let separate = c.s.m.implements != 0 and not (c.s.others[c.s.here].is_bound else false)
   let is_cut_off = separate or c.s.m.cells.count > 0 or calls_one_that_stays(&c)
   c.s.m.stays = is_cut_off
   // Only a raw module calls a raw one that leaves something open, and it gets the body for that.
