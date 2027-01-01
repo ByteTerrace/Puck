@@ -21,7 +21,7 @@ import SystemErrors
 const rule: [u8] = "*.txt text eol=crlf\n"
 
 // Git reads this one to its first NUL where it is stored, and only that line so far where it lies on the disk.
-const cut: [u8] = "*.txt text\n#\0\n*.txt eol=crlf\n"
+const cut: [u8] = "*.txt text eol=lf\n#\0\n*.txt eol=crlf\n"
 
 /// Runs them, in the folder `linked` of this round.
 export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
@@ -120,9 +120,9 @@ positional fn after_nul(t: &GitRuns.Run, from: &Memory.Source) {
   let id = t.r.store.write(.blob, "a\0\n*.txt text\n", &why) else GitIds.Id()
   marks(&t, id, .file, &from)
   t.drop("linked/.gitattributes")
-  t.holds("a NUL ends the rules of the index", stored(&t, "linked/nul.txt", "nul.txt", &from) == "x\r\n")
+  t.holds("a NUL ends the rules of the index", stored(&t, "linked/cut.txt", "cut.txt", &from) == "x\r\n")
   t.put("linked/.gitattributes", "a\0\n*.txt text\n")
-  t.holds("and on the disk only its line", stored(&t, "linked/nul2.txt", "nul2.txt", &from) == "x\n")
+  t.holds("and on the disk only its line", stored(&t, "linked/cut2.txt", "cut2.txt", &from) == "x\n")
 }
 
 positional fn marks(t: &GitRuns.Run, id: GitIds.Id, mode: GitObjects.Mode, from: &Memory.Source) {
