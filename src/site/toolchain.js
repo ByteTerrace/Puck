@@ -1,7 +1,11 @@
 // Keep drafts apart from the world's edits. Only an explicit choice installs a snapshot, and only in
 // this tab. In particular the worker that builds the compiler always runs the bundled compiler.
+import { make, popover } from './desk.js';
+
 export function toolchain(at, desk) {
-  const { page } = at, box = document.getElementById('build');
+  const { page } = at, status = document.getElementById('source-status');
+  status.setAttribute('role', 'status');
+  const { menu, trigger } = popover(document.getElementById('build'), 'Build', 'Build world or compiler');
   const prefix = '/draft/' + at.version, sources = new Map(), drafts = new Map();
   const decode = bytes => new TextDecoder().decode(bytes);
   const library = path => path.startsWith('/src/std/');
@@ -26,36 +30,50 @@ export function toolchain(at, desk) {
     at.refresh(sources, base.all.keys(), inputs);
     ready = true;
   };
+  const ensureSources = () => loading ??= load().catch(error => { loading = null; throw error; });
   const browse = async name => {
     scope = name;
     if (!scope) {
-      if (!ready) message = '';
+      status.textContent = '';
       draw();
       at.restore_folders();
       return;
     }
-    if (!ready) message = 'Loading sources…';
-    draw();
+    status.textContent = ready ? '' : 'Loading sources…';
     try {
-      await (loading ??= load().catch(error => { loading = null; throw error; }));
+      await ensureSources();
       if (name !== scope) return;
       const files = scope === 'drafts' ? [...drafts.keys()].sort()
         : [...sources.keys()].filter(path => library(path) === (scope === 'std')).sort();
-      // Sorting full paths interleaves a folder's files with its subfolders. Give each directory
-      // a single disclosure, keeping the sorted order inside it.
+      // Put a directory's own files after its subdirectories. The nested view consumes the list
+      // once, so every subtree must be contiguous, including paths with a shared prefix.
       const groups = Map.groupBy(files, path => path.slice(0, path.lastIndexOf('/') + 1));
-      const list = [...groups.keys()].sort().flatMap(folder => groups.get(folder)).join('\n');
+      const folders = [...groups.keys()].sort((a, b) => {
+        if (a === b) return 0;
+        if (a.startsWith(b)) return -1;
+        if (b.startsWith(a)) return 1;
+        return a < b ? -1 : 1;
+      });
+      const list = folders.flatMap(folder => groups.get(folder)).join('\n');
       if ((!files.length && scope !== 'drafts') || files.length > 1024 || new TextEncoder().encode(list).length > 65536) {
         throw new Error('Cannot display the complete source list.');
       }
-      if (message === 'Loading sources…') message = '';
+      status.textContent = files.length ? '' : 'No source drafts';
       page.tell('catalog', name, list);
-      at.restore_folders();
-    } catch (error) { if (name === scope) message = error.message; }
+      at.restore_folders(current);
+    } catch (error) { if (name === scope) status.textContent = error.message; }
     draw();
   };
   at.hear('browses', ({ text }) => browse(text));
   const build = async () => {
+    if (!ready) {
+      compile.disabled = true;
+      message = 'Loading sources…';
+      draw();
+      try { await ensureSources(); }
+      catch (error) { message = error.message; return; }
+      finally { compile.disabled = false; draw(); }
+    }
     const output = '/out/puckc.wasm';
     const args = ['link', ...inputs, '--platform', 'web', '--out-file', output, '--cache-read-only'];
     const libraryEdits = [...drafts].filter(([path]) => library(path));
@@ -89,7 +107,7 @@ export function toolchain(at, desk) {
       built = { module, library: libraryEdits, bytes };
       const incomplete = transcript.match(/\d+ functions? (?:was|were) not judged whole for memory/);
       message = incomplete ? 'Built. ' + incomplete[0] + '.' : 'Build ready.';
-      log(at.own_word, 'Built puckc.wasm. Choose Use build to run this world with it.\n');
+      log(at.own_word, 'Built puckc.wasm. Choose Build → Use build to run this world with it.\n');
     } catch (error) {
       message = error.message;
       log(2, message + '\n');
@@ -100,11 +118,14 @@ export function toolchain(at, desk) {
       draw();
     }
   };
+  const rebuild = () => {
+    menu.hidePopover();
+    at.rebuild().catch(at.say_error);
+  };
   const use = next => {
     active = next;
-    message = '';
     draw();
-    at.rebuild().catch(at.say_error);
+    rebuild();
   };
   const edit = (path, bytes) => {
     const original = tree.get(path) ?? base.get(path);
@@ -120,35 +141,69 @@ export function toolchain(at, desk) {
     if (scope === 'drafts' && was !== drafts.size) browse(scope);
     else draw();
   };
-  function draw() {
-    box.replaceChildren();
-    if (!scope && !active && !cancel && !built && !message) return;
-    const add = (tag, label, action) => {
-      const node = document.createElement(tag);
-      node.textContent = label;
-      if (action) node.onclick = action;
-      box.append(node);
+  const section = (kind, label) => {
+    const group = make(menu, 'section');
+    group.className = kind;
+    const heading = make(group, 'div');
+    const title = make(heading, 'strong', label);
+    const badge = make(heading, 'span');
+    const hint = make(group, 'p');
+    const actions = make(group, 'div');
+    const action = (name, run) => {
+      const button = make(actions, 'button', name);
+      button.onclick = run;
+      return button;
     };
+    return { group, title, badge, hint, action };
+  };
+  const world = section('world-build', 'World');
+  world.badge.textContent = 'Automatic';
+  world.hint.textContent = 'Changes build as you type.';
+  world.action('Rebuild world', rebuild);
+
+  const compiler = section('compiler-build', 'Compiler & library');
+  const compile = compiler.action('Build from source', build);
+  const stop = compiler.action('Cancel build', () => cancel());
+  const activate = compiler.action('Use build', () => use(built));
+  activate.className = 'activate';
+  const reset = compiler.action('Use bundled', () => use(null));
+  const result = make(compiler.group, 'p');
+  result.setAttribute('role', 'status');
+  const files = make(menu, 'footer');
+  const save = make(files, 'button', 'Save .wasm');
+  save.onclick = () => at.save_as('puckc.wasm', built.bytes);
+  const saveLog = make(files, 'button', 'Save build log');
+  saveLog.onclick = () => at.save_as('puckc.log', transcript);
+  const revert = make(files, 'button');
+  revert.onclick = () => {
+    const bytes = tree.get(current) ?? base.get(current);
+    edit(current, bytes);
+    at.refresh(new Map([[current, bytes]]));
+  };
+  function draw() {
+    world.title.textContent = at.picked() || 'World';
+    compiler.badge.textContent = active ? 'Custom' : 'Bundled';
     const count = drafts.size;
-    add('p', (active ? 'Custom compiler' : 'Bundled compiler') + (count ? ' · ' + count + ' edited' : ''));
-    if (scope && ready) {
-      if (scope === 'drafts' && !count) add('p', 'No compiler or library edits.');
-      else if (active && active !== built) add('p', 'Changes need a new build.');
-      else if (!active && !built && !cancel) add('p', 'Build includes library edits.');
-    }
-    if (message) add('p', message);
-    if (cancel) add('button', 'Cancel build', cancel);
-    else if (ready && scope) add('button', 'Build compiler', build);
-    if (built && built !== active) add('button', 'Use build', () => use(built));
-    if (active) add('button', 'Use bundled', () => use(null));
-    if (built) add('button', 'Save .wasm', () => at.save_as('puckc.wasm', built.bytes));
-    if (!cancel && transcript) add('button', 'Save build log', () => at.save_as('puckc.log', transcript));
-    if (scope && drafts.has(current) && !cancel) add('button', 'Revert file', () => {
-      const bytes = tree.get(current) ?? base.get(current);
-      edit(current, bytes);
-      at.refresh(new Map([[current, bytes]]));
-    });
+    compiler.hint.textContent = cancel ? 'See Console for progress.'
+      : built && built !== active ? 'Use this build to recompile the world in this tab.'
+      : active && active === built ? 'This tab is using your build.'
+      : count ? 'The next build will include ' + count + (count === 1 ? ' edited file.' : ' edited files.')
+      : 'Build your drafts together, then choose when to switch compilers.';
+    result.textContent = message;
+    compile.hidden = !!cancel;
+    stop.hidden = !cancel;
+    activate.hidden = !built || built === active;
+    reset.hidden = !active;
+    save.hidden = !built;
+    saveLog.hidden = !!cancel || !transcript;
+    revert.hidden = !!cancel || !drafts.has(current);
+    revert.textContent = revert.hidden ? '' : 'Revert ' + current.split('/').pop();
+    files.hidden = save.hidden && saveLog.hidden && revert.hidden;
+    trigger.dataset.state = cancel || compile.disabled ? 'building' : built && built !== active ? 'ready'
+      : count && !built ? 'draft' : active ? 'custom' : '';
+    trigger.title = message || compiler.badge.textContent + ' compiler' + (count ? ' · ' + count + ' edited' : '');
   }
+  draw();
   return {
     sources, edit, world: () => browse(''), get active() { return active; },
     selected(path) {

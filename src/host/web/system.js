@@ -437,6 +437,10 @@ export function unpack(all, files = new Files()) {
   for (let at = 0; at < all.length;) {
     const end = all.indexOf(10, at), line = text.decode(all.subarray(at, end)), space = line.lastIndexOf(' ');
     const count = Number(line.slice(space + 1));
+    // A missing bundle may have been served as HTML. Never loop on a missing newline.
+    if (end < at || space < 1 || !Number.isSafeInteger(count) || count < 0 || count > all.length - end - 1) {
+      throw new Error('Incomplete file bundle at byte ' + at);
+    }
     files.put(line.slice(0, space), all.slice(end + 1, end + 1 + count));
     at = end + 1 + count;
   }
@@ -1310,7 +1314,11 @@ if (typeof WorkerGlobalScope !== 'undefined') {
   postMessage({ ready: true });
   onmessage = ({ data }) => {
     if (data.helps) help(data.helps);
-    else if (data.command) command(data.command);
+    else if (data.command) command(data.command).catch(error => {
+      // Startup (including the initial memory reservation) can fail before Program.run.
+      postMessage({ kind: 2, text: String(error) + '\n' });
+      postMessage({ code: 1 });
+    });
     else if (data.input !== undefined) here?.input?.give(data.input);
     else if (data.files) {
       if (!here) return;

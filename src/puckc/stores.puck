@@ -412,6 +412,7 @@ positional fn checkpoint(
 
 export struct Options {
   out: [u8] = ""
+  portable: bool = false          /// Put the host where a standalone launcher looks for it.
   fresh: bool = false
   headless: bool = false
   // Whether the card that draws on the processors makes the picture, and no window shows it.
@@ -833,15 +834,17 @@ export positional fn release(
   system: Systems.System,
 ) -> u32 {
   let home = Checkouts.home(&m)
-  p.host = m.room.joined([p.root, host_name, Systems.suffix_of(system), "\0"])
+  let digest = digest_of(&m, program)
+  let folder = if o.portable then m.room.joined([p.root, "/hosts/", m.room.hex(digest)]) else p.root
+  p.host = m.room.joined([folder, host_name, Systems.suffix_of(system), "\0"])
   let file = p.host[0..length(p.host) - 1] else ""
+  if o.portable { Shell.make_lasting_folders(file) }
   let is_there = (m.read(file) else "") == program
   if not is_there and not m.write(file, program, true) {
     return Checkouts.cannot(&m, "write", file)
   }
   if not publish(&m, p.root, worlds) { return Checkouts.cannot(&m, "write", m.room.joined([p.root, plans_named])) }
   if not give_data(&m, &p, o.given.used(), data, system == .web) { return 1 }
-  let digest = digest_of(&m, program)
   p.made_of = m.room.joined([m.room.hex(digest[0..min(length(digest), 4)]), " of ", home])
   // What it could not do, [install] has said.
   if not install(&m, &p, plan, worlds, digest, system, o.arch) { return 1 }

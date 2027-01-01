@@ -104,49 +104,119 @@
   .desk .scope option:checked { color: var(--accent); }
   .desk .scope option:is(:hover, :focus-visible) { background: var(--soft); }
 }
-.desk .files details { flex: none; min-width: 0; }
+.desk .files { --step: 1rem; --row-height: 2rem; }
+.desk .files details { position: relative; flex: none; min-width: 0; }
 .desk .files details:not(:has(button)) { display: none; }
-.desk .files details button { display: block; width: 100%; padding-left: 1.875rem; }
-.desk .files .folder {
-  position: relative;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  padding: .55rem .25rem .55rem 1.25rem;
-  border-radius: .375rem;
-}
-.desk .files .folder:hover { background: var(--raised); }
-.desk .files .folder::after {
+.desk .files details details { margin-left: var(--step); }
+.desk .files details[open]::before {
   content: "";
   position: absolute;
-  top: 50%;
-  left: .375rem;
-  width: .375rem;
-  height: .375rem;
-  border: solid var(--quiet);
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-50%) rotate(-45deg);
+  top: var(--row-height);
+  bottom: .35rem;
+  left: .65rem;
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
 }
-.desk .files details[open] > .folder::after { transform: translateY(-70%) rotate(45deg); }
-.desk .build:not(:empty) { padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
-#build { max-height: 42%; overflow-y: auto; }
+.desk .files details:focus-within::before { background: color-mix(in srgb, var(--quiet) 46%, transparent); }
+.desk .files details button { display: block; width: 100%; height: var(--row-height); padding-left: 2.25rem; }
+.desk .files .folder {
+  display: flex;
+  align-items: center;
+  height: var(--row-height);
+  padding: 0 .5rem 0 1.25rem;
+  border-radius: .35rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  background: var(--arrow) .25rem center / .8rem .8rem no-repeat;
+  --arrow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='m6 3 5 5-5 5' fill='none' stroke='%239e96ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+}
+.desk .files .folder::-webkit-details-marker { display: none; }
+.desk .files .folder::before { color: var(--quiet); flex: none; }
+.desk .files .folder::after {
+  content: attr(data-count);
+  margin-left: auto;
+  padding-left: .5rem;
+  font: .6875rem "JetBrains Mono", monospace;
+  color: var(--quiet);
+}
+.desk .files details[open] > .folder {
+  --arrow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='m3 6 5 5 5-5' fill='none' stroke='%239e96ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'><path d='M2 18V6q0-2 2-2h5l3 3h6q2 0 2 2v2M2 18l3-7h17l-3 8a2 2 0 0 1-2 1H4q-2 0-2-2Z'/></svg>");
+}
+.desk .files details[open] > .folder::before { color: var(--accent); }
+.desk .files > details > .folder { font-weight: 600; }
+.desk .files .folder:hover { background-color: var(--raised); }
+.desk .files :is(button, summary):focus-visible { outline-offset: -2px; }
+@media (width < 56rem) {
+  .desk .files { --step: 1.2rem; --row-height: 2.75rem; }
+}
+#source-status:not(:empty) { padding: .6rem .75rem; font-size: .8rem; color: var(--quiet); }
 #build p, #layout p { font-size: .8rem; color: var(--quiet); line-height: 1.4; overflow-wrap: anywhere; }
 #build button, #layout button {
   padding: .4rem .6rem; border-radius: .375rem; background: var(--raised); color: var(--text);
   min-height: 2rem; font-size: .875rem; cursor: pointer; border: 1px solid var(--line);
 }
-#build button { margin: .375rem .25rem 0 0; font-size: .8125rem; }
-#build button:first-of-type { background: var(--soft); color: var(--accent-strong); }
-#layout > button { display: flex; gap: .5rem; align-items: center; background: transparent; }
+#build > button, #layout > button {
+  display: flex; gap: .5rem; align-items: center; background: transparent; position: relative;
+}
+#build > button::before, #build strong::before {
+  content: ""; display: inline-block; flex: none; width: 1.125rem; height: 1.125rem;
+  background: currentColor; mask: var(--icon) center / contain no-repeat;
+}
+#build > button {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'%3E%3Cpath d='m14 11-10 10-2-2L12 9M7 6l3-3c2-2 6 0 8 2l4 4-4 4-3-3-2 2z'/%3E%3C/svg%3E");
+}
+#build > button:not([data-state=""])::after {
+  content: ""; position: absolute; top: -.2rem; right: -.2rem; width: .5rem; height: .5rem;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page);
+}
+#build > button:is([data-state=ready],[data-state=custom])::after { background: var(--good); }
+#build > button[data-state=building]::after {
+  background: var(--page); border: 2px solid var(--accent); border-right-color: transparent;
+}
+@media (width < 34rem) {
+  #build > button span { display: none; }
+}
 #layout > button::before {
   content: ""; width: 1rem; height: .8rem; border: 1.5px solid; border-radius: 2px;
   background: linear-gradient(currentColor,currentColor) 48% 0/1px 100%,
               linear-gradient(currentColor,currentColor) right 55%/50% 1px;
   background-repeat: no-repeat;
 }
-#layout [popover] {
-  position: fixed; inset: auto; margin: 0; width: 19rem; padding: 1rem; color: var(--text);
+#layout [popover], #build [popover] {
+  --width: 19rem;
+  position: fixed; inset: auto; margin: 0; width: min(var(--width), 100vw - 1rem); padding: 1rem; color: var(--text);
+  right: clamp(.5rem, var(--right), 100vw - var(--width) - .5rem);
   max-height: calc(100dvh - 5rem); background: var(--raised); border: 1px solid var(--line);
   border-radius: .75rem; box-shadow: var(--shadow-high); font-size: .9rem;
+}
+#build [popover] { --width: 21rem; padding: 0; }
+#build section { padding: 1rem 1.125rem; }
+#build section + section, #build footer { border-top: 1px solid var(--line); }
+#build section > div, #build footer:not([hidden]) { display: flex; align-items: center; gap: .5rem; }
+#build section > div:first-child { justify-content: space-between; }
+#build strong { display: flex; gap: .55rem; align-items: center; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+#build .world-build strong {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10'/%3E%3C/svg%3E");
+}
+#build .compiler-build strong {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5'/%3E%3C/svg%3E");
+}
+#build section span {
+  font-size: .75rem; color: var(--quiet); padding: .125rem .5rem; border-radius: 1rem; background: var(--surface);
+}
+#build .world-build span { color: var(--good); }
+#build section p:not(:empty) { margin-top: .5rem; }
+#build section > p:first-of-type { margin-bottom: .75rem; }
+#build section > div:last-of-type, #build footer { flex-wrap: wrap; }
+#build section button { font-size: .8125rem; background: var(--surface); font-weight: 500; }
+#build footer { padding: .625rem 1rem; }
+#build footer button { color: var(--quiet); font-size: .8rem; border-color: transparent; overflow-wrap: anywhere; }
+#build button:disabled { opacity: .6; }
+#build:has(:popover-open) > button, #layout:has(:popover-open) > button, #build button.activate {
+  color: var(--accent-strong); background: var(--soft);
 }
 #layout [popover] > div { display: grid; grid-template-columns: repeat(2,1fr); gap: .5rem; margin-block: .8rem; }
 #layout [popover] > button { width: 100%; margin-top: .75rem; }
@@ -183,4 +253,161 @@
     color: var(--text); background: color-mix(in srgb,var(--soft) 85%,transparent);
     border-radius: .375rem; font-weight: 600;
   }
+}
+
+/* Pick a game platform before building. Sharing and source backups do not depend on it. */
+dialog.export-sheet {
+  --gutter: clamp(1rem, 4vw, 1.5rem);
+  max-width: min(33rem, 100% - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  padding: 0;
+  overflow: hidden auto;
+  border-radius: .875rem;
+  font-size: .875rem;
+  box-shadow: 0 1.25rem 5rem #0006;
+}
+dialog.export-sheet::backdrop { background: #080710aa; }
+.export-sheet > .row {
+  padding: 1.125rem var(--gutter);
+  border-bottom: 1px solid var(--line);
+  gap: .75rem;
+  flex-wrap: nowrap;
+}
+.export-sheet h2.headline { font-size: 1.25rem; letter-spacing: -.025em; }
+.export-sheet .export-world {
+  font: 500 .8125rem "JetBrains Mono", monospace;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  padding: .25rem .5rem;
+  border-radius: .375rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.export-sheet .export-close {
+  margin-left: auto;
+  margin-right: -.375rem;
+  display: grid;
+  place-items: center;
+  font-size: 0;
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='1.8' stroke-linecap='round'><path d='M6 6l12 12M6 18 18 6'/></svg>");
+}
+.export-sheet :is(.export-close,.export-targets button,.first,.export-link,.export-source,.export-ready)::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  mask: var(--glyph) center / contain no-repeat;
+  background: currentColor;
+}
+.export-sheet .export-build { padding: 1.25rem var(--gutter) 1.5rem; gap: .875rem; }
+.export-sheet h3.headline { font-size: .9375rem; }
+.export-sheet .export-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .625rem; }
+.export-sheet .export-targets button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .625rem;
+  height: 5.75rem;
+  padding: .5rem 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .625rem;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.export-sheet .export-targets button::before { width: 1.625rem; height: 1.625rem; color: var(--quiet); }
+.export-sheet .export-targets button:enabled:hover { border-color: var(--quiet); background-color: var(--raised); }
+.export-sheet .export-targets button[aria-pressed=true] {
+  color: var(--accent-strong);
+  background-color: var(--soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 .5px var(--accent);
+}
+.export-sheet .export-targets button[aria-pressed=true]::before { color: inherit; }
+.export-sheet .export-targets button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  top: .5rem;
+  right: .5rem;
+  width: 1rem;
+  height: 1rem;
+  background: currentColor;
+  mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill-rule='evenodd' d='M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM3 8l4 4 6-7-1.4-1.2L7 9.3 4.4 6.7Z'/></svg>") center / contain;
+}
+.export-sheet .for-windows {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M2 4.6 10 3.5v7.7H2zm9.5-1.3L22 2v9.2H11.5zM2 12.7h8v7.7l-8-1.1zm9.5 0H22V22l-10.5-1.4z'/></svg>");
+}
+.export-sheet .for-linux {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><rect x='1.8' y='3' width='20.4' height='18' rx='3'/><path d='m6 8 4 4-4 4m6 0h5'/></svg>");
+}
+.export-sheet .for-web {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><circle cx='12' cy='12' r='10'/><ellipse cx='12' cy='12' rx='4.4' ry='10'/><path d='M2 12h20'/></svg>");
+}
+.export-sheet :is(.quiet, .wrong) { font-size: .84375rem; line-height: 1.5; }
+.export-sheet .export-build > :is(.quiet, .wrong) { min-height: 3em; text-wrap: pretty; }
+.export-sheet .first {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  height: 2.625rem;
+  font-weight: 600;
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/></svg>");
+}
+.export-sheet .first::before { width: 1.125rem; height: 1.125rem; }
+.export-sheet :is(.export-link,.export-source) {
+  align-items: center;
+  padding: 1.125rem var(--gutter);
+  border-top: 1px solid var(--line);
+  gap: 1rem;
+}
+.export-sheet .export-link {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><path d='m10 13 4-4m-3-2 2-2a4.3 4.3 0 0 1 6 6l-3 3a4.3 4.3 0 0 1-6 0m3 3-2 2a4.3 4.3 0 0 1-6-6l3-3a4.3 4.3 0 0 1 6 0'/></svg>");
+}
+.export-sheet .export-source {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'><path d='m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'/></svg>");
+}
+.export-sheet :is(.export-link,.export-source)::before { color: var(--quiet); }
+.export-sheet .ways { gap: .125rem; }
+.export-sheet :is(.export-link,.export-source) .second { margin-left: auto; width: 6.375rem; padding-inline: .25rem; border-color: var(--line); }
+.export-sheet .second:enabled:hover { border-color: var(--quiet); }
+.export-sheet > [role=status] { display: block; padding: 0 var(--gutter) 1.25rem; }
+.export-sheet .export-running { align-items: center; gap: .75rem; min-height: 6rem; }
+.export-sheet .export-running .second { margin-left: auto; }
+.export-sheet .export-running::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--soft);
+  border-top-color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .export-sheet .export-running::before, #build > button[data-state=building]::after { animation: building 1s linear infinite; }
+}
+@keyframes building { to { transform: rotate(1turn); } }
+.export-sheet .export-ready { padding: 2rem var(--gutter); align-items: center; gap: .75rem; text-align: center; }
+.export-sheet .export-ready::before {
+  color: var(--good);
+  width: 2.5rem;
+  height: 2.5rem;
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='10'/><path d='m7.5 12 3 3 6-6'/></svg>");
+}
+.export-sheet .export-ready .headline { font-size: 1.125rem; }
+.export-sheet .export-ready [role=status] { font-family: "JetBrains Mono", monospace; overflow-wrap: anywhere; max-width: 100%; }
+.export-sheet .export-ready .row { margin-top: .625rem; justify-content: center; }
+.export-sheet .export-ready .second { height: 2.625rem; }
+@media (width < 28rem) {
+  .bar .world-button { padding-inline: .5rem; text-overflow: ellipsis; }
+  .export-sheet :is(.export-link,.export-source)::before { display: none; }
+  .export-sheet .export-targets { gap: .375rem; }
+  .export-sheet .export-targets button { font-size: .8125rem; }
+  .export-sheet .export-targets button[aria-pressed=true]::after { width: .75rem; height: .75rem; right: .25rem; top: .25rem; }
+  .export-sheet :is(.export-link,.export-source) .second { width: 5.375rem; }
+  .export-sheet .export-running { flex-wrap: wrap; }
 }
