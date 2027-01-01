@@ -1,0 +1,175 @@
+own-web|out/sixth1/n2/puckc check --program puckc --platform web --passes --cache-at out/sixth1/k/own-web
+std-web|out/sixth1/n2/puckc check src/std --platform web --passes --isa both --cache-at out/sixth1/k/std-web
+motion-isa|out/sixth1/n2/puckc check src/std/motion tests/motiontrials --isa both --cache-at out/sixth1/k/motion-isa
+motion-web|out/sixth1/n2/puckc check src/std/motion tests/motiontrials --platform web --passes --cache-at out/sixth1/k/motion-web
+cases|out/sixth1/n2/puckc check --each cases --cache-at out/sixth1/k/cases
+link-checktrials|out/sixth1/n2/puckc link tests/checktrials tools/fuzz/verdicts.puck --platform linux --out-file out/sixth1/ct --cache-at out/sixth1/k/l1
+checktrials|out/sixth1/ct out/sixth1/n2/puckc out/sixth1/w-ct
+link-looktrials|out/sixth1/n2/puckc link --root tests/looktrials/looktrials.puck src/compiler src/puckc src/host/linux src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform linux --out-file out/sixth1/lt --cache-at out/sixth1/k/l2
+looktrials|out/sixth1/lt
+link-gittrials|out/sixth1/n2/puckc link src/git src/github tools/git/gitcommands.puck tests/gittrials src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/sixth1/gt --cache-at out/sixth1/k/l3
+gittrials|out/sixth1/gt out/sixth1/w-gt
+gitfaults|out/sixth1/n2/puckc check tests/gitfaults src/git src/system/children.puck src/system/console.puck src/system/environment.puck src/system/filesystem.puck src/system/program.puck src/system/services.puck src/system/time.puck  src/system/memory src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --cache-at out/sixth1/k/gitfaults
+link-nettrials|out/sixth1/n2/puckc link src/azure src/git src/github tools/git/gitcommands.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/sixth1/nt --cache-at out/sixth1/k/l4
+nettrials|out/sixth1/nt out/sixth1/w-nt
+link-systemtrials|out/sixth1/n2/puckc link tests/systemtrials/promises.puck tests/systemtrials/childpromises.puck tests/systemtrials/systemtrials.puck --platform linux --out-file out/sixth1/st --cache-at out/sixth1/k/l5
+systemtrials|out/sixth1/st out/sixth1/w-st
+link-hostcosts|out/sixth1/n2/puckc link tests/systemtrials/promises.puck tests/systemtrials/hostcosts.puck src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/sixth1/hostcosts --cache-at out/sixth1/k/l-hostcosts
+hostcosts|out/sixth1/hostcosts out/sixth1/w-hostcosts
+link-hoststops|out/sixth1/n2/puckc link tests/systemtrials/promises.puck tests/systemtrials/hoststops.puck src/host/gates.puck src/host/faults.puck src/host/linux --platform linux --out-file out/sixth1/hoststops --cache-at out/sixth1/k/l-hoststops
+hoststops|out/sixth1/hoststops out/sixth1/w-hoststops
+world-ambertide|out/sixth1/n2/puckc check worlds/ambertide --cache-at out/sixth1/k/w-ambertide
+world-cells|out/sixth1/n2/puckc check worlds/cells --cache-at out/sixth1/k/w-cells
+world-clearing|out/sixth1/n2/puckc check worlds/clearing --cache-at out/sixth1/k/w-clearing
+world-court|out/sixth1/n2/puckc check worlds/court --cache-at out/sixth1/k/w-court
+world-gloves|out/sixth1/n2/puckc check worlds/gloves --cache-at out/sixth1/k/w-gloves
+world-harbor|out/sixth1/n2/puckc check worlds/harbor --cache-at out/sixth1/k/w-harbor
+world-marks|out/sixth1/n2/puckc check worlds/marks --cache-at out/sixth1/k/w-marks
+world-meadow|out/sixth1/n2/puckc check worlds/meadow --cache-at out/sixth1/k/w-meadow
+world-millipede|out/sixth1/n2/puckc check worlds/millipede --cache-at out/sixth1/k/w-millipede
+world-moon|out/sixth1/n2/puckc check worlds/moon --cache-at out/sixth1/k/w-moon
+world-moonbreaker|out/sixth1/n2/puckc check worlds/moonbreaker --cache-at out/sixth1/k/w-moonbreaker
+world-nightshift|out/sixth1/n2/puckc check worlds/nightshift --cache-at out/sixth1/k/w-nightshift
+world-overland|out/sixth1/n2/puckc check worlds/overland --cache-at out/sixth1/k/w-overland
+world-pinball|out/sixth1/n2/puckc check worlds/pinball --cache-at out/sixth1/k/w-pinball
+world-shoal|out/sixth1/n2/puckc check worlds/shoal --cache-at out/sixth1/k/w-shoal
+world-slice|out/sixth1/n2/puckc check worlds/slice --cache-at out/sixth1/k/w-slice
+world-snowglobe|out/sixth1/n2/puckc check worlds/snowglobe --cache-at out/sixth1/k/w-snowglobe
+world-stroll|out/sixth1/n2/puckc check worlds/stroll --cache-at out/sixth1/k/w-stroll
+world-undermoon|out/sixth1/n2/puckc check worlds/undermoon --cache-at out/sixth1/k/w-undermoon
+world-undertow|out/sixth1/n2/puckc check worlds/undertow --cache-at out/sixth1/k/w-undertow
+world-wilds|out/sixth1/n2/puckc check worlds/wilds --cache-at out/sixth1/k/w-wilds
+world-wolf|out/sixth1/n2/puckc check worlds/wolf --cache-at out/sixth1/k/w-wolf
+program-channel|out/sixth1/n2/puckc check --program channel --cache-at out/sixth1/k/p-channel
+program-node|out/sixth1/n2/puckc check --program node --cache-at out/sixth1/k/p-node
+program-host-windows|out/sixth1/n2/puckc check --program host-windows --cache-at out/sixth1/k/p-host-windows
+program-host-linux|out/sixth1/n2/puckc check --program host-linux --cache-at out/sixth1/k/p-host-linux
+program-host-web|out/sixth1/n2/puckc check --program host-web --cache-at out/sixth1/k/p-host-web
+program-launcher|out/sixth1/n2/puckc check --program launcher --cache-at out/sixth1/k/p-launcher
+program-system-memory|out/sixth1/n2/puckc check --program system-memory --cache-at out/sixth1/k/p-system-memory
+program-net|out/sixth1/n2/puckc check --program net --cache-at out/sixth1/k/p-net
+program-net-page|out/sixth1/n2/puckc check --program net-page --cache-at out/sixth1/k/p-net-page
+program-tools|out/sixth1/n2/puckc check --program tools --cache-at out/sixth1/k/p-tools
+program-trials|out/sixth1/n2/puckc check --program trials --cache-at out/sixth1/k/p-trials
+program-worlds|out/sixth1/n2/puckc check --program worlds --cache-at out/sixth1/k/p-worlds
+program-worlds-fall|out/sixth1/n2/puckc check --program worlds-fall --cache-at out/sixth1/k/p-worlds-fall
+program-doom|out/sixth1/n2/puckc check --program doom --cache-at out/sixth1/k/p-doom
+program-voice-windows|out/sixth1/n2/puckc check --program voice-windows --cache-at out/sixth1/k/p-voice-windows
+program-voice-linux|out/sixth1/n2/puckc check --program voice-linux --cache-at out/sixth1/k/p-voice-linux
+program-voice-web|out/sixth1/n2/puckc check --program voice-web --cache-at out/sixth1/k/p-voice-web
+program-voice-host|out/sixth1/n2/puckc check --program voice-host --cache-at out/sixth1/k/p-voice-host
+program-voice-trials|out/sixth1/n2/puckc check --program voice-trials --cache-at out/sixth1/k/p-voice-trials
+program-interfaces|out/sixth1/n2/puckc check --program interfaces --cache-at out/sixth1/k/p-interfaces
+program-system-uefi|out/sixth1/n2/puckc check --program system-uefi --cache-at out/sixth1/k/p-system-uefi
+program-host-uefi|out/sixth1/n2/puckc check --program host-uefi --cache-at out/sixth1/k/p-host-uefi
+explain|out/sixth1/n2/puckc explain --check --cache-at out/sixth1/k/explain
+format|out/sixth1/n2/puckc format --check src worlds tests tools examples
+links|out/sixth1/n2/puckc check --links
+page|out/sixth1/n2/puckc page --out out/sixth1/page --cache-at out/sixth1/k/page
+plays|node tests/pagevisits/plays.mjs out/sixth1/page
+stores|node tests/pagevisits/stores.mjs out/sixth1/page
+faults|node tests/pagevisits/faults.mjs out/sixth1/page
+edits|node tests/pagevisits/edits.mjs out/sixth1/page
+inputs|node tests/pagevisits/inputs.mjs
+states|out/sixth1/n2/puckc states --cache-at out/sixth1/k/states
+link-edittrials|out/sixth1/n2/puckc link tests/edittrials --platform linux --out-file out/sixth1/et --cache-at out/sixth1/k/l6
+edittrials|out/sixth1/et out/sixth1/n2/puckc out/sixth1/edits 512 15 src/std
+overlap-upper|out/sixth1/n2/puckc check cases/overlapping-rows-in-lanes.puck --isa upper --cache-at out/sixth1/k/ov1
+overlap-web|out/sixth1/n2/puckc check cases/overlapping-rows-in-lanes.puck --isa both --platform web --passes --cache-at out/sixth1/k/ov2
+worlds-web|out/sixth1/n2/puckc check --program worlds --platform web --passes --cache-at out/sixth1/k/worlds-web
+doom-web|out/sixth1/n2/puckc check --program doom --platform web --passes --cache-at out/sixth1/k/doom-web
+n64|out/sixth1/n2/puckc check src/temp/n64/000 --cache-at out/sixth1/k/n64
+mutate|out/sixth1/n2/puckc mutate src/compiler/prover/relations.puck --program puckc --only comes_again --cache-at out/sixth1/k/mutate
+link-interfaces|out/sixth1/n2/puckc link tools/interfaces/interfaces.puck --platform linux --out-file out/sixth1/interfaces --cache-at out/sixth1/k/l7
+bedtime|out/sixth1/interfaces examples/guide/interface/bedtime.puck --puckc out/sixth1/n2/puckc --out out/sixth1/bedtime --letters worlds/gloves/JetBrainsMono-Regular.ttf --cache-at out/sixth1/k/bedtime
+link-pagegit|out/sixth1/n2/puckc link src/azure src/git src/github src/net/web src/voice/ways/web/native.puck tests/pagegittrials src/host/gates.puck src/host/faults.puck src/host/web/os.puck tests/nettrials/azure_trials.puck tests/nettrials/blob_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/github_stand.puck tests/nettrials/github_trials.puck tests/nettrials/git_server_trials.puck tests/nettrials/git_stand.puck tests/nettrials/judges.puck tests/nettrials/page_stand.puck tests/nettrials/stands.puck tests/nettrials/storage_trials.puck tests/nettrials/thing_stand.puck tests/nettrials/trial_runs.puck  --platform web --out-file out/sixth1/gitpage/site/page_git_trials.wasm --cache-at out/sixth1/k/pg2
+pagegit-check|out/sixth1/n2/puckc check src/azure src/git src/github src/net/web src/voice/ways/web/native.puck tests/pagegittrials src/host/gates.puck src/host/faults.puck src/host/web/os.puck tests/nettrials/azure_trials.puck tests/nettrials/blob_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/github_stand.puck tests/nettrials/github_trials.puck tests/nettrials/git_server_trials.puck tests/nettrials/git_stand.puck tests/nettrials/judges.puck tests/nettrials/page_stand.puck tests/nettrials/stands.puck tests/nettrials/storage_trials.puck tests/nettrials/thing_stand.puck tests/nettrials/trial_runs.puck  src/system/children.puck src/system/console.puck src/system/environment.puck src/system/filesystem.puck src/system/program.puck src/system/services.puck src/system/time.puck  src/system/web --cache-at out/sixth1/k/pg3
+nettrials-2|out/sixth1/nt out/sixth1/w-nt2
+nettrials-3|out/sixth1/nt out/sixth1/w-nt3
+nettrials-loud|out/sixth1/nt out/sixth1/w-nt4 loud
+program-deck|out/sixth1/n2/puckc check --program humble-gaming-deck --cache-at out/sixth1/k/program-deck
+deck-passes|out/sixth1/n2/puckc check --program humble-gaming-deck --passes --cache-at out/sixth1/k/deck-passes
+deck-web|out/sixth1/n2/puckc check --program humble-gaming-deck --platform web --passes --cache-at out/sixth1/k/deck-web
+deck-isa|out/sixth1/n2/puckc check --program humble-gaming-deck --isa both --cache-at out/sixth1/k/deck-isa
+link-decktrials|out/sixth1/n2/puckc link tests/decktrials src/std/emulators/humblegamingdeck --platform linux --out-file out/sixth1/dt --cache-at out/sixth1/k/l-dt
+decktrials-wild|out/sixth1/dt wild 1 200 60
+n64-passes|out/sixth1/n2/puckc check src/temp/n64/000 --passes --cache-at out/sixth1/k/n64-passes
+compose-ambertide-linux|out/sixth1/n2/puckc compose worlds/ambertide --platform linux --out out/sixth1/co/linux/ambertide --cache-at out/sixth1/k/co-linux-ambertide
+compose-cells-linux|out/sixth1/n2/puckc compose worlds/cells --platform linux --out out/sixth1/co/linux/cells --cache-at out/sixth1/k/co-linux-cells
+compose-clearing-linux|out/sixth1/n2/puckc compose worlds/clearing --platform linux --out out/sixth1/co/linux/clearing --cache-at out/sixth1/k/co-linux-clearing
+compose-court-linux|out/sixth1/n2/puckc compose worlds/court --platform linux --out out/sixth1/co/linux/court --cache-at out/sixth1/k/co-linux-court
+compose-gloves-linux|out/sixth1/n2/puckc compose worlds/gloves --platform linux --out out/sixth1/co/linux/gloves --cache-at out/sixth1/k/co-linux-gloves
+compose-harbor-linux|out/sixth1/n2/puckc compose worlds/harbor --platform linux --out out/sixth1/co/linux/harbor --cache-at out/sixth1/k/co-linux-harbor
+compose-marks-linux|out/sixth1/n2/puckc compose worlds/marks --platform linux --out out/sixth1/co/linux/marks --cache-at out/sixth1/k/co-linux-marks
+compose-meadow-linux|out/sixth1/n2/puckc compose worlds/meadow --platform linux --out out/sixth1/co/linux/meadow --cache-at out/sixth1/k/co-linux-meadow
+compose-millipede-linux|out/sixth1/n2/puckc compose worlds/millipede --platform linux --out out/sixth1/co/linux/millipede --cache-at out/sixth1/k/co-linux-millipede
+compose-moon-linux|out/sixth1/n2/puckc compose worlds/moon --platform linux --out out/sixth1/co/linux/moon --cache-at out/sixth1/k/co-linux-moon
+compose-moonbreaker-linux|out/sixth1/n2/puckc compose worlds/moonbreaker --platform linux --out out/sixth1/co/linux/moonbreaker --cache-at out/sixth1/k/co-linux-moonbreaker
+compose-nightshift-linux|out/sixth1/n2/puckc compose worlds/nightshift --platform linux --out out/sixth1/co/linux/nightshift --cache-at out/sixth1/k/co-linux-nightshift
+compose-overland-linux|out/sixth1/n2/puckc compose worlds/overland --platform linux --out out/sixth1/co/linux/overland --cache-at out/sixth1/k/co-linux-overland
+compose-pinball-linux|out/sixth1/n2/puckc compose worlds/pinball --platform linux --out out/sixth1/co/linux/pinball --cache-at out/sixth1/k/co-linux-pinball
+compose-shoal-linux|out/sixth1/n2/puckc compose worlds/shoal --platform linux --out out/sixth1/co/linux/shoal --cache-at out/sixth1/k/co-linux-shoal
+compose-slice-linux|out/sixth1/n2/puckc compose worlds/slice --platform linux --out out/sixth1/co/linux/slice --cache-at out/sixth1/k/co-linux-slice
+compose-snowglobe-linux|out/sixth1/n2/puckc compose worlds/snowglobe --platform linux --out out/sixth1/co/linux/snowglobe --cache-at out/sixth1/k/co-linux-snowglobe
+compose-stroll-linux|out/sixth1/n2/puckc compose worlds/stroll --platform linux --out out/sixth1/co/linux/stroll --cache-at out/sixth1/k/co-linux-stroll
+compose-undermoon-linux|out/sixth1/n2/puckc compose worlds/undermoon --platform linux --out out/sixth1/co/linux/undermoon --cache-at out/sixth1/k/co-linux-undermoon
+compose-undertow-linux|out/sixth1/n2/puckc compose worlds/undertow --platform linux --out out/sixth1/co/linux/undertow --cache-at out/sixth1/k/co-linux-undertow
+compose-wilds-linux|out/sixth1/n2/puckc compose worlds/wilds --platform linux --out out/sixth1/co/linux/wilds --cache-at out/sixth1/k/co-linux-wilds
+compose-wolf-linux|out/sixth1/n2/puckc compose worlds/wolf --platform linux --out out/sixth1/co/linux/wolf --cache-at out/sixth1/k/co-linux-wolf
+compose-doom-linux|out/sixth1/n2/puckc compose src/temp/pc/000 --platform linux --out out/sixth1/co/linux/doom --cache-at out/sixth1/k/co-linux-doom
+compose-ambertide-windows|out/sixth1/n2/puckc compose worlds/ambertide --platform windows --out out/sixth1/co/windows/ambertide --cache-at out/sixth1/k/co-windows-ambertide
+compose-cells-windows|out/sixth1/n2/puckc compose worlds/cells --platform windows --out out/sixth1/co/windows/cells --cache-at out/sixth1/k/co-windows-cells
+compose-clearing-windows|out/sixth1/n2/puckc compose worlds/clearing --platform windows --out out/sixth1/co/windows/clearing --cache-at out/sixth1/k/co-windows-clearing
+compose-court-windows|out/sixth1/n2/puckc compose worlds/court --platform windows --out out/sixth1/co/windows/court --cache-at out/sixth1/k/co-windows-court
+compose-gloves-windows|out/sixth1/n2/puckc compose worlds/gloves --platform windows --out out/sixth1/co/windows/gloves --cache-at out/sixth1/k/co-windows-gloves
+compose-harbor-windows|out/sixth1/n2/puckc compose worlds/harbor --platform windows --out out/sixth1/co/windows/harbor --cache-at out/sixth1/k/co-windows-harbor
+compose-marks-windows|out/sixth1/n2/puckc compose worlds/marks --platform windows --out out/sixth1/co/windows/marks --cache-at out/sixth1/k/co-windows-marks
+compose-meadow-windows|out/sixth1/n2/puckc compose worlds/meadow --platform windows --out out/sixth1/co/windows/meadow --cache-at out/sixth1/k/co-windows-meadow
+compose-millipede-windows|out/sixth1/n2/puckc compose worlds/millipede --platform windows --out out/sixth1/co/windows/millipede --cache-at out/sixth1/k/co-windows-millipede
+compose-moon-windows|out/sixth1/n2/puckc compose worlds/moon --platform windows --out out/sixth1/co/windows/moon --cache-at out/sixth1/k/co-windows-moon
+compose-moonbreaker-windows|out/sixth1/n2/puckc compose worlds/moonbreaker --platform windows --out out/sixth1/co/windows/moonbreaker --cache-at out/sixth1/k/co-windows-moonbreaker
+compose-nightshift-windows|out/sixth1/n2/puckc compose worlds/nightshift --platform windows --out out/sixth1/co/windows/nightshift --cache-at out/sixth1/k/co-windows-nightshift
+compose-overland-windows|out/sixth1/n2/puckc compose worlds/overland --platform windows --out out/sixth1/co/windows/overland --cache-at out/sixth1/k/co-windows-overland
+compose-pinball-windows|out/sixth1/n2/puckc compose worlds/pinball --platform windows --out out/sixth1/co/windows/pinball --cache-at out/sixth1/k/co-windows-pinball
+compose-shoal-windows|out/sixth1/n2/puckc compose worlds/shoal --platform windows --out out/sixth1/co/windows/shoal --cache-at out/sixth1/k/co-windows-shoal
+compose-slice-windows|out/sixth1/n2/puckc compose worlds/slice --platform windows --out out/sixth1/co/windows/slice --cache-at out/sixth1/k/co-windows-slice
+compose-snowglobe-windows|out/sixth1/n2/puckc compose worlds/snowglobe --platform windows --out out/sixth1/co/windows/snowglobe --cache-at out/sixth1/k/co-windows-snowglobe
+compose-stroll-windows|out/sixth1/n2/puckc compose worlds/stroll --platform windows --out out/sixth1/co/windows/stroll --cache-at out/sixth1/k/co-windows-stroll
+compose-undermoon-windows|out/sixth1/n2/puckc compose worlds/undermoon --platform windows --out out/sixth1/co/windows/undermoon --cache-at out/sixth1/k/co-windows-undermoon
+compose-undertow-windows|out/sixth1/n2/puckc compose worlds/undertow --platform windows --out out/sixth1/co/windows/undertow --cache-at out/sixth1/k/co-windows-undertow
+compose-wilds-windows|out/sixth1/n2/puckc compose worlds/wilds --platform windows --out out/sixth1/co/windows/wilds --cache-at out/sixth1/k/co-windows-wilds
+compose-wolf-windows|out/sixth1/n2/puckc compose worlds/wolf --platform windows --out out/sixth1/co/windows/wolf --cache-at out/sixth1/k/co-windows-wolf
+compose-doom-windows|out/sixth1/n2/puckc compose src/temp/pc/000 --platform windows --out out/sixth1/co/windows/doom --cache-at out/sixth1/k/co-windows-doom
+compose-ambertide-web|out/sixth1/n2/puckc compose worlds/ambertide --platform web --out out/sixth1/co/web/ambertide --cache-at out/sixth1/k/co-web-ambertide
+compose-cells-web|out/sixth1/n2/puckc compose worlds/cells --platform web --out out/sixth1/co/web/cells --cache-at out/sixth1/k/co-web-cells
+compose-clearing-web|out/sixth1/n2/puckc compose worlds/clearing --platform web --out out/sixth1/co/web/clearing --cache-at out/sixth1/k/co-web-clearing
+compose-court-web|out/sixth1/n2/puckc compose worlds/court --platform web --out out/sixth1/co/web/court --cache-at out/sixth1/k/co-web-court
+compose-gloves-web|out/sixth1/n2/puckc compose worlds/gloves --platform web --out out/sixth1/co/web/gloves --cache-at out/sixth1/k/co-web-gloves
+compose-harbor-web|out/sixth1/n2/puckc compose worlds/harbor --platform web --out out/sixth1/co/web/harbor --cache-at out/sixth1/k/co-web-harbor
+compose-marks-web|out/sixth1/n2/puckc compose worlds/marks --platform web --out out/sixth1/co/web/marks --cache-at out/sixth1/k/co-web-marks
+compose-meadow-web|out/sixth1/n2/puckc compose worlds/meadow --platform web --out out/sixth1/co/web/meadow --cache-at out/sixth1/k/co-web-meadow
+compose-millipede-web|out/sixth1/n2/puckc compose worlds/millipede --platform web --out out/sixth1/co/web/millipede --cache-at out/sixth1/k/co-web-millipede
+compose-moon-web|out/sixth1/n2/puckc compose worlds/moon --platform web --out out/sixth1/co/web/moon --cache-at out/sixth1/k/co-web-moon
+compose-moonbreaker-web|out/sixth1/n2/puckc compose worlds/moonbreaker --platform web --out out/sixth1/co/web/moonbreaker --cache-at out/sixth1/k/co-web-moonbreaker
+compose-nightshift-web|out/sixth1/n2/puckc compose worlds/nightshift --platform web --out out/sixth1/co/web/nightshift --cache-at out/sixth1/k/co-web-nightshift
+compose-overland-web|out/sixth1/n2/puckc compose worlds/overland --platform web --out out/sixth1/co/web/overland --cache-at out/sixth1/k/co-web-overland
+compose-pinball-web|out/sixth1/n2/puckc compose worlds/pinball --platform web --out out/sixth1/co/web/pinball --cache-at out/sixth1/k/co-web-pinball
+compose-shoal-web|out/sixth1/n2/puckc compose worlds/shoal --platform web --out out/sixth1/co/web/shoal --cache-at out/sixth1/k/co-web-shoal
+compose-slice-web|out/sixth1/n2/puckc compose worlds/slice --platform web --out out/sixth1/co/web/slice --cache-at out/sixth1/k/co-web-slice
+compose-snowglobe-web|out/sixth1/n2/puckc compose worlds/snowglobe --platform web --out out/sixth1/co/web/snowglobe --cache-at out/sixth1/k/co-web-snowglobe
+compose-stroll-web|out/sixth1/n2/puckc compose worlds/stroll --platform web --out out/sixth1/co/web/stroll --cache-at out/sixth1/k/co-web-stroll
+compose-undermoon-web|out/sixth1/n2/puckc compose worlds/undermoon --platform web --out out/sixth1/co/web/undermoon --cache-at out/sixth1/k/co-web-undermoon
+compose-undertow-web|out/sixth1/n2/puckc compose worlds/undertow --platform web --out out/sixth1/co/web/undertow --cache-at out/sixth1/k/co-web-undertow
+compose-wilds-web|out/sixth1/n2/puckc compose worlds/wilds --platform web --out out/sixth1/co/web/wilds --cache-at out/sixth1/k/co-web-wilds
+compose-wolf-web|out/sixth1/n2/puckc compose worlds/wolf --platform web --out out/sixth1/co/web/wolf --cache-at out/sixth1/k/co-web-wolf
+compose-doom-web|out/sixth1/n2/puckc compose src/temp/pc/000 --platform web --out out/sixth1/co/web/doom --cache-at out/sixth1/k/co-web-doom
+doom-passes|out/sixth1/n2/puckc check src/temp/pc/000 --passes --cache-at out/sixth1/k/doom-passes
+doom-page|out/sixth1/n2/puckc page src/temp/pc/000 --out out/sixth1/doompage --cache-at out/sixth1/k/doompage
+doom-plays|node tests/pagevisits/plays.mjs out/sixth1/doompage
+fullpage|out/sixth1/n2/puckc page --compiler-sources --out out/sixth1/fullpage --cache-at out/sixth1/k/fullpage
+page-builds|node tests/pagevisits/builds.mjs out/sixth1/fullpage
+world-humblegamingdeck|out/sixth1/n2/puckc check worlds/humblegamingdeck --cache-at out/sixth1/k/w-humblegamingdeck
+own|out/sixth1/n2/puckc check --program puckc --unjudged --cache-at out/sixth1/k/own
+compose-humblegamingdeck-linux|out/sixth1/n2/puckc compose worlds/humblegamingdeck --platform linux --out out/sixth1/co/linux/deck --cache-at out/sixth1/k/co2-deck-linux
+compose-humblegamingdeck-windows|out/sixth1/n2/puckc compose worlds/humblegamingdeck --platform windows --out out/sixth1/co/windows/deck --cache-at out/sixth1/k/co2-deck-windows
+compose-humblegamingdeck-web|out/sixth1/n2/puckc compose worlds/humblegamingdeck --platform web --out out/sixth1/co/web/deck --cache-at out/sixth1/k/co2-deck-web
