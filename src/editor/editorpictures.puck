@@ -21,19 +21,32 @@ export enum Wave: u8 { none = 0 remark = 1 warning = 2 wrong = 3 }
 // The tints of the sorts of names, by the numbers that the server has for them.
 const sorts: [EditorTints.Tint] = [.scope, .type, .call, .call, .plain, .parameter, .property, .member]
 
-/// Calls [piece] for the pieces of the line [line] of the shown text, in order. [in_text] says whether the line begins
-/// inside a text of several lines, and the result says so for the next one.
+/// What a line begins inside of: a text of several lines, and so many brackets.
+export struct Start { in_text: bool = false deep: u32 = 0 }
+
+/// Returns that of a line of the shown text.
+export positional fn start_of(desk: EditorDesks.Desk, line: u32) -> Start {
+  let n = desk.now % EditorDesks.most_documents
+  return Start(
+    in_text = EditorTints.starts_in_text(desk.documents[n].text, line),
+    deep = EditorTints.depth_at(desk.documents[n].text, line),
+  )
+}
+
+/// Calls [piece] for the pieces of the line [line] of the shown text, in order, which begins as [start] says. Returns
+/// how the next one does.
 export positional fn colors(
   desk: EditorDesks.Desk,
   line: u32,
-  in_text: bool,
+  start: Start,
   piece: fn(text: [u8], tint: EditorTints.Tint),
-) -> bool extra {
+) -> Start extra {
   let n = desk.now % EditorDesks.most_documents
   let own = desk.documents[n].text.line(line)
   let all = desk.documents[n].text.bytes_of(own)
   let tints = stack([EditorTints.Tint; most])
-  let goes_on = EditorTints.tint_of_text(desk.documents[n].text, line, in_text, &tints)
+  let goes_on = EditorTints.tint_of_text(desk.documents[n].text, line, start.in_text, &tints)
+  let deep = EditorTints.tint_brackets(all, start.deep, &tints)
   let end = sat(own.from + own.bytes)
   let names = desk.names[0..desk.name_count]
   var k = u32(partition(names, own.from))
@@ -54,7 +67,7 @@ export positional fn colors(
     (i) { u8(if tints[i % most] == .variable then EditorTints.Tint.plain else tints[i % most]) },
     (text, look) { piece(text = text, tint = EditorTints.Tint(look) else .plain) },
   )
-  return goes_on
+  return Start(in_text = goes_on, deep = deep)
 }
 
 positional fn partition(names: [EditorDesks.Name], from: u32) -> u64 where result <= length(names) {
@@ -219,7 +232,7 @@ property(text: [u8 in 32..=126], mark: u32x2, at: u32, size: u32 in 0..9) {
   desk.name_count = 1
   desk.add_problem("/a", "Bad", EditorDesks.Problem(unit = mark.x % 40, end_unit = mark.x % 40 + size))
   let all = stack(Texts.Writer(to = stack([u8; 128])))
-  let _ = colors(desk, 0, false, (piece, _) { all.write(piece) })
+  let _ = colors(desk, 0, Start(), (piece, _) { all.write(piece) })
   all.shortened() == text
   all.clear()
   waves(desk, 0, (piece, _) { all.write(piece) })
@@ -242,7 +255,7 @@ example {
   desk.names[0] = EditorDesks.Name(start = 8, bytes = 1, sort = 5)
   desk.name_count = 1
   let all = stack(Texts.Writer(to = stack([u8; 128])))
-  let _ = colors(desk, 0, false, (piece, tint) {
+  let _ = colors(desk, 0, Start(), (piece, tint) {
     all.write(piece)
     all.write("|")
     all.write_number(u8(tint))

@@ -161,6 +161,12 @@ export positional fn whole_after(of: Text, at: u32) -> u32 {
   return u32(to)
 }
 
+/// Returns the place behind the last byte of the line that [at] is in.
+export positional fn end_at(of: Text, at: u32) -> u32 {
+  let own = of.line(of.line_at(at))
+  return sat(own.from + own.bytes)
+}
+
 /// Returns where the byte [at] of the text before [by] is after it. A place inside the replaced bytes moves to their
 /// start, and one at their end stays at the end.
 export positional fn moved(by: Change, at: u32) -> u32 {

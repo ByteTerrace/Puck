@@ -25,6 +25,10 @@ export enum Tint: u8 {
   property = 14
   member = 15              /// A variant of an enum.
   link = 16                /// A name in a doc comment that leads somewhere, and code there.
+  /// A bracket, by how many are open around it: none, one, two, and then the first again.
+  outer = 17
+  middle = 18
+  inner = 19
 }
 
 /// The longest front of a line that gets colors. What is behind it stays plain.
@@ -294,6 +298,72 @@ export positional fn starts_in_text(of: EditorTexts.Text, line: u32) -> bool {
   return is_in
 }
 
+/// Returns how many brackets are open where [line] of a text begins. It goes through all that stands before, without
+/// the tints, in a millisecond for the longest text.
+export positional fn depth_at(of: EditorTexts.Text, line: u32) -> u32 {
+  let all = of.shown()
+  let end = of.line(line).from
+  var deep: u32 = 0
+  var at: u32 = 0
+  while at < end bound EditorTexts.most_bytes {
+    let c = all[at] else 0
+    at += 1
+    if c == '(' or c == '[' or c == '{' { deep += 1 continue }
+    if c == ')' or c == ']' or c == '}' { deep = sat(deep - 1) continue }
+    if c == '/' and (all[at] else 0) == '/' { at = of.end_at(at) continue }
+    if c != '"' and c != '\'' { continue }
+    let rest = all[at - 1..of.end_at(at - 1)] else ""
+    if Texts.starts_with(text = rest, front = fence) and Texts.trimmed(rest) == fence {
+      var nth = of.line_at(at) + 1
+      while nth < of.line_count()
+          and not Texts.starts_with(
+            text = Texts.trimmed(of.line_text(nth)),
+            front = fence,
+          ) bound EditorTexts.most_lines {
+        nth += 1
+      }
+      at = max(
+        sat(u32(of.line(nth).from + (Texts.find(text = of.line_text(nth), part = fence) else 0) + length(fence))),
+        at,
+      )
+      continue
+    }
+    while at < end and (all[at] else 0) != c and (all[at] else 0) != '\n' bound EditorTexts.most_bytes {
+      sat(at += if (all[at] else 0) == '\\' then 2 else 1)
+    }
+    sat(at += 1)
+  }
+  return deep
+}
+
+/// Gives the brackets of [line] their tints, where [deep] are open at its start. Returns how many are open behind it.
+export positional fn tint_brackets(line: [u8], deep: u32, to: &[Tint; most]) -> u32 {
+  var now = deep
+  for k in 0..u32(min(length(line), most)) {
+    let c = line[k]
+    let opens = c == '(' or c == '[' or c == '{'
+    if (not opens and c != ')' and c != ']' and c != '}') or to[k] != .plain { continue }
+    if not opens { now = sat(now - 1) }
+    to[k] = match now % 3 { 0 { Tint.outer } 1 { .middle } else { .inner } }
+    if opens { sat(now += 1) }
+  }
+  return now
+}
+
+example {
+  let text = stack(EditorTexts.Text)
+  text.set("a(b, [c]) {\n  \")\" ')' // )\n  let t = \"\"\"\n  ))\n  \"\"\" (\n}\n\"\\\"(\"\n)")
+  depth_at(text, 0) == 0 and depth_at(text, 1) == 1 and depth_at(text, 2) == 1 and depth_at(text, 3) == 1
+  depth_at(text, 5) == 2 and depth_at(text, 6) == 1 and depth_at(text, 7) == 1
+}
+example {
+  let to = stack([Tint; most])
+  tint("(a[{()}])", false, &to) == false and tint_brackets("(a[{()}])", 0, &to) == 0
+  to[0] == .outer and to[2] == .middle and to[3] == .inner and to[4] == .outer and to[5] == .outer and to[8] == .outer
+  let other = stack([Tint; most])
+  tint_brackets("}", 0, &other) == 0 and tint_brackets(" {", 4, &other) == 5 and other[1] == .middle
+}
+
 /// Returns the place of the bracket that belongs to the one at [at], or `none` if that is no bracket or has no partner
 /// in the nearest 2,000 lines. Brackets in texts and comments do not count.
 export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
@@ -345,7 +415,7 @@ positional fn letters(line: [u8], in_text: bool, to: &[u8; 128]) -> [u8] {
   let tints = stack([Tint; most])
   let _ = tint(line, in_text, &tints)
   let n = min(length(line), 128)
-  for k in 0..n { to[k] = ".cdsenkfbSTFvppml"[u8(tints[k])] }
+  for k in 0..n { to[k] = ".cdsenkfbSTFvppml012"[u8(tints[k])] }
   return to[0..n]
 }
 example {
@@ -384,7 +454,7 @@ positional fn letters_of(text: EditorTexts.Text, line: u32, to: &[u8; 128]) -> [
   let tints = stack([Tint; most])
   let _ = tint_of_text(text, line, false, &tints)
   let n = min(text.line(line).bytes, 128)
-  for k in 0..n { to[k] = ".cdsenkfbSTFvppml"[u8(tints[k])] }
+  for k in 0..n { to[k] = ".cdsenkfbSTFvppml012"[u8(tints[k])] }
   return to[0..n]
 }
 example {

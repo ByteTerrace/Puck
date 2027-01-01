@@ -665,3 +665,15 @@ hr {
   align-items: center;
   gap: 0.375rem;
 }
+
+.outer {
+  color: light-dark(#8a5a00, #f2c66d);
+}
+
+.middle {
+  color: light-dark(#8b3a8f, #e0a1e6);
+}
+
+.inner {
+  color: light-dark(#1f6788, #8ccbea);
+}

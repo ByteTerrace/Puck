@@ -44,6 +44,7 @@ export enum Class: u8 {
   call = 46 parameter = 47 property = 48 member = 49 link = 50
   ghost = 51 wrong = 52 warning = 53 remark = 54 same = 55 pair = 56 stop = 57 found = 58 found_now = 59
   small_offers = 60 small_card = 61 picked = 62 caret = 63 row_of_parts = 64
+  outer = 65 middle = 66 inner = 67
 }
 
 // A card with words that is at most so high.
@@ -243,7 +244,10 @@ export const styles: [Styles.Style; Class] = [
   small_card = card_of(.rem(5)),
   picked = lit(0xBFD7F2, 0x35507A),
   caret = Styles.Style(width = .px(2), background = .text),
-  row_of_parts = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375))
+  row_of_parts = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375)),
+  outer = ink(0x8A5A00, 0xF2C66D),
+  middle = ink(0x8B3A8F, 0xE0A1E6),
+  inner = ink(0x1F6788, 0x8CCBEA)
 ]
 
 // The class of each tint.
@@ -264,7 +268,10 @@ const tint_classes: [Class?; EditorTints.Tint] = [
   parameter = Class.parameter,
   property = Class.property,
   member = Class.member,
-  link = Class.link
+  link = Class.link,
+  outer = Class.outer,
+  middle = Class.middle,
+  inner = Class.inner
 ]
 
 // ---- What can be asked of the editor
@@ -1443,13 +1450,13 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
       let end = from + Texts.end_of_part(text[from..] else "", '\n')
       if it.from <= end or end >= length(text) { break }
       from = end + 1
-      sat(line += 1)
+      line += 1
     }
     let all = text[from..] else ""
     let own = all[0..Texts.end_of_part(all, '\n')]
     let at = sat(u32(it.from - i64(from)))
     let blanks = u32(first_position(for c in own where not Texts.is_blank(c = c)) else 0)
-    var start = min(if at > row_front + blanks then sat(at - row_front) else blanks, at)
+    var start = min(if at > row_front + blanks then at - row_front else blanks, at)
     while start < at and Utf8.is_tail(own[start] else 0) bound 4 { start += 1 }
     var end = min(u64(start) + row_bytes, length(own))
     while end < length(own) and end > start and Utf8.is_tail(own[end]) bound 4 { end -= 1 }
@@ -1787,12 +1794,12 @@ positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
   let pair = EditorKeys.pair_at(model.desk) else u32x2(nowhere)
   let found = model.finder.found[0..model.finder.count]
   var next = nowhere
-  var in_text = false
+  var start = EditorPictures.Start()
   for row in of.from..of.end {
     // The text of the field is there in any case, but without these it has no color.
     if ui.count > nodes - 2048 { ui.short = true return }
     let line = min(model.desk.documents[of.n].folds.line_of(row), EditorTexts.most_lines)
-    if line != next { in_text = EditorTints.starts_in_text(model.desk.documents[of.n].text, line) }
+    if line != next { start = EditorPictures.start_of(model.desk, line) }
     next = line + 1
     let at = Parts.Cells(column = sat(i32(of.gutter)), line = sat(i32(row)), lines = 1)
     if model.desk.documents[of.n].text.line(line).bytes == 0 { continue }
@@ -1820,7 +1827,7 @@ positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
       ui.place_on(.at, at)
     }
     ui.passage_by(.row, line * 4 + 2, () {
-      in_text = EditorPictures.colors(model.desk, line, in_text, (text, tint) {
+      start = EditorPictures.colors(model.desk, line, start, (text, tint) {
         if let class = tint_classes[tint] { ui.text(class, text) } else { ui.words(text) }
       })
       if row + 1 < of.end and model.desk.documents[of.n].folds.line_of(row + 1) != line + 1 {

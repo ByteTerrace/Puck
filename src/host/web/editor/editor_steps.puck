@@ -104,6 +104,9 @@ const class_names: [[u8]; Editor.Class] = [
   picked = "picked",
   caret = "caret",
   row_of_parts = "row-of-parts",
+  outer = "outer",
+  middle = "middle",
+  inner = "inner",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }
