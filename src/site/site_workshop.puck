@@ -126,6 +126,7 @@ export enum Class: u8 {
   for_windows = 99
   for_linux = 100
   for_web = 101
+  for_uefi = 109
   export_link = 102
   export_source = 103
   export_ready = 104
@@ -241,6 +242,7 @@ export const styles: [Styles.Style; Class] = [
   for_windows = SiteLooks.second,
   for_linux = SiteLooks.second,
   for_web = SiteLooks.second,
+  for_uefi = SiteLooks.second,
   export_link = Styles.Style(flow = .row),
   export_source = Styles.Style(flow = .row),
   export_ready = Styles.Style(flow = .column),
@@ -640,7 +642,7 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
 /// The selected game build stays selected until the user chooses another.
-export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 }
+export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 }
 
 export struct Model {
   panel: Panel.Model
@@ -1323,7 +1325,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     choose_target { }
     game_out {
       if model.is_sent {
-        let target = match model.target { windows { "windows" } linux { "linux" } web { "" } }
+        let target = match model.target { windows { "windows" } linux { "linux" } uefi { "uefi" } web { "" } }
         say(said = Said(what = .exports, text = target))
       }
     }
@@ -1470,7 +1472,7 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     .first,
     "Export",
     .ask(.export),
-    Parts.Press(tip = "Export for Windows, Linux or the web, copy a link or save source files"),
+    Parts.Press(tip = "Export for Windows, Linux, UEFI or the web, copy a link or save source files"),
   )
   ui.place(.side, "layout")
   ui.press_button(.plain, "Help", .ask(.help), Parts.Press(tip = "Keyboard shortcuts and language help"))
@@ -1902,6 +1904,9 @@ example {
       and said_of("", "ice") == ""
 }
 
+// What a game without a system lacks (`spec/uefi.md` §2, §3.5, §3.7, §3.8), for who chooses before it is built.
+const uefi_limits: [u8] = "The game is not signed, so Secure Boot has to be off. It has no sound, and the processor draws the picture. Turning the PC off is how you stop it, and at a bad moment that loses the save."
+
 positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let how = Parts.Press(is_disabled = model.is_busy)
   let target = model.target
@@ -1918,6 +1923,9 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       ui.paragraph(.quiet, match target {
         windows { "Extract the ZIP and open launcher.exe. Keep the game files in the same folder." }
         linux { "Extract the ZIP and run ./launcher from the game folder." }
+        uefi {
+          "Extract the ZIP onto an empty FAT32 USB stick, with the folder EFI at its top. Turn Secure Boot off and start the PC from the stick."
+        }
         web { "Extract the ZIP and upload its contents to a web host. Open index.html through the host." }
       })
       ui.group(.row, () {
@@ -1943,6 +1951,12 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         Parts.Press(is_disabled = model.is_busy, is_chosen = target == .linux),
       )
       ui.press_button(
+        .for_uefi,
+        "UEFI",
+        .choose_target(.uefi),
+        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .uefi),
+      )
+      ui.press_button(
         .for_web,
         "Web",
         .choose_target(.web),
@@ -1963,12 +1977,17 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
             "Build locally in your browser. The ZIP includes launcher.exe and the game files for Windows x86-64."
           }
           linux { "Build locally in your browser. The ZIP includes the launcher and game files for Linux x86-64." }
+          uefi {
+            "Build locally in your browser. An x86-64 PC starts the game from a USB stick, without an operating system."
+          }
           web { "A playable website with all game files. Upload the extracted ZIP to a web host." }
         })
+        if target == .uefi { ui.paragraph(.quiet, uefi_limits) }
       }
       let action = match target {
         windows { "Build Windows ZIP" }
         linux { "Build Linux ZIP" }
+        uefi { "Build UEFI ZIP" }
         web { "Build web ZIP" }
       }
       ui.press_button(.first, action, .game_out, Parts.Press(is_disabled = model.is_busy or has_error))
@@ -2006,6 +2025,25 @@ example {
   ways_out(&running, model)
   not running.short and not running.misplaced
   count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 0
+}
+
+// Who picks UEFI reads what such a game lacks before the build, and who picks another platform does not.
+example {
+  let model = stack(Model)
+  let plain = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&plain, model)
+  count(for i in 0..plain.count where plain.text_of(plain.parts[i].text) == uefi_limits) == 0
+  update(model = &model, event = .choose_target(.uefi), value = "")
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.classes[i] == .for_uefi and ui.parts[i].is_chosen) == 1
+  count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == uefi_limits) == 1
+  update(model = &model, event = .game_out, value = "")
+  hear_exporting(model = &model, step = "Building")
+  let running = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&running, model)
+  count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 1
 }
 
 // The keys that nobody finds by looking, and where the language is told.
