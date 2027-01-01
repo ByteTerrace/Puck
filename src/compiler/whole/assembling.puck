@@ -193,7 +193,7 @@ export positional fn gather_for(
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
-      let _ = refuse("file or directory not found: ", one.text, 2)
+      if not m.room.short { let _ = refuse("file or directory not found: ", one.text, 2) }
       return false
     }
   }

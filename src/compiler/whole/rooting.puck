@@ -54,7 +54,7 @@ export positional fn files(
 ) -> [Shell.Path]? {
   let s = stack(Search)
   let first = m.whole(root)
-  if not Shell.is_file(first) { return missing(root) }
+  if not Shell.is_file(first) { return missing(&m, root) }
   m.room.push(&s.files, Shell.Path(text = first))
   let home = Checkouts.home(&m)
   let library = m.room.joined([home, "/src/std/"])
@@ -66,7 +66,7 @@ export positional fn files(
     } else if Shell.is_file(path) {
       m.room.push(&found, Shell.Path(text = path))
     } else {
-      return missing(one.text)
+      return missing(&m, one.text)
     }
     for file in found.used() {
       if home != "" and Texts.starts_with(text = file.text, front = library) { continue }
@@ -96,7 +96,9 @@ export positional fn files(
   return all.used()
 }
 
-positional fn missing(path: [u8]) -> [Shell.Path]? {
+// Says that [path] is not there. Without memory there was no path to look at, which whoever ran the command is told.
+positional fn missing(m: &Shell.Shell, path: [u8]) -> [Shell.Path]? {
+  if m.room.short { return none }
   let _ = Checkouts.refuse(first = "file or directory not found: `", second = path, third = "`")
   return none
 }

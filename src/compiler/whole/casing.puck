@@ -902,7 +902,9 @@ export positional fn update(m: &Shell.Shell, paths: [Shell.Path], json: bool, tr
   let files = stack(Lists.List(Shell.Path))
   let missing = Checkouts.list(&m, paths, &files) else { return CommandLine.failed }
   if missing != "" {
-    let _ = Checkouts.refuse(first = "file or directory not found: `", second = missing, third = "`")
+    if not m.room.short {
+      let _ = Checkouts.refuse(first = "file or directory not found: `", second = missing, third = "`")
+    }
     return CommandLine.failed
   }
   let pending = stack(Lists.List(Overwriting.Rewrite))

@@ -422,7 +422,7 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
 export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) {
   let t = &table(&p)[0] else { return }
   if at == 0 {
-    complain(&p, path, "cannot read this file")
+    complain(&p, path, "cannot read this file: it is too large, or there is too little memory")
     return
   }
   let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
