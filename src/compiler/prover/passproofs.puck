@@ -426,6 +426,11 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   let from = kind(&f, a)
   let by = kind(&f, b)
   if op == .address or op == .lookup { return table_word(&w, s, x, path, wide) }
+  if op == .convert and ((from == .ptr and to == .u64) or (from == .u64 and to == .ptr)) {
+    if x.count != Kinds.Kind.ptr.width() { w.why = "numeric address of a stack buffer" return none }
+    w.outside = true
+    return x
+  }
   if w.in_turn and op == .stack { w.why = "stack in an inductive turn" return none }
   if x.count == local_bits and (op == .offset or op == .index) { return slice(&w, s, x, y, path) }
   if w.outside and x.count == Kinds.Kind.ptr.width() and (op == .offset or op == .index) {
