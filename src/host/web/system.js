@@ -1282,7 +1282,9 @@ let here;
 async function command({ module, args, files: given, variables, hears }) {
   const files = new Files();
   files.take(given);
-  const goes_back = ([path]) => path.startsWith('/out/') || path.startsWith('/worlds/');
+  // SiteFiles stages playable web exports under /pack before the ZIP worker takes over.
+  const goes_back = ([path]) => path.startsWith('/out/') || path.startsWith('/worlds/')
+    || (args[0] === 'site_files' && path.startsWith('/pack/'));
   files.listeners.push(all => postMessage({ files: all.filter(goes_back) }));
   const input = hears ? new Input() : undefined;
   const program = new Program(files, args, {

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { inflateSync } from 'node:zlib';
 
 const [site, puckc, world = 'stroll', kept] = process.argv.slice(2);
 if (!puckc) throw Error('expected the folder of the website and the path of puckc');
@@ -31,7 +32,7 @@ async function run(module, args, given) {
 }
 
 // The same sources as `native_game` of the workshop gives.
-const base = unpack(read('worlds'), unpack(read('sources'))).list(), extra = unpack(read('desktop'));
+const base = unpack(inflateSync(read(`code/${world}.zlib`)), unpack(read('sources'))).list(), extra = unpack(read('desktop'));
 if (decode(extra.get('/web/desktop-of')) !== decode(read('version'))) throw Error('`desktop` is of another build');
 const sources = [...base.filter(([path]) => path.startsWith('/src/')), ...extra.list(),
   ...base.filter(([path]) => path.startsWith(`/worlds/${world}/`))];

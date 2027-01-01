@@ -49,7 +49,7 @@ export const reading: Styles.Theme = Styles.Theme(
 /// Where the source of Puck is, and in it what there is to read about the language.
 export const code: [u8] = "https://github.com/ByteTerrace/Puck/tree/vnext-0.0.1"
 export const guide: [u8] = "https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/author.md"
-export const language: [u8] = "https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/lang.md"
+export const language: [u8] = "reference.html"
 
 /// The edge of a field or a choice, which stands out more than a line between two areas.
 export const edge: Styles.Paint = .pair(Styles.Shade(0x877F99, 0x746C86))

@@ -634,7 +634,7 @@ export struct Problem {
 /// What a dialog asks.
 export enum Dialog: u8 {
   nothing = 0 worlds = 1 create = 2 copy = 3 name_world = 4 delete_world = 5 restore = 6 add_file = 7 name_file = 8
-  delete_file = 9 export = 10 take = 11 bring = 12 help = 13
+  delete_file = 9 take = 10 bring = 11
 }
 /// Which area a narrow screen shows.
 export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
@@ -677,9 +677,14 @@ export struct Model {
   wrong: SiteNames.Wrong? = none
   /// Whether the page is at work for a dialog, and why it could not do that.
   is_busy: bool = false
+  rename_after_copy: Parts.Written(256)
+  shows_export: bool = false
+  shows_help: bool = false
   target: ExportTarget = .windows
   download: Parts.Written(192)
   exporting: Parts.Written(128)
+  export_world: Parts.Written(256)
+  export_error: Parts.Written(512)
   failed: Parts.Written(256)
   // What goes to the page with the event.
   from: Parts.Written(256)
@@ -696,7 +701,7 @@ export enum Event {
   show(Area) problems log toggle_files filter browse
   hold step again fill
   problem(u32) fix
-  ask(Dialog) name send close
+  ask(Dialog) name send close close_sheet
   choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
 }
@@ -815,6 +820,12 @@ export fn hear_folders(model: &Model, all: [u8]) { model.folders.set(all) }
 export fn hear_about(model: &Model, all: [u8]) { model.about.set(all) }
 /// Somebody came to see all worlds.
 export fn hear_all(model: &Model) { open(&model, .worlds) }
+
+/// The browser owns dismissal. Closing a popover leaves a running export and its result alone.
+export fn hear_sheet(model: &Model, name: [u8], visible: bool) {
+  if name == "export" { model.shows_export = visible }
+  if name == "help" { model.shows_help = visible }
+}
 export fn hear_built(model: &Model, code: u32) {
   model.is_building = false
   if code == 0 { forget_stale(&model) }
@@ -822,8 +833,24 @@ export fn hear_built(model: &Model, code: u32) {
 /// What was asked for in a dialog is over.
 export fn hear_done(model: &Model, name: [u8]) {
   model.is_busy = false
-  model.exporting.set("")
-  if model.failed.count == 0 and model.download.count == 0 {
+  if model.failed.count == 0 {
+    // The copy has its own paths. Resolve the chosen row again, never the active editor file.
+    if name == "makes" and model.rename_after_copy.count > 0 {
+      let rows = stack(Texts.Cursor(rest = model.panel.files.shown()))
+      while rows.rest != "" bound 4096 {
+        let path = rows.read_part('\n')
+        if Texts.last_part(path, '/') == model.rename_after_copy.shown() {
+          model.from.set(path)
+          if has_own_file(model) { open(&model, .name_file) return }
+        }
+      }
+      hear_notice(
+        model = &model,
+        text = "The copy was made, but the file could not be found.",
+        can_undo = false,
+        stays = false,
+      )
+    }
     if model.dialog == .add_file or model.dialog == .name_file or model.dialog == .delete_file {
       model.filter.set("")
       model.area = .code
@@ -832,10 +859,33 @@ export fn hear_done(model: &Model, name: [u8]) {
   }
 }
 
+example {
+  let model = stack(Model)
+  hear_world(model = &model, name = "demo")
+  hear_files(model = &model, all = "/worlds/demo/a.puck\n/worlds/demo/b.puck")
+  hear_manage(model = &model, action = "rename", path = "/worlds/demo/b.puck")
+  update(model = &model, event = .name, value = "mine")
+  update(model = &model, event = .send, value = "")
+  hear_own(model = &model, all = "mine")
+  hear_world(model = &model, name = "mine")
+  hear_files(model = &model, all = "/worlds/mine/a.puck\n/worlds/mine/b.puck")
+  hear_done(model = &model, name = "makes")
+  model.dialog == .name_file and model.from.shown() == "/worlds/mine/b.puck" and model.name.shown() == "b"
+}
+
 export fn hear_exporting(model: &Model, step: [u8]) { model.exporting.set(step) }
 
-export fn hear_download(model: &Model, file: [u8]) { model.download.set(file) }
+export fn hear_download(model: &Model, file: [u8]) {
+  model.exporting.set("")
+  model.download.set(file)
+}
 export fn hear_failed(model: &Model, why: [u8]) { model.failed.set(why) }
+
+/// A background export can finish while another world or a rename form is open.
+export fn hear_export_error(model: &Model, why: [u8]) {
+  model.exporting.set("")
+  model.export_error.set(why)
+}
 
 /// What a program says: 2 for what is wrong, and 3 for the page itself.
 export fn hear_line(model: &Model, kind: u32, text: [u8]) {
@@ -955,6 +1005,7 @@ positional fn has_file(model: Model, name: [u8]) -> bool {
 positional fn open(model: &Model, what: Dialog) {
   // Only a world of one's own has files that come and go. Another one is copied first.
   model.dialog = if (what == .add_file or what == .name_file) and not is_own(model) then .copy else what
+  model.rename_after_copy.set("")
   model.failed.set("")
   model.wrong = none
   let world = model.panel.world.shown()
@@ -963,7 +1014,7 @@ positional fn open(model: &Model, what: Dialog) {
   match model.dialog {
     create, take { put_free_name(&model, "my_world") }
     copy { put_free_name(&model, world) }
-    name_world { model.name.set(world) }
+    name_world { if is_own(model) { model.name.set(world) } else { put_free_name(&model, world) } }
     add_file { model.name.set("") }
     name_file { model.name.set(SiteNames.file_name(model.from.shown())) }
     else { }
@@ -973,6 +1024,16 @@ positional fn open(model: &Model, what: Dialog) {
 /// The file menu owns its target even when the editor has another file open.
 export fn hear_manage(model: &Model, action: [u8], path: [u8]) {
   if model.is_busy or model.dialog != .nothing { return }
+  if action == "rename-world" { open(&model, .name_world) return }
+  if action == "rename" and not is_own(model) {
+    if not Texts.starts_with(text = path, front = "/worlds/")
+        or not SiteNames.has_line(model.panel.files.shown(), path) {
+      return
+    }
+    open(&model, .copy)
+    model.rename_after_copy.set(Texts.last_part(path, '/'))
+    return
+  }
   if action == "copy" { open(&model, .copy) return }
   if action == "import" { open(&model, .take) return }
   if action != "rename" and action != "delete" { return }
@@ -991,8 +1052,22 @@ example {
   update(model = &model, event = .switch_file, value = "")
   model.dialog == .nothing
   hear_manage(model = &model, action = "rename", path = file)
-  model.dialog == .nothing
+  model.dialog == .copy and model.rename_after_copy.shown() == "other.puck"
+  update(model = &model, event = .close, value = "")
+  hear_manage(model = &model, action = "rename-world", path = "")
+  model.dialog == .name_world
+  update(model = &model, event = .name, value = "my_copy")
+  update(model = &model, event = .send, value = "")
+  var copied = false
+  says(event = .send, model = model, say = (one) {
+    if one.what == .makes and one.file == "my_copy" and one.text == "mine" { copied = true }
+  })
+  copied
+  hear_done(model = &model, name = "makes")
   hear_own(model = &model, all = "mine")
+  hear_manage(model = &model, action = "rename-world", path = "")
+  model.dialog == .name_world and model.name.shown() == "mine"
+  update(model = &model, event = .close, value = "")
   hear_manage(model = &model, action = "delete", path = "/worlds/mine/missing.puck")
   model.dialog == .nothing
   hear_manage(model = &model, action = "rename", path = file)
@@ -1113,18 +1188,26 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       model.is_sent = not model.is_busy and can_send(&model)
       if model.is_sent { model.is_busy = true model.failed.set("") }
     }
-    save_export, cancel_export { }
-    github_out { if not model.is_busy { model.dialog = .nothing } }
+    save_export, cancel_export, close_sheet { }
+    github_out { }
     back_export { model.download.set("") }
     choose_target(target) {
-      if not model.is_busy { model.target = target model.failed.set("") }
+      if model.exporting.count == 0 { model.target = target model.export_error.set("") }
     }
-    game_out, sources_out, link_out {
+    game_out {
+      if model.exporting.count == 0 and model.download.count == 0 {
+        model.is_sent = true
+        model.exporting.set("Starting build\u{2026}")
+        model.export_world.set(model.panel.world.shown())
+        model.export_error.set("")
+      }
+    }
+    sources_out, link_out {
       model.is_sent = not model.is_busy
       model.is_busy = true
       model.failed.set("")
     }
-    close { if not model.is_busy { model.download.set("") model.dialog = .nothing } }
+    close { if not model.is_busy { model.dialog = .nothing model.failed.set("") } }
   }
 }
 
@@ -1163,21 +1246,27 @@ example {
   update(model = &model, event = .choose_target(.linux), value = "")
   model.target == .linux and not model.is_busy and not model.is_sent
   update(model = &model, event = .game_out, value = "")
-  model.is_sent and model.is_busy
+  model.is_sent and not model.is_busy and model.exporting.count > 0
   update(model = &model, event = .choose_target(.web), value = "")
   model.target == .linux
   update(model = &model, event = .game_out, value = "")
   not model.is_sent
   hear_exporting(model = &model, step = "Building")
-  hear_done(model = &model, name = "exports")
-  not model.is_busy and model.exporting.shown() == ""
-  update(model = &model, event = .ask(.export), value = "")
+  hear_export_error(model = &model, why = "Build failed")
+  not model.is_busy and model.exporting.shown() == "" and model.export_error.shown() == "Build failed"
+  hear_sheet(model = &model, name = "export", visible = true)
   update(model = &model, event = .game_out, value = "")
+  hear_sheet(model = &model, name = "export", visible = false)
+  not model.shows_export and not model.is_busy and model.exporting.count > 0
+  hear_world(model = &model, name = "other")
+  hear_manage(model = &model, action = "copy", path = "")
   hear_download(model = &model, file = "ice_linux_x86-64.zip")
-  hear_done(model = &model, name = "exports")
-  model.dialog == .export and not model.is_busy and model.download.count > 0
+  model.dialog == .copy and model.exporting.count == 0
+  update(model = &model, event = .close, value = "")
+  hear_sheet(model = &model, name = "export", visible = true)
+  model.shows_export and not model.is_busy and model.download.count > 0
   update(model = &model, event = .back_export, value = "")
-  model.dialog == .export and model.download.count == 0
+  model.shows_export and model.download.count == 0
 }
 
 example {
@@ -1333,11 +1422,15 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       }
     }
     save_export { if model.download.count > 0 { say(said = Said(what = .downloads)) } }
-    close, back_export { if not model.is_busy { say(said = Said(what = .forgets_export)) } }
+    close_sheet { say(said = Said(what = .menu, text = "close")) }
+    back_export { if not model.is_busy { say(said = Said(what = .forgets_export)) } }
     cancel_export { if model.exporting.shown() != "" { say(said = Said(what = .cancels_export)) } }
     sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
     link_out { if model.is_sent { say(said = Said(what = .links)) } }
-    github_out { if not model.is_busy { say(said = Said(what = .github)) } }
+    github_out {
+      say(said = Said(what = .menu, text = "close"))
+      say(said = Said(what = .github))
+    }
     undo { say(said = Said(what = .undoes)) }
     play { say(said = Said(what = .focuses)) }
     ask(what) {
@@ -1349,7 +1442,10 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         let name = model.name.shown()
         say(said = match model.dialog {
           create, copy { Said(what = .makes, file = name, text = model.from.shown()) }
-          name_world { Said(what = .names, text = name) }
+          name_world {
+            if is_own(model) then Said(what = .names, text = name)
+                else Said(what = .makes, file = name, text = model.panel.world.shown())
+          }
           delete_world { Said(what = .deletes) }
           restore { Said(what = .restores) }
           add_file { Said(what = .adds, file = model.to.shown()) }
@@ -1365,11 +1461,11 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
           delete_file { Said(what = .drops, file = model.from.shown()) }
           take { Said(what = .takes, file = name) }
           bring { Said(what = .brings, file = name) }
-          nothing, worlds, export, help { Said(what = .packs) }
+          nothing, worlds { Said(what = .packs) }
         })
       }
     }
-    show, problems, log, toggle_files, filter, name, dismiss { }
+    show, problems, log, toggle_files, filter, name, dismiss, close { }
   }
 }
 
@@ -1472,14 +1568,11 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   })
   ui.place(.build, "commands")
   ui.place(.build, "build")
-  ui.press_button(
-    .first,
-    "Export",
-    .ask(.export),
-    Parts.Press(tip = "Export for Windows, Linux, UEFI or the web, copy a link or save source files"),
-  )
+  ui.place(.build, "export")
+  ui.controls(.export_sheet, "Export", () { if model.shows_export { ways_out(&ui, model) } })
   ui.place(.side, "layout")
-  ui.press_button(.plain, "Help", .ask(.help), Parts.Press(tip = "Keyboard shortcuts and language help"))
+  ui.place(.build, "help")
+  ui.controls(.dialog, "Help", () { if model.shows_help { help_of(&ui) } })
   ui.place(.build, "settings")
 }
 
@@ -1487,10 +1580,9 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   let scope = model.scope.shown()
   ui.group(.strip, () {
     ui.pick(.scope, .browse, "", "Source files", () {
-      ui.option("World files", "world", scope == "")
       ui.option("Compiler", "compiler", scope == "compiler")
       ui.option("Standard library", "std", scope == "std")
-      ui.option("Source drafts", "drafts", scope == "drafts")
+      ui.option("World files", "world", scope == "")
     })
     if scope == "" {
       ui.press_button(.add, "+", .ask(.add_file), Parts.Press(label = "New file", tip = "New file"))
@@ -1524,12 +1616,24 @@ example {
   let model = stack(Model)
   update(model = &model, event = .browse, value = "std")
   let bar = stack(Parts.Ui(Class, Event, 3000, 458752))
+  hear_sheet(model = &model, name = "export", visible = true)
   bar_of(&bar, model)
+  count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 0
+  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .game_out) == 1
   not bar.short and not bar.misplaced
   count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 1
   let files = stack(Parts.Ui(Class, Event, 3000, 458752))
   files_of(&files, model)
   not files.short and not files.misplaced
+  let choices = stack(Texts.Writer(to = stack([u8; 64])))
+  for i in 0..files.count {
+    let part = files.parts[i]
+    if part.kind == .option {
+      choices.write(files.text_of(part.text))
+      choices.write("\n")
+    }
+  }
+  choices.shortened() == "Compiler\nStandard library\nWorld files\n"
   count(for i in 0..files.count where files.parts[i].kind == .place
       and files.text_of(files.parts[i].name) == "build") == 0
   count(for i in 0..files.count where files.parts[i].kind == .place
@@ -1767,8 +1871,6 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
   match model.dialog {
     nothing { }
     worlds { ui.dialog(.dialog_wide, "Worlds", .close, () { worlds_of(&ui, model) }) }
-    export { ui.dialog(.export_sheet, "Export", .close, () { ways_out(&ui, model) }) }
-    help { ui.dialog(.dialog, "Help", .close, () { help_of(&ui) }) }
     bring {
       name_form(
         &ui,
@@ -1783,13 +1885,27 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       name_form(
         &ui,
         model,
-        "Make a copy",
-        if is_own(model) then "The copy begins with the files as they are now."
+        if model.rename_after_copy.count > 0 then "Copy world to rename a file" else "Make a copy",
+        if model.rename_after_copy.count > 0
+            then "Choose a name for your copy. Next, rename the file in that copy. The built-in world stays unchanged."
+            else if is_own(model) then "The copy begins with the files as they are now."
             else "Copy this built-in world with your edits. You can add, rename and delete files in the copy.",
         "Copy",
       )
     }
-    name_world { name_form(&ui, model, "Rename the world", "What you played of it stays.", "Rename") }
+    name_world {
+      if is_own(model) {
+        name_form(&ui, model, "Rename world", "Your saved game goes with it.", "Rename")
+      } else {
+        name_form(
+          &ui,
+          model,
+          "Rename world",
+          "This creates a copy with your edits under the new name. The built-in world stays unchanged.",
+          "Save a copy",
+        )
+      }
+    }
     add_file {
       name_form(
         &ui,
@@ -1846,7 +1962,6 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
     ui.group(.buttons, () {
       ui.press_button(.first, "New world", .ask(.create), Parts.Press(is_first = true))
       ui.button(.second, "Import", .ask(.take))
-      ui.group(.narrow, () { ui.button(.second, "Help", .ask(.help)) })
     })
     ui.group(.part, () {
       let title = stack(Texts.Writer(to = stack([u8; 96])))
@@ -1912,13 +2027,17 @@ example {
 const uefi_limits: [u8] = "The game is not signed, so Secure Boot has to be off. It has no sound, and the processor draws the picture. Turning the PC off is how you stop it, and at a bad moment that loses the save."
 
 positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  let how = Parts.Press(is_disabled = model.is_busy)
+  let running = model.exporting.count > 0
+  let how = Parts.Press(is_disabled = model.is_busy or running)
   let target = model.target
   let has_error = error_count(model) > 0
   ui.group(.row, () {
     ui.heading(.headline, 2, "Export")
-    ui.text(.export_world, model.panel.world.shown())
-    ui.press_button(.export_close, "Close", .close, how)
+    ui.text(
+      .export_world,
+      if running or model.download.count > 0 then model.export_world.shown() else model.panel.world.shown(),
+    )
+    ui.button(.export_close, "Close", .close_sheet)
   })
   if model.download.count > 0 {
     ui.group(.export_ready, () {
@@ -1934,7 +2053,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       })
       ui.group(.row, () {
         ui.press_button(.second, "Back", .back_export, how)
-        ui.press_button(.first, "Download ZIP", .save_export, Parts.Press(is_first = true))
+        ui.button(.first, "Download ZIP", .save_export)
       })
     })
     return
@@ -1946,31 +2065,31 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         .for_windows,
         "Windows",
         .choose_target(.windows),
-        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .windows),
+        Parts.Press(is_disabled = running, is_chosen = target == .windows),
       )
       ui.press_button(
         .for_linux,
         "Linux",
         .choose_target(.linux),
-        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .linux),
+        Parts.Press(is_disabled = running, is_chosen = target == .linux),
       )
       ui.press_button(
         .for_uefi,
         "UEFI",
         .choose_target(.uefi),
-        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .uefi),
+        Parts.Press(is_disabled = running, is_chosen = target == .uefi),
       )
       ui.press_button(
         .for_web,
         "Web",
         .choose_target(.web),
-        Parts.Press(is_disabled = model.is_busy, is_chosen = target == .web),
+        Parts.Press(is_disabled = running, is_chosen = target == .web),
       )
     })
     if model.exporting.count > 0 {
       ui.group(.export_running, () {
         ui.status(.quiet, model.exporting.shown())
-        if target != .web { ui.button(.second, "Cancel build", .cancel_export) }
+        ui.button(.second, "Cancel build", .cancel_export)
       })
     } else {
       if has_error {
@@ -2018,7 +2137,8 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     })
     ui.press_button(.second, "Save ZIP", .sources_out, how)
   })
-  if model.exporting.count == 0 { news_of(&ui, model, "Preparing export\u{2026}") }
+  if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
+  if not running { news_of(&ui, model, "Preparing export\u{2026}") }
 }
 
 example {
@@ -2036,7 +2156,7 @@ example {
   let running = stack(Parts.Ui(Class, Event, 3000, 458752))
   ways_out(&running, model)
   not running.short and not running.misplaced
-  count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 0
+  count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 1
 }
 
 // Who picks UEFI reads what such a game lacks before the build, and who picks another platform does not.
@@ -2071,7 +2191,10 @@ const keys: [[[u8]; 2]] = [
 
 positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
   ui.group(.form, () {
-    head_of(&ui, "Help", false)
+    ui.group(.row, () {
+      ui.heading(.headline, 2, "Help")
+      ui.button(.export_close, "Close", .close_sheet)
+    })
     ui.paragraph(.quiet, "Changes go into the game as you type, and it keeps its state. Press Restart to start over.")
     ui.group(.ways, () {
       for n in 0..length(keys) {

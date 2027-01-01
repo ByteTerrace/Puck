@@ -7,6 +7,7 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | File | Content |
 |---|---|
 | [`SiteHome`](site_home.puck) | the first page, which has no program of its own, and its [pictures](pictures) |
+| [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |
 | [`SiteFiles`](site_files.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds |
@@ -43,9 +44,24 @@ alone. Without a name the workshop goes on with the world that it had last. `?ne
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
 
 The world name switches worlds. **Manage worlds** opens the full list with descriptions and options
-to rename, reset or delete a world. The file name switches files. Right-click a file or tap **⋯** to
-manage it. To rename or delete files in a built-in world, make a copy first. Shift + right-click
-opens the browser menu. **Settings** can make that the default.
+to rename, reset or delete a world. The file name switches files. Right-click a file or the world
+folder, or tap **⋯**, and choose **Rename**. Renaming a built-in world saves a personal copy.
+For a file in a built-in world, name the copy first, then rename the file in it.
+
+Use **Files** and **Changes** at the bottom of the sidebar to switch between the whole tree and
+changed files in the selected source list. The count includes added (A), modified (M) and deleted (D)
+paths, even when filtered. A rename removes one path and adds another. Built-in worlds, the compiler
+and the standard library are compared with their bundled sources. Personal worlds are compared with
+their contents when this tab opened or when you created or imported them. Autosave keeps the comparison
+intact. Reloading starts a new comparison for personal worlds.
+
+Select a file in **Changes** to compare it in the code pane. Narrow panes show a single column.
+Use **F7** and **Shift+F7** to move between changes, then **Open file** to edit at that line.
+**Revert** asks before replacing a file, restoring a deletion or removing a newly added file.
+Escape closes the comparison and returns to the editor.
+
+Right-click a name in the code to go to its definition, find references or **Rename symbol** (F2).
+Shift + right-click opens the browser menu. **Settings** can make that the default for code and files.
 
 Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
 move the selection, Enter runs it and Escape closes the palette. **Toggle minimap** and **Show minimap**
@@ -62,13 +78,17 @@ Use **Format** under the code or press **Shift+Alt+F** to format the current fil
 The command list calls it **Format Document**. One undo restores the previous formatting.
 
 World edits build as you type. **Build** → **Rebuild world** also works without an edit.
-Compiler and standard library edits stay in **Source drafts**. **Build** → **Build from source** builds both
-with the bundled compiler. **Use build** switches this tab to the result and rebuilds the world.
-**Use bundled** switches back without discarding drafts.
+Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
+**Build** → **Build from source** builds both
+with the bundled compiler. You can keep editing while it runs. Reopen **Build** to check progress,
+cancel or show the console. **Use build** switches this tab to the result and rebuilds the world.
+**Use bundled** switches back without discarding edits.
 
 ## What a world that is taken out needs
 
 In **Export**, select **Windows**, **Linux**, **UEFI** or **Web**, then use the build button for that platform.
+You can edit or switch worlds while the browser builds the files you started with. Keep the tab open.
+Reopen **Export** to check progress, cancel or download the ZIP. **Back** clears the result for a new build.
 **Copy link** shares an editable copy, and **Save ZIP** in the source row saves the files for importing later.
 
 **Windows** and **Linux** build an x86-64 game from the current world files with the active compiler and library.
@@ -163,9 +183,10 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 - **Headers for threads.** With `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
   require-corp` on each file, a world plays on several threads. Without them it plays on one.
-- **The files as they are.** `sources`, `desktop`, `worlds`, `plays`, `version` and the files of `play` have names without an
-  ending. A server that answers such a name with the first page breaks the workshop. `tree` is the one that may be
-  missing, and the answer then has to be 404.
+- **The files as they are.** `sources`, `desktop`, `plays`, `code/files` and `version` have names without an ending.
+  Serve `code/<folder>.zlib` and `play/<folder>.zlib` as binary files. The page decompresses them, so leave
+  their HTTP `Content-Encoding` unset. A server that answers a file request with the first page breaks
+  the workshop. `tree` is the one that may be missing, and the answer then has to be 404.
 - **Types.** `.wasm` as `application/wasm`, and the scripts as JavaScript.
 - **A content security policy**, if there is one, has to allow `script-src 'self' 'wasm-unsafe-eval' blob:`,
   `worker-src 'self'`, `style-src 'self'`, `img-src 'self' data:` and
@@ -176,5 +197,6 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 `puckc page --serve-existing` sends these headers and types. It has no `/api`, so the setup fails there.
 
-`puckc.wasm` has 13 MB, `sources` 12 MB. They come when somebody opens the workshop, and not for a page that only plays,
-so a server should compress them and let browsers keep them.
+The Workshop restores its layout before first paint and loads the selected folder alongside the editor.
+The file picker uses the path list. The language server and compiler load all folders on demand and reuse
+those already fetched. A server should compress `puckc.wasm` (13 MB) and `sources` (12 MB) and let browsers keep them.

@@ -11,7 +11,6 @@ const presets = [
 const key = 'puck.workshop.layout';
 const vertical = side => side === 'left' || side === 'right';
 const earlier = side => side === 'left' || side === 'top';
-const wide = matchMedia('(min-width: 56rem)');
 const valid = ([side, order, ...sizes]) => ['left','right','top','bottom'].includes(side)
   && typeof order === 'string' && ['cg','cgo'].includes([...order].sort().join(''))
   && sizes.length === 2 && sizes.every(n => Number.isFinite(n) && n >= 0 && n <= 100);
@@ -29,7 +28,7 @@ export function menuKeys(menu, event) {
   const key = event.key;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
   if (event.target.type === 'search' && (key === 'Home' || key === 'End')) return;
-  const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled')].filter(row => !row.closest('[hidden]'));
+  const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled, a[href]')].filter(row => !row.closest('[hidden]'));
   if (!rows.length) return;
   const n = rows.indexOf(document.activeElement);
   const index = { ArrowDown: n + 1, ArrowUp: n < 0 ? -1 : n - 1, Home: 0, End: rows.length - 1 }[key];
@@ -37,11 +36,11 @@ export function menuKeys(menu, event) {
   rows[(index + rows.length) % rows.length].focus();
 }
 
-export function popover(host, label, title) {
+export function popover(host, label, title, menu) {
   const trigger = make(host, 'button');
   make(trigger, 'span', label);
   trigger.setAttribute('aria-label', label);
-  const menu = make(host, 'div');
+  menu ??= make(host, 'div');
   menu.popover = 'auto';
   trigger.addEventListener('keydown', event => {
     if (menu.matches(':popover-open')) menuKeys(menu, event);
@@ -49,7 +48,7 @@ export function popover(host, label, title) {
   menu.addEventListener('keydown', event => menuKeys(menu, event));
   menu.addEventListener('toggle', event => {
     if (event.newState === 'open' && trigger.matches(':focus-visible')) {
-      menu.querySelector('button:enabled:not([hidden]), [role=switch]')?.focus();
+      menu.querySelector('button:enabled:not([hidden], .export-close), [role=switch], a[href]')?.focus();
     }
   });
   trigger.popoverTargetElement = menu;
@@ -100,8 +99,8 @@ export function settings(at) {
   const map = option('map', 'Show minimap', 'Show a code overview when the editor has room.');
   make(menu, 'h3', 'Preview');
   const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
-  make(menu, 'h3', 'Files');
-  const native = option('native', 'Use browser context menu', 'Shift + right-click always opens the browser menu. Use ⋯ for file actions.');
+  make(menu, 'h3', 'Right-click');
+  const native = option('native', 'Use browser context menu', 'Applies to code and files. Shift + right-click always opens the browser menu.');
   const foot = make(menu, 'div');
   const status = make(foot, 'small', 'Saved in this browser');
   status.setAttribute('role', 'status');
@@ -132,6 +131,7 @@ export function settings(at) {
 }
 
 export function desk() {
+  const wide = matchMedia('(min-width: 56rem)');
   const host = document.getElementById('layout'), layer = document.getElementById('dividers');
   const grid = layer.parentElement, names = { c: 'Code', g: 'Game', o: 'Output' };
   const panes = Object.fromEntries([...grid.querySelectorAll(':scope > section')].map((node, i) => ['cgo'[i], node]));

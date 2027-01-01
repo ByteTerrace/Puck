@@ -2,6 +2,9 @@
 // this tab. In particular the worker that builds the compiler always runs the bundled compiler.
 import { make, popover } from './desk.js';
 
+export const sameSource = (bytes, original) => bytes === original ||
+  (bytes.length === original.length && bytes.every((b, i) => b === original[i]));
+
 export function toolchain(at, desk) {
   const { page } = at, status = document.getElementById('source-status');
   status.setAttribute('role', 'status');
@@ -11,6 +14,7 @@ export function toolchain(at, desk) {
   const library = path => path.startsWith('/src/std/');
   const log = (kind, text) => page.tell('tool_log', kind, text);
   let scope = '', loading, ready, tree, base, inputs, current, active, built, cancel, message = '', transcript = '';
+  let revision = 0, failed = false;
   const load = async () => {
     const [parts, extra, saved] = await Promise.all([at.author_parts(), at.tree_parts(), at.kept.read(prefix + '/')]);
     if (!extra) throw new Error('This site has no compiler sources.');
@@ -20,7 +24,9 @@ export function toolchain(at, desk) {
     inputs = decode(tree.get('/programs/compiler/Web.sources')).trim().split(/\s+/).map(path => '/' + path);
     for (const path of [...base.files.all.keys(), ...tree.all.keys()]) {
       if (path.endsWith('.puck') && (library(path) || inputs.some(root => path === root || path.startsWith(root + '/')))) {
-        sources.set(path, tree.get(path) ?? base.files.get(path));
+        const original = tree.get(path) ?? base.files.get(path);
+        at.originals.set(path, original);
+        sources.set(path, original);
       }
     }
     for (const [key, bytes] of saved) {
@@ -31,8 +37,11 @@ export function toolchain(at, desk) {
     ready = true;
   };
   const ensureSources = () => loading ??= load().catch(error => { loading = null; throw error; });
+  const inScope = path => library(path) === (scope === 'std');
+  const showDrafts = () => at.views.browse(scope, [...drafts.keys()].filter(inScope).sort());
   const browse = async name => {
     scope = name;
+    at.views.browse(scope, null);
     if (!scope) {
       status.textContent = '';
       draw();
@@ -43,8 +52,7 @@ export function toolchain(at, desk) {
     try {
       await ensureSources();
       if (name !== scope) return;
-      const files = scope === 'drafts' ? [...drafts.keys()].sort()
-        : [...sources.keys()].filter(path => library(path) === (scope === 'std')).sort();
+      const files = [...sources.keys()].filter(inScope).sort();
       // Put a directory's own files after its subdirectories. The nested view consumes the list
       // once, so every subtree must be contiguous, including paths with a shared prefix.
       const groups = Map.groupBy(files, path => path.slice(0, path.lastIndexOf('/') + 1));
@@ -55,28 +63,20 @@ export function toolchain(at, desk) {
         return a < b ? -1 : 1;
       });
       const list = folders.flatMap(folder => groups.get(folder)).join('\n');
-      if ((!files.length && scope !== 'drafts') || files.length > 1024 || new TextEncoder().encode(list).length > 65536) {
+      if (!files.length || files.length > 1024 || new TextEncoder().encode(list).length > 65536) {
         throw new Error('Cannot display the complete source list.');
       }
-      status.textContent = files.length ? '' : 'No source drafts';
+      status.textContent = '';
       page.tell('catalog', name, list);
+      showDrafts();
       at.restore_folders(current);
     } catch (error) { if (name === scope) status.textContent = error.message; }
     draw();
   };
   at.hear('browses', ({ text }) => browse(text));
   const build = async () => {
-    if (!ready) {
-      compile.disabled = true;
-      message = 'Loading sources…';
-      draw();
-      try { await ensureSources(); }
-      catch (error) { message = error.message; return; }
-      finally { compile.disabled = false; draw(); }
-    }
+    menu.hidePopover();
     const output = '/out/puckc.wasm';
-    const args = ['link', ...inputs, '--platform', 'web', '--out-file', output, '--cache-read-only'];
-    const libraryEdits = [...drafts].filter(([path]) => library(path));
     let bytes, job, timer;
     const cancelled = new Promise((_, reject) => {
       cancel = () => reject(new Error('Build cancelled.'));
@@ -84,12 +84,19 @@ export function toolchain(at, desk) {
     });
     transcript = '';
     built = null;
-    message = 'Building compiler…';
-    draw();
-    desk.showOutput();
-    page.tell('console');
-    log(at.own_word, 'Building puckc.wasm with the bundled compiler…\n');
+    failed = false;
     try {
+      if (!ready) {
+        message = 'Loading sources…';
+        draw();
+        await Promise.race([ensureSources(), cancelled]);
+      }
+      const version = revision;
+      const args = ['link', ...inputs, '--platform', 'web', '--out-file', output, '--cache-read-only'];
+      const libraryEdits = [...drafts].filter(([path]) => library(path));
+      message = 'Building compiler…';
+      draw();
+      log(at.own_word, 'Building puckc.wasm with the bundled compiler…\n');
       job = at.compile(base, args, [...base.files.list(), ...tree.list(), ...drafts], changed => {
         for (const [path, data] of changed) if (path === output) bytes = data;
       }, (kind, text) => {
@@ -104,12 +111,13 @@ export function toolchain(at, desk) {
         throw new Error('Build failed. See Console.');
       }
       const module = await Promise.race([WebAssembly.compile(bytes), cancelled]);
-      built = { module, library: libraryEdits, bytes };
+      built = { module, library: libraryEdits, bytes, version };
       const incomplete = transcript.match(/\d+ functions? (?:was|were) not judged whole for memory/);
       message = incomplete ? 'Built. ' + incomplete[0] + '.' : 'Build ready.';
       log(at.own_word, 'Built puckc.wasm. Choose Build → Use build to run this world with it.\n');
     } catch (error) {
       message = error.message;
+      failed = message !== 'Build cancelled.';
       log(2, message + '\n');
     } finally {
       clearTimeout(timer);
@@ -128,18 +136,17 @@ export function toolchain(at, desk) {
     rebuild();
   };
   const edit = (path, bytes) => {
-    const original = tree.get(path) ?? base.files.get(path);
-    const same = bytes.length === original.length && bytes.every((b, i) => b === original[i]);
+    const original = at.originals.get(path);
+    const same = sameSource(bytes, original);
     const was = drafts.size;
     sources.set(path, bytes);
     if (same) drafts.delete(path); else drafts.set(path, bytes);
     at.keep([[prefix + path, same ? null : bytes]]);
-    if (cancel) cancel();
-    built = null;
-    transcript = '';
-    message = '';
-    if (scope === 'drafts' && was !== drafts.size) browse(scope);
-    else draw();
+    // A build belongs to the inputs posted to its worker. Later edits go into the next build.
+    revision++;
+    if (scope && was !== drafts.size && inScope(path)) showDrafts();
+    at.diff.updated(path);
+    draw();
   };
   const section = (kind, label) => {
     const group = make(menu, 'section');
@@ -167,6 +174,11 @@ export function toolchain(at, desk) {
   const activate = compiler.action('Use build', () => use(built));
   activate.className = 'activate';
   const reset = compiler.action('Use bundled', () => use(null));
+  const consoleButton = compiler.action('Show console', () => {
+    menu.hidePopover();
+    desk.showOutput();
+    page.tell('console');
+  });
   const result = make(compiler.group, 'p');
   result.setAttribute('role', 'status');
   const files = make(menu, 'footer');
@@ -174,42 +186,36 @@ export function toolchain(at, desk) {
   save.onclick = () => at.save_as('puckc.wasm', built.bytes);
   const saveLog = make(files, 'button', 'Save build log');
   saveLog.onclick = () => at.save_as('puckc.log', transcript);
-  const revert = make(files, 'button');
-  revert.onclick = () => {
-    const bytes = tree.get(current) ?? base.files.get(current);
-    edit(current, bytes);
-    at.refresh(new Map([[current, bytes]]));
-  };
   function draw() {
     world.title.textContent = at.picked() || 'World';
     compiler.badge.textContent = active ? 'Custom' : 'Bundled';
     const count = drafts.size;
-    compiler.hint.textContent = cancel ? 'See Console for progress.'
+    compiler.hint.textContent = cancel ? 'Building in the background. Later edits go into the next build.'
+      : built && built.version !== revision ? 'This build predates your latest edits. Build again to include them.'
       : built && built !== active ? 'Use this build to recompile the world in this tab.'
       : active && active === built ? 'This tab is using your build.'
       : count ? 'The next build will include ' + count + (count === 1 ? ' edited file.' : ' edited files.')
-      : 'Build your drafts together, then choose when to switch compilers.';
+      : 'Build from source, then choose when to switch compilers.';
     result.textContent = message;
     compile.hidden = !!cancel;
     stop.hidden = !cancel;
     activate.hidden = !built || built === active;
     reset.hidden = !active;
+    consoleButton.hidden = !cancel && !transcript;
     save.hidden = !built;
     saveLog.hidden = !!cancel || !transcript;
-    revert.hidden = !!cancel || !drafts.has(current);
-    revert.textContent = revert.hidden ? '' : 'Revert ' + current.split('/').pop();
-    files.hidden = save.hidden && saveLog.hidden && revert.hidden;
-    trigger.dataset.state = cancel || compile.disabled ? 'building' : built && built !== active ? 'ready'
-      : count && !built ? 'draft' : active ? 'custom' : '';
+    files.hidden = save.hidden && saveLog.hidden;
+    trigger.dataset.state = cancel ? 'building' : failed ? 'failed' : built && built.version !== revision ? 'draft'
+      : built && built !== active ? 'ready' : count && !built ? 'draft' : active ? 'custom' : '';
     trigger.title = message || compiler.badge.textContent + ' compiler' + (count ? ' · ' + count + ' edited' : '');
+    trigger.setAttribute('aria-label', message ? 'Build · ' + message : 'Build');
   }
   draw();
   return {
-    sources, edit, world: () => browse(''), get active() { return active; },
+    sources, edit, changed: at.views.changed, world: () => browse(''), get active() { return active; },
     selected(path) {
-      if (current === path) return;
+      at.views.selected(path);
       current = path;
-      draw();
     },
   };
 }
