@@ -87,7 +87,7 @@ verification and refuse unsigned ones once a key is required. To introduce signi
 ship the pinned key in one release that verifies signatures when present before signing later releases and refusing
 unsigned ones.
 
-Fetch the list from the repository's latest release over HTTPS. Require the expected channel (`vnext`),
+Fetch the list from the repository's latest release over HTTPS. Require the expected channel (`preview`),
 and a sequence greater than the last installed one to update. Fetch the chosen download from tag `puckc-<n>`,
 limit its size and verify it before opening it. Extract into an empty private folder. Refuse links, special
 files, duplicate or aliasing paths and anything outside the named tree. Verify every installed file by exact
