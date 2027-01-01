@@ -14,7 +14,7 @@ export const gate: fixed64 = 4.5
 const narrow: fixed64 = 0.9
 
 /// A wall of dry stones that one can vault, by its corners and its height.
-export struct Wall { low: fixed64x2 high: fixed64x2 tall: fixed64 }
+struct Wall { low: fixed64x2 high: fixed64x2 tall: fixed64 }
 
 const walls: [Wall; 3] = [
   Wall(low = (10, 2.6), high = (10.2, 6.6), tall = 0.22),

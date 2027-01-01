@@ -102,7 +102,7 @@ export state {
 }
 
 /// What the four pastures show at one instant.
-export struct Shown {
+struct Shown {
   books: [Meadow.Ledger; pastures]
   here: [[u64; Meadow.words]; pastures] = 0
   held: [[[u64; Meadow.words]; 2]; pastures] = 0
