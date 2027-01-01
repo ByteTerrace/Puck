@@ -79,13 +79,14 @@ struct Ends { state: MemoryStates.State any: bool = false }
 export positional fn apply(w: &MemoryStates.World, s: &MemoryStates.State, steps: [Step], given: &Handed) {
   let ends = stack([Ends; most_answers])
   for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
-  walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
+  let is_whole = walk(&w, &s, steps, &given, ends, 0)
   var any = false
   for k in 0..most_answers {
     if not ends[k].any { continue }
     if any { let _ = MemoryStates.join(&s, &ends[k].state) } else { MemoryStates.fork(&ends[k].state, &s) }
     any = true
   }
+  if not is_whole { MemoryStates.gives_up(&s) }
 }
 
 /// Walks [steps] as [apply] does, and has [s] be what holds behind the call where the function gave the answer [answer]
@@ -102,8 +103,9 @@ export positional fn apply_told(
 ) -> bool {
   let ends = stack([Ends; most_answers])
   for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
-  walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
-  if not ends[answer].any { return false }
+  let is_whole = walk(&w, &s, steps, &given, ends, 0)
+  if not is_whole { MemoryStates.gives_up(&s) }
+  if not is_whole or not ends[answer].any { return false }
   MemoryStates.fork(&ends[answer].state, &s)
   return true
 }
@@ -118,79 +120,142 @@ positional fn arrive(ends: &[Ends; most_answers], s: &MemoryStates.State, answer
   }
 }
 
+// What holds in front of a step on all ways that came there so far, and the marks that were kept on them.
+struct Front {
+  state: MemoryStates.State
+  marks: [u32?; most_marks]
+  is_reached: bool = false
+  is_new: bool = false      // Whether that changed since the step was done.
+}
+
+// The most times that the steps of one call are done. Past it nobody knows what holds, which is no answer.
+const most_visits: u32 = 4096
+
+// Has what [s] and [marks] say be true in front of the step [to], beside what is known there.
+positional fn arrives(fronts: &[Front], to: u32, s: &MemoryStates.State, marks: &[u32?; most_marks]) {
+  let front = &fronts[to] else { return }
+  if not front.is_reached {
+    MemoryStates.begin(&front.state, &s.room.from)
+    MemoryStates.fork(&s, &front.state)
+    for k in 0..most_marks { front.marks[k] = marks[k] }
+    front.is_reached = true
+    front.is_new = true
+    return
+  }
+  if MemoryStates.join(&front.state, &s) { front.is_new = true }
+  for k in 0..most_marks {
+    // A mark that is not the same on every way says nothing, and a reset to none ends all.
+    if front.marks[k] != marks[k] and front.marks[k] != none {
+      front.marks[k] = none
+      front.is_new = true
+    }
+  }
+}
+
+// Does the steps until nothing new is known in front of any of them. What holds there is one state for each step, in
+// which all ways that lead there are joined, so a way back is a way like any other, and ways that meet are one from
+// there on. Returns whether it came to an end.
 positional fn walk(
   w: &MemoryStates.World,
   s: &MemoryStates.State,
   steps: [Step],
-  from: u32,
   given: &Handed,
-  marks: &[u32?; most_marks],
   ends: &[Ends; most_answers],
   inside: u32,
-) depth 64 bound greatest(u32) {
-  var at = from
-  for _ in 0..most_steps {
-    let one = steps[at] else { break }
-    // The way that leaves this step out goes on by itself, from what held in front of the step.
-    if let instead = one.or_else {
-      let way = stack(MemoryStates.State)
-      MemoryStates.begin(&way, &s.room.from)
-      MemoryStates.fork(&s, &way)
-      let own = stack([u32?; most_marks])
-      for k in 0..most_marks { own[k] = marks[k] }
-      walk(&w, &way, steps, instead, &given, own, &ends, inside)
+) -> bool depth 8 bound greatest(u32) {
+  let fronts = alloc([Front; length(steps) + 1], &s.room.from) else { return false }
+  let none_kept = stack([u32?; most_marks])
+  arrives(&fronts, 0, &s, none_kept)
+  let now = stack(MemoryStates.State)
+  MemoryStates.begin(&now, &s.room.from)
+  // What a way does wrong is told whether or not it comes to a return.
+  let told = stack(MemoryStates.State)
+  MemoryStates.begin(&told, &s.room.from)
+  var is_whole = true
+  for _ in 0..most_visits {
+    let at = first(for k in 0..u32(min(length(fronts), 4096)) where (fronts[k].is_new) { k }) else {
+      MemoryStates.hears(&now, &told)
+      for k in 0..most_answers { if ends[k].any { MemoryStates.hears(&ends[k].state, &told) } }
+      MemoryStates.fork(&now, &s)
+      return is_whole
     }
-    let holder = given.holders[one.holder] else 0
-    let place = given.places[one.place] else 0
-    let other = given.places[one.from] else 0
-    match one.does {
-      takes {
-        let step = sat(given.site * most_steps + sat(inside * 256) + at)
-        if let block = MemoryStates.take_at(&w, &s, holder, step) { MemoryStates.hold(&s, place, block) }
-      }
-      uses { let _ = MemoryStates.use(&s, place) }
-      copies { MemoryStates.copy(&s, place, other) }
-      marks {
-        // A number past the marks that a function keeps is kept nowhere, and a reset to it is then a whole one, which
-        // ends no less.
-        if let slot = one.mark { if slot < most_marks { marks[slot] = MemoryStates.mark(&w, &s, holder) } }
-      }
-      resets {
-        var to: u32? = none
-        if let slot = one.mark { to = marks[slot] else none }
-        MemoryStates.reset(&w, &s, holder, to)
-      }
-      closes { MemoryStates.close(&w, &s, holder) }
-      frees { let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before) }
-      grows {
-        if let block = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
-          MemoryStates.hold(&s, place, block)
-        }
-      }
-      writes_under { let _ = MemoryStates.write_under(&w, &s, place) }
-      runs {
-        let block = given.blocks[one.block] else []
-        let behind = stack([Ends; most_answers])
-        for k in 0..most_answers { MemoryStates.begin(&behind[k].state, &s.room.from) }
-        // A block has marks of its own, and what it takes is told from what the function takes.
-        walk(&w, &s, block, 0, &given, stack([u32?; most_marks]), behind, sat(inside + 1 + one.block))
-        var any = false
-        for k in 0..most_answers {
-          if not behind[k].any { continue }
-          if any { let _ = MemoryStates.join(&s, &behind[k].state) } else { MemoryStates.fork(&behind[k].state, &s) }
-          any = true
-        }
-      }
-      returns {
-        arrive(&ends, &s, one.answer)
-        return
-      }
-      passes { }
+    let front = &fronts[at] else { return false }
+    front.is_new = false
+    MemoryStates.fork(&front.state, &now)
+    let marks = stack([u32?; most_marks])
+    for k in 0..most_marks { marks[k] = front.marks[k] }
+    let one = steps[at] else {
+      arrive(&ends, &now, 0)
+      continue
     }
-    at = one.jumps else at + 1
+    if let instead = one.or_else { arrives(&fronts, instead, &now, marks) }
+    if one.does == .returns {
+      arrive(&ends, &now, one.answer)
+      continue
+    }
+    if not does(&w, &now, one, at, &given, marks, inside) { is_whole = false }
+    MemoryStates.hears(&told, &now)
+    arrives(&fronts, one.jumps else at + 1, &now, marks)
   }
-  arrive(&ends, &s, 0)
+  MemoryStates.fork(&now, &s)
+  return false
 }
+
+// Does the step [one], the number [at] of its function, on the state [s].
+positional fn does(
+  w: &MemoryStates.World,
+  s: &MemoryStates.State,
+  one: Step,
+  at: u32,
+  given: &Handed,
+  marks: &[u32?; most_marks],
+  inside: u32,
+) -> bool depth 8 bound greatest(u32) {
+  let holder = given.holders[one.holder] else 0
+  let place = given.places[one.place] else 0
+  let other = given.places[one.from] else 0
+  let step = sat(given.site * most_steps + sat(inside * 256) + at)
+  match one.does {
+    takes { if let block = MemoryStates.take_at(&w, &s, holder, step) { MemoryStates.hold(&s, place, block) } }
+    uses { let _ = MemoryStates.use(&s, place) }
+    copies { MemoryStates.copy(&s, place, other) }
+    marks {
+      // A number past the marks that a function keeps is kept nowhere, and a reset to it is then a whole one, which
+      // ends no less.
+      if let slot = one.mark { if slot < most_marks { marks[slot] = MemoryStates.mark_at(&w, &s, holder, step) } }
+    }
+    resets {
+      var to: u32? = none
+      if let slot = one.mark { to = marks[slot] else none }
+      MemoryStates.reset(&w, &s, holder, to)
+    }
+    closes { MemoryStates.close(&w, &s, holder) }
+    frees { let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before) }
+    grows {
+      if let block = MemoryStates.resize_at(&w, &s, holder, other, .longer, one.before, step) {
+        MemoryStates.hold(&s, place, block)
+      }
+    }
+    writes_under { let _ = MemoryStates.write_under(&w, &s, place) }
+    runs {
+      let block = given.blocks[one.block] else []
+      let behind = stack([Ends; most_answers])
+      for k in 0..most_answers { MemoryStates.begin(&behind[k].state, &s.room.from) }
+      // A block has marks of its own, and what it takes is told from what the function takes.
+      let is_whole = walk(&w, &s, block, &given, behind, sat(inside + 1 + one.block))
+      var any = false
+      for k in 0..most_answers {
+        if not behind[k].any { continue }
+        if any { let _ = MemoryStates.join(&s, &behind[k].state) } else { MemoryStates.fork(&behind[k].state, &s) }
+        any = true
+      }
+      return is_whole
+    }
+    returns, passes { }
+  }
+  return true
+}
+
 // ---- The trial
 
 // Places and holders of the caller in the examples.

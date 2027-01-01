@@ -1,0 +1,14 @@
+// The nearest wrong one: a view of what is handed is kept, and the address as a `ptr`, which somebody can go to.
+raw module AddressWrong
+import Arenas
+struct Job { owner: ptr text: [u8] }
+struct Plan { arena: Arenas.Arena jobs: &[Job] name: [u8; 8] }
+fn begin(p: &Plan) {
+  p.jobs = alloc([Job; 1], &p.arena.source) else { return }
+  p.jobs[0].text = p.name[0..4] else { return }
+}
+fn plans(memory: &[u8]) {
+  let p = stack(Plan)
+  p.arena.over(memory)
+  begin(p = &p)
+}

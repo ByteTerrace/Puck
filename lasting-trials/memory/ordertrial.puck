@@ -1,0 +1,283 @@
+/// OrderTrial asks the model of the new memory check ([MemoryCalls]) for the wishes of `cases/missing` that are about
+/// memory, each with its nearest wrong program. Each function is said in the steps that its source has, in their order.
+/// A loop is walked one turn after another until a turn adds nothing, as the model itself has no way back yet.
+module OrderTrial
+import Arenas
+import Meanings
+import MemoryCalls
+import MemoryStates
+
+// Places and holders of the caller.
+const taken: u32 = 1
+const was: u32 = 2
+const x: u32 = 3
+const kept: u32 = 4
+const desk: u32 = 1
+const other: u32 = 2
+
+struct Tried { room: Arenas.Arena w: MemoryStates.World s: MemoryStates.State }
+
+positional fn begin(t: &Tried, memory: &[u8]) {
+  t.room.over(memory)
+  MemoryStates.open(&t.w, &t.room.source)
+  MemoryStates.begin(&t.s, &t.room.source)
+  let _ = MemoryStates.opened(&t.w, &t.s, desk, none, none)
+  let _ = MemoryStates.opened(&t.w, &t.s, other, none, none)
+}
+
+// Whether the memory of the trial was enough: a list that lacks room loses what it was told, and says nothing of it.
+positional fn has_room(t: &Tried) -> bool {
+  return not t.w.room.short and not t.s.room.short and Arenas.highest(of = &t.room) * 4 < t.room.most * 3
+}
+
+positional fn gives(t: &Tried, holder: u32, place: u32) -> bool {
+  let made = MemoryStates.take(&t.w, &t.s, holder) else { return false }
+  MemoryStates.hold(&t.s, place, made)
+  return true
+}
+
+positional fn handed(places: [u32], holders: [u32], first: [MemoryCalls.Step], second: [MemoryCalls.Step], site: u32 in 0..1024, to: &MemoryCalls.Handed) {
+  to.places = places
+  to.holders = holders
+  to.blocks[0] = first
+  to.blocks[1] = second
+  to.site = site
+}
+
+// Walks the steps of one turn until nothing is new: behind it [t] holds what holds after any number of turns, none too.
+// Returns whether that came to an end.
+positional fn turns(t: &Tried, steps: [MemoryCalls.Step], call: &MemoryCalls.Handed) -> bool {
+  let turn = stack(MemoryStates.State)
+  MemoryStates.begin(&turn, &t.room.source)
+  for _ in 0..8 {
+    MemoryStates.fork(&t.s, &turn)
+    MemoryCalls.apply(&t.w, &turn, steps, &call)
+    if not MemoryStates.join(&t.s, &turn) { return true }
+  }
+  return false
+}
+
+// freed-and-filled-again-in-a-loop: frees the list, and fills it. A push grows or does not.
+example {
+  let fills: [MemoryCalls.Step] = [
+    MemoryCalls.Step(does = .frees, holder = 0, place = 0, before = .given),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 0),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .grows, holder = 0, place = 0, from = 0, before = .given, or_else = 4),
+    MemoryCalls.Step(does = .uses, place = 0)
+  ]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  gives(&t, desk, taken)
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken]), stack([desk]), [], [], 1, &call)
+  turns(&t, fills, &call)
+  not t.s.has(.over) and not t.s.has(.not_whole) and MemoryStates.use(&t.s, taken)
+  has_room(&t)
+}
+// Wrong: a view of the list is kept from one turn to the next, and read behind the free.
+example {
+  let add_if: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .passes, or_else = 4),
+  MemoryCalls.Step(does = .grows, holder = 0, place = 0, from = 0, before = .given),
+  MemoryCalls.Step(does = .returns, answer = 1),
+  MemoryCalls.Step(does = .returns, answer = 0)
+]
+  let fills: [MemoryCalls.Step] = [
+    MemoryCalls.Step(does = .copies, place = 1, from = 0),
+    MemoryCalls.Step(does = .frees, holder = 0, place = 0, before = .given),
+    MemoryCalls.Step(does = .uses, place = 1),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 0)
+  ]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  gives(&t, desk, taken)
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken, kept]), stack([desk]), [], [], 1, &call)
+  turns(&t, fills, &call)
+  t.s.has(.over)
+  has_room(&t)
+}
+
+// grown-through-a-block: `add_if` runs a block and returns, or grows the list. The caller reads the list behind it.
+example {
+  let add_if: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .passes, or_else = 4),
+  MemoryCalls.Step(does = .grows, holder = 0, place = 0, from = 0, before = .given),
+  MemoryCalls.Step(does = .returns, answer = 1),
+  MemoryCalls.Step(does = .returns, answer = 0)
+]
+  // The block reads the list, which grows behind it.
+  let reads: [MemoryCalls.Step] = [MemoryCalls.Step(does = .uses, place = 0)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  gives(&t, desk, taken)
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken]), stack([desk]), reads, [], 1, &call)
+  turns(&t, add_if, &call)
+  not t.s.has(.over) and not t.s.has(.not_whole) and MemoryStates.use(&t.s, taken)
+  has_room(&t)
+}
+// Wrong: the block reads a view of the list from before the call, also in the turn behind a growing.
+example {
+  let add_if: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .passes, or_else = 4),
+  MemoryCalls.Step(does = .grows, holder = 0, place = 0, from = 0, before = .given),
+  MemoryCalls.Step(does = .returns, answer = 1),
+  MemoryCalls.Step(does = .returns, answer = 0)
+]
+  let reads: [MemoryCalls.Step] = [MemoryCalls.Step(does = .uses, place = 1)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  gives(&t, desk, taken)
+  MemoryStates.copy(&t.s, kept, taken)
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken, kept]), stack([desk]), reads, [], 1, &call)
+  turns(&t, add_if, &call)
+  t.s.has(.over)
+  has_room(&t)
+}
+
+// view-read-between-two-runs: runs the block, reads the member, puts a new view there, and runs the block again.
+positional fn between(from: u32) -> bool {
+  let resets: [MemoryCalls.Step] = [MemoryCalls.Step(does = .resets, holder = 0)]
+  let reads_between: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .uses, place = 0),
+  MemoryCalls.Step(does = .takes, holder = 0, place = 0),
+  MemoryCalls.Step(does = .runs, block = 0)
+]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 131072]))
+  if not gives(&t, from, taken) { return false }
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken]), stack([desk]), resets, [], 1, &call)
+  MemoryCalls.apply(&t.w, &t.s, reads_between, &call)
+  if not has_room(&t) { fault("the trial needs more memory") }
+  return not t.s.has(.over)
+}
+example {
+  let resets: [MemoryCalls.Step] = [MemoryCalls.Step(does = .resets, holder = 0)]
+  between(other)     // The view is from another arena than the one that the block resets.
+  not between(desk)  // Wrong: it is from that one.
+}
+
+// view-set-behind-a-run-in-one-way: runs the block, resets, and takes anew on one way alone.
+positional fn renewed(block: [MemoryCalls.Step]) -> bool {
+  let renews: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .resets, holder = 0),
+  MemoryCalls.Step(does = .takes, holder = 0, place = 0, or_else = 3)
+]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 131072]))
+  if not gives(&t, desk, taken) { return false }
+  let call = stack(MemoryCalls.Handed)
+  // The place `x` shows nothing, so a copy of it empties the member.
+  handed(stack([taken, x]), stack([desk]), block, [], 1, &call)
+  MemoryCalls.apply(&t.w, &t.s, renews, &call)
+  if not has_room(&t) { fault("the trial needs more memory") }
+  return MemoryStates.use(&t.s, taken) and not t.s.has(.over)
+}
+example {
+  renewed([MemoryCalls.Step(does = .copies, place = 0, from = 1)])
+  // Wrong: the block empties it on one way alone.
+  not renewed([MemoryCalls.Step(does = .copies, place = 0, from = 1, or_else = 1)])
+}
+
+// view-set-in-each-run-and-given-back: in each turn the block puts a view there, which is read, and then all ends.
+positional fn set_in_each(block: [MemoryCalls.Step]) -> bool {
+  let each_turn: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .uses, place = 0),
+  MemoryCalls.Step(does = .resets, holder = 0)
+]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken]), stack([desk]), block, [], 1, &call)
+  if not has_room(&t) { fault("the trial needs more memory") }
+  return turns(&t, each_turn, &call) and not t.s.has(.over)
+}
+example {
+  set_in_each([MemoryCalls.Step(does = .takes, holder = 0, place = 0)])
+  // Wrong: the block does not take anew on each way, so the second turn reads what the first one ended.
+  not set_in_each([MemoryCalls.Step(does = .takes, holder = 0, place = 0, or_else = 1)])
+}
+
+// view-that-one-way-leaves-in-a-loop, the first: a turn that ends ahead of the read, the reset and the new view.
+positional fn ahead(steps: [MemoryCalls.Step]) -> bool {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  if not gives(&t, desk, was) { return false }
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([was]), stack([desk]), [], [], 1, &call)
+  if not has_room(&t) { fault("the trial needs more memory") }
+  return turns(&t, steps, &call) and not t.s.has(.over)
+}
+example {
+  let renews: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .resets, holder = 0),
+  MemoryCalls.Step(does = .takes, holder = 0, place = 0, or_else = 3)
+]
+  let resets: [MemoryCalls.Step] = [MemoryCalls.Step(does = .resets, holder = 0)]
+  ahead([
+    MemoryCalls.Step(does = .passes, or_else = 4),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 0)
+  ])
+  // Wrong: the turn that ends early ends behind the reset.
+  not ahead([
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .passes, or_else = 4),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 0)
+  ])
+}
+// The second: a function whose loop renews a member in each turn, or has no turn.
+example {
+  let renews: [MemoryCalls.Step] = [
+  MemoryCalls.Step(does = .runs, block = 0),
+  MemoryCalls.Step(does = .resets, holder = 0),
+  MemoryCalls.Step(does = .takes, holder = 0, place = 0, or_else = 3)
+]
+  let resets: [MemoryCalls.Step] = [MemoryCalls.Step(does = .resets, holder = 0)]
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  gives(&t, desk, taken)
+  MemoryStates.copy(&t.s, kept, taken)
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([taken]), stack([desk]), [], [], 1, &call)
+  turns(&t, [MemoryCalls.Step(does = .resets, holder = 0), MemoryCalls.Step(does = .takes, holder = 0, place = 0)], &call)
+  MemoryStates.use(&t.s, taken) and not t.s.has(.over)
+  // Wrong: a copy that the caller kept.
+  not MemoryStates.use(&t.s, kept)
+  has_room(&t)
+}
+// The third: two blocks by turns, of which the first renews and the second reads.
+positional fn both(order: [MemoryCalls.Step], first: [MemoryCalls.Step]) -> bool {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 262144]))
+  if not gives(&t, desk, was) { return false }
+  let call = stack(MemoryCalls.Handed)
+  handed(stack([was]), stack([desk]), first, [MemoryCalls.Step(does = .uses, place = 0)], 1, &call)
+  MemoryCalls.apply(&t.w, &t.s, order, &call)
+  if not has_room(&t) { fault("the trial needs more memory") }
+  return not t.s.has(.over)
+}
+example {
+  let resets: [MemoryCalls.Step] = [MemoryCalls.Step(does = .resets, holder = 0)]
+  let order: [MemoryCalls.Step] = [
+    MemoryCalls.Step(does = .runs, block = 0),
+    MemoryCalls.Step(does = .runs, block = 1),
+    MemoryCalls.Step(does = .runs, block = 0)
+  ]
+  both(order, [MemoryCalls.Step(does = .resets, holder = 0), MemoryCalls.Step(does = .takes, holder = 0, place = 0)])
+  // Wrong: the first block takes ahead of the reset.
+  not both(order, [MemoryCalls.Step(does = .takes, holder = 0, place = 0), MemoryCalls.Step(does = .resets, holder = 0)])
+}

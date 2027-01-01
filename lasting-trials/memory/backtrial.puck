@@ -1,0 +1,81 @@
+/// BackTrial: ways back written into the steps of a function, and what many branches cost.
+module BackTrial
+import Arenas
+import MemoryCalls
+import MemoryStates
+
+const desk: u32 = 1
+struct Tried { room: Arenas.Arena w: MemoryStates.World s: MemoryStates.State }
+
+positional fn begin(t: &Tried, memory: &[u8]) {
+  t.room.over(memory)
+  MemoryStates.open(&t.w, &t.room.source)
+  MemoryStates.begin(&t.s, &t.room.source)
+  let _ = MemoryStates.opened(&t.w, &t.s, desk, none, none)
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return }
+  MemoryStates.hold(&t.s, 1, first)
+}
+
+positional fn is_right(steps: [MemoryCalls.Step]) -> bool {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 1000000]))
+  MemoryCalls.apply(&t.w, &t.s, steps, &stack(MemoryCalls.Handed(places = stack([1u32, 2, 3]), holders = stack([desk]), site = 1)))
+  if t.w.room.short or t.s.room.short or Arenas.highest(of = &t.room) * 4 > t.room.most * 3 { fault("the trial needs more memory") }
+  return not t.s.has(.unknown) and not t.s.has(.over) and not t.s.has(.not_whole) and not t.s.has(.unusable)
+}
+
+example {
+  // while ..: reads, resets, takes anew. Right. Behind it the caller reads.
+  is_right([
+    MemoryCalls.Step(does = .passes, or_else = 5),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 0),
+    MemoryCalls.Step(does = .passes, jumps = 0),
+    MemoryCalls.Step(does = .uses, place = 0)
+  ])
+  // Keeps a view of the turn before and reads it behind the reset. Wrong from the second turn on.
+  not is_right([
+    MemoryCalls.Step(does = .passes, or_else = 6),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .uses, place = 1),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 0),
+    MemoryCalls.Step(does = .copies, place = 1, from = 0),
+    MemoryCalls.Step(does = .passes, jumps = 0),
+    MemoryCalls.Step(does = .passes)
+  ])
+  // A mark in each turn, a take and a reset to it: what the caller had stays.
+  is_right([
+    MemoryCalls.Step(does = .passes, or_else = 5),
+    MemoryCalls.Step(does = .marks, holder = 0, mark = 0),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 1),
+    MemoryCalls.Step(does = .resets, holder = 0, mark = 0),
+    MemoryCalls.Step(does = .passes, jumps = 0),
+    MemoryCalls.Step(does = .uses, place = 0)
+  ])
+  // The same, and the view of the turn is read behind its end.
+  not is_right([
+    MemoryCalls.Step(does = .passes, or_else = 5),
+    MemoryCalls.Step(does = .marks, holder = 0, mark = 0),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 1),
+    MemoryCalls.Step(does = .resets, holder = 0, mark = 0),
+    MemoryCalls.Step(does = .passes, jumps = 0),
+    MemoryCalls.Step(does = .uses, place = 1)
+  ])
+  // A mark ahead of a loop that takes in each turn, and a reset behind it. What was taken is over.
+  not is_right([
+    MemoryCalls.Step(does = .marks, holder = 0, mark = 0),
+    MemoryCalls.Step(does = .passes, or_else = 4),
+    MemoryCalls.Step(does = .takes, holder = 0, place = 1),
+    MemoryCalls.Step(does = .passes, jumps = 1),
+    MemoryCalls.Step(does = .resets, holder = 0, mark = 0),
+    MemoryCalls.Step(does = .uses, place = 1)
+  ])
+}
+
+// So many branches one behind the other, each of which takes a block or does not.
+positional fn branches(count: u32 in 1..=64) -> bool {
+  let steps = stack([MemoryCalls.Step; 64])
+  for k in 0..count { steps[k] = MemoryCalls.Step(does = .takes, holder = 0, place = 1, or_else = k + 1) }
+  return is_right(steps[0..count])
+}

@@ -46,7 +46,6 @@ export struct Standing { holder: u32 stands: Stands opening: u32 }
 /// A memory. A block has the opening that gave it, and one that was resized has the version that it was before.
 export struct Version {
   opening: u32? = none
-  from: u32? = none
   /// Whether it stands for the blocks that a step took in all turns before the one at hand. One of them that ends
   /// leaves the others, so no place that shows it is known to show the one that ended.
   many: bool = false
@@ -60,6 +59,10 @@ export struct Version {
   part: u32? = none
 }
 
+/// The block [late] was resized from the block [early] on some way. One that a step of a loop resizes can come from
+/// several: the one in front of the loop, and that of the turn before.
+export struct Origin { late: u32 early: u32 }
+
 /// The place [place] is the slot [slot] inside the memory [version]: a view that is stored there, as in a row of views
 /// or a member of a struct in a block.
 export struct Content { version: u32 slot: u32 place: u32 }
@@ -70,6 +73,9 @@ const first_inside: u32 = 1 << 20
 /// The versions of a step that takes a block in a loop, by the opening [opening]: [now] for the turn at hand, and
 /// [earlier] for all turns before it.
 export struct Step { step: u32 opening: u32 now: u32 earlier: u32 }
+
+/// The mark that the step [step] of a loop makes by the opening [opening].
+export struct MarkedAt { step: u32 opening: u32 mark: u32 }
 
 /// One time that a holder was opened: over the version [over], if it lies over memory of somebody else; taking from the
 /// holder that the opening [backing] opened, if it goes on in another one; and with the address of the version [on], if
@@ -83,6 +89,8 @@ export struct World {
   openings: Lists.List(Opening)
   marks: Lists.List(u32)
   steps: Lists.List(Step)
+  marked_at: Lists.List(MarkedAt)
+  origins: Lists.List(Origin)
   contents: Lists.List(Content)
 }
 
@@ -99,6 +107,7 @@ export enum Why: u8 {
   unsettled = 2  /// A holder is opened that is open on one way and closed on another.
   not_whole = 3  /// A block is resized or freed through what is not the whole block as its holder has it now.
   foreign = 4    /// A holder is reset to the mark of another opening.
+  unknown = 5    /// What holds was not worked out to the end: room or turns ran out. No answer is a right one then.
 }
 
 /// A fault, and the place or the holder that it is about.
@@ -139,6 +148,8 @@ export positional fn open(w: &World, from: &Memory.Source) {
   w.openings = stack(Lists.List(Opening))
   w.marks = stack(Lists.List(u32))
   w.steps = stack(Lists.List(Step))
+  w.marked_at = stack(Lists.List(MarkedAt))
+  w.origins = stack(Lists.List(Origin))
   w.contents = stack(Lists.List(Content))
 }
 
@@ -209,12 +220,15 @@ positional fn shares(w: &World, one: u32, other: u32) -> bool {
 
 // Whether [late] was resized from [early], through any number of blocks between.
 positional fn came_from(w: &World, late: u32, early: u32) -> bool {
-  var at = late
-  for _ in 0..w.versions.count {
-    let block = w.versions.get(at) else { break }
-    let before = block.from else { break }
-    if before == early { return true }
-    at = before
+  let reached = stack(Lists.List(u32))
+  w.room.push(&reached, late)
+  for k in 0..w.versions.count {
+    let at = reached.get(k) else { break }
+    for one in w.origins.used() {
+      if one.late != at { continue }
+      if one.early == early { return true }
+      if not is_in(&reached, one.early) { w.room.push(&reached, one.early) }
+    }
   }
   return false
 }
@@ -517,6 +531,11 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     fails(&s, .unusable, holder)
     return none
   }
+  return fresh_at(&w, &s, by, step)
+}
+
+// The block of the turn at hand that the step [step] gets by the opening [by].
+positional fn fresh_at(w: &World, s: &State, by: u32, step: u32) -> u32 {
   var found: Step? = none
   for one in w.steps.used() { if one.step == step and one.opening == by { found = one } }
   let known = found else {
@@ -539,6 +558,11 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     )
   }
   dedupe(&s)
+  for k in 0..w.origins.count {
+    let one = w.origins.get(k) else { break }
+    if one.late == known.now { stems(&w, known.earlier, if one.early == known.now then known.earlier else one.early) }
+    if one.early == known.now { stems(&w, one.late, known.earlier) }
+  }
   hand_on(&w, &s, known.now, known.earlier)
   for k in 0..w.contents.count {
     let one = w.contents.get(k) else { break }
@@ -563,6 +587,12 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
   return known.now
 }
 
+// Notes that the block [late] was resized from [early], once.
+positional fn stems(w: &World, late: u32, early: u32) {
+  let row = Origin(late = late, early = early)
+  if late != early and not any(for x in w.origins.used() where x == row) { w.room.push(&w.origins, row) }
+}
+
 /// Returns a mark of [holder]: all that it gave so far lies before it. Returns `none` with a fault [Why.unusable] if
 /// the holder may be closed or dead.
 export positional fn mark(w: &World, s: &State, holder: u32) -> u32? {
@@ -570,7 +600,30 @@ export positional fn mark(w: &World, s: &State, holder: u32) -> u32? {
     fails(&s, .unusable, holder)
     return none
   }
+  return marked(&w, &s, by, w.room.put(&w.marks, by))
+}
+
+/// Returns a mark of [holder] as [mark] does, which at the step [step] of a loop is the same one in each turn: the one of
+/// the turn before is no more.
+export positional fn mark_at(w: &World, s: &State, holder: u32, step: u32) -> u32? {
+  let by = opening_of(&s, holder) else {
+    fails(&s, .unusable, holder)
+    return none
+  }
+  for one in w.marked_at.used() {
+    if one.step != step or one.opening != by { continue }
+    let m = one.mark
+    let _ = s.befores.remove_where(predicate = (it) { it.mark == m })
+    let _ = s.earliers.remove_where(predicate = (it) { it.mark == m or it.earlier == m })
+    drop(&s.alive, m)
+    return marked(&w, &s, by, m)
+  }
   let made = w.room.put(&w.marks, by)
+  w.room.push(&w.marked_at, MarkedAt(step = step, opening = by, mark = made))
+  return marked(&w, &s, by, made)
+}
+
+positional fn marked(w: &World, s: &State, by: u32, made: u32) -> u32 {
   for v in s.given.used() { if has_block(&w, v, by) { s.room.push(&s.befores, Before(mark = made, version = v)) } }
   for other in s.alive.used() {
     if w.marks.get(other) == by { s.room.push(&s.earliers, Earlier(mark = made, earlier = other)) }
@@ -749,6 +802,20 @@ export positional fn write_under(w: &World, s: &State, place: u32) -> bool {
 /// readable where the holder keeps old places, and may be over where it gives them away. With [Resized.unknown] it may
 /// be over in either. The old version is whole no more in any case.
 export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: Resized, before: Meanings.Old) -> u32? {
+  return resize_at(&w, &s, holder, place, how, before, none)
+}
+
+/// Resizes as [resize] does at the step [step], which has the same number in each turn of a loop: the block of the turn
+/// at hand is then one version and those of all turns before it another, as [take_at] has them.
+export positional fn resize_at(
+  w: &World,
+  s: &State,
+  holder: u32,
+  place: u32,
+  how: Resized,
+  before: Meanings.Old,
+  step: u32?,
+) -> u32? {
   let by = opening_of(&s, holder) else {
     fails(&s, .unusable, holder)
     return none
@@ -772,11 +839,11 @@ export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: 
     if is_one { drop(&s.whole, block) }
     // A block that came from one of several has no single version before it, so those may be gone from here on.
     if not (ends or how == .unknown or before == .given or not is_one) { continue }
-    var at: u32? = block
-    for _ in 0..w.versions.count {
-      let v = at else { break }
-      end(&w, &s, v, ends and is_one)
-      at = (w.versions.get(v) else Version()).from
+    // Where it came from several, which of them it was is not known, so those may be gone and may be as they were.
+    let is_chain = count(for one in w.origins.used() where one.late == block) <= 1
+    end(&w, &s, block, ends and is_one)
+    for v in 0..w.versions.count {
+      if v != block and came_from(&w, block, v) { end(&w, &s, v, ends and is_one and is_chain) }
     }
   }
   if ends {
@@ -789,10 +856,20 @@ export positional fn resize(w: &World, s: &State, holder: u32, place: u32, how: 
     dedupe(&s)
   }
   if how == .freed { return none }
-  let from: u32? = if ends or not is_one then none else blocks.get(0)
-  let made = w.room.put(&w.versions, Version(opening = by, from = from))
-  s.room.push(&s.given, made)
-  s.room.push(&s.whole, made)
+  var made: u32 = 0
+  if let at = step {
+    made = fresh_at(&w, &s, by, at)
+    // The block that was resized can be the one of this step in the turn before.
+    for one in w.steps.used() {
+      if one.step != at or one.opening != by { continue }
+      for k in 0..blocks.count { if blocks.get(k) == one.now { let _ = blocks.set(index = k, item = one.earlier) } }
+    }
+  } else {
+    made = w.room.put(&w.versions, Version(opening = by))
+    s.room.push(&s.given, made)
+    s.room.push(&s.whole, made)
+  }
+  if not ends and is_one { if let early = blocks.get(0) { stems(&w, made, early) } }
   // What fits into the new block is in it, moved or not.
   for block in blocks.used() { hand_on(&w, &s, block, made) }
   return made
@@ -886,6 +963,16 @@ export positional fn join_as(s: &State, other: &State, choice: u32) {
   all.facts.clear()
   let _ = join(&s, &all)
 }
+
+/// Has [s] tell what [from] tells, once.
+export positional fn hears(s: &State, from: &State) {
+  for one in from.faults.used() {
+    if not any(for x in s.faults.used() where x == one) { s.room.push(&s.faults, one) }
+  }
+}
+
+/// Has [s] say that nobody knows what holds: what was worked out ran out of room or of turns.
+export positional fn gives_up(s: &State) { fails(&s, .unknown, 0) }
 
 /// Has [to] be the state [s], for a way that goes on from it by itself.
 export positional fn fork(s: &State, to: &State) {

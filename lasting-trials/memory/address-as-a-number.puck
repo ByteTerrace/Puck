@@ -1,0 +1,24 @@
+// The address as a number of 64 bits.
+// address of what it is handed into room says so to its callers as if it kept a view of that. So a caller with that on
+// its stack is refused, though in one function alone the same is right.
+raw module AddressKept
+import Arenas
+
+struct Job { owner: u64 }
+struct Plan { arena: Arenas.Arena jobs: &[Job] }
+
+fn begin(p: &Plan) {
+  p.jobs = alloc([Job; 1], &p.arena.source) else { return }
+  p.jobs[0].owner = u64(address(p)) else { return }
+}
+fn plans(memory: &[u8]) {
+  let p = stack(Plan)
+  p.arena.over(memory)
+  begin(p = &p)
+}
+fn plans_itself(memory: &[u8]) {
+  let p = stack(Plan)
+  p.arena.over(memory)
+  p.jobs = alloc([Job; 1], &p.arena.source) else { return }
+  p.jobs[0].owner = u64(address(p)) else { return }
+}

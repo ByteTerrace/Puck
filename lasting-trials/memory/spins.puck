@@ -1,0 +1,63 @@
+/// Ways that never return and what they did wrong.
+module Spins
+import Arenas
+import MemoryCalls
+import MemoryStates
+
+const desk: u32 = 1
+struct Tried { room: Arenas.Arena w: MemoryStates.World s: MemoryStates.State }
+
+positional fn begin(t: &Tried, memory: &[u8]) {
+  t.room.over(memory)
+  MemoryStates.open(&t.w, &t.room.source)
+  MemoryStates.begin(&t.s, &t.room.source)
+  let _ = MemoryStates.opened(&t.w, &t.s, desk, none, none)
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return }
+  MemoryStates.hold(&t.s, 1, first)
+}
+
+positional fn is_right(steps: [MemoryCalls.Step]) -> bool {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 1000000]))
+  let call = stack(MemoryCalls.Handed(places = stack([1u32, 2, 3]), holders = stack([desk]), site = 1))
+  MemoryCalls.apply(&t.w, &t.s, steps, &call)
+  return not t.s.has(.unknown) and not t.s.has(.over) and not t.s.has(.not_whole) and not t.s.has(.unusable)
+}
+example {
+  // if c { reset; read place 0; while true { } } return   -- a use after release that the walk must tell
+  not is_right([
+    MemoryCalls.Step(does = .passes, or_else = 4),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .passes, jumps = 3),
+    MemoryCalls.Step(does = .returns)
+  ])
+}
+example {
+  // the same with a loop that reads in each turn
+  not is_right([
+    MemoryCalls.Step(does = .passes, or_else = 4),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .passes, jumps = 2),
+    MemoryCalls.Step(does = .returns)
+  ])
+}
+example {
+  // no return at all: reset, then a loop that reads
+  not is_right([
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .passes, jumps = 1)
+  ])
+}
+example {
+  // no return: one way is wrong and spins, the other is right and spins. Last walked wins.
+  not is_right([
+    MemoryCalls.Step(does = .passes, or_else = 4),
+    MemoryCalls.Step(does = .resets, holder = 0),
+    MemoryCalls.Step(does = .uses, place = 0),
+    MemoryCalls.Step(does = .passes, jumps = 3),
+    MemoryCalls.Step(does = .passes, jumps = 4)
+  ])
+}
