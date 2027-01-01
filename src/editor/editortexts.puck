@@ -133,8 +133,9 @@ export positional fn select(of: &Text, anchor: u32, caret: u32) {
 /// Returns the last place up to [at] that is not inside a character.
 export positional fn whole_before(of: &Text, at: u32) -> u32 {
   var to = min(at, of.count)
-  while to > 0 and to < of.count bound Utf8.longest {
-    if not Utf8.is_tail(of.bytes[to % most_bytes]) { break }
+  // A text that is no UTF-8 can have more of these in a row, and then any of them will do.
+  for _ in 1..Utf8.longest {
+    if to == 0 or to >= of.count or not Utf8.is_tail(of.bytes[to % most_bytes]) { break }
     to -= 1
   }
   return to

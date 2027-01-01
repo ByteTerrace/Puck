@@ -102,6 +102,8 @@ export struct Desk {
   stop_count: u32 in 0..=16 = 0
   stop_next: u32 = 0
   stops: [Parts.Span; 16]
+  /// Room for a text that is written from another one.
+  scratch: [u8; EditorTexts.most_bytes]
 }
 
 // ---- Texts
@@ -201,6 +203,13 @@ positional fn forget(desk: &Desk) {
   desk.foldable_count = 0
   desk.closer_count = 0
   desk.stop_count = 0
+}
+
+/// Returns what the page shows of the shown text: all of it, or what is left of it without the folded lines.
+export positional fn visible(desk: &Desk) -> [u8] {
+  if desk.now >= most_documents { return "" }
+  let one = &desk.documents[desk.now]
+  return if one.folds.count == 0 then one.text.shown() else one.folds.write(&one.text, &desk.scratch)
 }
 
 // ---- Edits
