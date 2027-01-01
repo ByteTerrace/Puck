@@ -83,7 +83,7 @@ const frame_at: u64 = 4096
 const unsaid: u8 = 2
 
 /// What came of a line in one version.
-enum Verdict: u8 {
+export enum Verdict: u8 {
   open = 0      /// Nobody knows.
   proved = 1
   tried = 2     /// It holds for every input, and there are no others.

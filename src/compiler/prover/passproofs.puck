@@ -814,10 +814,21 @@ positional fn unchanged(before: &Side, after: &Side, a: Pir.Function, b: Pir.Fun
   return true
 }
 
+// With no closed gates the short query proves the whole question. It withholds a
+// positive answer. Only retry a possible witness, and insist on an explicit result
+// within the same budget. An unfinished search supplies no evidence either way.
+positional fn ask(p: &BitProofs.Walk, bit: u32) -> BitProofs.Asked {
+  let short = BitProofs.ask_closed(&p, bit, [])
+  if short.answer == .never or short.steps >= search or p.numbers.count != p.params.count { return short }
+  p.numbers.clear()
+  let checked = BitProofs.decide(&p, bit)
+  return if checked.steps <= search then checked else short
+}
+
 positional fn settle(p: &BitProofs.Walk, code: &Pir.Module, name: [u8], different: u32) -> Answer {
   let c = &p.c
   p.about = Questions.About(what = .passes)
-  let asked = BitProofs.ask(&p, different, search, Spans.Span())
+  let asked = ask(&p, different)
   if BitProofs.is_short(&p) { return Answer(why = "incomplete proof") }
   if asked.answer == .found and p.numbers.count == p.params.count {
     return Answer(differs = true, input = p.numbers.used())
@@ -921,7 +932,7 @@ positional fn walked(
   var possible = premise
   for t in w.turns.used() { possible = Circuits.both(&c, possible, t.valid) }
   if possible != yes {
-    let witness = BitProofs.ask(&p, possible, search, Spans.Span())
+    let witness = ask(&p, possible)
     if witness.answer != .found or BitProofs.is_short(&p) { return Answer(why = "no valid input established") }
     p.numbers.clear()
     if w.turns.count == 0 { Ways.say(&p.here, &c, .types, w.valid) }
