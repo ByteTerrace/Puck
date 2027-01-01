@@ -33,6 +33,9 @@ export enum Act: u32 {
   point = 14
   follow = 15
   compose = 16
+  add = 17
+  copy = 18
+  hit = 19
 }
 
 /// The input from the page, at the start of the program's state. [Told.value] is the text of a field, the value of what
@@ -125,7 +128,7 @@ export fn step(
       }
       update(event = event, value = "")
     }
-    select, scroll, point, follow, compose {
+    select, scroll, point, follow, compose, add, copy, hit {
       let way = stack([u32; Parts.deepest + 1])
       let there = Patches.way_to(&page.trees[is], told.way[0..told.depth], &way) else { return Answer() }
       let what: Parts.Telling = match told.act {
@@ -133,7 +136,10 @@ export fn step(
         scroll { .scroll }
         point { .point }
         follow { .follow }
-        else { .compose }
+        compose { .compose }
+        add { .add }
+        copy { .copy }
+        else { .hit }
       }
       // Only the part itself is meant: its cells say nothing of a box around it.
       let at: u32 in 0..N = clamp(way[there])

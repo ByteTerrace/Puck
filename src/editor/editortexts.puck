@@ -35,6 +35,8 @@ export struct Edit {
   group: u32 = 0
   /// Whether it goes on with the next character that is typed behind it.
   is_typed: bool = false
+  /// Whether it is the first edit of one of several carets, which [undo] gives back.
+  is_caret: bool = false
   before: Parts.Selection
   after: Parts.Selection
   /// Where its removed bytes begin among [History.kept]. Its inserted bytes follow them.
@@ -47,6 +49,8 @@ export struct History {
   now: u32 in 0..=most_edits = 0
   used: u32 in 0..=most_kept = 0
   group: u32 = 0
+  /// Whether [begin] goes on with the group, for several edits that are one step.
+  is_held: bool = false
   edits: [Edit; most_edits]
   kept: [u8; most_kept]
 }
@@ -147,6 +151,22 @@ export positional fn whole_before(of: Text, at: u32) -> u32 {
   return to
 }
 
+/// Returns the place behind the character that begins at [at], or the end of the text.
+export positional fn whole_after(of: Text, at: u32) -> u32 {
+  var to = min(u64(at) + 1, of.count)
+  for _ in 1..Utf8.longest {
+    if to >= of.count or not Utf8.is_tail(of.bytes[to % most_bytes]) { break }
+    to += 1
+  }
+  return u32(to)
+}
+
+/// Returns the place behind the last byte of the line that [at] is in.
+export positional fn end_at(of: Text, at: u32) -> u32 {
+  let own = of.line(of.line_at(at))
+  return sat(own.from + own.bytes)
+}
+
 /// Returns where the byte [at] of the text before [by] is after it. A place inside the replaced bytes moves to their
 /// start, and one at their end stays at the end.
 export positional fn moved(by: Change, at: u32) -> u32 {
@@ -155,7 +175,7 @@ export positional fn moved(by: Change, at: u32) -> u32 {
 }
 
 /// Begins a new group of edits, which one [undo] takes back.
-export positional fn begin(of: &Text) { of.history.group = wrap(of.history.group + 1) }
+export positional fn begin(of: &Text) { if not of.history.is_held { of.history.group = wrap(of.history.group + 1) } }
 
 /// Goes on with the group of the last edit, if [begin] was called since.
 export positional fn go_on(of: &Text) {

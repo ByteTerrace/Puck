@@ -486,6 +486,8 @@ class Fault { constructor(at) { this.at = at; } }
 class Unbound {}
 class Left { constructor(call) { this.call = call; } }
 
+// A browser ends its own stack by an error of its own kind, which each one words its way.
+const too_deep = /call stack|recursion/i;
 // The number in `Faults.Cause` of what a browser says of a trap. The words are those of each browser, so what none of
 // these fits is an instruction.
 export const cause_of = said => (/divi|remainder|integer overflow/i.test(said) ? 3
@@ -666,16 +668,15 @@ export class Input {
   }
 }
 
-// Resolves once everything else that waits for a turn of the page had one. A timer would wait for 4 ms and more.
-// Node, which has `ref` and `unref`, ends once nothing but this is left to wait for.
-const turns = [], bell = new MessageChannel();
-bell.port1.onmessage = () => {
-  const go_on = turns.shift();
-  if (!turns.length) bell.port1.unref?.();
-  go_on();
-};
-bell.port1.unref?.();
-const turn = () => new Promise(done => { turns.push(done); bell.port1.ref?.(); bell.port2.postMessage(0); });
+// Resolves once everything else that waits for a turn of the page had one. A timer would wait for 4 ms and more. Node has
+// a call for it, and hands out the messages of one channel by the thousand before it looks at another.
+const turns = [], bell = globalThis.setImmediate ? null : new MessageChannel();
+if (bell) bell.port1.onmessage = () => turns.shift()();
+const turn = () => new Promise(done => {
+  if (!bell) { setImmediate(done); return; }
+  turns.push(done);
+  bell.port2.postMessage(0);
+});
 
 // ---- Programs
 
@@ -995,8 +996,7 @@ export class Program {
     } catch (error) {
       if (error instanceof Fault) [cause, text] = [1, error.at];
       else if (error instanceof Unbound) cause = 4;
-      // A browser ends its own stack by an error of its own kind, which each one words its way.
-      else if (/call stack|recursion/i.test(String(error?.message))) cause = 6;
+      else if (too_deep.test(String(error?.message))) cause = 6;
       else if (error instanceof WebAssembly.RuntimeError) cause = cause_of(error.message);
       else throw error;
     } finally {
@@ -1297,10 +1297,13 @@ async function command({ module, args, files: given, variables, hears }) {
     here.slept += time;
     if (before < rest_ms && here.slept >= rest_ms) postMessage({ rests: true });
   };
-  let code = 1;
-  try { code = await program.run(module); } catch (error) { program.say(2, `${error?.stack ?? error}\n`); }
+  let code = 1, is_deep = false;
+  try { code = await program.run(module); } catch (error) {
+    is_deep = too_deep.test(String(error?.message));
+    program.say(2, `${error?.stack ?? error}\n`);
+  }
   files.tell();
-  postMessage({ code });
+  postMessage({ code, is_deep });
 }
 
 if (typeof WorkerGlobalScope !== 'undefined') {

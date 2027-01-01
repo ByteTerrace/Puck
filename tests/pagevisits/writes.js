@@ -98,7 +98,8 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   write('o');
   await comes('a letter brings offers', () => one('[role=listbox]'));
   write('th');
-  holds('the best offer stands first', one('.offer')?.textContent, words => words?.startsWith('other'));
+  // The server may have read only a part of the program yet, and then knows better ones a moment later.
+  await comes('the best offer stands first', () => one('.offer')?.textContent.startsWith('other'));
   holds('Tab takes it', key('Tab'), true);
   holds('with what belongs to a call', now().slice(at, at + 7), 'other()');
   holds('and the list is gone', one('[role=listbox]'), null);
@@ -155,6 +156,59 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   holds('which is typed over', [now().split('\n')[0], area().selectionStart], ['module Trial()', 14]);
   undo('and undone');
 
+  // ---- Several carets
+  // What the field shows with a `|` at each caret, in the lines of [text] that differ.
+  const carets = () => one('.foot button').textContent.split(', ')[2] ?? '1 caret';
+  const clip = name => {
+    let got = null;
+    const event = Object.assign(new Event(name, { bubbles: true, composed: true, cancelable: true }), { clipboardData: { setData: (_, text) => { got = text; } } });
+    return area().dispatchEvent(event) ? null : got;
+  };
+  at = text.indexOf('example');
+  await choose(at);
+  for (let k = 0; k < 3; k++) key('d', command);
+  holds('a key selects the word at the caret and then the next one too', [chosen(), carets(), every('.picked').length], ['example', '2 carets', 1]);
+  holds('copying takes what both have', clip('copy'), 'example\nexample');
+  write('sample');
+  holds('both are written at once', [now(), every('.caret').length], [text.replaceAll('example', 'sample'), 1]);
+  key('ArrowLeft', { shiftKey: true });
+  key('ArrowRight');
+  write('(');
+  holds('with what belongs to it', now(), text.replaceAll('example', 'sample()'));
+  key('End');
+  key('Home');
+  holds('keys move both', [area().selectionStart === now().lastIndexOf('sample') || area().selectionStart === at, carets()], [true, '2 carets']);
+  undo('and it is undone at once for both');
+  key('Escape');
+  holds('Escape leaves one', [carets(), every('.caret').length], ['1 caret', 0]);
+  await choose(text.indexOf('module') + 2);
+  holds('with nothing selected copying takes the line', clip('copy'), 'module Trial\n');
+  write(['module Trial\n']);
+  holds('which goes in above', now(), 'module Trial\n' + text);
+  undo('and that is undone');
+  await choose(at + 2);
+  key('ArrowDown', { ...command, altKey: true });
+  holds('cutting takes the lines of both away', [clip('cut'), now()], ['example {\n  add(1, 2) == 3\n', text.replace('example {\n  add(1, 2) == 3\n', '')]);
+  undo('which is undone for both');
+  key('Escape');
+  await choose(text.indexOf('add(1') + 1);
+  key('d', command);
+  key('d', command);
+  write('oth');
+  await comes('offers come for several carets too', () => one('.offer')?.textContent.startsWith('other'));
+  key('Tab');
+  holds('and go to each', [now().split('other(1, 2)').length - 1, carets()], [2, '2 carets']);
+  undo('which is undone for both as well');
+  key('Escape');
+  await choose(0);
+  const { left, top } = area().getBoundingClientRect(), cell = name => parseFloat(one('.scroller').style.getPropertyValue(`--cell-${name}`));
+  area().dispatchEvent(new MouseEvent('mousedown', { altKey: true, clientX: left + 5.6 * cell('wide'), clientY: top + 3.5 * cell('high'), bubbles: true, composed: true, cancelable: true }));
+  holds('a click with Alt held puts one more there', carets(), '2 carets');
+  write('x');
+  holds('between the two letters that are next to it', now().split('\n').slice(0, 4), ['xmodule Trial', '', '/// Adds.', 'exportx positional fn add(a: u32, b: u32) -> u64 {']);
+  undo('which is undone too');
+  key('Escape');
+
   // ---- Finding
   await choose(0);
   key('f', command);
@@ -175,6 +229,36 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   undo('and come back at once');
   key('Escape');
   holds('Escape closes the field', one('.bar'), null);
+
+  key('f', command);
+  press(one('[aria-label="Match case"]'));
+  press(one('[aria-label=Pattern]'));
+  put(one('input[aria-label=Find]'), '\\(1, [23]\\)|^EX\\w+');
+  holds('a pattern finds more than one thing', one('.bar .note').textContent, got => got.endsWith(' of 6'));
+  put(one('input[aria-label=Find]'), '(1');
+  holds('and what is none says why', one('.bar .note').textContent, got => got.startsWith('byte '));
+  press(one('[aria-label=Pattern]'));
+  key('Escape');
+
+  // ---- Finding in all files
+  await choose(text.indexOf('add(a') + 1);
+  key('F', { ...command, shiftKey: true });
+  await sleep(20);
+  put(one('dialog input'), 'example {');
+  await comes('files come, this one among them', () => every('dialog .offer').some(row => row.textContent.endsWith('trial.puck:8')));
+  await comes('and the library too', () => /^\d+ places in \d\d+ files$/.test(one('dialog .note').textContent));
+  put(one('dialog input'), 'positional fn other() -> u64');
+  await comes('a longer query finds less', () => one('dialog .note').textContent === '1 place in 1 file');
+  holds('each row shows what it found', one('dialog .offer strong').textContent, 'positional fn other() -> u64');
+  key('Enter', {}, one('dialog input'));
+  await comes('and leads there', () => chosen() === 'positional fn other() -> u64');
+  key('F', { ...command, shiftKey: true });
+  put(one('dialog input'), 'fn other() -> u64');
+  put(one('dialog input[aria-label="Replace with"]'), 'fn another() -> u64');
+  await comes('something else can go there', () => every('dialog button').find(button => button.textContent === 'Replace 1 in 1 file')?.disabled === false);
+  press(every('dialog button').find(button => button.textContent === 'Replace 1 in 1 file'));
+  await comes('in each file', () => now().includes('positional fn another()'));
+  undo('which is undone');
 
   // ---- Folding
   // The marks go along with an edit as well as they can, until the server says where they are.
@@ -217,6 +301,22 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   holds('and nobody writes in it', now(), library);
   editor.tell('show', path, text, false);
   await comes('the first file is as it was', () => now() === text);
+
+  // ---- The picture of the whole text
+  const long = text + '// more\n'.repeat(300), scroller = one('.scroller');
+  if (one('.map')?.clientHeight) {
+    editor.tell('show', path, long, false);
+    await comes('each line has its bars in the picture beside the text', () => (one('.map .bar-comment')?.dataset.shape ?? '').split(' ').length > 1200);
+    const sheet = one('.map-sheet'), box = sheet.getBoundingClientRect(), high = parseFloat(one('.map').style.getPropertyValue('--cell-high'));
+    const at_row = (name, row) => sheet.dispatchEvent(new MouseEvent(name, { clientX: box.left + 4, clientY: box.top + (row + 0.5) / 8 * high, bubbles: true, composed: true, cancelable: true }));
+    at_row('pointerdown', 200);
+    await comes('pressing there shows that place', () => Math.abs(scroller.scrollTop / parseFloat(scroller.style.getPropertyValue('--cell-high')) + sight(editor).lines / 2 - 200) < 3);
+    at_row('pointermove', 0);
+    await comes('and dragging goes along', () => scroller.scrollTop === 0);
+    at_row('pointerup', 0);
+    editor.tell('show', path, text, false);
+    await comes('the text is the short one again', () => now() === text);
+  }
 
   // ---- An input method
   await choose(0);

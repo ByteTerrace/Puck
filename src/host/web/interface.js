@@ -9,7 +9,7 @@ const holder = document.createElement('template');
 const policy = globalThis.trustedTypes?.createPolicy('puck', { createHTML: text => text });
 // `LivePages.Act`, and the browser events for some of them.
 const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10, draw: 11,
-  select: 12, scroll: 13, point: 14, follow: 15, compose: 16 };
+  select: 12, scroll: 13, point: 14, follow: 15, compose: 16, add: 17, copy: 18, hit: 19 };
 const events = { click: acts.press, input: acts.write, change: acts.turn, submit: acts.send };
 // `Parts.Key`, by the key names of the browser.
 const keys = ['', 'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
@@ -88,11 +88,12 @@ function dress(element, other, flags) {
 // Gives a part its place on the grid of characters (`Parts.Cells`), or takes it away. A policy for the page can forbid
 // styles in HTML but not these.
 function set_on_grid(element) {
+  cut_out(element);
   const said = element.dataset?.at ?? '';
   if (said === (grids.get(element) ?? '')) return;
   grids.set(element, said);
-  const [placed, column, line, columns, lines] = said.split(' '), style = element.style;
-  const across = count => `calc(${count} * var(--cell-wide, 1ch))`, down = count => `calc(${count} * var(--cell-high, 1lh))`;
+  const [placed, column, line, columns, lines, per = 1] = said.split(' '), style = element.style;
+  const across = count => `calc(${count / per} * var(--cell-wide, 1ch))`, down = count => `calc(${count / per} * var(--cell-high, 1lh))`;
   const is_over = placed === 'at' || placed === 'above';
   style.position = is_over ? 'absolute' : '';
   style.left = is_over ? across(column) : '';
@@ -105,6 +106,20 @@ function set_on_grid(element) {
   }
 }
 const grids = new WeakMap();
+// Cuts a part down to its rectangles on the grid (`Parts.shape_by`). The browser takes only pixels there, so this comes
+// again when the cells change.
+function cut_out(element) {
+  const said = element.dataset?.shape, box = said && element.parentElement?.closest('[data-tells~=scroll]');
+  if (!box) { if (said === undefined && shapes.delete(element)) element.style.clipPath = ''; return; }
+  const [wide, high] = ['wide', 'high'].map(name => parseFloat(box.style.getPropertyValue(`--cell-${name}`)) / (element.dataset.at?.split(' ')[5] ?? 1));
+  const now = `${wide} ${high} ${said}`;
+  if (!wide || shapes.get(element) === now) return;
+  shapes.set(element, now);
+  const all = said.split(' ').map(Number), path = [], put = number => Math.round(number * 100) / 100;
+  for (let k = 0; k < all.length; k += 4) path.push(`M${put(all[k] * wide)} ${put(all[k + 1] * high)}h${put(all[k + 2] * wide)}v${put(all[k + 3] * high)}h${-put(all[k + 2] * wide)}z`);
+  element.style.clipPath = `path("${path.join('')}")`;
+}
+const shapes = new WeakMap();
 function write(field, value) {
   if (field.value === value || field === composing) return;
   // Keep the caret where it was, limited to the length of the new text.
@@ -475,6 +490,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     const [wide, high] = last.cell;
     // What stands on the grid inside goes by these ([set_on_grid]).
     if (is_new) for (const [name, size] of [['--cell-wide', wide], ['--cell-high', high]]) element.style.setProperty(name, `${size}px`);
+    if (is_new) for (const one of element.querySelectorAll('[data-shape]')) cut_out(one);
     const now = [Math.max(0, element.scrollLeft) / wide, Math.max(0, element.scrollTop) / high, element.clientWidth / wide, element.clientHeight / high]
       .map(one => Math.floor(one + 0.01)).join(' ');
     if (now === last.now || element.clientHeight === 0) return;
@@ -493,11 +509,11 @@ export async function open(module, root = document.body, blank = {}, how = null,
       sizes?.observe(one);
     }
   }
-  // Returns the cell of [element] under the pointer.
-  const cell_at = (element, event) => {
+  // Returns the cell of [element] under the pointer, or with a half as [more] the one behind the nearest edge of two.
+  const cell_at = (element, event, more = 0) => {
     const { left, top } = element.getBoundingClientRect(), around = element.closest('[data-tells~=scroll]');
-    const [wide, high] = seen.get(around)?.cell ?? cell_of(element.parentNode);
-    return `${Math.floor((event.clientX - left) / wide)} ${Math.floor((event.clientY - top) / high)} 1 1`;
+    const [wide, high] = seen.get(around)?.cell ?? cell_of(element.parentNode), per = Number(element.dataset.at?.split(' ')[5] ?? 1);
+    return `${Math.floor((event.clientX - left) / wide * per + more)} ${Math.floor((event.clientY - top) / high * per)} 1 1`;
   };
   let resting = 0, pointed = null;
   // A part hears that the pointer left it behind what the next one hears, and so knows where the pointer went.
@@ -535,6 +551,14 @@ export async function open(module, root = document.body, blank = {}, how = null,
     composing = null;
     if (tells(event.target, 'compose')) tell_part(event.target, 'compose');
     hear(acts.write, own_of(event));
+  });
+  // A field with a text of the program to copy, such as what several carets have selected, gives that.
+  for (const name of ['copy', 'cut']) root.addEventListener(name, event => {
+    const field = own_of(event), text = field?.dataset.copies;
+    if (!text || !event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    tell_part(field, 'copy', name);
   });
   // Returns the chord of a key press (`Parts.Chord`) as the program reads it, or 0 for one that only writes a character.
   function chord_of(event) {
@@ -595,7 +619,33 @@ export async function open(module, root = document.body, blank = {}, how = null,
     root.addEventListener('focusin', () => hear_selection(true));
     root.addEventListener('pointerdown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
     root.addEventListener('mousedown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
+    root.addEventListener('mousedown', event => {
+      const field = event.altKey && event.button === 0 ? own_path(event, '[data-tells~=add]') : null;
+      if (!field) return;
+      event.preventDefault();
+      if (focused(root) !== field) field.focus({ preventScroll: true });
+      hear_selection();
+      tell_part(field, 'add', cell_at(field, event, 0.5));
+    });
+    // What the user presses and drags, until the button is up again.
+    let held_at = null;
+    const hit = event => {
+      const [element, last] = held_at, cell = cell_at(element, event);
+      if (cell === last || !root.contains(element)) return;
+      held_at[1] = cell;
+      tell_part(element, 'hit', cell);
+    };
+    root.addEventListener('pointerdown', event => {
+      const element = event.button === 0 ? own_path(event, '[data-tells~=hit]') : null;
+      if (!element) return;
+      event.preventDefault();
+      if (event.isTrusted) element.setPointerCapture(event.pointerId);
+      held_at = [element, ''];
+      hit(event);
+    });
+    for (const name of ['pointerup', 'pointercancel']) root.addEventListener(name, () => { held_at = null; });
     root.addEventListener('pointermove', event => {
+      if (held_at) hit(event);
       if (event.pointerType !== 'touch') rest(event, event.buttons === 0 ? own_path(event, '[data-tells~=point]') : null);
     }, { passive: true });
     (root.host ?? root).addEventListener('pointerleave', event => rest(event, null));

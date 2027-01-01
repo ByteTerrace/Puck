@@ -306,7 +306,9 @@ export fn write_tag(
   if part.is_disabled { to.write(" disabled") }
   if part.is_decoration { to.write(" aria-hidden=\"true\"") }
   write_cells(&to, &part)
+  if part.shape.bytes != 0 { attribute(&to, "data-shape", ui.text_of(part.shape)) }
   write_told(&to, &ui, at)
+  if part.copied.bytes != 0 { attribute(&to, "data-copies", ui.text_of(part.copied)) }
   to.write(">")
 }
 
@@ -320,6 +322,7 @@ positional fn write_cells(w: &Texts.Writer, part: &Parts.Part) {
       w.write(" ")
       w.write_number(n)
     }
+    if part.cells.per != 0 { w.write(" ") w.write_number(part.cells.per) }
     w.write("\"")
   }
   if part.shows != 0 { number(&w, "data-shows", part.shows) }
@@ -347,7 +350,9 @@ const tellings: [Told] = [
   Told(telling = .scroll, name = "scroll"),
   Told(telling = .point, name = "point"),
   Told(telling = .follow, name = "follow"),
-  Told(telling = .compose, name = "compose")
+  Told(telling = .compose, name = "compose"),
+  Told(telling = .add, name = "add"),
+  Told(telling = .hit, name = "hit")
 ]
 
 positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {

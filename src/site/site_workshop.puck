@@ -1482,7 +1482,7 @@ const keys: [[[u8]; 2]] = [
   ["F2", "Rename a symbol in all files"],
   ["Ctrl+Space", "Complete the word"],
   ["Ctrl+P", "Go to a file"],
-  ["Ctrl+F", "Find, and Ctrl+H to replace"],
+  ["Ctrl+F", "Find, and Ctrl+Shift+F in all files"],
   ["F8", "Go to the next problem"],
   ["F6", "Pause or resume. From the game it also leads back to the code"],
 ]

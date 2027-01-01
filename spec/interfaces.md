@@ -84,12 +84,14 @@ live web components, each with its own model.
    an event too (`on_key`), for the part that has the focus or one around it.
 3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List
    items with a key keep their element when they move.
-4. `interface.js` applies the resulting steps. It is about 670 lines and does not depend on the interface.
+4. `interface.js` applies the resulting steps. It is about 720 lines and does not depend on the interface.
 
 **What a part can tell besides its own event** (`on`, [`Telling`](../src/std/interfaces/parts.puck)): a key, alone or with
 others held (`on_chord`), the selection in a field, which piece of a scrolled box shows, where the pointer rests, a click
-with Ctrl or ⌘ held, and the begin and end of an input method's word. Places come in cells of the grid of characters, so a
-program never computes with pixels. In the other direction a view states the selection of a field, scrolls a part into
+with Ctrl or ⌘ held or with Alt held, and the begin and end of an input method's word. Places come in cells of the grid of
+characters, so a program never computes with pixels. A part can also tell where it is
+pressed and dragged, and count in parts of a cell, as the picture of a whole file in an editor does. A field can also give a text of the program to copying and cutting
+(`copies`), which tells of it. In the other direction a view states the selection of a field, scrolls a part into
 view (`show_by`) and moves the focus (`focus_by`). The element names what it tells in the attribute `data-tells`.
 
 **What survives a change.** Elements that stay are never replaced, so they keep their focus, selection and scroll

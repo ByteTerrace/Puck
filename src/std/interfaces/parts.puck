@@ -97,17 +97,26 @@ export enum Telling: u8 {
   /// An input method began a word in the field, for which the value is `on`, or ended it. Until then the field shows
   /// what the input method writes, and a program that changes the text itself waits.
   compose = 5
+  /// The user clicked with Alt held, which puts one more caret into a code editor: [cells_of] returns the place between
+  /// two characters that is next to the click. The selection in the field stays as it was.
+  add = 6
+  /// The user copied or cut in a field that [copies] a text of the program. The value is `copy` or `cut`.
+  copy = 7
+  /// The user pressed there, or moved on with the button or the finger down: [cells_of], counted in the parts of a cell
+  /// that the [Cells.per] of the part itself says. It suits a picture of something that the user goes through with it.
+  hit = 8
 }
 
 /// The maximum number of events besides those of [Part.has_event] in one tree.
-export const most_heard: u32 = 96
+export const most_heard: u32 = 160
 
 /// An event that the part with that index triggers, or a part inside it.
 export struct Heard { part: u32 = 0 what: Telling = .key chord: Chord = Chord() }
 
 /// A rectangle on the grid of characters: [line] and [column] count from 0, one line is as high as a line of text and
-/// one column as wide as the digit 0 in the font of the part. It has a meaning only in a monospaced font.
-export struct Cells { column: i32 = 0 line: i32 = 0 columns: u32 = 0 lines: u32 = 0 }
+/// one column as wide as the digit 0 in the font of the part. It has a meaning only in a monospaced font. With [per]
+/// the numbers count parts of a cell, so with 8 they are eighths. 0 counts whole cells.
+export struct Cells { column: i32 = 0 line: i32 = 0 columns: u32 = 0 lines: u32 = 0 per: u8 in 0..=64 = 0 }
 
 /// How the [Part.cells] of a part are used.
 export enum Placed: u8 {
@@ -141,6 +150,7 @@ export struct Part {
   /// The accessible name for screen readers, if the text of the part does not provide it.
   label: Span
   tip: Span                        /// A tooltip with more information.
+  copied: Span                     /// What the user gets from copying in a field, instead of what is selected there.
   cover: Span                      /// What drawn targets show for a password: one star for each byte.
   level: u8 in 0..=6 = 0           /// The level of a heading.
   entry: Entry = .text
@@ -158,6 +168,7 @@ export struct Part {
   step: u32 = 1
   placed: Placed = .no
   cells: Cells
+  shape: Span                      /// The rectangles of it that show, if it is not the whole ([shape_by]).
   /// Whether the program decides what is selected in a field or an area, which [selection] says then.
   selects: bool = false
   selection: Selection
@@ -170,7 +181,7 @@ export struct Part {
   /// Whether screen readers leave it and all inside out, since another part says the same.
   is_decoration: bool = false
   /// What it tells besides its own event, a bit for each [Telling] at its number ([tells]).
-  telling: u8 = 0
+  telling: u16 = 0
 }
 
 /// The tree of an interface, with a fixed capacity of `N` parts and `B` bytes of text.
@@ -309,7 +320,7 @@ export fn told_event_of(
   return none
 }
 
-positional fn bit_of(what: Telling) -> u8 { return 1u8 << (u8(what) & 7) }
+positional fn bit_of(what: Telling) -> u16 { return 1u16 << (u8(what) & 15) }
 
 /// Returns whether the part [at] itself tells [what].
 export positional fn tells(
@@ -991,6 +1002,20 @@ export positional fn on(
   hear(&ui, Heard(part = last_part(&ui), what = what), event)
 }
 
+/// Has copying and cutting in the previous part, a field or an area, take [text] instead of what is selected there, and
+/// then triggers [event] ([Telling.copy]). The program itself takes away what was cut. An empty [text] changes nothing.
+export positional fn copies(
+  ui: &Ui(C, E, N, B),
+  text: [u8],
+  event: E,
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if text == "" { return }
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].copied = ui.keep(text)
+  hear(&ui, Heard(part = at, what = .copy), event)
+}
+
 positional fn hear(
   ui: &Ui(C, E, N, B),
   one: Heard,
@@ -1028,6 +1053,19 @@ export positional fn place_on(
   if at >= ui.count or at >= N { ui.short = true return }
   ui.parts[at].placed = placed
   ui.parts[at].cells = cells
+}
+
+/// Has the previous part, which [place_on] gives a size, show only in some rectangles on the same grid: [rectangles]
+/// has the column, the line, the columns and the lines of each, as numbers with a blank between two. Thousands of them
+/// cost no more than one part, as for a picture of a whole text. Drawn targets leave such a part out.
+export positional fn shape_by(
+  ui: &Ui(C, E, N, B),
+  rectangles: [u8],
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  // Without any it shows nothing at all.
+  ui.parts[at].shape = ui.keep(if rectangles == "" then "0 0 0 0" else rectangles)
 }
 
 /// Scrolls what is around the previous part so that the part shows, whenever [nth] is another number than in the tree
@@ -1109,8 +1147,8 @@ export positional fn selection_of(value: [u8]) -> Selection? {
   return Selection(anchor = sat(u32(max(numbers[0], 0))), caret = sat(u32(max(numbers[1], 0))))
 }
 
-/// Returns the cells in the value of an event for [Telling.scroll], [Telling.point] or [Telling.follow], or `none` for
-/// another value, such as the empty one of a pointer that left.
+/// Returns the cells in the value of an event for [Telling.scroll], [Telling.point], [Telling.follow], [Telling.add] or
+/// [Telling.hit], or `none` for another value, such as the empty one of a pointer that left.
 export positional fn cells_of(value: [u8]) -> Cells? {
   let numbers = stack([i64(0), 0, 0, 0])
   if not numbers_of(value, numbers) { return none }

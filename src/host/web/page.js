@@ -893,6 +893,7 @@ async function start() {
       mine.onmessage = ({ data }) => {
         if (data.kind === report) editor.tell('server', data.text);
         else if (data.text !== undefined) say(data.kind, data.text);
+        else if (data.is_deep) over('The code is nested too deep for the language server in a browser');
         else if ('code' in data) over(data.code ? `The language server ended with ${data.code}` : '');
       };
       mine.onerror = event => over(event.message);
@@ -909,6 +910,29 @@ async function start() {
     on('wants', ({ file }) => bytes_of(file).then(bytes => {
       if (bytes) give_editor('file', file, bytes); else editor.tell('missing', file);
     }).catch(say_error));
+    // Looks in all files, those of the worlds first. Each piece of them is small enough that the page goes on meanwhile.
+    let gathering = 0;
+    on('gathers', async () => {
+      const mine = ++gathering, { files: all } = await author_parts(), piece = 1 << 18;
+      const paths = [...new Set([...files.all.keys(), ...all.all.keys()])].filter(path => path.endsWith('.puck')).sort();
+      for (const is_own of [true, false]) {
+        let names = [], texts = [], size = 0;
+        const give = async () => {
+          if (names.length) editor.tell('texts', names.join('\n'), texts.join('\0'), !is_own);
+          names = [], texts = [], size = 0;
+          await new Promise(done => setTimeout(done));
+        };
+        for (const path of paths.filter(path => path.startsWith('/worlds/') === is_own)) {
+          const bytes = files.get(path) ?? all.get(path);
+          if (size && size + bytes.length > piece) await give();
+          if (mine !== gathering) return;
+          names.push(path), texts.push(decode(bytes)), size += bytes.length;
+        }
+        await give();
+        if (mine !== gathering) return;
+      }
+      editor.tell('gathered');
+    });
     on('shows', shown => { file = shown.file; list(); });
     on('sets', ({ text }) => kept.write([['/settings/editor', encode(text)]]));
     editor.tell('settings', decode((await kept.read('/settings/editor'))[0]?.[1] ?? new Uint8Array()));

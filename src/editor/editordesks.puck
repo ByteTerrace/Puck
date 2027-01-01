@@ -64,6 +64,10 @@ export struct Block { span: Parts.Span trial: Trial = .unknown }
 /// Whether there is a language server.
 export enum Server: u8 { none = 0 starts = 1 ready = 2 ended = 3 }
 
+/// How many carets there can be beside the one of the text field, and brackets that the editor wrote itself.
+export const most_others: u32 = 255
+export const most_closers: u32 = 256
+
 /// What stands in no text.
 export const nowhere: u32 = greatest(u32)
 
@@ -95,9 +99,25 @@ export struct Desk {
   blocks: [Block; most_blocks]
   foldable_count: u32 in 0..=most_foldable = 0
   foldable: [EditorFolds.Fold; most_foldable]
+  /// What the server said last of what can be folded, and how many edits the history had then, or [nowhere]. Whoever
+  /// undoes what came after that has the same text again.
+  known_at: u32 = nowhere
+  known_count: u32 in 0..=most_foldable = 0
+  known: [EditorFolds.Fold; most_foldable]
   /// The closing brackets that the editor wrote itself, so that typing one goes over it.
-  closer_count: u32 in 0..=16 = 0
-  closers: [u32; 16]
+  closer_count: u32 in 0..=most_closers = 0
+  closers: [u32; most_closers]
+  /// The carets beside that of the text field, with what each has selected. An edit moves them.
+  other_count: u32 in 0..=most_others = 0
+  others: [Parts.Selection; most_others]
+  /// Where the word begins that the offers are for, which edits by other carets move.
+  offer_from: u32 = 0
+  /// The version of the text that typing at all of them left, so that the next letter goes on with the same step.
+  stroke_version: u32 = 0
+  /// Whether what they selected is a word, so that only whole words are more of the same.
+  adds_words: bool = false
+  /// The lines that were copied with nothing selected, which are pasted as lines, or nothing.
+  line_copy: Parts.Written(65536)
   /// The places of a snippet that Tab goes to, in order, and which of them is next.
   stop_count: u32 in 0..=16 = 0
   stop_next: u32 = 0
@@ -202,8 +222,11 @@ positional fn forget(desk: &Desk) {
   desk.same_count = 0
   desk.block_count = 0
   desk.foldable_count = 0
+  desk.known_at = nowhere
   desk.closer_count = 0
   desk.stop_count = 0
+  desk.other_count = 0
+  desk.adds_words = false
 }
 
 /// Returns what the page shows of the shown text: all of it, or what is left of it without the folded lines.
@@ -227,6 +250,7 @@ export positional fn put(desk: &Desk, n: u32, start: u32, end: u32, with: [u8], 
   let last = one.text.line_at(end)
   let is_whole = one.text.line(last).from == end
   let used = desk.changes_used
+  let before = one.text.history.now
   desk.note_change(n, start, end, with)
   let change = one.text.edit(start = start, end = end, with = with, by = by) else {
     desk.changes_used = used
@@ -235,33 +259,68 @@ export positional fn put(desk: &Desk, n: u32, start: u32, end: u32, with: [u8], 
   }
   let now = sat(one.text.line_at(change.now_end) - first) + 1
   desk.carry_lines(n, change, first, last, now, is_whole)
+  // An edit that goes on with the one before it, or takes the place of others, leaves no way back to what was known.
+  let is_kept = one.text.history.now == before + 1 and before >= desk.known_at
+  if n == desk.now and not is_kept { desk.known_at = nowhere }
   return true
 }
 
-/// Takes back the last edits of the shown text. Returns `false` if there are none.
+/// Takes back the last edits of the shown text. Returns `false` if there are none. Carets can stand at the same place
+/// afterwards, which [EditorCarets.settle] ends.
 export positional fn undo(desk: &Desk) -> bool {
   if desk.now >= most_documents { return false }
   let n = desk.now
-  return desk.documents[n].text.undo((change, with) {
+  desk.other_count = 0
+  let is_done = desk.documents[n].text.undo((change, with) {
     let first = desk.documents[n].text.line_at(change.start)
     let last = desk.documents[n].text.line_at(change.end)
     let is_whole = desk.documents[n].text.line(last).from == change.end
     desk.note_change(n, change.start, change.end, with)
     desk.carry_lines(n, change, first, last, count_lines(with), is_whole)
+    // Each of several carets goes back to where it was, which the first edit that it made knows.
+    let h = &desk.documents[n].text.history
+    if h.now > 0 and h.edits[h.now - 1].is_caret and desk.other_count < most_others {
+      desk.others[desk.other_count] = h.edits[h.now - 1].before
+      desk.other_count += 1
+    }
   })
+  recalls(&desk)
+  return is_done
 }
 
-/// Makes the edits again that were taken back last. Returns `false` if there are none.
+/// Makes the edits again that were taken back last, with their carets. Returns `false` if there are none.
 export positional fn redo(desk: &Desk) -> bool {
   if desk.now >= most_documents { return false }
   let n = desk.now
-  return desk.documents[n].text.redo((change, with) {
+  desk.other_count = 0
+  let is_done = desk.documents[n].text.redo((change, with) {
     let first = desk.documents[n].text.line_at(change.start)
     let last = desk.documents[n].text.line_at(change.end)
     let is_whole = desk.documents[n].text.line(last).from == change.end
     desk.note_change(n, change.start, change.end, with)
     desk.carry_lines(n, change, first, last, count_lines(with), is_whole)
+    // A caret is where its last edit left it.
+    let one = desk.documents[n].text.history.edits[desk.documents[n].text.history.now % EditorTexts.most_edits]
+    if one.is_caret and desk.other_count < most_others { desk.other_count += 1 }
+    if desk.other_count > 0 { desk.others[desk.other_count - 1] = one.after }
   })
+  recalls(&desk)
+  return is_done
+}
+
+/// Notes that [Desk.foldable] is what the server says of the shown text as it stands.
+export positional fn knows_folds(desk: &Desk) {
+  if desk.now >= most_documents { return }
+  desk.known_at = desk.documents[desk.now].text.history.now
+  desk.known_count = desk.foldable_count
+  for k in 0..desk.known_count { desk.known[k] = desk.foldable[k] }
+}
+
+// Takes what was known back, if the text is what it was then.
+positional fn recalls(desk: &Desk) {
+  if desk.now >= most_documents or desk.documents[desk.now].text.history.now != desk.known_at { return }
+  desk.foldable_count = desk.known_count
+  for k in 0..desk.known_count { desk.foldable[k] = desk.known[k] }
 }
 
 positional fn count_lines(text: [u8]) -> u32 { return sat(u32(count(for c in text where c == '\n')) + 1) }
@@ -303,14 +362,23 @@ positional fn carry_lines(
   let from = if is_whole then last else sat(last + 1)
   for k in 0..desk.foldable_count { desk.foldable[k] = desk.foldable[k].with_lines(from, by) }
   desk.same_count = 0
-  var left: u32 in 0..=16 = 0
+  var left: u32 in 0..=most_closers = 0
   for k in 0..desk.closer_count {
     let at = desk.closers[k]
     if change.start <= at and change.end > at { continue }
-    desk.closers[left % 16] = EditorTexts.moved(change, at)
-    left = min(left + 1, 16)
+    desk.closers[left % most_closers] = EditorTexts.moved(change, at)
+    left = min(left + 1, most_closers)
   }
   desk.closer_count = left
+  // What is written right there is the beginning of that word.
+  if change.start != desk.offer_from { desk.offer_from = EditorTexts.moved(change, desk.offer_from) }
+  for k in 0..desk.other_count {
+    let was = desk.others[k]
+    desk.others[k] = Parts.Selection(
+      anchor = EditorTexts.moved(change, was.anchor),
+      caret = EditorTexts.moved(change, was.caret),
+    )
+  }
   for k in 0..desk.stop_count {
     let it = desk.stops[k]
     // What is typed at a stop belongs to it.
@@ -510,6 +578,29 @@ example {
   let other = desk.open("/b.puck", "x\nabcd", true)
   desk.problems[0].span == Parts.Span(from = 3, bytes = 2)
   not desk.put(other, 0, 0, "y", .other)
+}
+
+// What can be folded is where the server said, once the text is what it was then, whatever went on in between.
+example {
+  let desk = stack(Desk)
+  let n = desk.open("/a.puck", "a {\nb\nc\n}\nd", false) % most_documents
+  desk.show(n)
+  let fold = EditorFolds.Fold(first = 1, last = 2)
+  desk.foldable_count = 1
+  desk.foldable[0] = fold
+  desk.knows_folds()
+  // The first line goes below the second one.
+  desk.documents[n].text.begin()
+  desk.put(n, 5, 5, "\na {", .other)
+  desk.put(n, 0, 4, "", .other)
+  desk.undo() and desk.foldable[0] == fold
+  // An edit that takes the place of what was there leaves no way back.
+  desk.documents[n].text.begin()
+  desk.put(n, 0, 0, "x", .other)
+  desk.knows_folds()
+  desk.undo() and desk.known_at == 1
+  desk.put(n, 0, 0, "\n", .other)
+  desk.known_at == nowhere and desk.foldable[0] == EditorFolds.Fold(first = 2, last = 3)
 }
 
 // The server hears each edit with the places that it had when it was made.
