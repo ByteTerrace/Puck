@@ -1,0 +1,11 @@
+/// Right, and refused by landing 159 with R015 at both: it infers `0..=4.00002` and `0.59999..=1.66667`. The root of 16
+/// is 4, and the step nearest to 3 / 5 is 0.600006.. and no lower one, so each inferred end is one step past what the
+/// ends of the parts give after rounding.
+module Made
+
+fn root(x: fixed64 in 0..=16) -> fixed64 in 0..=4 { return sqrt(x) }
+fn quotient(x: fixed64 in 3..=5, y: fixed64 in 3..=5) -> fixed64 in 0.600006103515625..=1.6666717529296875 {
+  return x / y
+}
+
+example { root(x = 16) == 4 and raw(quotient(x = 3, y = 5)) == 39322 and raw(quotient(x = 5, y = 3)) == 109227 }

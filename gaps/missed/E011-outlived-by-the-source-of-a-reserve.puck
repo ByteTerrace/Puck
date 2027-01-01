@@ -1,0 +1,10 @@
+/// What a frame made is outlived: a function copies the source of its own reserve to its caller.
+module Made
+import Memory
+import Pages
+import Reserves
+export fn begin(s: &Memory.Source, by: &Pages.System) {
+  let own = stack(Reserves.Reserve)
+  if not own.open(by = &by, long = 1 << 26) { return }
+  s = own.source  // says E011
+}

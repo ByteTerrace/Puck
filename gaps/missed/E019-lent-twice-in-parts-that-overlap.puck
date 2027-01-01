@@ -1,0 +1,17 @@
+/// Two arenas lie over parts of one memory that overlap, and a block of one is written under a block of the other.
+module Made
+import Arenas
+fn door() -> bool {
+  let own = stack([u8; 96])
+  let a = stack(Arenas.Arena)
+  a.over(own[0..64])
+  let b = stack(Arenas.Arena)
+  b.over(own[0..80])
+  let w = alloc([u8; 48], &b.source) else { return false }
+  let y = alloc([u8 in 0..=3; 8], &a.source) else { return false }
+  let bytes = &w
+  for i in 0..length(bytes) { bytes[i] = 200 }  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

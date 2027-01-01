@@ -1,0 +1,21 @@
+/// What a frame made is outlived: a function opens an element of a row of its caller on an arena of its own.
+module Made
+import Arenas
+import Supplies
+struct Row { all: [Supplies.Supply; 2] }
+fn begin(g: &Row) {
+  middle(g = &g, pad = stack([u8; 1024]))
+}
+fn middle(g: &Row, pad: &[u8]) {
+  for i in 0..length(pad) { pad[i] = 1 }
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  g.all[1].open(&a.source)  // says E011
+}
+fn door() -> bool {
+  let h = stack(Row)
+  begin(g = &h)
+  let y = alloc([u8 in 0..=3; 8], &h.all[1].from) else { return false }
+  let n: u32 = y[0]
+  return n > 3
+}

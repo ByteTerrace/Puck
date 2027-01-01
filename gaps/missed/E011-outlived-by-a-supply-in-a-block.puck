@@ -1,0 +1,16 @@
+/// What a frame made is outlived: a block of code opens a supply of the function around it on an arena of its own.
+module Made
+import Arenas
+import Supplies
+fn run(f: fn()) { f() }
+fn door() -> bool {
+  let h = stack(Supplies.Supply)
+  run(f = () {
+    let a = stack(Arenas.Arena)
+    a.over(stack([u8; 64]))
+    h.open(&a.source)  // says E011
+  })
+  let y = alloc([u8 in 0..=3; 8], &h.from) else { return false }
+  let n: u32 = y[0]
+  return n > 3
+}

@@ -1,0 +1,23 @@
+/// A function that lets a block grow by two lines of its own releases nothing, and a view of the block is good behind
+/// it.
+// puckc check --passes
+module FunctionThatGrowsTwice
+import Arenas
+import Memory
+
+fn twice(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let one = resize([u32; length(block) + 8], &from, block) else { return none }
+  let two = resize([u32; length(one) + 8], &from, one) else { return none }
+  return two
+}
+export fn first_of(kept: &Arenas.Arena) -> u32 {
+  let first = alloc([u32; 24], &kept.source) else { return 1000 }
+  first[0] = 7
+  let third = twice(block = first, from = &kept.source) else { return 1001 }
+  return first[0]
+}
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  first_of(kept = &arena) == 7
+}

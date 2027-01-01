@@ -1,0 +1,27 @@
+/// Right, and refused by landing 159 with R011 at `v[i + j]`: `i + j` is one less than at the beginning of the loop in
+/// every turn. With one of `a` to `d` left out it is taken, and with a seventh number too. Of up to 6 numbers that
+/// count each two are guessed to stay beside each other. For 6 that is 30 guesses, past the 24 of a loop
+/// (`most_guesses` in `recurrences.puck`), so none is left for what the index asks. With 96 guesses it is taken. The
+/// note says that the search was cut off after 220 sums, but with 2000 sums it is refused all the same.
+module Made
+
+fn total(v: &[u8]) -> u32 {
+  var i: u32 = 0
+  var j = u32(min(length(v), 100))
+  var a: u32 = 0
+  var b: u32 = 0
+  var c: u32 = 0
+  var d: u32 = 0
+  while j > 0 bound 100 {
+    j -= 1
+    if v[i + j] > 200 { return i }
+    a += 1
+    b += 1
+    c += 1
+    d += 1
+    i += 1
+  }
+  return a + b + c + d
+}
+
+example { total(v = stack([1, 2, 3])) == 12 }

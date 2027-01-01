@@ -1,0 +1,17 @@
+/// Memory that an allocator was handed is the memory of a list too, and is written by that.
+module Made
+import Arenas
+import Lists
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let l = stack(Lists.List(u8))
+  l.memory = own
+  let a = stack(Arenas.Arena)
+  a.over(own)
+  let y = alloc([u8 in 0..=3; 8], &a.source) else { return false }
+  let bytes = &l.memory
+  for i in 0..length(bytes) { bytes[i] = 200 }  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

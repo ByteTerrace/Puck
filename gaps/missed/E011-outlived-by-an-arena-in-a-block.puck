@@ -1,0 +1,15 @@
+/// What a frame made is outlived: a block of code puts an arena of the function around it over memory of its own.
+module Made
+import Arenas
+fn run(f: fn()) { f() }
+fn door() -> bool {
+  let h = stack(Arenas.Arena)
+  run(f = () {
+    let a = stack(Arenas.Arena)
+    a.over(stack([u8; 64]))
+    h.over(stack([u8; 64]))  // says E011
+  })
+  let y = alloc([u8 in 0..=3; 8], &h.source) else { return false }
+  let n: u32 = y[0]
+  return n > 3
+}

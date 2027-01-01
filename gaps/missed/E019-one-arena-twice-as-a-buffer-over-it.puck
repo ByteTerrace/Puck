@@ -1,0 +1,20 @@
+/// Two arguments of one call lead to one arena: itself and a buffer that goes on in it.
+module Made
+import Arenas
+import Buffers
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  let b = stack(Buffers.Buffer)
+  b.over(memory = [], next = &a.source)
+  return work(a = &a, b = &b)  // says E019
+}
+fn work(a: &Arenas.Arena, b: &Buffers.Buffer) -> bool {
+  let x = alloc([u32; 1], &b.source) else { return false }
+  a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &b.source) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

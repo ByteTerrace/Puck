@@ -1,0 +1,30 @@
+/// Two calls may leave a view as it was, and a third gives back its memory for good, though the call in it may leave it
+/// too.
+module Made
+import Arenas
+struct Desk { a: Arenas.Arena t: [u32] }
+fn fill(d: &Desk) { d.t = alloc([u32; 2], &d.a.source) else [] }
+fn leaves(d: &Desk, s: bool) {
+  if s { return }
+  d.a.reset(0)
+  d.t = []
+}
+fn between(d: &Desk, s: bool, q: bool) {
+  if s { return }
+  leaves(d = &d, s = q)
+  d.a.reset(0)
+}
+fn work(d: &Desk, s: bool, q: bool, r: bool) -> u32 {
+  leaves(d = &d, s = s)
+  leaves(d = &d, s = q)
+  between(d = &d, s = r, q = s)
+  return d.t[0] else 0  // says E019
+}
+// Here it is taken anew behind them.
+fn anew(d: &Desk, s: bool, q: bool, r: bool) -> u32 {
+  leaves(d = &d, s = s)
+  leaves(d = &d, s = q)
+  between(d = &d, s = r, q = s)
+  fill(d = &d)
+  return d.t[0] else 0
+}

@@ -1,0 +1,35 @@
+/// Right, and refused by landing 159 with E019 at the read of `never_reset` and of `in_turns`. The checker takes a
+/// block that is handed over for one that may run, though `never` has no call of it, and a loop for one that may turn
+/// no time, though `0..2` has two turns. A block that `once` runs is known to run: `set_once` is taken.
+module Made
+import Arenas
+
+positional fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+positional fn once(do: fn()) { do() }
+positional fn never(do: fn()) { }
+
+fn never_reset(a: &Arenas.Arena) -> u32 {
+  let v = some(&a)
+  never(() { a.reset(0) })
+  return v[0] else 9
+}
+
+fn in_turns(a: &Arenas.Arena) -> u32 {
+  var v = some(&a)
+  a.reset(0)
+  for _ in 0..2 { v = some(&a) }
+  return v[0] else 9
+}
+
+fn set_once(a: &Arenas.Arena) -> u32 {
+  var v = some(&a)
+  a.reset(0)
+  once(() { v = some(&a) })
+  return v[0] else 9
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  never_reset(a = &arena) == 0 and in_turns(a = &arena) == 0 and set_once(a = &arena) == 0
+}

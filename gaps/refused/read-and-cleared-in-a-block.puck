@@ -1,0 +1,29 @@
+/// Wrong, and taken by 71, 83, 88 and 91: a function sets a member, gives the memory back and runs its block, in a loop. The block reads the
+/// member and clears it. The example shows that it reads what somebody else wrote. With the loop or `d.taken = []` in the block left out it is E019.
+module ReadAndClearedInABlock
+import Arenas
+struct Desk { taken: [u32] }
+fn runs(a: &Arenas.Arena, d: &Desk, n: u32, do: fn()) {
+  for _ in 0..n {
+    d.taken = alloc([u32; 2], &a.source) else []
+    a.reset(0)
+    do()
+  }
+  d.taken = []
+}
+fn f(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let d = stack(Desk)
+  runs(a = &a, d = &d, n = n, do = () {
+    if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+    sum = d.taken[0] else 1
+    d.taken = []
+  })
+  return sum
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, n = 1) == 7
+}

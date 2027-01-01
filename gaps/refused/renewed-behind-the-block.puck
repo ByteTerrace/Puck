@@ -1,0 +1,21 @@
+/// A function gives memory back, runs its block, and only then puts another view into the member. The block still reads the old one.
+/// No seed since 67 refuses the call (E019 is due), and the block reads what `next` wrote (X004).
+module RenewedBehindTheBlock
+import Arenas
+struct Desk { taken: [u32] }
+fn renewed(d: &Desk, a: &Arenas.Arena, do: fn()) {
+  a.reset(0)
+  if let next = alloc([u32; 2], &a.source) { next[0] = 7 }
+  do()
+  d.taken = alloc([u32; 2], &a.source) else []
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  var got: u32 = 0
+  renewed(d = &d, a = &a, do = () { got = d.taken[0] else 0 })
+  got == 0
+}

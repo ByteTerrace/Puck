@@ -1,0 +1,15 @@
+/// Memory that an allocator was handed in a function is written by its caller under a block of the allocator.
+module Made
+import Arenas
+fn begin(a: &Arenas.Arena, m: &[u8]) { a.over(m) }
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let a = stack(Arenas.Arena)
+  begin(a = &a, m = own)
+  let y = alloc([u8 in 0..=3; 8], &a.source) else { return false }
+  let bytes = &own
+  for i in 0..length(bytes) { bytes[i] = 200 }  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

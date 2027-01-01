@@ -1,0 +1,31 @@
+/// Right, and refused by landing 159 with R015 at the last line of `again`: it infers `0..=8`, the range of the product
+/// above the question. Without `z`, as in `once`, and with `i32` in place of `fixed64`, as in `whole`, it is taken.
+/// `over` is the same with a quotient: refused, inferred `0..=4`.
+module Made
+
+fn again(x: fixed64 in 0..=4, y: fixed64 in 0..=2) -> fixed64 in 0..=2 {
+  let z: fixed64 = x * y
+  if x > 1 { return z / 4 }
+  return x * y
+}
+
+fn over(x: fixed64 in 0..=4, y: fixed64 in 1..=2) -> fixed64 in 0..=2 {
+  let z: fixed64 = x / y
+  if x > 1 { return z / 4 }
+  return x / y
+}
+
+fn once(x: fixed64 in 0..=4, y: fixed64 in 0..=2) -> fixed64 in 0..=2 {
+  if x > 1 { return x * y / 4 }
+  return x * y
+}
+
+fn whole(x: i32 in 0..=4, y: i32 in 0..=2) -> i32 in 0..=2 {
+  let z = x * y
+  if x > 1 { return z / 4 }
+  return x * y
+}
+
+example {
+  again(x = 1, y = 2) == 2 and over(x = 1, y = 2) == 0.5 and once(x = 4, y = 2) == 2 and whole(x = 4, y = 2) == 2
+}

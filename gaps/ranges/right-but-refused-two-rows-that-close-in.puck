@@ -1,0 +1,15 @@
+/// Right, and refused by R011 at 118 and 120: `j` is at most both lengths, `i` stays below it. With `a` alone, or with one of the two mins left out,
+/// it is taken.
+module Made
+fn f(a: &[u32], b: &[u32], hi: u32) -> u32 {
+  var sum: u32 = 0
+  var i: u32 = 0
+  var j: u32 = u32(min(min(length(a), length(b), hi), 255))
+  while i + 1 < j bound 1024 {
+    j -= 1
+    sum = wrap(sum + a[i] + b[j])
+    i += 1
+  }
+  return sum
+}
+example { f(a = stack([1u32, 2, 3, 4]), b = stack([5u32, 6, 7, 8]), hi = 9) == 18 }

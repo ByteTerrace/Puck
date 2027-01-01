@@ -1,0 +1,20 @@
+/// Two arguments of one call lead to one arena: itself and a copy of its source.
+module Made
+import Arenas
+import Memory
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  let s = stack(Memory.Source)
+  s = a.source
+  return work(a = &a, s = &s)  // says E019
+}
+fn work(a: &Arenas.Arena, s: &Memory.Source) -> bool {
+  let x = alloc([u32; 1], &s) else { return false }
+  a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &s) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

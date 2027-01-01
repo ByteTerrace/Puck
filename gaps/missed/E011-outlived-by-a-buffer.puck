@@ -1,0 +1,20 @@
+/// What a frame made is outlived: a function has a buffer of its caller go on in an arena of its own.
+module Made
+import Arenas
+import Buffers
+fn begin(g: &Buffers.Buffer) {
+  middle(g = &g, pad = stack([u8; 1024]))
+}
+fn middle(g: &Buffers.Buffer, pad: &[u8]) {
+  for i in 0..length(pad) { pad[i] = 1 }
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  g.over(memory = [], next = &a.source)  // says E011
+}
+fn door() -> bool {
+  let h = stack(Buffers.Buffer)
+  begin(g = &h)
+  let y = alloc([u8 in 0..=3; 8], &h.source) else { return false }
+  let n: u32 = y[0]
+  return n > 3
+}

@@ -1,0 +1,14 @@
+/// Memory that an allocator was handed is written, and a view that lies in it gets a length that nothing has.
+module Made
+import Arenas
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let a = stack(Arenas.Arena)
+  a.over(own)
+  let y = alloc([[u8]; 1], &a.source) else { return false }
+  let bytes = &own
+  for i in 0..length(bytes) { bytes[i] = 200 }  // says E019
+  let n: u32 = if length(y[0]) > 1000 then 4 else 0
+  return n > 3
+}
+example { door() }

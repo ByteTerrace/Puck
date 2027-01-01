@@ -1,0 +1,20 @@
+/// A function takes a block by the source of an arena, resets the arena by another argument and returns the block.
+module Made
+import Arenas
+import Memory
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  let x = work(a = &a, s = &a.source)
+  let y = alloc([u32 in 0..=3; 1], &a.source) else { return false }
+  if length(x) < 1 { return false }
+  x[0] = 100  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+fn work(a: &Arenas.Arena, s: &Memory.Source) -> &[u32] {
+  let x = alloc([u32; 1], &s) else { return [] }
+  a.reset(0)
+  return x
+}
+example { door() }

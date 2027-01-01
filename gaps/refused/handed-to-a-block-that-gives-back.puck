@@ -1,0 +1,21 @@
+/// A function hands its block a view of the memory of an arena. The block gives the arena back and reads the view. No seed up to 81 refuses
+/// it (E019 is due), and the block reads what `next` wrote (X004).
+module HandedAndGivenBack
+import Arenas
+fn lent(a: &Arenas.Arena, do: fn(v: [u32])) {
+  let mark = a.mark()
+  if let v = alloc([u32; 2], &a.source) { do(v = v) }
+  a.reset(mark)
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  var got: u32 = 0
+  lent(a = &a, do = (v) {
+    a.reset(0)
+    if let next = alloc([u32; 2], &a.source) { next[0] = 7 }
+    got = v[0] else 0
+  })
+  got == 0
+}

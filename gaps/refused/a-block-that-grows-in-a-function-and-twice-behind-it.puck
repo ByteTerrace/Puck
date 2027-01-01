@@ -1,0 +1,25 @@
+/// A growth releases nothing, however many there are and wherever they stand: a view of the first block is good behind
+/// two in a function and two in lines of their own.
+// puckc check --passes
+module BlockThatGrowsInAFunctionAndTwiceBehindIt
+import Arenas
+import Memory
+
+fn twice(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let one = resize([u32; length(block) + 8], &from, block) else { return none }
+  let two = resize([u32; length(one) + 8], &from, one) else { return none }
+  return two
+}
+export fn first_of(kept: &Arenas.Arena) -> u32 {
+  let block = alloc([u32; 24], &kept.source) else { return 1000 }
+  block[0] = 7
+  let grown = twice(block = block, from = &kept.source) else { return 1000 }
+  let more = resize([u32; length(grown) + 8], &kept.source, grown) else { return 1000 }
+  let most = resize([u32; length(more) + 8], &kept.source, more) else { return 1000 }
+  return block[0]
+}
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  first_of(kept = &arena) == 7
+}

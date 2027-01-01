@@ -133,6 +133,86 @@ model calls them right. The model goes by the rules of `memory-judged`. So it al
 reads another one, where only some other function makes the two the same memory. Whether that is to be refused in that
 function, in its caller or nowhere is not decided, and the same holds for `E019-kin-across-members` above.
 
+## Found by drawn programs
+
+These come from `claude/wonderful-einstein-ac0osy`, which drew programs on a cloud machine until 31 December. All that once gave a wrong number there gives
+the right one at f42a46e9ae, as far as it could be judged. What is left is this.
+
+Accepted, and wrong:
+
+- [E011-outlived-by-a-buffer](missed/E011-outlived-by-a-buffer.puck)
+- [E011-outlived-by-a-copied-source](missed/E011-outlived-by-a-copied-source.puck)
+- [E011-outlived-by-a-source-that-may-be-none](missed/E011-outlived-by-a-source-that-may-be-none.puck)
+- [E011-outlived-by-a-supply-in-a-block](missed/E011-outlived-by-a-supply-in-a-block.puck)
+- [E011-outlived-by-a-supply-in-a-loop](missed/E011-outlived-by-a-supply-in-a-loop.puck)
+- [E011-outlived-by-a-supply-in-a-row](missed/E011-outlived-by-a-supply-in-a-row.puck)
+- [E011-outlived-by-a-supply-of-another-module](missed/E011-outlived-by-a-supply-of-another-module.puck)
+- [E011-outlived-by-an-arena-in-a-block](missed/E011-outlived-by-an-arena-in-a-block.puck)
+- [E011-outlived-by-the-source-of-a-reserve](missed/E011-outlived-by-the-source-of-a-reserve.puck)
+- [E011-outlived-one-of-several](missed/E011-outlived-one-of-several.puck)
+- [E019-lent-and-written-ahead-of-the-taking](missed/E019-lent-and-written-ahead-of-the-taking.puck)
+- [E019-lent-and-written-by-another-module](missed/E019-lent-and-written-by-another-module.puck)
+- [E019-lent-and-written-by-the-one-that-it-was-taken-from](missed/E019-lent-and-written-by-the-one-that-it-was-taken-from.puck)
+- [E019-lent-and-written-in-a-block](missed/E019-lent-and-written-in-a-block.puck)
+- [E019-lent-and-written-through-a-list](missed/E019-lent-and-written-through-a-list.puck)
+- [E019-lent-and-written-through-the-struct-around-it](missed/E019-lent-and-written-through-the-struct-around-it.puck)
+- [E019-lent-and-written-under-a-view](missed/E019-lent-and-written-under-a-view.puck)
+- [E019-lent-and-written-under-an-arena-in-it](missed/E019-lent-and-written-under-an-arena-in-it.puck)
+- [E019-lent-by-a-function-and-written](missed/E019-lent-by-a-function-and-written.puck)
+- [E019-lent-to-a-buffer-and-written](missed/E019-lent-to-a-buffer-and-written.puck)
+- [E019-lent-to-an-arena-and-a-buffer](missed/E019-lent-to-an-arena-and-a-buffer.puck)
+- [E019-lent-twice-in-parts-that-overlap](missed/E019-lent-twice-in-parts-that-overlap.puck)
+- [E019-one-arena-twice-and-left-in-a-member](missed/E019-one-arena-twice-and-left-in-a-member.puck)
+- [E019-one-arena-twice-and-returned](missed/E019-one-arena-twice-and-returned.puck)
+- [E019-one-arena-twice-as-a-buffer-over-it](missed/E019-one-arena-twice-as-a-buffer-over-it.puck)
+- [E019-one-arena-twice-as-a-copied-source](missed/E019-one-arena-twice-as-a-copied-source.puck)
+- [E019-one-arena-twice-as-a-member](missed/E019-one-arena-twice-as-a-member.puck)
+- [E019-one-arena-twice-as-a-row](missed/E019-one-arena-twice-as-a-row.puck)
+- [E019-one-arena-twice-as-a-supply](missed/E019-one-arena-twice-as-a-supply.puck)
+- [E019-one-arena-twice-as-an-element](missed/E019-one-arena-twice-as-an-element.puck)
+- [E019-one-arena-twice-as-the-first-of-a-buffer](missed/E019-one-arena-twice-as-the-first-of-a-buffer.puck)
+- [E019-one-arena-twice-through-a-block](missed/E019-one-arena-twice-through-a-block.puck)
+- [E019-one-heap-by-two-names](missed/E019-one-heap-by-two-names.puck)
+- [E019-one-reserve-by-two-names](missed/E019-one-reserve-by-two-names.puck)
+- [E019-over-in-a-buffer-by-its-next-arena](missed/E019-over-in-a-buffer-by-its-next-arena.puck)
+- [E019-over-in-a-buffer-that-a-block-reads-again](missed/E019-over-in-a-buffer-that-a-block-reads-again.puck)
+- [E019-over-two-calls-below-behind-two-that-may-leave-it](missed/E019-over-two-calls-below-behind-two-that-may-leave-it.puck)
+
+Refused, and right as the branch has it:
+
+- [a-block-that-grows-in-a-function-and-twice-behind-it](refused/a-block-that-grows-in-a-function-and-twice-behind-it.puck)
+- [a-block-that-grows-twice-behind-a-function](refused/a-block-that-grows-twice-behind-a-function.puck)
+- [a-view-from-before-a-function-that-grows-twice](refused/a-view-from-before-a-function-that-grows-twice.puck)
+- [a-view-from-before-four-growths-two-of-them-in-one-function](refused/a-view-from-before-four-growths-two-of-them-in-one-function.puck)
+- [copied-back-between-two-runs](refused/copied-back-between-two-runs.puck)
+- [given-back-by-the-block-that-took](refused/given-back-by-the-block-that-took.puck)
+- [given-back-by-the-block-then-emptied](refused/given-back-by-the-block-then-emptied.puck)
+- [handed-to-a-block-that-gives-back](refused/handed-to-a-block-that-gives-back.puck)
+- [kept-from-a-member-that-another-block-empties](refused/kept-from-a-member-that-another-block-empties.puck)
+- [moved-out-then-given-back-by-the-block](refused/moved-out-then-given-back-by-the-block.puck)
+- [read-and-cleared-in-a-block](refused/read-and-cleared-in-a-block.puck)
+- [renewed-behind-the-block](refused/renewed-behind-the-block.puck)
+- [right-but-refused-a-block-that-never-runs-and-a-loop-that-does](refused/right-but-refused-a-block-that-never-runs-and-a-loop-that-does.puck)
+- [set-then-handed-on](refused/set-then-handed-on.puck)
+- [stored-elsewhere-then-emptied](refused/stored-elsewhere-then-emptied.puck)
+- [stored-from-the-block-that-gives-it](refused/stored-from-the-block-that-gives-it.puck)
+- [stored-in-an-inner-block](refused/stored-in-an-inner-block.puck)
+- [taken-ahead-of-a-block-that-gives-back](refused/taken-ahead-of-a-block-that-gives-back.puck)
+- [taken-in-a-block-given-back-behind-it](refused/taken-in-a-block-given-back-behind-it.puck)
+
+Right, and refused for a range or an index, which is no matter of memory:
+
+- [product-of-a-unit64-divided](ranges/product-of-a-unit64-divided.puck)
+- [right-but-refused-a-fixed-product-asked-again](ranges/right-but-refused-a-fixed-product-asked-again.puck)
+- [right-but-refused-a-root-and-a-quotient-by-one-step](ranges/right-but-refused-a-root-and-a-quotient-by-one-step.puck)
+- [right-but-refused-a-test-that-is-kept-and-used-twice](ranges/right-but-refused-a-test-that-is-kept-and-used-twice.puck)
+- [right-but-refused-behind-six-other-questions](ranges/right-but-refused-behind-six-other-questions.puck)
+- [right-but-refused-equal-by-two-comparisons](ranges/right-but-refused-equal-by-two-comparisons.puck)
+- [right-but-refused-six-numbers-that-count](ranges/right-but-refused-six-numbers-that-count.puck)
+- [right-but-refused-two-rows-that-close-in](ranges/right-but-refused-two-rows-that-close-in.puck)
+
+Its folder `finds/near` has 282 more near these, most of them one program with small changes. They are not here.
+
 ## The branches that these come from
 
 Origin has them no more. Their checks were older tries, far behind the compiler of today. These were their last commits:
@@ -146,3 +226,4 @@ Origin has them no more. Their checks were older tries, far behind the compiler 
 | `vnext-doors` | `23d2ba21e303d57f46632ddd19d1f93287233789` |
 | `deck-e011-shape` | `6a96ba26624d2083e331b168e490fed735bf2180` |
 | `case-cover` | `57fb5f7cb3` |
+| `claude/wonderful-einstein-ac0osy` | `c64977b265a14cb62363955ab706275db12204ac` |

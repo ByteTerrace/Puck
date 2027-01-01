@@ -1,0 +1,18 @@
+// A block takes memory into an outer variable, and the function that ran it gives the memory back behind it.
+// The seed of landing 71 refuses `was[0]` with E019. Those of 72 and 73 take it, and the example reads what `next` wrote (X004).
+module Made
+import Arenas
+fn lent(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  var was: [u32] = []
+  lent(a = &a, do = () { was = alloc([u32; 2], &a.source) else [] })
+  let next = alloc([u32; 2], &a.source) else { return }
+  next[0] = 7
+  (was[0] else 0) == 0
+}

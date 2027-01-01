@@ -1,0 +1,5 @@
+/// `f` is 0 here. "puckc bug", Operation 7, in each way. With 2 or 3 for the 4
+/// it compiles.
+module Divided
+fn f(u: unit64, w: unit64) -> unit64 { return ((u * 4) / w) else 1 }
+example { f(u = 0, w = 1) == 0 }

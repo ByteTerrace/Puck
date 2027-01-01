@@ -1,0 +1,17 @@
+/// Memory that an allocator was handed is written under an arena that lies over a block of it.
+module Made
+import Arenas
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let a = stack(Arenas.Arena)
+  a.over(own)
+  let c = stack(Arenas.Arena)
+  let more = alloc([u8; 24], &a.source) else { return false }
+  c.over(more)
+  let y = alloc([u8 in 0..=3; 1], &c.source) else { return false }
+  let bytes = &own
+  for i in 0..length(bytes) { bytes[i] = 200 }  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

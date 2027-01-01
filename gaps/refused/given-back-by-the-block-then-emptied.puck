@@ -1,0 +1,28 @@
+/// Wrong, and taken by 123, refused by 108 to 120: `other` keeps what the block gave back, which is the room in `taken`. The function empties `taken`
+/// and runs the block once more, and after that nobody knows that `other` lies in the arena.
+module Made
+import Arenas
+struct Desk { taken: &[u32] other: &[u32] }
+fn some(a: &Arenas.Arena, with: u32) -> &[u32] {
+  let made = alloc([u32; 2], &a.source) else []
+  if let first = &made[0] { first = with }
+  return made
+}
+fn twice(d: &Desk, do: fn(v: &[u32]) -> &[u32]) {
+  d.other = do(v = d.taken)
+  d.taken = []
+  let _ = do(v = d.taken)
+}
+fn seen(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, with = 1)
+  twice(d = &d, do = (v) { v })
+  a.reset(0)
+  let _ = some(a = &a, with = 99)
+  return d.other[0] else 0
+}
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  seen(a = &a) == 99
+}

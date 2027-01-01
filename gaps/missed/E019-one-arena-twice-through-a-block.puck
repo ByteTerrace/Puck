@@ -1,0 +1,22 @@
+/// Two arguments of one call lead to one arena: itself and its source, to a function that is handed on as a block of
+/// code.
+module Made
+import Arenas
+import Memory
+fn run(a: &Arenas.Arena, s: &Memory.Source, f: fn(a: &Arenas.Arena, s: &Memory.Source) -> bool) -> bool {
+  return f(a = &a, s = &s)
+}
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  return run(a = &a, s = &a.source, f = work)  // says E019
+}
+fn work(a: &Arenas.Arena, s: &Memory.Source) -> bool {
+  let x = alloc([u32; 1], &s) else { return false }
+  a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &s) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

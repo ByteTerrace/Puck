@@ -1,0 +1,21 @@
+// A block that grows in an arena keeps the views from before, also where a function gave it on in between and nobody knows
+// how long it is.
+module Blocks
+import Arenas
+
+fn same(block: &[u32]) -> &[u32] { return block }
+
+fn work(kept: &Arenas.Arena) -> u32 {
+  let first = alloc([u32; 24], &kept.source) else { return 1000 }
+  first[0] = 7
+  let given = same(block = first)
+  let longer = resize([u32; length(given) + 8], &kept.source, given) else { return 1000 }
+  let longest = resize([u32; length(longer) + 8], &kept.source, longer) else { return 1000 }
+  return first[0]
+}
+
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 4096]))
+  work(kept = &kept) == 7
+}

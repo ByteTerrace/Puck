@@ -1,0 +1,16 @@
+/// What a frame made is outlived by one of several in a row, which is chosen by a number.
+module Made
+import Arenas
+import Supplies
+struct Row { all: [Supplies.Supply; 3] }
+fn begin(r: &Row, i: u32 in 0..3) {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  r.all[i].open(&a.source)  // says E011
+}
+export fn door() -> u32 {
+  let r = stack(Row)
+  begin(r = &r, i = 1)
+  let y = alloc([u8 in 0..=3; 8], &r.all[1].from) else { return 0 }
+  return y[0]
+}

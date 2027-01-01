@@ -1,0 +1,22 @@
+/// A function takes a block by the source of an arena, leaves it in a member and resets the arena by another argument.
+module Made
+import Arenas
+import Memory
+struct Hold { v: &[u32] }
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  let h = stack(Hold)
+  if not work(a = &a, h = &h, s = &a.source) { return false }
+  let y = alloc([u32 in 0..=3; 1], &a.source) else { return false }
+  if length(h.v) < 1 { return false }
+  h.v[0] = 100  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+fn work(a: &Arenas.Arena, h: &Hold, s: &Memory.Source) -> bool {
+  h.v = alloc([u32; 1], &s) else { return false }
+  a.reset(0)
+  return true
+}
+example { door() }

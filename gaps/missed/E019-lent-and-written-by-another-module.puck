@@ -1,0 +1,19 @@
+/// Memory that an allocator was handed is written by a function of another module.
+module Other
+import Arenas
+export fn begin(a: &Arenas.Arena, m: &[u8]) { a.over(m) }
+export fn soil(m: &[u8]) { for i in 0..length(m) { m[i] = 200 } }
+export fn over_for(a: &Arenas.Arena) { a.reset(0) }
+module Made
+import Other
+import Arenas
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let a = stack(Arenas.Arena)
+  Other.begin(a = &a, m = own)
+  let y = alloc([u8 in 0..=3; 8], &a.source) else { return false }
+  Other.soil(m = &own)  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

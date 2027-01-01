@@ -1,0 +1,18 @@
+/// A function takes memory, runs its block, and reads what it took. The block gives that memory back. No seed refuses the call
+/// (E019 is due), and the example reads what `next` wrote (X004).
+module TakenAhead
+import Arenas
+fn kept(a: &Arenas.Arena, do: fn()) -> u32 {
+  let v = alloc([u32; 2], &a.source) else []
+  do()
+  return v[0] else 0
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  kept(a = &a, do = () {
+    a.reset(0)
+    if let next = alloc([u32; 2], &a.source) { next[0] = 7 }
+  }) == 0
+}

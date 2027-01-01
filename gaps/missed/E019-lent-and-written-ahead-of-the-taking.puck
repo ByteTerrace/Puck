@@ -1,0 +1,14 @@
+/// An arena counts on zeros in the memory that it was lent, and its first name writes other bytes there before the arena
+/// gives a block.
+module Made
+import Arenas
+fn door() -> bool {
+  let own = stack([u8; 64])
+  let a = stack(Arenas.Arena)
+  a.over(own)
+  for i in 0..64 { own[i] = 200 }  // says E019
+  let y = alloc([u8 in 0..=3; 8], &a.source) else { return false }
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

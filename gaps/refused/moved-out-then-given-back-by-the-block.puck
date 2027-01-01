@@ -1,0 +1,28 @@
+/// Wrong, and taken by 67 to 123: the function moves the view out of `taken` into a name, empties the member, and keeps what the block gives back for the
+/// name. After that nobody knows that `other` lies in the arena: `d.other[0]` reads what another room has written there.
+module Made
+import Arenas
+struct Desk { taken: &[u32] other: &[u32] }
+fn some(a: &Arenas.Arena, with: u32) -> &[u32] {
+  let made = alloc([u32; 2], &a.source) else []
+  if let first = &made[0] { first = with }
+  return made
+}
+fn twice(d: &Desk, do: fn(v: &[u32]) -> &[u32]) {
+  let had = d.taken
+  d.taken = []
+  d.other = do(v = had)
+}
+fn seen(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, with = 1)
+  twice(d = &d, do = (v) { v })
+  a.reset(0)
+  let _ = some(a = &a, with = 99)
+  return d.other[0] else 0
+}
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  seen(a = &a) == 99
+}

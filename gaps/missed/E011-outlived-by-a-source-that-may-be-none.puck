@@ -1,0 +1,22 @@
+/// What a frame made is outlived: a function copies the source of its own arena to an optional member of its caller.
+module Made
+import Arenas
+import Memory
+struct Perhaps { s: Memory.Source? }
+fn begin(g: &Perhaps) {
+  middle(g = &g, pad = stack([u8; 1024]))
+}
+fn middle(g: &Perhaps, pad: &[u8]) {
+  for i in 0..length(pad) { pad[i] = 1 }
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  g.s = a.source  // says E011
+}
+fn door() -> bool {
+  let h = stack(Perhaps)
+  begin(g = &h)
+  let got = &h.s else { return false }
+  let y = alloc([u8 in 0..=3; 8], &got) else { return false }
+  let n: u32 = y[0]
+  return n > 3
+}

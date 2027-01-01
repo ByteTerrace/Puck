@@ -1,0 +1,33 @@
+/// Right, and refused by landing 159 with R011 at `v[i + j]`, with no word that a limit was reached: the six questions
+/// use up the 24 guesses of the loop (`most_guesses` in `recurrences.puck`) before the index is looked at. With the
+/// index asked before them it is taken, with one question less too, and with 96 guesses too.
+module Made
+
+fn total(v: &[u8], m: u32 in 0..=9) -> u32 {
+  var i: u32 = 0
+  var j = u32(min(length(v), 100))
+  var a: u32 = 0
+  var b: u32 = 0
+  var c: u32 = 0
+  var d: u32 = 0
+  var e: u32 = 0
+  while j > 0 bound 100 {
+    j -= 1
+    if a > b + m { return 2 }
+    if a > c + m { return 3 }
+    if a > d + m { return 4 }
+    if a > e + m { return 5 }
+    if b > a + m { return 6 }
+    if b > c + m { return 7 }
+    if v[i + j] > 200 { return i }
+    a += 1
+    b += 1
+    c += 1
+    d += 1
+    e += 1
+    i += 1
+  }
+  return 1
+}
+
+example { total(v = stack([1, 2, 3]), m = 0) == 1 }

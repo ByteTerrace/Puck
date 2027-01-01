@@ -1,0 +1,13 @@
+/// Two arguments of one call lead to one reserve: itself, which gives all back, and its source, which a block was taken
+/// from.
+module Made
+import Memory
+import Reserves
+fn work(r: &Reserves.Reserve, s: &Memory.Source) -> u32 {
+  let x = alloc([u32; 1], &s) else { return 0 }
+  r.reset()
+  return x[0]
+}
+export fn door(r: &Reserves.Reserve) -> u32 {
+  return work(r = &r, s = &r.source)  // says E019
+}

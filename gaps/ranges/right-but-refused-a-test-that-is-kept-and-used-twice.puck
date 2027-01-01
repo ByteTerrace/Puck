@@ -1,0 +1,13 @@
+/// Right, and refused by landings 158 and 159 with R015 at `return z`: "The inferred range is `1..=100`". Behind `if c`
+/// only the 1 is left. It is refused alike with `x > 5` written out in both places, and with a `bool` parameter for
+/// `c`.
+module Made
+
+fn kept(x: u8) -> u8 in 0..=3 {
+  let c = x > 5
+  let z = if c then 100 else 1
+  if c { return 0 }
+  return z
+}
+
+example { kept(x = 9) == 0 and kept(x = 2) == 1 }

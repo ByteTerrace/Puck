@@ -1,0 +1,24 @@
+/// Wrong, and taken by 67 to 112: the block copies `taken` to `other`, the function copies it back between two runs and gives the memory back. Without
+/// the second run it is refused, E019. The example shows that what is read was written by somebody else.
+module CopiedBackBetweenTwoRuns
+import Arenas
+struct Desk { taken: [u32] other: [u32] }
+fn runs(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  do()
+  d.taken = d.other
+  do()
+  a.reset(0)
+}
+fn read(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  runs(a = &a, d = &d, do = () { d.other = d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return d.taken[0] else 1
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  read(a = &a) == 7
+}

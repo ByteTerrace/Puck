@@ -1,0 +1,25 @@
+/// Wrong, and taken by 71 to 108: the block gives what the member holds, the function stores that to the same member and gives the memory back.
+/// An early `return` ahead of it is enough that 102 takes it again. The example shows that what is read was written by somebody else.
+module StoredFromItsGiver
+import Arenas
+struct Desk { taken: [u32] }
+fn g(a: &Arenas.Arena, d: &Desk, p: bool, do: fn() -> [u32]) -> [u32] {
+  if p { return [] }
+  d.taken = do()
+  let v = do()
+  a.reset(0)
+  return v
+}
+fn f(a: &Arenas.Arena, p: bool) -> u32 {
+  let d = stack(Desk)
+  d.taken = alloc([u32; 2], &a.source) else []
+  let r = g(a = &a, d = &d, p = p, do = () { d.taken })
+  if let mine = alloc([u32; 2], &a.source) { mine[0] = 7 }
+  return r[0] else 1
+}
+example {
+  let bytes = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(bytes)
+  f(a = &a, p = false) == 7
+}

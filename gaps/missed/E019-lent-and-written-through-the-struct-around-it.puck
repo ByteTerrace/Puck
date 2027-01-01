@@ -1,0 +1,15 @@
+/// Memory that an allocator was handed lies in the struct beside it, and is written there under a block of the
+/// allocator.
+module Made
+import Arenas
+struct Room { bytes: [u8; 64] a: Arenas.Arena }
+fn door() -> bool {
+  let r = stack(Room)
+  r.a.over(&r.bytes)
+  let y = alloc([u8 in 0..=3; 8], &r.a.source) else { return false }
+  let bytes = &r.bytes
+  for i in 0..length(bytes) { bytes[i] = 200 }  // says E019
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

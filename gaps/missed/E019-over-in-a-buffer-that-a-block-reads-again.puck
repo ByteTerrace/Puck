@@ -1,0 +1,20 @@
+/// A block of code reads what a buffer took from an arena and resets the arena, and its callee runs it twice.
+module Made
+import Arenas
+import Buffers
+fn twice(f: fn()) { for _ in 0..2 { f() } }
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 96]))
+  let s = stack(Buffers.Buffer)
+  s.over(memory = [], next = &a.source)
+  let y = alloc([u32 in 0..=3; 1], &s.source) else { return false }
+  var n: u32 = 0
+  twice(f = () {
+    n = max(n, y[0])  // says E019
+    a.reset(0)
+    if let z = alloc([u32; 1], &s.source) { z[0] = 200 }
+  })
+  return n > 3
+}
+example { door() }

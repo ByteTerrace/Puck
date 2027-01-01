@@ -1,0 +1,28 @@
+/// A growth releases nothing, whether a function makes it, one function calls that function twice, or it stands in a
+/// line of its own: a view of the first block is good behind all four.
+// puckc check --passes
+module FourGrowthsTwoOfThemInOneFunction
+import Arenas
+import Memory
+
+fn longer(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let made = resize([u32; length(block) + 8], &from, block) else { return none }
+  return made
+}
+fn twice(block: &[u32], from: &Memory.Source) -> &[u32]? {
+  let one = longer(block = block, from = &from) else { return none }
+  return longer(block = one, from = &from)
+}
+export fn first_of(kept: &Arenas.Arena) -> u32 {
+  let first = alloc([u32; 24], &kept.source) else { return 1000 }
+  first[0] = 7
+  let third = twice(block = first, from = &kept.source) else { return 1001 }
+  let fourth = resize([u32; length(third) + 8], &kept.source, third) else { return 1002 }
+  let fifth = resize([u32; length(fourth) + 8], &kept.source, fourth) else { return 1003 }
+  return first[0]
+}
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  first_of(kept = &arena) == 7
+}

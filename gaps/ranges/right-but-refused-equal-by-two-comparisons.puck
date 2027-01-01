@@ -1,0 +1,14 @@
+/// Right, and refused by landings 158 and 159 with R015 at the 9: behind `x <= y` and `y <= x` the two are equal, so `x
+/// != y` never holds and the 9 is never reached.
+module Made
+
+fn squeezed(x: u8, y: u8) -> u8 in 0..=3 {
+  if x <= y {
+    if y <= x {
+      if x != y { return 9 }
+    }
+  }
+  return 1
+}
+
+example { squeezed(x = 4, y = 4) == 1 and squeezed(x = 4, y = 5) == 1 }

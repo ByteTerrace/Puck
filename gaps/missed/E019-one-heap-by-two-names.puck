@@ -1,0 +1,12 @@
+/// Two arguments of one call lead to one heap: itself, which is closed, and its source, which a block was taken from.
+module Made
+import Heaps
+import Memory
+fn work(h: &Heaps.Heap, s: &Memory.Source) -> u32 {
+  let x = alloc([u32; 1], &s) else { return 0 }
+  h.close()
+  return x[0]
+}
+export fn door(h: &Heaps.Heap) -> u32 {
+  return work(h = &h, s = &h.source)  // says E019
+}

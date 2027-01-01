@@ -1,0 +1,21 @@
+/// Two arguments of one call lead to one arena: the struct around it and its source.
+module Made
+import Arenas
+import Memory
+struct Room { a: Arenas.Arena n: u32 }
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  let r = stack(Room)
+  r.a.over(stack([u8; 16]))
+  return work(r = &r, s = &r.a.source)  // says E019
+}
+fn work(r: &Room, s: &Memory.Source) -> bool {
+  let x = alloc([u32; 1], &s) else { return false }
+  r.a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &s) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }

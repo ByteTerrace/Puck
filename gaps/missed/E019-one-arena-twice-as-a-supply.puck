@@ -1,0 +1,20 @@
+/// Two arguments of one call lead to one arena: itself and a supply on it.
+module Made
+import Arenas
+import Supplies
+fn door() -> bool {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 16]))
+  let s = stack(Supplies.Supply)
+  s.open(&a.source)
+  return work(a = &a, s = &s)  // says E019
+}
+fn work(a: &Arenas.Arena, s: &Supplies.Supply) -> bool {
+  let x = alloc([u32; 1], &s.from) else { return false }
+  a.reset(0)
+  let y = alloc([u32 in 0..=3; 1], &s.from) else { return false }
+  x[0] = 100
+  let n: u32 = y[0]
+  return n > 3
+}
+example { door() }
