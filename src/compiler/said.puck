@@ -632,7 +632,10 @@ const rules: [[u8]; Code] = [
   """,
   S002 = "This token cannot appear here.",
   S003 = "A keyword cannot name a declaration.",
-  S004 = "A declaration or statement must appear in a part of the module that allows it.",
+  S004 = """
+  item: A declaration or statement must appear in a part of the module that allows it.
+  type: Write the type out or give a struct one member of that type.
+  """,
   S005 = "Use `bound` on `while` except in scripts that wait every iteration or node loops marked `unbounded`.",
   S006 = "Types, expressions and statements nest at most 200 levels deep.",
   S007 = "Use `and`, `or` and `not` for logical operations.",

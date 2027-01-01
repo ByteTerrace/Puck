@@ -3020,6 +3020,28 @@ positional fn module_items(p: &Parser) {
     p.once()
     let from = p.mark()
     let word = p.word
+    let head = if word == "export" then wrap(p.at + 1) else p.at
+    if p.text(head) == "type" and p.kind_at(wrap(head + 1)) == .Name and p.kind_at(wrap(head + 2)) == .Assign {
+      p.enter_item()
+      let _ = p.accept_word("export")
+      let start = p.start
+      p.take()
+      let name = p.word
+      p.take()
+      p.take()
+      let type = p.start
+      p.type_of(false)
+      p.tell(
+        .S004,
+        start,
+        p.before,
+        "Puck has no second name for a type\nhelp: Write `{b}` wherever you need that type, or define a distinct type with one member, as in `struct {a} { value: {b} }`.",
+        name,
+        p.slice(type, p.before),
+      )
+      p.close(from, .Error)
+      continue
+    }
     if not is_item(word) and not (word == "id" and p.next == .Name) {
       let start = p.start
       let goes = p.astray == none and not p.fresh and p.kind_at(wrap(p.at - 1)) != .CloseBrace
