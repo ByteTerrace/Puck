@@ -80,7 +80,7 @@ check one program instead. It uses the same resolved names as `ask`. Calls, func
 types, constants and member references count. Imports alone, local names, strings and comments
 do not. An entry and its callable exports, the instances and exports of a world, the entry of
 a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
-start the search. A system's `holds` table supplies the service functions. The tick and shader
+start the search. A call through a contract reaches the matching exports of its implementations in that program. The tick and shader
 bodies of an overload share a name. Unlisted source folders have their own scope. In interface
 templates the check includes generated `hear_` calls and the capacities read from `view`,
 resolves qualified names of imports and binds
