@@ -220,8 +220,9 @@ positional fn walk_one(
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
   if supply.short { return false }
-  // Who takes or gives a bare address works for a node, whatever it does with it.
-  if takes_address(&types, &m, at) { effect = .node }
+  // The question and answer of an image entry are buffers supplied by the node. Their addresses
+  // are part of the calling convention. The steps of the entry and its callees still count.
+  if not Modules.answers(f) and takes_address(&types, &m, at) { effect = .node }
   for value in body.values {
     // Shaders have numbers of 128 bits, and no vectors of them.
     let is = types.row(value.type).is
