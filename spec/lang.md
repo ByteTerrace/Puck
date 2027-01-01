@@ -1139,6 +1139,11 @@ taken once, where the loop begins, with its address and its length: what the bod
 [into the place](../cases/views-that-a-loop-replaces.puck) where the view was changes nothing for the turns that follow.
 Use an index to write, obtain the position or visit structs with arrays (`T048`).
 
+A list written in the loop, as in `for n in [3, 5, 8]`, is evaluated once before the first turn.
+The loop variable can give the elements their type, as in `for n: u8 in []`. Otherwise, as in
+`stack([3, 5, 8])`, the first element with a type supplies it. Bare whole numbers default to
+`u32`, or `i32` with a leading minus on any element. An empty list needs a type (`T011`).
+
 Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
 A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
