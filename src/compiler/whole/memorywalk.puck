@@ -1589,11 +1589,15 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
   // its slots are read from.
   let after = stack(Lists.List(Fact))
   let mid = stack(State)
+  let gave_back = stack(Lists.List(u32))
   for pass in 0..2 {
   if pass == 1 {
     bind(&t, &w, at, said, answered)
     w.room.push_all(&after, w.tied.used())
     copy_state(&w, &w.now, &mid)
+    // What came in here too and may be a block of a holder that gave back: the function says itself where that is
+    // still shown, as for what it frees.
+    for holder in gave_back.used() { end_related(&t, &w, holder) }
   }
   for i in 0..length(said.events) {
     let one = said.events[i]
@@ -1654,7 +1658,7 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
             }
           }
           let mine: u32? = w.end_blocks(o, kept, one.does)
-          if kept == none and one.mark == nowhere { end_related(&t, &w, holder) }
+          if kept == none and one.mark == nowhere { w.room.push(&gave_back, holder) }
           if let event = mine {
             for need in said.needs {
               if need.event != i { continue }
@@ -2052,6 +2056,27 @@ positional fn replace_held(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u3
   for v in gone.used() { w.end(v) }
 }
 
+// What the function that the step [at] calls does, but for its blocks.
+positional fn called_does(
+  t: &Types.Table,
+  m: &Modules.Module,
+  w: &Walk,
+  book: [Unit],
+  own: u32,
+  at: u32,
+  f: Modules.Function,
+) {
+  let step = w.body.step(at)
+  if let run = Meanings.of(t.run(f.home), t.run(f.name)) {
+    library(&t, &m, &w, at, run)
+  } else if let called = answer_of(&m, book, own, step.number) {
+    apply(&t, &w, at, called.said, none)
+  } else {
+    for v in w.body.reads(step) { if carries(&t, w.body.value(v).type) { use(&t, &w, at, v, 0) } }
+  }
+  declared(&t, &m, &w, at, f)
+}
+
 // Does the step [at] and returns the step that follows it here, or none if the ways go on elsewhere.
 positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], own: u32, at: u32) -> u32? {
   let step = w.body.step(at)
@@ -2213,14 +2238,42 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       let f = m.functions.get(step.number) else { return next }
       let entered = stack(State)
       if step.region != 0 { copy_state(&w, &w.now, &entered) }
-      if let run = Meanings.of(t.run(f.home), t.run(f.name)) {
-        library(&t, &m, &w, at, run)
-      } else if let called = answer_of(&m, book, own, step.number) {
-        apply(&t, &w, at, called.said, none)
-      } else {
-        for v in w.body.reads(step) { if carries(&t, w.body.value(v).type) { use(&t, &w, at, v, 0) } }
+      // Where an operand can be one of a few things, the call is done for each by itself: what it does to the one
+      // it does not do to the others.
+      var split = nowhere
+      for v in w.body.reads(step) {
+        let one = w.body.value(v)
+        if split != nowhere or one.is == .constant or finds(w.body.maker(v).op) { continue }
+        let form = t.row(one.type).is.form
+        if form != .reference and form != .view { continue }
+        let shown = count(for x in w.now.facts.used() where x.place == w.place(v, 0) and not x.over)
+        if shown >= 2 and shown <= 3 and not any(for x in w.now.facts.used() where x.place == w.place(v, 0) and x.over) {
+          split = v
+        }
       }
-      declared(&t, &m, &w, at, f)
+      if split == nowhere {
+        called_does(&t, &m, &w, book, own, at, f)
+      } else {
+        let place = w.place(split, 0)
+        let each = stack(Lists.List(Fact))
+        for x in w.now.facts.used() { if x.place == place { w.room.push(&each, x) } }
+        let from = stack(State)
+        copy_state(&w, &w.now, &from)
+        let all = stack(State)
+        for k in 0..each.count {
+          copy_state(&w, &from, &w.now)
+          let _ = w.now.facts.remove_where(predicate = (it) { it.place == place })
+          var only = each.get(k) else { break }
+          only.choice = 0
+          only.value = false
+          w.room.push(&w.now.facts, only)
+          called_does(&t, &m, &w, book, own, at, f)
+          let _ = w.now.facts.remove_where(predicate = (it) { it.place == place })
+          w.room.push_all(&w.now.facts, each.used())
+          if k == 0 { copy_state(&w, &w.now, &all) } else { let _ = w.meet(&all) }
+        }
+        copy_state(&w, &all, &w.now)
+      }
       // A block that this function was handed and hands on may run in the call.
       for n in 0..Callorder.handed_by(&t, &m, step) {
         let handed = w.body.handed[sat(step.extra + n)] else { continue }
