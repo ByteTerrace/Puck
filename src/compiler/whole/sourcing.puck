@@ -20,6 +20,7 @@
 ///
 /// One file with another text can be read against a program that was read, whose other modules it borrows ([lend]).
 raw module Sourcing
+import Os
 import Traces
 import Arenas
 import Auditing
@@ -39,6 +40,7 @@ import JsonCode
 import Leads
 import Lists
 import Made
+import MemoryComparison
 import Maps
 import Modules
 import NameTable
@@ -1672,8 +1674,10 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   }
   unit.secret = p.room.zeros(count)
   // What an earlier build found hangs on the stamp of the module and on where views lie.
+  // A memory report compares both judgements. A cached pass has no body verdict to compare.
+  let compares = by.counts
   var of: [u8] = ""
-  if length(unit.stamp) != 0 {
+  if not compares and length(unit.stamp) != 0 {
     let all = stack(Lists.List(u8))
     p.room.push_all(&all, unit.stamp)
     p.room.push_all(&all, lies)
@@ -1721,6 +1725,13 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   let found: &[Vetting.Found] = p.room.zeros(todo.count)
   let hands = Spreading.hands(&p.room, max(crew.cores, 1))
   let is_whole = Vetting.all(&asked, crew, hands, found, &p.room, &by)
+  if compares and is_whole {
+    if let t = &table(&p)[0] {
+      if not MemoryComparison.compare(&t, &m, unit.path, todo.used(), found, &by) {
+        let _ = Os.warn(text = "memory-comparison-failed\n")
+      }
+    }
+  }
   if is_whole {
     for nth in 0..todo.count {
       let n = todo.get(nth) else { break }

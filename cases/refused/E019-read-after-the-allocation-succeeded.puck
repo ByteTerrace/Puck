@@ -1,0 +1,17 @@
+// Only the way that took the block reaches the reset. A different answer on the
+// way with no room does not make the read safe.
+module ReadAfterTaking
+import Arenas
+
+export positional fn read(a: &Arenas.Arena) -> u8 {
+  let bytes = alloc([u8; 1], &a.source) else { return 0 }
+  a.reset(0)
+  return bytes[0]  // says E019
+}
+
+export positional fn before(a: &Arenas.Arena) -> u8 {
+  let bytes = alloc([u8; 1], &a.source) else { return 0 }
+  let value = bytes[0]
+  a.reset(0)
+  return value
+}

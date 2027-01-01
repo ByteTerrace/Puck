@@ -1,0 +1,306 @@
+/// Compares the installed diagnosis of a body with its memory graph. Neither a gap nor a missing translation is
+/// evidence for accepting a body. Only the installed check writes diagnostics during the comparison.
+module MemoryComparison
+import Arenas
+import Callorder
+import Core
+import Lists
+import Meanings
+import MemoryCalls
+import MemoryStates
+import Modules
+import Nosmaller
+import Os
+import Pages
+import Said
+import Spans
+import Summaries
+import Supplies
+import Types
+import Vetting
+
+// Places are Core values. The extra holder represents this activation, so an alias of
+// a stack allocation cannot be returned. The labels are resolved after emission since
+// a single Core operation can check several operands or emit no action at all.
+struct Graph {
+  room: Supplies.Supply
+  code: Lists.List(MemoryCalls.Step)
+  labels: Lists.List(u32)
+  holders: Lists.List(u32)
+  frame: u32
+}
+
+positional fn carries(t: &Types.Table, b: &Core.Body, v: u32) -> bool {
+  let row = t.row(b.value(v).type)
+  return row.traits & (.addressed | .holds_view | .holds_address | .open) != .none
+      or row.is.form == .reference
+      or row.is.kind == .ptr
+      or t.run(row.is.home) == "Secrets"
+}
+
+positional fn holder(g: &Graph, v: u32) -> u32 {
+  for k in 0..g.holders.count { if g.holders.get(k) == v { return k } }
+  return g.room.put(&g.holders, v)
+}
+
+// The identity of a named source member belongs to its holder. A path through a
+// second struct needs projection identities before it can be compared.
+positional fn source(b: &Core.Body, v: u32) -> u32? {
+  let made = b.maker(v)
+  if made.op != .member { return v }
+  let root = b.read(made, 0)
+  if b.maker(root).op == .member { return none }
+  return root
+}
+
+positional fn argument(
+  t: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  step: Core.Step,
+  role: Meanings.Named,
+) -> u32? {
+  let f = m.functions.get(step.number) else { return none }
+  let params = f.params.view(m.params.used()) else { return none }
+  for i in 0..length(params) {
+    if t.run(params[i].name) == Meanings.spelled(role) { return b.reads(step)[i] else none }
+  }
+  return none
+}
+
+positional fn library(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body, step: Core.Step) -> [u8] {
+  let f = m.functions.get(step.number) else { return "missing-callee" }
+  let home = t.run(f.home)
+  let run = Meanings.of(home, t.run(f.name)) else {
+    if Meanings.speaks_for(home) { return "missing-row" }
+    if step.region != 0 or carries(&t, &b, step.value) or any(for v in b.reads(step) where carries(&t, &b, v)) {
+      return "call"
+    }
+    return ""
+  }
+  if run.count != 1 { return "multiple-effects" }
+  let row = Meanings.row(run.first) else { return "missing-row" }
+  if row.does == .leaves or row.does == .looks { return "" }
+  if home == "Secrets" {
+    let role = row.other else { return "secret-binding" }
+    let from = argument(&t, &m, &b, step, role) else { return "secret-binding" }
+    let action = stack(MemoryCalls.Step(does = .secret, place = step.value, from = from, meaning = run.first))
+    if let supply = row.holder {
+      let v = argument(&t, &m, &b, step, supply) else { return "secret-binding" }
+      action.holder = holder(&g, v)
+    }
+    g.room.push(&g.code, action)
+    return ""
+  }
+  let role = row.holder else { return "holder" }
+  let v = argument(&t, &m, &b, step, role) else { return "holder-binding" }
+  if b.maker(v).op == .member { return "holder-path" }
+  let of = holder(&g, v)
+  match row.does {
+    ends_since {
+      let mark = row.other else { return "mark" }
+      let to = argument(&t, &m, &b, step, mark) else { return "mark" }
+      if Nosmaller.number(&b, to) != 0 { return "extent" }
+      g.room.push(&g.code, MemoryCalls.Step(does = .resets, holder = of))
+    }
+    ends_all { g.room.push(&g.code, MemoryCalls.Step(does = .resets, holder = of)) }
+    closes { g.room.push(&g.code, MemoryCalls.Step(does = .closes, holder = of)) }
+    else { return "allocator" }
+  }
+  return ""
+}
+
+positional fn emit(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body, step: Core.Step) -> [u8] {
+  let first = b.read(step, 0)
+  let result = step.value
+  let shown = step.count > 0 and carries(&t, &b, result)
+  if step.op == .call { return library(&g, &t, &m, &b, step) }
+  match step.op {
+    branch {
+      let yes = b.regions[step.region] else { return "branch" }
+      let no = b.regions[yes.beside] else { return "branch" }
+      if yes.beside == 0 { return "branch" }
+      g.room.push(&g.code, MemoryCalls.Step(does = .tests, place = first, jumps = yes.first, or_else = no.first))
+    }
+    leave {
+      if step.to == Core.nowhere {
+        if first != Core.nowhere and carries(&t, &b, first) {
+          g.room.push(&g.code, MemoryCalls.Step(does = .gives, holder = g.frame, place = first))
+        }
+        g.room.push(&g.code, MemoryCalls.Step(does = .returns))
+      } else {
+        let target = b.step(step.to)
+        if target.count > 1 { return "multiple-results" }
+        if target.count == 1 and carries(&t, &b, target.value) {
+          g.room.push(&g.code, MemoryCalls.Step(does = .copies, place = target.value, from = first))
+        }
+        g.room.push(&g.code, MemoryCalls.Step(does = .passes, jumps = b.behind(step.to)))
+      }
+    }
+    stack, stack_many { g.room.push(&g.code, MemoryCalls.Step(does = .takes, holder = g.frame, place = result)) }
+    alloc {
+      if step.operands.count != 2 { return "resize" }
+      let root = source(&b, first) else { return "holder-path" }
+      g.room.push(&g.code, MemoryCalls.Step(does = .takes, holder = holder(&g, root), place = result))
+    }
+    member, element, whole, address, offset, place_at {
+      if first != Core.nowhere {
+        g.room.push(&g.code, MemoryCalls.Step(does = .copies, place = result, from = first))
+      }
+    }
+    make, variant {
+      if shown {
+        if count(for v in b.reads(step) where carries(&t, &b, v)) > 1 { return "aggregate" }
+        for v in b.reads(step) {
+          if carries(&t, &b, v) { g.room.push(&g.code, MemoryCalls.Step(does = .copies, place = result, from = v)) }
+        }
+      }
+    }
+    load, read {
+      if shown { return "contents" }
+      g.room.push(&g.code, MemoryCalls.Step(does = .uses, place = first))
+    }
+    store, write, fill {
+      if carries(&t, &b, b.read(step, 1)) { return "store" }
+      g.room.push(&g.code, MemoryCalls.Step(does = .writes_under, place = first))
+    }
+    holding { return "payload" }
+    call_block, call_host, call_at { return "indirect" }
+    attempt { }
+    choose, loop, again, answer, fault { return "control" }
+    copy, move_elements, pack, erase { return "contents" }
+    check {
+      if step.to != Core.nowhere {
+        let target = b.step(step.to)
+        if target.op != .attempt { return "control" }
+        let tried = b.regions[target.region] else { return "attempt" }
+        let failed = b.regions[tried.beside] else { return "attempt" }
+        if tried.beside == 0 or failed.params.count != 0 { return "carried" }
+        g.room.push(&g.code, MemoryCalls.Step(does = .passes, or_else = failed.first))
+      }
+    }
+    else {
+      if shown or step.region != 0 { return "result" }
+      for v in b.reads(step) {
+        if carries(&t, &b, v) { g.room.push(&g.code, MemoryCalls.Step(does = .uses, place = v)) }
+      }
+    }
+  }
+  return ""
+}
+
+positional fn judge(t: &Types.Table, m: &Modules.Module, b: &Core.Body, room: &Supplies.Supply) -> [u8] {
+  // Without a local allocation, an operation that ends memory or a reference to a
+  // payload, there is nothing in this body that could invalidate an incoming view.
+  if not any(for step in b.steps {
+    match step.op {
+      stack, stack_many, alloc, holding, call, call_block, call_host, call_at, address, place_at, write, store, copy,
+          fill, move_elements, erase { true }
+      else { false }
+    }
+  }) {
+    return "pass"
+  }
+  let g = stack(Graph)
+  g.room.open(&room.from)
+  let places: &[u32] = room.zeros(length(b.values))
+  // An allocation gives an optional view. Its address atom and the view made
+  // from it still show the block, even when the original value has no more uses.
+  for k in 0..length(places) {
+    let v = b.value(u32(k))
+    places[k] = if v.is == .atom and carries(&t, &b, u32(k)) then v.of else u32(k)
+  }
+  g.frame = holder(&g, Core.nowhere)
+  for step in b.steps {
+    g.room.push(&g.labels, g.code.count)
+    let why = emit(&g, &t, &m, &b, step)
+    if why != "" { return why }
+  }
+  g.room.push(&g.labels, g.code.count)
+  if room.short or g.room.short { return "short" }
+  for k in 0..g.code.count {
+    let action = &g.code.used()[k] else { return "step" }
+    if let to = action.jumps { action.jumps = g.labels.get(to) else { return "edge" } }
+    if let to = action.or_else { action.or_else = g.labels.get(to) else { return "edge" } }
+  }
+  let w = stack(MemoryStates.World)
+  let s = stack(MemoryStates.State)
+  MemoryStates.open(&w, &room.from)
+  MemoryStates.begin(&s, &room.from)
+  for v in g.holders.used() { let _ = MemoryStates.opened(&w, &s, v, none, none) }
+  let given = stack(MemoryCalls.Handed(places = places, holders = g.holders.used()))
+  let _ = MemoryCalls.apply(&w, &s, g.code.used(), &given)
+  if w.room.short or s.room.short or s.has(.unfinished) { return "unfinished" }
+  if s.has(.escaped) { return "E011" }
+  if s.has(.over) { return "E019" }
+  if s.faults.count != 0 { return "holder-state" }
+  if g.holders.count > 2 { return "aliases" }
+  return "pass"
+}
+
+// The old code is read only here, after the independent judgement.
+positional fn installed(m: &Modules.Module, f: Modules.Function, mistakes: [Said.Mistake]) -> [u8] {
+  for one in mistakes {
+    if one.code == .E011 or one.code == .E014 or one.code == .E019 { return Said.name_of(one.code) }
+  }
+  if Summaries.gaps(f.keeps.view(m.kept.used()) else []) != .none { return "gap" }
+  return "pass"
+}
+
+// Work and depth limits are both gaps even when the whole module was read.
+example {
+  let m = stack(Modules.Module)
+  m.kept = Lists.List(
+    memory = stack([Summaries.read_row(.work, false, false), Summaries.read_row(.deep, false, false)]),
+    count = 2,
+  )
+  installed(&m, Modules.Function(keeps = Spans.Span(at = 0, count = 1)), []) == "gap"
+  installed(&m, Modules.Function(keeps = Spans.Span(at = 1, count = 1)), []) == "gap"
+  installed(&m, Modules.Function(), []) == "pass"
+}
+
+/// Prints one row per checked body. A row other than pass or a diagnostic in the last column names the first missing
+/// translation or resource refusal.
+export positional fn compare(
+  t: &Types.Table,
+  m: &Modules.Module,
+  path: [u8],
+  todo: [u32],
+  found: [Vetting.Found],
+  by: &Pages.System,
+) -> bool {
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = 1 << 20) { return false }
+  var complete = true
+  for i in 0..length(todo) {
+    let n = todo[i]
+    if not Callorder.has_code(&m, n) { continue }
+    let f = m.functions.get(n) else { complete = false break }
+    let audited = found[i] else { complete = false break }
+    arena.reset(0)
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let b = stack(Core.Body)
+    if not Core.show(&m.core, f.code, &b) { complete = false break }
+    let next = if f.is_wrong or f.awaits_before then "prior-error" else judge(&t, &m, &b, &room)
+    let prior = installed(&m, f, audited.mistakes)
+    let line = room.joined([
+      "memory-pair\t",
+      path,
+      "\t",
+      t.run(m.name),
+      ".",
+      t.run(f.name),
+      "\t",
+      room.decimal(n),
+      "\t",
+      prior,
+      "\t",
+      next,
+      "\n"
+    ])
+    if room.short or arena.lacks or not Os.warn(text = line) { complete = false break }
+  }
+  arena.close()
+  return complete
+}
