@@ -1,0 +1,15 @@
+// The second argument never reaches the block, even through another call.
+module OneOfTwoHanded
+
+struct Saved { view: [u8] }
+
+fn send(view: [u8], other: [u8], do: fn(item: [u8])) {
+  if length(other) != 0 { do(item = view) }
+}
+fn forward(view: [u8], other: [u8], do: fn(item: [u8])) {
+  send(view = view, other = other, do = do)
+}
+fn holds(d: &Saved, view: [u8]) {
+  let local = stack([u8; 2])
+  forward(view = view, other = local, do = (v) { d.view = v })
+}

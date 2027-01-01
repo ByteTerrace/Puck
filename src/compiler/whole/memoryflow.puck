@@ -39,7 +39,7 @@ struct Place {
 
 // Both sides of an effect are relative to the arguments. An allocation at the
 // callee is a different site at every call, even for a recursive result.
-export enum Does { returns reads puts fills ends frees grows borrows after runs }
+export enum Does { returns reads puts fills ends frees grows borrows after runs hands unbound }
 export struct Role {
   parameter: u32 inside: bool = false taken: bool = false member: u32? = none deep: bool = false callback: bool = false
 }
@@ -579,6 +579,7 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
   g.taken.clear()
   g.bound_count = 0
   for one in all.used() {
+    if one.does == .hands or one.does == .unbound { continue }
     let dest = g.body.read(step, one.to.parameter)
     let targets = if one.to.taken then expanded(&g, at, one.to, false) else names(&g, dest)
     let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
@@ -645,6 +646,7 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
           }
         }
         runs { effect(&g, one) }
+        hands, unbound { }
       }
     }
   }
@@ -751,6 +753,39 @@ positional fn copied(t: &Types.Table, type: u32, left: u32) -> bool depth Types.
   }
 }
 
+// An input of a block is a particular operand at the invocation, not
+// every view reachable from the arguments of the enclosing call.
+positional fn hand(g: &Graph, target: Role, item: Origin) {
+  if let from = role(&g, item) {
+    effect(&g, Effect(does = .hands, from = from, to = target))
+  } else {
+    effect(&g, Effect(does = .unbound, from = target, to = target))
+  }
+}
+
+positional fn handed_input(
+  t: &Types.Table,
+  m: &Modules.Module,
+  g: &Graph,
+  at: u32,
+  formal: u32,
+  slot: u32,
+  dest: u32,
+  all: [Effect],
+) -> bool {
+  var found = false
+  for one in all {
+    if one.to.parameter != formal or one.to.member != slot { continue }
+    if one.does == .unbound { return false }
+    if one.does != .hands { continue }
+    let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
+        else actual(&g, at, one.from, false)
+    for item in inputs { give(&g, dest, item) }
+    found = true
+  }
+  return found
+}
+
 positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32, at: u32) {
   let step = g.body.step(at)
   let first = g.body.read(step, 0)
@@ -849,15 +884,36 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
           and (any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false)) {
         fail(&g, at, "refuse", "provide a checked body for this memory call", none)
       }
-      for i in 0..Callorder.handed_by(&t, &m, step) {
-        let handed = g.body.handed[sat(step.extra + i)] else { continue }
+      if Callorder.handed_by(&t, &m, step) == 0 { return }
+      let params = f.params.view(m.params.used()) else { g.room.mark_short() return }
+      let called = stack(Answer)
+      if let known = answer(&m, book, own, step.number) { called.effects = known.effects }
+      let all = called.effects.used()
+      var k = step.extra
+      for i in 0..length(params) {
+        if t.row(params[i].type).is.form != .behaviour { continue }
+        let handed = g.body.handed[k] else { g.room.mark_short() return }
+        wrap(k += 1)
         if handed.is == .function {
           if let callback = answer(&m, book, own, handed.number) { apply(&t, &m, &g, at, callback) }
+        } else if handed.is == .param {
+          for one in all {
+            if one.to.parameter != i or (one.does != .hands and one.does != .unbound) { continue }
+            let target = Role(parameter = handed.number, member = one.to.member)
+            if one.does == .unbound {
+              effect(&g, Effect(does = .unbound, from = target, to = target))
+              continue
+            }
+            let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
+                else actual(&g, at, one.from, false)
+            for item in inputs { hand(&g, target, item) }
+          }
         } else if handed.is == .block {
           let region = g.body.regions[handed.number] else { continue }
           for n in 0..region.params.count {
             let dest = sat(region.params.at + n)
             if not (g.holds[dest] else false) { continue }
+            if handed_input(&t, &m, &g, at, u32(i), n, dest, all) { continue }
             for v in g.body.reads(step) {
               g.arguments.clear()
               for name in names(&g, v) { include(&g, name) }
@@ -880,6 +936,10 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
     call_block, call_host, call_at {
       if step.op == .call_block {
         effect(&g, Effect(does = .runs, from = Role(parameter = step.number)))
+        for n in 0..step.operands.count {
+          let target = Role(parameter = step.number, member = n)
+          for item in names(&g, g.body.read(step, n)) { hand(&g, target, item) }
+        }
         give(&g, result, Origin(is = .callback, v = step.number))
       } else if any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false) {
         fail(&g, at, "refuse", "give the indirect call a checked memory contract", none)
