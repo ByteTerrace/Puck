@@ -1,0 +1,679 @@
+/// The game's tables of settings: what its code has for each, and what a file of the disc says instead. From
+/// `parameters.cpp` of the original and the tables of `NaviParms.h`, `PikiParms.h` and the like.
+module Settings
+import Gekkos
+import Scripts
+
+/// Reads a table up to its `{_eof}`. [keys] has the four letters of each setting, one after the other. Where two have
+/// the same letters, the second keeps what it has, as in the original.
+export positional fn read(s: &Scripts.Script, keys: [u8], to: &[Gekkos.Single]) {
+  for _ in 0..1000 {
+    let key = Scripts.word(&s)
+    if key == "_eof" or key == "" { return }
+    let size = Scripts.whole(&s)
+    var is_known = false
+    for i in 0..length(to) {
+      if (keys[i * 4..][0..4] else "") != key { continue }
+      to[i] = Scripts.single(&s)
+      is_known = true
+      break
+    }
+    if not is_known and size != 0 { Scripts.skip_line(&s) }
+  }
+}
+
+export const creature_count: u32 = 5
+export const creature_keys = "s000s001s002s003s004"
+export const creature: [Gekkos.Single; creature_count] = [
+  Gekkos.of("0.5"),
+  Gekkos.of("0.5"),
+  Gekkos.of("0.25"),
+  Gekkos.of("0.1"),
+  Gekkos.of("0.3")
+]
+export const creature_friction: u32 = 0
+export const creature_wall_reflection: u32 = 1
+export const creature_face_dir_adjust: u32 = 2
+export const creature_accel: u32 = 3
+export const creature_bounce_factor: u32 = 4
+
+export const crowd_count: u32 = 10
+export const crowd_keys = "fp01fp02fp03fp04fp04fp05fp06fp07fp08fp09"
+export const crowd: [Gekkos.Single; crowd_count] = [
+  Gekkos.of("5"),
+  Gekkos.of("8"),
+  Gekkos.of("20"),
+  Gekkos.of("95"),
+  Gekkos.of("60"),
+  Gekkos.of("90"),
+  Gekkos.of("40"),
+  Gekkos.of("60"),
+  Gekkos.of("60"),
+  Gekkos.of("90")
+]
+export const crowd_step_start_speed: u32 = 0
+export const crowd_walk_start_speed: u32 = 1
+export const crowd_run_start_speed: u32 = 2
+export const crowd_escape_start_speed: u32 = 3
+export const crowd_walk_playback_frame_count_min: u32 = 4
+export const crowd_walk_playback_frame_count_max: u32 = 5
+export const crowd_run_playback_frame_count_min: u32 = 6
+export const crowd_run_playback_frame_count_max: u32 = 7
+export const crowd_escape_playback_frame_count_min: u32 = 8
+export const crowd_escape_playback_frame_count_max: u32 = 9
+
+export const navi_count: u32 = 63
+export const navi_keys = "p000p060p062p001p053p002p003p004p056p038p005p020p006p007p008p009p010p011p024p025p054q000q001p026p037p042p039p040p021p041p022p023p031p032p033p034p035p036p048p049p043p044p048p045p046p047p050p051p052p055p057p058p059p061q002q003q004q005q006q007q008q009q010"
+export const navi: [Gekkos.Single; navi_count] = [
+  Gekkos.of("25"),
+  Gekkos.of("200"),
+  Gekkos.of("15"),
+  Gekkos.of("90"),
+  Gekkos.of("5"),
+  Gekkos.of("0.45"),
+  Gekkos.of("1"),
+  Gekkos.of("160"),
+  Gekkos.of("160"),
+  Gekkos.of("1.2"),
+  Gekkos.of("0.001"),
+  Gekkos.of("0.1"),
+  Gekkos.of("0.8"),
+  Gekkos.of("1"),
+  Gekkos.of("120"),
+  Gekkos.of("2.5"),
+  Gekkos.of("140"),
+  Gekkos.of("140"),
+  Gekkos.of("75"),
+  Gekkos.of("75"),
+  Gekkos.of("115"),
+  Gekkos.of("30"),
+  Gekkos.of("75"),
+  Gekkos.of("1"),
+  Gekkos.of("15"),
+  Gekkos.of("0"),
+  Gekkos.of("15"),
+  Gekkos.of("40"),
+  Gekkos.of("8"),
+  Gekkos.of("8.5"),
+  Gekkos.of("1"),
+  Gekkos.of("0.03"),
+  Gekkos.of("2"),
+  Gekkos.of("1"),
+  Gekkos.of("0.8"),
+  Gekkos.of("0.3"),
+  Gekkos.of("10"),
+  Gekkos.of("0.1"),
+  Gekkos.of("0.85"),
+  Gekkos.of("5"),
+  Gekkos.of("0.1"),
+  Gekkos.of("0.65"),
+  Gekkos.of("0.85"),
+  Gekkos.of("0"),
+  Gekkos.of("100"),
+  Gekkos.of("300"),
+  Gekkos.of("100"),
+  Gekkos.of("10"),
+  Gekkos.of("10"),
+  Gekkos.of("1"),
+  Gekkos.of("3"),
+  Gekkos.of("2"),
+  Gekkos.of("2"),
+  Gekkos.of("80"),
+  Gekkos.of("10"),
+  Gekkos.of("25"),
+  Gekkos.of("50"),
+  Gekkos.of("100"),
+  Gekkos.of("240"),
+  Gekkos.of("200"),
+  Gekkos.of("0.5"),
+  Gekkos.of("2"),
+  Gekkos.of("10")
+]
+export const navi_action_radius: u32 = 0
+export const navi_autopluck_distance: u32 = 1
+export const navi_pluck_distance_outside_onyon: u32 = 2
+export const navi_piki_call_max_radius: u32 = 3
+export const navi_piki_call_min_radius: u32 = 4
+export const navi_max_call_time: u32 = 5
+export const navi_circle_disappear_time: u32 = 6
+export const navi_move_speed: u32 = 7
+export const navi_run_speed: u32 = 8
+export const navi_display_scale: u32 = 9
+export const navi_stick0: u32 = 10
+export const navi_stick01: u32 = 11
+export const navi_stick1: u32 = 12
+export const navi_stick2: u32 = 13
+export const navi_sliding_angle: u32 = 14
+export const navi_time_limit_for_throwing: u32 = 15
+export const navi_throw_distance_max: u32 = 16
+export const navi_throw_distance_min: u32 = 17
+export const navi_throw_height_max: u32 = 18
+export const navi_throw_height_min: u32 = 19
+export const navi_throw_height_yellow: u32 = 20
+export const navi_throw_black_height: u32 = 21
+export const navi_throw_white_height: u32 = 22
+export const navi_landing_time: u32 = 23
+export const navi_grab_piki_range: u32 = 24
+export const navi_loop_count_to_pluck: u32 = 25
+export const navi_piki_wait_range: u32 = 26
+export const navi_piki_change_formation_range: u32 = 27
+export const navi_hit_size: u32 = 28
+export const navi_ground_size: u32 = 29
+export const navi_inverse_weight: u32 = 30
+export const navi_aim_rotation_speed: u32 = 31
+export const navi_total_crush_time: u32 = 32
+export const navi_flat_time: u32 = 33
+export const navi_press_start_time: u32 = 34
+export const navi_press_start_stick_amount: u32 = 35
+export const navi_shake_prevention_angle: u32 = 36
+export const navi_shake_prevention_magnitude: u32 = 37
+export const navi_cursor_look_time: u32 = 38
+export const navi_piki_lose_numbness_time: u32 = 39
+export const navi_neutral_stick_threshold: u32 = 40
+export const navi_cursor_movement_stick: u32 = 41
+export const navi_clamp_stick: u32 = 42
+export const navi_min_cursor_movement_radius: u32 = 43
+export const navi_max_cursor_move_radius: u32 = 44
+export const navi_cursor_movement_speed: u32 = 45
+export const navi_max_health: u32 = 46
+export const navi_attack_power: u32 = 47
+export const navi_attack_range: u32 = 48
+export const navi_cursor_count: u32 = 49
+export const navi_mushroom_flick_count: u32 = 50
+export const navi_bury_key_count: u32 = 51
+export const navi_bury_exit_count: u32 = 52
+export const navi_close_camera_zoom_out: u32 = 53
+export const navi_formation_lvl0: u32 = 54
+export const navi_formation_lvl1: u32 = 55
+export const navi_formation_max_lvl2: u32 = 56
+export const navi_formation_max_lvl3: u32 = 57
+export const navi_rush_boot_speed: u32 = 58
+export const navi_wide_whistle_radius: u32 = 59
+export const navi_shield_damage_reduction_rate: u32 = 60
+export const navi_seesaw_weight: u32 = 61
+export const navi_electric_gate_damage: u32 = 62
+
+export const piki_count: u32 = 100
+export const piki_keys = "p000p001p054p065p038p003p010p011p004p012p013P003P004p005p006p007p008p009p014p015p016p037p017p018p019p020p021p022p023p024p025p026p027p034p028p039p029p030p031p032p033p035p036p040p041p042P010P011P012P013P014P015p043p074p044p045p046p047p048p049p050p051p052p053p055p056p057p058p059p075p076p077p060p061p062p063p064p066p067p068p069p070p071p072p073P000P001P002P005P006P020P021P018P019P007P008P009P016P017P022"
+export const piki: [Gekkos.Single; piki_count] = [
+  Gekkos.of("84"),
+  Gekkos.of("120"),
+  Gekkos.of("170"),
+  Gekkos.of("140"),
+  Gekkos.of("1"),
+  Gekkos.of("100"),
+  Gekkos.of("150"),
+  Gekkos.of("200"),
+  Gekkos.of("10"),
+  Gekkos.of("15"),
+  Gekkos.of("10"),
+  Gekkos.of("10"),
+  Gekkos.of("1"),
+  Gekkos.of("1"),
+  Gekkos.of("2"),
+  Gekkos.of("0.8"),
+  Gekkos.of("1.5"),
+  Gekkos.of("1.2"),
+  Gekkos.of("5"),
+  Gekkos.of("3"),
+  Gekkos.of("1"),
+  Gekkos.of("40"),
+  Gekkos.of("5"),
+  Gekkos.of("35"),
+  Gekkos.of("70"),
+  Gekkos.of("160"),
+  Gekkos.of("30"),
+  Gekkos.of("60"),
+  Gekkos.of("30"),
+  Gekkos.of("60"),
+  Gekkos.of("30"),
+  Gekkos.of("60"),
+  Gekkos.of("6"),
+  Gekkos.of("10"),
+  Gekkos.of("100"),
+  Gekkos.of("8"),
+  Gekkos.of("600"),
+  Gekkos.of("1000"),
+  Gekkos.of("10"),
+  Gekkos.of("200"),
+  Gekkos.of("800"),
+  Gekkos.of("0.6"),
+  Gekkos.of("0.6"),
+  Gekkos.of("15"),
+  Gekkos.of("60"),
+  Gekkos.of("30"),
+  Gekkos.of("30"),
+  Gekkos.of("40"),
+  Gekkos.of("100"),
+  Gekkos.of("30"),
+  Gekkos.of("30"),
+  Gekkos.of("30"),
+  Gekkos.of("0.7"),
+  Gekkos.of("0.7"),
+  Gekkos.of("10"),
+  Gekkos.of("10"),
+  Gekkos.of("10"),
+  Gekkos.of("10"),
+  Gekkos.of("0.01"),
+  Gekkos.of("1"),
+  Gekkos.of("1"),
+  Gekkos.of("4"),
+  Gekkos.of("4"),
+  Gekkos.of("1"),
+  Gekkos.of("3"),
+  Gekkos.of("0.8"),
+  Gekkos.of("2"),
+  Gekkos.of("50"),
+  Gekkos.of("200"),
+  Gekkos.of("10"),
+  Gekkos.of("120"),
+  Gekkos.of("765"),
+  Gekkos.of("200"),
+  Gekkos.of("250"),
+  Gekkos.of("30"),
+  Gekkos.of("10"),
+  Gekkos.of("5"),
+  Gekkos.of("300"),
+  Gekkos.of("110"),
+  Gekkos.of("160"),
+  Gekkos.of("1.5"),
+  Gekkos.of("150"),
+  Gekkos.of("300"),
+  Gekkos.of("0.65"),
+  Gekkos.of("50"),
+  Gekkos.of("1.2"),
+  Gekkos.of("2"),
+  Gekkos.of("0.6"),
+  Gekkos.of("0.5"),
+  Gekkos.of("1.5"),
+  Gekkos.of("0.5"),
+  Gekkos.of("1"),
+  Gekkos.of("0.7"),
+  Gekkos.of("0.35"),
+  Gekkos.of("30"),
+  Gekkos.of("25"),
+  Gekkos.of("190"),
+  Gekkos.of("16"),
+  Gekkos.of("60"),
+  Gekkos.of("100")
+]
+export const piki_walk_speed: u32 = 0
+export const piki_run_speed: u32 = 1
+export const piki_flower_run_speed: u32 = 2
+export const piki_bud_run_speed: u32 = 3
+export const piki_pressed_scale: u32 = 4
+export const piki_health: u32 = 5
+export const piki_white_health: u32 = 6
+export const piki_purple_health: u32 = 7
+export const piki_blue_attack_damage: u32 = 8
+export const piki_red_attack_damage: u32 = 9
+export const piki_yellow_attack_damage: u32 = 10
+export const piki_purple_attack_damage: u32 = 11
+export const piki_white_attack_damage: u32 = 12
+export const piki_energy_for_bud: u32 = 13
+export const piki_energy_for_flower: u32 = 14
+export const piki_scale: u32 = 15
+export const piki_white_scale: u32 = 16
+export const piki_purple_scale: u32 = 17
+export const piki_crush_time: u32 = 18
+export const piki_flat_time: u32 = 19
+export const piki_wave_time: u32 = 20
+export const piki_wave_attack_range: u32 = 21
+export const piki_step_anim_speed: u32 = 22
+export const piki_walk_anim_speed: u32 = 23
+export const piki_run_anim_speed: u32 = 24
+export const piki_escape_anim_speed: u32 = 25
+export const piki_walk_frame_min: u32 = 26
+export const piki_walk_frame_max: u32 = 27
+export const piki_run_frame_min: u32 = 28
+export const piki_run_frame_max: u32 = 29
+export const piki_escape_frame_min: u32 = 30
+export const piki_escape_frame_max: u32 = 31
+export const piki_hit_size_min: u32 = 32
+export const piki_hit_size_max: u32 = 33
+export const piki_inverse_weight: u32 = 34
+export const piki_ground_size: u32 = 35
+export const piki_white_distance: u32 = 36
+export const piki_gray_distance: u32 = 37
+export const piki_lost_child_time: u32 = 38
+export const piki_white_distance_free: u32 = 39
+export const piki_gray_distance_free: u32 = 40
+export const piki_wall_push_time_dynamic: u32 = 41
+export const piki_wall_push_time_static: u32 = 42
+export const piki_time_to_free: u32 = 43
+export const piki_enemy_search_range: u32 = 44
+export const piki_pellet_search_range: u32 = 45
+export const piki_nectar_rock_search_range: u32 = 46
+export const piki_gate_search_range: u32 = 47
+export const piki_bridge_search_range: u32 = 48
+export const piki_clog_search_range: u32 = 49
+export const piki_buried_treasure_search_range: u32 = 50
+export const piki_spider_wort_search_range: u32 = 51
+export const piki_knockdown_recover_time_max: u32 = 52
+export const piki_knockdown_recover_time_min: u32 = 53
+export const piki_seed_leafto_bud_time: u32 = 54
+export const piki_seed_bud_to_flower_time: u32 = 55
+export const piki_seed_flower_to_wither_time: u32 = 56
+export const piki_seed_wither_to_leaf: u32 = 57
+export const piki_flower_piki_gravity: u32 = 58
+export const piki_buried_seed_wait_time: u32 = 59
+export const piki_unpluckable_time: u32 = 60
+export const piki_grow_up_to_flower_time: u32 = 61
+export const piki_wither_from_flower_time: u32 = 62
+export const piki_withered_hide_time: u32 = 63
+export const piki_panic_max_time: u32 = 64
+export const piki_flower_piki_refund_chance: u32 = 65
+export const piki_piki_bomb_fuse_time: u32 = 66
+export const piki_piki_bomb_a_o_e_range: u32 = 67
+export const piki_piki_bomb_gate_damage: u32 = 68
+export const piki_piki_bomb_navi_damage: u32 = 69
+export const piki_piki_bomb_teki_damage: u32 = 70
+export const piki_piki_bomb_piki_damage: u32 = 71
+export const piki_sunset_auto_return_range: u32 = 72
+export const piki_platform_launch_distance: u32 = 73
+export const piki_max_drowning_frames: u32 = 74
+export const piki_drowning_frames_range: u32 = 75
+export const piki_wall_push_abandon_time: u32 = 76
+export const piki_bomb_search_range: u32 = 77
+export const piki_min_bomb_throw_distance: u32 = 78
+export const piki_max_bomb_throw_distance: u32 = 79
+export const piki_bomb_drop_time: u32 = 80
+export const piki_bomb_throw_speed: u32 = 81
+export const piki_bomb_attack_range: u32 = 82
+export const piki_bomb_time: u32 = 83
+export const piki_bomb_drop_distance: u32 = 84
+export const piki_new_color_scale: u32 = 85
+export const piki_white_run_speed_multiplier: u32 = 86
+export const piki_purple_run_speed_multiplier: u32 = 87
+export const piki_purple_carry_power: u32 = 88
+export const piki_white_carry_power: u32 = 89
+export const piki_bud_carry_speed_bonus: u32 = 90
+export const piki_flower_carry_speed_bonus: u32 = 91
+export const piki_carry_max_factor: u32 = 92
+export const piki_carry_min_factor: u32 = 93
+export const piki_dope_max_duration: u32 = 94
+export const piki_dope_attack_damage: u32 = 95
+export const piki_dope_run_speed: u32 = 96
+export const piki_kurage_kill_time: u32 = 97
+export const piki_pound_a_o_e_range: u32 = 98
+export const piki_pound_damage: u32 = 99
+
+export const camera_count: u32 = 61
+export const camera_keys = "cnldcnlacnlfcnlocnlwnldtnlncnlfccmldcmlacmlfcmlocmlwmldtmlncmlfccfldcflacflfcflocflwfldtflncflfccnhdcnhacnhfcnhocnhwnhdtnhncnhfccmhdcmhacmhfcmhocmhwmhdtmhncmhfccfhdcfhacfhfcfhocfhwfhdtfhncfhfczmdtzmanzmfvclcrclmsclmhclnhcpmdcmmtcmftcmtacmtmcmtb"
+export const camera: [Gekkos.Single; camera_count] = [
+  Gekkos.of("600"),
+  Gekkos.of("20"),
+  Gekkos.of("10"),
+  Gekkos.of("25"),
+  Gekkos.of("1000"),
+  Gekkos.of("17.5"),
+  Gekkos.of("1"),
+  Gekkos.of("12800"),
+  Gekkos.of("600"),
+  Gekkos.of("21"),
+  Gekkos.of("23"),
+  Gekkos.of("38"),
+  Gekkos.of("500"),
+  Gekkos.of("55"),
+  Gekkos.of("1"),
+  Gekkos.of("12800"),
+  Gekkos.of("900"),
+  Gekkos.of("25"),
+  Gekkos.of("26"),
+  Gekkos.of("33"),
+  Gekkos.of("400"),
+  Gekkos.of("130"),
+  Gekkos.of("1"),
+  Gekkos.of("12800"),
+  Gekkos.of("900"),
+  Gekkos.of("60"),
+  Gekkos.of("10"),
+  Gekkos.of("40"),
+  Gekkos.of("1000"),
+  Gekkos.of("27.5"),
+  Gekkos.of("1"),
+  Gekkos.of("12800"),
+  Gekkos.of("900"),
+  Gekkos.of("60"),
+  Gekkos.of("20"),
+  Gekkos.of("70"),
+  Gekkos.of("500"),
+  Gekkos.of("75"),
+  Gekkos.of("1"),
+  Gekkos.of("12800"),
+  Gekkos.of("1200"),
+  Gekkos.of("60"),
+  Gekkos.of("30"),
+  Gekkos.of("100"),
+  Gekkos.of("200"),
+  Gekkos.of("165"),
+  Gekkos.of("1"),
+  Gekkos.of("12800"),
+  Gekkos.of("250"),
+  Gekkos.of("12"),
+  Gekkos.of("35"),
+  Gekkos.of("300"),
+  Gekkos.of("0.005"),
+  Gekkos.of("5"),
+  Gekkos.of("25"),
+  Gekkos.of("0.1"),
+  Gekkos.of("0.2"),
+  Gekkos.of("0.6"),
+  Gekkos.of("0.005"),
+  Gekkos.of("0.9"),
+  Gekkos.of("0.85")
+]
+export const camera_near_low_dist: u32 = 0
+export const camera_near_low_angle: u32 = 1
+export const camera_near_low_f_o_v: u32 = 2
+export const camera_near_low_offset: u32 = 3
+export const camera_near_low_weight: u32 = 4
+export const camera_near_low_detached: u32 = 5
+export const camera_near_low_near: u32 = 6
+export const camera_near_low_far: u32 = 7
+export const camera_mid_low_dist: u32 = 8
+export const camera_mid_low_angle: u32 = 9
+export const camera_mid_low_f_o_v: u32 = 10
+export const camera_mid_low_offset: u32 = 11
+export const camera_mid_low_weight: u32 = 12
+export const camera_mid_low_detached: u32 = 13
+export const camera_mid_low_near: u32 = 14
+export const camera_mid_low_far: u32 = 15
+export const camera_far_low_dist: u32 = 16
+export const camera_far_low_angle: u32 = 17
+export const camera_far_low_f_o_v: u32 = 18
+export const camera_far_low_offset: u32 = 19
+export const camera_far_low_weight: u32 = 20
+export const camera_far_low_detached: u32 = 21
+export const camera_far_low_near: u32 = 22
+export const camera_far_low_far: u32 = 23
+export const camera_near_high_dist: u32 = 24
+export const camera_near_high_angle: u32 = 25
+export const camera_near_high_f_o_v: u32 = 26
+export const camera_near_high_offset: u32 = 27
+export const camera_near_high_weight: u32 = 28
+export const camera_near_high_detached: u32 = 29
+export const camera_near_high_near: u32 = 30
+export const camera_near_high_far: u32 = 31
+export const camera_mid_high_dist: u32 = 32
+export const camera_mid_high_angle: u32 = 33
+export const camera_mid_high_f_o_v: u32 = 34
+export const camera_mid_high_offset: u32 = 35
+export const camera_mid_high_weight: u32 = 36
+export const camera_mid_high_detached: u32 = 37
+export const camera_mid_high_near: u32 = 38
+export const camera_mid_high_far: u32 = 39
+export const camera_far_high_dist: u32 = 40
+export const camera_far_high_angle: u32 = 41
+export const camera_far_high_f_o_v: u32 = 42
+export const camera_far_high_offset: u32 = 43
+export const camera_far_high_weight: u32 = 44
+export const camera_far_high_detached: u32 = 45
+export const camera_far_high_near: u32 = 46
+export const camera_far_high_far: u32 = 47
+export const camera_zoom_dist: u32 = 48
+export const camera_zoom_angle: u32 = 49
+export const camera_zoom_f_o_v: u32 = 50
+export const camera_coll_radius: u32 = 51
+export const camera_coll_interp_speed: u32 = 52
+export const camera_coll_corr_height: u32 = 53
+export const camera_no_coll_height: u32 = 54
+export const camera_setting_change_speed: u32 = 55
+export const camera_rot_speed: u32 = 56
+export const camera_rot_follow_time: u32 = 57
+export const camera_rot_accel: u32 = 58
+export const camera_max_rot_speed: u32 = 59
+export const camera_rot_damp_rate: u32 = 60
+
+export const shake_count: u32 = 19
+export const shake_keys = "celvcemvcehvcesscemscefscestcemtceltceqvceqsceqtczsvczssczstcasvcasscastcmdm"
+export const shake: [Gekkos.Single; shake_count] = [
+  Gekkos.of("1"),
+  Gekkos.of("3"),
+  Gekkos.of("5"),
+  Gekkos.of("15"),
+  Gekkos.of("25"),
+  Gekkos.of("35"),
+  Gekkos.of("0.3"),
+  Gekkos.of("0.75"),
+  Gekkos.of("1.5"),
+  Gekkos.of("20"),
+  Gekkos.of("35"),
+  Gekkos.of("0.25"),
+  Gekkos.of("25"),
+  Gekkos.of("35"),
+  Gekkos.of("0.75"),
+  Gekkos.of("0.06"),
+  Gekkos.of("40"),
+  Gekkos.of("0.75"),
+  Gekkos.of("750")
+]
+export const shake_elevation_light_vib: u32 = 0
+export const shake_elevation_middle_vib: u32 = 1
+export const shake_elevation_hard_vib: u32 = 2
+export const shake_elevation_slow_speed: u32 = 3
+export const shake_elevation_middle_speed: u32 = 4
+export const shake_elevation_fast_speed: u32 = 5
+export const shake_elevation_short_time: u32 = 6
+export const shake_elevation_middle_time: u32 = 7
+export const shake_elevation_long_time: u32 = 8
+export const shake_elevation_hard_vib2: u32 = 9
+export const shake_elevation_hard_speed: u32 = 10
+export const shake_elevation_hard_time: u32 = 11
+export const shake_zoom_short_vib: u32 = 12
+export const shake_zoom_short_speed: u32 = 13
+export const shake_zoom_short_time: u32 = 14
+export const shake_azimuth_short_vib: u32 = 15
+export const shake_azimuth_short_speed: u32 = 16
+export const shake_azimuth_short_time: u32 = 17
+export const shake_vib_max_distance: u32 = 18
+
+export const enemy_count: u32 = 45
+export const enemy_keys = "fp00fp27fp31fp30fp01fp33fp34fp32fp02fp03fp04fp05fp06fp08fp28fp09fp10fp11fp12fp25fp13fp14fp26fp15fp17fp18fp19fp16fp20fp21fp22fp23fp24fp29fp35fp36fp37fp38ip01ip02ip03ip04ip05ip06ip07"
+export const enemy: [Gekkos.Single; enemy_count] = [
+  Gekkos.of("100"),
+  Gekkos.of("50"),
+  Gekkos.of("0.01"),
+  Gekkos.of("30"),
+  Gekkos.of("40"),
+  Gekkos.of("40"),
+  Gekkos.of("40"),
+  Gekkos.of("40"),
+  Gekkos.of("0.2"),
+  Gekkos.of("0.25"),
+  Gekkos.of("0.35"),
+  Gekkos.of("1"),
+  Gekkos.of("80"),
+  Gekkos.of("0.1"),
+  Gekkos.of("10"),
+  Gekkos.of("200"),
+  Gekkos.of("15"),
+  Gekkos.of("70"),
+  Gekkos.of("200"),
+  Gekkos.of("50"),
+  Gekkos.of("90"),
+  Gekkos.of("200"),
+  Gekkos.of("50"),
+  Gekkos.of("120"),
+  Gekkos.of("300"),
+  Gekkos.of("0"),
+  Gekkos.of("120"),
+  Gekkos.of("1"),
+  Gekkos.of("70"),
+  Gekkos.of("15"),
+  Gekkos.of("70"),
+  Gekkos.of("15"),
+  Gekkos.of("10"),
+  Gekkos.of("15"),
+  Gekkos.of("1"),
+  Gekkos.of("10"),
+  Gekkos.of("0.05"),
+  Gekkos.of("10"),
+  Gekkos.of("3"),
+  Gekkos.of("3"),
+  Gekkos.of("8"),
+  Gekkos.of("5"),
+  Gekkos.of("15"),
+  Gekkos.of("10"),
+  Gekkos.of("30")
+]
+export const enemy_health: u32 = 0
+export const enemy_life_meter_height: u32 = 1
+export const enemy_regeneration_rate: u32 = 2
+export const enemy_life_before_alert: u32 = 3
+export const enemy_height_offset_from_floor: u32 = 4
+export const enemy_cell_radius: u32 = 5
+export const enemy_pikmin_damage_radius: u32 = 6
+export const enemy_off_camera_radius: u32 = 7
+export const enemy_horizontal_damage_scale: u32 = 8
+export const enemy_vertical_damage_scale: u32 = 9
+export const enemy_damage_scale_duration: u32 = 10
+export const enemy_mass: u32 = 11
+export const enemy_move_speed: u32 = 12
+export const enemy_turn_speed: u32 = 13
+export const enemy_max_turn_angle: u32 = 14
+export const enemy_territory_radius: u32 = 15
+export const enemy_home_radius: u32 = 16
+export const enemy_private_radius: u32 = 17
+export const enemy_sight_radius: u32 = 18
+export const enemy_fov: u32 = 19
+export const enemy_view_angle: u32 = 20
+export const enemy_search_distance: u32 = 21
+export const enemy_search_height: u32 = 22
+export const enemy_search_angle: u32 = 23
+export const enemy_shake_knockback: u32 = 24
+export const enemy_shake_damage: u32 = 25
+export const enemy_shake_range: u32 = 26
+export const enemy_shake_chance: u32 = 27
+export const enemy_max_attack_range: u32 = 28
+export const enemy_max_attack_angle: u32 = 29
+export const enemy_attack_radius: u32 = 30
+export const enemy_attack_hit_angle: u32 = 31
+export const enemy_attack_damage: u32 = 32
+export const enemy_alert_duration: u32 = 33
+export const enemy_bitter_duration: u32 = 34
+export const enemy_purple_piki_stun_damage: u32 = 35
+export const enemy_purple_piki_stun_chance: u32 = 36
+export const enemy_purple_piki_stun_duration: u32 = 37
+export const enemy_shake_off_blow_a: u32 = 38
+export const enemy_shake_off_sticking1: u32 = 39
+export const enemy_shake_off_blow_b: u32 = 40
+export const enemy_shake_off_sticking2: u32 = 41
+export const enemy_shake_off_blow_c: u32 = 42
+export const enemy_shake_off_sticking3: u32 = 43
+export const enemy_shake_off_blow_d: u32 = 44
+
+export const bulborb_count: u32 = 3
+export const bulborb_keys = "fp01fp02fp03"
+export const bulborb: [Gekkos.Single; bulborb_count] = [Gekkos.of("2"), Gekkos.of("300"), Gekkos.of("90")]
+export const bulborb_absent_minded_time: u32 = 0
+export const bulborb_poison_damage: u32 = 1
+export const bulborb_rotation_end_angle: u32 = 2
+
+// `TimeMgrParms`, as far as anything here comes of it.
+export const hour_count: u32 = 3
+export const hour_keys = "fp00fp01fp02"
+export const hour: [Gekkos.Single; hour_count] = [Gekkos.of("7"), Gekkos.of("19"), Gekkos.of("1560")]
+export const hour_begins: u32 = 0
+export const hour_ends: u32 = 1
+export const hour_seconds: u32 = 2

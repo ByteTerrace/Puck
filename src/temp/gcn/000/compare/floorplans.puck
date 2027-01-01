@@ -1,0 +1,415 @@
+/// What a cave floor is made of: the parts that it can use with their doors and places, what is to live and lie there,
+/// and the tiles that stand. From `MapUnit.cpp`, `MapNode.cpp`, `DoorNode.cpp`, `EnemyUnit.cpp`, `GateUnit.cpp` and
+/// `ItemUnit.cpp` of the original.
+///
+/// The original makes a node in memory for each thing and hangs them into lists. Here they are rows of tables, in the
+/// order in which the original makes them, and a list is a row of their numbers.
+module Floorplans
+import Bearings
+import Gekkos
+import Points
+
+/// The console's `rand`.
+export struct Dice { seed: u32 = 1 }
+export positional fn roll(d: &Dice) -> i32 in 0..=32767 {
+  d.seed = wrap(d.seed * 1103515245 + 12345)
+  return i32((d.seed >> 16) & 0x7FFF)
+}
+const n32768: Gekkos.Single = Gekkos.of("32768")
+/// `randFloat`: from 0 to a little below 1.
+export positional fn part(d: &Dice) -> Gekkos.Single { return Gekkos.whole(roll(&d)).over(n32768) }
+/// `randInt`: a whole number below [count], worked out by way of a `float`. Where [count] is 0, that is 0.
+export positional fn pick(d: &Dice, count: i32) -> i32 { return Gekkos.whole(count).times(part(&d)).cut() }
+/// The same as the number of one of [count] things.
+export positional fn pick_one(d: &Dice, count: u32 in 0..=65536) -> u32 {
+  return max(pick(&d, i32(count)), 0)
+}
+/// `randWeightFloat`: from 0 to a little below [most].
+export positional fn share(d: &Dice, most: Gekkos.Single) -> Gekkos.Single {
+  return most.times(Gekkos.whole(roll(&d))).over(n32768)
+}
+
+// ---- What a floor can use
+
+export enum Kind: u8 { cap = 0 room = 1 corridor = 2 }
+/// What can stand at a place of a part.
+export enum Use: u8 { easy = 0 hard = 1 treasure = 2 unused = 3 exit = 4 seam = 5 plant = 6 start = 7 special = 8 }
+
+export const parts_most: u32 = 48
+export const doors_most: u32 = 16
+export const spots_most: u32 = 128
+export const name_most: u32 = 32
+
+/// A side of a tile. From one to the next it goes as a clock does.
+export const up: u32 = 0
+export const right: u32 = 1
+export const down: u32 = 2
+export const left: u32 = 3
+
+/// A door in the side [way] of a part, so many squares from its corner.
+export struct Door { way: u32 in 0..4 = 0 offset: i32 = 0 stop: u32 = 0 }
+/// How far it is from one door of a part to another, and whether whoever lives in the part counts on that way.
+export struct Link { door: u32 in 0..doors_most = 0 distance: i32 = 0 meets: i32 = 0 }
+/// A place in a part where something can stand, seen from the middle of the part.
+export struct Spot without == {
+  use: Use = .easy
+  at: Points.Point
+  angle: Gekkos.Single                      // In degrees.
+  radius: Gekkos.Single
+  least: i32 = 1
+  most: i32 = 1
+}
+export struct Part without == {
+  name: [u8; name_most]
+  name_length: u32 in 0..=name_most = 0
+  kind: Kind = .cap
+  wide: i32 = 0                             // In squares of 170.
+  deep: i32 = 0
+  doors: [Door; doors_most]
+  door_count: u32 in 0..=doors_most = 0
+  links: [[Link; doors_most]; doors_most]
+  link_counts: [u32 in 0..=doors_most; doors_most]
+  spots: [Spot; spots_most]
+  spot_count: u32 in 0..=spots_most = 0
+}
+/// Whether the name begins with "item", which the original goes by to know a dead end that can hold something.
+export positional fn is_niche(p: Part) -> bool { return p.name_length >= 4 and p.name[0..4] == "item" }
+
+export const kinds_most: u32 = 64
+export const gifts_most: u32 = 32
+/// `TekiInfo`: a kind of creature that the floor has. The last digit of [weight] says how likely it is among those that
+/// fill up, and the rest how many there have to be.
+export struct Creature { id: u32 = 0 weight: i32 = 1 use: Use = .easy drop: u8 = 0 item: u32 = 0 }
+export struct Treasure { id: i32 = 0 weight: i32 = 1 name: [u8; 32] name_length: u32 in 0..=32 = 0 }
+export struct Gate without == { id: i32 = 0 life: Gekkos.Single weight: i32 = 1 }
+
+/// What a [row] in the list of treasures is called.
+export positional fn treasure_name(f: Floor, row: u16) -> [u8] {
+  let n: u32 in 0..kinds_most = u32(row) else { return "" }
+  return f.wishes.treasures[n].name[0..f.wishes.treasures[n].name_length]
+}
+
+/// What a creature with this [item] holds.
+export positional fn gift_name(f: Floor, item: u32) -> [u8] {
+  let n: u32 in 0..gifts_most = u32(i64(item) - 1) else { return "" }
+  return f.wishes.gifts[n].name[0..f.wishes.gifts[n].name_length]
+}
+
+/// `FloorInfo`: what a floor is to be like.
+export struct Wishes without == {
+  creatures: [Creature; kinds_most]
+  creature_count: u32 in 0..=kinds_most = 0
+  treasures: [Treasure; kinds_most]
+  treasure_count: u32 in 0..=kinds_most = 0
+  gifts: [Treasure; gifts_most]             // What creatures hold, which their [Creature.item] counts from 1.
+  gift_count: u32 in 0..=gifts_most = 0
+  gates: [Gate; kinds_most]
+  gate_count: u32 in 0..=kinds_most = 0
+  caps: [Creature?; kinds_most]             // What waits in dead ends.
+  cap_count: u32 in 0..=kinds_most = 0
+  creatures_most: i32 = 0
+  treasures_most: i32 = 0
+  gates_most: i32 = 0
+  rooms: i32 = 0
+  corridors: Gekkos.Single                  // How likely a corridor comes before a room.
+  caps_in_100: i32 = 0
+  has_fountain: bool = false
+  is_clogged: bool = false                  // Whether a barrel stands on its hole.
+  has_low_floor: bool = false               // Whether nothing falls below 0.
+  has_caps: bool = true                     // Whether its file has a list of what waits in dead ends.
+  is_last: bool = false
+  wraith_time: Gekkos.Single                // When the Waterwraith comes down.
+}
+export enum Mode: u8 { story = 0 versus = 1 challenge = 2 }
+
+// ---- What stands
+
+export const tiles_most: u32 = 1024
+export const no_tile: u16 = 0xFFFF
+export const no_spot: u8 = 0xFF
+export const no_door: u8 = 0xFF
+const unset: i32 = -1
+
+/// A part turned [turn] quarters, as one of the kinds to choose from.
+export struct Shape { part: u32 in 0..parts_most = 0 turn: u32 in 0..4 = 0 }
+/// A shape at a place, before it is known whether it can stand there.
+export struct Try { shape: Shape = Shape() x: i32 = 0 y: i32 = 0 }
+
+/// Where a door leads. [toll] is what it takes to get there from the start.
+export struct Way { tile: u16 = no_tile door: u8 = no_door toll: i32 = -1 }
+export struct Tile {
+  shape: Shape = Shape()
+  x: i32 = -1
+  y: i32 = -1
+  ways: [Way; doors_most]
+  danger: i32 = -1                          // What lives here, 2 for each easy one and 10 for each hard one.
+  toll: i32 = -1
+  versus: i32 = -1                          // How much nearer it is to one player's start than to the other's.
+}
+export const lodgers_most: u32 = 1024
+/// Something that lives, lies or stands at a tile.
+export struct Lodger without == {
+  tile: u16 = no_tile
+  what: u16 = 0                             // Its row in the list of creatures, caps, treasures or gates.
+  is_cap: bool = false
+  spot: u8 = no_spot
+  door: u8 = no_door
+  way: Gekkos.Single
+  at: Points.Point
+}
+/// The five places that a floor can have only once each.
+export enum Mark: u8 { pod = 0 hole = 1 fountain = 2 red = 3 blue = 4 }
+export struct Place { tile: u16 = no_tile spot: u8 = no_spot }
+
+/// A list of the original, by number.
+export struct Row { items: [u16; tiles_most] count: u32 in 0..=tiles_most = 0 }
+
+/// What stands behind the creatures of [Wishes] and [Wishes.caps] in [Lodger.what]: the lightning gates of a two-player
+/// floor.
+export const lightning: u16 = 0xFFFF
+
+export struct Floor without == {
+  dice: Dice = Dice()
+  mode: Mode = .story
+  parts: [Part; parts_most]
+  part_count: u32 in 0..=parts_most = 0
+  wishes: Wishes
+  kinds: [Row; 3]                           // Shapes as `part * 4 + turn`, in the order of the original's three lists.
+  tiles: [Tile; tiles_most]
+  tile_count: u32 in 0..=tiles_most = 0
+  stands: Row                               // The tiles that stand, in order.
+  creatures: [Lodger; lodgers_most]
+  creature_count: u32 in 0..=lodgers_most = 0
+  treasures: [Lodger; lodgers_most]
+  treasure_count: u32 in 0..=lodgers_most = 0
+  gates: [Lodger; lodgers_most]
+  gate_count: u32 in 0..=lodgers_most = 0
+  order: Row                                // The kinds of creatures, in the order in which they are asked.
+  marks: [Place; 5]                         // By [Mark].
+  high: i32 = 0                             // How the tile of blue lies between the two starts, and that of red.
+  low: i32 = 0
+}
+
+/// `CNode::add`.
+export positional fn add(to: &Row, item: u16) {
+  if to.count >= tiles_most { return }
+  to.items[to.count] = item
+  to.count += 1
+}
+/// `CNode::del`: takes out what stands at [place].
+export positional fn take_out(of: &Row, place: u32) {
+  if place >= of.count { return }
+  let last = of.count - 1
+  for i in place..last { of.items[i] = of.items[i + 1] }
+  of.count = last
+}
+/// Moves what stands at [place] to the end.
+export positional fn to_end(of: &Row, place: u32) {
+  if place >= of.count { return }
+  let item = of.items[place]
+  take_out(&of, place)
+  add(&of, item)
+}
+export positional fn shape_of(item: u16) -> Shape {
+  return Shape(part = min(u32(item) >> 2, parts_most - 1), turn = u32(item) & 3)
+}
+
+/// The row of a tile. Whoever asks for [no_tile] gets the last one, which never stands.
+export positional fn at(tile: u16) -> u32 in 0..tiles_most { return min(u32(tile), tiles_most - 1) }
+/// The row of the tile that stands as number [n].
+export positional fn standing(f: Floor, n: u32 in 0..tiles_most) -> u32 in 0..tiles_most {
+  return at(f.stands.items[n])
+}
+
+/// How wide and how deep a part is as it is turned.
+export positional fn wide_of(f: Floor, s: Shape) -> i32 {
+  return if s.turn & 1 == 0 then f.parts[s.part].wide else f.parts[s.part].deep
+}
+export positional fn deep_of(f: Floor, s: Shape) -> i32 {
+  return if s.turn & 1 == 0 then f.parts[s.part].deep else f.parts[s.part].wide
+}
+/// `UnitInfo::create`: a door of a part as it is turned.
+export positional fn door_of(f: Floor, s: Shape, door: u32) -> Door {
+  let plain = f.parts[s.part].doors[door] else { return Door() }
+  let way = (plain.way + s.turn) & 3
+  // The squares are counted from the left and from the top. So the count begins at the other end where a side that is
+  // counted from the left has come down or to the left, and the other way round.
+  let is_turned = if plain.way == up or plain.way == right then way == down or way == left
+      else way == up or way == right
+  if not is_turned { return Door(way = way, offset = plain.offset) }
+  let long = if plain.way & 1 == 0 then f.parts[s.part].wide else f.parts[s.part].deep
+  return Door(way = way, offset = wrap(long - 1 - plain.offset))
+}
+export positional fn doors_of(f: Floor, s: Shape) -> u32 in 0..=doors_most { return f.parts[s.part].door_count }
+
+export struct Square { x: i32 = 0 y: i32 = 0 }
+/// `MapNode::getDoorOffset`: the square that a door stands at, for a shape with its corner at a place.
+export positional fn door_square(f: Floor, t: Try, door: u32) -> Square {
+  let d = door_of(f, t.shape, door)
+  return match d.way {
+    0 { Square(x = wrap(t.x + d.offset), y = t.y) }
+    1 { Square(x = wrap(t.x + wide_of(f, t.shape)), y = wrap(t.y + d.offset)) }
+    2 { Square(x = wrap(t.x + d.offset), y = wrap(t.y + deep_of(f, t.shape))) }
+    3 { Square(x = t.x, y = wrap(t.y + d.offset)) }
+  }
+}
+export positional fn try_of(f: Floor, id: u32 in 0..tiles_most) -> Try {
+  return Try(shape = f.tiles[id].shape, x = f.tiles[id].x, y = f.tiles[id].y)
+}
+
+/// `DoorNode::isDoorAdjust`: whether two doors face each other.
+export positional fn faces(a: u32 in 0..4, b: u32 in 0..4) -> bool { return (a + 2) & 3 == b }
+
+/// `MapNode::isDoorSet`: where a shape stands if its door [door] is to meet one that looks to [way] from [at].
+export positional fn fit(f: Floor, s: Shape, door: u32, way: u32 in 0..4, at: Square) -> Try? {
+  let d = door_of(f, s, door)
+  if not faces(d.way, way) { return none }
+  return match d.way {
+    0 { Try(shape = s, x = wrap(at.x - d.offset), y = at.y) }
+    1 { Try(shape = s, x = wrap(at.x - wide_of(f, s)), y = wrap(at.y - d.offset)) }
+    2 { Try(shape = s, x = wrap(at.x - d.offset), y = wrap(at.y - deep_of(f, s))) }
+    3 { Try(shape = s, x = at.x, y = wrap(at.y - d.offset)) }
+  }
+}
+
+/// `MapNode::isGateSetDoor`: whether a gate or a creature stands in a door, seen from either side of it.
+export positional fn is_blocked(f: Floor, tile: u16, door: u32) -> bool {
+  let way = f.tiles[at(tile)].ways[door] else { return true }
+  return holds(f.gates[0..f.gate_count], tile, u8(door))
+      or holds(f.gates[0..f.gate_count], way.tile, way.door)
+      or holds(f.creatures[0..f.creature_count], tile, u8(door))
+      or holds(f.creatures[0..f.creature_count], way.tile, way.door)
+}
+positional fn holds(all: [Lodger], tile: u16, door: u8) -> bool {
+  return any(for l in all { l.tile == tile and l.door == door })
+}
+/// `MapNode::getGateScore`: how long a gate in a door holds, and 5 for a creature.
+export positional fn gate_toll(f: Floor, tile: u16, door: u32) -> i32 {
+  let way = f.tiles[at(tile)].ways[door] else { return 0 }
+  let own = u8(door)
+  var toll: i32 = 0
+  if let g = first(for l in f.gates[0..f.gate_count] where l.tile == tile and l.door == own { l }) {
+    toll = life_of(f, g)
+  }
+  if let g = first(for l in f.gates[0..f.gate_count] where l.tile == way.tile and l.door == way.door { l }) {
+    wrap(toll += life_of(f, g))
+  }
+  if holds(f.creatures[0..f.creature_count], tile, own) { wrap(toll += 5) }
+  if holds(f.creatures[0..f.creature_count], way.tile, way.door) { wrap(toll += 5) }
+  return toll
+}
+positional fn life_of(f: Floor, g: Lodger) -> i32 {
+  return if let kind = f.wishes.gates[g.what] then kind.life.cut() else 1000
+}
+
+// ---- Where that is in the game's space
+
+const n170: Gekkos.Single = Gekkos.of("170")
+const n180: Gekkos.Single = Gekkos.of("180")
+const two: Gekkos.Single = Gekkos.of("2")
+const zero = Gekkos.zero
+
+/// `getNodeCentreOffset`: the middle of a tile in squares.
+export struct Middle without == { x: Gekkos.Single y: Gekkos.Single }
+export positional fn middle_of(f: Floor, t: Try) -> Middle {
+  return Middle(
+    x = Gekkos.whole(wide_of(f, t.shape)).over(two).plus(Gekkos.whole(t.x)),
+    y = Gekkos.whole(deep_of(f, t.shape)).over(two).plus(Gekkos.whole(t.y)),
+  )
+}
+
+/// `getBaseGenGlobalPosition`: a place of a tile, or its middle.
+export positional fn spot_point(f: Floor, tile: u16, spot: u8) -> Points.Point {
+  let t = try_of(f, at(tile))
+  let m = middle_of(f, t)
+  let x = m.x.times(n170)
+  let z = m.y.times(n170)
+  if spot >= f.parts[t.shape.part].spot_count { return Points.Point(x = x, y = zero, z = z) }
+  let by = f.parts[t.shape.part].spots[spot].at
+  return match t.shape.turn {
+    0 { Points.Point(x = x.plus(by.x), y = by.y, z = z.plus(by.z)) }
+    1 { Points.Point(x = x.minus(by.z), y = by.y, z = z.plus(by.x)) }
+    2 { Points.Point(x = x.minus(by.x), y = by.y, z = z.minus(by.z)) }
+    3 { Points.Point(x = x.plus(by.z), y = by.y, z = z.minus(by.x)) }
+  }
+}
+
+// The angle of so many quarters, the other way round.
+positional fn quarters(n: u32 in 0..4) -> Gekkos.Single {
+  let way = Bearings.quarter_turn.negated().times(Gekkos.whole(i32(n)))
+  return if way.less(zero) then Bearings.turn.plus(way)
+      else if way.at_least(Bearings.turn) then way.minus(Bearings.turn)
+      else way
+}
+/// `getBaseGenGlobalDirection`.
+export positional fn spot_way(f: Floor, tile: u16, spot: u8) -> Gekkos.Single {
+  let t = try_of(f, at(tile))
+  let way = quarters(t.shape.turn)
+  if spot >= f.parts[t.shape.part].spot_count { return way }
+  let angle = f.parts[t.shape.part].spots[spot].angle
+  return way.plus(Bearings.half_turn.times(angle).over(n180))
+}
+/// `getDoorGlobalPosition`.
+export positional fn door_point(f: Floor, tile: u16, door: u32) -> Points.Point {
+  let t = try_of(f, at(tile))
+  let square = door_square(f, t, door)
+  let is_flat = door_of(f, t.shape, door).way & 1 == 0
+  let x = Gekkos.whole(square.x)
+  let y = Gekkos.whole(square.y)
+  return Points.Point(
+    x = (if is_flat then x.plus(Gekkos.half) else x).times(n170),
+    y = zero,
+    z = (if is_flat then y else y.plus(Gekkos.half)).times(n170),
+  )
+}
+/// `getDoorGlobalDirection`.
+export positional fn door_way(f: Floor, tile: u16, door: u32) -> Gekkos.Single {
+  let t = try_of(f, at(tile))
+  return quarters(door_of(f, t.shape, door).way)
+}
+
+/// `EnemyNode::makeGlobalData`: who is put at a place, or for an easy creature somewhere around it.
+export positional fn settled(f: &Floor, tile: u16, spot: u8, what: u16, is_cap: bool) -> Lodger {
+  let part = f.tiles[at(tile)].shape.part
+  let middle = spot_point(f, tile, spot)
+  let is_loose = spot < f.parts[part].spot_count
+      and any(for s in f.parts[part].spots[spot..spot + 1] { s.use == .easy })
+  if not is_loose {
+    return Lodger(tile = tile, what = what, is_cap = is_cap, spot = spot, way = spot_way(f, tile, spot), at = middle)
+  }
+  let far = share(&f.dice, f.parts[part].spots[spot].radius)
+  let way = share(&f.dice, Bearings.turn)
+  let to = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), middle.x),
+    y = middle.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), middle.z),
+  )
+  return Lodger(tile = tile, what = what, is_cap = is_cap, spot = spot, way = way, at = to)
+}
+export positional fn add_creature(f: &Floor, l: Lodger) {
+  if f.creature_count >= lodgers_most { return }
+  f.creatures[f.creature_count] = l
+  f.creature_count += 1
+}
+/// The kind of creature that somebody is, or `none` for lightning.
+export positional fn kind_of(f: Floor, l: Lodger) -> Creature? {
+  if l.is_cap {
+    let row = f.wishes.caps[l.what] else { return none }
+    return row
+  }
+  let row = f.wishes.creatures[l.what] else { return none }
+  return row
+}
+/// Whether something was put at a place of a tile. Several of the original's functions ask this of its lists.
+export positional fn is_taken(all: [Lodger], tile: u32 in 0..tiles_most, spot: u8) -> bool {
+  return any(for l in all { l.tile == tile and l.spot == spot })
+}
+/// Which of several things comes, where each has a weight: the first at which the sum of the weights passes [limit].
+export positional fn drawn(weights: [i32], limit: i32) -> u32? {
+  var sum: i32 = 0
+  for i in 0..length(weights) {
+    wrap(sum += weights[i])
+    if sum > limit { return u32(i) else none }
+  }
+  return none
+}

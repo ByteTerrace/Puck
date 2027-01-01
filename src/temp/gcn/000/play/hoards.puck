@@ -1,0 +1,240 @@
+/// Where the treasures of a floor lie, and where new ones fall on a floor for two. From `RandItemUnit.cpp` of the
+/// original.
+module Hoards
+import Dens
+import Floorplans
+import Gekkos
+import Points
+
+const none_yet: u16 = Floorplans.no_tile
+const most: u32 = 512
+const n400: Gekkos.Single = Gekkos.of("400")
+const one = Gekkos.one
+
+positional fn kind_at(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> Floorplans.Kind {
+  return f.parts[f.tiles[id].shape.part].kind
+}
+positional fn is_niche_at(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> bool {
+  return f.parts[f.tiles[id].shape.part].is_niche()
+}
+
+/// `isItemSetDone`: whether a place holds a treasure, or a dead end holds anything.
+export positional fn is_taken(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most, spot: u8) -> bool {
+  if spot != Floorplans.no_spot { return Floorplans.is_taken(f.treasures[0..f.treasure_count], id, spot) }
+  return Dens.holds_something(f, id) or Dens.is_waited_in(f, id, false, false)
+}
+
+struct Spots {
+  all: [Floorplans.Place; most] weights: [i32; most] count: u32 in 0..=most = 0 sum: i32 = 0 best: i32 = -1
+}
+positional fn offer(s: &Spots, place: Floorplans.Place, weight: i32, is_far: bool) {
+  if is_far {
+    if weight < s.best { return }
+    if weight > s.best {
+      s.count = 0
+      s.best = weight
+    }
+  }
+  if s.count >= most { return }
+  s.all[s.count] = place
+  s.weights[s.count] = weight
+  s.count += 1
+  wrap(s.sum += weight)
+}
+
+// `getItemHardSetMapNode` and `getItemNormalSetMapNode`: in the story the place that is farthest from the start, and
+// else any, the farther the likelier.
+positional fn next_place(f: &Floorplans.Floor) -> Floorplans.Place? {
+  let is_far = f.mode == .story
+  let s = stack(Spots)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let part = f.tiles[id].shape.part
+    let toll = f.tiles[id].toll
+    if f.parts[part].kind == .room {
+      let slots = count(for p in f.parts[part].spots[0..f.parts[part].spot_count] where p.use == .treasure)
+      if slots == 0 { continue }
+      let had = count(for l in f.treasures[0..f.treasure_count] where l.tile == id)
+      let weight = if is_far then toll / i32(had + 1) else wrap(toll / i32(slots) + 1)
+      for spot in 0..f.parts[part].spot_count {
+        if f.parts[part].spots[spot].use != .treasure or is_taken(f, id, u8(spot)) { continue }
+        offer(&s, Floorplans.Place(tile = u16(id), spot = u8(spot)), weight, is_far)
+      }
+    } else if f.parts[part].is_niche() and not is_taken(f, id, Floorplans.no_spot) {
+      offer(&s, Floorplans.Place(tile = u16(id)), if is_far then wrap(toll + 1) else wrap(toll * 10 + 1), is_far)
+    }
+  }
+  if is_far {
+    if s.count == 0 { return none }
+    return s.all[Floorplans.pick_one(&f.dice, s.count)] else none
+  }
+  if s.sum == 0 { return none }
+  let n = Floorplans.drawn(s.weights[0..s.count], Floorplans.pick(&f.dice, s.sum)) else { return none }
+  return s.all[n] else none
+}
+// `getItemUnit`: first those of which there have to be some, then by chance.
+positional fn next_kind(f: &Floorplans.Floor) -> u16? {
+  let weights = stack([i32; Floorplans.kinds_most])
+  var sum: i32 = 0
+  var fixed: i32 = 0
+  for i in 0..f.wishes.treasure_count {
+    let weight = f.wishes.treasures[i].weight
+    weights[i] = weight % 10
+    wrap(sum += weight % 10)
+    if weight / 10 != 0 {
+      wrap(fixed += weight / 10)
+      if i32(f.treasure_count) < fixed { return u16(i) }
+    }
+  }
+  if sum == 0 { return none }
+  let n = Floorplans.drawn(weights[0..f.wishes.treasure_count], Floorplans.pick(&f.dice, sum)) else { return none }
+  return u16(n) else none
+}
+/// `setItemSlot`.
+export positional fn fill(f: &Floorplans.Floor) {
+  for _ in 0..100 {
+    if i32(f.treasure_count) >= f.wishes.treasures_most { return }
+    let place: Floorplans.Place? = next_place(&f)
+    let kind: u16? = next_kind(&f)
+    let at = place else { return }
+    let what = kind else { return }
+    if f.treasure_count >= Floorplans.lodgers_most { return }
+    f.treasures[f.treasure_count] = Floorplans.Lodger(
+      tile = at.tile,
+      what = what,
+      spot = at.spot,
+      way = Floorplans.spot_way(f, at.tile, at.spot),
+      at = Floorplans.spot_point(f, at.tile, at.spot),
+    )
+    f.treasure_count += 1
+  }
+}
+
+// ---- What falls while two play
+
+// Whether something may fall at a tile: in rooms, in dead ends that can hold something, and in corridors but for bends.
+positional fn takes_drops(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> bool {
+  let s = f.tiles[id].shape
+  return match kind_at(f, id) {
+    room { true }
+    cap { is_niche_at(f, id) }
+    corridor {
+      Floorplans.doors_of(f, s) != 2 or (Floorplans.door_of(f, s, 0).way + Floorplans.door_of(f, s, 1).way) & 1 == 0
+    }
+  }
+}
+positional fn size(n: i32) -> i32 { return if n < 0 then wrap(-n) else n }
+// Where between the two starts something is to fall: at 1 near red, at 0 near blue.
+positional fn goal_of(f: Floorplans.Floor, weight: Gekkos.Single) -> i32 {
+  let far = one.minus(weight).times(Gekkos.whole(f.high))
+  return Gekkos.fused(weight, Gekkos.whole(f.low), far).cut()
+}
+
+/// `getItemDropPosition` for one thing.
+export positional fn drop_one(f: &Floorplans.Floor, weight: Gekkos.Single) -> Points.Point? {
+  let goal = goal_of(f, weight)
+  var best: i32 = 1280000
+  var tile = none_yet
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if not takes_drops(f, id) { continue }
+    let off = size(wrap(f.tiles[id].versus - goal))
+    if off < best or (off == best and Floorplans.share(&f.dice, one).less(Gekkos.half)) {
+      tile = u16(id)
+      best = off
+    }
+  }
+  if tile == none_yet { return none }
+  return drop_at(&f, tile, goal)
+}
+// `getItemBaseGenPosition`: at a place of the tile that is nearer to one start than its middle is.
+positional fn drop_at(f: &Floorplans.Floor, tile: u16, goal: i32) -> Points.Point {
+  let id = Floorplans.at(tile)
+  let part = f.tiles[id].shape.part
+  let middle = Floorplans.spot_point(f, tile, Floorplans.no_spot)
+  let spots = stack([u8; Floorplans.spots_most])
+  var count: u32 in 0..=Floorplans.spots_most = 0
+  for s in 0..f.parts[part].spot_count {
+    let use = f.parts[part].spots[s].use
+    if use == .treasure or use == .easy or use == .hard {
+      spots[count] = u8(s)
+      count += 1
+    }
+  }
+  if count == 0 { return middle }
+  let mark = f.marks[if wrap(f.tiles[id].versus - goal) > 0 then 3 else 4]
+  let start = Floorplans.spot_point(f, mark.tile, mark.spot)
+  let far = start.ground_square(middle)
+  let near = stack([u8; Floorplans.spots_most])
+  var near_count: u32 in 0..=Floorplans.spots_most = 0
+  for i in 0..count {
+    if start.ground_square(Floorplans.spot_point(f, tile, spots[i])).less(far) {
+      near[near_count] = spots[i]
+      near_count += 1
+    }
+  }
+  let n = Floorplans.pick_one(&f.dice, if near_count != 0 then near_count else count)
+  let spot = if near_count != 0 then (near[n] else 0) else (spots[n] else 0)
+  return Floorplans.spot_point(f, tile, spot)
+}
+
+/// Where several things fell that came at once, so that no two lie at one place.
+export struct Drops { all: [Floorplans.Place; 16] }
+struct Fall { place: Floorplans.Place = Floorplans.Place() off: i32 = 0 }
+/// `getItemDropPosition` for the thing [which] of several.
+export positional fn drop_next(
+  f: &Floorplans.Floor,
+  had: &Drops,
+  weight: Gekkos.Single,
+  which: u32 in 0..16,
+) -> Points.Point? {
+  let goal = goal_of(f, weight)
+  let falls = stack([Fall; 128])
+  var count: u32 in 0..=128 = 0
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if not takes_drops(f, id) { continue }
+    let part = f.tiles[id].shape.part
+    if kind_at(f, id) != .room {
+      if count < 128 {
+        falls[count] = Fall(place = Floorplans.Place(tile = u16(id)))
+        count += 1
+      }
+      continue
+    }
+    for s in 0..f.parts[part].spot_count {
+      if f.parts[part].spots[s].use != .treasure or count >= 128 { continue }
+      falls[count] = Fall(place = Floorplans.Place(tile = u16(id), spot = u8(s)))
+      count += 1
+    }
+  }
+  if which >= count { return none }
+  for i in 0..count { falls[i].off = off_goal(f, falls[i].place, goal) }
+  for i in 0..count {
+    for j in i + 1..count {
+      if falls[i].off > falls[j].off
+          or (falls[i].off == falls[j].off and Floorplans.share(&f.dice, one).less(Gekkos.half)) {
+        let was = falls[i]
+        falls[i] = falls[j]
+        falls[j] = was
+      }
+    }
+  }
+  for fall in falls[0..count] {
+    if any(for h in had.all[0..which] { h == fall.place }) { continue }
+    had.all[which] = fall.place
+    return Floorplans.spot_point(f, fall.place.tile, fall.place.spot)
+  }
+  return none
+}
+// How far a place is from the goal. Near a start of the same room it comes last.
+positional fn off_goal(f: Floorplans.Floor, at: Floorplans.Place, goal: i32) -> i32 {
+  let id = Floorplans.at(at.tile)
+  let part = f.tiles[id].shape.part
+  let mark = if at.tile == f.marks[3].tile then f.marks[3] else f.marks[4]
+  if at.tile == mark.tile and at.spot < f.parts[part].spot_count and mark.spot < f.parts[part].spot_count {
+    let far = f.parts[part].spots[mark.spot].at.distance(f.parts[part].spots[at.spot].at)
+    if far.less(n400) { return 12800 - far.cut() else 12800 }
+  }
+  return size(wrap(f.tiles[id].versus - goal))
+}

@@ -1,0 +1,232 @@
+/// What one that waits in the ground does by itself. From the states of `Ujia`, `Ujib`, `Tobi` and `Armor` of the
+/// original.
+module CrawlerHunts
+import Casts
+import Crawlers
+import Falls
+import Foes
+import Gekkos
+import Pikis
+import Poses
+import Senses
+import Settings
+
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.shows_health | Casts.may_sleep)
+  if c.foes[f].id == Crawlers.grassy { Foes.clear(&c, f, Casts.ends_loudly) }
+  Crawlers.begin(&c, f, .hides)
+}
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(c, f, Foes.set(c, f, Settings.enemy_view_angle), Foes.set(c, f, Settings.enemy_sight_radius))
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: Crawlers.Doing) {
+  c.foes[f].next = u32(u8(next))
+  Foes.let_end(&c, f)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let next = c.foes[f].next else { return }
+  Crawlers.change(
+    &c,
+    f,
+    if next == u8(Crawlers.Doing.bites) then .bites
+        else if next == u8(Crawlers.Doing.goes_home) then .goes_home
+        else if next == u8(Crawlers.Doing.flies) then .flies
+        else .digs_in,
+  )
+}
+positional fn is_far_from_home(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return Senses.distance_to(c, f, c.foes[f].home).above(Foes.set(c, f, Settings.enemy_territory_radius))
+}
+// The meek one goes after whom it saw first, and never bites.
+positional fn walk_meekly(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let prey: u16 in 0..Casts.bodies_most? = c.foes[f].prey
+  if let who = prey {
+    if c.bodies[who].is_alive {
+      let off = Senses.turn_to(&c, f, Casts.place_of(c, who))
+      Senses.go_ahead(&c, f, Foes.set(c, f, Settings.enemy_move_speed))
+      if Senses.has_lost_at(c, f, who, off, Foes.set(c, f, Settings.enemy_sight_radius)) or is_far_from_home(c, f) {
+        c.foes[f].prey = none
+      }
+      return
+    }
+  }
+  end_for(&c, f, .goes_home)
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let prey = look(c, f) else {
+    end_for(&c, f, .goes_home)
+    return
+  }
+  c.foes[f].prey = prey
+  let off = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+  Senses.go_ahead(&c, f, Foes.set(c, f, Settings.enemy_move_speed))
+  if Senses.can_attack_off(c, f, prey, off) {
+    end_for(&c, f, .bites)
+  } else if is_far_from_home(c, f) {
+    end_for(&c, f, .goes_home)
+  } else if Senses.nearest(
+    c,
+    f,
+    Foes.set(c, f, Settings.enemy_max_attack_angle),
+    Foes.set(c, f, Settings.enemy_max_attack_range),
+  ) != none {
+    end_for(&c, f, .bites)
+  }
+}
+positional fn go_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.walk_to(&c, f, c.foes[f].home)
+  // The original takes the range for an angle here, and the angle for the range.
+  if c.foes[f].id != Crawlers.meek
+      and Senses.nearest(
+        c,
+        f,
+        Foes.set(c, f, Settings.enemy_max_attack_range),
+        Foes.set(c, f, Settings.enemy_max_attack_angle),
+      ) != none {
+    end_for(&c, f, .bites)
+  } else if Senses.distance_to(c, f, c.foes[f].home).less(Foes.set(c, f, Settings.enemy_home_radius)) {
+    end_for(&c, f, .digs_in)
+  }
+}
+/// `doStartStoneState`: whom it has in its mouth gets out of it.
+export positional fn spit_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let all = stack([u32; Casts.pikis_most])
+  let count = Pikis.list_on(c, Casts.foe_body(f), &all)
+  for k in 0..count {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    if c.bodies[Casts.body_of(i)].in_mouth { Pikis.fling(&c, i, Gekkos.zero, Gekkos.of("-1000")) }
+  }
+}
+// `isFlyingLife`.
+const two: Gekkos.Single = Gekkos.of("2")
+// `setInWaterDamage`: none but the armored one can live in water.
+positional fn soak(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id >= 12 and c.foes[f].id <= 14 and c.bodies[Casts.foe_body(f)].water != none {
+    Foes.hurt(&c, f, two, Gekkos.one)
+  }
+}
+positional fn wants_to_fly(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.foes[f].id == Crawlers.winged
+      and c.foes[f].health.over(Foes.set(c, f, Settings.enemy_health)).less(Foes.rest(c, f, Crawlers.rises_below))
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Crawlers.change(&c, f, if is_far_from_home(c, f) then .goes_home else .walks)
+}
+positional fn bite(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let is_nit = c.foes[f].id == Crawlers.armored
+  if is_nit {
+    let now = Foes.frame_of(c, f)
+    if now.above(Gekkos.of("17")) and now.less(Gekkos.of("27")) { let _ = Senses.catch(&c, f, true) }
+    if c.notes[f].n[Crawlers.timer].above(Foes.rest(c, f, Crawlers.bite_time)) { Foes.let_end(&c, f) }
+    c.notes[f].n[Crawlers.timer] = c.notes[f].n[Crawlers.timer].plus(c.world.time)
+  }
+  let kind = cue else { return }
+  if kind == Poses.ended {
+    if Foes.is_dead(c, f) {
+      Crawlers.change(&c, f, .dies)
+      return
+    }
+    if is_nit {
+      Crawlers.change(&c, f, if c.notes[f].mouths[0] != none then .chews else .misses)
+    } else if c.foes[f].stuck != 0 {
+      Crawlers.change(&c, f, .chews)
+    } else {
+      go_on(&c, f)
+    }
+  } else if is_nit {
+    if kind == 3 { Senses.bite_captains(&c, f) }
+  } else if kind == 2 {
+    Foes.mark(&c, f, Casts.wont_stop)
+  } else if kind == 3 {
+    Foes.clear(&c, f, Casts.wont_stop)
+  } else if kind == 4 {
+    Senses.bite_captains(&c, f)
+    let _ = Senses.eat(&c, f)
+  }
+}
+positional fn fly(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_over: bool) {
+  Crawlers.choose(&c, f)
+  Senses.walk_to(&c, f, c.notes[f].p[Crawlers.goal])
+  if c.foes[f].health.over(Foes.set(c, f, Settings.enemy_health)).above(Foes.rest(c, f, Crawlers.lands_above)) {
+    Foes.clear(&c, f, Casts.is_up)
+    Foes.let_end(&c, f)
+    let b = Casts.foe_body(f)
+    c.bodies[b].w.velocity.y = c.bodies[b].w.velocity.y.times(Gekkos.half)
+  }
+  if is_over { Crawlers.change(&c, f, .walks) }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let is_nit = c.foes[f].id == Crawlers.armored
+  let now = Crawlers.doing(c, f)
+  match now {
+    dies, is_crushed { if is_over { Falls.kill(&c, f) } }
+    hides {
+      if c.foes[f].id == Crawlers.grassy {
+        // It comes out for berries, and they grow nowhere yet.
+        c.notes[f].n[Crawlers.timer] = c.notes[f].n[Crawlers.timer].plus(c.world.time)
+      } else if let prey = look(c, f) {
+        c.foes[f].prey = prey
+        Crawlers.change(&c, f, .rises)
+      }
+    }
+    rises { if is_over { Crawlers.change(&c, f, if Foes.is_dead(c, f) then .dies else .walks) } }
+    digs_in { if is_over { Crawlers.change(&c, f, .hides) } }
+    walks, goes_home {
+      if now == .goes_home {
+        go_home(&c, f)
+      } else if c.foes[f].id == Crawlers.meek {
+        walk_meekly(&c, f)
+      } else {
+        walk(&c, f)
+      }
+      if is_nit and now == .goes_home and is_over { go_to_next(&c, f) }
+      if wants_to_fly(c, f) { end_for(&c, f, .flies) }
+      soak(&c, f)
+      if Foes.is_dead(c, f) {
+        Crawlers.change(&c, f, .dies)
+      } else if is_nit and Senses.begins_to_shake(&c, f) {
+        Crawlers.change(&c, f, .shakes)
+      } else if is_over and not (is_nit and now == .goes_home) {
+        go_to_next(&c, f)
+      }
+    }
+    flies { fly(&c, f, is_over) }
+    bites {
+      soak(&c, f)
+      bite(&c, f, cue)
+    }
+    chews {
+      soak(&c, f)
+      if Foes.is_dead(c, f) {
+        Crawlers.change(&c, f, .dies)
+      } else if cue == 2 {
+        Senses.swallow(&c, f, Crawlers.poison_of(c, f))
+      } else if is_over {
+        if is_nit { Crawlers.change(&c, f, .walks) } else { go_on(&c, f) }
+      }
+    }
+    shakes {
+      if Foes.is_dead(c, f) {
+        Crawlers.change(&c, f, .dies)
+      } else if cue == 2 {
+        let angle = c.bodies[Casts.foe_body(f)].w.facing
+        let far = Foes.set(c, f, Settings.enemy_shake_range)
+        let knock = Foes.set(c, f, Settings.enemy_shake_knockback)
+        Senses.shake_captains(&c, f, far, knock, Foes.set(c, f, Settings.enemy_shake_damage), angle)
+        Senses.shake_pikmin(&c, f, far, knock, angle)
+        Senses.shake_off(&c, f, angle)
+        c.foes[f].itch = Gekkos.zero
+      } else if is_over {
+        Crawlers.change(&c, f, .walks)
+      }
+    }
+    misses {
+      if Foes.is_dead(c, f) { Crawlers.change(&c, f, .dies) } else if is_over { Crawlers.change(&c, f, .walks) }
+    }
+    eats_bridge { }
+  }
+}

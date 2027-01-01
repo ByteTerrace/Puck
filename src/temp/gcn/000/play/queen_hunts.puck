@@ -1,0 +1,250 @@
+/// What the Empress Bulblax does by herself: she bears larvae, shakes off who hangs on her and rolls over who is in her
+/// way. From `Queen.cpp` and its states of the original.
+module QueenHunts
+import Babies
+import Bearings
+import Captains
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Gekkos
+import Parts
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Queens
+import Senses
+import Settings
+import Tempers
+
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const n50: Gekkos.Single = Gekkos.of("50")
+/// What `Hunts` does for her.
+export enum Wish: u8 { nothing = 0 a_larva = 1 rocks = 2 }
+
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+/// `onInit`, and `setParameters` before it: in the first cave of the woods she bears nobody.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_first = c.cave == Casts.first_woods
+  c.notes[f].k[Queens.can_bear] = if is_first then 0 else 1
+  c.notes[f].k[Queens.rolls_gently] = if is_first then 1 else 0
+  if is_first {
+    let health = Foes.rest(c, f, Queens.first_health)
+    c.breeds[c.foes[f].breed].set[Settings.enemy_health] = health
+    c.foes[f].health = health
+    c.foes[f].health_most = health
+  }
+  Foes.clear(&c, f, Casts.meets_boards | Casts.may_sleep)
+  Queens.begin(&c, f, if is_first then Queens.sleeps else Queens.waits, false)
+}
+// `updateCreateBaby`.
+positional fn count_larvae(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[Queens.can_bear] == 0 { return }
+  c.notes[f].n[Queens.birth_timer] = c.notes[f].n[Queens.birth_timer].plus(c.world.time)
+  let many = i32(count(for k in 0..c.foe_count where c.foes[min(k, Casts.foes_most - 1)].id == Babies.id
+      and c.foes[min(k, Casts.foes_most - 1)].is_there
+      and Foes.lives(c, min(k, Casts.foes_most - 1))))
+  if many >= Foes.rest(c, f, Queens.births_most).cut() {
+    c.notes[f].k[Queens.has_room] = 0
+  } else if many <= Foes.rest(c, f, Queens.births_least).cut() {
+    c.notes[f].k[Queens.has_room] = 1
+  }
+}
+positional fn will_bear(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.notes[f].k[Queens.can_bear] != 0
+      and c.notes[f].k[Queens.has_room] != 0
+      and c.notes[f].n[Queens.birth_timer].above(Foes.rest(c, f, Queens.birth_pause))
+}
+// `flickPikmin`: who hangs on her front flies one way, who hangs on her end the other.
+positional fn shake_off(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, angle: Gekkos.Single) {
+  let b = Casts.foe_body(f)
+  let all = stack([u32; Casts.pikis_most])
+  let many = Pikis.list_on(c, b, &all)
+  let knock = setting(c, f, Settings.enemy_shake_knockback)
+  let other = Bearings.half_turn.plus(angle)
+  for k in 0..many {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    let p = Casts.body_of(i)
+    if not c.bodies[p].is_alive { continue }
+    let name = c.trees[c.bodies[b].tree].balls[c.bodies[p].stuck_ball].id
+    if name == Parts.letters("nose") or name == Parts.letters("head") or name == Parts.letters("bod1") {
+      Pikis.fling(&c, i, knock, angle)
+    } else if name == Parts.letters("bod5") {
+      Pikis.fling(&c, i, knock, other)
+    } else {
+      Pikis.fling(&c, i, Gekkos.zero, backward)
+    }
+  }
+}
+// `rollingAttack`.
+positional fn roll_over(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let at = Senses.at_of(c, f)
+  let far = setting(c, f, Settings.enemy_attack_radius)
+  let wide = setting(c, f, Settings.enemy_attack_hit_angle)
+  let by = setting(c, f, Settings.enemy_attack_damage)
+  let ahead = way_to(c.bodies[b].w.facing)
+  let beside = Points.Point(x = ahead.z.negated(), y = Gekkos.zero, z = ahead.x)
+  let s = stack(Pyramids.Search(at = at, radius = Gekkos.of("250"), in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..2000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if not c.bodies[who].is_alive { continue }
+    let off = Points.minus(Casts.place_of(c, who), at)
+    if not Gekkos.size_of(off.y).less(n50) or not Gekkos.size_of(Points.dot(beside, off)).less(wide) { continue }
+    if not Gekkos.size_of(Points.dot(ahead, off)).less(far) { continue }
+    if who < Casts.captains {
+      let _ = Captains.crush(&c, min(u32(who), 1), by)
+    } else if c.bodies[who].kind == .piki {
+      if let i = Casts.piki_of(who) { let _ = Pikis.crush(&c, i) }
+    } else if c.bodies[who].kind == .foe {
+      if let k = Casts.foe_of(who) { let _ = Tempers.crush(&c, k, b, by, none) }
+    }
+  }
+}
+positional fn way_to(angle: Gekkos.Single) -> Points.Point {
+  return Points.Point(x = Bearings.sine(angle), y = Gekkos.zero, z = Bearings.cosine(angle))
+}
+// `isRollingAttackLeft`. The first time in the first cave she rolls away from the captain.
+positional fn goes_left(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.notes[f].k[Queens.rolls_gently] == 0 { return Floorplans.share(&c.dice, Gekkos.one).less(Gekkos.half) }
+  c.notes[f].k[Queens.rolls_gently] = 0
+  for n in 0..Casts.captains {
+    if not c.captains[n].leads { continue }
+    let side = way_to(Bearings.quarter_turn.plus(c.bodies[Casts.foe_body(f)].w.facing))
+    let off = Points.minus(Casts.place_of(c, u16(n)), Senses.at_of(c, f))
+    return not Points.dot(side, Points.Point(x = off.x, y = Gekkos.zero, z = off.z)).above(Gekkos.zero)
+  }
+  return true
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> Wish {
+  count_larvae(&c, f)
+  let b = Casts.foe_body(f)
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let is_dead = Foes.is_dead(c, f)
+  match c.foes[f].state {
+    Queens.dies { if cue == 2 { Casts.shake(&c, 6, Senses.at_of(c, f)) } else if is_over { Falls.kill(&c, f) } }
+    Queens.sleeps {
+      if is_dead or c.foes[f].itch.above(c.notes[f].n[Queens.old_itch]) or will_bear(c, f) { Foes.let_end(&c, f) }
+      if Foes.ends(c, f) {
+        c.foes[f].next = if is_dead then Queens.dies
+            else if Senses.would_shake(c, f) then Queens.shakes
+            else if c.foes[f].stuck != 0 then Queens.suffers
+            else Queens.waits
+      }
+      go_on(&c, f, is_over)
+    }
+    Queens.waits {
+      if not will_bear(c, f) and c.notes[f].n[Queens.timer].above(Gekkos.of("30")) { end_for(&c, f, Queens.sleeps) }
+      if c.foes[f].itch.above(c.notes[f].n[Queens.old_itch]) { end_for(&c, f, Queens.suffers) }
+      if will_bear(c, f) { end_for(&c, f, Queens.bears) }
+      if Senses.would_shake(c, f) { end_for(&c, f, Queens.shakes) }
+      if is_dead { end_for(&c, f, Queens.dies) }
+      c.notes[f].n[Queens.timer] = c.notes[f].n[Queens.timer].plus(c.world.time)
+      go_on(&c, f, is_over)
+    }
+    Queens.suffers {
+      if will_bear(c, f) { end_for(&c, f, Queens.bears) }
+      if c.foes[f].stuck == 0 { end_for(&c, f, Queens.waits) }
+      if Senses.would_shake(c, f) { end_for(&c, f, Queens.shakes) }
+      if is_dead { end_for(&c, f, Queens.dies) }
+      go_on(&c, f, is_over)
+    }
+    Queens.shakes {
+      if cue == 2 {
+        shake_off(&c, f, c.bodies[b].w.facing)
+      } else if is_over {
+        if is_dead {
+          Queens.change(&c, f, Queens.dies, false)
+        } else {
+          Queens.change(&c, f, Queens.rolls, goes_left(&c, f))
+        }
+      }
+    }
+    Queens.rolls { return roll(&c, f, cue) }
+    Queens.bears {
+      if cue == 2 {
+        return .a_larva
+      } else if is_over {
+        Queens.change(&c, f, if is_dead then Queens.dies else Queens.waits, false)
+      }
+    }
+    else { }
+  }
+  return .nothing
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_over: bool) {
+  if is_over { if let next = c.foes[f].next { Queens.change(&c, f, next, false) } }
+}
+// How far from her home she has rolled, to the side [way].
+positional fn far_along(c: Casts.Cast, f: u32 in 0..Casts.foes_most, way: Points.Point) -> Gekkos.Single {
+  let off = Points.minus(Senses.at_of(c, f), c.foes[f].home)
+  return Points.dot(Points.Point(x = off.x, y = Gekkos.zero, z = off.z), way)
+}
+// `StateRolling::exec`.
+positional fn roll(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) -> Wish {
+  let b = Casts.foe_body(f)
+  var wish: Wish = .nothing
+  let most = setting(c, f, Settings.enemy_territory_radius)
+  let side = if Foes.move_of(c, f) == Queens.moves_left then Bearings.quarter_turn else Bearings.quarter_turn.negated()
+  let way = way_to(side.plus(c.bodies[b].w.facing))
+  if c.foes[f].lets_through {
+    if far_along(c, f, way).above(most) {
+      Foes.stand_still(&c, f)
+    } else {
+      let goal = Points.plus(
+        Points.times(way, Gekkos.of("10").plus(most)),
+        Points.minus(c.foes[f].home, Senses.at_of(c, f)),
+      )
+      let to = Points.way_of(Points.Point(x = goal.x, y = Gekkos.zero, z = goal.z))
+      let speed = setting(c, f, Settings.enemy_move_speed)
+      c.bodies[b].w.target = Points.Point(x = to.x.times(speed), y = to.y, z = to.z.times(speed))
+    }
+    shake_off(&c, f, backward)
+    roll_over(&c, f)
+    c.notes[f].n[Queens.timer] = c.notes[f].n[Queens.timer].plus(c.world.time)
+    Casts.shake(&c, mid_fast_short, Senses.at_of(c, f))
+  } else {
+    Foes.stand_still(&c, f)
+  }
+  if Foes.is_dead(c, f) {
+    c.foes[f].lets_through = false
+    Foes.stand_still(&c, f)
+    end_for(&c, f, Queens.dies)
+  }
+  let now = cue else { return wish }
+  if now == 2 {
+    let far = far_along(c, f, way)
+    if far.above(most.minus(n50)) {
+      if c.foes[f].lets_through {
+        wish = .rocks
+        Casts.shake(&c, crash, Senses.at_of(c, f))
+      }
+      c.foes[f].lets_through = false
+      end_for(&c, f, Queens.rolls)
+    } else if c.notes[f].n[Queens.timer].above(Foes.rest(c, f, Queens.roll_time))
+        and far.above(n50.plus(setting(c, f, Settings.enemy_home_radius)).negated())
+        and far.less(n50) {
+      c.foes[f].lets_through = false
+      end_for(&c, f, Queens.waits)
+    }
+  } else if now == 0 {
+    c.foes[f].lets_through = true
+  } else if now == Poses.ended {
+    if let next = c.foes[f].next { Queens.change(&c, f, next, Foes.move_of(c, f) == Queens.moves_right) }
+  }
+  return wish
+}
+const mid_fast_short: u32 = 15
+const crash: u32 = 27

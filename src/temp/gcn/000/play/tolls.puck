@@ -1,0 +1,285 @@
+/// How far it is from the start to each tile and each door, and where the start and the ways out are. From
+/// `RandMapScore.cpp` of the original.
+module Tolls
+import Floorplans
+import Gekkos
+import Points
+
+const none_yet: u16 = Floorplans.no_tile
+const most: u32 = 512
+const n150: Gekkos.Single = Gekkos.of("150")
+
+positional fn kind_at(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> Floorplans.Kind {
+  return f.parts[f.tiles[id].shape.part].kind
+}
+positional fn doors_at(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> u32 in 0..=Floorplans.doors_most {
+  return f.parts[f.tiles[id].shape.part].door_count
+}
+
+/// `setEnemyScore`: how dangerous the creatures of a tile are.
+export positional fn danger_of(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> i32 {
+  var danger: i32 = 0
+  let part = f.tiles[id].shape.part
+  for l in f.creatures[0..f.creature_count] {
+    if l.tile != id or l.spot >= f.parts[part].spot_count { continue }
+    let use = f.parts[part].spots[l.spot].use else .unused
+    wrap(danger += if use == .easy then 2 else if use == .hard then 10 else 0)
+  }
+  return danger
+}
+
+// `setMapNodeScore`.
+positional fn reach(f: &Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most, toll: i32) {
+  let tile = &f.tiles[id]
+  let all: i32 = wrap(toll + tile.danger)
+  if tile.toll < 0 or tile.toll > all { tile.toll = all }
+}
+// `setDoorScore`: both sides of a door have the same.
+positional fn reach_door(f: &Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most, door: u32, toll: i32) {
+  let way = &f.tiles[id].ways[door] else { return }
+  way.toll = toll
+  let partner = way.tile
+  let its = way.door
+  if partner == none_yet { return }
+  let back = &f.tiles[Floorplans.at(partner)].ways[its] else { return }
+  back.toll = toll
+}
+// `setStartMapNodeScore`.
+positional fn start_from(f: &Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) {
+  reach(&f, id, 0)
+  for door in 0..doors_at(f, id) {
+    if f.tiles[id].ways[door].toll >= 0 { continue }
+    let toll: i32 = wrap(f.tiles[id].toll + Floorplans.gate_toll(f, u16(id), door) + 1)
+    reach_door(&f, id, door, toll)
+    let next = f.tiles[id].ways[door].tile
+    if next != none_yet { reach(&f, Floorplans.at(next), toll) }
+  }
+}
+// `isScoreSetDone`.
+positional fn is_done(f: Floorplans.Floor) -> bool {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if any(for w in f.tiles[id].ways[0..doors_at(f, id)] { w.toll < 0 }) { return false }
+  }
+  return true
+}
+positional fn clear(f: &Floorplans.Floor) {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    f.tiles[id].danger = danger_of(f, id)
+    f.tiles[id].toll = -1
+    for door in 0..Floorplans.doors_most { f.tiles[id].ways[door].toll = -1 }
+  }
+  if f.mode == .versus {
+    if f.marks[3].tile != none_yet { start_from(&f, Floorplans.at(f.marks[3].tile)) }
+    if f.marks[4].tile != none_yet { start_from(&f, Floorplans.at(f.marks[4].tile)) }
+  } else if f.marks[0].tile != none_yet {
+    start_from(&f, Floorplans.at(f.marks[0].tile))
+  }
+}
+// `setUnitAndDoorScore`: the door that takes least to get to among those that nobody has reached.
+positional fn go_on(f: &Floorplans.Floor) {
+  var least: i32 = 12800000
+  var tile = none_yet
+  var door: u32 in 0..Floorplans.doors_most = 0
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let part = f.tiles[id].shape.part
+    for from in 0..doors_at(f, id) {
+      if f.tiles[id].ways[from].toll < 0 { continue }
+      for i in 0..f.parts[part].link_counts[from] {
+        let link = f.parts[part].links[from][i]
+        if f.tiles[id].ways[link.door].toll >= 0 { continue }
+        let toll: i32 = wrap(link.meets * f.tiles[id].danger
+            + f.tiles[id].ways[from].toll
+            + link.distance
+            + Floorplans.gate_toll(f, u16(id), link.door))
+        if least > toll {
+          least = toll
+          tile = u16(id)
+          door = link.door
+        }
+      }
+    }
+  }
+  if tile == none_yet { return }
+  let id = Floorplans.at(tile)
+  reach_door(&f, id, door, least)
+  let next = f.tiles[id].ways[door].tile
+  if next != none_yet { reach(&f, Floorplans.at(next), least) }
+}
+/// `setMapUnitScore`: works out all ways anew.
+export positional fn reckon(f: &Floorplans.Floor) {
+  clear(&f)
+  finish(&f)
+}
+positional fn finish(f: &Floorplans.Floor) {
+  if is_done(f) { return }
+  for _ in 0..500 {
+    go_on(&f)
+    if is_done(f) { return }
+  }
+}
+// `calcNodeScore`: the same from one tile.
+positional fn reckon_from(f: &Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) {
+  clear(&f)
+  start_from(&f, id)
+  finish(&f)
+}
+
+// ---- The start
+
+/// `setStartSlot`.
+export positional fn place_start(f: &Floorplans.Floor) {
+  if f.mode == .versus { place_two(&f) } else { place_pod(&f) }
+}
+// `setChallengePod`: at one of the starts of the first room.
+positional fn place_pod(f: &Floorplans.Floor) {
+  if f.marks[0].tile != none_yet { return }
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if kind_at(f, id) != .room { continue }
+    f.marks[0].tile = u16(id)
+    let part = f.tiles[id].shape.part
+    let starts = stack([u8; Floorplans.spots_most])
+    var count: u32 in 0..=Floorplans.spots_most = 0
+    for s in 0..f.parts[part].spot_count {
+      if f.parts[part].spots[s].use == .start {
+        starts[count] = u8(s)
+        count += 1
+      }
+    }
+    if count != 0 { f.marks[0].spot = starts[Floorplans.pick_one(&f.dice, count)] else Floorplans.no_spot }
+    return
+  }
+}
+// `setVersusOnyon`: as far from each other as it goes, by way of a room at random.
+positional fn place_two(f: &Floorplans.Floor) {
+  if f.marks[3].tile != none_yet or f.marks[4].tile != none_yet { return }
+  let rooms = stack(Floorplans.Row)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if kind_at(f, id) == .room { Floorplans.add(&rooms, u16(id)) }
+  }
+  if rooms.count == 0 { return }
+  let first = Floorplans.at(rooms.items[Floorplans.pick_one(&f.dice, rooms.count)] else none_yet)
+  reckon_from(&f, first)
+  let red = farthest(&f, first)
+  reckon_from(&f, Floorplans.at(red.tile))
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    f.tiles[id].versus = f.tiles[id].toll
+  }
+  let blue = farthest(&f, Floorplans.at(red.tile))
+  reckon_from(&f, Floorplans.at(blue.tile))
+  f.marks[3] = red
+  f.marks[4] = blue
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    f.tiles[id].versus = wrap(f.tiles[id].versus - f.tiles[id].toll)
+    if id == red.tile { f.low = f.tiles[id].versus } else if id == blue.tile { f.high = f.tiles[id].versus }
+  }
+}
+// `getMaxScoreRoomMapNode`.
+positional fn farthest(f: &Floorplans.Floor, from: u32 in 0..Floorplans.tiles_most) -> Floorplans.Place {
+  var found = Floorplans.Place()
+  var far: i32 = 0
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if id == from or kind_at(f, id) != .room { continue }
+    let toll: i32 = wrap(f.tiles[id].toll + 10)
+    let part = f.tiles[id].shape.part
+    for s in 0..f.parts[part].spot_count {
+      if f.parts[part].spots[s].use != .start { continue }
+      if toll > far or (toll == far and Floorplans.share(&f.dice, Gekkos.one).less(Gekkos.half)) {
+        found = Floorplans.Place(tile = u16(id), spot = u8(s))
+        far = toll
+      }
+    }
+  }
+  return found
+}
+
+// ---- The ways out
+
+/// `setGoalSlot`: the hole to the next floor, and the fountain that leads out of the cave.
+export positional fn place_exits(f: &Floorplans.Floor) {
+  if f.mode == .versus { return }
+  if f.marks[1].tile != none_yet or f.marks[2].tile != none_yet { return }
+  if not f.wishes.is_last { place_exit(&f, .hole) }
+  if f.wishes.is_last or f.wishes.has_fountain { place_exit(&f, .fountain) }
+}
+const kinds: [Floorplans.Kind; 3] = [.room, .cap, .corridor]
+struct Chance { place: Floorplans.Place = Floorplans.Place() weight: i32 = 0 }
+struct Chances { all: [Chance; most] count: u32 in 0..=most = 0 sum: i32 = 0 best: i32 = -1 }
+// In the story the exit is as far away as it goes, and in a challenge it is only more likely to be far away.
+positional fn place_exit(f: &Floorplans.Floor, which: Floorplans.Mark) {
+  let is_far = f.mode == .story
+  let c = stack(Chances)
+  for j in 0..3 {
+    if c.count != 0 and j == 2 { break }
+    for n in 0..f.stands.count {
+      let id = Floorplans.standing(f, n)
+      let kind = kind_at(f, id)
+      if kind != kinds[j] { continue }
+      let toll = f.tiles[id].toll
+      let weight = if is_far then toll else wrap((if toll > 0 then Gekkos.whole(toll).root().cut() else 0) + 10)
+      let part = f.tiles[id].shape.part
+      if kind == .room {
+        for s in 0..f.parts[part].spot_count {
+          if f.parts[part].spots[s].use == .exit { offer(f, &c, id, u8(s), weight, is_far) }
+        }
+      } else if kind == .corridor or f.parts[part].is_niche() {
+        offer(f, &c, id, Floorplans.no_spot, weight, is_far)
+      }
+    }
+  }
+  if is_far {
+    if c.count == 0 { return }
+    let n = Floorplans.pick_one(&f.dice, c.count)
+    f.marks[u8(which)] = c.all[n].place else Floorplans.Place()
+    return
+  }
+  if c.sum == 0 { return }
+  let limit = Floorplans.pick(&f.dice, c.sum)
+  var sum: i32 = 0
+  for chance in c.all[0..c.count] {
+    wrap(sum += chance.weight)
+    if sum > limit {
+      f.marks[u8(which)] = chance.place
+      return
+    }
+  }
+}
+positional fn offer(
+  f: Floorplans.Floor,
+  c: &Chances,
+  id: u32 in 0..Floorplans.tiles_most,
+  spot: u8,
+  weight: i32,
+  is_far: bool,
+) {
+  if not is_free(f, id, spot) { return }
+  if is_far {
+    if weight < c.best { return }
+    if weight > c.best {
+      c.count = 0
+      c.best = weight
+    }
+  }
+  if c.count >= most { return }
+  c.all[c.count] = Chance(place = Floorplans.Place(tile = u16(id), spot = spot), weight = weight)
+  c.count += 1
+  wrap(c.sum += weight)
+}
+// `isFixObjSet`: no other mark is there, and the pod isn't near.
+positional fn is_free(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most, spot: u8) -> bool {
+  let part = f.tiles[id].shape.part
+  let pod = f.marks[0]
+  if id == pod.tile and spot < f.parts[part].spot_count and pod.spot < f.parts[part].spot_count {
+    let from = f.parts[part].spots[pod.spot].at else Points.nowhere
+    let to = f.parts[part].spots[spot].at else Points.nowhere
+    if from.distance(to).less(n150) { return false }
+  }
+  return not any(for m in f.marks[1..5] { m.tile == id and m.spot == spot })
+}

@@ -1,0 +1,128 @@
+/// The treasures that lie in the ground, and how Pikmin dig them out: each is held below by a heap that nobody sees.
+/// From `itemTreasure.cpp` of the original.
+module Mounds
+import Cargos
+import Casts
+import Gekkos
+import Hauls
+import Parts
+import Points
+import Scripts
+import Settings
+import Stocks
+
+const life_keys = "p000p001p002p003"
+const lives: [Gekkos.Single; 4] = [Gekkos.of("250"), Gekkos.of("750"), Gekkos.of("1200"), Gekkos.of("1500")]
+const fourth: Gekkos.Single = Gekkos.of("0.25")
+const four: Gekkos.Single = Gekkos.of("4")
+const ten: Gekkos.Single = Gekkos.of("10")
+
+/// How long each quarter of the way up takes, the last one first.
+export positional fn read_lives(c: &Casts.Cast, files: Stocks.Stock) {
+  for i in 0..4 { c.mound_lives[i] = lives[i] }
+  let s = stack(Scripts.Script(text = Stocks.file(files, "user/Abe/item/treasureParms.txt")))
+  Settings.read(&s, life_keys, &c.mound_lives)
+}
+positional fn most_of(c: Casts.Cast, m: u32 in 0..Casts.mounds_most) -> Gekkos.Single {
+  return c.hauls[c.mounds[m].load].make.deepest
+}
+// `getCurrMaxLife`.
+positional fn life_of(c: Casts.Cast, m: u32 in 0..Casts.mounds_most) -> Gekkos.Single {
+  let part = c.mounds[m].left.over(most_of(c, m))
+  return c.mound_lives[if part.less(fourth) then 3
+      else if part.less(Gekkos.half) then 2
+      else if part.less(Gekkos.of("0.75")) then 1
+      else 0]
+}
+positional fn wide_at(make: Cargos.Make, n: u32) -> Gekkos.Single {
+  return if n == 0 then make.wide_low
+      else if n == 1 then make.wide_half
+      else if n == 2 then make.wide_high
+      else make.wide_out
+}
+/// `getWorkRadius`: how wide the heap is, which grows as the treasure comes up.
+export positional fn reach_of(c: Casts.Cast, m: u32 in 0..Casts.mounds_most) -> Gekkos.Single {
+  if c.mounds[m].is_open { return ten }
+  let out = Gekkos.one.minus(c.mounds[m].left.over(most_of(c, m)))
+  let make = c.hauls[c.mounds[m].load].make
+  let n = clamp(u32(out.times(four).cut()) else 0, 0, 3)
+  let part = out.minus(Gekkos.whole(i32(n)).times(fourth)).times(four)
+  return Gekkos.fused(Gekkos.one.minus(part), wide_at(make, n), part.times(wide_at(make, n + 1)))
+}
+/// `isVisible`. Until then only the white ones find it.
+export positional fn shows(c: Casts.Cast, m: u32 in 0..Casts.mounds_most) -> bool {
+  return not c.mounds[m].is_open and not c.mounds[m].left.over(most_of(c, m)).above(Gekkos.of("0.85"))
+}
+/// `getWorkDistance`.
+export positional fn distance_to(c: Casts.Cast, m: u32 in 0..Casts.mounds_most, at: Points.Point) -> Gekkos.Single {
+  return Points.distance(c.mounds[m].at, at).minus(reach_of(c, m))
+}
+/// `getVectorField`: which way to go from a place, and nowhere where that is near enough.
+export positional fn way_to(c: Casts.Cast, m: u32 in 0..Casts.mounds_most, at: Points.Point) -> Points.Point {
+  let off = Points.minus(c.mounds[m].at, at)
+  // `Vector3f::normalise` of another one, which adds its squares in an order of its own.
+  let square = Gekkos.fused(off.x, off.x, off.y.times(off.y)).plus(off.z.times(off.z))
+  let long = if square.above(Gekkos.zero) then square.root() else Gekkos.zero
+  return if long.above(reach_of(c, m).plus(Gekkos.of("5"))) then Points.times(off, Gekkos.one.over(long))
+      else Points.nowhere
+}
+
+// ---- To come
+
+/// `onSetPosition` of a load that lies in the ground.
+export positional fn cover(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, at: Points.Point) {
+  let m = c.mound_count
+  if m >= Casts.mounds_most {
+    c.is_whole = false
+    return
+  }
+  c.mound_count = m + 1
+  let b = Casts.mound_body(m)
+  Casts.bring(&c, b, .thing)
+  c.mounds[m] = Casts.Mound(load = k, at = at, left = c.hauls[k].make.deep)
+  c.mounds[m].life = life_of(c, m)
+  let t = Casts.take_tree(&c, "")
+  c.trees[t].count = 1
+  c.trees[t].balls[0] = Parts.Ball(radius = Gekkos.one)
+  c.bodies[b].tree = t
+  c.bodies[b].w.mass = Gekkos.zero
+  c.bodies[b].w.radius = ten
+  c.bodies[b].w.at = at
+  c.bodies[b].w.is_still = true
+  c.bodies[b].balls.at[0] = at
+}
+
+// ---- To be dug out
+
+/// `onDamage`. In the end the treasure jumps out.
+export positional fn dig(c: &Casts.Cast, m: u32 in 0..Casts.mounds_most, harm: Gekkos.Single) {
+  if c.mounds[m].is_open { return }
+  c.mounds[m].life = c.mounds[m].life.minus(harm)
+  let by = harm.over(life_of(c, m))
+  c.mounds[m].left = Gekkos.less_fused(c.mounds[m].left, most_of(c, m).times(fourth), by)
+  if not c.mounds[m].life.above(Gekkos.zero) { c.mounds[m].life = life_of(c, m) }
+  if c.mounds[m].left.above(Gekkos.zero) { return }
+  c.mounds[m].left = Gekkos.zero
+  let x = ten.times(Casts.chance(&c).minus(Gekkos.half))
+  let z = ten.times(Casts.chance(&c).minus(Gekkos.half))
+  Hauls.jump_out(&c, c.mounds[m].load, Points.Point(x = x, y = Gekkos.of("150"), z = z))
+  c.mounds[m].is_open = true
+  c.bodies[Casts.mound_body(m)].is_alive = false
+}
+/// `doAnimation` of the manager.
+export positional fn act_all(c: &Casts.Cast) {
+  for m in 0..c.mound_count {
+    let b = Casts.mound_body(m)
+    let radius = reach_of(c, m)
+    c.trees[c.bodies[b].tree].balls[0].radius = radius
+    c.bodies[b].w.center = c.mounds[m].at
+    c.bodies[b].w.radius = radius
+    if c.mounds[m].is_open { continue }
+    let most = most_of(c, m)
+    let up = most.times(Gekkos.half).minus(c.mounds[m].left)
+    let k = c.mounds[m].load
+    Hauls.keep(&c, k, c.mounds[m].at, up)
+    if c.mounds[m].left.at_least(most) { Hauls.hide(&c, k) }
+    Casts.enter(&c, b, c.mounds[m].at, radius)
+  }
+}

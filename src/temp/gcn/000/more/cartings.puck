@@ -1,0 +1,219 @@
+/// Made-up loads that made-up Pikmin carry over made-up ground: `reference/cartings.h` has the original do the same.
+module Cartings
+import Bearings
+import Draws
+import Errands
+import Floorplans
+import Footings
+import Gekkos
+import Loads
+import Points
+import Porters
+import Pyramids
+import Squads
+import Terrains
+import Texts
+import Trails
+import Walkers
+
+export struct Carting without == { ground: Terrains.Terrain party: Porters.Party }
+
+const thirtieth: Gekkos.Single = Gekkos.one.over(Gekkos.of("30"))
+const hundredth: Gekkos.Single = Gekkos.of("0.01")
+const scale: Gekkos.Single = Gekkos.of("64")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n100: Gekkos.Single = Gekkos.of("100")
+const lowest: Gekkos.Single = Gekkos.of("-200")
+
+positional fn make_map(m: &Trails.Map, t: Terrains.Terrain, d: &Draws.Draw) {
+  let wide: i32 in 1..=8 = clamp(Draws.from(&d, 2, 8), 2, 8)
+  let deep: i32 in 1..=6 = clamp(Draws.from(&d, 1, 6), 1, 6)
+  let odds: i32 in 0..=40 = min(Draws.from(&d, 3, 40), 40)
+  m.count = clamp(u32(wide * deep) else 1, 1, 48)
+  for i in 0..m.count {
+    let column = i32(i) % wide
+    let row = i32(i) / wide
+    let x = Gekkos.whole(column * 100 + Draws.from(&d, 0, 99)).over(Gekkos.whole(wide * 100))
+    let z = Gekkos.whole(row * 100 + Draws.from(&d, 0, 99)).over(Gekkos.whole(deep * 100))
+    let y = Footings.halves(&d, 80)
+    m.stops[i] = Trails.Stop(
+      at = Points.Point(x = t.right.times(x), y = y, z = t.far.times(z)),
+      radius = Gekkos.whole(Draws.from(&d, 10, 60)),
+    )
+    var n: u32 in 0..=Trails.ways_most = 0
+    for k in 0..4 {
+      let is_there = Draws.from(&d, 0, 9) != 0 or (i == 0 and k == 0)
+      if not is_there or n >= Trails.ways_most { continue }
+      let to = if k == 0 and column + 1 < wide then i32(i) + 1
+          else if k == 1 and column > 0 then i32(i) - 1
+          else if k == 2 and row + 1 < deep then i32(i) + wide
+          else if k == 3 and row > 0 then i32(i) - wide
+          else -1
+      if to < 0 { continue }
+      m.stops[i].ways[n] = to else -1
+      n += 1
+    }
+    m.stops[i].is_closed = Draws.from(&d, 0, odds) == 1 and i > 1
+    m.stops[i].has_water = Draws.from(&d, 0, odds) == 1
+    m.stops[i].has_bridge = Draws.from(&d, 0, odds) == 1
+    m.stops[i].is_unseen = Draws.from(&d, 0, odds) == 1
+  }
+}
+positional fn goal(m: Trails.Map, d: &Draws.Draw, is_there: bool) -> Errands.Goal {
+  let last: i32 in 0..=47 = clamp(i32(m.count) - 1, 0, 47)
+  let stop: u32 in 0..Trails.stops_most = min(u32(Draws.from(&d, 0, last)) else 0, 47)
+  let x = Footings.halves(&d, 80).minus(n20)
+  let z = Footings.halves(&d, 80).minus(n20)
+  return Errands.Goal(
+    is_there = is_there,
+    at = Points.plus(m.stops[stop].at, Points.Point(x = x, y = Gekkos.zero, z = z)),
+    stop = stop,
+  )
+}
+positional fn fold_errand(e: Errands.Errand, d: &Draws.Draw, to: &Texts.Writer) {
+  Draws.fold(&d, &to, u8(e.state))
+  Draws.fold(&d, &to, e.first)
+  if e.state == .searches { return }
+  Draws.fold(&d, &to, e.length)
+  Draws.fold_whole(&d, &to, e.at)
+  Footings.fold_point(&d, &to, e.way)
+}
+positional fn fold_load(l: Loads.Load, d: &Draws.Draw, to: &Texts.Writer) {
+  Footings.fold_point(&d, &to, l.body.at)
+  Footings.fold_point(&d, &to, l.body.velocity)
+  Draws.fold(&d, &to, if l.is_up then 1 else 0)
+  Draws.fold_plain(&d, &to, l.power)
+  Draws.fold_plain(&d, &to, l.turn)
+  Draws.fold_whole(&d, &to, l.wall_time)
+  Draws.fold_whole(&d, &to, l.claims)
+  Draws.fold(&d, &to, if l.is_pulled then 1 else 0)
+}
+positional fn fold_all(p: Porters.Party, d: &Draws.Draw, to: &Texts.Writer) {
+  fold_load(p.load, &d, &to)
+  for i in 0..p.count {
+    let w = p.walkers[i]
+    let b = p.porters[i]
+    Footings.fold_point(&d, &to, w.at)
+    Footings.fold_point(&d, &to, w.velocity)
+    Footings.fold_point(&d, &to, w.target)
+    Draws.fold(&d, &to, if b.is_on then 1 else 0)
+    if not b.is_on { continue }
+    Draws.fold(&d, &to, u8(b.phase))
+    Draws.fold_whole(&d, &to, b.slot)
+    Draws.fold_whole(&d, &to, b.held)
+    Draws.fold_whole(&d, &to, b.waits)
+    Draws.fold(&d, &to, if b.leads then 1 else 0)
+    if b.leads { fold_errand(p.errands[i], &d, &to) }
+  }
+  Draws.fold(&d, &to, p.puffs)
+}
+
+export positional fn ask(c: &Carting, d: &Draws.Draw, to: &Texts.Writer) {
+  if not Footings.make(&c.ground, &d) { return }
+  c.ground.has_floor = Draws.from(&d, 0, 4) != 0
+  let p = &c.party
+  if not Pyramids.create(&p.pyramid, c.ground.left, c.ground.near, c.ground.right, c.ground.far, scale) { return }
+  p.dice.seed = Draws.next(&d)
+  p.world = Walkers.World(time = thirtieth, gravity = Gekkos.whole(Draws.from(&d, 200, 900)))
+  make_map(&p.map, c.ground, &d)
+  for k in 0..3 { p.goals.onions[k] = goal(p.map, &d, Draws.from(&d, 0, 3) != 0) }
+  p.goals.pod = goal(p.map, &d, true)
+
+  let least: i32 in 1..=20 = clamp(Draws.from(&d, 1, clamp(Draws.from(&d, 1, 20), 1, 20)), 1, 20)
+  p.load = Loads.Load(
+    is_treasure = Draws.from(&d, 0, 1) == 0,
+    least = least,
+    most = clamp(u32(least + Draws.from(&d, 0, 20)) else 1, 1, 40),
+    height = Gekkos.whole(Draws.from(&d, 4, 60)),
+    radius = Gekkos.whole(Draws.from(&d, 4, if Draws.from(&d, 0, 7) == 0 then 200 else 50)),
+  )
+  p.load.grip = p.load.radius.plus(Gekkos.whole(Draws.from(&d, 0, 12)))
+  let size = Gekkos.whole(Draws.from(&d, 4, 40))
+  let x = c.ground.right.times(Gekkos.whole(Draws.from(&d, 0, 100)).times(hundredth))
+  let z = c.ground.far.times(Gekkos.whole(Draws.from(&d, 0, 100)).times(hundredth))
+  let y = Footings.halves(&d, 140).plus(p.load.height)
+  p.load.body = Walkers.Walker(
+    at = Points.Point(x = x, y = y, z = z),
+    radius = size,
+    reach = size,
+    mass = Gekkos.zero,
+    is_other = true,
+  )
+  p.load.body.center = p.load.body.at
+  let few = Draws.from(&d, 0, 3) == 0
+  let count: u32 in 1..=40 = clamp(
+    u32(if few then Draws.from(&d, 1, 40) else least + Draws.from(&d, 0, 12)) else 1,
+    1,
+    40,
+  )
+  p.count = count
+  for i in 0..count {
+    p.walkers[i] = Walkers.Walker()
+    p.walkers[i].at.x = x.plus(Footings.halves(&d, 400).minus(n100))
+    p.walkers[i].at.z = z.plus(Footings.halves(&d, 400).minus(n100))
+    p.walkers[i].at.y = Footings.halves(&d, 140)
+    p.walkers[i].before = p.walkers[i].at
+    p.walkers[i].center = p.walkers[i].at
+    p.walkers[i].facing = Bearings.turn.times(Gekkos.whole(Draws.from(&d, 0, 99)).times(hundredth))
+    let color = u32(Draws.from(&d, 0, 5)) else 0
+    let leaf = u32(Draws.from(&d, 0, 2)) else 0
+    p.members[i] = Squads.Member(color = min(color, 6), leaf = min(leaf, 2), slot = -1)
+    p.porters[i] = Porters.Porter()
+    p.errands[i].is_searching = false
+    p.pyramid.bodies[i] = Pyramids.Body(is_piki = true, is_walker = true, prefers_others = true)
+  }
+  p.pyramid.bodies[Porters.load_body] = Pyramids.Body(prefers_others = true)
+
+  let last: i32 in 0..=39 = clamp(i32(count) - 1, 0, 39)
+  let last_stop: i32 in 0..=47 = clamp(i32(p.map.count) - 1, 0, 47)
+  let ticks: u32 in 0..=400 = min(u32(Draws.from(&d, 60, 400)) else 60, 400)
+  let shifts: u32 in 1..=4 = clamp(u32(Draws.from(&d, 1, 4)) else 1, 1, 4)
+  var left: u32 in 0..=8 = 8
+  for n in 0..ticks {
+    if Draws.from(&d, 0, 59) == 0 {
+      let who: u32 in 0..Porters.porters_most = min(u32(Draws.from(&d, 0, last)) else 0, 39)
+      if p.porters[who].is_on { Porters.call_off(&p, c.ground, who) }
+    }
+    if Draws.from(&d, 0, 49) == 0 {
+      let stop: u32 in 0..Trails.stops_most = min(u32(Draws.from(&d, 0, last_stop)) else 0, 47)
+      if stop > 1 { p.map.stops[stop].is_closed = not p.map.stops[stop].is_closed }
+    }
+    for i in 0..count {
+      if not p.porters[i].is_on and p.load.is_there and (Draws.from(&d, 0, 19) == 0 or n == 0) { Porters.send(&p, i) }
+    }
+    for i in 0..count {
+      if p.porters[i].is_on and Porters.act(&p, c.ground, i) != .goes_on { Porters.call_off(&p, c.ground, i) }
+    }
+    for i in 0..count {
+      if not p.porters[i].is_on or p.porters[i].phase != .lifts { continue }
+      let what = Draws.from(&d, 0, 11)
+      if what < 2 {
+        Porters.on_lift(&p, i)
+      } else if what < 5 {
+        Porters.on_loop(&p, i)
+      } else if what == 5 and p.porters[i].lets_down {
+        Porters.on_end(&p, i)
+      }
+    }
+    for i in 0..count { p.pyramid.bodies[i].is_due = (i + n) % shifts == 0 }
+    p.pyramid.bodies[Porters.load_body].is_due = (count + n) % shifts == 0
+    Porters.go_on(&p, c.ground, n == 0)
+    for i in 0..count {
+      if p.walkers[i].at.y.less(lowest) and p.porters[i].held == -1 {
+        p.walkers[i].at.y = n100
+        p.walkers[i].velocity.y = Gekkos.zero
+      }
+    }
+    if p.load.body.at.y.less(lowest) {
+      p.load.body.at.y = n100
+      p.load.body.center = p.load.body.at
+      p.load.body.velocity = Points.nowhere
+    }
+    fold_all(p, &d, &to)
+    if not p.load.is_there {
+      if left == 0 { break }
+      left -= 1
+    }
+  }
+  Draws.fold_whole(&d, &to, Floorplans.roll(&p.dice))
+}

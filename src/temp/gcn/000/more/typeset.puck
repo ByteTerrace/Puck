@@ -1,0 +1,519 @@
+/// The fonts of the game, `.bfn`, and how its printer sets a text in lines: `JUTResFont.cpp` and `J2DPrint.cpp` of the
+/// original.
+module Typeset
+import Gekkos
+import Layouts
+
+export const letters_most: u32 = 1024
+const lines_most: u32 = 256
+/// A letter that is drawn: where its corners are, where they are on its page of the font, in parts of 32,768, and its
+/// two inks, above and below.
+export struct Letter without == { box: Layouts.Box on: [u32; 4] upper: u32 lower: u32 page: u32 block: u32 }
+export struct Lines without == { letters: [Letter; letters_most] count: u32 in 0..=letters_most = 0 }
+
+const blocks_most: u32 = 8
+/// Where the blocks of a font stand in the folder.
+export struct Font without == {
+  info: u32 = 0
+  widths: [u32; blocks_most]
+  width_count: u32 in 0..=blocks_most = 0
+  glyphs: [u32; blocks_most]
+  glyph_count: u32 in 0..=blocks_most = 0
+  maps: [u32; blocks_most]
+  map_count: u32 in 0..=blocks_most = 0
+  kind: u32 = 0                             // How many bytes a letter has: one, two, or by what the first one is.
+  high: i32 = 0
+  wide: i32 = 0
+  cell_wide: i32 = 1
+  cell_high: i32 = 1
+  least_code: u32 = 0xFFFFFFFF
+}
+positional fn half(b: [u8], at: u32, more: u32) -> u32 in 0..=65535 { return Layouts.half_at(b, u64(at) + more) }
+/// Finds the blocks of the font at [at].
+export positional fn open(f: &Font, b: [u8], at: u32) {
+  f.width_count = 0
+  f.glyph_count = 0
+  f.map_count = 0
+  f.least_code = 0xFFFFFFFF
+  var from = u64(at) + 32
+  for _ in 0..min(Layouts.word_at(b, u64(at) + 12), 64) {
+    let here = u32(from) else 0
+    let word = Layouts.word_at(b, from)
+    if word == 0x494E4631 { f.info = here }
+    if word == 0x57494431 and f.width_count < blocks_most {
+      f.widths[f.width_count] = here
+      f.width_count += 1
+    }
+    if word == 0x474C5931 and f.glyph_count < blocks_most {
+      f.glyphs[f.glyph_count] = here
+      f.glyph_count += 1
+    }
+    if word == 0x4D415031 and f.map_count < blocks_most {
+      f.maps[f.map_count] = here
+      f.map_count += 1
+      f.least_code = min(f.least_code, half(b, here, 10))
+    }
+    from = sat(from + Layouts.word_at(b, sat(from + 4)))
+  }
+  f.kind = half(b, f.info, 8)
+  f.high = i32(half(b, f.info, 10) + half(b, f.info, 12))
+  f.wide = i32(half(b, f.info, 14))
+  f.cell_wide = if f.glyph_count > 0 then i32(half(b, f.glyphs[0], 12)) else f.wide
+  f.cell_high = if f.glyph_count > 0 then i32(half(b, f.glyphs[0], 14)) else f.high
+}
+// The full letters of the Japanese code that stand for the plain ones from the space on.
+const full_letters: [u16; 95] = [
+  0x8140, 0x8149, 0x8168, 0x8194, 0x8190, 0x8193, 0x8195, 0x8166, 0x8169, 0x816A, 0x8196, 0x817B, 0x8143, 0x817C,
+  0x8144, 0x815E, 0x824F, 0x8250, 0x8251, 0x8252, 0x8253, 0x8254, 0x8255, 0x8256, 0x8257, 0x8258, 0x8146, 0x8147,
+  0x8183, 0x8181, 0x8184, 0x8148, 0x8197, 0x8260, 0x8261, 0x8262, 0x8263, 0x8264, 0x8265, 0x8266, 0x8267, 0x8268,
+  0x8269, 0x826A, 0x826B, 0x826C, 0x826D, 0x826E, 0x826F, 0x8270, 0x8271, 0x8272, 0x8273, 0x8274, 0x8275, 0x8276,
+  0x8277, 0x8278, 0x8279, 0x816D, 0x818F, 0x816E, 0x814F, 0x8151, 0x8165, 0x8281, 0x8282, 0x8283, 0x8284, 0x8285,
+  0x8286, 0x8287, 0x8288, 0x8289, 0x828A, 0x828B, 0x828C, 0x828D, 0x828E, 0x828F, 0x8290, 0x8291, 0x8292, 0x8293,
+  0x8294, 0x8295, 0x8296, 0x8297, 0x8298, 0x8299, 0x829A, 0x816F, 0x8162, 0x8170, 0x8160
+]
+/// `getFontCode`: the number that the letter [letter] has in the font.
+export positional fn code_of(f: Font, b: [u8], letter: u32) -> i32 {
+  var c = letter
+  if f.kind == 2 and f.least_code >= 0x8000 and c >= 0x20 and c < 0x7F { c = full_letters[c - 0x20] else 0 }
+  for i in 0..f.map_count {
+    let m = f.maps[i]
+    let least = half(b, m, 10)
+    if c < least or c > half(b, m, 12) { continue }
+    let way = half(b, m, 8)
+    if way == 0 { return i32(c - least) else 0 }
+    if way == 2 { return i32(half(b, m, sat(16 + (c - least) * 2))) }
+    if way == 3 {
+      var low: i32 in -1..=65536 = 0
+      var top: i32 in -1..=65536 = i32(half(b, m, 14)) - 1
+      for _ in 0..32 {
+        if top < low { break }
+        let middle = clamp((top + low) >> 1, 0, 65535)
+        let there = half(b, m, 16 + u32(middle) * 4)
+        if c < there {
+          top = middle - 1
+        } else if c > there {
+          low = middle + 1
+        } else {
+          return i32(half(b, m, 18 + u32(middle) * 4))
+        }
+      }
+    }
+    if way == 1 {
+      var second = i32(c & 255) - 0x40
+      if second >= 0x40 { second -= 1 }
+      return second
+          + (i32((c >> 8) & 255) - 0x88) * 0xBC
+          - 0x5E
+          + (if half(b, m, 14) == 1 then i32(half(b, m, 16)) else 0x31C)
+    }
+    break
+  }
+  return i32(half(b, f.info, 18))
+}
+struct Width { before: i32 own: i32 }
+// `getWidthEntry`: how far to the left a letter stands, and how wide it is.
+positional fn width_of(f: Font, b: [u8], letter: u32) -> Width {
+  let code = code_of(f, b, letter)
+  for i in 0..f.width_count {
+    let w = f.widths[i]
+    let least = i32(half(b, w, 8))
+    if code < least or code > i32(half(b, w, 10)) { continue }
+    let at = u64(w) + 12 + (u64(code - least) else 0) * 2
+    return Width(before = i32(Layouts.byte_at(b, at)), own = i32(Layouts.byte_at(b, at + 1)))
+  }
+  return Width(before = 0, own = f.wide)
+}
+
+// What the printer knows while it goes through a text.
+struct Pen without == {
+  x: Gekkos.Single
+  y: Gekkos.Single
+  first_x: Gekkos.Single                    // Where lines begin.
+  last_step: Gekkos.Single
+  apart: Gekkos.Single
+  line: Gekkos.Single
+  wide: Gekkos.Single
+  high: Gekkos.Single
+  tab: i32 in -32768..=32767 = 0
+  upper: u32 = 0
+  lower: u32 = 0
+  fades: bool = true                        // Whether the lower ink counts.
+  ink_upper: u32 = 0                        // The two with which letters are drawn now.
+  ink_lower: u32 = 0
+  // What it had at the beginning.
+  own_apart: Gekkos.Single
+  own_line: Gekkos.Single
+  own_wide: Gekkos.Single
+  own_high: Gekkos.Single
+  own_tab: i32 in -32768..=32767 = 0
+  own_upper: u32 = 0
+  own_lower: u32 = 0
+}
+positional fn whole(n: i32) -> Gekkos.Single { return Gekkos.whole(n) }
+positional fn clearer(ink: u32, alpha: u32 in 0..=255) -> u32 {
+  return (ink & 0xFFFFFF00) | ((ink & 255) * alpha / 255)
+}
+positional fn begin(p: &Pen) {
+  p.upper = p.own_upper
+  p.lower = p.own_lower
+  p.apart = p.own_apart
+  p.line = p.own_line
+  p.fades = true
+  p.tab = p.own_tab
+  p.wide = p.own_wide
+  p.high = p.own_high
+}
+positional fn take_inks(p: &Pen, upper: u32, lower: u32) {
+  p.ink_upper = upper
+  p.ink_lower = if p.fades then lower else upper
+}
+positional fn letter_at(text: [u8], i: u32) -> u32 in 0..=255 { return text[i] else 0 }
+struct Number { value: i32 at: u32 }
+// `getNumberS32`: the number in square brackets at [at], or [usual] without one, or [else_value] where there is no proper one.
+positional fn number_in(text: [u8], at: u32, usual: i32, else_value: i32, is_hexadecimal: bool) -> Number {
+  if letter_at(text, at) != '[' { return Number(value = usual, at = at) }
+  var i = at + 1 else at
+  let from = i
+  for _ in 0..1024u32 {
+    let c = letter_at(text, i)
+    if c != ' ' and (c < 9 or c > 13) { break }
+    i = sat(i + 1)
+  }
+  let is_minus = letter_at(text, i) == '-'
+  if is_minus or letter_at(text, i) == '+' { i = sat(i + 1) }
+  let first = i
+  var n: u32 = 0
+  for _ in 0..1024u32 {
+    let c = letter_at(text, i)
+    let digit: u32 = if c >= '0' and c <= '9' then c - '0'
+        else if is_hexadecimal and c >= 'a' and c <= 'f' then c - 'a' + 10
+        else if is_hexadecimal and c >= 'A' and c <= 'F' then c - 'A' + 10
+        else 99
+    if digit == 99 { break }
+    n = wrap(n * (if is_hexadecimal then 16 else 10) + digit)
+    i = sat(i + 1)
+  }
+  if i == first { i = from }
+  var value: i32 = wrap(n)
+  if is_minus { value = wrap(-value) }
+  if is_hexadecimal {
+    let size = sat(i - from)
+    if size == 6 { value = wrap((n << 8) | 255) } else if size != 8 { return Number(value = else_value, at = at) }
+  }
+  if letter_at(text, i) != ']' { return Number(value = else_value, at = at) }
+  return Number(value = if i == from then usual else value, at = sat(i + 1))
+}
+struct Done { at: u32 word: u32 }
+// `doEscapeCode`: what stands behind an escape, two letters and mostly a number.
+positional fn command(p: &Pen, text: [u8], at: u32, alpha: u32 in 0..=255) -> Done {
+  let a = u32(text[at] else 0)
+  let c = u32(text[sat(at + 1)] else 0)
+  if a < 0x20 or a >= 0x80 or c < 0x20 or c >= 0x80 { return Done(at = at, word = 0) }
+  let word = (a << 8) | c
+  var n = Number(value = 0, at = sat(at + 2))
+  match word {
+    0x4355 {                                // CU, CD, CL and CR: up, down, to the left and to the right.
+      n = number_in(text, n.at, 1, 0, false)
+      p.y = p.y.minus(whole(n.value))
+    }
+    0x4344 {
+      n = number_in(text, n.at, 1, 0, false)
+      p.y = p.y.plus(whole(n.value))
+    }
+    0x434C {
+      n = number_in(text, n.at, 1, 0, false)
+      p.x = p.x.minus(whole(n.value))
+    }
+    0x4352 {
+      n = number_in(text, n.at, 1, 0, false)
+      p.x = p.x.plus(whole(n.value))
+    }
+    0x4C55 { p.y = p.y.minus(p.line) }      // LU and LD: a line up and down.
+    0x4C44 { p.y = p.y.plus(p.line) }
+    0x5354 {                                // ST: how far the tabs go.
+      n = number_in(text, n.at, p.tab, p.tab, false)
+      if n.value > 0 { p.tab = wrap(i16(n.value)) }
+    }
+    0x4343 {                                // CC and GC: the upper ink and the lower one.
+      n = number_in(text, n.at, wrap(p.own_upper), wrap(p.upper), true)
+      p.upper = wrap(u32(n.value))
+      take_inks(&p, clearer(p.upper, alpha), clearer(p.lower, alpha))
+    }
+    0x4743 {
+      n = number_in(text, n.at, wrap(p.own_lower), wrap(p.lower), true)
+      p.lower = wrap(u32(n.value))
+      take_inks(&p, clearer(p.upper, alpha), clearer(p.lower, alpha))
+    }
+    0x4658 { n = size_of(text, n.at, p.own_wide, &p.wide) }   // FX and FY: how wide and how high letters are.
+    0x4659 { n = size_of(text, n.at, p.own_high, &p.high) }
+    0x5348 { n = any_of(text, n.at, p.own_apart, &p.apart) }  // SH and SV: what is between letters and between lines.
+    0x5356 { n = any_of(text, n.at, p.own_line, &p.line) }
+    0x474D {                                // GM: whether the lower ink counts.
+      n = number_in(text, n.at, if p.fades then 0 else 1, if p.fades then 1 else 0, false)
+      p.fades = n.value != 0
+      take_inks(&p, clearer(p.upper, alpha), clearer(p.lower, alpha))
+    }
+    0x484D { }                              // HM: back to the beginning, which the caller does.
+    else { return Done(at = at, word = 0) }
+  }
+  return Done(at = n.at, word = word)
+}
+// The same for numbers that are kept with what is behind the point, where one in brackets has nothing there.
+positional fn any_of(text: [u8], at: u32, usual: Gekkos.Single, to: &Gekkos.Single) -> Number {
+  let marked = number_in(text, at, 0x55555555, 0x2AAAAAAA, false)
+  if marked.value == 0x55555555 { to = usual } else if marked.value != 0x2AAAAAAA { to = whole(marked.value) }
+  return marked
+}
+positional fn size_of(text: [u8], at: u32, usual: Gekkos.Single, to: &Gekkos.Single) -> Number {
+  let before = to
+  let n = any_of(text, at, usual, &to)
+  if not to.at_least(Gekkos.zero) { to = before }
+  return n
+}
+const exactly: Gekkos.Single = Gekkos.of("10000")
+
+// `parse`: goes through [text], once to measure its lines into [ends] and once to draw it with what [ends] moves each line. Gives how
+// high it is.
+positional fn go_through(
+  p: &Pen,
+  f: Font,
+  b: [u8],
+  text: [u8],
+  most: i32,
+  ends: &[u16; 260],
+  alpha: u32 in 0..=255,
+  to: &Lines,
+  draws: bool,
+) -> Gekkos.Single {
+  let size = length(text)
+  let start_x = p.x
+  let start_y = p.y
+  var longest = p.x
+  var lowest = p.y
+  var line: u32 in 0..=lines_most = 0
+  var at: u32 = 0
+  take_inks(&p, clearer(p.upper, alpha), clearer(p.lower, alpha))
+  let descent = whole(i32(half(b, f.info, 12)))
+  for _ in 0..65536u32 {
+    var c = letter_at(text, at)
+    at = sat(at + 1)
+    var is_double = false
+    if f.kind == 1 or (f.kind == 2 and ((c >= 0x81 and c <= 0x9F) or (c >= 0xE0 and c <= 0xFC))) {
+      c = (c << 8) | letter_at(text, at)
+      at = sat(at + 1)
+      is_double = true
+    }
+    if c == 0 or at > size {
+      if not draws { ends[line] = end_of(longest) }
+      line = min(line + 1, lines_most)
+      break
+    }
+    var shows = true
+    if c < 0x20 {
+      if c == 0x1B {
+        let done = command(&p, text, at, alpha)
+        at = done.at
+        if done.word == 0x484D {
+          if not draws { ends[line] = end_of(longest) }
+          p.x = start_x
+          p.y = start_y
+          line = min(line + 1, lines_most)
+          if line == lines_most { break }
+          longest = Gekkos.zero
+        }
+        if done.word != 0 { shows = false }
+      } else {
+        control(&p, c)
+        shows = false
+        if c == 10 {
+          if not draws { ends[line] = end_of(longest) }
+          line = min(line + 1, lines_most)
+          if line == lines_most { break }
+          longest = Gekkos.zero
+        }
+      }
+    } else if is_double and at > size {
+      if not draws { ends[line] = end_of(longest) }
+      line = min(line + 1, lines_most)
+      break
+    } else {
+      p.last_step = whole(width_of(f, b, c).own).times(p.wide.over(whole(f.cell_wide)))
+      let end = whole(exactly.times(p.x.plus(p.last_step).minus(p.first_x)).cut()).over(exactly)
+      if end.above(whole(most)) and p.x.above(start_x) {
+        at = sat(at - (if is_double then 2 else 1))
+        p.y = p.y.plus(p.line)
+        if not draws { ends[line] = end_of(longest) }
+        line = min(line + 1, lines_most)
+        if line == lines_most { break }
+        p.x = p.first_x
+        longest = Gekkos.zero
+        shows = false
+      } else {
+        if draws {
+          let more = i32(ends[line])
+          draw(
+            &to,
+            f,
+            b,
+            c,
+            p.x.plus(whole(if more >= 32768 then more - 65536 else more)),
+            p.y,
+            whole(p.wide.cut()),
+            whole(p.high.cut()),
+            p,
+          )
+        }
+        p.x = p.x.plus(p.last_step)
+      }
+    }
+    if not shows { continue }
+    if p.x.minus(start_x).above(longest) { longest = p.x.minus(start_x) }
+    p.x = p.x.plus(p.apart)
+    p.last_step = p.last_step.plus(p.apart)
+    let below = p.y.plus(p.high.over(whole(f.high)).times(descent))
+    if lowest.less(below) { lowest = below }
+  }
+  ends[line] = 0xFFFF
+  if not draws {
+    p.x = start_x
+    p.y = start_y
+  }
+  return lowest.minus(start_y)
+}
+positional fn end_of(longest: Gekkos.Single) -> u16 { return wrap(Gekkos.half.plus(longest).cut()) }
+// `doCtrlCode`.
+positional fn control(p: &Pen, c: u32) {
+  match c {
+    8 {
+      p.x = p.x.minus(p.last_step)
+      p.last_step = Gekkos.zero
+    }
+    9 {
+      if p.tab > 0 {
+        let before = p.x
+        p.x = whole(wrap(p.tab + p.tab * (p.x.cut() / p.tab)))
+        p.last_step = p.x.minus(before)
+      }
+    }
+    10 {
+      p.last_step = Gekkos.zero
+      p.x = p.first_x
+      p.y = p.y.plus(p.line)
+    }
+    13 {
+      p.last_step = Gekkos.zero
+      p.x = p.first_x
+    }
+    0x1C { p.x = p.x.plus(Gekkos.one) }
+    0x1D { p.x = p.x.minus(Gekkos.one) }
+    0x1E { p.y = p.y.minus(Gekkos.one) }
+    0x1F { p.y = p.y.plus(Gekkos.one) }
+    else { }
+  }
+}
+// `drawChar_scale`, and with it `loadImage`.
+positional fn draw(
+  to: &Lines,
+  f: Font,
+  b: [u8],
+  c: u32,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  w: Gekkos.Single,
+  h: Gekkos.Single,
+  p: Pen,
+) {
+  let code = code_of(f, b, c)
+  for i in 0..f.glyph_count {
+    let g = f.glyphs[i]
+    let least = i32(half(b, g, 8))
+    if code < least or code > i32(half(b, g, 10)) { continue }
+    let n = u32(code - least) else 0
+    let across = max(half(b, g, 22), 1)
+    let all = max(across * half(b, g, 24), 1)
+    let cell_x = (n % all % across) * half(b, g, 12)
+    let cell_y = (n % all / across) * half(b, g, 14)
+    let page_wide = max(half(b, g, 26), 1)
+    let page_high = max(half(b, g, 28), 1)
+    let scale = h.over(whole(f.high))
+    let left = Gekkos.less_fused(x, whole(width_of(f, b, c).before), w.over(whole(f.cell_wide)))
+    if to.count >= letters_most { return }
+    to.letters[to.count] = Letter(
+      box = Layouts.Box(
+        left = left,
+        top = Gekkos.less_fused(y, whole(i32(half(b, f.info, 10))), scale),
+        right = left.plus(w),
+        bottom = Gekkos.fused(whole(i32(half(b, f.info, 12))), scale, y),
+      ),
+      on = [
+        wrap(cell_x << 15) / page_wide, wrap(cell_y << 15) / page_high,
+        wrap((cell_x + half(b, g, 12)) << 15) / page_wide, wrap((cell_y + half(b, g, 14)) << 15) / page_high
+      ],
+      upper = p.ink_upper,
+      lower = p.ink_lower,
+      page = n / all,
+      block = i,
+    )
+    to.count += 1
+    return
+  }
+}
+
+/// How a text is set.
+export struct Setting without == {
+  apart: i32 = 0
+  line: i32 = 0
+  wide: i32 = 0                             // Of letters.
+  high: i32 = 0
+  upper: u32 = 0xFFFFFFFF
+  lower: u32 = 0xFFFFFFFF
+  across: u32 = 0                           // In the middle 0, to the right 1, to the left 2.
+  down: u32 = 0                             // In the middle 0, below 1, above 2.
+  alpha: u32 in 0..=255 = 255
+}
+/// `printReturn`: sets [text] from [x], [y] on into [wide] and [high], and adds its letters to [to].
+export positional fn set(
+  to: &Lines,
+  f: Font,
+  b: [u8],
+  text: [u8],
+  s: Setting,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  wide: i32,
+  high: i32,
+) {
+  let p = stack(Pen())
+  p.x = x
+  p.y = y
+  p.first_x = x
+  p.own_apart = whole(s.apart)
+  p.own_line = whole(s.line)
+  p.own_wide = if s.wide > 0 then whole(s.wide) else Gekkos.zero
+  p.own_high = if s.high > 0 then whole(s.high) else Gekkos.zero
+  p.own_upper = s.upper
+  p.own_lower = s.lower
+  p.own_tab = wrap(i16(f.wide * 4))
+  begin(&p)
+  let ends = stack([u16; 260])
+  let plain = text[0..min(length(text), 1023)]
+  let tall = go_through(&p, f, b, plain, wide, &ends, s.alpha, &to, false)
+  let rise = whole(i32(half(b, f.info, 10))).times(p.own_high.over(whole(f.cell_high)))
+  let left = whole(high).minus(tall.plus(rise)).minus(Gekkos.half).cut()
+  let down = if s.down == 2 then Gekkos.zero
+      else if s.down == 1 then whole(left)
+      else if s.down == 0 then whole(left / 2)
+      else Gekkos.zero
+  for i in 0..257 {
+    if ends[i] == 0xFFFF { break }
+    let own = whole(i32(ends[i]))
+    let empty = whole(wide).minus(own)
+    if s.across == 2 { ends[i] = 0 }
+    if s.across == 1 { ends[i] = wrap(empty.cut()) }
+    if s.across == 0 { ends[i] = wrap(Layouts.halved(empty).cut()) }
+  }
+  begin(&p)
+  p.y = p.y.plus(down.plus(rise))
+  p.first_x = p.x
+  let _ = go_through(&p, f, b, plain, wide, &ends, s.alpha, &to, true)
+}

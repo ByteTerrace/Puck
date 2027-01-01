@@ -1,0 +1,78 @@
+/// A controller as the game reads it: from what its port says to sticks that go from -1 to 1. From `Padclamp.c` and
+/// `JUTGamePad.cpp` of the original.
+module Pads
+import Gekkos
+
+export const left: u32 = 1
+export const right: u32 = 2
+export const down: u32 = 4
+export const up: u32 = 8
+export const key_z: u32 = 0x10
+export const key_r: u32 = 0x20
+export const key_l: u32 = 0x40
+export const key_a: u32 = 0x100
+export const key_b: u32 = 0x200
+export const key_x: u32 = 0x400
+export const key_y: u32 = 0x800
+export const start: u32 = 0x1000
+/// All that the captain counts as being at the controls.
+export const any: u32 = 0xF7F
+
+/// What a port says in a tick.
+export struct Press {
+  keys: u32 = 0 x: i32 in -128..=127 = 0 y: i32 in -128..=127 = 0 cx: i32 in -128..=127 = 0 cy: i32 in -128..=127 = 0
+  left: u32 in 0..=255 = 0
+}
+export struct Stick without == { x: Gekkos.Single y: Gekkos.Single }
+export struct Pad without == {
+  held: u32 = 0 pressed: u32 = 0 leans: u32 = 0 swung: u32 = 0 main: Stick side: Stick pull: Gekkos.Single
+}
+
+struct Pair { x: i32 in -128..=128 = 0 y: i32 in -128..=128 = 0 }
+// `ClampStick`: off the middle and into an eight-sided field.
+positional fn held_in(
+  px: i32 in -128..=127,
+  py: i32 in -128..=127,
+  most: i32 in 1..=100,
+  edge: i32 in 1..=100,
+  least: i32 in 1..=100,
+) -> Pair {
+  let x = max(abs(px) - least, 0)
+  let y = max(abs(py) - least, 0)
+  if x == 0 and y == 0 { return Pair() }
+  let long = max(x, y)
+  let other = min(x, y)
+  let d = edge * long + (most - edge) * other
+  let whole = edge * most
+  let nx = if d > whole then whole * x / d else x
+  let ny = if d > whole then whole * y / d else y
+  return Pair(x = clamp(if px < 0 then -nx else nx, -128, 128), y = clamp(if py < 0 then -ny else ny, -128, 128))
+}
+// `CStick::update`.
+positional fn stick(p: Pair, whole: i32) -> Stick {
+  var s = Stick(x = Gekkos.whole(p.x).over(Gekkos.whole(whole)), y = Gekkos.whole(p.y).over(Gekkos.whole(whole)))
+  let long = Gekkos.full_root(Gekkos.fused(s.x, s.x, s.y.times(s.y)))
+  if long.above(Gekkos.one) {
+    s.x = s.x.over(long)
+    s.y = s.y.over(long)
+  }
+  return s
+}
+// `CStick::getButton` for one way: 1 is down or left, 2 up or right.
+positional fn lean_of(x: Gekkos.Single, before: u32) -> u32 {
+  if Gekkos.size_of(x).less(Gekkos.of("0.25")) { return 0 }
+  return if x.at_most(Gekkos.of("-0.5")) then 1 else if x.at_least(Gekkos.half) then 2 else before
+}
+const n150: Gekkos.Single = Gekkos.of("150")
+/// `JUTGamePad::read`.
+export positional fn read(p: &Pad, now: Press) {
+  p.pressed = now.keys & ~p.held
+  p.held = now.keys
+  p.main = stick(held_in(now.x, now.y, 72, 40, 15), 54)
+  let leans = lean_of(p.main.x, p.leans & 3) | (lean_of(p.main.y, (p.leans >> 2) & 3) << 2)
+  p.swung = leans & ~p.leans
+  p.leans = leans
+  p.side = stick(held_in(now.cx, now.cy, 59, 31, 15), 42)
+  let pull = if now.left <= 30 then 0 else min(now.left, 180) - 30
+  p.pull = Gekkos.whole(i32(pull)).over(n150)
+}

@@ -1,0 +1,102 @@
+/// Tells how the port's questions and its pause go, for the original's own to be held against it: see
+/// `reference/questions.cpp`. `--text "seed=3"` begins another round of them.
+module Askers
+import Draws
+import Questions
+import Texts
+
+input seed: [u8]
+const lines_most: u32 = 16777216
+export state {
+  n: u32 = 0
+  talk: Questions.Talk
+  lines: [u8; lines_most]
+  used: u32 in 0..=lines_most = 0
+}
+positional fn word(to: &Texts.Writer, x: u32) {
+  to.write(" ")
+  to.write(Texts.hexadecimal(value = x, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+const keys: [u32; 10] = [0x100, 0x200, 0x8, 0x4, 0x100, 0x1000, 0x20, 0x40, 0x400, 0x8]
+positional fn tell_sounds(to: &Texts.Writer, t: Questions.Talk) {
+  for i in 0..t.sound_count {
+    to.write(" sound")
+    word(&to, t.sounds[i])
+  }
+}
+tick {
+  let d = stack(Draws.Draw())
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  let group = Texts.parse_u64(text = seed) else 1
+  Draws.begin_case(&d, wrap(u32(group)), n)
+  let kind = Draws.next(&d) % 3
+  let buried = Draws.next(&d) % 2 != 0
+  var all_buried = false
+  if buried { all_buried = Draws.next(&d) % 3 == 0 }
+  let first_day = Draws.next(&d) % 4 == 0
+  let busy = Draws.next(&d) % 3
+  Questions.open(
+    &talk,
+    if kind == 0 then .hole else if kind == 1 then .fountain else .pause,
+    buried,
+    all_buried,
+    first_day,
+  )
+  to.write_number(n)
+  word(&to, kind)
+  word(&to, if buried then 1 else 0)
+  word(&to, if all_buried then 1 else 0)
+  word(&to, if first_day then 1 else 0)
+  tell_sounds(&to, talk)
+  for t in 0..400u32 {
+    if talk.phase == .is_over { break }
+    let r = Draws.next(&d)
+    var now = if r % 256 < (if busy == 0 then 6 else if busy == 1 then 30 else 110) then keys[(r >> 8) % 10] else 0
+    if busy == 1 and now & 0x1060 != 0 { now = 4 }
+    to.write("\n")
+    to.write_number(n)
+    to.write(" ")
+    to.write_number(t)
+    word(&to, now)
+    Questions.go_on(&talk, now)
+    tell_sounds(&to, talk)
+    if talk.answer == .tools { word(&to, tools) }
+    if talk.answer == .map { word(&to, map) }
+    word(&to, u32(talk.phase))
+    word(&to, talk.place.bits)
+    word(&to, talk.chosen)
+    word(&to, if kind == 2 then if talk.gives_up then 1 else 0 else talk.step)
+  }
+  to.write("\nover")
+  to.write(match talk.answer {
+    none_yet { " stays" }
+    stays_here { " back" }
+    leaves { " end" }
+    else { " page" }
+  })
+  if kind < 2 {
+    word(&to, if talk.says_yes then 1 else 0)
+    word(&to, if talk.answer == .none_yet and talk.phase != .is_over and talk.step != 0 then 1 else 0)
+  } else {
+    word(&to, match talk.answer {
+      none_yet { 0xFFFFFFFF }
+      stays_here { if talk.turns == 1 then 2 else 5 }
+      leaves { 6 }
+      else { 1 }
+    })
+  }
+  to.write("\n")
+  used = u32(min(used + to.used, lines_most))
+  wrap(n += 1)
+}
+// The numbers of the pages.
+const tools: u32 = 10012
+const map: u32 = 10013
+
+world askers {
+  rate 60
+  data seed
+  Askers(seed = seed)
+  export lines = Askers.lines
+  budget { cpu 64 MiB, gpu 1 MiB }
+}

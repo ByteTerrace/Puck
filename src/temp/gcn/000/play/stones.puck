@@ -1,0 +1,97 @@
+/// How a bitter cloud turns an enemy to stone: pieces of it close in on them one after the other, and when the time is
+/// up they shake and break, one after the other again. From `enemyStoneObj.cpp` and `enemyStoneDrawInfo.cpp` of the
+/// original.
+module Stones
+import Casts
+import Foes
+import Gekkos
+
+const room: u32 = 256
+// What a piece does. Only the last one is kept, as all wait for it.
+const grows: u32 = 1
+const is_whole: u32 = 2
+const fits: u32 = 3
+const rests: u32 = 4
+const shakes: u32 = 5
+const is_loose: u32 = 6
+
+positional fn pieces_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 { return c.breeds[c.foes[f].breed].pieces }
+// When the last one begins.
+positional fn late(n: u32) -> Gekkos.Single {
+  let part = Gekkos.one.over(Gekkos.whole(i32(min(n, 255))))
+  var at = Gekkos.zero
+  for _ in 1..max(n, 1) { at = at.minus(part) }
+  return at
+}
+/// `Obj::start`. False where too many pieces are out already.
+export positional fn start(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let n = pieces_of(c, f)
+  c.foes[f].stone = Casts.Stone()
+  if n > room - min(c.stone_pieces, room) { return false }
+  c.stone_pieces = min(c.stone_pieces + n, room)
+  c.foes[f].stone = Casts.Stone(is_on = true, stage = grows, time = late(n), limit = Gekkos.of("0.1"))
+  return true
+}
+/// `release`: the pieces are free for others.
+export positional fn let_go(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not c.foes[f].stone.is_on { return }
+  c.foes[f].stone.is_on = false
+  c.stone_pieces -= min(pieces_of(c, f), c.stone_pieces)
+}
+const seven: Gekkos.Single = Gekkos.of("7")
+positional fn run(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let s = c.foes[f].stone
+  if s.stage != grows and s.stage != fits and s.stage != shakes { return }
+  let time = s.time.plus(c.world.time)
+  c.foes[f].stone.time = time
+  if not time.above(s.limit) { return }
+  c.foes[f].stone.time = s.limit
+  if s.stage == grows {
+    c.foes[f].stone.stage = is_whole
+  } else if s.stage == fits {
+    c.foes[f].stone.stage = rests
+  } else if s.step == 4 {
+    c.foes[f].stone.stage = is_loose
+  } else {
+    c.foes[f].stone.time = Gekkos.zero
+    c.foes[f].stone.limit = (if s.step < 2 then Gekkos.of("0.14")
+        else if s.step == 2 then Gekkos.of("0.35")
+        else Gekkos.of("0.3")).times(seven)
+    c.foes[f].stone.step = min(s.step + 1, 4)
+  }
+}
+// `checkDrawInfoState`.
+positional fn are_all(c: Casts.Cast, f: u32 in 0..Casts.foes_most, stage: u32) -> bool {
+  return not c.foes[f].stone.is_on or pieces_of(c, f) == 0 or c.foes[f].stone.stage == stage
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].stone.is_on { run(&c, f) }
+  if not c.foes[f].stone.is_clad {
+    if not are_all(c, f, is_whole) { return }
+    c.foes[f].stone.is_clad = true
+    c.foes[f].stone.stage = fits
+    c.foes[f].stone.time = Gekkos.zero
+    c.foes[f].stone.limit = Gekkos.one.over(Gekkos.of("30"))
+  } else if not c.foes[f].stone.is_done {
+    if are_all(c, f, rests) { c.foes[f].stone.is_done = true }
+  } else if c.foes[f].stone.shakes {
+    if not are_all(c, f, is_loose) { return }
+    c.foes[f].stone.is_broken = true
+    let_go(&c, f)
+  }
+}
+/// `StoneState::updateAlways`. True where it comes back to life.
+export positional fn wear(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, lasts: Gekkos.Single, on_ground: bool) -> bool {
+  go_on(&c, f)
+  c.foes[f].stone_time = c.foes[f].stone_time.plus(c.world.time)
+  if not c.foes[f].stone.is_done { return false }
+  if not on_ground { Foes.clear(&c, f, Casts.stands_fast | Casts.is_up) }
+  if not c.foes[f].stone_time.above(lasts) { return false }
+  if c.foes[f].stone.shakes { return c.foes[f].stone.is_broken and Foes.lives(c, f) }
+  c.foes[f].stone.shakes = true
+  c.foes[f].stone.stage = shakes
+  c.foes[f].stone.time = late(pieces_of(c, f))
+  c.foes[f].stone.limit = Gekkos.of("0.07").times(seven)
+  c.foes[f].stone.step = 0
+  return false
+}

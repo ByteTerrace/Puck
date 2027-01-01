@@ -1,0 +1,120 @@
+/// Which doors of a floor have a gate. From `RandGateUnit.cpp` of the original.
+module Barriers
+import Bearings
+import Floorplans
+import Gekkos
+import Hoards
+
+const none_yet: u16 = Floorplans.no_tile
+const most: u32 = 1024
+const n0_8: Gekkos.Single = Gekkos.of("0.8")
+
+struct Spot { tile: u16 = none_yet door: u32 in 0..Floorplans.doors_most = 0 }
+struct Spots { all: [Spot; most] weights: [i32; most] count: u32 in 0..=most = 0 sum: i32 = 0 }
+positional fn offer(s: &Spots, tile: u16, door: u32 in 0..Floorplans.doors_most, weight: i32) {
+  if s.count >= most { return }
+  s.all[s.count] = Spot(tile = tile, door = door)
+  s.weights[s.count] = weight
+  s.count += 1
+  wrap(s.sum += weight)
+}
+positional fn drawn(f: &Floorplans.Floor, s: Spots) -> Spot? {
+  if s.sum == 0 { return none }
+  let n = Floorplans.drawn(s.weights[0..s.count], Floorplans.pick(&f.dice, s.sum)) else { return none }
+  return s.all[n] else none
+}
+
+// `getItemSetCapDoor`: in front of a dead end that holds something.
+positional fn at_hoard(f: &Floorplans.Floor) -> Spot? {
+  let s = stack(Spots)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let part = f.tiles[id].shape.part
+    if f.parts[part].kind != .cap or not f.parts[part].is_niche() { continue }
+    if not Hoards.is_taken(f, id, Floorplans.no_spot) { continue }
+    for door in 0..f.parts[part].door_count {
+      if not Floorplans.is_blocked(f, u16(id), door) { offer(&s, u16(id), door, 1) }
+    }
+  }
+  if s.count == 0 { return none }
+  return s.all[Floorplans.pick_one(&f.dice, s.count)] else none
+}
+// `getRoomMinScoreDoor`: at the first room whose nearest door is free. That of the start is left out.
+positional fn at_entrance(f: Floorplans.Floor) -> Spot? {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let part = f.tiles[id].shape.part
+    if f.parts[part].kind != .room or id == f.marks[0].tile { continue }
+    var least: i32 = 128000
+    var found: u32 in 0..Floorplans.doors_most = 0
+    for door in 0..f.parts[part].door_count {
+      if f.tiles[id].ways[door].toll < least {
+        least = f.tiles[id].ways[door].toll
+        found = door
+      }
+    }
+    if least < 128000 and not Floorplans.is_blocked(f, u16(id), found) { return Spot(tile = u16(id), door = found) }
+  }
+  return none
+}
+// `getRoomLowScoreDoor`: at a door of a room, the nearer to the start the likelier.
+positional fn at_room(f: &Floorplans.Floor) -> Spot? {
+  var far: i32 = 0
+  let s = stack(Spots)
+  for turn in 0..2 {
+    for n in 0..f.stands.count {
+      let id = Floorplans.standing(f, n)
+      let part = f.tiles[id].shape.part
+      if f.parts[part].kind != .room { continue }
+      for door in 0..f.parts[part].door_count {
+        if Floorplans.is_blocked(f, u16(id), door) { continue }
+        let toll = f.tiles[id].ways[door].toll
+        if turn == 0 { far = max(far, toll) } else { offer(&s, u16(id), door, wrap(far + 1 - toll)) }
+      }
+    }
+  }
+  return drawn(&f, s)
+}
+// `getRandomScoreDoor`: at any door.
+positional fn anywhere(f: &Floorplans.Floor) -> Spot? {
+  let s = stack(Spots)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let part = f.tiles[id].shape.part
+    let count = i32(f.parts[part].door_count)
+    for door in 0..f.parts[part].door_count {
+      if Floorplans.is_blocked(f, u16(id), door) { continue }
+      offer(&s, u16(id), door, if f.parts[part].kind == .corridor then (10 / count else 0) else count)
+    }
+  }
+  return drawn(&f, s)
+}
+
+/// `setGateDoor`: gates one after another, each where the first of these ways finds a door.
+export positional fn fill(f: &Floorplans.Floor) {
+  let sum = sum(for g in f.wishes.gates[0..f.wishes.gate_count] { i64(g.weight) })
+  for _ in 0..100 {
+    if i32(f.gate_count) >= f.wishes.gates_most { return }
+    let weights = stack([i32; Floorplans.kinds_most])
+    for i in 0..f.wishes.gate_count { weights[i] = f.wishes.gates[i].weight }
+    let kind: u32? = Floorplans.drawn(weights[0..f.wishes.gate_count], Floorplans.pick(&f.dice, i32(sum) else 0))
+    let at: Spot? = place_of(&f)
+    let what = kind else { return }
+    let spot = at else { return }
+    if f.gate_count >= Floorplans.lodgers_most { return }
+    let way = Floorplans.door_of(f, f.tiles[Floorplans.at(spot.tile)].shape, spot.door).way
+    f.gates[f.gate_count] = Floorplans.Lodger(
+      tile = spot.tile,
+      what = u16(what) else 0,
+      door = u8(spot.door),
+      way = Bearings.quarter_turn.negated().times(Gekkos.whole(i32(way))),
+    )
+    f.gate_count += 1
+  }
+}
+positional fn place_of(f: &Floorplans.Floor) -> Spot? {
+  if let spot = at_hoard(&f) { return spot }
+  if let spot = at_entrance(f) { return spot }
+  if Floorplans.share(&f.dice, Gekkos.one).less(n0_8) { if let spot = at_room(&f) { return spot } }
+  return anywhere(&f)
+}

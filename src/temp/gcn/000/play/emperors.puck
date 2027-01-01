@@ -1,0 +1,192 @@
+/// The Emperor Bulblax: how he goes from one thing that he does to the next, and what he makes of what others do to
+/// him. From `kingChappy.cpp` and `kingChappyState.cpp` of the original.
+module Emperors
+import Casts
+import Foes
+import Frames
+import Gekkos
+import Parts
+import Points
+import Poses
+import Settings
+
+export const id: u32 = 53
+/// What he is doing. The numbers are those of the original.
+export const walks: u32 = 0
+export const bites: u32 = 1
+export const dies: u32 = 2
+export const shakes: u32 = 3
+export const roars: u32 = 4
+export const suffers: u32 = 5
+export const turns: u32 = 6
+export const chews: u32 = 7
+export const digs_in: u32 = 8
+export const lurks: u32 = 9
+export const rises: u32 = 10
+export const looks_up: u32 = 11
+export const swallows: u32 = 12
+const moves: [i32; 13] = [6, 0, 3, 5, 1, 2, 11, 8, 4, 10, 9, 12, 7]
+
+/// What his file has besides.
+export const turn_angle: u32 = 0
+export const spawn_distance: u32 = 1
+export const roar_angle: u32 = 2
+export const roar_range: u32 = 3
+export const bomb_damage: u32 = 4
+export const blind_range: u32 = 5
+export const turn_end: u32 = 6
+export const trample_range: u32 = 7
+export const rise_range: u32 = 8
+export const rise_power: u32 = 9
+export const walk_pace: u32 = 10
+export const last_roar: u32 = 11
+export const roar_chance: u32 = 12
+export const poison_damage: u32 = 13
+export const big_scale: u32 = 14
+export const big_health: u32 = 15
+export const big_speed: u32 = 16
+export const big_turn: u32 = 17
+export const big_turn_most: u32 = 18
+export const big_angle: u32 = 19
+export const big_range: u32 = 20
+export const search_ticks: u32 = 21
+export const lurk_ticks: u32 = 22
+export const stun_ticks: u32 = 23
+
+/// What he notes.
+export const may_rise: u32 = 0
+export const search_delay: u32 = 1
+export const walk_ticks: u32 = 2
+export const eats_bombs: u32 = 3
+export const may_blend: u32 = 4
+export const is_big: u32 = 5
+export const lost_ticks: u32 = 6
+export const caught: u32 = 7
+export const caught_bombs: u32 = 8
+export const snaps: u32 = 9
+export const stun_time: u32 = 10
+export const lurk_time: u32 = 11
+export const goal: u32 = 0
+export const old_place: u32 = 1
+/// Where his feet stand, and how far each is on its way up.
+export const feet: u32 = 2
+export const ground: u32 = 4
+
+/// `startMotionSelf`.
+positional fn move(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: i32) {
+  let b = Casts.foe_body(f)
+  let may = c.notes[f].k[may_blend] != 0 and not c.foes[f].is_blending
+  c.notes[f].k[may_blend] = 0
+  if may
+      and Gekkos.whole(Poses.long_of(c.poses, c.bodies[b].own)).minus(Gekkos.one).above(c.bodies[b].own.time)
+      and to != c.bodies[b].own.move {
+    Foes.blend(&c, f, to)
+    return
+  }
+  Foes.start_motion(&c, f, to)
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    walks { Foes.set_pace(&c, f, Foes.n30) }
+    bites { c.notes[f].k[eats_bombs] = 1 }
+    shakes { Foes.clear(&c, f, Casts.wont_stop) }
+    lurks { Foes.clear(&c, f, Casts.no_stone) }
+    else { }
+  }
+}
+/// What begins, without an end of what came before.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  c.foes[f].state = to
+  let n: u32 in 0..13 = to else { return }
+  move(&c, f, moves[n])
+  let at = c.bodies[b].w.at
+  match to {
+    walks {
+      for i in 0..2u32 {
+        c.notes[f].p[feet + i] = Frames.place_in(c.stances[b].frames[Foes.joint(c, f, i)])
+        c.notes[f].n[i] = Gekkos.zero
+      }
+      if c.foes[f].prey != none { c.notes[f].k[lost_ticks] = 0 }
+      c.foes[f].next = none
+      Foes.set_pace(&c, f, Foes.n30.times(Foes.rest(c, f, walk_pace)))
+    }
+    bites {
+      Foes.stand_still(&c, f)
+      c.notes[f].k[caught] = 0
+      c.notes[f].k[caught_bombs] = 0
+      c.notes[f].k[snaps] = 0
+      c.notes[f].k[eats_bombs] = 0
+    }
+    dies {
+      c.bodies[b].w.velocity = Points.nowhere
+      Foes.stand_still(&c, f)
+      Foes.die(&c, f)
+      Casts.shake(&c, 12, at)
+      Foes.clear(&c, f, Casts.may_sleep)
+    }
+    shakes, roars {
+      c.bodies[b].w.velocity = Points.nowhere
+      Foes.stand_still(&c, f)
+      if to == shakes { Foes.mark(&c, f, Casts.wont_stop) }
+    }
+    suffers { c.notes[f].k[stun_time] = 0 }
+    turns { Foes.stand_still(&c, f) }
+    digs_in {
+      c.foes[f].is_excited = false
+      Foes.stand_still(&c, f)
+      Foes.mark(&c, f, Casts.no_stone)
+      Foes.fix(&c, f)
+      Casts.shake(&c, 6, at)
+    }
+    lurks {
+      c.notes[f].k[lurk_time] = 0
+      Foes.clear(&c, f, Casts.shows_health)
+      Foes.fix(&c, f)
+      Foes.mark(&c, f, Casts.no_stone)
+    }
+    else { }
+  }
+}
+/// `transit`, but for what he looks for when he rises.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `damageCallBack`.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  has_ball: bool,
+) -> bool {
+  if Foes.has(c, f, Casts.is_stone) {
+    Foes.hurt(&c, f, by.times(Gekkos.of("0.1")), Gekkos.one)
+    return true
+  }
+  if not c.bodies[who].is_alive { return false }
+  if has_ball {
+    if c.bodies[who].stuck_to == none { return false }
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return true
+  }
+  let at = Casts.place_of(c, who)
+  let own = c.bodies[Casts.foe_body(f)].w.at
+  if not at.y.less(Gekkos.of("5").plus(own.y)) or not Points.ground_square(at, own).less(Gekkos.of("1600")) {
+    return false
+  }
+  Foes.hurt(&c, f, by.times(Gekkos.of("0.2")), Gekkos.one)
+  return true
+}
+/// His back is smooth, and as stone it isn't.
+export positional fn roughen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_rough: bool) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  for i in 0..c.trees[t].count {
+    let name = c.trees[t].balls[i].id
+    if name == Parts.letters("back") or name == Parts.letters("ketu") {
+      c.trees[t].balls[i].other = if is_rough then Parts.letters("st__") else Parts.letters("_t__")
+    }
+  }
+}

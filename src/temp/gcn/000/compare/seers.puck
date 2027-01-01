@@ -1,0 +1,476 @@
+/// The camera that follows a captain: where it stands, how it turns round them and what it sees. From `playCamera.cpp`,
+/// `CameraMgr.cpp` and `camera.cpp` of the original.
+module Seers
+import Bearings
+import Frames
+import Gekkos
+import Pads
+import Points
+import Settings
+import Sites
+import Terrains
+
+export struct Shake without == {
+  is_on: bool = false
+  speed: Gekkos.Single
+  off: Gekkos.Single                    // By how much it moves the camera now.
+  angle: Gekkos.Single
+  time: Gekkos.Single
+  long: Gekkos.Single
+  scale: Gekkos.Single
+  strength: Gekkos.Single
+}
+export struct Seer without == {
+  distance: Gekkos.Single = Gekkos.of("100")
+  distance_to: Gekkos.Single = Gekkos.of("100")
+  angle: Gekkos.Single
+  angle_to: Gekkos.Single
+  tilt: Gekkos.Single
+  tilt_to: Gekkos.Single
+  wide: Gekkos.Single = Gekkos.of("30")
+  wide_to: Gekkos.Single = Gekkos.of("30")
+  near: Gekkos.Single = Gekkos.one
+  near_to: Gekkos.Single = Gekkos.one
+  far: Gekkos.Single = Gekkos.of("12800")
+  far_to: Gekkos.Single = Gekkos.of("12800")
+  lift: Gekkos.Single
+  weight: Gekkos.Single                 // How much the captain counts against one of the squad for where it looks.
+  leash: Gekkos.Single                  // How far from the captain it looks at most.
+  slide: Gekkos.Single
+  follow_time: Gekkos.Single
+  held_time: Gekkos.Single
+  at: Points.Point                      // Where it looks.
+  at_to: Points.Point
+  zoom: u32 in 0..3 = 1
+  is_high: bool = false
+  is_locked: bool = false
+  is_changing: bool = false
+  tilts_over: bool = false              // Over the ground that is in the way.
+  shakes: [Shake; 3]                    // It rolls, goes up and down, and to and fro.
+  frame: Frames.Frame                   // From the world to what it sees.
+  aspect: Gekkos.Single = Gekkos.one
+  stand: Points.Point
+  planes: [Terrains.Plane; 6]
+  lens: Gekkos.Single = Gekkos.one
+  size: Gekkos.Single = Gekkos.one
+}
+/// Whom it follows, as it needs them.
+export struct Goal without == {
+  at: Points.Point facing: Gekkos.Single cursor: Points.Point pad: Pads.Pad has_pad: bool = false
+}
+
+const part180: Gekkos.Single = Gekkos.of("0.017453292")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+
+positional fn radians(x: Gekkos.Single) -> Gekkos.Single { return x.times(part180) }
+// `clampAngle`.
+positional fn in_turn(x: Gekkos.Single) -> Gekkos.Single {
+  if x.less(Gekkos.zero) { return Bearings.turn.plus(x) }
+  return if x.at_least(Bearings.turn) then x.minus(Bearings.turn) else x
+}
+
+// `setTargetParms`.
+positional fn aim(c: &Seer, set: [Gekkos.Single; Settings.camera_count]) {
+  c.held_time = Gekkos.zero
+  let first = c.zoom * 8 + (if c.is_high then Settings.camera_near_high_dist else Settings.camera_near_low_dist)
+  c.distance_to = set[first]
+  c.tilt_to = radians(set[first + 1])
+  c.wide_to = set[first + 2]
+  c.lift = set[first + 3]
+  c.weight = set[first + 4]
+  c.leash = set[first + 5]
+  c.near_to = set[first + 6]
+  c.far_to = set[first + 7]
+}
+/// `startDemoCamera` and `controllerLock`: it goes near to who drinks, and nobody moves it.
+export positional fn lean_in(c: &Seer, set: [Gekkos.Single; Settings.camera_count]) {
+  c.is_locked = true
+  let first = Settings.camera_near_low_dist
+  c.distance_to = set[first]
+  c.tilt_to = radians(set[first + 1])
+  c.wide_to = set[first + 2]
+  c.lift = set[first + 3]
+  c.weight = set[first + 4]
+  c.leash = set[first + 5]
+  c.near_to = set[first + 6]
+  c.far_to = set[first + 7]
+}
+/// The end of that.
+export positional fn lean_back(c: &Seer, set: [Gekkos.Single; Settings.camera_count]) {
+  c.is_locked = false
+  aim(&c, set)
+}
+// `changeTargetAtPosition`: between the captain and the squad.
+positional fn look_at(c: &Seer, goal: Goal, squad: [Points.Point]) {
+  var weight = c.weight
+  var sum = Points.times(goal.at, weight)
+  for p in squad {
+    sum = Points.plus(sum, p)
+    weight = weight.plus(Gekkos.one)
+  }
+  c.at_to = Points.Point(x = sum.x.over(weight), y = sum.y.over(weight), z = sum.z.over(weight))
+  let far = Points.distance(c.at_to, goal.at)
+  if c.leash.less(far) {
+    let share = c.leash.over(far)
+    c.at_to = Points.plus(Points.times(goal.at, Gekkos.one.minus(share)), Points.times(c.at_to, share))
+  }
+  c.at_to.y = c.at_to.y.plus(c.lift)
+}
+// `updateMatrix`.
+positional fn turn(c: &Seer) {
+  let a = stack(Frames.Frame)
+  let b = stack(Frames.Frame)
+  Frames.turned_on(&a, 0, c.tilt)
+  Frames.turned_on(&b, 1, c.angle.negated())
+  Frames.joined(a, b, &c.frame)
+  Frames.turned_on(&a, 2, c.shakes[0].off)
+  b.rows = c.frame.rows
+  Frames.joined(a, b, &c.frame)
+  Frames.moved(&a, Gekkos.zero, Gekkos.zero, c.shakes[2].off.minus(c.distance))
+  b.rows = c.frame.rows
+  Frames.joined(a, b, &c.frame)
+  Frames.moved(&a, c.at.x.negated(), c.shakes[1].off.negated().minus(c.at.y), c.at.z.negated())
+  b.rows = c.frame.rows
+  Frames.joined(b, a, &c.frame)
+}
+positional fn row(f: Frames.Frame, i: u32 in 0..3) -> Points.Point {
+  return Points.Point(x = f.rows[i][0], y = f.rows[i][1], z = f.rows[i][2])
+}
+/// What lies to the left of what it sees, what lies above and what lies ahead.
+export positional fn side_of(c: Seer) -> Points.Point { return Points.back(row(c.frame, 0)) }
+export positional fn up_of(c: Seer) -> Points.Point { return row(c.frame, 1) }
+export positional fn ahead_of(c: Seer) -> Points.Point { return Points.back(row(c.frame, 2)) }
+
+const n180: Gekkos.Single = Gekkos.of("180")
+const n360: Gekkos.Single = Gekkos.of("360")
+const two: Gekkos.Single = Gekkos.of("2")
+positional fn plane(at: Points.Point, way: Points.Point) -> Terrains.Plane {
+  return Terrains.Plane(way = way, offset = Points.dot(way, at))
+}
+// A plane through the camera whose way is [of] turned round [axis].
+positional fn swung(c: Seer, axis: Points.Point, angle: Gekkos.Single, of: Points.Point) -> Terrains.Plane {
+  let f = stack(Frames.Frame)
+  Frames.turned_round(&f, axis, angle)
+  return plane(c.stand, Frames.placed(f, of))
+}
+// `updateScreenConstants` and `updatePlanes`: what it takes to tell what is in its sight.
+positional fn measure(c: &Seer) {
+  let half = c.wide.times(Gekkos.half).over(n180).times(Bearings.half_turn)
+  c.lens = Bearings.cosine(half).over(Bearings.sine(half))
+  c.size = c.far.minus(c.near).negated().over(c.far.times(two).times(c.near))
+  c.stand = Frames.turned_back(c.frame, Points.back(Frames.place_in(c.frame)))
+  let side = side_of(c)
+  let up = up_of(c)
+  let ahead = ahead_of(c)
+  let high = Bearings.half_turn.times(c.wide.over(n360))
+  let across = Bearings.widened(high, c.aspect)
+  c.planes[0] = swung(c, side, Bearings.half_turn.minus(high), up)
+  c.planes[1] = swung(c, side, high, up)
+  c.planes[2] = swung(c, up, across.negated(), side)
+  c.planes[3] = swung(c, up, Bearings.half_turn.plus(across), side)
+  c.planes[4] = plane(Points.plus(Points.times(ahead, c.far), c.stand), Points.back(ahead))
+  c.planes[5] = plane(Points.plus(Points.times(ahead, c.near), c.stand), ahead)
+}
+
+/// `PlayCamera::init`.
+export positional fn begin(c: &Seer, set: [Gekkos.Single; Settings.camera_count], goal: Goal) {
+  c.is_changing = false
+  c.zoom = 1
+  c.is_high = false
+  aim(&c, set)
+  let alone = stack([Points.Point; 1])
+  look_at(&c, goal, alone[0..0])
+  c.distance = c.distance_to
+  c.angle_to = in_turn(goal.facing.plus(Bearings.half_turn))
+  c.angle = c.angle_to
+  c.tilt = c.tilt_to
+  c.wide = c.wide_to
+  c.near = c.near_to
+  c.far = c.far_to
+  c.at = c.at_to
+  for i in 0..6 { c.planes[i].way = Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero) }
+  turn(&c)
+}
+/// `setCameraAngle`.
+export positional fn set_angle(c: &Seer, angle: Gekkos.Single) {
+  c.angle_to = angle
+  c.angle = angle
+  turn(&c)
+}
+/// `getCameraData` and `setCameraData`: sees as [from] does.
+export positional fn take_over(c: &Seer, from: Seer) {
+  c.distance = from.distance
+  c.angle = from.angle
+  c.tilt = from.tilt
+  c.wide = from.wide
+  c.near = from.near
+  c.far = from.far
+  c.at = from.at
+  c.zoom = from.zoom
+  c.is_high = from.is_high
+}
+/// The camera that isn't looked through goes along: the second half of `CameraMgr::update`.
+export positional fn go_along(c: &Seer, from: Seer) {
+  c.frame.rows = from.frame.rows
+  take_over(&c, from)
+  measure(&c)
+}
+positional fn to_cursor(goal: Goal) -> Gekkos.Single {
+  return Bearings.angle(goal.at.x.minus(goal.cursor.x), goal.at.z.minus(goal.cursor.z))
+}
+/// `changePlayerMode`: it is this captain's turn. With [turns] it goes behind them.
+export positional fn change(
+  c: &Seer,
+  set: [Gekkos.Single; Settings.camera_count],
+  goal: Goal,
+  squad: [Points.Point],
+  turns: bool,
+) {
+  c.is_changing = true
+  aim(&c, set)
+  look_at(&c, goal, squad)
+  c.angle_to = if turns then to_cursor(goal) else c.angle
+  turn(&c)
+}
+
+// `getCollisionCameraTargetPhi`: looks down steeper where the ground between it and the captain is high.
+positional fn tilt_over(
+  c: Seer,
+  set: [Gekkos.Single; Settings.camera_count],
+  s: Sites.Site,
+  degrees: Gekkos.Single,
+  whole: Gekkos.Single,
+) -> Gekkos.Single {
+  let far = whole.over(Gekkos.whole(15))
+  var angle = degrees.times(part180)
+  let cos = Bearings.cosine(c.angle_to)
+  let sin = Bearings.sine(c.angle_to)
+  let up = Bearings.sine(angle)
+  let along = Bearings.cosine(angle)
+  for i in 1..=15 {
+    let long = far.times(Gekkos.whole(i))
+    let out = long.times(along)
+    let y = c.at_to.y.plus(long.times(up))
+    let at = Points.Point(x = Gekkos.fused(sin, out, c.at_to.x), y = y, z = Gekkos.fused(cos, out, c.at_to.z))
+    let ground = Sites.look(s, at)
+    let free = Gekkos.whole(i).times(set[Settings.camera_coll_corr_height])
+    let height = if s.is_open then free.plus(ground.high)
+        else if ground.is_there then free.plus(ground.low)
+        else y.plus(set[Settings.camera_no_coll_height])
+    if height.above(y) {
+      let over = Bearings.angle(height.minus(c.at_to.y), long)
+      if over.above(angle) { angle = over }
+    }
+  }
+  return angle
+}
+// `approach`.
+positional fn nearer(now: Gekkos.Single, to: Gekkos.Single, by: Gekkos.Single) -> Gekkos.Single {
+  if size_of(now.minus(to)).less(by) { return to }
+  return if now.less(to) then now.plus(by) else now.minus(by)
+}
+positional fn size_of(x: Gekkos.Single) -> Gekkos.Single { return if x.above(Gekkos.zero) then x else x.negated() }
+
+// How far the two angles are apart, the short way: the one to go to, moved by a turn where that is nearer.
+positional fn short_way(to: Gekkos.Single, from: Gekkos.Single) -> Gekkos.Single {
+  if to.at_least(from) {
+    let far = to.minus(from)
+    return if Bearings.turn.minus(far).less(far) then to.minus(Bearings.turn) else to
+  }
+  let far = from.minus(to)
+  return if Bearings.turn.minus(far).less(far) then to.plus(Bearings.turn) else to
+}
+positional fn blend(now: Gekkos.Single, to: Gekkos.Single, keeps: Gekkos.Single, rate: Gekkos.Single) -> Gekkos.Single {
+  return Gekkos.fused(now, keeps, to.times(rate))
+}
+
+const n50: Gekkos.Single = Gekkos.of("50")
+const ten: Gekkos.Single = Gekkos.of("10")
+/// `PlayCamera::doUpdate`, `updateMatrix` and what follows on them: a tick of the camera of [goal].
+export positional fn update(
+  c: &Seer,
+  set: [Gekkos.Single; Settings.camera_count],
+  s: Sites.Site,
+  goal: Goal,
+  squad: [Points.Point],
+  time: Gekkos.Single,
+) {
+  // `updateCameraMode`.
+  var zooms = false
+  let listens = goal.has_pad and not c.is_changing and not c.is_locked
+  if listens {
+    if goal.pad.held & Pads.key_r != 0 {
+      if c.held_time.less(Gekkos.one) {
+        c.held_time = c.held_time.plus(time)
+        if c.held_time.at_least(Gekkos.one) {
+          zooms = true
+          c.distance_to = set[Settings.camera_zoom_dist]
+          c.tilt_to = radians(set[Settings.camera_zoom_angle])
+          c.wide_to = set[Settings.camera_zoom_f_o_v]
+          c.near_to = Gekkos.one
+          c.far_to = Gekkos.of("12800")
+          c.lift = ten
+          c.weight = Gekkos.of("1000")
+          c.leash = Gekkos.of("27.5")
+        }
+      } else {
+        zooms = true
+      }
+    } else {
+      let did = c.held_time.at_least(Gekkos.one)
+      c.held_time = Gekkos.zero
+      if did { aim(&c, set) }
+    }
+    if not zooms and goal.pad.pressed & (Pads.key_r | Pads.key_z) != 0 {
+      if goal.pad.pressed & Pads.key_r != 0 { c.zoom = if c.zoom == 2 then 0 else c.zoom + 1 }
+      if goal.pad.pressed & Pads.key_z != 0 {
+        c.is_high = not c.is_high
+        c.tilts_over = false
+      }
+      aim(&c, set)
+    }
+    if goal.pad.pressed & Pads.key_l != 0 {
+      c.follow_time = set[Settings.camera_rot_follow_time]
+    } else if goal.pad.pull.above(tenth) {
+      let most = set[Settings.camera_max_rot_speed].times(time)
+      let by = Gekkos.fused(goal.pad.main.x, set[Settings.camera_rot_accel], c.slide)
+      c.slide = if by.less(most.negated()) then most.negated() else if by.above(most) then most else by
+    }
+  }
+  // `changeTargetTheta`.
+  if c.follow_time.above(Gekkos.zero) {
+    c.follow_time = c.follow_time.minus(time)
+    c.angle_to = to_cursor(goal)
+  } else {
+    c.angle_to = in_turn(c.angle_to.minus(c.slide))
+  }
+  c.slide = c.slide.times(set[Settings.camera_rot_damp_rate])
+  look_at(&c, goal, squad)
+  // `setCollisionCameraTargetPhi`.
+  if zooms {
+    c.tilt_to = tilt_over(c, set, s, set[Settings.camera_zoom_angle], set[Settings.camera_zoom_dist])
+  } else if not c.is_high {
+    if c.tilts_over {
+      let to = tilt_over(c, set, s, set[c.zoom * 8 + Settings.camera_near_low_angle], set[Settings.camera_coll_radius])
+      c.tilt_to = nearer(c.tilt_to, to, set[Settings.camera_coll_interp_speed])
+    } else if size_of(c.tilt.minus(c.tilt_to)).less(tenth) {
+      c.tilts_over = true
+    }
+  }
+  // `updateParms`.
+  let rate = set[Settings.camera_setting_change_speed]
+  let keeps = Gekkos.one.minus(rate)
+  c.distance = blend(c.distance, c.distance_to, keeps, rate)
+  c.tilt = blend(c.tilt, c.tilt_to, keeps, rate)
+  c.wide = blend(c.wide, c.wide_to, keeps, rate)
+  c.near = blend(c.near, c.near_to, keeps, rate)
+  c.far = blend(c.far, c.far_to, keeps, rate)
+  let quick = if zooms then Gekkos.of("0.175") else rate
+  let slow = if zooms then Gekkos.of("0.825") else keeps
+  c.at = Points.plus(Points.times(c.at, slow), Points.times(c.at_to, quick))
+  let to = short_way(c.angle_to, c.angle)
+  c.angle = in_turn(Gekkos.fused(set[Settings.camera_rot_speed], to.minus(c.angle), c.angle))
+  for i in 0..3 { if c.shakes[i].is_on { shake(&c.shakes[i], time) } }
+  // `isModCameraFinished`.
+  if c.is_changing {
+    let off = short_way(c.angle_to, c.angle).minus(c.angle)
+    if size_of(off).less(tenth)
+        and size_of(c.distance_to.minus(c.distance)).less(ten)
+        and size_of(c.tilt_to.minus(c.tilt)).less(tenth)
+        and size_of(c.wide_to.minus(c.wide)).less(Gekkos.one)
+        and Points.distance(c.at_to, c.at).less(n50) {
+      c.is_changing = false
+    }
+  }
+  turn(&c)
+  measure(&c)
+}
+/// Two kinds of shakes with settings of their own: something falls hard, and something blows up.
+export const crash: u32 = 27
+export const boom: u32 = 28
+/// `startVibration` for what shakes it up and down: how hard by [kind] / 9, how fast by the next part of it and how
+/// long by the last.
+export positional fn shake_up(
+  c: &Seer,
+  set: [Gekkos.Single; Settings.shake_count],
+  kind: u32 in 0..29,
+  scale: Gekkos.Single,
+) {
+  if kind == boom {
+    // To and fro.
+    c.shakes[2].is_on = true
+    c.shakes[2].time = Gekkos.zero
+    c.shakes[2].scale = scale
+    c.shakes[2].strength = set[Settings.shake_zoom_short_vib]
+    c.shakes[2].speed = set[Settings.shake_zoom_short_speed]
+    c.shakes[2].long = set[Settings.shake_zoom_short_time]
+    for i in 0..2u32 { if c.shakes[i].is_on { c.shakes[i].time = c.shakes[i].time.plus(Gekkos.of("12800")) } }
+    return
+  }
+  c.shakes[1].is_on = true
+  c.shakes[1].time = Gekkos.zero
+  c.shakes[1].scale = scale
+  for i in 0..3 { if i != 1 and c.shakes[i].is_on { c.shakes[i].time = c.shakes[i].time.plus(Gekkos.of("12800")) } }
+  if kind == crash {
+    c.shakes[1].strength = set[Settings.shake_elevation_hard_vib2]
+    c.shakes[1].speed = set[Settings.shake_elevation_hard_speed]
+    c.shakes[1].long = set[Settings.shake_elevation_hard_time]
+    return
+  }
+  c.shakes[1].strength = set[Settings.shake_elevation_light_vib + kind / 9]
+  c.shakes[1].speed = set[Settings.shake_elevation_slow_speed + kind / 3 % 3]
+  c.shakes[1].long = set[Settings.shake_elevation_short_time + kind % 3]
+}
+/// The same where a captain is hurt: to the side.
+export positional fn shake_aside(c: &Seer, set: [Gekkos.Single; Settings.shake_count]) {
+  c.shakes[0].is_on = true
+  c.shakes[0].time = Gekkos.zero
+  c.shakes[0].scale = Gekkos.one
+  c.shakes[0].strength = set[Settings.shake_azimuth_short_vib]
+  c.shakes[0].speed = set[Settings.shake_azimuth_short_speed]
+  c.shakes[0].long = set[Settings.shake_azimuth_short_time]
+  for i in 0..3 { if i != 0 and c.shakes[i].is_on { c.shakes[i].time = c.shakes[i].time.plus(Gekkos.of("12800")) } }
+}
+// `updateVibration`.
+positional fn shake(k: &Shake, time: Gekkos.Single) {
+  var share = Gekkos.one
+  k.angle = k.angle.plus(k.speed.times(time))
+  k.time = k.time.plus(time)
+  if k.angle.above(Bearings.turn) { k.angle = k.angle.minus(Bearings.turn) }
+  if k.time.above(k.long) {
+    share = share.minus(k.time.minus(k.long).over(Gekkos.half))
+    if share.less(Gekkos.zero) {
+      k.is_on = false
+      k.angle = Gekkos.zero
+      k.time = Gekkos.zero
+      share = Gekkos.zero
+    }
+  }
+  k.off = share.times(k.scale).times(k.strength).times(Bearings.sine(k.angle))
+}
+
+/// Whether a ball is in its sight, `isVisible`.
+export positional fn sees(c: Seer, at: Points.Point, radius: Gekkos.Single) -> bool {
+  return not any(for p in c.planes { Terrains.off(p, at).less(radius.negated()) })
+}
+/// The same for a post: `isCylinderVisible`. It stands upright from its [foot] on.
+export positional fn sees_post(c: Seer, foot: Points.Point, high: Gekkos.Single, radius: Gekkos.Single) -> bool {
+  let top = Points.Point(x = foot.x, y = foot.y.plus(high), z = foot.z)
+  let middle = Points.times(Points.plus(top, foot), Gekkos.half)
+  let whole = Points.minus(foot, top)
+  let long = Points.rough_root(Points.squares(whole.x, whole.y, whole.z))
+  let axis = if long.above(Gekkos.zero) then Points.times(whole, Gekkos.one.over(long)) else whole
+  let half = Gekkos.half.times(if long.above(Gekkos.zero) then long else Gekkos.zero)
+  let low = Points.minus(middle, Points.times(axis, half))
+  let up = Points.plus(middle, Points.times(axis, half))
+  return not any(for p in c.planes {
+    let along = Points.dot(axis, p.way)
+    let wide = radius.times(Points.rough_root(Gekkos.fused_less(along, along, Gekkos.one).negated()))
+    wide.plus(Terrains.off(p, low)).at_most(Gekkos.zero) and wide.plus(Terrains.off(p, up)).at_most(Gekkos.zero)
+  })
+}
+/// How large a ball looks, `calcScreenSize`.
+export positional fn size_in(c: Seer, at: Points.Point, radius: Gekkos.Single) -> Gekkos.Single {
+  let off = Points.minus(at, c.stand)
+  return Gekkos.size_of(c.size.times(c.lens.times(radius)).over(Points.dot(off, ahead_of(c))))
+}

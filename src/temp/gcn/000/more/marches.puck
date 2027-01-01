@@ -1,0 +1,126 @@
+/// Made-up squads that walk behind a captain over made-up ground: `reference/marches.h` has the original do the same.
+module Marches
+import Bearings
+import Draws
+import Floorplans
+import Followers
+import Footings
+import Gekkos
+import Points
+import Pyramids
+import Squads
+import Terrains
+import Texts
+import Walkers
+
+export struct March without == { ground: Terrains.Terrain troop: Followers.Troop }
+
+const thirtieth: Gekkos.Single = Gekkos.one.over(Gekkos.of("30"))
+const hundredth: Gekkos.Single = Gekkos.of("0.01")
+const scale: Gekkos.Single = Gekkos.of("64")
+const n50: Gekkos.Single = Gekkos.of("50")
+const lowest: Gekkos.Single = Gekkos.of("-200")
+const raised: Gekkos.Single = Gekkos.of("100")
+
+positional fn fold_all(t: Followers.Troop, d: &Draws.Draw, to: &Texts.Writer) {
+  for i in 0..t.count {
+    let w = t.walkers[i]
+    Footings.fold_point(&d, &to, w.at)
+    Footings.fold_point(&d, &to, w.velocity)
+    Footings.fold_point(&d, &to, w.target)
+    Draws.fold_plain(&d, &to, w.facing)
+    Draws.fold_whole(&d, &to, w.floor)
+    if i == 0 { continue }
+    let f = t.followers[i]
+    Draws.fold(&d, &to, if f.is_in then 1 else 0)
+    if not f.is_in { continue }
+    Draws.fold_whole(&d, &to, t.members[i].slot)
+    Draws.fold(&d, &to, f.band)
+    Draws.fold(&d, &to, u32(u8(f.order)) * 256 + (if f.is_bored then 1 else 0))
+    Draws.fold(&d, &to, f.wall_count)
+    Draws.fold_whole(&d, &to, f.mark_time)
+    Draws.fold_plain(&d, &to, f.walked)
+  }
+  Draws.fold(&d, &to, t.starts)
+  Draws.fold(&d, &to, t.trips)
+  Draws.fold(&d, &to, t.puffs)
+}
+
+export positional fn ask(m: &March, d: &Draws.Draw, to: &Texts.Writer) {
+  if not Footings.make(&m.ground, &d) { return }
+  m.ground.has_floor = Draws.from(&d, 0, 4) != 0
+  let t = &m.troop
+  if not Pyramids.create(&t.pyramid, m.ground.left, m.ground.near, m.ground.right, m.ground.far, scale) { return }
+  t.dice.seed = Draws.next(&d)
+  t.world = Walkers.World(time = thirtieth, gravity = Gekkos.whole(Draws.from(&d, 200, 900)))
+  t.time = 100
+  t.squad = Squads.Squad()
+  t.captain = Followers.Captain()
+  let most: i32 in 0..=99 = clamp(Draws.from(&d, 1, 99), 1, 99)
+  let count: u32 in 2..=100 = clamp(u32(Draws.from(&d, 1, most)) else 1, 1, 99) + 1
+  t.count = count
+  let spread = Draws.from(&d, 0, 3)
+  let x = m.ground.right.times(Gekkos.whole(Draws.from(&d, 0, 100)).times(hundredth))
+  let z = m.ground.far.times(Gekkos.whole(Draws.from(&d, 0, 100)).times(hundredth))
+  for i in 0..count {
+    t.walkers[i] = Walkers.Walker(is_captain = i == 0)
+    let kind = Draws.from(&d, 0, 19)
+    if kind < spread {
+      t.walkers[i].at.x = Footings.halves(&d, 1600)
+      t.walkers[i].at.z = Footings.halves(&d, 1600)
+    } else {
+      t.walkers[i].at.x = x.plus(Footings.halves(&d, 200).minus(n50))
+      t.walkers[i].at.z = z.plus(Footings.halves(&d, 200).minus(n50))
+    }
+    t.walkers[i].at.y = Footings.halves(&d, 140)
+    t.walkers[i].before = t.walkers[i].at
+    t.walkers[i].facing = Bearings.turn.times(Gekkos.whole(Draws.from(&d, 0, 99)).times(hundredth))
+    if i == 0 { t.walkers[i].mass = Gekkos.whole(Draws.from(&d, 0, 1)) }
+    let color = u32(Draws.from(&d, 0, 5)) else 0
+    let leaf = u32(Draws.from(&d, 0, 2)) else 0
+    t.members[i] = Squads.Member(color = min(color, 6), leaf = min(leaf, 2), slot = -1)
+    t.followers[i] = Followers.Follower()
+    t.pyramid.bodies[i] = Pyramids.Body(is_piki = i != 0, is_walker = true, prefers_others = i != 0)
+    if i > 0 and i < 100 { Followers.join(&t, i) }
+  }
+  let few: u32 in 0..=60 = min(u32(Draws.from(&d, 4, 60)) else 4, 60)
+  let ticks = if count < 10 then few * 8 else few
+  let shifts: u32 in 1..=4 = clamp(u32(Draws.from(&d, 1, 4)) else 1, 1, 4)
+  for n in 0..ticks {
+    if n == 0 or Draws.from(&d, 0, 7) == 0 {
+      let what = Draws.from(&d, 0, 9)
+      t.walkers[0].target = Points.nowhere
+      if what > 2 {
+        t.walkers[0].target.x = Gekkos.whole(Draws.from(&d, 0, 320) - 160)
+        t.walkers[0].target.z = Gekkos.whole(Draws.from(&d, 0, 320) - 160)
+      }
+      t.captain.calls = Draws.from(&d, 0, 4) == 0
+      t.captain.rests = Draws.from(&d, 0, 2) == 0
+      t.captain.uses_stick = Draws.from(&d, 0, 3) == 0
+      t.captain.still = if what > 2 then Gekkos.zero else Footings.halves(&d, 20)
+    }
+    t.captain.still = t.captain.still.plus(thirtieth)
+    if ticks_since(t.captain.marks.last, t.time) > 10 { Followers.add_mark(&t.captain.marks, t.walkers[0].at, t.time) }
+    let strength = if t.captain.uses_stick then Gekkos.whole(Draws.from(&d, 0, 100)).times(hundredth) else Gekkos.zero
+    Squads.refresh(&t.squad, clamp(t.squad.count, 0, 100), strength)
+    Squads.move(
+      &t.squad,
+      t.walkers[0].at,
+      t.walkers[0].facing.plus(Bearings.half_turn),
+      t.walkers[0].velocity,
+      Gekkos.one,
+      false,
+    )
+    for i in 0..count { t.pyramid.bodies[i].is_due = i == 0 or (i + n) % shifts == 0 }
+    Followers.go_on(&t, m.ground, n == 0)
+    for i in 0..count {
+      if t.walkers[i].at.y.less(lowest) {
+        t.walkers[i].at.y = raised
+        t.walkers[i].velocity.y = Gekkos.zero
+      }
+    }
+    fold_all(t, &d, &to)
+  }
+  Draws.fold_whole(&d, &to, Floorplans.roll(&t.dice))
+}
+positional fn ticks_since(a: u32, b: u32) -> u32 { return if b > a then b - a else a - b }

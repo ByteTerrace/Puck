@@ -1,0 +1,377 @@
+/// Draws one floor of a cave. The tick puts it together and moves the camera; the card does what the graphics chip of
+/// the console does: it lights each corner, makes places on pictures of it, and mixes the colour of each pixel in up to
+/// sixteen steps with whole numbers.
+///
+/// `--data copy=file` is the copy of the game and `--text "words=cave.txt 0 1"` says which cave, which floor and from
+/// which seed. A number in place of the name is the cave file at that place, from 0 on. A fourth word `map` looks at
+/// the whole floor from above without its fog, and a number there stays in the room of that number. `dark` behind them
+/// is without the lamp that widens the light. `--data model=file` shows a single model instead, with `--data
+/// lights=file` for the file with its lights.
+module Vistas
+import Bearings
+import Floorplans
+import Gekkos
+import Halls
+import Lamps
+import Mixers
+import Models
+import Pictures
+import Texts
+
+input words: [u8]
+input copy: [u8]
+input names: [u8]
+input model: [u8]
+input lights: [u8]
+
+const solids: u32 = 896                    // Pieces that the card draws at once at most.
+const clears: u32 = 96
+const stay: i32 = 360                       // How many ticks the camera goes round a room.
+const going: i32 = 120                      // And how many of them it takes on its way to the next.
+const open: float32 = 0.4663                // Half the height of the picture, as far away as 1.
+
+export state {
+  time: i32 = 0
+  hall: Halls.Hall
+  bench: Halls.Bench
+  is_map: bool = false
+  has_fog: bool = true
+  is_lit: bool = false
+  solid_shown: u32 in 0..=solids = 0
+  clear_shown: u32 in 0..=clears = 0
+  left_out: u32 = 0                         // Pieces that the card had no room for in this picture.
+  report: [u8; 768]
+  solid_list: [Halls.Piece; solids]
+  clear_list: [Halls.Piece; clears]
+  focus: fixed64x3 = (0, 0, 0)
+  eye: fixed64x3 = (0, 200, 300)
+  right: fixed64x3 = (1, 0, 0)
+  up: fixed64x3 = (0, 1, 0)
+  ahead: fixed64x3 = (0, 0, -1)
+  lamp_at: [fixed64x3; 2]
+  lamp_ink: [u32; 4]                        // Above, below, what shines, and all around.
+  cones: [fixed64x3; 2]                     // What counts of the cosine: plain, once and twice.
+  fog_ink: u32 = 0
+  fog_from: fixed64 = 0
+  fog_to: fixed64 = 1
+}
+
+positional fn number(words: [u8], n: u32) -> u32? {
+  let v = Texts.parse_u64(text = Texts.nth_part(words, ' ', n)) else { return none }
+  return u32(v) else none
+}
+positional fn way_of(v: fixed64x3) -> fixed64x3 {
+  let size = sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+  return if size <= 0 then (0, 1, 0) else v / size
+}
+positional fn crossed(a: fixed64x3, b: fixed64x3) -> fixed64x3 {
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+// From 0 to 1, slow at both ends.
+positional fn eased(t: fixed64) -> fixed64 { return t * t * (3 - 2 * t) }
+
+positional fn room_at(h: Halls.Hall, n: i32) -> fixed64x3 {
+  let count = max(i32(h.room_count), 1)
+  let i = u32(clamp(n % count, 0, i32(Halls.rooms_most) - 1))
+  return (h.rooms[i].x, 0, h.rooms[i].z)
+}
+positional fn cone_of(l: Lamps.Lamp) -> fixed64x3 {
+  let c = Lamps.cone_of(l.cut)
+  return (Halls.plain(c.plain), Halls.plain(c.once), Halls.plain(c.twice))
+}
+
+tick {
+  if hall.step != .ready and model != "" {
+    Halls.stand_alone(&hall, model, lights)
+  }
+  let is_new = not is_lit
+  if hall.step != .ready {
+    let is_dark = Texts.nth_part(words, ' ', 3) == "dark" or Texts.nth_part(words, ' ', 4) == "dark"
+    Halls.advance(
+      &hall,
+      &bench,
+      copy,
+      names,
+      Texts.nth_part(words, ' ', 0),
+      number(words, 1) else 0,
+      number(words, 2) else 1,
+      not is_dark,
+    )
+    if hall.step != .ready {
+      Halls.tell(hall, &report)
+      return
+    }
+  }
+  if is_new {
+    is_lit = true
+    Halls.tell(hall, &report)
+    is_map = Texts.nth_part(words, ' ', 3) == "map" or model != ""
+    has_fog = not is_map
+    lamp_ink[0] = hall.lights.above.ink
+    lamp_ink[1] = hall.lights.below.ink
+    lamp_ink[2] = hall.lights.shine
+    lamp_ink[3] = hall.lights.ambient
+    cones[0] = cone_of(hall.lights.above)
+    cones[1] = cone_of(hall.lights.below)
+    fog_ink = hall.lights.fog
+    fog_from = Halls.plain(hall.lights.fog_from)
+    fog_to = Halls.plain(hall.lights.fog_to)
+  }
+  let angle = Gekkos.whole(time % 480000).times(Gekkos.of("0.0130899694"))
+  let out: fixed64x3 = (Halls.plain(Bearings.cosine(angle)), 0, Halls.plain(Bearings.sine(angle)))
+  if is_map {
+    let wide = hall.most_x - hall.least_x
+    let deep = hall.most_z - hall.least_z
+    focus = ((hall.most_x + hall.least_x) / 2, 0, (hall.most_z + hall.least_z) / 2)
+    let far = max(wide * 0.62, deep * 1.05) + 120
+    eye = focus + (0, far, far * 0.42)
+  } else {
+    var at = room_at(hall, 0)
+    if let own = number(words, 3) {
+      at = room_at(hall, i32(min(own, 1000)))
+    } else {
+      let n = time / stay
+      let part = time % stay - (stay - going)
+      at = room_at(hall, n)
+      if part > 0 { at = at + (room_at(hall, n + 1) - at) * eased(fixed64(part) / going) }
+    }
+    focus = at + (0, 20, 0)
+    eye = focus + out * 250 + (0, 175, 0)
+  }
+  ahead = way_of(focus - eye)
+  right = way_of(crossed(ahead, (0, 1, 0)))
+  up = crossed(right, ahead)
+  let apart = Halls.plain(hall.lights.apart)
+  lamp_at[0] = focus + (0, apart, 0)
+  lamp_at[1] = focus - (0, apart, 0)
+  // What the camera may see: no room that is all behind it, or all behind the fog.
+  let sees = stack([bool; Halls.rooms_most])
+  for i in 0..hall.room_count {
+    let r = &hall.rooms[i]
+    let from: fixed64x3 = (r.x - eye.x, -eye.y, r.z - eye.z)
+    let far = from.x * ahead.x + from.y * ahead.y + from.z * ahead.z
+    sees[i] = far > -r.wide and (is_map or far < fog_to + r.wide)
+  }
+  show_all(&state, sees)
+  time = min(time + 1, 1000000)
+}
+// The pieces of what the camera sees, room by room: solid ones from near to far, so that the card works out few pixels
+// twice and what it has no room for is the furthest, and those that one can see through from far to near.
+positional fn show_all(own: &State, sees: [bool; Halls.rooms_most]) {
+  let fars = stack([fixed64; Halls.rooms_most])
+  let order = stack([u32 in 0..Halls.rooms_most; Halls.rooms_most])
+  var count: u32 in 0..=Halls.rooms_most = 0
+  for i in 0..own.hall.room_count {
+    if not sees[i] { continue }
+    let x = (own.hall.rooms[i].x - own.eye.x) / 64
+    let z = (own.hall.rooms[i].z - own.eye.z) / 64
+    fars[i] = x * x + z * z
+    if count >= Halls.rooms_most { break }
+    var k: u32 in 0..Halls.rooms_most = count
+    while k > 0 bound Halls.rooms_most {
+      if fars[order[k - 1]] <= fars[i] { break }
+      order[k] = order[k - 1]
+      k -= 1
+    }
+    order[k] = i
+    count += 1
+  }
+  own.solid_shown = 0
+  own.clear_shown = 0
+  own.left_out = 0
+  // What lies around the cave comes before all rooms, as `RoomMapMgr::doEntry` has it.
+  if own.hall.has_around {
+    for p in own.hall.solids[0..own.hall.solid_count] { if p.room == own.hall.room_count { show_solid(&own, p) } }
+    for p in own.hall.clears[0..own.hall.clear_count] { if p.room == own.hall.room_count { show_clear(&own, p) } }
+  }
+  for n in 0..count {
+    let near = order[n]
+    for p in own.hall.solids[0..own.hall.solid_count] {
+      if p.room == near { show_solid(&own, p) }
+    }
+    let far = order[count - 1 - n]
+    for p in own.hall.clears[0..own.hall.clear_count] {
+      if p.room == far { show_clear(&own, p) }
+    }
+  }
+}
+positional fn show_solid(own: &State, p: Halls.Piece) {
+  let to = own.solid_shown
+  if to < solids {
+    own.solid_list[to] = p
+    own.solid_shown = to + 1
+  } else {
+    wrap(own.left_out += 1)
+  }
+}
+positional fn show_clear(own: &State, p: Halls.Piece) {
+  let to = own.clear_shown
+  if to < clears {
+    own.clear_list[to] = p
+    own.clear_shown = to + 1
+  } else {
+    wrap(own.left_out += 1)
+  }
+}
+
+pass ground: graphics(screen, depth, clear = (0.004, 0.004, 0.006, 1)) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, ink: float32x4, other: float32x4, place0: float32x4, place1: float32x4, place2: float32x4, place3: float32x4, from: float32x3, look: u32) {
+    let k = min(u32(n), solids - 1)
+    let look = latest(solid_list[k].look)
+    let count = if k < latest(solid_shown) then latest(solid_list[k].count) else 0
+    let r = latest(solid_list[k].room)
+    let room = Mixers.Stand(
+      at = (float32(latest(hall.rooms[r].x)), 0, float32(latest(hall.rooms[r].z))),
+      turn = latest(hall.rooms[r].turn),
+      is_around = r == latest(hall.room_count),
+      bones = 0,
+    )
+    let view = Mixers.View(
+      eye = shown(eye),
+      right = shown(right),
+      up = shown(up),
+      ahead = shown(ahead),
+      above = shown(lamp_at[0]),
+      below = shown(lamp_at[1]),
+      cone_above = shown(cones[0]),
+      cone_below = shown(cones[1]),
+      inks = (latest(lamp_ink[0]), latest(lamp_ink[1]), latest(lamp_ink[2]), latest(lamp_ink[3])),
+      open = open,
+    )
+    let s = Mixers.see(
+      (at) { latest(hall.memory[min(at, Halls.words_most - 1)]) },
+      latest(solid_list[k].first),
+      count,
+      look,
+      room,
+      view,
+      screen_size,
+      i,
+    )
+    (s.at, s.ink, s.other, s.place0, s.place1, s.place2, s.place3, s.from, look)
+  }
+  fragment(
+    ink: float32x4,
+    other: float32x4,
+    place0: float32x4,
+    place1: float32x4,
+    place2: float32x4,
+    place3: float32x4,
+    from: float32x3,
+    look: u32,
+  ) -> color0 {
+    let c = Mixers.mix_all(
+      (at) { latest(hall.memory[min(at, Halls.words_most - 1)]) },
+      look,
+      ink,
+      other,
+      place0,
+      place1,
+      place2,
+      place3,
+      from,
+      screen_size.y,
+      open,
+    )
+    if not Mixers.is_kept((at) { latest(hall.memory[min(at, Halls.words_most - 1)]) }, look, c.w) { discard }
+    (
+      Mixers.finished(
+        c,
+        from.z,
+        Mixers.Haze(is_there = latest(has_fog), from = shown(fog_from), to = shown(fog_to), ink = latest(fog_ink)),
+      ),
+      1
+    )
+  }
+  draw 192, instances = 896
+}
+
+pass glass: graphics(screen, depth, blend = over) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, ink: float32x4, other: float32x4, place0: float32x4, place1: float32x4, place2: float32x4, place3: float32x4, from: float32x3, look: u32) {
+    let k = min(u32(n), clears - 1)
+    let look = latest(clear_list[k].look)
+    let count = if k < latest(clear_shown) then latest(clear_list[k].count) else 0
+    let r = latest(clear_list[k].room)
+    let room = Mixers.Stand(
+      at = (float32(latest(hall.rooms[r].x)), 0, float32(latest(hall.rooms[r].z))),
+      turn = latest(hall.rooms[r].turn),
+      is_around = r == latest(hall.room_count),
+      bones = 0,
+    )
+    let view = Mixers.View(
+      eye = shown(eye),
+      right = shown(right),
+      up = shown(up),
+      ahead = shown(ahead),
+      above = shown(lamp_at[0]),
+      below = shown(lamp_at[1]),
+      cone_above = shown(cones[0]),
+      cone_below = shown(cones[1]),
+      inks = (latest(lamp_ink[0]), latest(lamp_ink[1]), latest(lamp_ink[2]), latest(lamp_ink[3])),
+      open = open,
+    )
+    let s = Mixers.see(
+      (at) { latest(hall.memory[min(at, Halls.words_most - 1)]) },
+      latest(clear_list[k].first),
+      count,
+      look,
+      room,
+      view,
+      screen_size,
+      i,
+    )
+    (s.at, s.ink, s.other, s.place0, s.place1, s.place2, s.place3, s.from, look)
+  }
+  fragment(
+    ink: float32x4,
+    other: float32x4,
+    place0: float32x4,
+    place1: float32x4,
+    place2: float32x4,
+    place3: float32x4,
+    from: float32x3,
+    look: u32,
+  ) -> color0 {
+    let c = Mixers.mix_all(
+      (at) { latest(hall.memory[min(at, Halls.words_most - 1)]) },
+      look,
+      ink,
+      other,
+      place0,
+      place1,
+      place2,
+      place3,
+      from,
+      screen_size.y,
+      open,
+    )
+    if not Mixers.is_kept((at) { latest(hall.memory[min(at, Halls.words_most - 1)]) }, look, c.w) { discard }
+    let much = float32(c.w) / 255
+    let is_added = latest(hall.memory[min(look, Models.looks_most - 1) * 256 + 1]) & 255 == 3
+    let f = Mixers.finished(
+      c,
+      from.z,
+      Mixers.Haze(is_there = latest(has_fog), from = shown(fog_from), to = shown(fog_to), ink = latest(fog_ink)),
+    )
+    (f * much, if is_added then 0 else much)
+  }
+  draw 192, instances = 96
+}
+
+world vista {
+  rate 60
+  data words
+  data copy
+  data names
+  data model
+  data lights
+  Vistas(words = words, copy = copy, names = names, model = model, lights = lights)
+  export report = Vistas.report
+  budget { cpu 256 MiB, gpu 256 MiB }
+}

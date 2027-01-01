@@ -1,0 +1,226 @@
+/// Tells what [Models] and [Pictures] read out of made-up models, for the original's own model library to be held
+/// against it, and for `chips.py`, which works out on its own what the graphics chip makes of their lists and pictures.
+/// `--data models=file` is a file of `models.py`: how many models there are, and for each its size and its bytes.
+/// `--text "words=3"` writes each word of the third instead.
+module Witnesses
+import Discs
+import Draws
+import Frames
+import Gekkos
+import Models
+import Pictures
+import Points
+import Texts
+
+input words: [u8]
+input models: [u8]
+
+const lines_most: u32 = 1048576
+const details_most: u32 = 8388608
+export state {
+  n: u32 = 0
+  at: u64 = 4
+  store: Models.Store
+  pictures: Pictures.Store
+  lines: [u8; lines_most]
+  used: u32 in 0..=lines_most = 0
+  details: [u8; details_most]               // Of each model its runs with their corners, and what its pictures add up to.
+  noted: u32 in 0..=details_most = 0
+}
+
+positional fn part(w: u32, place: u32 in 0..32, mask: u32) -> u32 { return (w >> place) & mask }
+// Kind, bias, scale, cut and result of a step, as the chip's own word has them. The model's file says a comparison by
+// its number, and the chip by a bias of 3.
+positional fn step_word(w: u32) -> u32 {
+  let kind = part(w, 16, 15)
+  let way = if kind <= 1 then part(w, 20, 3) | (part(w, 22, 3) << 4) else 3 | (((kind >> 1) & 3) << 4)
+  return way | ((kind & 1) << 2) | (part(w, 24, 1) << 3) | (part(w, 25, 3) << 6)
+}
+positional fn fold_look(d: &Draws.Draw, to: &Texts.Writer, l: Models.Look) {
+  Draws.fold(&d, &to, l.stage_count)
+  Draws.fold(&d, &to, l.place_count)
+  Draws.fold(&d, &to, l.light_count)
+  Draws.fold(&d, &to, l.hides)
+  for i in 0..2 { Draws.fold(&d, &to, l.inks[i]) }
+  for i in 0..4 {
+    let how = l.lights[i]
+    let lessens = part(how, 5, 3)
+    let lamps = part(how, 8, 255)
+    Draws.fold(
+      &d,
+      &to,
+      part(how, 1, 1)
+          | (part(how, 0, 1) << 1)
+          | ((lamps & 15) << 2)
+          | (part(how, 2, 1) << 6)
+          | (part(how, 3, 3) << 7)
+          | (if lessens != 2 then 0x200 else 0)
+          | (if lessens != 0 then 0x400 else 0)
+          | ((lamps >> 4) << 11),
+    )
+  }
+  for i in 0..4 { Draws.fold(&d, &to, l.steadies[i]) }
+  for i in 0..4 {
+    Draws.fold(&d, &to, u32(i32(l.registers[i][0]) & 0xFFFF) | (u32(i32(l.registers[i][1]) & 0xFFFF) << 16))
+    Draws.fold(&d, &to, u32(i32(l.registers[i][2]) & 0xFFFF) | (u32(i32(l.registers[i][3]) & 0xFFFF) << 16))
+  }
+  for i in 0..8 { Draws.fold(&d, &to, l.numbers[i]) }
+  for i in 0..16 {
+    let s = l.stages[i]
+    Draws.fold(&d, &to, s.order & 0xFFFFFF)
+    Draws.fold(
+      &d,
+      &to,
+      (step_word(s.colour) << 16)
+          | (part(s.colour, 0, 15) << 12)
+          | (part(s.colour, 4, 15) << 8)
+          | (part(s.colour, 8, 15) << 4)
+          | part(s.colour, 12, 15),
+    )
+    Draws.fold(
+      &d,
+      &to,
+      (step_word(s.alpha) << 16)
+          | (part(s.alpha, 0, 7) << 13)
+          | (part(s.alpha, 4, 7) << 10)
+          | (part(s.alpha, 8, 7) << 7)
+          | (part(s.alpha, 12, 7) << 4)
+          | (part(s.order, 28, 3) << 2)
+          | part(s.order, 24, 3),
+    )
+    Draws.fold(&d, &to, s.fixed)
+  }
+  for i in 0..4 {
+    let w = l.swaps[i]
+    Draws.fold(&d, &to, (part(w, 0, 3) << 6) | (part(w, 8, 3) << 4) | (part(w, 16, 3) << 2) | part(w, 24, 3))
+  }
+  let t = l.test
+  Draws.fold(
+    &d,
+    &to,
+    (part(t, 0, 7) << 5)
+        | (part(t, 16, 3) << 3)
+        | part(t, 24, 7)
+        | (part(t, 8, 255) << 16)
+        | (u32(l.test_number) << 24),
+  )
+  for i in 0..8 { Draws.fold(&d, &to, (l.places[i].kind & 0xFFFF) | (l.places[i].named << 16)) }
+  for i in 0..8 {
+    Draws.fold(&d, &to, if l.frames[i].is_there then 1 else 0)
+    if not l.frames[i].is_there { continue }
+    for r in 0..3 { for c in 0..4 { Draws.fold_plain(&d, &to, Gekkos.Single(bits = l.frames[i].rows[r][c])) } }
+  }
+}
+positional fn tell(to: &Texts.Writer, name: [u8], w: u32) {
+  to.write(name)
+  to.write(Texts.hexadecimal(value = w, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+
+tick {
+  let count = Discs.word_at(models, 0)
+  if n >= count { return }
+  let size = Discs.word_at(models, at)
+  let b = models[sat(at + 4)..][0..size] else ""
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  let only = Texts.parse_u64(text = words) else Gekkos.one.bits
+  let d = stack(Draws.Draw(shows = words != ""))
+  if words == "" or only == n { tell_all(&to, &d, &store, &pictures, b, n) }
+  if words == "" { noted = note_all(&details, noted, store, pictures) }
+  used = u32(min(used + to.used, lines_most))
+  at = sat(at + 4 + size)
+  wrap(n += 1)
+}
+positional fn tell_all(to: &Texts.Writer, d: &Draws.Draw, s: &Models.Store, p: &Pictures.Store, b: [u8], n: u32) {
+  to.write_number(n)
+  if d.shows { to.write("\n") }
+  let w = stack(Models.Work)
+  let joints = Models.place_all(b, &w)
+  for j in 0..joints { for k in 0..12 { Draws.fold_plain(&d, &to, w.frames[j].rows[k / 4][k % 4]) } }
+  tell(&to, " joints ", d.digest)
+  Draws.begin(&d)
+  Models.clear(&s)
+  Pictures.clear(&p)
+  let _ = Models.take_in(&s, &p, b, false)
+  for i in 0..s.look_count {
+    if d.shows { to.write("\n") }
+    fold_look(&d, &to, s.looks[i])
+  }
+  tell(&to, " materials ", d.digest)
+  to.write("\n")
+}
+
+struct Notes { to: &[u8] used: u32 in 0..=details_most = 0 }
+positional fn note(n: &Notes, w: u32) {
+  for k in 0..4u32 {
+    let at = n.used
+    if at < length(n.to) and at < details_most {
+      n.to[at] = u8((w >> (k * 8)) & 255)
+      n.used = at + 1
+    }
+  }
+}
+positional fn note_all(
+  to: &[u8],
+  from: u32 in 0..=details_most,
+  s: Models.Store,
+  p: Pictures.Store,
+) -> u32 in 0..=details_most {
+  let n = stack(Notes(to = &to, used = from))
+  note(&n, if s.model_count > 0 then u32(s.models[0].faults) else 0)
+  note(&n, s.run_count)
+  for i in 0..s.run_count {
+    let r = s.runs[i]
+    note(&n, r.look)
+    note(&n, r.count)
+    for k in 0..r.count {
+      let c = min(u32(s.places[min(r.first + k, Models.places_most - 1)]), Models.corners_most - 1)
+      for w in s.corners[c].at { note(&n, w) }
+      for w in s.corners[c].normal { note(&n, w) }
+      for w in s.corners[c].inks { note(&n, w) }
+      for o in 0..4 { for w in s.corners[c].on[o] { note(&n, w) } }
+    }
+  }
+  // Which picture each material has, and all texels of all levels in one number.
+  note(&n, s.look_count)
+  for i in 0..s.look_count { for k in s.looks[i].pictures { note(&n, k) } }
+  note(&n, p.count)
+  for i in 0..p.count {
+    let own = p.pictures[i]
+    var sum: u32 = 2166136261
+    var first = own.first
+    for l in 0..min(own.levels, Pictures.levels_most) {
+      let wide = clamp(own.wide >> l, 1, 1024)
+      let high = clamp(own.high >> l, 1, 1024)
+      for y in 0..high {
+        for x in 0..wide {
+          let t = Pictures.texel(
+            (at) { p.words[min(at / 4, Pictures.words_most - 1)] >> (at % 4 * 8) },
+            first,
+            own.form,
+            wide,
+            x,
+            y,
+            own.palette,
+            own.palette_form,
+          )
+          sum = wrap((sum ^ t) * 16777619)
+        }
+      }
+      first = wrap(first + Pictures.bytes_of(own.form, wide, high))
+    }
+    note(&n, sum)
+    note(&n, own.wide | (own.high << 16))
+    note(&n, own.levels | (u32(own.across) << 8) | (u32(own.down) << 16) | (if own.is_smooth then 0x1000000 else 0))
+  }
+  return n.used
+}
+
+world witness {
+  rate 60
+  data words
+  data models
+  Witnesses(words = words, models = models)
+  export lines = Witnesses.lines
+  export details = Witnesses.details
+  budget { cpu 128 MiB, gpu 1 MiB }
+}

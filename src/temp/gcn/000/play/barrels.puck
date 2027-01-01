@@ -1,0 +1,93 @@
+/// The barrel that stands on a hole, which opens only once Pikmin have broken it. From `itemBarrel.cpp` of the
+/// original.
+module Barrels
+import Casts
+import Gekkos
+import Points
+import Poses
+import Scripts
+import Settings
+import Sites
+import Stocks
+
+const arc = "user/Kando/objects/barrel/arc.szs"
+const texts = "user/Kando/objects/barrel/texts.szs"
+const keys = "p000"
+
+/// The file of its model.
+export positional fn model_of(files: Stocks.Stock) -> [u8] { return Stocks.member(files, arc, "model.bmd") }
+/// It comes to stand at a place.
+export positional fn put(c: &Casts.Cast, files: Stocks.Stock, place: Points.Point) {
+  let n = Casts.barrel_body
+  Casts.bring(&c, n, .thing)
+  let life = stack([Gekkos.Single; 1])
+  life[0] = Gekkos.of("100")
+  let s = stack(Scripts.Script(text = Stocks.file(files, "user/Abe/item/barrelParms.txt")))
+  Settings.read(&s, keys, &life)
+  c.barrel = Casts.Barrel(
+    is_there = true,
+    stands = true,
+    at = Points.Point(x = place.x, y = Sites.ground_at(c.site, place), z = place.z),
+    life = life[0],
+  )
+  c.bodies[n].rig = Poses.take_rig(&c.poses, model_of(files))
+  c.leads[c.bodies[n].rig] = Poses.Leads()
+  c.bodies[n].tree = Casts.take_tree(&c, Stocks.member(files, texts, "coll.txt"))
+  c.bodies[n].own.first = Poses.take_moves(&c.poses, Stocks.member(files, texts, "animMgr.txt"), files, arc)
+  Poses.start(&c.bodies[n].own, c.poses, 1, false)
+  c.bodies[n].speed = Gekkos.zero
+  c.bodies[n].w.at = c.barrel.at
+  c.bodies[n].w.is_still = true
+  c.bodies[n].w.mass = Gekkos.zero
+  Casts.stand(&c, n)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+  c.bodies[n].w.center = c.barrel.at
+  c.bodies[n].w.radius = reach_of(c)
+}
+// `getWorkRadius`.
+positional fn reach_of(c: Casts.Cast) -> Gekkos.Single {
+  return if c.barrel.stands then c.trees[c.bodies[Casts.barrel_body].tree].balls[0].radius else Gekkos.zero
+}
+/// `getWorkDistance`.
+export positional fn distance_to(c: Casts.Cast, at: Points.Point) -> Gekkos.Single {
+  return Points.distance(c.barrel.at, at).minus(reach_of(c))
+}
+/// `getVectorField`: which way to go from a place, and nowhere where that is near enough.
+export positional fn way_to(c: Casts.Cast, at: Points.Point) -> Points.Point {
+  let off = Points.minus(c.barrel.at, at)
+  let long = Points.length_of(off)
+  return if long.above(reach_of(c)) then Points.times(off, Gekkos.one.over(long)) else Points.nowhere
+}
+/// `onDamage`: a Pikmin hits it.
+export positional fn hit(c: &Casts.Cast, harm: Gekkos.Single) {
+  if not c.barrel.stands { return }
+  c.barrel.life = c.barrel.life.minus(harm)
+  if not c.barrel.life.less(Gekkos.zero) { return }
+  c.barrel.stands = false
+  Poses.start(&c.bodies[Casts.barrel_body].own, c.poses, 1, true)
+  c.bodies[Casts.barrel_body].speed = Gekkos.of("30")
+  c.bodies[Casts.barrel_body].is_alive = false
+}
+/// `doAnimation` of its manager.
+export positional fn act_all(c: &Casts.Cast) {
+  if not c.barrel.is_there { return }
+  let n = Casts.barrel_body
+  var is_gone = false
+  Poses.run(&c.bodies[n].own, c.bodies[n].speed.times(c.world.time))
+  for _ in 0..8 {
+    let _ = Poses.next_event(&c.bodies[n].own, &c.poses) else { break }
+    is_gone = not c.barrel.stands
+  }
+  let lead = Poses.lead_of(c.bodies[n].own)
+  c.leads[c.bodies[n].rig] = Poses.Leads(first = lead, second = lead)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+  c.bodies[n].w.center = c.barrel.at
+  c.bodies[n].w.radius = reach_of(c)
+  if is_gone {
+    // It stays in the squares that it was in.
+    c.barrel.is_there = false
+  }
+  if c.barrel.stands { Casts.enter(&c, n, c.barrel.at, c.bodies[n].w.radius) }
+}

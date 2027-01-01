@@ -1,0 +1,828 @@
+/// Reads the models of the console's own library, `.bmd`, into triangles with materials: from `J3DModelLoader.cpp`,
+/// `J3DShapeFactory.cpp`, `J3DJoint.cpp` and `J3DMaterialFactory.cpp` of the original, and for the lists of corners
+/// what its graphics chip does with them. Each corner is put where its joint has it at rest. In a model that moves it
+/// also names the joints that it goes with, and how much with each.
+///
+/// What isn't read: joints that share a corner by weights in a model that doesn't move, pictures that are bent by other
+/// pictures, and fog of a material's own. [Model.faults] says when a model has such a thing.
+module Models
+import Discs
+import Frames
+import Gekkos
+import Pictures
+import Points
+
+export const corners_most: u32 = 49152
+export const places_most: u32 = 196608      // Three of them, each the number of a corner, are a triangle.
+const marks_most: u32 = 98304
+export const runs_most: u32 = 1024
+export const looks_most: u32 = 384
+export const models_most: u32 = 64
+export const joints_most: u32 = 256
+const columns: u32 = 26                     // Of what a corner can have, by the numbers of the chip.
+const column_place: u32 = 0
+const column_at: u32 = 9
+const column_normal: u32 = 10
+const column_ink: u32 = 11
+const column_on: u32 = 13
+
+export struct Corner {
+  at: [u32; 3]                              // The bits of its numbers, as in all that follows.
+  normal: [u32; 3]
+  inks: [u32; 2]                            // Red in the lowest byte.
+  on: [[u32; 2]; 4]                         // Places on pictures.
+  joints: u32                               // Up to four that it goes with, 8 bits each,
+  shares: u32                               // and of 255 how much with each. None where nothing moves.
+}
+
+// ---- Materials
+
+/// One step of the sixteen in which the chip mixes the colour of a pixel.
+export struct Stage {
+  order: u32 = 0xFFFFFF                     // A place, a picture and a channel of light, 8 bits each, and two swaps.
+  colour: u32 = 0                           // Four sources of 4 bits, kind 4, bias 2, scale 2, clamps 1, result 2.
+  alpha: u32 = 0
+  fixed: u32 = 0                            // The two steady colours that it can take.
+}
+/// How a place on a picture is made of what a corner has.
+export struct Place {
+  kind: u32 = 0                             // How 1, and from what 2, 8 bits each.
+  named: u32 = 60                           // The frame that it goes through, 30 and then each third, or 60 for none.
+}
+export const frames_most: u32 = 8
+/// A frame for places on pictures.
+export struct Turn without == {
+  is_there: bool = false
+  is_projected: bool = false
+  kind: u32 = 0
+  rows: [[u32; 4]; 3]                       // Before the camera is counted in.
+}
+/// Which frame of its look a place goes through, if it is there.
+export positional fn frame_of(l: Look, p: Place) -> u32 in 0..frames_most? {
+  if p.named < 30 or p.named >= 54 { return none }
+  let n = (p.named - 30) / 3
+  return if l.frames[n].is_there then n else none
+}
+export enum Lie: u8 { solid = 0 holes = 1 clear = 2 added = 3 }
+export struct Look without == {
+  stage_count: u32 in 0..=16 = 0
+  place_count: u32 in 0..=8 = 0
+  light_count: u32 in 0..=2 = 0
+  hides: u8 = 2                             // 0 no side, 1 the front, 2 the back, 3 both.
+  lie: Lie = .solid
+  is_deep: bool = true                      // Whether what it draws hides what is behind it.
+  test: u32 = 0x07000007                    // Two comparisons of alpha: kind, number, how joined and kind, 8 bits each,
+  test_number: u8 = 0                       // and the number of the second.
+  inks: [u32; 2]
+  lights: [u32; 4]                          // Is lit 1, where ink comes from 1, where the ambient light does 1,
+  registers: [[i16; 4]; 4]                  // how it falls 2, how it gets less 2, and the lamps 8.
+  steadies: [u32; 4]
+  swaps: [u32; 4]
+  stages: [Stage; 16]
+  places: [Place; 8]
+  frames: [Turn; frames_most]
+  numbers: [u16; 8]                         // Of its pictures in its own file, and where those are in the store.
+  pictures: [u16; 8]
+}
+
+export struct Run { first: u32 = 0 count: u32 = 0 look: u16 = 0 }
+export flags Fault: u32 {
+  none = 0 no_model = 0x1 no_room = 0x2 weights = 0x4 bent = 0x8 odd_corners = 0x10 odd_list = 0x20 odd_picture = 0x40
+}
+export struct Model without == {
+  first_run: u32 in 0..=runs_most = 0
+  run_count: u32 in 0..=runs_most = 0
+  faults: Fault = .none
+  least: Points.Point
+  most: Points.Point
+}
+export struct Store without == {
+  corners: [Corner; corners_most]
+  used: u32 in 0..=corners_most = 0
+  places: [u16; places_most]
+  place_count: u32 in 0..=places_most = 0
+  marks: [u32; marks_most]                  // By what a corner is: its number and 1, to find those that are the same.
+  runs: [Run; runs_most]
+  run_count: u32 in 0..=runs_most = 0
+  looks: [Look; looks_most]
+  look_count: u32 in 0..=looks_most = 0
+  models: [Model; models_most]
+  model_count: u32 in 0..=models_most = 0
+}
+
+// ---- Numbers of a file
+
+positional fn byte_at(b: [u8], at: u64) -> u32 in 0..=255 { return b[at] else 0 }
+positional fn half_at(b: [u8], at: u64) -> u32 in 0..=65535 { return (byte_at(b, at) << 8) | byte_at(b, sat(at + 1)) }
+positional fn word_at(b: [u8], at: u64) -> u32 { return Discs.word_at(b, at) }
+positional fn single_at(b: [u8], at: u64) -> Gekkos.Single { return Gekkos.Single(bits = word_at(b, at)) }
+positional fn point_at(b: [u8], at: u64) -> Points.Point {
+  return Points.Point(x = single_at(b, at), y = single_at(b, sat(at + 4)), z = single_at(b, sat(at + 8)))
+}
+// The list whose place stands at [at] of a block, and all behind it.
+positional fn list_at(b: [u8], at: u64) -> [u8] {
+  let from = word_at(b, at)
+  return (if from == 0 then "" else b[from..]) else ""
+}
+positional fn signed16(v: u32) -> i32 { return if v & 0x8000 != 0 then i32(v & 0xFFFF) - 65536 else i32(v & 0xFFFF) }
+positional fn whole16(v: u32) -> i16 { return wrap(v) }
+positional fn signed8(v: u32) -> i32 { return if v & 0x80 != 0 then i32(v & 0xFF) - 256 else i32(v & 0xFF) }
+
+// ---- Blocks
+
+/// The block of a file with the name [name], such as `SHP1`, with its head.
+export positional fn block(b: [u8], name: u32) -> [u8] {
+  var at: u64 = 32
+  for _ in 0..min(word_at(b, 12), 64) {
+    let size = word_at(b, sat(at + 4))
+    if size < 8 { break }
+    if word_at(b, at) == name { return b[at..][0..size] else "" }
+    at = sat(at + size)
+  }
+  return ""
+}
+const block_order: u32 = 0x494E4631
+const block_corners: u32 = 0x56545831
+const block_weights: u32 = 0x45565031
+const block_places: u32 = 0x44525731
+const block_joints: u32 = 0x4A4E5431
+const block_shapes: u32 = 0x53485031
+const block_looks: u32 = 0x4D415433
+const block_pictures: u32 = 0x54455831
+
+/// What reading a model works with: where its joints are, and how its numbers are written.
+export struct Work without == {
+  frames: [Frames.Frame; joints_most]
+  forms: [u32; columns]                     // Count 8, kind 8 and how many bits are behind the point 8.
+  moves: bool = false
+}
+// A frame that the corners of a part can take: a joint's, or what several joints come to.
+struct Slot { joint: u32 in 0..joints_most = 0 joints: u32 = 0 shares: u32 = 0 is_shared: bool = false }
+
+// ---- Joints
+
+// What a joint hands on to those below it.
+struct Above without == { frame: Frames.Frame scale: Points.Point parent: Points.Point }
+const ones: Points.Point = Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one)
+positional fn by_each(a: Points.Point, b: Points.Point) -> Points.Point {
+  return Points.Point(x = a.x.times(b.x), y = a.y.times(b.y), z = a.z.times(b.z))
+}
+positional fn is_one(a: Points.Point) -> bool {
+  return a.x.same(Gekkos.one) and a.y.same(Gekkos.one) and a.z.same(Gekkos.one)
+}
+
+positional fn clear_above(a: &Above) {
+  Frames.level(&a.frame)
+  a.scale = ones
+  a.parent = ones
+}
+
+// Goes down the order of the file and puts each joint in its place, `J3DJoint::recursiveCalc` by one of the three ways of
+// drawing programs to count the sizes in.
+positional fn place_joints(order: [u8], joints: [u8], w: &Work) {
+  let way = half_at(order, 8) & 15
+  let list = list_at(order, 0x14)
+  let data = list_at(joints, 0x0C)
+  let places = list_at(joints, 0x10)
+  let above = stack([Above; 32])
+  var depth: u32 in 0..32 = 0
+  // What stands at a depth hangs on the last joint one less deep.
+  let last = stack(Above)
+  clear_above(&above[0])
+  clear_above(&last)
+  for i in 0..8192u32 {
+    let kind = half_at(list, i * 4)
+    let value = half_at(list, i * 4 + 2)
+    if kind == 0 { break }
+    if kind == 1 {
+      if depth < 31 { depth += 1 }
+      above[depth].frame.rows = last.frame.rows
+      above[depth].scale = last.scale
+      above[depth].parent = last.parent
+    } else if kind == 2 {
+      if depth > 0 { depth -= 1 }
+      last.frame.rows = above[depth].frame.rows
+      last.scale = above[depth].scale
+      last.parent = above[depth].parent
+    } else if kind == 0x10 and value < joints_most {
+      let at = half_at(places, value * 2) * 64
+      let scale = point_at(data, at + 4)
+      let to = point_at(data, at + 0x18)
+      let f = &w.frames[value]
+      let x = half_at(data, at + 0x10)
+      let y = half_at(data, at + 0x12)
+      let z = half_at(data, at + 0x14)
+      if way == 1 {
+        Frames.turned_to(&f, x, y, z, by_each(to, above[depth].scale))
+        Frames.joined(above[depth].frame, f, &last.frame)
+        last.scale = by_each(above[depth].scale, scale)
+        f.rows = last.frame.rows
+        if not is_one(last.scale) { Frames.scale_first(&f, last.scale) }
+      } else {
+        Frames.turned_to(&f, x, y, z, to)
+        last.scale = by_each(above[depth].scale, scale)
+        if not is_one(if way == 2 then scale else last.scale) { Frames.scale_first(&f, scale) }
+        if way == 2 and byte_at(data, at + 2) == 1 {
+          let p = above[depth].parent
+          let back = stack([Gekkos.Single; 3])
+          back[0] = Gekkos.one.over(p.x)
+          back[1] = Gekkos.one.over(p.y)
+          back[2] = Gekkos.one.over(p.z)
+          for r in 0..3 { for c in 0..3 { f.rows[r][c] = f.rows[r][c].times(back[r]) } }
+        }
+        Frames.joined(above[depth].frame, f, &last.frame)
+        f.rows = last.frame.rows
+        last.parent = scale
+      }
+    }
+  }
+}
+
+// ---- Corners
+
+// How many bytes one number of a kind has: 0 and 1 are bytes, 2 and 3 pairs of them, 4 has four.
+positional fn bytes_of(kind: u32) -> u32 { return if kind <= 1 then 1 else if kind <= 3 then 2 else 4 }
+positional fn number_at(b: [u8], at: u64, kind: u32, shift: u32) -> Gekkos.Single {
+  if kind == 4 { return single_at(b, at) }
+  let n = if kind == 0 then i32(byte_at(b, at))
+      else if kind == 1 then signed8(byte_at(b, at))
+      else if kind == 2 then i32(half_at(b, at))
+      else signed16(half_at(b, at))
+  let x = Gekkos.whole(n)
+  // A power of two goes into the exponent alone.
+  return if n == 0 then Gekkos.zero else Gekkos.Single(bits = wrap(x.bits - ((shift & 31) << 23)))
+}
+positional fn widen(v: u32, bits: u32 in 4..=6) -> u32 {
+  return if bits == 4 then (v & 15) * 17
+      else if bits == 5 then ((v & 31) << 3) | ((v & 31) >> 2)
+      else ((v & 63) << 2) | ((v & 63) >> 4)
+}
+positional fn ink_at(b: [u8], at: u64, kind: u32) -> u32 {
+  let v = word_at(b, at)
+  if kind == 0 { return widen(v >> 27, 5) | (widen(v >> 21, 6) << 8) | (widen(v >> 16, 5) << 16) | 0xFF000000 }
+  if kind == 3 {
+    return widen(v >> 28, 4) | (widen(v >> 24, 4) << 8) | (widen(v >> 20, 4) << 16) | (widen(v >> 16, 4) << 24)
+  }
+  if kind == 4 {
+    return widen(v >> 26, 6) | (widen(v >> 20, 6) << 8) | (widen(v >> 14, 6) << 16) | (widen(v >> 8, 6) << 24)
+  }
+  let plain = (v >> 24) | ((v >> 8) & 0xFF00) | ((v << 8) & 0xFF0000)
+  return if kind == 5 then plain | (v << 24) else plain | 0xFF000000
+}
+positional fn bytes_of_ink(kind: u32) -> u32 {
+  return match kind { 0 { 2 } 1 { 3 } 2 { 4 } 3 { 2 } 4 { 3 } else { 4 } }
+}
+// Where the lists of points, normals, inks and places on pictures are named in the block of corners.
+positional fn named_at(column: u32) -> u64 {
+  return if column == column_at then 0x0C
+      else if column == column_normal then 0x10
+      else if column < column_on then 0x18 + u64(sat(column - column_ink)) * 4
+      else 0x20 + u64(sat(column - column_on)) * 4
+}
+
+struct Column { which: u32 in 0..columns = 0 how: u32 = 0 }
+
+// The corner that stands at [at] in a list for the chip.
+positional fn read_corner(c: &Corner, all: [u8], list: [u8], at: u64, cs: [Column], w: Work, slots: [Slot; 10]) {
+  var from = at
+  var slot: u32 in 0..10 = 0
+  let place = stack(Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Gekkos.zero))
+  let normal = stack(Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero))
+  for i in 0..2 { c.inks[i] = 0xFFFFFFFF }
+  for i in 0..4 { c.on[i] = [0, 0] }
+  for k in cs {
+    if k.which == column_place {
+      slot = min(byte_at(list, from) / 3, 9)
+      from = sat(from + 1)
+      continue
+    }
+    if k.how == 1 {
+      from = sat(from + 1)
+      continue
+    }
+    let n = if k.how == 2 then byte_at(list, from) else half_at(list, from)
+    from = sat(from + (if k.how == 2 then 1 else 2))
+    if k.which < column_at or k.which >= column_on + 4 { continue }
+    let form = w.forms[k.which]
+    let kind = (form >> 8) & 255
+    let shift = (form >> 16) & 255
+    let data = list_at(all, named_at(k.which))
+    if k.which == column_ink or k.which == column_ink + 1 {
+      c.inks[if k.which == column_ink then 0 else 1] = ink_at(data, u64(n) * bytes_of_ink(kind), kind)
+      continue
+    }
+    let size = bytes_of(kind)
+    if k.which == column_at {
+      let count: u32 = if form & 255 == 0 then 2 else 3
+      let own = u64(n) * (size * count)
+      place.x = number_at(data, own, kind, shift)
+      place.y = number_at(data, own + size, kind, shift)
+      place.z = if count == 3 then number_at(data, own + size * 2, kind, shift) else Gekkos.zero
+    } else if k.which == column_normal {
+      // A normal has its point where it always is: 6 bits behind it in a byte, 14 in two.
+      let own = u64(n) * (size * 3)
+      let bits = if size == 1 then 6 else if size == 2 then 14 else 0
+      normal.x = number_at(data, own, kind, bits)
+      normal.y = number_at(data, own + size, kind, bits)
+      normal.z = number_at(data, own + size * 2, kind, bits)
+    } else {
+      let count: u32 = if form & 255 == 0 then 1 else 2
+      let own = u64(n) * (size * count)
+      c.on[min(sat(k.which - column_on), 3)] = [
+        number_at(data, own, kind, shift).bits, if count == 2 then number_at(data, own + size, kind, shift).bits else 0
+      ]
+    }
+  }
+  // What several joints share stands in the file as it is at rest.
+  let own = slots[slot]
+  let p = if own.is_shared then place else Frames.placed(w.frames[own.joint], place)
+  let n = if own.is_shared then normal else Frames.leaned(w.frames[own.joint], normal)
+  c.joints = own.joints
+  c.shares = own.shares
+  c.at = [p.x.bits, p.y.bits, p.z.bits]
+  c.normal = [n.x.bits, n.y.bits, n.z.bits]
+}
+
+// Reads one list for the chip: strips, fans, squares and triangles, all of which become triangles here.
+positional fn read_list(
+  s: &Store,
+  m: &Model,
+  all: [u8],
+  list: [u8],
+  cs: [Column],
+  size: u32,
+  w: Work,
+  slots: [Slot; 10],
+) {
+  var at: u64 = 0
+  let three = stack([Corner; 3])
+  let extra = stack(Corner)
+  while at < length(list) bound 100000 {
+    let what = byte_at(list, at) & 0xF8
+    if what == 0 {
+      at = sat(at + 1)
+      continue
+    }
+    if what != 0x80 and what != 0x90 and what != 0x98 and what != 0xA0 {
+      m.faults = m.faults | .odd_list
+      return
+    }
+    let count = half_at(list, at + 1)
+    at = sat(at + 3)
+    if size == 0 or sat(u64(count) * size) > length(list) - min(at, length(list)) {
+      m.faults = m.faults | .odd_list
+      return
+    }
+    for i in 0..count {
+      let own = sat(at + u64(i) * size)
+      if what == 0x80 {
+        // A square is the fan of its first corner.
+        let k = i & 3
+        if k == 0 {
+          read_corner(&three[0], all, list, own, cs, w, slots)
+        } else if k == 1 {
+          read_corner(&three[1], all, list, own, cs, w, slots)
+        } else {
+          read_corner(&three[2], all, list, own, cs, w, slots)
+          add_three(&s, &m, three[0], three[1], three[2])
+          three[1] = three[2]
+        }
+      } else if what == 0x90 {
+        let k = i % 3
+        read_corner(&three[k], all, list, own, cs, w, slots)
+        if k == 2 { add_three(&s, &m, three[0], three[1], three[2]) }
+      } else if i < 2 {
+        read_corner(&three[i], all, list, own, cs, w, slots)
+      } else {
+        read_corner(&three[2], all, list, own, cs, w, slots)
+        if what == 0xA0 {
+          add_three(&s, &m, three[0], three[1], three[2])
+          three[1] = three[2]
+        } else {
+          // Each other triangle of a strip goes round the other way.
+          if i & 1 == 0 {
+            add_three(&s, &m, three[0], three[1], three[2])
+          } else {
+            add_three(&s, &m, three[1], three[0], three[2])
+          }
+          extra.at = three[1].at
+          three[0] = three[1]
+          three[1] = three[2]
+        }
+      }
+    }
+    at = sat(at + u64(count) * size)
+  }
+}
+positional fn add_three(s: &Store, m: &Model, a: Corner, b: Corner, c: Corner) {
+  let at = s.place_count
+  if at > places_most - 3 {
+    m.faults = m.faults | .no_room
+    return
+  }
+  s.places[at] = number_of(&s, &m, a)
+  s.places[at + 1] = number_of(&s, &m, b)
+  s.places[at + 2] = number_of(&s, &m, c)
+  s.place_count = at + 3
+}
+// The number of such a corner, which is added where there is none yet.
+positional fn number_of(s: &Store, m: &Model, c: Corner) -> u16 {
+  var mark: u32 = 2166136261
+  for i in 0..3 { mark = wrap((((mark ^ c.at[i]) * 16777619) ^ (mark >> 15) ^ c.normal[i]) * 16777619) }
+  for i in 0..2 { mark = wrap((mark ^ (mark >> 13) ^ c.inks[i]) * 16777619) }
+  for i in 0..4 { mark = wrap((((mark ^ c.on[i][0]) * 16777619) ^ (mark >> 14) ^ c.on[i][1]) * 16777619) }
+  mark = wrap((((mark ^ c.joints) * 16777619) ^ (mark >> 15) ^ c.shares) * 16777619)
+  widen_box(&m, c.at)
+  var place = (mark ^ (mark >> 16)) % marks_most
+  for _ in 0..marks_most {
+    let own = s.marks[place]
+    if own == 0 { break }
+    let n = min(own - 1, corners_most - 1)
+    if s.corners[n] == c { return u16(n) }
+    place = (place + 1) % marks_most
+  }
+  let n = s.used
+  if n >= corners_most {
+    m.faults = m.faults | .no_room
+    return 0
+  }
+  s.corners[n] = c
+  s.marks[place] = n + 1
+  s.used = n + 1
+  return u16(n)
+}
+positional fn lesser(a: Gekkos.Single, b: Gekkos.Single) -> Gekkos.Single { return if b.less(a) then b else a }
+positional fn larger(a: Gekkos.Single, b: Gekkos.Single) -> Gekkos.Single { return if a.less(b) then b else a }
+positional fn widen_box(m: &Model, at: [u32; 3]) {
+  let x = Gekkos.Single(bits = at[0])
+  let y = Gekkos.Single(bits = at[1])
+  let z = Gekkos.Single(bits = at[2])
+  m.least = Points.Point(x = lesser(m.least.x, x), y = lesser(m.least.y, y), z = lesser(m.least.z, z))
+  m.most = Points.Point(x = larger(m.most.x, x), y = larger(m.most.y, y), z = larger(m.most.z, z))
+}
+
+// ---- Joints that share a corner
+
+// The [n]th way in which joints share corners. What goes beyond four of them is given to the others.
+positional fn shared(m: &Model, b: [u8], n: u32) -> Slot {
+  let counts = list_at(b, 0x0C)
+  var first: u32 = 0
+  for i in 0..min(n, 65535) { first = sat(first + byte_at(counts, i)) }
+  var out = Slot(is_shared = true)
+  var rest: u32 = 255
+  let count = byte_at(counts, n)
+  if count > 4 { m.faults = m.faults | .weights }
+  let used = min(count, 4)
+  for i in 0..used {
+    let joint = half_at(list_at(b, 0x10), u64(first + i) * 2)
+    let whole = single_at(list_at(b, 0x14), u64(first + i) * 4).times(Gekkos.whole(255)).plus(Gekkos.half).cut()
+    let share = if i == used - 1 then rest else min(u32(max(whole, 0)), rest)
+    rest -= share
+    out.joints = out.joints | (min(joint, 255) << (i * 8))
+    out.shares = out.shares | (share << (i * 8))
+  }
+  return out
+}
+/// The frame that takes the corners of a moving model from where they are at rest into the joint [n].
+export positional fn from_rest(b: [u8], w: Work, n: u32 in 0..joints_most, to: &Frames.Frame) {
+  let weights = block(b, block_weights)
+  let all = list_at(weights, 0x18)
+  if half_at(weights, 8) != 0 and length(all) >= sat((u64(n) + 1) * 48) {
+    for r in 0..3u32 { for c in 0..4u32 { to.rows[r][c] = single_at(all, (n * 12 + r * 4 + c) * 4) } }
+    return
+  }
+  if not Frames.undone(w.frames[n], &to) { Frames.level(&to) }
+}
+
+// ---- Shapes
+
+// Reads the shape [n], with all its lists, and adds a run for it.
+positional fn read_shape(s: &Store, m: &Model, b: [u8], n: u32, look: u16, w: Work) {
+  let shapes = block(b, block_shapes)
+  let all = block(b, block_corners)
+  let joints = block(b, block_places)
+  let own = u64(half_at(list_at(shapes, 0x10), n * 2)) * 40
+  let data = list_at(shapes, 0x0C)
+  let parts = half_at(data, own + 2)
+  let columns_list = list_at(shapes, 0x18)[half_at(data, own + 4)..] else ""
+  // What each corner has, and how many bytes that is in a list.
+  let cs = stack([Column; 21])
+  var count: u32 in 0..=21 = 0
+  var size: u32 = 0
+  for i in 0..21u32 {
+    let which = word_at(columns_list, i * 8)
+    let how = word_at(columns_list, i * 8 + 4)
+    if which >= columns { break }
+    if how == 0 { continue }
+    if how == 1 and which >= column_at { m.faults = m.faults | .odd_corners }
+    if which == 25 { m.faults = m.faults | .odd_corners }
+    if count < 21 {
+      cs[count] = Column(which = which, how = how)
+      count += 1
+    }
+    size = min(size + (if how == 3 then 2 else 1), 64)
+  }
+  let run = s.run_count
+  if run >= runs_most {
+    m.faults = m.faults | .no_room
+    return
+  }
+  let first = s.place_count
+  let slots = stack([Slot; 10])
+  for p in 0..parts {
+    let sets = list_at(shapes, 0x24)[(half_at(data, own + 6) + p) * 8..] else ""
+    let places = list_at(shapes, 0x1C)
+    // The frames that the corners of this part can take. One that isn't named stays as it was.
+    let is_many = byte_at(data, own) == 3
+    let used = if is_many then min(half_at(sets, 2), 10) else 1
+    for k in 0..used {
+      let frame = if is_many then half_at(places, (u64(word_at(sets, 4)) + k) * 2) else half_at(sets, 0)
+      if frame == 0xFFFF { continue }
+      let which = half_at(list_at(joints, 0x10), frame * 2)
+      if byte_at(list_at(joints, 0x0C), frame) == 0 {
+        slots[k] = Slot(
+          joint = min(which, joints_most - 1),
+          joints = if w.moves then min(which, 255) else 0,
+          shares = if w.moves then 255 else 0,
+        )
+      } else if w.moves {
+        slots[k] = shared(&m, block(b, block_weights), which)
+      } else {
+        m.faults = m.faults | .weights
+      }
+    }
+    let range = list_at(shapes, 0x28)[(half_at(data, own + 8) + p) * 8..] else ""
+    let list = list_at(shapes, 0x20)[word_at(range, 4)..][0..word_at(range, 0)] else {
+      m.faults = m.faults | .odd_list
+      continue
+    }
+    read_list(&s, &m, all, list, cs[0..count], size, w, slots)
+  }
+  if s.place_count > first {
+    s.runs[run] = Run(first = first, count = s.place_count - first, look = look)
+    s.run_count = run + 1
+  }
+}
+
+// ---- Materials
+
+positional fn colour_at(b: [u8], at: u64) -> u32 {
+  return byte_at(b, at)
+      | (byte_at(b, sat(at + 1)) << 8)
+      | (byte_at(b, sat(at + 2)) << 16)
+      | (byte_at(b, sat(at + 3)) << 24)
+}
+
+// The material [n] with what it takes from the lists of its block, `createNormalMaterial`, and the numbers that stand in
+// the original for what it leaves out.
+positional fn read_look(l: &Look, m: &Model, b: [u8], n: u32, first_picture: [u16]) {
+  let own = u64(half_at(list_at(b, 0x10), n * 2)) * 0x14C
+  let d = list_at(b, 0x0C)[own..] else ""
+  let is_bent = word_at(b, 0x18) > sat(word_at(b, 0x14) + 4) and byte_at(list_at(b, 0x18), n * 0x138) == 1
+  if is_bent { m.faults = m.faults | .bent }
+  l.stage_count = min(byte_or(list_at(b, 0x58), byte_at(d, 4), 0), 16)
+  l.place_count = min(byte_or(list_at(b, 0x34), byte_at(d, 3), 0), 8)
+  l.light_count = min(byte_or(list_at(b, 0x24), byte_at(d, 2), 0), 2)
+  l.hides = if byte_at(d, 1) == 0xFF then 2 else u8(word_at(list_at(b, 0x1C), byte_at(d, 1) * 4) & 3)
+  for i in 0..2u32 {
+    let k = half_at(d, 8 + i * 2)
+    l.inks[i] = if k == 0xFFFF then 0xFFFFFFFF else colour_at(list_at(b, 0x20), k * 4)
+  }
+  for i in 0..4u32 {
+    let k = half_at(d, 0x0C + i * 2)
+    let c = list_at(b, 0x28)[k * 8..] else ""
+    // What shines goes by no angle of its own, whatever the file says.
+    let attenuation = byte_at(c, 4)
+    let falls = if attenuation == 0 then 0 else byte_at(c, 3) & 3
+    l.lights[i] = if k == 0xFFFF then (2 << 3) | (2 << 5)
+        else (byte_at(c, 0) & 1)
+            | ((byte_at(c, 1) & 1) << 1)
+            | (if byte_at(c, 5) == 1 then 4 else 0)
+            | (falls << 3)
+            | ((attenuation & 3) << 5)
+            | (byte_at(c, 2) << 8)
+  }
+  for i in 0..8u32 {
+    let p = &l.places[i]
+    let k = half_at(d, 0x28 + i * 2)
+    let g = list_at(b, 0x38)[k * 4..] else ""
+    // Whatever its number is, a place that isn't named is the first of a corner.
+    p.kind = if k == 0xFFFF then 1 | (4 << 8) else byte_at(g, 0) | (byte_at(g, 1) << 8)
+    p.named = if k == 0xFFFF then 60 else byte_at(g, 2)
+    let f = half_at(d, 0x48 + i * 2)
+    l.frames[i].is_there = f != 0xFFFF
+    if f != 0xFFFF { read_frame(&l.frames[i], list_at(b, 0x40)[f * 0x64..] else "") }
+  }
+  for i in 0..8u32 {
+    let k = half_at(d, 0x84 + i * 2)
+    let t = half_at(list_at(b, 0x48), k * 2)
+    l.numbers[i] = if k == 0xFFFF then 0xFFFF else u16(t)
+    l.pictures[i] = (if k == 0xFFFF then Pictures.no_picture else first_picture[t]) else Pictures.no_picture
+  }
+  for i in 0..4u32 {
+    let k = half_at(d, 0x94 + i * 2)
+    l.steadies[i] = if k == 0xFFFF then 0xFFFFFFFF else colour_at(list_at(b, 0x54), k * 4)
+    let r = half_at(d, 0xDC + i * 2)
+    for c in 0..4u32 {
+      l.registers[i][c] = if r == 0xFFFF then 0 else whole16(half_at(list_at(b, 0x50), r * 8 + c * 2))
+    }
+    let w = half_at(d, 0x124 + i * 2)
+    l.swaps[i] = if w == 0xFFFF then 0x03020100 else colour_at(list_at(b, 0x64), w * 4)
+  }
+  for i in 0..16u32 {
+    let to = &l.stages[i]
+    let o = half_at(d, 0xBC + i * 2)
+    let order = if o == 0xFFFF then 0xFFFFFF else colour_at(list_at(b, 0x4C), o * 4) & 0xFFFFFF
+    let w = half_at(d, 0x104 + i * 2)
+    let swap = if w == 0xFFFF then 0 else colour_at(list_at(b, 0x60), w * 4)
+    to.order = order | ((swap & 3) << 24) | (((swap >> 8) & 3) << 28)
+    let k = half_at(d, 0xE4 + i * 2)
+    let t = list_at(b, 0x5C)[k * 20..] else ""
+    if k == 0xFFFF {
+      to.colour = 10 | (15 << 4) | (15 << 8) | (0 << 12) | (1 << 24)
+      to.alpha = 5 | (7 << 4) | (7 << 8) | (0 << 12) | (1 << 24)
+    } else {
+      to.colour = mix_of(t, 1)
+      to.alpha = mix_of(t, 10)
+    }
+    let c = byte_at(d, 0x9C + i)
+    let a = byte_at(d, 0xAC + i)
+    to.fixed = (if c == 0xFF then 0x0C else c) | ((if a == 0xFF then 0x1C else a) << 8)
+  }
+  let test = half_at(d, 0x146)
+  let t = list_at(b, 0x6C)[test * 8..] else ""
+  l.test = if test == 0xFFFF then 0x07000007
+      else byte_at(t, 0) | (byte_at(t, 1) << 8) | ((byte_at(t, 2) & 3) << 16) | (byte_at(t, 3) << 24)
+  l.test_number = if test == 0xFFFF then 0 else u8(byte_at(t, 4))
+  let deep = list_at(b, 0x74)[byte_at(d, 6) * 4..] else ""
+  l.is_deep = byte_at(d, 6) == 0xFF or (byte_at(deep, 0) != 0 and byte_at(deep, 2) != 0)
+  let blend = half_at(d, 0x148)
+  let way = list_at(b, 0x70)[blend * 4..] else ""
+  // The chip blends before anything else if it is told to. Adding is the other way that a room takes.
+  let is_blended = blend != 0xFFFF and byte_at(way, 0) == 1 and not (byte_at(way, 1) == 1 and byte_at(way, 2) == 0)
+  l.lie = if is_blended then (if byte_at(way, 2) == 1 then .added else .clear)
+      else if l.test & 7 == 7 then .solid
+      else .holes
+}
+positional fn byte_or(list: [u8], k: u32, other: u32) -> u32 { return if k == 0xFF then other else byte_at(list, k) }
+// Sources, kind, bias, scale, clamps and result of a step, from [at] on.
+positional fn mix_of(t: [u8], at: u32) -> u32 {
+  return (byte_at(t, at) & 15)
+      | ((byte_at(t, u64(at) + 1) & 15) << 4)
+      | ((byte_at(t, u64(at) + 2) & 15) << 8)
+      | ((byte_at(t, u64(at) + 3) & 15) << 12)
+      | ((byte_at(t, u64(at) + 4) & 15) << 16)
+      | ((byte_at(t, u64(at) + 5) & 3) << 20)
+      | ((byte_at(t, u64(at) + 6) & 3) << 22)
+      | ((byte_at(t, u64(at) + 7) & 1) << 24)
+      | ((byte_at(t, u64(at) + 8) & 3) << 25)
+}
+
+// The frame that a place on a picture goes through, `J3DTexMtx::calcTexMtx`, as far as it doesn't hang on the camera.
+positional fn read_frame(p: &Turn, t: [u8]) {
+  let info = byte_at(t, 1)
+  let kind = info & 63
+  let is_maya = info & 128 != 0
+  let middle = point_at(t, 4)
+  let wide = single_at(t, 0x10)
+  let high = single_at(t, 0x14)
+  let angle = stack([Gekkos.Single; 4])
+  Frames.sine_and_cosine(half_at(t, 0x18), &angle)
+  let sin = angle[0]
+  let cos = angle[1]
+  let x = single_at(t, 0x1C)
+  let y = single_at(t, 0x20)
+  let own = stack(Frames.Frame)
+  Frames.level(&own)
+  // Ways 7, 8, 9 and 11 have what is added in the third column, and the others in the fourth.
+  let column = if kind >= 7 and kind != 10 then 2 else 3
+  let half = Gekkos.half
+  if is_maya {
+    let tx = x.minus(half)
+    let ty = y.minus(half)
+    own.rows[0][0] = wide.times(cos)
+    own.rows[0][1] = high.times(sin)
+    own.rows[1][0] = wide.negated().times(sin)
+    own.rows[1][1] = high.times(cos)
+    own.rows[0][column] = Gekkos.fused_less(tx, cos, sin.times(ty.plus(high))).plus(half)
+    own.rows[1][column] = Gekkos.fused_less(tx.negated(), sin, cos.times(ty.plus(high))).plus(half)
+  } else {
+    let cx = wide.times(cos)
+    let sx = wide.times(sin)
+    let sy = high.times(sin)
+    let cy = high.times(cos)
+    own.rows[0][0] = cx
+    own.rows[0][1] = sx.negated()
+    own.rows[1][0] = sy
+    own.rows[1][1] = cy
+    own.rows[0][column] = Gekkos.fused(cx.negated(), middle.x, sx.times(middle.y)).plus(middle.x).plus(x)
+    own.rows[1][column] = Gekkos.fused_less(sy.negated(), middle.x, cy.times(middle.y)).plus(middle.y).plus(y)
+  }
+  // From -1 to 1, as the camera and a normal have it, to 0 to 1 and down.
+  if kind >= 6 and kind <= 11 {
+    let squeeze = stack(Frames.Frame)
+    Frames.level(&squeeze)
+    let to = if kind == 6 or kind == 10 then 3 else 2
+    squeeze.rows[0][0] = half
+    squeeze.rows[1][1] = half.negated()
+    squeeze.rows[0][to] = half
+    squeeze.rows[1][to] = half
+    if to == 2 { squeeze.rows[2][2] = Gekkos.one }
+    Frames.joined(own, squeeze, &own)
+  }
+  if (kind >= 2 and kind <= 5) or (kind >= 8 and kind <= 11) {
+    let effect = stack([[Gekkos.Single; 4]; 4])
+    for i in 0..4u32 { for j in 0..4u32 { effect[i][j] = single_at(t, 0x24 + (i * 4 + j) * 4) } }
+    Frames.joined_whole(own, effect, &own)
+  }
+  for i in 0..3 { for j in 0..4 { p.rows[i][j] = own.rows[i][j].bits } }
+  p.kind = kind
+  p.is_projected = byte_at(t, 0) == 0
+}
+
+// ---- A model
+
+/// Makes room again.
+export positional fn clear(s: &Store) {
+  s.used = 0
+  s.place_count = 0
+  s.run_count = 0
+  s.look_count = 0
+  s.model_count = 0
+  for i in 0..marks_most { s.marks[i] = 0 }
+}
+/// Puts the joints of the model [b] where they are, and returns how many it has.
+export positional fn place_all(b: [u8], w: &Work) -> u32 in 0..=joints_most {
+  let joints = block(b, block_joints)
+  place_joints(block(b, block_order), joints, &w)
+  return min(half_at(joints, 8), joints_most)
+}
+
+/// Reads the model [b] and returns its number, or `none` where there is no room for one more. With [moves] its corners
+/// name their joints.
+export positional fn take_in(s: &Store, pictures: &Pictures.Store, b: [u8], moves: bool) -> u32? {
+  if s.model_count >= models_most { return none }
+  let own = s.model_count
+  let m = &s.models[own]
+  m.first_run = s.run_count
+  m.run_count = 0
+  m.faults = .none
+  let far = Gekkos.whole(1000000)
+  m.least = Points.Point(x = far, y = far, z = far)
+  m.most = Points.Point(x = far.negated(), y = far.negated(), z = far.negated())
+  s.model_count += 1
+  if word_at(b, 0) != 0x4A334432 or word_at(b, 4) != 0x626D6433 {
+    m.faults = .no_model
+    return own
+  }
+  let order = block(b, block_order)
+  let w = stack(Work)
+  let count = place_all(b, &w)
+  w.moves = moves
+  if moves {
+    // Where the file says how it is at rest, that holds.
+    let back = stack(Frames.Frame)
+    for n in 0..count {
+      from_rest(b, w, n, &back)
+      if not Frames.undone(back, &w.frames[n]) { Frames.level(&w.frames[n]) }
+    }
+  }
+  let forms = list_at(block(b, block_corners), 8)
+  for i in 0..32u32 {
+    let which = word_at(forms, i * 16)
+    if which >= columns { break }
+    w.forms[which] = (word_at(forms, i * 16 + 4) & 255)
+        | ((word_at(forms, i * 16 + 8) & 255) << 8)
+        | (byte_at(forms, i * 16 + 12) << 16)
+  }
+  let sheets = block(b, block_pictures)
+  let heads = word_at(sheets, 0x0C)
+  let numbers = stack([u16; 256])
+  for i in 0..256 { numbers[i] = Pictures.no_picture }
+  for i in 0..min(half_at(sheets, 8), 256) {
+    numbers[i] = Pictures.take_in(&pictures, sheets, u64(heads) + i * 32)
+    if numbers[i] == Pictures.no_picture { m.faults = m.faults | .odd_picture }
+  }
+  let materials = block(b, block_looks)
+  let first_look = s.look_count
+  for i in 0..half_at(materials, 8) {
+    if s.look_count >= looks_most {
+      m.faults = m.faults | .no_room
+      break
+    }
+    read_look(&s.looks[s.look_count], &m, materials, i, numbers)
+    s.look_count += 1
+  }
+  // The shapes stand behind their materials in the order of the file.
+  let list = list_at(order, 0x14)
+  var look: u32 = 0
+  for i in 0..8192u32 {
+    let kind = half_at(list, i * 4)
+    let value = half_at(list, i * 4 + 2)
+    if kind == 0 { break }
+    if kind == 0x11 { look = value }
+    if kind == 0x12 { read_shape(&s, &m, b, value, u16(min(first_look + look, looks_most - 1)), w) }
+  }
+  m.run_count = s.run_count - min(m.first_run, s.run_count)
+  return own
+}

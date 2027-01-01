@@ -1,0 +1,278 @@
+/// The game's cave floors as its files have them, out of one file that `reference/disc.py` makes of a copy of the game.
+/// `reference/real.h` reads the same file with the original's own functions. From `gameCaveInfo.cpp`,
+/// `gameMapParts.cpp` and `mapPartsView.cpp` of the original.
+module Cavefiles
+import Floorplans
+import Gekkos
+import Points
+import Scripts
+import Texts
+
+/// A file in the file: `kind name size`, the end of a line, so many bytes, and the end of a line.
+export struct Record { kind: [u8] name: [u8] text: [u8] next: u64 = 0 }
+/// The record that begins at [at].
+export positional fn record_at(disc: [u8], at: u64) -> Record? {
+  let r = stack(Texts.Cursor(rest = disc[at..] else ""))
+  let before = length(r.rest)
+  let kind = r.read_until(' ') else { return none }
+  let name = r.read_until(' ') else { return none }
+  let digits = r.read_until('\n') else { return none }
+  let size = Texts.parse_u64(text = digits) else { return none }
+  let begin = at + before - length(r.rest) else { return none }
+  let text = disc[begin..][0..size] else { return none }
+  return Record(kind = kind, name = name, text = text, next = begin + size + 1 else 0)
+}
+/// The console's file system takes capitals and small letters for the same.
+export positional fn find(disc: [u8], kind: [u8], name: [u8]) -> [u8]? {
+  var at: u64 = 0
+  for _ in 0..4096 {
+    let r = record_at(disc, at) else { return none }
+    if r.kind == kind and Texts.is_same_word(a = r.name, b = name) { return r.text }
+    at = r.next
+  }
+  return none
+}
+
+// ---- Creatures by name
+
+// The number of a kind of creature by its name in any case, among those that a list may name.
+positional fn id_of(names: [u8], name: [u8]) -> u32 {
+  let r = stack(Texts.Cursor(rest = names))
+  while r.rest != "" bound 4096 {
+    let line = r.read_part('\n')
+    let id = Texts.parse_u64(text = Texts.nth_part(line, ' ', 0)) else { continue }
+    if Texts.is_same_word(a = Texts.nth_part(line, ' ', 1), b = name) { return u32(id) else 0xFFFF }
+  }
+  return 0xFFFF
+}
+positional fn is_name(names: [u8], name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = names))
+  while r.rest != "" bound 4096 { if Texts.nth_part(r.read_part('\n'), ' ', 1) == name { return true } }
+  return false
+}
+const uses: [Floorplans.Use; 9] = [.easy, .hard, .treasure, .unused, .exit, .seam, .plant, .start, .special]
+positional fn use_of(n: i32) -> Floorplans.Use { return uses[n] else .unused }
+
+positional fn add_gift(f: &Floorplans.Floor, name: [u8]) -> u32 {
+  let n = f.wishes.gift_count
+  if n >= Floorplans.gifts_most or name == "" { return 0 }
+  f.wishes.gift_count = n + 1
+  f.wishes.gifts[n] = Floorplans.Treasure(name_length = min(u32(length(name)) else 0, 32))
+  for k in 0..f.wishes.gifts[n].name_length { f.wishes.gifts[n].name[k] = name[k] else 0 }
+  return n + 1
+}
+// `TekiInfo::read`: such as `$2Kochappy_key 10 0`, a creature that falls and holds something.
+positional fn creature(f: &Floorplans.Floor, s: &Scripts.Script, names: [u8]) -> Floorplans.Creature {
+  var name = Scripts.word(&s)
+  var drop: u8 = 0
+  var item: u32 = 0
+  if (name[0] else 0) == '$' {
+    let how = name[1] else 0
+    let is_digit = how >= '1' and how <= '9'
+    drop = if is_digit then u8(how - '0') else 1
+    name = name[(if is_digit then 2 else 1)..] else ""
+  }
+  for i in 0..length(name) {
+    if name[i] == '_' and is_name(names, name[0..i]) {
+      item = add_gift(&f, name[i + 1..] else "")
+      name = name[0..i]
+      break
+    }
+  }
+  let id = id_of(names, name)
+  let weight = Scripts.whole(&s)
+  return Floorplans.Creature(id = id, weight = weight, use = use_of(Scripts.whole(&s)), drop = drop, item = item)
+}
+
+// ---- A floor
+
+export enum Answer: u8 { there = 0 behind_the_last = 1 no_parts = 2 too_large = 3 }
+
+/// `CaveInfo::read` as far as the floor [n], and the parts that it uses.
+export positional fn read_floor(f: &Floorplans.Floor, disc: [u8], cave: [u8], n: u32) -> Answer {
+  let names = find(disc, "names", "all") else ""
+  let s = stack(Scripts.Script(text = cave))
+  // How many floors there are, which the count behind it says again.
+  let _ = read_settings(&f, &s)
+  let count = Scripts.whole(&s)
+  if i64(n) >= count { return .behind_the_last }
+  var units: [u8] = ""
+  for _ in 0..=min(n, 1000) {
+    units = read_settings(&f, &s)
+    if not read_lists(&f, &s, names) { return .too_large }
+  }
+  f.wishes.is_last = i64(n) + 1 == count
+  let parts = find(disc, "units", units) else { return .no_parts }
+  return if read_parts(&f, disc, parts) then .there else .too_large
+}
+// `Parameters::read`: settings by their names up to `_eof`. What isn't among them stays as `FloorInfo` has it at first.
+// The answer is the name of the file of parts.
+positional fn read_settings(f: &Floorplans.Floor, s: &Scripts.Script) -> [u8] {
+  f.wishes.creatures_most = 0
+  f.wishes.treasures_most = 0
+  f.wishes.gates_most = 0
+  f.wishes.caps_in_100 = 0
+  f.wishes.rooms = 4
+  f.wishes.corridors = Gekkos.zero
+  f.wishes.has_fountain = false
+  f.wishes.has_low_floor = false
+  f.wishes.has_caps = false
+  var units: [u8] = "units.txt"
+  while not Scripts.is_over(&s) bound 1000 {
+    let name = Scripts.word(&s)
+    if name == "_eof" { break }
+    let _ = Scripts.whole(&s)
+    if name == "f002" {
+      f.wishes.creatures_most = Scripts.whole(&s)
+    } else if name == "f003" {
+      f.wishes.treasures_most = Scripts.whole(&s)
+    } else if name == "f004" {
+      f.wishes.gates_most = Scripts.whole(&s)
+    } else if name == "f005" {
+      f.wishes.rooms = Scripts.whole(&s)
+    } else if name == "f006" {
+      f.wishes.corridors = Scripts.single(&s)
+    } else if name == "f007" {
+      f.wishes.has_fountain = Scripts.whole(&s) == 1
+    } else if name == "f010" {
+      f.wishes.is_clogged = Scripts.whole(&s) == 1
+    } else if name == "f008" {
+      units = Scripts.word(&s)
+    } else if name == "f013" {
+      f.wishes.has_low_floor = Scripts.whole(&s) == 1
+    } else if name == "f014" {
+      f.wishes.caps_in_100 = Scripts.whole(&s)
+    } else if name == "f015" {
+      f.wishes.has_caps = Scripts.whole(&s) >= 1
+    } else if name == "f016" {
+      f.wishes.wraith_time = Scripts.single(&s)
+    } else if is_known(name) {
+      let _ = Scripts.word(&s)
+    } else {
+      Scripts.skip_line(&s)
+    }
+  }
+  return units
+}
+const known: [[u8]; 9] = ["c000", "f000", "f001", "f009", "f00A", "f010", "f011", "f012", "f017"]
+positional fn is_known(name: [u8]) -> bool { return any(for k in known { k == name }) }
+
+// `FloorInfo::read` behind its settings.
+positional fn read_lists(f: &Floorplans.Floor, s: &Scripts.Script, names: [u8]) -> bool {
+  f.wishes.gift_count = 0
+  f.wishes.creature_count = u32(Scripts.whole(&s)) else { return false }
+  for i in 0..f.wishes.creature_count { f.wishes.creatures[i] = creature(&f, &s, names) }
+  f.wishes.treasure_count = u32(Scripts.whole(&s)) else { return false }
+  for i in 0..f.wishes.treasure_count {
+    let name = Scripts.word(&s)
+    f.wishes.treasures[i] = Floorplans.Treasure(
+      weight = Scripts.whole(&s),
+      name_length = min(u32(length(name)) else 0, 32),
+    )
+    for k in 0..f.wishes.treasures[i].name_length { f.wishes.treasures[i].name[k] = name[k] else 0 }
+  }
+  f.wishes.gate_count = u32(Scripts.whole(&s)) else { return false }
+  for i in 0..f.wishes.gate_count {
+    let _ = Scripts.word(&s)
+    let life = Scripts.single(&s)
+    f.wishes.gates[i] = Floorplans.Gate(life = life, weight = Scripts.whole(&s))
+  }
+  f.wishes.cap_count = 0
+  if not f.wishes.has_caps { return true }
+  f.wishes.cap_count = u32(Scripts.whole(&s)) else { return false }
+  for i in 0..f.wishes.cap_count {
+    f.wishes.caps[i] = none
+    if Scripts.whole(&s) & 255 == 0 { f.wishes.caps[i] = creature(&f, &s, names) }
+  }
+  return true
+}
+
+const n10: Gekkos.Single = Gekkos.of("10")
+// `MapUnitInterface::read` for all parts of a file, each with the places that its own file has.
+positional fn read_parts(f: &Floorplans.Floor, disc: [u8], text: [u8]) -> bool {
+  let s = stack(Scripts.Script(text = text))
+  f.part_count = u32(Scripts.whole(&s)) else { return false }
+  for p in 0..f.part_count {
+    f.parts[p] = Floorplans.Part()
+    let has_flags = Scripts.whole(&s) >= 1
+    let name = Scripts.word(&s)
+    f.parts[p].name_length = length(name) else { return false }
+    for i in 0..f.parts[p].name_length { f.parts[p].name[i] = name[i] else 0 }
+    f.parts[p].wide = Scripts.whole(&s)
+    f.parts[p].deep = Scripts.whole(&s)
+    let kind = Scripts.whole(&s)
+    f.parts[p].kind = if kind == 0 then .cap else if kind == 1 then .room else .corridor
+    if has_flags { for _ in 0..2 { let _ = Scripts.word(&s) } }
+    f.parts[p].door_count = u32(Scripts.whole(&s)) else { return false }
+    for d in 0..f.parts[p].door_count {
+      let _ = Scripts.whole(&s)
+      let way: u32 in 0..4 = u32(Scripts.whole(&s)) else { return false }
+      let offset = Scripts.whole(&s)
+      f.parts[p].doors[d] = Floorplans.Door(way = way, offset = offset, stop = u32(Scripts.whole(&s)) else 0)
+      f.parts[p].link_counts[d] = u32(Scripts.whole(&s)) else { return false }
+      for l in 0..f.parts[p].link_counts[d] {
+        let far = Scripts.single(&s)
+        let door: u32 in 0..Floorplans.doors_most = u32(Scripts.whole(&s)) else { return false }
+        let meets: i32 = if Scripts.whole(&s) != 0 then 1 else 0
+        f.parts[p].links[d][l] = Floorplans.Link(door = door, distance = far.over(n10).cut(), meets = meets)
+      }
+    }
+    if let layout = find(disc, "layout", name) { if not read_spots(&f, p, layout) { return false } }
+  }
+  return true
+}
+// `BaseGen::read`.
+positional fn read_spots(f: &Floorplans.Floor, p: u32 in 0..Floorplans.parts_most, text: [u8]) -> bool {
+  let s = stack(Scripts.Script(text = text))
+  f.parts[p].spot_count = u32(Scripts.whole(&s)) else { return false }
+  for i in 0..f.parts[p].spot_count {
+    let use = use_of(Scripts.whole(&s))
+    let x = Scripts.single(&s)
+    let y = Scripts.single(&s)
+    let z = Scripts.single(&s)
+    let angle = Scripts.single(&s)
+    let radius = Scripts.single(&s)
+    let least = Scripts.whole(&s)
+    f.parts[p].spots[i] = Floorplans.Spot(
+      use = use,
+      at = Points.Point(x = x, y = y, z = z),
+      angle = angle,
+      radius = radius,
+      least = least,
+      most = Scripts.whole(&s),
+    )
+  }
+  return true
+}
+
+/// The name of the cave file [n], in the order of the copy.
+export positional fn cave_at(disc: [u8], n: u32) -> [u8]? {
+  var at: u64 = 0
+  var left = n
+  for _ in 0..100000u32 {
+    let r = record_at(disc, at) else { return none }
+    if r.kind == "cave" {
+      if left == 0 { return r.name }
+      left -= 1
+    }
+    at = r.next
+  }
+  return none
+}
+/// The word that the floor [n] has for a setting, such as `f009` for the file with its lights and `f00A` for what lies
+/// around it.
+export positional fn setting_of(disc: [u8], name: [u8], n: u32, setting: [u8]) -> [u8] {
+  let s = stack(Scripts.Script(text = find(disc, "cave", name) else ""))
+  var floors: u32 = 0
+  while not Scripts.is_over(&s) bound 1000000 {
+    let word = Scripts.word(&s)
+    // Each floor has its settings once, whichever it is.
+    if word == setting {
+      let _ = Scripts.word(&s)
+      let file = Scripts.word(&s)
+      if floors == n { return file }
+      wrap(floors += 1)
+    }
+  }
+  return ""
+}

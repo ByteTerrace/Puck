@@ -1,0 +1,396 @@
+/// The ship and the three Onyons of a ground level: where loads go, where Pikmin live, and who comes out of them. From
+/// `onyonMgr.cpp` of the original.
+module Homes
+import Bearings
+import Casts
+import Errands
+import Floorplans
+import Frames
+import Gekkos
+import Parts
+import Points
+import Poses
+import Sites
+import Stocks
+import Trails
+
+/// What a home is: the color of an Onyon, or this for the ship.
+export const ship: u32 = 4
+// The movements of an Onyon: it stands empty, throws sprouts, breathes, and takes something in.
+const empty: i32 = 0
+const throws: i32 = 1
+const breathes: i32 = 2
+const swallows: i32 = 3
+/// How its beam is: gone, on its way, going away or there.
+export const shut: u32 = 0
+export const comes: u32 = 1
+export const goes: u32 = 2
+export const open: u32 = 3
+/// The ship's hatch.
+export const opens: u32 = 0
+export const is_open: u32 = 1
+export const takes: u32 = 2
+export const waits: u32 = 3
+export const closes: u32 = 4
+export const is_shut: u32 = 5
+const n30: Gekkos.Single = Gekkos.of("30")
+
+positional fn arc_of(what: u32) -> [u8] {
+  return if what == ship then "user/Kando/ufo/arc.szs" else "user/Kando/onyon/arc.szs"
+}
+/// The file of its model.
+export positional fn model_of(files: Stocks.Stock, what: u32) -> [u8] {
+  return Stocks.member(files, arc_of(what), if what == ship then "ufo.bmd" else "goal.bmd")
+}
+/// Who of each color lives in it.
+export positional fn stored(c: Casts.Cast, color: u32) -> i32 {
+  var all: i32 = 0
+  if let k: u32 in 0..5 = color { for l in 0..3 { wrap(all += c.stored[k][l]) } }
+  return all
+}
+/// The one of a kind, if the level has it.
+export positional fn home_of(c: Casts.Cast, what: u32) -> u32 in 0..Casts.homes_most? {
+  return first(for h in 0..c.home_count where c.homes[h].what == what { h })
+}
+export positional fn body_of(h: u32 in 0..Casts.homes_most) -> u16 in 0..Casts.bodies_most {
+  return u16(Casts.first_thing + h)
+}
+
+/// `ItemOnyon::Mgr::generatorBirth`.
+export positional fn put(c: &Casts.Cast, files: Stocks.Stock, what: u32, place: Points.Point, facing: Gekkos.Single) {
+  let h = c.home_count
+  if h >= Casts.homes_most {
+    c.is_whole = false
+    return
+  }
+  c.home_count = h + 1
+  c.thing_count = max(c.thing_count, 0)
+  let n = body_of(h)
+  Casts.bring(&c, n, .thing)
+  let at = Points.Point(x = place.x, y = Sites.ground_at(c.site, place), z = place.z)
+  c.homes[h] = Casts.Home(what = what, at = at, hatch = is_shut)
+  c.bodies[n].w.at = at
+  c.bodies[n].w.facing = facing
+  c.bodies[n].w.is_still = true
+  c.bodies[n].w.mass = Gekkos.zero
+  Casts.stand(&c, n)
+  let texts = if what == ship then "user/Kando/ufo/texts.szs" else "user/Kando/onyon/texts.szs"
+  let like: u32 in 0..Casts.homes_most? = first(for i in 0..h where (c.homes[i].what == ship) == (what == ship) { i })
+  if let l = like {
+    c.bodies[n].rig = c.bodies[body_of(l)].rig
+    c.bodies[n].tree = c.bodies[body_of(l)].tree
+    c.bodies[n].own.first = c.bodies[body_of(l)].own.first
+  } else {
+    c.bodies[n].rig = Poses.take_rig(&c.poses, model_of(files, what))
+    c.leads[c.bodies[n].rig] = Poses.Leads()
+    let t = Casts.take_tree(&c, Stocks.member(files, texts, if what == ship then "coll.txt" else "onyonColl.txt"))
+    c.bodies[n].tree = t
+    // Each leg of an Onyon is a tube down to its foot.
+    if what != ship {
+      for i in 0..c.trees[t].count {
+        let id = c.trees[t].balls[i].id
+        if id == Parts.letters("leg1") or id == Parts.letters("leg2") or id == Parts.letters("leg3") {
+          c.trees[t].balls[i].kind = 1
+        }
+      }
+    }
+    c.bodies[n].own.first = Poses.take_moves(
+      &c.poses,
+      Stocks.member(files, texts, if what == ship then "animmgr.txt" else "onyonAnimMgr.txt"),
+      files,
+      arc_of(what),
+    )
+  }
+  Poses.start(&c.bodies[n].own, c.poses, 0, false)
+  c.bodies[n].speed = if what == ship then Gekkos.zero else n30
+  if what == ship {
+    for k in 0..3 {
+      c.homes[h].clocks[k].first = c.bodies[n].own.first
+      Poses.start(&c.homes[h].clocks[k], c.poses, i32(k) + 1, false)
+      c.homes[h].speeds[k] = if k == 1 then Gekkos.zero else n30
+    }
+  }
+  settle_down(&c, h)
+  let neck = stack(Poses.Neck)
+  // Before its model stands anywhere it is taken to be round the middle of the world.
+  let root = c.trees[c.bodies[n].tree].balls[0]
+  Casts.pose(&c, n, neck)
+  c.bodies[n].w.radius = root.radius
+  c.bodies[n].w.center = if what == ship then Points.Point(x = Gekkos.zero, y = root.offset.y, z = Gekkos.zero)
+      else Points.nowhere
+  let goal = goal_of(c, h)
+  let stop: u32 in 0..Trails.stops_most? = Trails.nearest(c.site.trail, at, false)
+  c.homes[h].stop = stop
+  if let s = stop {
+    let there = Errands.Goal(is_there = true, home = what, at = goal, stop = s)
+    if what == ship { c.goals.pod = there } else if let k: u32 in 0..3 = what { c.goals.onions[k] = there }
+  }
+}
+/// `getGoalPos`: to where loads are brought.
+export positional fn goal_of(c: Casts.Cast, h: u32 in 0..Casts.homes_most) -> Points.Point {
+  let at = c.homes[h].at
+  if c.homes[h].what != ship { return at }
+  let way = c.bodies[body_of(h)].w.facing
+  let far = Gekkos.of("135")
+  return Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), at.x),
+    y = at.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), at.z),
+  )
+}
+/// `getSuckPos`: where a load goes in.
+export positional fn mouth_of(c: Casts.Cast, h: u32 in 0..Casts.homes_most) -> Points.Point {
+  let n = body_of(h)
+  let at = c.homes[h].at
+  if c.homes[h].what != ship { return Points.Point(x = at.x, y = at.y.plus(Gekkos.of("95")), z = at.z) }
+  let joint = Poses.joint_of(c.poses.rigs[c.bodies[n].rig], "goal")
+  return Frames.place_in(c.stances[n].frames[joint])
+}
+// `mSuckState`: the hatch goes up.
+positional fn open_up(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  let n = body_of(h)
+  Poses.start(&c.bodies[n].own, c.poses, 0, true)
+  c.bodies[n].speed = n30
+  c.homes[h].hatch = opens
+}
+/// `isSuckReady`.
+export positional fn is_ready(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) -> bool {
+  if c.homes[h].what != ship { return true }
+  let hatch = c.homes[h].hatch
+  if hatch == is_open or hatch == takes or hatch == waits { return true }
+  if hatch == is_shut {
+    open_up(&c, h)
+    c.homes[h].hatch_time = Gekkos.zero
+  }
+  return false
+}
+/// `isSuckArriveWait`.
+export positional fn has_to_wait(c: Casts.Cast, h: u32 in 0..Casts.homes_most) -> bool {
+  return c.homes[h].what == ship and c.homes[h].hatch == closes
+}
+/// `InteractSuckArrive`.
+export positional fn expect(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  if c.homes[h].what != ship { return }
+  c.homes[h].hatch_time = Gekkos.zero
+  if c.homes[h].hatch == is_shut { open_up(&c, h) }
+}
+/// `InteractSuckDone`: one of the loads is inside.
+export positional fn take_in(c: &Casts.Cast, h: u32 in 0..Casts.homes_most, k: u32 in 0..Casts.loads_most) {
+  let n = body_of(h)
+  let what = c.homes[h].what
+  if what == ship {
+    Poses.start(&c.bodies[n].own, c.poses, 0, true)
+    Poses.go_to(&c.bodies[n].own, c.poses, Poses.begins_again)
+    c.homes[h].hatch = takes
+    c.bodies[n].speed = n30
+    c.homes[h].hatch_time = Gekkos.zero
+  } else {
+    Poses.start(&c.bodies[n].own, c.poses, swallows, true)
+  }
+  wrap(c.coins += c.hauls[k].make.money)
+  if k < Casts.first_remains {
+    wrap(c.homes[h].births += if c.hauls[k].color == what then c.hauls[k].make.own_births else c.hauls[k].make.births)
+  } else if k < Casts.first_fruit and what != ship {
+    wrap(c.homes[h].births += c.hauls[k].make.own_births)
+  }
+}
+// `getJointPosition`.
+positional fn at_joint(c: Casts.Cast, h: u32 in 0..Casts.homes_most, name: [u8]) -> Points.Point {
+  let n = body_of(h)
+  let joint = Poses.joint_of(c.poses.rigs[c.bodies[n].rig], name)
+  return Frames.placed(c.stances[n].frames[joint], Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Gekkos.of("7")))
+}
+/// Where Pikmin go into the ship, where they gather for it, and where they come out: `getInEnd_UFO`, `getInStart_UFO`
+/// and `getOutStart_UFO`.
+export positional fn hatch_in(c: Casts.Cast, h: u32 in 0..Casts.homes_most) -> Points.Point {
+  return at_joint(c, h, "in1")
+}
+export positional fn before_hatch(c: Casts.Cast, h: u32 in 0..Casts.homes_most) -> Points.Point {
+  let to = hatch_in(c, h)
+  let at = c.homes[h].at
+  let way = Points.way_of(Points.Point(x = to.x.minus(at.x), y = Gekkos.zero, z = to.z.minus(at.z)))
+  return Points.plus(at, Points.times(way, Gekkos.of("90")))
+}
+export positional fn hatch_out(c: Casts.Cast, h: u32 in 0..Casts.homes_most) -> Points.Point {
+  return at_joint(c, h, "out")
+}
+/// `getLegPart` and `getFootPart`: which ball of an Onyon is the top of a leg, and which its foot.
+export positional fn leg_of(
+  c: Casts.Cast,
+  h: u32 in 0..Casts.homes_most,
+  leg: u32 in 0..3,
+  is_foot: bool,
+) -> u32 in 0..Parts.balls_most {
+  let name = Parts.letters(if is_foot then (if leg == 0 then "fot1" else if leg == 1 then "fot2" else "fot3")
+      else if leg == 0 then "leg1"
+      else if leg == 1 then "leg2"
+      else "leg3")
+  let t = c.bodies[body_of(h)].tree
+  for i in 0..c.trees[t].count { if c.trees[t].balls[i].id == name { return i } }
+  return 0
+}
+/// `insideAccessArea` in `Navi::checkOnyon`: whose page a captain can open there, if there is one. The last one counts.
+export positional fn page_at(c: Casts.Cast, at: Points.Point) -> u32 in 0..Casts.homes_most? {
+  var found: u32 in 0..Casts.homes_most? = none
+  for h in 0..c.home_count {
+    let off = Points.minus(at, goal_of(c, h))
+    if Gekkos.fused(off.x, off.x, off.z.times(off.z)).less(Gekkos.of("900")) { found = h }
+  }
+  return found
+}
+/// `exitPikis`.
+export positional fn send_out(c: &Casts.Cast, h: u32 in 0..Casts.homes_most, many: i32, color: u32) {
+  c.homes[h].leaves = true
+  wrap(c.homes[h].leaving += many)
+  c.homes[h].leave_time = Gekkos.zero
+  if color == 3 { wrap(c.homes[h].purple += many) }
+  if color == 4 { wrap(c.homes[h].white += many) }
+}
+/// `enterPiki`, for the home: one more lives there.
+export positional fn house(c: &Casts.Cast, h: u32 in 0..Casts.homes_most, color: u32, leaf: u32) {
+  if let k: u32 in 0..5 = color { if let l: u32 in 0..3 = leaf { wrap(c.stored[k][l] += 1) } }
+  let n = body_of(h)
+  if c.homes[h].what != ship and c.homes[h].births != 0 {
+    if c.bodies[n].own.move != throws { Poses.start(&c.bodies[n].own, c.poses, throws, true) }
+  } else {
+    settle_down(&c, h)
+  }
+}
+/// `startWaitMotion`.
+export positional fn settle_down(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  let n = body_of(h)
+  let what = c.homes[h].what
+  if what == ship {
+    c.homes[h].speeds[1] = if stored(c, 3) + stored(c, 4) > 0 then n30 else Gekkos.zero
+    return
+  }
+  c.bodies[n].speed = n30
+  let move = c.bodies[n].own.move
+  if stored(c, what) > 0 {
+    if move <= throws or move == swallows { Poses.start(&c.bodies[n].own, c.poses, breathes, true) }
+  } else {
+    Poses.start(&c.bodies[n].own, c.poses, empty, true)
+  }
+}
+/// `setSpotState`.
+export positional fn shine(c: &Casts.Cast, h: u32 in 0..Casts.homes_most, beam: u32) {
+  if c.homes[h].what == ship { return }
+  c.homes[h].beam = beam
+  c.homes[h].beam_wide = if beam == open or beam == goes then Gekkos.one else Gekkos.zero
+}
+/// A sprout that an Onyon has thrown out flies off and grows in the ground where it comes down: `ItemPikihead` is made
+/// in another place, so nothing comes of it here. False where there is no room for one more.
+export positional fn plant_sprout(c: &Casts.Cast, color: u32, at: Points.Point, velocity: Points.Point) -> bool {
+  return true
+}
+// Half of those that still have to come out come out now.
+positional fn throw(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  let what = c.homes[h].what
+  let many = max(c.homes[h].births / 2, 1)
+  for _ in 0..many {
+    let at = Points.plus(c.homes[h].at, Points.Point(x = Gekkos.zero, y = Gekkos.of("110"), z = Gekkos.zero))
+    let way = Casts.chance(&c).times(Bearings.turn)
+    let n130 = Gekkos.of("130")
+    let speed = Points.Point(
+      x = Bearings.sine(way).times(n130),
+      y = Gekkos.of("700"),
+      z = Bearings.cosine(way).times(n130),
+    )
+    if not plant_sprout(&c, what, at, speed) { if let k: u32 in 0..5 = what { wrap(c.stored[k][0] += 1) } }
+    wrap(c.homes[h].births -= 1)
+  }
+}
+positional fn hear(c: &Casts.Cast, h: u32 in 0..Casts.homes_most, kind: u32) {
+  let n = body_of(h)
+  if c.homes[h].what == ship {
+    if kind == Poses.begins_again {
+      if c.homes[h].hatch != opens { return }
+      c.bodies[n].speed = Gekkos.zero
+      c.homes[h].hatch = is_open
+    } else if kind == Poses.goes_back {
+      if c.homes[h].hatch != takes { return }
+      c.homes[h].hatch = waits
+      c.homes[h].hatch_time = Gekkos.zero
+      c.bodies[n].speed = Gekkos.zero
+    } else if kind == Poses.ended {
+      c.homes[h].hatch = is_shut
+    }
+    return
+  }
+  let move = c.bodies[n].own.move
+  if kind == Poses.ended {
+    if c.homes[h].births != 0 { Poses.start(&c.bodies[n].own, c.poses, throws, true) } else { settle_down(&c, h) }
+  } else if kind == Poses.goes_back {
+    if move == throws {
+      if c.homes[h].births != 0 { throw(&c, h) } else { c.bodies[n].own.finishes = true }
+    } else if move == breathes {
+      settle_down(&c, h)
+    }
+  }
+}
+/// `BaseItem::doAnimation` as far as its balls. Whoever comes out comes out then, and [go_on] does the rest.
+export positional fn act(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  let n = body_of(h)
+  let time = c.world.time
+  Poses.run(&c.bodies[n].own, c.bodies[n].speed.times(time))
+  for _ in 0..16 {
+    let e = Poses.next_event(&c.bodies[n].own, &c.poses) else { break }
+    hear(&c, h, e.kind)
+  }
+  c.leads[c.bodies[n].rig] = Poses.Leads(
+    first = Poses.lead_of(c.bodies[n].own),
+    second = Poses.lead_of(c.bodies[n].own),
+  )
+  if c.homes[h].what == ship {
+    for k in 0..3 {
+      Poses.run(&c.homes[h].clocks[k], time.times(c.homes[h].speeds[k]))
+      for _ in 0..16 { let _ = Poses.next_event(&c.homes[h].clocks[k], &c.poses) else { break } }
+    }
+  }
+  // Its balls go where its joints were a tick ago.
+  let t = c.bodies[n].tree
+  Parts.update(c.trees[t], c.stances[n], &c.bodies[n].balls)
+  c.bodies[n].w.center = c.bodies[n].balls.at[0]
+}
+export positional fn go_on(c: &Casts.Cast, h: u32 in 0..Casts.homes_most) {
+  let n = body_of(h)
+  let time = c.world.time
+  let here = stack(Parts.Places)
+  here.at = c.bodies[n].balls.at
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+  c.bodies[n].balls.at = here.at
+  // `doAI`.
+  if c.homes[h].what != ship and c.bodies[n].own.move == breathes {
+    // It puffs now and then.
+    if not Casts.chance(&c).above(Gekkos.of("0.05")) { let _ = Floorplans.pick(&c.dice, 3) }
+  }
+  let step = Gekkos.of("0.7")
+  if c.homes[h].beam == comes {
+    c.homes[h].beam_wide = Gekkos.fused(time, step, c.homes[h].beam_wide)
+    if c.homes[h].beam_wide.at_least(Gekkos.one) {
+      c.homes[h].beam_wide = Gekkos.one
+      c.homes[h].beam = open
+    }
+  } else if c.homes[h].beam == goes {
+    c.homes[h].beam_wide = Gekkos.fused_less(time, step, c.homes[h].beam_wide).negated()
+    if c.homes[h].beam_wide.at_most(Gekkos.zero) {
+      c.homes[h].beam_wide = Gekkos.zero
+      c.homes[h].beam = shut
+    }
+  }
+  if c.homes[h].what == ship {
+    if c.homes[h].hatch == closes and c.bodies[n].speed.less(Gekkos.one) { c.bodies[n].speed = n30 }
+    if c.homes[h].hatch == waits {
+      c.homes[h].hatch_time = c.homes[h].hatch_time.plus(time)
+      if c.homes[h].hatch_time.above(Gekkos.of("3")) {
+        Poses.go_to(&c.bodies[n].own, c.poses, Poses.goes_back)
+        c.bodies[n].own.finishes = true
+        c.bodies[n].speed = n30
+        c.homes[h].hatch = closes
+      }
+    }
+  }
+  Casts.enter(&c, n, c.homes[h].at, c.bodies[n].w.radius)
+  Casts.look_at(&c, n, c.bodies[n].w.center, c.bodies[n].w.radius, Gekkos.of("0.07"), Gekkos.of("0.02"))
+}

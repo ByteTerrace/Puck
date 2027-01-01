@@ -1,0 +1,231 @@
+/// The questions of `reference/reference.cpp`, asked of the port. Both write a digest of the answers to each block of
+/// questions, so the first line that differs names a block, and [show] writes each word of one question.
+module Probes
+import Bearings
+import Cavefiles
+import Cartings
+import Caverns
+import Draws
+import Floorplans
+import Footings
+import Gekkos
+import Marches
+import Mockups
+import Parades
+import Ramblings
+import Stalkings
+import Texts
+import Throngs
+
+export enum Group: u8 {
+  numbers = 0 waves = 1 tables = 2 floors = 3 ways = 4 squads = 5 throngs = 6 grounds = 7 marches = 8 cartings = 9
+  stalkings = 10
+}
+/// All of them, in the order of the lines.
+export const all: [Group; 11] = [
+  .numbers, .waves, .tables, .floors, .ways, .squads, .throngs, .grounds, .marches, .cartings, .stalkings
+]
+const names: [[u8]; Group] = [
+  numbers = "numbers",
+  waves = "waves",
+  tables = "tables",
+  floors = "floors",
+  ways = "ways",
+  squads = "squads",
+  throngs = "throngs",
+  grounds = "grounds",
+  marches = "marches",
+  cartings = "cartings",
+  stalkings = "stalkings",
+]
+// The questions of a block.
+const counts: [u32; Group] = [
+  numbers = 4096,
+  waves = 1024,
+  tables = 256,
+  floors = 4,
+  ways = 32,
+  squads = 32,
+  throngs = 8,
+  grounds = 8,
+  marches = 8,
+  cartings = 4,
+  stalkings = 4
+]
+
+/// What the questions need room for.
+export struct Things without == {
+  floor: Floorplans.Floor maker: Caverns.Maker journey: Journey ramble: Ramblings.Ramble parade: Parades.Parade
+  throng: Throngs.Throng footing: Footings.Footing march: Marches.March carting: Cartings.Carting
+  stalking: Stalkings.Stalking
+}
+
+positional fn mark(is: bool, bit: u32 in 0..8) -> u32 { return if is then 1u32 << bit else 0 }
+
+const sixteenth: Gekkos.Single = Gekkos.of("0.0625")
+const part128: Gekkos.Single = Gekkos.of("0.0078125")
+
+positional fn numbers(d: &Draws.Draw, to: &Texts.Writer) {
+  let a = Gekkos.Single(bits = Draws.any_single(&d, 0x3F800000))
+  let b = Gekkos.Single(bits = Draws.any_single(&d, a.bits))
+  // Near the opposite of their product, where little is left.
+  let product = a.times(b)
+  let c = Gekkos.Single(bits = Draws.any_single(&d, product.bits ^ 0x80000000))
+  Draws.fold_single(&d, &to, a.plus(b))
+  Draws.fold_single(&d, &to, a.minus(b))
+  Draws.fold_single(&d, &to, product)
+  Draws.fold_single(&d, &to, a.over(b))
+  Draws.fold_single(&d, &to, Gekkos.fused(a, b, c))
+  Draws.fold_single(&d, &to, Gekkos.fused_less(a, b, c))
+  Draws.fold_single(&d, &to, Gekkos.less_fused(c, a, b))
+  Draws.fold_single(&d, &to, a.root())
+  Draws.fold_single(&d, &to, a.one_over_root())
+  Draws.fold_whole(&d, &to, a.cut())
+  Draws.fold_single(&d, &to, Gekkos.whole(wrap(Draws.next(&d))))
+  Draws.fold(
+    &d,
+    &to,
+    mark(a.less(b), 0)
+        | mark(a.at_most(b), 1)
+        | mark(a.same(b), 2)
+        | mark(a.above(b), 3)
+        | mark(a.at_least(b), 4)
+        | mark(a.is_none(), 5),
+  )
+}
+
+positional fn waves(d: &Draws.Draw, to: &Texts.Writer) {
+  var x = Draws.within(&d, 4)
+  let y = Draws.within(&d, 10)
+  let z = if Draws.next(&d) & 7 == 0 then Gekkos.zero else Draws.within(&d, 10)
+  if Draws.next(&d) & 15 == 0 {
+    x = Gekkos.Single(bits = Draws.any_single(&d, 0x40C90FDB) & 0xBFFFFFFF)
+    if x.is_none() { x = Gekkos.zero }
+  }
+  Draws.fold_single(&d, &to, Bearings.sine(x))
+  Draws.fold_single(&d, &to, Bearings.cosine(x))
+  Draws.fold_single(&d, &to, Bearings.angle(y, z))
+  Draws.fold_single(&d, &to, Bearings.angle(z, y))
+  Draws.fold_single(&d, &to, Bearings.arccosine(x.times(sixteenth)))
+  Draws.fold_single(&d, &to, Bearings.rounded(x))
+  Draws.fold_single(&d, &to, Bearings.between(x, y.times(part128)))
+}
+
+positional fn tables(d: &Draws.Draw, to: &Texts.Writer) {
+  for i in 0..8 {
+    let row = stack([Gekkos.Single; 4])
+    Bearings.table_places(Draws.next(&d) & 2047, &row)
+    for x in row { Draws.fold_single(&d, &to, x) }
+  }
+}
+
+positional fn ask(which: Group, d: &Draws.Draw, to: &Texts.Writer, things: &Things) {
+  match which {
+    numbers { numbers(&d, &to) }
+    waves { waves(&d, &to) }
+    tables { tables(&d, &to) }
+    ways { Ramblings.ask(&things.ramble, &d, &to) }
+    squads { Parades.ask(&things.parade, &d, &to) }
+    throngs { Throngs.ask(&things.throng, &d, &to) }
+    cartings { Cartings.ask(&things.carting, &d, &to) }
+    stalkings { Stalkings.ask(&things.stalking, &d, &to) }
+    marches { Marches.ask(&things.march, &d, &to) }
+    grounds { Footings.ask(&things.footing, &d, &to) }
+    floors { Mockups.ask(&things.floor, &things.maker, &d, &to) }
+  }
+}
+
+/// Answers the block [block] of a group, and writes its line.
+export positional fn run(which: Group, block: u32, to: &Texts.Writer, things: &Things) {
+  let d = stack(Draws.Draw)
+  Draws.begin(&d)
+  for n in 0..counts[which] {
+    Draws.begin_case(&d, u8(which), wrap(block * counts[which] + n))
+    ask(which, &d, &to, &things)
+  }
+  let digits = stack([u8; Texts.longest_number])
+  to.write(names[which])
+  to.write(" ")
+  to.write(Texts.decimal(block, &digits))
+  to.write(" ")
+  to.write(Texts.hexadecimal(value = d.digest, least = 8, capitals = false, to = &digits))
+  to.write("\n")
+}
+/// Writes each word of one question.
+export positional fn show(which: Group, n: u32, to: &Texts.Writer, things: &Things) {
+  let d = stack(Draws.Draw)
+  d.shows = true
+  Draws.begin_case(&d, u8(which), n)
+  ask(which, &d, &to, &things)
+}
+/// Writes a digest of each of [count] questions from [n] on.
+export positional fn list(which: Group, n: u32, count: u32, to: &Texts.Writer, things: &Things) {
+  let d = stack(Draws.Draw)
+  let digits = stack([u8; Texts.longest_number])
+  for i in 0..min(count, 10000) {
+    Draws.begin(&d)
+    Draws.begin_case(&d, u8(which), wrap(n + i))
+    ask(which, &d, &to, &things)
+    to.write(Texts.decimal(wrap(n + i), &digits))
+    to.write(" ")
+    to.write(Texts.hexadecimal(value = d.digest, least = 8, capitals = false, to = &digits))
+    to.write("\n")
+  }
+}
+
+// ---- The game's own floors
+
+/// Where the questions about the game's own floors have come to.
+export struct Journey { at: u64 = 0 floor: u32 = 0 mode: u32 in 0..3 = 0 is_done: bool = false }
+const modes: [Floorplans.Mode; 3] = [.story, .versus, .challenge]
+/// Makes [count] floors for the next floor of the next cave in the next mode, and writes what they come to after each
+/// stage, behind how many of them came as far as the furthest, as `reference real` does.
+export positional fn travel(things: &Things, disc: [u8], count: u32, to: &Texts.Writer) {
+  let j = &things.journey
+  let r = Cavefiles.record_at(disc, j.at) else {
+    j.is_done = true
+    return
+  }
+  let answer = if r.kind == "cave" then Cavefiles.read_floor(&things.floor, disc, r.text, j.floor) else .behind_the_last
+  if answer == .behind_the_last {
+    j.at = r.next
+    j.floor = 0
+    return
+  }
+  let digits = stack([u8; Texts.longest_number])
+  to.write(r.name)
+  to.write(" ")
+  to.write(Texts.decimal(j.floor, &digits))
+  to.write(" ")
+  to.write(Texts.decimal(j.mode, &digits))
+  if answer == .no_parts { to.write(" no parts") }
+  if answer == .too_large { to.write(" too large") }
+  if answer == .there {
+    things.floor.mode = modes[j.mode]
+    let d = stack(Draws.Draw)
+    var most: u32 in 0..=24 = 0
+    var whole: u32 = 0
+    for k in 0..count {
+      Draws.begin_case(&d, 101 + j.mode, k)
+      Draws.begin(&d)
+      d.stage_count = 0
+      Mockups.fold_floor(&things.floor, &things.maker, j.mode == 1 and k & 1 != 0, &d, &to)
+      if d.stage_count > most { whole = 0 }
+      most = max(most, d.stage_count)
+      if d.stage_count == most { wrap(whole += 1) }
+    }
+    to.write(" ")
+    to.write(Texts.decimal(whole, &digits))
+    for i in 0..most {
+      to.write(" ")
+      to.write(Texts.hexadecimal(value = d.stages[i], least = 8, capitals = false, to = &digits))
+    }
+  }
+  to.write("\n")
+  if j.mode < 2 {
+    j.mode += 1
+  } else {
+    j.mode = 0
+    wrap(j.floor += 1)
+  }
+}

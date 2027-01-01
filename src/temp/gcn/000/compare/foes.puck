@@ -1,0 +1,246 @@
+/// What holds for all enemies, whatever their kind: their movements, what hurts them, and how they fall. From
+/// `enemyBase.cpp` of the original. What others do to them is asked of Tempers, and what they do by themselves of
+/// Hunts.
+module Foes
+import Casts
+import Frames
+import Gekkos
+import Hauls
+import Mounds
+import Points
+import Poses
+import Settings
+
+export const n30: Gekkos.Single = Gekkos.of("30")
+
+/// A setting that all kinds have, as its file has it for this one.
+export positional fn set(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  n: u32 in 0..Settings.enemy_count,
+) -> Gekkos.Single {
+  return c.breeds[c.foes[f].breed].set[n]
+}
+/// One of its kind alone.
+export positional fn rest(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Casts.rest_most) -> Gekkos.Single {
+  return c.breeds[c.foes[f].breed].rest[n]
+}
+/// One of the joints that its kind asks for.
+export positional fn joint(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  n: u32 in 0..24,
+) -> u32 in 0..Poses.joints_most {
+  return c.breeds[c.foes[f].breed].joints[n]
+}
+/// `isEvent`, and `enableEvent` and `disableEvent`, by the numbers in Casts.
+export positional fn has(c: Casts.Cast, f: u32 in 0..Casts.foes_most, sign: u32) -> bool {
+  return c.foes[f].signs & sign != 0
+}
+export positional fn mark(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, sign: u32) {
+  c.foes[f].signs = c.foes[f].signs | sign
+}
+export positional fn clear(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, sign: u32) {
+  c.foes[f].signs = c.foes[f].signs & ~sign
+}
+export positional fn is_dead(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.foes[f].health.at_most(Gekkos.zero)
+}
+/// Whether the others take it to be alive.
+export positional fn lives(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.bodies[Casts.foe_body(f)].is_alive
+}
+
+/// `startMotion`.
+export positional fn start_motion(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, move: i32) {
+  c.foes[f].is_halted = false
+  Poses.start(&c.bodies[Casts.foe_body(f)].own, c.poses, move, true)
+}
+/// `startBlend`: it goes over to another movement, in half a second. Its own one runs on beside it and tells nobody of
+/// its keys.
+export positional fn blend(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, move: i32) {
+  let b = Casts.foe_body(f)
+  let time = c.bodies[b].own.time
+  let now = c.bodies[b].own.move
+  Poses.start(&c.bodies[b].own, c.poses, now, false)
+  Poses.set_time(&c.bodies[b].own, c.poses, time)
+  c.bodies[b].legs.first = c.bodies[b].own.first
+  Poses.start(&c.bodies[b].legs, c.poses, move, false)
+  c.foes[f].is_blending = true
+  c.foes[f].has_blended = false
+  c.foes[f].blend_time = Gekkos.zero
+}
+/// What its clock tells when it is there: `KEYEVENT_END_BLEND`.
+export const has_come: u32 = 2000
+/// `endBlend`, and the new movement goes on alone.
+export positional fn end_blend(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let time = c.bodies[b].legs.time
+  c.foes[f].is_blending = false
+  c.foes[f].has_blended = false
+  c.foes[f].blend_time = Gekkos.zero
+  start_motion(&c, f, c.bodies[b].legs.move)
+  Poses.set_time(&c.bodies[b].own, c.poses, time)
+}
+/// `BlendAnimator::animate`.
+export positional fn run_blend(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let by = if c.foes[f].is_halted then Gekkos.zero else n30.times(c.world.time)
+  c.foes[f].cue = none
+  Poses.run(&c.bodies[b].own, by)
+  for _ in 0..64 {
+    let e = Poses.next_event(&c.bodies[b].own, &c.poses) else { break }
+    c.foes[f].cue = e.kind
+  }
+  Poses.run(&c.bodies[b].legs, by)
+  let _ = Poses.next_event(&c.bodies[b].legs, &c.poses)
+  c.foes[f].blend_time = c.foes[f].blend_time.plus(if c.foes[f].is_halted then Gekkos.zero
+      else Gekkos.of("60").times(c.world.time))
+  if c.foes[f].blend_time.at_least(n30) {
+    c.foes[f].blend_time = n30
+    if not c.foes[f].has_blended {
+      c.foes[f].has_blended = true
+      c.foes[f].cue = has_come
+    }
+  }
+  let lead = Poses.lead_of(c.bodies[b].own)
+  c.leads[c.bodies[b].rig] = Poses.Leads(
+    first = lead,
+    second = lead,
+    other = Poses.lead_of(c.bodies[b].legs),
+    part = c.foes[f].blend_time.over(n30),
+  )
+}
+/// `stopMotion`, and `startMotion` without a number.
+export positional fn halt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { c.foes[f].is_halted = true }
+export positional fn move_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { c.foes[f].is_halted = false }
+/// `finishMotion`, and `isFinishMotion`.
+export positional fn let_end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.bodies[Casts.foe_body(f)].own.finishes = true
+}
+export positional fn ends(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.bodies[Casts.foe_body(f)].own.finishes
+}
+/// `getCurrAnimIndex`, and how far it is in that movement.
+export positional fn move_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  return c.bodies[Casts.foe_body(f)].own.move
+}
+export positional fn frame_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return c.bodies[Casts.foe_body(f)].own.time
+}
+export positional fn stand_still(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.bodies[Casts.foe_body(f)].w.target = Points.nowhere
+}
+/// `setMotionFrame`.
+export positional fn set_frame(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, time: Gekkos.Single) {
+  Poses.set_time(&c.bodies[Casts.foe_body(f)].own, c.poses, time)
+}
+/// `setAnimSpeed`, in frames a second.
+export positional fn set_pace(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, speed: Gekkos.Single) {
+  c.bodies[Casts.foe_body(f)].speed = speed
+}
+
+/// `throwupItemInDeathProcedure` does nothing for these: they let go of what they hold when they are gone.
+positional fn throws_late(id: u32) -> bool {
+  return match id { 29, 34, 55, 56, 66, 69, 70, 73 { true } else { false } }
+}
+/// `deathProcedure`. What it lets fall then is what Hunts has it throw.
+export positional fn die(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  clear(&c, f, Casts.shows_hurt)
+  c.bodies[Casts.foe_body(f)].is_alive = false
+  // `throwupItemInDeathProcedure`: some wait with it, but not as stone.
+  if c.foes[f].id != 99 and (has(c, f, Casts.is_stone) or not throws_late(c.foes[f].id)) {
+    if is_snake(c.foes[f].id) {
+      throw_up_at(&c, f, Frames.place_in(c.stances[Casts.foe_body(f)].frames[joint(c, f, 0)]))
+    } else {
+      throw_up(&c, f)
+    }
+  }
+  c.foes[f].is_halted = false
+}
+// `IS_ENEMY_BOSS`.
+positional fn is_boss(id: u32) -> bool {
+  return match id { 30, 34, 40, 53, 56, 66, 69, 70, 71, 73, 94, 99, 101 { true } else { false } }
+}
+/// `throwupItem`. In caves nobody has pellets with numbers to throw beside, and the die for them falls all the same.
+export positional fn throw_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let id = c.foes[f].id
+  let is_still = throws_late(id) and not is_snake(id)        // `getThrowupItemVelocity` of those is none at all, also when they are stone.
+  var from = c.bodies[Casts.foe_body(f)].w.center
+  if is_still and not has(c, f, Casts.is_stone) {
+    if id == 29 or id == 55 {
+      from = c.bodies[Casts.foe_body(f)].w.at
+      from.y = from.y.plus(Gekkos.of("500"))
+    } else {
+      from = Frames.place_in(c.stances[Casts.foe_body(f)].frames[joint(c, f, 0)])
+      if id != 66 and id != 73 { from.y = from.y.minus(Gekkos.of(if id == 56 then "30" else "100")) }
+    }
+  }
+  throw_from(
+    &c,
+    f,
+    from,
+    if is_still then Points.nowhere else Points.Point(x = Gekkos.zero, y = Gekkos.of("200"), z = Gekkos.zero),
+  )
+}
+/// The same from another place of it.
+export positional fn throw_up_at(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, at: Points.Point) {
+  throw_from(&c, f, at, Points.Point(x = Gekkos.zero, y = Gekkos.of("200"), z = Gekkos.zero))
+}
+positional fn is_snake(id: u32) -> bool { return id == 34 or id == 70 }
+positional fn throw_from(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, at: Points.Point, up: Points.Point) {
+  if let k: u32 in 0..Casts.loads_most = Hauls.throw_out(&c, f, at, up) {
+    c.foes[f].treasure = none
+    // `mAdjustWeightForSquad`: what a boss of the last floor had can be carried by as many as are left.
+    if not c.sends_off and is_boss(c.foes[f].id) {
+      let many = wrap(i32(count(for i in 0..Casts.pikis_most where c.pikis[i].is_there)) + c.sprout_count)
+      if many > 0 and many < c.hauls[k].load.least { c.hauls[k].load.least = many }
+    }
+    // One that lies in the ground anywhere else does so here too.
+    if c.hauls[k].is_held { Mounds.cover(&c, k, c.hauls[k].load.body.at) }
+  }
+  let _ = Casts.chance(&c)
+}
+/// `addDamage`: it counts when its next tick comes.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single, itches: Gekkos.Single) {
+  if has(c, f, Casts.is_proof) { return }
+  c.foes[f].harm = c.foes[f].harm.plus(by)
+  if has(c, f, Casts.itches) { c.foes[f].itch = c.foes[f].itch.plus(itches) }
+  mark(&c, f, Casts.was_hurt)
+}
+/// `EnemyBase::hipdropCallBack`: a purple one falls on it.
+export positional fn pound(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  hurt(&c, f, set(c, f, Settings.enemy_purple_piki_stun_damage), Gekkos.one)
+  mark(&c, f, Casts.is_flat)
+}
+/// `eatWhitePikminCallBack`.
+export positional fn take_poison(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single) {
+  hurt(&c, f, by, Gekkos.zero)
+  if has(c, f, Casts.has_poison) { return }
+  mark(&c, f, Casts.has_poison)
+  c.foes[f].hurt_time = c.world.time
+}
+/// `isLivingThing`: what is no creature, though the original takes it for an enemy, isn't.
+export positional fn is_living(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  match c.foes[f].id {
+    19, 74, 82, 3, 4, 5, 6, 7, 8 { return false }
+    else { return c.foes[f].is_living }
+  }
+}
+/// `hardConstraintOff`.
+export positional fn set_free(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  clear(&c, f, Casts.is_fixed)
+  c.bodies[Casts.foe_body(f)].w.mass = c.foes[f].mass
+  c.bodies[Casts.foe_body(f)].w.push = Points.nowhere
+}
+/// `hardConstraintOn`: nothing moves it, and it weighs nothing.
+export positional fn fix(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  mark(&c, f, Casts.is_fixed)
+  c.bodies[Casts.foe_body(f)].w.mass = Gekkos.zero
+}
+/// `hardConstraintOff`.
+export positional fn unfix(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  clear(&c, f, Casts.is_fixed)
+  c.bodies[Casts.foe_body(f)].w.mass = c.foes[f].mass
+  c.bodies[Casts.foe_body(f)].w.push = Points.nowhere
+}

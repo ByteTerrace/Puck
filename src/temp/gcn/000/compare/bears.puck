@@ -1,0 +1,101 @@
+/// The large Bulborbs that walk from stop to stop over the map, the one with its small ones and the one with a leaf:
+/// how each goes from one thing that it does to the next. From `KumaChappy.cpp` and its states of the original.
+module Bears
+import Casts
+import Foes
+import Gekkos
+import Poses
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const gets_up: u32 = 1
+export const looks: u32 = 2
+export const attacks: u32 = 3
+export const shakes: u32 = 4
+export const turns: u32 = 5
+export const turns_on: u32 = 6
+export const walks: u32 = 7
+export const walks_on: u32 = 8
+/// How it moves then.
+export const bite: i32 = 0
+export const fall: i32 = 1
+export const shake: i32 = 2
+export const walk: i32 = 3
+export const look: i32 = 5
+export const turn: i32 = 6
+export const miss: i32 = 7
+export const rise: i32 = 8
+
+/// What its file has besides.
+export const poison_damage: u32 = 0
+export const lies_for: u32 = 1
+export const recovers_for: u32 = 2
+/// What it notes: how long it has seen nobody, how long it has walked to the same stop, that stop, the one before, and
+/// where it is.
+export const unseen: u32 = 0
+export const timer: u32 = 1
+export const stop: u32 = 0
+export const stop_before: u32 = 1
+export const goal: u32 = 0
+export const leafy: u32 = 67
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    gets_up { Foes.clear(&c, f, Casts.wont_stop) }
+    attacks, shakes, turns, walks {
+      Foes.set_pace(&c, f, Foes.n30)
+      c.foes[f].is_excited = false
+    }
+    turns_on, walks_on { Foes.set_pace(&c, f, Foes.n30) }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  c.foes[f].state = to
+  if to != dies { c.foes[f].next = none }
+  if to != walks and to != walks_on { Foes.stand_still(&c, f) }
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.start_motion(&c, f, fall)
+    }
+    gets_up {
+      Foes.clear(&c, f, Casts.wont_stop)
+      c.foes[f].prey = none
+      Foes.start_motion(&c, f, rise)
+    }
+    looks {
+      c.foes[f].prey = none
+      Foes.start_motion(&c, f, look)
+    }
+    attacks {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, bite)
+    }
+    shakes {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, shake)
+      Foes.set_pace(&c, f, Gekkos.of("45"))
+    }
+    turns {
+      c.notes[f].n[timer] = Gekkos.zero
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, turn)
+    }
+    turns_on { Foes.start_motion(&c, f, turn) }
+    walks {
+      c.notes[f].n[timer] = Gekkos.zero
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, walk)
+    }
+    walks_on { Foes.start_motion(&c, f, walk) }
+    else { }
+  }
+}
+/// `damageCallBack`: who doesn't hang on it hurts it little.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single, is_held: bool) {
+  Foes.hurt(&c, f, if is_held then by else by.times(Gekkos.of("0.1")), Gekkos.one)
+}

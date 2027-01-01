@@ -1,0 +1,248 @@
+/// The stops of a map with the ways between them, and how a Pikmin finds its way home over them: `routeMgr.cpp` and
+/// `pathfinder.cpp` of the original.
+module Trails
+import Gekkos
+import Points
+
+export const stops_most: u32 = 256
+export const ways_most: u32 = 8
+export const nowhere: i32 = -1
+
+export struct Stop without == {
+  at: Points.Point
+  radius: Gekkos.Single = Gekkos.one
+  ways: [i32 in -1..stops_most; ways_most] = [-1, -1, -1, -1, -1, -1, -1, -1]       // Where its file says one can go from here, first ones first.
+  back: [i32 in -1..stops_most; ways_most] = [-1, -1, -1, -1, -1, -1, -1, -1]       // From where one comes that isn't among them.
+  back_count: u32 in 0..=ways_most = 0
+  rooms: [i32; 4] = [-1, -1, -1, -1]
+  is_closed: bool = false
+  has_water: bool = false
+  has_bridge: bool = false
+  is_blue: bool = false
+  is_red: bool = false
+  is_unseen: bool = false
+}
+export struct Map without == { stops: [Stop; stops_most] count: u32 in 0..=stops_most = 0 }
+
+/// `makeInvertLinks`, where nothing stands between two stops: each way back that the file doesn't have. That the ground
+/// may be too steep for one is not in here.
+export positional fn turn_ways(m: &Map) {
+  for a in 0..m.count {
+    for w in 0..ways_most {
+      let to: u32 in 0..stops_most = u32(m.stops[a].ways[w]) else { break }
+      if any(for back in m.stops[to].ways { back == a }) { continue }
+      let n = m.stops[to].back_count
+      if n >= ways_most { continue }
+      m.stops[to].back[n] = i32(a)
+      m.stops[to].back_count = n + 1
+    }
+  }
+}
+
+// ---- The nearest stop and the nearest way
+
+const far: Gekkos.Single = Gekkos.of("1280000")
+const edge_far: Gekkos.Single = Gekkos.of("128000")
+
+/// `getNearestWayPoint` without a look at what stands between. With [is_dry], only open ones without water.
+export positional fn nearest(m: Map, at: Points.Point, is_dry: bool) -> u32 in 0..stops_most? {
+  var best: u32 in 0..stops_most? = none
+  var least = far
+  for i in 0..m.count {
+    if is_dry and (m.stops[i].has_water or m.stops[i].is_closed) { continue }
+    let long = Points.length_of(Points.minus(m.stops[i].at, at))
+    if long.less(least) {
+      least = long
+      best = i
+    }
+  }
+  return best
+}
+
+/// What an edge is looked for with: [links] are stops it must not touch, and [room] is -1 for any.
+export struct Look without == {
+  at: Points.Point avoids_bridges: bool = false room: i32 = -1 links: [i32; 4] = [-1, -1, -1, -1]
+}
+/// A way between two stops, with the nearer one first.
+export struct Edge { from: u32 in 0..stops_most = 0 to: u32 in 0..stops_most = 0 }
+positional fn is_among(four: [i32; 4], n: i32) -> bool { return any(for x in four { x == n }) }
+
+// How far [at] is on the side of [a] of the plane through [b] that looks to [a], and whether [a] itself is on that side.
+positional fn is_behind(a: Points.Point, b: Points.Point, at: Points.Point) -> bool {
+  let way = Points.way_of(Points.minus(a, b))
+  let offset = Points.dot(way, b)
+  let mine = Points.dot(a, way).minus(offset)
+  return mine.times(Points.dot(at, way).minus(offset)).less(Gekkos.zero)
+}
+
+/// `getNearestEdge`.
+export positional fn nearest_edge(m: Map, look: Look) -> Edge? {
+  var best: Edge? = none
+  var least = edge_far
+  for a in 0..m.count {
+    if look.avoids_bridges and m.stops[a].has_bridge { continue }
+    if is_among(look.links, i32(a)) { continue }
+    for w in 0..ways_most {
+      let b: u32 in 0..stops_most = u32(m.stops[a].ways[w]) else { continue }
+      if is_among(look.links, i32(b)) { continue }
+      if look.room != -1 and not is_among(m.stops[a].rooms, look.room) and not is_among(m.stops[b].rooms, look.room) {
+        continue
+      }
+      if look.avoids_bridges and m.stops[b].has_bridge { continue }
+      // The original asks eight times for the way of the same place, so it finds some of the ways back only.
+      if m.stops[b].ways[w] == a and a > b { continue }
+      if m.stops[a].is_closed and m.stops[b].is_closed { continue }
+      if m.stops[a].is_closed {
+        if is_behind(m.stops[b].at, m.stops[a].at, look.at) { continue }
+      } else if m.stops[b].is_closed {
+        if is_behind(m.stops[a].at, m.stops[b].at, look.at) { continue }
+      }
+      let between = Points.minus(m.stops[b].at, m.stops[a].at)
+      let long = Points.length_of(between)
+      let way = if long.above(Gekkos.zero) then Points.times(between, Gekkos.one.over(long)) else between
+      let share = Points.dot(way, Points.minus(look.at, m.stops[a].at)).over(long)
+      let from_a = Points.distance(m.stops[a].at, look.at)
+      let from_b = Points.distance(m.stops[b].at, look.at)
+      let off = if share.less(Gekkos.zero) or share.above(Gekkos.one)
+          then (if from_b.less(from_a) then from_b.minus(m.stops[b].radius) else from_a.minus(m.stops[a].radius))
+          else from_line(m, a, b, way, share, long, look.at)
+      if off.less(least) {
+        least = off
+        best = if from_a.less(from_b) then Edge(from = a, to = b) else Edge(from = b, to = a)
+      }
+    }
+  }
+  return best
+}
+positional fn from_line(
+  m: Map,
+  a: u32 in 0..stops_most,
+  b: u32 in 0..stops_most,
+  way: Points.Point,
+  share: Gekkos.Single,
+  long: Gekkos.Single,
+  at: Points.Point,
+) -> Gekkos.Single {
+  let foot = Points.plus(Points.times(way, share.times(long)), m.stops[a].at)
+  let radius = Gekkos.fused(Gekkos.one.minus(share), m.stops[a].radius, share.times(m.stops[b].radius))
+  return Points.length_of(Points.minus(foot, at)).minus(radius)
+}
+
+// ---- The search
+
+/// What a search keeps to. The names say what `PATHFLAG_` has.
+export struct Rules {
+  keeps_out_of_closed: bool = false
+  goes_through_water: bool = false
+  no_bridge_from_water: bool = false
+  is_red: bool = false
+  is_blue: bool = false
+  goes_unseen: bool = false
+  goes_back: bool = false
+}
+export enum Standing: u8 { new = 0 open = 1 done = 2 }
+export struct Node without == {
+  from_start: Gekkos.Single to_end: Gekkos.Single before: i32 in -1..stops_most = -1 standing: Standing = .new
+}
+export enum Answer: u8 { found = 0 none_left = 1 busy = 2 }
+/// `AStarContext`: a search that goes on over several ticks.
+export struct Search without == {
+  from: u32 in 0..stops_most = 0
+  to: u32 in 0..stops_most = 0
+  rules: Rules
+  nodes: [Node; stops_most]
+  // The stops to go on from, in the order in which they came. A place that was taken out holds -1 up to the next tidying.
+  open: [i32 in -1..stops_most; stops_most]
+  open_count: u32 in 0..=stops_most = 0
+}
+
+positional fn estimate(m: Map, a: u32 in 0..stops_most, b: u32 in 0..stops_most) -> Gekkos.Single {
+  return Points.distance(m.stops[a].at, m.stops[b].at)
+}
+
+/// `initsearch`.
+export positional fn begin(s: &Search, m: Map) {
+  for i in 0..m.count { s.nodes[i] = Node() }
+  s.nodes[s.from] = Node(from_start = Gekkos.zero, to_end = estimate(m, s.from, s.to), before = -1, standing = .open)
+  s.open[0] = i32(s.from)
+  s.open_count = 1
+}
+// The open stop with the shortest way over it: the first of them. It leaves the list.
+positional fn pop(s: &Search) -> u32 in 0..stops_most? {
+  var best: u32 in 0..stops_most? = none
+  var place: u32 in 0..=stops_most = 0
+  var least = far
+  for i in 0..s.open_count {
+    let n: u32 in 0..stops_most = u32(s.open[i]) else { continue }
+    let long = s.nodes[n].from_start.plus(s.nodes[n].to_end)
+    if long.less(least) {
+      least = long
+      best = n
+      place = i
+    }
+  }
+  if best == none { return none }
+  for i in place + 1..s.open_count { s.open[i - 1] = s.open[i] }
+  s.open_count = max(s.open_count, 1) - 1
+  return best
+}
+positional fn may_enter(m: Map, r: Rules, from: u32 in 0..stops_most, to: u32 in 0..stops_most) -> bool {
+  return not ((r.keeps_out_of_closed and m.stops[to].is_closed)
+      or (not r.goes_through_water and m.stops[to].has_water)
+      or (not r.goes_unseen and m.stops[to].is_unseen)
+      or (m.stops[from].has_water and r.no_bridge_from_water and m.stops[to].has_bridge)
+      or (r.is_blue and m.stops[to].is_red)
+      or (r.is_red and m.stops[to].is_blue))
+}
+positional fn visit(s: &Search, m: Map, from: u32 in 0..stops_most, to: u32 in 0..stops_most) {
+  if not may_enter(m, s.rules, from, to) { return }
+  let long = estimate(m, from, to).plus(s.nodes[from].from_start)
+  if s.nodes[to].standing != .new and s.nodes[to].from_start.at_most(long) { return }
+  s.nodes[to].before = i32(from)
+  s.nodes[to].from_start = long
+  s.nodes[to].to_end = estimate(m, to, s.to)
+  if s.nodes[to].standing == .open { return }
+  s.nodes[to].standing = .open
+  let n = s.open_count
+  if n >= stops_most { return }
+  s.open[n] = i32(to)
+  s.open_count = n + 1
+}
+/// `search`: goes on from [count] stops at most. The game takes one for each search and tick.
+export positional fn go_on(s: &Search, m: Map, count: u32) -> Answer {
+  for _ in 0..count {
+    if s.open_count == 0 { break }
+    let at = pop(&s) else { return .none_left }
+    if at == s.to { return .found }
+    for w in 0..ways_most {
+      let to: u32 in 0..stops_most = u32(m.stops[at].ways[w]) else { break }
+      visit(&s, m, at, to)
+    }
+    if s.rules.goes_back {
+      for w in 0..m.stops[at].back_count {
+        let to: u32 in 0..stops_most = u32(m.stops[at].back[w]) else { break }
+        visit(&s, m, at, to)
+      }
+    }
+    s.nodes[at].standing = .done
+  }
+  return if s.open_count == 0 then .none_left else .busy
+}
+/// `makepath` after a search has found: the stops from the start to the end, and how many they are.
+export positional fn path(s: Search, to: &[u8; stops_most]) -> u32 in 0..=stops_most {
+  var count: u32 in 0..=stops_most = 0
+  var at: i32 in -1..stops_most = i32(s.to)
+  while at >= 0 bound stops_most {
+    if count >= stops_most { break }
+    to[count] = u8(at) else 0
+    count += 1
+    at = s.nodes[at].before else { break }
+  }
+  for i in 0..count / 2 {
+    let other = to[count - 1 - i] else 0
+    let mine = to[i] else 0
+    to[i] = other
+    to[count - 1 - i] = mine else { break }
+  }
+  return count
+}

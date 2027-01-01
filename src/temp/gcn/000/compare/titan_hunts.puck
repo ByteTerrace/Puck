@@ -1,0 +1,479 @@
+/// What the Titan Dweevil does by itself: it rises when somebody comes near, walks about, and uses the weapons that it
+/// holds until Pikmin have beaten all of them off. From `BigTreasure.cpp` and `BigTreasureState.cpp` of the original.
+module TitanHunts
+import Bearings
+import Casts
+import Crabs
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Hauls
+import Legs
+import Parts
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+import Stocks
+import Striders
+import TitanWeapons
+import Titans
+
+const zero: Gekkos.Single = Gekkos.zero
+const one: Gekkos.Single = Gekkos.one
+const n5: Gekkos.Single = Gekkos.of("5")
+const n10: Gekkos.Single = Gekkos.of("10")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+/// What the lists call its four weapons and its prisoner.
+export const names: [[u8]; 5] = ["elec", "fire", "gas", "water", "loozy"]
+const balls: [[u8]; 4] = ["elec", "fire", "gasi", "mizu"]
+const prisoner: u32 = 4
+
+positional fn chance_of(c: &Casts.Cast, much: Gekkos.Single) -> Gekkos.Single { return much.times(Casts.chance(&c)) }
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { Senses.shake_off(&c, f, backward) }
+
+// ---- What it holds
+
+positional fn load_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..5) -> u32 in 0..Casts.loads_most? {
+  let k: u32 in 0..Casts.loads_most = c.notes[f].k[Titans.load + w] - 1 else { return none }
+  return k
+}
+// `setupBigTreasureCollision`: nobody hangs on where a weapon was, and on its body only when all are gone.
+positional fn set_balls(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let t = c.bodies[b].tree
+  for w in 0..4u32 {
+    if Titans.has(c, f, w) { continue }
+    let n: u32 in 0..Parts.balls_most = c.notes[f].k[Titans.ball + w] - 1 else { continue }
+    let all = stack([u32; Casts.pikis_most])
+    let count = Pikis.list_on(c, b, &all)
+    for k in 0..count {
+      let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+      let p = Casts.body_of(i)
+      if c.bodies[p].is_alive
+          and c.bodies[p].stuck_to == b
+          and not c.bodies[p].in_mouth
+          and c.bodies[p].stuck_ball == n {
+        Pikis.fling(&c, i, n10, backward)
+      }
+    }
+    c.trees[t].balls[n].other = Parts.letters("_t__")
+    c.trees[t].balls[n].radius = zero
+    c.notes[f].k[Titans.ball + w] = 0
+  }
+  let other = if Titans.is_armed(c, f) then Parts.letters("_t__") else Parts.letters("st__")
+  for i in 0..c.trees[t].count {
+    if c.trees[t].balls[i].id == Parts.letters("tam1") or c.trees[t].balls[i].id == Parts.letters("tam2") {
+      c.trees[t].balls[i].other = other
+    }
+  }
+}
+/// `setupTreasure`: its weapons and whom it has caught, as far as they are in the lists.
+export positional fn take_treasures(c: &Casts.Cast, files: Stocks.Stock, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let t = c.bodies[b].tree
+  for w in 0..4u32 {
+    for i in 0..c.trees[t].count {
+      if c.trees[t].balls[i].id == Parts.letters(balls[w]) { c.notes[f].k[Titans.ball + w] = i32(i) + 1 }
+    }
+  }
+  for w in 0..5u32 {
+    let k = Hauls.hold(&c, files, names[w]) else { continue }
+    c.notes[f].k[Titans.load + w] = i32(k) + 1
+    c.hauls[k].is_prisoner = w == prisoner
+    if w < 4 { c.notes[f].n[Titans.health + w] = Gekkos.of("6000") }
+    Hauls.take_hold(&c, k, Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 13 + w)]))
+  }
+  set_balls(&c, f)
+  hold_up(&c, f)
+}
+positional fn let_go(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..5, up: Gekkos.Single) {
+  let k = load_of(c, f, w) else { return }
+  Hauls.jump_out(&c, k, Points.Point(x = zero, y = up, z = zero))
+  c.notes[f].k[Titans.load + w] = 0
+}
+/// `updateTreasure`: what it holds goes with it, and shakes where Pikmin strike.
+export positional fn hold_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  var falls = false
+  for w in 0..4u32 {
+    if not Titans.has(c, f, w) or c.notes[f].n[Titans.health + w].above(zero) { continue }
+    falls = true
+    let_go(&c, f, w, Gekkos.of("100"))
+    c.notes[f].n[Titans.health + w] = zero
+  }
+  if falls { set_balls(&c, f) }
+  for w in 0..5u32 {
+    let k = load_of(c, f, w) else { continue }
+    let off = stack(Frames.Frame)
+    Frames.moved(&off, zero, zero, zero)
+    if w < 4 {
+      if c.notes[f].k[Titans.was_struck + w] != 0 {
+        let way = &c.notes[f].n[Titans.shaken + w]
+        way = way.plus(Gekkos.of("1.4"))
+        if way.above(Bearings.turn) {
+          way = zero
+          c.notes[f].k[Titans.was_struck + w] = 0
+        }
+        Frames.turned_on(&off, 1, Gekkos.of("0.15").times(Bearings.sine(c.notes[f].n[Titans.shaken + w])))
+      }
+    }
+    if w == Titans.gas { off.rows[1][3] = Gekkos.of("-22") }
+    let joint = stack(Frames.Frame)
+    joint.rows = c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 13 + w)].rows
+    Hauls.carry_by(&c, k, joint, off)
+  }
+}
+
+// ---- What it decides
+
+// `isAttackLimitTime`: it has waited long enough, and somebody is near. It waits less while Pikmin hang on something else.
+positional fn has_waited(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let time = c.world.time
+  let at = Senses.at_of(c, f)
+  let most = Gekkos.fused(Gekkos.of("2"), Gekkos.whole(Titans.count_of(c, f)), Gekkos.of("4"))
+  var is_near = false
+  var by = time
+  let s = stack(Pyramids.Search(at = at, radius = Gekkos.of("300"), in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let there = Casts.place_of(c, who)
+    let far = Gekkos.of("225")
+    if Gekkos.size_of(at.x.minus(there.x)).less(far) and Gekkos.size_of(at.z.minus(there.z)).less(far) {
+      is_near = true
+    }
+    if let other = c.bodies[who].stuck_to { if other != Casts.foe_body(f) { by = Gekkos.of("3").times(time) } }
+  }
+  if c.notes[f].n[Titans.limit].above(most) { return is_near }
+  c.notes[f].n[Titans.limit] = c.notes[f].n[Titans.limit].plus(by)
+  return false
+}
+// `setTreasureAttack`: rather a weapon that has suffered.
+positional fn choose_weapon(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let most = Gekkos.of("12000")
+  var all = zero
+  for w in 0..4u32 { if Titans.has(c, f, w) { all = all.plus(most.minus(c.notes[f].n[Titans.health + w])) } }
+  c.notes[f].k[Titans.attack] = -1
+  if not Titans.is_armed(c, f) { return }
+  let limit = chance_of(&c, all)
+  var sum = zero
+  for w in 0..4u32 {
+    if not Titans.has(c, f, w) { continue }
+    sum = sum.plus(most.minus(c.notes[f].n[Titans.health + w]))
+    if sum.above(limit) {
+      c.notes[f].k[Titans.attack] = i32(w)
+      return
+    }
+  }
+}
+// `getFireAttackAnimIndex`: it turns the flames to the nearest captain.
+positional fn turn_flames(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  let at = Senses.at_of(c, f)
+  var way = zero
+  if let who = Senses.nearest_captain(c, f, Gekkos.of("180"), Gekkos.of("1280")) {
+    let there = Casts.place_of(c, who)
+    way = Bearings.rounded(Bearings.rounded(Bearings.angle(
+      there.x.minus(at.x),
+      there.z.minus(at.z),
+    )).minus(c.bodies[Casts.foe_body(f)].w.facing))
+  } else {
+    way = chance_of(&c, Bearings.turn)
+  }
+  let quarter = Gekkos.of("0.7853982")
+  let three = Gekkos.of("2.3561945")
+  let five = Gekkos.of("3.9269907")
+  let seven = Gekkos.of("5.497787")
+  if way.above(quarter) and way.at_most(three) { return 9 }
+  if way.above(three) and way.at_most(five) { return 12 }
+  return if way.above(five) and way.at_most(seven) then 6 else 3
+}
+// `getPreAttackAnimIndex`, `getAttackAnimIndex` and `getPutItemAnimIndex`, by the [step]. Flames have a movement for each side.
+positional fn move_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most, step: i32 in 0..3) -> i32 {
+  let now = Foes.move_of(c, f)
+  return match c.notes[f].k[Titans.attack] {
+    0 { 21 + step }
+    1 {
+      if step == 0 then 3
+          else if now == 2 + step then 3 + step
+          else if now == 5 + step then 6 + step
+          else if now == 8 + step then 9 + step
+          else 12 + step
+    }
+    2 { 18 + step }
+    3 { 15 + step }
+    else { 24 }
+  }
+}
+
+// ---- What it does
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  let b = Casts.foe_body(f)
+  c.foes[f].before = now
+  match now {
+    Titans.lands {
+      Foes.clear(&c, f, Casts.no_stone)
+      let joints = stack([u32 in 0..Poses.joints_most; 12])
+      Striders.joints_of(c, f, &joints)
+      Legs.take_over(&c.notes[f].gait, c.stances[b], joints, c.bodies[b].w.at, c.bodies[b].w.facing)
+    }
+    Titans.waits, Titans.waits_armed, Titans.shakes, Titans.aims, Titans.attacks, Titans.puts_back, Titans.drops {
+      Legs.blend(&c.notes[f].gait, false)
+    }
+    else { }
+  }
+  if now == Titans.attacks { TitanWeapons.end(&c, f) }
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  c.foes[f].state = to
+  Foes.stand_still(&c, f)
+  if to != Titans.dies {
+    c.foes[f].next = none
+    c.foes[f].prey = none
+    if to != Titans.lands { c.foes[f].time = zero }
+  }
+  match to {
+    Titans.dies {
+      Legs.stop(&c.notes[f].gait)
+      c.notes[f].gait.scales = true
+      Foes.die(&c, f)
+      c.foes[f].is_excited = false
+      Crabs.go_over(&c, f, 27)
+    }
+    Titans.stays {
+      Foes.mark(&c, f, Casts.no_stone)
+      Foes.start_motion(&c, f, 0)
+      Foes.halt(&c, f)
+    }
+    Titans.lands {
+      c.foes[f].is_excited = true
+      Foes.move_on(&c, f)
+      shake(&c, f)
+    }
+    Titans.waits, Titans.waits_armed {
+      c.foes[f].time = chance_of(&c, n5)
+      Crabs.go_over(&c, f, if to == Titans.waits then 25 else 2)
+    }
+    Titans.shakes { Crabs.go_over(&c, f, 26) }
+    Titans.aims {
+      c.notes[f].n[Titans.limit] = chance_of(&c, Gekkos.of("2"))
+      choose_weapon(&c, f)
+      Crabs.go_over(&c, f, move_of(c, f, 0))
+    }
+    Titans.attacks { Crabs.go_over(&c, f, move_of(c, f, 1)) }
+    Titans.puts_back { Crabs.go_over(&c, f, move_of(c, f, 2)) }
+    Titans.drops { Crabs.go_over(&c, f, 24) }
+    Titans.walks, Titans.walks_armed {
+      c.foes[f].time = chance_of(&c, n10)
+      Crabs.go_over(&c, f, if to == Titans.walks then 29 else 28)
+      Legs.set_out(&c.notes[f].gait)
+      Striders.choose_way(&c, f)
+    }
+    else { }
+  }
+  if to > Titans.lands and to < Titans.walks { Legs.blend(&c.notes[f].gait, true) }
+}
+/// `onInit`. Its weapons come with [take_treasures].
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Foes.mark(&c, f, Casts.is_up)
+  Foes.fix(&c, f)
+  Foes.clear(&c, f, Casts.may_sleep | Casts.meets_boards | Casts.leaves_remains)
+  c.notes[f].n[Titans.limit] = chance_of(&c, Gekkos.of("2"))
+  c.notes[f].k[Titans.attack] = -1
+  c.notes[f].p[0] = c.foes[f].home
+  Legs.begin(&c.notes[f].gait, c.bodies[b].w.at, c.bodies[b].w.facing)
+  change(&c, f, Titans.stays)
+}
+/// `onKill`: whoever it held is free.
+export positional fn give_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { let_go(&c, f, prisoner, Gekkos.of("150")) }
+positional fn rise(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32) {
+  match cue {
+    2, 4, 6, 8 {
+      Striders.stamp(&c, f, match cue { 2 { 1 } 4 { 2 } 6 { 0 } else { 3 } })
+      shake(&c, f)
+    }
+    9 {
+      Casts.shake(&c, 2, Senses.at_of(c, f))
+      shake(&c, f)
+    }
+    10 { if not Titans.is_armed(c, f) { Foes.start_motion(&c, f, 1) } }
+    Poses.ended {
+      let is_armed = Titans.is_armed(c, f)
+      change(
+        &c,
+        f,
+        if Foes.is_dead(c, f) then Titans.dies
+            else if Senses.would_shake(c, f) then (if is_armed then Titans.aims else Titans.shakes)
+            else if is_armed then Titans.walks_armed
+            else Titans.walks,
+      )
+    }
+    else { }
+  }
+}
+positional fn pass_time(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].time = c.foes[f].time.plus(c.world.time)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let next = c.foes[f].next { change(&c, f, next) }
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Striders.choose_way(&c, f)
+  if Foes.is_dead(c, f) {
+    change(&c, f, Titans.dies)
+    return
+  }
+  let is_laden = c.foes[f].state == Titans.walks_armed
+  let is_armed = Titans.is_armed(c, f)
+  if is_laden and Foes.move_of(c, f) == 28 and not is_armed {
+    Crabs.go_over(&c, f, 24)
+  } else if Senses.would_shake(c, f) or (is_laden and has_waited(&c, f)) {
+    c.foes[f].next = if is_laden and is_armed then Titans.aims else Titans.shakes
+    Legs.let_end(&c.notes[f].gait)
+  } else if c.foes[f].time.above(n10) {
+    c.foes[f].next = if is_laden and is_armed then Titans.waits_armed else Titans.waits
+    Legs.let_end(&c.notes[f].gait)
+  }
+  pass_time(&c, f)
+  let cue: u32? = c.foes[f].cue
+  if is_laden {
+    if Legs.is_over(c.notes[f].gait) { go_to_next(&c, f) }
+    if cue == Foes.has_come {
+      Foes.end_blend(&c, f)
+    } else if cue == Poses.ended {
+      Foes.start_motion(&c, f, if Titans.is_armed(c, f) then 28 else 25)
+    }
+  } else if cue == Foes.has_come {
+    Foes.end_blend(&c, f)
+  } else if cue == Poses.ended {
+    if Legs.is_over(c.notes[f].gait) { go_to_next(&c, f) } else { Foes.start_motion(&c, f, 29) }
+  }
+}
+// Whether the weapon that it uses is gone, and what it does then.
+positional fn has_lost(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if not Titans.is_armed(c, f) {
+    change(&c, f, Titans.drops)
+    return true
+  }
+  let w: u32 in 0..4 = c.notes[f].k[Titans.attack] else { return false }
+  if Titans.has(c, f, w) { return false }
+  change(&c, f, Titans.aims)
+  return true
+}
+positional fn use_weapon(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if has_lost(&c, f) { return }
+  let state = c.foes[f].state
+  let w = clamp(c.notes[f].k[Titans.attack], 0, 3)
+  let wait: u32 in 0..Casts.rest_most = if state == Titans.attacks then 11 + w
+      else match w { 0 { 6 } 1 { if Titans.is_calm(c, f, Titans.fire) then 7 else 8 } 2 { 9 } else { 10 } }
+  if c.foes[f].time.above(Foes.rest(c, f, wait)) { Foes.let_end(&c, f) }
+  pass_time(&c, f)
+  let cue = c.foes[f].cue else { return }
+  if cue == Foes.has_come {
+    Foes.end_blend(&c, f)
+  } else if cue == Poses.ended {
+    change(&c, f, if state == Titans.aims then Titans.attacks else Titans.puts_back)
+  } else if cue == 2 {
+    if state == Titans.attacks {
+      TitanWeapons.begin(&c, f)
+    } else {
+      shake(&c, f)
+      c.foes[f].itch = zero
+    }
+  } else if cue == 3 and state == Titans.aims {
+    let move = turn_flames(&c, f)
+    if move != 3 { Foes.start_motion(&c, f, move) }
+  }
+}
+positional fn act(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  match c.foes[f].state {
+    Titans.dies {
+      if cue == Foes.has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 10 {
+        Casts.shake(&c, 21, Senses.at_of(c, f))
+      } else if cue == 100 {
+        Foes.throw_up(&c, f)
+        give_up(&c, f)
+      } else if is_over {
+        give_up(&c, f)
+        Falls.kill(&c, f)
+      }
+    }
+    Titans.stays {
+      if c.foes[f].time.less(Gekkos.of("0.01")) {
+        if Senses.is_any_near(c, f, Foes.set(c, f, Settings.enemy_private_radius)) { c.foes[f].time = Gekkos.of("4") }
+      } else {
+        pass_time(&c, f)
+        if c.foes[f].time.above(Gekkos.of("4")) { change(&c, f, Titans.lands) }
+      }
+    }
+    Titans.lands { if let now = cue { rise(&c, f, now) } }
+    Titans.waits, Titans.waits_armed {
+      let is_laden = c.foes[f].state == Titans.waits_armed
+      if is_laden and not Titans.is_armed(c, f) {
+        change(&c, f, Titans.drops)
+        return
+      }
+      if not is_laden { pass_time(&c, f) }
+      let next: u32? = if not is_laden and Foes.is_dead(c, f) then Titans.dies
+          else if Senses.would_shake(c, f) or (is_laden and has_waited(&c, f))
+          then (if is_laden then Titans.aims else Titans.shakes)
+          else if c.foes[f].time.above(n5) then (if is_laden then Titans.walks_armed else Titans.walks)
+          else none
+      if let n = next {
+        c.foes[f].next = n
+        Foes.let_end(&c, f)
+      }
+      if is_laden { pass_time(&c, f) }
+      if cue == Foes.has_come { Foes.end_blend(&c, f) } else if is_over { go_to_next(&c, f) }
+    }
+    Titans.shakes {
+      if cue == Foes.has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 2 {
+        shake(&c, f)
+        c.foes[f].itch = zero
+      } else if is_over {
+        change(&c, f, if Foes.is_dead(c, f) then Titans.dies else Titans.walks)
+      }
+    }
+    Titans.aims, Titans.attacks { use_weapon(&c, f) }
+    Titans.puts_back {
+      if has_lost(&c, f) { return }
+      if cue == Foes.has_come {
+        Foes.end_blend(&c, f)
+      } else if is_over {
+        change(&c, f, if Senses.would_shake(c, f) then Titans.aims else Titans.walks_armed)
+      }
+    }
+    Titans.drops {
+      if cue == Foes.has_come {
+        Foes.end_blend(&c, f)
+      } else if is_over {
+        change(
+          &c,
+          f,
+          if Foes.is_dead(c, f) then Titans.dies else if Senses.would_shake(c, f) then Titans.shakes else Titans.walks,
+        )
+      }
+    }
+    Titans.walks, Titans.walks_armed { walk(&c, f) }
+    else { }
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  act(&c, f)
+  if c.foes[f].is_there { Striders.step_on(&c, f) }
+}

@@ -1,0 +1,113 @@
+/// The Honeywisp: it drifts from one place to another and back, and drops the egg that it carries when a Pikmin is
+/// thrown at it. From `Qurione.cpp` and `QurioneState.cpp` of the original.
+module Wisps
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Points
+
+export const id: u32 = 16
+/// What it is doing. The numbers are those of the original.
+export const stays: u32 = 0
+export const appears: u32 = 1
+export const hides: u32 = 2
+export const moves: u32 = 3
+export const drops: u32 = 4
+export const dies: u32 = 5
+// What its file has besides.
+export const high: u32 = 0
+export const bob_speed: u32 = 1
+export const bob_width: u32 = 2
+export const rise: u32 = 3
+export const rise_time: u32 = 4
+// What it notes: for how long it has done what it does, how it bobs, its two places and in which it was last, and its egg.
+export const timer: u32 = 0
+export const bob: u32 = 1
+export const last: u32 = 0
+export const egg: u32 = 0
+
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.is_up | Casts.is_proof | Casts.no_stone)
+  Foes.clear(
+    &c,
+    f,
+    Casts.meets_boards | Casts.shows_hurt | Casts.leaves_remains | Casts.ends_loudly | Casts.shows_health,
+  )
+  c.foes[f].drop = 0
+  c.foes[f].is_calm = true
+  c.notes[f].n[bob] = Gekkos.zero
+  c.notes[f].k[last] = 0
+  begin(&c, f, stays)
+}
+/// The place that it came from last.
+export positional fn place_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  return c.notes[f].p[if c.notes[f].k[last] == 0 then 0 else 1]
+}
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  c.foes[f].state = to
+  match to {
+    stays {
+      c.notes[f].n[timer] = Gekkos.zero
+      c.bodies[b].w.at = place_of(c, f)
+      c.bodies[b].is_solid = false
+      Foes.clear(&c, f, Casts.is_moving)
+      Foes.mark(&c, f, Casts.is_unseen)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, 3)
+      Foes.halt(&c, f)
+    }
+    appears, hides {
+      c.bodies[b].is_solid = false
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, if to == appears then 3 else 4)
+    }
+    moves {
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, 0)
+    }
+    drops {
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, 1)
+    }
+    else {
+      c.bodies[b].is_alive = false
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.bodies[b].w.target = Points.Point(x = Gekkos.zero, y = Foes.rest(c, f, rise), z = Gekkos.zero)
+      c.bodies[b].w.velocity = c.bodies[b].w.target
+      c.notes[f].n[timer] = Gekkos.zero
+      Foes.start_motion(&c, f, 2)
+    }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  match c.foes[f].state {
+    stays {
+      c.bodies[b].is_solid = true
+      Foes.mark(&c, f, Casts.is_moving)
+      Foes.clear(&c, f, Casts.is_unseen)
+    }
+    appears { c.bodies[b].is_solid = true }
+    hides {
+      let facing = c.bodies[b].w.facing.plus(Bearings.half_turn)
+      c.bodies[b].w.facing = if facing.at_least(Bearings.turn) then facing.minus(Bearings.turn) else facing
+      c.notes[f].k[last] = 1 - min(max(c.notes[f].k[last], 0), 1)
+      c.bodies[b].is_solid = true
+    }
+    drops { Foes.mark(&c, f, Casts.may_sleep) }
+    else { }
+  }
+  c.foes[f].before = c.foes[f].state
+  begin(&c, f, to)
+}
+/// `flyCollisionCallBack`.
+export positional fn knock(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.foes[f].state != moves { return false }
+  change(&c, f, drops)
+  return true
+}

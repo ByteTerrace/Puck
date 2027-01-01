@@ -1,0 +1,114 @@
+/// What stands in the ground and spits fire or gas, and the two poles with sparks between them: how each goes from one
+/// thing that it does to the next, and what it makes of what others do to it. From `Hiba.cpp`, `GasHiba.cpp` and
+/// `ElecHiba.cpp` of the original, and the files of their states.
+module Vents
+import Casts
+import Foes
+import Gekkos
+import Points
+import Settings
+
+export const fire: u32 = 20
+export const gas: u32 = 21
+export const sparks: u32 = 22
+/// What it is doing. The numbers are those of the original. Sparks show before they begin.
+export const is_broken: u32 = 0
+export const waits: u32 = 1
+export const spits: u32 = 2
+export const warns: u32 = 2
+export const strikes: u32 = 3
+const wait: i32 = 0
+const spit: i32 = 1
+
+/// What the file of each has besides, and where the last two stand there, that say how large it must look to be near.
+export const wait_time: u32 = 0
+export const active_time: u32 = 1
+export const begin_time: u32 = 2
+export const warning_time: u32 = 2
+/// Among the notes: for how long it has done what it does, and the two poles of a pair.
+export const timer: u32 = 0
+export const mate: u32 = 0
+export const leader: u32 = 1
+
+positional fn other(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  n: u32 in 0..Casts.mouths_most,
+) -> u32 in 0..Casts.foes_most? {
+  let b = c.notes[f].who[n] else { return none }
+  return Casts.foe_of(b)
+}
+/// The other pole of a pair, if this is the first.
+export positional fn mate_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.foes_most? {
+  return other(c, f, mate)
+}
+positional fn break_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.is_up | Casts.is_proof)
+  Foes.clear(&c, f, Casts.shows_health | Casts.shows_hurt)
+  c.foes[f].is_living = false
+  Foes.start_motion(&c, f, wait)
+}
+positional fn keep_awake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_awake: bool) {
+  if is_awake { Foes.clear(&c, f, Casts.may_sleep) } else { Foes.mark(&c, f, Casts.may_sleep) }
+  let k = mate_of(c, f) else { return }
+  if is_awake { Foes.clear(&c, k, Casts.may_sleep) } else { Foes.mark(&c, k, Casts.may_sleep) }
+}
+/// Begins with [to].
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to == is_broken {
+    break_down(&c, f)
+    if let k = mate_of(c, f) { break_down(&c, k) }
+    return
+  }
+  c.notes[f].n[timer] = Gekkos.zero
+  if c.foes[f].id != sparks {
+    Foes.start_motion(&c, f, if to == waits then wait else spit)
+    return
+  }
+  if to != waits { keep_awake(&c, f, true) }
+  Foes.start_motion(&c, f, wait)
+  if let k = mate_of(c, f) { Foes.start_motion(&c, k, wait) }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  if c.foes[f].id == sparks and c.foes[f].state >= warns { keep_awake(&c, f, false) }
+  c.foes[f].before = c.foes[f].state
+  begin(&c, f, to)
+}
+/// `damageCallBack`: only Pikmin do anything to it, and to one with gas only where they stand as high as it.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+) -> bool {
+  if who < Casts.captains { return false }
+  if c.foes[f].id == gas {
+    let high = c.bodies[who].w.at.y.minus(c.bodies[Casts.foe_body(f)].w.at.y)
+    if not high.less(Foes.set(c, f, Settings.enemy_max_attack_range))
+        or not high.above(Foes.set(c, f, Settings.enemy_max_attack_angle).negated()) {
+      return false
+    }
+  }
+  if c.foes[f].id != sparks {
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return true
+  }
+  if Foes.has(c, f, Casts.is_proof) { return true }
+  // The first pole bears it for both.
+  Foes.mark(&c, f, Casts.was_hurt)
+  let k = other(c, f, leader) else f
+  c.foes[k].harm = c.foes[k].harm.plus(by)
+  if Foes.has(c, k, Casts.itches) { c.foes[k].itch = c.foes[k].itch.plus(Gekkos.one) }
+  return true
+}
+/// `injure` of a pole: what it bears counts whoever was hit.
+export positional fn bear(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not Foes.has(c, f, Casts.is_proof) {
+    c.foes[f].health = c.foes[f].health.minus(c.foes[f].harm)
+    if c.foes[f].health.less(Gekkos.zero) { c.foes[f].health = Gekkos.zero }
+  }
+  c.foes[f].harm = Gekkos.zero
+  Foes.clear(&c, f, Casts.was_hurt)
+}

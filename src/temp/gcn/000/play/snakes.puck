@@ -1,0 +1,222 @@
+/// The two Snagrets, the Burrowing one (34) and the Pileated one (70) that hops: how one goes from one thing that it
+/// does to the next, and how its neck stretches to where it pecks. From `SnakeCrow.cpp`, `SnakeWhole.cpp`, the states
+/// of both and `SnakeJointMgr.cpp` of the original.
+module Snakes
+import Casts
+import Foes
+import Frames
+import Gekkos
+import Points
+import Poses
+import Settings
+
+export const crow: u32 = 34
+export const whole: u32 = 70
+/// What it is doing. The numbers are those of the original for the first six; the others are those of the Pileated one.
+export const dies: u32 = 0
+export const lurks: u32 = 1
+export const rises: u32 = 2
+export const rises_late: u32 = 3
+export const dives: u32 = 4
+export const waits: u32 = 5
+export const hops: u32 = 6
+export const goes_home: u32 = 7
+export const pecks: u32 = 8
+export const eats: u32 = 9
+export const struggles: u32 = 10
+
+/// What its file has besides.
+export const early_chance: u32 = 0
+export const wait_time: u32 = 1
+export const lurk_time: u32 = 2
+export const poison_damage: u32 = 3
+export const second_health: u32 = 4
+
+/// What it notes.
+export const aim: u32 = 0
+export const bends: u32 = 1
+export const is_hopping: u32 = 2
+export const timer: u32 = 0
+export const rise: u32 = 1
+export const long: u32 = 2
+export const left: u32 = 3
+export const part: u32 = 4
+export const turns_by: u32 = 5
+/// The places where it may peck, five of them.
+export const places: u32 = 0
+const is_stretching: i32 = 1
+const is_coming_back: i32 = 2
+/// Its joints: where its beak is, and the six of its neck.
+export const beak: u32 = 0
+export const neck: u32 = 1
+
+export positional fn is_one(id: u32) -> bool { return id == crow or id == whole }
+positional fn is_crow(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return c.foes[f].id == crow }
+/// Its health at the most: in one cave the Burrowing one has more.
+export positional fn most_health(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return if is_crow(c, f) and c.cave == Casts.second_woods then Foes.rest(c, f, second_health)
+      else Foes.set(c, f, Settings.enemy_health)
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  let b = Casts.foe_body(f)
+  match c.foes[f].state {
+    lurks {
+      c.bodies[b].is_solid = true
+      c.foes[f].is_hidden = false
+      Foes.clear(&c, f, Casts.is_proof | Casts.no_stone | Casts.is_unseen)
+      if not is_crow(c, f) { Foes.unfix(&c, f) }
+      Foes.mark(&c, f, Casts.is_moving | Casts.shows_health)
+      // `lifeIncrement`.
+      c.foes[f].harm = Gekkos.zero
+      Foes.clear(&c, f, Casts.was_hurt)
+      c.foes[f].health = c.foes[f].health.plus(Gekkos.of("10"))
+      let most = most_health(c, f)
+      if c.foes[f].health.above(most) { c.foes[f].health = most }
+    }
+    rises, rises_late {
+      Foes.clear(&c, f, Casts.wont_stop)
+      Foes.mark(&c, f, Casts.may_sleep)
+      if not is_crow(c, f) { Foes.unfix(&c, f) }
+    }
+    dives {
+      c.foes[f].is_hidden = false
+      Foes.clear(&c, f, Casts.no_stone)
+      if not is_crow(c, f) {
+        Foes.clear(&c, f, Casts.wont_stop)
+        Foes.unfix(&c, f)
+      }
+      Foes.mark(&c, f, Casts.may_sleep)
+    }
+    hops, goes_home { Foes.clear(&c, f, Casts.wont_stop) }
+    pecks { Foes.mark(&c, f, Casts.may_sleep) }
+    else { }
+  }
+}
+/// What begins, without an end of what came before.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  c.foes[f].state = to
+  Foes.stand_still(&c, f)
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = false
+      Foes.start_motion(&c, f, 0)
+      Casts.shake(&c, 0, at)
+    }
+    lurks {
+      c.notes[f].n[timer] = Gekkos.zero
+      c.bodies[b].is_solid = false
+      c.foes[f].is_hidden = true
+      Foes.mark(&c, f, Casts.is_proof | Casts.no_stone | Casts.is_unseen)
+      if not is_crow(c, f) { Foes.fix(&c, f) }
+      Foes.clear(&c, f, Casts.is_moving | Casts.shows_health)
+      Foes.start_motion(&c, f, 1)
+      Foes.halt(&c, f)
+    }
+    rises, rises_late {
+      Foes.mark(&c, f, Casts.wont_stop)
+      Foes.clear(&c, f, Casts.may_sleep)
+      if not is_crow(c, f) { Foes.fix(&c, f) }
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, if to == rises then 1 else 2)
+      Casts.shake(&c, if to == rises then 6 else 8, at)
+    }
+    dives {
+      Foes.clear(&c, f, Casts.may_sleep)
+      if not is_crow(c, f) { Foes.fix(&c, f) }
+      c.foes[f].is_excited = false
+      Foes.start_motion(&c, f, 3)
+      if is_crow(c, f) { Casts.shake(&c, 6, at) }
+    }
+    waits {
+      c.notes[f].n[timer] = Gekkos.zero
+      c.foes[f].prey = none
+      Foes.start_motion(&c, f, 9)
+    }
+    hops, goes_home {
+      c.notes[f].k[is_hopping] = 0
+      c.notes[f].n[turns_by] = Gekkos.zero
+      Foes.start_motion(&c, f, 12)
+    }
+    pecks {
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.start_motion(&c, f, wrap(c.notes[f].k[aim] + 4))
+    }
+    eats { Foes.start_motion(&c, f, 10) }
+    struggles {
+      c.notes[f].n[timer] = Gekkos.zero
+      Foes.start_motion(&c, f, 11)
+    }
+    else { }
+  }
+}
+/// `transit`, but for whom it shakes off and where it looks then.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `damageCallBack`: only Pikmin hurt it.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  has_ball: bool,
+) -> bool {
+  if c.bodies[who].kind != .piki { return false }
+  Foes.hurt(&c, f, if has_ball then by else by.times(Gekkos.of("0.1")), Gekkos.one)
+  return true
+}
+
+// ---- Its neck
+
+positional fn key_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most, kind: u32) -> Gekkos.Single {
+  let clock = stack(Poses.Clock)
+  clock.move = c.bodies[Casts.foe_body(f)].own.move
+  clock = c.bodies[Casts.foe_body(f)].own
+  Poses.go_to(&clock, c.poses, kind)
+  return clock.time
+}
+/// `startJointCallBack`.
+export positional fn stretch(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let n: u32 in 0..5 = u32(c.notes[f].k[aim]) else { return }
+  let most = key_of(c, f, 3).minus(Foes.frame_of(c, f))
+  c.notes[f].k[bends] = is_stretching
+  c.notes[f].n[rise] = c.notes[f].p[places + n].y.minus(c.bodies[Casts.foe_body(f)].w.at.y)
+  c.notes[f].n[long] = most
+  c.notes[f].n[left] = most
+  c.notes[f].n[part] = Gekkos.zero
+}
+/// `returnJointCallBack`.
+export positional fn draw_back(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let most = key_of(c, f, 4).minus(Foes.frame_of(c, f))
+  c.notes[f].k[bends] = is_coming_back
+  c.notes[f].n[long] = most
+  c.notes[f].n[left] = most
+  c.notes[f].n[part] = Gekkos.one
+}
+export positional fn hold_straight(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { c.notes[f].k[bends] = 0 }
+/// `SnakeJointMgr::doAnimation`.
+export positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[bends] == 0 { return }
+  let now = Gekkos.less_fused(c.notes[f].n[left], Foes.n30, c.world.time)
+  c.notes[f].n[left] = if now.less(Gekkos.zero) then Gekkos.zero else now
+  let share = c.notes[f].n[left].over(c.notes[f].n[long])
+  c.notes[f].n[part] = if c.notes[f].k[bends] == is_stretching then Gekkos.one.minus(share) else share
+}
+/// How its neck is bent, for [Poses.place].
+export positional fn bend(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: &Poses.Neck) {
+  if c.notes[f].k[bends] == 0 { return }
+  n.bends = true
+  n.rise = c.notes[f].n[rise]
+  n.part = c.notes[f].n[part]
+  for i in 0..6u32 { n.joints[i] = Foes.joint(c, f, neck + i) }
+}
+/// Where its beak is: from there falls what it lets fall.
+export positional fn beak_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  return Frames.place_in(c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, beak)])
+}

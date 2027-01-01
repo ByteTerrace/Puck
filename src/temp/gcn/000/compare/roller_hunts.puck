@@ -1,0 +1,206 @@
+/// What the rollers of the Waterwraith do to others, and how they lie. From `tyre.cpp` of the original.
+module RollerHunts
+import Bearings
+import Captains
+import Casts
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Rollers
+import Senses
+import Settings
+import Sites
+import Tempers
+
+const zero: Gekkos.Single = Gekkos.zero
+const n900: Gekkos.Single = Gekkos.of("900")
+const n50: Gekkos.Single = Gekkos.of("50")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const ones: Points.Point = Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one)
+
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn shake_off(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.shake_off_by(&c, f, Gekkos.one, Foes.set(c, f, Settings.enemy_shake_knockback), backward)
+}
+/// `moveStart`.
+export positional fn set_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[Rollers.has_moved] = 1
+  if Rollers.is_still(c, f) {
+    Rollers.change(&c, f, Rollers.rolls)
+    shake_off(&c, f)
+  }
+  Foes.clear(&c, f, Casts.stands_fast)
+}
+/// `doFinishStoneState`.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Rollers.open(&c, f, false)
+  shake_off(&c, f)
+}
+/// `flick`: whoever is right under them is pressed, and the others are thrown off.
+export positional fn stamp(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let by = general(c, f, Settings.enemy_attack_damage)
+  Casts.shake(&c, 15, at)
+  for i in 0..Casts.pikis_most {
+    let p = Casts.body_of(i)
+    if c.bodies[p].is_alive
+        and c.bodies[p].w.floor != Casts.no_floor
+        and Points.ground_square(c.bodies[p].w.at, at).less(n900) {
+      let _ = Pikis.crush(&c, i)
+    }
+  }
+  for n in 0..Casts.captains {
+    if Points.ground_square(Casts.place_of(c, u16(n)), at).less(n900) { let _ = Captains.crush(&c, n, by) }
+  }
+  Senses.shake_pikmin(
+    &c,
+    f,
+    general(c, f, Settings.enemy_shake_range),
+    general(c, f, Settings.enemy_shake_knockback),
+    backward,
+  )
+  Senses.shake_off(&c, f, backward)
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let is_gone = Foes.is_dead(c, f) and Foes.has(c, f, Casts.is_proof)
+  match c.foes[f].state {
+    Rollers.rolls {
+      let fast = c.notes[f].n[Rollers.rolled].times(Foes.rest(c, f, 0))
+      let more = Gekkos.of("0.2").times(Gekkos.size_of(fast.minus(c.notes[f].n[Rollers.spin_step])))
+      c.notes[f].n[Rollers.spin_step] = more
+      let now = more.plus(c.notes[f].n[Rollers.spin])
+      c.notes[f].n[Rollers.spin] = if now.above(Bearings.turn) then now.minus(Bearings.turn) else now
+      if is_gone { Rollers.change(&c, f, Rollers.dies) }
+    }
+    Rollers.falls {
+      if c.bodies[b].w.floor == Casts.no_floor { return }
+      stamp(&c, f)
+      Rollers.change(&c, f, Rollers.stands)
+    }
+    Rollers.stands {
+      c.bodies[b].w.velocity = Points.nowhere
+      c.bodies[b].w.target = Points.nowhere
+      if is_gone { Rollers.change(&c, f, Rollers.dies) }
+      let k: u32 in 0..Casts.foes_most? = if let who = c.notes[f].who[Rollers.rider] then Casts.foe_of(who) else none
+      if let r = k {
+        if c.foes[r].more & Casts.quakes_now != 0 {
+          Foes.clear(&c, f, Casts.stands_fast)
+        } else {
+          Foes.mark(&c, f, Casts.stands_fast)
+        }
+      }
+    }
+    else { if c.foes[f].cue == Poses.ended { Falls.kill(&c, f) } }
+  }
+}
+/// `collisionCallback`, and what all do there has been done: they roll over whoever is in their way.
+export positional fn meet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  let b = Casts.foe_body(f)
+  if Rollers.is_still(c, f) or Foes.has(c, f, Casts.is_stone) { return }
+  let by = general(c, f, Settings.enemy_attack_damage)
+  let stands = c.bodies[who].w.floor != Casts.no_floor
+      or (c.bodies[who].kind == .piki and c.bodies[who].stuck_to != none)
+  if who < Casts.captains and stands {
+    let _ = Captains.crush(&c, min(u32(who), 1), by)
+    return
+  }
+  if c.bodies[who].kind == .piki and stands {
+    if let i = Casts.piki_of(who) { let _ = Pikis.crush(&c, i) }
+    return
+  }
+  if c.bodies[who].kind == .foe {
+    if let k = Casts.foe_of(who) { if c.foes[k].id != 99 { let _ = Tempers.blast(&c, k, b, Gekkos.of("10000")) } }
+  }
+  if c.bodies[who].kind == .load {
+    if let k = Casts.load_of(who) {
+      Foes.mark(&c, f, Casts.is_up)
+      c.notes[f].k[Rollers.lift_ticks] = 10
+      c.notes[f].n[Rollers.lift] = c.hauls[k].make.height.over(Gekkos.of("10")).times(Gekkos.of("1.2"))
+      c.notes[f].k[Rollers.has_load] = 1
+    }
+  }
+  let all = stack([u32; Casts.pikis_most])
+  let many = Pikis.list_on(c, who, &all)
+  for n in 0..many {
+    let i: u32 in 0..Casts.pikis_most = all[n] else { continue }
+    if Points.ground_square(c.bodies[Casts.body_of(i)].w.at, Senses.at_of(c, f)).less(n900) {
+      let _ = Pikis.crush(&c, i)
+    }
+  }
+}
+// `frontRollMtxCalc`: how far the front one is turned to the side.
+positional fn lean(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let most = Gekkos.half
+  let least = Gekkos.of("0.025")
+  let back = Gekkos.of("0.05")
+  let part = Gekkos.of("0.75")
+  let off = Bearings.between(c.bodies[Casts.foe_body(f)].w.facing, c.notes[f].n[Rollers.old_facing])
+  let now = c.notes[f].n[Rollers.bend]
+  c.notes[f].n[Rollers.bend] = if off.above(least) then least_of(Gekkos.fused(off, part, now), most)
+      else if off.less(least.negated()) then most_of(Gekkos.fused(off, part, now), most.negated())
+      else if now.above(zero) then most_of(now.minus(back), zero)
+      else least_of(now.plus(back), zero)
+}
+positional fn least_of(x: Gekkos.Single, most: Gekkos.Single) -> Gekkos.Single {
+  return if x.above(most) then most else x
+}
+positional fn most_of(x: Gekkos.Single, least: Gekkos.Single) -> Gekkos.Single {
+  return if x.less(least) then least else x
+}
+/// `doAnimationCullingOff`, before they move on.
+export positional fn rise(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  if c.notes[f].k[Rollers.lift_ticks] > 0 and not Foes.has(c, f, Casts.is_stone) {
+    c.bodies[b].w.at.y = c.bodies[b].w.at.y.plus(c.notes[f].n[Rollers.lift])
+    c.notes[f].k[Rollers.lift_ticks] = wrap(c.notes[f].k[Rollers.lift_ticks] - 1)
+  } else {
+    Foes.clear(&c, f, Casts.is_up)
+    c.notes[f].k[Rollers.lift_ticks] = 0
+  }
+}
+/// The model with both of them turned. Its frame is there already.
+export positional fn stand(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+  // `rearRollMtxCalc`.
+  let at = Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 1)])
+  let low = Sites.look(c.site, Points.Point(x = at.x, y = at.y.plus(Gekkos.of("100")), z = at.z)).low
+  let here = c.bodies[b].w.at.y
+  var high = c.notes[f].n[Rollers.rear]
+  if Foes.has(c, f, Casts.is_up) {
+    if Gekkos.of("10").plus(high).less(here) { high = high.plus(Gekkos.of("2")) }
+  } else {
+    high = high.minus(Gekkos.of("5"))
+  }
+  if high.at_most(low.plus(if c.foes[f].state == Rollers.falls then Gekkos.of("2") else zero)) { high = low }
+  c.notes[f].n[Rollers.rear] = high
+  lean(&c, f)
+  let spin = Points.Point(x = c.notes[f].n[Rollers.spin], y = zero, z = zero)
+  let front = &neck.twists[0]
+  front.joint = Foes.joint(c, f, 0)
+  if c.notes[f].k[Rollers.is_held] != 0 {
+    front.is_put = true
+    front.to = c.notes[f].p[Rollers.held_at]
+  }
+  front.turns = 2
+  Frames.standing(&front.first, ones, c.notes[f].n[Rollers.bend], Points.nowhere)
+  Frames.placed_and_turned(&front.second, ones, spin, Points.nowhere)
+  let back = &neck.twists[1]
+  back.joint = Foes.joint(c, f, 1)
+  back.is_moved = true
+  back.by = Points.Point(x = zero, y = most_of(least_of(high.minus(here), n50), n50.negated()), z = zero)
+  back.share = Gekkos.one
+  back.turns = 1
+  Frames.placed_and_turned(&back.first, ones, spin, Points.nowhere)
+  neck.twist_count = 2
+  Casts.pose(&c, b, neck)
+}

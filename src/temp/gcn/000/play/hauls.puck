@@ -1,0 +1,1031 @@
+/// The loads of a floor in a tick: how they roll, are lifted and go into the pod. From `pelletMgr.cpp`,
+/// `pelletState.cpp` and `dynCreature.cpp` of the original, and for the pod from its `onyonMgr.cpp`.
+module Hauls
+import Bearings
+import Boards
+import Cargos
+import Casts
+import Floorplans
+import Frames
+import Gekkos
+import Homes
+import Loads
+import Parts
+import Points
+import Poses
+import Settings
+import Sites
+import Stiffs
+import Stocks
+import Terrains
+import Texts
+import Trails
+import Walkers
+
+const n2: Gekkos.Single = Gekkos.of("2")
+const n4: Gekkos.Single = Gekkos.of("4")
+const n10: Gekkos.Single = Gekkos.of("10")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n95: Gekkos.Single = Gekkos.of("95")
+const n100: Gekkos.Single = Gekkos.of("100")
+
+// ---- How it lies
+
+/// The places around it, as it lies now.
+positional fn show(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let h = &c.hauls[k]
+  h.load.is_over = h.make.manner != .slides and not h.load.frame.rows[1][1].above(Gekkos.zero)
+}
+// The end of `doAnimation`: everybody sees now where it has come to.
+positional fn settle(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let h = &c.hauls[k]
+  h.load.body.at = h.stiff.at
+  let turned = stack(Frames.Frame)
+  let moved = stack(Frames.Frame)
+  Stiffs.frame_of(&turned, Points.nowhere, h.stiff.turn)
+  let off = Points.times(h.pivot, Gekkos.one.negated())
+  Frames.moved(&moved, off.x, off.y, off.z)
+  Frames.joined(turned, moved, &h.load.frame)
+  Stiffs.put(&h.load.frame, h.load.body.at)
+  for i in 0..h.bead_count { h.beads[i].at = Frames.placed(h.load.frame, h.beads[i].off) }
+  show(&c, k)
+}
+// Its body among the others goes by it, and the other way round after they have touched.
+positional fn tell_body(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let b = Casts.load_body(k)
+  c.bodies[b].w.at = c.hauls[k].load.body.at
+  c.bodies[b].w.velocity = c.hauls[k].load.body.velocity
+}
+/// `getVelocityAt`: how fast it is where somebody touches it.
+export positional fn speed_at(c: Casts.Cast, k: u32 in 0..Casts.loads_most, at: Points.Point) -> Points.Point {
+  return Points.plus(
+    c.bodies[Casts.load_body(k)].w.velocity,
+    Points.cross(c.hauls[k].stiff.spin, Points.minus(at, c.hauls[k].stiff.at)),
+  )
+}
+
+// ---- To come
+
+/// `setPosition`, as it stands when it isn't turned.
+positional fn set_down(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, at: Points.Point) {
+  let h = &c.hauls[k]
+  Stiffs.set_down(&h.stiff, at, h.make.height, h.make.radius, h.make.ease)
+  h.load.body.velocity = Points.nowhere
+  settle(&c, k)
+  if has_model(c, k) { stand(&c, k) }
+  // Until its balls move again it is looked for where its middle is.
+  c.bodies[Casts.load_body(k)].w.center = at
+}
+/// `PelletMgr::birth` and `Pellet::onInit`.
+positional fn bring(
+  c: &Casts.Cast,
+  k: u32 in 0..Casts.loads_most,
+  make: Cargos.Make,
+  is_treasure: bool,
+  ball: u32 in 0..Casts.trees_most,
+) {
+  let b = Casts.load_body(k)
+  Casts.bring(&c, b, .load)
+  c.bodies[b].tree = ball
+  c.bodies[b].w.mass = Gekkos.zero
+  c.bodies[b].w.rolls = true
+  c.bodies[b].w.radius = c.trees[ball].balls[0].radius
+  let h = &c.hauls[k]
+  h.is_there = true
+  h.is_unseen = true
+  h.is_treasure = is_treasure
+  h.make = make
+  h.foe = none
+  h.has_hit = false
+  h.unseen_for = 0
+  h.is_prisoner = false
+  h.state = .lies
+  h.scale = Gekkos.one
+  h.is_held = false
+  h.load = Loads.Load(
+    height = make.height,
+    radius = make.radius,
+    grip = make.grip,
+    least = if make.least == 128 then 1000 else make.least,
+    most = clamp(u32(make.most) else 1, 1, Loads.slots_most),
+    is_treasure = is_treasure,
+    is_turned = true,
+    slowest = c.piki_set[Settings.piki_run_speed].times(c.piki_set[Settings.piki_carry_min_factor]),
+    fastest = c.piki_set[Settings.piki_run_speed].times(c.piki_set[Settings.piki_carry_max_factor]),
+  )
+  h.load.body.radius = c.trees[ball].balls[0].radius
+  Cargos.string(&h, &c.spares)
+}
+/// `becomePellet`: what is left of an enemy.
+export positional fn leave_behind(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, make: Cargos.Make) {
+  var free: u32 in 0..Casts.loads_most? = none
+  for i in Casts.first_remains..Casts.first_fruit { if free == none and not c.hauls[i].is_there { free = i } }
+  let k = free else {
+    c.is_whole = false
+    return
+  }
+  let b = Casts.foe_body(f)
+  // What is left in its place of the one before.
+  let seen = c.bodies[Casts.load_body(k)].sight
+  bring(&c, k, make, false, c.breeds[c.foes[f].breed].ball)
+  c.hauls[k].foe = f
+  c.foes[f].haul = k
+  let pivot = c.hauls[k].pivot
+  let off = Points.Point(
+    x = Points.dot(pivot, row(c.bodies[b].frame, 0)),
+    y = Points.dot(pivot, row(c.bodies[b].frame, 1)),
+    z = Points.dot(pivot, row(c.bodies[b].frame, 2)),
+  )
+  var at = c.bodies[b].w.at
+  at.y = Gekkos.fused(Gekkos.half, make.height, at.y)
+  set_down(&c, k, Points.plus(at, off))
+  turn_like(&c, k, c.bodies[b].frame)
+  c.bodies[Casts.load_body(k)].sight = seen | Casts.is_seen | Casts.seen_by_first | (Casts.seen_by_first << 1)
+  tell_body(&c, k)
+  start_foe(&c, f)
+  c.foes[f].is_halted = true
+}
+positional fn row(f: Frames.Frame, i: u32 in 0..3) -> Points.Point {
+  return Points.Point(x = f.rows[i][0], y = f.rows[i][1], z = f.rows[i][2])
+}
+const lists: [[u8]; 5] = [
+  "numberpellet_config.txt",
+  "carcass_config.txt",
+  "fruit_config.txt",
+  "otakara_config.txt",
+  "item_config.txt",
+]
+const all_makes = "user/Abe/Pellet/us/pelletlist_us.szs"
+positional fn list_of(files: Stocks.Stock, is_tool: bool) -> [u8] {
+  return Stocks.member(files, all_makes, if is_tool then "item_config.txt" else "otakara_config.txt")
+}
+/// Whether a name is that of a tool and no treasure, and what the lists say of it: the first of all that they have.
+export struct Kind without == { is_tool: bool = false found: Cargos.Found }
+export positional fn kind_of(files: Stocks.Stock, name: [u8]) -> Kind? {
+  for i in 0..5 {
+    let found = Cargos.find(Stocks.member(files, all_makes, lists[i]), name) else { continue }
+    return if i < 3 then none else Kind(is_tool = i == 4, found = found)
+  }
+  return none
+}
+// A file that the list names for a treasure.
+positional fn file_of(files: Stocks.Stock, is_tool: bool, number: u32, key: [u8]) -> [u8] {
+  return Cargos.word_of(list_of(files, is_tool), number, key)
+}
+positional fn path_of(files: Stocks.Stock, is_tool: bool, number: u32, arc: &[u8; 96]) -> u32 in 0..=96 {
+  let to = stack(Texts.Writer(to = &arc))
+  to.write("user/Abe/Pellet/us/")
+  to.write(file_of(files, is_tool, number, "archive"))
+  return u32(min(to.used, 96))
+}
+positional fn text_of(files: Stocks.Stock, name: [u8], is_tool: bool, number: u32, key: [u8]) -> [u8] {
+  let own = file_of(files, is_tool, number, key)
+  if own == "" { return "" }
+  let file = stack([u8; 96])
+  let in_it = stack(Texts.Writer(to = &file))
+  in_it.write(name)
+  in_it.write("/")
+  in_it.write(own)
+  return Stocks.member(
+    files,
+    if is_tool then "user/Abe/Pellet/us/item_texts.szs" else "user/Abe/Pellet/us/otakara_texts.szs",
+    file[0..in_it.used] else "",
+  )
+}
+/// The file of the model of the treasure [name].
+export positional fn model_of(files: Stocks.Stock, name: [u8]) -> [u8] {
+  let what = kind_of(files, name) else { return "" }
+  let arc = stack([u8; 96])
+  let path = arc[0..path_of(files, what.is_tool, what.found.number, &arc)] else { return "" }
+  return Stocks.member(files, path, file_of(files, what.is_tool, what.found.number, "bmd"))
+}
+/// Whether a load is a tool.
+export positional fn is_tool(k: u32 in 0..Casts.loads_most) -> bool { return k >= Casts.first_tool }
+// `PelletMgr::birth` for a treasure or a tool, with its model, its balls and its movements.
+// All but what is left of an enemy look like something by themselves.
+positional fn has_model(c: Casts.Cast, k: u32 in 0..Casts.loads_most) -> bool {
+  return k < Casts.first_remains or k >= Casts.first_fruit
+}
+positional fn make_one(c: &Casts.Cast, files: Stocks.Stock, name: [u8], what: Kind) -> u32 in 0..Casts.loads_most? {
+  var free: u32 in 0..Casts.loads_most? = none
+  var like: u32 in 0..Casts.loads_most? = none
+  let from = if what.is_tool then Casts.first_tool else Casts.first_treasure
+  let to = if what.is_tool then Casts.first_tool + Casts.tools_most else Casts.first_tool
+  for n in from..to {
+    let i: u32 in 0..Casts.loads_most = n else { break }
+    if not c.hauls[i].is_there and not c.hauls[i].stays_for {
+      if free == none { free = i }
+    } else if c.hauls[i].number == what.found.number {
+      like = i
+    }
+  }
+  let k = free else {
+    c.is_whole = false
+    return none
+  }
+  let b = Casts.load_body(k)
+  var rig: u32 in 0..Poses.rigs_most = 0
+  var tree: u32 in 0..Casts.trees_most = 0
+  var moves: u32 in 0..Poses.moves_most = 0
+  if let l = like {
+    let other = Casts.load_body(l)
+    rig = c.bodies[other].rig
+    tree = c.bodies[other].tree
+    moves = c.bodies[other].own.first
+  } else {
+    let arc = stack([u8; 96])
+    let path = arc[0..path_of(files, what.is_tool, what.found.number, &arc)] else { return none }
+    let model = model_of(files, name)
+    if model == "" { c.is_whole = false }
+    rig = Poses.take_rig(&c.poses, model)
+    c.leads[rig] = Poses.Leads()
+    tree = Casts.take_tree(&c, text_of(files, name, what.is_tool, what.found.number, "colltree"))
+    if what.found.make.moves {
+      moves = Poses.take_moves(&c.poses, text_of(files, name, what.is_tool, what.found.number, "animmgr"), files, path)
+    }
+  }
+  bring(&c, k, what.found.make, true, tree)
+  c.hauls[k].number = what.found.number
+  dress(&c, k, rig, moves)
+  return k
+}
+positional fn dress(
+  c: &Casts.Cast,
+  k: u32 in 0..Casts.loads_most,
+  rig: u32 in 0..Poses.rigs_most,
+  moves: u32 in 0..Poses.moves_most,
+) {
+  let b = Casts.load_body(k)
+  c.hauls[k].reach = n2.times(Poses.size_of(c.poses.rigs[rig]))
+  c.bodies[b].rig = rig
+  c.bodies[b].own.first = moves
+  c.bodies[b].speed = Gekkos.zero
+  if c.hauls[k].make.moves { Poses.start(&c.bodies[b].own, c.poses, 0, true) }
+}
+/// `birth` for a treasure of the floor, `createShape` and all that it takes along.
+export positional fn lay(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  name: [u8],
+  place: Points.Point,
+  facing: Gekkos.Single,
+) -> u32 in 0..Casts.loads_most? {
+  let _ = Floorplans.pick(&c.dice, 3)
+  let what = kind_of(files, name) else {
+    c.is_whole = false
+    return none
+  }
+  let make = what.found.make
+  let k = make_one(&c, files, name, what) else { return none }
+  let b = Casts.load_body(k)
+  let at = Points.Point(
+    x = place.x,
+    y = Gekkos.fused(Gekkos.half, make.height, Sites.ground_at(c.site, place)),
+    z = place.z,
+  )
+  let lies_deep = make.deep.above(Gekkos.zero)
+  let low = Points.Point(x = place.x, y = Sites.ground_at(c.site, at), z = place.z)
+  set_down(&c, k, if lies_deep then low else at)
+  c.hauls[k].is_held = lies_deep
+  c.bodies[b].is_solid = not lies_deep
+  let turned = stack(Frames.Frame)
+  Frames.standing(&turned, Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one), facing, Points.nowhere)
+  turn_like(&c, k, turned)
+  tell_body(&c, k)
+  stand(&c, k)
+  // Which way its shadow is turned.
+  let _ = Casts.chance(&c)
+  return k
+}
+/// One that an enemy has in its hands from the start. Whoever asks takes hold of it at once.
+export positional fn hold(c: &Casts.Cast, files: Stocks.Stock, name: [u8]) -> u32 in 0..Casts.loads_most? {
+  let what = kind_of(files, name) else { return none }
+  return make_one(&c, files, name, what)
+}
+// The turn that the original makes of three angles in degrees.
+positional fn turn_to(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, way: Points.Point) {
+  let turned = stack(Frames.Frame)
+  Frames.placed_and_turned(&turned, Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one), way, Points.nowhere)
+  turn_like(&c, k, turned)
+  tell_body(&c, k)
+  stand(&c, k)
+}
+/// The name of the one with a number in the list of treasures or tools.
+export positional fn name_at(files: Stocks.Stock, is_tool: bool, number: u32) -> [u8] {
+  return file_of(files, is_tool, number, "name")
+}
+/// `generatorBirth` of a treasure or a tool: what a list of a ground level puts there, turned by [way].
+export positional fn lay_out(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  name: [u8],
+  place: Points.Point,
+  way: Points.Point,
+) -> u32 in 0..Casts.loads_most? {
+  let what = kind_of(files, name) else {
+    c.is_whole = false
+    return none
+  }
+  let make = what.found.make
+  let k = make_one(&c, files, name, what) else { return none }
+  let b = Casts.load_body(k)
+  let at = Points.Point(
+    x = place.x,
+    y = Gekkos.fused(make.height, Gekkos.half, Sites.ground_at(c.site, place)),
+    z = place.z,
+  )
+  let lies_deep = make.deep.above(Gekkos.zero)
+  let low = Points.Point(x = place.x, y = Sites.ground_at(c.site, at), z = place.z)
+  set_down(&c, k, if lies_deep then low else at)
+  c.hauls[k].is_held = lies_deep
+  c.bodies[b].is_solid = not lies_deep
+  turn_to(&c, k, way)
+  let _ = Casts.chance(&c)
+  return k
+}
+/// How the list calls the one with a number on it, and which of the four that is.
+export positional fn number_of(much: i32) -> u32 in 0..4 { return match much { 5 { 1 } 10 { 2 } 20 { 3 } else { 0 } } }
+export positional fn name_of_number(files: Stocks.Stock, number: u32 in 0..4) -> [u8] {
+  return Cargos.word_of(Stocks.member(files, all_makes, lists[0]), number, "name")
+}
+positional fn number_text(files: Stocks.Stock, name: [u8], file: [u8]) -> [u8] {
+  let path = stack([u8; 96])
+  let w = stack(Texts.Writer(to = &path))
+  w.write(name)
+  w.write("/")
+  w.write(file)
+  return Stocks.member(files, "user/Abe/Pellet/us/pellet_texts.szs", path[0..min(w.used, 96)])
+}
+/// The same for a pellet with a number: of the [number]th kind, in a color.
+export positional fn lay_number(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  number: u32 in 0..4,
+  color: u32,
+  place: Points.Point,
+  way: Points.Point,
+) -> u32 in 0..Casts.loads_most? {
+  let list = Stocks.member(files, all_makes, lists[0])
+  let make = Cargos.nth(list, number) else { return none }
+  let free = first(for i in 0..Casts.first_remains where not c.hauls[i].is_there { i }) else {
+    c.is_whole = false
+    return none
+  }
+  let k: u32 in 0..Casts.loads_most = free
+  if not c.numbers[number].is_there {
+    let name = Cargos.word_of(list, number, "name")
+    let arc = stack([u8; 96])
+    let to = stack(Texts.Writer(to = &arc))
+    to.write("user/Abe/Pellet/us/")
+    to.write(Cargos.word_of(list, number, "archive"))
+    let path = arc[0..min(to.used, 96)]
+    c.numbers[number].rig = Poses.take_rig(&c.poses, Stocks.member(files, path, Cargos.word_of(list, number, "bmd")))
+    c.leads[c.numbers[number].rig] = Poses.Leads()
+    c.numbers[number].tree = Casts.take_tree(&c, number_text(files, name, Cargos.word_of(list, number, "colltree")))
+    if make.moves {
+      c.numbers[number].moves = Poses.take_moves(
+        &c.poses,
+        number_text(files, name, Cargos.word_of(list, number, "animmgr")),
+        files,
+        path,
+      )
+    }
+    c.numbers[number].is_there = true
+  }
+  bring(&c, k, make, false, c.numbers[number].tree)
+  c.hauls[k].number = number
+  c.hauls[k].color = color
+  dress(&c, k, c.numbers[number].rig, c.numbers[number].moves)
+  set_down(
+    &c,
+    k,
+    Points.Point(x = place.x, y = Gekkos.fused(make.height, Gekkos.half, Sites.ground_at(c.site, place)), z = place.z),
+  )
+  turn_to(&c, k, way)
+  return k
+}
+/// `PelletBirthBuffer::birthAll`: what an enemy holds has its place from the start, and is gone again until it falls.
+export positional fn hold_back(c: &Casts.Cast, files: Stocks.Stock, name: [u8]) -> u32 in 0..Casts.loads_most? {
+  let what = kind_of(files, name) else { return none }
+  let k = make_one(&c, files, name, what) else { return none }
+  Casts.take_away(&c, Casts.load_body(k))
+  Cargos.unstring(&c.hauls[k], &c.spares)
+  c.hauls[k].is_there = false
+  c.hauls[k].stays_for = true
+  return k
+}
+/// What `throwupItem` does with the treasure of an enemy: it swells up where the middle of that is, and jumps. The one
+/// that comes is the first of its make.
+export positional fn throw_out(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  at: Points.Point,
+  speed: Points.Point,
+) -> u32 in 0..Casts.loads_most? {
+  let own = c.foes[f].treasure else { return none }
+  let held = first(for i in 0..Casts.loads_most where c.hauls[i].stays_for
+      and is_tool(i) == is_tool(own)
+      and c.hauls[i].number == c.hauls[own].number { i }) else {
+    return none
+  }
+  let k: u32 in 0..Casts.loads_most = held
+  let b = Casts.load_body(k)
+  let rig = c.bodies[b].rig
+  let moves = c.bodies[b].own.first
+  let number = c.hauls[k].number
+  let sight = c.bodies[b].sight
+  let make = c.hauls[k].make
+  c.hauls[k].stays_for = false
+  bring(&c, k, make, true, c.bodies[b].tree)
+  c.hauls[k].number = number
+  c.bodies[b].sight = sight
+  let h = &c.hauls[k]
+  h.state = .grows
+  h.swelling = Cargos.Swelling()
+  h.swelling.speed = Gekkos.fused(Gekkos.of("0.62831855"), Casts.chance(&c), Gekkos.of("18.849556"))
+  h.swelling.first = Gekkos.fused(Gekkos.of("0.05"), Casts.chance(&c), Gekkos.of("0.1"))
+  h.swelling.rest = Gekkos.fused(Gekkos.of("0.2"), Casts.chance(&c), Gekkos.of("0.6"))
+  c.bodies[b].gives_way = false
+  dress(&c, k, rig, moves)
+  // Its model is as large as it was until the next tick, but for one that is held.
+  let lies_deep = make.deep.above(Gekkos.zero)
+  if lies_deep { c.hauls[k].scale = a_hundredth }
+  let low = Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z)
+  set_down(&c, k, if lies_deep then low else at)
+  c.hauls[k].is_held = lies_deep
+  c.bodies[b].is_solid = not lies_deep
+  c.hauls[k].scale = a_hundredth
+  c.hauls[k].load.body.velocity = speed
+  tell_body(&c, k)
+  return k
+}
+const a_hundredth: Gekkos.Single = Gekkos.of("0.01")
+// `PelletScaleAppearState::exec`.
+positional fn swell(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let h = &c.hauls[k]
+  let s = &h.swelling
+  var scale = Gekkos.zero
+  if s.time.less(s.first) {
+    scale = s.time.over(s.first)
+  } else {
+    s.angle = Bearings.rounded(Gekkos.fused(s.speed, c.world.time, s.angle))
+    let by = Gekkos.of("0.1").times(s.most)
+    let part = s.time.minus(s.first).over(s.rest)
+    s.most = Gekkos.fused(part, part, Gekkos.one.negated()).negated()
+    scale = Gekkos.fused(by, Bearings.sine(s.angle), Gekkos.one)
+    if s.time.at_least(s.rest.plus(s.first)) {
+      scale = Gekkos.one
+      h.state = .lies
+      c.bodies[Casts.load_body(k)].gives_way = true
+    }
+  }
+  s.time = s.time.plus(c.world.time)
+  h.scale = if scale.same(Gekkos.zero) then a_hundredth else scale
+}
+/// `updateCapture`: a heap [at] a place holds it so far [up], turned as it is.
+export positional fn keep(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, at: Points.Point, up: Gekkos.Single) {
+  if c.hauls[k].is_prisoner { c.hauls[k].unseen_for = 90 }
+  let by = stack(Frames.Frame)
+  let below = stack(Frames.Frame)
+  let now = stack(Frames.Frame)
+  Frames.moved(&by, at.x, at.y, at.z)
+  below.rows = c.hauls[k].load.frame.rows
+  Stiffs.put(&below, Points.Point(x = Gekkos.zero, y = up, z = Gekkos.zero))
+  Frames.joined(by, below, &now)
+  set_down(&c, k, Frames.place_in(now))
+  let h = &c.hauls[k]
+  h.load.frame.rows = now.rows
+  tell_body(&c, k)
+  let b = Casts.load_body(k)
+  let pace = c.bodies[b].speed
+  c.bodies[b].speed = Gekkos.zero
+  stir(&c, k)
+  c.bodies[b].speed = pace
+  stand(&c, k)
+}
+/// `startCapture`: somebody takes it, and holds it [at] a place.
+export positional fn take_hold(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, at: Points.Point) {
+  let b = Casts.load_body(k)
+  c.hauls[k].is_held = true
+  c.bodies[b].is_solid = false
+  set_down(&c, k, at)
+  c.hauls[k].load.body.velocity = Points.nowhere
+  if c.hauls[k].is_treasure {
+    let straight = stack(Frames.Frame)
+    Frames.moved(&straight, at.x, at.y, at.z)
+    c.hauls[k].load.frame.rows = straight.rows
+    stand(&c, k)
+  }
+  tell_body(&c, k)
+  c.bodies[b].w.center = at
+}
+/// `updateCapture`: it goes with a [joint], so far [up] from there.
+export positional fn carry_along(
+  c: &Casts.Cast,
+  k: u32 in 0..Casts.loads_most,
+  joint: Frames.Frame,
+  up: Gekkos.Single,
+) {
+  let above = stack(Frames.Frame)
+  Frames.moved(&above, Gekkos.zero, up, Gekkos.zero)
+  carry_by(&c, k, joint, above)
+}
+/// The same, [off] the joint in any way.
+export positional fn carry_by(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, joint: Frames.Frame, off: Frames.Frame) {
+  if c.hauls[k].is_prisoner { c.hauls[k].unseen_for = 90 }
+  let now = stack(Frames.Frame)
+  Frames.joined(joint, off, &now)
+  set_down(&c, k, Frames.place_in(now))
+  c.hauls[k].load.frame.rows = now.rows
+  tell_body(&c, k)
+  if let f = c.hauls[k].foe {
+    Parts.update(
+      c.trees[c.bodies[Casts.load_body(k)].tree],
+      c.stances[Casts.foe_body(f)],
+      &c.bodies[Casts.load_body(k)].balls,
+    )
+    return
+  }
+  let b = Casts.load_body(k)
+  let pace = c.bodies[b].speed
+  c.bodies[b].speed = Gekkos.zero
+  stir(&c, k)
+  c.bodies[b].speed = pace
+  stand(&c, k)
+}
+/// Nothing of it looks out.
+export positional fn hide(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let b = Casts.load_body(k)
+  c.bodies[b].sight = c.bodies[b].sight & (Casts.is_middling | Casts.is_far | Casts.has_company)
+}
+/// `endCapture`, and how it jumps out.
+export positional fn jump_out(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, speed: Points.Point) {
+  let was = stack(Frames.Frame)
+  was.rows = c.hauls[k].load.frame.rows
+  c.hauls[k].is_held = false
+  c.bodies[Casts.load_body(k)].is_solid = true
+  set_down(&c, k, c.hauls[k].stiff.at)
+  let turned = stack(Frames.Frame)
+  Frames.level(&turned)
+  if c.hauls[k].make.manner != .slides { turned.rows = was.rows }
+  turn_like(&c, k, turned)
+  c.hauls[k].load.body.velocity = speed
+  tell_body(&c, k)
+}
+// A treasure moves while it is carried, and its balls go with its joints.
+positional fn stir(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  if not c.hauls[k].make.moves { return }
+  let b = Casts.load_body(k)
+  Poses.run(&c.bodies[b].own, c.bodies[b].speed)
+  for _ in 0..8 {
+    let e = Poses.next_event(&c.bodies[b].own, &c.poses) else { break }
+    if e.kind != Poses.ended or not c.bodies[b].own.finishes { continue }
+    Poses.start(&c.bodies[b].own, c.poses, 0, true)
+    c.bodies[b].speed = if c.hauls[k].load.is_up then n30.times(c.world.time) else Gekkos.zero
+  }
+  let lead = Poses.lead_of(c.bodies[b].own)
+  c.leads[c.bodies[b].rig] = Poses.Leads(first = lead, second = lead)
+}
+positional fn stand(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let b = Casts.load_body(k)
+  let neck = stack(Poses.Neck)
+  c.bodies[b].frame.rows = c.hauls[k].load.frame.rows
+  c.bodies[b].size = c.hauls[k].scale
+  Casts.pose(&c, b, neck)
+}
+// `setOrientation`. Until the next tick its frame stands without regard to the middle of its beads.
+positional fn turn_like(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, frame: Frames.Frame) {
+  let h = &c.hauls[k]
+  Stiffs.turn_like(&h.stiff, frame)
+  Stiffs.frame_of(&h.load.frame, h.load.body.at, h.stiff.turn)
+  show(&c, k)
+}
+// `startCarcassMotion`.
+positional fn start_foe(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].is_halted = false
+  Poses.start(&c.bodies[Casts.foe_body(f)].own, c.poses, c.breeds[c.foes[f].breed].carried, true)
+}
+
+// ---- To be lifted
+
+/// `startPick`.
+export positional fn pick_up(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  if c.hauls[k].load.is_up { return }
+  if let f = c.hauls[k].foe { start_foe(&c, f) }
+  let b = Casts.load_body(k)
+  if has_model(c, k) and c.hauls[k].make.moves and not c.bodies[b].own.finishes {
+    Poses.start(&c.bodies[b].own, c.poses, 0, true)
+    c.bodies[b].speed = n30.times(c.world.time)
+  }
+  let h = &c.hauls[k]
+  let by = Points.times(
+    Points.way_of(Points.Point(x = h.load.frame.rows[0][1], y = h.load.frame.rows[1][1], z = h.load.frame.rows[2][1])),
+    n4,
+  )
+  h.stiff.at = if h.load.is_over then Points.minus(h.stiff.at, by) else Points.plus(h.stiff.at, by)
+  for i in 0..h.bead_count {
+    h.beads[i].off.y = if h.load.is_over then h.beads[i].off.y.plus(n4) else h.beads[i].off.y.minus(n4)
+  }
+  h.load.is_up = true
+}
+/// `endPick`. It lies there again, or has come [home].
+export positional fn put_down(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, home: bool) {
+  if not c.hauls[k].load.is_up { return }
+  if not home {
+    if let f = c.hauls[k].foe { c.bodies[Casts.foe_body(f)].own.finishes = true }
+    if has_model(c, k) { c.bodies[Casts.load_body(k)].own.finishes = true }
+  }
+  let h = &c.hauls[k]
+  h.load.is_pulled = false
+  h.load.is_up = false
+  for i in 0..h.bead_count {
+    h.beads[i].off.y = if h.load.is_over then h.beads[i].off.y.minus(n4) else h.beads[i].off.y.plus(n4)
+  }
+}
+/// `InteractSuck`: it is under the pod, or under the [home] that it was brought to.
+export positional fn hand_in(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, home: u32) {
+  c.hauls[k].state = .has_come
+  c.hauls[k].home = home
+}
+
+positional fn pod_of(c: Casts.Cast) -> u32 in 0..Casts.things_most {
+  for t in 0..c.thing_count { if c.things[t].role == .pod { return t } }
+  return 0
+}
+
+// ---- Into the pod
+
+positional fn mouth_for(c: Casts.Cast, k: u32 in 0..Casts.loads_most) -> Points.Point {
+  if let h = Homes.home_of(c, c.hauls[k].home) { return Homes.mouth_of(c, h) }
+  let at = c.things[pod_of(c)].at
+  return Points.Point(x = at.x, y = at.y.plus(n95), z = at.z)
+}
+// `PelletGoalState::init`.
+positional fn set_out(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let to = mouth_for(c, k)
+  let h = &c.hauls[k]
+  h.state = .goes_in
+  h.load.claims = 0
+  c.bodies[Casts.load_body(k)].is_alive = false
+  h.far = Points.length_of(Points.minus(to, h.load.body.at))
+  h.delay = Gekkos.of("1.5")
+  h.stiff.velocity.y = Gekkos.zero
+  h.has_to_wait = false
+  if let a = Homes.home_of(c, h.home) {
+    if Homes.has_to_wait(c, a) { h.has_to_wait = true } else { Homes.expect(&c, a) }
+  }
+}
+const whole_turn: Gekkos.Single = Gekkos.of("6.2831855")
+// `PelletGoalState::exec`. False once it is gone.
+positional fn go_in(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) -> bool {
+  let pod = pod_of(c)
+  let to = mouth_for(c, k)
+  let home: u32 in 0..Casts.homes_most? = Homes.home_of(c, c.hauls[k].home)
+  if let f = c.hauls[k].foe {
+    c.bodies[Casts.foe_body(f)].speed = Gekkos.of("90")
+  } else {
+    c.bodies[Casts.load_body(k)].speed = c.world.time.times(Gekkos.of("60"))
+  }
+  let h = &c.hauls[k]
+  if h.sets_out {
+    h.from = h.load.body.at
+    h.part = Gekkos.zero
+    h.sets_out = false
+    h.far = Points.length_of(Points.minus(to, h.from))
+    h.pace = Gekkos.zero
+  }
+  let now = Points.plus(h.from, Points.times(Points.minus(to, h.from), h.part))
+  if let a = home {
+    if h.has_to_wait {
+      if Homes.has_to_wait(c, a) { return true }
+      Homes.expect(&c, a)
+      h.has_to_wait = false
+    }
+  }
+  var is_ready = not h.delay.above(Gekkos.zero)
+  if is_ready { if let a = home { is_ready = Homes.is_ready(&c, a) } }
+  if not is_ready {
+    h.stiff.velocity.x = Gekkos.zero
+    h.stiff.velocity.z = Gekkos.zero
+    h.delay = h.delay.minus(c.world.time)
+    h.sets_out = true
+    return true
+  }
+  h.stiff.at = now
+  h.load.body.at = now
+  let rest = Gekkos.one.minus(h.part)
+  let wave = Gekkos.of("0.03").times(Bearings.sine(Gekkos.of("8").times(whole_turn.times(rest))))
+  h.scale = rest.times(Gekkos.one).plus(wave)
+  h.part = h.part.plus(h.pace.times(c.world.time).over(h.far))
+  h.pace = Gekkos.fused(c.world.time, Gekkos.of("720"), h.pace)
+  if not h.part.at_least(Gekkos.one) { return true }
+  // `InteractSuckDone`.
+  if let a = home {
+    Homes.take_in(&c, a, k)
+  } else {
+    Poses.start(&c.bodies[c.things[pod].body].own, c.poses, 2, true)
+    wrap(c.money += c.hauls[k].make.money)
+  }
+  vanish(&c, k)
+  return false
+}
+/// `kill`.
+export positional fn vanish(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  Casts.take_away(&c, Casts.load_body(k))
+  Cargos.unstring(&c.hauls[k], &c.spares)
+  c.hauls[k].state = .lies
+  c.hauls[k].scale = Gekkos.one
+  c.hauls[k].is_there = false
+  if let f = c.hauls[k].foe { c.foes[f].is_there = false }
+}
+
+// ---- To roll
+
+// `updateClaim`: ten in vain, and it slips towards those who hold it.
+positional fn answer_claims(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let count = c.hauls[k].load.holder_count
+  if c.hauls[k].load.claims < 10 or count == 0 { return }
+  var middle = Points.nowhere
+  for i in 0..count {
+    let who = c.hauls[k].load.holders[min(count - 1 - i, Loads.slots_most - 1)]
+    middle = Points.plus(middle, c.bodies[Casts.body_of(min(u32(who), Casts.pikis_most - 1))].w.at)
+  }
+  let h = &c.hauls[k]
+  let way = Points.way_of(Points.minus(Points.times(middle, Gekkos.one.over(Gekkos.whole(i32(count)))), h.load.body.at))
+  h.stiff.velocity = Points.plus(h.stiff.velocity, Points.times(way, n30))
+  h.load.claims = 0
+}
+// Whether it lies still on a floor, and needs no step.
+positional fn lies_still(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) -> bool {
+  let h = &c.hauls[k]
+  if h.state != .lies or not h.has_hit or h.load.is_up { return false }
+  if not Points.length_of(h.stiff.velocity).less(n10) or not Points.length_of(h.stiff.momentum).less(n100) {
+    return false
+  }
+  let m = stack(Terrains.Move)
+  m.radius = Gekkos.half.times(h.make.height)
+  m.at = h.stiff.at
+  m.at.y = m.at.y.minus(m.radius)
+  m.velocity = Points.Point(x = Gekkos.zero, y = c.world.gravity.negated(), z = Gekkos.zero)
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  if m.floor != Terrains.no_face { return true }
+  let b = stack(Boards.Hits)
+  Boards.trace(&c.boards, &m, &b)
+  return b.floor != Boards.no_hit
+}
+const notes_most: u32 = 256
+// `DynCreature::simulate`: half a tick.
+positional fn roll(c: &Casts.Cast, k: u32 in 0..Casts.loads_most, time: Gekkos.Single) {
+  let h = &c.hauls[k]
+  h.has_hit = false
+  h.pivot_at = Frames.placed(h.load.frame, h.pivot)
+  Stiffs.go_on(&h.stiff, time)
+  for i in 0..h.bead_count {
+    let b = &h.beads[i]
+    b.at = Frames.placed(h.load.frame, b.off)
+    b.touches = false
+    let m = stack(Terrains.Move)
+    let hits = stack(Boards.Hits)
+    let notes = stack([Terrains.Touch; notes_most])
+    m.velocity = Stiffs.speed_at(h.stiff, Points.minus(b.at, h.pivot_at))
+    let more = time.times(Points.length_of(m.velocity))
+    m.radius = b.radius.plus(if more.above(n50) then n50 else more)
+    m.at = b.at
+    m.bounce = Gekkos.one
+    m.is_hard = true
+    Terrains.trace_noting(&m, c.site.ground, time, &notes)
+    m.is_hard = false
+    Boards.trace_noting(&c.boards, &m, &hits, &notes)
+    if m.touches > notes_most { c.is_whole = false }
+    for n in 0..min(m.touches, notes_most) {
+      if not Stiffs.strike(&h.stiff, notes[n].at, notes[n].way) { continue }
+      h.has_hit = true
+      b.touches = true
+      b.way = notes[n].way
+    }
+  }
+}
+positional fn count_walls(h: &Cargos.Haul, hits: bool) {
+  if not h.load.is_up {
+    h.load.wall_time = 0
+  } else if hits {
+    if h.load.wall_time < 100 { h.load.wall_time += 2 }
+  } else if h.load.wall_time > 0 {
+    h.load.wall_time -= 1
+  }
+}
+positional fn go_rolling(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let b = Casts.load_body(k)
+  let h = &c.hauls[k]
+  Stiffs.rest(&h.stiff)
+  if not h.load.is_up {
+    for i in 0..h.bead_count {
+      if h.beads[i].touches { Stiffs.rub(&h.stiff, Points.minus(h.beads[i].at, h.pivot_at), h.beads[i].way) }
+    }
+  }
+  h.stiff.force.y = c.world.gravity.negated()
+  let stays = lies_still(&c, k)
+  let before = h.stiff.at
+  if not stays {
+    if not h.load.is_up {
+      c.bodies[b].w.push.y = Gekkos.zero
+      if c.bodies[b].gives_way { h.stiff.velocity = Points.plus(h.stiff.velocity, c.bodies[b].w.push) }
+    }
+    let half = c.world.time.over(n2)
+    roll(&c, k, half)
+    roll(&c, k, half)
+  }
+  // Walls hold all of it as one ball.
+  let m = stack(Terrains.Move)
+  let hits = stack(Boards.Hits)
+  m.at = before
+  m.radius = Gekkos.half.times(h.make.height)
+  m.velocity = Points.times(Points.minus(h.stiff.at, before), Gekkos.one.over(c.world.time))
+  m.bounce = Gekkos.half
+  let speed = m.velocity
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  Boards.trace(&c.boards, &m, &hits)
+  let wall = if hits.wall != Boards.no_hit then hits.wall_way else m.wall_way
+  count_walls(
+    &h,
+    (hits.wall != Boards.no_hit or m.wall != Terrains.no_face) and not Points.dot(speed, wall).above(Gekkos.half),
+  )
+  h.stiff.at.x = m.at.x
+  h.stiff.at.z = m.at.z
+  let fast = Points.length_of(h.stiff.velocity)
+  let push = Points.length_of(c.bodies[b].w.push)
+  h.stiff.velocity = Points.times(Points.way_of(h.stiff.velocity), if fast.above(push) then fast.minus(push) else fast)
+  c.bodies[b].w.push = Points.nowhere
+}
+// Or it slides as a ball that doesn't turn.
+positional fn go_sliding(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  let b = Casts.load_body(k)
+  let h = &c.hauls[k]
+  let is_up = h.load.is_up
+  let m = stack(Terrains.Move)
+  let hits = stack(Boards.Hits)
+  m.at = h.load.body.at
+  if is_up { m.at.y = m.at.y.minus(n4) }
+  m.radius = Gekkos.half.times(h.make.height)
+  m.bounce = Gekkos.half
+  h.stiff.momentum = Points.nowhere
+  h.stiff.spin = Points.nowhere
+  if not is_up or h.load.body.floor == Terrains.no_face { Walkers.pull_down(&h.load.body, c.world) }
+  c.bodies[b].w.push.y = Gekkos.zero
+  m.velocity = if is_up or not c.bodies[b].gives_way then h.load.body.velocity
+      else Points.plus(h.load.body.velocity, c.bodies[b].w.push)
+  c.bodies[b].w.push = Points.nowhere
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  count_walls(&h, m.wall != Terrains.no_face and not Points.dot(m.velocity, m.wall_way).above(Gekkos.half))
+  Boards.trace(&c.boards, &m, &hits)
+  h.load.body.velocity = m.velocity
+  let on_board = hits.floor != Boards.no_hit
+  h.load.body.floor = if on_board then Walkers.on_board else m.floor
+  if h.load.body.floor != Terrains.no_face and not is_up {
+    let way = if on_board then hits.floor_way else m.floor_way
+    let holds = Points.times(Points.back(Walkers.along(Walkers.fall(c.world), way)), Gekkos.one)
+    let slides = Walkers.along(m.velocity, way)
+    h.load.body.velocity = Points.plus(
+      Points.minus(m.velocity, Points.times(Points.times(slides, c.world.time), n10)),
+      holds,
+    )
+  }
+  if is_up { m.at.y = m.at.y.plus(n4) }
+  h.stiff.at = m.at
+}
+
+// `Pellet::update`. False once it is gone.
+positional fn update(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) -> bool {
+  let b = Casts.load_body(k)
+  let l = &c.hauls[k].load
+  let s = &c.hauls[k].stiff
+  s.velocity = l.body.velocity
+  if l.is_pulled {
+    if l.holder_count == 0 {
+      l.is_pulled = false
+    } else {
+      s.velocity = Points.Point(x = l.pull.x, y = s.velocity.y, z = l.pull.z)
+    }
+  }
+  if not l.is_up {
+    answer_claims(&c, k)
+  } else if Loads.strength(l) < l.least {
+    put_down(&c, k, false)
+    s.velocity = Points.nowhere
+  }
+  c.bodies[b].w.center = c.bodies[b].balls.at[0]
+  Casts.enter(&c, b, l.body.at, c.bodies[b].w.radius)
+  if let f = c.hauls[k].foe {
+    Parts.update(c.trees[c.bodies[b].tree], c.stances[Casts.foe_body(f)], &c.bodies[b].balls)
+    c.bodies[b].w.center = c.bodies[b].balls.at[0]
+  }
+  match c.hauls[k].state {
+    lies { }
+    has_come { set_out(&c, k) }
+    grows { swell(&c, k) }
+    goes_in { if not go_in(&c, k) { return false } }
+  }
+  Casts.look_at(
+    &c,
+    b,
+    c.bodies[b].w.center,
+    if c.hauls[k].foe == none then c.hauls[k].reach else c.bodies[b].w.radius,
+    Gekkos.of("0.07"),
+    Gekkos.of("0.02"),
+  )
+  l.body.velocity = s.velocity
+  if not c.bodies[b].is_alive { return true }
+  if c.hauls[k].is_held { return true }
+  let manner = c.hauls[k].make.manner
+  if manner == .slides or (manner == .rolls_near and c.bodies[b].sight & Casts.is_far != 0) {
+    go_sliding(&c, k)
+  } else {
+    go_rolling(&c, k)
+    l.body.velocity = s.velocity
+  }
+  return true
+}
+// All that happens to one once the floor has ended.
+positional fn is_looked_at(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) -> bool {
+  let b = Casts.load_body(k)
+  Casts.look_at(
+    &c,
+    b,
+    c.bodies[b].balls.at[0],
+    if c.hauls[k].foe == none then c.hauls[k].reach else c.bodies[b].w.radius,
+    Gekkos.of("0.07"),
+    Gekkos.of("0.02"),
+  )
+  return true
+}
+// `mIsInWater`.
+positional fn feel_water(c: &Casts.Cast, k: u32 in 0..Casts.loads_most) {
+  if c.site.water_count == 0 { return }
+  let high = c.hauls[k].make.height
+  var at = c.hauls[k].load.body.at
+  at.y = at.y.minus(high)
+  c.bodies[Casts.load_body(k)].water = Sites.water_at(c.site, at, high)
+}
+/// `PelletMgr::doAnimation`.
+export positional fn act_all(c: &Casts.Cast) {
+  for k in 0..Casts.loads_most {
+    if not c.hauls[k].is_there { continue }
+    if c.hauls[k].unseen_for > 0 { c.hauls[k].unseen_for -= 1 }
+    c.hauls[k].is_unseen = false
+    // One that has just gone into the pod goes through the rest of its last tick too, and whoever looks at it sees that.
+    feel_water(&c, k)
+    let stays = if c.is_active then update(&c, k) else is_looked_at(&c, k)
+    if c.hauls[k].is_held { continue }
+    if has_model(c, k) { stir(&c, k) }
+    settle(&c, k)
+    if has_model(c, k) { stand(&c, k) }
+    if not stays or not c.is_active {
+      if let f = c.hauls[k].foe {
+        Parts.update(
+          c.trees[c.bodies[Casts.load_body(k)].tree],
+          c.stances[Casts.foe_body(f)],
+          &c.bodies[Casts.load_body(k)].balls,
+        )
+      }
+    }
+    tell_body(&c, k)
+  }
+}
+const deepest: Gekkos.Single = Gekkos.of("-500")
+/// `doSimulation`, after they have touched each other. What fell out of the world is set down at the nearest stop.
+export positional fn go_on(c: &Casts.Cast) {
+  for k in 0..Casts.loads_most {
+    if not c.hauls[k].is_there { continue }
+    let b = Casts.load_body(k)
+    c.hauls[k].load.body.velocity = c.bodies[b].w.velocity
+    let at = c.hauls[k].load.body.at
+    if not at.y.less(deepest) { continue }
+    wrap(c.lost += 1)
+    let stop = nearest_free(c, Points.Point(x = at.x, y = Gekkos.zero, z = at.z)) else { continue }
+    var to = c.site.trail.stops[stop].at
+    to.y = n100.plus(Sites.ground_at(c.site, to))
+    set_down(&c, k, to)
+    tell_body(&c, k)
+  }
+}
+// `NotOff`: an open stop that isn't at the hole or the fountain.
+positional fn nearest_free(c: Casts.Cast, at: Points.Point) -> u32 in 0..Trails.stops_most? {
+  var best: u32 in 0..Trails.stops_most? = none
+  var least = Gekkos.of("1280000")
+  for i in 0..c.site.trail.count {
+    let stop = c.site.trail.stops[i].at
+    if c.site.trail.stops[i].is_closed { continue }
+    if any(for t in c.things[0..c.thing_count] {
+      t.role != .pod and Points.ground_length(Points.minus(t.at, stop)).less(Gekkos.of("70"))
+    }) {
+      continue
+    }
+    let far = Points.length_of(Points.minus(stop, at))
+    if far.less(least) {
+      least = far
+      best = i
+    }
+  }
+  return best
+}

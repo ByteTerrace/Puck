@@ -1,0 +1,2 @@
+# blow.sh <seed> <count>: how many lines of blo.sh agree in each of the four parts, and the first screens where each doesn't
+P=$(dirname $(dirname $(readlink -f $0))); H=0 bash $P/sh/blo.sh $1 $2 $3; paste -d' ' $P/out/blo/$1/l $P/out/blo/$1/r | awk '{n++; for(i=6;i<=12;i+=2) if($i!=$(i+12)) {c[i]++; if(!($1 in s)||1) if(w[i]<60) {if(!((i,$1) in t)) {f[i]=f[i]" "$1; w[i]+=length($1)+1; t[i,$1]=1}}}} END{for(i=6;i<=12;i+=2) print $(i-1), c[i]+0, "of", n, "in", f[i]}'

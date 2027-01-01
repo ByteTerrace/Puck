@@ -1,0 +1,142 @@
+/// Bomb rocks: what makes them go off, and how others hold them. From `bomb.cpp` and `bombState.cpp` of the original.
+module Bombs
+import Casts
+import Foes
+import Gekkos
+import Points
+import Poses
+import Settings
+
+export const waits: u32 = 0
+export const burns: u32 = 1
+const flicker: i32 = 0
+const glow: i32 = 1
+
+/// What its file has besides: what it does to enemies, how far up and down it reaches, how many blows it takes, and
+/// after how many ticks at most another one sets it off.
+export const harm_to_foes: u32 = 0
+export const reach_height: u32 = 1
+export const blows_most: u32 = 2
+export const spark_most: u32 = 3
+/// Among the notes: whether somebody has let go of it, since when another one has set it off, how often it was hit as a
+/// stone, whether something slows it down, and two counts of ticks, one for each of the things that it does.
+export const was_held: u32 = 0
+export const spark_ticks: u32 = 1
+export const stone_blows: u32 = 2
+export const is_slowed: u32 = 3
+export const loose_ticks: u32 = 4
+export const end_ticks: u32 = 5
+/// Who carries it.
+export const carrier: u32 = 0
+
+/// Begins with [to], without an end of what came before it.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to == waits {
+    Foes.start_motion(&c, f, flicker)
+    Foes.halt(&c, f)
+    c.notes[f].k[loose_ticks] = 0
+    return
+  }
+  Foes.clear(&c, f, Casts.may_sleep)
+  Foes.start_motion(&c, f, glow)
+  c.notes[f].k[end_ticks] = 0
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].before = c.foes[f].state
+  begin(&c, f, to)
+}
+/// `forceBomb`.
+export positional fn set_off(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state != waits { return }
+  Foes.clear(&c, f, Casts.is_proof)
+  change(&c, f, burns)
+}
+positional fn stands(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.bodies[Casts.foe_body(f)].w.floor != Casts.no_floor
+}
+// `isBombStart`: each time that it is asked it is a tick further.
+positional fn is_sparked(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let old_ticks = c.notes[f].k[spark_ticks]
+  if old_ticks == 0 { return false }
+  c.notes[f].k[spark_ticks] = wrap(old_ticks + 1)
+  if old_ticks < Foes.rest(c, f, spark_most).cut() { return false }
+  c.notes[f].k[spark_ticks] = 0
+  return true
+}
+/// `isAnimStart`: whether something makes it go off now.
+export positional fn is_lit(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return (c.foes[f].drop == 0 and c.foes[f].itch.at_least(Foes.rest(c, f, blows_most)))
+      or (c.notes[f].k[was_held] != 0 and stands(c, f))
+      or is_sparked(&c, f)
+}
+/// `damageCallBack`: blows only make it go off. As a stone it breaks at the fifth.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.notes[f].k[was_held] != 0 and not stands(c, f) { return false }
+  if Foes.has(c, f, Casts.is_stone) {
+    c.notes[f].k[stone_blows] = wrap(c.notes[f].k[stone_blows] + 1)
+    if c.notes[f].k[stone_blows] > 4 { c.breaks = true }
+    return true
+  }
+  Foes.hurt(&c, f, Gekkos.zero, Gekkos.one)
+  return false
+}
+/// `bombCallBack`: another bomb rock sets it off, the sooner the nearer it is. What other enemies blow up is a blow.
+export positional fn catch_fire(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+) -> bool {
+  if c.foes[f].held_by != none or Foes.has(c, f, Casts.is_stone) { return false }
+  let k = Casts.foe_of(who) else { return false }
+  if c.bodies[who].kind != .foe { return false }
+  if c.foes[k].id == c.foes[f].id {
+    if c.foes[f].state == waits and c.notes[f].k[spark_ticks] == 0 {
+      let far = Foes.set(c, f, Settings.enemy_attack_radius)
+      let near = Points.ground_square(c.bodies[who].w.at, c.bodies[Casts.foe_body(f)].w.at)
+      let part = Gekkos.one.minus(near.over(far.times(far))).times(Foes.rest(c, f, spark_most))
+      c.notes[f].k[spark_ticks] = wrap(part.cut() + 1)
+    }
+  } else {
+    let _ = hurt(&c, f)
+  }
+  c.foes[f].itch = Gekkos.zero
+  return true
+}
+/// `startCapture`: [who] holds it at a [joint].
+export positional fn hold(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  joint: u32 in 0..Poses.joints_most,
+) {
+  let b = Casts.foe_body(f)
+  c.foes[f].held_by = who
+  c.foes[f].held_at = joint
+  c.bodies[b].is_solid = false
+  begin(&c, f, waits)
+  c.bodies[b].w.at = Casts.grip_of(c, f)
+  c.bodies[b].w.velocity = Points.nowhere
+  c.bodies[b].w.target = Points.nowhere
+  Foes.mark(&c, f, Casts.stands_fast | Casts.is_proof)
+  Foes.clear(&c, f, Casts.may_sleep)
+}
+/// `endCapture`: they let go of it, and it goes off where it comes down.
+export positional fn let_go(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.stands_fast | Casts.is_proof)
+  c.notes[f].k[was_held] = 1
+  c.foes[f].held_by = none
+  c.bodies[Casts.foe_body(f)].is_solid = true
+}
+/// The bomb rock that a Dirigibug has, among its notes.
+export const held: u32 = 1
+/// `throwBomb`: the Dirigibug lets go of its bomb rock.
+export positional fn throw(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, flight: Points.Point) {
+  let b: u16 in 0..Casts.bodies_most = c.notes[f].who[held] else { return }
+  c.notes[f].who[held] = none
+  let k = Casts.foe_of(b) else { return }
+  let_go(&c, k)
+  c.bodies[b].w.velocity = flight
+  c.bodies[b].w.facing = c.bodies[Casts.foe_body(f)].w.facing
+}

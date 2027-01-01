@@ -1,0 +1,378 @@
+/// The way that a load is carried: `ActPathMove` in `aiPrimitives.cpp` of the original, which the Pikmin that leads
+/// goes by. It looks for a way over the stops of the map, and pulls the load along a curve through them.
+module Errands
+import Bearings
+import Floorplans
+import Gekkos
+import Loads
+import Points
+import Trails
+import Walkers
+
+export struct Goal without == {
+  is_there: bool = false home: u32 = 4 at: Points.Point stop: u32 in 0..Trails.stops_most = 0
+}
+/// Where loads go: to one of the three Onions, by the color of most of those who carry, or to the pod.
+export struct Goals without == { onions: [Goal; 3] pod: Goal }
+
+export enum State: u8 { searches = 0 moves = 1 arrives = 2 circles = 3 }
+export enum Outcome: u8 { done = 0 goes_on = 1 fails = 2 }
+export struct Errand without == {
+  state: State = .searches
+  goal: Points.Point
+  home: u32 = 4                         // The color of the Onyon that it goes to, or 4.
+  search: Trails.Search
+  is_searching: bool = false        // `mContextHandle`.
+  answer: Trails.Answer = .busy
+  tries: u32 in 0..=3 = 0
+  path: [u8; Trails.stops_most]
+  length: u32 in 0..=Trails.stops_most = 0
+  at: i32 = -1                      // The last stop of [path] that it has passed.
+  begin: Points.Point
+  curve: [Points.Point; 4]
+  way: Points.Point                 // `mNewVelocity`.
+  before: Points.Point
+  first: u32 in 0..Trails.stops_most = 0
+  waits_for: u32 in 0..Trails.stops_most = 0
+  rest: Points.Point
+  angle: Gekkos.Single
+}
+
+const n0_3: Gekkos.Single = Gekkos.of("0.3")
+const n1_5: Gekkos.Single = Gekkos.of("1.5")
+const n2: Gekkos.Single = Gekkos.of("2")
+const n4: Gekkos.Single = Gekkos.of("4")
+const n4_5: Gekkos.Single = Gekkos.of("4.5")
+const n5: Gekkos.Single = Gekkos.of("5")
+const n6: Gekkos.Single = Gekkos.of("6")
+const n10: Gekkos.Single = Gekkos.of("10")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n100: Gekkos.Single = Gekkos.of("100")
+const n130: Gekkos.Single = Gekkos.of("130")
+const n160: Gekkos.Single = Gekkos.of("160")
+const n700: Gekkos.Single = Gekkos.of("700")
+
+/// `getCarrySpeed`.
+export positional fn speed_of(l: Loads.Load) -> Gekkos.Single {
+  let more = Gekkos.one.plus(l.power).minus(Gekkos.whole(l.least)).over(Gekkos.whole(i32(l.most)))
+  return Gekkos.fused(more, l.fastest.minus(l.slowest), l.slowest)
+}
+
+// ---- Where to
+
+/// `getPelletGoal`.
+positional fn choose(l: Loads.Load, goals: Goals, dice: &Floorplans.Dice) -> Goal {
+  if l.is_treasure { return goals.pod }
+  let most = max(l.colors[0], max(l.colors[1], l.colors[2]))
+  var kinds = stack([u32 in 0..3; 3])
+  var count: u32 in 0..=3 = 0
+  for c in 0..3 {
+    if l.colors[c] != most or count >= 3 { continue }
+    kinds[count] = c
+    count += 1
+  }
+  let n = u32(Floorplans.pick(&dice, i32(count))) else 0
+  let kind = if n >= count then kinds[0] else kinds[min(n, 2)]
+  if goals.onions[kind].is_there { return goals.onions[kind] }
+  return if goals.onions[1].is_there then goals.onions[1] else goals.pod
+}
+/// `ActPathMove::init`.
+export positional fn begin(e: &Errand, l: &Loads.Load, map: Trails.Map, goals: Goals, dice: &Floorplans.Dice) {
+  e.way = Points.nowhere
+  plan(&e, &l, map, goals, &dice, -1)
+  e.before = l.body.at
+}
+// `initPathfinding`. The first way must not lead over the stop [avoids].
+positional fn plan(e: &Errand, l: &Loads.Load, map: Trails.Map, goals: Goals, dice: &Floorplans.Dice, avoids: i32) {
+  l.body.velocity = Points.nowhere
+  let look = stack(Trails.Look(at = l.body.at, room = l.room))
+  look.links[0] = avoids
+  var edge: Trails.Edge? = Trails.nearest_edge(map, look)
+  if edge == none {
+    look.links[0] = -1
+    edge = Trails.nearest_edge(map, look)
+  }
+  let found = edge else Trails.Edge()
+  let from = if map.stops[found.from].is_closed then found.to else found.from
+  e.first = from
+  let goal = choose(l, goals, &dice)
+  e.goal = goal.at
+  e.home = goal.home
+  let is_blue = l.colors[0] + l.colors[5] == Loads.count_of(l)
+  look_for(
+    &e,
+    map,
+    goal.stop,
+    Trails.Rules(keeps_out_of_closed = true, goes_through_water = is_blue, no_bridge_from_water = true),
+  )
+  e.tries = 0
+}
+positional fn look_for(e: &Errand, map: Trails.Map, to: u32 in 0..Trails.stops_most, rules: Trails.Rules) {
+  e.state = .searches
+  e.search.from = e.first
+  e.search.to = to
+  e.search.rules = rules
+  Trails.begin(&e.search, map)
+  e.is_searching = true
+  e.answer = .busy
+}
+/// `Pathfinder::update`: one stop further, once in each tick.
+export positional fn search_on(e: &Errand, map: Trails.Map) {
+  if e.is_searching and e.answer == .busy { e.answer = Trails.go_on(&e.search, map, 1) }
+}
+/// `ActPathMove::cleanup`.
+export positional fn stop(e: &Errand, l: &Loads.Load) {
+  if l.is_up { l.is_pulled = false }
+  e.is_searching = false
+}
+
+// ---- The curve
+
+positional fn stop_at(e: Errand, i: i32) -> u32 in 0..Trails.stops_most {
+  let n = u32(i) else { return 0 }
+  return e.path[min(n, Trails.stops_most - 1)]
+}
+positional fn is_behind(e: Errand, i: i32) -> bool { return i >= i32(e.length) }
+// `crGetPoint`, `crGetRadius` and `crPointOpen`.
+positional fn point(e: Errand, map: Trails.Map, i: i32) -> Points.Point {
+  return if i < 0 then e.begin else if is_behind(e, i) then e.goal else map.stops[stop_at(e, i)].at
+}
+positional fn radius(e: Errand, map: Trails.Map, l: Loads.Load, i: i32) -> Gekkos.Single {
+  return if i < 0 then l.body.radius else if is_behind(e, i) then n50 else map.stops[stop_at(e, i)].radius
+}
+positional fn is_open(e: Errand, map: Trails.Map, i: i32) -> bool {
+  return i < 0 or is_behind(e, i) or not map.stops[stop_at(e, i)].is_closed
+}
+// `CRSplineTangent`.
+positional fn tangent(c: [Points.Point; 4], t: Gekkos.Single) -> Points.Point {
+  let square = t.times(t)
+  let a = Gekkos.fused(n1_5.negated(), square, n2.times(t)).minus(Gekkos.half)
+  let b = Gekkos.fused_less(n4_5, square, n5.times(t))
+  let d = Gekkos.fused(n4_5.negated(), square, n4.times(t)).plus(Gekkos.half)
+  let e = Gekkos.fused_less(n1_5, square, t)
+  return Points.plus(
+    Points.plus(Points.plus(Points.times(c[0], a), Points.times(c[1], b)), Points.times(c[2], d)),
+    Points.times(c[3], e),
+  )
+}
+// `Tube::collide`, but for where it touches.
+positional fn is_in_tube(
+  a: Points.Point,
+  wide_a: Gekkos.Single,
+  b: Points.Point,
+  wide_b: Gekkos.Single,
+  at: Points.Point,
+  ball: Gekkos.Single,
+) -> bool {
+  let between = Points.minus(b, a)
+  let long = Points.length_of(between)
+  if long.same(Gekkos.zero) { return false }
+  let share = Points.dot(Points.way_of(between), Points.minus(at, a)).over(long)
+  let off = Points.length_of(Points.minus(Points.plus(Points.times(between, share), a), at))
+  let wide = Gekkos.fused(Gekkos.one.minus(share), wide_a, wide_b.times(share))
+  return share.at_least(Gekkos.zero) and share.at_most(Gekkos.one) and ball.plus(wide).minus(off).at_least(Gekkos.zero)
+}
+positional fn touch(a: Points.Point, wide_a: Gekkos.Single, b: Points.Point, wide_b: Gekkos.Single) -> bool {
+  let off = Points.minus(b, a)
+  let far = Points.squares(off.x, off.y, off.z)
+  let both = wide_b.plus(wide_a)
+  return Gekkos.fused_less(both, both, far).negated().at_most(Gekkos.zero)
+}
+positional fn flat(p: Points.Point) -> Points.Point { return Points.Point(x = p.x, y = Gekkos.zero, z = p.z) }
+
+positional fn put_points(e: &Errand, map: Trails.Map) {
+  for i in 0..4 { e.curve[i] = point(e, map, wrap(e.at + i32(i) - 1)) }
+}
+// `crInit`: where on the found way the load gets on.
+positional fn get_on(e: &Errand, l: Loads.Load, map: Trails.Map) {
+  e.at = -1
+  e.begin = l.body.at
+  let a = point(e, map, 0)
+  let b = point(e, map, 1)
+  let is_same = a.x.same(b.x) and a.y.same(b.y) and a.z.same(b.z)
+  if not is_same
+      and is_in_tube(a, radius(e, map, l, 0), b, radius(e, map, l, 1), e.begin, Gekkos.zero)
+      and is_open(e, map, 1) {
+    e.at = 0
+    e.curve[0] = e.begin
+    e.curve[1] = e.begin
+    e.curve[2] = b
+    e.curve[3] = point(e, map, 2)
+    return
+  }
+  put_points(&e, map)
+  if e.length < 2 { return }
+  let from = map.stops[stop_at(e, 0)].at
+  let to = map.stops[stop_at(e, 1)].at
+  let between = Points.minus(to, from)
+  let long = Points.length_of(between)
+  let way = Points.way_of(between)
+  if long.same(Gekkos.zero) {
+    e.curve[2] = from
+    return
+  }
+  let share = Points.dot(way, Points.minus(e.begin, from)).over(long)
+  e.curve[2] = if share.less(Gekkos.zero) then from
+      else if share.above(Gekkos.one) then to
+      else Points.plus(Points.times(way, share.times(long)), from)
+}
+// `contextCheck`: false where the load has come too far off its way.
+positional fn is_on_way(e: Errand, l: Loads.Load, map: Trails.Map) -> bool {
+  let at = l.body.at
+  if e.at < 0 {
+    let off = Points.minus(e.begin, at)
+    // The original adds x to itself here where it means to square it.
+    let twice = off.x.plus(off.x)
+    if not twice.plus(off.z.times(off.z)).above(Gekkos.zero) { return true }
+    let square = Gekkos.fused(off.z, off.z, twice)
+    return not (if square.above(Gekkos.zero) then square.root() else square).above(n700)
+  }
+  let a = flat(point(e, map, e.at))
+  let b = flat(point(e, map, wrap(e.at + 1)))
+  let wide_a = radius(e, map, l, e.at)
+  let wide_b = radius(e, map, l, wrap(e.at + 1))
+  let here = flat(at)
+  return is_in_tube(a, wide_a, b, wide_b, here, l.radius)
+      or touch(a, wide_a, here, l.radius)
+      or touch(b, wide_b, here, l.radius)
+}
+positional fn pass(e: &Errand, map: Trails.Map, at_end: Gekkos.Single) {
+  if e.at >= i32(e.length) - 2 {
+    e.state = .arrives
+    e.way = Points.way_of(tangent(e.curve, at_end))
+    return
+  }
+  wrap(e.at += 1)
+  put_points(&e, map)
+  e.way = Points.way_of(tangent(e.curve, Gekkos.zero))
+}
+// `crMove`: which way to pull.
+positional fn steer(e: &Errand, l: &Loads.Load, map: Trails.Map, goals: Goals, dice: &Floorplans.Dice) {
+  let from = point(e, map, e.at)
+  let to = e.curve[2]
+  if not is_open(e, map, wrap(e.at + 1 + (if e.at == -1 then 1 else 0))) {
+    e.waits_for = stop_at(e, wrap(e.at + 1 + (if e.at == -1 then 1 else 0)))
+    e.state = .circles
+    e.rest = l.body.at
+    e.angle = Gekkos.zero
+  }
+  let at = l.body.at
+  if Points.ground_length(Points.minus(at, to)).less(n6) {
+    pass(&e, map, Gekkos.one)
+    return
+  }
+  if not is_on_way(e, l, map) {
+    e.way = Points.nowhere
+    plan(&e, &l, map, goals, &dice, -1)
+    return
+  }
+  let between = Points.minus(to, from)
+  let long = Points.length_of(between)
+  let way = Points.way_of(between)
+  let share = if not long.above(Gekkos.zero) then Gekkos.one
+      else kept_in(Points.dot(way, Points.minus(at, from)).over(long))
+  let foot = Points.Point(x = way.x.times(share.times(long)), y = Gekkos.zero, z = way.z.times(share.times(long)))
+  let off = flat(Points.minus(Points.plus(foot, from), at))
+  let far = Points.length_of(off)
+  let back = Points.way_of(off)
+  let mean = Gekkos.fused(
+    Gekkos.one.minus(share),
+    radius(e, map, l, e.at),
+    share.times(radius(e, map, l, wrap(e.at + 1))),
+  )
+  var part = Gekkos.size_of(far).over(if mean.same(Gekkos.zero) then Gekkos.one else mean)
+  if part.less(n0_3) { part = Gekkos.zero }
+  if part.above(n2) and Gekkos.size_of(far).above(n130) { return }
+  part = kept_in(part)
+  if share.at_least(Gekkos.one) {
+    pass(&e, map, share)
+    return
+  }
+  let along = Points.way_of(tangent(e.curve, share))
+  e.way = Points.plus(Points.times(along, Gekkos.one.minus(part)), Points.times(back, part))
+  if Gekkos.fused(e.way.x, way.x, e.way.z.times(way.z)).at_most(Gekkos.zero) { e.way = way }
+}
+positional fn kept_in(x: Gekkos.Single) -> Gekkos.Single {
+  return if x.less(Gekkos.zero) then Gekkos.zero else if x.above(Gekkos.one) then Gekkos.one else x
+}
+
+// ---- A tick
+
+/// `ActPathMove::exec`: a tick of the one who leads. It is [Outcome.done] where the load can be let go.
+export positional fn go_on(
+  e: &Errand,
+  l: &Loads.Load,
+  map: Trails.Map,
+  goals: Goals,
+  world: Walkers.World,
+  dice: &Floorplans.Dice,
+) -> Outcome {
+  match e.state {
+    searches { return wait(&e, &l, map) }
+    moves { move(&e, &l, map, goals, &dice) }
+    arrives { return arrive(&e, &l) }
+    circles { circle(&e, &l, map, world) }
+  }
+  return .goes_on
+}
+positional fn wait(e: &Errand, l: &Loads.Load, map: Trails.Map) -> Outcome {
+  Loads.pull(&l, Points.nowhere)
+  if not e.is_searching { return .fails }
+  if l.is_up { l.body.velocity = Points.nowhere }
+  match e.answer {
+    busy { }
+    found {
+      e.length = Trails.path(e.search, &e.path)
+      e.state = .moves
+      get_on(&e, l, map)
+    }
+    none_left {
+      e.tries = min(e.tries + 1, 3)
+      look_for(
+        &e,
+        map,
+        e.search.to,
+        Trails.Rules(goes_through_water = true, no_bridge_from_water = true, goes_unseen = e.tries >= 2),
+      )
+    }
+  }
+  return .goes_on
+}
+positional fn move(e: &Errand, l: &Loads.Load, map: Trails.Map, goals: Goals, dice: &Floorplans.Dice) {
+  let speed = speed_of(l)
+  steer(&e, &l, map, goals, &dice)
+  e.way = Points.times(Points.way_of(flat(e.way)), speed)
+  Loads.pull(&l, e.way)
+  let moved = Points.distance(l.body.at, e.before)
+  e.before = l.body.at
+  if l.wall_time > 99 and moved.less(Gekkos.one) {
+    // It is stuck at a wall, and looks for another way.
+    l.wall_time = 0
+    plan(&e, &l, map, goals, &dice, i32(e.first))
+  }
+}
+positional fn arrive(e: &Errand, l: &Loads.Load) -> Outcome {
+  let off = Points.minus(e.goal, l.body.at)
+  if Gekkos.fused(off.x, off.x, off.z.times(off.z)).less(n100) { return .done }
+  Loads.pull(&l, Points.times(flat(Points.way_of(off)), speed_of(l)))
+  return .goes_on
+}
+// `execMoveGuru`: it goes in a circle until the next stop opens.
+positional fn circle(e: &Errand, l: &Loads.Load, map: Trails.Map, world: Walkers.World) {
+  if not map.stops[e.waits_for].is_closed {
+    e.state = .moves
+    return
+  }
+  var middle = e.rest
+  if e.at >= 0 {
+    let at = map.stops[stop_at(e, e.at)].at
+    let between = Points.minus(map.stops[e.waits_for].at, at)
+    let far = Points.length_of(between).minus(n160)
+    middle = Points.plus(at, Points.times(Points.way_of(between), if far.less(Gekkos.zero) then Gekkos.zero else far))
+  }
+  e.angle = Gekkos.fused(Bearings.half_turn, world.time, e.angle)
+  if e.angle.above(Bearings.turn) { e.angle = e.angle.minus(Bearings.turn) }
+  let round = Points.times(Points.Point(x = Bearings.sine(e.angle), y = Gekkos.zero, z = Bearings.cosine(e.angle)), n10)
+  let way = Points.way_of(flat(Points.minus(Points.plus(round, middle), l.body.at)))
+  Loads.pull(&l, Points.times(way, speed_of(l).times(Gekkos.half)))
+}

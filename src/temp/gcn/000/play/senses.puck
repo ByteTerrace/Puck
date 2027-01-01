@@ -1,0 +1,380 @@
+/// What enemies see, how they turn and walk, and how they bite, swallow and shake off: what many kinds have in common.
+/// From `enemyAction.cpp` of the original, and from what `EnemyBase.h` has for all.
+module Senses
+import Bearings
+import Captains
+import Casts
+import Foes
+import Frames
+import Gekkos
+import Parts
+import Pikis
+import Points
+import Settings
+
+const n180: Gekkos.Single = Gekkos.of("180")
+const degree: Gekkos.Single = Gekkos.one.over(n180)
+const farthest: Gekkos.Single = Gekkos.Single(bits = 0x7F7FFFFF)     // `FLT_MAX`.
+
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+export positional fn at_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  return c.bodies[Casts.foe_body(f)].w.at
+}
+
+// ---- To see
+
+export positional fn radians(degrees: Gekkos.Single) -> Gekkos.Single {
+  return Bearings.half_turn.times(degree.times(degrees))
+}
+export positional fn is_within(angle: Gekkos.Single, degrees: Gekkos.Single) -> bool {
+  return Gekkos.size_of(angle).at_most(radians(degrees))
+}
+/// `getAngDist`: how far it must turn to look at a place.
+export positional fn off_by(c: Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) -> Gekkos.Single {
+  let at = at_of(c, f)
+  return Bearings.between(
+    Bearings.rounded(Bearings.angle(to.x.minus(at.x), to.z.minus(at.z))),
+    c.bodies[Casts.foe_body(f)].w.facing,
+  )
+}
+export positional fn square(a: Points.Point, b: Points.Point) -> Gekkos.Single {
+  let off = Points.minus(a, b)
+  return Points.squares(off.x, off.y, off.z)
+}
+export positional fn can_be_seen(c: Casts.Cast, b: u16 in 0..Casts.bodies_most) -> bool {
+  if b < Casts.captains { return c.bodies[b].is_alive }
+  // Who goes after an enemy is no Pikmin for the others: `isPikmin`.
+  if let i = Casts.piki_of(b) { if c.pikis[i].act == Casts.goes_after { return false } }
+  return c.bodies[b].is_alive and not (c.bodies[b].stuck_to != none and c.bodies[b].in_mouth)
+}
+/// `getNearestPikminOrNavi`: the nearest Pikmin that it sees, or a captain if none is nearer.
+export positional fn nearest(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  degrees: Gekkos.Single,
+  far: Gekkos.Single,
+) -> u16 in 0..Casts.bodies_most? {
+  return nearest_but(c, f, degrees, far, none, none)
+}
+/// The same for who hangs neither on [a] nor on [b].
+export positional fn nearest_but(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  degrees: Gekkos.Single,
+  far: Gekkos.Single,
+  a: u16 in 0..Casts.bodies_most?,
+  b: u16 in 0..Casts.bodies_most?,
+) -> u16 in 0..Casts.bodies_most? { return nearest_of(c, f, degrees, far, a, b, Casts.first_foe) }
+positional fn hangs_on(c: Casts.Cast, who: u16 in 0..Casts.bodies_most, on: u16 in 0..Casts.bodies_most?) -> bool {
+  return on != none and c.bodies[who].stuck_to == on
+}
+positional fn nearest_of(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  degrees: Gekkos.Single,
+  far: Gekkos.Single,
+  one: u16 in 0..Casts.bodies_most?,
+  other: u16 in 0..Casts.bodies_most?,
+  count: u32 in 0..=102,
+) -> u16 in 0..Casts.bodies_most? {
+  var best: u16 in 0..Casts.bodies_most? = none
+  var least = if far.less(Gekkos.zero) then farthest else far.times(far)
+  let most = radians(degrees)
+  for b in 0..count {
+    if not can_be_seen(c, u16(b)) or hangs_on(c, u16(b), one) or hangs_on(c, u16(b), other) { continue }
+    let at = Casts.place_of(c, u16(b))
+    if not Gekkos.size_of(off_by(c, f, at)).at_most(most) { continue }
+    let near = Points.ground_square(at, at_of(c, f))
+    if near.less(least) {
+      least = near
+      best = u16(b)
+    }
+  }
+  return best
+}
+/// `getNearestNavi`.
+export positional fn nearest_captain(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  degrees: Gekkos.Single,
+  far: Gekkos.Single,
+) -> u16 in 0..Casts.bodies_most? {
+  var best: u16 in 0..Casts.bodies_most? = none
+  var least = far.times(far)
+  for n in 0..2u32 {
+    if not c.bodies[n].is_alive { continue }
+    let at = Casts.place_of(c, u16(n))
+    if not Gekkos.size_of(off_by(c, f, at)).at_most(radians(degrees)) { continue }
+    let near = Points.ground_square(at, at_of(c, f))
+    if near.less(least) {
+      least = near
+      best = u16(n)
+    }
+  }
+  return best
+}
+/// `isPikminOrNaviInRange`. A captain counts also when dead.
+export positional fn is_any_near(c: Casts.Cast, f: u32 in 0..Casts.foes_most, far: Gekkos.Single) -> bool {
+  let most = far.times(far)
+  for b in 0..Casts.first_foe {
+    if (b < 2 or can_be_seen(c, u16(b))) and square(Casts.place_of(c, u16(b)), at_of(c, f)).less(most) { return true }
+  }
+  return false
+}
+/// How many Pikmin that it can see are so near: `getSurroundPikminNum`.
+export positional fn count_near(c: Casts.Cast, f: u32 in 0..Casts.foes_most, far: Gekkos.Single) -> i32 {
+  let most = far.times(far)
+  return i32(count(for b in Casts.first_piki..Casts.first_foe where can_be_seen(c, u16(b))
+      and square(c.bodies[b].w.at, at_of(c, f)).less(most)))
+}
+export positional fn can_attack(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  prey: u16 in 0..Casts.bodies_most,
+) -> bool {
+  return can_attack_off(c, f, prey, off_by(c, f, Casts.place_of(c, prey)))
+}
+/// `isTargetAttackable`, where it was known before how far it is [off].
+export positional fn can_attack_off(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  prey: u16 in 0..Casts.bodies_most,
+  off: Gekkos.Single,
+) -> bool {
+  let far = setting(c, f, Settings.enemy_max_attack_range)
+  return square(Casts.place_of(c, prey), at_of(c, f)).less(far.times(far))
+      and is_within(off, setting(c, f, Settings.enemy_max_attack_angle))
+}
+/// `isTargetOutOfRange`.
+export positional fn has_lost(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  prey: u16 in 0..Casts.bodies_most,
+  degrees: Gekkos.Single,
+) -> bool {
+  return has_lost_at(c, f, prey, off_by(c, f, Casts.place_of(c, prey)), degrees)
+}
+/// The same where it is known how far it must [turn].
+export positional fn has_lost_at(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  prey: u16 in 0..Casts.bodies_most,
+  turn: Gekkos.Single,
+  degrees: Gekkos.Single,
+) -> bool {
+  let off = Points.minus(Casts.place_of(c, prey), at_of(c, f))
+  let far = Gekkos.fused(off.x, off.x, off.z.times(off.z))
+  let near = setting(c, f, Settings.enemy_private_radius)
+  let sight = setting(c, f, Settings.enemy_sight_radius)
+  return (far.above(near.times(near))
+      and far.above(sight.times(sight))
+      and Gekkos.size_of(off.y).less(setting(c, f, Settings.enemy_fov)))
+      or not is_within(turn, degrees)
+}
+
+// ---- To turn and to walk
+
+/// `turnToTarget`: a step of the way round, and how far it was off.
+export positional fn turn_to(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) -> Gekkos.Single {
+  return turn_by(&c, f, to, setting(c, f, Settings.enemy_turn_speed))
+}
+/// The same where its kind says what [part] of the way a step is.
+export positional fn turn_by(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  to: Points.Point,
+  part: Gekkos.Single,
+) -> Gekkos.Single {
+  return turn_within(&c, f, to, part, setting(c, f, Settings.enemy_max_turn_angle))
+}
+/// The same with a speed and a largest step of its own.
+export positional fn turn_within(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  to: Points.Point,
+  speed: Gekkos.Single,
+  degrees: Gekkos.Single,
+) -> Gekkos.Single {
+  let b = Casts.foe_body(f)
+  let off = off_by(c, f, to)
+  let wanted = off.times(speed)
+  let most = radians(degrees)
+  let step = if not Gekkos.size_of(wanted).above(most) then wanted
+      else if wanted.above(Gekkos.zero) then most
+      else most.negated()
+  c.bodies[b].w.facing = Bearings.rounded(step.plus(c.bodies[b].w.facing))
+  return off
+}
+/// `walkToTarget`.
+export positional fn walk_to(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) {
+  let _ = turn_to(&c, f, to)
+  go_ahead(&c, f, setting(c, f, Settings.enemy_move_speed))
+}
+/// `setTargetSpeed`: the way that it looks.
+export positional fn go_ahead(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, speed: Gekkos.Single) {
+  let b = Casts.foe_body(f)
+  c.bodies[b].w.target.x = speed.times(Bearings.true_sine(c.bodies[b].w.facing))
+  c.bodies[b].w.target.z = speed.times(Bearings.true_cosine(c.bodies[b].w.facing))
+}
+
+/// `isStartFlick`: it shakes when it has been hit often enough, for how many hang on it.
+export positional fn begins_to_shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if not would_shake(c, f) { return false }
+  c.foes[f].itch = Gekkos.zero
+  return true
+}
+/// The same without that it counts anew.
+export positional fn would_shake(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let itch = c.foes[f].itch
+  let hits = (if itch.at_least(Gekkos.zero) then itch.plus(Gekkos.half) else itch.minus(Gekkos.half)).cut() & 255
+  let stuck = c.foes[f].stuck
+  let most = setting(
+    c,
+    f,
+    if stuck < setting(c, f, Settings.enemy_shake_off_sticking1).cut() then Settings.enemy_shake_off_blow_a
+        else if stuck < setting(c, f, Settings.enemy_shake_off_sticking2).cut() then Settings.enemy_shake_off_blow_b
+        else if stuck < setting(c, f, Settings.enemy_shake_off_sticking3).cut() then Settings.enemy_shake_off_blow_c
+        else Settings.enemy_shake_off_blow_d,
+  ).cut()
+  return hits > most
+}
+/// `attackNavi`.
+export positional fn bite_captains(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { let _ = bite_any_captain(&c, f) }
+/// The same, and how many were in its way.
+export positional fn bite_any_captain(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 {
+  var count: u32 = 0
+  let most = radians(setting(c, f, Settings.enemy_attack_hit_angle))
+  for n in 0..2u32 {
+    let at = Casts.place_of(c, u16(n))
+    if not Gekkos.size_of(off_by(c, f, at)).less(most)
+        or not Points.distance(at_of(c, f), at).less(setting(c, f, Settings.enemy_attack_radius)) {
+      continue
+    }
+    Captains.hit(&c, n, setting(c, f, Settings.enemy_attack_damage))
+    wrap(count += 1)
+  }
+  return count
+}
+/// `eatPikmin`: how many it has caught.
+export positional fn eat(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 { return catch(&c, f, false) }
+/// The same, also of those who hang on it, but for whom it has in its mouth.
+export positional fn eat_any(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 { return take(&c, f, false, true) }
+/// How near to one of its mouths somebody must be. The Toady Bloyster shares them with the Ranging one but for that.
+export positional fn mouth_reach(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  m: u32 in 0..Casts.mouths_most,
+) -> Gekkos.Single {
+  return if c.foes[f].id == 101 then Gekkos.of("25") else c.breeds[c.foes[f].breed].mouths[m].reach
+}
+/// The same where it may pierce them.
+export positional fn catch(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, pierces: bool) -> u32 {
+  return take(&c, f, pierces, false)
+}
+positional fn take(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, pierces: bool, takes_riders: bool) -> u32 {
+  let b = Casts.foe_body(f)
+  var count: u32 = 0
+  for i in 0..Casts.pikis_most {
+    let p = Casts.body_of(i)
+    if not c.pikis[i].is_there
+        or (c.bodies[p].stuck_to == b and not takes_riders)
+        or (c.bodies[p].stuck_to != none and c.bodies[p].in_mouth) {
+      continue
+    }
+    let own = &c.breeds[c.foes[f].breed]
+    for m in 0..own.mouth_count {
+      if c.notes[f].mouths[m] != none { continue }
+      let mouth = Frames.place_in(c.stances[b].frames[own.mouths[m].joint])
+      if not Points.distance(mouth, c.bodies[p].w.at).less(mouth_reach(c, f, m)) { continue }
+      let is_caught = if pierces then Pikis.be_pierced(&c, i, b, m) else Pikis.be_eaten(&c, i, b, m)
+      if is_caught { wrap(count += 1) }
+      if is_caught or not pierces { break }
+    }
+  }
+  return count
+}
+/// `swallowPikmin`: whom it has in its mouth is gone. A white one is poison.
+export positional fn swallow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, poison: Gekkos.Single) {
+  let all = stack([u32; Casts.pikis_most])
+  let count = Pikis.list_on(c, Casts.foe_body(f), &all)
+  for k in 0..count {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    let p = Casts.body_of(i)
+    if c.bodies[p].stuck_to == none or not c.bodies[p].in_mouth { continue }
+    let is_poison = c.members[i].color == 4
+    Pikis.die(&c, i)
+    if not is_poison { continue }
+    Foes.take_poison(&c, f, poison)
+  }
+}
+/// `flickStickPikmin`: who hangs on it may be shaken off.
+export positional fn shake_off_by(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  chance: Gekkos.Single,
+  knock: Gekkos.Single,
+  angle: Gekkos.Single,
+) {
+  let b = Casts.foe_body(f)
+  let all = stack([u32; Casts.pikis_most])
+  let count = Pikis.list_on(c, b, &all)
+  let way = Bearings.rounded(angle.plus(Bearings.half_turn))
+  for k in 0..count {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    if not chance.above(Casts.chance(&c)) { continue }
+    if c.bodies[Casts.body_of(i)].stuck_to != b or c.bodies[Casts.body_of(i)].in_mouth { continue }
+    Pikis.fling(&c, i, knock, way)
+  }
+}
+/// `flickNearbyPikmin`.
+export positional fn shake_pikmin(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  far: Gekkos.Single,
+  knock: Gekkos.Single,
+  angle: Gekkos.Single,
+) {
+  let b = Casts.foe_body(f)
+  let most = far.times(far)
+  let way = angle.plus(Bearings.half_turn)
+  for i in 0..Casts.pikis_most {
+    let p = Casts.body_of(i)
+    if not c.pikis[i].is_there or c.bodies[p].stuck_to == b or not square(at_of(c, f), c.bodies[p].w.at).less(most) {
+      continue
+    }
+    Pikis.fling(&c, i, knock, way)
+  }
+}
+/// `flickNearbyNavi`.
+export positional fn shake_captains(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  far: Gekkos.Single,
+  knock: Gekkos.Single,
+  harm: Gekkos.Single,
+  angle: Gekkos.Single,
+) {
+  let b = Casts.foe_body(f)
+  let most = far.times(far)
+  let way = angle.plus(Bearings.half_turn)
+  for n in 0..2u32 {
+    if square(at_of(c, f), Casts.place_of(c, u16(n))).less(most) { Captains.fling(&c, n, knock, way, harm, b) }
+  }
+}
+/// The three with what the file of its kind says of it.
+export positional fn shake_off(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, angle: Gekkos.Single) {
+  shake_off_by(&c, f, setting(c, f, Settings.enemy_shake_chance), setting(c, f, Settings.enemy_shake_knockback), angle)
+}
+export positional fn shake_all(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, angle: Gekkos.Single) {
+  let far = setting(c, f, Settings.enemy_shake_range)
+  let knock = setting(c, f, Settings.enemy_shake_knockback)
+  shake_off(&c, f, angle)
+  shake_pikmin(&c, f, far, knock, angle)
+  shake_captains(&c, f, far, knock, setting(c, f, Settings.enemy_shake_damage), angle)
+}
+/// How far it is from a place, `distanceFromHome` for its home.
+export positional fn distance_to(c: Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) -> Gekkos.Single {
+  return Points.distance(at_of(c, f), to)
+}

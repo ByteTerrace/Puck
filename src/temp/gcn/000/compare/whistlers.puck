@@ -1,0 +1,231 @@
+/// The Antenna Beetle: it comes down somewhere, whistles, and the Pikmin around it follow it until it is off again.
+/// From `Fuefuki.cpp` and its states of the original.
+module Whistlers
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Points
+import Settings
+import Sites
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const is_gone: u32 = 1
+export const comes_down: u32 = 2
+export const jumps: u32 = 3
+export const waits: u32 = 4
+export const turns: u32 = 5
+export const walks: u32 = 6
+export const whistles: u32 = 7
+export const struggles: u32 = 8
+
+/// What its file has besides.
+export const longest_stay: u32 = 0
+const shortest_stay: u32 = 1
+export const away_time: u32 = 2
+const least_calm: u32 = 3
+export const calm_alone: u32 = 4
+const calm_with_squad: u32 = 5
+export const struggle_time: u32 = 6
+export const jump_time: u32 = 7
+const lands_well: u32 = 8
+/// What it notes: how long it is there, when it last whistled, how long somebody still follows it, how far the whistle
+/// is heard, and where it goes. Then the places where it has been: how many, which one comes next, and when the last
+/// one came.
+export const stayed: u32 = 0
+export const calm: u32 = 1
+export const led: u32 = 2
+export const loud: u32 = 3
+export const goal: u32 = 0
+export const can_struggle: u32 = 0
+const mark_count: u32 = 1
+const next_mark: u32 = 2
+const last_mark: u32 = 3
+const first_mark: u32 = 4
+const marks_most: u32 = 10
+
+const one: Gekkos.Single = Gekkos.one
+const zero: Gekkos.Single = Gekkos.zero
+const n50: Gekkos.Single = Gekkos.of("50")
+const n1500: Gekkos.Single = Gekkos.of("1500")
+const tau: Gekkos.Single = Gekkos.of("6.2831855")
+
+positional fn at_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  return Casts.place_of(c, Casts.foe_body(f))
+}
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+export positional fn leads(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return c.notes[f].n[led].above(zero) }
+export positional fn start_stay(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let wide = Foes.rest(c, f, longest_stay).minus(Foes.rest(c, f, shortest_stay))
+  c.notes[f].n[stayed] = Casts.chance(&c).times(wide)
+}
+positional fn start_calm(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[calm] = Foes.rest(c, f, calm_alone).minus(Foes.rest(c, f, least_calm))
+}
+// `isWhisleTimeMax`.
+export positional fn has_to_whistle(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let most = Foes.rest(c, f, if leads(c, f) and c.foes[f].stuck == 0 then calm_with_squad else calm_alone)
+  return c.notes[f].n[calm].above(most)
+}
+export positional fn start_whistle(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.may_sleep)
+  c.notes[f].n[calm] = zero
+  c.notes[f].n[loud] = zero
+}
+// `setTargetPosition`.
+positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, comes: bool) {
+  let home = c.foes[f].home
+  var far = zero
+  var angle = zero
+  if comes {
+    angle = Casts.chance(&c).times(tau)
+    far = Casts.chance(&c).times(Gekkos.of("25")).plus(n50)
+  } else {
+    let least = general(c, f, Settings.enemy_home_radius)
+    far = least.plus(Casts.chance(&c).times(general(c, f, Settings.enemy_territory_radius).minus(least)))
+    let more = Casts.chance(&c).times(Bearings.half_turn)
+    let at = at_of(c, f)
+    angle = Bearings.angle(at.x.minus(home.x), at.z.minus(home.z)).plus(more).plus(Bearings.quarter_turn)
+  }
+  var to = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(angle), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(angle), home.z),
+  )
+  if comes { to.y = Sites.ground_at(c.site, to) }
+  c.notes[f].p[goal] = to
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  match now {
+    comes_down {
+      Foes.clear(&c, f, Casts.no_stone | Casts.wont_stop)
+      Foes.mark(&c, f, Casts.shows_health)
+      choose(&c, f, false)
+    }
+    jumps { Foes.clear(&c, f, Casts.no_stone) }
+    waits, turns { c.foes[f].is_excited = false }
+    walks {
+      c.foes[f].is_excited = false
+      choose(&c, f, false)
+    }
+    whistles {
+      c.foes[f].is_excited = false
+      Foes.mark(&c, f, Casts.may_sleep)
+      c.notes[f].n[calm] = zero
+      c.notes[f].n[loud] = zero
+    }
+    struggles {
+      c.foes[f].is_excited = false
+      c.notes[f].k[can_struggle] = 1
+    }
+    else { }
+  }
+}
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to != dies { c.foes[f].time = zero }
+  if to != walks { Foes.stand_still(&c, f) }
+  if to != dies and to != is_gone and to != comes_down { c.foes[f].next = none }
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, 0)
+    }
+    is_gone {
+      c.notes[f].k[can_struggle] = 0
+      start_stay(&c, f)
+      Foes.clear(&c, f, Casts.wont_stop | Casts.shows_health | Casts.may_sleep)
+      Foes.mark(&c, f, Casts.no_stone | Casts.is_up)
+      Foes.start_motion(&c, f, 1)
+      Foes.halt(&c, f)
+    }
+    comes_down {
+      let b = Casts.foe_body(f)
+      c.notes[f].k[can_struggle] = 0
+      c.foes[f].next = waits
+      start_stay(&c, f)
+      start_calm(&c, f)
+      c.notes[f].n[calm] = c.notes[f].n[calm].plus(c.world.time)
+      choose(&c, f, true)
+      c.bodies[b].w.at = c.notes[f].p[goal]
+      c.bodies[b].w.before = c.bodies[b].w.at
+      c.bodies[b].w.facing = Casts.chance(&c).times(tau)
+      Foes.clear(&c, f, Casts.no_stone | Casts.is_up | Casts.may_sleep)
+      Foes.mark(&c, f, Casts.wont_stop)
+      Foes.start_motion(&c, f, if Casts.chance(&c).less(Foes.rest(c, f, lands_well)) then 1 else 2)
+    }
+    jumps {
+      c.notes[f].k[can_struggle] = 1
+      Foes.clear(&c, f, Casts.no_stone)
+      Foes.start_motion(&c, f, 8)
+    }
+    waits, turns, walks {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, if to == waits then 5 else if to == turns then 4 else 3)
+    }
+    whistles {
+      start_whistle(&c, f)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 6)
+    }
+    struggles {
+      c.notes[f].k[can_struggle] = 0
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 7)
+    }
+    else { }
+  }
+}
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `pressCallBack` and `hipdropCallBack`: whether that hurts it.
+export positional fn lets_crush(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.notes[f].k[can_struggle] == 0 or Foes.has(c, f, Casts.is_stone) { return true }
+  change(&c, f, struggles)
+  return false
+}
+/// `doFinishStoneState` and `doFinishEarthquakeFitState`: it whistles anew.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].n[loud].above(zero) { start_whistle(&c, f) }
+}
+
+// ---- Where it has been: `Footmarks`
+
+export positional fn forget_marks(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[mark_count] = 0
+  c.notes[f].k[next_mark] = 0
+  c.notes[f].k[last_mark] = 0
+}
+/// `updateFootmarks`.
+export positional fn leave_mark(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = i32(c.time & 0xFFFFFFF)
+  let late = c.notes[f].k[last_mark]
+  if (if late > now then late - now else now - late) <= 2 { return }
+  let at = at_of(c, f)
+  let next = u32(clamp(c.notes[f].k[next_mark], 0, 9))
+  if c.notes[f].k[mark_count] >= 2
+      and Points.distance(c.notes[f].p[first_mark + (next + 9) % marks_most], at).less(Gekkos.of("20")) {
+    return
+  }
+  c.notes[f].p[first_mark + next] = at
+  c.notes[f].k[next_mark] = i32((next + 1) % marks_most)
+  c.notes[f].k[mark_count] = min(c.notes[f].k[mark_count] + 1, 10)
+  c.notes[f].k[last_mark] = now
+}
+/// `get`: where the [n]th newest of them stands, and what stands there.
+export positional fn mark_at(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..10) -> u32 in 0..10? {
+  if i32(n) >= c.notes[f].k[mark_count] { return none }
+  return (u32(clamp(c.notes[f].k[next_mark], 0, 9)) + 9 - n) % marks_most
+}
+export positional fn mark(c: Casts.Cast, f: u32 in 0..Casts.foes_most, place: u32 in 0..10) -> Points.Point {
+  return c.notes[f].p[first_mark + place]
+}

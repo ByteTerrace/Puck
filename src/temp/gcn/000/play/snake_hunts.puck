@@ -1,0 +1,560 @@
+/// What a Snagret does by itself: it waits in the ground until somebody is near, comes up beside them, pecks where five
+/// places before it have somebody, eats, and dives when it has been hit enough or nobody is left. From `SnakeCrow.cpp`,
+/// `SnakeWhole.cpp` and the states of both of the original.
+module SnakeHunts
+import Bearings
+import Captains
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Gekkos
+import Parts
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Sites
+import Snakes
+import Terrains
+
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const ten: Gekkos.Single = Gekkos.of("10")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n40: Gekkos.Single = Gekkos.of("40")
+const n120: Gekkos.Single = Gekkos.of("120")
+const n22: Gekkos.Single = Gekkos.of("22")
+const any: u32 = 5
+positional fn is_crow(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return c.foes[f].id == Snakes.crow }
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].health = Snakes.most_health(c, f)
+  c.foes[f].health_most = c.foes[f].health
+  if is_crow(c, f) {
+    Foes.clear(&c, f, Casts.meets_boards)
+    Foes.fix(&c, f)
+  }
+  c.notes[f].k[Snakes.aim] = -1
+  Snakes.begin(&c, f, Snakes.lurks)
+}
+/// `doFinishStoneState`, and the end of a dive.
+export positional fn shake_off(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.shake_off_by(&c, f, Gekkos.one, ten, backward)
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  if c.foes[f].state == Snakes.dives { shake_off(&c, f) }
+  if to == Snakes.waits and not is_crow(c, f) {
+    Snakes.change(&c, f, to)
+    c.foes[f].next = none
+    aim_ahead(&c, f)
+    return
+  }
+  Snakes.change(&c, f, to)
+}
+
+// ---- Where it pecks
+
+positional fn ahead(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  let way = c.bodies[Casts.foe_body(f)].w.facing
+  return Points.Point(x = Bearings.sine(way), y = Gekkos.zero, z = Bearings.cosine(way))
+}
+positional fn beside(way: Points.Point) -> Points.Point {
+  return Points.Point(x = way.z.negated(), y = Gekkos.zero, z = way.x)
+}
+const crow_far: [Gekkos.Single; 5] = [n40, n120, Gekkos.of("190"), Gekkos.of("90"), Gekkos.of("90")]
+const whole_far: [Gekkos.Single; 5] = [Gekkos.of("60"), Gekkos.of("150"), Gekkos.of("220"), n120, n120]
+const to_side: [Gekkos.Single; 5] = [Gekkos.zero, Gekkos.zero, Gekkos.zero, Gekkos.of("80"), Gekkos.of("-80")]
+// `setAttackPosition`.
+positional fn aim_ahead(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let way = ahead(c, f)
+  let side = beside(way)
+  let at = Senses.at_of(c, f)
+  for i in 0..5u32 {
+    var to = Points.plus(
+      Points.plus(at, Points.times(way, if is_crow(c, f) then crow_far[i] else whole_far[i])),
+      Points.times(side, to_side[i]),
+    )
+    to.y = Sites.ground_at(c.site, to)
+    c.notes[f].p[Snakes.places + i] = to
+  }
+}
+struct Reach without == {
+  most: Gekkos.Single least: Gekkos.Single right: Gekkos.Single left: Gekkos.Single high: Gekkos.Single
+  low: Gekkos.Single
+}
+positional fn reach(most: [u8], least: [u8], right: [u8], left: [u8]) -> Reach {
+  return Reach(
+    most = Gekkos.of(most),
+    least = Gekkos.of(least),
+    right = Gekkos.of(right),
+    left = Gekkos.of(left),
+    high = n40,
+    low = n40.negated(),
+  )
+}
+const crow_reach: [Reach; 5] = [
+  reach("80", "0", "30", "-30"),
+  reach("160", "80", "30", "-30"),
+  reach("220", "160", "30", "-30"),
+  reach("130", "50", "110", "50"),
+  reach("130", "50", "-50", "-110")
+]
+const whole_reach: [Reach; 5] = [
+  reach("120", "0", "30", "-30"),
+  reach("180", "120", "30", "-30"),
+  reach("260", "180", "30", "-30"),
+  reach("160", "80", "110", "50"),
+  reach("160", "80", "-50", "-110")
+]
+// `getAttackPiki` and `getAttackNavi`: the first one in one of the five places, or in the one [which].
+positional fn find_among(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  which: u32,
+  from: u32,
+  to: u32,
+) -> u16 in 0..Casts.bodies_most? {
+  let at = Senses.at_of(c, f)
+  let way = ahead(c, f)
+  let side = beside(way)
+  for b in from..to {
+    let who: u16 in 0..Casts.bodies_most = u16(b) else { continue }
+    if not (if b < 2 then c.bodies[who].is_alive else Senses.can_be_seen(c, who)) { continue }
+    let off = Points.minus(Casts.place_of(c, who), at)
+    let far = Points.dot(way, off)
+    let wide = Points.dot(side, off)
+    for i in 0..5u32 {
+      if which < 5 and i != which { continue }
+      let r = if is_crow(c, f) then crow_reach[i] else whole_reach[i]
+      let high = c.notes[f].p[Snakes.places + i].y.minus(at.y)
+      if far.less(r.most)
+          and far.above(r.least)
+          and wide.less(r.right)
+          and wide.above(r.left)
+          and off.y.less(r.high.plus(high))
+          and off.y.above(r.low.plus(high)) {
+        c.notes[f].k[Snakes.aim] = i32(i)
+        return who
+      }
+    }
+  }
+  return none
+}
+positional fn find(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, which: u32) -> u16 in 0..Casts.bodies_most? {
+  if let who = find_among(&c, f, which, Casts.first_piki, Casts.first_foe) { return who }
+  return find_among(&c, f, which, 0, 2)
+}
+// `getStickHeadPikmin`.
+positional fn has_some_on_head(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let b = Casts.foe_body(f)
+  var next: u16 in 0..Casts.bodies_most? = c.bodies[b].newest
+  for _ in 0..Casts.bodies_most {
+    let who = next else { break }
+    next = c.bodies[who].older
+    if c.bodies[who].is_alive
+        and not c.bodies[who].in_mouth
+        and c.trees[c.bodies[b].tree].balls[c.bodies[who].stuck_ball].id == Parts.letters("head") {
+      return true
+    }
+  }
+  return false
+}
+positional fn free_mouth(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.mouths_most? {
+  for m in 0..c.breeds[c.foes[f].breed].mouth_count { if c.notes[f].mouths[m] == none { return m } }
+  return none
+}
+positional fn has_caught(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  for m in 0..c.breeds[c.foes[f].breed].mouth_count { if c.notes[f].mouths[m] != none { return true } }
+  return false
+}
+
+// ---- Where it comes up
+
+positional fn from_it(way: Gekkos.Single, to: Points.Point) -> Points.Point {
+  return Points.plus(
+    Points.times(
+      Points.Point(x = Bearings.sine(way).negated(), y = Gekkos.zero, z = Bearings.cosine(way).negated()),
+      n120,
+    ),
+    to,
+  )
+}
+// `appearNearByTarget`.
+positional fn come_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, prey: u16 in 0..Casts.bodies_most) {
+  let b = Casts.foe_body(f)
+  let there = Casts.place_of(c, prey)
+  let home = c.foes[f].home
+  let far = setting(c, f, Settings.enemy_territory_radius)
+  var way = Floorplans.share(&c.dice, Bearings.turn)
+  var at = from_it(way, there)
+  if Points.ground_square(home, at).above(far.times(far)) {
+    way = Bearings.angle(there.x.minus(home.x), there.z.minus(home.z)).plus(Floorplans.share(
+      &c.dice,
+      Bearings.half_turn,
+    ).minus(Bearings.quarter_turn))
+    at = from_it(way, there)
+  }
+  let first = Sites.look(c.site, at)
+  if is_crow(c, f) {
+    at.y = first.high
+  } else if first.is_there {
+    at.y = first.low
+  } else {
+    way = Bearings.angle(there.x.minus(home.x), there.z.minus(home.z))
+    at = Points.plus(
+      Points.times(
+        Points.Point(x = Bearings.sine(way).negated(), y = Gekkos.zero, z = Bearings.cosine(way).negated()),
+        n120,
+      ),
+      there,
+    )
+    let second = Sites.look(c.site, at)
+    if second.is_there { at.y = second.low } else { at = home }
+  }
+  c.bodies[b].w.at = at
+  c.bodies[b].w.facing = way
+}
+positional fn lurk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  var found: u16 in 0..Casts.bodies_most? = none
+  if c.notes[f].n[Snakes.timer].above(Foes.rest(c, f, Snakes.lurk_time)) {
+    let far = setting(c, f, Settings.enemy_territory_radius)
+    let most = far.times(far)
+    for b in Casts.first_piki..Casts.first_foe {
+      if Senses.can_be_seen(c, u16(b)) and Senses.square(c.foes[f].home, c.bodies[b].w.at).less(most) {
+        found = u16(b)
+        break
+      }
+    }
+    if found == none {
+      for n in 0..2u32 {
+        if c.bodies[n].is_alive and Senses.square(c.foes[f].home, Casts.place_of(c, u16(n))).less(most) {
+          found = u16(n)
+          break
+        }
+      }
+    }
+  }
+  c.notes[f].n[Snakes.timer] = c.notes[f].n[Snakes.timer].plus(c.world.time)
+  let prey = found else { return }
+  c.foes[f].prey = prey
+  come_up(&c, f, prey)
+  let is_early = Floorplans.share(&c.dice, Gekkos.one).less(Foes.rest(c, f, Snakes.early_chance))
+  change(&c, f, if is_early then Snakes.rises else Snakes.rises_late)
+}
+
+// ---- Where the Pileated one hops
+
+positional fn square_from_home(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return Points.ground_square(Senses.at_of(c, f), c.foes[f].home)
+}
+positional fn is_away(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let far = setting(c, f, Settings.enemy_territory_radius)
+  return square_from_home(c, f).above(far.times(far))
+}
+positional fn is_at_home(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let near = setting(c, f, Settings.enemy_home_radius)
+  return square_from_home(c, f).less(near.times(near))
+}
+// `getSearchedTarget`.
+positional fn look_about(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(
+    c,
+    f,
+    if c.foes[f].stuck != 0 then Gekkos.of("180") else setting(c, f, Settings.enemy_view_angle),
+    setting(c, f, Settings.enemy_sight_radius),
+  )
+}
+// `setJumpMove`.
+positional fn hop_to(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) {
+  let b = Casts.foe_body(f)
+  let off = Senses.off_by(c, f, to)
+  c.notes[f].n[Snakes.turns_by] = if not Gekkos.size_of(off).above(Bearings.quarter_turn) then off.over(n22)
+      else if off.above(Gekkos.zero) then Bearings.quarter_turn.over(n22)
+      else Bearings.quarter_turn.negated().over(n22)
+  var speed = Points.nowhere
+  if Senses.is_within(off, n30) {
+    let at = Senses.at_of(c, f)
+    let way = Points.Point(x = to.x.minus(at.x), y = Gekkos.zero, z = to.z.minus(at.z))
+    let far = Points.length_of(way)
+    let most = setting(c, f, Settings.enemy_move_speed)
+    speed = Points.times(
+      Points.way_of(way),
+      (if far.above(most) then most else far).times(Gekkos.of("11").over(Gekkos.of("15"))),
+    )
+  }
+  c.bodies[b].w.velocity = speed
+  c.bodies[b].w.target = speed
+}
+positional fn hop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let b = Casts.foe_body(f)
+  let is_home = c.foes[f].state == Snakes.goes_home
+  aim_ahead(&c, f)
+  if Foes.is_dead(c, f) {
+    end_with(&c, f, Snakes.dies)
+  } else if Senses.would_shake(c, f) {
+    end_with(&c, f, Snakes.dives)
+  } else if is_home {
+    if is_at_home(c, f) {
+      Foes.stand_still(&c, f)
+      end_with(&c, f, Snakes.waits)
+    }
+  } else if is_away(c, f) {
+    end_with(&c, f, Snakes.goes_home)
+  } else if find(&c, f, any) != none {
+    end_with(&c, f, Snakes.pecks)
+  }
+  if c.notes[f].k[Snakes.is_hopping] != 0 {
+    c.bodies[b].w.facing = Bearings.rounded(c.bodies[b].w.facing.plus(c.notes[f].n[Snakes.turns_by]))
+  } else {
+    Foes.stand_still(&c, f)
+  }
+  if cue == 2 {
+    Foes.mark(&c, f, Casts.wont_stop)
+    c.notes[f].k[Snakes.is_hopping] = 1
+    c.notes[f].n[Snakes.turns_by] = Gekkos.zero
+    if is_home {
+      hop_to(&c, f, c.foes[f].home)
+    } else if let prey = look_about(c, f) {
+      hop_to(&c, f, Casts.place_of(c, prey))
+    } else {
+      end_with(&c, f, Snakes.waits)
+    }
+  } else if cue == 3 {
+    Foes.clear(&c, f, Casts.wont_stop)
+    c.notes[f].k[Snakes.is_hopping] = 0
+    Casts.shake(&c, 6, Senses.at_of(c, f))
+  } else if cue == Poses.ended {
+    go_to_next(&c, f)
+  }
+}
+positional fn end_with(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].next == Snakes.pecks and has_some_on_head(c, f) { c.foes[f].next = Snakes.struggles }
+  if let next = c.foes[f].next { change(&c, f, next) }
+}
+
+// ---- What it does
+
+// What comes after it has come up, pecked, eaten or struggled.
+positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, may_dive: bool, may_struggle: bool) {
+  if Foes.is_dead(c, f) {
+    change(&c, f, Snakes.dies)
+    return
+  }
+  if may_dive and Senses.would_shake(c, f) {
+    change(&c, f, Snakes.dives)
+    return
+  }
+  if find(&c, f, any) != none {
+    change(&c, f, if may_struggle and has_some_on_head(c, f) then Snakes.struggles else Snakes.pecks)
+    return
+  }
+  if is_crow(c, f) {
+    change(&c, f, Snakes.waits)
+    return
+  }
+  // After it has come up it doesn't ask how far from home it is.
+  let has_risen = c.foes[f].state == Snakes.rises or c.foes[f].state == Snakes.rises_late
+  change(
+    &c,
+    f,
+    if not has_risen and is_away(c, f) then Snakes.goes_home
+        else if look_about(c, f) != none then Snakes.hops
+        else Snakes.waits,
+  )
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let of_crow = is_crow(c, f)
+  let at = Senses.at_of(c, f)
+  match c.foes[f].state {
+    Snakes.dies { die(&c, f, cue) }
+    Snakes.lurks { lurk(&c, f) }
+    Snakes.rises, Snakes.rises_late {
+      let is_late = c.foes[f].state == Snakes.rises_late
+      if cue == 2 {
+        Foes.clear(&c, f, Casts.wont_stop)
+      } else if is_over {
+        aim_ahead(&c, f)
+        choose(&c, f, not of_crow, true)
+      } else if is_late {
+        if cue == 4 {
+          Casts.shake(&c, 3, at)
+        } else if cue == 5 {
+          if not of_crow { Foes.mark(&c, f, Casts.wont_stop) }
+          Casts.shake(&c, 3, at)
+        } else if cue == 6 and not of_crow {
+          Foes.clear(&c, f, Casts.wont_stop)
+          Casts.shake(&c, 6, at)
+        }
+      } else if not of_crow and (cue == 3 or cue == 4) {
+        if cue == 3 { Foes.mark(&c, f, Casts.wont_stop) } else { Foes.clear(&c, f, Casts.wont_stop) }
+        Casts.shake(&c, 6, at)
+      }
+      if not of_crow and not is_late and cue != none { Casts.shake(&c, 3, Senses.at_of(c, f)) }
+    }
+    Snakes.dives { dive(&c, f, cue) }
+    Snakes.waits { if of_crow { wait(&c, f, cue) } else { wait_hopping(&c, f, cue) } }
+    Snakes.hops, Snakes.goes_home { hop(&c, f, cue) }
+    Snakes.pecks { peck(&c, f, cue) }
+    Snakes.eats {
+      if cue == 2 {
+        Senses.swallow(&c, f, Foes.rest(c, f, Snakes.poison_damage))
+      } else if is_over {
+        if not of_crow { aim_ahead(&c, f) }
+        choose(&c, f, true, true)
+      }
+    }
+    Snakes.struggles {
+      if c.notes[f].n[Snakes.timer].above(Gekkos.of("1.5")) { Foes.let_end(&c, f) }
+      c.notes[f].n[Snakes.timer] = c.notes[f].n[Snakes.timer].plus(c.world.time)
+      if is_over {
+        if not of_crow { aim_ahead(&c, f) }
+        choose(&c, f, true, false)
+      }
+    }
+    else { }
+  }
+  if of_crow { return }
+  let b = Casts.foe_body(f)
+  // `updateConstraint`.
+  let stands = c.foes[f].state >= Snakes.waits
+      and c.notes[f].k[Snakes.is_hopping] == 0
+      and c.bodies[b].w.floor != Terrains.no_face
+      and c.bodies[b].w.floor_way.y.above(Gekkos.half)
+  if stands { Foes.mark(&c, f, Casts.stands_fast) } else { Foes.clear(&c, f, Casts.stands_fast) }
+}
+positional fn die(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let at = Senses.at_of(c, f)
+  let of_crow = is_crow(c, f)
+  let n = cue else { return }
+  if n == Poses.ended {
+    Falls.kill(&c, f)
+    return
+  }
+  if n == (if of_crow then 3 else 2) { Foes.throw_up_at(&c, f, Snakes.beak_of(c, f)) }
+  match n {
+    2 { if of_crow { bump(&c, f) } }
+    3 { Casts.shake(&c, if of_crow then 0 else 3, at) }
+    4 { if of_crow { bump(&c, f) } else { Casts.shake(&c, 3, at) } }
+    5 { Casts.shake(&c, 8, at) }
+    else { }
+  }
+}
+// `createDownHeadEffect`.
+positional fn bump(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  var at = Snakes.beak_of(c, f)
+  at.y = at.y.minus(Gekkos.of("15"))
+  Casts.shake(&c, 3, at)
+}
+positional fn dive(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let of_crow = is_crow(c, f)
+  if cue == 2 {
+    let far = setting(c, f, Settings.enemy_shake_range)
+    let knock = setting(c, f, Settings.enemy_shake_knockback)
+    Senses.shake_captains(&c, f, far, knock, setting(c, f, Settings.enemy_shake_damage), backward)
+    Senses.shake_pikmin(&c, f, far, knock, backward)
+    Senses.shake_off(&c, f, backward)
+    if not of_crow { Foes.mark(&c, f, Casts.wont_stop) }
+  } else if cue == (if of_crow then 3u32 else 5u32) {
+    c.foes[f].is_hidden = true
+    Foes.mark(&c, f, Casts.no_stone)
+    c.foes[f].itch = Gekkos.zero
+  } else if cue == 3 {
+    Foes.clear(&c, f, Casts.wont_stop)
+  } else if cue == 4 and not of_crow {
+    Casts.shake(&c, 6, Senses.at_of(c, f))
+  } else if cue == Poses.ended {
+    change(&c, f, Snakes.lurks)
+  }
+}
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  if let prey = Senses.nearest(
+    c,
+    f,
+    setting(c, f, Settings.enemy_view_angle),
+    setting(c, f, Settings.enemy_sight_radius),
+  ) {
+    c.notes[f].n[Snakes.timer] = Gekkos.zero
+    let _ = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+  } else {
+    c.notes[f].n[Snakes.timer] = c.notes[f].n[Snakes.timer].plus(c.world.time)
+  }
+  let most = Foes.rest(c, f, Snakes.wait_time)
+  if not Foes.ends(c, f) {
+    if Foes.is_dead(c, f)
+        or c.notes[f].n[Snakes.timer].above(most)
+        or Senses.would_shake(c, f)
+        or find(&c, f, any) != none {
+      Foes.let_end(&c, f)
+    }
+  }
+  if cue != Poses.ended { return }
+  if not Foes.is_dead(c, f) and c.notes[f].n[Snakes.timer].above(most) {
+    change(&c, f, Snakes.dives)
+    return
+  }
+  choose(&c, f, true, true)
+}
+positional fn wait_hopping(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  if Foes.is_dead(c, f) {
+    end_with(&c, f, Snakes.dies)
+  } else if Senses.would_shake(c, f) or c.notes[f].n[Snakes.timer].above(Foes.rest(c, f, Snakes.wait_time)) {
+    end_with(&c, f, Snakes.dives)
+  } else if is_away(c, f) {
+    end_with(&c, f, Snakes.goes_home)
+  } else if find(&c, f, any) != none {
+    end_with(&c, f, Snakes.pecks)
+  } else if look_about(c, f) != none {
+    end_with(&c, f, Snakes.hops)
+  } else {
+    c.foes[f].next = Snakes.waits
+  }
+  c.notes[f].n[Snakes.timer] = c.notes[f].n[Snakes.timer].plus(c.world.time)
+  if cue == Poses.ended { go_to_next(&c, f) }
+}
+positional fn peck(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  if not Foes.ends(c, f) { aim_ahead(&c, f) }
+  if Foes.is_dead(c, f) { Foes.let_end(&c, f) }
+  if cue == 2 {
+    Snakes.stretch(&c, f)
+  } else if cue == 3 {
+    let which = u32(max(c.notes[f].k[Snakes.aim], 0)) else 0
+    if let who = find_among(&c, f, which, Casts.first_piki, Casts.first_foe) {
+      if let i = Casts.piki_of(who) {
+        if let m = free_mouth(c, f) { let _ = Pikis.be_eaten(&c, i, Casts.foe_body(f), m) }
+      }
+    } else {
+      if let who = find_among(&c, f, which, 0, 2) {
+        if who < 2 { Captains.hit(&c, who, setting(c, f, Settings.enemy_attack_damage)) }
+      }
+      Foes.let_end(&c, f)
+    }
+    Snakes.draw_back(&c, f)
+  } else if cue == 4 {
+    if not Foes.ends(c, f) and free_mouth(c, f) != none and find(&c, f, any) != none {
+      let b = Casts.foe_body(f)
+      Foes.start_motion(&c, f, wrap(c.notes[f].k[Snakes.aim] + 4))
+      Poses.set_time(&c.bodies[b].own, c.poses, Gekkos.whole(Poses.first_frame(c.poses, c.bodies[b].own)))
+      Snakes.stretch(&c, f)
+    } else {
+      Snakes.hold_straight(&c, f)
+    }
+  } else if cue == Poses.ended {
+    if not Foes.is_dead(c, f) and has_caught(c, f) {
+      change(&c, f, Snakes.eats)
+      return
+    }
+    choose(&c, f, true, not is_crow(c, f))
+  }
+}

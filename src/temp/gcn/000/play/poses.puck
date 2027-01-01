@@ -1,0 +1,695 @@
+/// How the bodies of the game stand and move: joints out of a model's file, the movements out of theirs, and the clocks
+/// that run through them and call out when something is due. From `sysShape.cpp` and the J3D library of the original.
+module Poses
+import Discs
+import Frames
+import Gekkos
+import Points
+import Scripts
+import Stocks
+import Texts
+
+export const joints_most: u32 = 48
+export const rigs_most: u32 = 64
+export const moves_most: u32 = 512
+const keys_most: u32 = 8192
+const tracks_most: u32 = 65536
+const singles_most: u32 = 2097152
+const turns_most: u32 = 2097152
+
+/// A joint as its model has it, and the one that it hangs on, or -1.
+export struct Joint without == {
+  above: i32 in -1..joints_most = -1
+  scale: Points.Point
+  turn: [u32; 3]
+  to: Points.Point
+  size: Gekkos.Single                   // How far it reaches, as a ball and as a box.
+  least: Points.Point
+  most: Points.Point
+  evens_out: bool = false               // It takes back the size of the one above, as one of the drawing programs wants it.
+  name: [u8; 24]
+  name_length: u32 in 0..=24 = 0
+}
+/// The joints of a model, in the order in which they are put in their places.
+export struct Rig without == {
+  joints: [Joint; joints_most]
+  order: [u32 in 0..joints_most; joints_most]
+  count: u32 in 0..=joints_most = 0
+  way: u32 = 0
+}
+/// Something that is due at a frame of a movement. 0 is where it begins again and 1 is where it goes back to that.
+export struct Key { frame: i32 = 0 kind: u32 = 0 }
+export const begins_again: u32 = 0
+export const goes_back: u32 = 1
+export const step_left: u32 = 200
+export const step_right: u32 = 201
+export const ended: u32 = 1000
+export struct Move {
+  first_key: u32 in 0..=keys_most = 0
+  key_count: u32 in 0..=keys_most = 0
+  frames: i32 = 0
+  joints: u32 in 0..=joints_most = 0
+  tracks_at: u32 in 0..=tracks_most = 0  // For each joint x, y and z, and for each of them the size, the turn and the place.
+  frame: i32 = 0                        // Where whoever went through it last has left it: all who move so share it.
+}
+export struct Store without == {
+  rigs: [Rig; rigs_most]
+  rig_count: u32 in 0..=rigs_most = 0
+  moves: [Move; moves_most]
+  move_count: u32 in 0..=moves_most = 0
+  keys: [Key; keys_most]
+  key_count: u32 in 0..=keys_most = 0
+  tracks: [u32; tracks_most]            // How many numbers a track has in its high 12 bits, and where they begin.
+  track_count: u32 in 0..=tracks_most = 0
+  singles: [Gekkos.Single; singles_most]
+  single_count: u32 in 0..=singles_most = 0
+  turns: [u16; turns_most]
+  turn_count: u32 in 0..=turns_most = 0
+  is_whole: bool = true
+}
+
+positional fn half_at(b: [u8], at: u64) -> u32 in 0..=65535 { return Discs.word_at(b, at) >> 16 }
+positional fn byte_at(b: [u8], at: u64) -> u32 { return b[at] else 0 }
+positional fn point_at(b: [u8], at: u64) -> Points.Point {
+  return Points.Point(
+    x = Gekkos.Single(bits = Discs.word_at(b, at)),
+    y = Gekkos.Single(bits = Discs.word_at(b, sat(at + 4))),
+    z = Gekkos.Single(bits = Discs.word_at(b, sat(at + 8))),
+  )
+}
+// The part of a model's file with these four letters.
+positional fn block(b: [u8], letters: u32) -> [u8] {
+  var at: u64 = 32
+  for _ in 0..32 {
+    let size = Discs.word_at(b, sat(at + 4))
+    if size < 8 { break }
+    if Discs.word_at(b, at) == letters { return b[at..][0..size] else "" }
+    at = sat(at + size)
+  }
+  return ""
+}
+positional fn list_at(b: [u8], at: u64) -> [u8] { return b[Discs.word_at(b, at)..] else "" }
+
+/// Reads the joints of a model and returns the number of the rig.
+export positional fn take_rig(s: &Store, b: [u8]) -> u32 in 0..rigs_most {
+  let n = s.rig_count
+  if n >= rigs_most {
+    s.is_whole = false
+    return rigs_most - 1
+  }
+  s.rig_count = n + 1
+  let r = &s.rigs[n]
+  let order = block(b, 0x494E4631)
+  let joints = block(b, 0x4A4E5431)
+  let list = list_at(order, 0x14)
+  let data = list_at(joints, 0x0C)
+  let places = list_at(joints, 0x10)
+  let names = list_at(joints, 0x14)
+  r.way = half_at(order, 8) & 15
+  r.count = 0
+  let above = stack([i32 in -1..joints_most; 32])
+  var depth: u32 in 0..32 = 0
+  var last: i32 in -1..joints_most = -1
+  above[0] = -1
+  for i in 0..8192u32 {
+    let kind = half_at(list, i * 4)
+    let value = half_at(list, i * 4 + 2)
+    if kind == 0 { break }
+    if kind == 1 {
+      if depth < 31 { depth += 1 }
+      above[depth] = last
+    } else if kind == 2 {
+      last = above[depth]
+      if depth > 0 { depth -= 1 }
+    } else if kind == 0x10 and value < joints_most and r.count < joints_most {
+      let at = half_at(places, value * 2) * 64
+      let j = &r.joints[value]
+      j.above = above[depth]
+      j.scale = point_at(data, at + 4)
+      for k in 0..3 { j.turn[k] = half_at(data, at + 0x10 + k * 2) }
+      j.to = point_at(data, at + 0x18)
+      j.size = Gekkos.Single(bits = Discs.word_at(data, at + 0x24))
+      j.least = point_at(data, at + 0x28)
+      j.most = point_at(data, at + 0x34)
+      j.evens_out = byte_at(data, at + 2) == 1
+      let letters = names[half_at(names, 4 + value * 4 + 2)..] else ""
+      j.name_length = min(Texts.end_of_part(letters, 0), 24)
+      for k in 0..j.name_length { j.name[k] = letters[k] else 0 }
+      r.order[r.count] = value
+      r.count += 1
+      last = i32(value)
+    }
+  }
+  return n
+}
+/// `getRoughBoundingRadius`: about how large a model is.
+export positional fn size_of(r: Rig) -> Gekkos.Single {
+  var most = Points.nowhere
+  var least = Points.nowhere
+  var ball = Gekkos.zero
+  for i in 0..r.count {
+    let n = r.order[i]
+    if Points.length_of(r.joints[n].most).above(Points.length_of(most)) { most = r.joints[n].most }
+    if Points.length_of(r.joints[n].least).above(Points.length_of(least)) { least = r.joints[n].least }
+    if r.joints[n].size.above(ball) { ball = r.joints[n].size }
+  }
+  let middle = Points.times(Points.plus(most, least), Gekkos.half)
+  var far = Gekkos.zero
+  for i in 0..r.count {
+    let n = r.order[i]
+    let front = Points.length_of(Points.minus(r.joints[n].most, middle))
+    let back = Points.length_of(Points.minus(r.joints[n].least, middle))
+    if front.above(far) { far = front }
+    if back.above(far) { far = back }
+  }
+  return if ball.less(far) then ball else far
+}
+/// The joint with this name, or the first one.
+export positional fn joint_of(r: Rig, name: [u8]) -> u32 in 0..joints_most {
+  for i in 0..joints_most {
+    if r.joints[i].name_length != 0 and r.joints[i].name[0..r.joints[i].name_length] == name { return i }
+  }
+  return 0
+}
+
+// A movement with every frame written down, `J3DAnmTransformFull`.
+positional fn take_move(s: &Store, b: [u8]) {
+  let n = s.move_count
+  if n >= moves_most {
+    s.is_whole = false
+    return
+  }
+  s.move_count = n + 1
+  let m = &s.moves[n]
+  let a = block(b, 0x414E4631)
+  m.frames = i32(half_at(a, 0x0A))
+  m.joints = min(half_at(a, 0x0C), joints_most)
+  m.tracks_at = s.track_count
+  let single_first = s.single_count
+  let turn_first = s.turn_count
+  let table = list_at(a, 0x14)
+  let sizes = list_at(a, 0x18)
+  let turns = list_at(a, 0x1C)
+  let places = list_at(a, 0x20)
+  let size_count = half_at(a, 0x0E)
+  let turn_count = half_at(a, 0x10)
+  let place_count = half_at(a, 0x12)
+  if size_count + place_count > singles_most - single_first
+      or turn_count > turns_most - turn_first
+      or m.joints * 9 > tracks_most - m.tracks_at {
+    s.is_whole = false
+    m.joints = 0
+    return
+  }
+  for i in 0..size_count {
+    s.singles[min(single_first + i, singles_most - 1)] = Gekkos.Single(bits = Discs.word_at(sizes, i * 4))
+  }
+  for i in 0..place_count {
+    s.singles[min(single_first + size_count + i, singles_most - 1)] = Gekkos.Single(bits = Discs.word_at(places, i * 4))
+  }
+  for i in 0..turn_count { s.turns[min(turn_first + i, turns_most - 1)] = u16(half_at(turns, i * 2)) else 0 }
+  s.single_count = min(single_first + size_count + place_count, singles_most)
+  s.turn_count = min(turn_first + turn_count, turns_most)
+  for i in 0..m.joints * 9 {
+    let count = half_at(table, i * 4)
+    let first = half_at(table, i * 4 + 2)
+    let from = match i % 3 {
+      0 { single_first }
+      1 { turn_first }
+      else { single_first + size_count }
+    }
+    if s.track_count < tracks_most {
+      s.tracks[s.track_count] = (min(count, 4095) << 20) | ((from + first) & 0xFFFFF)
+      s.track_count += 1
+    }
+  }
+}
+/// `AnimMgr::load`: the movements that a list names, each out of the same archive. Returns the number of the first one.
+export positional fn take_moves(s: &Store, list: [u8], files: Stocks.Stock, archive: [u8]) -> u32 in 0..moves_most {
+  let first = s.move_count
+  let w = stack(Scripts.Script(text = list))
+  let count = Scripts.whole(&w)
+  for _ in 0..max(count, 0) {
+    let _ = Scripts.word(&w)
+    let name = Scripts.word(&w)
+    if s.move_count >= moves_most {
+      s.is_whole = false
+      break
+    }
+    let n = min(s.move_count, moves_most - 1)
+    s.moves[n] = Move(first_key = s.key_count)
+    for _ in 0..1000 {
+      let frame = Scripts.whole(&w)
+      if frame == -1 or Scripts.is_over(&w) { break }
+      let kind = u32(Scripts.whole(&w)) else 0
+      if s.key_count >= keys_most {
+        s.is_whole = false
+        break
+      }
+      s.keys[s.key_count] = Key(frame = frame, kind = kind)
+      s.key_count += 1
+      s.moves[n].key_count = min(s.moves[n].key_count + 1, keys_most)
+    }
+    take_move(&s, Stocks.member(files, archive, name))
+  }
+  return min(first, moves_most - 1)
+}
+
+// ---- A clock
+
+/// `Animator`: runs through a movement.
+export struct Clock without == {
+  first: u32 in 0..moves_most = 0       // Of the list that [move] counts in.
+  move: i32 = 0
+  time: Gekkos.Single
+  key: i32 = -1                         // The next one that is due.
+  listens: bool = false
+  has_ended: bool = false
+  finishes: bool = false                // It doesn't go back any more.
+  is_told: bool = false                 // Whether the key was called out and is now to be left behind.
+  runs: bool = false
+  goes_on: bool = false
+}
+/// What is due: the movement is the one that it stands in.
+export struct Event { kind: u32 = 0 move: i32 = 0 }
+positional fn move_of(c: Clock) -> u32 in 0..moves_most {
+  return min(wrap(c.first + (u32(c.move) else 0)), moves_most - 1)
+}
+/// How many frames its movement has.
+export positional fn long_of(s: Store, c: Clock) -> i32 { return s.moves[move_of(c)].frames }
+/// At which frame the next key is due, or -1.
+export positional fn key_frame(s: Store, c: Clock) -> i32 {
+  let k = u32(c.key) else { return -1 }
+  return s.keys[min(k, keys_most - 1)].frame
+}
+/// The frame of the first key in the list of its movement, or 0.
+export positional fn first_frame(s: Store, c: Clock) -> i32 {
+  let m = move_of(c)
+  return if s.moves[m].key_count == 0 then 0 else s.keys[min(s.moves[m].first_key, keys_most - 1)].frame
+}
+// `getLowestAnimKey`.
+positional fn next_key(s: Store, n: u32 in 0..moves_most, time: Gekkos.Single) -> i32 {
+  var best: i32 = -1
+  var least: i32 = 128000
+  let from = time.cut()
+  for i in 0..s.moves[n].key_count {
+    let k = min(s.moves[n].first_key + i, keys_most - 1)
+    if s.keys[k].frame >= from and s.keys[k].frame < least {
+      least = s.keys[k].frame
+      best = i32(k)
+    }
+  }
+  return best
+}
+/// `startAnim`.
+export positional fn start(c: &Clock, s: Store, move: i32, listens: bool) {
+  c.move = move
+  c.time = Gekkos.zero
+  c.key = next_key(s, move_of(c), Gekkos.zero)
+  c.listens = listens
+  c.has_ended = false
+  c.finishes = false
+}
+/// `setCurrFrame`.
+export positional fn set_time(c: &Clock, s: Store, time: Gekkos.Single) {
+  c.time = time
+  c.key = next_key(s, move_of(c), time)
+  c.has_ended = false
+  c.finishes = false
+}
+/// `setFrameByKeyType`: to the first key of a [kind].
+export positional fn go_to(c: &Clock, s: Store, kind: u32) {
+  let m = move_of(c)
+  for i in 0..s.moves[m].key_count {
+    let k = min(s.moves[m].first_key + i, keys_most - 1)
+    if s.keys[k].kind == kind {
+      set_time(&c, s, Gekkos.whole(s.keys[k].frame))
+      return
+    }
+  }
+}
+/// `animate`: runs on for so many frames. After it, [next_event] gives what is due, one after the other, until there is
+/// none, and whoever takes one may start another movement.
+export positional fn run(c: &Clock, by: Gekkos.Single) {
+  c.time = c.time.plus(by)
+  c.runs = true
+  c.is_told = false
+  c.goes_on = true
+}
+export positional fn next_event(c: &Clock, s: &Store) -> Event? {
+  if not c.runs { return none }
+  for _ in 0..1000 {
+    if c.is_told {
+      // What was called out is left behind: that is the key that stands there now.
+      c.is_told = false
+      if let k = u32(c.key) {
+        let at = min(k, keys_most - 1)
+        if s.keys[at].kind == goes_back and not c.finishes {
+          c.time = Gekkos.whole(loop_start(s, move_of(c), at))
+          c.goes_on = false
+          c.key = next_key(s, move_of(c), c.time)
+        } else {
+          let m = move_of(c)
+          c.key = if at + 1 < s.moves[m].first_key + s.moves[m].key_count then i32(at + 1) else -1
+        }
+      } else {
+        c.goes_on = false
+      }
+    }
+    if not c.goes_on { break }
+    let k = u32(c.key) else { break }
+    let at = min(k, keys_most - 1)
+    if s.keys[at].frame >= c.time.cut() { break }
+    c.is_told = true
+    if c.listens { return Event(kind = s.keys[at].kind, move = c.move) }
+  }
+  c.goes_on = false
+  let frames = s.moves[move_of(c)].frames
+  if c.time.at_least(Gekkos.whole(frames)) {
+    c.time = Gekkos.whole(frames).minus(Gekkos.one)
+    if c.listens and not c.has_ended {
+      c.has_ended = true
+      return Event(kind = ended, move = c.move)
+    }
+  }
+  s.moves[move_of(c)].frame = c.time.cut()
+  c.runs = false
+  return none
+}
+positional fn loop_start(s: Store, m: u32 in 0..moves_most, k: u32 in 0..keys_most) -> i32 {
+  for i in 0..k {
+    let at = k - 1 - i
+    if at < s.moves[m].first_key { break }
+    if s.keys[at].kind == begins_again { return s.keys[at].frame }
+  }
+  return 0
+}
+
+// ---- Joints
+
+// What a movement has for a joint at a frame: the size, the turn and the place along one axis.
+positional fn single_of(s: Store, track: u32, frame: u32) -> Gekkos.Single {
+  let n = track >> 20
+  return s.singles[min((track & 0xFFFFF) + min(frame, max(n, 1) - 1), singles_most - 1)]
+}
+positional fn turn_of(s: Store, track: u32, frame: u32) -> u32 {
+  let n = track >> 20
+  return s.turns[min((track & 0xFFFFF) + min(frame, max(n, 1) - 1), turns_most - 1)]
+}
+
+/// The joints of somebody, each where it is in the world.
+export struct Pose without == { frames: [Frames.Frame; joints_most] }
+struct Size without == { scale: Points.Point above: Points.Point }
+positional fn by_each(a: Points.Point, b: Points.Point) -> Points.Point {
+  return Points.Point(x = a.x.times(b.x), y = a.y.times(b.y), z = a.z.times(b.z))
+}
+const ones: Points.Point = Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one)
+positional fn is_one(a: Points.Point) -> bool {
+  return a.x.same(Gekkos.one) and a.y.same(Gekkos.one) and a.z.same(Gekkos.one)
+}
+/// Which movement each joint takes its place from, or -1 for its own in the model. It holds for all that hang on it
+/// too: `J3DJoint::mMtxCalc`. With [other] all joints are on the way from the first to that one, [part] of it:
+/// `J3DMtxCalcBlend`.
+export struct Leads {
+  first: i32 = -1 second: i32 = -1 second_at: u32 in 0..joints_most = 4 other: i32 = -1 part: Gekkos.Single
+}
+/// The movement that a clock is in, for [Leads].
+export positional fn lead_of(c: Clock) -> i32 { return i32(move_of(c)) }
+
+/// How many joints are where they belong once [j] is and all that hang on it.
+export positional fn end_of(r: Rig, j: u32 in 0..joints_most) -> u32 in 0..=joints_most {
+  var hangs: u32 in 0..=joints_most = 0
+  for k in 0..r.count {
+    var up: i32 = i32(r.order[k])
+    for _ in 0..joints_most {
+      if up == j { hangs = k + 1 }
+      let n: u32 in 0..joints_most = u32(up) else { break }
+      up = r.joints[n].above
+    }
+  }
+  return hangs
+}
+struct Mix without == { scale: Points.Point to: Points.Point }
+const part200: Gekkos.Single = Gekkos.of("0.005")
+// `J3DMtxCalcBlend::calcBlend` of two movements.
+positional fn mix(s: Store, leads: Leads, j: u32 in 0..joints_most, f: &Frames.Frame, m: &Mix) {
+  let first = Gekkos.one.minus(leads.part)
+  let all = first.plus(leads.part)
+  var scale = Points.nowhere
+  var to = Points.nowhere
+  var q = Frames.Four()
+  for i in 0..2u32 {
+    let n = min(u32(if i == 0 then leads.first else leads.other) else 0, moves_most - 1)
+    let part = (if i == 0 then first else leads.part).over(all)
+    let t = s.moves[n].tracks_at + j * 9
+    let frame = u32(s.moves[n].frame) else 0
+    scale = Points.Point(
+      x = Gekkos.fused(single_of(s, track(s, t), frame), part, scale.x),
+      y = Gekkos.fused(single_of(s, track(s, t + 3), frame), part, scale.y),
+      z = Gekkos.fused(single_of(s, track(s, t + 6), frame), part, scale.z),
+    )
+    to = Points.Point(
+      x = Gekkos.fused(single_of(s, track(s, t + 2), frame), part, to.x),
+      y = Gekkos.fused(single_of(s, track(s, t + 5), frame), part, to.y),
+      z = Gekkos.fused(single_of(s, track(s, t + 8), frame), part, to.z),
+    )
+    q = Frames.between(
+      q,
+      Frames.four_of(
+        turn_of(s, track(s, t + 1), frame),
+        turn_of(s, track(s, t + 4), frame),
+        turn_of(s, track(s, t + 7), frame),
+      ),
+      part,
+    )
+  }
+  m.scale = scale
+  m.to = to
+  Frames.turned_by(&f, q)
+}
+/// What the code of a kind does to a joint when it has its place, before those that hang on it have theirs: it puts it
+/// somewhere or moves it, and turns it by up to two frames.
+export struct Twist without == {
+  joint: u32 in 0..joints_most = 0
+  to: Points.Point
+  by: Points.Point
+  share: Gekkos.Single                  // How much of [by].
+  is_put: bool = false
+  is_moved: bool = false
+  turns: u32 in 0..=2 = 0
+  first: Frames.Frame
+  second: Frames.Frame
+}
+export const twists_most: u32 = 5
+/// `J3DModel::calc`: puts all joints where they are, from `base` on. With `neck` the head turns a little further. Where
+/// it [keeps_size], it turns without what makes the joint larger.
+export struct Neck without == {
+  twists: [Twist; twists_most]
+  twist_count: u32 in 0..=twists_most = 0 joint: u32 in 0..joints_most = 0 frame: Frames.Frame is_there: bool = false
+  keeps_size: bool = false
+  // Another one that hangs on it, which keeps its size.
+  second: u32 in 0..joints_most = 0 second_frame: Frames.Frame has_second: bool = false
+  /// A neck of six joints that stretches, all of it by [rise] at its end, and how much of the way it is:
+  /// `SnakeJointMgr`.
+  bends: bool = false
+  joints: [u32 in 0..joints_most; 6]
+  rise: Gekkos.Single
+  part: Gekkos.Single
+}
+const ratios: [Gekkos.Single; 6] = [
+  Gekkos.zero,
+  Gekkos.of("0.2"),
+  Gekkos.of("0.4"),
+  Gekkos.of("0.6"),
+  Gekkos.of("0.8"),
+  Gekkos.one
+]
+positional fn put(f: &Frames.Frame, column: u32 in 0..4, p: Points.Point) {
+  f.rows[0][column] = p.x
+  f.rows[1][column] = p.y
+  f.rows[2][column] = p.z
+}
+// `makeMatrix`.
+positional fn stretch(n: Neck, p: &Pose) {
+  let long = stack([Gekkos.Single; 5])
+  for i in 0..6u32 {
+    var at = Frames.place_in(p.frames[n.joints[i]])
+    if i < 5 { long[i] = Points.distance(at, Frames.place_in(p.frames[n.joints[i + 1]])) }
+    at.y = Gekkos.fused(n.part, ratios[i].times(n.rise), at.y)
+    put(&p.frames[n.joints[i]], 3, at)
+  }
+  for i in 0..5u32 {
+    let j = n.joints[i]
+    let x = Points.minus(Frames.place_in(p.frames[n.joints[i + 1]]), Frames.place_in(p.frames[j]))
+    let depth = Points.Point(x = p.frames[j].rows[0][2], y = p.frames[j].rows[1][2], z = p.frames[j].rows[2][2])
+    let y = Points.cross(depth, x)
+    let z = Points.cross(x, y)
+    put(&p.frames[j], 0, Points.times(Points.way_of(x), Points.length_of(x).over(long[i])))
+    put(&p.frames[j], 1, Points.way_of(y))
+    put(&p.frames[j], 2, Points.way_of(z))
+  }
+}
+/// All of it is [size] times as large.
+export positional fn place(
+  r: Rig,
+  s: Store,
+  base: Frames.Frame,
+  size: Gekkos.Single,
+  leads: Leads,
+  neck: Neck,
+  p: &Pose,
+) {
+  // Each as it is for those that hang on it: how it lies, and its size and that of the one above.
+  let lies = stack([Frames.Frame; joints_most])
+  let sizes = stack([Size; joints_most])
+  let from = stack([i32; joints_most])
+  let first = stack(Frames.Frame)
+  let f = stack(Frames.Frame)
+  first.rows = base.rows
+  let whole = Points.Point(x = size, y = size, z = size)
+  if r.way != 1 { Frames.scale_first(&first, whole) }
+  for k in 0..r.count {
+    let j = r.order[k]
+    var up: u32 in 0..joints_most? = none
+    if let n = u32(r.joints[j].above) { up = n }
+    var lead = leads.first
+    var scale_above = whole
+    var parent = ones
+    if let u = up {
+      lead = from[u]
+      scale_above = sizes[u].scale
+      parent = sizes[u].above
+      first.rows = lies[u].rows
+    }
+    if j == leads.second_at { lead = leads.second }
+    from[j] = lead
+    if leads.other != -1 and not leads.part.above(part200) { lead = leads.first }
+    if leads.other != -1 and not Gekkos.one.minus(leads.part).above(part200) { lead = leads.other }
+    let is_mixed = leads.other != -1 and leads.part.above(part200) and Gekkos.one.minus(leads.part).above(part200)
+    var scale = r.joints[j].scale
+    var to = r.joints[j].to
+    var x = r.joints[j].turn[0]
+    var y = r.joints[j].turn[1]
+    var z = r.joints[j].turn[2]
+    if let m = u32(lead) {
+      let n = min(m, moves_most - 1)
+      if j < s.moves[n].joints {
+        let t = s.moves[n].tracks_at + j * 9
+        let frame = u32(s.moves[n].frame) else 0
+        scale = Points.Point(
+          x = single_of(s, track(s, t), frame),
+          y = single_of(s, track(s, t + 3), frame),
+          z = single_of(s, track(s, t + 6), frame),
+        )
+        x = turn_of(s, track(s, t + 1), frame)
+        y = turn_of(s, track(s, t + 4), frame)
+        z = turn_of(s, track(s, t + 7), frame)
+        to = Points.Point(
+          x = single_of(s, track(s, t + 2), frame),
+          y = single_of(s, track(s, t + 5), frame),
+          z = single_of(s, track(s, t + 8), frame),
+        )
+      }
+    }
+    if is_mixed {
+      let m = stack(Mix)
+      mix(s, leads, j, &f, &m)
+      scale = m.scale
+      to = m.to
+    }
+    let own = by_each(scale_above, scale)
+    sizes[j].scale = own
+    if r.way == 1 {
+      if is_mixed {
+        Frames.put_to(&f, by_each(to, scale))
+      } else {
+        Frames.turned_to(&f, x, y, z, by_each(to, scale_above))
+      }
+      Frames.joined(first, f, &lies[j])
+      p.frames[j].rows = lies[j].rows
+      if not is_one(own) { Frames.scale_first(&p.frames[j], own) }
+      sizes[j].above = ones
+    } else {
+      if is_mixed { Frames.put_to(&f, to) } else { Frames.turned_to(&f, x, y, z, to) }
+      if not is_one(if r.way == 2 then scale else own) { Frames.scale_first(&f, scale) }
+      if r.way == 2 and r.joints[j].evens_out {
+        let back = by_each(
+          ones,
+          Points.Point(x = Gekkos.one.over(parent.x), y = Gekkos.one.over(parent.y), z = Gekkos.one.over(parent.z)),
+        )
+        for c in 0..3 {
+          f.rows[0][c] = f.rows[0][c].times(back.x)
+          f.rows[1][c] = f.rows[1][c].times(back.y)
+          f.rows[2][c] = f.rows[2][c].times(back.z)
+        }
+      }
+      Frames.joined(first, f, &lies[j])
+      p.frames[j].rows = lies[j].rows
+      sizes[j].above = scale
+    }
+    if neck.bends and neck.joints[5] == j {
+      stretch(neck, &p)
+      lies[j].rows = p.frames[j].rows
+    }
+    if neck.has_second and neck.second == j {
+      f.rows = p.frames[j].rows
+      turn_alone(&f, neck.second_frame, &p.frames[j])
+      lies[j].rows = p.frames[j].rows
+    }
+    if neck.is_there and neck.joint == j {
+      f.rows = p.frames[j].rows
+      if neck.keeps_size {
+        turn_alone(&f, neck.frame, &p.frames[j])
+      } else {
+        Frames.joined(f, neck.frame, &p.frames[j])
+      }
+      lies[j].rows = p.frames[j].rows
+    }
+    for i in 0..neck.twist_count {
+      if neck.twists[i].joint != j { continue }
+      if neck.twists[i].is_put { put(&p.frames[j], 3, neck.twists[i].to) }
+      if neck.twists[i].is_moved {
+        let at = Frames.place_in(p.frames[j])
+        put(
+          &p.frames[j],
+          3,
+          Points.Point(
+            x = Gekkos.fused(neck.twists[i].share, neck.twists[i].by.x, at.x),
+            y = Gekkos.fused(neck.twists[i].share, neck.twists[i].by.y, at.y),
+            z = Gekkos.fused(neck.twists[i].share, neck.twists[i].by.z, at.z),
+          ),
+        )
+      }
+      if neck.twists[i].is_put or neck.twists[i].is_moved { lies[j].rows = p.frames[j].rows }
+      for m in 0..neck.twists[i].turns {
+        f.rows = p.frames[j].rows
+        if m == 0 {
+          Frames.joined(f, neck.twists[i].first, &p.frames[j])
+        } else {
+          Frames.joined(f, neck.twists[i].second, &p.frames[j])
+        }
+        f.rows = lies[j].rows
+        if m == 0 {
+          Frames.joined(f, neck.twists[i].first, &lies[j])
+        } else {
+          Frames.joined(f, neck.twists[i].second, &lies[j])
+        }
+      }
+    }
+  }
+}
+// `rotateVertical` of a cannon.
+positional fn turn_alone(f: &Frames.Frame, by: Frames.Frame, to: &Frames.Frame) {
+  let size = stack([Gekkos.Single; 3])
+  for k in 0..3 {
+    let way = Points.Point(x = f.rows[0][k], y = f.rows[1][k], z = f.rows[2][k])
+    size[k] = Points.length_of(way)
+    let once = Points.way_of(way)
+    f.rows[0][k] = once.x
+    f.rows[1][k] = once.y
+    f.rows[2][k] = once.z
+  }
+  Frames.joined(f, by, &to)
+  for r in 0..3 { for k in 0..3 { to.rows[r][k] = to.rows[r][k].times(size[k]) } }
+}
+positional fn track(s: Store, n: u32) -> u32 { return s.tracks[min(n, tracks_most - 1)] }

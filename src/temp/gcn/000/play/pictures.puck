@@ -1,0 +1,268 @@
+/// The pictures of the console as its graphics chip keeps them: in small tiles, in eleven forms, with or without a
+/// palette, and each half as large as the one before it. They stay so here, for a card reads a colour out of them as
+/// that chip does.
+module Pictures
+import Discs
+
+export const pictures_most: u32 = 512
+export const words_most: u32 = 786432
+export const levels_most: u32 = 11
+export const no_picture: u16 = 0xFFFF
+
+export enum Form: u8 {
+  grey4 = 0 grey8 = 1 grey4_clear4 = 2 grey8_clear8 = 3 colour565 = 4 colour5553 = 5 colour8888 = 6
+  places4 = 8 places8 = 9 places14 = 10 blocks = 14
+}
+export enum Edge: u8 { held = 0 again = 1 mirrored = 2 }
+/// A picture in the store: its levels lie one behind the other, each half as wide and as high.
+export struct Picture {
+  first: u32 = 0                            // Its first byte, as [palette] is that of its palette.
+  palette: u32 = 0
+  palette_form: u32 = 0
+  form: Form = .grey4
+  wide: u32 = 1
+  high: u32 = 1
+  levels: u32 = 1
+  across: Edge = .again
+  down: Edge = .again
+  is_smooth: bool = true
+  check: u32 = 0                            // Of its bytes, to know it again in another model.
+}
+export struct Store {
+  words: [u32; words_most]                  // Four bytes of the game each, the first of them lowest.
+  used: u32 in 0..=words_most = 0
+  pictures: [Picture; pictures_most]
+  count: u32 in 0..=pictures_most = 0
+  unread: u32 = 0                           // Pictures that had no room or an unknown form.
+}
+
+/// How a picture of some form lies in tiles: the squares of a tile, and its bytes.
+export struct Tiling { wide: u32 high: u32 bytes: u32 }
+export positional fn tiling_of(form: Form) -> Tiling {
+  return match form {
+    grey4 { Tiling(wide = 8, high = 8, bytes = 32) }
+    grey8 { Tiling(wide = 8, high = 4, bytes = 32) }
+    grey4_clear4 { Tiling(wide = 8, high = 4, bytes = 32) }
+    grey8_clear8 { Tiling(wide = 4, high = 4, bytes = 32) }
+    colour565 { Tiling(wide = 4, high = 4, bytes = 32) }
+    colour5553 { Tiling(wide = 4, high = 4, bytes = 32) }
+    colour8888 { Tiling(wide = 4, high = 4, bytes = 64) }
+    places4 { Tiling(wide = 8, high = 8, bytes = 32) }
+    places8 { Tiling(wide = 8, high = 4, bytes = 32) }
+    places14 { Tiling(wide = 4, high = 4, bytes = 32) }
+    blocks { Tiling(wide = 8, high = 8, bytes = 32) }
+  }
+}
+export positional fn form_of(n: u32) -> Form? {
+  return match n {
+    0 { .grey4 }
+    1 { .grey8 }
+    2 { .grey4_clear4 }
+    3 { .grey8_clear8 }
+    4 { .colour565 }
+    5 { .colour5553 }
+    6 { .colour8888 }
+    8 { .places4 }
+    9 { .places8 }
+    10 { .places14 }
+    14 { .blocks }
+    else { none }
+  }
+}
+
+positional fn ink(r: u32, g: u32, b: u32, a: u32) -> u32 {
+  return (r & 255) | ((g & 255) << 8) | ((b & 255) << 16) | ((a & 255) << 24)
+}
+positional fn half_at(read: fn(at: u32) -> u32, at: u32) -> u32 {
+  return ((read(at = at) & 255) << 8) | (read(at = wrap(at + 1)) & 255)
+}
+positional fn from5(v: u32) -> u32 { return ((v & 31) << 3) | ((v & 31) >> 2) }
+positional fn from6(v: u32) -> u32 { return ((v & 63) << 2) | ((v & 63) >> 4) }
+positional fn from565(v: u32) -> u32 { return ink(from5(v >> 11), from6(v >> 5), from5(v), 255) }
+positional fn from5553(v: u32) -> u32 {
+  if v & 0x8000 != 0 { return ink(from5(v >> 10), from5(v >> 5), from5(v), 255) }
+  let a = (v >> 12) & 7
+  return ink(((v >> 8) & 15) * 17, ((v >> 4) & 15) * 17, (v & 15) * 17, (a << 5) | (a << 2) | (a >> 1))
+}
+positional fn from88(v: u32) -> u32 { return ink(v, v, v, v >> 8) }
+/// A colour of a palette, which has one of three forms: 0 is grey and alpha, 1 is 565, 2 is 5553.
+positional fn from_palette(read: fn(at: u32) -> u32, palette: u32, form: u32, n: u32) -> u32 {
+  let v = half_at(read, wrap(palette + n * 2))
+  return if form == 0 then from88(v) else if form == 1 then from565(v) else from5553(v)
+}
+
+// One of the four colours of a block of four by four, from the 16 bits of the two that it has itself.
+positional fn of_block(first: u32, second: u32, n: u32) -> u32 {
+  if n == 0 { return from565(first) }
+  if n == 1 { return from565(second) }
+  let a = from565(first)
+  let b = from565(second)
+  var c: u32 = 0
+  for i in 0..3u32 {
+    let x = (a >> (i * 8)) & 255
+    let y = (b >> (i * 8)) & 255
+    // The chip takes three and five eighths and not thirds.
+    let v = if first <= second then (x + y) / 2 else if n == 2 then (x * 5 + y * 3) >> 3 else (x * 3 + y * 5) >> 3
+    c = c | ((v & 255) << (i * 8))
+  }
+  return if first <= second and n == 3 then c else c | 0xFF000000
+}
+
+/// The colour at [x] and [y] of a level that is [wide], begins at the byte [first] and has its palette at [palette],
+/// red in the lowest byte. [read] gives the byte at a place.
+export positional fn texel(
+  read: fn(at: u32) -> u32,
+  first: u32,
+  form: Form,
+  wide: u32 in 1..=1024,
+  x: u32 in 0..1024,
+  y: u32 in 0..1024,
+  palette: u32,
+  palette_form: u32,
+) -> u32 {
+  let t = tiling_of(form)
+  let tile_wide = clamp(t.wide, 1, 8)
+  let tile_high = clamp(t.high, 1, 8)
+  let row = (wide + tile_wide - 1) / tile_wide
+  let own = wrap(first + (y / tile_high * row + x / tile_wide) * min(t.bytes, 64))
+  let in_x = x % tile_wide
+  let in_y = y % tile_high
+  let n = in_y * tile_wide + in_x
+  return match form {
+    grey4 {
+      let v = (((read(at = wrap(own + n / 2)) & 255) >> (if n & 1 == 0 then 4 else 0)) & 15) * 17
+      ink(v, v, v, v)
+    }
+    grey8 {
+      let v = (read(at = wrap(own + n)) & 255)
+      ink(v, v, v, v)
+    }
+    grey4_clear4 {
+      let v = (read(at = wrap(own + n)) & 255)
+      let c = (v & 15) * 17
+      ink(c, c, c, (v >> 4) * 17)
+    }
+    grey8_clear8 { from88(half_at(read, wrap(own + n * 2))) }
+    colour565 { from565(half_at(read, wrap(own + n * 2))) }
+    colour5553 { from5553(half_at(read, wrap(own + n * 2))) }
+    colour8888 {
+      // First alpha and red of the whole tile, then green and blue.
+      let front = half_at(read, wrap(own + n * 2))
+      let back = half_at(read, wrap(own + n * 2 + 32))
+      ink(front, back >> 8, back, front >> 8)
+    }
+    places4 {
+      from_palette(
+        read,
+        palette,
+        palette_form,
+        ((read(at = wrap(own + n / 2)) & 255) >> (if n & 1 == 0 then 4 else 0)) & 15,
+      )
+    }
+    places8 { from_palette(read, palette, palette_form, (read(at = wrap(own + n)) & 255)) }
+    places14 { from_palette(read, palette, palette_form, half_at(read, wrap(own + n * 2)) & 0x3FFF) }
+    blocks {
+      let block = wrap(own + (in_y / 4 * 2 + in_x / 4) * 8)
+      let bits = read(at = wrap(block + 4 + in_y % 4)) & 255
+      of_block(half_at(read, block), half_at(read, wrap(block + 2)), (bits >> (6 - in_x % 4 * 2)) & 3)
+    }
+  }
+}
+
+/// How many bytes a level has.
+export positional fn bytes_of(form: Form, wide: u32 in 1..=1024, high: u32 in 1..=1024) -> u32 {
+  let t = tiling_of(form)
+  let tile_wide = clamp(t.wide, 1, 8)
+  let tile_high = clamp(t.high, 1, 8)
+  return (wide + tile_wide - 1) / tile_wide * ((high + tile_high - 1) / tile_high) * min(t.bytes, 64)
+}
+
+positional fn check_of(b: [u8]) -> u32 {
+  var c: u32 = 2166136261
+  for x in b { c = wrap((c ^ x) * 16777619) }
+  return c
+}
+
+/// Takes in the picture whose head of 32 bytes is at [head] in [b], `ResTIMG` of the original. Its number, or
+/// [no_picture].
+export positional fn take_in(s: &Store, b: [u8], head: u64) -> u16 {
+  let h = b[head..][0..32] else {
+    wrap(s.unread += 1)
+    return no_picture
+  }
+  let form = form_of(h[0]) else {
+    wrap(s.unread += 1)
+    return no_picture
+  }
+  let wide = (u32(h[2]) << 8) | h[3]
+  let high = (u32(h[4]) << 8) | h[5]
+  if wide < 1 or wide > 1024 or high < 1 or high > 1024 {
+    wrap(s.unread += 1)
+    return no_picture
+  }
+  let palette_form = u32(h[9])
+  let palette_count = (u32(h[10]) << 8) | h[11]
+  let palette = b[sat(head + Discs.word_at(h, 12))..][0..palette_count * 2] else ""
+  let pixels = b[sat(head + Discs.word_at(h, 28))..] else ""
+  let levels = if h[16] != 0 then clamp(u32(h[24]), 1, levels_most) else 1
+  var bytes: u32 = 0
+  for l in 0..levels { wrap(bytes += bytes_of(form, max(wide >> l, 1), max(high >> l, 1))) }
+  // A file can end before its last level does.
+  let count = u32(min(u64(bytes), length(pixels)))
+  // The edges and the forms count too, for the same bytes can lie on a wall in two ways.
+  let own = wrap((check_of(pixels[0..count] else "") ^ check_of(palette)) * 16777619 + check_of(h[0..12]))
+  for i in 0..s.count { if s.pictures[i].check == own and s.pictures[i].wide == wide { return u16(i) } }
+  let room = (count + 3) / 4 + (palette_count + 1) / 2
+  if s.count >= pictures_most or room > words_most - s.used {
+    wrap(s.unread += 1)
+    return no_picture
+  }
+  let to = s.count
+  s.pictures[to] = Picture(
+    first = s.used * 4,
+    palette = (s.used + (count + 3) / 4) * 4,
+    palette_form = palette_form,
+    form = form,
+    wide = wide,
+    high = high,
+    levels = levels,
+    across = edge_of(h[6]),
+    down = edge_of(h[7]),
+    is_smooth = h[21] != 0,
+    check = own,
+  )
+  keep(&s, pixels[0..count] else "")
+  keep(&s, palette)
+  s.count = to + 1
+  return u16(to)
+}
+export positional fn clear(s: &Store) {
+  s.used = 0
+  s.count = 0
+  s.unread = 0
+}
+positional fn keep(s: &Store, b: [u8]) {
+  for i in 0..u32(min((length(b) + 3) / 4, words_most)) {
+    let at = s.used
+    if at >= words_most { return }
+    var w: u32 = 0
+    for k in 0..4u32 { w = w | (u32(b[u64(i) * 4 + k] else 0) << (k * 8)) }
+    s.words[at] = w
+    s.used = at + 1
+  }
+}
+positional fn edge_of(n: u8) -> Edge { return if n == 0 then .held else if n == 2 then .mirrored else .again }
+
+example {
+  // Two tiles of eight by eight with half a byte for each: the second tile begins at the ninth column.
+  let b = stack([u8; 64])
+  b[0] = 0x1F
+  b[32] = 0x80
+  let read = stack([u32; 3])
+  for i in 0..3u32 { read[i] = texel((at) { u32(b[at] else 0) }, 0, .grey4, 16, if i == 2 then 8 else i, 0, 0, 0) }
+  read[0] == 0x11111111 and read[1] == 0xFFFFFFFF and read[2] == 0x88888888 and bytes_of(.grey4, 9, 8) == 64
+}
+example {
+  // Between red and blue: five eighths and three, and with the smaller one first the middle and a hole.
+  of_block(0xF800, 0x001F, 2) == ink(159, 0, 95, 255) and of_block(0x001F, 0xF800, 3) == ink(127, 0, 127, 0)
+}
