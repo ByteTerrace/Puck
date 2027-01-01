@@ -75,7 +75,8 @@ positional fn without_spaces(text: [u8]) -> [u8] { return Texts.trimmed_end_wher
 example { without_spaces("  a  ") == "  a" and without_spaces("  ") == "" and without_spaces("a") == "a" }
 
 /// The programs whose worlds ran before the one at [path], the first one first: `NAME.before.puck` beside it, then
-/// `NAME.before-2.puck` and so on. `NAME.fixed.puck` has those of `NAME.puck`.
+/// `NAME.before-2.puck` and so on. `NAME.fixed.puck` has those of `NAME.puck`. One that is there and cannot be read is
+/// among them, so that who reads it tells of it.
 export positional fn before(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   if not Texts.ends_with(text = path, end = ".puck") { return [] }
@@ -84,7 +85,7 @@ export positional fn before(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
   for nth in 1..=most_before {
     let number: [u8] = if nth == 1 then "" else m.room.joined(["-", m.room.decimal(nth)])
     let next = m.room.joined([name, ".before", number, ".puck"])
-    if not Shell.is_file(next) { break }
+    if Shell.is_absent(next) { break }
     m.room.push(&all, Shell.Path(text = next))
   }
   return all.used()
@@ -96,11 +97,20 @@ positional fn case_of(m: &Shell.Shell, path: [u8]) -> [u8] {
   return m.room.joined([stem, ".puck"])
 }
 
+// What the file at [path] holds, or `none` once this said behind [to] why it cannot be read: a text that nobody read is
+// not an empty one, and nothing is held against a program by it.
+positional fn text_at(m: &Shell.Shell, path: [u8], to: &Lists.List(u8)) -> [u8]? {
+  if let text = m.read(path) { return text }
+  let why = m.why()
+  for part in stack(["cannot read `", path, "`: ", why, "\n"]) { m.room.push_all(&to, part) }
+  return none
+}
+
 /// Whether the file at [path] is judged here: a page, or a program that says something of itself or stands beside one.
 export positional fn takes(m: &Shell.Shell, path: [u8]) -> bool {
   if Texts.ends_with(text = path, end = ".md") or Texts.ends_with(text = path, end = corrected) { return true }
-  let text = m.read(path) else { return false }
-  // One whose comments cannot be read is judged here, where that fails.
+  // One that cannot be read, or whose comments cannot, is judged here, where that fails.
+  let text = m.read(path) else { return true }
   let comments = Expectations.comments_of(&m, text) else { return true }
   return Expectations.is_wish(path)
       or Expectations.speaks(comments)
@@ -159,7 +169,10 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     Assembling.add_all(&m, &w, sources)
     // Each of them ran by itself, so two can have left the same module in different layouts.
     for last in earlier {
-      let text = m.read(last.text) else ""
+      let text = text_at(&m, last.text, &to.stops) else {
+        can_go = false
+        break
+      }
       let files = stack([Worldmaking.Added(path = m.shown(last.text), text = text, is_asked = true)])
       if not Worldmaking.ran_before(&w, files, Commands.deep_crew(&m), &ran) {
         m.room.push_all(&to.stops, w.program.messages.used())
@@ -359,7 +372,8 @@ positional fn compose(
   let asked = stack(Assembling.Asked(out = order.out, is_windows = Systems.own == .windows, is_store = true))
   let folder = m.room.joined([order.out, "/o"])
   for one in before(&m, first.path) {
-    let own = sources_of(&m, one.text, m.read(one.text) else "") else { return }
+    let text = text_at(&m, one.text, &to.stops) else { return }
+    let own = sources_of(&m, one.text, text) else { return }
     let names = stack(Lists.List(Assembling.Named))
     if not Assembling.worlds_of(&m, own, &names) { return }
     for name in names.used() {
@@ -569,7 +583,8 @@ positional fn judge(
   }
   // What corrects a case is asked by the same command.
   let asked = case_of(&m, path)
-  let corrects: [u8] = if asked == path then text else (m.read(asked) else text)
+  var corrects = text
+  if asked != path and not Shell.is_absent(asked) { corrects = text_at(&m, asked, &to) else { return } }
   let theirs = marks_of(&m, asked, corrects, &to) else { return }
   let by = Expectations.by_of(&m, corrects, theirs)
   let order = stack(Order(by = by, out = m.room.joined([folder, "/before"]), tries = tries))
@@ -673,7 +688,6 @@ export positional fn together(
 // caches of it would be of no use to anyone, so it caches nothing.
 positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked: [u8], to: &Lists.List(u8)) {
   let copy = m.room.joined([folder, "/edited/", Paths.name_of(path)])
-  let log = m.room.joined([copy, ".txt"])
   let asked = stack(Lists.List([u8]))
   let rest = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
@@ -697,9 +711,16 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
   }
   // Its name is short, since the paths in a store are long.
   let own = m.room.joined([folder, "/o"])
-  for one in asked.used() {
-    Shell.remove(log)
+  for nth in 0..asked.count {
+    let one = asked.get(nth) else { break }
+    // Each has a file of its own, so that none is judged by what the one before it said.
+    let log = m.room.joined([copy, ".", m.room.decimal(nth), ".txt"])
     let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
+    if file == 0 {
+      m.heed()
+      m.room.push_all(&to, m.room.joined(["cannot write `", log, "` for `puckc ", one, "`: ", m.why(), "\n"]))
+      continue
+    }
     let asks = Expectations.command_of(one)
     let line = with_folder(&m, asks.words, own)
     let held = m.held_besides(line)
@@ -713,8 +734,8 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
       Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
           else greatest(u32)
     }
-    if file != 0 { Os.close(file = file) }
-    let said = m.read(log) else ""
+    Os.close(file = file)
+    let said = text_at(&m, log, &to) else { continue }
     // What counted nothing has neither passed nor failed. [Eaching] counts these lines and names them.
     if asks.does == .ran and Texts.find(text = said, part = Expectations.not_run) != none {
       Shell.say(m.room.joined([Expectations.not_run, "`puckc ", one, "`\n"]))
@@ -724,9 +745,12 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
     let _ = Expectations.judged(&m, asks, code, said, &to)
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
-  let is_kept = Shell.is_file(after)
-  let wanted = stack(Texts.Cursor(rest = m.read(after) else written))
-  let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
+  let is_kept = not Shell.is_absent(after)
+  var expected = written
+  if is_kept { expected = text_at(&m, after, &to) else { return } }
+  let left = text_at(&m, copy, &to) else { return }
+  let wanted = stack(Texts.Cursor(rest = expected))
+  let made = stack(Texts.Cursor(rest = left))
   var number: u32 = 0
   while wanted.rest != "" or made.rest != "" bound greatest(u32) {
     number = (number + 1)
