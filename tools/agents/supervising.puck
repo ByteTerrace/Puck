@@ -73,7 +73,7 @@ unsafe fn listen(given: ptr) -> u32 {
     if room.short { atomic_exchange(u32, address(e.failed), 1) }
     arena.close()
   }
-  Letters.put(&e.box, e.closing)
+  unsafe { Letters.put(&e.box, e.closing) }
   return 0
 }
 
@@ -91,11 +91,11 @@ unsafe fn speak(given: ptr) -> u32 {
       Letters.wait(&w.box, greatest(u64))
       continue
     }
-    let letter = &Letters.read(at)[0]
+    let letter = unsafe { &Letters.read(at)[0] }
     is_open = letter.sort == .message
     // One that has ended reads nothing. The turn notices that by itself.
     if is_open { let _ = Children.send(&child, letter.body, &why) }
-    Letters.drop(at)
+    unsafe { Letters.drop(at) }
   }
   Children.close_input(&child)
   atomic_exchange(u32, address(w.done), 1)
@@ -141,7 +141,7 @@ positional fn hear(w: &Work) {
   while true unbounded {
     let at = Letters.take(&w.ear.box)
     if at == 0 { return }
-    let letter = &Letters.read(at)[0]
+    let letter = unsafe { &Letters.read(at)[0] }
     if letter.sort == .closed {
       w.is_silent = true
     } else {
@@ -153,7 +153,7 @@ positional fn hear(w: &Work) {
       w.last_event = Stores.now()
       w.is_changed = true
     }
-    Letters.drop(at)
+    unsafe { Letters.drop(at) }
   }
 }
 
@@ -328,7 +328,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
       if over_since == none { over_since = now }
       // Without its input a CLI ends by itself.
       if not w.is_shut {
-        Letters.put(&w.mouth.box, w.mouth.closing)
+        unsafe { Letters.put(&w.mouth.box, w.mouth.closing) }
         w.is_shut = true
       }
     } else {
@@ -360,7 +360,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     Letters.wait(&w.ear.box, each_look.nanoseconds)
   }
   let code = Children.end(&w.child).code
-  if not w.is_shut { Letters.put(&w.mouth.box, w.mouth.closing) }
+  if not w.is_shut { unsafe { Letters.put(&w.mouth.box, w.mouth.closing) } }
   // All of its processes are gone, so the pipes have an end and both threads come to theirs.
   let until = Time.timer().plus(Durations.seconds(5))
   while unsafe {

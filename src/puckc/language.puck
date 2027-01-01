@@ -125,7 +125,7 @@ positional fn take_in(box: &Letters.Box, s: &Source) -> bool {
     Shell.warn("puckc: no memory for a message of the editor\n")
     return false
   }
-  let to = Letters.read(at)[0].body
+  let to = unsafe { Letters.read(at)[0].body }
   var done = min(sat(s.count - s.start), length(to))
   Views.copy(to = to[0..done], from = s.bytes[s.start..sat(s.start + done)]) else { done = 0 }
   s.start = min(sat(s.start + done), s.count)
@@ -134,12 +134,12 @@ positional fn take_in(box: &Letters.Box, s: &Source) -> bool {
     let got = Os.read(file = s.file, to = &to[done..]) else 0
     if got == 0 {
       Shell.warn("puckc: the input ends inside a message\n")
-      Letters.drop(at)
+      unsafe { Letters.drop(at) }
       return false
     }
     done = min(sat(done + got), length(to))
   }
-  Letters.put(&box, at)
+  unsafe { Letters.put(&box, at) }
   return true
 }
 
@@ -148,7 +148,7 @@ unsafe fn listen(given: ptr) -> u32 {
   let box = &view_from_pointer(&[Letters.Box], ear.box, 1)[0]
   let s = stack(Source(file = Os.input(), bytes = stack([u8; read_room])))
   while true unbounded { if not take_in(&box, &s) { break } }
-  Letters.put(&box, ear.closing)
+  unsafe { Letters.put(&box, ear.closing) }
   return 0
 }
 
@@ -168,9 +168,9 @@ positional fn serve(d: &OpenTexts.Desk) -> u32 {
       continue
     }
     let mark = m.arena.mark()
-    let code = answer(&d, Letters.read(at)[0].sort, Letters.read(at)[0].body)
+    let code = answer(&d, unsafe { Letters.read(at)[0].sort }, unsafe { Letters.read(at)[0].body })
     m.arena.reset(mark)
-    Letters.drop(at)
+    unsafe { Letters.drop(at) }
     if d.lost_text { return 1 }
     if code != nowhere { return code }
   }
@@ -420,10 +420,10 @@ positional fn refuse_parked(d: &OpenTexts.Desk) {
     let at = Letters.take(&d.parked)
     if at == 0 { break }
     let j = stack(JsonTrees.Tree)
-    if read(&j, Letters.read(at)[0].body, &r) {
+    if read(&j, unsafe { Letters.read(at)[0].body }, &r) {
       answer_error(&d, j.written(j.member(0, "id")), "{\"code\":-32801,\"message\":\"The text changed meanwhile.\"}")
     }
-    Letters.drop(at)
+    unsafe { Letters.drop(at) }
   }
 }
 

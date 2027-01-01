@@ -637,7 +637,7 @@ positional fn drop_held(d: &Desk, at: u64) {
   let own = unsafe { &view_from_pointer(&[Held], ptr(at), 1)[0] }
   Looks.close(&own.looks)
   for one in own.entries.used() { leave(&d, one.file) }
-  if own.bell != 0 { Letters.drop(own.bell) }
+  if own.bell != 0 { unsafe { Letters.drop(own.bell) } }
   own.arena.close()
 }
 
