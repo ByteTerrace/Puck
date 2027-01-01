@@ -184,6 +184,8 @@ struct Plan {
   before: u32           // The step before which goes what every block shares.
   width: u32 in 0..=8   // The bytes of a lane, 0 until a load or store says it.
   lanes: u32 in 1..=64 = 1
+  mask_lanes: u32 in 1..=64 = 1  // A masked tail uses the full register even where a copy takes narrower blocks.
+  computes: bool  // A step works on the lanes, beyond loading and storing them.
   fills: bool           // Whether the loop may have turns enough for one block ([Edited.most_turns]).
   masks: bool           // Whether the processor has AVX-512,
   needs_masks: bool     // and whether the loop can only be taken where it does.
@@ -404,6 +406,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.splat = c.room.zeros(c.values.count)
   p.ones = nowhere
   p.width = 0
+  p.computes = false
   p.needs_masks = false
   p.whole_lanes = false
   p.wraps = false
@@ -432,6 +435,15 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     if not is_free(&c, &p) { return refused(&p, .overlap) }
   }
   if p.whole_lanes and p.needs_masks { return refused(&p, .masks) }
+  p.mask_lanes = p.lanes
+  // On Zen 4 stores take the same time per byte at either width, but a load across a cache line
+  // costs much more at 64 bytes. Keep the wider lanes for arithmetic, shuffles and fills.
+  if is_masked(&p)
+      and not p.computes
+      and any(for a in p.accesses.used() { not a.stores })
+      and any(for a in p.accesses.used() { a.stores }) {
+    p.lanes = max(p.lanes / 2, 1)
+  }
   p.fills = true
   if let most = c.most_turns(at) { p.fills = most >= u64(p.lanes) }
   // A loop that neither has a whole block nor can have a mask stays on every processor.
@@ -1623,6 +1635,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
         and (role_of(&p, address) == .lookup_addr or role_of(&p, address) == .perm_addr)
         and step.number == 0
         and step.extra.count == 0 {
+      p.computes = true
       if not fits_lane(&c, &p, value) or p.width != 1 { return false }
       c.room.push(
         &p.accesses,
@@ -1654,6 +1667,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
     )
     return op == .store or gives_role(&p, r, .lane, 0, 0)
   }
+  p.computes = true
   // The set bits of each word of a vector are counted together, and those of no narrower lane.
   if op == .count_ones {
     return p.width == 8 and role_of(&p, a) == .lane and fits_lane(&c, &p, r) and gives_role(&p, r, .lane, 0, 0)
@@ -1949,7 +1963,10 @@ positional fn fixed_products(c: &Edited.Code, p: &Plan, a: u32, b: u32, region: 
 // The vector that stands for [v] in a block: what was made of it, or [v] in every lane.
 positional fn lanes_for(c: &Edited.Code, p: &Plan, v: u32) -> u32 {
   if v < length(p.made) and p.made[v] != 0 { return wrap(p.made[v] - 1) }
-  if v < length(p.splat) and p.splat[v] != 0 { return wrap(p.splat[v] - 1) }
+  if v < length(p.splat) and p.splat[v] != 0 {
+    let had = wrap(p.splat[v] - 1)
+    if c.type(had).lanes == p.lanes { return had }
+  }
   let kind = c.type(v).kind.stored_as()
   let type = Pir.vector(kind = kind, lanes = u8(p.lanes))
   let one = as_stored(&c, &p, v, nowhere)
@@ -2204,6 +2221,7 @@ positional fn last_block(
   }
   let done_so_far = enters[0] else nowhere
   let count = as_type(&c, &p, left, Pir.single(kind = .u32), home)
+  p.lanes = p.mask_lanes
   let type = Pir.vector(kind = .bool, lanes = u8(p.lanes))
   let mask = put(&c, &p, Pir.Step(op = .lanes_first), [count], type, home)
   let first = two(&c, &p, .add, start, done_so_far, long, home)
@@ -2323,7 +2341,7 @@ positional fn widen(c: &Edited.Code, p: &Plan) {
     let ahead = two(&c, &p, .subtract, if down then x else y, if down then y else x, long, nowhere)
     // Subtract one so that zero and a place behind both pass one unsigned comparison.
     let less = two(&c, &p, .subtract, ahead, word(&c, &p, 1), long, nowhere)
-    let limit = word(&c, &p, wrap(u64(p.lanes) * p.width - 1))
+    let limit = word(&c, &p, wrap(u64(p.mask_lanes) * p.width - 1))
     let safe = two(&c, &p, .at_least, less, limit, truth, nowhere)
     may = two(&c, &p, .bits_and, may, safe, truth, nowhere)
   }
