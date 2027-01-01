@@ -27,6 +27,7 @@ import Network
 import Os
 import PageStand
 import Program
+import SiteGitTrials
 import Stands
 import StorageTrials
 import StrangerTrials
@@ -177,6 +178,7 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   StorageTrials.resumed(&r)
   GitHubTrials.all(&r)
   GitHubRestTrials.all(&r, &p.system)
+  SiteGitTrials.all(&r, &p.system)
   GitServerTrials.all(&r, &p.system)
   AzureTrials.all(&r)
   GitToolTrials.all(&r)

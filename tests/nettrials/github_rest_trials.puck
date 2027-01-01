@@ -94,8 +94,8 @@ positional fn opens(r: &TrialRuns.Run, j: &Jobs.Job, g: &GitHubRest.Api, token: 
   return g.open(&j, TrialRuns.origin(&r, .github), token)
 }
 
-// Has somebody else change a file, and returns the name of the commit.
-positional fn others(
+/// Has somebody else change a file, and returns the name of the commit.
+export positional fn others(
   r: &TrialRuns.Run,
   repository: [u8],
   branch: [u8],

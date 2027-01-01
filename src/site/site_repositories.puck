@@ -1,0 +1,617 @@
+/// A world of the workshop and its repository on GitHub. Each world that somebody publishes has a repository of Git in
+/// the browser, `/repos/<world>`, with a worktree that has the sources of the world and nothing else of the repository.
+/// The client of [Git](../git/README.md) works in it as in any other, and [GitHub](../github/README.md) carries what is
+/// new over the REST API, since a page reaches nothing else there.
+///
+/// The sources of a world stand in one folder of the repository: `worlds/<name>` by the layout that [the
+/// website](README.md#the-layout-of-a-repository) describes, or any other. Everything beside them stays as it is.
+module SiteRepositories
+import Arenas
+import FileSystem
+import Git
+import GitCheckouts
+import GitCommits
+import GitHistory
+import GitHubClones
+import GitHubFetches
+import GitHubPushes
+import GitHubRepositories
+import GitHubRest
+import GitIds
+import GitIndexes
+import GitMerges
+import GitObjects
+import GitRefs
+import GitStates
+import GitTroubles
+import GitWorktrees
+import Jobs
+import Lists
+import Memory
+import SiteGitLines
+import SiteLooks
+import Supplies
+import SystemErrors
+import Texts
+import Time
+
+/// What the editor can open, and what the sources of a world may have together.
+export const most_file: u64 = 1 << 19
+export const most_all: u64 = 1 << 24
+/// The folder of the standard layout that has a folder for each world.
+export const standard: [u8] = "worlds/"
+
+/// The world that is worked on, and all that it takes.
+export struct Desk {
+  j: ptr
+  room: Supplies.Supply
+  r: Git.Repository
+  refs: GitRefs.Refs
+  g: GitHubRest.Api
+  why: GitTroubles.Trouble
+  disk: SystemErrors.Failure
+  /// The name of the world here, and the folders with its sources and with its repository.
+  world: [u8] = ""
+  here: [u8] = ""
+  top: [u8] = ""
+  /// Where the sources stand in the repository, with a `/` at the end, or nothing for its top.
+  folder: [u8] = ""
+  repository: [u8] = ""
+  branch: [u8] = ""
+  host: [u8] = ""
+  /// Who publishes, as the key says.
+  user: GitHubRepositories.User = GitHubRepositories.User()
+}
+
+/// What came of a try to bring both sides together.
+export enum Joined {
+  nothing              /// There was nothing new that changes the world.
+  sources(u32)         /// So many sources of the world are other ones now.
+  clash                /// Both sides changed the same place, and somebody has to choose.
+}
+
+positional fn job(d: &Desk) -> &[Jobs.Job] where length(result) == 1 { return unsafe { Jobs.at_address(d.j) } }
+
+/// Says in [Desk.why] that something is not to be done. Returns `false`.
+export positional fn refuse(d: &Desk, kind: GitTroubles.Kind, what: [u8], at: [u8]) -> bool {
+  return GitTroubles.refuse(&d.why, kind, what, at)
+}
+
+/// Begins with the world [name], and the API at [host] with [key], which can both be empty. The folders `worlds` and
+/// `repos` stand in [front], which is empty for the files of a page.
+export positional fn open(
+  d: &Desk,
+  j: &Jobs.Job,
+  front: [u8],
+  name: [u8],
+  host: [u8],
+  key: [u8],
+  from: &Memory.Source,
+) -> bool {
+  unsafe { d.j = address(j) }
+  d.room.open(&from)
+  d.world = name
+  d.host = host
+  d.here = d.room.joined([front, "/worlds/", name])
+  d.top = d.room.joined([front, "/repos/", name])
+  return d.g.open(&j, host, key)
+}
+
+// ---- What is said of a repository before it is here
+
+/// Returns the owner and the name in what somebody typed or pasted: `name` alone is one of [login], and the address of
+/// a page of the repository does too. Returns nothing for what is none.
+export positional fn name_in(room: &Supplies.Supply, said: [u8], login: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(said)))
+  let _ = r.consume_prefix("https://")
+  let _ = r.consume_prefix("git@")
+  let is_address = r.consume_prefix("github.com/") or r.consume_prefix("github.com:")
+  let first = r.read_part('/')
+  let second = r.read_part('/')
+  if second == "" and is_address { return "" }
+  let owner = if second == "" then login else first
+  let last = if second == "" then first else second
+  let name = Texts.nth_part(Texts.nth_part(last, '?', 0), '#', 0)
+  let bare = Texts.without_end(text = name, end = ".git") else name
+  let whole = room.joined([owner, "/", bare])
+  return if GitHubRepositories.is_name(whole) and (is_address or r.rest == "") then whole else ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  name_in(&room, " pond ", "ada") == "ada/pond" and name_in(&room, "bo/pond", "ada") == "bo/pond"
+  name_in(&room, "https://github.com/bo/pond.git", "") == "bo/pond"
+      and name_in(&room, "https://github.com/bo/pond/tree/main/worlds", "ada") == "bo/pond"
+      and name_in(&room, "git@github.com:bo/pond.git", "") == "bo/pond"
+  name_in(&room, "pond", "") == ""
+      and name_in(&room, "a/b/c", "ada") == ""
+      and name_in(&room, "", "ada") == ""
+      and name_in(&room, "https://example.org/a/b", "") == ""
+      and name_in(&room, "https://github.com/bo", "ada") == ""
+}
+
+/// A folder of a repository that has sources right in it.
+export struct Folder {
+  /// The path with a `/` at its end, or nothing for the top.
+  path: [u8] = ""
+  count: u32 = 0
+  bytes: u64 = 0
+  /// How many of them are too long for the editor.
+  too_large: u32 = 0
+}
+
+/// Puts the folders of [files] that have sources right in them behind [to]: those of the standard layout if there are
+/// any, and else all of them.
+export positional fn folders_of(room: &Supplies.Supply, files: [GitHubRepositories.File], to: &Lists.List(Folder)) {
+  let has_standard = any(for one in files { is_source(one.path) and is_standard(folder_of(one.path)) })
+  for one in files {
+    let folder = folder_of(one.path)
+    if not is_source(one.path) or (has_standard and not is_standard(folder)) { continue }
+    let at = first_position(for it in to.used() where it.path == folder) else to.count
+    if at == to.count { room.push(&to, Folder(path = folder)) }
+    let own = &to.used()[at..] else { continue }
+    if length(own) == 0 { continue }
+    sat(own[0].count += 1)
+    sat(own[0].bytes += one.size)
+    if one.size > most_file { sat(own[0].too_large += 1) }
+  }
+}
+
+positional fn folder_of(path: [u8]) -> [u8] {
+  let slash = Texts.last_position(path, '/') else { return "" }
+  return path[0..slash + 1]
+}
+
+positional fn is_source(path: [u8]) -> bool { return Texts.ends_with(text = path, end = ".puck") }
+
+// Whether [folder] is one of a world by the standard layout: right in `worlds`.
+positional fn is_standard(folder: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = folder))
+  return r.consume_prefix(standard) and r.read_part('/') != "" and r.rest == ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack(Lists.List(Folder))
+  let files = stack([
+    GitHubRepositories.File(path = "README.md", size = 9),
+    GitHubRepositories.File(path = "src/a.puck", size = 9),
+    GitHubRepositories.File(path = "worlds/a/a.puck", size = 9),
+    GitHubRepositories.File(path = "worlds/a/b.puck", size = 1 << 20),
+    GitHubRepositories.File(path = "worlds/a/old/c.puck", size = 9)
+  ])
+  folders_of(&room, files, &all)
+  let only = all.used()[0] else Folder()
+  all.count == 1 and only == Folder(path = "worlds/a/", count = 2, bytes = (1 << 20) + 9, too_large = 1)
+  all.clear()
+  folders_of(&room, files[0..2], &all)
+  all.count == 1 and (all.used()[0] else Folder()).path == "src/"
+  all.clear()
+  folders_of(&room, stack([GitHubRepositories.File(path = "a.puck", size = 9)]), &all)
+  all.count == 1 and (all.used()[0] else Folder()).path == ""
+}
+
+/// Returns whether [folder] can stand in the lines of `git sparse-checkout` as it is, and leads nowhere else.
+export positional fn is_folder(folder: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = folder))
+  while r.rest != "" bound 64 {
+    let part = r.read_part('/')
+    if part == "" or part == "." or part == ".." or Texts.is_same_word(a = part, b = ".git") { return false }
+  }
+  return length(folder) <= most_folder
+      and (folder == "" or Texts.ends_with(text = folder, end = "/"))
+      and all(for c in folder { Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' or c == ' ' or c >= 128 })
+}
+
+const most_folder: u64 = 200
+
+example {
+  is_folder("") and is_folder("worlds/ice hockey/") and is_folder("a/b.c/") and not is_folder("a")
+  not is_folder("../a/")
+      and not is_folder("/a/")
+      and not is_folder("a/*/")
+      and not is_folder("a//b/")
+      and not is_folder("a/.git/")
+      and not is_folder("[a]/")
+}
+
+// The lines that have the sources right in [folder] come and nothing else, but for those of [without].
+positional fn wanted_of(d: &Desk, folder: [u8], without: [GitHubRepositories.File]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for part in stack(["/", folder, "*.puck\n"]) { d.room.push_all(&to, part) }
+  for one in without { for part in stack(["!/", one.path, "\n"]) { d.room.push_all(&to, part) } }
+  return to.used()
+}
+
+// ---- The repository of the world
+
+/// Asks GitHub who the key is of.
+export positional fn meets(d: &Desk) -> bool {
+  return GitHubRepositories.user_of(&d.g, &job(&d)[0], &d.user, &d.why)
+}
+
+positional fn user_of(d: &Desk) -> Git.User {
+  let name = if d.user.name != "" then d.user.name else d.user.login
+  let own = Git.Name(name = name, mail = GitHubRepositories.mail_of(&d.room, d.user))
+  return Git.User(author = own, committer = own)
+}
+
+// What goes into a commit and a log: the one who publishes, by the clock of UTC, since GitHub writes no other.
+positional fn who(d: &Desk) -> [u8] {
+  return GitCommits.identity_of(&d.r, .committer, Time.now().unix_seconds(), 0, stack(GitTroubles.Trouble)) else ""
+}
+
+/// Makes the repository here for [folder] of [branch], and with [own_branch] for a new branch that begins there.
+/// Sources of [without] stay away.
+export positional fn connect(
+  d: &Desk,
+  repository: [u8],
+  branch: [u8],
+  own_branch: [u8],
+  folder: [u8],
+  without: [GitHubRepositories.File],
+  from: &Memory.Source,
+) -> bool {
+  if not is_folder(folder) { return refuse(&d, .refused, "this folder has a name that does not do here", folder) }
+  d.repository = repository
+  d.branch = if own_branch != "" then own_branch else branch
+  d.folder = folder
+  let c = stack(GitHubClones.Clone)
+  c.top = d.top
+  c.host = d.host
+  c.repository = repository
+  c.branch = branch
+  c.own_branch = own_branch
+  c.wanted = wanted_of(&d, folder, without)
+  c.fetch.most_file = most_file
+  return c.run(&d.r, &d.refs, &d.g, &job(&d)[0], user_of(&d), &from, &d.why)
+}
+
+/// Opens the repository of the world. If it has none the kind is [GitTroubles.Kind.absent].
+export positional fn opens(d: &Desk, from: &Memory.Source) -> bool {
+  d.r.takes_partial = true
+  if not FileSystem.is_file(d.room.joined([d.top, "/.git/HEAD"])) {
+    return refuse(&d, .absent, "this world is not on GitHub yet", d.world)
+  }
+  if not d.r.open(d.top, user_of(&d), &from, &d.why) { return false }
+  d.refs.open(&from)
+  let head = d.refs.read(&d.r, "HEAD", &d.why) else { return false }
+  let name = stack(Texts.Cursor(rest = head.target))
+  let _ = name.consume_prefix("refs/heads/")
+  d.branch = name.rest
+  let front = if d.host == "" then "https://github.com/" else d.room.joined([d.host, "/"])
+  let url = stack(Texts.Cursor(rest = d.r.config.get("remote.origin.url")))
+  let is_there = url.consume_prefix(front)
+  d.repository = Texts.without_end(text = url.rest, end = ".git") else url.rest
+  let lines = FileSystem.read(d.r.own("info/sparse-checkout"), 1 << 16, &d.room, &d.disk) else ""
+  let first = stack(Texts.Cursor(rest = Texts.nth_part(lines, '\n', 0)))
+  let is_known = first.consume_prefix("/")
+  d.folder = folder_of(first.rest)
+  return (is_there and is_known and d.branch != "")
+      or refuse(&d, .damaged, "the repository of this world in the browser is not one of the workshop", d.top)
+}
+
+/// Returns whether there is no branch of this name on GitHub yet, as far as the last look says.
+export positional fn is_new_branch(d: &Desk) -> bool {
+  let trouble = stack(GitTroubles.Trouble)
+  return d.refs.read(&d.r, GitHubFetches.remote(&d.room, d.branch), &trouble) == none
+}
+
+/// Ends it, and gives the files back.
+export positional fn closes(d: &Desk) {
+  d.refs.close()
+  d.r.close()
+}
+
+// ---- The sources in the world and in the worktree
+
+positional fn work_folder(d: &Desk) -> [u8] { return d.room.joined([d.top, "/", d.folder]) }
+
+// The sources right in [folder], by their names.
+positional fn names_in(d: &Desk, folder: [u8], to: &Lists.List([u8])) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(folder, &d.room, &all, &d.disk) {
+    return d.disk.kind == .absent or GitTroubles.refuse_disk(&d.why, &d.disk)
+  }
+  for one in all.used() {
+    if one.kind == .file and is_source(one.path) { d.room.push(&to, Texts.last_part(one.path, '/')) }
+  }
+  return true
+}
+
+// Has the folder [to] have the sources of the folder [from], but for the names of [without], and returns how many it
+// changed.
+positional fn mirrors(d: &Desk, from: [u8], to: [u8], without: [[u8]]) -> u32? {
+  let ours = stack(Lists.List([u8]))
+  let theirs = stack(Lists.List([u8]))
+  if not names_in(&d, from, &ours) or not names_in(&d, to, &theirs) { return none }
+  var count: u32 = 0
+  for name in ours.used() {
+    if any(for it in without { it == name }) { continue }
+    let path = d.room.joined([to, name])
+    let bytes = FileSystem.read(d.room.joined([from, name]), most_all, &d.room, &d.disk) else {
+      let _ = GitTroubles.refuse_disk(&d.why, &d.disk)
+      return none
+    }
+    if any(for it in theirs.used() { it == name }) {
+      let was = FileSystem.read(path, most_all, &d.room, &d.disk) else ""
+      if was == bytes { continue }
+    }
+    sat(count += 1)
+    if not FileSystem.create_folders(to[0..sat(length(to) - 1)], .visible, &d.disk)
+        or not FileSystem.write(path, bytes, .visible, FileSystem.How(), &d.disk) {
+      let _ = GitTroubles.refuse_disk(&d.why, &d.disk)
+      return none
+    }
+  }
+  for name in theirs.used() {
+    if any(for it in ours.used() { it == name }) or any(for it in without { it == name }) { continue }
+    sat(count += 1)
+    if not FileSystem.remove(d.room.joined([to, name]), &d.disk) {
+      let _ = GitTroubles.refuse_disk(&d.why, &d.disk)
+      return none
+    }
+  }
+  return count
+}
+
+/// Has the worktree have the sources of the world.
+export positional fn takes_in(d: &Desk) -> bool {
+  return mirrors(&d, d.room.joined([d.here, "/"]), work_folder(&d), []) != none
+}
+
+/// Has the world have the sources of the worktree, and returns how many it changed.
+export positional fn gives_out(d: &Desk, without: [[u8]]) -> u32? {
+  return mirrors(&d, work_folder(&d), d.room.joined([d.here, "/"]), without)
+}
+
+// ---- Commits
+
+/// Makes a commit of what the world has, if anything of it is new.
+export positional fn commits(d: &Desk, message: [u8], from: &Memory.Source) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let by = who(&d)
+  if not w.open(&d.r, &from, &d.why) or not GitCommits.add_all(&w, &d.r, &d.why) { return false }
+  if GitCommits.commit(&w, &d.r, &d.refs, message, by, by, [], false, &d.why) != none { return true }
+  // Nothing was new.
+  if d.why.kind != .absent { return false }
+  d.why = GitTroubles.Trouble()
+  return true
+}
+
+/// Puts the names of the sources that are other ones than in the last commit behind [to].
+export positional fn changes(d: &Desk, to: &Lists.List([u8]), from: &Memory.Source) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let items = stack(Lists.List(GitWorktrees.Item))
+  w.shows_all = true
+  if not w.open(&d.r, &from, &d.why) { return false }
+  w.shows_all = true
+  if not w.find_changes(&d.r, &items, &d.why) { return false }
+  for one in items.used() { d.room.push(&to, Texts.last_part(one.path, '/')) }
+  return true
+}
+
+/// Returns how many commits are here and not there, and there and not here, as far as the last look says.
+export positional fn distance(d: &Desk, from: &Memory.Source) -> GitHistory.Distance? {
+  d.refs.refresh()
+  let own = d.refs.resolve(&d.r, "HEAD", &d.why) else { return none }
+  let trouble = stack(GitTroubles.Trouble)
+  let other = d.refs.read(&d.r, GitHubFetches.remote(&d.room, d.branch), &trouble) else {
+    return GitHistory.Distance(ahead = 1)
+  }
+  let h = stack(GitHistory.History)
+  h.open(&from)
+  return h.compare(&d.r.store, own.id, other.id, &d.why)
+}
+
+/// Brings what is new on the branch there, without changing anything of the world.
+export positional fn looks(d: &Desk, from: &Memory.Source) -> bool {
+  let f = stack(GitHubFetches.Fetch)
+  f.repository = d.repository
+  f.branch = d.branch
+  f.most_file = most_file
+  f.note = GitRefs.Note(who = who(&d), what = "fetch")
+  return f.run(&d.r, &d.refs, &d.g, &job(&d)[0], &from, &d.why)
+}
+
+/// Brings what came with [looks] and what is here together. All of the world has to be in a commit by then. With
+/// [Joined.clash] the sources that are still to be settled are those of the world, and [clashes] names them.
+export positional fn joins(d: &Desk, from: &Memory.Source) -> Joined? {
+  let w = stack(GitWorktrees.Worktree)
+  let m = stack(GitMerges.Merge)
+  m.name = d.room.joined(["origin/", d.branch])
+  m.message = d.room.joined(["Join the work of others on ", d.branch])
+  m.seconds = Time.now().unix_seconds()
+  if not w.open(&d.r, &from, &d.why) { return none }
+  let outcome = m.run(&w, &d.r, &d.refs, &d.why) else { return none }
+  let open = stack(Lists.List([u8]))
+  if outcome == .conflicted {
+    for path in m.conflicts.used() {
+      if folder_of(path) == d.folder and is_source(path) { d.room.push(&open, Texts.last_part(path, '/')) }
+    }
+    // Something that the workshop cannot show is for Git.
+    if open.count != m.conflicts.count {
+      if gives_up(&d, &from) {
+        let _ = refuse(&d, .not_supported, "both sides changed something that only Git can join", "")
+      }
+      return none
+    }
+  }
+  let count = gives_out(&d, open.used()) else { return none }
+  if outcome == .conflicted { return .clash }
+  return if count == 0 then .nothing else .sources(count)
+}
+
+/// Sends the branch. With [is_new] it has to be a new one there.
+export positional fn sends(d: &Desk, is_new: bool, from: &Memory.Source) -> bool {
+  let p = stack(GitHubPushes.Push)
+  p.repository = d.repository
+  p.branch = d.branch
+  p.is_new = is_new
+  p.note = GitRefs.Note(who = who(&d), what = "publish")
+  return p.run(&d.r, &d.refs, &d.g, &job(&d)[0], &from, &d.why)
+}
+
+// ---- What both sides changed
+
+/// A source that both sides changed in the same place.
+export struct Clash {
+  name: [u8] = ""
+  path: [u8] = ""
+  ours: GitIds.Id = GitIds.Id()
+  theirs: GitIds.Id = GitIds.Id()
+}
+
+/// Returns whether a merge is not ended.
+export positional fn is_joining(d: &Desk) -> bool {
+  return (GitStates.state_of(&d.r, &d.refs, &d.why) else GitStates.State.none) == .merging
+}
+
+/// Puts what is still to be settled behind [to].
+export positional fn clashes(d: &Desk, to: &Lists.List(Clash), from: &Memory.Source) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  if not w.open(&d.r, &from, &d.why) { return false }
+  for one in w.index.entries.used() {
+    if one.stage == 0 { continue }
+    let at = first_position(for it in to.used() where it.path == one.path) else to.count
+    if at == to.count { d.room.push(&to, Clash(name = Texts.last_part(one.path, '/'), path = one.path)) }
+    let own = &to.used()[at..] else { continue }
+    if length(own) == 0 { continue }
+    if one.stage == 2 { own[0].ours = one.id }
+    if one.stage == 3 { own[0].theirs = one.id }
+  }
+  return true
+}
+
+/// How a source is settled.
+export enum Side { mine theirs both }
+
+/// Settles the source [name] of a merge: with the one that was here, with the one from there, or with both, where the
+/// places that differ stand one behind the other in the world for somebody to put right.
+export positional fn settles(d: &Desk, name: [u8], side: Side, from: &Memory.Source) -> bool {
+  let all = stack(Lists.List(Clash))
+  if not clashes(&d, &all, &from) { return false }
+  let own = first(for it in all.used() where it.name == name) else {
+    return refuse(&d, .absent, "nothing of this source is to be settled", name)
+  }
+  let here = d.room.joined([d.here, "/", name])
+  if side == .both {
+    let text = FileSystem.read(d.room.joined([d.top, "/", own.path]), most_all, &d.room, &d.disk) else {
+      return GitTroubles.refuse_disk(&d.why, &d.disk)
+    }
+    return writes(&d, here, text)
+  }
+  let id = if side == .mine then own.ours else own.theirs
+  let to = d.room.joined([d.top, "/", own.path])
+  if GitIds.is_nothing(id) {
+    let _ = FileSystem.remove(to, &d.disk)
+    let _ = FileSystem.remove(here, &d.disk)
+  } else {
+    let text = stack(Lists.List(u8))
+    if not d.r.store.read_as(id, .blob, &text, &d.room, &d.why) { return false }
+    if not writes(&d, to, text.used()) or not writes(&d, here, text.used()) { return false }
+  }
+  let w = stack(GitWorktrees.Worktree)
+  return w.open(&d.r, &from, &d.why)
+      and GitCommits.add(&w, &d.r, own.path, &d.why)
+      and GitCommits.store(&w, &d.r, &d.why)
+}
+
+positional fn writes(d: &Desk, path: [u8], text: [u8]) -> bool {
+  return FileSystem.write(path, text, .visible, FileSystem.How(), &d.disk) or GitTroubles.refuse_disk(&d.why, &d.disk)
+}
+
+// How a place that is still open begins and ends in a source.
+const marks: [[u8]] = ["<<<<<<< ", ">>>>>>> "]
+
+/// Returns whether [text] still has a place that two sides changed.
+export positional fn is_marked(text: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if any(for it in marks { Texts.starts_with(text = line, front = it) }) { return true }
+  }
+  return false
+}
+
+example {
+  is_marked("a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> origin/main\n") and is_marked(">>>>>>> a")
+  not is_marked("a\n=======\n <<<<<<< HEAD\n") and not is_marked("")
+}
+
+/// Ends the merge with the world as it is. What was to be settled by hand must have no open place left.
+export positional fn ends_joining(d: &Desk, from: &Memory.Source) -> bool {
+  let all = stack(Lists.List(Clash))
+  if not clashes(&d, &all, &from) { return false }
+  for one in all.used() {
+    let text = FileSystem.read(d.room.joined([d.here, "/", one.name]), most_all, &d.room, &d.disk) else ""
+    if is_marked(text) {
+      return refuse(&d, .refused, "there is still a place between <<<<<<< and >>>>>>> in", one.name)
+    }
+    // Until somebody has chosen, the world has the one that was here.
+    let mine = stack(Lists.List(u8))
+    let has_mine = d.r.store.read_as(one.ours, .blob, &mine, &d.room, stack(GitTroubles.Trouble))
+    if has_mine and mine.used() == text { return refuse(&d, .refused, "choose first what becomes of", one.name) }
+  }
+  let w = stack(GitWorktrees.Worktree)
+  let by = who(&d)
+  let message = d.room.joined(["Join the work of others on ", d.branch])
+  return takes_in(&d)
+      and w.open(&d.r, &from, &d.why)
+      and GitCommits.add_all(&w, &d.r, &d.why)
+      and GitCommits.commit(&w, &d.r, &d.refs, message, by, by, [], true, &d.why) != none
+}
+
+/// Gives the merge up, and has the world and the worktree be as the last commit here has them.
+export positional fn gives_up(d: &Desk, from: &Memory.Source) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let c = stack(GitCheckouts.Checkout)
+  let files = stack(Lists.List(GitCheckouts.File))
+  let commit = stack(GitObjects.Commit)
+  let text = stack(Lists.List(u8))
+  c.room.open(&from)
+  let head = d.refs.resolve(&d.r, "HEAD", &d.why) else { return false }
+  if not d.r.store.read_as(head.id, .commit, &text, &d.room, &d.why) or not commit.parse(text.used(), .sha1) {
+    return false
+  }
+  if not w.open(&d.r, &from, &d.why) or not w.hold(&d.r, &d.why) { return false }
+  let is_read = c.read_tree(&w, &d.r, commit.tree, false, &files, &d.why)
+  let names = stack(Lists.List([u8]))
+  if not is_read or not names_in(&d, work_folder(&d), &names) {
+    w.let_go()
+    return false
+  }
+  for name in names.used() { let _ = FileSystem.remove(d.room.joined([work_folder(&d), name]), &d.disk) }
+  w.index.entries.clear()
+  for one in files.used() {
+    let is_wanted = w.is_wanted(one.path)
+    w.index.put(&stack(GitIndexes.Entry(path = one.path, id = one.id, mode = one.mode, is_skipped = not is_wanted)))
+    if not is_wanted or one.mode == .module { continue }
+    let own = stack(Lists.List(u8))
+    if not d.r.store.read_as(one.id, .blob, &own, &d.room, &d.why)
+        or not writes(&d, d.room.joined([d.top, "/", one.path]), own.used()) {
+      w.let_go()
+      return false
+    }
+  }
+  if not w.write_index(&d.r, &d.why) { return false }
+  GitStates.end_merge(&d.r, &d.refs)
+  return gives_out(&d, []) != none
+}
+
+// ---- A repository of one's own
+
+/// Returns the text for the first file of a new repository.
+export positional fn readme_of(room: &Supplies.Supply, repository: [u8]) -> [u8] {
+  let name = Texts.last_part(repository, '/')
+  return room.joined([
+    "# ", name, "\n\nWorlds written in [Puck](", SiteLooks.code,
+    "). Each folder in `worlds` is one.\n\n- In the workshop, choose **Open from GitHub** and this repository.\n- With a checkout, `puckc run worlds/<name>` plays one.\n"
+  ])
+}
