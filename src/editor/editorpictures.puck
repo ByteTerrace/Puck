@@ -1,5 +1,5 @@
-/// Divides a line of a text into pieces of one look: its colors, and what is marked in it. Also converts places in a line
-/// to columns of the grid of characters, where a wide character, such as one of Chinese, takes two.
+/// Divides a line of a text into pieces of one look: its colors, and what is marked in it. Also converts places in a
+/// line to columns of the grid of characters, where a wide character, such as one of Chinese, takes two.
 module EditorPictures
 import EditorDesks
 import EditorFolds
@@ -49,7 +49,11 @@ export positional fn colors(
     let now = sorts[name.sort] else .plain
     for i in from..min(sat(from + name.bytes), most) { if Texts.is_name_byte(c = all[i] else 0) { tints[i] = now } }
   }
-  pieces(all, (i) { u8(if tints[i % most] == .variable then EditorTints.Tint.plain else tints[i % most]) }, (text, look) { piece(text = text, tint = EditorTints.Tint(look) else .plain) })
+  pieces(
+    all,
+    (i) { u8(if tints[i % most] == .variable then EditorTints.Tint.plain else tints[i % most]) },
+    (text, look) { piece(text = text, tint = EditorTints.Tint(look) else .plain) },
+  )
   return goes_on
 }
 
@@ -108,7 +112,11 @@ export positional fn marks(
     k += 1
   }
   if not is_any { return }
-  pieces(desk.documents[n].text.bytes_of(own), (i) { looks[i % most] }, (text, look) { piece(text = text, mark = Mark(look) else .none) })
+  pieces(
+    desk.documents[n].text.bytes_of(own),
+    (i) { looks[i % most] },
+    (text, look) { piece(text = text, mark = Mark(look) else .none) },
+  )
 }
 
 /// Calls [piece] for the pieces of a line with what is wrong there. Returns without a call if nothing is.
@@ -131,7 +139,11 @@ export positional fn waves(desk: EditorDesks.Desk, line: u32, piece: fn(text: [u
     if put(&looks, own, span, u8(wave)) { is_any = true }
   }
   if not is_any { return }
-  pieces(desk.documents[n].text.bytes_of(own), (i) { looks[i % most] }, (text, look) { piece(text = text, wave = Wave(look) else .none) })
+  pieces(
+    desk.documents[n].text.bytes_of(own),
+    (i) { looks[i % most] },
+    (text, look) { piece(text = text, wave = Wave(look) else .none) },
+  )
 }
 
 // Marks the part of [span] that is in the line, unless something more important is marked there. Returns whether there
@@ -205,7 +217,14 @@ property(text: [u8 in 32..=126], mark: u32x2, at: u32, size: u32 in 0..9) {
   waves(desk, 0, (piece, _) { all.write(piece) })
   all.shortened() == text or (all.shortened() == "" and (size == 0 or mark.x % 40 >= length(text) or text == ""))
   all.clear()
-  marks(desk, 0, [Parts.Span(from = mark.y % 40, bytes = 2)], 0, u32x2(EditorDesks.nowhere), (piece, _) { all.write(piece) })
+  marks(
+    desk,
+    0,
+    [Parts.Span(from = mark.y % 40, bytes = 2)],
+    0,
+    u32x2(EditorDesks.nowhere),
+    (piece, _) { all.write(piece) },
+  )
   all.shortened() == text or mark.y % 40 >= length(text)
 }
 

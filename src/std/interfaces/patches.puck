@@ -31,7 +31,9 @@ import Texts
 import Utf16
 
 /// The first byte of each step.
-export enum Step: u8 { into = 1 out = 2 text = 3 dress = 4 insert = 5 remove = 6 move = 7 replace = 8 complain = 9 select = 10 }
+export enum Step: u8 {
+  into = 1 out = 2 text = 3 dress = 4 insert = 5 remove = 6 move = 7 replace = 8 complain = 9 select = 10
+}
 
 /// An error of a running interface, reported to its author.
 export enum Wrong: u8 {

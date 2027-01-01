@@ -78,7 +78,8 @@ export enum Flow: u8 {
   row = 1
   column = 2
   grid = 3
-  /// All in the same place, later ones on top. Parts with a place of their own ([Parts.place_on]) count from its corner.
+  /// All in the same place, later ones on top. Parts with a place of their own ([Parts.place_on]) count from its
+  /// corner.
   layers = 4
   /// Not displayed, and not read by screen readers either.
   gone = 5

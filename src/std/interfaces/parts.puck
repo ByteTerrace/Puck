@@ -94,8 +94,8 @@ export enum Telling: u8 {
   point = 3
   /// The user clicked with the key for commands held, as on a link in a code editor: [cells_of].
   follow = 4
-  /// An input method began a word in the field, for which the value is `on`, or ended it. Until then the field shows what
-  /// the input method writes, and a program that changes the text itself waits.
+  /// An input method began a word in the field, for which the value is `on`, or ended it. Until then the field shows
+  /// what the input method writes, and a program that changes the text itself waits.
   compose = 5
 }
 

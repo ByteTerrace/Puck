@@ -26,7 +26,7 @@ export const all: [Snippet] = [
   ("tick", "tick {\n  $0\n}", "What happens in each tick"),
   ("for", "for ${1:k} in 0..${2:count} {\n  $0\n}", "A loop over a range"),
   ("while", "while ${1:condition} bound ${2:1024} {\n  $0\n}", "A loop with a bound"),
-  ("if let", "if let ${1:one} = ${2:value} {\n  $0\n}", "A block for a value that may be missing"),
+  ("if let", "if let ${1:one} = ${2:value} {\n  $0\n}", "A block for a value that may be missing")
 ]
 
 /// Replaces the bytes from [start] to [end] of the shown text by [code], and selects its first place. Each line behind

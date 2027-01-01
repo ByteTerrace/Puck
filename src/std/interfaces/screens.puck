@@ -414,8 +414,8 @@ export fn lay(
   return not screen.short
 }
 
-/// Returns where a column and a line of the grid of characters ([Parts.Cells]) begin, in steps: a column is as wide as the
-/// digit 0.
+/// Returns where a column and a line of the grid of characters ([Parts.Cells]) begin, in steps: a column is as wide as
+/// the digit 0.
 export positional fn on_the_grid(column: i64, line: i64, worn: Worn, faces: Faces) -> i32x2 {
   let far: i64 = Placements.farthest
   let across = clamp(column, -far, far) * width_of("0", worn, faces) / Placements.grain

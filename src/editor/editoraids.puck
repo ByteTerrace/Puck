@@ -123,7 +123,10 @@ export positional fn begin(desk: &EditorDesks.Desk) {
   desk.changes_used = 0
   desk.is_whole = false
   desk.wire.ask(EditorWires.Asked(what = .initialize), "initialize", (w) {
-    EditorWires.raw(&w, "{\"processId\":null,\"rootUri\":\"file:///\",\"capabilities\":{\"workspace\":{\"semanticTokens\":{\"refreshSupport\":true}},\"window\":{\"workDoneProgress\":true},\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}},\"initializationOptions\":{\"programs\":[")
+    EditorWires.raw(
+      &w,
+      "{\"processId\":null,\"rootUri\":\"file:///\",\"capabilities\":{\"workspace\":{\"semanticTokens\":{\"refreshSupport\":true}},\"window\":{\"workDoneProgress\":true},\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}},\"initializationOptions\":{\"programs\":[",
+    )
     var rest = desk.programs.shown()
     var is_first = true
     while rest != "" bound 1024 {
@@ -393,14 +396,18 @@ positional fn take_problems(desk: &EditorDesks.Desk, params: Json.Value, name: [
     let end = one.member("range").member("end")
     let words = one.member("message").text_of(&room) else "This message is too long to show"
     let grade = number_of(one, "severity")
-    desk.add_problem(path, words, EditorDesks.Problem(
-      line = number_of(start, "line"),
-      unit = number_of(start, "character"),
-      end_line = number_of(end, "line"),
-      end_unit = number_of(end, "character"),
-      grade = if grade <= 1 then .wrong else if grade == 2 then .warning else .remark,
-      is_trial = is_trial,
-    ))
+    desk.add_problem(
+      path,
+      words,
+      EditorDesks.Problem(
+        line = number_of(start, "line"),
+        unit = number_of(start, "character"),
+        end_line = number_of(end, "line"),
+        end_unit = number_of(end, "character"),
+        grade = if grade <= 1 then .wrong else if grade == 2 then .warning else .remark,
+        is_trial = is_trial,
+      ),
+    )
   }
 }
 
@@ -566,7 +573,8 @@ positional fn kind_name(kind: u32) -> [u8] {
   }
 }
 
-positional fn put_outline(aids: &Aids, all_of: Json.Value, around: [u8], left: u32 in 0..=4) depth left + 1 bound 1048576 {
+positional fn put_outline(aids: &Aids, all_of: Json.Value, around: [u8], left: u32 in 0..=4) depth left
+    + 1 bound 1048576 {
   if left == 0 { return }
   let all = stack(all_of.items())
   while all.next() bound Views.most {
@@ -618,7 +626,9 @@ positional fn take_places(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
       let around = all.value.member("containerName").text_of(stack([u8; 256])) else ""
       if around != "" { w.write(" in ") w.write(around) }
       aids.rows.add(all.value.member("name").text_of(stack([u8; 512])) else "", w.shortened(), file, row)
-    } else { add_place(&desk, &aids, file, row) }
+    } else {
+      add_place(&desk, &aids, file, row)
+    }
   }
   if aids.rows.count == 0 and not is_symbols { say(&aids, "This name is used nowhere") return }
   aids.pick = if is_symbols then .all_symbols else .places

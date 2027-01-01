@@ -123,7 +123,7 @@ export const styles: [Styles.Style; Class] = [
     border = .line,
     border_width = 1,
     wide = Styles.Change(from = narrow, width = .percent(70), height = .auto),
-  ),
+  )
 ]
 
 const most_said: u32 = 262144
@@ -261,7 +261,10 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
 
 export fn view(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
   ui.page(if model.is_alone then Class.alone else Class.page, () {
-    ui.main(if model.is_wide and not model.is_alone then Class.shown_small else Class.shown, () { ui.place(.whole, "world") })
+    ui.main(
+      if model.is_wide and not model.is_alone then Class.shown_small else Class.shown,
+      () { ui.place(.whole, "world") },
+    )
     if not model.is_alone {
       ui.aside(if model.is_wide then Class.side_wide else Class.side, () {
         ui.group(.bar, () {

@@ -1,8 +1,8 @@
 /// Does what the keys of a code editor do to the shown text, and what belongs to a character that was typed: the indent
 /// of a new line, and the bracket that closes another one.
 ///
-/// A phone has no Enter key that a page can hear before it writes, and an input method writes words at once. So the text
-/// field takes what the user types, and [typed] finds out what that was.
+/// A phone has no Enter key that a page can hear before it writes, and an input method writes words at once. So the
+/// text field takes what the user types, and [typed] finds out what that was.
 module EditorKeys
 import EditorDesks
 import EditorFolds
@@ -29,7 +29,8 @@ positional fn closer_of(c: u8) -> u8 {
 positional fn is_quote(c: u8) -> bool { return c == '"' or c == '\'' or c == '`' }
 positional fn byte(text: &EditorTexts.Text, at: u32) -> u8 { return text.shown()[at] else 0 }
 
-/// Takes the text that the field has now. [is_composing] says that an input method is at work, and then nothing is added.
+/// Takes the text that the field has now. [is_composing] says that an input method is at work, and then nothing is
+/// added.
 export positional fn typed(desk: &EditorDesks.Desk, value: [u8], is_composing: bool) -> Typed {
   let n = desk.now
   if n >= EditorDesks.most_documents { return Typed() }
@@ -72,10 +73,9 @@ export positional fn typed(desk: &EditorDesks.Desk, value: [u8], is_composing: b
       desk.closer_count += 1
     }
     is_more = true
-  } else if c == '}' or c == ')' or c == ']' { is_more = align(&desk, n, sat(caret - 1)) or is_more } else if gone != 0
-      and closer_of(gone) != 0
-      and byte(&text, caret) == closer_of(gone)
-      and is_own {
+  } else if c == '}' or c == ')' or c == ']' {
+    is_more = align(&desk, n, sat(caret - 1)) or is_more
+  } else if gone != 0 and closer_of(gone) != 0 and byte(&text, caret) == closer_of(gone) and is_own {
     desk.put(n, caret, sat(caret + 1), "", .other)
     is_more = true
   }
@@ -88,7 +88,13 @@ export positional fn typed(desk: &EditorDesks.Desk, value: [u8], is_composing: b
 positional fn takes_closer(text: &EditorTexts.Text, caret: u32, c: u8) -> bool {
   if closer_of(c) == 0 { return false }
   let next = byte(&text, caret)
-  let is_free = next == 0 or Texts.is_blank(c = next) or next == ')' or next == ']' or next == '}' or next == ',' or next == ';'
+  let is_free = next == 0
+      or Texts.is_blank(c = next)
+      or next == ')'
+      or next == ']'
+      or next == '}'
+      or next == ','
+      or next == ';'
   if not is_free { return false }
   let line = text.line_at(caret)
   let own = text.line(line)
@@ -139,10 +145,11 @@ positional fn indent_line(desk: &EditorDesks.Desk, n: u32 in 0..EditorDesks.most
   let rest = Texts.trimmed(text.line_text(line))
   let w = stack(Texts.Writer(to = stack([u8; 160])))
   w.write(front)
-  if Texts.starts_with(text = before, front = "///") { w.write("/// ") } else if Texts.starts_with(
-    text = before,
-    front = "//",
-  ) { if rest != "" { w.write("// ") } } else if opens(&text, line - 1) {
+  if Texts.starts_with(text = before, front = "///") {
+    w.write("/// ")
+  } else if Texts.starts_with(text = before, front = "//") {
+    if rest != "" { w.write("// ") }
+  } else if opens(&text, line - 1) {
     w.write("  ")
     let next = rest[0] else 0
     if next == '}' or next == ')' or next == ']' {
@@ -223,7 +230,9 @@ export positional fn tab(desk: &EditorDesks.Desk, is_back: bool) {
       while many < indent and (all[many] else 0) == ' ' bound indent { many += 1 }
       if many == 0 and (all[0] else 0) == '\t' { many = 1 }
       if many > 0 { put_around(&desk, own.from, sat(own.from + many), "") }
-    } else if own.bytes > 0 { put_around(&desk, own.from, own.from, "  ") }
+    } else if own.bytes > 0 {
+      put_around(&desk, own.from, own.from, "  ")
+    }
   }
 }
 
@@ -316,7 +325,9 @@ export positional fn delete_lines(desk: &EditorDesks.Desk) {
   let end = sat(last.from + last.bytes)
   text.begin()
   // The last line goes with the line break in front of it.
-  if end < text.count { desk.put(desk.now, from, end + 1, "", .other) } else {
+  if end < text.count {
+    desk.put(desk.now, from, end + 1, "", .other)
+  } else {
     desk.put(desk.now, sat(from - 1), end, "", .other)
   }
 }

@@ -67,7 +67,8 @@ export struct Wire {
   used: u32 in 0..=most_sent = 0
   out: [u8; most_sent]
   written: [u8; most_written]
-  /// The bytes from the server that are not read yet, and how many more bytes to leave out of a message that is too long.
+  /// The bytes from the server that are not read yet, and how many more bytes to leave out of a message that is too
+  /// long.
   come: u32 in 0..=most_received = 0
   left_out: u64 = 0
   /// Where the message that [receive] found begins and ends.
@@ -178,8 +179,8 @@ positional fn finish(wire: &Wire, bytes: u64) {
 export positional fn sent(wire: &Wire) -> [u8] { return wire.out[0..wire.used] }
 export positional fn clear_sent(wire: &Wire) { wire.used = 0 }
 
-/// Goes on reading the bytes of [from] up to the end of the next message. Returns `false` once all bytes are read and no
-/// message is whole. Forgets the message before.
+/// Goes on reading the bytes of [from] up to the end of the next message. Returns `false` once all bytes are read and
+/// no message is whole. Forgets the message before.
 export positional fn receive(wire: &Wire, from: &Texts.Cursor) -> bool {
   if wire.end > 0 {
     let rest = sat(wire.come - wire.end)
@@ -298,7 +299,9 @@ export positional fn uri(w: &Json.Writer, path: [u8]) {
   raw(&w, "\"file://")
   for c in path {
     let is_plain = Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' or c == '~'
-    if is_plain { raw(&w, [c]) } else {
+    if is_plain {
+      raw(&w, [c])
+    } else {
       raw(&w, "%")
       raw(&w, Texts.hexadecimal(value = c, least = 2, capitals = true, to = stack([u8; Texts.longest_number])))
     }
@@ -353,7 +356,8 @@ example {
 
 example {
   let to = stack([u8; 64])
-  path_of("file:///worlds/a%20b.puck", &to) == "/worlds/a b.puck" and path_of("file:////src/c.puck", &to) == "/src/c.puck"
+  path_of("file:///worlds/a%20b.puck", &to) == "/worlds/a b.puck"
+      and path_of("file:////src/c.puck", &to) == "/src/c.puck"
   path_of("untitled:1", &to) == ""
   let w = stack(Json.Writer(to = stack([u8; 64])))
   uri(&w, "/worlds/a b.puck")

@@ -232,7 +232,10 @@ export fn write_tag(
   match part.kind {
     group { if part.label.bytes != 0 { to.write(" role=\"group\"") } }
     offers { to.write(" role=\"listbox\"") }
-    offer { attribute(&to, "role", "option") attribute(&to, "aria-selected", if part.is_chosen then "true" else "false") }
+    offer {
+      attribute(&to, "role", "option")
+      attribute(&to, "aria-selected", if part.is_chosen then "true" else "false")
+    }
     status { to.write(" role=\"status\"") }
     // Make the log focusable, because not every browser lets the keyboard scroll an element without focusable content.
     log { to.write(" role=\"log\" tabindex=\"0\"") }
@@ -344,7 +347,7 @@ const tellings: [Told] = [
   Told(telling = .scroll, name = "scroll"),
   Told(telling = .point, name = "point"),
   Told(telling = .follow, name = "follow"),
-  Told(telling = .compose, name = "compose"),
+  Told(telling = .compose, name = "compose")
 ]
 
 positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {

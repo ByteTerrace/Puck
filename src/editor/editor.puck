@@ -228,7 +228,7 @@ export const styles: [Styles.Style; Class] = [
   pair = lit(0xCFE3E0, 0x4D4468),
   stop = lit(0xDDEDEA, 0x3A3130),
   found = lit(0xFCE7A8, 0x5A4A1C),
-  found_now = lit(0xFFCB6B, 0x8A6A1E),
+  found_now = lit(0xFFCB6B, 0x8A6A1E)
 ]
 
 // The class of each tint.
@@ -249,7 +249,7 @@ const tint_classes: [Class?; EditorTints.Tint] = [
   parameter = Class.parameter,
   property = Class.property,
   member = Class.member,
-  link = Class.link,
+  link = Class.link
 ]
 
 // ---- What can be asked of the editor
@@ -264,7 +264,6 @@ export enum Command: u8 {
   fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
   page_up = 45 page_down = 46 select_up = 47 select_down = 48 tries = 49
 }
-
 
 positional struct Way {
   command: Command
@@ -332,7 +331,7 @@ const ways: [Way] = [
   (.page_up, "", "", .page_up, 0, .none),
   (.page_down, "", "", .page_down, 0, .none),
   (.select_up, "", "", .page_up, 0, .shift),
-  (.select_down, "", "", .page_down, 0, .shift),
+  (.select_down, "", "", .page_down, 0, .shift)
 ]
 
 // ---- The model
@@ -462,7 +461,9 @@ export fn hear_show(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Req
 export fn hear_file(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Requests.Wants(Event)) {
   open_event(&model)
   let n = model.desk.open(file, text, fixed)
-  if n < EditorDesks.most_documents { model.desk.documents[n].is_edited = false } else {
+  if n < EditorDesks.most_documents {
+    model.desk.documents[n].is_edited = false
+  } else {
     model.aids.say("A file is too long for the editor")
     drop_wants(&model)
   }
@@ -658,7 +659,9 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     save_late(nth) { if model.is_saving and nth == model.saves_asked { save(&model) } }
     // The card stays while the pointer is on it.
     card_rested {
-      if value != "" { model.is_on_card = true } else if model.is_on_card {
+      if value != "" {
+        model.is_on_card = true
+      } else if model.is_on_card {
         model.is_on_card = false
         model.aids.has_card = false
       }
@@ -855,7 +858,8 @@ positional fn explain(model: &Model, at: u32) {
 
 positional fn ask_place(model: &Model, what: EditorWires.What, at: u32) {
   if model.desk.server != .ready {
-    model.aids.say(if model.desk.server == .starts then "The language server is starting" else "There is no language server")
+    model.aids.say(if model.desk.server == .starts then "The language server is starting"
+        else "There is no language server")
     return
   }
   match what {
@@ -870,11 +874,15 @@ positional fn ask_place(model: &Model, what: EditorWires.What, at: u32) {
 
 positional fn ask_symbols(model: &Model, begins: bool) {
   if model.desk.server != .ready { return }
-  model.desk.wire.ask(EditorWires.Asked(what = .symbols, document = model.desk.now, at = if begins then 1 else 0), "workspace/symbol", (w) {
-    EditorWires.raw(&w, "{\"query\":")
-    EditorWires.quoted(&w, model.aids.query.shown())
-    EditorWires.raw(&w, "}")
-  })
+  model.desk.wire.ask(
+    EditorWires.Asked(what = .symbols, document = model.desk.now, at = if begins then 1 else 0),
+    "workspace/symbol",
+    (w) {
+      EditorWires.raw(&w, "{\"query\":")
+      EditorWires.quoted(&w, model.aids.query.shown())
+      EditorWires.raw(&w, "}")
+    },
+  )
 }
 
 positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
@@ -1161,7 +1169,7 @@ positional fn seek(model: &Model, goes: bool) {
     let is_it = piece == query or (not of.is_exact and Texts.is_same_word(a = piece, b = query))
     let is_apart = not of.is_word
         or ((not Texts.is_name_byte(c = all[sat(at - 1)] else ' ') or at == 0)
-        and not Texts.is_name_byte(c = all[at + length(query)] else ' '))
+            and not Texts.is_name_byte(c = all[at + length(query)] else ' '))
     if not is_it or not is_apart { at += 1 continue }
     if of.count >= most_found { of.is_more = true break }
     of.found[of.count] = Parts.Span(from = sat(u32(at)), bytes = u32(length(query)))
@@ -1328,7 +1336,9 @@ positional fn is_of_text(what: Command) -> bool {
   }
 }
 
-positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8], what: Command) { ui.button(.button, text, .act(what)) }
+positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8], what: Command) {
+  ui.button(.button, text, .act(what))
+}
 
 // Returns a number of columns that every line of the text [n] fits in. A character has at least as many bytes as columns,
 // but for a tab.
@@ -1361,17 +1371,23 @@ positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
   let here = cell_of(model, of, caret)
   ui.decoration(.sheet, () {
     ui.group(.now, () { })
-    ui.place_on(.at, Parts.Cells(line = here.line, columns = sat(u32(u64(of.gutter) + widest(model, of.n) + 4)), lines = 1))
+    ui.place_on(
+      .at,
+      Parts.Cells(line = here.line, columns = sat(u32(u64(of.gutter) + widest(model, of.n) + 4)), lines = 1),
+    )
     // This comes into sight when the caret has to, with what lies over the text at its left.
     ui.group(none, () { })
     let around = i64(model.show_lines) / 2
     let first = max(here.line - around, 0)
-    ui.place_on(.at, Parts.Cells(
-      column = sat(i32(here.column - i64(of.gutter))),
-      line = i32(first),
-      columns = sat(of.gutter + 2),
-      lines = sat(u32(here.line + around - first + 1)),
-    ))
+    ui.place_on(
+      .at,
+      Parts.Cells(
+        column = sat(i32(here.column - i64(of.gutter))),
+        line = i32(first),
+        columns = sat(of.gutter + 2),
+        lines = sat(u32(here.line + around - first + 1)),
+      ),
+    )
     ui.show_by(model.shows)
     show_lines(&ui, model, of)
   })
@@ -1401,9 +1417,17 @@ positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
     if is_marked {
       ui.passage_by(.row, line * 4 + 1, () {
         EditorPictures.marks(model.desk, line, found, model.finder.now, pair, (text, mark) {
-          ui.text(match mark {
-            none { Class.ghost } same { .same } pair { .pair } stop { .stop } found { .found } found_now { .found_now }
-          }, text)
+          ui.text(
+            match mark {
+              none { Class.ghost }
+              same { .same }
+              pair { .pair }
+              stop { .stop }
+              found { .found }
+              found_now { .found_now }
+            },
+            text,
+          )
         })
       })
       ui.place_on(.at, at)
@@ -1412,7 +1436,9 @@ positional fn show_lines(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
       in_text = EditorPictures.colors(model.desk, line, in_text, (text, tint) {
         if let class = tint_classes[tint] { ui.text(class, text) } else { ui.words(text) }
       })
-      if row + 1 < of.end and model.desk.documents[of.n].folds.line_of(row + 1) != line + 1 { ui.text(.dots, "\u{2026}") }
+      if row + 1 < of.end and model.desk.documents[of.n].folds.line_of(row + 1) != line + 1 {
+        ui.text(.dots, "\u{2026}")
+      }
     })
     ui.place_on(.at, at)
     var is_wrong = false
@@ -1443,12 +1469,13 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   if model.desk.documents[n].folds.count == 0 {
     let all = model.desk.documents[n].text.shown()
     ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label.shortened(), selection = now))
-  } else { show_folded(&ui, model, n, label.shortened(), now) }
-  ui.place_on(.at, Parts.Cells(
-    column = sat(i32(of.gutter)),
-    columns = sat(u32(u64(widest(model, n)) + 4)),
-    lines = of.rows,
-  ))
+  } else {
+    show_folded(&ui, model, n, label.shortened(), now)
+  }
+  ui.place_on(
+    .at,
+    Parts.Cells(column = sat(i32(of.gutter)), columns = sat(u32(u64(widest(model, n)) + 4)), lines = of.rows),
+  )
   ui.focus_by(model.focuses)
   ui.on(.select, .selected)
   ui.on(.point, .rested)
@@ -1474,7 +1501,13 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   if is_open { ui.on_key(.escape, .offer_close) } else if model.finder.is_on { ui.on_key(.escape, .seek_close) }
 }
 
-positional fn show_folded(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, n: u32 in 0..EditorDesks.most_documents, label: [u8], now: Parts.Selection) {
+positional fn show_folded(
+  ui: &Parts.Ui(Class, Event, nodes, bytes),
+  model: Model,
+  n: u32 in 0..EditorDesks.most_documents,
+  label: [u8],
+  now: Parts.Selection,
+) {
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
   ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label, selection = now))
@@ -1491,12 +1524,10 @@ positional fn show_gutter(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
         ui.passage_by(if line == here then Class.current else Class.count, line + 1, () {
           ui.words(Texts.decimal(u64(line) + 1, stack([u8; Texts.longest_number])))
         })
-        ui.place_on(.at, Parts.Cells(
-          column = sat(i32(of.marks)),
-          line = sat(i32(row)),
-          columns = of.numbers,
-          lines = 1,
-        ))
+        ui.place_on(
+          .at,
+          Parts.Cells(column = sat(i32(of.marks)), line = sat(i32(row)), columns = of.numbers, lines = 1),
+        )
       }
     })
     ui.place_on(.large, Parts.Cells(columns = of.gutter, lines = of.rows))
@@ -1579,11 +1610,14 @@ positional fn beside(
   let wide = min(columns, max(model.columns, 12) - 2)
   let edge = i64(model.left) + model.columns - wide - 1
   let column = max(min(i64(cell.column), edge), i64(model.left) + 1)
-  ui.place_on(if is_above then .above else .at, Parts.Cells(
-    column = sat(i32(column)),
-    line = sat(i32(if is_above then i64(cell.line) else cell.line + 1)),
-    columns = wide,
-  ))
+  ui.place_on(
+    if is_above then .above else .at,
+    Parts.Cells(
+      column = sat(i32(column)),
+      line = sat(i32(if is_above then i64(cell.line) else cell.line + 1)),
+      columns = wide,
+    ),
+  )
 }
 
 positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet, here: Parts.Cells) {
@@ -1607,10 +1641,19 @@ positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       ui.leave_focus()
     })
   } else if model.aids.has_card and not model.aids.is_offering {
-    beside(&ui, model, of, cell_of(model, of, model.aids.card_span.from), widest_line([model.aids.card.shown()]), 8, true, () {
-      ui.group(.card, () { show_says(&ui, model.aids.card.shown()) })
-      ui.on(.point, .card_rested)
-    })
+    beside(
+      &ui,
+      model,
+      of,
+      cell_of(model, of, model.aids.card_span.from),
+      widest_line([model.aids.card.shown()]),
+      8,
+      true,
+      () {
+        ui.group(.card, () { show_says(&ui, model.aids.card.shown()) })
+        ui.on(.point, .card_rested)
+      },
+    )
   }
 }
 
@@ -1630,10 +1673,16 @@ positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       ui.offers(.offers, "What fits here", () {
         for k in 0..model.aids.offers.shown_count {
           let row = model.aids.offers.shown_row(k) else { break }
-          ui.offer(.offer, model.aids.offers.shown[k] % EditorAids.most_offers + 1, .offer(k), k == model.aids.offers.chosen, () {
-            ui.text(.card_code, model.aids.offers.text(row.label))
-            ui.text(.offer_detail, model.aids.offers.text(row.detail))
-          })
+          ui.offer(
+            .offer,
+            model.aids.offers.shown[k] % EditorAids.most_offers + 1,
+            .offer(k),
+            k == model.aids.offers.chosen,
+            () {
+              ui.text(.card_code, model.aids.offers.text(row.label))
+              ui.text(.offer_detail, model.aids.offers.text(row.detail))
+            },
+          )
         }
       })
       if model.aids.offer_says.count > 0 {
@@ -1657,7 +1706,9 @@ positional fn show_says(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
       let line = Texts.end_of_part(piece, '\n')
       let code = piece[line..] else ""
       ui.paragraph(.card_code, Texts.trimmed(if code == "" then piece else code))
-    } else if piece != "" { show_words(&ui, piece) }
+    } else if piece != "" {
+      show_words(&ui, piece)
+    }
     is_code = not is_code
   }
 }
@@ -1685,7 +1736,9 @@ positional fn show_finder(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
     ui.on_chord(Parts.Chord(key = .enter, held = .shift), .seek_last)
     let w = stack(Texts.Writer(to = stack([u8; 64])))
     if model.finder.query.count > 0 {
-      if model.finder.count == 0 { w.write("Nothing") } else {
+      if model.finder.count == 0 {
+        w.write("Nothing")
+      } else {
         w.write_number(u64(model.finder.now) + 1)
         w.write(" of ")
         w.write_number(model.finder.count)
@@ -1693,12 +1746,26 @@ positional fn show_finder(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       }
     }
     ui.status(.note, w.shortened())
-    ui.press_button(.button, "Aa", .seek_exact, Parts.Press(is_chosen = model.finder.is_exact, label = "Match case", tip = "Match case"))
-    ui.press_button(.button, "|ab|", .seek_word, Parts.Press(is_chosen = model.finder.is_word, label = "Whole words", tip = "Whole words"))
+    ui.press_button(
+      .button,
+      "Aa",
+      .seek_exact,
+      Parts.Press(is_chosen = model.finder.is_exact, label = "Match case", tip = "Match case"),
+    )
+    ui.press_button(
+      .button,
+      "|ab|",
+      .seek_word,
+      Parts.Press(is_chosen = model.finder.is_word, label = "Whole words", tip = "Whole words"),
+    )
     ui.press_button(.button, "\u{2191}", .seek_last, Parts.Press(label = "The match before", tip = "The match before"))
     ui.press_button(.button, "\u{2193}", .seek_next, Parts.Press(label = "The next match", tip = "The next match"))
     if model.finder.replaces {
-      ui.field(.input, .seek_with, Parts.Field(value = model.finder.with.shown(), hint = "Replace with", label = "Replace with"))
+      ui.field(
+        .input,
+        .seek_with,
+        Parts.Field(value = model.finder.with.shown(), hint = "Replace with", label = "Replace with"),
+      )
       ui.on_key(.enter, .change_one)
       ui.button(.button, "Replace", .change_one)
       ui.button(.button, "All", .change_all)
@@ -1761,18 +1828,30 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
   ui.dialog(.dialog, title, .close, () {
     ui.group(.form, () {
       ui.text(.title, title)
-      ui.field(.input, .query, Parts.Field(value = model.aids.query.shown(), hint = "Type to choose", label = title, is_first = true))
+      ui.field(
+        .input,
+        .query,
+        Parts.Field(value = model.aids.query.shown(), hint = "Type to choose", label = title, is_first = true),
+      )
       ui.on_key(.up, .pick_up)
       ui.on_key(.down, .pick_down)
       ui.on_key(.enter, .pick_take)
-      if model.aids.rows.shown_count == 0 { ui.paragraph(.note, "Nothing matches") } else {
+      if model.aids.rows.shown_count == 0 {
+        ui.paragraph(.note, "Nothing matches")
+      } else {
         ui.offers(.rows, title, () {
           for k in 0..model.aids.rows.shown_count {
             let row = model.aids.rows.shown_row(k) else { break }
-            ui.offer(.offer, model.aids.rows.shown[k] % EditorAids.most_rows + 1, .pick(k), k == model.aids.rows.chosen, () {
-              ui.text(none, model.aids.rows.text(row.label))
-              ui.text(.offer_detail, model.aids.rows.text(row.detail))
-            })
+            ui.offer(
+              .offer,
+              model.aids.rows.shown[k] % EditorAids.most_rows + 1,
+              .pick(k),
+              k == model.aids.rows.chosen,
+              () {
+                ui.text(none, model.aids.rows.text(row.label))
+                ui.text(.offer_detail, model.aids.rows.text(row.detail))
+              },
+            )
           }
         })
         ui.leave_focus()
@@ -1791,11 +1870,15 @@ positional fn show_question(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mo
   ui.dialog(.dialog, title, .close, () {
     ui.form(.form, "", .send, () {
       ui.text(.title, title)
-      ui.field(.input, .answer, Parts.Field(
-        value = model.aids.answer.shown(),
-        label = if is_line then "The number of the line" else "The new name",
-        is_first = true,
-      ))
+      ui.field(
+        .input,
+        .answer,
+        Parts.Field(
+          value = model.aids.answer.shown(),
+          label = if is_line then "The number of the line" else "The new name",
+          is_first = true,
+        ),
+      )
       ui.send(.button, if is_line then "Go" else "Rename")
     })
   })

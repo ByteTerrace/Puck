@@ -561,8 +561,8 @@ const patience: u64 = 8000000
 // When somebody last let others go on.
 cell stepped
 
-/// Lets the page and the other threads go on, if this one has worked for 8 ms since the last time. Nothing else ends the
-/// turn of a thread that never waits.
+/// Lets the page and the other threads go on, if this one has worked for 8 ms since the last time. Nothing else ends
+/// the turn of a thread that never waits.
 export fn step_aside() {
   let now = now_of_page()
   if sat(now - load(u64, address(stepped))) < patience { return }

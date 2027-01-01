@@ -163,8 +163,8 @@ export positional fn go_on(of: &Text) {
   if now > 0 { of.history.group = of.history.edits[now - 1].group }
 }
 
-/// Replaces the bytes from [start] to [end], and puts the caret behind [with]. Returns `none` and changes nothing if the
-/// range is not in the text or the result is too long. [with] must not view this text.
+/// Replaces the bytes from [start] to [end], and puts the caret behind [with]. Returns `none` and changes nothing if
+/// the range is not in the text or the result is too long. [with] must not view this text.
 export fn edit(of: &Text, start: u32, end: u32, with: [u8], by: By) -> Change? {
   if start > end or end > of.count { return none }
   let now_end = u32(start + length(with)) else { return none }
@@ -210,15 +210,17 @@ positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
   if lines > most_lines or lines < 1 { return false }
   let count = sat(of.count - sat(change.end - change.start)) + length(with)
   if count > most_bytes { return false }
-  Views.copy_within(
-    items = of.bytes,
-    to = change.now_end,
-    from = change.end,
-    count = sat(of.count - change.end),
-  ) else { return false }
+  Views.copy_within(items = of.bytes, to = change.now_end, from = change.end, count = sat(of.count - change.end)) else {
+    return false
+  }
   Views.copy(to = &of.bytes[change.start..change.now_end], from = with) else { return false }
   let behind = first + 1 + gone
-  Views.copy_within(items = of.starts, to = first + 1 + come, from = behind, count = sat(of.line_count() - behind)) else {
+  Views.copy_within(
+    items = of.starts,
+    to = first + 1 + come,
+    from = behind,
+    count = sat(of.line_count() - behind),
+  ) else {
     return false
   }
   let past = min(first + 1 + come, most_lines)
@@ -270,7 +272,13 @@ positional fn keep(of: &Text, change: Change, with: [u8], by: By) -> bool {
   let from = h.used
   Views.copy(to = &h.kept[from..from + gone], from = of.bytes[change.start..change.end]) else { return false }
   Views.copy(to = &h.kept[from + gone..from + needed], from = with) else { return false }
-  h.edits[h.count] = Edit(change = change, group = h.group, is_typed = by == .typing, before = Parts.Selection(anchor = nowhere), from = from)
+  h.edits[h.count] = Edit(
+    change = change,
+    group = h.group,
+    is_typed = by == .typing,
+    before = Parts.Selection(anchor = nowhere),
+    from = from,
+  )
   h.used = clamp(from + needed)
   h.count += 1
   h.now = h.count
@@ -357,11 +365,7 @@ export fn change_to(was: [u8], now: [u8], end: u32) -> Change {
     if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
     back += 1
   }
-  return Change(
-    start = u32(front),
-    end = u32(length(was) - back),
-    now_end = u32(length(now) - back),
-  )
+  return Change(start = u32(front), end = u32(length(was) - back), now_end = u32(length(now) - back))
 }
 
 example {
@@ -430,8 +434,12 @@ property(first: [u8], edits: [u32x2; 6], with: [u8]) {
     text.begin()
     let start = one.x % (text.count + 1)
     let end = start + one.y % (text.count - start + 1)
-    text.edit(start = start, end = end, with = with[0..length(with) / 2], by = if one.y % 2 == 0 then .typing else .other)
-        != none
+    text.edit(
+      start = start,
+      end = end,
+      with = with[0..length(with) / 2],
+      by = if one.y % 2 == 0 then .typing else .other,
+    ) != none
     is_sound(&text)
   }
   while text.undo((_, _) { }) bound 8 { is_sound(&text) }

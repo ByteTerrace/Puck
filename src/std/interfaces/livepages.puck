@@ -19,7 +19,8 @@ export enum Act: u32 {
   send = 4
   given = 5                    /// The surrounding page set attributes, which the caller already copied into the model.
   begin = 6                    /// Like [given], for an empty container, which receives the whole tree.
-  /// A [Parts.Chord] in [Told.many]: the number of its [Parts.Key], 256 times its character and 65536 times the keys held.
+  /// A [Parts.Chord] in [Told.many]: the number of its [Parts.Key], 256 times its character and 65536 times the keys
+  /// held.
   key = 7
   close = 8                    /// The user wants to close a [Parts.dialog].
   /// The answer to a request of [Requests]. [Told.way] contains its number, and 1 if it succeeded.
@@ -117,12 +118,7 @@ export fn step(
       let way = stack([u32; Parts.deepest + 1])
       let there = Patches.way_to(&page.trees[is], told.way[0..told.depth], &way) else { return Answer() }
       let chord = chord_of(told.many)
-      let event = Parts.told_event_of(
-        ui = &page.trees[is],
-        way = way[0..there + 1],
-        what = .key,
-        chord = chord,
-      ) else {
+      let event = Parts.told_event_of(ui = &page.trees[is], way = way[0..there + 1], what = .key, chord = chord) else {
         let at: u32 in 0..N = clamp(way[there])
         if chord == Parts.Chord(key = .tab) and page.trees[is].parts[at].indents { return Answer(.indent) }
         return Answer()
@@ -142,7 +138,9 @@ export fn step(
       // Only the part itself is meant: its cells say nothing of a box around it.
       let at: u32 in 0..N = clamp(way[there])
       let event = told_by(&page.trees[is], at, what) else { return Answer() }
-      if what == .select { select_by_hand(&page.trees[is], at, &told, event, update) } else {
+      if what == .select {
+        select_by_hand(&page.trees[is], at, &told, event, update)
+      } else {
         update(event = event, value = value)
       }
     }

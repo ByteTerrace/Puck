@@ -1,5 +1,6 @@
 /// Colors a line of Puck from its bytes alone, so that it has its colors as soon as it is typed. What only the compiler
-/// knows, such as whether a name is a parameter, comes later from the language server and takes the place of a [Tint] here.
+/// knows, such as whether a name is a parameter, comes later from the language server and takes the place of a [Tint]
+/// here.
 module EditorTints
 import EditorTexts
 import Parts
@@ -253,7 +254,11 @@ export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
       if b == ')' or b == ']' or b == '}' { deep = deep - 1 }
       if deep == 0 { return if is_pair(c, b) then place else none }
     }
-    if opens { is_in = goes_on if line + 1 >= of.line_count() { return none } line += 1 } else {
+    if opens {
+      is_in = goes_on
+      if line + 1 >= of.line_count() { return none }
+      line += 1
+    } else {
       if line == 0 { return none }
       line -= 1
     }
@@ -276,8 +281,11 @@ positional fn letters(line: [u8], in_text: bool, to: &[u8; 128]) -> [u8] {
 }
 example {
   let to = stack([u8; 128])
-  letters("export fn add(n: u32) -> bool { return n == 0x1F }", false, &to)
-      == "kkkkkk.kk.FFF....TTT.....TTTT...ffffff......nnnn.."
+  letters(
+    "export fn add(n: u32) -> bool { return n == 0x1F }",
+    false,
+    &to,
+  ) == "kkkkkk.kk.FFF....TTT.....TTTT...ffffff......nnnn.."
   letters("let a = Texts.find(x) // why", false, &to) == "kkk.v...SSSSS.FFFF....cccccc"
   letters("  state { left: fixed64x2 = 1.5 from old }", false, &to) == "..kkkkk.........TTTTTTTTT...nnn.ffff.fff.."
   letters("f(\"a\\n\", 'x')", false, &to) == "F.ssees..sss."
