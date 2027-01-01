@@ -962,3 +962,5 @@ positional fn tells(w: &Work, to: &Lists.List(u8)) {
     room.push_all(&to, "): void;\n")
   })
 }
+
+program InterfaceMaker { entry InterfaceMaker }

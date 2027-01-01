@@ -5,7 +5,7 @@
 /// From the root of the checkout, for Windows, and for Linux with `src/host/linux` for `src/host/win` and `--platform
 /// linux`:
 ///
-///     puckc link --root tests/texttrials/texttrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/texttrials.exe
+///     puckc link tests/texttrials/texttrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/texttrials.exe
 ///     out/texttrials.exe
 ///
 /// It ends with 0 if all held, and else says what did not. What the server would send goes to standard output, and what
@@ -306,3 +306,5 @@ positional fn tries(m: &Shell.Shell) -> bool {
   d.keep()
   return is_right
 }
+
+program TextTrials { entry TextTrials }

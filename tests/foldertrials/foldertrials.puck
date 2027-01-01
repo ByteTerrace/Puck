@@ -87,3 +87,5 @@ entry(start: ptr) -> u32 {
   if unsafe { (Os.free_bytes(path = address(m.room.joined([host, "\0"]))) else 0) == 0 } { return 29 }
   return 0
 }
+
+program FolderTrials { entry FolderTrials }

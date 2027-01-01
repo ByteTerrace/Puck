@@ -759,3 +759,5 @@ positional fn release(m: &Program.Program, words: [Environment.Argument]) -> u32
   let all = &products.used()
   return if p.publish(&m, &all, &stamping) then 0 else 1
 }
+
+program Channel { entry Channel }

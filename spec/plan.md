@@ -54,7 +54,8 @@ card, takes a block or leaves something open is not among them: whoever calls it
 makes it from its body. A module that implements an interface can export none
 that runs only on a card.
 
-Export order gives ordinals. Each entry carries the name, signature, parameter and
+Contract functions get ordinals in interface declaration order. Additional exports of an implementation
+do not occupy contract slots. Other exports follow export order. Each entry carries the name, signature, parameter and
 result types, effect, flags for positional arguments and for a result that may be left, names, shader restriction, facts, retained views and,
 if it only returns a [formula](lang.md#a-number-that-a-type-takes) of whole numbers, that as a type.
 A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Into, At`.

@@ -1239,3 +1239,5 @@ positional fn try_shader(m: &Program.Program, b: &Bench, folder: [u8], module: [
   expect(&m, &b, name, has(results, told), if results == "" then m.room.joined([run, all]) else results)
   let _ = close(&t)
 }
+
+program ConsoleTrials { entry ConsoleTrials }

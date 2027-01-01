@@ -32,30 +32,26 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
-together. `puckc help check` lists their names. [Systems](systems.puck) says what each is made of. Every Puck file under
+together. `puckc help check` lists their names. The [source lists](../../programs) give their files. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
-Use `--and` between complete programs or `--root <file>` with search directories for one program.
+Use `--and` between complete programs. For a link, `--target Linux` selects the [Linux target](../../targets/Linux.puck).
+A target declared in the input can use the same backend with different bindings.
 
 ### One module of a name
 
-A program has one module of a name. Where two of the given files declare it with another text, a command says
-"`Os` is declared in ... and in ..." and ends with 1. The order of the paths chooses nothing. The same text from two
-places is one module. Where two folders are those of two systems, such as `src/host/win` and `src/host/linux`, say which
-is meant: `link --platform` leaves unread each file in the folder of another system whose module is declared beside that
-folder too, in the folder of its own system or in that of none, and `check --program` takes the folders of a program by name. A module that `puckc` would add itself,
-from the standard library or from `src/system`, gives way to a given one of its name.
-### One implementer of an interface
+Two declarations of a module in different files with different text conflict. The order of the paths and their
+directory names cannot decide which is meant. Give providers distinct names and declare the interface that each
+implements.
 
-With `--root` a program has the modules that it names of those that implement an interface: in a `takes`, an instance
-of a world or in front of a dot. Where it names none and one is there, that one is meant. Where there are several, a
-command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. With `--platform` those in
-the folders of other systems are no candidates. A `takes` names modules and implementations
-([reference](../../spec/lang.md#5-node-and-host-code)), so one that names the interface itself names no implementer.
-`--root` only brings files: [a program that `link` makes binds no interface](../../spec/lang.md#9-interfaces).
+### Binding an interface
+
+A target declares default bindings. A [program](../../spec/lang.md#9-interfaces) declares its entry and any
+overrides, for example `program Trial { entry Main bind Disk = MemoryDisk }`. A world or node names each
+separately built image at the instance. A caller imports the contract.
 
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
@@ -246,7 +242,7 @@ dependencies. A lookup cannot certify the whole program.
 
 `puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, ranking
 behavioral matches before word-and-type matches and `src/std` first within each tier. It takes the same
-paths, `--and` and `--root` as a name lookup. Without paths it searches the checkout's programs (including
+paths and `--and` as a name lookup. Without paths it searches the checkout's programs (including
 `tools`) and worlds. Use narrower paths if more than one declaration has that name.
 
 The name cache keeps words, written types and normalized body tokens by source file. For instruction,
@@ -280,8 +276,7 @@ them: those come behind, in front of the choosing of instructions, and show in `
 
 `puckc ask Module --code` lists the exports with code of their own. Use `std` for the library. The total counts
 code shared between exports once and includes the functions they reach. Add `--called` to see the internal calling
-convention, where a caller can pass a large struct by address. Use `--root <file>` to limit the program to what
-the file needs. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
+convention, where a caller can pass a large struct by address. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
 shows the destination of each index after the last instruction. The header counts instructions before any tables
 and gives the first six bytes of the SHA-256 digest of the linked code and tables. For a function that takes a
 block, the listing names the callers by line and shows the versions made for the blocks it was given.
@@ -1118,8 +1113,7 @@ Use `--compare-path abc` for a folder called `abc` and `--compare-seed abc` for 
 
 ## Renaming
 
-`rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
-its modules are looked up. A module that the program needs from two files is [refused](#one-module-of-a-name).
+`rename`, `move` and `change` take paths with `--and` between programs. A module that the program needs from two files is [refused](#one-module-of-a-name).
 
 The [reader](../compiler/whole/nametable.puck) says what each name stands for, without a proof, also in a module with a
 mistake. So a mistake stops no rename: it writes the places of which it is sure, and lists those that it left because

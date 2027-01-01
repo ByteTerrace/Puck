@@ -444,3 +444,5 @@ unsafe fn command(start: ptr) -> u32 {
   Console.write(" did not.\n")
   return m.end(if r.bad == 0 then 0 else 1)
 }
+
+program DepthTrials { entry DepthTrials }

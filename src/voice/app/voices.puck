@@ -1903,3 +1903,5 @@ positional fn shoot(own: &Room, pixels: [u32]) {
     u32(clamp(own.face.high, 0, 2160)),
   )
 }
+
+program Voices { entry Voices }

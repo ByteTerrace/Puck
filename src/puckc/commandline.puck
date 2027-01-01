@@ -168,6 +168,12 @@ export const opt_platform: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the target system.",
 )
+export const opt_target: CommandLines.Option = CommandLines.Option(
+  name = "--target",
+  value = "<name>",
+  kind = .text,
+  says = "Select a declared target with its entry, ABI and default bindings.",
+)
 const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "windows|linux|web|uefi",
@@ -1105,11 +1111,11 @@ export positional fn with_command(
       summary = "Link one entry module and its dependencies into a program.",
       details = "Choose a platform. The code goes through the passes. Defaults to the entry name with the platform suffix and baseline code. An upper program refuses processors without ISA 2. Product, company and version go together on Windows only.",
       options = [
-        opt_platform_link, opt_arch, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product, opt_company,
-        opt_version, opt_version_text, opt_description
+        opt_platform_link, opt_target, opt_arch, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product,
+        opt_company, opt_version, opt_version_text, opt_description
       ],
       notes = [
-        noted(opt_platform_link, "Required for every link."),
+        noted(opt_platform_link, "Choose one of --platform and --target."),
         noted(opt_arch, "Requires --platform uefi."),
         noted(opt_subsystem, "Requires --platform windows."),
         noted(opt_product, link_identity),
@@ -1399,6 +1405,12 @@ positional fn has_second_set(parsed: &CommandLines.Parsed) -> bool {
 positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> CommandLines.Problem {
   if n == 0 { return refused("supply a path for", verb_link) }
   let platform = CommandLines.value(&parsed, opt_platform) else ""
+  if CommandLines.given(&parsed, opt_target) {
+    for option in stack([opt_platform, opt_arch, opt_isa, opt_subsystem]) {
+      if CommandLines.given(&parsed, option) { return conflict(opt_target, option) }
+    }
+    return CommandLines.Problem()
+  }
   if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
   if platform != "uefi" and CommandLines.given(&parsed, opt_arch) { return refused("only UEFI takes", opt_arch.name) }
   if platform == "uefi" and (CommandLines.value(&parsed, opt_isa) else "") == "upper" {

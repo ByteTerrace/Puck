@@ -134,3 +134,5 @@ entry(start: ptr) -> u32 {
   if not MemoryFiles.remove(path = "/dir") { return 39 }
   return if MemoryFiles.is_directory(path = "/") then 0 else 40
 }
+
+program MemoryFileTrials { entry MemoryFileTrials }

@@ -4,7 +4,7 @@
 ///
 /// From the root of the checkout, for Windows, and for Linux with `src/host/linux` and `--platform linux`:
 ///
-///     puckc link --root tests/looktrials/looktrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/looktrials.exe
+///     puckc link tests/looktrials/looktrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/looktrials.exe
 ///     out/looktrials.exe
 ///
 /// It ends with 0 if all held, and else says what did not. What it holds, of small programs of which each has one
@@ -534,3 +534,5 @@ positional fn answers(m: &Shell.Shell) -> bool {
   drop(file)
   return is_right
 }
+
+program LookTrials { entry LookTrials }

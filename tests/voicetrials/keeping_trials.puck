@@ -568,3 +568,5 @@ entry(start: ptr) -> u32 {
   say(w.shortened(), "", "")
   return unsafe { if load(u64, address(failures)) == 0 then 0 else 1 }
 }
+
+program KeepingTrials { entry KeepingTrials }

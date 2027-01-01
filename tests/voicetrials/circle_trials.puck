@@ -583,3 +583,5 @@ positional fn strangers(own: &Room, arena: &Arenas.Arena) {
   }
   holds(people_of(own.all[0]) == before, "there is one too many ")
 }
+
+program CircleTrials { entry CircleTrials }

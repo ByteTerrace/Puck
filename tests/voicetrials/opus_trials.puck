@@ -256,3 +256,5 @@ positional fn encode(from: [u8; 1024], to: [u8; 1024], ask: Ask) -> u32 {
   told("ns a packet ", time / max(count, 1))
   return 0
 }
+
+program OpusTrials { entry OpusTrials }

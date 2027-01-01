@@ -123,3 +123,5 @@ positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64)
   c.close()
   return quick
 }
+
+program RelayTrial { entry RelayTrial }

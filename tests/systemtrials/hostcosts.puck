@@ -349,3 +349,5 @@ positional fn try_absent(r: &Promises.Run) {
   Promises.hold(&r, "what did not start has no code", code == none)
   Promises.hold(&r, "and no cost, also none of an earlier one", cost.cpu_ns == none and cost.peak_bytes == none)
 }
+
+program HostCosts { entry HostCosts }

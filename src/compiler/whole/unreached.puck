@@ -70,24 +70,9 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
   for which in Systems.programs {
     let paths = stack(Lists.List(Shell.Path))
     Systems.program(&m, home, which, &paths)
-    if which == .puckc and Systems.own == .linux { Systems.paths(&m, home, "tests/agenttrials", &paths) }
-    // These trials use the memory disk and the page network respectively.
-    if which == .system_memory {
-      Systems.paths(
-        &m,
-        home,
-        "tests/gitfaults src/git src/net/native src/host/gates.puck src/host/faults.puck src/host/linux",
-        &paths,
-      )
-    }
-    if which == .net_page {
-      Systems.paths(
-        &m,
-        home,
-        "tests/pagegittrials src/git src/github src/voice/ways/web/native.puck tests/nettrials/github_trials.puck tests/nettrials/github_stand.puck tests/nettrials/git_server_trials.puck tests/nettrials/git_stand.puck",
-        &paths,
-      )
-    }
+    if which == .puckc and Systems.own == .linux { Systems.sources(&m, home, "extra/agents", &paths) }
+    if which == .system_memory { Systems.sources(&m, home, "extra/system_memory", &paths) }
+    if which == .net_page { Systems.sources(&m, home, "extra/net_page", &paths) }
     m.room.push_all(&scope.paths, paths.used())
     m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
   }
@@ -97,7 +82,7 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope) -> bool {
     let files = stack(Lists.List(Shell.Path))
     Systems.compiler(&m, home, system, &files)
     Systems.services(&m, home, system, &files)
-    if system == .linux { Systems.paths(&m, home, "tests/agenttrials", &files) }
+    if system == .linux { Systems.sources(&m, home, "extra/agents", &files) }
     m.room.push_all(&scope.paths, files.used())
     m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
   }

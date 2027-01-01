@@ -612,3 +612,5 @@ positional fn compare_worth(
   }
   return true
 }
+
+program Foreign { entry Foreign }

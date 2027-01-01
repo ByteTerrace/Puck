@@ -1990,3 +1990,5 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   Console.write(end.shortened())
   return if all.blind != 0 or all.seeing != 0 then 1 else 0
 }
+
+program SameTime { entry SameTime }

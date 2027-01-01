@@ -747,3 +747,5 @@ positional fn probe(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
   for one in ended.used() { tell_line(&m, one) }
   return 0
 }
+
+program Agents { entry Agents }

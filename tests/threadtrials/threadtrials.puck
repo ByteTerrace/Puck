@@ -228,3 +228,5 @@ fn places_edit(milliseconds: u32) -> bool {
   tell(t.edits, " edits")
   return told(wrong = wrong, crew = &t.crew)
 }
+
+program ThreadTrials { entry ThreadTrials }

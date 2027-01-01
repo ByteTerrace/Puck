@@ -145,3 +145,5 @@ entry(start: ptr) -> u32 {
   say(w.written() else "")
   return if c.failed == 0 then 0 else 1
 }
+
+program DoorTrials { entry DoorTrials }

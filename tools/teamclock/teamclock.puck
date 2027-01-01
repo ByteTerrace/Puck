@@ -211,3 +211,5 @@ unsafe fn command(start: ptr) -> u32 {
   }
   return p.end(0)
 }
+
+program TeamClock { entry TeamClock }

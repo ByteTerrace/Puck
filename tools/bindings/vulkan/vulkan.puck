@@ -94,3 +94,5 @@ positional fn written(m: &Program.Program, path: [u8], text: [u8], from: [u8]) -
   Console.write(m.room.joined(["wrote ", path, ", ", m.room.decimal(lines), " lines, from ", from, "\n"]))
   return 0
 }
+
+program VulkanBindings { entry VulkanBindings }

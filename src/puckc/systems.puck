@@ -1,65 +1,27 @@
-/// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are
-/// its compiler, its host and its node. A page of the web is one of them. And which files each program of the checkout
-/// is made of, those that are no system's too.
+/// System names for the command line and source inventories for checkout checks.
 module Systems
 import Lists
 import Os
 import Shell
 import Texts
 
-// What a system is called, and its programs. Each of these is a line for [paths].
+// Spellings of a target in the command line, artifacts and node declarations.
 positional struct Row {
   word: [u8]           // For who names one, as in `--platform windows`,
   name: [u8]           // and in the folders of the checkout, the keys and a release ([Os.system]).
   suffix: [u8]         // What the names of its programs end in.
   node: [u8]           // The name of its node,
-  host: [u8]
-  compiler: [u8]
 }
-
-const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck"
-// A node takes of these what its declaration names, so the files of all systems lie among those of each.
-const node_everywhere: [u8] = "src/node src/os src/gpu"
 
 /// The systems that puckc makes programs for.
 export enum System: u8 { windows = 0 linux = 1 web = 2 uefi = 3 }
 
 // By their numbers in [System].
 const all: [Row; System] = [
-  windows = (
-    "windows",
-    "win",
-    ".exe",
-    "Windows",
-    "src/host/* !src/host/root.puck src/host/store src/host/win src/host/test-root src/system/win/stops.puck",
-    "src/host/win"
-  ),
-  linux = (
-    "linux",
-    "linux",
-    "",
-    "Linux",
-    "src/host/* !src/host/root.puck src/host/store src/host/linux src/host/test-root src/system/linux/stops.puck",
-    "src/host/linux"
-  ),
-  // A page has a map of images of its own.
-  web = (
-    "web",
-    "web",
-    ".wasm",
-    "Web",
-    "src/host/* !src/host/root.puck !src/host/map.puck src/host/store src/host/web/os.puck src/host/web/host src/host/test-root",
-    "src/host/web/os.puck src/host/web/sampler.puck"
-  ),
-  // A machine with no system but its firmware (`spec/uefi.md`). `puckc` itself does not run there.
-  uefi = (
-    "uefi",
-    "uefi",
-    ".efi",
-    "Uefi",
-    "src/host/* !src/host/root.puck src/host/store src/host/uefi src/host/test-root",
-    ""
-  )
+  windows = ("windows", "win", ".exe", "Windows"),
+  linux = ("linux", "linux", "", "Linux"),
+  web = ("web", "web", ".wasm", "Web"),
+  uefi = ("uefi", "uefi", ".efi", "Uefi")
 ]
 
 /// The system that puckc runs on.
@@ -82,70 +44,70 @@ export positional fn name_of(system: System) -> [u8] { return all[system].name }
 /// What the names of its programs end in.
 export positional fn suffix_of(system: System) -> [u8] { return all[system].suffix }
 
-/// The name of its node, the instance in that which opens windows, or nothing, and the file that says both.
+/// The name of the base node.
 export positional fn node_of(system: System) -> [u8] { return all[system].node }
-/// Puts the files of its host behind [to], from the checkout at [root].
-export positional fn host(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
-  paths(&m, root, all[system].host, &to)
-}
 
-/// The same for a node, of which each system has one: that of every system is among them.
-export positional fn node(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Path)) {
-  paths(&m, root, node_everywhere, &to)
-}
-
-/// And for the compiler.
-export positional fn compiler(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
-  paths(&m, root, compiler_everywhere, &to)
-  paths(&m, root, all[system].compiler, &to)
-}
-
-/// The target declaration and the entry shim called by the linker.
-export positional fn runtime(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
-  if root == "" { return }
-  paths(&m, root, m.room.joined(["targets/", node_of(system), ".puck"]), &to)
-  if system == .windows or system == .linux {
-    paths(&m, root, m.room.joined(["src/system/", name_of(system), "/stops.puck"]), &to)
-  }
-  if system == .uefi {
-    paths(&m, root, "src/host/uefi/firmware.puck src/host/uefi/memoryfiles.puck", &to)
-  }
-}
-
-/// Puts the files of `src/system` behind [to], with those of [system] below them and of no other.
-export positional fn services(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
-  paths(&m, root, m.room.joined(["targets/", node_of(system), ".puck"]), &to)
-  paths(&m, root, "src/system/*", &to)
-  paths(&m, root, m.room.joined(["src/system/", all[system].name, "/*"]), &to)
-  if system == .uefi {
-    paths(&m, root, "src/host/uefi/firmware.puck src/host/uefi/memoryfiles.puck", &to)
-  }
-}
-
-/// Puts the paths in [line], with a blank between them, behind [to], each below [root]. `*` stands for all files right
-/// in a folder, and `!` takes one of them out again. Of a folder that cannot be read it says so, and a program without
-/// the modules in there does not pass the check.
-export positional fn paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
-  let words = stack(Texts.Cursor(rest = line))
-  while length(words.rest) > 0 bound 64 {
-    let word = words.read_part(' ')
-    let is_out = Texts.starts_with(text = word, front = "!")
-    let path = m.whole(m.room.joined([root, "/", if is_out then (word[1..] else "") else word]))
-    if is_out {
-      if let at = first_position(for it in to.used() where it.text == path) { let _ = to.remove(at) }
-      continue
-    }
-    if not Texts.ends_with(text = path, end = "/*") {
+/// A check group is a list of source files or folders, with a line beginning with @ for a shared list.
+// The trailing slash selects the native target of the running compiler. No directory name disambiguates a module.
+// Return the offending path to the normal missing-source diagnostic if the inventory cannot be read.
+export positional fn sources(m: &Shell.Shell, root: [u8], name: [u8], to: &Lists.List(Shell.Path)) {
+  let names = stack(Lists.List([u8]))
+  m.room.push(&names, name)
+  var at: u32 = 0
+  while at < names.count bound greatest(u32) {
+    let part = names.get(at) else { return }
+    at += 1
+    let path = m.whole(m.room.joined([root, "/programs/", part, ".sources"]))
+    let text = m.read(path) else {
       m.room.push(&to, Shell.Path(text = path))
       continue
     }
-    let files = stack(Lists.List(Shell.Path))
-    let _ = m.list(path[0..length(path) - 2] else "", false, &files)
-    // A system lists a folder in an order of its own, and the order of the modules is part of what is made of them.
-    let found = &files.used()[0..files.count] else { continue }
-    m.sort_paths(&found)
-    for one in files.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
+    let lines = stack(Texts.Cursor(rest = text))
+    let before = to.count
+    let had = names.count
+    while lines.rest != "" bound greatest(u32) {
+      let line = Texts.trimmed(lines.read_part('\n'))
+      if line == "" { continue }
+      if Texts.starts_with(text = line, front = "@") {
+        let which = line[1..] else ""
+        let item = if Texts.ends_with(text = which, end = "/") then m.room.joined([which, node_of(own)]) else which
+        if not any(for other in names.used() { other == item }) { m.room.push(&names, item) }
+        continue
+      }
+      let file = m.whole(m.room.joined([root, "/", line]))
+      m.room.push(&to, Shell.Path(text = file))
+    }
+    if to.count == before and names.count == had {
+      Shell.warn(m.room.joined(["Empty source list or cycle in ", path, "\n"]))
+      m.room.push(&to, Shell.Path(text = m.room.joined([path, "/missing-source"])))
+      return
+    }
   }
+}
+
+/// The files of a target's host.
+export positional fn host(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  sources(&m, root, m.room.joined(["host/", node_of(system)]), &to)
+}
+
+/// A single set of declarations contains every node.
+export positional fn node(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Path)) {
+  sources(&m, root, "runtime", &to)
+}
+
+/// The sources of the compiler that runs on this target.
+export positional fn compiler(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  sources(&m, root, m.room.joined(["compiler/", node_of(system)]), &to)
+}
+
+/// The target declaration and any entry shim required by its linker.
+export positional fn runtime(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  if root != "" { sources(&m, root, m.room.joined(["targets/", node_of(system)]), &to) }
+}
+
+/// Includes the providers themselves as roots for checking their examples.
+export positional fn services(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
+  sources(&m, root, m.room.joined(["providers/", node_of(system)]), &to)
 }
 
 // ---- The programs of the checkout
@@ -187,92 +149,40 @@ export const programs: [Program] = [
   .interfaces, .system_uefi, .host_uefi, .humble_gaming_deck
 ]
 
-// What `--program` calls a program, and the files that it has beside those which [program] adds for its systems, as a
-// line for [paths].
-positional struct Whole { word: [u8] files: [u8] }
-
-const wholes: [Whole; Program] = [
-  puckc = (
-    "puckc",
-    "tests/foldertrials tests/looktrials tests/stagetrials tests/texttrials tests/waytrials src/host/map.puck src/host/pkm.puck src/host/plan.puck src/host/pool.puck src/host/team.puck"
-  ),
-  channel = (
-    "channel",
-    "src/channel src/node/plans.puck src/node/players.puck src/node/refusals.puck src/host/channeldownloads.puck src/host/release.puck tests/twins"
-  ),
-  node = ("node", "src/std"),
-  host_windows = ("host-windows", "src/std"),
-  host_linux = ("host-linux", "src/std"),
-  host_web = ("host-web", "src/std src/host/web/sampler.puck"),
-  launcher = (
-    "launcher",
-    "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win src/std"
-  ),
-  system_memory = ("system-memory", "targets/Memory.puck src/system/* src/system/memory/* src/std"),
-  net = (
-    "net",
-    "src/azure src/git src/github src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
-  ),
-  // The trials of `src/azure` in a page, and those of `src/system` there.
-  net_page = (
-    "net-page",
-    "src/azure src/net/web src/host/web/os.puck src/host/gates.puck src/host/faults.puck tests/pagetrials tests/nettrials/azure_trials.puck tests/nettrials/storage_trials.puck tests/nettrials/trial_runs.puck tests/nettrials/judges.puck tests/nettrials/stands.puck tests/nettrials/thing_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/blob_stand.puck tests/systemtrials/promises.puck tests/systemtrials/page_of_system.puck src/std"
-  ),
-  tools = (
-    "tools",
-    "tools src/git src/github src/net/native src/puckc/repositories.puck src/host/letters.puck src/host/team.puck src/host/gates.puck src/host/faults.puck src/host/win src/compiler/files.puck src/compiler/form.puck src/compiler/grammar.puck src/compiler/kinds.puck src/compiler/purposes.puck src/compiler/said.puck src/compiler/words.puck src/std"
-  ),
-  trials = (
-    "trials",
-    "tests/agenttrials tests/checktrials tests/consoletrials tests/datagramtrials/peer.puck tests/datagramtrials/relay.puck tests/depthtrials tests/edittrials tests/gittrials tests/jsontrials tests/jumptrials tests/losstrials tests/nettrials tests/pages tests/rivals tests/systemtrials/childpromises.puck tests/systemtrials/hostcosts.puck tests/systemtrials/hoststops.puck tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck tests/threadtrials tests/memoryfiletrials src/host/uefi/memoryfiles.puck tests/processorsums tools/fuzz/verdicts.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/node/places.puck src/node/plans.puck src/node/players.puck src/node/refusals.puck src/node/seats.puck src/node/stages.puck src/os/datagramsockets.puck src/os/linux/datagramsockets.puck src/os/soundlinks.puck src/os/web/datagramsockets.puck src/os/win/datagramsockets.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/compiler/traces.puck src/azure src/git src/github tools/git/gitcommands.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
-  ),
-  // Two worlds of one name are two programs.
-  worlds = (
-    "worlds",
-    "tests/datagramtrials/echo tests/edits tests/instants tests/pagevisits tests/rows/* !tests/rows/fall.puck tests/shadertrials src/std"
-  ),
-  worlds_fall = ("worlds-fall", "tests/rows/fall.puck src/std"),
-  // A game and not a part of the engine: its modules have names that other programs can want, as `Games` and `States`.
-  doom = ("doom", "src/temp/pc/000 src/std"),
-  // The window of voice is one program for each system, by the files that `src/voice/README.md` links.
-  voice_windows = (
-    "voice-windows",
-    "src/voice/app src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
-  ),
-  // The trial of the sound card has a stand for each system under one name. This is the program with that for Linux.
-  voice_linux = (
-    "voice-linux",
-    "src/voice/app src/voice/engine src/voice/ways/linux tests/soundtrials/* tests/soundtrials/linux src/os/soundlinks.puck src/os/soundways.puck src/os/linux/linuxgamepads.puck src/os/linux/linuxsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/linux src/std"
-  ),
-  voice_web = (
-    "voice-web",
-    "src/voice/app src/voice/engine src/voice/ways/web src/os/soundlinks.puck src/os/soundways.puck src/os/web/websounds.puck src/host/web/host/sounds.puck src/net/web src/host/gates.puck src/host/faults.puck src/host/web/os.puck src/std"
-  ),
-  voice_host = (
-    "voice-host",
-    "src/voice/host src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
-  ),
-  voice_trials = (
-    "voice-trials",
-    "tests/voicetrials tests/soundtrials/* tests/soundtrials/win src/voice/app/keeps.puck src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/net/native src/host/gates.puck src/host/faults.puck src/host/win src/std"
-  ),
-  // The panel of the page, the interfaces that show how one is written, and the form of the upload.
-  interfaces = (
-    "interfaces",
-    "src/host/web/panel examples/guide/interface examples/guide/page/upload_form.puck src/std"
-  ),
-  system_uefi = ("system-uefi", "tests/uefisystemtrials src/std"),
-  host_uefi = ("host-uefi", "src/std"),
-  // A console with its trials, which are a program for a terminal.
-  humble_gaming_deck = ("humble-gaming-deck", "tests/decktrials src/std")
+// Stable names for the editor and for the positions used by Unreached.
+const words: [[u8]; Program] = [
+  puckc = "puckc",
+  channel = "channel",
+  node = "node",
+  host_windows = "host-windows",
+  host_linux = "host-linux",
+  host_web = "host-web",
+  launcher = "launcher",
+  system_memory = "system-memory",
+  net = "net",
+  net_page = "net-page",
+  tools = "tools",
+  trials = "trials",
+  worlds = "worlds",
+  worlds_fall = "worlds-fall",
+  doom = "doom",
+  voice_windows = "voice-windows",
+  voice_linux = "voice-linux",
+  voice_web = "voice-web",
+  voice_host = "voice-host",
+  voice_trials = "voice-trials",
+  interfaces = "interfaces",
+  system_uefi = "system-uefi",
+  host_uefi = "host-uefi",
+  humble_gaming_deck = "humble-gaming-deck",
 ]
 
 /// What `--program` calls it.
-export positional fn program_word(which: Program) -> [u8] { return wholes[which].word }
+export positional fn program_word(which: Program) -> [u8] { return words[which] }
 
 /// The program that [word] names, or `none`.
 export positional fn program_named(word: [u8]) -> Program? {
-  for which in programs { if wholes[which].word == word { return which } }
+  for which in programs { if words[which] == word { return which } }
   return none
 }
 
@@ -292,41 +202,19 @@ export positional fn list_programs(to: &Texts.Writer) {
 /// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with
 /// it are those of the system that puckc runs on.
 export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &Lists.List(Shell.Path)) {
-  match which {
-    puckc, channel {
-      compiler(&m, root, own, &to)
-      services(&m, root, own, &to)
-    }
-    node { node(&m, root, &to) }
-    host_windows { hosted(&m, root, .windows, &to) }
-    host_linux { hosted(&m, root, .linux, &to) }
-    host_web { hosted(&m, root, .web, &to) }
-    host_uefi { host(&m, root, .uefi, &to) }
-    launcher, net, tools, trials, voice_windows, voice_host, voice_trials, humble_gaming_deck {
-      services(&m, root, .windows, &to)
-    }
-    voice_linux { services(&m, root, .linux, &to) }
-    net_page, voice_web { services(&m, root, .web, &to) }
-    system_uefi { services(&m, root, .uefi, &to) }
-    system_memory, worlds, worlds_fall, doom, interfaces { }
-  }
-  paths(&m, root, wholes[which].files, &to)
+  sources(&m, root, program_word(which), &to)
 }
 
 /// Puts the files of the program that `--program` names with [word] behind [to], from the checkout at [root], which is
 /// nothing where the command has none. Returns why it cannot, or `none` once they are there.
 export positional fn put_program(m: &Shell.Shell, root: [u8], word: [u8], to: &Lists.List(Shell.Path)) -> [u8]? {
-  let which = program_named(word) else {
+  if root == "" { return "`--program` needs a checkout, whose program it is" }
+  let key = m.room.joined([root, "/programs/", word, ".sources"])
+  if word == "" or not all(for c in word { Texts.is_name_byte(c = c) or c == '-' }) or not Shell.is_file(key) {
     return m.room.joined(["no program of the checkout is called `", word, "`"])
   }
-  if root == "" { return "`--program` needs a checkout, whose program it is" }
-  program(&m, root, which, &to)
+  sources(&m, root, word, &to)
   return none
-}
-
-positional fn hosted(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
-  host(&m, root, system, &to)
-  services(&m, root, system, &to)
 }
 
 example {

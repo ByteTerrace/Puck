@@ -1,0 +1,10 @@
+src/std
+@compiler/
+@providers/
+src/channel
+src/node/plans.puck
+src/node/players.puck
+src/node/refusals.puck
+src/host/channeldownloads.puck
+src/host/release.puck
+tests/twins

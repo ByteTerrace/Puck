@@ -396,3 +396,5 @@ positional fn tell(r: &Run, told: &Lists.List(u8), path: [u8], what: [u8]) {
   room.push_all(&told, ": ")
   for c in what { room.push(&told, if c == '\n' then ' ' else c) }
 }
+
+program EditTrials { entry EditTrials }

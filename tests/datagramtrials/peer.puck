@@ -54,3 +54,5 @@ fn exchange(socket: u64) -> bool {
   }
   return false
 }
+
+program DatagramPeer { entry DatagramPeer }

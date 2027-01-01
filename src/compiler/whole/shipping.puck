@@ -18,6 +18,9 @@ import CommandLine
 import Commands
 import Crews
 import Examining
+import Files
+import Grammar
+import Texts
 import LineBooks
 import Lists
 import Making
@@ -68,6 +71,46 @@ positional fn misuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return misused
 }
 
+// A port can use any supported output format. The declaration, including every field and binding,
+// is checked again with the program, where the implementation names and their foreign ABIs are known.
+positional fn output(m: &Shell.Shell, asked: &Asked, target: [u8], paths: &Lists.List(Shell.Path)) -> bool {
+  if target == "" or not all(for c in target { Texts.is_name_byte(c = c) }) { return false }
+  let library = m.room.joined([Checkouts.home(&m), "/targets/", target, ".puck"])
+  if Shell.is_file(library) { m.room.push(&paths, Shell.Path(text = library)) }
+  let files = stack(Lists.List(Shell.Path))
+  if (Checkouts.list(&m, paths.used(), &files) else "missing") != "" { return false }
+  for path in files.used() {
+    let text = m.read(path.text) else { return false }
+    if Texts.find(text = text, part = target) == none { continue }
+    let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
+    if unsafe { place == null } { return false }
+    let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
+    let tree = &file.tree
+    var found = false
+    let end = tree.node(0).next
+    for id in 1..max(end, 1) {
+      if tree.kind(id) != .Target or tree.own_name(id, 1) != target { continue }
+      found = true
+      for n in id..max(id, tree.node(id).next) {
+        if tree.kind(n) != .Selection { continue }
+        let key = tree.own_name(n, 0)
+        let value = tree.own_name(n, 1)
+        if key == "chip" { asked.arm64 = value == "arm64" }
+        if key == "isa" { asked.upper = value == "upper" }
+        if key != "format" { continue }
+        asked.window = value == "pe_gui"
+        asked.platform = if value == "wasm" then "web"
+            else if value == "elf" then "linux"
+            else if value == "pe_efi" then "uefi"
+            else "windows"
+      }
+    }
+    file.arena.close()
+    if found { return true }
+  }
+  return false
+}
+
 positional fn linked(
   m: &Shell.Shell,
   h: &Making.Making,
@@ -89,6 +132,10 @@ positional fn linked(
   h.who.description = CommandLines.value(&typed, CommandLine.opt_description) else h.who.description
   h.who.version = CommandLines.value(&typed, CommandLine.opt_version) else h.who.version
   h.who.text = CommandLines.value(&typed, CommandLine.opt_version_text) else h.who.text
+  if let target = CommandLines.value(&typed, CommandLine.opt_target) {
+    if not output(&m, &asked, target, &paths) { return misuse("Unknown target `", target, "`") }
+    h.program.requested = target
+  }
   let system = Systems.named(asked.platform) else {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
   }
@@ -114,7 +161,9 @@ positional fn linked(
   let form: [u8] = if asked.upper then "upper" else ""
   let subsystem: [u8] = if asked.window then "gui" else ""
   let chip: [u8] = if asked.arm64 then "arm64" else ""
-  for word in stack(["link", Systems.word_of(system), form, subsystem, chip]) { m.room.push(&thing, word) }
+  for word in stack(["link", Systems.word_of(system), form, subsystem, chip, h.program.requested]) {
+    m.room.push(&thing, word)
+  }
   for one in files.used() { m.room.push(&thing, m.shown(one.text)) }
   Packs.open(&m, &h.cache, m.cache_in(folder), thing.used())
   h.own.reports = m.reports_cache

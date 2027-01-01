@@ -213,3 +213,5 @@ positional fn bake(
     }
   }
 }
+
+program LetterBaker { entry LetterBaker }

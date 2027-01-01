@@ -27,3 +27,5 @@ entry(start: ptr) -> u32 {
   Surroundings.say(if is_done then j.room.joined([name, " is there\n"]) else j.room.joined([j.reason(), "\n"]))
   return if is_done then 0 else 1
 }
+
+program PageUpload { entry PageUpload }

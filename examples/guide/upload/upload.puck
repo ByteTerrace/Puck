@@ -37,3 +37,5 @@ entry(start: ptr) -> u32 {
   base.close_base()
   return if is_done then 0 else 1
 }
+
+program Upload { entry Upload }

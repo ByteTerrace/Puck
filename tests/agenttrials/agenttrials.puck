@@ -607,3 +607,5 @@ positional fn count(all: &Json.Items) -> u32 {
   while all.next() bound 1000 { sat(n += 1) }
   return n
 }
+
+program AgentTrials { entry AgentTrials }

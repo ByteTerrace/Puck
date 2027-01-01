@@ -556,3 +556,5 @@ entry(start: ptr) -> u32 {
   }
   return others
 }
+
+program ProcessorSums { entry ProcessorSums }

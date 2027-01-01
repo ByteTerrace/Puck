@@ -435,3 +435,5 @@ positional fn groups(own: &Room, rounds: u32) -> u32 {
   told("ns to make a change ", time / max(changes, 1))
   return 0
 }
+
+program KeyTrials { entry KeyTrials }

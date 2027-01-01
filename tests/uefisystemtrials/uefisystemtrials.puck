@@ -124,3 +124,5 @@ entry(start: ptr) -> u32 {
   UefiStartup.switch_off()
   return code
 }
+
+program UefiSystemTrials { entry UefiSystemTrials }

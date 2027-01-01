@@ -1544,7 +1544,10 @@ named.
 
 ## 7. Nodes
 
-A node (one for each system: [Windows](../src/os/win/node.puck), [Linux](../src/os/linux/node.puck), [web](../src/os/web/node.puck)) declares `os` (`windows`/`linux`/`web`), an `entry` instance exporting [`run`](abi.md#entry-points) (its second parameter can be `&State`), and module instances without inputs, ticks, or passes.
+A node declares an `entry` instance exporting [`run`](abi.md#entry-points), its system, and the images that supply
+its services. Its `takes` list names modules permitted to run node functions. A derived node inherits its base's
+instances and can replace a binding. See [Windows](../src/os/win/node.puck), [Linux](../src/os/linux/node.puck)
+and [Web](../src/os/web/node.puck).
 `worlds` caps concurrent worlds. `retiring` limits admission during reclamation.
 The [required pools](../src/compiler/worlds.puck) are `code`, `gpu`, `scratch`,
 `staging` and `worlds`. See [pool lifetimes](budget.md#5-node-pools-and-admission)
@@ -1717,22 +1720,33 @@ See [switch order](input.md#under-an-edit) and [what survives](layout.md#7-zeroi
 
 ## 9. Interfaces
 
-Call the functions of an interface by its name, as those of a module; implement it after `implements`. See [Os](../src/os/os.puck) and [plan §1](plan.md#1-products-and-their-keys).
-
-The instances of a world or a node bind an interface to the module that implements it. A program that `link` makes has
-no instances and binds none, so a call of a function of an interface [is refused](../cases/link-binds-no-interface.puck)
-there.
+An interface declares a contract. Import it to use its functions, constants and types.
+All implementations share the declared types. See [a contract with data](../cases/contract-data.puck).
 
 ```puck
 interface Tides {
-  fn now() -> u64
   fn height(at: u64) -> u32 in 0..=100 pure
 }
+
+module Still implements Tides
+export fn height(at: u64) -> u32 in 0..=100 { return 50 }
+
+module Gauge
+import Tides
+entry(start: ptr) -> u32 { return Tides.height(at = 0) }
+
+program Coast { entry Gauge bind Tides = Still }
 ```
 
-An implementation has these functions in this order, with the same ranges, and exports nothing else.
-It exports no function that only a card can run, such as one with a shader built-in (`E010`).
-Neither side exports types or constants; signatures exclude structs and enums. Functions default to node effect; `pure` impls may use scratch. Floating-point ops require a float type in the signature.
+An implementation supplies each function by name, in any order. It may export additional declarations for callers
+that import it directly. It must accept every permitted input and deliver the promised results. Effects may be
+smaller. The default effect is `node`. Lifetime and safety requirements apply to the contract too.
+
+A target supplies defaults. A program can replace a default once. A second instance with its own choice can be
+named in the composition, as in [two file systems](../cases/contract-instances.puck). Within one image a binding
+is a direct call. For a separate image, write `sea = image Still()` and `bind Tides = sea` in a world or node.
+The caller relies on the contract at that boundary. [Image slots](plan.md#1-products-and-their-keys) follow
+declaration order. A program made by `link` uses direct calls.
 
 ## 10. Exports, enums and flag sets
 

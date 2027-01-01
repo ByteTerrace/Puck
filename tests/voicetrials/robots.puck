@@ -417,3 +417,5 @@ positional fn write_file(path: [u8], text: [u8]) -> bool {
   Os.close(file = file)
   return is_written
 }
+
+program VoiceRobot { entry VoiceRobot }

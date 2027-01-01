@@ -8,3 +8,5 @@ entry(start: ptr) -> u32 {
   if unsafe { start == null } { return u32(size(PanelSteps.Live)) }
   return unsafe { PanelSteps.step(&PanelSteps.Live(start)) }
 }
+
+program PanelLive { entry PanelLive }

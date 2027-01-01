@@ -530,3 +530,5 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
   Console.write("\n")
   return 1
 }
+
+program Fuzz { entry Fuzz }

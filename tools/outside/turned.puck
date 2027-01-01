@@ -35,3 +35,5 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
   }
   return FileSystem.write(to, made.used(), .stored, FileSystem.How(), &why)
 }
+
+program Turned { entry Turned }

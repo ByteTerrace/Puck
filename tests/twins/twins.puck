@@ -1,4 +1,4 @@
-/// Trial of duplicate computations. Link with --root tests/twins/twins.puck and the compiler search folders. Give
+/// Trial of duplicate computations. Link tests/twins/twins.puck with its compiler sources. Give
 /// program names from Systems, or paths after "files". "source" reads just the declarations of a snapshot. Each group
 /// is evidence for review. Only a proof answers for every argument, and only for the lowered values.
 module TwinTrial
@@ -577,3 +577,5 @@ unsafe fn trial(start: ptr) -> u32 {
   }
   return if ranked(&m, &index, first == "sample") then 0 else 1
 }
+
+program TwinTrial { entry TwinTrial }

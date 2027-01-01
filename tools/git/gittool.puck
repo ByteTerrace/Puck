@@ -38,3 +38,5 @@ unsafe fn command(start: ptr) -> u32 {
   Console.write_error("\n")
   return p.end(1)
 }
+
+program GitTool { entry GitTool }

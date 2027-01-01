@@ -646,3 +646,5 @@ positional fn flush(own: &Room, i: u32 in 0..connections_most) {
     if c.sort == .web { c.frame = sat(c.frame - u64(done)) }
   }
 }
+
+program VoiceHost { entry VoiceHost }

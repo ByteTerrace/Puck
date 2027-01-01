@@ -358,3 +358,5 @@ entry(start: ptr) -> u32 {
   say(" do not hold\n")
   return if t.failed == 0 then 0 else 1
 }
+
+program CardTrials { entry CardTrials }

@@ -396,3 +396,5 @@ positional fn try_reports(r: &Run) {
     "",
   )
 }
+
+program LossTrials { entry LossTrials }

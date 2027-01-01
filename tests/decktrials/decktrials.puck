@@ -529,3 +529,5 @@ positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
   }
   return true
 }
+
+program DeckTrials { entry DeckTrials }

@@ -137,6 +137,8 @@ export struct Faulty { path: [u8] is_own: bool = false }
 // The descriptor of the state of the module [name] as a running world has it.
 export struct Before { name: u32 = 0 state: [u8] = [] }
 
+export struct Entry { at: u32 name: [u8] }
+
 export struct Program {
   kept: Arenas.Arena
   room: Supplies.Supply    /// What lasts as long as the program.
@@ -147,6 +149,8 @@ export struct Program {
   world: [u8] = ""
   composition: [u8] = ""
   entry: u32? = none
+  requested: [u8] = ""
+  entries: Lists.List(Entry)
   abi: [u8] = ""
   format: [u8] = ""
   chip: [u8] = ""
@@ -630,7 +634,17 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
   // This stands behind all of it. Each part above says by itself that it was ended. This is for one that some day does
   // not: a function that nobody proved tells nothing, so its module would look right.
   if not Crews.goes_on(crew) { return false }
-  if is_read and p.wrong == 0 { if let entry = p.entry { reached(&p, entry) } }
+  if is_read and p.wrong == 0 {
+    if p.entries.count == 0 {
+      if let entry = p.entry { reached(&p, entry) }
+    } else {
+      for one in p.entries.used() {
+        p.entry = one.at
+        p.composition = one.name
+        reached(&p, one.at)
+      }
+    }
+  }
   settle(&p)
   return is_read
 }
@@ -901,10 +915,15 @@ positional fn select(p: &Program, names: &Names, c: &Composition) {
     }
     p.entry = at
     p.composition = c.name
+    p.room.push(&p.entries, Entry(at = at, name = c.name))
   }
   bindings(&p, &names, &c, true)
   let target = field(&p, &c, "target")
   if target == "" { return }
+  if p.requested != "" and p.requested != target {
+    problem(&p, &c, c.node, "The requested target does not match the program target")
+    return
+  }
   for k in 0..p.compositions.count {
     let other = &p.compositions.used()[k] else { break }
     if other.name != target or other.tree.kind(other.node) != .Target { continue }
@@ -945,7 +964,18 @@ positional fn base_node(p: &Program, start: u32) -> u32? {
   return none
 }
 
-positional fn compose(p: &Program, names: &Names) {
+positional fn compose(p: &Program, names: &Names, tests: bool) {
+  // Programs with no private choices can share one reading of their target. A link still needs a single entry.
+  var together = tests
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    if c.tree.kind(c.node) != .Program { continue }
+    if c.tree.child(c.node, .Binding) != nowhere
+        or c.tree.child(c.node, .Instance) != nowhere
+        or field(&p, &c, "target") != "" {
+      together = false
+    }
+  }
   for k in 0..p.compositions.count {
     let c = &p.compositions.used()[k] else { break }
     let kind = c.tree.kind(c.node)
@@ -958,7 +988,7 @@ positional fn compose(p: &Program, names: &Names) {
         }
       }
     } else if kind == .Program and p.world == "" {
-      if p.entry != none { problem(&p, &c, c.node, "Choose one program") continue }
+      if p.entry != none and not together { problem(&p, &c, c.node, "Choose one program") continue }
       select(&p, &names, &c)
       instances(&p, &names, &c)
     } else if kind == .Node {
@@ -978,13 +1008,34 @@ positional fn compose(p: &Program, names: &Names) {
       let one = &p.compositions.used()[k] else { break }
       if one.tree.kind(one.node) == .Target { sat(targets += 1) }
     }
-    if targets == 1 {
+    if targets == 1 or p.requested != "" {
       for k in 0..p.compositions.count {
         let c = &p.compositions.used()[k] else { break }
         if c.tree.kind(c.node) != .Target { continue }
+        if p.requested != "" {
+          if c.name != p.requested { continue }
+          p.abi = field(&p, &c, "abi")
+          p.format = field(&p, &c, "format")
+          p.chip = field(&p, &c, "chip")
+          p.isa = field(&p, &c, "isa")
+        }
         bindings(&p, &names, &c, true)
         target_values(&p, &names, &c)
       }
+    }
+  }
+  // An anonymous link has a root too. Check its full path to each foreign call and each imported contract.
+  if p.requested != "" and p.entry == none {
+    for k in 0..p.units.count {
+      let unit = p.units.get(k) else { break }
+      if not unit.is_given or unit.file == 0 or unit.is_interface { continue }
+      if tree_of(unit)[0].child(unit.node, .Entry) == nowhere { continue }
+      if p.entry != none {
+        complain(&p, unit.path, "More than one entry. Choose one program")
+        break
+      }
+      p.entry = k
+      p.composition = p.requested
     }
   }
   // A check of a declaration must reject bad choices even when no output has selected it.
@@ -1079,7 +1130,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     elsewhere(&p, &given, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
-  compose(&p, &names)
+  compose(&p, &names, tests)
   for face in p.shown.used() {
     if let at = face.provider { if let row = &p.shown.used()[at] { row.is_bound = true } }
   }
@@ -1670,7 +1721,9 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     }
     id += 1
   }
-  if p.entry != none or p.world != "" { unit.selection = selection_of(&p, k, needs.used()) }
+  if p.entry != none or p.world != "" or p.compositions.count != 0 {
+    unit.selection = selection_of(&p, k, needs.used())
+  }
   unit.has_lines = names.reads_lines and has_arrow(&tree, unit.node, end)
   unit.state = 2
   let sees = seen_by(&p, needs.used())

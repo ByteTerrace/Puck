@@ -177,3 +177,5 @@ entry(start: ptr) -> u32 {
   told("things that did not hold ", tally.wrong)
   return if tally.wrong == 0 and tally.seen > 0 then 0 else 1
 }
+
+program PictureTrials { entry PictureTrials }

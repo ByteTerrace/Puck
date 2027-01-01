@@ -925,3 +925,5 @@ unsafe fn command(start: ptr) -> u32 {
   Console.write(t.said.used())
   return p.end(if t.failed == 0 and not t.room.short then 0 else 1)
 }
+
+program GitTrials { entry GitTrials }

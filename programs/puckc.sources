@@ -1,0 +1,13 @@
+src/std
+@compiler/
+@providers/
+tests/foldertrials
+tests/looktrials
+tests/stagetrials
+tests/texttrials
+tests/waytrials
+src/host/map.puck
+src/host/pkm.puck
+src/host/plan.puck
+src/host/pool.puck
+src/host/team.puck

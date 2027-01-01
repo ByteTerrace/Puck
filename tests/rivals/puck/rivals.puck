@@ -905,3 +905,5 @@ unsafe fn command(start: ptr) -> u32 {
   scratch.close()
   return p.end(0)
 }
+
+program Rivals { entry Rivals }

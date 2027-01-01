@@ -380,3 +380,5 @@ positional fn try_ends(r: &Promises.Run) {
   let is_read = FileSystem.read("/proc/self/status", 1 << 20, &p.room, &r.why) else ""
   Promises.hold(&r, "a file without a size is read to its end", length(is_read) > 100)
 }
+
+program SystemTrials { entry SystemTrials }

@@ -180,3 +180,5 @@ positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32
   Console.write(p.room.joined([head.name, " says\n"]))
   return 0
 }
+
+program PuckcRelease { entry PuckcRelease }

@@ -173,9 +173,13 @@ positional fn built(m: &Shell.Shell, home: [u8], system: Systems.System, lasting
 /// Puts the files of which this compiler is made as a program of [system] behind [to], out of the checkout at [home].
 /// Returns whether they were found, and else says why not.
 export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, to: &Lists.List(Shell.Path)) -> bool {
-  Systems.compiler(&m, home, system, &to)
-  Systems.runtime(&m, home, system, &to)
-  return true
+  let paths = stack(Lists.List(Shell.Path))
+  Systems.compiler(&m, home, system, &paths)
+  Systems.runtime(&m, home, system, &paths)
+  let missing = Checkouts.list(&m, paths.used(), &to) else { return false }
+  if missing == "" { return true }
+  let _ = Checkouts.cannot(&m, "read", missing)
+  return false
 }
 
 /// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.

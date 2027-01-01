@@ -46,3 +46,5 @@ entry(start: ptr) -> u32 {
   ]))
   return if r.bad == 0 then 0 else 1
 }
+
+program PageTrials { entry PageTrials }

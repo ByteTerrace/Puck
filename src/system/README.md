@@ -17,17 +17,17 @@ flushed, who ends with whom. They call the five services below. Nobody else does
 | `Threads` | threads and their waits |
 | `Processes` | other programs, their pipes and their numbers |
 
-Each lies once in [`win`](win/disk.puck), [`linux`](linux/disk.puck), [`web`](web/disk.puck),
-[`uefi`](uefi/disk.puck) and [`memory`](memory/disk.puck). A function there asks the system one thing and gives its answer, with the number of that
-system. [Services](services.puck) has the list of the functions as one constant struct for each service. Each module fills
-it in the line `const holds`, so `check` says on any machine what a system lacks or takes less of. Check the callers with
-each of them as well:
+Each service has an interface, such as [Disk](disk.puck). [Services](services.puck) declares values shared across
+interfaces. Providers declare `implements`, so a missing function or stricter input fails when checking that module.
+The target binds the five names. Compare [Windows](../../targets/Windows.puck) with
+[Memory](../../targets/Memory.puck). A trial can import [MemoryDisk](memory/disk.puck) for controls such as
+`cut_power`. A caller of `Disk` sees only the contract.
 
-    puckc check src/system/*.puck src/system/win
-    puckc check src/system/*.puck src/system/linux
-    puckc check src/system/*.puck src/system/web
-    puckc check src/system/*.puck src/system/uefi src/host/uefi/firmware.puck src/host/uefi/memoryfiles.puck
-    puckc check src/system/*.puck src/system/memory
+    puckc check --program host-windows
+    puckc check --program host-linux
+    puckc check --program host-web
+    puckc check --program system-uefi
+    puckc check --program system-memory
 
 `FileSystem` needs `Disk` and `Startup`, and neither a thread, a console nor a folder to stand in. A machine without a
 system can begin with these two, and answers what it cannot do with a number for `not_supported`. Never take the nearest
