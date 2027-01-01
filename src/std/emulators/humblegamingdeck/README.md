@@ -177,10 +177,12 @@ This run selects MMC6 for `6-MMC6`, alternate MMC3 for `6-MMC3_alt` and `5.MMC3_
 `pal_apu_tests`. A refusal or a missing verdict fails the command, including measurements without a pass threshold.
 
 - `NEStress` scores 48/48 on the CPU and 12/14 on the PPU. `test28` reports bus conflict code 2 before its menu.
-  Both copies of `scanline` show star pixels in the first band. These observations describe this collection and
-  machine configuration. They do not establish which behavior differs from physical hardware.
+  Both copies of `scanline` show star pixels in the first band. All four pass the separate
+  [corrected diagnostics](../../../../tests/decktrials/README.md#corrected-diagnostics) on in-memory copies.
+  The collection totals above use only original images.
 - The [interactive checks](../../../../tests/decktrials/README.md#interactive-programs-and-rendered-results)
-  match on 15 files, including the separate controller page of `NEStress`. Each checks a specific behavior.
+  match on 16 files, including the separate controller page of `NEStress` and the scrolling demo with
+  Famicom startup. Each checks a specific behavior.
 - The separate `boards` and `boards-plain` commands check the startup of 15 cartridges. They cover
   BNROM, Color Dreams, VRC2a, Action 53, MMC5, NROM-368, small AxROM pattern RAM and the damaged NROM header.
   Both commands match all 15 recorded states after 120 frame intervals.

@@ -39,6 +39,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
 | `verdicts <phase> [option] <cartridge>...` | reads a signed report at `$6000` or a known cartridge's own result | blargg and `nestest` |
 | `verdicts <phase> --probe <cartridge>...` | runs the specific checks below for programs that need input or inspection | each named image must have a probe and match |
+| `verdicts <phase> --corrected <cartridge>...` | runs the corrected diagnostics below on private copies | each named image must have a correction and pass |
 | `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
@@ -131,6 +132,31 @@ controller probe is separate from its scored tests.
 | `soundtest/SNDTEST.NES`, `volume_tests/volumes.nes` | Register editing and channel selection in the first, the three DAC baselines and peaks after pressing A in the second |
 | `stress/NEStress.NES` | The I/O page shows A and Right pressed together and released |
 | `tvpassfail/tv.nes` | Start and A cycle through the display tests. The viewer still judges the display |
+
+### Corrected diagnostics
+
+From the collection directory, run each command at phases 0 through 3, then repeat with `verdicts-plain`.
+The first command preserves the failures of the original images. The second runs modified copies in memory
+and labels their results separately. It rejects unknown images. No file is written back. The scroll probe
+uses the original program and selects the equivalent of `--text region=famicom` in the world.
+
+    decktrials verdicts 0 other/test28.nes scanline/scanline.nes scanline-a1/scanline.nes stress/NEStress.NES
+    decktrials verdicts 0 --corrected other/test28.nes scanline/scanline.nes scanline-a1/scanline.nes stress/NEStress.NES
+    decktrials verdicts 0 --probe scrolltest/scroll.nes
+
+- In `test28`, the routine at `$041A` expects bank 0 at `$8000` while only bank 31 at `$C000`
+  supplies the next required `$FF` byte. Mode zero selects adjacent banks. The replacement selects 0/1,
+  writes `$FF` against ROM `$00` to get 30/31, then writes `$00` against ROM `$FF` to get 0/1 again.
+  After this check the probe drives the menu and compares both halves for all 32 inner register writes
+  at each selection. It does not judge the manual reset test.
+- Both copies of `scanline` budget 512 cycles for OAM DMA. The halt and possible alignment consume another
+  one or two cycles. Moving the first loop's two-cycle NOP across the background-disable write gives it six
+  more dots of margin. The re-enable time, subsequent bands and pixel checks stay the same.
+- In `NEStress`, the first sprite overlaps the score at Y = 200. The negative collision test uses blank
+  space at Y = 176 so the later test can move the sprite to Y = 80 and the overflow test can use nine sprites.
+  All three readback loops select each OAM address explicitly, with wrap for the displaced DMA. Only the
+  expected attribute bytes have bits 2 through 4 cleared. The cumulative maxima include all five checks,
+  so the PPU pages must score 11/11, 16/16 and 17/17.
 
 An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
 AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as
