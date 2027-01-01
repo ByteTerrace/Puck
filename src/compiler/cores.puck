@@ -390,6 +390,7 @@ const rows: [Row] = [
   (1, 0x98, 0x99, .masks, reg_in | rm_in | reg_mask | rm_mask | sets, (5, f4, 1, 2), (5, f4, 1, 2)),
   // (M) KSHIFTRQ. KSHIFTRD takes 1 cycle and goes twice as often.
   (3, 0x30, 0x33, .masks, into | reg_mask | rm_mask, (2, f2 | f3, 2), (2, f2 | f3, 2)),
+  (0, 0x31, 0x31, .same, rm_out | sets, (1, alu), (1, alu)),
   (0, 0x33, 0x33, .same, reg_out | sets, (1, alu), (1, alu)),
   (0, 0x50, 0x57, .always, rm_in, (0, 0), (0, 0)),
   (0, 0x58, 0x5F, .always, rm_out, (0, 0), (0, 0)),
@@ -676,7 +677,7 @@ export positional fn whole(i: &Instructions.Step) -> u8? {
 /// What [i] costs on [on], or `none` for one that no row is for. A division takes the most bits that its quotient can
 /// have, and `pdep` those of its mask.
 export positional fn timing(on: &Core, i: &Instructions.Step) -> Timing? {
-  let itself = i.map == 0 and i.opcode == 0x33 and not i.memory and i.reg == i.rm
+  let itself = i.map == 0 and (i.opcode == 0x31 or i.opcode == 0x33) and not i.memory and i.reg == i.rm
   if not itself {
     if let op = whole(&i) {
       let back = i.opcode < 0x40 and i.opcode & 2 != 0
@@ -729,6 +730,24 @@ export positional fn timing(on: &Core, i: &Instructions.Step) -> Timing? {
     return if uses & .divides != .nothing then on.sized(&i, made, if i.wide then 64 else 32) else made
   }
   return none
+}
+
+// The two encodings of xor eax, eax clear the register without waiting for it. Neither a byte write nor xor with
+// memory clears the whole register.
+example {
+  let code: [u8] = [0x31, 0xC0, 0x33, 0xC0, 0x31, 0xC8, 0x33, 0x00, 0x30, 0xC0]
+  let steps = stack([Instructions.Step; 5])
+  Instructions.read_all(code = code, at = 0, end = length(code), to = steps) == length(steps)
+  for core in stack([low, high]) {
+    let on = stack(core)
+    let reads = reg_in | rm_in
+    for k in 0..length(steps) {
+      let price = timing(&on, &steps[k]) else Timing()
+      price.uses & reads == (if k < 2 then nothing else reads)
+      price.uses & sets == sets
+      price.uses & (reg_out | rm_out) == (if k == 1 or k == 3 then reg_out else rm_out)
+    }
+  }
 }
 
 /// The same for a quotient of [count] bits, or for a mask with so many.
