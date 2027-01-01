@@ -17,6 +17,32 @@ const sample_periods: [u16 in 54..=428; 16] = [
   428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54
 ]
 
+const pal_noise_periods: [u16 in 4..=4068; 16] = [
+  4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778
+]
+const pal_sample_periods: [u16 in 50..=428; 16] = [
+  398, 354, 316, 298, 276, 236, 210, 198, 176, 148, 132, 118, 98, 78, 66, 50
+]
+
+// Processor cycles since the delayed reset by $4017. In four steps the flag is set three times,
+// with the last length clock in the middle. In five steps the fourth step is silent.
+struct Sequence {
+  first: u32
+  half: u32
+  third: u32
+  interrupt: u32 in 1..=41565
+  fifth: u32 in 1..=41565
+}
+const ntsc: Sequence = Sequence(first = 7457, half = 14913, third = 22371, interrupt = 29828, fifth = 37281)
+const pal: Sequence = Sequence(first = 8313, half = 16627, third = 24939, interrupt = 33252, fifth = 41565)
+const cycle_most: u32 = pal.fifth + 1
+const quiet_most: u32 = pal.fifth - 1
+
+/// The first cycle that can raise the frame interrupt in four-step mode.
+export positional fn interrupt_at(s: Sound) -> u32 in 1..cycle_most {
+  return if s.is_pal then pal.interrupt else ntsc.interrupt
+}
+
 /// A loudness that stays, or that falls from 15 in steps.
 export struct Envelope {
   register: u8 = 0
@@ -75,7 +101,7 @@ export struct Samples {
   size: u16 in 1..=0xFF1 = 1
   address: u16 = 0xC000
   left: u16 in 0..=0xFF1 = 0     // bytes of the sample that are still to come
-  period: u16 in 54..=428 = 428
+  period: u16 in 50..=428 = 428
   wait: u16 in 0..=427 = 0
   buffer: u8 = 0
   is_full: bool = false
@@ -105,11 +131,12 @@ export struct Sound {
   samples: Samples
   /// Whether this cycle is one in which the units for direct memory access read. They write in the others.
   is_get: bool = true
+  is_pal: bool = false
   is_long: bool = false          // The counter has five steps.
   hides: bool = false            // It keeps its interrupt to itself,
   irq: bool = false              // which stands here,
   clears: bool = false           // and which a read of $4015 is about to clear.
-  cycle: u32 in 0..=37282 = 0    // the cycle of the counter
+  cycle: u32 in 0..=cycle_most = 0    // the cycle of the counter
   resets_in: u32 in 0..=4 = at_start
 }
 
@@ -170,7 +197,11 @@ positional fn target(p: Pulse, is_first: bool) -> i32 {
 positional fn is_muted(p: Pulse, is_first: bool) -> bool { return p.period < 8 or target(p, is_first) > 0x7FF }
 
 positional fn pulse_level(p: Pulse, is_first: bool) -> u8 in 0..16 {
-  if p.length.left == 0 or is_muted(p, is_first) or (duties[p.duty] >> (7 - p.place)) & 1 == 0 { return 0 }
+  return if is_muted(p, is_first) then 0 else gated(p)
+}
+
+positional fn gated(p: Pulse) -> u8 in 0..16 {
+  if p.length.left == 0 or (duties[p.duty] >> (7 - p.place)) & 1 == 0 { return 0 }
   return loudness(p.envelope)
 }
 
@@ -267,7 +298,7 @@ export positional fn go(s: &Sound, cycles: u64) {
       left -= 1
       continue
     }
-    s.cycle = min(s.cycle + many, 37282)
+    s.cycle = min(s.cycle + many, cycle_most)
     go_noise(&s.noise, many)
     go_samples(&s.samples, many)
     move(&s, many)
@@ -275,7 +306,7 @@ export positional fn go(s: &Sound, cycles: u64) {
 }
 
 // Has the two pulses and the triangle go on by so many cycles.
-positional fn move(s: &Sound, many: u32 in 0..=37282) {
+positional fn move(s: &Sound, many: u32 in 0..=cycle_most) {
   // The pulses move in the cycles that follow one for reading.
   let moves = if s.is_get then (many + 1) / 2 else many / 2
   s.is_get = s.is_get != (many & 1 != 0)
@@ -284,10 +315,120 @@ positional fn move(s: &Sound, many: u32 in 0..=37282) {
   go_triangle(&s.triangle, many)
 }
 
+// The MMC5 divider inferred from the die runs from M2, independently of the console's $4017.
+const expansion_period: u32 = 7424
+
+/// The two MMC5 pulses and 8-bit DAC. Hold the power-on DAC at the high end of the observed range.
+export struct Expansion {
+  one: Pulse
+  two: Pulse
+  divider: u32 in 0..expansion_period = 0
+  dac: u8 = 255
+  reads: bool = false
+  enabled_irq: bool = false
+  zero: bool = false
+}
+
+export positional fn pcm_irq(a: Expansion) -> bool { return a.enabled_irq and a.zero }
+
+/// Both a CPU write and a read of program memory can clock the DAC. A zero leaves its voltage alone.
+export positional fn sample_byte(a: &Expansion, value: u8) {
+  a.zero = value == 0
+  if not a.zero { a.dac = value }
+}
+
+export positional fn write_audio(a: &Expansion, address: u16, value: u8) {
+  if address >= 0x5000 and address <= 0x5007 {
+    if address & 3 == 1 { return }
+    let p = if address & 4 == 0 then &a.one else &a.two
+    write_pulse(&p, address & 3, value)
+    return
+  }
+  match address {
+    0x5010 { a.reads = value & 1 != 0 a.enabled_irq = value & 0x80 != 0 }
+    0x5011 { if not a.reads { sample_byte(&a, value) } }
+    0x5015 {
+      switch(&a.one.length, value & 1 != 0)
+      switch(&a.two.length, value & 2 != 0)
+    }
+    else { }
+  }
+}
+
+export positional fn pulse_status(a: Expansion) -> u8 {
+  return (if a.one.length.left != 0 then 1 else 0) | (if a.two.length.left != 0 then 2 else 0)
+}
+
+/// Advance even when the host does not request samples. Programs read the length counters at $5015.
+export positional fn step_audio(a: &Expansion) {
+  if a.divider & 1 == 0 { step_pulse(&a.one) step_pulse(&a.two) }
+  if a.divider == expansion_period - 1 {
+    a.divider = 0
+    clock_envelope(&a.one.envelope)
+    clock_envelope(&a.two.envelope)
+    clock_length(&a.one.length)
+    clock_length(&a.two.length)
+  } else {
+    a.divider += 1
+  }
+  settle(&a.one.length)
+  settle(&a.two.length)
+}
+
+// No sweep mute or low-period cutoff. The two pulses have independent duty, phase and enable bits.
+example {
+  let a = stack(Expansion)
+  a.write_audio(0x5015, 3)
+  a.write_audio(0x5000, 0x1F)
+  a.write_audio(0x5001, 0x81)
+  a.write_audio(0x5002, 0)
+  a.write_audio(0x5003, 0x18)
+  a.write_audio(0x5004, 0xB6)
+  a.write_audio(0x5006, 0xFF)
+  a.write_audio(0x5007, 7)
+  a.step_audio()
+  a.pulse_status() == 3 and gated(a.one) == 15 and gated(a.two) == 6 and a.one.sweep == 0
+  a.step_audio()
+  gated(a.one) == 15
+  a.step_audio()
+  gated(a.one) == 0 and gated(a.two) == 6
+  a.write_audio(0x5015, 1)
+  a.pulse_status() == 1 and gated(a.two) == 0
+  a.write_audio(0x5007, 0)
+  a.step_audio()
+  a.pulse_status() == 1
+}
+
+// One length tick per envelope tick, including while a channel holds its length.
+example {
+  let a = stack(Expansion)
+  a.write_audio(0x5015, 3)
+  a.write_audio(0x5000, 0)
+  a.write_audio(0x5003, 0x18)
+  a.write_audio(0x5004, 0x20)
+  a.write_audio(0x5007, 0x18)
+  for i in 0..7423 { a.step_audio() }
+  a.one.length.left == 2 and a.one.envelope.begins
+  a.step_audio()
+  a.one.length.left == 1 and a.one.envelope.level == 15
+  for i in 0..7424 { a.step_audio() }
+  a.pulse_status() == 2 and a.two.length.left == 2 and a.two.envelope.level == 14
+}
+
+positional fn console_level(s: Sound) -> u32 in 0..=2 * DeckTones.loudest {
+  let l = levels(s = s)
+  return DeckTones.mix(one = l.one, two = l.two, triangle = l.triangle, noise = l.noise, samples = l.samples)
+}
+
+/// The cartridge signals have opposite polarity. Use one combined step per cycle so two changes at the same time cannot
+/// consume two entries in the output buffer.
+export positional fn tell_expansion(s: Sound, a: Expansion, cycle: u64, to: &DeckTones.Tones) {
+  DeckTones.change_expansion(&to, cycle, console_level(s), gated(a.one), gated(a.two), a.dac)
+}
+
 /// Notes in [to] what is heard behind [cycle].
 export positional fn tell(s: Sound, cycle: u64, to: &DeckTones.Tones) {
-  let l = levels(s = s)
-  to.change(cycle, DeckTones.mix(one = l.one, two = l.two, triangle = l.triangle, noise = l.noise, samples = l.samples))
+  to.change(cycle, console_level(s))
 }
 
 const never: u32 = 0xFFFFFFFF
@@ -305,7 +446,7 @@ export positional fn play(s: &Sound, now: u64, cycles: u64, to: &DeckTones.Tones
     let many = u32(min(left, calm_cycles(s)))
     if many == 0 { continue }
     left -= many
-    s.cycle = min(s.cycle + many, 37282)
+    s.cycle = min(s.cycle + many, cycle_most)
     // The first cycle, counted from 1, in which each tone that is heard moves.
     let first: u32 = if s.is_get then 1 else 2
     let l = levels(s = s)
@@ -331,7 +472,7 @@ export positional fn play(s: &Sound, now: u64, cycles: u64, to: &DeckTones.Tones
     var place_two = s.two.place
     var place_three = s.triangle.place
     var hiss = l.noise
-    while true bound 40000 {
+    while true bound quiet_most + 1 {
       let next = min(min(min(one, two), min(three, four)), five)
       if next > many { break }
       if next == one {
@@ -379,7 +520,7 @@ export positional fn play(s: &Sound, now: u64, cycles: u64, to: &DeckTones.Tones
 }
 
 /// How many cycles come in which nothing happens but that tones move on. The counter does something in the next one.
-export positional fn calm_cycles(s: Sound) -> u32 in 0..=37282 {
+export positional fn calm_cycles(s: Sound) -> u32 in 0..=quiet_most {
   if s.resets_in != 0 or s.clears or s.samples.starts_in != 0 or s.samples.stops_in != 0 { return 0 }
   if not is_settled(s.one.length)
       or not is_settled(s.two.length)
@@ -388,13 +529,12 @@ export positional fn calm_cycles(s: Sound) -> u32 in 0..=37282 {
     return 0
   }
   let at = s.cycle
-  let next: u32 = if at < 7457 then 7457
-      else if at < 14913 then 14913
-      else if at < 22371 then 22371
-      else if s.is_long then (if at < 37281 then 37281 else 0)
-      else if at < 29828 then 29828
-      else if at < 29830 then 0
-      else 37283
+  let sequence = if s.is_pal then pal else ntsc
+  let next = if at < sequence.first then sequence.first
+      else if at < sequence.half then sequence.half
+      else if at < sequence.third then sequence.third
+      else if s.is_long then sequence.fifth
+      else sequence.interrupt
   return sat(next - 1 - at)
 }
 
@@ -404,25 +544,25 @@ positional fn is_settled(l: Length) -> bool { return l.holds == l.holds_next and
 // than its period.
 struct Turns { count: u32 wait: u32 }
 
-positional fn turns(wait: u32 in 0..0x1000, period: u32 in 0..0x1000, steps: u32 in 0..=37283) -> Turns {
+positional fn turns(wait: u32 in 0..0x1000, period: u32 in 0..0x1000, steps: u32 in 0..=cycle_most) -> Turns {
   if steps <= wait { return Turns(count = 0, wait = wait - steps) }
   let past = steps - wait - 1
   return Turns(count = 1 + past / (period + 1), wait = period - past % (period + 1))
 }
 
-positional fn go_pulse(p: &Pulse, steps: u32 in 0..=37283) {
+positional fn go_pulse(p: &Pulse, steps: u32 in 0..=cycle_most) {
   let done = turns(p.wait, p.period, steps)
   p.wait = u16(done.wait & 0x7FF)
   p.place = wrap(p.place + done.count) & 7
 }
 
-positional fn go_triangle(t: &Triangle, steps: u32 in 0..=37283) {
+positional fn go_triangle(t: &Triangle, steps: u32 in 0..=cycle_most) {
   let done = turns(t.wait, t.period, steps)
   t.wait = u16(done.wait & 0x7FF)
   if t.length.left != 0 and t.linear != 0 { t.place = wrap(t.place + done.count) & 31 }
 }
 
-positional fn go_noise(n: &Noise, steps: u32 in 0..=37283) {
+positional fn go_noise(n: &Noise, steps: u32 in 0..=cycle_most) {
   let done = turns(n.wait, n.period - 1, steps)
   n.wait = u16(min(done.wait, 4067))
   // Several steps at once, as long as none needs a bit that another one of them made.
@@ -439,7 +579,7 @@ positional fn go_noise(n: &Noise, steps: u32 in 0..=37283) {
   n.bits = u16(bits)
 }
 
-positional fn go_samples(c: &Samples, steps: u32 in 0..=37283) {
+positional fn go_samples(c: &Samples, steps: u32 in 0..=cycle_most) {
   var left = steps
   while left > c.wait bound 1000 {
     left -= c.wait + 1
@@ -470,37 +610,122 @@ positional fn step_counter(s: &Sound) {
       return
     }
   }
-  if s.cycle < 37282 { s.cycle += 1 }
-  if s.is_long {
-    match s.cycle {
-      7457, 22371 { clock_quarter(&s) }
-      14913, 37281 {
-        clock_quarter(&s)
-        clock_half(&s)
-      }
-      37282 { s.cycle = 0 }
-      else { }
-    }
-    return
-  }
-  match s.cycle {
-    7457, 22371 { clock_quarter(&s) }
-    14913 {
+  let sequence = if s.is_pal then pal else ntsc
+  if s.cycle < cycle_most { s.cycle += 1 }
+  let at = s.cycle
+  if at == sequence.first or at == sequence.third {
+    clock_quarter(&s)
+  } else if at == sequence.half {
+    clock_quarter(&s)
+    clock_half(&s)
+  } else if s.is_long {
+    if at == sequence.fifth {
       clock_quarter(&s)
       clock_half(&s)
-    }
-    29828 { s.irq = true }
-    29829 {
-      s.irq = true
-      clock_quarter(&s)
-      clock_half(&s)
-    }
-    29830 {
-      // For two cycles it stands also where it is hidden.
-      s.irq = not s.hides
+    } else if at == sequence.fifth + 1 {
       s.cycle = 0
     }
-    else { }
+  } else if at == sequence.interrupt {
+    s.irq = true
+  } else if at == sequence.interrupt + 1 {
+    s.irq = true
+    clock_quarter(&s)
+    clock_half(&s)
+  } else if at == sequence.interrupt + 2 {
+    // For two cycles it stands also where it is hidden.
+    s.irq = not s.hides
+    s.cycle = 0
+  }
+}
+
+// 04. One parity of a $4017 write delays the sequence by one more processor cycle.
+example {
+  for get in stack([false, true]) {
+    let s = stack(Sound(is_get = get, is_pal = true))
+    s.write(23, 0)
+    s.go(33254)
+    not s.asks()
+    s.step()
+    s.asks() == not get
+    s.step()
+    s.asks()
+  }
+}
+
+// 05. Four steps clock lengths twice, then repeat after 33254 cycles.
+example {
+  let s = stack(Sound(is_pal = true, resets_in = 0))
+  s.one.length.left = 3
+  s.go(16626)
+  s.one.length.left == 3
+  s.step()
+  s.one.length.left == 2
+  s.go(33252 - 16627)
+  s.one.length.left == 2
+  s.step()
+  s.one.length.left == 1
+  s.go(16627)
+  s.one.length.left == 1
+  s.step()
+  s.one.length.left == 0
+}
+
+// 06. Five steps clock immediately after the delayed reset and leave the fourth step silent.
+example {
+  let s = stack(Sound(is_get = false, is_pal = true))
+  s.one.length.left = 4
+  s.write(23, 0x80)
+  s.go(3)
+  s.one.length.left == 3 and s.cycle == 0
+  s.go(16627)
+  s.one.length.left == 2
+  s.go(41564 - 16627)
+  s.one.length.left == 2 and not s.irq
+  s.step()
+  s.one.length.left == 1 and not s.irq
+  s.step()
+  s.cycle == 0 and not s.irq
+  s.go(16627)
+  s.one.length.left == 0
+}
+
+// 07. A status read can clear the flag, but the sequencer asserts it on three consecutive cycles.
+example {
+  let s = stack(Sound(is_pal = true, resets_in = 0))
+  s.go(33251)
+  s.read_status(0) == 0
+  for _ in 0..3 {
+    s.step()
+    s.read_status(0) == 0x40
+  }
+  s.go(2)
+  s.status(0) == 0
+}
+
+// 10. A halt or unhalt written on the length clock takes effect after it.
+example {
+  for held in stack([false, true]) {
+    for early in stack([false, true]) {
+      let s = stack(Sound(is_pal = true, cycle = if early then 16625 else 16626, resets_in = 0))
+      s.one.length = Length(left = 1, holds = held, holds_next = held)
+      s.write(0, if held then 0 else 0x20)
+      if early { s.step() }
+      s.step()
+      (s.one.length.left == 1) == (held != early)
+    }
+  }
+}
+
+// 11. A simultaneous reload loses only when the clock actually decrements the counter.
+example {
+  for at in 16625..=16627u32 {
+    for left in 0..=1u8 {
+      let s = stack(Sound(is_pal = true, cycle = at, resets_in = 0))
+      s.one.length = Length(left = left, is_on = true)
+      s.write(3, 0)
+      s.step()
+      s.one.length.left == (if at == 16626 and left != 0 then 0 else 10)
+    }
   }
 }
 
@@ -588,31 +813,32 @@ export positional fn status(s: Sound, open: u8) -> u8 {
       | (if s.samples.irq then 0x80 else 0)
 }
 
-/// Writes one of the registers from $4000 to $4017, by its number behind $4000. The step of the cycle comes behind it.
-export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
+positional fn write_pulse(p: &Pulse, register: u32 in 0..4, value: u8) {
   match register {
-    0, 4 {
-      let p = if register == 0 then &s.one else &s.two
+    0 {
       p.duty = value >> 6
       p.envelope.register = value
       p.length.holds_next = value & 0x20 != 0
     }
-    1, 5 {
-      let p = if register == 1 then &s.one else &s.two
+    1 {
       p.sweep = value
       p.sweep_loads = true
     }
-    2, 6 {
-      let p = if register == 2 then &s.one else &s.two
-      p.period = (p.period & 0x700) | value
-    }
-    3, 7 {
-      let p = if register == 3 then &s.one else &s.two
+    2 { p.period = (p.period & 0x700) | value }
+    3 {
       p.period = (p.period & 0xFF) | ((u16(value) & 7) << 8)
       p.place = 0
       p.envelope.begins = true
       load(&p.length, value)
     }
+  }
+}
+
+/// Writes one of the registers from $4000 to $4017, by its number behind $4000. The step of the cycle comes behind it.
+export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
+  match register {
+    0, 1, 2, 3 { write_pulse(&s.one, register, value) }
+    4, 5, 6, 7 { write_pulse(&s.two, register & 3, value) }
     8 {
       s.triangle.control = value
       s.triangle.length.holds_next = value & 0x80 != 0
@@ -629,7 +855,7 @@ export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
     }
     14 {
       s.noise.is_short = value & 0x80 != 0
-      s.noise.period = noise_periods[value & 15]
+      s.noise.period = if s.is_pal then pal_noise_periods[value & 15] else noise_periods[value & 15]
     }
     15 {
       s.noise.envelope.begins = true
@@ -637,7 +863,7 @@ export positional fn write(s: &Sound, register: u32 in 0..32, value: u8) {
     }
     16 {
       s.samples.control = value
-      s.samples.period = sample_periods[value & 15]
+      s.samples.period = if s.is_pal then pal_sample_periods[value & 15] else sample_periods[value & 15]
       if value & 0x80 == 0 { s.samples.irq = false }
     }
     17 { s.samples.level = value & 0x7F }

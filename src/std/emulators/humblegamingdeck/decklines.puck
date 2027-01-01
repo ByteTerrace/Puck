@@ -3,6 +3,7 @@
 module DeckLines
 import DeckBoards
 import DeckPictures
+import Views
 
 /// What follows from the objects and the colors and is worth keeping between lines. Whoever changes these says so by
 /// [forget].
@@ -52,7 +53,7 @@ positional fn note_colors(p: DeckPictures.Picture, notes: &Notes) {
   let kept: u8 = if p.mask & 1 != 0 then 0x30 else 0x3F
   let first = p.palette[0] & kept
   notes.ground = first * every
-  notes.emphasis = (u16(p.mask) & 0xE0) << 1
+  notes.emphasis = p.emphasis()
   for set in 0..4 {
     let one = p.palette[4 * set + 1] & kept
     let two = p.palette[4 * set + 2] & kept
@@ -113,22 +114,24 @@ export positional fn go(
   to: &[u16; DeckPictures.pixels],
   from: u64,
   until: u64,
-  phase: u32 in 0..4,
+  phase: u32 in 0..5,
   halts: bool,
 ) -> u64 {
+  let span = p.dot_ticks()
+  let middle = (span + 1) / 2
   var now = from
   while now < until bound 4000000000 {
-    let part = (now + phase) & 3
-    if part < 2 {
+    let part = (now + phase) % span
+    if part < middle {
       // The middle of the dot that is over comes next.
-      wrap(now += 2 - part)
-      if now > until { return until }
+      if until - now < middle - part { return until }
+      now += middle - part
       p.turn(&board, chips, now)
       continue
     }
-    let next = now + 4 - part
-    if next > until { return until }
-    var many = (until - next) / 4 + 1
+    if until - now < span - part { return until }
+    let next = now + (span - part)
+    var many = (until - next) / span + 1
     if not is_calm(p) {
       catch_up(&p, &notes)
       now = next
@@ -151,23 +154,23 @@ export positional fn go(
     if p.dot == DeckPictures.dots - 1 or p.skips {
       if p.mask_waits | p.v_waits == 0 and begins_well(p) {
         if many >= DeckPictures.dots {
-          now = wrap(next + 4 * whole(&p, &notes, &board, chips, &to, next) - 4)
+          now = wrap(next + span * whole(&p, &notes, &board, chips, &to, next) - span)
           continue
         }
-        if halts { return next - 4 + part }
+        if halts { return now }
       }
-    } else if not DeckPictures.is_read_line(p.line) or not is_drawn {
+    } else if not DeckPictures.is_read_line(p) or not is_drawn {
       // The last line can lose its last dot to a drawing that is only about to begin.
-      if many != 0 and (p.mask_waits == 0 or p.line != DeckPictures.ready_line) {
+      if many != 0 and (p.mask_waits == 0 or p.line != p.last_line()) {
         done = rest(&p, &board, chips, &to, next, many)
       }
     } else if p.dot < DeckPictures.wide {
       if notes.lags { done = visible(&p, &notes, &board, chips, &to, next, u32(min(many, 256))) }
     } else {
-      done = hidden(&p, &notes, &board, chips, next, u32(min(many, 82)), until - next >= 12)
+      done = hidden(&p, &notes, &board, chips, next, u32(min(many, 82)), until - next >= 3 * span)
     }
     if done != 0 {
-      now = wrap(next + 4 * u64(done) - 4)
+      now = wrap(next + span * u64(done) - span)
       if p.mask_waits != 0 { p.mask_waits = sat(p.mask_waits - done) }
       if p.v_waits != 0 {
         p.v_waits = sat(p.v_waits - done)
@@ -190,6 +193,20 @@ export positional fn go(
   return now
 }
 
+// PAL blanks the signal after the sprites and background interact. Only touch the part already drawn.
+positional fn blank_edges(line: u32, from: u32 in 0..DeckPictures.wide, shown: &[u16]) {
+  if line == 0 {
+    Views.fill(to = &shown, value = DeckPictures.border)
+    return
+  }
+  let end = min(length(shown), DeckPictures.wide)
+  for i in 0..min(end, 2) {
+    if from + i < 2 { shown[i] = DeckPictures.border }
+    let last = end - 1 - i
+    if from + last >= DeckPictures.wide - 2 { shown[last] = DeckPictures.border }
+  }
+}
+
 // Does up to [many] dots of a line that the chip does not read for, and returns how many.
 positional fn rest(
   p: &DeckPictures.Picture,
@@ -205,13 +222,20 @@ positional fn rest(
     return 0
   }
   let count = u32(min(many, DeckPictures.dots - 1 - dot))
+  if p.refreshing() {
+    let reads = (dot + count) / 2 - dot / 2
+    p.object_at = wrap(p.object_at + reads)
+  }
   p.object_shown = p.object
   if line < DeckPictures.tall and dot < DeckPictures.wide {
     let shown = min(count, DeckPictures.wide - dot)
     let at: u32 = if p.v & 0x3F00 == 0x3F00 then DeckPictures.color_at(p.v) else 0
     let seen = p.palette[at]
-    let color = (if p.mask & 1 != 0 then seen & 0x30 else seen) | ((u16(p.mask) & 0xE0) << 1)
-    for x in dot..dot + shown { to[line * DeckPictures.wide + x] = color }
+    let color = (if p.mask & 1 != 0 then seen & 0x30 else seen) | p.emphasis()
+    let start = line * DeckPictures.wide + dot
+    let row = &to[start..start + shown]
+    Views.fill(to = &row, value = color)
+    if p.is_pal { blank_edges(line, dot, &row) }
     for i in 0..8 {
       let one = &p.sprites[i]
       if not one.waits { continue }
@@ -231,8 +255,8 @@ positional fn rest(
 // Whether the next line is one that [whole] can do.
 positional fn begins_well(p: DeckPictures.Picture) -> bool {
   if not DeckPictures.draws(p) or p.spoils or p.loads { return false }
-  if p.line == DeckPictures.ready_line - 1 { return p.begins_wait == 0 }
-  if p.line >= DeckPictures.tall - 1 and p.line != DeckPictures.ready_line { return false }
+  if p.line == p.last_line() - 1 { return p.begins_wait == 0 }
+  if p.line >= DeckPictures.tall - 1 and p.line != p.last_line() { return false }
   if p.found_at != 0 or p.is_full or p.object_at != 0 { return false }
   if not is_even(p.shift_attribute_low) or not is_even(p.shift_attribute_high) { return false }
   if p.begins_wait == 1 { return true }
@@ -282,12 +306,12 @@ positional fn whole(
   to: &[u16; DeckPictures.pixels],
   now: u64,
 ) -> u64 in 340..=341 {
-  let is_ready = p.line == DeckPictures.ready_line - 1
-  if p.line == DeckPictures.ready_line {
+  let is_ready = p.line == p.last_line() - 1
+  if p.line == p.last_line() {
     p.line = 0
     p.is_odd = not p.is_odd
   } else {
-    p.line = (p.line + 1) % DeckPictures.lines
+    p.line = (p.line + 1) % DeckPictures.pal_lines
   }
   p.skips = false
   let line = p.line
@@ -311,6 +335,7 @@ positional fn whole(
     }
     let shown = &to[line * DeckPictures.wide..line * DeckPictures.wide + DeckPictures.wide]
     widen(row[p.fine..p.fine + 256], &shown, notes.emphasis)
+    if p.is_pal { blank_edges(line, 0, &shown) }
     find(&p, notes, line)
     // The address went over all 32 tiles, which only takes it to the page beside this one, and that it takes over anew.
     DeckPictures.next_row(&p)
@@ -343,7 +368,7 @@ positional fn whole(
   p.object_at = 0
   p.found_at = 0
   p.is_full = false
-  let is_short = is_ready and p.is_odd
+  let is_short = is_ready and not p.is_pal and p.is_odd
   p.dot = DeckPictures.dots - (if is_short then 2 else 1)
   p.skips = is_short
   p.begins_wait = if is_short then 2 else 1
@@ -531,16 +556,16 @@ export positional fn dots_to_flag(
   chips: DeckBoards.Chips,
 ) -> u32 {
   if not is_calm(p) or p.spoils or p.mask_waits | p.v_waits != 0 { return 0 }
-  var first = min(dots_to(p, DeckPictures.blank_line, 1), dots_to(p, DeckPictures.ready_line, 1)) - 1
+  var first = min(dots_to(p, DeckPictures.blank_line, 1), dots_to(p, p.last_line(), 1)) - 1
   if not DeckPictures.draws(p) { return first }
-  let is_rest = p.line >= DeckPictures.tall and p.line < DeckPictures.ready_line
+  let is_rest = p.line >= DeckPictures.tall and p.line < p.last_line()
   if not is_rest and p.dot != DeckPictures.dots - 1 and not p.skips { return 0 }
   note_rows(p, &notes)
   // The next line that is looked at, and which of its dots are not over.
   let line = if p.line < DeckPictures.tall - 1 then p.line + 1 else 0
   if p.mask & 0x18 == 0x18 and not p.hits {
     if p.shows_first or p.finds_first {
-      if is_rest or p.line == DeckPictures.ready_line - 1 { return min(first, dots_to(p, 0, 0) - 1) }
+      if is_rest or p.line == p.last_line() - 1 { return min(first, dots_to(p, 0, 0) - 1) }
       let dot = dot_of_hit(p, board, chips)
       if dot != never { first = min(first, dot + 1) }
     }
@@ -562,11 +587,30 @@ export positional fn dots_to_flag(
   return first
 }
 
-/// How many dots are to come up to that one, at least one. One less where a picture leaves out its last dot.
-export positional fn dots_to(p: DeckPictures.Picture, line: u32 in 0..262, dot: u32 in 0..341) -> u32 in 1..90000 {
+/// How many dots are to come up to that one, at least one. Counts every dot, including the one NTSC may skip.
+export positional fn dots_to(
+  p: DeckPictures.Picture,
+  line: u32 in 0..DeckPictures.pal_lines,
+  dot: u32 in 0..341,
+) -> u32 in 1..=DeckPictures.dots * DeckPictures.pal_lines {
+  let span = (p.last_line() + 1) * DeckPictures.dots
   let goal = line * DeckPictures.dots + dot
   let place = p.line * DeckPictures.dots + p.dot
-  return if goal > place then goal - place else goal + DeckPictures.dots * DeckPictures.lines - place
+  if goal > place { return goal - place }
+  return span - ((place - goal) % span)
+}
+
+example {
+  let p = stack(DeckPictures.Picture(is_pal = true, line = 241, dot = 1))
+  dots_to(p, 311, 1) == 70 * 341
+  dots_to(p, 241, 1) == 106392
+  p.line = 311
+  p.dot = 340
+  dots_to(p, 0, 0) == 1 and dots_to(p, 241, 1) == 241 * 341 + 2
+  p.is_pal = false
+  p.line = 241
+  p.dot = 1
+  dots_to(p, 261, 1) == 20 * 341 and dots_to(p, 241, 1) == 89342
 }
 
 // The dot of the next line in which the flag of the first object is set, or [never].
@@ -651,23 +695,23 @@ positional fn tell(p: DeckPictures.Picture, board: &DeckBoards.Board, now: u64) 
   // one, and so are sprites that follow each other.
   board.see(0, now)
   if tiles != 0 {
-    board.see(tiles, wrap(now + 4 * 4))
-    board.see(0, wrap(now + 4 * 256))
+    board.see(tiles, wrap(now + p.dot_ticks() * 4))
+    board.see(0, wrap(now + p.dot_ticks() * 256))
   }
   if is_tall {
     for slot in 0..8u32 {
       if p.found[4 * slot + 1] & 1 == 0 { continue }
-      board.see(0x1000, wrap(now + 4 * (260 + 8 * slot)))
-      board.see(0, wrap(now + 4 * (264 + 8 * slot)))
+      board.see(0x1000, wrap(now + p.dot_ticks() * (260 + 8 * slot)))
+      board.see(0, wrap(now + p.dot_ticks() * (264 + 8 * slot)))
     }
   } else if sprites != 0 {
-    board.see(sprites, wrap(now + 4 * 260))
-    board.see(0, wrap(now + 4 * 320))
+    board.see(sprites, wrap(now + p.dot_ticks() * 260))
+    board.see(0, wrap(now + p.dot_ticks() * 320))
   }
   if tiles != 0 {
-    board.see(tiles, wrap(now + 4 * 324))
-    board.see(0, wrap(now + 4 * 336))
-    board.see(tiles, wrap(now + 4 * p.dot))
+    board.see(tiles, wrap(now + p.dot_ticks() * 324))
+    board.see(0, wrap(now + p.dot_ticks() * 336))
+    board.see(tiles, wrap(now + p.dot_ticks() * p.dot))
   }
 }
 
@@ -724,7 +768,10 @@ positional fn visible(
   draw_sprites(&p, notes, &row, at, from, max(count, 1))
   let start = line * DeckPictures.wide + from
   let shown = &to[start..start + count] else { return 0 }
-  for i in 0..count { shown[i] = (u16(row[at + i]) & 0x3F) | notes.emphasis }
+  for i in 0..count {
+    shown[i] = (u16(row[at + i]) & 0x3F) | notes.emphasis
+  }
+  if p.is_pal { blank_edges(line, from, &shown) }
   return count
 }
 
@@ -763,8 +810,8 @@ positional fn show_tiles(
   p.loads = true
   if board.watches() {
     // As in [tell], the line does not fall for long enough between two tiles.
-    board.see((u16(p.control) & 0x10) << 8, wrap(now + 12))
-    board.see(0, wrap(now + 32 * count - 4))
+    board.see((u16(p.control) & 0x10) << 8, wrap(now + 3 * p.dot_ticks()))
+    board.see(0, wrap(now + p.dot_ticks() * (8 * count - 1)))
   }
 }
 
@@ -797,7 +844,7 @@ positional fn show_dots(
       row[i] = (p.palette[4 * set + pattern] & kept) | solid
     }
     // The half of the patterns changes here alone, or by a write that this began with.
-    if board.watches() and (dot & 3 == 0 or i == 0) { board.see(p.lines_of(), wrap(now + 4 * i)) }
+    if board.watches() and (dot & 3 == 0 or i == 0) { board.see(p.lines_of(), wrap(now + p.dot_ticks() * i)) }
   }
 }
 
@@ -845,11 +892,11 @@ positional fn hidden(
       p.found_at = (4 * slot + 4) & 31
       p.is_full = slot == 7
       if board.watches() {
-        board.see(0, wrap(now + 4 * (dot - from - 1)))
+        board.see(0, wrap(now + p.dot_ticks() * (dot - from - 1)))
         // The low half of the address is that of the second byte by now, but not the half of the patterns.
         let half = if p.control & 0x20 != 0 then u16(p.sprite_tile & 1) << 12 else (u16(p.control) & 8) << 9
-        board.see(half, wrap(now + 4 * (dot - from - 1) + 12))
-        board.see(0, wrap(now + 4 * (dot - from - 1) + 28))
+        board.see(half, wrap(now + p.dot_ticks() * (dot - from - 1) + 3 * p.dot_ticks()))
+        board.see(0, wrap(now + p.dot_ticks() * (dot - from - 1) + 7 * p.dot_ticks()))
       }
       skip = 7
       continue
@@ -868,10 +915,10 @@ positional fn hidden(
       p.object_shown = p.object
       DeckPictures.next_tile(&p)
       if board.watches() {
-        let begins = now + 4 * (dot - from - 1) else 0
+        let begins = now + p.dot_ticks() * (dot - from - 1) else 0
         board.see(0, begins)
-        board.see((u16(p.control) & 0x10) << 8, wrap(begins + 12))
-        board.see(0, wrap(begins + 28))
+        board.see((u16(p.control) & 0x10) << 8, wrap(begins + 3 * p.dot_ticks()))
+        board.see(0, wrap(begins + 7 * p.dot_ticks()))
       }
       skip = 7
       continue
@@ -885,12 +932,12 @@ positional fn hidden(
       p.v = (p.v & 0x7BE0) | (p.t & 0x041F)
       p.shows_first = p.finds_first
     }
-    if line == DeckPictures.ready_line and dot >= 280 and dot <= 304 { p.v = (p.v & 0x041F) | (p.t & 0x7BE0) }
+    if line == p.last_line() and dot >= 280 and dot <= 304 { p.v = (p.v & 0x041F) | (p.t & 0x7BE0) }
     p.load(min(dot, last_hidden))
     if p.loads { p.load_tile() }
     p.loads = dot & 7 == 0 and dot > 320 and dot < 337
     if board.watches() and (dot & 3 == 0 or dot == from + 1) {
-      board.see(p.lines_of(), wrap(now + 4 * (dot - from - 1)))
+      board.see(p.lines_of(), wrap(now + p.dot_ticks() * (dot - from - 1)))
     }
   }
   return count

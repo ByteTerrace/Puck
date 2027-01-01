@@ -2,19 +2,22 @@
 module DeckMachines
 import DeckBoards
 import DeckCartridges
+import DeckClocks
 import DeckPictures
 import DeckProcessors
 import DeckSounds
 import DeckTones
 import Views
 
-/// Ticks of the clock in a second, times [clock_seconds]. The processor takes twelve for a cycle and the picture unit
-/// four for a dot.
-export const clock: u64 = 236250000
-export const clock_seconds: u64 = 11
-export const cycle_ticks: u64 = 12
 /// The tick of a cycle in which the picture unit takes part of its answer.
 export const open_tick: u64 = 8
+
+export positional fn cycle_length(deck: Machine) -> u64 in DeckClocks.cycle_ticks..=DeckClocks.pal_cycle {
+  return if deck.picture.is_pal then DeckClocks.pal_cycle else DeckClocks.cycle_ticks
+}
+
+/// Sample the register in the middle of the high part of M2.
+export positional fn opens_at(deck: Machine) -> u64 { return if deck.picture.is_pal then 11 else open_tick }
 
 /// The buttons of a pad, as they come out of it.
 export flags Buttons: u8 {
@@ -32,6 +35,8 @@ export enum Use: u8 {
 
 export struct Pad {
   buttons: Buttons
+  /// A seven-pin Vaus in place of the pad. The dial gives the raw serial byte and A is its button.
+  paddle: u8? = none
   shift: u8 = 0
   bit: u8 in 0..2 = 0            // what it gave last
   read_at: u64 = 0               // the cycle of that read, and one more
@@ -41,7 +46,7 @@ export struct Pad {
 export struct Machine {
   /// Ticks since power on.
   now: u64 = 0
-  phase: u32 in 0..4 = 0         // how the dots lie to the cycles
+  phase: u32 in 0..5 = 0         // how the dots lie to the cycles
   processor: DeckProcessors.Processor
   picture: DeckPictures.Picture
   sound: DeckSounds.Sound
@@ -66,10 +71,15 @@ export struct Machine {
   pads: [Pad; 2]
 }
 
-/// How the machine wakes when switched on. The dots of the picture can lie four ways to the processor's cycles.
+/// How the machine wakes when switched on. The dots of the picture can lie four ways on NTSC or five on PAL relative to
+/// the processor's cycles.
 export struct PowerOn {
-  phase: u32 in 0..4 = 0
+  phase: u32 in 0..5 = 0
   fill: u8 = 0                 /// The byte in the processor's work memory, outside the cartridge.
+  pal: bool? = none        /// Select console timing explicitly when a file does not identify the region.
+  mapper4: DeckCartridges.Mapper4? = none   /// Which chip an ambiguous mapper 4 image uses.
+  /// MMC5 SL wiring supplies the fine Y bits from the split counter. Standard CL boards keep the picture unit's bits.
+  split_fine: bool = false
 }
 
 /// Puts the cartridge that [cartridge] describes into [deck] and switches it on.
@@ -80,23 +90,67 @@ export positional fn begin(
   power: PowerOn,
 ) {
   deck = Machine()
-  deck.phase = power.phase
+  deck.picture.is_pal = power.pal else (cartridge.region == .pal)
+  deck.phase = power.phase % deck.picture.dot_ticks()
+  deck.sound.is_pal = deck.picture.is_pal
+  if deck.sound.is_pal { deck.sound.write(16, 0) }
   if power.fill != 0 { Views.fill(to = &deck.ram, value = power.fill) }
   DeckBoards.begin(&deck.board, cartridge)
+  deck.board.is_pal = deck.picture.is_pal
+  if deck.board.kind == .mmc5 { deck.board.five.split_fine = power.split_fine }
   if cartridge.trainer_at != 0 {
     let from = chips.image[cartridge.trainer_at..] else []
     for i in 0..DeckCartridges.trainer_size { chips.memory[0x1000 + i] = from[i] else { break } }
   }
 }
 
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let cartridge = DeckCartridges.Cartridge(region = .pal, programs = 16384, patterns = 8192)
+  deck.begin(cartridge, chips, PowerOn())
+  deck.sound.is_pal and deck.sound.samples.period == 398
+  deck.sound.write(14, 15)
+  deck.sound.write(16, 15)
+  deck.sound.noise.period == 3778 and deck.sound.samples.period == 50
+  deck.reset()
+  deck.sound.is_pal
+  deck.begin(cartridge, chips, PowerOn(pal = false))
+  not deck.sound.is_pal and deck.sound.samples.period == 428
+  deck.sound.write(14, 15)
+  deck.sound.write(16, 15)
+  deck.sound.noise.period == 4068 and deck.sound.samples.period == 54
+}
+
 /// Presses the button for a reset. All memory stays as it is. Call it between two cycles, where [Machine.now] is a
-/// multiple of [cycle_ticks].
+/// multiple of [cycle_length].
 export fn reset(deck: &Machine) {
   deck.processor.reset_line()
   deck.picture.reset()
   deck.sound.reset()
+  if deck.board.kind == .mmc5 {
+    deck.board.five.split_mode = 0
+    deck.board.five.split_scroll = 0
+    deck.board.five.split_y = 0
+    deck.board.five.audio.zero = false
+    deck.board.five.audio.write_audio(0x5010, 0)
+    deck.board.acknowledge(0xFFFA)
+  }
   deck.object_asks = false
   deck.object_is_read = false
+}
+
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  deck.begin(DeckCartridges.Cartridge(board = .mmc5), chips, PowerOn(split_fine = true))
+  deck.write(chips, 0x5200, 0xC1)
+  deck.write(chips, 0x5201, 239)
+  deck.write(chips, 0x5202, 3)
+  deck.board.five.split_mode == 0xC1 and deck.board.five.split_scroll == 239
+  deck.reset()
+  deck.board.five.split_mode == 0 and deck.board.five.split_scroll == 0
+  deck.board.five.split_bank == 3 and deck.board.five.split_fine
 }
 
 /// Says which buttons of the pad [port] are down.
@@ -110,26 +164,41 @@ export positional fn step(
   tones: &DeckTones.Tones,
   ticks: u32,
 ) {
+  let cycle = cycle_length(deck)
+  let dot = deck.picture.dot_ticks()
+  let middle = (dot + 1) / 2
+  let opens = opens_at(deck)
   for _ in 0..ticks {
-    let at = deck.now % cycle_ticks
+    let at = deck.now % cycle
     if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
     // What the board asks for later than here is too late for this cycle.
-    if at == open_tick {
+    if at == opens {
+      if deck.board.kind == .mmc5 {
+        let f = &deck.board.five
+        if f.idle < 3 { f.idle += 1 } else { f.in_frame = false f.repeated = 0 }
+      }
       open(&deck)
       deck.board_asks = deck.board.irq
     }
     wrap(deck.now += 1)
-    let part = (deck.now + deck.phase) & 3
+    let part = (deck.now + deck.phase) % dot
     if part == 0 { deck.picture.step(&deck.board, chips, &to, deck.now) }
-    if part == 2 { deck.picture.turn(&deck.board, chips, deck.now) }
-    if at == cycle_ticks - 1 {
+    if part == middle { deck.picture.turn(&deck.board, chips, deck.now) }
+    if at == cycle - 1 {
       fall(&deck, chips)
       deck.processor.end_cycle(
         irq = (deck.board_asks and deck.board.irq) or deck.sound.asks(),
         nmi = deck.picture.asks(),
       )
       deck.sound.step()
-      if tones.is_on { DeckSounds.tell(deck.sound, sat(deck.now / cycle_ticks - 1), &tones) }
+      if deck.board.kind == .mmc5 {
+        deck.board.five.audio.step_audio()
+        if tones.is_on {
+          DeckSounds.tell_expansion(deck.sound, deck.board.five.audio, sat(deck.now / cycle - 1), &tones)
+        }
+      } else if tones.is_on {
+        DeckSounds.tell(deck.sound, sat(deck.now / cycle - 1), &tones)
+      }
       deck.use = .processor
       deck.address = 0
       deck.value = 0
@@ -138,12 +207,69 @@ export positional fn step(
   }
 }
 
+// In five 2A07 cycles the PPU advances sixteen dots. Every initial alignment reaches the same boundary.
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  for phase in 0..5u32 {
+    deck.begin(DeckCartridges.Cartridge(), chips, PowerOn(phase = phase, pal = true))
+    let start = deck.picture.dot
+    deck.step(chips, &to, &tones, 15)
+    deck.sound.is_get and deck.picture.dot == start + 3
+    deck.step(chips, &to, &tones, 1)
+    not deck.sound.is_get and deck.picture.dot == start + (16 + phase) / 5
+    deck.step(chips, &to, &tones, 64)
+    deck.sound.cycle == 4 and deck.picture.dot == start + 16 and deck.now == 80
+  }
+}
+
+// A held read must not acknowledge vblank or advance the PPU read latch on PAL.
+example {
+  let deck = stack(Machine)
+  deck.picture.is_pal = true
+  deck.picture.is_blank = true
+  deck.address = 0x2002
+  deck.use = .held
+  deck.open()
+  deck.picture.is_blank
+  deck.use = .processor
+  deck.open()
+  not deck.picture.is_blank and deck.picture.blank_read
+}
+
+// A silent host still clocks the cartridge. Enabling output combines the pulses and DAC with the console.
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  deck.board.kind = .mmc5
+  deck.write(chips, 0x5015, 1)
+  deck.write(chips, 0x5000, 0x1F)
+  deck.write(chips, 0x5003, 0x18)
+  deck.step(chips, &to, &tones, 12)
+  deck.peek(chips, 0x5015) == 1 and deck.board.five.audio.one.place == 1 and tones.count == 0
+  tones.is_on = true
+  deck.step(chips, &to, &tones, 12)
+  let on = tones.level
+  deck.step(chips, &to, &tones, 12)
+  tones.level > on
+  let off = tones.level
+  deck.write(chips, 0x5011, 1)
+  deck.step(chips, &to, &tones, 12)
+  tones.level > off and tones.count <= 3
+  let samples = stack([i16; 64])
+  tones.take(deck.now, &samples) and any(for x in samples where x != 0)
+}
+
 /// Finds out who has the bus in the cycle that begins, which is one for reading or for writing.
 export positional fn begin_cycle(deck: &Machine, is_get: bool) {
   if not is_get {
     // The pads see the line that a write to $4016 set only from such a cycle on.
     deck.strobe = deck.strobe_written
-    if deck.strobe { for i in 0..2 { deck.pads[i].shift = u8(deck.pads[i].buttons) } }
+    if deck.strobe { for i in 0..2 { deck.pads[i].shift = deck.pads[i].paddle else u8(deck.pads[i].buttons) } }
   }
   let wanted = deck.processor.access()
   let sample_asks = deck.sound.samples.asks
@@ -182,6 +308,7 @@ export positional fn begin_cycle(deck: &Machine, is_get: bool) {
 
 /// Tells a register of the picture unit that an access to it is under way. Only those see more than the end of one.
 export positional fn open(deck: &Machine) {
+  if deck.picture.is_pal and deck.use == .held { return }
   if deck.address & 0xE000 != 0x2000 { return }
   if deck.writes { deck.picture.open_write(deck.address) } else { deck.picture.open_read(deck.address) }
 }
@@ -218,14 +345,20 @@ export positional fn fall(deck: &Machine, chips: DeckBoards.Chips) {
 }
 
 positional fn read(deck: &Machine, chips: DeckBoards.Chips, address: u16) -> u8 {
+  // On the 2A07 a halted read does not clock the controller or repeat a PPU register access.
+  if deck.picture.is_pal and deck.use == .held { return deck.bus }
   let outer: u8 = if address < 0x2000 then deck.ram[address & 0x7FF]
       else if address < 0x4000 then deck.picture.close_read(address)
       else if address < 0x4020 then deck.bus
       else deck.board.read(chips, address, deck.bus)
+  if deck.board.kind == .mmc5 {
+    deck.board.listen(address, outer)
+    deck.board.acknowledge(address)
+  }
   // The registers inside the chip answer by the low bits of any address, but only while the processor itself, stopped
   // or not, stands at one of theirs.
   let stands_at = deck.processor.access().address
-  if stands_at & 0xFFE0 != 0x4000 {
+  if stands_at & 0xFFE0 != 0x4000 or (deck.picture.is_pal and deck.use != .processor) {
     deck.bus = outer
     return outer
   }
@@ -245,17 +378,72 @@ positional fn read(deck: &Machine, chips: DeckBoards.Chips, address: u16) -> u8 
   return value
 }
 
+// Fetches, unlike peeks, clock the read-mode DAC. The upper program windows are outside its range.
+example {
+  let deck = stack(Machine)
+  let image = stack([u8; 32768])
+  let chips = DeckBoards.Chips(image = image, memory = [])
+  deck.board.begin(DeckCartridges.Cartridge(board = .mmc5, programs = 32768))
+  image[0] = 0x34
+  image[0x3FFF] = 0x56
+  deck.write(chips, 0x5010, 0x81)
+  deck.write(chips, 0x5011, 0x12)
+  deck.peek(chips, 0x8000) == 0x34 and deck.board.five.audio.dac == 255
+  deck.read(chips, 0x8000) == 0x34 and deck.board.five.audio.dac == 0x34
+  deck.read(chips, 0xBFFF) == 0x56 and deck.board.five.audio.dac == 0x56
+  deck.read(chips, 0xC000) == 0 and not deck.board.irq
+  deck.read(chips, 0x8001) == 0 and deck.board.irq and deck.board.five.audio.dac == 0x56
+  deck.peek(chips, 0x5010) == 0x81 and deck.board.irq
+  deck.read(chips, 0x5010) == 0x81 and not deck.board.irq
+  deck.reset()
+  not deck.board.five.audio.reads and deck.board.five.audio.dac == 0x56
+}
+
 // A pad moves on as its read ends. Reads in cycles that follow each other are one for it.
-positional fn pad_bit(deck: &Machine, port: u32 in 0..2) -> u8 in 0..2 {
+positional fn pad_bit(deck: &Machine, port: u32 in 0..2) -> u8 in 0..32 {
   let pad = &deck.pads[port]
-  let cycle = deck.now / cycle_ticks
+  let cycle = deck.now / cycle_length(deck)
   let goes_on = pad.read_at == cycle
   pad.read_at = cycle + 1
+  // The Vaus drives D4 most significant bit first. D3 is the live button even after all eight reads.
+  if let dial = pad.paddle {
+    if not goes_on {
+      if deck.strobe { pad.shift = dial }
+      pad.bit = pad.shift >> 7
+      if not deck.strobe { pad.shift = pad.shift << 1 }
+    }
+    return (pad.bit << 4) | (if pad.buttons & .a != .none then 8 else 0)
+  }
   if goes_on { return pad.bit }
   if deck.strobe { pad.shift = u8(pad.buttons) }
   pad.bit = pad.shift & 1
   if not deck.strobe { pad.shift = (pad.shift >> 1) | 0x80 }
   return pad.bit
+}
+
+example {
+  let deck = stack(Machine)
+  deck.pads[1].paddle = 0xA6
+  deck.press(1, .a)
+  deck.strobe_written = true
+  deck.begin_cycle(false)
+  deck.strobe_written = false
+  deck.begin_cycle(false)
+  deck.pads[1].paddle = 0
+  deck.now = 24
+  deck.pad_bit(1) == 0x18
+  deck.now = 36
+  deck.pad_bit(1) == 0x18
+  deck.press(1, .none)
+  let expected = stack([0u8, 16, 0, 0, 16, 16, 0])
+  for i in 0..length(expected) {
+    deck.now = 36 + (i + 1) * 24
+    deck.pad_bit(1) == expected[i]
+  }
+  deck.press(1, .a)
+  deck.now = 36 + 8 * 24
+  deck.pad_bit(1) == 8
+  deck.pads[0].paddle == none
 }
 
 positional fn write(deck: &Machine, chips: DeckBoards.Chips, address: u16, value: u8) {
@@ -274,7 +462,7 @@ positional fn write(deck: &Machine, chips: DeckBoards.Chips, address: u16, value
   } else if address < 0x4020 {
     deck.sound.write(address & 0x1F, value)
   } else {
-    deck.board.write(chips, address, value, deck.now / cycle_ticks)
+    deck.board.write(chips, address, value, deck.now / cycle_length(deck))
   }
 }
 
