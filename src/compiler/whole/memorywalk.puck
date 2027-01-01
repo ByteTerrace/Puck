@@ -220,6 +220,8 @@ const handed_each: u32 = 1024
 // What a block answers is named as an operand from this number on.
 const answered_at: u32 = 1024
 const most_sites: u32 = 4096
+// From where the blocks are numbered that are named by the slot that shows them.
+const slot_sites: u32 = 1 << 30
 
 struct Walk {
   room: Supplies.Supply
@@ -267,6 +269,9 @@ struct Walk {
   // of what the value shows.
   owner: &[u32]
   last: &[u32]
+  // For each step the first step of the block of a call that it stands in, or 0: what happens in such a block is
+  // told apart from what happens elsewhere, and no more than that.
+  in_block: &[u32]
   // How deep what lay in what lay in something is told apart. Deeper, one version stands for all that lies below.
   deep: u32
   // Where in a source of memory the address of the holder that it gives from lies, or 0 if no program has one.
@@ -557,7 +562,7 @@ positional fn end(w: &Walk, gone: u32) {
 // Notes that something handed in was ended, for what is used behind it.
 positional fn happened(w: &Walk, what: Event) -> u32 {
   var one = what
-  one.at = w.at
+  one.at = w.in_block[w.at] else 0
   var at = w.events.count
   for k in 0..w.events.count {
     if (w.events.get(k) else Event()) == one { at = k }
@@ -2096,6 +2101,45 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     w.put(spot.place, new.used(), spot.step == 1)
     if spot.place >= first_inside { w.room.push(&written, spot.place) }
   }
+  // A block that the called function made and that one slot alone shows is the block of that slot: so a slot that
+  // is filled by many calls shows one block, and the one that it showed before.
+  for q in written.used() {
+    let lone = stack(Lists.List(u32))
+    for f in w.now.facts.used() {
+      let one = w.is(f.version)
+      if f.place != q or one.sort != .block or one.a < w.site(at, 0) or one.a >= w.site(at, most_sites) { continue }
+      if any(for x in w.now.facts.used() where x.version == f.version and x.place != q) { continue }
+      if any(for k in 0..w.contents.count where (w.contents.get(k) else Content(version = 0, slot = 0)).version == f.version) {
+        continue
+      }
+      if not any(for v in lone.used() where v == f.version) { w.room.push(&lone, f.version) }
+    }
+    if lone.count == 0 { continue }
+    let name = sat(slot_sites + (q - first_inside))
+    // What the slot showed of such blocks before is the one before.
+    for k in 0..w.now.facts.count {
+      var f = w.now.facts.get(k) else { break }
+      let one = w.is(f.version)
+      if one.sort != .block or one.a != name or one.previous { continue }
+      f.version = w.version(Version(sort = .block, a = name, opening = one.opening, previous = true))
+      w.know(f.version, kind_of(&t, &w, w.version(one)))
+      let _ = w.now.facts.set(index = k, item = f)
+    }
+    for k in 0..w.now.facts.count {
+      var f = w.now.facts.get(k) else { break }
+      if f.place != q or not any(for v in lone.used() where v == f.version) { continue }
+      let one = w.is(f.version)
+      let named = w.version(Version(sort = .block, a = name, opening = one.opening, previous = one.previous))
+      w.know(named, kind_of(&t, &w, f.version))
+      f.version = named
+      let _ = w.now.facts.set(index = k, item = f)
+    }
+    // What is said twice now is said once.
+    let once = stack(Lists.List(Fact))
+    for f in w.now.facts.used() { if not any(for x in once.used() where x == f) { w.room.push(&once, f) } }
+    w.now.facts.clear()
+    w.room.push_all(&w.now.facts, once.used())
+  }
   // Where it was handed one place by two names, what it says lay at the one can be what it put there by the other.
   if written.count == 0 { return }
   for f in said.facts {
@@ -3029,9 +3073,14 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   w.owner = w.room.zeros(places)
   w.last = w.room.zeros(length(w.body.values))
   let within: &[u32] = w.room.zeros(count)
+  w.in_block = w.room.zeros(count)
   for r in 0..length(w.body.regions) {
     let region = w.body.regions[r] else { break }
-    for k in region.first..region.end { within[k] = u32(r) else { break } }
+    let of_call = w.body.step(region.owner).op == .call
+    for k in region.first..region.end {
+      within[k] = u32(r) else { break }
+      if of_call { w.in_block[k] = region.first else { break } }
+    }
   }
   for i in 0..length(w.body.values) {
     let v = w.body.value(u32(i))
