@@ -1,4 +1,4 @@
 // puckc proofs --passes prints "OpenProof.first NOT PROVED"
 module OpenProof
 
-fn first(row: &[u8; 2]) -> u8 { return wrap(row[0] * 2) }
+fn first(row: u8x4) -> u8x4 { return wrap(row * u8x4(2)) }

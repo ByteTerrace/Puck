@@ -36,7 +36,15 @@ export struct Answer {
 }
 
 struct Frame { body: Pir.Body words: &[Spans.Span] }
+// Each load can see arbitrary bytes. Sharing them between the walks is justified only once the
+// addresses, guards and every preceding store agree. This includes overlapping views.
+struct Touch { path: u32 address_bits: Spans.Span word: Spans.Span op: Pir.Op holds: u32 gap: u8 }
+
 struct Walk {
+  outside: bool
+  behind: bool
+  touches: Lists.List(Touch)
+  seen: u32
   proof: BitProofs.Walk
   valid: u32
   left: u32
@@ -95,7 +103,50 @@ positional fn parameters(w: &Walk, f: &Frame, args: [Spans.Span], path: u32) -> 
   return true
 }
 
-// A pointer names a buffer, never a numeric address. A choice of pointers can therefore go through the same
+// For memory supplied by a caller we compare an ordered sequence of effects. A load can see
+// different bits even at the same address on two visits. That overapproximation can disprove
+// only the match, never the program. Include the size of a claimed readable extent.
+positional fn touch(w: &Walk, s: Pir.Step, path: u32, at: Spans.Span, value: Spans.Span, wide: u32) -> Spans.Span? {
+  let c = &w.proof.c
+  if not w.behind {
+    let word = if s.op == .load then Circuits.inputs(&c, wide) else value
+    c.room.push(&w.touches, Touch(path = path, address_bits = at, word = word, op = s.op, holds = s.holds, gap = s.gap))
+    return word
+  }
+  let prior = w.touches.get(w.seen) else { w.why = "additional memory access" return none }
+  w.seen += 1 else { return none }
+  if prior.op != s.op or prior.word.count != wide or prior.holds != s.holds or prior.gap != s.gap {
+    w.why = "different memory operations"
+    return none
+  }
+  require(&w, prior.path, path)
+  require(&w, path, prior.path)
+  require(&w, path, Circuits.same(&c, prior.address_bits, at))
+  if s.op != .load { require(&w, path, Circuits.same(&c, prior.word, value)) }
+  return prior.word
+}
+
+positional fn moved(c: &Circuits.Circuit, base: Spans.Span, bytes: i64) -> Spans.Span {
+  if bytes == 0 { return base }
+  return Circuits.sum(&c, base, Circuits.number(&c, wrap(u64(bytes)), base.count), no)
+}
+
+positional fn address_of(w: &Walk, s: Pir.Step, x: Spans.Span, y: Spans.Span, path: u32) -> Spans.Span? {
+  let c = &w.proof.c
+  if s.extra.count != 0 or s.shape != 0 { return none }
+  if s.op == .index {
+    if s.number <= 0 { return none }
+    let by = Circuits.wide(&c, y, x.count, false)
+    let offset = if s.number == 1 then by
+        else Circuits.product(&c, by, Circuits.number(&c, u64(s.number), x.count), x.count)
+    return Circuits.sum(&c, x, offset, no)
+  }
+  let at = moved(&c, x, s.number)
+  if s.holds != 0 and touch(&w, s, path, at, y, y.count) == none { return none }
+  return at
+}
+
+// In a walk without external memory a pointer names a buffer, never a numeric address. A choice of pointers can therefore go through the same
 // gates as any other choice. Reads and writes must name an allocated buffer large enough on every live path.
 positional fn buffer(w: &Walk, s: Pir.Step, count: Spans.Span, path: u32) -> Spans.Span? {
   if s.extra.count != 0 or s.number < 0 or s.number > i64(sat(most_bytes - w.bytes)) { return none }
@@ -127,6 +178,9 @@ positional fn access(
 ) -> Spans.Span? {
   if s.extra.count != 0 or s.number < 0 or wide == 0 or wide % 8 != 0 { return none }
   let c = &w.proof.c
+  if w.outside {
+    return touch(&w, s, path, moved(&c, pointer, s.number), value, wide)
+  }
   var result = Circuits.number(&c, 0, wide)
   var fits = no
   for k in 0..w.buffers.count {
@@ -169,6 +223,14 @@ positional fn scalar(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32, t
   let wide = to.width()
   let from = kind(&f, a)
   let by = kind(&f, b)
+  if w.outside and op == .stack { w.why = "mixed stack and caller memory" return none }
+  if w.outside and (op == .offset or op == .index) { return address_of(&w, s, x, y, path) }
+  if w.outside and op == .constant and to == .ptr { return Circuits.number(&c, 0, wide) }
+  if op == .load and to == .bool {
+    let byte = access(&w, path, s, x, Spans.Span(), 8) else { return none }
+    return Circuits.part(byte, 0, 1)
+  }
+  if w.outside and op == .load { return access(&w, path, s, x, Spans.Span(), wide) }
   if op == .stack { return buffer(&w, s, x, path) }
   if op == .select { return Circuits.chosen(&c, Circuits.at(&c, x, 0), y, z) }
   if not to.is_integer() and to != .bool { return none }
@@ -356,6 +418,19 @@ positional fn branch(w: &Walk, side: &Side, f: &Frame, s: Pir.Step, x: Spans.Spa
   return true
 }
 
+positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
+  let v = s.results.at
+  let target = (f.body.values[v] else Pir.Value()).type
+  if s.results.count != 1 or target.lanes != 1 or s.region != 0 { return fail(&w, Steps.word_of(s.op)) }
+  let word = scalar(&w, &f, s, args, path, target.kind) else {
+    if w.why == "" { w.why = Steps.word_of(s.op) }
+    return false
+  }
+  if word.count != target.kind.width() { return fail(&w, "wrong result width") }
+  f.words[v] = word else { return false }
+  return true
+}
+
 positional fn region(
   w: &Walk,
   side: &Side,
@@ -389,20 +464,15 @@ positional fn region(
       if not loop(&w, &side, &f, s, args, path, depth + 1) { return none }
     } else if op == .store {
       let pointer = f.words[(args[1] else nowhere)] else { return none }
-      if not kind(&f, a).is_integer() or access(&w, path, s, pointer, x, x.count) == none {
-        w.why = "stack store"
+      let stored = kind(&f, a)
+      let data = if stored == .bool then Circuits.wide(&w.proof.c, x, 8, false) else x
+      if (not w.outside and not stored.is_integer() and stored != .bool)
+          or access(&w, path, s, pointer, data, data.count) == none {
+        if w.why == "" { w.why = "unsupported store" }
         return none
       }
-    } else {
-      let v = s.results.at
-      let target = (f.body.values[v] else Pir.Value()).type
-      if s.results.count != 1 or target.lanes != 1 or s.region != 0 {
-        w.why = Steps.word_of(op)
-        return none
-      }
-      let word = scalar(&w, &f, s, args, path, target.kind) else { w.why = Steps.word_of(op) return none }
-      if word.count != target.kind.width() { w.why = "wrong result width" return none }
-      f.words[v] = word else { return none }
+    } else if not result_of(&w, &f, s, args, path) {
+      return none
     }
     at = Pir.after(of = &f.body, at = at)
   }
@@ -532,14 +602,20 @@ export positional fn compare(
   p.tells = name != ""
   p.called = name
   if unchanged(&before, &after, a, b) { return settle(&p, &before.code, name, no) }
-  if has_address { return Answer(why = "address result") }
+  w.outside = has_address
   for k in 0..a.params.count {
     let t = (before.code.values.get(u64(a.values.at) + k) else Pir.Value()).type
     let other = (after.code.values.get(u64(b.values.at) + k) else Pir.Value()).type
     if t != other { return Answer(why = "changed parameter type") }
     if t.lanes != 1 { return Answer(why = "vector parameter") }
-    if t.kind == .ptr { return Answer(why = "address parameter") }
-    if not t.kind.is_integer() and t.kind != .bool { return Answer(why = "non-integer parameter") }
+    if t.kind == .ptr {
+      w.outside = true
+      let was = before.code.params.get(u64(a.params.at) + k) else { return refused(&w) }
+      let now = after.code.params.get(u64(b.params.at) + k) else { return refused(&w) }
+      if was != now { return Answer(why = "changed memory contract") }
+    } else if not t.kind.is_integer() and t.kind != .bool {
+      return Answer(why = "non-integer parameter")
+    }
     c.room.push(&p.params, Circuits.inputs(&c, t.kind.width()))
   }
   w.left = most_steps
@@ -553,9 +629,11 @@ export positional fn compare(
     Ways.say(&p.here, &c, .types, w.valid)
   }
   w.valid = yes
+  w.behind = true
   w.buffers.clear()
   w.bytes = 0
   let last = run(&w, &after, symbol, p.params.used(), yes, 0) else { return refused(&w) }
+  if w.seen != w.touches.count { return Answer(why = "fewer memory accesses") }
   if length(first) != length(last) or length(first) != a.gives.count { return refused(&w) }
   for k in 0..length(first) {
     let other = last[k] else { return refused(&w) }
@@ -563,7 +641,9 @@ export positional fn compare(
     require(&w, yes, Circuits.same(&c, first[k], other))
   }
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
-  return settle(&p, &before.code, name, w.valid ^ 1)
+  let answer = settle(&p, &before.code, name, w.valid ^ 1)
+  if answer.differs and w.outside { return Answer(why = "unconfirmed difference with symbolic memory") }
+  return answer
 }
 
 // Changing just the mode breaks a claim on one input, even though every low bit still agrees.

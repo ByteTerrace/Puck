@@ -859,8 +859,12 @@ without its property.
 
 Each comparison has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
 1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
-truth values, direct calls, bounded loops, branches and local buffers with constant byte offsets. An operation
-outside the model, such as reading through a pointer parameter, leaves the function open. Each function gets one verdict. `PROVED` means
+truth values, direct calls, bounded loops, branches and local buffers with constant byte offsets. For references and views the
+walks must touch the same addresses in the same order under the same conditions, store the same bits
+and agree on the claimed readable sizes. Each load gets arbitrary bits shared between the two walks.
+This covers aliases without assuming that references are disjoint. A sequence of such reads may be
+impossible in real memory, so a mismatch there leaves the proof open. Mixing these with local buffers
+also leaves it open. Each function gets one verdict. `PROVED` means
 all inputs agree. `DIFFERS` prints a witness and exits with 1. `NOT PROVED` names the reason, including a
 work limit, and counts toward the totals without failing the command. Compare the named results between
 heads to detect lost proofs. No functions or an incomplete report fails the command. `--out <folder>` writes the question of each proved function
