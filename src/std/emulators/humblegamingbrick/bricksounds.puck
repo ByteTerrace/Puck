@@ -1,0 +1,975 @@
+/// The [sound unit](https://gbdev.io/pandocs/Audio.html): two squares, the first of which can sweep, a wave of 32
+/// levels and noise. One bit of the timer's counter clocks the lengths, the loudness and the sweep, and a clock of its
+/// own, two dots to a tick, moves the four tones.
+///
+/// Much of what a write does hangs on the tick in which it lands, and differs between the chips. [Traits] has what they
+/// differ in. A write comes one of these ticks before a read at the same place of an instruction, and where that counts
+/// the code looks one tick ahead.
+module BrickSounds
+import BrickModels
+
+/// What tells one chip from another here.
+export struct Traits {
+  has_color: bool = false
+  steps_early: bool = false              // up to CGB-C
+  is_late: bool = false                  // CGB-D and CGB-E
+  has_converters: bool = false           // one for each channel
+  holds_shortly: bool = false            // CGB-D
+}
+
+/// How the loudness of a channel moves. Its clock goes up where it has waited long enough, and the next event brings it
+/// down again and moves the loudness.
+export struct Envelope {
+  volume: i32 = 0                        // Only the low four bits are heard.
+  wait: u8 in 0..8 = 0
+  clock: bool = false
+  is_locked: bool = false                // At the end of its way the loudness stays,
+  locks: bool = false                    // which the clock finds out as it goes up.
+}
+
+/// What every channel has.
+export struct Channel {
+  is_on: bool = false
+  level: i32 = 0                         // what it gave last, which it holds without its converter
+  left: u32 in 0..=256 = 0               // how long it still sounds
+  counts: bool = false
+  envelope: Envelope
+}
+
+export struct Square {
+  period: u32 in 0..0x800 = 0            // as the registers have it, or the sweep
+  wait: u32 in 0..0x10000 = parked
+  place: u32 in 0..8 = 0                 // of the eight steps
+  is_quiet: bool = false                 // until its first step
+  delay: u32 in 0..=16 = 0
+  has_moved: bool = false                // since it was begun
+  has_reloaded: bool = false             // in the last tick
+}
+// One that nobody has begun never moves.
+const parked: u32 = 0xFFFF
+
+export struct Sweep {
+  wait: u8 in 0..8 = 0
+  base: u32 in 0..0x800 = 0              // the period that it counts from,
+  change: u32 in 0..0x800 = 0            // and what it adds
+  changed: u32 in 0..0x800 = 0           // the same as of the last sum
+  sums_in: u32 in 0..8 = 0
+  arms_in: u32 in 0..8 = 0
+  sums_at_once: bool = false
+  is_plain: bool = false                 // a sum without a shift
+  holds: u32 in 0..8 = 0                 // for which the base stays as it is
+}
+
+export struct Wave {
+  is_enabled: bool = false
+  period: u32 in 0..0x800 = 0
+  wait: u32 in 0..0x10000 = 0
+  place: u32 in 0..32 = 0
+  byte: u8 = 0
+  shift: u32 in 0..=4 = 4
+  has_read: bool = false                 // in the last tick
+}
+
+/// The noise. A counter goes on, and the bits that are heard move where one bit of it goes up.
+export struct Noise {
+  counter: u32 in 0..0x4000 = 0
+  wait: u32 in 0..64 = 0
+  phase: u32 in 0..0x100 = 0             // ticks since the unit was turned on
+  counts: bool = false
+  counts_on: bool = false                // also where nothing is heard, once it has been begun
+  was_begun_mute: bool = false
+  has_reloaded: bool = false
+  bits: u32 in 0..0x8000 = 0
+  is_short: bool = false
+  is_high: bool = false
+}
+
+/// The whole unit.
+export struct Sound {
+  traits: Traits
+  is_on: bool = false
+  registers: [u8; registers]
+  memory: [u8; 16]                       // the wave
+  channels: [Channel; 4]
+  squares: [Square; 2]
+  sweep: Sweep
+  wave: Wave
+  noise: Noise
+  events: u8 = 0                         // 512 of them in a second
+  was_high: bool = false                 // the bit of the timer's counter
+  skips: u32 in 0..=2 = 0                // how far it is with leaving out the first event
+  envelopes_in: u32 in 0..=envelopes_late = 0
+  is_half: bool = false                  // Two dots are a tick of the tones,
+  half: u32 in 0..2 = 1                  // and two of these one of the sweep.
+}
+
+const registers: u32 = 0x17
+const envelopes_late: u32 = 4
+
+// The registers, from $FF10 on.
+const sweep: u32 = 0x00
+const length_1: u32 = 0x01
+const volume_1: u32 = 0x02
+const period_1: u32 = 0x03
+const start_1: u32 = 0x04
+const length_2: u32 = 0x06
+const volume_2: u32 = 0x07
+const period_2: u32 = 0x08
+const start_2: u32 = 0x09
+const wave_on: u32 = 0x0A
+const length_3: u32 = 0x0B
+const volume_3: u32 = 0x0C
+const period_3: u32 = 0x0D
+const start_3: u32 = 0x0E
+const length_4: u32 = 0x10
+const volume_4: u32 = 0x11
+const noise_kind: u32 = 0x12
+const start_4: u32 = 0x13
+const master_volume: u32 = 0x14
+const master_places: u32 = 0x15
+const master: u32 = 0x16
+const wave_memory: u32 = 0x20
+
+const wave_channel: u32 = 2
+const noise_channel: u32 = 3
+
+// The bits that a register always shows as 1.
+const hidden: [u8; registers] = [
+  0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0xFF, 0xFF, 0x00, 0x00,
+  0xBF, 0x00, 0x00, 0x70
+]
+const lengths: [u32 in 64..=256; 4] = [64, 64, 256, 64]
+// The eight steps of a square, the first one in the highest bit.
+const duties: [u8; 4] = [0x01, 0x81, 0x87, 0x7E]
+const wave_shifts: [u32 in 0..=4; 4] = [4, 0, 1, 2]
+const most: u32 = 0x7FF
+
+const begins: u8 = 0x80                  // in a register that starts a channel
+const limits: u8 = 0x40
+const lowers: u8 = 0x08                  // in the sweep
+const shifts: u8 = 7
+const audible: u8 = 0xF8                 // in a loudness, without which the channel has no converter
+
+positional fn volume_of(channel: u32 in 0..4) -> u32 in 0..registers {
+  return match channel { 0 { volume_1 } 1 { volume_2 } else { volume_4 } }
+}
+
+positional fn reset(s: &Sound) {
+  for i in 0..4 { s.channels[i] = Channel() }
+  for i in 0..2 { s.squares[i] = Square() }
+  s.sweep = Sweep()
+  s.wave = Wave()
+  s.noise = Noise()
+  s.events = 0
+  s.skips = 0
+  s.envelopes_in = 0
+  s.half = 1
+}
+
+/// Sets [s] as it is at power on. With [starts] as false it is as a start-up program leaves it. The [counter] is the
+/// one of the timer.
+export positional fn begin(s: &Sound, model: BrickModels.Model, counter: u16, starts: bool) {
+  s = Sound()
+  s.traits = Traits(
+    has_color = BrickModels.has_color(model),
+    steps_early = BrickModels.steps_sound_early(model),
+    is_late = BrickModels.has_late_sound(model),
+    has_converters = BrickModels.has_own_converters(model),
+    holds_shortly = BrickModels.holds_sweep_shortly(model),
+  )
+  if not starts {
+    s.is_on = true
+    s.registers[length_1] = 0x80
+    s.registers[volume_1] = 0xF3
+    s.registers[period_1] = 0xC1
+    s.registers[start_1] = 0x87
+    s.registers[master_volume] = 0x77
+    s.registers[master_places] = 0xF3
+    s.squares[0].period = 0x7C1
+    if BrickModels.leaves_chime(model) {
+      s.channels[0].is_on = true
+      s.channels[0].left = 64
+      s.channels[0].envelope.wait = 1
+      s.squares[0].place = 2
+      s.squares[0].wait = 1020
+    }
+    s.events = if s.traits.has_color then 2 else 3
+    if BrickModels.writes_wave(model) { for i in 0..8u32 { s.memory[2 * i + 1] = 0xFF } }
+  }
+  s.was_high = is_high(counter, false)
+}
+
+positional fn is_high(counter: u16, is_double: bool) -> bool {
+  return counter & (if is_double then 1 << 13 else 1 << 12) != 0
+}
+
+// ---- What is heard
+
+// Gives the level of a channel. One without its converter holds the last one.
+positional fn give(s: &Sound, channel: u32 in 0..4, level: i32) {
+  if (level == 0 and s.channels[channel].level == 0) or not has_converter(s, channel) { return }
+  s.channels[channel].level = level
+}
+
+positional fn has_converter(s: Sound, channel: u32 in 0..4) -> bool {
+  if not s.traits.has_converters { return true }
+  return if channel == wave_channel then s.wave.is_enabled else s.registers[volume_of(channel)] & audible != 0
+}
+
+positional fn give_square(s: &Sound, channel: u32 in 0..2) {
+  let q = s.squares[channel]
+  if q.is_quiet { return }
+  let duty = duties[s.registers[if channel == 0 then length_1 else length_2] >> 6]
+  give(&s, channel, if (duty >> (7 - q.place)) & 1 != 0 then s.channels[channel].envelope.volume else 0)
+}
+
+positional fn give_wave(s: &Sound) {
+  let half = if s.wave.place & 1 != 0 then s.wave.byte & 15 else s.wave.byte >> 4
+  give(&s, wave_channel, i32(half >> s.wave.shift))
+}
+
+positional fn give_noise(s: &Sound) {
+  if not s.channels[noise_channel].is_on { return }
+  give(&s, noise_channel, if s.noise.is_high then s.channels[noise_channel].envelope.volume else 0)
+}
+
+positional fn silence(s: &Sound, channel: u32 in 0..4) {
+  s.channels[channel].is_on = false
+  give(&s, channel, 0)
+}
+
+/// Returns the level of a channel as it is heard.
+export positional fn level(s: Sound, channel: u32 in 0..4) -> u8 in 0..16 {
+  return if s.channels[channel].is_on then u8(s.channels[channel].level & 15) else 0
+}
+
+/// Returns what goes to the left and to the right ear. Turned off the unit is silent, and turned on it has an even
+/// level below the middle that the loudness moves too.
+export positional fn mix(s: Sound) -> i16x2 {
+  if not s.is_on { return (0, 0) }
+  let places = s.registers[master_places]
+  let volumes = s.registers[master_volume]
+  var left: i32 in 0..=60 = 0
+  var right: i32 in 0..=60 = 0
+  for i in 0..4u32 {
+    let own = level(s, i)
+    if (places >> (4 + i)) & 1 != 0 { left += own }
+    if (places >> i) & 1 != 0 { right += own }
+  }
+  return (side(left, volumes >> 4), side(right, volumes))
+}
+
+positional fn side(sum: i32 in 0..=60, volume: u8) -> i16 {
+  return i16((sum * 512 - 16384) * (1 + i32(volume & 7)) / 8)
+}
+
+// ---- The events
+
+positional fn set_clock(e: &Envelope, rises: bool, goes_up: bool) {
+  if e.clock == rises { return }
+  e.clock = rises
+  if rises {
+    e.locks = (e.volume == 15 and goes_up) or (e.volume == 0 and not goes_up)
+  } else {
+    e.is_locked = e.is_locked or e.locks
+  }
+}
+
+positional fn step_envelope(s: &Sound, channel: u32 in 0..4) {
+  let e = &s.channels[channel].envelope
+  if not e.clock { return }
+  set_clock(&e, false, false)
+  let register = s.registers[volume_of(channel)]
+  if e.is_locked or register & 7 == 0 { return }
+  wrap(e.volume += if register & 8 != 0 then 1 else -1)
+  if not s.channels[channel].is_on { return }
+  if channel == noise_channel { give_noise(&s) } else { give_square(&s, channel & 1) }
+}
+
+positional fn step_envelopes(s: &Sound) {
+  s.envelopes_in = 0
+  if not s.is_on { return }
+  step_envelope(&s, 0)
+  step_envelope(&s, 1)
+  step_envelope(&s, noise_channel)
+}
+
+positional fn count_lengths(s: &Sound) {
+  for i in 0..4u32 {
+    if not s.channels[i].counts or s.channels[i].left == 0 { continue }
+    s.channels[i].left -= 1
+    if s.channels[i].left == 0 { silence(&s, i) }
+  }
+}
+
+// The bit of the counter fell, which it does 512 times a second.
+positional fn pass_event(s: &Sound, is_double: bool) {
+  if not s.is_on { return }
+  // Turned on while the bit is high the unit leaves out the first event, and does not count the second.
+  if s.skips == 2 {
+    s.skips = 1
+    return
+  }
+  if s.skips == 1 { s.skips = 0 } else { wrap(s.events += 1) }
+  if s.events & 7 == 7 {
+    for i in 0..4u32 {
+      let e = &s.channels[i].envelope
+      if i != wave_channel and not e.clock { e.wait = (e.wait + 7) & 7 }
+    }
+  }
+  if is_double and s.traits.is_late { s.envelopes_in = envelopes_late } else { step_envelopes(&s) }
+  if s.events & 1 == 1 { count_lengths(&s) }
+  if s.events & 3 == 3 {
+    s.sweep.wait = (s.sweep.wait + 1) & 7
+    clock_sweep(&s)
+  }
+}
+
+// The bit rose, half way between two events.
+positional fn pass_middle(s: &Sound) {
+  if not s.is_on { return }
+  for i in 0..4u32 {
+    if i == wave_channel or not s.channels[i].is_on or s.channels[i].envelope.wait != 0 { continue }
+    let register = s.registers[volume_of(i)]
+    s.channels[i].envelope.wait = register & 7
+    set_clock(&s.channels[i].envelope, register & 7 != 0, register & 8 != 0)
+  }
+}
+
+/// Goes one tick of the processor on, with the [counter] of the timer as it is then.
+export positional fn step(s: &Sound, counter: u16, is_double: bool, is_stopped: bool) {
+  if is_stopped { return }
+  if s.envelopes_in != 0 {
+    s.envelopes_in -= 1
+    if s.envelopes_in == 0 { step_envelopes(&s) }
+  }
+  let now = is_high(counter, is_double)
+  if now == s.was_high { return }
+  s.was_high = now
+  if now { pass_middle(&s) } else { pass_event(&s, is_double) }
+}
+
+// ---- The tones
+
+/// Goes one dot on. Two of them are a tick of the tones.
+export positional fn step_tones(s: &Sound, is_stopped: bool) {
+  // With colours the clock of the sound goes on while everything else stands still.
+  if is_stopped and not s.traits.has_color { return }
+  s.is_half = not s.is_half
+  if s.is_half { return }
+  s.half = s.half ^ 1
+  s.noise.phase = (s.noise.phase + 1) & 0xFF
+  step_sweep(&s)
+  step_square(&s, 0)
+  step_square(&s, 1)
+  step_wave(&s)
+  step_noise(&s)
+}
+
+positional fn wait_of(q: Square) -> u32 in 1..0x1000 { return 2 * (q.period ^ most) + 1 }
+
+positional fn step_square(s: &Sound, channel: u32 in 0..2) {
+  if not s.channels[channel].is_on { return }
+  let q = &s.squares[channel]
+  q.delay = max(q.delay, 1) - 1
+  if q.wait != 0 {
+    q.wait -= 1
+    q.has_reloaded = false
+    return
+  }
+  q.wait = wait_of(q)
+  q.place = (q.place + 1) & 7
+  q.is_quiet = false
+  q.has_moved = true
+  q.has_reloaded = true
+  give_square(&s, channel)
+}
+
+positional fn step_wave(s: &Sound) {
+  s.wave.has_read = false
+  if not s.channels[wave_channel].is_on { return }
+  if s.wave.wait != 0 {
+    s.wave.wait -= 1
+    return
+  }
+  s.wave.wait = s.wave.period ^ most
+  s.wave.place = (s.wave.place + 1) & 31
+  s.wave.byte = s.memory[s.wave.place >> 1]
+  s.wave.has_read = true
+  give_wave(&s)
+}
+
+positional fn step_noise(s: &Sound) {
+  let n = &s.noise
+  if not n.counts and not n.counts_on { return }
+  n.has_reloaded = false
+  if n.wait > 1 {
+    n.wait -= 1
+    return
+  }
+  let wait = noise_wait(s.registers[noise_kind])
+  if n.wait == 0 {
+    n.wait = wait - 1
+    return
+  }
+  n.wait = wait
+  n.has_reloaded = true
+  if count_noise(&s) and s.channels[noise_channel].is_on { move_noise(&s) }
+}
+
+positional fn noise_wait(kind: u8) -> u32 in 2..=28 {
+  return max(4 * u32(kind & 7), 2)
+}
+
+// Counts once. Returns whether the bit went up that moves the noise.
+positional fn count_noise(s: &Sound) -> bool {
+  let bit = 1u32 << (s.registers[noise_kind] >> 4)
+  let before = s.noise.counter
+  s.noise.counter = (before + 1) & 0x3FFF
+  return s.noise.counter & bit != 0 and before & bit == 0
+}
+
+positional fn move_noise(s: &Sound) {
+  let n = &s.noise
+  let bits: u32 = if n.is_short then 0x4040 else 0x4000
+  let goes_in = (n.bits ^ (n.bits >> 1)) & 1 == 0
+  n.bits = n.bits >> 1
+  n.bits = (if goes_in then n.bits | bits else n.bits & ~bits) & 0x7FFF
+  n.is_high = n.bits & 1 != 0
+  give_noise(&s)
+}
+
+// ---- The sweep
+
+positional fn step_sweep(s: &Sound) {
+  let w = &s.sweep
+  if (w.holds | w.sums_in | w.arms_in) == 0 and not w.sums_at_once { return }
+  var steps: u32 in 0..=1 = if s.half == 0 then 1 else 0
+  if w.arms_in > steps {
+    w.arms_in -= steps
+    steps = 0
+  } else {
+    if w.arms_in != 0 and w.sums_in == 0 and w.sums_at_once { end_sum(&s) }
+    w.sums_at_once = false
+    steps = sat(steps - w.arms_in)
+    w.arms_in = 0
+  }
+  if w.sums_in != 0 and (s.registers[sweep] & shifts != 0 or w.is_plain) {
+    if w.sums_in > steps {
+      w.sums_in -= steps
+    } else {
+      w.sums_in = 0
+      end_sum(&s)
+    }
+  }
+  if w.holds != 0 { w.holds -= 1 }
+}
+
+// The sum is there. One that is too high turns the channel off, a step before the period itself would be.
+positional fn end_sum(s: &Sound) {
+  let w = &s.sweep
+  if w.holds == 0 { w.base = s.squares[0].period }
+  let goes_down = s.registers[sweep] & lowers != 0
+  if goes_down { w.change = w.change ^ most } else if w.base + w.change > most { silence(&s, 0) }
+  w.changed = w.change
+}
+
+// Takes the sum for the period where its time has come, and begins the next one.
+positional fn clock_sweep(s: &Sound) {
+  let register = s.registers[sweep]
+  let w = &s.sweep
+  if register & 0x70 == 0 or w.wait != 7 { return }
+  let shift: u32 = register & shifts
+  if shift != 0 {
+    let more: u32 = if register & lowers != 0 then 1 else 0
+    s.squares[0].period = (w.change + w.base + more) & most
+  }
+  if w.holds == 0 { w.change = s.squares[0].period >> shift }
+  w.sums_in = shift
+  w.arms_in = 2 + s.half
+  w.is_plain = shift == 0
+  w.wait = ((register >> 4) & 7) ^ 7
+  if shift == 0 { w.sums_at_once = true }
+}
+
+positional fn start_sweep(s: &Sound, was_on: bool, is_double: bool) {
+  let register = s.registers[sweep]
+  let w = &s.sweep
+  let shift: u32 = register & shifts
+  w.changed = 0
+  w.base = 0
+  w.sums_at_once = false
+  w.change = 0
+  if shift != 0 {
+    w.sums_in = shift
+    let is_odd = (s.half != 0) != is_double
+    w.arms_in = (if s.traits.steps_early then (if is_odd then 2 else 1) else 2) + (if was_on then 0 else 1)
+    w.is_plain = false
+    w.change = s.squares[0].period >> shift
+  }
+  w.holds = 3 - s.half + (if s.traits.has_color and not s.traits.holds_shortly then 2 else 0)
+  w.wait = ((register >> 4) & 7) ^ 7
+}
+
+positional fn write_sweep(s: &Sound, value: u8, is_double: bool) {
+  let w = &s.sweep
+  if (w.sums_in | w.arms_in) != 0 { disturb_sum(&s, value, is_double) }
+  let more: u32 = if s.registers[sweep] & lowers != 0 or s.traits.steps_early then 1 else 0
+  s.registers[sweep] = value
+  // A sum that was made for a falling period no longer fits once the period is to rise.
+  if value & lowers == 0 and w.base + w.changed + more > most { silence(&s, 0) }
+  clock_sweep(&s)
+}
+
+// What a write to the sweep does to a sum that is under way.
+positional fn disturb_sum(s: &Sound, value: u8, is_double: bool) {
+  let w = &s.sweep
+  let had_shift = s.registers[sweep] & shifts != 0
+  if not s.traits.steps_early {
+    if w.arms_in == 2 {
+      w.sums_in = value & shifts
+      if w.sums_in == 0 { w.arms_in = 0 }
+    }
+    if value & shifts != 0 and not had_shift and s.half == 0 and w.sums_in > 1 { w.sums_in -= 1 }
+    return
+  }
+  if w.arms_in == 1 and s.half == 0 { return }
+  if w.arms_in > 1 {
+    if is_double { w.sums_in = value & shifts }
+    return
+  }
+  if w.sums_in == 0 { return }
+  let steps = if had_shift then is_double and w.sums_in == 1 else (s.half != 0) != is_double
+  if not steps { return }
+  w.sums_in -= 1
+  if w.sums_in <= 1 {
+    w.sums_in = 0
+    end_sum(&s)
+  }
+}
+
+// ---- The registers
+
+/// Returns what the register shows that lies so far behind $FF10. From 0x20 on that is the memory of the wave.
+export positional fn read(s: Sound, register: u32 in 0..0x30) -> u8 {
+  if register >= wave_memory {
+    if not s.channels[wave_channel].is_on { return s.memory[register - wave_memory] }
+    // While the wave is heard everybody finds the byte that it is at, and on the older machines only just as it was read.
+    if (not s.traits.has_color and not s.wave.has_read) or not s.traits.has_converters { return 0xFF }
+    return s.memory[s.wave.place >> 1]
+  }
+  if register == master {
+    var all: u8 = if s.is_on then 0xF0 else 0x70
+    for i in 0..4u32 { if s.channels[i].is_on { all = all | (1u8 << i) } }
+    return all
+  }
+  return if register > master then 0xFF else s.registers[register] | hidden[register]
+}
+
+/// Writes one of them.
+export positional fn write(s: &Sound, register: u32 in 0..0x30, value: u8, counter: u16, is_double: bool) {
+  if register >= wave_memory {
+    write_memory(&s, register - wave_memory, value)
+    return
+  }
+  if register == master {
+    turn(&s, value & 0x80 != 0, counter, is_double)
+    return
+  }
+  if register > master { return }
+  // Turned off, the older machines still take the lengths.
+  let is_length = register == length_1 or register == length_2 or register == length_3 or register == length_4
+  if not s.is_on and (s.traits.has_color or not is_length) { return }
+  match register {
+    sweep { write_sweep(&s, value, is_double) }
+    length_1, length_2 {
+      s.channels[if register == length_1 then 0 else 1].left = 64 - (value & 0x3F)
+      s.registers[register] = if s.is_on then value else value & 0x3F
+    }
+    volume_1, volume_2 { write_volume(&s, if register == volume_1 then 0 else 1, value) }
+    period_1, period_2 {
+      let channel: u32 = if register == period_1 then 0 else 1
+      let q = &s.squares[channel]
+      q.period = (q.period & 0x700) | value
+      if ahead(s, channel).has_reloaded { q.wait = wait_of(q) }
+      s.registers[register] = value
+    }
+    start_1, start_2 { start_square(&s, if register == start_1 then 0 else 1, value, is_double) }
+    wave_on { enable_wave(&s, value) }
+    length_3 {
+      s.channels[wave_channel].left = 256 - u32(value)
+      s.registers[register] = value
+    }
+    volume_3 {
+      s.wave.shift = wave_shifts[(value >> 5) & 3]
+      s.registers[register] = value
+      if s.channels[wave_channel].is_on { give_wave(&s) }
+    }
+    period_3 {
+      s.wave.period = (s.wave.period & 0x700) | value
+      s.registers[register] = value
+    }
+    start_3 { start_wave(&s, value) }
+    length_4 {
+      s.channels[noise_channel].left = 64 - (value & 0x3F)
+      s.registers[register] = value
+    }
+    volume_4 { write_volume(&s, noise_channel, value) }
+    noise_kind { write_noise_kind(&s, value) }
+    start_4 { start_noise(&s, value, is_double) }
+    else { s.registers[register] = value }
+  }
+}
+
+positional fn turn(s: &Sound, is_on: bool, counter: u16, is_double: bool) {
+  let kept = stack([u32 in 0..=256; 4])
+  for i in 0..4 { kept[i] = s.channels[i].left }
+  if is_on and not s.is_on {
+    reset(&s)
+    s.is_on = true
+    if is_high(counter, is_double) {
+      s.events = 1
+      s.skips = 2
+    }
+  } else if s.is_on and not is_on {
+    for i in 0..registers { s.registers[i] = 0 }
+    reset(&s)
+    s.is_on = false
+  }
+  // The older machines keep the lengths as they are turned on.
+  if not s.traits.has_color and is_on { for i in 0..4 { s.channels[i].left = kept[i] } }
+}
+
+// Turning on a length between two of its clocks counts once at the spot.
+positional fn write_limit(s: &Sound, channel: u32 in 0..4, value: u8) {
+  let c = &s.channels[channel]
+  let was_counting = c.counts
+  c.counts = value & limits != 0
+  if (not c.counts and not (s.traits.has_color and s.traits.steps_early))
+      or was_counting
+      or s.events & 1 == 0
+      or c.left == 0 {
+    return
+  }
+  c.left -= 1
+  if c.left != 0 { return }
+  if value & begins != 0 { c.left = lengths[channel] - 1 } else { silence(&s, channel) }
+}
+
+positional fn fill_length(c: &Channel, length: u32 in 64..=256) {
+  if c.left == 0 {
+    c.left = length
+    c.counts = false
+  }
+}
+
+// ---- The loudness
+
+positional fn write_volume(s: &Sound, channel: u32 in 0..4, value: u8) {
+  let register = volume_of(channel)
+  let before = s.registers[register]
+  if value & audible == 0 {
+    if channel == noise_channel and s.channels[channel].is_on and s.registers[noise_kind] & 7 != 0 {
+      if s.noise.wait <= 2 { s.noise.counter = (s.noise.counter + 1) & 0x3FFF }
+      s.noise.counts_on = false
+    }
+    s.registers[register] = value
+    s.channels[channel].is_on = false
+    if channel == noise_channel { s.noise.counts = false }
+    give(&s, channel, 0)
+    return
+  }
+  s.registers[register] = value
+  if not s.channels[channel].is_on { return }
+  let e = &s.channels[channel].envelope
+  if s.traits.steps_early {
+    // These take every write through a moment in which all bits are 1.
+    disturb_volume(&e, before, 0xFF)
+    disturb_volume(&e, 0xFF, value)
+  } else {
+    disturb_volume(&e, before, value)
+  }
+  if channel == noise_channel { give_noise(&s) } else { give_square(&s, channel & 1) }
+}
+
+// A write to the loudness of a channel that is heard does not set it, but moves it in ways that come from how the
+// counter is wired.
+positional fn disturb_volume(e: &Envelope, before: u8, value: u8) {
+  if e.clock { e.wait = value & 7 }
+  let goes_up = value & 8 != 0
+  var steps = value & 7 != 0 and before & 7 == 0 and not e.is_locked
+  if value & 15 == 8 and before & 15 == 8 and not e.is_locked { steps = true }
+  if (value ^ before) & 8 != 0 {
+    if goes_up {
+      e.volume = (if before & 7 == 0 and not e.is_locked then e.volume ^ 15 else wrap(14 - e.volume)) & 15
+      steps = false
+    } else {
+      e.volume = wrap(16 - e.volume) & 15
+    }
+  }
+  if steps {
+    e.volume = wrap(e.volume + (if goes_up then 1 else -1)) & 15
+  } else if value & 7 == 0 and e.clock {
+    set_clock(&e, false, false)
+  }
+}
+
+// ---- The squares
+
+// A square as it is one tick from now, where a write finds it.
+struct Ahead { wait: u32 in 0..0x10000 has_moved: bool has_reloaded: bool }
+positional fn ahead(s: Sound, channel: u32 in 0..2) -> Ahead {
+  let q = s.squares[channel]
+  if not s.channels[channel].is_on {
+    return Ahead(wait = q.wait, has_moved = q.has_moved, has_reloaded = q.has_reloaded)
+  }
+  if q.wait != 0 { return Ahead(wait = q.wait - 1, has_moved = q.has_moved, has_reloaded = false) }
+  return Ahead(wait = wait_of(q), has_moved = true, has_reloaded = true)
+}
+
+positional fn start_square(s: &Sound, channel: u32 in 0..2, value: u8, is_double: bool) {
+  let register = if channel == 0 then start_1 else start_2
+  let was_on = s.channels[channel].is_on
+  let next = ahead(s, channel)
+  let q = &s.squares[channel]
+  // To leave the highest of all periods just before the next step takes one step back.
+  if value & begins == 0
+      and was_on
+      and s.registers[register] & 7 == 7
+      and value & 7 != 7
+      and (s.traits.is_late or next.wait & 1 != 0)
+      and next.has_moved
+      and next.wait >> 1 == q.period ^ most {
+    q.place = (q.place + 7) & 7
+    q.is_quiet = false
+  }
+  let old_period = q.period
+  q.period = (q.period & 0xFF) | (u32(value & 7) << 8)
+  if next.has_reloaded { q.wait = wait_of(q) }
+  if value & begins != 0 { begin_square(&s, channel, value, next, old_period, is_double) }
+  write_limit(&s, channel, value)
+  s.registers[register] = value
+}
+
+positional fn begin_square(s: &Sound, channel: u32 in 0..2, value: u8, next: Ahead, old_period: u32, is_double: bool) {
+  let c = &s.channels[channel]
+  let q = &s.squares[channel]
+  let volume = s.registers[volume_of(channel)]
+  let was_on = c.is_on
+  c.envelope.clock = false
+  c.envelope.is_locked = false
+  q.has_moved = false
+  var is_heard = false
+  if not was_on {
+    // CGB-D and E take a silent channel one step on, unless its counter has come round.
+    if s.traits.is_late and value & 4 == 0 and not is_past(next.wait, q.delay, 0) {
+      q.place = (q.place + 1) & 7
+      is_heard = true
+    }
+    q.delay = if s.traits.steps_early and is_double then 6 + s.half else 6 - s.half
+  } else {
+    var more: u32 in 0..=2 = 0
+    if s.traits.is_late {
+      if not next.has_reloaded and value & 4 == 0 and not is_past(next.wait, q.delay, 1) {
+        q.place = (q.place + 1) & 7
+        q.is_quiet = false
+      } else if q.period == most and old_period != most and q.is_quiet {
+        more = 2
+      }
+    }
+    q.delay = 4 - s.half + more
+  }
+  q.wait = 2 * (q.period ^ most) + q.delay + (if is_double then 1 else 0)
+  c.envelope.volume = i32(volume >> 4)
+  // The loudness counts at once, and the wave itself only from its first step.
+  if was_on { give_square(&s, channel) }
+  c.envelope.wait = volume & 7
+  if volume & audible != 0 and not was_on {
+    c.is_on = true
+    q.is_quiet = not is_heard
+    give(&s, channel, 0)
+  }
+  fill_length(&c, 64)
+  if channel == 0 { start_sweep(&s, was_on, is_double) }
+}
+
+positional fn is_past(wait: u32 in 0..0x10000, delay: u32 in 0..=16, less: i32 in 0..=1) -> bool {
+  return ((i32(wait) - less - i32(delay)) / 2) & 0x400 != 0
+}
+
+// ---- The wave
+
+struct WaveAhead { has_read: bool place: u32 in 0..32 wait: u32 in 0..0x10000 }
+positional fn wave_ahead(s: Sound) -> WaveAhead {
+  let w = s.wave
+  if not s.channels[wave_channel].is_on { return WaveAhead(has_read = false, place = w.place, wait = w.wait) }
+  if w.wait != 0 { return WaveAhead(has_read = false, place = w.place, wait = w.wait - 1) }
+  return WaveAhead(has_read = true, place = (w.place + 1) & 31, wait = w.period ^ most)
+}
+
+positional fn enable_wave(s: &Sound, value: u8) {
+  let next = wave_ahead(s)
+  s.wave.is_enabled = value & 0x80 != 0
+  s.registers[wave_on] = value
+  if s.wave.is_enabled { return }
+  if s.channels[wave_channel].is_on and next.has_read and s.traits.steps_early { s.wave.byte = s.memory[10] }
+  silence(&s, wave_channel)
+}
+
+positional fn start_wave(s: &Sound, value: u8) {
+  let w = &s.wave
+  w.period = (w.period & 0xFF) | (u32(value & 7) << 8)
+  if value & begins != 0 {
+    let next = wave_ahead(s)
+    let c = &s.channels[wave_channel]
+    let meets = c.is_on and next.wait == 0
+    // On the older machines the byte that is just being read runs into the start of the memory.
+    if meets and not s.traits.has_color { spoil_wave(&s, next.place) }
+    w.place = 0
+    if meets { w.byte = s.memory[0] }
+    if w.is_enabled {
+      c.is_on = true
+      give(&s, wave_channel, i32((w.byte >> 4) >> w.shift))
+    }
+    w.wait = (w.period ^ most) + 4
+    fill_length(&c, 256)
+  }
+  write_limit(&s, wave_channel, value)
+  s.registers[start_3] = value
+}
+
+positional fn spoil_wave(s: &Sound, place: u32 in 0..32) {
+  let at = ((place + 1) >> 1) & 15
+  if at < 4 {
+    s.memory[0] = s.memory[at]
+  } else {
+    for i in 0..4 { s.memory[i] = s.memory[(at & 12) + i] }
+  }
+}
+
+positional fn write_memory(s: &Sound, at: u32 in 0..16, value: u8) {
+  if not s.channels[wave_channel].is_on {
+    s.memory[at] = value
+    return
+  }
+  let next = wave_ahead(s)
+  if (not s.traits.has_color and not next.has_read) or not s.traits.has_converters { return }
+  s.memory[next.place >> 1] = value
+}
+
+// ---- The noise
+
+const early_reloads: [u32 in 0..=4; 4] = [2, 1, 4, 3]
+const late_reloads: [u32 in 0..=4; 4] = [2, 1, 0, 3]
+
+positional fn write_noise_kind(s: &Sound, value: u8) {
+  let n = &s.noise
+  // A write that meets the start of a turn moves that turn.
+  if n.has_reloaded {
+    let phase = n.phase & 3
+    let more = if value & 7 == 0 then 0 else if s.traits.steps_early then early_reloads[phase] else late_reloads[phase]
+    n.wait = noise_wait(value) + more
+  }
+  n.is_short = value & 8 != 0
+  s.registers[noise_kind] = value
+}
+
+positional fn start_noise(s: &Sound, value: u8, is_double: bool) {
+  if value & begins != 0 {
+    let c = &s.channels[noise_channel]
+    let volume = s.registers[volume_4]
+    c.envelope.clock = false
+    c.envelope.is_locked = false
+    s.noise.bits = 0
+    place_noise(&s, is_double)
+    c.envelope.volume = i32(volume >> 4)
+    s.noise.is_high = false
+    c.envelope.wait = volume & 7
+    if volume & audible != 0 {
+      c.is_on = true
+      give(&s, noise_channel, 0)
+    }
+    fill_length(&c, 64)
+  }
+  write_limit(&s, noise_channel, value)
+  s.registers[start_4] = value
+}
+
+// The counter of the noise goes on from one start to the next, so how long the first turn takes hangs on the tick, on
+// what was there before and on the chip.
+positional fn place_noise(s: &Sound, is_double: bool) {
+  let n = &s.noise
+  let is_on = s.channels[noise_channel].is_on
+  let was_mute = n.was_begun_mute
+  let went_on = n.counts_on
+  let kind = s.registers[noise_kind]
+  let phase = n.phase & 3
+  var divisor: i32 in 0..=8 = i32(kind & 7)
+  var moves = false
+  n.counts = s.registers[volume_4] & audible != 0
+  n.was_begun_mute = not n.counts
+  n.counts_on = true
+  if divisor > 1 and n.wait == 1 {
+    n.counter = (n.counter + 1) & 0x3FFF
+  } else if n.wait == 2 and phase == 0 and is_on {
+    if divisor == 0 { divisor = 8 } else if divisor == 1 { moves = count_noise(&s) }
+  }
+  var wait: i32 in -64..=128 = if divisor == 0 then 6 else 4 * divisor + 6
+  if phase & 1 != 0 {
+    if divisor == 0 {
+      wait += if not s.traits.steps_early and went_on then -1 else 1
+    } else if phase == 3 {
+      wait += if divisor == 1 and not is_on then 1 else -3
+    } else {
+      wait -= if divisor == 1 and is_on then 5 else 1
+    }
+  } else if divisor != 0 {
+    if phase == 2 { wait -= 2 } else if divisor > 1 or (is_on and kind & 0xF0 == 0) { wait -= 4 }
+  }
+  // Out of silence the counter that went on moves it once more.
+  if phase == 0 {
+    if divisor > 1 {
+      if not n.counts { wait += 4 }
+    } else if went_on and not is_on {
+      if divisor == 1 { wait -= 4 } else if was_mute { wait += 28 }
+    }
+  }
+  if is_double { wait += 1 }
+  n.wait = u32(clamp(wait, 0, 63))
+  n.bits = if divisor == 0 and is_on and phase == 3 then 0x55 else 0
+  if moves { move_noise(&s) }
+}
+
+// Lets so many events go by, each of them as the bit of the counter that the unit looks at goes up and down.
+positional fn run_events(s: &Sound, events: u32 in 0..=64) {
+  for _ in 0..events {
+    step(&s, 1 << 12, false, false)
+    step(&s, 0, false, false)
+  }
+}
+
+// A channel that counts is off after the events that its length leaves, two to one of it, and its loudness falls once
+// every eight events times the number that it has for that.
+example {
+  let s = stack(Sound)
+  let counter: u16 = 0
+  begin(&s, .dmg_c, counter, true)
+  write(&s, master, 0x80, counter, false)
+  read(s, master) == 0xF0                // on, and no channel plays
+  write(&s, length_2, 0x80 | (64 - 3), counter, false)
+  write(&s, volume_2, 0xF1, counter, false)
+  write(&s, start_2, begins | limits | 7, counter, false)
+  read(s, master) == 0xF2
+  run_events(&s, 4)
+  read(s, master) == 0xF2
+  run_events(&s, 2)
+  read(s, master) == 0xF0
+  write(&s, start_2, begins | 7, counter, false)
+  let loud = s.channels[1].envelope.volume
+  run_events(&s, 16)
+  loud == 15 and s.channels[1].envelope.volume == 13 and read(s, master) == 0xF2
+  // Turned off, it forgets all but the wave.
+  write(&s, wave_memory, 0x5A, counter, false)
+  write(&s, master, 0, counter, false)
+  read(s, master) == 0x70 and read(s, volume_2) == 0 and read(s, wave_memory) == 0x5A
+}

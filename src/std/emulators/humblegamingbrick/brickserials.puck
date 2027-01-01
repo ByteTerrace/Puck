@@ -1,0 +1,112 @@
+/// The port for a [cable](https://gbdev.io/pandocs/Serial_Data_Transfer_%28Link_Cable%29.html) to another machine. One
+/// of the two gives the clock, and with each fall of it one bit goes each way.
+///
+/// The clock is a bit of the timer's counter, so a byte waits for the end of the turn that is under way. Without a
+/// cable only ones come in.
+module BrickSerials
+import BrickInterrupts
+
+export struct Port {
+  data: u8 = 0
+  control: u8 in 0..0x84 = 0
+  bits_left: u32 in 0..=8 = 0
+  was_high: bool = false
+  /// How many bytes this machine has begun to send with its own clock, for whoever wants to read along.
+  begun: u32 = 0
+  sent: u8 = 0                   /// and the last of them
+}
+
+/// The machine at the other end, as this one sees it while it goes on alone for an instruction. Whoever has both puts
+/// its port here before, and takes it back after.
+export struct Far {
+  is_there: bool = false
+  is_stopped: bool = false       // everything in it stands still
+  asks: bool = false             // A byte went over, and it wants to know.
+  port: Port
+}
+
+const active: u8 = 0x80
+const fast: u8 = 0x02
+const own_clock: u8 = 0x01
+
+positional fn drives(p: Port) -> bool { return p.control & (active | own_clock) == active | own_clock }
+
+positional fn is_high(p: Port, counter: u16) -> bool {
+  return counter & (if p.control & fast != 0 then 1 << 3 else 1 << 8) != 0
+}
+
+// Has one bit come in, and notes whether the byte is whole.
+positional fn take(p: &Port, bit: bool) -> bool {
+  p.data = (p.data << 1) | (if bit then 1 else 0)
+  if p.bits_left == 0 or p.control & active == 0 { return false }
+  p.bits_left -= 1
+  if p.bits_left != 0 { return false }
+  p.control = p.control & 3
+  return true
+}
+
+// Gives the other machine a bit and its clock, and returns the bit that comes back. One that has a clock of its own
+// going does not listen.
+positional fn exchange(far: &Far, bit: bool) -> bool {
+  if not far.is_there or far.is_stopped { return true }
+  let back = far.port.data & 0x80 != 0
+  if drives(far.port) { return back }
+  if take(&far.port, bit) { far.asks = true }
+  return back
+}
+
+/// Goes one tick of the processor on, with the [counter] of the timer as it is then.
+export positional fn step(p: &Port, counter: u16, far: &Far, interrupts: &BrickInterrupts.Interrupts) {
+  let now = is_high(p, counter)
+  let falls = p.was_high and not now
+  p.was_high = now
+  if not falls or not drives(p) or p.bits_left == 0 { return }
+  let back = exchange(&far, p.data & 0x80 != 0)
+  if take(&p, back) { interrupts.ask(BrickInterrupts.serial) }
+}
+
+/// Returns what $FF01 or, as register 1, $FF02 shows. [has_fast] says whether there is a faster clock to choose.
+export positional fn read(p: Port, register: u32 in 0..2, has_fast: bool) -> u8 {
+  return if register == 0 then p.data else p.control | 0x7C | (if has_fast then 0 else fast)
+}
+
+/// Writes one of them.
+export positional fn write(p: &Port, register: u32 in 0..2, value: u8, has_fast: bool) {
+  if register == 0 {
+    p.data = value
+    return
+  }
+  p.control = (value & (active | own_clock)) | (if has_fast then value & fast else 0)
+  if p.control & active == 0 { return }
+  p.bits_left = 8
+  if drives(p) {
+    wrap(p.begun += 1)
+    p.sent = p.data
+  }
+}
+
+example {
+  let p = stack(Port)
+  let far = stack(Far)
+  let i = stack(BrickInterrupts.Interrupts)
+  far.is_there = true
+  far.port.write(0, 0xA5, true)
+  far.port.write(1, 0x80, true)
+  p.write(0, 0x3C, true)
+  p.write(1, 0x81, true)
+  // The first bit goes as bit 8 falls, and the others each 512 ticks behind it.
+  for counter in 100..512 + 7 * 512u16 { p.step(counter, &far, &i) }
+  i.asked == 0 and not far.asks
+  p.step(8 * 512, &far, &i)
+  p.data == 0xA5 and far.port.data == 0x3C and i.asked == BrickInterrupts.serial and far.asks
+  p.read(1, true) == 0x7D and p.read(1, false) == 0x7F and far.port.read(1, true) == 0x7C
+  p.begun == 1 and p.sent == 0x3C
+  // Nobody at the other end is a line that is always high, and the faster clock is there only for some.
+  far.is_there = false
+  p.write(0, 0, true)
+  p.write(1, 0x83, true)
+  for counter in 0..=8 * 16u16 { p.step(counter, &far, &i) }
+  p.data == 0xFF
+  p.write(1, 0x83, false)
+  p.control == 0x81
+}

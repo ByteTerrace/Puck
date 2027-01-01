@@ -1,0 +1,39 @@
+/// The port for infrared light, which machines with colours have, and a gun that sees whether the place on the screen
+/// that it points at is bright.
+module BrickLights
+import BrickColors
+
+export struct Light {
+  register: u8 = 0
+  far: bool = false              // whether the machine across has its lamp on
+  gun: Gun
+}
+
+/// Where somebody points, or nowhere.
+export struct Gun { aims: bool = false x: u32 in 0..160 = 0 y: u32 in 0..144 = 0 }
+
+/// Whether the port itself has its lamp on.
+export positional fn shines(l: Light) -> bool { return l.register & 1 != 0 }
+
+/// Returns what the register shows while light falls on the eye or does not. Only one that was told to look says so.
+export positional fn read(l: Light, sees: bool) -> u8 {
+  let looks = l.register & 0xC0 == 0xC0
+  return (l.register & 0xC1) | (if looks and sees then 0x3C else 0x3E)
+}
+
+// How bright the eye takes each colour for, of 256 together.
+const red: u32 = 77
+const green: u32 = 150
+const blue: u32 = 29
+/// Whether a point of the screen is bright enough for a gun.
+export positional fn is_bright(point: u16) -> bool {
+  let rgb = BrickColors.rgb_of(point)
+  return ((rgb >> 16) & 0xFF) * red + ((rgb >> 8) & 0xFF) * green + (rgb & 0xFF) * blue >= 128 * (red + green + blue)
+}
+
+example {
+  is_bright(0x7FFF) and is_bright(BrickColors.shade(0)) and not is_bright(0) and not is_bright(0x7C00)
+  read(Light(), true) == 0x3E
+  read(Light(register = 0xC1), true) == 0xFD and read(Light(register = 0xC1), false) == 0xFF
+  read(Light(register = 0x40), true) == 0x7E
+}

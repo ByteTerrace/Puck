@@ -400,8 +400,8 @@ positional fn words_of_checkout(d: &Desk, path: [u8], to: &Lists.List(Shell.Path
   // file wins, so those that only share files with others come last.
   let engine: [Systems.Program] = [
     .node, .host_windows, .host_linux, .host_web, .host_uefi, .launcher, .channel, .system_memory, .system_uefi, .net,
-    .tools, .puckc, .net_page, .trials, .worlds, .worlds_fall, .doom, .humble_gaming_deck, .voice_windows, .voice_linux,
-    .voice_web, .voice_host, .voice_trials
+    .tools, .puckc, .net_page, .trials, .worlds, .worlds_fall, .doom, .humble_gaming_deck, .humble_gaming_brick,
+    .voice_windows, .voice_linux, .voice_web, .voice_host, .voice_trials
   ]
   for which in engine {
     let paths = stack(Lists.List(Shell.Path))

@@ -1,0 +1,126 @@
+/// A program for the processor of the brick while somebody writes it, one instruction behind the other. A jump back
+/// names the place that [here] gave, and one ahead leaves a hole that [land] fills. What lies behind the program, like
+/// a table, has a number until [mark] says where it is.
+module BrickTapes
+
+export const room: u32 = 0x900
+const names: u32 = 16
+const holes: u32 = 64
+
+export struct Tape {
+  bytes: [u8; room]
+  size: u32 in 0..=room = 0
+  base: u16 = 0                          /// the address of the first byte
+  /// Whether something did not fit. Then the program is worth nothing.
+  is_broken: bool = false
+  marks: [u32 in 0..=room?; names]
+  holes: [Hole; holes]
+  hole_count: u32 in 0..=holes = 0
+}
+
+export struct Hole { at: u32 in 0..room = 0 name: u32 in 0..names = 0 }
+
+/// When a jump is one, as the first byte of a short jump.
+export enum When: u8 { always = 0x18 not_zero = 0x20 zero = 0x28 not_carry = 0x30 carry = 0x38 }
+
+/// Writes [bytes].
+export positional fn put(t: &Tape, bytes: [u8]) {
+  for b in bytes {
+    if t.size == room {
+      t.is_broken = true
+      return
+    }
+    t.bytes[t.size] = b
+    t.size += 1
+  }
+}
+
+/// Writes [opcode] and behind it the two bytes of [value].
+export positional fn put_word(t: &Tape, opcode: u8, value: u16) {
+  put(&t, stack([opcode, u8(value & 0xFF), u8(value >> 8)]))
+}
+
+/// Writes `ld a, value` and `ldh (register), a`.
+export positional fn set(t: &Tape, register: u8, value: u8) { put(&t, stack([0x3E, value, 0xE0, register])) }
+
+/// Returns this place for [back].
+export positional fn here(t: Tape) -> u32 in 0..=room { return t.size }
+
+/// Writes a short jump to a place that is already there.
+export positional fn back(t: &Tape, when: When, to: u32 in 0..=room) {
+  put(&t, stack([u8(when), 0]))
+  fill(&t, sat(t.size - 1), to)
+}
+
+/// Writes a short jump to a place that is still to come, and returns the hole in it for [land].
+export positional fn skip(t: &Tape, when: When) -> u32 in 0..=room {
+  put(&t, stack([u8(when), 0]))
+  return sat(t.size - 1)
+}
+
+/// Has the jump with that hole come here.
+export positional fn land(t: &Tape, hole: u32 in 0..=room) { fill(&t, hole, t.size) }
+
+positional fn fill(t: &Tape, hole: u32 in 0..=room, to: u32 in 0..=room) {
+  let far = i32(to) - i32(hole) - 1
+  if far < -128 or far > 127 {
+    t.is_broken = true
+    return
+  }
+  if hole == room { t.is_broken = true } else { t.bytes[hole] = u8(far & 0xFF) }
+}
+
+/// Writes [opcode] and behind it the address of what has the number [name].
+export positional fn put_address(t: &Tape, opcode: u8, name: u32 in 0..names) {
+  let at = t.size + 1
+  put_word(&t, opcode, 0)
+  if at >= room or t.hole_count == holes {
+    t.is_broken = true
+    return
+  }
+  t.holes[t.hole_count] = Hole(at = at, name = name)
+  t.hole_count += 1
+}
+
+/// Says that this is the place with the number [name].
+export positional fn mark(t: &Tape, name: u32 in 0..names) { t.marks[name] = t.size }
+
+/// Fills in the addresses and returns the program, or `none` where something did not fit or was never there.
+export positional fn finish(t: &Tape) -> [u8]? {
+  for i in 0..t.hole_count {
+    let hole = t.holes[i]
+    let at = t.marks[hole.name] else { return none }
+    let address: u16 = wrap(t.base + u16(at))
+    if hole.at + 1 >= room { return none }
+    t.bytes[hole.at] = u8(address & 0xFF)
+    t.bytes[hole.at + 1] = u8(address >> 8)
+  }
+  return if t.is_broken then none else t.bytes[0..t.size]
+}
+
+example {
+  let t = stack(Tape)
+  t.base = 0x200
+  t.set(0x40, 0x91)
+  t.put_address(0x21, 3)                 // ld hl, table
+  let loop = t.here()
+  let skip = t.skip(.zero)
+  t.back(.always, loop)
+  t.land(skip)
+  t.mark(3)
+  t.put([0xC9])
+  let made = t.finish() else { return false }
+  let wanted: [u8] = [0x3E, 0x91, 0xE0, 0x40, 0x21, 0x0B, 0x02, 0x28, 0x02, 0x18, 0xFC, 0xC9]
+  made == wanted
+  // A short jump does not reach farther than 128 bytes.
+  for _ in 0..130 { t.put([0]) }
+  t.back(.always, loop)
+  t.finish() == none
+}
+
+// A name that nobody gave a place is a mistake too.
+example {
+  let t = stack(Tape)
+  t.put_address(0xCD, 0)
+  t.finish() == none
+}

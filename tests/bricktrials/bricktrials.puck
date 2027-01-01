@@ -1,0 +1,307 @@
+/// Runs the machine of `src/std/emulators/humblegamingbrick` against what others have published about the real one. No
+/// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
+module BrickTrials
+import BrickCartridges
+import BrickFirmwares
+import BrickModels
+import Console
+import Environment
+import FileSystem
+import Handoffs
+import Json
+import JsonSupplies
+import Lists
+import Pngs
+import Program
+import Stands
+import StepVectors
+import SystemErrors
+import Texts
+import Verdicts
+
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
+
+unsafe fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
+  let first = words.get(0) else {
+    Console.write_error("bricktrials digests <model> <steps> <firmware, or -> <cartridge>...\n")
+    Console.write_error("bricktrials trace <model> <from> <count> <firmware, or -> <cartridge>\n")
+    Console.write_error("bricktrials handoffs [<cartridge>...]\n")
+    Console.write_error("bricktrials steps <file>...\n")
+    Console.write_error("bricktrials verdicts <folder> <list>\n")
+    Console.write_error("bricktrials firmware <model> <mark> <file>\n")
+    return p.end(2)
+  }
+  var is_right = false
+  let rest = words.used()[1..] else []
+  if first.text == "digests" { is_right = digests(&p, rest) }
+  if first.text == "handoffs" { is_right = handoffs(&p, rest) }
+  if first.text == "steps" { is_right = steps(&p, rest) }
+  if first.text == "verdicts" { is_right = verdicts(&p, rest) }
+  if first.text == "firmware" { is_right = firmware(&p, rest) }
+  if first.text == "trace" { is_right = trace(&p, rest) }
+  return p.end(if is_right then 0 else 1)
+}
+
+positional fn read(p: &Program.Program, file: [u8]) -> [u8]? {
+  let why = stack(SystemErrors.Failure)
+  let text = FileSystem.read(file, 1 << 26, &p.room, &why) else {
+    for part in stack([file, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+    return none
+  }
+  return text
+}
+
+// No program to start with is the word "-".
+positional fn read_firmware(p: &Program.Program, file: [u8]) -> [u8]? {
+  return if file == "-" then "" else read(&p, file)
+}
+
+positional fn hex(value: u64, digits: u32 in 1..=16) {
+  for i in 0..digits {
+    let one = (value >> (4 * (digits - 1 - i))) & 15
+    Console.write(("0123456789ABCDEF")[one..one + 1])
+  }
+}
+
+positional fn model_of(text: [u8]) -> BrickModels.Model? {
+  let n = Texts.parse_u64(text = text) else { return none }
+  return if n < BrickModels.models then BrickModels.Model(u8(n)) else none
+}
+
+const pieces: u32 = 8
+
+// Prints for each cartridge a digest of all that was before every step, in pieces, so that another machine can say the
+// same of itself.
+positional fn digests(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let model = model_of(words[0].text else "") else { return false }
+  let steps = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  let firmware = read_firmware(&p, words[2].text else "") else { return false }
+  let files = words[3..] else []
+  for file in files {
+    let mark = p.arena.mark()
+    let image = read(&p, file.text) else { return false }
+    Console.write(file.text)
+    if stand.begin(image, firmware, model) != none {
+      Console.write(" refused\n")
+      continue
+    }
+    let all = stack([u64; Stands.part_count])
+    for _ in 0..pieces {
+      for _ in 0..min(steps, 1 << 30) { stand.step_told() }
+      stand.told_all(&all)
+      for digest in all {
+        Console.write(" ")
+        hex(digest & 0xFFFFFFFF, 8)
+      }
+    }
+    Console.write("\n")
+    p.arena.reset(mark)
+  }
+  return length(files) != 0
+}
+
+// Prints what is before each of some steps.
+positional fn trace(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let model = model_of(words[0].text else "") else { return false }
+  let from = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let count = Texts.parse_u64(text = words[2].text else "") else { return false }
+  let firmware = read_firmware(&p, words[3].text else "") else { return false }
+  let image = read(&p, words[4].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  if stand.begin(image, firmware, model) != none { return false }
+  for _ in 0..min(from, 1 << 30) { stand.step() }
+  let all = stack([u32; Stands.words])
+  for _ in 0..min(count, 1 << 30) {
+    stand.tell(&all)
+    for word in all {
+      hex(word, 8)
+      Console.write(" ")
+    }
+    Console.write("\n")
+    stand.step()
+  }
+  return true
+}
+
+// Writes the program that a model starts with.
+positional fn firmware(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let model = model_of(words[0].text else "") else { return false }
+  let mark = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let file = words[2].text else { return false }
+  let to = stack([u8; BrickFirmwares.size_most])
+  let chosen: BrickFirmwares.Mark = match mark { 0 { .era } 1 { .house } else { .own } }
+  let made = BrickFirmwares.build(model, chosen, &to) else {
+    Console.write_error("its times cannot be met\n")
+    return false
+  }
+  let why = stack(SystemErrors.Failure)
+  return FileSystem.write(file, made, .visible, FileSystem.How(), &why)
+}
+
+// Tries what a list names, a case on each line: the word for the way in which the cartridge says how it went, the
+// number of the machine, for how many pictures it may run, what has to come out, and the file in [folder], with tabs in
+// between. Prints the verdict in front of each.
+positional fn verdicts(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let folder = words[0].text else { return false }
+  let list = read(&p, words[1].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  let lines = stack(Texts.Cursor(rest = list))
+  let counts = stack([u32; 3])
+  while length(lines.rest) != 0 bound 1000000 {
+    let line = lines.read_line()
+    let mark = p.arena.mark()
+    let kind = first(for k in 0..length(kinds) where kinds[k] == Texts.nth_part(line, '\t', 0)) else { continue }
+    let model = model_of(Texts.nth_part(line, '\t', 1)) else { return false }
+    let pictures = Texts.parse_u64(text = Texts.nth_part(line, '\t', 2)) else { return false }
+    let wanted = Texts.nth_part(line, '\t', 3)
+    let image = read(&p, p.room.joined(stack([folder, "/", Texts.nth_part(line, '\t', 4)]))) else { return false }
+    let one = stack(Verdicts.Case(
+      image = image,
+      model = model,
+      kind = Verdicts.Kind(u8(kind)),
+      pictures = u32(pictures & 0xFFFF),
+      digits = wanted,
+    ))
+    if one.kind == .screen or one.kind == .darker {
+      let file = read(&p, p.room.joined(stack([folder, "/", wanted]))) else { return false }
+      if let shown = Pngs.read(&p.room, file, 1 << 20) { one.shown = shown.pixels }
+    }
+    let verdict = Verdicts.try(&stand, one)
+    wrap(counts[rank(verdict)] += 1)
+    Console.write(match verdict { passed { "passed" } failed { "failed" } nothing { "nothing" } })
+    Console.write("\t")
+    Console.write(line)
+    Console.write("\n")
+    p.arena.reset(mark)
+  }
+  Console.write_number(counts[0])
+  Console.write(" passed, ")
+  Console.write_number(counts[1])
+  Console.write(" failed, and ")
+  Console.write_number(counts[2])
+  Console.write(" said nothing\n")
+  return counts[1] == 0 and counts[2] == 0 and counts[0] != 0
+}
+
+const kinds: [[u8]] = ["text", "signs", "registers", "high", "screen", "darker", "digits", "quiet", "loud"]
+
+// Runs the instructions that files describe.
+positional fn steps(p: &Program.Program, files: [Environment.Argument]) -> bool {
+  let stand = stack(Stands.Stand)
+  let image = stack([u8; StepVectors.image_size])
+  if not StepVectors.begin(&stand, &image) { return false }
+  var right: u64 = 0
+  var tried: u64 = 0
+  var left_out: u64 = 0
+  for file in files {
+    let mark = p.arena.mark()
+    let text = read(&p, file.text) else { return false }
+    let vectors = stack(Lists.List(StepVectors.Vector))
+    let r = stack(Json.Reader(text = text))
+    if not JsonSupplies.read_in(r = &r, to = &vectors, more = &p.room) {
+      Console.write_error(r.message(stack([u8; 300])))
+      return false
+    }
+    var told: u64 = 0
+    for vector in vectors.used() {
+      let wrong = StepVectors.told(&stand, &image, vector) else {
+        wrap(left_out += 1)
+        continue
+      }
+      wrap(tried += 1)
+      if wrong == "" {
+        wrap(right += 1)
+        continue
+      }
+      if told == 0 { for part in stack([vector.name, ": ", wrong, "\n"]) { Console.write(part) } }
+      wrap(told += 1)
+    }
+    p.arena.reset(mark)
+  }
+  Console.write_number(right)
+  Console.write(" of ")
+  Console.write_number(tried)
+  Console.write(" vectors pass, and ")
+  Console.write_number(left_out)
+  Console.write(" do not fit into the memory of the machine\n")
+  return right == tried and right != 0
+}
+
+// What the start-up program of each machine leaves, for cartridges made here and the files given.
+positional fn handoffs(p: &Program.Program, files: [Environment.Argument]) -> bool {
+  let image = stack([u8; Handoffs.image_size])
+  var tried: u32 = 0
+  var wrong: u32 = 0
+  for m in 0..BrickModels.models {
+    let model = BrickModels.Model(u8(m))
+    let own = stack([u8; BrickFirmwares.size_most])
+    let program = BrickFirmwares.build(model, .own, &own) else { return false }
+    for what in Handoffs.descriptions {
+      Handoffs.make(what, BrickCartridges.era_mark, &image)
+      wrap(tried += 1)
+      if not leaves_the_same(model, program, image, what.name) { wrap(wrong += 1) }
+    }
+    for file in files {
+      let mark = p.arena.mark()
+      let bytes = read(&p, file.text) else { return false }
+      wrap(tried += 1)
+      if not leaves_the_same(model, program, bytes, file.text) { wrap(wrong += 1) }
+      p.arena.reset(mark)
+    }
+    // Which marks they take.
+    for made in 0..3u8 {
+      let mark = BrickFirmwares.Mark(made)
+      let to = stack([u8; BrickFirmwares.size_most])
+      let strict = BrickFirmwares.build(model, mark, &to) else { return false }
+      for shown in 0..4u32 {
+        // Behind the two right ones comes one that is no mark, and the first one with a description that is damaged.
+        let picture = stack([u8; BrickCartridges.mark_size])
+        if shown == 1 { picture = BrickCartridges.house_mark } else if shown != 2 { picture = BrickCartridges.era_mark }
+        Handoffs.make(Handoffs.descriptions[0], picture, &image)
+        let stand = stack(Stands.Stand)
+        if stand.begin(image, strict, model) != none { return false }
+        if shown == 3 { image[BrickCartridges.sum_at] = image[BrickCartridges.sum_at] ^ 1 }
+        // A machine under a television looks at nothing.
+        let starts = BrickModels.is_super(model) or (shown != 3 and (mark == .own or shown == made))
+        wrap(tried += 1)
+        if Handoffs.ends(&stand) == starts { continue }
+        wrap(wrong += 1)
+        for part in stack([BrickModels.names[m], ": a wrong mark was taken, or a right one was not\n"]) {
+          Console.write(part)
+        }
+      }
+    }
+  }
+  Console.write_number(tried)
+  Console.write(" starts tried, ")
+  Console.write_number(wrong)
+  Console.write(" of them wrong\n")
+  return wrong == 0 and tried != 0
+}
+
+positional fn leaves_the_same(model: BrickModels.Model, program: [u8], image: [u8], name: [u8]) -> bool {
+  let with = stack(Stands.Stand)
+  let without = stack(Stands.Stand)
+  if with.begin(image, program, model) != none or without.begin(image, "", model) != none { return false }
+  let what = if Handoffs.ends(&with) then Handoffs.compare(&with, &without) else Handoffs.Difference.processor
+  if what == .none { return true }
+  for part in stack([BrickModels.names[rank(model)], ", ", name, ": "]) { Console.write(part) }
+  match what {
+    none { }
+    processor { Console.write("the processor") }
+    timer { Console.write("the timer") }
+    byte(address) { hex(address, 4) }
+    color(index) {
+      Console.write("colour ")
+      hex(index, 2)
+    }
+  }
+  Console.write("\n")
+  return false
+}
