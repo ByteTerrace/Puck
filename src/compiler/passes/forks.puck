@@ -1050,7 +1050,9 @@ positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Typ
 }
 
 // A step between two questions can be read only inside the outer one's side. The fork has settled the questions.
-// Mark the reads of the whole arm, including nested regions and what it hands on instead of its old yield. Walk
+// Mark the reads of the whole arm, including nested regions and what it hands on instead of its old yield. A fork
+// further in reads its number and what its ways give past questions that are not written, and these can be steps of
+// this fork: nothing that is written then says that the number is needed. So that is marked by the fork. Walk
 // backwards for their operands, then write in definition order. Region numbers in the copy are unique and start
 // above zero for arms, so a mark of another arm never counts.
 positional fn shared(f: &Finder, to: &Pourings.Rows, arm: Arm, mine: u32, steps: [u32]) -> bool {
@@ -1061,8 +1063,16 @@ positional fn shared(f: &Finder, to: &Pourings.Rows, arm: Arm, mine: u32, steps:
   if arm.region != 0 {
     let part = f.b.regions[arm.region] else { return false }
     let body = f.b.steps[part.first..part.end] else { return false }
-    for one in body {
-      for v in Pir.reads(of = &f.b, step = one) { needed[v] = mine else { return false } }
+    for k in 0..length(body) {
+      for v in Pir.reads(of = &f.b, step = body[k]) { needed[v] = mine else { return false } }
+      let nth = f.fork_of[u64(part.first) + k] else 0
+      if nth == 0 { continue }
+      let inner = f.forks.get(nth - 1) else { return false }
+      needed[inner.index] = mine else { return false }
+      for way in 0..inner.arms.count {
+        let own = f.arms.get(i64(inner.arms.at) + way) else { return false }
+        for v in (own.gives.view(f.outs.used()) else []) { needed[v] = mine else { return false } }
+      }
     }
   }
   var k = length(steps)
