@@ -8,6 +8,7 @@ import HtmlTexts
 import Logs
 import Panel
 import Parts
+import Paths
 import SiteLooks
 import SiteNames
 import SiteProblems
@@ -41,11 +42,11 @@ export enum Class: u8 {
   desk = 14
   written = 15
   written_off = 16
-  written_wide = 17
+  panes = 17
   strip = 18
   files = 19
-  tab = 20
-  tab_wrong = 21
+  source = 20
+  source_wrong = 21
   editor = 22
   played = 23
   played_off = 24
@@ -93,7 +94,7 @@ export enum Class: u8 {
   key = 66
   link = 67
   stage = 68
-  stage_off = 69
+  build = 69
   start = 70
   notice_off = 71
   problem_row = 72
@@ -105,6 +106,21 @@ export enum Class: u8 {
   list = 78
   pane = 79
   start_at = 80
+  browser = 81
+  browser_off = 82
+  hidden = 83
+  search = 84
+  filter = 85
+  folder = 86
+  current = 87
+  toggle = 88
+  scope = 89
+  restart = 90
+  step = 91
+  data = 92
+  fullscreen = 93
+  add = 94
+  dividers = 95
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -112,9 +128,28 @@ const wide: Styles.Length = .rem(56)
 const small: Styles.Length = .rem(0.8125)
 const strip_high: Styles.Length = .rem(2.5)
 
+const tool: Styles.Style = Styles.Style(
+  is_rigid = true,
+  width = .rem(2.5),
+  height = .rem(2.5),
+  color = .quiet,
+  round = SiteLooks.round,
+  hover = Styles.Look(color = .text, background = .raised),
+  chosen = Styles.Look(color = .accent, background = .soft),
+  wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
+)
+
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .column, height = .window(100), size = .rem(0.875)),
-  bar = SiteLooks.bar,
+  bar = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.375),
+    is_rigid = true,
+    least_height = SiteLooks.bar_high,
+    padding = Styles.sides(.rem(0.375), .rem(0.5)),
+    wide = Styles.Change(from = wide, gap = .rem(0.75), padding = Styles.sides(.rem(0.5), .rem(1))),
+  ),
   mark = SiteLooks.mark,
   brand = Styles.Style(
     flow = .gone,
@@ -136,10 +171,8 @@ export const styles: [Styles.Style; Class] = [
     face = .code,
     blanks = .whole,
     background = .raised,
-    border = SiteLooks.edge,
-    border_width = 1,
     round = SiteLooks.round,
-    hover = Styles.Look(border = .accent),
+    hover = Styles.Look(background = .soft),
     motion = .quick,
   ),
   kept = Styles.Style(
@@ -151,9 +184,9 @@ export const styles: [Styles.Style; Class] = [
   ),
   account = Styles.Style(
     is_rigid = true,
-    width = .rem(5),
+    width = .rem(5.5),
     height = SiteLooks.control,
-    wide = Styles.Change(from = wide, width = .rem(9)),
+    wide = Styles.Change(from = wide, width = .rem(8)),
   ),
   first = SiteLooks.first,
   second = SiteLooks.second,
@@ -163,7 +196,8 @@ export const styles: [Styles.Style; Class] = [
     flow = .row,
     gap = .rem(0.25),
     is_rigid = true,
-    padding = Styles.sides(.px(0), .rem(0.75)),
+    padding = Styles.sides(.px(0), .rem(0.25)),
+    size = small,
     wide = Styles.Change(from = wide, flow = .gone),
   ),
   switch = Styles.Style(
@@ -173,9 +207,9 @@ export const styles: [Styles.Style; Class] = [
     lean = .center,
     color = .quiet,
     round = SiteLooks.round,
-    chosen = Styles.Look(color = .text, underlined = true),
+    chosen = Styles.Look(color = .accent, background = .soft),
   ),
-  // The ground shows between the two columns as a line.
+  // The ground shows between columns as a line.
   desk = Styles.Style(
     flow = .column,
     gap = .px(1),
@@ -184,9 +218,10 @@ export const styles: [Styles.Style; Class] = [
     background = .line,
     wide = Styles.Change(from = wide, flow = .row),
   ),
-  written = area(11),
-  written_off = hidden_area(11),
-  written_wide = area(27),
+  written = area(12),
+  written_off = hidden_area(12),
+  panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
+  dividers = Styles.Style(),
   strip = Styles.Style(
     flow = .row,
     align = .center,
@@ -194,52 +229,86 @@ export const styles: [Styles.Style; Class] = [
     is_rigid = true,
     least_height = strip_high,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    size = small,
+  ),
+  browser = browser_style(.column),
+  browser_off = browser_style(.gone),
+  hidden = Styles.Style(flow = .gone),
+  search = Styles.Style(flow = .row, is_rigid = true, padding = Styles.sides(.rem(0.25), .rem(0.625))),
+  filter = Styles.Style(
+    width = .percent(100),
+    height = .rem(2.5),
+    padding = Styles.sides(.px(0), .rem(0.625)),
+    size = small,
+    background = .surface,
+    border = .line,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = SiteLooks.edge),
+    wide = Styles.Change(from = wide, height = .rem(2)),
+  ),
+  folder = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.625), .rem(0.5)),
+    overflow = .cut,
+    size = small,
+    weight = .semibold,
+    blanks = .whole,
   ),
   files = Styles.Style(
-    flow = .row,
+    flow = .column,
     gap = .rem(0.125),
+    grows = 1,
+    height = .px(0),
+    padding = Styles.all(.rem(0.375)),
+    overflow = .scrolled,
+  ),
+  source = file_style(.quiet),
+  source_wrong = file_style(.danger),
+  current = Styles.Style(
     grows = 1,
     width = .px(0),
     least_width = .px(0),
-    overflow = .panned,
+    height = .rem(2),
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    overflow = .cut,
+    size = small,
+    weight = .medium,
+    face = .code,
+    lean = .start,
+    blanks = .whole,
+    round = SiteLooks.round,
+    hover = Styles.Look(color = .accent),
   ),
-  tab = tab_of(.quiet, .code),
-  tab_wrong = tab_of(.danger, .code),
-  pane = tab_of(.quiet, .text),
+  toggle = tool,
+  scope = Styles.Style(
+    grows = 1,
+    least_width = .px(0),
+    padding = Styles.Edges(right = .rem(1.5), left = .rem(0.375)),
+    size = small,
+    background = .page,
+  ),
+  restart = tool,
+  step = tool,
+  data = tool,
+  fullscreen = tool,
+  add = tool,
+  pane = Styles.Style(
+    is_rigid = true,
+    height = .rem(2),
+    padding = Styles.sides(.rem(0.1875), .rem(0.625)),
+    size = small,
+    weight = .medium,
+    color = .quiet,
+    round = SiteLooks.round,
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(color = .text, background = .raised),
+  ),
   editor = Styles.Style(grows = 1, height = .px(0), background = .surface),
   played = area(9),
   played_off = hidden_area(9),
-  // It leads only while the world waits for it.
-  play = Styles.Style(
-    is_rigid = true,
-    width = .rem(5.5),
-    height = .rem(2.75),
-    padding = Styles.sides(.rem(0.1875), .rem(0.5)),
-    weight = .semibold,
-    lean = .center,
-    color = .text,
-    background = .raised,
-    border = SiteLooks.edge,
-    border_width = 1,
-    round = SiteLooks.round,
-    hover = Styles.Look(border = .accent),
-    motion = .quick,
-    wide = Styles.Change(from = wide, height = SiteLooks.control_small),
-  ),
-  held = Styles.Style(
-    is_rigid = true,
-    width = .rem(5.5),
-    height = .rem(2.75),
-    padding = Styles.sides(.rem(0.25), .rem(0.5)),
-    weight = .semibold,
-    lean = .center,
-    color = .on_accent,
-    background = .accent,
-    round = SiteLooks.round,
-    hover = Styles.Look(background = .accent_strong),
-    motion = .quick,
-    wide = Styles.Change(from = wide, height = SiteLooks.control_small),
-  ),
+  play = tool,
+  held = tool,
   act = act_of(.rem(2.75)),
   state = state_of(.quiet),
   state_good = state_of(.good),
@@ -252,18 +321,11 @@ export const styles: [Styles.Style; Class] = [
     face = .code,
     blanks = .whole,
     color = .quiet,
-    wide = Styles.Change(from = wide, flow = .stack),
+    wide = Styles.Change(from = .rem(70), flow = .stack),
   ),
-  // It gets what the area below leaves, and more than that one.
-  stage = Styles.Style(
-    flow = .layers,
-    grows = 1,
-    height = .px(0),
-    least_height = .rem(6),
-    background = .rgb(0x0B0A10),
-    wide = Styles.Change(from = wide, height = .window(34)),
-  ),
-  world = Styles.Style(height = .percent(100)),
+  stage = Styles.Style(flow = .layers, grows = 1, height = .px(0), least_height = .rem(6), background = .rgb(0x0B0A10)),
+  // The canvas keeps its last dimensions while paused. Its grid cell must still shrink with the window.
+  world = Styles.Style(least_width = .px(0), height = .percent(100), least_height = .px(0)),
   // It stands over the game until the game has the keys.
   // A finger on the game plays it, so a narrow screen has none.
   start_at = Styles.Style(
@@ -287,14 +349,7 @@ export const styles: [Styles.Style; Class] = [
     hover = Styles.Look(border = .rgb(0xF2879A)),
   ),
   strip_game = strip_off(),
-  stage_off = Styles.Style(
-    flow = .gone,
-    grows = 1,
-    height = .px(0),
-    least_height = .rem(6),
-    background = .rgb(0x0B0A10),
-    wide = Styles.Change(from = wide, flow = .layers, height = .window(34)),
-  ),
+  build = Styles.Style(is_rigid = true),
   tabs = Styles.Style(flow = .gone, gap = .rem(0.125), is_rigid = true, wide = Styles.Change(from = wide, flow = .row)),
   narrow = Styles.Style(flow = .stack, is_rigid = true, wide = Styles.Change(from = wide, flow = .gone)),
   notice = Styles.Style(
@@ -325,8 +380,8 @@ export const styles: [Styles.Style; Class] = [
   label = Styles.Style(flow = .column, gap = .rem(0.25), weight = .medium),
   key = Styles.Style(is_rigid = true, width = .rem(6), face = .code, color = .quiet),
   link = Styles.Style(color = .accent, hover = Styles.Look(color = .text)),
-  foot = Styles.Style(flow = .column, grows = 1, height = .px(0)),
-  foot_off = Styles.Style(flow = .gone, grows = 1, height = .px(0), wide = Styles.Change(from = wide, flow = .column)),
+  foot = area(1),
+  foot_off = hidden_area(1),
   log = Styles.Style(
     grows = 1,
     height = .px(0),
@@ -448,23 +503,36 @@ positional fn hidden_area(grows: fixed64 in 0..=1000) -> Styles.Style {
     wide = Styles.Change(from = wide, flow = .column, width = .px(0), height = .auto),
   )
 }
-positional fn tab_of(color: Styles.Paint, face: Styles.Face) -> Styles.Style {
-  let chosen: Styles.Paint = if color == .danger then .danger else .text
+
+positional fn browser_style(flow: Styles.Flow) -> Styles.Style {
+  return Styles.Style(
+    flow = flow,
+    is_rigid = true,
+    height = .percent(100),
+    background = .page,
+    wide = Styles.Change(from = wide, flow = .column, width = .rem(11.5)),
+    wider = Styles.Change(from = .rem(76), width = .rem(12.5)),
+  )
+}
+
+positional fn file_style(color: Styles.Paint) -> Styles.Style {
+  let active: Styles.Paint = if color == .danger then .danger else .accent
   return Styles.Style(
     is_rigid = true,
     height = .rem(2.75),
-    padding = Styles.sides(.rem(0.1875), .rem(0.625)),
+    padding = Styles.Edges(right = .rem(0.5), left = .rem(1.375)),
+    overflow = .cut,
     size = small,
-    face = face,
+    lean = .start,
     blanks = .whole,
     color = color,
-    border_width = 1,
     round = SiteLooks.round,
-    hover = Styles.Look(color = chosen, background = .raised),
-    chosen = Styles.Look(color = chosen, background = .surface, border = chosen),
-    wide = Styles.Change(from = wide, height = .rem(2)),
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(color = active, background = .soft),
+    wide = Styles.Change(from = wide, height = .rem(2.125)),
   )
 }
+
 // A button for what can be done with an area. Its words are as dark as text, and those of a state are not.
 positional fn act_of(high: Styles.Length) -> Styles.Style {
   return Styles.Style(
@@ -502,6 +570,7 @@ positional fn strip_off() -> Styles.Style {
     gap = .rem(0.25),
     is_rigid = true,
     least_height = strip_high,
+    size = small,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     wide = Styles.Change(from = wide, flow = .row),
   )
@@ -541,7 +610,7 @@ export enum Dialog: u8 {
   delete_file = 9 export = 10 take = 11 bring = 12 help = 13
 }
 /// Which area a narrow screen shows.
-export enum Area: u8 { code = 0 game = 1 talk = 2 }
+export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 /// Whether the browser has the last edit.
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
@@ -551,6 +620,10 @@ export struct Model {
   is_edited: bool = false              /// Whether a world of the page has other sources than the page gave it.
   kept: Kept = .saved
   area: Area = .code
+  hides_files: bool = false
+  scope: Parts.Written(16)
+  catalog: Parts.Written(65536)
+  filter: Parts.Written(256)
   shows_log: bool = false              /// Whether the log shows, and not the problems.
   is_held: bool = false
   is_building: bool = true
@@ -587,7 +660,7 @@ export struct Model {
 export enum Event {
   panel(Panel.Event)
   world(u32) own_world(u32) file(u32)
-  show(Area) problems log
+  show(Area) problems log toggle_files filter browse
   hold step again fill
   problem(u32) fix
   ask(Dialog) name send close
@@ -601,6 +674,9 @@ export fn hear_worlds(model: &Model, all: [u8]) { Panel.hear_worlds(model = &mod
 export fn hear_own(model: &Model, all: [u8]) { model.own.set(all) }
 export fn hear_world(model: &Model, name: [u8]) {
   Panel.hear_world(model = &model.panel, name = name)
+  model.scope.set("")
+  model.catalog.set("")
+  model.filter.set("")
   model.has_begun = false
   model.problem_count = 0
   model.is_stale = false
@@ -609,6 +685,18 @@ export fn hear_world(model: &Model, name: [u8]) {
 }
 export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model.panel, all = all) }
 export fn hear_file(model: &Model, name: [u8]) { Panel.hear_file(model = &model.panel, name = name) }
+
+/// A response may arrive after a change of source or world.
+export fn hear_catalog(model: &Model, scope: [u8], files: [u8]) {
+  if model.scope.shown() == scope { model.catalog.set(files) }
+}
+export fn hear_tool_log(model: &Model, kind: u32, text: [u8]) {
+  Panel.hear_line(model = &model.panel, kind = kind, text = text)
+}
+export fn hear_console(model: &Model) {
+  model.shows_log = true
+  model.area = .talk
+}
 export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
 export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
 /// The page shows no world alone here: `play.html` does.
@@ -678,7 +766,13 @@ export fn hear_built(model: &Model, code: u32) {
 /// What was asked for in a dialog is over.
 export fn hear_done(model: &Model, name: [u8]) {
   model.is_busy = false
-  if model.failed.count == 0 { model.dialog = .nothing }
+  if model.failed.count == 0 {
+    if model.dialog == .add_file or model.dialog == .name_file or model.dialog == .delete_file {
+      model.filter.set("")
+      model.area = .code
+    }
+    model.dialog = .nothing
+  }
 }
 export fn hear_failed(model: &Model, why: [u8]) { model.failed.set(why) }
 
@@ -860,8 +954,28 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
     world(n) { go_to(&model, nth_line(model.panel.worlds.shown(), n)) }
     own_world(n) { go_to(&model, nth_line(model.own.shown(), n)) }
-    file(n) { model.panel.file.set(nth_line(model.panel.files.shown(), n)) }
-    show(area) { model.area = area }
+    browse {
+      model.scope.set(if value == "world" then "" else value)
+      model.catalog.set("")
+      model.filter.set("")
+    }
+    file(n) {
+      model.panel.file.set(nth_line(
+        if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown(),
+        n,
+      ))
+      model.area = .code
+      model.filter.set("")
+    }
+    toggle_files {
+      model.hides_files = not model.hides_files
+      if model.area == .files { model.area = .code }
+    }
+    filter { model.filter.set(value) }
+    show(area) {
+      model.area = area
+      if area == .files { model.hides_files = false }
+    }
     problems { model.shows_log = false model.area = .talk }
     log { model.shows_log = true model.area = .talk }
     hold { model.is_held = not model.is_held }
@@ -872,6 +986,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       if n < model.problem_count {
         model.from.set(model.problems[n].file.shown())
         model.line = model.problems[n].line
+        model.filter.set("")
       }
       model.area = .code
     }
@@ -888,6 +1003,38 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     }
     close { if not model.is_busy { model.dialog = .nothing } }
   }
+}
+
+example {
+  let model = stack(Model)
+  hear_files(model = &model, all = "/worlds/ice/ice.puck\n/worlds/ice/rink.puck")
+  update(model = &model, event = .toggle_files, value = "")
+  model.hides_files
+  update(model = &model, event = .show(.files), value = "")
+  not model.hides_files and model.area == .files
+  update(model = &model, event = .filter, value = "RINK")
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  files_of(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].is_chosen) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .summary) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .source) == 1
+  for i in 0..ui.count {
+    if ui.classes[i] == .source { update(model = &model, event = ui.events[i], value = "") }
+  }
+  model.panel.file.shown() == "/worlds/ice/rink.puck" and model.area == .code and model.filter.count == 0
+  update(model = &model, event = .browse, value = "compiler")
+  hear_catalog(model = &model, scope = "compiler", files = "/programs/one.puck\n/src/puckc/two.puck")
+  hear_catalog(model = &model, scope = "std", files = "/src/std/other.puck")
+  let tree = stack(Parts.Ui(Class, Event, 3000, 458752))
+  files_of(&tree, model)
+  not tree.short and not tree.misplaced
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 3) == 2
+  update(model = &model, event = .file(1), value = "")
+  model.panel.file.shown() == "/src/puckc/two.puck"
+  update(model = &model, event = .browse, value = "world")
+  update(model = &model, event = .file(0), value = "")
+  model.panel.file.shown() == "/worlds/ice/ice.puck"
 }
 
 positional fn go_to(model: &Model, name: [u8]) {
@@ -953,6 +1100,7 @@ export enum Saying {
   forgets
   holds steps fills
   /// Shows the line `line` of `file`.
+  browses
   goes
 }
 export struct Said {
@@ -987,6 +1135,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       })
     }
     world, own_world { say(said = Said(what = .plays, text = model.panel.world.shown())) }
+    browse { say(said = Said(what = .browses, text = model.scope.shown())) }
     file { say(said = Said(what = .shows, file = file)) }
     hold { say(said = Said(what = .holds, is_yes = model.is_held)) }
     step { say(said = Said(what = .steps)) }
@@ -1028,7 +1177,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         })
       }
     }
-    show, problems, log, name, close, dismiss { }
+    show, problems, log, toggle_files, filter, name, close, dismiss { }
   }
 }
 
@@ -1041,6 +1190,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       let is_talk = model.area == .talk
       let title = stack(Texts.Writer(to = stack([u8; 32])))
       write_problems(&title, model)
+      ui.press_button(.switch, "Files", .show(.files), Parts.Press(is_chosen = model.area == .files))
       ui.press_button(.switch, "Code", .show(.code), Parts.Press(is_chosen = model.area == .code))
       ui.press_button(.switch, "Game", .show(.game), Parts.Press(is_chosen = model.area == .game))
       ui.press_button(.switch, title.shortened(), .problems, Parts.Press(is_chosen = is_talk and not model.shows_log))
@@ -1048,24 +1198,27 @@ export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     })
     notice_of(&ui, model)
     ui.main(.desk, () {
-      let written: Class = if model.area != .code then .written_off
-          else if model.panel.is_wide then .written_wide
-          else .written
-      ui.section(written, () {
-        ui.group(.strip, () { files_of(&ui, model) })
-        ui.place(.editor, "editor")
-      })
-      ui.section(if model.area == .code then Class.played_off else Class.played, () {
-        ui.controls(if model.area == .talk then Class.strip_game else Class.strip, "The world that plays", () {
-          play_of(&ui, model)
+      // Keep both mounts in place when changing areas. The editor and the game own their contents.
+      let browser: Class = if model.hides_files then .hidden
+          else if model.area == .files then .browser
+          else .browser_off
+      ui.section(browser, () { files_of(&ui, model) })
+      ui.group(.panes, () {
+        ui.section(if model.area == .code then Class.written else .written_off, () {
+          ui.group(.strip, () { source_bar(&ui, model) })
+          ui.place(.editor, "editor")
         })
-        ui.group(if model.area == .talk then Class.stage_off else .stage, () {
-          ui.place(.world, "world")
-          if not model.is_played and not model.is_held and not model.has_fallen {
-            ui.group(.start_at, () { ui.button(.start, "Click to play", .play) })
-          }
+        ui.section(if model.area == .game then Class.played else .played_off, () {
+          ui.controls(.strip, "The world that plays", () { play_of(&ui, model) })
+          ui.group(.stage, () {
+            ui.place(.world, "world")
+            if not model.is_played and not model.is_held and not model.has_fallen {
+              ui.group(.start_at, () { ui.button(.start, "Click to play", .play) })
+            }
+          })
         })
-        ui.group(if model.area == .talk then Class.foot else Class.foot_off, () { talk_of(&ui, model) })
+        ui.section(if model.area == .talk then Class.foot else .foot_off, () { talk_of(&ui, model) })
+        ui.place(.dividers, "dividers")
       })
     })
     if model.panel.is_asked { question_of(&ui, model.panel) } else if model.dialog != .nothing { dialog_of(&ui, model) }
@@ -1131,9 +1284,10 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       })
     }
   })
-  ui.group(.side, () { ui.press_button(.second, "Help", .ask(.help), Parts.Press(tip = "Keys, and the language")) })
+  ui.place(.side, "layout")
+  ui.group(.side, () { ui.press_button(.plain, "Help", .ask(.help), Parts.Press(tip = "Keys, and the language")) })
   ui.press_button(
-    .second,
+    .first,
     "Export",
     .ask(.export),
     Parts.Press(tip = "Take the world out: a link, a web page, its files"),
@@ -1142,76 +1296,134 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
 }
 
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  ui.controls(.files, "Files", () {
-    let r = stack(Texts.Cursor(rest = model.panel.files.shown()))
-    var n: u32 = 0
-    while r.rest != "" bound 1024 {
-      let path = r.read_part('\n')
-      var wrong: u32 = 0
-      for k in 0..model.problem_count {
-        if model.problems[k].weight == .error and model.problems[k].file.shown() == path { wrong += 1 }
-      }
-      // The one that shows leads to what can be done with it.
-      let shows = path == model.panel.file.shown()
-      let can_name = shows and (has_own_file(model) or not is_own(model))
-      let file = Texts.last_part(path, '/')
-      let name = stack(Texts.Writer(to = stack([u8; 80])))
-      let label = stack(Texts.Writer(to = stack([u8; 120])))
-      name.write(file)
-      label.write(file)
-      if wrong > 0 {
-        name.write(" ")
-        name.write_number(wrong)
-        label.write(", errors: ")
-        label.write_number(wrong)
-      }
-      if can_name { name.write(" \u{25BE}") label.write(". Rename or delete") }
-      ui.press_button(
-        if wrong > 0 then Class.tab_wrong else Class.tab,
-        name.shortened(),
-        if can_name then Event.ask(.name_file) else .file(n),
-        Parts.Press(
-          is_chosen = shows,
-          label = label.shortened(),
-          tip = if can_name then "Rename or delete this file" else "",
-        ),
-      )
-      n += 1
+  let scope = model.scope.shown()
+  ui.group(.strip, () {
+    ui.pick(.scope, .browse, "", "Source files", () {
+      ui.option("World files", "world", scope == "")
+      ui.option("Compiler", "compiler", scope == "compiler")
+      ui.option("Standard library", "std", scope == "std")
+      ui.option("Source drafts", "drafts", scope == "drafts")
+    })
+    if scope == "" {
+      ui.press_button(.add, "+", .ask(.add_file), Parts.Press(label = "New file", tip = "New file"))
     }
-    ui.press_button(.tab, "+", .ask(.add_file), Parts.Press(label = "New file", tip = "New file"))
   })
-  ui.group(.side, () {
-    ui.press_button(
-      .act,
-      "Wider code",
-      .panel(.wide),
-      Parts.Press(is_chosen = model.panel.is_wide, label = "More room for the code", tip = "More room for the code"),
+  ui.place(.build, "build")
+  ui.group(.search, () {
+    ui.field(
+      .filter,
+      .filter,
+      Parts.Field(value = model.filter.shown(), entry = .search, hint = "Filter files", label = "Filter files"),
     )
+  })
+  ui.controls(.files, "Files", () {
+    let r = stack(Texts.Cursor(rest = if scope == "" then model.panel.files.shown() else model.catalog.shown()))
+    // The page groups paths by directory. Keep a folder's place while filtering, even with no
+    // matching children, so the browser can keep its open state. File events index the full list.
+    var n: u32 = 0
+    var found = false
+    while r.rest != "" bound 1024 {
+      let parent = Paths.folder_of(nth_line(r.rest, 0))
+      let label = stack(Texts.Cursor(rest = parent))
+      let _ = label.consume_prefix("/worlds/") or label.consume_prefix("/")
+      let first = n
+      let files = stack(Texts.Cursor(rest = r.rest))
+      while r.rest != "" and Paths.folder_of(nth_line(r.rest, 0)) == parent bound 1024 {
+        let _ = r.read_part('\n')
+        n += 1
+      }
+      ui.details(none, true, () {
+        ui.summary(.folder, label.rest)
+        for index in first..n {
+          let path = files.read_part('\n')
+          let file = Paths.name_of(path)
+          if not matches_file(if scope == "" then file else path, model.filter.shown()) { continue }
+          found = true
+          let wrong = count(for k in 0..model.problem_count where model.problems[k].weight == .error
+              and model.problems[k].file.shown() == path)
+          let shows = path == model.panel.file.shown()
+          let name = stack(Texts.Writer(to = stack([u8; 272])))
+          name.write(file)
+          if wrong > 0 { name.write("  (") name.write_number(wrong) name.write(")") }
+          ui.press_button(
+            if wrong > 0 then Class.source_wrong else Class.source,
+            name.shortened(),
+            .file(index),
+            Parts.Press(is_chosen = shows, tip = path),
+          )
+          if shows { ui.show_by(1) }
+        }
+      })
+    }
+    if not found {
+      ui.text(
+        .none_wrong,
+        if scope != "" and n == 0 then ""
+            else if n > 0 then "No matching files"
+            else if model.is_building then "Loading files\u{2026}"
+            else "No files",
+      )
+    }
   })
 }
 
+positional fn matches_file(file: [u8], filter: [u8]) -> bool {
+  let part = Texts.trimmed(filter)
+  if part == "" { return true }
+  let last = length(file) - length(part) else { return false }
+  for at in 0..=last bound greatest(u32) {
+    if Texts.is_same_word(a = file[at..at + length(part)], b = part) { return true }
+  }
+  return false
+}
+
+example {
+  matches_file("desk/ice.puck", " ICE ") and matches_file("desk/ice.puck", "puck")
+  matches_file("ice.puck", "") and not matches_file("ice.puck", "ice.puck2")
+  not matches_file("ice.puck", "fire")
+}
+
+positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.group(.side, () {
+    let tip = if model.hides_files then "Show files" else "Hide files"
+    ui.press_button(
+      .toggle,
+      "Files",
+      .toggle_files,
+      Parts.Press(is_chosen = not model.hides_files, label = "Files", tip = tip),
+    )
+  })
+  let path = model.panel.file.shown()
+  let file = Texts.last_part(path, '/')
+  if Texts.nth_part(path, '/', 1) == "worlds" and (has_own_file(model) or not is_own(model)) {
+    let tip = if is_own(model) then "Rename or delete this file" else "Make a copy to manage files"
+    ui.press_button(.current, file, .ask(.name_file), Parts.Press(tip = tip))
+  } else {
+    ui.text(.current, file)
+  }
+}
+
 positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  let hold_tip = if model.is_held then "Go on (F6)" else "Hold the world still (F6)"
+  let hold_tip = if model.is_held then "Resume (F6)" else "Pause and return to code (F6)"
   ui.press_button(
     if model.is_held then Class.held else Class.play,
     if model.is_held then "Resume" else "Pause",
     .hold,
     Parts.Press(tip = hold_tip),
   )
-  ui.press_button(.act, "Restart", .again, Parts.Press(tip = "Start over. What you played of it is gone then"))
-  if model.is_held { ui.press_button(.act, "Step", .step, Parts.Press(tip = "Let a sixtieth of a second pass")) }
+  ui.press_button(.restart, "Restart", .again, Parts.Press(label = "Restart", tip = "Restart and discard this run"))
+  if model.is_held { ui.press_button(.step, "Step", .step, Parts.Press(label = "Step", tip = "Step one tick")) }
   if model.panel.has_data {
     ui.press_button(
-      .act,
+      .data,
       "Data",
       .panel(.data),
-      Parts.Press(tip = "Give the world a file or words, and start it again"),
+      Parts.Press(label = "Data", tip = "Give the world a file or words, and start it again"),
     )
   }
   let errors = error_count(model)
   let is_wrong = errors > 0 or model.has_fallen or model.needs_restart
   let is_live = not is_wrong and not model.is_building and not model.is_held
-  if is_live and model.is_played { ui.group(.side, () { ui.text(.frames, "F6: back to the code") }) }
   ui.status(
     if is_wrong then Class.state_wrong else if is_live then .state_good else .state,
     if model.has_fallen then "Stopped. Press Restart"
@@ -1225,8 +1437,8 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let rate = stack(Texts.Writer(to = stack([u8; 16])))
   rate.write(rate_in(model.panel.frames.shown()))
   rate.write(" fps")
-  ui.text(.frames, if model.is_held or rate.used < 5 then "" else rate.shortened())
-  ui.press_button(.act, "Full screen", .fill, Parts.Press(tip = "Full screen"))
+  ui.text(.frames, if not is_live or rate.used < 5 then "" else rate.shortened())
+  ui.press_button(.fullscreen, "Full screen", .fill, Parts.Press(label = "Full screen", tip = "Full screen"))
 }
 
 // The number in `cells: 60 frames a second`.
@@ -1276,7 +1488,9 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   } else {
     ui.group(.problems, () {
       if model.problem_count == 0 {
-        ui.paragraph(.none_wrong, "No problems. Changes go into the game as you type.")
+        let text = if model.scope.shown() == "" then "No problems. Changes go into the game as you type."
+            else "No world problems. Compiler builds report to Console."
+        ui.paragraph(.none_wrong, text)
       }
       for n in 0..model.problem_count { problem_of(&ui, model.problems[n], n) }
     })

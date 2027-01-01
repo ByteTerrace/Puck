@@ -101,7 +101,7 @@ positional fn makes(w: &Work) -> bool {
   let worlds = room.joined([w.made, "/page"])
   let panel = "src/host/web/panel/panel.puck"
   return compiles(&w, ["link", "tools/interfaces/interfaces.puck", "--platform", here, "--out-file", w.tool])
-      and compiles(&w, ["page", "--out", worlds])
+      and compiles(&w, ["page", "--compiler-sources", "--out", worlds])
       and has_the_cards(&w, worlds)
       and copies_page(&w, worlds)
       and draws(&w, "site_home", [])
@@ -145,7 +145,7 @@ positional fn makes(w: &Work) -> bool {
           "src/site/site_zips.puck",
         ])
       and copies_from(&w, "src/net/web", ["net.js"])
-      and copies_from(&w, "src/site", ["account.js", "workshop.js", "panel.js", "studio.js"])
+      and copies_from(&w, "src/site", ["account.js", "workshop.js", "panel.js", "studio.js", "desk.js", "toolchain.js"])
       and copies_all(&w, "src/site/pictures", "", [])
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
@@ -157,10 +157,12 @@ positional fn makes(w: &Work) -> bool {
 positional fn has_base(w: &Work, names: [[u8]]) -> bool {
   let room = &w.p.room
   let base = FileSystem.read("src/site/base.css", most_file, &room, &w.why) else { return false }
+  let workshop = FileSystem.read("src/site/workshop.css", most_file, &room, &w.why) else { return false }
   for name in names {
+    let extra = if name == "site_workshop.css" then workshop else ""
     let path = room.joined([w.out, "/", name])
     let sheet = FileSystem.read(path, most_file, &room, &w.why) else { return false }
-    if not FileSystem.write(path, room.joined([base, sheet]), .stored, FileSystem.How(), &w.why) { return false }
+    if not FileSystem.write(path, room.joined([base, extra, sheet]), .stored, FileSystem.How(), &w.why) { return false }
   }
   return true
 }
