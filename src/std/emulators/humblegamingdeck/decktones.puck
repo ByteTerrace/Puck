@@ -5,11 +5,13 @@
 /// that high tones do not come back as false low ones.
 module DeckTones
 import Angles
+import DeckClocks
+import Views
 
 /// The mix with all channels at their loudest.
 export const loudest: u32 = 30000
-// More changes than a picture has cycles.
-const most_changes: u32 = 1 << 15
+// A change every cycle for a full PAL picture or a 50 Hz tick, whichever lasts longer.
+const most_changes: u32 = 1 + u32(DeckClocks.pal_clock / (DeckClocks.pal_seconds * DeckClocks.pal_cycle * 50))
 
 /// One of what was noted.
 export struct Change { at: u32 level: u32 in 0..=2 * loudest = 0 }
@@ -19,9 +21,11 @@ export struct Change { at: u32 level: u32 in 0..=2 * loudest = 0 }
 export struct Tones {
   /// Whether anything is noted at all.
   is_on: bool = false
+  is_pal: bool = false
   begun: u64 = 0                 // the cycle of the processor from which the changes count
   level: u32 in 0..=2 * loudest = 0               // the mix as it was last noted
   count: u32 in 0..=most_changes = 0
+  overflowed: bool = false       /// More changes arrived than this interval could hold.
   changes: [Change; most_changes]
   before: u32 in 0..=2 * loudest = 0              // The mix as the last samples had it,
   tail: [i32; reach]             // what is still to come of its last changes,
@@ -65,14 +69,68 @@ export positional fn mix_others(
   return u32(min(flow * (15979 * u64(loudest) / 100) / (whole + 100 * flow), loudest))
 }
 
+// The 8-bit DAC is linear. Calibrate 127 steps to the console's isolated 7-bit sample channel.
+const pcm_reference: u32 = mix_others(0, 0, 127)
+const pulse_peak: u32 = mix_pulses(15, 15)
+
+/// Leave headroom for both sources. Bias the inverted pulses above zero in the unsigned change buffer. Start the filter
+/// at that same bias so an unused cartridge channel makes no step of its own.
+export positional fn change_expansion(
+  t: &Tones,
+  cycle: u64,
+  console: u32 in 0..=2 * loudest,
+  one: u8 in 0..16,
+  two: u8 in 0..16,
+  dac: u8,
+) {
+  if t.begun == 0 and t.count == 0 and t.level == 0 {
+    t.before = pulse_peak / 2
+    t.level = t.before
+  }
+  let inverted = sat(pulse_peak - mix_pulses(one, two))
+  let pcm = (u32(255 - dac) * pcm_reference + 63) / 127
+  t.change(cycle, (console + inverted + pcm) / 2)
+}
+
+example {
+  let t = stack(Tones)
+  t.change_expansion(0, 0, 0, 0, 255)
+  t.count == 0
+  t.change_expansion(1, 0, 15, 15, 255)
+  t.count == 1 and t.level == 0
+  t.change_expansion(2, 0, 15, 15, 128)
+  t.level == mix_others(0, 0, 127) / 2 and t.count == 2
+  t.change_expansion(3, 0, 15, 15, 1)
+  t.level == mix_others(0, 0, 127) and t.count == 3
+}
+
 /// Notes that the mix is [level] from the end of [cycle] on.
 export positional fn change(t: &Tones, cycle: u64, level: u32 in 0..=2 * loudest) {
   if level == t.level { return }
   t.level = level
-  // Where nobody takes any for long, only the last one stays right.
-  let nth = min(t.count, most_changes - 1)
-  t.changes[nth] = Change(at = u32(min(sat(cycle - t.begun), 0xFFFFFFFF)), level = level)
-  t.count = nth + 1
+  if t.count == most_changes or cycle < t.begun or cycle - t.begun > greatest(u32) {
+    t.overflowed = true
+    return
+  }
+  t.changes[t.count] = Change(at = u32(cycle - t.begun), level = level)
+  t.count += 1
+}
+
+example {
+  let t = stack(Tones(is_on = true, count = most_changes - 1))
+  t.change(20, 1000)
+  t.change(21, 1000)
+  t.count == most_changes and not t.overflowed
+  t.change(22, 2000)
+  t.overflowed and t.changes[most_changes - 1].level == 1000
+  let out = stack([i16; 2])
+  out[0] = 1
+  not t.take(23 * ticks, &out)
+  out[0] == 0 and out[1] == 0
+  t.is_on and not t.overflowed and t.count == 0 and t.begun == 23 and t.before == 2000
+  t.change(23, 500)
+  t.take(24 * ticks, &out)
+  t.before == 500
 }
 
 // ---- The shape of a change
@@ -119,16 +177,23 @@ positional fn wave(part: i64 in -5000000..=5000000, turn: i64 in 1..=6400) -> i6
 // ---- The samples
 
 /// Turns what was noted up to the tick [now] into as many samples as [to] has room for, each up to 32,767 to both
-/// sides, and begins to note anew.
-export positional fn take(t: &Tones, now: u64, to: &[i16]) {
-  let cycles = max(sat(now / ticks - t.begun), 1)
+/// sides, and begins to note anew. If the interval overflowed, returns false and gives silence. The next interval
+/// starts at the last known level, without a step from zero.
+export positional fn take(t: &Tones, now: u64, to: &[i16]) -> bool {
+  let span = if t.is_pal then DeckClocks.pal_cycle else ticks
+  if t.overflowed {
+    Views.fill(to = &to, value = 0)
+    t = Tones(is_on = t.is_on, is_pal = t.is_pal, level = t.level, before = t.level, begun = now / span)
+    return false
+  }
+  let cycles = max(sat(now / span - t.begun), 1)
   let count = min(length(to), 1 << 31)
   // The samples in a cycle, times 2^32.
   let pace = (count << 32) / cycles
   let filters = Filters(
-    slow = part_of(90, cycles, count),
-    slower = part_of(440, cycles, count),
-    soft = part_of(14000, cycles, count),
+    slow = part_of(90, cycles, count, t.is_pal),
+    slower = part_of(440, cycles, count, t.is_pal),
+    soft = part_of(14000, cycles, count, t.is_pal),
   )
   let row = stack([i32; block + reach])
   for i in 0..reach { row[i] = t.tail[i] }
@@ -161,20 +226,30 @@ export positional fn take(t: &Tones, now: u64, to: &[i16]) {
   }
   for i in 0..reach { t.tail[i] = row[i] }
   t.count = 0
-  t.begun = now / ticks
+  t.begun = now / span
+  return true
 }
 
-const ticks: u64 = 12
+const ticks: u64 = DeckClocks.cycle_ticks
 
 // How much of the way to its goal each filter goes with a sample, times 2^24.
 struct Filters { slow: i64 in 0..=1 << 24 slower: i64 in 0..=1 << 24 soft: i64 in 0..=1 << 24 }
 
 // That is 1 less the power of e that is -[hertz] in radians a sample, by the fraction of Padé for that.
-positional fn part_of(hertz: u64 in 1..=14000, cycles: u64, count: u64) -> i64 in 0..=1 << 24 {
-  let turns = u256(hertz) * cycles * 11 * u256((2 * Angles.pi) >> 40)
-  let w = u64(min((turns >> 16) / (u256(max(count, 1)) * 19687500), 4 << 24))
+positional fn part_of(hertz: u64 in 1..=14000, cycles: u64, count: u64, pal: bool) -> i64 in 0..=1 << 24 {
+  let seconds = if pal then DeckClocks.pal_seconds * DeckClocks.pal_cycle else DeckClocks.clock_seconds
+  let rate = if pal then DeckClocks.pal_clock else DeckClocks.clock / DeckClocks.cycle_ticks
+  let turns = u256(hertz) * cycles * seconds * u256((2 * Angles.pi) >> 40)
+  let w = u64(min((turns >> 16) / (u256(max(count, 1)) * rate), 4 << 24))
   let square = (w * w) >> 24
   return i64(min(((12 * w) << 24) / ((12 << 24) + 6 * w + square), 1 << 24))
+}
+
+// Equal sample rates give the same filter at exact multiples of both crystal periods.
+example {
+  for hertz in 439..=441u64 {
+    part_of(hertz, 53203425, 32 * 48000, true) == part_of(hertz, 19687500, 11 * 48000, false)
+  }
 }
 
 // Adds up the changes in [row], and has the three filters of the console: two that let no slow change pass, and one that

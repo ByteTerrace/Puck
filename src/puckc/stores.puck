@@ -1580,8 +1580,8 @@ positional fn put_entries(m: &Shell.Shell, maker: [u8; 32], to: &Lists.List(Ente
   return true
 }
 
-// Writes what a world exports under a name of [kept] into the file that it says, as the last save has it, without the
-// zeros at its end. What it exports as `parting` is said, up to its first zero.
+// Writes what a world exports under a name of [kept] into the file that it says, as the last save has it.
+// What it exports as `parting` is said, up to its first zero.
 positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) -> bool {
   let found: &[bool] = m.room.zeros(length(kept))
   let outputs: &[[u8]] = m.room.zeros(length(kept))
@@ -1607,13 +1607,12 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
             let _ = Checkouts.refuse(first = "more than one world exports `", second = one.key, third = "`")
             return false
           }
-          var end = length(all)
-          while end > 0 bound greatest(u32) {
-            if all[end - 1] != 0 { break }
-            end -= 1
+          let content = export_content(all, one.key, exports, Holdings.arena_of(bytes)) else {
+            let _ = Checkouts.refuse(first = "invalid byte count for export `", second = one.key, third = "`")
+            return false
           }
           found[at] = true else { return false }
-          outputs[at] = all[0..end] else { return false }
+          outputs[at] = content else { return false }
         }
       }
     }
@@ -1628,6 +1627,41 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
     if not m.write(file, outputs[i] else "", false) { return Checkouts.cannot(&m, "write", file) == 0 }
   }
   return true
+}
+
+// A world can give the size of a binary file separately. A zero in the last byte of such a file is data.
+positional fn export_content(all: [u8], name: [u8], exports: [Blueprints.Export], arena: [u8]) -> [u8]? {
+  for field in exports {
+    let of = Texts.without_end(text = field.key, end = "_export_bytes") else { continue }
+    if of != name { continue }
+    if field.bytes != size(u32) { return none }
+    let bytes = arena[field.offset..u64(field.offset) + field.bytes] else { return none }
+    let count = Views.read_number(bytes, 0, field.bytes, 0u32)
+    return all[0..count] else none
+  }
+  var end = length(all)
+  while end > 0 and all[end - 1] == 0 bound greatest(u32) { end -= 1 }
+  return all[0..end]
+}
+
+example {
+  let data: [u8] = [0, 0, 0, 0]
+  let exports = stack([Blueprints.Export(key = "save_export_bytes", layout = "", offset = 0, bytes = 4)])
+  let arena = stack([4u8, 0, 0, 0])
+  let whole = export_content(data, "save", exports, arena) else { return false }
+  whole == data
+  let trimmed = export_content("a\0\0", "other", exports, arena) else { return false }
+  trimmed == "a"
+  arena[0] = 2
+  length(export_content(data, "save", exports, arena) else "") == 2
+  arena[0] = 5
+  export_content(data, "save", exports, arena) == none
+  arena[0] = 0
+  let empty = export_content(data, "save", exports, arena) else { return false }
+  length(empty) == 0
+  export_content(data, "save", exports, arena[0..3]) == none
+  exports[0].bytes = 2
+  export_content(data, "save", exports, arena) == none
 }
 
 // What a run knows of one world, as `<name> <WorldId><rank> <digest>`, which sorts by name, then world, then rank: rank
