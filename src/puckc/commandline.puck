@@ -871,6 +871,7 @@ export const verb_link: [u8] = "link"
 export const verb_cache: [u8] = "cache"
 export const verb_states: [u8] = "states"
 export const verb_ask: [u8] = "ask"
+export const verb_numbers: [u8] = "numbers"
 export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
 export const verb_move: [u8] = "move"
@@ -890,7 +891,7 @@ export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
   verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops
+  verb_measure, verb_loops, verb_numbers
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1165,6 +1166,15 @@ export positional fn with_command(
       details = "Counts the loops of the made code of these files. Defaults to the baseline target (Zen 2).",
       least = 1,
       options = [opt_places, opt_isa],
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_numbers {
+    let command = stack(CommandLines.Command(
+      name = verb_numbers,
+      operands = "[<path>...]",
+      summary = "Group whole numbers by value and show literals with a name in scope.",
+      options = [opt_root, opt_and],
     ))
     return does(command = command, shared = shared)
   }

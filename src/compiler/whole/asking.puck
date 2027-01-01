@@ -21,6 +21,7 @@ import Lists
 import Literals
 import Mentions
 import NameBook
+import Numbered
 import Pages
 import Passages
 import Paths
@@ -29,6 +30,7 @@ import Shell
 import Similar
 import Sourcing
 import Spans
+import Spreading
 import Spellings
 import Symbols
 import Texts
@@ -80,6 +82,64 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   a.book.close(&m)
   if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
   return code
+}
+
+/// Counts a shared file just once. Each program has its own declarations, even for identical module names.
+export positional fn numbers(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let scope = stack(NameBook.Scope)
+  NameBook.read_scope(&m, &typed, 0, &scope)
+  let b = stack(NameBook.Book)
+  if not b.open(&m, &scope) { return CommandLine.failed }
+  let e = &b.now
+  let t = &e.table
+  let counted = stack(Numbered.Count)
+  let digits: &[u64] = m.room.zeros(Spreading.exact_words)
+  let by = &view_from_pointer(&[Pages.System], t.by, 1)[0]
+  let crew = Commands.deep_crew(&m)
+  let seen: &[bool] = m.room.zeros(t.sources.count)
+  let all = scope.paths.count == 0 or all(for one in t.sources.used() { one.standard })
+  var ok = true
+  for k in 0..t.programs.count {
+    let program = t.programs.get(k) else { break }
+    let marks: &[bool] = m.room.zeros(t.sources.count)
+    for at in program.files { marks[at] = true else { break } }
+    let p = stack(Sourcing.Program)
+    if not Sourcing.open(&p, &by) {
+      ok = false
+      break
+    }
+    p.skims = true
+    let units = stack(Lists.List(u32))
+    NameBook.add_all(&m, &e, k, marks, marks, &p, &units)
+    ok = Sourcing.read(&p, true, crew, &by) and p.wrong == 0
+    if ok {
+      let homes: &[Numbered.Home] = p.room.zeros(p.units.count)
+      for n in 0..p.units.count {
+        let read = &Sourcing.read_of(&p, n)[0] else { continue }
+        let home = &homes[n] else { break }
+        Numbered.declarations(&p.room, &read.writer.s, &home)
+      }
+      for n in 0..p.units.count {
+        let at = units.get(n) else { break }
+        let file = t.sources.get(at) else { break }
+        if (seen[at] else true) or (not all and file.standard) { continue }
+        let read = &Sourcing.read_of(&p, n)[0] else { continue }
+        let home = &homes[n] else { break }
+        Numbered.gather(&m.room, &p.room, digits, &read.writer.s, file.path, &home, &homes, &counted)
+      }
+      for at in program.files { seen[at] = true else { break } }
+      ok = not p.room.short
+    } else {
+      Shell.say(p.messages.used())
+    }
+    NameBook.let_go(&p)
+    if not ok { break }
+  }
+  let report = if ok then Numbered.report(&m.room, &counted) else ""
+  b.close(&m)
+  if not ok or m.lacks() { return Checkouts.refuse(first = "could not count the numbers", second = "", third = "") }
+  Shell.say(report)
+  return CommandLine.success
 }
 
 positional fn say_reason(a: &Answer, first: bool, text: [u8]) -> bool {

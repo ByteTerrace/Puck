@@ -56,6 +56,7 @@ const keeping: [[u8]] = [
   "build",
   "link",
   "ask",
+  "numbers",
   "rename",
   "change",
   "move",
@@ -128,6 +129,7 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
     return Measuring.measure(&m, &typed)
   }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
+  if word == "numbers" { return Asking.numbers(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
     if shows { return CodeShowing.show(&m, &typed) }

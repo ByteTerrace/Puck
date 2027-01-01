@@ -253,6 +253,11 @@ return type and either a multi-word name or a shared parameter type and two shar
 closing line tells whether this function was compared by behavior or only by words. Check source contracts
 and intent before sharing a function.
 
+`puckc numbers [<path>...]` groups whole numbers by value. For example, `64`, `0x40` and `1 << 6` count as three
+writings of 64. It lists values with several constant names, then literals in function bodies equal to a constant
+of that module or an exported constant of a module it imports. Only the author can say whether they mean the same
+thing. Separate programs with `--and`. Without paths it takes the checkout's programs, counting a shared file once.
+
 `puckc ask <Module.function> --code` shows the instructions of a function, and `--steps` the steps that they are
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
