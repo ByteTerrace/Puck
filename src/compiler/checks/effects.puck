@@ -583,37 +583,32 @@ positional fn beyond_interface(
   let at = first_position(for one in others where one.is_interface and one.name == m.implements) else { return }
   let shown = &others[at] else { return }
   let there = &shown.module[0] else { return }
-  for f in m.functions.used() {
-    if f.marks & .exported == .none or f.marks & .imported != .none { continue }
-    for k in 0..there.functions.count {
-      let want = there.functions.get(k) else { break }
-      if want.name != f.name { continue }
-      // The interface may not have been worked over yet, and floating-point numbers of its signature are allowed.
-      let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present
-          else want.effect
-      if u8(f.effect) & ~u8(most) == 0 {
-        // A card alone runs it, and an image leaves such a function out, so it could not have its place among those of
-        // the interface.
-        if f.marks & .shades != .none {
-          let span = tree.span(f.node)
-          let say = "Function `{a}` needs a shader, which no interface allows\nnote: Only a card can run it."
-          book.tell(.E010, span.start, span.end, say, types.run(f.name), "")
-          let help = "\nhelp: Leave shader built-ins out, or export it from a module that implements no interface."
-          book.more(span.start, span.end, help)
-        }
-        break
+  for want in there.functions.used() {
+    if want.role != .asked or want.marks & .imported != .none { continue }
+    let member = Modules.shown(&m, want.name) else { continue }
+    if member.means != .function { continue }
+    let f = m.functions.get(member.at) else { continue }
+    // The interface may not have been worked over yet, and floating-point numbers of its signature are allowed.
+    let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present else want.effect
+    if u8(f.effect) & ~u8(most) == 0 {
+      // A card alone runs it, and an image leaves such a function out, so it could not have its place among those of
+      // the interface.
+      if f.marks & .shades != .none {
+        let span = tree.span(f.node)
+        let say = "Function `{a}` needs a shader, which no interface allows\nnote: Only a card can run it."
+        book.tell(.E010, span.start, span.end, say, types.run(f.name), "")
+        let help = "\nhelp: Leave shader built-ins out, or export it from a module that implements no interface."
+        book.more(span.start, span.end, help)
       }
-      let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
-          else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
-          else "accesses memory"
-      // It is told at the header of the module, by its name, since the interface is what says the limit.
-      // An interface can stand in the file in front of that header.
-      let first = tree.node(tree.child(0, .Module)).first
-      let name = tree.tokens.token(sat(first + 1))
-      let say = "Function `{a}` {b}, which its interface does not allow"
-      book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
-      break
+      continue
     }
+    let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
+        else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
+        else "accesses memory"
+    let header = tree.parent(f.node)
+    let name = tree.tokens.token(tree.name_token(header) else tree.node(f.node).first)
+    let say = "Function `{a}` {b}, which its interface does not allow"
+    book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
   }
 }
 

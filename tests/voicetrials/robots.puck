@@ -26,7 +26,7 @@
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-module VoiceRobot takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faults, Gates, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
+module VoiceRobot
 import Arenas
 import Circles
 import CircleWire
@@ -39,7 +39,7 @@ import Pictures
 import Previews
 import Recorders
 import Invitations
-import Native
+import Network
 import Os
 import Pages
 import Shares
@@ -66,7 +66,7 @@ positional fn told(text: [u8], count: u64) {
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
@@ -417,3 +417,5 @@ positional fn write_file(path: [u8], text: [u8]) -> bool {
   Os.close(file = file)
   return is_written
 }
+
+program VoiceRobot { entry VoiceRobot }

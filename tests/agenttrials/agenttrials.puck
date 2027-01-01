@@ -16,7 +16,7 @@
 ///     end <code>     end with <code>
 ///
 /// It takes about two and a half minutes, since a run is lost only after two.
-module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module AgentTrials
 import Children
 import Console
 import Durations
@@ -607,3 +607,5 @@ positional fn count(all: &Json.Items) -> u32 {
   while all.next() bound 1000 { sat(n += 1) }
   return n
 }
+
+program AgentTrials { entry AgentTrials }

@@ -1,10 +1,8 @@
-/// Streams made of memory ([Services.Streams]), for examples. The number of a stream is the address of a [Pipe]. None
-/// of them is there by itself.
-module Streams
+/// Streams made of memory ([Streams]), for examples. The number of a stream is the address of a [Pipe]. None of them is
+/// there by itself.
+module MemoryStreams implements Streams
 import Services
 import Views
-
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 // By the names of `errno.h`.
 const no_file_open: u32 = 9

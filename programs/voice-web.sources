@@ -1,0 +1,13 @@
+@providers/Web
+src/voice/app
+src/voice/engine
+src/voice/ways/web
+src/os/soundlinks.puck
+src/os/soundways.puck
+src/os/web/websounds.puck
+src/host/web/host/sounds.puck
+src/net/web
+src/host/gates.puck
+src/host/faults.puck
+src/host/web/os.puck
+src/std

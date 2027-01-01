@@ -62,7 +62,7 @@
     "head": {
       "patterns": [
         {
-          "match": "^\\s*(module|interface|world|node|platform)\\s+([A-Za-z_][A-Za-z_0-9]*)(?:\\s+(implements)\\s+([A-Za-z_][A-Za-z_0-9]*))?",
+          "match": "^\\s*(module|interface|world|node|program|target)\\s+([A-Za-z_][A-Za-z_0-9]*)(?:\\s+(implements|from)\\s+([A-Za-z_][A-Za-z_0-9]*))?",
           "captures": {
             "1": { "name": "keyword.declaration.module.puck" },
             "2": { "name": "entity.name.namespace.puck" },
@@ -70,7 +70,7 @@
             "4": { "name": "entity.name.namespace.puck" }
           }
         },
-        { "name": "storage.modifier.puck", "match": "\\btakes\\b" },
+        { "name": "storage.modifier.puck", "match": "\\b(takes|bind|image)\\b(?=\\s+[A-Za-z_])" },
         {
           "match": "^\\s*(import)\\s+([A-Za-z_][A-Za-z_0-9]*)",
           "captures": {

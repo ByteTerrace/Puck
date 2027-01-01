@@ -7,9 +7,9 @@
 ///     for one in b.open_places.used() { .. }              // and what nobody can say of
 ///     NameBook.close(&b, &m)
 ///
-/// A program is all sources of some paths, or a root file and the folders in which its modules are looked up, with what
-/// they need of the library. An [Edition] is the programs with one text for each source: [Book.now] with those of the
-/// files, and another one with those that a refactoring wants to write ([edited]).
+/// A program has the sources of the given paths and what they need of the library. An [Edition] is the programs with
+/// one text for each source: [Book.now] with those of the files, and another one with those that a refactoring wants to
+/// write ([edited]).
 ///
 /// Only the sources that have the word are looked into. What their names stand for the reader says ([NameTable]), which
 /// proves nothing for that, and it stays in the store of the next command by a stamp: the compiler, the text of the
@@ -43,7 +43,6 @@ import Paths
 import Pens
 import ResultCaches
 import ResultFiles
-import Rooting
 import Shell
 import SourceFacts
 import Sourcing
@@ -60,9 +59,8 @@ const nowhere: u32 = Grammar.nowhere
 const file: [u8] = "/names"
 const form: u32 = 1
 
-/// The programs that the words of a command name. With [root], [paths] are the folders for its modules. Without, they
-/// are the program, with `--and` between several.
-export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
+/// The programs that the words of a command name. [paths] has `--and` between programs.
+export struct Scope { paths: Lists.List(Shell.Path) }
 
 /// What is known of the names of a source in one program.
 export struct Known {
@@ -85,7 +83,7 @@ export struct Group {
   homes: Lists.List(Home)    // and by them who has each.
   ways: Lists.List(u32)      // The sources that others lead to,
   leads: &[Spans.Span]       // and by source which of these it does.
-  relied: Lists.List(u32)    // Those that the language calls by itself.
+  relied: Lists.List(u32)    // Implicit calls and files that set bindings.
   parts: &[u128]             // By source what a stamp has of it for others, or 0 before somebody asked.
 }
 
@@ -124,8 +122,8 @@ export struct Book {
 
 // ---- The words of a command
 
-/// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands behind
-/// the first [skip], with `--and` between programs.
+/// Puts the programs that the words of a command name into [to] with the operands behind the first [skip], with `--and`
+/// between programs.
 export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, skip: u64, to: &Scope) {
   let one = stack(CommandLines.items(&typed))
   var seen: u64 = 0
@@ -135,8 +133,6 @@ export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, sk
       seen += 1
     } else if one.name == CommandLine.opt_and.name {
       m.room.push(&to.paths, Shell.Path(text = CommandLine.opt_and.name))
-    } else if one.name == CommandLine.opt_root.name {
-      to.root = one.value
     }
   }
 }
@@ -167,15 +163,11 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
   }
   let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
   if Shell.is_folder(m.room.joined([root, "/src/node"])) {
-    // The nodes of all systems lie together. The last one is the compiler.
-    let engine: [Systems.Program] = [
-      .node, .host_windows, .host_linux, .host_web, .host_uefi, .launcher, .channel, .system_memory, .system_uefi, .net,
-      .tools, .puckc
-    ]
-    for which in engine {
-      if which == .tools and not Shell.is_folder(m.room.joined([root, "/tools"])) { continue }
+    let groups = stack(Lists.List([u8]))
+    if not Systems.list_programs(&m, root, &groups) { return false }
+    for word in groups.used() {
       let paths = stack(Lists.List(Shell.Path))
-      Systems.program(&m, root, which, &paths)
+      Systems.sources(&m, root, word, &paths)
       m.room.push(&paths, library)
       m.room.push(&to, Listed(files = paths.used()))
     }
@@ -303,26 +295,20 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
   if not begin(&b, &m) { return no_memory() }
   // By their numbers in the store of files, those that each program was asked for.
   let first = stack(Lists.List([u32]))
-  if scope.root != "" {
-    // Which files a program has that begins in one, and with them which implementer of an interface, [Rooting] alone
-    // says, so that `check --root` and this cannot differ.
-    let files = Rooting.files(&m, scope.root, scope.paths.used(), none) else { return false }
+  let all = stack(Lists.List(Listed))
+  if not programs(&m, scope.paths.used(), &all) { return false }
+  for one in all.used() {
     let own = stack(Lists.List(u32))
-    if not list_files(&b, &m, files, &own) { return false }
+    if not list_files(&b, &m, one.files, &own) { return false }
     m.room.push(&first, m.room.copy(own.used()))
-  } else {
-    let all = stack(Lists.List(Listed))
-    if not programs(&m, scope.paths.used(), &all) { return false }
-    for one in all.used() {
-      let own = stack(Lists.List(u32))
-      if not list_files(&b, &m, one.files, &own) { return false }
-      m.room.push(&first, m.room.copy(own.used()))
-    }
   }
   let std = stack(Lists.List(u32))
   let home = Checkouts.home(&m)
-  let front = m.room.joined([home, "/src/std"])
-  if home != "" and not b.files.list(&m, front, &std) { return false }
+  if home != "" {
+    let files = stack(Lists.List(Shell.Path))
+    if not Checkouts.list_library(&m, home, &files) { return false }
+    for one in files.used() { m.room.push(&std, b.files.number(m.whole(one.text))) }
+  }
   let every: &[u32] = m.room.zeros(b.files.files.count)
   for k in 0..length(every) { every[k] = wrap(u32(k)) }
   b.files.look(&m, every)
@@ -351,13 +337,15 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
     if not has_one_each(&b, &m, &g) { return false }
     m.room.push(&whole, m.room.copy(g.files.used()))
   }
-  let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))
+  let in_library: &[bool] = m.room.zeros(length(every))
+  for at in std.used() { in_library[at] = true else { return false } }
+  let is_open = list_sources(&b, &m, whole.used(), in_library)
   m.lap("listing their modules")
   return (is_open and not m.lacks()) or no_memory()
 }
 
 // Has [Book.now] have the files of the programs [all], each once.
-positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8]) -> bool {
+positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], in_library: [bool]) -> bool {
   let e = &b.now
   let t = &e.table
   if not t.open(by = &m.system) { return false }
@@ -375,12 +363,7 @@ positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8])
         }
         t.room.push(
           &t.sources,
-          Symbols.Source(
-            path = m.shown(one.path),
-            text = one.text,
-            standard = Texts.starts_with(text = one.path, front = front),
-            file = read,
-          ),
+          Symbols.Source(path = m.shown(one.path), text = one.text, standard = in_library[at] else false, file = read),
         )
         t.room.push(&b.numbers, at)
         places[at] = t.sources.count else { break }
@@ -417,6 +400,28 @@ positional fn list_pages(e: &Edition) {
   }
 }
 
+// A provider has two names in this index. Only its own is a declaration.
+positional fn add_home(t: &Symbols.Table, g: &Group, text: [u8], at: u32, place: u32, own: bool) {
+  let name = g.names.intern(text, &t.room.from) else { t.room.mark_short() return }
+  t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = own))
+}
+
+// Build the complete index before following any edge. A contract can precede all of its providers.
+positional fn index_homes(e: &Edition, g: &Group, files: [u32]) {
+  let t = &e.table
+  for nth in 0..length(files) {
+    let at = files[nth]
+    for page in (e.facts[at] else SourceFacts.Facts()).pages {
+      let place = sat(u32(nth))
+      add_home(&t, &g, page.name, at, place, true)
+      if page.implements != "" { add_home(&t, &g, page.implements, at, place, false) }
+    }
+  }
+  t.room.sort(items = &g.homes.used(), less = (a, b) {
+    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.nth < b.nth)
+  })
+}
+
 // Finds by the facts which source of each program leads to which.
 positional fn connect(e: &Edition) {
   let t = &e.table
@@ -427,28 +432,11 @@ positional fn connect(e: &Edition) {
     let files = (t.programs.get(k) else Symbols.Program()).files
     g.leads = t.room.zeros(t.sources.count)
     g.parts = t.room.zeros(t.sources.count)
-    for nth in 0..length(files) {
-      let at = files[nth]
-      for page in (e.facts[at] else SourceFacts.Facts()).pages {
-        let place = sat(u32(nth))
-        if let name = g.names.intern(page.name, &t.room.from) {
-          t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
-        } else {
-          t.room.mark_short()
-        }
-        if page.implements == "" { continue }
-        if let name = g.names.intern(page.implements, &t.room.from) {
-          t.room.push(&g.homes, Home(name = name, source = at, nth = place))
-        } else {
-          t.room.mark_short()
-        }
-      }
-    }
-    t.room.sort(items = &g.homes.used(), less = (a, b) {
-      order_of(a.name) < order_of(b.name) or (a.name == b.name and a.nth < b.nth)
-    })
+    index_homes(&e, &g, files)
     for at in files {
       let facts = e.facts[at] else { continue }
+      // A binding can be in a file without a module. Its name need not occur in any caller.
+      if facts.configures { t.room.push(&g.relied, at) }
       let from = g.ways.count
       for names in stack([facts.names, facts.tests]) {
         for name in names {
@@ -804,6 +792,8 @@ export positional fn add_all(
   units: &Lists.List(u32),
 ) {
   let t = &e.table
+  // An edition owns even a file with just a target or a program. Such a file has no unit to detach.
+  p.lends_files = true
   parse(&m, &e, marks)
   for at in (t.programs.get(program) else Symbols.Program()).files {
     let source = t.sources.get(at) else { continue }
@@ -826,14 +816,8 @@ export positional fn add_all(
   }
 }
 
-/// Detaches the edition's trees before the owner closes the program.
-export positional fn detach(p: &Sourcing.Program) {
-  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
-}
-
 /// Closes [p], whose trees are those of an [Edition].
 export positional fn let_go(p: &Sourcing.Program) {
-  detach(&p)
   Sourcing.close(&p)
 }
 

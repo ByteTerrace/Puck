@@ -1,6 +1,6 @@
-/// What Windows gives a program at its start, its clocks, chance and memory ([Services.Startup]). A text that is no
-/// UTF-16, as half a pair, comes as [Utf16.to_name] writes it.
-module Startup
+/// What Windows gives a program at its start, its clocks, chance and memory ([Startup]). A text that is no UTF-16, as
+/// half a pair, comes as [Utf16.to_name] writes it.
+module WinStartup implements Startup
 import Pages
 import Paths
 import Services
@@ -29,20 +29,6 @@ unsafe {
   }
 }
 unsafe { foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 } }
-
-const holds: Services.Startup = Services.Startup(
-  rules = rules,
-  argument = argument,
-  variable = variable,
-  working_folder = working_folder,
-  own_path = own_path,
-  open_memory = open_memory,
-  random = random,
-  pause = pause,
-  now = now,
-  unix_nanoseconds = unix_nanoseconds,
-  minutes_ahead = minutes_ahead,
-)
 
 export fn rules() -> Paths.Rules { return .windows }
 

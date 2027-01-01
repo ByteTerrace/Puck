@@ -1,0 +1,12 @@
+target Memory {
+  chip x86_64
+  isa baseline
+  abi sysv
+  format elf
+  entry exit
+  bind Disk = MemoryDisk
+  bind Startup = MemoryStartup
+  bind Processes = MemoryProcesses
+  bind Streams = MemoryStreams
+  bind Threads = MemoryThreads
+}

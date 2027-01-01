@@ -4,7 +4,7 @@
 /// alone, so an outline stays smooth at every size, and a corner gets as round as a texel is wide. It has the letters
 /// of Western Europe and the signs that an interface needs. Kerning and ligatures are left out, so a page that has to
 /// look the same switches both off.
-module LetterBaker takes Arenas, Bytes, Console, Disk, Environment, LetterBaker, Memory, Pages, Program, Services, Startup, Streams, Threads
+module LetterBaker
 import Console
 import Environment
 import FileSystem
@@ -213,3 +213,5 @@ positional fn bake(
     }
   }
 }
+
+program LetterBaker { entry LetterBaker }

@@ -1,7 +1,7 @@
 /// Has the relay for a page ([DatagramServing]) carry datagrams both ways, over a WebSocket of its own on 127.0.0.1 and
 /// UDP at the ports 18746 and 18747, and holds that each of them wakes it: a relay that waits on one end alone lets
 /// what comes at the other lie for as long as it waits.
-module RelayTrial takes Arenas, Bytes, Console, Cpu, DatagramServing, Disk, Environment, Faults, Gates, HttpConnections, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+module RelayTrial
 import Console
 import DatagramServing
 import Durations
@@ -123,3 +123,5 @@ positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64)
   c.close()
   return quick
 }
+
+program RelayTrial { entry RelayTrial }

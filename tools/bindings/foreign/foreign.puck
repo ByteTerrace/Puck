@@ -4,7 +4,7 @@
 /// and the results that we do not take. Returns 1 if something differs, and 2 if it could not compare.
 ///
 /// The sources are what is installed here: NuGet's cache, clang and the SDK of Vulkan. The tool fetches nothing.
-module Foreign takes Arenas, Bytes, Children, Console, Disk, Environment, Headers, Memory, Metadata, Models, Ours, Pages, Pairs, Phrases, Processes, Program, Services, Startup, Streams, Threads
+module Foreign
 import Console
 import Environment
 import FileSystem
@@ -612,3 +612,5 @@ positional fn compare_worth(
   }
   return true
 }
+
+program Foreign { entry Foreign }

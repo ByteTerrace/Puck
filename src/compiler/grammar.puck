@@ -22,7 +22,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
-  Ends Rules Between SecretType Bits Id Unsafe
+  Ends Rules Between SecretType Bits Id Unsafe Program Target Selection Binding Image
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -188,6 +188,12 @@ export positional fn text_of(of: &Tree, id: u32) -> [u8] {
 export positional fn own_name(of: &Tree, id: u32, nth: u32) -> [u8] {
   let at = of.own_token_of(id = id, kind = .Name, nth = nth) else { return "" }
   return of.tokens.text(at)
+}
+
+/// Both `key: Module()` and `key = image Module()` give an instance a name of its own.
+export positional fn has_instance_key(of: &Tree, id: u32) -> bool {
+  return of.own_token_of(id = id, kind = .Colon, nth = 0) != none
+      or of.own_token_of(id = id, kind = .Assign, nth = 0) != none
 }
 
 /// Whether the item [id] of a module begins with `export`.
@@ -506,7 +512,10 @@ positional fn closed(p: &Parser, back: u32) -> Made {
 
 // ---- what can begin here
 
-positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) }
+positional fn starts_top(p: &Parser) -> bool {
+  return Texts.has_word(tops, p.word)
+      or ((p.word == "program" or p.word == "target") and p.next == .Name and p.kind_at(wrap(p.at + 2)) == .OpenBrace)
+}
 
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if p.kind_at(i) != .Name or not p.begins_line(i) or p.column_of(i) != 0 { return false }
@@ -2845,7 +2854,13 @@ positional fn pass_block(p: &Parser) {
 positional fn instance(p: &Parser) {
   let from = p.mark()
   p.name("the instance", "Module")
-  if p.kind == .Assign {
+  if p.kind == .Assign and p.text(wrap(p.at + 1)) == "image" {
+    p.take()
+    let marker = p.mark()
+    p.take()
+    p.close(marker, .Image)
+    p.name("the module", "Module")
+  } else if p.kind == .Assign {
     let say = "Expected `:`, found `{}`\nhelp: `:` stands between the name of an instance and its module."
     p.tell(.S004, p.start, p.end, say, "", "")
     p.book.more(p.before, p.end, "\nsuggestion: :")
@@ -2903,6 +2918,8 @@ positional fn plan(p: &Parser) {
   let words = places[place].words
   p.take()
   p.name(if is_node then "the node" else "the world", "Main")
+  let derived = is_node and p.accept_word("from")
+  if derived { p.name("the base node", "Base") }
   // Not a keyword either.
   if not is_node and p.word == "by" {
     p.take()
@@ -2917,6 +2934,21 @@ positional fn plan(p: &Parser) {
   while p.goes_on() and not p.starts_top() bound Views.most {
     p.resume(2)
     p.once()
+    if p.word == "bind" and p.next == .Name {
+      p.binding()
+      continue
+    }
+    if is_node and p.word == "takes" {
+      let clause = p.mark()
+      p.take()
+      p.names("a module", false, false)
+      p.close(clause, .Takes)
+      continue
+    }
+    if derived {
+      p.stray_for("a binding or review list")
+      continue
+    }
     if not p.next_fresh and (p.next == .Name or p.next == .Number or p.next == .OpenBrace) {
       p.mean(Spellings.nearest(p.word, words), "a declaration or instance")
     }
@@ -3173,11 +3205,6 @@ positional fn module_block(p: &Parser) {
   p.take()
   p.name("the module", "Main")
   if p.accept_word("implements") { p.name("the interface", "Os") }
-  let takes = p.mark()
-  if p.accept_word("takes") {
-    p.names("a module", false, false)
-    p.close(takes, .Takes)
-  }
   p.module_items()
   p.close(from, .Module)
 }
@@ -3186,26 +3213,91 @@ positional fn interface_block(p: &Parser) {
   let from = p.mark()
   p.take()
   p.name("the interface", "Os")
-  let _ = p.accept_word("platform")
   p.need(.OpenBrace)
   while p.goes_on() and not p.starts_top() bound Views.most {
     let one = p.mark()
     p.resume(2)
-    if p.word == "fn" or p.word == "positional" or p.word == "unsafe" {
+    if p.accept_word("import") {
+      p.name("the imported module", "Other")
+      p.close(one, .Import)
+    } else if Texts.has_word("struct enum flags const", p.word)
+        or (p.word == "positional" and p.text(wrap(p.at + 1)) == "struct") {
+      p.exportable()
+    } else if p.word == "fn" or p.word == "positional" or p.word == "unsafe" {
       let _ = p.accept_word("positional")
       p.permits = p.accept_word("unsafe")
       p.head("the function", "f")
       p.leaves()
-      if p.word == "node" or p.word == "pure" { p.take() }
+      p.given_back()
+      p.holding()
+      if Texts.has_word("node pure sim floats present", p.word) { p.take() }
       p.close(one, .InterfaceFunction)
       p.permits = false
     } else {
-      p.stray_for("a function declaration (`fn name(...) -> type`)")
+      p.stray_for("a contract declaration")
       p.close(one, .Error)
     }
   }
   p.need(.CloseBrace)
   p.close(from, .Interface)
+}
+
+positional fn binding(p: &Parser) {
+  let one = p.mark()
+  p.take()
+  p.name("the interface", "Disk")
+  p.need(.Assign)
+  p.name("the implementation", "MemoryDisk")
+  p.close(one, .Binding)
+}
+
+positional fn program_instance(p: &Parser) {
+  let from = p.mark()
+  p.take()
+  p.need(.Assign)
+  p.name("the module", "FileSystem")
+  p.need(.OpenParen)
+  while p.goes_on() and p.kind != .CloseParen bound Views.most {
+    p.once()
+    let argument = p.mark()
+    p.name("the interface", "Disk")
+    p.need(.Assign)
+    p.name("the implementation", "MemoryDisk")
+    p.close(argument, .Argument)
+    if not p.accept(.Comma) { break }
+  }
+  p.need(.CloseParen)
+  p.close(from, .Instance)
+}
+
+positional fn composition(p: &Parser) {
+  let from = p.mark()
+  let target = p.word == "target"
+  p.take()
+  p.name(if target then "the target" else "the program", "Main")
+  p.need(.OpenBrace)
+  while p.goes_on() bound Views.most {
+    p.resume(2)
+    p.once()
+    let one = p.mark()
+    if target and p.word == "const" {
+      p.exportable()
+    } else if not target and p.kind == .Name and p.next == .Assign {
+      p.program_instance()
+    } else if p.word == "bind" {
+      p.binding()
+    } else if Texts.has_word(if target then "chip isa abi format entry" else "target entry", p.word) {
+      let returns = target and p.word == "entry"
+      p.take()
+      if not returns or not p.accept_word("return") { p.name("the value", "Main") }
+      p.close(one, .Selection)
+    } else {
+      p.stray_for(if target then "a target field, constant or binding" else "a target, entry, instance or binding")
+      p.close(one, .Error)
+    }
+  }
+  p.need(.CloseBrace)
+  p.close(from, if target then .Target else .Program)
 }
 
 // Goes over all tokens.
@@ -3225,6 +3317,8 @@ positional fn parse_all(p: &Parser) {
       p.plan()
     } else if p.word == "interface" {
       p.interface_block()
+    } else if p.word == "program" or p.word == "target" {
+      p.composition()
     } else if p.starts_top() {
       p.module_block()
     } else if is_item(p.word) {
@@ -3480,7 +3574,7 @@ const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .Behaviour
 
 example {
   holds(
-    "module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "module M\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  takes A\n  entry M() }\n",
     all_items,
   )
   holds(

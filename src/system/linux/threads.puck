@@ -1,6 +1,5 @@
-/// Threads of Linux ([Services.Threads]).
-module Threads
-import Services
+/// Threads of Linux ([Threads]).
+module LinuxThreads implements Threads
 
 unsafe {
   foreign sysv "libc.so.6" {
@@ -15,8 +14,6 @@ unsafe {
     fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   }
 }
-
-const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
 
 unsafe { foreign puck { fn body(given: ptr) -> u32 } }
 

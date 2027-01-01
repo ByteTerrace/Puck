@@ -300,6 +300,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   }
   // The digest of the source asks what the names in it stand for.
   w.program.keeps_names = true
+  w.program.world = name
   if not read_for_code(&w, order) { return false }
   let homes = w.homes.used()
   let own = first_position(for home in homes where is_called(home, name)) else {
@@ -648,7 +649,7 @@ positional fn barred_of(w: &Maker, work: &Worlds.Work) -> Barred? {
   let barred: &[bool] = w.room.zeros(w.program.units.count)
   for k in 0..w.program.units.count {
     let unit = w.program.units.get(k) else { break }
-    if k == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
+    if k == entry or (is_node and takes(&work, t.run(unit.name))) { continue }
     barred[k] = true else { break }
   }
   // The modules whose images were asked already.
@@ -768,8 +769,7 @@ positional fn function_name(w: &Maker, v: &Versions.Versions, rows: [u32], symbo
 // Tells what [found] says (`W013`), at the instance.
 positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
   let is_node = work.tree.kind(work.at) == .Node
-  let say = if is_node then "Node entry `{a}` does not take `{b}`"
-      else "World reaches a function of effect `node` in `{b}`"
+  let say = if is_node then "Node `{a}` does not take `{b}`" else "World reaches a function of effect `node` in `{b}`"
   var note: [u8] = ""
   if found.to != "" and found.from == found.to {
     note = w.room.joined(["\nnote: The entry `", found.to, "` has this effect."])
@@ -779,7 +779,7 @@ positional fn tell_barred(w: &Maker, work: &Worlds.Work, found: Barred) {
   }
   let help = if is_node then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the call."
       else "\nhelp: Move the operation to a node."
-  let entry: [u8] = if is_node then name_of(&w, work.entry_of()) else ""
+  let entry: [u8] = if is_node then work.tree.own_name(work.at, 1) else ""
   let named = stack([entry, found.home])
   work.tell(.W013, work.name_span(found.at), work.text([say, note, help]), named)
 }
@@ -790,12 +790,15 @@ positional fn name_of(w: &Maker, k: u32) -> [u8] {
   return t.run(unit.name)
 }
 
-// Whether the module of the unit [k] has [name] in its `takes`.
-positional fn takes(w: &Maker, k: u32, name: [u8]) -> bool {
-  let unit = w.program.units.get(k) else { return false }
-  let file = &Sourcing.file_of(&w.program, k)[0] else { return false }
-  let tree = &file.tree
-  let clause = tree.child(unit.node, .Takes)
+// A node can narrow its own review list when it replaces an image.
+positional fn takes(work: &Worlds.Work, name: [u8]) -> bool {
+  let home = &work.homes[work.own] else { return false }
+  let own = home.tree.child(home.at, .Takes)
+  if own != nowhere { return permits(&home.tree, own, name) }
+  return permits(&work.tree, work.tree.child(work.at, .Takes), name)
+}
+
+positional fn permits(tree: &Grammar.Tree, clause: u32, name: [u8]) -> bool {
   if clause == nowhere { return false }
   let row = tree.node(clause)
   return any(for n in row.first..max(row.first, row.end) { tree.tokens.text(n) == name })
@@ -823,7 +826,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
   let found: &[[u8]] = w.room.zeros(w.program.units.count)
   for id in home.at..max(home.at, end) {
     if tree.kind(id) != .Instance { continue }
-    let has_key = tree.own_token_of(id = id, kind = .Colon, nth = 0) != none
+    let has_key = tree.has_instance_key(id)
     let module = tree.own_name(id, if has_key then 1 else 0)
     let k = first_position(for unit in w.program.units.used() where t.run(unit.name) == module) else { continue }
     let said = migration(&w, u32(k))
@@ -1396,11 +1399,19 @@ positional fn digest_of_sources(
         if s.m.implements != 0 { implements = s.text(s.m.implements) }
       }
     }
+    let face = w.program.shown.get(k) else { return "" }
+    var provider: [u8] = ""
+    if let at = face.provider { provider = name_of(&w, at) }
+    if face.image != "" {
+      let selected = first(for it in instances where it.key == face.image) else { return "" }
+      provider = name_of(&w, selected.module)
+    }
     let named = referents[k] else []
     unsafe {
       walk.add(SourceDigests.Module(
         name = t.run(unit.name),
         implements = implements,
+        provider = provider,
         tree = u64(address(file.tree)),
         node = unit.node,
         files = files.used(),
@@ -1460,6 +1471,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
       let unit = w.program.units.get(n) else { break }
       if not unit.is_interface or unit.name != s.m.implements { continue }
       let face = &Sourcing.read_of(&w.program, n)[0] else { continue }
+      if let contract = w.program.shown.get(n) { sheet.image_key = contract.image }
       let bytes = stack(Lists.List(u8))
       let none_of_it = stack(Lists.List(u8))
       if not face_of(&w.program, n, &bytes, &none_of_it) { return false }

@@ -1,0 +1,7 @@
+@providers/Windows
+src/voice/host
+src/net/native
+src/host/gates.puck
+src/host/faults.puck
+src/host/win
+src/std

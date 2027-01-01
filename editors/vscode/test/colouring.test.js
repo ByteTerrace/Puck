@@ -28,8 +28,14 @@ async function scope(line, word, nth = 0) {
 
 const cases = [
   ['unsafe fn peek(p: ptr)', 'unsafe', 'storage.modifier.puck'],
-  ['module Bytes takes Os', 'Bytes', 'entity.name.namespace.puck'],
-  ['module Bytes takes Os', 'takes', 'storage.modifier.puck'],
+  ['module Bytes implements Store', 'Bytes', 'entity.name.namespace.puck'],
+  ['module Bytes implements Store', 'implements', 'storage.modifier.puck'],
+  ['node Windowless from Desktop', 'Desktop', 'entity.name.namespace.puck'],
+  ['  takes Bytes', 'takes', 'storage.modifier.puck'],
+  ['program Measure {', 'Measure', 'entity.name.namespace.puck'],
+  ['target Portable {', 'Portable', 'entity.name.namespace.puck'],
+  ['  bind Store = Bytes', 'bind', 'storage.modifier.puck'],
+  ['  disk = image Bytes()', 'image', 'storage.modifier.puck'],
   ['import Lists', 'Lists', 'entity.name.namespace.puck'],
   ['export positional fn copy(to: ptr) {', 'copy', 'entity.name.function.puck'],
   ['export positional fn copy(to: ptr) {', 'positional', 'storage.modifier.puck'],

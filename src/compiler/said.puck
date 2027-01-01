@@ -604,7 +604,7 @@ const rules: [[u8]; Code] = [
   N011 = "Use `var` for reassignment and a reference or writable view for changes to shared data.",
   N012 = "A graphics pass needs one `vertex`, one `fragment` and one `draw`.",
   N013 = "A module cannot depend on itself, even through other modules.",
-  N014 = "Export exactly the functions in the interface, in declaration order.",
+  N014 = "Export every function declared by the interface.",
   N015 = "Include the declaration of each interface the module implements.",
   R001 = """
   sum: An integer or `unit64` result cannot be proved to fit its type.
@@ -695,7 +695,7 @@ const rules: [[u8]; Code] = [
   extra: A function says `extra` behind a result that its callers may leave. A `T?` is none of these, since a `none` that nobody asks for would hide what failed.
   """,
   T024 = "Atomics use 32- or 64-bit unsigned storage, with 8 and 16 bits also allowed for acquire and release.",
-  T025 = "Match the parameter names, parameter types and result type in the interface.",
+  T025 = "Accept all inputs the interface allows and guarantee its results and lifetime clauses.",
   T026 = "A reference must never outlive the storage it refers to.",
   T027 = "The integer type of an enum or flag set must hold every declared number.",
   T028 = "Give each variant or flag a distinct number and declare the integer type for a numbered enum.",
@@ -758,7 +758,7 @@ const rules: [[u8]; Code] = [
   W009 = "Choose a node platform with `os windows`, `os linux`, `os web` or `os uefi`.",
   W010 = "A node's `entry` instance must export `run`.",
   W011 = "A node's world and retiring plan limits must each be in `1..=65536`.",
-  W012 = "Create an instance of exactly one implementation of each interface the world calls.",
+  W012 = "Bind each required interface once to a module that implements it or to a named image of that module.",
   SEC01 = "Secrets cannot control branches, loop counts or early exits.",
   SEC02 = "Addresses, indices and slice bounds must be public because memory access can reveal a secret.",
   SEC03 = "Operations on secrets must take the same time for every secret value.",

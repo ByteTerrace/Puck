@@ -1,0 +1,13 @@
+// puckc compose --out out/own fails "Hall -> Way has no binding"
+interface Way { fn open() -> bool pure }
+module Door implements Way
+export fn open() -> bool { return true }
+module Hall
+state { closed: bool = false }
+tick { closed = not Way.open() }
+world Gates {
+  rate 60
+  Door()
+  Hall()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

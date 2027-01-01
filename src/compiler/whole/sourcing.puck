@@ -62,7 +62,7 @@ import Vetting
 const nowhere: u32 = Core.nowhere
 
 // The words of what only the whole of a program can find.
-const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the program one of the two. `--platform` of `link` and `--program` of `check` say which folder of a system is meant.\nname: {a}"
+const declared_twice: [u8] = "`{a}` is declared in {b}\nhelp: Give the modules distinct names and bind the one the program uses.\nname: {a}"
 /// What is told of the second of a name.
 export const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
@@ -97,6 +97,7 @@ export struct Unit {
   parsed: u64 = 0         /// The tree with what was written behind the module ([JsonCode]), or 0 for that of the file.
   path: [u8] = ""
   is_asked: bool = false  /// Whether it was given to be compiled, and not only to be named.
+  is_instance: bool = false  /// Shares the file of the module that this instance specializes.
   is_given: bool = false  /// Whether its file was added as one to compile. [needs] asks more than these.
   is_known: bool = false  /// Whether an earlier command compiled it and found nothing wrong ([Verdicts]),
   is_along: bool = false  /// and whether it is read all the same, for what it learns of the types of others.
@@ -104,6 +105,7 @@ export struct Unit {
   closes: bool = false    /// Whether a cycle was told of it. A module that it names was not read in front of it then.
   /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
   secret: &[bool] = []
+  selection: [u8] = ""    /// Binding identities that an unordered set of imported stamps would lose.
   stamp: [u8] = ""        /// [Reading.Read.stamp].
   whole: [u8] = ""        /// [Reading.Read.whole].
   names: [u8] = ""        /// What its names stand for, as [NameTable.write] says it, where [Program.skims] asks that,
@@ -135,11 +137,24 @@ export struct Faulty { path: [u8] is_own: bool = false }
 // The descriptor of the state of the module [name] as a running world has it.
 export struct Before { name: u32 = 0 state: [u8] = [] }
 
+export struct Entry { at: u32 name: [u8] }
+
 export struct Program {
   kept: Arenas.Arena
   room: Supplies.Supply    /// What lasts as long as the program.
   types: ptr               /// The table of types, one for all.
   units: Lists.List(Unit)
+  compositions: Lists.List(Composition)
+  detached: Lists.List(u64)  /// Files containing just compositions, without a module to own the file.
+  world: [u8] = ""
+  composition: [u8] = ""
+  entry: u32? = none
+  requested: [u8] = ""
+  entries: Lists.List(Entry)
+  abi: [u8] = ""
+  format: [u8] = ""
+  chip: [u8] = ""
+  isa: [u8] = ""
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   finished: u32            // How many readings of a module are done.
@@ -320,6 +335,8 @@ export positional fn lend(to: &Program, from: &Program, path: [u8], at: u64, by:
   to.was_sound = from.sound
   to.room.push_all(&to.beside, from.beside.used())
   add_read(&to, path, at, true)
+  // Binding changes can alter any caller, including one in a file that did not change.
+  if from.entry != none or from.world != "" or to.compositions.count != 0 { return .others }
   let new = to.room.copy(to.units.used())
   let names = stack(Lists.List([u8]))
   beside_names(&to, path, &names)
@@ -426,8 +443,18 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
   for one in file.mistakes { say(&p, path, tree.tokens.source, one, file.edits, file.words) }
   var end = tree.node(0).next
   var id: u32 = 1
+  let before = p.units.count
+  let first = p.compositions.count
   while id < end bound greatest(u32) {
     let kind = tree.kind(id)
+    // A cached target or override still supplies the bindings for each newly checked caller.
+    let configures = kind == .Target or (kind == .Program and tree.child(id, .Binding) != nowhere)
+    if configures or (is_asked and (kind == .Program or kind == .World or kind == .Node)) {
+      p.room.push(
+        &p.compositions,
+        Composition(tree = tree, file = at, node = id, path = p.room.copy(path), name = tree.own_name(id, 1)),
+      )
+    }
     if kind == .Module or kind == .Interface {
       let token = tree.name_token(id) else tree.node(id).first
       p.room.push(
@@ -445,6 +472,7 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
     }
     id = max(tree.node(id).next, id + 1)
   }
+  if p.units.count == before and p.compositions.count != first { p.room.push(&p.detached, at) }
 }
 
 /// Has the program know that there is a module or an interface [name] somewhere, which nothing that is compiled leads
@@ -608,6 +636,17 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
   // This stands behind all of it. Each part above says by itself that it was ended. This is for one that some day does
   // not: a function that nobody proved tells nothing, so its module would look right.
   if not Crews.goes_on(crew) { return false }
+  if is_read and p.wrong == 0 {
+    if p.entries.count == 0 {
+      if let entry = p.entry { reached(&p, entry) }
+    } else {
+      for one in p.entries.used() {
+        p.entry = one.at
+        p.composition = one.name
+        reached(&p, one.at)
+      }
+    }
+  }
   settle(&p)
   return is_read
 }
@@ -615,6 +654,465 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
 /// Whether [p] says what [one] does of the same line, as two readings of one source do.
 export positional fn has_told(p: &Program, one: Told) -> bool {
   return any(for had in p.told.used() { had.path == one.path and had.line == one.line and had.shown == one.shown })
+}
+
+// A composition is kept beside its modules. A program can have a file of its own with no module in it.
+export struct Composition { tree: Grammar.Tree file: u64 node: u32 path: [u8] name: [u8] selected: bool = false }
+
+positional fn problem(p: &Program, c: &Composition, id: u32, words: [u8]) {
+  tell(&p, c.path, c.tree.tokens.source, .W012, c.tree.span(id), "{a}", words, "", Grammar.Span(0, 0))
+}
+
+positional fn field(p: &Program, c: &Composition, key: [u8]) -> [u8] {
+  var value: [u8] = ""
+  let end = c.tree.node(c.node).next
+  for id in c.node..max(c.node, end) {
+    if c.tree.kind(id) != .Selection or c.tree.own_name(id, 0) != key { continue }
+    if value != "" { problem(&p, &c, id, p.room.joined([c.name, " declares ", key, " twice"])) }
+    value = c.tree.own_name(id, 1)
+  }
+  return value
+}
+
+positional fn target_fields(p: &Program, c: &Composition) {
+  let chip = field(&p, &c, "chip")
+  let isa = field(&p, &c, "isa")
+  let abi = field(&p, &c, "abi")
+  let format = field(&p, &c, "format")
+  let entry = field(&p, &c, "entry")
+  let x64 = chip == "x86_64" and (isa == "baseline" or isa == "upper")
+  let elf = abi == "sysv" and format == "elf" and entry == "exit"
+  let pe = abi == "win64" and (format == "pe_console" or format == "pe_gui") and entry == "exit"
+  let web = chip == "wasm32" and abi == "web" and format == "wasm" and entry == "return" and isa == "baseline"
+  let firmware = (chip == "x86_64" or chip == "arm64")
+      and isa == "baseline"
+      and abi == "win64"
+      and format == "pe_efi"
+      and entry == "return"
+  if (x64 and (elf or pe)) or web or firmware { return }
+  let why = p.room.joined([
+    "Unsupported target combination for ", c.name, ": ", chip, " ", isa, " ", abi, " ", format, " ", entry
+  ])
+  problem(&p, &c, c.node, why)
+}
+
+// A marker belongs to the instance, so it does not displace either of its two names.
+positional fn image_named(c: &Composition, name: [u8]) -> u32? {
+  let end = c.tree.node(c.node).next
+  for id in c.node..max(c.node, end) {
+    if c.tree.kind(id) == .Instance and c.tree.own_name(id, 0) == name and c.tree.child(id, .Image) != nowhere {
+      return id
+    }
+  }
+  return none
+}
+
+struct Variant { original: u32 version: u32 choices: Maps.Map(u32, u32) }
+
+// Compare just the bindings reachable from this module. Two instance names can then share the same unit,
+// including its checked bodies and versions. The original owns the file even if other files intervene.
+positional fn specialized(
+  p: &Program,
+  names: &Names,
+  scope: &[Modules.Scope],
+  k: u32,
+  key: [u8],
+  variants: &Lists.List(Variant),
+) -> u32 {
+  let base = p.units.get(k) else { return k }
+  let local = &scope[0] else { return k }
+  let leads = closure(&p, &names, k)
+  let changed = stack(Maps.Map(u32, u32))
+  for one in local.choices.used() {
+    if (leads[one.key] else false) { entered(&p, &changed, one.key, one.value) }
+  }
+  if changed.is_empty() { return k }
+  for variant in variants.used() {
+    if variant.original != k { continue }
+    let prior = stack(variant.choices)
+    if Maps.equals(a = &prior, b = &changed) { return variant.version }
+  }
+  let t = &table(&p)[0] else { return k }
+  let name = t.enter_run(p.room.joined([key, ".", t.run(base.name)]))
+  let at = p.units.count
+  let unit = Unit(
+    file = base.file,
+    node = base.node,
+    name = name,
+    path = base.path,
+    is_asked = true,
+    is_instance = true,
+  )
+  p.room.push(&p.units, unit)
+  p.room.push(&p.shown, Modules.Shown(name = name, own = base.name, scope = scope))
+  p.room.push(&variants, Variant(original = k, version = at, choices = changed))
+  return at
+}
+
+positional fn arguments_of(p: &Program, names: &Names, c: &Composition, id: u32, leads: [bool], local: &Modules.Scope) {
+  let t = &table(&p)[0] else { return }
+  let key = c.tree.own_name(id, 0)
+  let module = c.tree.own_name(id, 1)
+  let given = stack(Maps.Map(u32, u32))
+  for n in id..max(id, c.tree.node(id).next) {
+    if c.tree.kind(n) != .Argument { continue }
+    let face = c.tree.own_name(n, 0)
+    let choice = c.tree.own_name(n, 1)
+    let at = names.interfaces.get(t.enter_run(face)) else {
+      problem(&p, &c, n, p.room.joined([key, " -> ", face, " is not an interface"]))
+      continue
+    }
+    if not (leads[at] else false) {
+      problem(&p, &c, n, p.room.joined([key, " -> ", module, " does not use ", face]))
+      continue
+    }
+    if given.contains(at) {
+      problem(&p, &c, n, p.room.joined([key, " binds ", face, " twice"]))
+      continue
+    }
+    entered(&p, &given, at, n)
+    let provider = supplying(&p, &names, &c, n, face, choice) else { continue }
+    if (p.shown.get(at) else Modules.Shown(name = 0)).provider == provider { continue }
+    entered(&p, &local.choices, at, provider)
+    if let row = &p.shown.used()[provider] { row.is_bound = true }
+  }
+}
+
+positional fn instances(p: &Program, names: &Names, c: &Composition) {
+  let t = &table(&p)[0] else { return }
+  let variants = stack(Lists.List(Variant))
+  let count = p.units.count
+  for id in c.node..max(c.node, c.tree.node(c.node).next) {
+    if c.tree.kind(id) != .Instance { continue }
+    let key = c.tree.own_name(id, 0)
+    let name = t.enter_run(key)
+    if names.modules.contains(name) {
+      problem(&p, &c, id, p.room.joined([c.name, " -> duplicate instance ", key]))
+      continue
+    }
+    let module = c.tree.own_name(id, 1)
+    let base = names.modules.get(t.enter_run(module)) else {
+      problem(&p, &c, id, p.room.joined([key, " -> unknown module ", module]))
+      continue
+    }
+    if base >= count or names.interfaces.contains(t.enter_run(module)) {
+      problem(&p, &c, id, p.room.joined([key, " needs a module, found ", module]))
+      continue
+    }
+    let home = instance_of(&p, &names, &c, id, base, count, &variants)
+    entered(&p, &names.modules, name, home)
+    let row = &p.shown.used()[home] else { return }
+    p.room.push(&row.aliases, name)
+  }
+}
+
+positional fn instance_of(
+  p: &Program,
+  names: &Names,
+  c: &Composition,
+  id: u32,
+  base: u32,
+  count: u32,
+  variants: &Lists.List(Variant),
+) -> u32 {
+  let scope: &[Modules.Scope] = p.room.zeros(1)
+  let local = &scope[0] else { return base }
+  let leads = closure(&p, &names, base)
+  arguments_of(&p, &names, &c, id, leads, &local)
+  if local.choices.is_empty() { return base }
+  let key = c.tree.own_name(id, 0)
+  for k in 0..count {
+    if not (leads[k] else false) or (p.units.get(k) else Unit()).is_interface { continue }
+    let version = specialized(&p, &names, scope, k, key, &variants)
+    if version != k { entered(&p, &local.locals, k, version) }
+  }
+  return local.locals.get(base) else base
+}
+
+positional fn local_unit(p: &Program, k: u32, at: u32) -> u32 {
+  let scope = &p.shown.used()[k].scope[0] else { return at }
+  return scope.locals.get(at) else at
+}
+
+positional fn supplying(p: &Program, names: &Names, c: &Composition, id: u32, face: [u8], name: [u8]) -> u32? {
+  let t = &table(&p)[0] else { return none }
+  let provider = names.modules.get(t.enter_run(name)) else {
+    problem(&p, &c, id, p.room.joined([c.name, " -> ", face, " -> unknown module ", name]))
+    return none
+  }
+  let unit = p.units.get(provider) else { return none }
+  if unit.file == 0 { p.lacks_file = true return none }
+  let tree = &tree_of(unit)[0]
+  if tree.own_name(unit.node, 2) != "implements" or tree.own_name(unit.node, 3) != face {
+    problem(&p, &c, id, p.room.joined([c.name, " -> ", name, " does not implement ", face]))
+    return none
+  }
+  return provider
+}
+
+positional fn bindings(p: &Program, names: &Names, c: &Composition, selected: bool) {
+  c.selected = selected
+  let defaults = c.tree.kind(c.node) == .Target
+  let t = &table(&p)[0] else { return }
+  let given = stack(Maps.Map(u32, u32))
+  let end = c.tree.node(c.node).next
+  for id in c.node..max(c.node, end) {
+    if c.tree.kind(id) != .Binding { continue }
+    let face = c.tree.own_name(id, 1)
+    let choice = c.tree.own_name(id, 2)
+    let at = names.interfaces.get(t.enter_run(face)) else {
+      problem(&p, &c, id, p.room.joined([c.name, " -> ", face, " is not an interface"]))
+      continue
+    }
+    if let had = given.get(at) {
+      let first = c.tree.own_name(had, 2)
+      problem(&p, &c, id, p.room.joined([c.name, " binds ", face, " twice, to ", first, " and ", choice]))
+      continue
+    }
+    entered(&p, &given, at, id)
+    let image: u32? = image_named(&c, choice)
+    let name = if let instance = image then c.tree.own_name(instance, 1) else choice
+    let provider = supplying(&p, &names, &c, id, face, name) else { continue }
+    if not selected { continue }
+    let shown = &p.shown.used()[at] else { continue }
+    if defaults and (shown.provider != none or shown.image != "") { continue }
+    // The target's library contracts have no authority over an unrelated local declaration.
+    if defaults and (p.units.get(at) else Unit()).is_given and not (p.units.get(provider) else Unit()).is_given {
+      continue
+    }
+    if image == none { shown.provider = provider } else { shown.image = choice }
+  }
+}
+
+// Read target constants as ordinary typed constants. Resolution and checking precede folding of the branch.
+positional fn target_values(p: &Program, names: &Names, c: &Composition) {
+  if c.tree.child(c.node, .Constant) == nowhere { return }
+  let t = &table(&p)[0] else { return }
+  let name = t.enter_run(if c.selected then "Target" else p.room.joined(["Target.", c.name]))
+  if names.modules.contains(name) {
+    problem(&p, &c, c.node, "Target already names a module")
+    return
+  }
+  entered(&p, &names.modules, name, p.units.count)
+  p.room.push(
+    &p.units,
+    Unit(file = c.file, node = c.node, name = name, path = c.path, is_asked = true, is_instance = true),
+  )
+  p.room.push(&p.shown, Modules.Shown(name = name, own = name))
+}
+
+positional fn select(p: &Program, names: &Names, c: &Composition) {
+  let t = &table(&p)[0] else { return }
+  if c.tree.kind(c.node) == .Program {
+    let entry = field(&p, &c, "entry")
+    let at = names.modules.get(t.enter_run(entry)) else {
+      problem(&p, &c, c.node, p.room.joined([c.name, " needs one entry module, found `", entry, "`"]))
+      return
+    }
+    let unit = p.units.get(at) else { return }
+    if unit.file == 0 { p.lacks_file = true return }
+    if tree_of(unit)[0].child(unit.node, .Entry) == nowhere {
+      problem(&p, &c, c.node, p.room.joined([c.name, " -> ", entry, " has no entry"]))
+      return
+    }
+    p.entry = at
+    p.composition = c.name
+    p.room.push(&p.entries, Entry(at = at, name = c.name))
+  }
+  bindings(&p, &names, &c, true)
+  let target = field(&p, &c, "target")
+  if target == "" { return }
+  if p.requested != "" and p.requested != target {
+    problem(&p, &c, c.node, "The requested target does not match the program target")
+    return
+  }
+  for k in 0..p.compositions.count {
+    let other = &p.compositions.used()[k] else { break }
+    if other.name != target or other.tree.kind(other.node) != .Target { continue }
+    p.abi = field(&p, &other, "abi")
+    p.format = field(&p, &other, "format")
+    p.chip = field(&p, &other, "chip")
+    p.isa = field(&p, &other, "isa")
+    bindings(&p, &names, &other, true)
+    target_values(&p, &names, &other)
+    return
+  }
+  problem(&p, &c, c.node, p.room.joined([c.name, " -> unknown target ", target]))
+}
+
+// A derived node inherits the image boundaries of its base. Worlds selects the provider for each inherited slot.
+positional fn base_node(p: &Program, start: u32) -> u32? {
+  var at = start
+  for i in 0..p.compositions.count {
+    let c = &p.compositions.used()[at] else { return none }
+    if c.tree.own_name(c.node, 2) != "from" { return at }
+    let parent = c.tree.own_name(c.node, 3)
+    var found = false
+    for j in 0..p.compositions.count {
+      let other = &p.compositions.used()[j] else { break }
+      if other.name != parent or other.tree.kind(other.node) != .Node { continue }
+      at = j
+      found = true
+      break
+    }
+    if not found {
+      problem(&p, &c, c.node, p.room.joined([c.name, " -> unknown base node ", parent]))
+      return none
+    }
+  }
+  if let c = &p.compositions.used()[start] {
+    problem(&p, &c, c.node, p.room.joined(["Node inheritance cycle through ", c.name]))
+  }
+  return none
+}
+
+positional fn compose(p: &Program, names: &Names, tests: bool) {
+  // Programs with no private choices can share one reading of their target. A link still needs a single entry.
+  var together = tests
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    if c.tree.kind(c.node) != .Program { continue }
+    if c.tree.child(c.node, .Binding) != nowhere
+        or c.tree.child(c.node, .Instance) != nowhere
+        or field(&p, &c, "target") != "" {
+      together = false
+    }
+  }
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    let kind = c.tree.kind(c.node)
+    if kind == .Target {
+      target_fields(&p, &c)
+      for n in 0..k {
+        let other = &p.compositions.used()[n] else { break }
+        if other.name == c.name and other.tree.kind(other.node) == .Target {
+          problem(&p, &c, c.node, p.room.joined(["Duplicate target ", c.name]))
+        }
+      }
+    } else if kind == .Program and p.world == "" {
+      if p.entry != none and not together { problem(&p, &c, c.node, "Choose one program") continue }
+      select(&p, &names, &c)
+      instances(&p, &names, &c)
+    } else if kind == .Node {
+      let base = base_node(&p, k) else { continue }
+      if p.world == c.name {
+        if let parent = &p.compositions.used()[base] { select(&p, &names, &parent) }
+      }
+    } else if p.world != "" and p.world == c.name and kind == .World {
+      select(&p, &names, &c)
+    }
+  }
+  // A command can supply the target beside the sources of an anonymous program.
+  // A written target on the program has already selected its own defaults.
+  if p.world == "" and p.abi == "" {
+    var targets: u32 = 0
+    for k in 0..p.compositions.count {
+      let one = &p.compositions.used()[k] else { break }
+      if one.tree.kind(one.node) == .Target { sat(targets += 1) }
+    }
+    if targets == 1 or p.requested != "" {
+      for k in 0..p.compositions.count {
+        let c = &p.compositions.used()[k] else { break }
+        if c.tree.kind(c.node) != .Target { continue }
+        if p.requested != "" {
+          if c.name != p.requested { continue }
+          p.abi = field(&p, &c, "abi")
+          p.format = field(&p, &c, "format")
+          p.chip = field(&p, &c, "chip")
+          p.isa = field(&p, &c, "isa")
+        }
+        bindings(&p, &names, &c, true)
+        target_values(&p, &names, &c)
+      }
+    }
+  }
+  // An anonymous link has a root too. Check its full path to each foreign call and each imported contract.
+  if p.requested != "" and p.entry == none {
+    for k in 0..p.units.count {
+      let unit = p.units.get(k) else { break }
+      if not unit.is_given or unit.file == 0 or unit.is_interface { continue }
+      if tree_of(unit)[0].child(unit.node, .Entry) == nowhere { continue }
+      if p.entry != none {
+        complain(&p, unit.path, "More than one entry. Choose one program")
+        break
+      }
+      p.entry = k
+      p.composition = p.requested
+    }
+  }
+  // A check of a declaration must reject bad choices even when no output has selected it.
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    if c.selected { continue }
+    bindings(&p, &names, &c, false)
+    if c.tree.kind(c.node) == .Target { target_values(&p, &names, &c) }
+  }
+}
+
+// Report a path only when something is missing. Keep one predecessor per reached module.
+positional fn broken(p: &Program, via: [u32], k: u32, why: [u8]) {
+  let unit = p.units.get(k) else { return }
+  let t = &table(&p)[0] else { return }
+  var path = why
+  var at = k
+  for i in 0..p.units.count {
+    let one = p.units.get(at) else { break }
+    path = p.room.joined([" -> ", t.run(one.name), path])
+    if p.entry == at { break }
+    at = via[at] else { break }
+  }
+  let tree = &tree_of(unit)[0]
+  tell(
+    &p,
+    unit.path,
+    tree.tokens.source,
+    .W012,
+    tree.span(unit.node),
+    "{a}",
+    p.room.joined([p.composition, path]),
+    "",
+    Grammar.Span(0, 0),
+  )
+}
+
+positional fn wrong_abi(p: &Program, k: u32) -> [u8] {
+  if p.abi == "" { return "" }
+  let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return "" }
+  for f in m.functions.used() {
+    if f.marks & .imported != .none { continue }
+    if f.convention == .win64 and p.abi != "win64" { return "win64" }
+    if f.convention == .sysv and p.abi != "sysv" { return "sysv" }
+  }
+  return ""
+}
+
+positional fn reached(p: &Program, entry: u32) {
+  let seen: &[bool] = p.room.zeros(p.units.count)
+  let via: &[u32] = p.room.zeros(p.units.count)
+  let pending = stack(Lists.List(u32))
+  seen[entry] = true else { return }
+  p.room.push(&pending, entry)
+  for next in 0..p.units.count {
+    let k = pending.get(next) else { break }
+    let unit = p.units.get(k) else { break }
+    let abi = wrong_abi(&p, k)
+    if abi != "" { broken(&p, via, k, p.room.joined([" uses foreign ", abi, " on target ABI ", p.abi])) }
+    if unit.job == 0 { continue }
+    let job = p.jobs.get(unit.job - 1) else { continue }
+    let edges = job.needs[job.relied..] else { continue }
+    for at in edges {
+      let one = p.shown.get(at) else { continue }
+      if one.is_interface and Modules.provider_of(p.shown.used(), k, at) == none {
+        let t = &table(&p)[0] else { return }
+        if tree_of(unit)[0].own_name(unit.node, 3) == t.run(one.name) { continue }
+        broken(&p, via, k, p.room.joined([" -> ", t.run(one.name), " has no binding"]))
+      }
+      if (seen[at] else true) { continue }
+      via[at] = k else { return }
+      seen[at] = true else { return }
+      p.room.push(&pending, at)
+    }
+  }
 }
 
 positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
@@ -633,6 +1131,10 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     twice(&p, k)
     elsewhere(&p, &given, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
+  }
+  compose(&p, &names, tests)
+  for face in p.shown.used() {
+    if let at = face.provider { if let row = &p.shown.used()[at] { row.is_bound = true } }
   }
   // Which units a reading takes: first all, and then those that [due] names.
   var takes: [bool] = []
@@ -1173,7 +1675,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       id = max(tree.node(id).next, id + 1)
       continue
     }
-    let at = named(&names, &declared, &t, &tree, id)
+    let at = local_unit(&p, k, named(&names, &declared, &t, &tree, id))
     // Imports and uses together form no cycle, and a module is one with itself.
     let kind = tree.kind(id)
     let is_link = kind == .Import or kind == .Name or kind == .NamedType
@@ -1198,6 +1700,20 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       let other = p.units.get(at) else Unit()
       if other.closes and other.state == 3 and other.read == 0 { unit.closes = true }
       need(&p, &needs, at)
+      // A provider uses its own contract for its types. Only consumers need to wait for its code.
+      if kind != .Module and kind != .NamedType {
+        if let provider = Modules.provider_of(p.shown.used(), k, at) {
+          if provider != k {
+            if (p.units.get(provider) else Unit()).state == 1 {
+              cycle(&p, k, id, provider)
+              unit.closes = true
+            } else {
+              if not plan(&p, &names, provider, sat(deep + 1)) { return false }
+              need(&p, &needs, provider)
+            }
+          }
+        }
+      }
       // What is written behind this one calls that. It is not planned from within its own, as Json's faces are.
       let codecs = codecs_beside(&p, &names, &t, at)
       if codecs != nowhere and codecs != k and (p.units.get(codecs) else Unit()).state != 1 {
@@ -1207,6 +1723,9 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     }
     id += 1
   }
+  if p.entry != none or p.world != "" or p.compositions.count != 0 {
+    unit.selection = selection_of(&p, k, needs.used())
+  }
   unit.has_lines = names.reads_lines and has_arrow(&tree, unit.node, end)
   unit.state = 2
   let sees = seen_by(&p, needs.used())
@@ -1214,6 +1733,26 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   p.room.push(&p.jobs, Job(unit = k, needs = needs.used(), relied = called, sees = sees, size = sat(end - unit.node)))
   unit.job = p.jobs.count
   return not p.room.short
+}
+
+// A module can import both candidates itself. Changing which one supplies a slot must still invalidate its proof.
+positional fn selection_of(p: &Program, k: u32, needs: [u32]) -> [u8] {
+  let t = &table(&p)[0] else { return "" }
+  let unit = p.units.get(k) else { return "" }
+  let made = stack(Lists.List(u8))
+  if unit.is_instance { p.room.push_all(&made, t.run(unit.name)) }
+  if (p.shown.used()[k].is_bound else false) { p.room.push_all(&made, "!") }
+  for n in needs {
+    let face = p.shown.get(n) else { continue }
+    if not face.is_interface { continue }
+    let at = Modules.provider_of(p.shown.used(), k, n) else { continue }
+    let provider = p.shown.get(at) else { continue }
+    p.room.push_all(&made, p.room.joined(["/", t.run(face.name), "=", t.run(provider.name)]))
+  }
+  if made.is_empty() { return "" }
+  let digest: &[u8] = p.room.zeros(Sha256.digest_bytes)
+  if let out = &digest[0..Sha256.digest_bytes] { Sha256.hash(data = made.used(), out = out) }
+  return digest
 }
 
 // Has [needs] take the unit [at] once. One that is at what it names waits for the unit under way, which so does not
@@ -1382,6 +1921,8 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     let whole = (p.units.get(need) else Unit()).whole
     if not contains(imported_whole.used(), whole) { reader.scratch.push_all(&imported_whole, whole) }
   }
+  reader.scratch.push_all(&imported, unit.selection)
+  reader.scratch.push_all(&imported_whole, unit.selection)
   // What is found of a module with a `migrate` hangs on the state before as well, so its stamp takes that in.
   let before = before_of(&p, unit.name)
   if length(before) > 0 {
@@ -1399,7 +1940,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     let one = &p.units.used()[j] else { break }
     let is_seen = job.sees[j] else false
     var shown = Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface)
-    if is_seen { if let had = p.shown.get(j) { shown = had } }
+    if is_seen or j == k { if let had = p.shown.get(j) { shown = had } }
     seen[j] = shown else { break }
   }
   // And what those that it sees learned of where views lie.
@@ -1616,7 +2157,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   declarations(&p, &t, &tree, one.node, &own)
   let asides = stack(Lists.List(u32))
   for id in one.node..max(one.node, tree.node(one.node).next) {
-    let at = named(&names, &own, &t, &tree, id)
+    let at = local_unit(&p, k, named(&names, &own, &t, &tree, id))
     if at == nowhere or at == k { continue }
     if not plan(&p, &names, at, 0) { return false }
     if not any(for had in asides.used() { had == at }) { p.room.push(&asides, at) }
@@ -2164,10 +2705,15 @@ positional fn drop_read(at: u64) {
 
 // Closes the files of the units, but for those that are lent. The units have none behind this.
 positional fn drop_files(p: &Program) {
+  if not p.lends_files {
+    for at in p.detached.used() { unsafe { view_from_pointer(&[Files.File], ptr(at), 1)[0].arena.close() } }
+  }
+  p.detached.clear()
   // Modules of one file share it, and they stand one behind the other.
   var last: u64 = 0
   for k in 0..p.units.count {
     let unit = &p.units.used()[k] else { break }
+    if unit.is_instance { unit.file = 0 continue }
     let at = unit.file
     if at != last and at != 0 and not p.lends_files {
       let file = unsafe { &view_from_pointer(&[Files.File], ptr(at), 1)[0] }

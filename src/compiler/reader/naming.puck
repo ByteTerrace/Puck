@@ -191,16 +191,6 @@ positional fn members_of(s: &Subjects.Subject, type: u32) -> [u8] {
   return to.used()
 }
 
-/// The interface that the other module [name] implements, by whose name alone others call it, or none.
-export positional fn interface_of(s: &Subjects.Subject, name: [u8]) -> [u8] {
-  let run = s.run(name)
-  let at = s.module_named(run)
-  if at == nowhere or at == s.here { return "" }
-  let other = &s.home_of(at)[0] else { return "" }
-  if other.implements == 0 or other.implements == run { return "" }
-  return s.text(other.implements)
-}
-
 /// The name of the enum of this module, if it is the only one, that has a variant [name].
 positional fn enum_with(s: &Subjects.Subject, name: [u8]) -> u32 {
   let run = s.run(name)
@@ -295,17 +285,6 @@ export positional fn no_state(s: &Subjects.Subject, node: u32) {
 
 /// Tells that [text], which stands at [node] before a dot, is neither a value nor a module.
 export positional fn no_module(c: &Writing.Writer, node: u32, text: [u8]) {
-  let hidden = interface_of(&c.s, text)
-  if hidden != "" {
-    c.s.tell(
-      .N001,
-      node,
-      "Calls to `{a}` go through its interface\nhelp: Use `{b}` here.\nsuggestion: {b}",
-      text,
-      hidden,
-    )
-    return
-  }
   let best = stack(Spellings.Closest(word = text))
   for near in stack([near_value(&c, text), near_type(&c.s, text), near_module(&c.s, text)]) {
     if near != "" { best.offer(near) }
@@ -366,17 +345,8 @@ export positional fn relies_on(s: &Subjects.Subject, name: [u8], node: u32) -> b
 export positional fn missing_import(s: &Subjects.Subject, node: u32) {
   let name = s.word(node, 1)
   let token = sat(s.tree.node(node).first + 1)
-  let hidden = interface_of(&s, name)
   let near = near_module(&s, name)
-  if hidden != "" {
-    s.tell_at(
-      .N004,
-      token,
-      "Other modules use the interface of `{a}`\nhelp: Import `{b}`.\nsuggestion: {b}",
-      name,
-      hidden,
-    )
-  } else if near != "" {
+  if near != "" {
     s.tell_at(.N004, token, "Unknown module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
   } else {
     s.tell_at(.N004, token, "Unknown module `{a}`\nhelp: Include its file or directory in the command.", name, "")

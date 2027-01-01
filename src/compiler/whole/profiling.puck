@@ -382,7 +382,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
     let worlds = stack(Lists.List(Assembling.Source))
     if Assembling.gather(&m, r.sources, &worlds) { answer_plans(&m, &w, worlds.used(), false, r) }
     let node = stack(Lists.List(Assembling.Source))
-    if Performing.node_sources(&m, r.home, r.headless, Systems.own, &node) {
+    if Performing.node_sources(&m, r.home, &node) {
       answer_plans(&m, &w, node.used(), true, r)
     }
   }
@@ -395,7 +395,9 @@ positional fn answer_plans(m: &Shell.Shell, w: &Work, sources: [Assembling.Sourc
   let names = stack(Lists.List(Assembling.Named))
   if not Assembling.worlds_of(&m, sources, &names) { return }
   for one in names.used() {
-    if one.is_node != is_node or (is_node and one.name != Systems.node_of(Systems.own)) { continue }
+    if one.is_node != is_node or (is_node and one.name != Performing.node_name(&m, Systems.own, r.headless, false)) {
+      continue
+    }
     let maker = stack(Worldmaking.Maker)
     if not Worldmaking.open(&maker, &m.system) { return }
     Assembling.add_all(&m, &maker, sources)
@@ -503,7 +505,7 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
     if not Seeding.files(&m, home, Systems.own, &paths) { return CommandLine.failed }
   } else {
     m.room.push_all(&paths, o.paths.used())
-    Checkouts.add_services(&m, Systems.own, &paths)
+    Systems.runtime(&m, Checkouts.home(&m), Systems.own, &paths)
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }

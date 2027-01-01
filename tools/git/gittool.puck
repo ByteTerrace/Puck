@@ -5,12 +5,12 @@
 ///     out/gittool log main~3..main
 ///
 /// On Windows take `src/host/win` and `--platform windows`.
-module GitTool takes Arenas, GitHub, Time, Credentials, Native, Jobs, Http, HttpRequests, Surroundings, Admissions, Net, Heaps, GitCrews, GitReceives, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module GitTool
 import Console
 import GitCommands
 import GitTroubles
 import Heaps
-import Native
+import Network
 import Program
 import SystemErrors
 
@@ -23,7 +23,7 @@ unsafe fn command(start: ptr) -> u32 {
   let disk = stack(SystemErrors.Failure)
   if not p.open(start, &disk) { return p.end(1) }
   let t = stack(GitCommands.Tool)
-  Native.begin()
+  Network.begin()
   if not p.environment.arguments(&p.room, &t.words, &disk) { return p.end(1) }
   let here = p.environment.working_folder(&p.room, &disk) else { return p.end(1) }
   let why = stack(GitTroubles.Trouble)
@@ -38,3 +38,5 @@ unsafe fn command(start: ptr) -> u32 {
   Console.write_error("\n")
   return p.end(1)
 }
+
+program GitTool { entry GitTool }

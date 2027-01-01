@@ -466,7 +466,8 @@ tick {
 
 world afloat {
   rate 60
-  Sea()
+  depth = image Sea()
+  bind Depths = depth
   Boat()
   budget { cpu 32 KiB, gpu 1 MiB }
 }
@@ -554,7 +555,8 @@ tick { last = Sounding.read(n = last) }
 
 world sounding {
   rate 60
-  Deep()
+  depth = image Deep()
+  bind Sounding = depth
   Boat()
   budget { cpu 32 KiB, gpu 0 }
 }

@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-module Voices takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxGamepads, LinuxSounds, Memory, Native, Os, OwnSounds, PageSide, PageSounds, Pages, Parcels, Pictures, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WebSounds, WinSounds, InputRequests
+module Voices
 import Arenas
 import Bindings
 import Circles
@@ -21,7 +21,7 @@ import Guests
 import Instants
 import Invitations
 import Keeps
-import Native
+import Network
 import Neighbors
 import Os
 import Pages
@@ -91,7 +91,7 @@ const pixels_most: u64 = 3840 * 2160
 unsafe { cell current }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
@@ -1903,3 +1903,5 @@ positional fn shoot(own: &Room, pixels: [u32]) {
     u32(clamp(own.face.high, 0, 2160)),
   )
 }
+
+program Voices { entry Voices }

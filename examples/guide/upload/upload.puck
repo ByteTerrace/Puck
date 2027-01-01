@@ -2,7 +2,7 @@
 /// secret in it and none to configure.
 ///
 ///     upload https://<account>.blob.core.windows.net <container> <file> [<name>]
-module Upload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Seals, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
+module Upload
 import AzureBlobs
 import AzureChains
 import Credentials
@@ -37,3 +37,5 @@ entry(start: ptr) -> u32 {
   base.close_base()
   return if is_done then 0 else 1
 }
+
+program Upload { entry Upload }

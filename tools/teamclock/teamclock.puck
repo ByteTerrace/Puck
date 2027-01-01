@@ -14,7 +14,7 @@
 ///
 /// For Linux it is `src/host/linux` and `--platform linux`. The number is that of the threads, 8 without it. A second
 /// one says how long a step is, which is measured otherwise: give both of two runs the same.
-module TeamClock takes Arenas, Boots, Bytes, Console, Cpu, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Team, TeamClock, Threads
+module TeamClock
 import Console
 import Durations
 import Environment
@@ -211,3 +211,5 @@ unsafe fn command(start: ptr) -> u32 {
   }
   return p.end(0)
 }
+
+program TeamClock { entry TeamClock }

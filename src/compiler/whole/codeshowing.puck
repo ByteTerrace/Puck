@@ -51,7 +51,6 @@ import Pir
 import PirText
 import Polishing
 import Pricing
-import Rooting
 import Purposes
 import Shell
 import Sha256
@@ -103,11 +102,6 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let called = CommandLines.given(&typed, CommandLine.opt_called) or ran
   let module = plain[0..dot] else ""
   let home = Checkouts.home(&m)
-  if let root = CommandLines.value(&typed, CommandLine.opt_root) {
-    let files = Rooting.files(&m, root, paths.used(), none) else { return CommandLine.failed }
-    paths.count = 0
-    m.room.push_all(&paths, files)
-  }
   if group and module == "std" and paths.count == 0 {
     m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/src/std"])))
   }

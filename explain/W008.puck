@@ -3,7 +3,7 @@ unsafe { foreign c "libc.so.6" {
   fn getpid() -> i32
 } }
 export fn id() -> i32 { return unsafe { getpid() } }
-module sched takes Lib
+module sched
 import Lib
 state { worlds: u32 = 0 }
 export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
@@ -15,6 +15,7 @@ node Box {
   rate 60
   worlds 16
   retiring 2
+  takes Lib
   entry sched()  // says W008 by compose
   budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
 }

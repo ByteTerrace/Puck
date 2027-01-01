@@ -1,7 +1,6 @@
-/// What a page of the web gives a program at its start, its clocks, chance and memory ([Services.Startup]). The folder
-/// that the program works in is what the page gives as the variable `PWD`, or else the root. The program lies in no
-/// file.
-module Startup
+/// What a page of the web gives a program at its start, its clocks, chance and memory ([Startup]). The folder that the
+/// program works in is what the page gives as the variable `PWD`, or else the root. The program lies in no file.
+module WebStartup implements Startup
 import Bytes
 import Pages
 import Paths
@@ -21,20 +20,6 @@ unsafe {
     fn wait(at: ptr, expected: u32, time: u64) -> u32
   }
 }
-
-const holds: Services.Startup = Services.Startup(
-  rules = rules,
-  argument = argument,
-  variable = variable,
-  working_folder = working_folder,
-  own_path = own_path,
-  open_memory = open_memory,
-  random = random,
-  pause = pause,
-  now = now,
-  unix_nanoseconds = unix_nanoseconds,
-  minutes_ahead = minutes_ahead,
-)
 
 export fn rules() -> Paths.Rules { return .linux }
 

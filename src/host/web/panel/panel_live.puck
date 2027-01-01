@@ -1,5 +1,5 @@
 /// The program of the live page of [Panel].
-module PanelLive takes PanelLive, PanelSteps
+module PanelLive
 import PanelSteps
 
 /// Handles an event of the page. The page first calls it without an address to get the size of the memory that it must
@@ -8,3 +8,5 @@ entry(start: ptr) -> u32 {
   if unsafe { start == null } { return u32(size(PanelSteps.Live)) }
   return unsafe { PanelSteps.step(&PanelSteps.Live(start)) }
 }
+
+program PanelLive { entry PanelLive }

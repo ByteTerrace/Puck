@@ -1,7 +1,7 @@
 /// `pages`: goes over views that end where a page does, with nothing behind it, and over views that begin where one
 /// does, with nothing before it. The pages beside it are reserved and not committed, so one byte read or written past
 /// the view stops the program, also where the answer would be right. See the [README](README.md).
-module PageTrials takes Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+module PageTrials
 import BitWords
 import Console
 import Environment
@@ -158,3 +158,5 @@ unsafe fn command(start: ptr) -> u32 {
   Console.write("\n")
   return m.end(if over_sets(at = page, inner = stack([u64; 256])) then 0 else 1)
 }
+
+program PageTrials { entry PageTrials }

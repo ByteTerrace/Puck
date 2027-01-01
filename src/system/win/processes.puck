@@ -1,4 +1,4 @@
-/// Other programs of Windows ([Services.Processes]).
+/// Other programs of Windows ([Processes]).
 ///
 /// A program is born in a job of its own, so nothing that it starts can be outside before somebody puts it there ("a
 /// list of job handles to be assigned to the child process", `PROC_THREAD_ATTRIBUTE_JOB_LIST`,
@@ -8,11 +8,11 @@
 /// Of the handles here a program gets the three that it is given and no other, whatever another thread starts at the
 /// same time (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). They are copies, made for that alone: only code that starts a
 /// program without such a list, as `Os` does, can hand one of them on in the moment before they are closed.
-module Processes
-import Disk
+module WinProcesses implements Processes
+import WinDisk
 import Durations
 import Services
-import Startup
+import WinStartup
 import Time
 import Utf16
 
@@ -84,21 +84,6 @@ unsafe {
     fn GetLastError() -> u32
   }
 }
-
-const holds: Services.Processes = Services.Processes(
-  start = start,
-  wait = wait,
-  end_all = end_all,
-  let_go = let_go,
-  detach = detach,
-  own = own,
-  began = began,
-  end_one = end_one,
-  ready = ready,
-  read = read,
-  write = write,
-  close = close,
-)
 
 const is_missing: u32 = 2
 const refuses: u32 = 5
@@ -181,7 +166,7 @@ fn quoted(to: &[u16], from: u64, word: [u16]) -> u64? {
   var slashes: u32 = 0
   for c in word {
     if c == '"' {
-      for _ in 0..=slashes bound Startup.longest else { return none } {
+      for _ in 0..=slashes bound WinStartup.longest else { return none } {
         to[at] = '\\' else { return none }
         at += 1
       }
@@ -191,7 +176,7 @@ fn quoted(to: &[u16], from: u64, word: [u16]) -> u64? {
     slashes = if c == '\\' then (slashes + 1) else 0
   }
   if is_plain { return at }
-  for _ in 0..slashes bound Startup.longest else { return none } {
+  for _ in 0..slashes bound WinStartup.longest else { return none } {
     to[at] = '\\' else { return none }
     at += 1
   }
@@ -199,7 +184,7 @@ fn quoted(to: &[u16], from: u64, word: [u16]) -> u64? {
   return (at + 1)
 }
 
-// Two words of these signs come back as they were, with [Startup.split] as the C library.
+// Two words of these signs come back as they were, with [WinStartup.split] as the C library.
 const signs: [u16; 4] = ['\\', '"', ' ', 'a']
 
 property(picks: [u8; 8], first: u32 in 0..=8) {
@@ -212,13 +197,13 @@ property(picks: [u8; 8], first: u32 in 0..=8) {
   line[middle] = ' ' else { return false }
   let end = quoted(to = line, from = middle + 1, word = words[first..]) else { return false }
   let all: [u16] = line[0..end] else []
-  let room = stack([u16; Startup.longest])
+  let room = stack([u16; WinStartup.longest])
   let next = stack([1u64])
-  let one = Startup.split(line = all, from = next[0], to = room, next = next) else { return false }
+  let one = WinStartup.split(line = all, from = next[0], to = room, next = next) else { return false }
   one == words[0..first]
-  let other = Startup.split(line = all, from = next[0], to = room, next = next) else { return false }
+  let other = WinStartup.split(line = all, from = next[0], to = room, next = next) else { return false }
   other == words[first..]
-  Startup.split(line = all, from = next[0], to = room, next = next) == none
+  WinStartup.split(line = all, from = next[0], to = room, next = next) == none
 }
 
 example {
@@ -249,7 +234,7 @@ fn plain(name: &[u16], count: u64) -> Plain {
       and (name[7] else 0) == '\\'
   let from: u64 = if is_share then 6 else 4
   let rest = sat(count - from)
-  if rest > Disk.max_path - 1 or last == '.' or last == ' ' {
+  if rest > WinDisk.max_path - 1 or last == '.' or last == ' ' {
     return unsafe { Plain(at = address(name), count = count) }
   }
   if is_share { name[6] = '\\' else { return Plain() } }
@@ -272,17 +257,17 @@ unsafe fn copy_for_child(from: u64, to: ptr) -> u32 {
       options = duplicate_same_access,
     ))
   }
-  let security = stack(Disk.security_attributes_bytes)
-  store(u32, security, Disk.security_attributes_bytes)
+  let security = stack(WinDisk.security_attributes_bytes)
+  store(u32, security, WinDisk.security_attributes_bytes)
   store(u32, security + security_inherit, 1)
   let nul = stack(['N', 'U', 'L', 0u16])
   let handle = CreateFileW(
     path = address(nul),
-    access = Disk.reading | Disk.writing,
-    share = Disk.everybody,
+    access = WinDisk.reading | WinDisk.writing,
+    share = WinDisk.everybody,
     security = security,
-    disposition = Disk.is_there,
-    flags = Disk.as_usual,
+    disposition = WinDisk.is_there,
+    flags = WinDisk.as_usual,
     template = null,
   )
   if u64(handle) == greatest(u64) { return said() }
@@ -290,9 +275,9 @@ unsafe fn copy_for_child(from: u64, to: ptr) -> u32 {
   return 0
 }
 
-const room_units: u64 = Startup.longest
+const room_units: u64 = WinStartup.longest
 // Two paths, the command line and one of its words, and what they need on their way.
-const room_bytes: u64 = 2 * buffers * room_units + Disk.text_per_unit * room_units
+const room_bytes: u64 = 2 * buffers * room_units + WinDisk.text_per_unit * room_units
 
 // Starts [what] with [flags], in the job [job] if that is not null. The [pipes] are the ends of those that it wants. The
 // [information] gets PROCESS_INFORMATION.
@@ -329,13 +314,13 @@ unsafe fn begun(
   let folder = &units_at(room = room, nth = 1)
   let line = &units_at(room = room, nth = 2)
   let word = &units_at(room = room, nth = 3)
-  let text = view_from_pointer(&[u8], room + 2 * buffers * room_units, Disk.text_per_unit * room_units)
-  let own = Disk.exact(path = what.path, text = &text, to = &application)
+  let text = view_from_pointer(&[u8], room + 2 * buffers * room_units, WinDisk.text_per_unit * room_units)
+  let own = WinDisk.exact(path = what.path, text = &text, to = &application)
   if own.code != 0 { return own.code }
   let program = plain(name = &application, count = own.value)
   var directory: ptr = null
   if what.folder != "" {
-    let there = Disk.exact(path = what.folder, text = &text, to = &folder)
+    let there = WinDisk.exact(path = what.folder, text = &text, to = &folder)
     if there.code != 0 { return there.code }
     let short = plain(name = &folder, count = there.value)
     // A program can stand in no folder whose path is longer (`MAX_PATH`).

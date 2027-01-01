@@ -1,7 +1,6 @@
-/// Threads of a page of the web ([Services.Threads]), which take turns: one goes on until it waits.
-module Threads
-import Services
-import Startup
+/// Threads of a page of the web ([Threads]), which take turns: one goes on until it waits.
+module WebThreads implements Threads
+import WebStartup
 
 unsafe {
   foreign sysv "page" {
@@ -12,12 +11,10 @@ unsafe {
   }
 }
 
-const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
-
 /// The stack stays where it is when the thread has ended: a page does not say when that is.
 export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let some = max(stack, 1 << 16) & ~15u64
-  let at = Startup.reserve(bytes = some)
+  let at = WebStartup.reserve(bytes = some)
   if at == null { return 12 }
   return if begin_thread(start = work, given = given, stack = at + some) != 0 then 0 else 11
 }

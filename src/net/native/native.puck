@@ -1,13 +1,13 @@
 /// The table of [Surroundings] for a program on Windows or Linux: the clock, files, sockets, TLS and sealed bytes of
 /// the system.
 ///
-///     Native.begin()
+///     Network.begin()
 ///
 /// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
-module Native
+module Native implements Network
 import Bytes
 import Console
-import Curves
+import NetCurves
 import Doors
 import FileSystem
 import Os
@@ -390,7 +390,7 @@ fn accept(door: u64, until: u64) -> u64 {
 
 unsafe fn seal(ask: ptr) -> i64 {
   let a = &Surroundings.Sealing(ask)
-  let made = Curves.seal(
+  let made = NetCurves.seal(
     a.opens != 0,
     text(a.key, a.key_count),
     text(a.nonce, 12),
@@ -402,25 +402,25 @@ unsafe fn seal(ask: ptr) -> i64 {
 }
 
 unsafe fn public_of(private: ptr, to: ptr) -> u32 {
-  return if Curves.public_of(Number(private).bytes, &Point(to).bytes) then 1 else 0
+  return if NetCurves.public_of(Number(private).bytes, &Point(to).bytes) then 1 else 0
 }
 
 unsafe fn agree(private: ptr, public: ptr, other: ptr, to: ptr) -> u32 {
-  let is_made = Curves.agree(Number(private).bytes, Point(public).bytes, Point(other).bytes, &Number(to).bytes)
+  let is_made = NetCurves.agree(Number(private).bytes, Point(public).bytes, Point(other).bytes, &Number(to).bytes)
   return if is_made then 1 else 0
 }
 
 unsafe fn sign_short(private: ptr, public: ptr, message: ptr, count: u64, to: ptr) -> u32 {
   let digest = stack([u8; 32])
   Sha256.hash(data = text(message, count), out = digest)
-  let is_made = Curves.sign(Number(private).bytes, Point(public).bytes, digest, &Pair(to).bytes)
+  let is_made = NetCurves.sign(Number(private).bytes, Point(public).bytes, digest, &Pair(to).bytes)
   return if is_made then 1 else 0
 }
 
 unsafe fn is_signed(public: ptr, message: ptr, count: u64, signature: ptr) -> u32 {
   let digest = stack([u8; 32])
   Sha256.hash(data = text(message, count), out = digest)
-  return if Curves.is_signed(Point(public).bytes, digest, Pair(signature).bytes) then 1 else 0
+  return if NetCurves.is_signed(Point(public).bytes, digest, Pair(signature).bytes) then 1 else 0
 }
 
 unsafe fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {

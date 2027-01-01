@@ -1368,6 +1368,21 @@ positional fn brought(c: &Writing.Writer, m: &Modules.Module, own: Modules.Funct
   var row = own
   row.there = at
   row.home = m.name
+  // Keep the public labels and obligations. The prover and lowering follow the selected body by home and row.
+  if m.is_interface and own.role == .asked {
+    let face = c.s.module_named(m.name)
+    if let provider = Modules.provider_of(c.s.others, c.s.here, face) {
+      if let concrete = &c.s.home_of(provider)[0] {
+        if let member = Modules.shown(&concrete, own.name) {
+          if member.means == .function {
+            row.home = concrete.name
+            row.there = member.at
+            row.role = .plain
+          }
+        }
+      }
+    }
+  }
   row.node = nowhere
   row.marks = row.marks | .imported
   row.first = nowhere

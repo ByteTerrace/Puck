@@ -13,7 +13,7 @@ import Cpu
 import Faults
 import Instants
 import Pages
-import Startup
+import WebStartup
 import Timers
 
 unsafe {
@@ -354,13 +354,13 @@ export unsafe fn make_dir(path: ptr) -> bool {
 
 /// Reserves [bytes] bytes, which can be used at once and are zero, or returns null. The one heap of a page is that of
 /// [Startup], so a program can have both this module and `src/system`.
-export unsafe fn reserve(bytes: u64) -> ptr { return Startup.reserve(bytes = bytes) }
+export unsafe fn reserve(bytes: u64) -> ptr { return WebStartup.reserve(bytes = bytes) }
 
 /// Gives back what [reserve] gave.
-export unsafe fn release(at: ptr) { Startup.release(at = at) }
+export unsafe fn release(at: ptr) { WebStartup.release(at = at) }
 
 /// Has [to] take memory from this system.
-export fn open_memory(to: &Pages.System) { unsafe { Startup.open_memory(start = null, to = &to) } }
+export fn open_memory(to: &Pages.System) { unsafe { WebStartup.open_memory(start = null, to = &to) } }
 
 /// Whether instructions that a program has just written into its memory can run. A page runs modules of WebAssembly
 /// alone.

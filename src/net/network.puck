@@ -1,0 +1,4 @@
+/// Install the target's implementation of [Surroundings] before a program opens its first job.
+interface Network {
+  fn begin() node
+}

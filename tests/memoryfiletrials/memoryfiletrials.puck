@@ -5,7 +5,7 @@
 ///     out/memoryfiletrials
 ///
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
-module MemoryFileTrials takes Bytes, Pages, Cpu, Faults, Gates, MemoryFiles, Os
+module MemoryFileTrials
 import Bytes
 import MemoryFiles
 import Os
@@ -134,3 +134,5 @@ entry(start: ptr) -> u32 {
   if not MemoryFiles.remove(path = "/dir") { return 39 }
   return if MemoryFiles.is_directory(path = "/") then 0 else 40
 }
+
+program MemoryFileTrials { entry MemoryFileTrials }

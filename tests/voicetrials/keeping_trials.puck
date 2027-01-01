@@ -5,14 +5,14 @@
 ///
 /// It takes the right to read and to write away, holds files open, cuts them short, takes them away, and starts two
 /// programs at once. It ends with 0 if all held. Not for the root of a Linux, which may read everything.
-module KeepingTrials takes Arenas, Blocks, Bytes, Cpu, Curves, Doors, Engines, Faults, Gates, Keeps, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
+module KeepingTrials
 import Arenas
 import Blocks
 import Circles
 import Engines
 import Hpke
 import Keeps
-import Native
+import Network
 import Os
 import Pages
 import Sha256
@@ -532,7 +532,7 @@ positional fn say_key(folder: [u8]) -> u32 {
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let words = stack([[u8; 1024]; 3])
   let first = unsafe { Os.argument(start = start, index = 1, to = &words[1]) } else { return 2 }
   let second = unsafe { Os.argument(start = start, index = 2, to = &words[2]) } else { return 2 }
@@ -568,3 +568,5 @@ entry(start: ptr) -> u32 {
   say(w.shortened(), "", "")
   return unsafe { if load(u64, address(failures)) == 0 then 0 else 1 }
 }
+
+program KeepingTrials { entry KeepingTrials }

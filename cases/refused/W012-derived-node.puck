@@ -1,0 +1,7 @@
+module Main
+// says W012 "Missing -> unknown base node Nothing"
+node Missing from Nothing { }
+// says W012 "Node inheritance cycle through First"
+node First from Second { }
+// says W012 "Node inheritance cycle through Second"
+node Second from First { }

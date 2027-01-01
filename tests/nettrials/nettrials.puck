@@ -5,7 +5,7 @@
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-module NetTrials takes Arenas, AzureBlobs, AzureTrials, BlobLinks, BlobStand, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, EntraStand, Environment, Faults, Gates, GitHub, GitHubStand, GitHubTrials, Heaps, Http, HttpRequests, JobTrials, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Program, Seals, Secrets, Services, Sockets, Stands, Startup, Storage, StorageTrials, Streams, Surroundings, ThingStand, Threads, Tls, TrialRuns, WireTrials
+module NetTrials
 import AzureTrials
 import BlobStand
 import Console
@@ -21,7 +21,7 @@ import JobTrials
 import Jobs
 import Lists
 import LiveTrials
-import Native
+import Network
 import Os
 import PageStand
 import Program
@@ -109,7 +109,7 @@ positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
 
 positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   let _ = Os.hear_faults()
-  Native.begin()
+  Network.begin()
   let base = &Jobs.open_base()[0] else { return 2 }
   let side = &Jobs.open(&base)[0] else { return 2 }
   let first = word(words, 0)
@@ -175,3 +175,5 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   GitToolTrials.all(&r)
   return finish(&r, &side)
 }
+
+program NetTrials { entry NetTrials }

@@ -1,5 +1,5 @@
-/// A disk made of memory ([Services.Disk]), for examples of what a program does when a disk is full, a file is held, a
-/// folder is closed or the power goes. It goes by the rules and the numbers of Linux.
+/// A disk made of memory ([Disk]), for examples of what a program does when a disk is full, a file is held, a folder is
+/// closed or the power goes. It goes by the rules and the numbers of Linux.
 ///
 ///     let w = stack(Disk.World)
 ///     let root = Disk.begin(&w)                        // "/0000007ffe12a3b0"
@@ -12,39 +12,10 @@
 /// An example has no memory of its own but its stack, and no function can keep an address between two calls (`X002`).
 /// So the first part of each path says where the world lies, and the number of an open file where that does. Nothing
 /// else is shared, and two of them can stand beside each other. A path that is not from such a root on names nothing.
-module Disk
+module MemoryDisk implements Disk
 import Services
 import Texts
 import Views
-
-const holds: Services.Disk = Services.Disk(
-  kind_of = kind_of,
-  open = open,
-  create = create,
-  size_of = size_of,
-  read = read,
-  read_at = read_at,
-  write_at = write_at,
-  append = append,
-  flush = flush,
-  close = close,
-  flush_at = flush_at,
-  move = move,
-  remove = remove,
-  make_folder = make_folder,
-  remove_folder = remove_folder,
-  open_folder = open_folder,
-  next_in = next_in,
-  close_folder = close_folder,
-  may_run = may_run,
-  look = look_at,
-  make_link = make_link,
-  read_link = read_link,
-  let_run = let_run,
-  renew = renew,
-  lock = lock,
-  unlock = unlock,
-)
 
 // By the names of `errno.h`.
 const no_entry: u32 = 2

@@ -161,6 +161,11 @@ positional fn rest_of_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]
 positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not Seeding.files(&m, home, .web, &files) { return false }
+  // A compiler running inside the page reads the same inventories when it rebuilds itself and its host.
+  for name in stack(["compiler/Web", "targets/Web", "host/Web"]) {
+    m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/", name, ".sources"])))
+  }
+  m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/host.puck"])))
   for name in own_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
   for name in panel_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
   // The same bytes on every system: each path as one spelling of it, in one order, once. A name is what stands behind

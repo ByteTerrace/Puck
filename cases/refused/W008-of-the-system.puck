@@ -7,7 +7,7 @@ unsafe {
   }
 }
 export fn id() -> i32 { return unsafe { getpid() } }
-module sched takes Lib
+module sched
 import Lib
 state { worlds: u32 = 0 }
 export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
@@ -15,6 +15,7 @@ export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return 0
 }
 node Box {
+  takes Lib
   os linux
   rate 60
   worlds 16

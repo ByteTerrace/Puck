@@ -168,6 +168,12 @@ export const opt_platform: CommandLines.Option = CommandLines.Option(
   kind = .choice,
   says = "Select the target system.",
 )
+export const opt_target: CommandLines.Option = CommandLines.Option(
+  name = "--target",
+  value = "<name>",
+  kind = .text,
+  says = "Select a declared target with its entry, ABI and default bindings.",
+)
 const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "windows|linux|web|uefi",
@@ -503,12 +509,6 @@ export const opt_compare_run: CommandLines.Option = CommandLines.Option(
   value = "<dir>",
   kind = .text,
   says = "Compare with the saved state of another run.",
-)
-export const opt_root: CommandLines.Option = CommandLines.Option(
-  name = "--root",
-  value = "<file>",
-  kind = .text,
-  says = "Start at this entry or world file. Paths are module search directories.",
 )
 export const opt_links: CommandLines.Option = CommandLines.Option(
   name = "--links",
@@ -1037,10 +1037,10 @@ export positional fn with_command(
       name = verb_check,
       operands = "[<path>...]",
       summary = "Check sources and run their tests, check links or find unreached code.",
-      details = "For sources, supply paths or a root. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
+      details = "For sources, supply paths or a program. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
-        opt_links, opt_unreached, opt_root, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check,
-        opt_unjudged, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_links, opt_unreached, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
+        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1111,11 +1111,11 @@ export positional fn with_command(
       summary = "Link one entry module and its dependencies into a program.",
       details = "Choose a platform. The code goes through the passes. Defaults to the entry name with the platform suffix and baseline code. An upper program refuses processors without ISA 2. Product, company and version go together on Windows only.",
       options = [
-        opt_platform_link, opt_arch, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product, opt_company,
-        opt_version, opt_version_text, opt_description, opt_root
+        opt_platform_link, opt_target, opt_arch, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product,
+        opt_company, opt_version, opt_version_text, opt_description
       ],
       notes = [
-        noted(opt_platform_link, "Required for every link."),
+        noted(opt_platform_link, "Choose one of --platform and --target."),
         noted(opt_arch, "Requires --platform uefi."),
         noted(opt_subsystem, "Requires --platform windows."),
         noted(opt_product, link_identity),
@@ -1183,9 +1183,7 @@ export positional fn with_command(
       summary = "Show a declaration, its uses, similar functions or its machine code.",
       details = "Use --code for Module.function, the exports of Module, or std. Add --called to see the internal calling convention.",
       least = 1,
-      options = [
-        opt_root, opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code
-      ],
+      options = [opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code],
       rules = [
         wants(opt_isa, opt_code),
         wants(opt_called, opt_code),
@@ -1205,7 +1203,7 @@ export positional fn with_command(
       summary = "Rename a declaration and update its uses in place.",
       details = "Use Module.name or file:line:column for a local. Supply an unqualified new name.",
       least = 2,
-      options = [opt_root, opt_and],
+      options = [opt_and],
     ))
     return does(command = command, shared = shared)
   }
@@ -1216,7 +1214,7 @@ export positional fn with_command(
       summary = "Replace a parameter list and update calls in place.",
       details = "Quote the whole list. Give new parameters values for existing calls. Omitted parameters are removed. Errors can remain.",
       least = 2,
-      options = [opt_root, opt_and],
+      options = [opt_and],
     ))
     return does(command = command, shared = shared)
   }
@@ -1227,7 +1225,7 @@ export positional fn with_command(
       summary = "Move declarations and their exclusive helpers to a module.",
       details = "Include leading comments and examples. Update imports and uses when checks pass.",
       least = 2,
-      options = [opt_root, opt_and],
+      options = [opt_and],
     ))
     return does(command = command, shared = shared)
   }
@@ -1237,7 +1235,7 @@ export positional fn with_command(
       operands = "[<path>...]",
       summary = "Replace, add or remove declarations by name, in all files or none.",
       details = "Reads edits from standard input. Each begins with a line and has its text below, up to the next one:\n    === replace Module.name <code>\n    === replace Module.name <code> whole\n    === remove Module.name <code>\n    === add to Module\n    === add after Module.name\n    === add before Module.name\n  Take the code from puckc ask Module.name --source. It is refused once the declaration is another one. A comment and tests that a new text leaves out stay as they were, unless the edit says whole. Imports follow. Checks what changed, and who uses it unless only the body of a function is another one. Says the lines that differ and the mistakes that are new. Errors can remain.",
-      options = [opt_edits, opt_root, opt_and],
+      options = [opt_edits, opt_and],
     ))
     return does(command = command, shared = shared)
   }
@@ -1405,8 +1403,14 @@ positional fn has_second_set(parsed: &CommandLines.Parsed) -> bool {
 
 // What `link` refuses of the system, the processor and what a file for Windows says of itself. [n] counts the paths.
 positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> CommandLines.Problem {
-  if n == 0 and not CommandLines.given(&parsed, opt_root) { return refused("supply paths or", opt_root.name) }
+  if n == 0 { return refused("supply a path for", verb_link) }
   let platform = CommandLines.value(&parsed, opt_platform) else ""
+  if CommandLines.given(&parsed, opt_target) {
+    for option in stack([opt_platform, opt_arch, opt_isa, opt_subsystem]) {
+      if CommandLines.given(&parsed, option) { return conflict(opt_target, option) }
+    }
+    return CommandLines.Problem()
+  }
   if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
   if platform != "uefi" and CommandLines.given(&parsed, opt_arch) { return refused("only UEFI takes", opt_arch.name) }
   if platform == "uefi" and (CommandLines.value(&parsed, opt_isa) else "") == "upper" {
@@ -1523,9 +1527,6 @@ positional fn emulate_combinations(parsed: &CommandLines.Parsed, n: u64) -> Comm
 positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   let name = command.name
   let n = parsed.operands
-  if CommandLines.given(&parsed, opt_root) and CommandLines.given(&parsed, opt_and) {
-    return conflict(opt_root, opt_and)
-  }
   if name == verb_check {
     for alone in stack([opt_links, opt_unreached]) {
       if not CommandLines.given(&parsed, alone) { continue }
@@ -1574,7 +1575,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   if name == verb_check {
     if CommandLines.given(&parsed, opt_worker) {
       if n > 0 { return refused("omit paths with", opt_worker.name) }
-      for o in stack([opt_root, opt_fix, opt_update_cases]) {
+      for o in stack([opt_fix, opt_update_cases]) {
         if CommandLines.given(&parsed, o) { return conflict(opt_worker, o) }
       }
     }
@@ -1589,9 +1590,9 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
       // Cases are rewritten one after the other in this process.
       if CommandLines.given(&parsed, opt_each) { return conflict(opt_update_cases, opt_each) }
     }
-    let is_named = CommandLines.given(&parsed, opt_root) or CommandLines.given(&parsed, opt_program)
+    let is_named = CommandLines.given(&parsed, opt_program)
     if n == 0 and not is_named and not CommandLines.given(&parsed, opt_worker) {
-      return refused("supply paths or", opt_root.name)
+      return refused("supply paths or", opt_program.name)
     }
   }
   if name == verb_hand {
@@ -1819,7 +1820,7 @@ example {
   accepts("check", ["--links", "README.md", "spec", "--cores", "2"])
   not accepts("check-links", [])
   not accepts("check", ["--links", "--fix", "src"])
-  not accepts("check", ["--root", "a", "--links"])
+  not accepts("check", ["--program", "a", "--links"])
   accepts("compose", ["a"])
   accepts("page", ["--serve-existing", "--port", "8080"])
   accepts("page", ["--compiler-sources", "--serve"])
@@ -1829,7 +1830,7 @@ example {
   not accepts("link", ["a", "--platform", "uefi", "--isa", "upper"])
   accepts("cache", ["--remove", "--older", "7"])
   accepts("states", ["stroll"])
-  accepts("ask", ["A", "--root", "a"])
+  accepts("ask", ["A", "a"])
   accepts("rename", ["A.x", "y"])
   accepts("change", ["A.x", "()"])
   accepts("move", ["A.x", "B"])
@@ -1963,10 +1964,10 @@ example {
   not accepts("ask", ["A", "--and", "b"])
   accepts("ask", ["A", "--source", "a"]) and not accepts("ask", ["A", "--source", "--code"])
   accepts("ask", ["A.f", "--alike", "a", "--and", "b"])
-  accepts("ask", ["A.f", "--root", "a", "--alike"])
+  accepts("ask", ["A.f", "a", "--alike"])
   not accepts("ask", ["A.f", "--alike", "--source"])
   not accepts("ask", ["A.f", "--alike", "--steps"]) and not accepts("ask", ["A.f", "--code", "--alike"])
-  accepts("ask", ["A", "--code", "--root", "a"])
+  accepts("ask", ["A", "--code", "a"])
   accepts("ask", ["A.f", "--code", "--called"])
   not accepts("ask", ["A.f", "--called"])
   not accepts("check", ["a", "--platform", "linux"])

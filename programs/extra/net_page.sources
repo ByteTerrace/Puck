@@ -1,0 +1,7 @@
+tests/pagegittrials
+src/git
+src/github
+tests/nettrials/github_trials.puck
+tests/nettrials/github_stand.puck
+tests/nettrials/git_server_trials.puck
+tests/nettrials/git_stand.puck

@@ -1,5 +1,5 @@
 /// Handles the events of [Panel] for its page and its canvas.
-module PanelSteps takes PanelSteps
+module PanelSteps
 import HtmlTexts
 import LivePages
 import Patches

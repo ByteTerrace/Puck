@@ -1,6 +1,6 @@
 /// `turned`: puts the lines of a file in reverse order. The pipeline links and runs it with a `puckc` out of a release,
 /// on a machine without a checkout (`.github/workflows/package.yml`). It is the first program of `spec/system.md`.
-module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
+module Turned
 import Console
 import Environment
 import FileSystem
@@ -35,3 +35,5 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
   }
   return FileSystem.write(to, made.used(), .stored, FileSystem.How(), &why)
 }
+
+program Turned { entry Turned }

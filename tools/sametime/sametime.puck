@@ -68,7 +68,7 @@
 /// that off, all of them say `same`, but for `hmac-32` as code for ISA 1, where up to 0.2 of a cycle was left in 7 of 9
 /// runs, and nobody knows of what. So a function of the library that differs by so little does not say that an
 /// instruction is marked wrongly.
-module SameTime takes Aes, Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, SameTime, Secrets, Services, Startup, Streams, Threads
+module SameTime
 import Aes
 import Base64
 import Bits
@@ -1990,3 +1990,5 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   Console.write(end.shortened())
   return if all.blind != 0 or all.seeing != 0 then 1 else 0
 }
+
+program SameTime { entry SameTime }

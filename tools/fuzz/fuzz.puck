@@ -2,7 +2,7 @@
 /// [README](README.md).
 ///
 ///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
-module Fuzz takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Verdicts
+module Fuzz
 import Arenas
 import BeliefPrograms
 import Binomial
@@ -530,3 +530,5 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
   Console.write("\n")
   return 1
 }
+
+program Fuzz { entry Fuzz }

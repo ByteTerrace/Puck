@@ -16,7 +16,5 @@ fn untyped(x: Harbour.Boat) -> u32 { return 1 }
 fn near() -> u32 { return Listz.most }
 // says N001 suggestion "Did you mean `Clocks`"
 fn near_type(x: Clokcs.Time) -> u32 { return 1 }
-// says N001 suggestion "Calls to `Fixed` go through its interface"
-fn hidden() -> u32 { return Fixed.now() }
 // says N001 placeholder "`Boats` is not a module here"
 fn both(x: Boats.Sort) -> u32 { return 1 }

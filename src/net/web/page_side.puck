@@ -1,11 +1,11 @@
 /// The table of [Surroundings] for a page of the web: `fetch` in place of connections, and a window, a frame or the
 /// page itself for a sign-in. [net.js](net.js) has the functions behind it.
 ///
-///     PageSide.begin()
+///     Network.begin()
 ///
 /// at the start of a program is all that the modules of `src/std/net`, and those of the services on top of them, need.
 /// What a page must not have is missing here: a private key, a program of the visitor and a door for others.
-module PageSide
+module PageSide implements Network
 import Bytes
 import Console
 import FileSystem

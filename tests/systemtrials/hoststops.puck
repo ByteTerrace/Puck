@@ -95,3 +95,5 @@ positional fn stopped(role: [u8], wheel: u32) -> u32 {
   Console.write(Faults.line(to = stack([u8; Faults.line_room]), fault = &ended))
   return 0
 }
+
+program HostStops { entry HostStops }

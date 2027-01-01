@@ -18,7 +18,7 @@ call them (`E002`): what a world needs of outside comes as an [input](input.md).
 This one puts the lines of a file in reverse order. Save it as `out/turned/turned.puck`:
 
 ```
-module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
+module Turned
 import Console
 import Environment
 import FileSystem
@@ -55,12 +55,13 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
 }
 ```
 
-`puckc link` finds the modules of `src/system` that a program imports, with those of the system that it is for:
+The [Linux target](../targets/Linux.puck) binds the services used by this program. A one-file tool can use its
+defaults directly.
 
-    puckc link out/turned/turned.puck --platform linux --out-file out/turned/turned
+    puckc link out/turned/turned.puck --target Linux --out-file out/turned/turned
 
-`check` has to be given them: `src/system/*.puck` and one of `src/system/win`, `linux`, `web` and `memory`. The program
-names in `takes` each other module whose `node` functions it reaches, and the names are the same for every system.
+A [program](lang.md#9-interfaces) can bind a service to a different provider. The
+[system trials](../src/system/memory/filesystemtrials.puck) exercise the same file operations with a disk in memory.
 
 ## When something fails
 

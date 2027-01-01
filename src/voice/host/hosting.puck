@@ -9,7 +9,7 @@
 /// if they do not open, and ends. Ctrl+C ends it at any moment.
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks.
-module VoiceHost takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module VoiceHost
 import Arenas
 import CircleWire
 import Doors
@@ -18,6 +18,7 @@ import Hpke
 import Instants
 import Invitations
 import Native
+import Network
 import Os
 import Pages
 import Relays
@@ -71,7 +72,7 @@ struct Wishes {
 positional fn say(parts: [u8]) { let _ = Os.out(text = parts) }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let kept = stack([[u8; 1024]; 10])
   let wishes = stack(Wishes)
   for i in 0..10 {
@@ -646,3 +647,5 @@ positional fn flush(own: &Room, i: u32 in 0..connections_most) {
     if c.sort == .web { c.frame = sat(c.frame - u64(done)) }
   }
 }
+
+program VoiceHost { entry VoiceHost }

@@ -1,5 +1,5 @@
 /// The peer of the echo world. [trials.mjs](trials.mjs) starts it once the node has the port.
-module DatagramPeer takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+module DatagramPeer
 import Console
 import Os
 import Program
@@ -54,3 +54,5 @@ fn exchange(socket: u64) -> bool {
   }
   return false
 }
+
+program DatagramPeer { entry DatagramPeer }

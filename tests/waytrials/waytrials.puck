@@ -4,14 +4,14 @@
 ///
 /// From the root of the checkout, for Windows, and for Linux with `src/host/linux` and `--platform linux`:
 ///
-///     puckc link --root tests/waytrials/waytrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/waytrials.exe
+///     puckc link tests/waytrials/waytrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/waytrials.exe
 ///     out/waytrials.exe
 ///
 /// It ends with 0 if all held, and else says what did not.
 ///
 /// To see that it notices, each of these makes it fail: take `h.way.reset()` out of [Making.end_way], or have
 /// [Making.program] copy the steps into the memory of the versions.
-module WayTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module WayTrials
 import Arenas
 import Commands
 import Crews
@@ -92,3 +92,5 @@ positional fn tried(m: &Shell.Shell, h: &Making.Making) -> [u8] {
 positional fn held(h: &Making.Making) -> u64 {
   return sat(sat(h.kept.in_use() + h.versions.o.kept.in_use()) + h.way.in_use())
 }
+
+program WayTrials { entry WayTrials }

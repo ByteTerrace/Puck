@@ -21,7 +21,7 @@
 ///
 /// `--devices` says which gamepads the window of the game takes (`spec/input.md` §7), and each host that is started
 /// gets it as it was given. It stands behind all other words. `install` and `setup` open no window and do not take it.
-module Launcher takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
+module Launcher
 import ChannelDownloads
 import ContentStore
 import DurableFiles
@@ -480,3 +480,5 @@ unsafe fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
   let code = Os.run_program(path = path, arguments = arguments) else { return false }
   return code == 0
 }
+
+program Launcher { entry Launcher }

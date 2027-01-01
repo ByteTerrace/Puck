@@ -1,15 +1,15 @@
-/// Examples of `Children` with a program that a function here plays ([Processes.World]). What the systems themselves do
-/// is for `tests/systemtrials`.
+/// Examples of `Children` with a program that a function here plays ([MemoryProcesses.World]). What the systems
+/// themselves do is for `tests/systemtrials`.
 module ChildrenTrials
 import Arenas
 import Children
 import Lists
-import Processes
+import MemoryProcesses
 import Supplies
 import SystemErrors
 
 struct Bench {
-  world: Processes.World
+  world: MemoryProcesses.World
   arena: Arenas.Arena
   room: Supplies.Supply
   said: Lists.List(u8)
@@ -22,31 +22,31 @@ positional unsafe fn begin(b: &Bench, memory: &[u8], plays: ptr) {
   b.arena.over(memory)
   b.room.open(&b.arena.source)
   b.world.plays = plays
-  b.path = Processes.path_of(&b.world)
+  b.path = MemoryProcesses.path_of(&b.world)
 }
 
 // Says its arguments and its folder, and ends with 3.
 unsafe fn tells(at: ptr) -> u32 {
-  let turn = &view_from_pointer(&[Processes.Turn], at, 1)[0]
+  let turn = &view_from_pointer(&[MemoryProcesses.Turn], at, 1)[0]
   for word in turn.words {
     turn.says.write(word)
     turn.says.write("|")
   }
   turn.says.write(turn.folder)
-  return Processes.ends(3)
+  return MemoryProcesses.ends(3)
 }
 
 // Says what it hears, until nothing more comes.
 unsafe fn repeats(at: ptr) -> u32 {
-  let turn = &view_from_pointer(&[Processes.Turn], at, 1)[0]
+  let turn = &view_from_pointer(&[MemoryProcesses.Turn], at, 1)[0]
   turn.says.write(turn.heard)
-  return if turn.is_shut then Processes.ends(0) else Processes.goes_on
+  return if turn.is_shut then MemoryProcesses.ends(0) else MemoryProcesses.goes_on
 }
 
 // Says something and never ends.
 unsafe fn stays(at: ptr) -> u32 {
-  view_from_pointer(&[Processes.Turn], at, 1)[0].says.write("here")
-  return Processes.goes_on
+  view_from_pointer(&[MemoryProcesses.Turn], at, 1)[0].says.write("here")
+  return MemoryProcesses.goes_on
 }
 
 example {
@@ -94,7 +94,7 @@ example {
   unsafe { begin(&b, stack([u8; 4096]), address(repeats)) }
   let c = stack(Children.Child)
   let order = Children.Order(path = b.path, input = .pipe, output = .pipe)
-  Children.start(&c, order, [], &b.why) and c.process.number == Processes.number and Children.ended(&c, 0) == none
+  Children.start(&c, order, [], &b.why) and c.process.number == MemoryProcesses.number and Children.ended(&c, 0) == none
   let to = stack([u8; 4])
   Children.send(&c, "a text", &b.why) and Children.read(&c, to, &b.why) == 4 and to == "a te"
   Children.read(&c, to, &b.why) == 2 and Children.read(&c, to, &b.why) == none
@@ -109,7 +109,7 @@ example {
   not Children.send(&c, "x", &b.why) and b.why.kind == .closed and Children.read(&c, to, &b.why) == 4 and to == "here"
   Children.close(&c)
   not b.world.is_begun
-      and Children.at(Processes.number) == none
+      and Children.at(MemoryProcesses.number) == none
       and Children.at(Children.own().number) == Children.own()
 }
 
@@ -119,5 +119,5 @@ example {
   unsafe { begin(&b, stack([u8; 4096]), address(stays)) }
   Children.detach(Children.Order(path = b.path, output = .pipe), [], &b.why) == none and b.why.kind == .not_supported
   let own = Children.detach(Children.Order(path = b.path), [], &b.why) else { return false }
-  own.is_apart and own.process.number == Processes.number and b.world.is_running
+  own.is_apart and own.process.number == MemoryProcesses.number and b.world.is_running
 }

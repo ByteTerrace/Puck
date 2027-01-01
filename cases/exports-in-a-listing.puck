@@ -1,7 +1,7 @@
 // puckc ask Shapes.word --code --called prints "as a program has it that calls it"
 // puckc ask Shapes.word --code --called prints "qword ptr [rdi + 0x38]"
 // puckc ask Shapes.word --code lacks "qword ptr [rdi + 0x38]"
-// puckc ask Shapes.word --code --root prints "compiled standalone"
+// puckc ask Shapes.word --code prints "compiled standalone"
 // puckc ask Shapes --code --called prints "2 functions of `Shapes`{..}9 bytes with all that they call"
 // puckc ask Shapes --code prints "Shapes.word for"
 // puckc ask Shapes --code prints "Shapes.head for"

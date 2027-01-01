@@ -684,7 +684,6 @@ positional fn look_over(
       put_told(&m, &h.program, &to)
     }
     told.units = []
-    for k in 0..h.program.units.count { if let unit = &h.program.units.used()[k] { unit.file = 0 } }
     Making.close(&h)
   }
   // The plan of a world says again what is wrong with a module of it, in the same words.

@@ -4,7 +4,7 @@
 ///
 /// From the root of the checkout, for Windows, and for Linux with `src/host/linux` and `--platform linux`:
 ///
-///     puckc link --root tests/looktrials/looktrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/looktrials.exe
+///     puckc link tests/looktrials/looktrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/looktrials.exe
 ///     out/looktrials.exe
 ///
 /// It ends with 0 if all held, and else says what did not. What it holds, of small programs of which each has one
@@ -35,7 +35,7 @@
 /// alone, by `nth != most`: then a check is whole and lacks the sum that no proof holds, which is the worst that can
 /// happen here. Leave out [Types.close] in [Sourcing.close]: each check keeps addresses. To take out the last look
 /// alone makes nothing fail, since each loop says too that it was ended.
-module LookTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module LookTrials
 import Arenas
 import BuildCaches
 import Commands
@@ -534,3 +534,5 @@ positional fn answers(m: &Shell.Shell) -> bool {
   drop(file)
   return is_right
 }
+
+program LookTrials { entry LookTrials }

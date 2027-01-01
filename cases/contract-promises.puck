@@ -1,0 +1,13 @@
+interface Count {
+  fn smaller(a: u32, b: u32) -> u32 where a < b and result <= b pure
+  fn cap(a: u8 in 0..=3) -> u8 in 0..=3 sim
+  fn drop(bytes: &[u8]) ends bytes node
+}
+
+module Small implements Count
+export fn cap(a: u8) -> u8 in 0..=2 { return min(a, 2) }
+export fn smaller(a: u32, b: u32) -> u32 where a <= b and result <= a { return a }
+export fn drop(bytes: &[u8]) ends bytes { }
+
+module Reader
+fn enough(a: u32, b: u32) -> u32 where a < b { return b - Count.smaller(a = a, b = b) }

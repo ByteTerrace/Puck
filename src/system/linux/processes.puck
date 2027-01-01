@@ -1,4 +1,4 @@
-/// Other programs of Linux ([Services.Processes]).
+/// Other programs of Linux ([Processes]).
 ///
 /// Between this process and a program that [start] begins there is a keeper: a copy of this process that does nothing
 /// but wait. All that the program starts and leaves falls to it ("A subreaper fulfills the role of init(1) for its
@@ -12,10 +12,10 @@
 /// call only async-signal-safe functions until such time as it calls execve"
 /// ([fork](https://man7.org/linux/man-pages/man2/fork.2.html)). So all memory is made before, and what follows only
 /// calls the system.
-module Processes
+module LinuxProcesses implements Processes
 import Durations
 import Services
-import Startup
+import LinuxStartup
 import Texts
 import Time
 import Views
@@ -53,21 +53,6 @@ unsafe {
     fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   }
 }
-
-const holds: Services.Processes = Services.Processes(
-  start = start,
-  wait = wait,
-  end_all = end_all,
-  let_go = let_go,
-  detach = detach,
-  own = own,
-  began = began,
-  end_one = end_one,
-  ready = ready,
-  read = read,
-  write = write,
-  close = close,
-)
 
 const is_missing: u32 = 2
 const no_process: u32 = 3

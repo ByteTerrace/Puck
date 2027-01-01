@@ -427,6 +427,13 @@ export positional fn see(s: &Subject, others: &[Modules.Shown]) {
   s.others = others
   for k in 0..min(length(others), 1 << 30) {
     keep_first(&s, &s.modules, others[k].name, sat(u32(k)))
+    for name in others[k].aliases.used() { keep_first(&s, &s.modules, name, sat(u32(k))) }
+  }
+  if let scope = &others[s.here].scope[0] {
+    for pair in scope.locals.used() {
+      let name = others[pair.key].name else { continue }
+      keep(&s, &s.modules, name, pair.value)
+    }
   }
 }
 

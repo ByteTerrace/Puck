@@ -1,12 +1,17 @@
-// `link` makes one program of modules that call each other by their names. It has no instances, so it binds no module
-// to the interface that it implements, also where one alone implements it and `takes` names that one.
-// puckc link --platform windows --out-file out/own/program fails "`I.one` has no code: no module of this program is called `I`"
-// puckc link --platform linux --out-file out/own/program fails "help: Call a module that is declared without `implements I`."
-module Main takes A
+// Only the body chosen by the program supplies I, even with another implementation in scope.
+// puckc link --platform windows --out-file out/own/program
+// puckc link --platform linux --out-file out/own/program
+
+program Copy { entry Main bind I = A }
+
+module Main
 import I
 entry(start: ptr) -> u32 { return I.one() }
+
+module B implements I
+export fn one() -> u32 { return 1 }
 
 module A implements I
 export fn one() -> u32 { return 0 }
 
-interface I { fn one() -> u32 }
+interface I { fn one() -> u32 pure }
