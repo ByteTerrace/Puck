@@ -1,0 +1,107 @@
+/// Runs the machine of `src/std/emulators/humblegamingbrick` against what others have published about the real one. No
+/// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
+module BrickTrials
+import BrickModels
+import Console
+import Environment
+import FileSystem
+import Lists
+import Program
+import Stands
+import SystemErrors
+import Texts
+
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
+
+unsafe fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
+  let first = words.get(0) else {
+    Console.write_error("bricktrials digests <model> <steps> <cartridge>...\n")
+    Console.write_error("bricktrials trace <model> <from> <count> <cartridge>\n")
+    return p.end(2)
+  }
+  var is_right = false
+  let rest = words.used()[1..] else []
+  if first.text == "digests" { is_right = digests(&p, rest) }
+  if first.text == "trace" { is_right = trace(&p, rest) }
+  return p.end(if is_right then 0 else 1)
+}
+
+positional fn read(p: &Program.Program, file: [u8]) -> [u8]? {
+  let why = stack(SystemErrors.Failure)
+  let text = FileSystem.read(file, 1 << 26, &p.room, &why) else {
+    for part in stack([file, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
+    return none
+  }
+  return text
+}
+
+positional fn hex(value: u64, digits: u32 in 1..=16) {
+  for i in 0..digits {
+    let one = (value >> (4 * (digits - 1 - i))) & 15
+    Console.write(("0123456789ABCDEF")[one..one + 1])
+  }
+}
+
+positional fn model_of(text: [u8]) -> BrickModels.Model? {
+  let n = Texts.parse_u64(text = text) else { return none }
+  return if n < BrickModels.models then BrickModels.Model(u8(n)) else none
+}
+
+const pieces: u32 = 8
+
+// Prints for each cartridge a digest of all that was before every step, in pieces, so that another machine can say the
+// same of itself.
+positional fn digests(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let model = model_of(words[0].text else "") else { return false }
+  let steps = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  let files = words[2..] else []
+  for file in files {
+    let mark = p.arena.mark()
+    let image = read(&p, file.text) else { return false }
+    Console.write(file.text)
+    if stand.begin(image, [], model) != none {
+      Console.write(" refused\n")
+      continue
+    }
+    let all = stack([u64; Stands.part_count])
+    for _ in 0..pieces {
+      for _ in 0..min(steps, 1 << 30) { stand.step_told() }
+      stand.told_all(&all)
+      for digest in all {
+        Console.write(" ")
+        hex(digest & 0xFFFFFFFF, 8)
+      }
+    }
+    Console.write("\n")
+    p.arena.reset(mark)
+  }
+  return length(files) != 0
+}
+
+// Prints what is before each of some steps.
+positional fn trace(p: &Program.Program, words: [Environment.Argument]) -> bool {
+  let model = model_of(words[0].text else "") else { return false }
+  let from = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let count = Texts.parse_u64(text = words[2].text else "") else { return false }
+  let image = read(&p, words[3].text else "") else { return false }
+  let stand = stack(Stands.Stand)
+  if stand.begin(image, [], model) != none { return false }
+  for _ in 0..min(from, 1 << 30) { stand.step() }
+  let all = stack([u32; Stands.words])
+  for _ in 0..min(count, 1 << 30) {
+    stand.tell(&all)
+    for word in all {
+      hex(word, 8)
+      Console.write(" ")
+    }
+    Console.write("\n")
+    stand.step()
+  }
+  return true
+}

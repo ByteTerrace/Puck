@@ -1,0 +1,104 @@
+/// A machine on a table with all that it needs around it.
+module Stands
+import BrickBoards
+import BrickCartridges
+import BrickColors
+import BrickMachines
+import BrickModels
+import BrickPictures
+import BrickSteps
+import BrickTones
+
+/// Samples a second that are compared.
+export const rate: u32 = 48000
+
+export struct Stand {
+  brick: BrickMachines.Machine
+  cartridge: BrickCartridges.Cartridge
+  memory: [u8; BrickCartridges.ram_most]
+  out: BrickMachines.Output
+  chips: BrickBoards.Chips
+  digest: u64
+}
+
+/// Puts [image] into the machine and switches it on. Returns why it does not take it, or `none`.
+export positional fn begin(
+  s: &Stand,
+  image: [u8],
+  firmware: [u8],
+  model: BrickModels.Model,
+) -> BrickCartridges.Refusal? {
+  if let why = BrickCartridges.read(image, &s.cartridge) { return why }
+  let bytes = BrickCartridges.memory_of(s.cartridge)
+  let memory = &s.memory[0..bytes] else { return .length }
+  s.chips = BrickBoards.Chips(image = image, memory = memory, firmware = firmware)
+  for i in 0..length(s.memory) { s.memory[i] = 0 }
+  for i in 0..BrickPictures.pixels { s.out.screen[i] = 0 }
+  s.out.tones.listen(rate, 0)
+  s.digest = first_digest
+  BrickMachines.begin(&s.brick, model, s.cartridge, s.chips)
+  return none
+}
+
+export positional fn step(s: &Stand) { BrickSteps.step(&s.brick, s.chips, &s.out) }
+
+/// Goes on until the machine has done so many dots since it was switched on.
+export positional fn run_to(s: &Stand, dots: u64) {
+  while s.brick.now / 2 < dots bound greatest(u32) { step(&s) }
+}
+
+export positional fn peek(s: &Stand, address: u16) -> u8 {
+  return BrickMachines.read(&s.brick, s.chips, s.out, address)
+}
+
+const first_digest: u64 = 0xCBF29CE484222325
+export positional fn mixed(digest: u64, word: u32) -> u64 { return wrap((digest ^ word) * 0x100000001B3) }
+
+/// What both machines say of themselves before each step.
+export const words: u32 = 7
+export positional fn tell(s: &Stand, to: &[u32; words]) {
+  let m = &s.brick
+  let p = &m.processor
+  to[0] = p.pc | (u32(p.af()) << 16)
+  to[1] = p.bc() | (u32(p.de()) << 16)
+  to[2] = p.hl() | (u32(p.sp) << 16)
+  to[3] = u32(m.now & 0xFFFFFFFF)
+  to[4] = m.timer.counter | (u32(m.interrupts.asked) << 16) | (u32(m.interrupts.enabled) << 24)
+  to[5] = m.picture.line_seen
+      | (u32(m.picture.read(BrickPictures.status)) << 8)
+      | (u32(m.sound.level(0) | (m.sound.level(1) << 4)) << 16)
+      | (u32(m.sound.level(2) | (m.sound.level(3) << 4)) << 24)
+  to[6] = m.timer.count | (u32(m.picture.mode) << 8)
+}
+
+/// Mixes that into the digest, and goes one step on.
+export positional fn step_told(s: &Stand) {
+  let all = stack([u32; words])
+  tell(&s, &all)
+  for word in all { s.digest = mixed(s.digest, word) }
+  step(&s)
+}
+
+/// What [told_all] gives a digest of: the steps, the screen, what was heard, and the memories.
+export const parts: [[u8]] = ["steps", "screen", "samples", "video", "work", "objects", "high", "cartridge"]
+export const part_count: u32 = length(parts)
+
+/// Gives a digest of each of these, and takes the samples.
+export positional fn told_all(s: &Stand, to: &[u64; part_count]) {
+  to[0] = s.digest
+  for i in 1..part_count { to[i] = first_digest }
+  for point in s.out.screen { to[1] = mixed(to[1], BrickColors.rgb_of(point)) }
+  let t = &s.out.tones
+  let count = t.count
+  let one = stack([i16x2; 1])
+  for _ in 0..count {
+    t.take(&one)
+    to[2] = mixed(to[2], u32(i32(one[0].x) & 0xFFFF) | (u32(i32(one[0].y) & 0xFFFF) << 16))
+  }
+  let m = &s.brick.memory
+  for b in m.video { to[3] = mixed(to[3], b) }
+  for b in m.work { to[4] = mixed(to[4], b) }
+  for b in m.objects { to[5] = mixed(to[5], b) }
+  for b in m.high { to[6] = mixed(to[6], b) }
+  for b in s.chips.memory { to[7] = mixed(to[7], b) }
+}
