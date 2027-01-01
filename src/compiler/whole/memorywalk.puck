@@ -469,6 +469,19 @@ positional fn clear(w: &Walk, place: u32) {
 positional fn put(w: &Walk, to: u32, from: [Fact], replaces: bool) {
   if replaces {
     w.clear(to)
+    // What is put at an array as a whole replaces what lay at its elements.
+    if to >= first_inside and w.under == 0 {
+      let home = w.contents.get(to - first_inside) else Content(version = 0, slot = 0)
+      if not is_row(home.slot) {
+        let known = w.contents.count
+        for k in 0..known {
+          let one = w.contents.get(k) else { break }
+          if one.version != home.version or not is_row(one.slot) or outer_of(one.slot) != home.slot { continue }
+          let place = sat(first_inside + k)
+          let _ = w.now.facts.remove_where(predicate = (it) { it.place == place })
+        }
+      }
+    }
   } else {
     // What lay there stays among what it can show.
     let had = stack(Lists.List(Fact))
@@ -942,12 +955,24 @@ positional fn use(t: &Types.Table, w: &Walk, at: u32, v: u32, nth: u32) {
 // Puts behind [to] what the slot [slot] of [version] can show. An element that is known can also show what was put
 // at one that was not, and one that is not known what was put at any.
 positional fn read_slot(w: &Walk, version: u32, slot: u32, to: &Lists.List(Fact)) {
-  w.read(w.inside(version, slot), &to)
-  if not is_row(slot) { return }
-  let any = row(any_index, outer_of(slot), inner_of(slot))
-  if index_of(slot) != any_index { return }
-  let home = w.contents.get(i64(sat(w.inside(version, any) - first_inside))) else { return }
+  let place = w.inside(version, slot)
+  w.read(place, &to)
+  // The slot as it is of the whole that the version is a part of.
+  let home = w.contents.get(i64(sat(place - first_inside))) else { return }
   let known = w.contents.count
+  if not is_row(home.slot) {
+    // An array that was read as a whole shows what each of its elements shows.
+    for k in 0..known {
+      let one = w.contents.get(k) else { break }
+      if one.version != home.version or not is_row(one.slot) or outer_of(one.slot) != home.slot { continue }
+      for f in w.now.facts.used() { if f.place == sat(first_inside + k) { w.room.push(&to, f) } }
+    }
+    return
+  }
+  // An element shows what was put there with the whole array.
+  let whole = w.inside(home.version, outer_of(home.slot))
+  for f in w.now.facts.used() { if f.place == whole and f.version != 0 { w.room.push(&to, f) } }
+  if index_of(home.slot) != any_index { return }
   for k in 0..known {
     let one = w.contents.get(k) else { break }
     if one.version != home.version or one.slot == home.slot or not is_row(one.slot) { continue }
