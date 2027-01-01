@@ -13,7 +13,6 @@ import Kinds
 import Lists
 import Operators
 import Rooms
-import Scripting
 import Shading
 import Types
 import Typing
@@ -531,33 +530,20 @@ export positional fn in_own(c: &Writing.Writer, found: Writing.Found, node: u32)
 
 /// Leaves the loop [at] where [asked] does not hold.
 export positional fn leave_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
-  leave_marked(&c, at, asked, node, Writing.Found(is = .nothing))
+  let d = &c.draft
+  if asked == nowhere { return }
+  if let known = d.constant(asked) { if known != Edges.End() { return } }
+  leaves_unless(&c, at, asked, node)
 }
 
 /// The same where the condition is known too.
 export positional fn leaves_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
-  leaves_marked(&c, at, asked, node, Writing.Found(is = .nothing))
-}
-
-/// As [leave_unless], and where it leaves, the script [marks] is marked as running first. What stands behind the loop
-/// may end that script, and the end is written only if the mark is still there (see `Stirring.over`). With `.nothing`
-/// for [marks] no script is marked.
-export positional fn leave_marked(c: &Writing.Writer, at: u32, asked: u32, node: u32, marks: Writing.Found) {
-  let d = &c.draft
-  if asked == nowhere { return }
-  if let known = d.constant(asked) { if known != Edges.End() { return } }
-  leaves_marked(&c, at, asked, node, marks)
-}
-
-// The test that both write: one way goes on, and the other marks [marks] and leaves the loop [at].
-positional fn leaves_marked(c: &Writing.Writer, at: u32, asked: u32, node: u32, marks: Writing.Found) {
   let d = &c.draft
   let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
   let _ = d.enter(test)
   d.leave(test, [])
   d.end()
   let _ = d.enter(test)
-  if marks.is != .nothing { Scripting.mark(&c, marks) }
   d.leave(at, [])
   d.end()
   let _ = d.close(test, [])

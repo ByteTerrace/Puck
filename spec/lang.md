@@ -1559,7 +1559,9 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
   A module does not know its rate, so seconds are checked at 50,400 ticks each: they go up to 85,217, less than
   a day (`R015`). Ticks go up to 4,294,967,295.
-  `wait until c` starts testing next tick.
+  `wait until c` starts testing next tick and tests once each tick until `c` holds.
+  If a block in a `wait until` or `until` condition writes a script variable, the next test sees the new value,
+  even when the condition was false.
 - `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if the turn of `knock` is over). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
 - `knock.running` works anywhere; `knock.ticks_left` works outside functions. Passes read `shown(knock.running)` and `shown(knock.ticks_left)`.
