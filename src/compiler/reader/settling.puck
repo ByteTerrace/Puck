@@ -258,7 +258,7 @@ export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
   c.s.tell(
     .N011,
     node,
-    "This parameter needs a writable view\nhelp: Pass a writable buffer.\nplaceholder: stack([{a}; {number}])",
+    "A writable view is needed here, and this one is only read\nhelp: Give a writable buffer.\nplaceholder: stack([{a}; {number}])",
     Typing.told(&c.s, of),
     "",
   )

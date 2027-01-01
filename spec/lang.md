@@ -1807,6 +1807,8 @@ Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in
 `f(x = v[i] else 0)`. Parenthesize it elsewhere.
+Where no place says a type and `a` is a view that can be written, `b` can be one that is only read, and the two are met
+in a view that is only read, as the ways of an `if` are.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
