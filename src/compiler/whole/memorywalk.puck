@@ -2210,45 +2210,64 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
     w.put(spot.place, new.used(), spot.step == 1)
     if spot.place >= first_inside { w.room.push(&written, spot.place) }
   }
-  // A block that the called function made and that one slot alone shows is the block of that slot: so a slot that
+  // A block that the called function made is named by the first slot that shows it, not by the call: so a slot that
   // is filled by many calls shows one block, and the one that it showed before.
-  for q in written.used() {
-    let lone = stack(Lists.List(u32))
-    for f in w.now.facts.used() {
-      let one = w.is(f.version)
-      if f.place != q or one.sort != .block or one.a < w.site(at, 0) or one.a >= w.site(at, most_sites) { continue }
-      if any(for x in w.now.facts.used() where x.version == f.version and x.place != q) { continue }
-      if any(for k in 0..w.contents.count where (w.contents.get(k) else Content(version = 0, slot = 0)).version == f.version) {
-        continue
+  let fresh = stack(Lists.List(Before))
+  for f in w.now.facts.used() {
+    let one = w.is(f.version)
+    if f.place < first_inside or one.sort != .block or one.a < w.site(at, 0) or one.a >= w.site(at, most_sites) { continue }
+    var known = false
+    for k in 0..fresh.count {
+      var had = fresh.get(k) else { break }
+      if had.version != f.version { continue }
+      known = true
+      if f.place < had.mark {
+        had.mark = f.place
+        let _ = fresh.set(index = k, item = had)
       }
-      if not any(for v in lone.used() where v == f.version) { w.room.push(&lone, f.version) }
     }
-    if lone.count == 0 { continue }
-    let name = sat(slot_sites + (q - first_inside))
-    // What the slot showed of such blocks before is the one before.
+    if not known { w.room.push(&fresh, Before(mark = f.place, version = f.version)) }
+  }
+  // What the slots showed of such blocks before is the one before.
+  for one in fresh.used() {
+    let name = sat(slot_sites + (one.mark - first_inside))
+    if any(for x in fresh.used() where x.mark == one.mark and x.version < one.version) { continue }
     for k in 0..w.now.facts.count {
       var f = w.now.facts.get(k) else { break }
-      let one = w.is(f.version)
-      if one.sort != .block or one.a != name or one.previous { continue }
-      f.version = w.version(Version(sort = .block, a = name, opening = one.opening, previous = true))
-      w.know(f.version, kind_of(&t, &w, w.version(one)))
+      let row = w.is(f.version)
+      if row.sort != .block or row.a != name or row.previous { continue }
+      let earlier = w.version(Version(sort = .block, a = name, opening = row.opening, previous = true))
+      w.know(earlier, kind_of(&t, &w, f.version))
+      f.version = earlier
       let _ = w.now.facts.set(index = k, item = f)
     }
+  }
+  for one in fresh.used() {
+    let row = w.is(one.version)
+    let named = w.version(Version(sort = .block, a = sat(slot_sites + (one.mark - first_inside)), opening = row.opening, previous = row.previous))
+    w.know(named, kind_of(&t, &w, one.version))
     for k in 0..w.now.facts.count {
       var f = w.now.facts.get(k) else { break }
-      if f.place != q or not any(for v in lone.used() where v == f.version) { continue }
-      let one = w.is(f.version)
-      let named = w.version(Version(sort = .block, a = name, opening = one.opening, previous = one.previous))
-      w.know(named, kind_of(&t, &w, f.version))
+      if f.version != one.version { continue }
       f.version = named
       let _ = w.now.facts.set(index = k, item = f)
     }
-    // What is said twice now is said once.
-    let once = stack(Lists.List(Fact))
-    for f in w.now.facts.used() { if not any(for x in once.used() where x == f) { w.room.push(&once, f) } }
-    w.now.facts.clear()
-    w.room.push_all(&w.now.facts, once.used())
+    // What lies in it lies in the block of that name.
+    let known = w.contents.count
+    for k in 0..known {
+      let lies = w.contents.get(k) else { break }
+      if lies.version != one.version { continue }
+      let from = sat(first_inside + k)
+      let to = w.inside(named, lies.slot)
+      for n in 0..w.now.facts.count {
+        var f = w.now.facts.get(n) else { break }
+        if f.place != from { continue }
+        f.place = to
+        let _ = w.now.facts.set(index = n, item = f)
+      }
+    }
   }
+  if fresh.count != 0 { tidy(&w, &w.now) }
   // Where it was handed one place by two names, what it says lay at the one can be what it put there by the other.
   if written.count == 0 { return }
   for f in said.facts {
@@ -3289,7 +3308,14 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
     if loud and walks % 64 == 0 {
       w.tell([
         "  at ", w.room.decimal(from), " turn ", w.room.decimal(walks), " facts ", w.room.decimal(w.now.facts.count),
-        " versions ", w.room.decimal(w.versions.count), " slots ", w.room.decimal(w.contents.count), "\n"
+        " versions ", w.room.decimal(w.versions.count), " slots ", w.room.decimal(w.contents.count), " tagged ",
+        w.room.decimal(count(for x in w.now.facts.used() where x.choice != 0)), " over ",
+        w.room.decimal(count(for x in w.now.facts.used() where x.over)), " of values ",
+        w.room.decimal(count(for x in w.now.facts.used() where x.place < handed_at)), " blocks ",
+        w.room.decimal(count(for x in w.now.facts.used() where w.is(x.version).sort == .block)), " lay ",
+        w.room.decimal(count(for x in w.now.facts.used() where w.is(x.version).sort == .lay)), " fixed ",
+        w.room.decimal(count(for x in w.now.facts.used() where x.version == 0)), " in rows ",
+        w.room.decimal(count(for c in w.contents.used() where is_row(c.slot))), "\n"
       ])
     }
     var at = from
