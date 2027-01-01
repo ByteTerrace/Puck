@@ -181,10 +181,10 @@ export struct Slot {
   left: bool                   // A pad left since the last turn, even if another has arrived.
   crowded: bool
   is_here: bool                /// Whether that gamepad is there now.
-  family: GamepadModels.Family      /// Of the gamepad.
-  holds: GamepadModels.Family       /// What the player used last.
-  took: GamepadModels.Family        /// The same, if it changed since the last [rest].
-  power: GamepadModels.Power
+  family: GamepadModels.Family = .none  /// Of the gamepad.
+  holds: GamepadModels.Family = .none  /// What the player used last.
+  took: GamepadModels.Family = .none  /// The same, if it changed since the last [rest].
+  power: GamepadModels.Power = .unknown
   charge: u8
   sticks: [i32; 2]             /// Each as [Controls.pair].
   lies: [i32; 2]               // The same as the gamepad says it, also while it does not count yet ([waits]).

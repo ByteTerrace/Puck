@@ -69,7 +69,7 @@ struct Spans { from: u64 end: u64 count: u32 in 0..=spans_most all: [Piece; span
 // One plan generation and what it holds until it is released.
 struct Generation {
   plan: [u8; 32] rules: [u8; 32] schema: [u8; 32] shape: [u8; 32] frame: [u8; 32]
-  state: GenerationState
+  state: GenerationState = .free
   arena: u32       // Arena size in bytes; the presentation region follows immediately.
   present: u32     // Presentation block size in bytes.
   rate: u32        // Tick rate in ticks per second.
@@ -91,7 +91,7 @@ struct Around { memory: Piece envs: u64 input: u64 }
 
 // Handoff record between the worker thread and the tick thread for a pending plan switch.
 struct Candidate {
-  state: CandidateState
+  state: CandidateState = .none
   generation: u32 in 0..3
   at: u64          // Earliest switch tick until moved; the first tick on the plan, or the refused one, once resolved.
   exact: bool      // The boot schedule requires switching strictly at tick at.
@@ -148,7 +148,7 @@ struct Late {
 
 struct World {
   index: u32 in 0..worlds_most     // Its place in the table.
-  state: WorldState
+  state: WorldState = .none
   had_state: bool  // It had a state when it began to leave.
   id: [u8; 32] identity: Identities.Identity
   row: u32         // 1 + its index in the boot record, or 0 if a question started it during this run.
