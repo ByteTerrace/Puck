@@ -18,13 +18,14 @@ import Types
 
 enum Kind { parameter contents frame block payload outside mark callback }
 struct Origin { is: Kind v: u32 previous: bool = false member: u32? = none deep: bool = false }
-struct Field { number: u32 holds: Lists.List(Origin) }
+struct Field { number: u32 holds: Lists.List(Origin) below: Lists.List(Origin) }
 struct Place {
   names: Lists.List(Origin)
   holds: Lists.List(Origin)
   whole: Lists.List(Origin)
   fields: Lists.List(Field)
   below: Lists.List(Origin)
+  writes: Lists.List(Origin)
   sources: Lists.List(Origin)
   source: bool
 }
@@ -156,7 +157,18 @@ positional fn contents(g: &Graph, name: Origin) -> [Origin] {
   if name.is == .contents {
     var nested = name
     nested.deep = true
+    // A symbolic input is a read, not a write. Reading one nested view
+    // cannot store its input in every sibling. Actual writes through the
+    // views can alias even when their containing fields are distinct.
+    if let field = name.member {
+      let at = field_of(&g, &p, field)
+      let part = &p.fields.used()[at] else { g.room.mark_short() return [] }
+      add(&g, &part.below, nested)
+      for item in p.writes.used() { add(&g, &part.below, item) }
+      return part.below.used()
+    }
     add(&g, &p.below, nested)
+    for item in p.writes.used() { add(&g, &p.below, item) }
     return p.below.used()
   }
   if name.is == .parameter {
@@ -230,7 +242,7 @@ positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
   }
   let p = &g.places[to.v] else { return }
   if to.is == .contents {
-    add(&g, &p.below, name)
+    add(&g, &p.writes, name)
   } else {
     add(&g, &p.holds, name)
     if let field = to.member {
@@ -793,8 +805,16 @@ positional fn can_replace(t: &Types.Table, g: &Graph, type: u32, wanted: u32) ->
   return false
 }
 
+struct Reads { known: bool names: Lists.List(Origin) }
+
 positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
+  // The stores have settled. Every release sees the same set of possible
+  // reads at a given call, even when their paths to that call differ.
+  let calls: &[Reads] = g.room.zeros(if g.ends.count == 0 then 0 else length(g.body.steps))
+  if g.room.short { return }
   for cut in g.ends.used() {
+    // Only source ends can still add an ordering requirement to a refusal.
+    if g.verdict.at != none and cut.does != .ends { continue }
     reach(&g, &g.later, cut.at)
     for i in 0..length(g.body.steps) {
       if not (g.later[i] else false) { continue }
@@ -808,12 +828,17 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
         for name in names(&g, v) { use(&g, cut, name, at) }
       }
       if step.op == .call {
-        let called = answer(&m, book, own, step.number) else { continue }
-        let all = stack(called.effects)
-        for one in all.used() {
-          if one.does != .reads or not one.from.inside { continue }
-          for name in actual(&g, at, one.from, false) { use(&g, cut, name, at) }
+        let reads = &calls[i] else { g.room.mark_short() return }
+        if not reads.known {
+          reads.known = true
+          let called = answer(&m, book, own, step.number) else { continue }
+          let all = stack(called.effects)
+          for one in all.used() {
+            if one.does != .reads or not one.from.inside { continue }
+            for name in actual(&g, at, one.from, false) { add(&g, &reads.names, name) }
+          }
         }
+        for name in reads.names.used() { use(&g, cut, name, at) }
       }
     }
   }

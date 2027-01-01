@@ -1,0 +1,21 @@
+// Looking through one field of a pair cannot make the elements of the other
+// field part of the answer.
+module BesideAnotherView
+import Arenas
+
+struct Pair { left: [[u8]] right: [[u8]] }
+fn other(p: &Pair) -> [u8] {
+  let first = p.left[0] else { return "" }
+  if length(first) == 0 { return "" }
+  return p.right[0] else ""
+}
+fn keep(a: &Arenas.Arena, right: [[u8]]) -> u8 {
+  let left = stack([[u8]; 1])
+  left[0] = alloc([u8; 4], &a.source) else { return 0 }
+  let pair = stack(Pair)
+  pair.left = left
+  pair.right = right
+  let kept = other(p = &pair)
+  a.reset(0)
+  return kept[0] else 0
+}
