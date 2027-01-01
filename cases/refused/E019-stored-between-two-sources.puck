@@ -1,0 +1,28 @@
+// One store in a summary can stand for blocks from either source. Both
+// sources must reach callers even when the store itself is shared.
+module StoredBetweenTwoSources
+import Arenas
+
+struct Slot { text: [u8] }
+
+fn fill(p: &Slot, a: &Arenas.Arena, b: &Arenas.Arena, choose: bool) {
+  p.text = alloc([u8; 4], if choose then &a.source else &b.source) else { return }
+}
+
+fn send(p: &Slot, a: &Arenas.Arena, b: &Arenas.Arena, choose: bool) {
+  fill(p = &p, a = &a, b = &b, choose = choose)
+}
+
+fn left(a: &Arenas.Arena, b: &Arenas.Arena, choose: bool) -> u8 {
+  let p = stack(Slot)
+  send(p = &p, a = &a, b = &b, choose = choose)
+  a.reset(0)
+  return p.text[0] else 0  // says E019
+}
+
+fn right(a: &Arenas.Arena, b: &Arenas.Arena, choose: bool) -> u8 {
+  let p = stack(Slot)
+  send(p = &p, a = &a, b = &b, choose = choose)
+  b.reset(0)
+  return p.text[0] else 0  // says E019
+}

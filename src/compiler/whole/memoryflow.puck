@@ -7,18 +7,21 @@ import Callorder
 import Core
 import Givers
 import Graphs
+import Growable
 import Lists
 import Meanings
 import Modules
 import Nosmaller
 import Pages
 import People
+import Sets
 import Supplies
 import Types
 
 enum Kind { parameter contents frame block payload outside mark callback }
 struct Origin { is: Kind v: u32 previous: bool = false member: u32? = none deep: bool = false }
-struct Field { number: u32 holds: Lists.List(Origin) below: Lists.List(Origin) }
+struct Field { number: u32 holds: Lists.List(Origin) below: Lists.List(Origin) seen: u32 }
+struct Projection { does: Does to: Role seen: u32 local: u32? = none }
 struct Place {
   names: Lists.List(Origin)
   holds: Lists.List(Origin)
@@ -26,6 +29,8 @@ struct Place {
   fields: Lists.List(Field)
   below: Lists.List(Origin)
   writes: Lists.List(Origin)
+  seen: u32
+  sent: Lists.List(Projection)
   sources: Lists.List(Origin)
   source: bool
 }
@@ -46,6 +51,7 @@ export struct Answer {
 export struct Unit { name: u32 own: u32 answers: &[Answer] = [] }
 
 struct End { at: u32 does: Does of: Origin mark: u32 = Core.nowhere }
+struct Store { to: Role name: Origin }
 struct Graph {
   room: Supplies.Supply
   body: Core.Body
@@ -58,8 +64,10 @@ struct Graph {
   later: &[bool]
   arguments: Lists.List(Origin)
   exposed: Lists.List(Origin)
-  ends: Lists.List(End)
-  effects: Lists.List(Effect)
+  ends: Sets.Set(End)
+  effects: Sets.Set(Effect)
+  stores: Sets.Set(Store)
+  taken: Sets.Set(Origin)
   changed: bool
   returns: bool
   verdict: Verdict
@@ -99,7 +107,7 @@ positional fn copy(g: &Graph, to: u32, from: u32) {
 }
 
 positional fn effect(g: &Graph, one: Effect) {
-  if not any(for had in g.effects.used() where one == had) { g.room.push(&g.effects, one) }
+  if Growable.add(to = &g.effects, key = one, from = &g.room.from) == none { g.room.mark_short() }
 }
 
 positional fn role(g: &Graph, name: Origin) -> Role? {
@@ -164,11 +172,19 @@ positional fn contents(g: &Graph, name: Origin) -> [Origin] {
       let at = field_of(&g, &p, field)
       let part = &p.fields.used()[at] else { g.room.mark_short() return [] }
       add(&g, &part.below, nested)
-      for item in p.writes.used() { add(&g, &part.below, item) }
+      for i in part.seen..p.writes.count {
+        let item = p.writes.get(i) else { g.room.mark_short() return [] }
+        add(&g, &part.below, item)
+      }
+      part.seen = p.writes.count
       return part.below.used()
     }
     add(&g, &p.below, nested)
-    for item in p.writes.used() { add(&g, &p.below, item) }
+    for i in p.seen..p.writes.count {
+      let item = p.writes.get(i) else { g.room.mark_short() return [] }
+      add(&g, &p.below, item)
+    }
+    p.seen = p.writes.count
     return p.below.used()
   }
   if name.is == .parameter {
@@ -223,16 +239,26 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
   if name.is != .block or does == .reads or does == .after { return }
   if leaves { add(&g, &g.exposed, name) }
   let p = &g.places[name.v] else { return }
-  for source in p.sources.used() {
+  // All paths through this site share a block. Each destination needs
+  // every backing source once, including sources learned on a later pass.
+  var at_out = p.sent.count
+  for i in 0..p.sent.count {
+    let out = p.sent.get(i) else { g.room.mark_short() return }
+    if out.does == does and out.to == to { at_out = i break }
+  }
+  if at_out == p.sent.count { g.room.push(&p.sent, Projection(does = does, to = to, seen = 0)) }
+  let out = &p.sent.used()[at_out] else { g.room.mark_short() return }
+  for i in out.seen..p.sources.count {
+    let source = p.sources.get(i) else { g.room.mark_short() return }
     if let from = role(&g, source) {
       var taken = from
       taken.taken = true
       effect(&g, Effect(does = does, from = taken, to = to))
     }
-    if source.is == .frame and leaves {
-      fail(&g, at, "E011", "take the returned block from a caller source", g.body.value(source.v).of)
-    }
+    if source.is == .frame and leaves and out.local == none { out.local = g.body.value(source.v).of }
   }
+  out.seen = p.sources.count
+  if out.local != none { fail(&g, at, "E011", "take the returned block from a caller source", out.local) }
 }
 
 positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
@@ -271,8 +297,8 @@ positional fn take(g: &Graph, v: u32, from: Origin) -> Origin {
 
 positional fn end(g: &Graph, at: u32, does: Does, of: Origin, mark: u32) {
   let one = End(at = at, does = does, of = of, mark = mark)
-  if any(for had in g.ends.used() where one == had) { return }
-  g.room.push(&g.ends, one)
+  let fresh = Growable.add(to = &g.ends, key = one, from = &g.room.from) else { g.room.mark_short() return }
+  if not fresh and of.is != .block { return }
   // The callee checks its earlier iterations. Projecting their releases
   // onto the block made on the final turn would expire the result itself.
   if of.previous { return }
@@ -441,19 +467,30 @@ positional fn answers(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, p
 positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, answer: Answer) {
   let step = g.body.step(at)
   let all = stack(answer.effects)
+  let site = sat(u32(length(g.body.values)) + at)
+  g.stores.clear()
+  g.taken.clear()
   for one in all.used() {
     let dest = g.body.read(step, one.to.parameter)
     let targets = names(&g, dest)
     let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
         else actual(&g, at, one.from, one.does == .grows or one.does == .frees)
     for origin in inputs {
-      let site = sat(u32(length(g.body.values)) + at)
-      let name = if one.from.taken then take(&g, site, origin) else origin
+      var name = origin
+      if one.from.taken {
+        let first = Growable.add(to = &g.taken, key = origin, from = &g.room.from) else { g.room.mark_short() return }
+        name = if first then take(&g, site, origin) else Origin(is = .block, v = site)
+      }
       match one.does {
         returns { give(&g, step.value, name) }
         fills { put(&g, Origin(is = .block, v = site), name, at) }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
         puts {
+          // Several formal origins can bind to one block. The store is the
+          // same for each. A new target or source causes another sweep.
+          let store = Store(to = one.to, name = name)
+          let first = Growable.add(to = &g.stores, key = store, from = &g.room.from) else { g.room.mark_short() return }
+          if not first { continue }
           for target in targets {
             let to = project(&g, dest, target, one.to.member)
             // Writing an element through a view leaves the view itself
@@ -810,7 +847,7 @@ struct Reads { known: bool names: Lists.List(Origin) }
 positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
   // The stores have settled. Every release sees the same set of possible
   // reads at a given call, even when their paths to that call differ.
-  let calls: &[Reads] = g.room.zeros(if g.ends.count == 0 then 0 else length(g.body.steps))
+  let calls: &[Reads] = g.room.zeros(if g.ends.is_empty() then 0 else length(g.body.steps))
   if g.room.short { return }
   for cut in g.ends.used() {
     // Only source ends can still add an ordering requirement to a refusal.
