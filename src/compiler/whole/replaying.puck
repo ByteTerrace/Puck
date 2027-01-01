@@ -718,10 +718,14 @@ positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u3
     if seat.places != 0 and has != own.here { is_same = false }
     let gamepad_now = stack(w.heard.gamepad_of(player = of.person, now = now, all = true))
     // A world that asks how a gamepad is held has it in every tick.
-    let moves = unsafe { not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion() }
+    let moves = unsafe {
+      not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion()
+    }
     let devices_now = stack(w.heard.devices_of(player = of.person, now = now, moves = moves))
-    let made = unsafe { if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
-        else view_from_pointer([u8], address(devices_now), bytes) }
+    let made = unsafe {
+      if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
+          else view_from_pointer([u8], address(devices_now), bytes)
+    }
     if own.here and made != own.bytes { is_same = false }
     w.heard.rest(player = of.person, now = now)
   }

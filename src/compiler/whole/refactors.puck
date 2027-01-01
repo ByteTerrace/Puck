@@ -396,7 +396,9 @@ export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
   for k in 0..length(is_one) {
     let at = wrap(u32(k))
     if not is_one[k] { continue }
-    unsafe { m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system)))) }
+    unsafe {
+      m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system))))
+    }
   }
   let given = stack(Lists.List(u64))
   for k in 0..layouts.count { if let one = &layouts.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }

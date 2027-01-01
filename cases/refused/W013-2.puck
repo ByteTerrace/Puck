@@ -1,7 +1,7 @@
 module Peeks
-export fn one() -> u32 { return 1 }
+export fn one() -> u32 { return wrap(time_stamp()) }
 module Pokes
-export fn two() -> u32 { return 2 }
+export fn two() -> u32 { return wrap(time_stamp()) }
 // The list allows one of the two.
 module Sched takes Peeks
 import Peeks

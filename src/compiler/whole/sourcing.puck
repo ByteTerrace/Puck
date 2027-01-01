@@ -529,7 +529,9 @@ export positional fn tree_of(unit: Unit) -> &[Grammar.Tree] where length(result)
     let parsed = unsafe { &view_from_pointer(&[Grammar.Parsed], ptr(unit.parsed), 1)[0] }
     return unsafe { view_from_pointer(&[Grammar.Tree], address(parsed.tree), 1) }
   }
-  return unsafe { view_from_pointer(&[Grammar.Tree], address(view_from_pointer(&[Files.File], ptr(unit.file), 1)[0].tree), 1) }
+  return unsafe {
+    view_from_pointer(&[Grammar.Tree], address(view_from_pointer(&[Files.File], ptr(unit.file), 1)[0].tree), 1)
+  }
 }
 
 // The first module of each name, and the first interface of each.
@@ -1424,35 +1426,37 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     // The module sees itself among the others, with what it has so far.
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if let slot = &seen[k] { shows(&slot, &to) }
-    let is_whole = unsafe { Reading.all(
-      &to,
-      Reading.Given(
-        effort = p.effort,
-        checks_trials = p.checks_trials,
-        tree = own,
-        node = unit.node,
-        book = book,
-        types = table(&p),
-        others = seen,
-        here = k,
-        proves = unit.is_asked and not p.skims,
-        is_wrong = length(file.mistakes) > 0 or unit.closes,
-        crew = wave.inner,
-        derived = unit.derived,
-        derived_types = unit.types,
-        notes = p.keeps_names or (p.skims and unit.is_asked),
-        skims = p.skims,
-        beside = beside.used(),
-        lies = lies.used(),
-        cache = p.cache,
-        turn = Recalling.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1)),
-        imported = imported.used(),
-        imported_whole = imported_whole.used(),
-        before = before,
-        digits = reader.digits,
-      ),
-      &by,
-    ) }
+    let is_whole = unsafe {
+      Reading.all(
+        &to,
+        Reading.Given(
+          effort = p.effort,
+          checks_trials = p.checks_trials,
+          tree = own,
+          node = unit.node,
+          book = book,
+          types = table(&p),
+          others = seen,
+          here = k,
+          proves = unit.is_asked and not p.skims,
+          is_wrong = length(file.mistakes) > 0 or unit.closes,
+          crew = wave.inner,
+          derived = unit.derived,
+          derived_types = unit.types,
+          notes = p.keeps_names or (p.skims and unit.is_asked),
+          skims = p.skims,
+          beside = beside.used(),
+          lies = lies.used(),
+          cache = p.cache,
+          turn = Recalling.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1)),
+          imported = imported.used(),
+          imported_whole = imported_whole.used(),
+          before = before,
+          digits = reader.digits,
+        ),
+        &by,
+      )
+    }
     let c = &to.writer
     if is_whole and JsonCode.is_wanted(&c) {
       Crews.hold(wave.crew, &wave.gate)
@@ -1578,7 +1582,6 @@ positional fn forget(p: &Program, takes: [bool]) {
 positional fn shows(own: &Modules.Shown, to: &Reading.Read) {
   unsafe { own.module = view_from_pointer(&[Modules.Module], address(to.writer.s.m), 1) }
   own.is_interface = own.is_interface or to.writer.s.m.is_interface
-  own.is_raw = to.writer.s.m.is_raw
 }
 
 // Whether the tests of a module are read behind all modules, all of them or only the lines with `=>`.
@@ -1709,15 +1712,17 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     p.room.push(&keys, key)
   }
   if has_keys { made.end() }
-  let asked = unsafe { stack(Vetting.Asked(
-    effort = p.effort,
-    types = p.types,
-    m = address(m),
-    others = p.shown.used(),
-    tree = address(tree_of(unit)[0]),
-    facts = address(p.lies),
-    todo = todo.used(),
-  )) }
+  let asked = unsafe {
+    stack(Vetting.Asked(
+      effort = p.effort,
+      types = p.types,
+      m = address(m),
+      others = p.shown.used(),
+      tree = address(tree_of(unit)[0]),
+      facts = address(p.lies),
+      todo = todo.used(),
+    ))
+  }
   let found: &[Vetting.Found] = p.room.zeros(todo.count)
   let hands = Spreading.hands(&p.room, max(crew.cores, 1))
   let is_whole = Vetting.all(&asked, crew, hands, found, &p.room, &by)

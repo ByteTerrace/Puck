@@ -854,10 +854,12 @@ positional fn poke(c: &Call, at: u64, bytes: u32, value: u64) {
 }
 
 positional fn fetch(at: u64, bytes: u32) -> u64 {
-  return unsafe { if bytes == 1 then load(u8, view_from_pointer([u8], ptr(at), 1))
-      else if bytes == 2 then load(u16, view_from_pointer([u8], ptr(at), 2))
-      else if bytes == 4 then load(u32, view_from_pointer([u8], ptr(at), 4))
-      else load(u64, view_from_pointer([u8], ptr(at), 8)) }
+  return unsafe {
+    if bytes == 1 then load(u8, view_from_pointer([u8], ptr(at), 1))
+        else if bytes == 2 then load(u16, view_from_pointer([u8], ptr(at), 2))
+        else if bytes == 4 then load(u32, view_from_pointer([u8], ptr(at), 4))
+        else load(u64, view_from_pointer([u8], ptr(at), 8))
+  }
 }
 
 positional fn put_at(at: u64, bytes: u32, value: u64) {
@@ -2222,24 +2224,26 @@ positional fn tried(words: [u32], x0: u64, data: &[u64], most: u64, to: &Call) -
   unsafe { read(view_from_pointer([u8], address(code), 64), &rows) }
   let below = stack([u64; 34])
   let given = unsafe { stack([Stretch(at = u64(address(data)), bytes = wrap(8 * length(data)), writes = true)]) }
-  unsafe { to = Call(
-    target = u64(address(code)),
-    context = x0,
-    text = u64(address(code)),
-    rows = address(rows),
-    count = 16,
-    top = wrap(u64(address(below)) + 272) / 16 * 16,
-    low = wrap(u64(address(below)) + 15) / 16 * 16,
-    given = address(given),
-    given_count = 1,
-    most = most,
-    cause = returned,
-    message = 0,
-    at = 0,
-    address = 0,
-    touched = 0,
-    writes = false,
-  ) }
+  unsafe {
+    to = Call(
+      target = u64(address(code)),
+      context = x0,
+      text = u64(address(code)),
+      rows = address(rows),
+      count = 16,
+      top = wrap(u64(address(below)) + 272) / 16 * 16,
+      low = wrap(u64(address(below)) + 15) / 16 * 16,
+      given = address(given),
+      given_count = 1,
+      most = most,
+      cause = returned,
+      message = 0,
+      at = 0,
+      address = 0,
+      touched = 0,
+      writes = false,
+    )
+  }
   return unsafe { run(address(to)) }
 }
 

@@ -96,8 +96,10 @@ positional fn is_clean(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   if file == 0 { return Checkouts.cannot(&m, "write", log) == 0 }
   let words = m.room.joined(["-C\0", home, "\0status\0--porcelain\0--\0src\0tools\0"])
-  let code = unsafe { Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
-      else CommandLine.failed }
+  let code = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
+        else CommandLine.failed
+  }
   Os.close(file = file)
   let said = m.read(log) else ""
   if code == 0 and said == "" { return true }

@@ -439,11 +439,9 @@ positional fn steps_at(w: &Work) -> &[Pir.Module] where length(result) == 1 {
 }
 
 positional fn laid_at(w: &Work, place: u32) -> &[Probing.Laid] {
-  return unsafe { view_from_pointer(
-    &[Probing.Laid],
-    w.laid + u64(place) * size(Probing.Laid),
-    if place <= w.places then 1 else 0,
-  ) }
+  return unsafe {
+    view_from_pointer(&[Probing.Laid], w.laid + u64(place) * size(Probing.Laid), if place <= w.places then 1 else 0)
+  }
 }
 
 // ---- What is timed
@@ -1086,8 +1084,9 @@ positional fn spun(now: u64, clock: u64) -> u64 {
 // How many of the event [k] the loop had that wrote into the frame at [frame].
 positional fn counted(frame: u64, k: u32 in 0..Probing.most_events) -> i64 {
   let from = unsafe { ptr(frame) + 8 * k }
-  return unsafe { wrap(i64(wrap(load(u64, from + Probing.events_after_at) - load(u64, from + Probing.events_before_at))
-      & event_bits)) }
+  return unsafe {
+    wrap(i64(wrap(load(u64, from + Probing.events_after_at) - load(u64, from + Probing.events_before_at)) & event_bits))
+  }
 }
 
 // Calls the code at [at] from [deep] calls further down, so that its stack lies lower.

@@ -534,7 +534,7 @@ positional fn lowers_as(
   }
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
-  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, one.given, &facts)
+  Prover.walk(&t.proof, body, f, heads, t.o.types, one.given, &facts)
   t.w.l.facts = facts
   // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
   for short in facts.fails {
@@ -720,7 +720,7 @@ positional fn puts(t: &Worker, one: Version, name: u32, region: u32, says: Limit
   // One that a system or a driver calls, by its own rules.
   if region == 0 and f.library == 0 { made.inbound = f.convention }
   // A block of one is no function that a header names.
-  if region == 0 { made.discrete = f.marks & .discrete != .none }
+  if region == 0 { made.discrete = f.marks & (.discrete | .stays) != .none }
   // Folding an address into a number must not give a system function to a world.
   if f.effect == .node { made.effect = .node }
   let types = stack(Lists.List(Pir.Type))
@@ -1298,7 +1298,7 @@ positional fn prepares(
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
   if is_proved {
-    Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, m.is_raw, one.given, &facts)
+    Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, one.given, &facts)
   }
   t.w.l.facts = facts
   for short in facts.fails {

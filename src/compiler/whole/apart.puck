@@ -29,8 +29,9 @@ export positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], 
   Shell.remove(said)
   let log = unsafe { Os.open_append(path = address(m.room.joined([said, "\0"]))) }
   if log == 0 { return 1 }
-  let code = unsafe { Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log)
-      else 1 }
+  let code = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = arguments.used(), to = log) else 1
+  }
   Os.close(file = log)
   return code
 }

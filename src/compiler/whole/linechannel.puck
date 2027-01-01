@@ -2,8 +2,7 @@
 /// request, and its answer goes to standard output, in the order of the lines. A line goes to the node as soon as it is
 /// read, so lines that come together are done one tick after the other, however long an answer takes to get here.
 ///
-/// The console of the node is opened with the first line. Without one nothing here does anything. The module is raw
-/// because the thread that asks is another one than that which reads, and has a [Shell] of its own.
+/// The console of the node is opened with the first line. Without one nothing here does anything.
 module LineChannel
 import Arenas
 import Consoles
@@ -43,8 +42,10 @@ export positional fn begin(c: &Channel, m: &Shell.Shell, root: [u8], bond: u64, 
   c.bond = bond
   c.is_open = is_open
   c.is_json = is_json
-  return unsafe { InputLines.begin(&c.lines, line_most, &m.system)
-      and Os.thread(start = address(answer), given = address(c), stack = Shell.stack_bytes) }
+  return unsafe {
+    InputLines.begin(&c.lines, line_most, &m.system)
+        and Os.thread(start = address(answer), given = address(c), stack = Shell.stack_bytes)
+  }
 }
 
 /// Waits until the answers to all lines are out, but not for long: the worlds have ended.

@@ -1,4 +1,4 @@
-/// Blocks in raw code that reach outside of the view that they got. The interpreter ends such a run by itself, and
+/// Blocks in `unsafe` code that reach outside of the view that they got. The interpreter ends such a run by itself, and
 /// machine code with a fault: the view lies at the end of pages that nothing lies behind, and then at the beginning of
 /// pages that nothing lies in front of. WebAssembly has no such pages, so `--platform web` adds its trials to these and
 /// takes the place of none.

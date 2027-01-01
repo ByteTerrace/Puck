@@ -289,17 +289,19 @@ positional fn hires(v: &Versions, count: u32) -> u32 {
 }
 
 positional fn known(v: &Versions) -> Workers.Known {
-  return unsafe { Workers.Known(
-    module = u64(address(v.o.m)),
-    all = v.all.used(),
-    handings = v.handings.used(),
-    lists = v.lists.used(),
-    others = v.o.others,
-    is_sound = v.is_whole_,
-    noted = v.noted,
-    addressed = v.addressed.used(),
-    seconds = v.seconds.used(),
-  ) }
+  return unsafe {
+    Workers.Known(
+      module = u64(address(v.o.m)),
+      all = v.all.used(),
+      handings = v.handings.used(),
+      lists = v.lists.used(),
+      others = v.o.others,
+      is_sound = v.is_whole_,
+      noted = v.noted,
+      addressed = v.addressed.used(),
+      seconds = v.seconds.used(),
+    )
+  }
 }
 
 // Takes one version of the round after the other until none is left.

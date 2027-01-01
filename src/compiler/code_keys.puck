@@ -55,7 +55,7 @@ export positional fn place_of(r: &Reader, symbol: u32) -> u32 { return (r.symbol
 
 /// Puts [words] behind [to].
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), words: [u32]) {
-  unsafe { room.push_all(&to, view_from_pointer([u8], address(words), 4 * length(words))) }
+  room.push_all(&to, view_as([u8], words))
 }
 
 /// Puts [text] behind [to] with its length before it, so that two texts in a row have one spelling.
