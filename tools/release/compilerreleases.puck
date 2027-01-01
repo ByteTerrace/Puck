@@ -18,7 +18,7 @@ import Views
 /// The most bytes of a list, some ten times what a release has now.
 export const text_most: u64 = 1 << 20
 /// The most bytes in a path below the folder of a release.
-export const path_most: u64 = 88
+const path_most: u64 = 88
 /// The most bytes in one download or in all installed files for one machine together.
 export const bytes_most: u64 = 1 << 30
 
@@ -87,7 +87,7 @@ export positional fn goes_to(of: Platform, platform: Platform) -> bool {
 
 /// Whether [path] can be that of a file of a release: names with a `/` between them, which stay in the folder and which
 /// both systems take as they are. A blank would end the word.
-export positional fn is_path(path: [u8]) -> bool {
+positional fn is_path(path: [u8]) -> bool {
   if length(path) > path_most { return false }
   if any(for c in path { c <= ' ' or c > '~' }) { return false }
   let rest = stack(Texts.Cursor(rest = path))
