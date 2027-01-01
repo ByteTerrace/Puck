@@ -120,6 +120,18 @@ const class_names: [[u8]; Editor.Class] = [
   bar_wrong = "bar-wrong",
   bar_warning = "bar-warning",
   bar_found = "bar-found",
+  info = "info",
+  info_top = "info-top",
+  info_body = "info-body",
+  info_actions = "info-actions",
+  info_action = "info-action",
+  info_origin = "info-origin",
+  info_code = "info-code",
+  info_word = "info-word",
+  info_error = "info-error",
+  info_warning = "info-warning",
+  info_small = "info-small",
+  info_short_body = "info-short-body",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }

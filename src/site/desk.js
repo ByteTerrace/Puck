@@ -33,8 +33,15 @@ export function popover(host, label, title) {
   trigger.title = title;
   const position = () => {
     const box = trigger.getBoundingClientRect();
-    menu.style.top = box.bottom + 7 + 'px';
-    menu.style.setProperty('--right', innerWidth - box.right + 'px');
+    if (menu.classList.contains('dock-options')) {
+      const above = box.top > innerHeight - box.bottom;
+      menu.style.top = above ? 'auto' : box.bottom + 7 + 'px';
+      menu.style.bottom = above ? innerHeight - box.top + 7 + 'px' : 'auto';
+      menu.style.setProperty('--left', box.left + 'px');
+    } else {
+      menu.style.top = box.bottom + 7 + 'px';
+      menu.style.setProperty('--right', innerWidth - box.right + 'px');
+    }
   };
   menu.addEventListener('beforetoggle', event => {
     if (event.newState === 'open') {
@@ -43,6 +50,52 @@ export function popover(host, label, title) {
     } else window.removeEventListener('resize', position);
   });
   return { menu, trigger };
+}
+
+export function settings(apply) {
+  const storage = 'puck.workshop.defaults';
+  const { menu } = popover(document.getElementById('settings'), 'Settings', 'Workshop settings');
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', 'Workshop settings');
+  make(menu, 'strong', 'Workshop settings');
+  const option = (name, label, detail) => {
+    const row = make(menu, 'label');
+    const text = make(row, 'span');
+    make(text, 'strong', label);
+    const hint = make(text, 'small', detail);
+    hint.id = name + '-hint';
+    const toggle = make(row, 'input');
+    toggle.type = 'checkbox';
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-label', label);
+    toggle.setAttribute('aria-describedby', hint.id);
+    toggle.onchange = save;
+    return toggle;
+  };
+  const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
+  const expand = option('expand', 'Expand hover cards', 'Show full declarations when you hover over code.');
+  const foot = make(menu, 'div');
+  const status = make(foot, 'small', 'Saved in this browser');
+  status.setAttribute('role', 'status');
+  const reset = make(foot, 'button', 'Restore defaults');
+  reset.onclick = () => {
+    pause.checked = expand.checked = true;
+    save();
+  };
+  function save() {
+    const values = { pauseOnLoad: pause.checked, expandHovers: expand.checked };
+    apply(values);
+    try {
+      localStorage.setItem(storage, JSON.stringify(values));
+      status.textContent = 'Saved in this browser';
+    } catch { status.textContent = 'Only for this tab'; }
+  }
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(storage)); }
+  catch { status.textContent = 'Using defaults'; }
+  pause.checked = saved?.pauseOnLoad !== false;
+  expand.checked = saved?.expandHovers !== false;
+  apply({ pauseOnLoad: pause.checked, expandHovers: expand.checked });
 }
 
 export function desk() {
@@ -103,6 +156,19 @@ export function desk() {
   const preview = make(layer, 'div');
   preview.className = 'dock-hint';
   preview.hidden = true;
+  const badge = make(layer, 'div');
+  badge.className = 'dock-badge';
+  badge.hidden = true;
+  badge.setAttribute('aria-hidden', 'true');
+  const grips = {};
+  let cancel;
+  // Preview and final placement must use the same minimum pane sizes.
+  const split = (x, requested) => {
+    const extent = x ? grid.clientWidth : grid.clientHeight;
+    const min = Math.min(50, Math.ceil(100 * (x ? 270 : 135) / Math.max(1, extent)));
+    const percent = Math.max(min, Math.min(100-min, requested));
+    return { min, percent, tracks: percent + 'fr ' + (100-percent) + 'fr' };
+  };
   function draw() {
     const [side, order] = state, pair = order.length === 3, across = vertical(side);
     const areas = cells(side, pair);
@@ -110,13 +176,17 @@ export function desk() {
       pane.style.gridArea = wide.matches ? areas[order.indexOf(id)] ?? '' : '';
       pane.style.display = wide.matches && !order.includes(id) ? 'none' : '';
     }
-    if (!wide.matches) { menu.hidePopover(); return; }
+    if (!wide.matches) {
+      cancel?.();
+      menu.hidePopover();
+      for (const grip of Object.values(grips)) grip.popoverTargetElement.hidePopover();
+      return;
+    }
     bars.forEach((bar, i) => {
       const x = i === 0 ? across : !across;
-      const extent = x ? grid.clientWidth : grid.clientHeight;
-      const min = Math.min(50, Math.ceil(100 * (x ? 270 : 135) / Math.max(1, extent)));
-      const percent = state[i+2] = Math.max(min, Math.min(100-min, state[i+2]));
-      grid.style[x ? 'gridTemplateColumns' : 'gridTemplateRows'] = percent + 'fr ' + (100-percent) + 'fr';
+      const { min, percent, tracks } = split(x, state[i+2]);
+      state[i+2] = percent;
+      grid.style[x ? 'gridTemplateColumns' : 'gridTemplateRows'] = tracks;
       bar.hidden = i === 1 && !pair;
       bar.dataset.axis = x ? 'x' : 'y';
       bar.setAttribute('aria-orientation', x ? 'vertical' : 'horizontal');
@@ -132,6 +202,42 @@ export function desk() {
   wide.addEventListener('change', draw);
   draw();
 
+  // A click, a keyboard choice and a drop all produce the same layout.
+  const docked = (from, id, edge) => {
+    if (!edge) return state.with(1, [...state[1]].map(one => one === id ? from : one === from ? id : one).join(''));
+    const other = [...state[1]].find(one => one !== id && one !== from);
+    if (!other) return [edge, from + id, 50, 50];
+    const box = panes[id].getBoundingClientRect(), otherBox = panes[other].getBoundingClientRect();
+    const side = vertical(edge) ? (otherBox.y < box.y ? 'top' : 'bottom') : (otherBox.x < box.x ? 'left' : 'right');
+    const main = side === state[0] ? state[2] : other === 'o' ? (earlier(side) ? 30 : 70) : 50;
+    return [side, other + (earlier(edge) ? from + id : id + from), main, from === 'o' ? (earlier(edge) ? 32 : 68) : 50];
+  };
+  const directions = [['left', 'Left'], ['right', 'Right'], ['top', 'Above'], ['bottom', 'Below'], [null, 'Swap']];
+  for (const [from, name] of Object.entries(names)) {
+    const mount = document.getElementById('move-' + name.toLowerCase());
+    const { trigger, menu: options } = popover(mount, 'Move ' + name, 'Drag to dock ' + name + ' or click for options');
+    grips[from] = trigger;
+    trigger.className = 'dock-grip';
+    options.className = 'dock-options';
+    make(options, 'strong', 'Move ' + name);
+    make(options, 'p', 'Drag the header or choose a position.');
+    for (const [id, target] of Object.entries(names)) {
+      if (id === from) continue;
+      const group = make(options, 'fieldset');
+      make(group, 'legend', target);
+      for (const [edge, label] of directions) {
+        const button = make(group, 'button', label);
+        button.setAttribute('aria-label', edge ? label + (vertical(edge) ? ' of ' : ' ') + target : 'Swap with ' + target);
+        button.onclick = () => {
+          options.hidePopover();
+          choose(docked(from, id, edge));
+          trigger.focus({ preventScroll: true });
+        };
+      }
+      options.addEventListener('beforetoggle', () => { group.hidden = !state[1].includes(id); });
+    }
+  }
+
   const hit = (from, x, y) => {
     for (const [id, node] of Object.entries(panes)) {
       if (id === from || !state[1].includes(id)) continue;
@@ -140,53 +246,96 @@ export function desk() {
       if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) continue;
       const distances = [u, 1-u, v, 1-v], nearest = Math.min(...distances);
       const edge = nearest > 0.28 ? null : ['left','right','top','bottom'][distances.indexOf(nearest)];
-      const rect = grid.getBoundingClientRect(), style = preview.style;
-      style.left = box.left - rect.left + (edge === 'right' ? box.width/2 : 0) + 'px';
-      style.top = box.top - rect.top + (edge === 'bottom' ? box.height/2 : 0) + 'px';
-      style.width = box.width / (vertical(edge) ? 2 : 1) + 'px';
-      style.height = box.height / (edge && !vertical(edge) ? 2 : 1) + 'px';
-      if (!edge) {
-        preview.textContent = 'Swap with ' + names[id];
-        return state.with(1, [...state[1]].map(one => one === id ? from : one === from ? id : one).join(''));
-      }
-      preview.textContent = 'Dock ' + names[from] + ' · ' + edge;
-      const other = [...state[1]].find(one => one !== id && one !== from);
-      if (!other) return [edge, from + id, 50, 50];
-      const otherBox = panes[other].getBoundingClientRect();
-      const side = vertical(edge) ? (otherBox.y < box.y ? 'top' : 'bottom') : (otherBox.x < box.x ? 'left' : 'right');
-      const main = side === state[0] ? state[2] : other === 'o' ? (earlier(side) ? 30 : 70) : 50;
-      return [side, other + (earlier(edge) ? from + id : id + from), main, from === 'o' ? (earlier(edge) ? 32 : 68) : 50];
+      const next = docked(from, id, edge);
+      const [side, order, main, secondary] = next;
+      layer.style.gridTemplateColumns = split(true, vertical(side) ? main : secondary).tracks;
+      layer.style.gridTemplateRows = split(false, vertical(side) ? secondary : main).tracks;
+      preview.style.gridArea = cells(side, order.length === 3)[order.indexOf(from)];
+      preview.textContent = edge ? 'Dock ' + names[from] + ' · ' + edge : 'Swap with ' + names[id];
+      return next;
     }
   };
+  // The grid captures the pointer, so it receives the click too. Wait for that click:
+  // opening a popover on pointerup lets the browser dismiss it with the very same press.
+  let clicked;
+  grid.addEventListener('click', event => {
+    const grip = clicked;
+    clicked = undefined;
+    if (grip && event.target === grid) {
+      grip.focus({ preventScroll: true });
+      grip.click();
+    }
+  });
   grid.addEventListener('pointerdown', event => {
-    if (!wide.matches || !event.isPrimary || event.button !== 0) return;
+    clicked = undefined;
+    if (!wide.matches || cancel || !event.isPrimary || event.button !== 0 || event.target.closest('[popover]')) return;
     const index = bars.indexOf(event.target);
     const strip = event.target.closest('.strip, .strip-game');
-    if (index < 0 && (!strip || event.target.closest('button, input, select, a'))) return;
+    if (index < 0 && (!strip || event.target.closest('button:not(.dock-grip), input, select, a'))) return;
     const from = Object.keys(panes).find(id => panes[id].contains(strip));
     if (index < 0 && !from) return;
     event.preventDefault();
     const before = [...state];
-    let drop;
+    let drop, moved = false;
+    const pointer = event.pointerId;
+    const follow = move => {
+      const box = grid.getBoundingClientRect();
+      const x = move.clientX - box.left, y = move.clientY - box.top;
+      const gap = 16;
+      badge.style.left = Math.max(0, Math.min(x + gap, box.width - badge.offsetWidth)) + 'px';
+      badge.style.top = (y + gap + badge.offsetHeight < box.height ? y + gap : y - gap - badge.offsetHeight) + 'px';
+    };
+    if (from) {
+      grid.classList.add('docking');
+      panes[from].classList.add('moving');
+      badge.textContent = 'Move ' + names[from] + ' · Drag to another pane';
+      badge.hidden = false;
+      follow(event);
+    }
     // Keep both clicks on the separator for a double-click, even though the grid hears its motion.
     const capture = bars[index] ?? grid;
-    capture.setPointerCapture(event.pointerId);
+    capture.setPointerCapture(pointer);
     grid.onpointermove = move => {
+      if (move.pointerId !== pointer) return;
       if (index >= 0) {
         const box = grid.getBoundingClientRect();
         const ratio = bars[index].dataset.axis === 'x' ? (move.clientX-box.x)/box.width : (move.clientY-box.y)/box.height;
         state[index+2] = Math.round(ratio * 100);
         draw();
       } else {
+        moved ||= Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) >= 4;
         drop = hit(from, move.clientX, move.clientY);
         preview.hidden = !drop;
+        badge.hidden = !!drop;
+        if (!drop) follow(move);
       }
     };
-    grid.onlostpointercapture = grid.onpointerup = end => {
-      grid.onpointermove = grid.onpointerup = grid.onlostpointercapture = null;
-      preview.hidden = true;
-      choose(end.type === 'pointerup' ? drop ?? state : before);
+    const escape = key => {
+      if (key.key !== 'Escape') return;
+      key.preventDefault();
+      key.stopPropagation();
+      cancel();
     };
+    const finish = end => {
+      if (end && end.pointerId !== pointer) return;
+      grid.onpointermove = grid.onpointerup = grid.onpointercancel = grid.onlostpointercapture = cancel = null;
+      window.removeEventListener('keydown', escape, true);
+      window.removeEventListener('blur', stop);
+      if (capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
+      preview.hidden = badge.hidden = true;
+      grid.classList.remove('docking');
+      panes[from]?.classList.remove('moving');
+      if (end?.type !== 'pointerup') {
+        if (index >= 0) { state = before; draw(); }
+      } else if (index >= 0) choose(state);
+      else if (drop) choose(drop);
+      else if (!moved) clicked = grips[from];
+    };
+    const stop = () => finish();
+    cancel = stop;
+    window.addEventListener('keydown', escape, true);
+    window.addEventListener('blur', stop);
+    grid.onlostpointercapture = grid.onpointercancel = grid.onpointerup = finish;
   });
   return {
     showOutput() {

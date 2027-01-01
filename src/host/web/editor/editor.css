@@ -350,6 +350,8 @@ hr {
 }
 
 .card-text {
+  flex-shrink: 0;
+  font-family: system-ui, sans-serif;
   white-space: pre-wrap;
 }
 
@@ -744,4 +746,113 @@ hr {
 
 .bar-found {
   background-color: light-dark(#ffcb6b, #8a6a1e);
+}
+
+.info {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--_line);
+  border-radius: 0.5rem;
+  background-color: var(--_surface);
+  box-shadow: var(--shadow-high);
+  font-family: system-ui, sans-serif;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.info-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  padding: 0.25rem 0.625rem;
+  background-color: var(--_raised);
+  color: var(--_quiet);
+  font-size: 0.75rem;
+}
+
+.info-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  overflow: hidden auto;
+  color: var(--_text);
+}
+
+.info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+  padding: 0.25rem 0.375rem;
+  background-color: var(--_raised);
+}
+
+.info-action {
+  padding: 0.1875rem 0.5rem;
+  border-radius: 4px;
+  color: var(--_accent);
+  font-weight: 500;
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--_soft);
+    }
+  }
+}
+
+.info-origin {
+  flex-grow: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.info-code {
+  flex-shrink: 0;
+  font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+}
+
+.info-word {
+  color: var(--_accent);
+  font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+.info-error {
+  flex-grow: 1;
+  color: var(--_danger);
+  font-weight: 600;
+}
+
+.info-warning {
+  flex-grow: 1;
+  color: light-dark(#8a5a00, #e3b45c);
+  font-weight: 600;
+}
+
+.info-small {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+  border: 1px solid var(--_line);
+  border-radius: 0.5rem;
+  background-color: var(--_surface);
+  box-shadow: var(--shadow-high);
+  font-family: system-ui, sans-serif;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.info-short-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  padding: 0.625rem 0.875rem;
+  color: var(--_text);
 }

@@ -2,7 +2,7 @@
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
 import { Files, Program, unpack } from './system.js';
-import { desk } from './desk.js';
+import { desk, settings } from './desk.js';
 import { toolchain } from './toolchain.js';
 export { page } from './site_workshop.js';
 
@@ -127,6 +127,7 @@ async function desktop_files(name, platform, files) {
 
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
+  settings(at.defaults);
   const restore_folders = folders(hear);
   // One that did not come is asked for again.
   const code = () => studio.code ??= WebAssembly.compileStreaming(fetch('site_files.wasm')).catch(error => { studio.code = undefined; throw error; });
@@ -418,7 +419,7 @@ export async function studio(at) {
     if (at.held() && at.is_played()) at.editor.tell('focus');
     page.tell('held', at.held());
   }, true);
-  hear('steps', () => at.program()?.step(1000 / 60));
+  hear('steps', at.step);
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => at.editor.tell('go', file, line, 1));
   const tools = toolchain({ ...at, save_as, restore_folders }, desk());

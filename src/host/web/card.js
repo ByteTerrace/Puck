@@ -136,8 +136,8 @@ export class Card {
     return 1;
   }
 
-  // What the program that [of] gives calls.
-  calls(of) {
+  // What the program that [of] gives calls. [ready] runs once, when its first pipelines are made.
+  calls(of, ready) {
     const waits = work => new WebAssembly.Suspending(work);
     return {
       begin: () => 1,
@@ -149,10 +149,13 @@ export class Card {
       },
       made: waits(async which => {
         const own = this.programs[which];
-        try { own.pipelines = await Promise.all(own.made); return 1; } catch (error) {
+        try { own.pipelines = await Promise.all(own.made); } catch (error) {
           this.say(2, `${error.message}\n`);
           return 0;
         }
+        ready?.();
+        ready = undefined;
+        return 1;
       }),
       next: waits(to => this.next(of(), to)),
       draw: frame => this.draw(of(), Number(frame)),

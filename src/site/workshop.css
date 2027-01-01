@@ -154,14 +154,14 @@
 }
 #source-status:not(:empty) { padding: .6rem .75rem; font-size: .8rem; color: var(--quiet); }
 #build p, #layout p { font-size: .8rem; color: var(--quiet); line-height: 1.4; overflow-wrap: anywhere; }
-#build button, #layout button {
+#build button, #layout button, #settings button {
   padding: .4rem .6rem; border-radius: .375rem; background: var(--raised); color: var(--text);
   min-height: 2rem; font-size: .875rem; cursor: pointer; border: 1px solid var(--line);
 }
-#build > button, #layout > button {
+#build > button, #layout > button, #settings > button {
   display: flex; gap: .5rem; align-items: center; background: transparent; position: relative;
 }
-#build > button::before, #build strong::before {
+#build > button::before, #build strong::before, #settings > button::before {
   content: ""; display: inline-block; flex: none; width: 1.125rem; height: 1.125rem;
   background: currentColor; mask: var(--icon) center / contain no-repeat;
 }
@@ -185,12 +185,44 @@
               linear-gradient(currentColor,currentColor) right 55%/50% 1px;
   background-repeat: no-repeat;
 }
-#layout [popover], #build [popover] {
+#layout [popover], #build [popover], #settings [popover], .desk .dock-options {
   --width: 19rem;
   position: fixed; inset: auto; margin: 0; width: min(var(--width), 100vw - 1rem); padding: 1rem; color: var(--text);
   right: clamp(.5rem, var(--right), 100vw - var(--width) - .5rem);
   max-height: calc(100dvh - 5rem); background: var(--raised); border: 1px solid var(--line);
   border-radius: .75rem; box-shadow: var(--shadow-high); font-size: .9rem;
+}
+#settings > button {
+  padding-inline: .5rem;
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linejoin='round' stroke-width='1.7'%3E%3Cpath d='M10 2h4l.6 2.5 2.1 1.2 2.5-.7 2 3.5-1.9 1.8v3.4l1.9 1.8-2 3.5-2.5-.7-2.1 1.2L14 22h-4l-.6-2.5-2.1-1.2-2.5.7-2-3.5 1.9-1.8v-3.4L2.8 8.5l2-3.5 2.5.7 2.1-1.2z'/%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3C/svg%3E");
+}
+#settings > button span { display: none; }
+#settings [popover] { --width: 22rem; padding: 0; }
+#settings [popover] > strong { display: block; padding: 1rem 1.125rem; font-size: 1rem; }
+#settings label, #settings [popover] > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: .875rem 1.125rem; border-top: 1px solid var(--line);
+}
+#settings label { cursor: pointer; }
+#settings label:hover { background: var(--surface); }
+#settings label strong { display: block; margin-bottom: .25rem; font-weight: 500; }
+#settings small { display: block; font-size: .8rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }
+#settings input[role=switch] {
+  appearance: none; flex: none; display: flex; align-items: center; width: 2.375rem; height: 1.375rem;
+  cursor: pointer; border: 1px solid var(--quiet); border-radius: 1rem; padding: 0 .1875rem;
+  background: var(--surface); color: var(--quiet);
+}
+#settings input[role=switch]::before {
+  content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: currentColor;
+}
+#settings input[role=switch]:checked {
+  justify-content: flex-end; background: var(--accent); color: var(--on-accent); border-color: var(--accent);
+}
+#settings [popover] > div { background: var(--page); gap: .5rem; }
+#settings [popover] button { padding: .25rem .5rem; font-size: .8rem; font-weight: 500; }
+@media (width < 24rem) {
+  .bar:has(#settings) { gap: .2rem; padding-inline: .25rem; }
+  .bar:has(#settings) .mark { display: none; }
 }
 #build [popover] { --width: 21rem; padding: 0; }
 #build section { padding: 1rem 1.125rem; }
@@ -215,7 +247,7 @@
 #build footer { padding: .625rem 1rem; }
 #build footer button { color: var(--quiet); font-size: .8rem; border-color: transparent; overflow-wrap: anywhere; }
 #build button:disabled { opacity: .6; }
-#build:has(:popover-open) > button, #layout:has(:popover-open) > button, #build button.activate {
+#build:has(:popover-open) > button, #layout:has(:popover-open) > button, #settings:has(:popover-open) > button, #build button.activate {
   color: var(--accent-strong); background: var(--soft);
 }
 #layout [popover] > div { display: grid; grid-template-columns: repeat(2,1fr); gap: .5rem; margin-block: .8rem; }
@@ -228,20 +260,59 @@
 #layout i { border-radius: 2px; background: var(--quiet); }
 #layout [data-pane=g] { background: var(--good); }
 #layout [data-pane=o] { background: var(--accent); }
-#layout button[aria-pressed=true], #layout button:hover, #build button:hover { border-color: var(--accent); color: var(--accent); }
+#layout button[aria-pressed=true], #layout button:hover, #build button:hover, #settings button:hover { border-color: var(--accent); color: var(--accent); }
 .desk .panes { position: relative; overflow: hidden; }
 .desk #dividers { display: none; }
 @media (min-width: 56rem) {
   .desk .panes { display: grid; gap: 1px; flex-basis: 0; }
   .desk .panes > section { width: auto; height: auto; min-height: 0; overflow: hidden; }
   .desk .panes > section > :first-child { cursor: grab; user-select: none; touch-action: none; }
-  .desk .panes > section > :first-child::before {
-    content: ""; flex: none; width: .75rem; height: 1.125rem; opacity: .65;
-    background: radial-gradient(circle, var(--quiet) 1px, transparent 1.5px) 0 0 / .375rem .375rem;
+  .desk .dock-grip {
+    display: grid; place-items: center; width: 1.5rem; height: 1.875rem; margin-inline: -.25rem 0;
+    border-radius: .375rem; color: var(--quiet); background: transparent; cursor: grab; touch-action: none;
+  }
+  .desk .dock-grip span { display: none; }
+  .desk .dock-grip::before {
+    content: ""; width: .75rem; height: 1.125rem;
+    background: radial-gradient(circle, currentColor 1.25px, transparent 1.5px) 0 0 / .375rem .375rem;
+  }
+  .desk .panes > section > :first-child:hover .dock-grip,
+  .desk .dock-grip:focus-visible, .desk .dock-grip:has(+ :popover-open), .desk .moving .dock-grip {
+    color: var(--accent); background: var(--soft);
+  }
+  .desk .dock-options {
+    --width: 22rem; left: clamp(.5rem, var(--left), 100vw - var(--width) - .5rem); right: auto;
+    max-height: calc(50dvh - 2rem); cursor: default; font-size: .875rem;
+  }
+  .desk .dock-options p { margin: .25rem 0 .875rem; font-size: .8125rem; color: var(--quiet); }
+  .desk .dock-options fieldset { margin: .75rem 0 0; padding: 0; border: none; }
+  .desk .dock-options legend { padding: 0; margin-bottom: .25rem; font-weight: 600; }
+  .desk .dock-options button {
+    background: var(--surface); border: 1px solid var(--line); border-radius: .375rem; color: var(--text);
+    padding: .4rem .55rem; font-size: .8125rem; cursor: pointer; margin-right: .25rem;
+  }
+  .desk .dock-options button:is(:hover,:focus-visible) { color: var(--accent); border-color: var(--accent); }
+  .desk .panes.docking { cursor: grabbing; user-select: none; }
+  .desk .panes.docking > section { pointer-events: none; }
+  /* Paint above the sticky gutter, minimap and canvas without resizing the pane. */
+  .desk .panes.docking > .moving { position: relative; isolation: isolate; }
+  .desk .panes.docking > .moving::after {
+    content: ""; position: absolute; inset: 0; z-index: 1;
+    border: 2px solid var(--accent); pointer-events: none;
+  }
+  .desk .panes.docking > .moving > :first-child { background: var(--soft); }
+  #dividers .dock-badge:not([hidden]) {
+    position: absolute; display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-radius: .5rem;
+    background: var(--raised); border: 1px solid var(--accent); box-shadow: var(--shadow-high);
+    font-size: .8125rem; font-weight: 500; white-space: nowrap;
+  }
+  #dividers .dock-badge::before {
+    content: ""; width: 1rem; height: 1rem; background: var(--accent);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12h20M12 2v20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3'/%3E%3C/svg%3E") center/contain no-repeat;
   }
   .desk .panes .strip, .desk .panes .strip-game { flex-wrap: wrap; }
-  .desk .panes .current { min-width: 4rem; }
-  .desk #dividers { display: block; position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+  .desk .panes .current { flex: 0 1 auto; width: auto; min-width: 4rem; max-width: calc(100% - 4rem); }
+  .desk #dividers { display: grid; gap: 1px; position: absolute; inset: 0; pointer-events: none; z-index: 3; }
   #dividers [role=separator] { position: absolute; pointer-events: auto; touch-action: none; }
   #dividers [data-axis=x] { width: 9px; transform: translateX(-50%); cursor: col-resize; }
   #dividers [data-axis=y] { height: 9px; transform: translateY(-50%); cursor: row-resize; }
@@ -249,7 +320,7 @@
   #dividers [data-axis=x]:is(:hover,:focus-visible,:active) { clip-path: inset(0 3px); }
   #dividers [data-axis=y]:is(:hover,:focus-visible,:active) { clip-path: inset(3px 0); }
   #dividers .dock-hint:not([hidden]) {
-    position: absolute; display: grid; place-items: center; border: 2px solid var(--accent);
+    display: grid; place-items: center; border: 2px solid var(--accent);
     color: var(--text); background: color-mix(in srgb,var(--soft) 85%,transparent);
     border-radius: .375rem; font-weight: 600;
   }

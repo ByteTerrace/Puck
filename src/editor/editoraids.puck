@@ -8,6 +8,7 @@ import EditorDesks
 import EditorFolds
 import EditorKeys
 import EditorLists
+import EditorPictures
 import EditorSnippets
 import EditorTexts
 import EditorWires
@@ -77,6 +78,13 @@ export struct Aids {
   signature_says: Parts.Written(4096)
 
   has_card: bool = false
+  // Ignore answers after the pointer has left the word or the card has been dismissed.
+  hover_at: u32? = none
+  hover_id: u32? = none
+  card_grade: EditorPictures.Wave = .none
+  compact_cards: bool = false
+  card_open: bool = false
+  from_pointer: bool = false
   card: Parts.Written(16384)
   /// The word that the card explains.
   card_span: Parts.Span
@@ -110,12 +118,19 @@ export positional fn say(aids: &Aids, text: [u8]) {
   aids.notes = wrap(aids.notes + 1)
 }
 
+/// Dismisses the explanation, including one waiting for the server to start or reply.
+export positional fn close_hover(aids: &Aids) {
+  aids.hover_at = none
+  aids.hover_id = none
+  aids.has_card = false
+}
+
 /// Closes what belongs to the place of the caret.
 export positional fn close_cards(aids: &Aids) {
   aids.is_offering = false
   aids.asks_offers = false
   aids.has_signature = false
-  aids.has_card = false
+  aids.close_hover()
 }
 
 // ---- Questions
@@ -277,6 +292,11 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
     return
   }
   let asked = desk.wire.take(u32(clamp(id.whole() else 0, 0, greatest(u32))))
+  if asked.what == .hover {
+    let pending = aids.hover_id else { return }
+    if pending != asked.id { return }
+    aids.hover_id = none
+  }
   let error = message.member("error")
   if error.is_there() {
     // A question that nobody asked aloud fails in silence.
@@ -290,7 +310,10 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
   if asked.what == .initialize { start(&desk, &aids) return }
   if asked.what == .resolve { take_resolved(&aids, asked, result) return }
   let n = asked.document
-  if n >= EditorDesks.most_documents or n != desk.now { return }
+  if n >= EditorDesks.most_documents or n != desk.now {
+    if asked.what == .format { say(&aids, "Formatting canceled because the document changed") }
+    return
+  }
   if asked.what == .references or asked.what == .definition or asked.what == .symbols or asked.what == .rename {
     // These name files by themselves. An edit has to fit the text that it was made for.
     if asked.what == .rename and asked.version != desk.documents[n].text.version {
@@ -310,6 +333,7 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
   }
   if asked.version != desk.documents[n].text.version {
     if asked.what == .tries { say(&aids, "The text changed while the tests ran") }
+    if asked.what == .format { say(&aids, "Formatting canceled because the document changed") }
     return
   }
   let text = &desk.documents[n].text
@@ -319,6 +343,8 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
     hover {
       let words = result.member("contents").member("value").text_of(&aids.room) else ""
       if words == "" { return }
+      aids.card_grade = .none
+      aids.card_open = not aids.compact_cards
       aids.card.set(words)
       aids.card_span = span_of(&text, result.member("range"))
       aids.has_card = true
@@ -354,8 +380,10 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
     }
     tokens { take_names(&desk, result) }
     format {
-      let many = put_edits(&desk, &aids, n, result)
-      say(&aids, if many == 0 then "The text is in form already" else "Brought into form")
+      if not result.element(0).is_there() { say(&aids, "No formatting changes") return }
+      let before = text.version
+      let _ = put_edits(&desk, &aids, n, result)
+      say(&aids, if text.version != before then "Document formatted" else "Could not apply formatting")
     }
     fixes {
       aids.rows.clear()
