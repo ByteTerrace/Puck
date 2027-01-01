@@ -92,7 +92,7 @@ example {
 }
 
 /// The next letter, which stays where it is, or nothing.
-export positional fn next(box: &Box) -> [Letter] where length(result) <= 1 {
+positional fn next(box: &Box) -> [Letter] where length(result) <= 1 {
   lock(&box)
   let at = box.first
   unlock(&box)
