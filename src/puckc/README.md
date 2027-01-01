@@ -24,15 +24,15 @@ This program is the [compiler](../compiler/README.md) itself.
 Use `--out <dir>` for a directory and `--out-file <file>` for one file.
 `page --serve` builds before serving. `page --serve-existing` serves the files already on disk.
 `check --links` checks links in documents and source comments without accessing the network.
+Where `check` and `format` walk a folder, they leave out what the repository's `.gitignore` files and `info/exclude`
+ignore there. A folder or file that is ignored itself and is named counts whole.
 
 A platform selects the system. An ISA selects the instructions. Native `--isa baseline` means ISA 1
 and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For example, compare
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
-together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `humble-gaming-deck`, `voice-windows`, `voice-linux`,
-`voice-web`, `voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+together. `puckc help check` lists their names. [Systems](systems.puck) says what each is made of. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
@@ -1047,6 +1047,9 @@ tries what can be held to that world: its plan, its replays with an edit that is
 where it is one of those that are played so, and for `stroll` and `harbor` the edits that are tried with them. It names
 what it did not compare, and runs neither a watched replay nor saves into a world that runs. So it is no substitute for
 the whole before a push.
+
+Before anything is composed or played it looks at the folders under `out/` that it will take files away in, and names
+every one that holds files and no `puck-made`, as one that an older `puckc` left does. With UEFI it does not look.
 
 ## Asking why
 

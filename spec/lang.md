@@ -21,7 +21,8 @@ no cycle (`N013`).
 Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
 expression that it can, such as `- x` below `let y = a`. There a line may not begin with `-` or `&` right in front of
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
-`//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
+`//` ends at newline. Hex integers need `0x` and at least one hex digit, binary ones `0b` and at least one of `0` and `1`. The `x` and the
+`b` are lowercase. A `_` may stand among or behind the digits of a number, as in `1_000_000` and `0b1010_0000`.
 Source and text are UTF-8. Escape direction marks.
 
 - A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
@@ -1806,6 +1807,8 @@ Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in
 `f(x = v[i] else 0)`. Parenthesize it elsewhere.
+Where no place says a type and `a` is a view that can be written, `b` can be one that is only read, and the two are met
+in a view that is only read, as the ways of an `if` are.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,

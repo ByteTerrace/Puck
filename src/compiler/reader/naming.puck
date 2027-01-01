@@ -745,13 +745,37 @@ positional fn local_type(c: &Writing.Writer, node: u32) -> u32 {
   return (c.draft.locals.get(c.draft.find(c.s.name(node, 0))) else Draft.Local()).type
 }
 
-/// Tells that `&` in [around] stands before the place [node], which is only read.
-export positional fn cannot_borrow(s: &Subjects.Subject, node: u32, around: u32) {
-  s.tell(
+// Whether the place [at] is a constant table, or lies in one.
+positional fn is_of_constant(c: &Writing.Writer, at: u32) -> bool {
+  let d = &c.draft
+  var step = d.maker(at)
+  while step.op == .element or step.op == .member or step.op == .holding or step.op == .whole bound nowhere {
+    step = d.maker(d.reads(step)[0] else nowhere)
+  }
+  return step.op == .table
+}
+
+/// Tells that `&` in [around] stands before the place [node], which [found] is and which is only read.
+export positional fn cannot_borrow(c: &Writing.Writer, found: Writing.Found, node: u32, around: u32) {
+  // A constant has no writable view to ask for.
+  if is_of_constant(&c, found.value) {
+    let is_array = c.s.row(found.type).is.form == .array
+    c.s.tell(
+      .N011,
+      around,
+      if is_array
+          then "A constant is only read, so `&` gives no view of `{a}`\nhelp: Take its view without `&`, as in `{a}[0..]`.\nplaceholder: {a}[0..]"
+          else "A constant is only read, so `&` gives no reference to `{a}`\nhelp: Read it without `&`.\nplaceholder: {a}",
+      c.s.tree.text_of(node),
+      "",
+    )
+    return
+  }
+  c.s.tell(
     .N011,
     around,
     "This view gives read-only access to `{a}`\nhelp: Use a writable view (`&[T]`).\nplaceholder: {a}",
-    s.tree.text_of(node),
+    c.s.tree.text_of(node),
     "",
   )
 }

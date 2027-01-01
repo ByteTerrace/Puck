@@ -1,0 +1,19 @@
+module Refused
+
+pass drawn: graphics(screen) {
+  vertex(i: vertex_index) -> (position, ink: float32) {
+    ((corner(i), 0, 1), float32(gathered[0]))  // says E003 placeholder "Move `pass gathered` above this pass"
+  }
+  fragment(ink: float32) -> color0 { (ink, ink, ink, 1) }
+  draw 3
+}
+
+pass sums: compute(3) {
+  kernel(i: element_index) -> u32 { gathered[i] }  // says E003 placeholder "Move `pass gathered` above this pass"
+}
+
+pass gathered: compute(3) { kernel(i: element_index) -> u32 { 3 } }
+
+pass itself: compute(3) {
+  kernel(i: element_index) -> u32 { itself[i] }  // says E003 placeholder "`itself` cannot read its own results"
+}

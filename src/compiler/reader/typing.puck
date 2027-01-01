@@ -1651,7 +1651,9 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
     let kind = Kinds.named(text = suffix) else { return none }
     type = s.plain(kind)
   }
-  if (digits[0..2] else "") == "0x" {
+  let front: [u8] = digits[0..2] else ""
+  if front == "0x" or front == "0b" {
+    let base = if front == "0x" then 16 else 2
     var made = Edges.End()
     let places = digits[2..] else ""
     for one in places {
@@ -1659,7 +1661,7 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
       let digit: i256 = if one <= '9' then one - '0'
           else if one >= 'a' then one - 'a' + 10
           else i256(sat(one - 'A')) + 10
-      made = made.times(Edges.of(16)).more(digit)
+      made = made.times(Edges.of(base)).more(digit)
     }
     return Constant(number = r.of(made), type = type, is_there = true)
   }
