@@ -1,0 +1,6 @@
+// Even a world with no eligible call says that it tried none.
+// puckc build --out out/own --decisions prints "No calls tried by price."
+// puckc build --out out/own --no-prices lacks "No calls tried by price."
+module CountTurns
+state { turns: u32 = 0 }
+tick { turns = wrap(turns + 1) }

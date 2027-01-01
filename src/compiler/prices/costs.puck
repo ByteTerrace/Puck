@@ -216,6 +216,8 @@ export struct Cost {
   begins: &[u32]                       // By the place in the code which function begins there, from 1.
   graph_of: &[u32]                     // By function its graph, from 1.
   calls: &[u64]                        // By cycle of calls the most calls on it.
+  entries: &[u64]                      // Calls from outside a cycle, by cycle.
+  visits: &[u64]                       // Calls within a cycle, by destination.
   rows: Lists.List(Row)
   blocks: Lists.List(Block)
   arms: Lists.List(Arm)
@@ -266,9 +268,9 @@ export struct Cost {
   is_wrong: bool
   /// The place in the code, from 1, of the first instruction without a price that was met, or 0.
   lacks: u32
-  is_enough: bool                      // Whether [patience] ran out, so that all is left behind.
-  /// How many instructions are run for a question before it is given up, or 0 without a limit: what a function reaches
-  /// can be all of a compiler. [is_tired] says that one was, and its answer nothing.
+  is_enough: bool                      // Whether the model must stop walking the code.
+  /// How many instructions are run for a question before it is given up, or 0 without an instruction limit. [is_tired]
+  /// says that this limit or the limit on open calls was reached, so there is no price.
   patience: u64
   is_tired: bool
   ran: u64                             // The instructions that were run for the question.
@@ -1436,7 +1438,8 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     return way
   }
   if c.open_calls >= most_open {
-    c.waits(way, 0, 0)
+    c.is_tired = true
+    c.is_enough = true
     return way
   }
   let said = stack(Pipelines.Arguments)
@@ -1499,6 +1502,18 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   return after
 }
 
+// A call at the limit must not have a price of just the call instruction.
+example {
+  let c = stack(Cost)
+  c.placed = stack([Linked.Placed; 1])
+  c.states[0] = stack([Pipelines.State; 1])
+  c.open_calls = most_open
+  c.into(0, 1) == 1
+  c.is_tired and c.is_enough
+  c.renew(elements = 0, turns = 0)
+  not c.is_tired and not c.is_enough
+}
+
 positional fn is_same_call(a: Call, b: Call) -> bool {
   return a.function == b.function
       and a.a == b.a
@@ -1531,8 +1546,64 @@ positional fn forget_calls(c: &Cost, count: u32) {
   }
 }
 
-// Runs a function until it returns. On a cycle of calls each function is run once,
-// and the dearest one stands for every call that the limits of the cycle allow.
+/// A call counted before linking. The two names survive a change of symbol numbers. An empty caller is a workload
+/// entering its function once per case.
+export struct Visit { caller: [u8] callee: [u8] times: u64 }
+
+/// Associate the observed calls with the cycles that the linker found. Do not use a partial set of counts if the linker
+/// cannot account for a measured call.
+export positional fn tell(c: &Cost, m: &Pir.Module, counts: [Visit]) {
+  if length(counts) == 0 { return }
+  let entries: &[u64] = c.room.zeros(length(c.calls))
+  let visits: &[u64] = c.room.zeros(length(c.placed))
+  if c.room.short { return }
+  for edge in counts {
+    let symbol = Pir.find(of = &m, name = edge.callee) else { return }
+    let k = c.place_of(symbol) else { return }
+    let target = c.placed[k] else { return }
+    if target.cycle == 0 { continue }
+    if edge.caller != "" {
+      let name = Pir.find(of = &m, name = edge.caller) else { return }
+      let from = c.place_of(name) else { return }
+      let by = c.placed[from] else { return }
+      if by.cycle == target.cycle {
+        let total = &visits[k] else { return }
+        total = total + edge.times else { return }
+        continue
+      }
+    }
+    let n = &entries[target.cycle] else { return }
+    n = n + edge.times else { return }
+  }
+  c.entries = entries
+  c.visits = visits
+}
+
+// While the cycle is open, calls within it cost just the call instruction.
+// Each body therefore contributes its own work once per measured visit. The body
+// at the point of entry already runs once in the incoming pipeline state.
+positional fn counted_cycle(c: &Cost, place: u32, way: u32, entries: u64 in 1..) -> u32 depth deepest bound most_calls {
+  let before = c.cycles_of(way)
+  let weighed = c.weighed_of(way)
+  var cycles: u64 = 0
+  var missed: u64 = 0
+  let placed = c.placed
+  for k in 0..length(placed) {
+    let one = placed[k]
+    if one.cycle != c.cycle or not one.stands { continue }
+    let extra = c.visits[k] else 0
+    if extra == 0 { continue }
+    let after = c.run(k, c.copy(way))
+    sat(cycles += share_of(sat(c.cycles_of(after) - before), extra, entries))
+    sat(missed += share_of(sat(c.weighed_of(after) - weighed), extra, entries))
+    c.drop(after)
+  }
+  let made = c.run(place, way)
+  if let to = &c.state(made)[0] { Pipelines.count(&to, cycles, missed) }
+  return made
+}
+
+// Without observed entries, and for the longest time, charge the dearest body for the whole bound.
 positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound most_calls {
   let own = c.placed[place] else { return way }
   sat(c.open_calls += 1)
@@ -1542,6 +1613,14 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
     return made
   }
   let outer = c.cycle
+  let entries = c.entries[own.cycle] else 0
+  if not c.longest and entries != 0 {
+    c.cycle = own.cycle
+    let made = c.counted_cycle(place, way, entries)
+    c.cycle = outer
+    sat(c.open_calls -= 1)
+    return made
+  }
   let before = c.cycles_of(way)
   let weighed = c.weighed_of(way)
   if not c.longest { c.is_deep = true }

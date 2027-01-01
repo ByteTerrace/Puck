@@ -2238,6 +2238,12 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
     step.mean = mean + 1
     step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
     if step.op == .loop { step.spread = spread_of(did) }
+    if (step.op == .divide or step.op == .remainder) and did.greatest != 0 {
+      // A long divide branches on whether the quotient fits one word. A mean width
+      // below 64 does not answer that question for a mixture of inputs.
+      let fits = u64(min(did.spread, did.whole))
+      step.spread.below = 1 + u64(min((u128(fits) << 31) / did.whole, 1 << 31))
+    }
   }
 }
 
@@ -2395,7 +2401,14 @@ positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known
       let y = Evaluator.number(b.type.kind, b.bits_at(k))
       if y == 0 { continue }
       let quotient: u128 = abs(x * (1i256 << up) / y) else { continue }
-      r.saw(at, Bits.bit_length(x = quotient))
+      let width = Bits.bit_length(x = quotient)
+      if type.kind == .u128 or type.kind == .i128 {
+        if let seen = &r.seen[u64(r.first()) + at] {
+          seen.greatest = max(seen.greatest, width + 1)
+          if quotient <= greatest(u64) { wrap(seen.spread += r.weight) }
+        }
+      }
+      r.saw(at, width)
     }
   } else if step.op.within(.deposit, .gather) {
     r.saw(at, popcount(b.bits_at(0)))

@@ -1,0 +1,18 @@
+// Even one input byte may need a separate capacity check and two stores.
+// puckc ask Appending.fill --steps prints "call @Jobs.add"
+module Appending
+import Jobs
+
+export fn fill(j: &Jobs.Job, text: [u8]) {
+  for k in 0..length(text) {
+    Jobs.add(&j, text[k..k + 1])
+  }
+}
+
+example {
+  let j = stack(Jobs.Job)
+  fill(j = &j, text = "abc")
+  Jobs.add(&j, "abc")
+  Jobs.add(&j, "def")
+  j.text_count == 9
+}

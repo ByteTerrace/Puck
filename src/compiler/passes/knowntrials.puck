@@ -10,16 +10,16 @@ import Supplies
 
 const stages: RunTrials.Stages = RunTrials.Stages(pairs = false, forks = false)
 // More steps than a function goes in with because it is short, so that only [KnownCalls] takes a call away.
-const order: Polishing.Order = Polishing.Order(most = 0, copies = 0, common = 0, known = 0)
+fn order() -> Polishing.Order { return Polishing.Order(most = 0, copies = 0, common = 0, known = 0) }
 
 // How many calls the walks leave in the first function of [source], if that does what it did, and else `none`.
 positional fn calls_left(source: [u8]) -> u32? {
-  if RunTrials.held(source, [], 1, order, stages) != .same { return none }
-  return RunTrials.left_of(source, .call, order, stages)
+  if RunTrials.held(source, [], 1, order(), stages) != .same { return none }
+  return RunTrials.left_of(source, .call, order(), stages)
 }
 
 // How many calls the walks leave in the first function of [source], whatever the interpreter says of that.
-positional fn calls_stay(source: [u8]) -> u32? { return RunTrials.left_of(source, .call, order, stages) }
+positional fn calls_stay(source: [u8]) -> u32? { return RunTrials.left_of(source, .call, order(), stages) }
 
 // A loop of more turns than are written out with two results, one of them below zero, a table that is read by an address
 // with an offset, and an address that comes back.
@@ -55,8 +55,8 @@ example {
   (calls_stay(hands_one) else 9) == 0
   (calls_stay(waits) else 0) == 2
   (calls_stay(stays) else 9) == 0
-  (RunTrials.left_of(waits, .lookup, order, stages) else 0) == 1
-  (RunTrials.left_of(stays, .lookup, order, stages) else 9) == 0
+  (RunTrials.left_of(waits, .lookup, order(), stages) else 0) == 1
+  (RunTrials.left_of(stays, .lookup, order(), stages) else 9) == 0
 }
 
 const is_handed_a_place: [u8] = """
@@ -125,11 +125,11 @@ example {
   var brief = order
   brief.patience = 100
   (RunTrials.left_of(sums, .loop, brief, stages) else 0) != 0
-  (RunTrials.left_of(sums, .loop, order, stages) else 9) == 0
+  (RunTrials.left_of(sums, .loop, order(), stages) else 9) == 0
 }
 
 // What a block calls that tries a function still runs, also where both went into what calls the block: the loop is there.
-example { (RunTrials.left_of(tries, .loop, order, stages) else 0) != 0 }
+example { (RunTrials.left_of(tries, .loop, order(), stages) else 0) != 0 }
 
 // The address behind the last number of a table, which is where the next table begins: the first function asks whether
 // it is the end, and a walk that took it for the next table would say that it is not. And an address that lies in

@@ -44,6 +44,7 @@ import Pens
 import Pir
 import PirText
 import Polishing
+import Rewriting
 import Printing
 import Purposes
 import Reserves
@@ -105,6 +106,10 @@ export struct Order {
 export struct Coded { path: [u8] = "" text: [u8] = "" }
 
 export struct Making {
+  placement: Rewriting.Placement? = none
+  prices: bool = true
+  tells_prices: bool = false
+  decisions: [u8] = ""
   program: Sourcing.Program
   /// Qualified names to compare under [Order.all_functions]. An empty set selects all plain functions.
   selected: Interners.Interner
@@ -421,6 +426,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   let did = stack(Polishing.Polish)
   // Where several ways run, what comes of this outlasts the way that had it made, so it lies with what lasts.
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
+  h.decisions = did.decisions
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
   h.settled = h.room.joined([h.settled, did.settled])
@@ -509,7 +515,7 @@ export positional fn takes_whole(h: &Making, order: Order) -> bool {
 // what this build of the compiler wrote. A `migrate` reads a state that no file here holds.
 positional fn whole_key(h: &Making, order: Order) -> [u8] {
   // The counted rows are not kept, so who asks for them has the passes run.
-  if not h.cache.is_open or h.counts_rows or h.program.befores.count != 0 { return "" }
+  if not h.cache.is_open or h.counts_rows or h.tells_prices or h.program.befores.count != 0 { return "" }
   // A file that was noted only in part would give the key of another one.
   if h.notes.short { return "" }
   let all = stack(Lists.List(u8))
@@ -522,7 +528,7 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push(&all, u8(order.system))
   for one in stack([
     order.window, order.examples, order.is_library, order.shaders, order.keeps_on, order.callers, order.runs_here,
-    order.workloads, order.tells, order.lines, order.checks_trials
+    order.workloads, order.tells, order.lines, order.checks_trials, h.prices
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -634,7 +640,14 @@ positional fn made(h: &Making, order: Order) -> bool {
   roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
   // The page calls what a module exports too.
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-  let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
+  let how = Polishing.Order(
+    roots = asked_for,
+    apart = h.own.reach.apart.used(),
+    writes_over = true,
+    crew = order.crew,
+    prices = h.prices,
+    tells_prices = h.tells_prices,
+  )
   let before = census(&h.steps)
   if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
@@ -738,6 +751,11 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
 /// called from outside. In front of [program], and once for each [Making].
 export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool {
+  return polish_call(&h, names, crew, [])
+}
+
+/// Does [polish] for an isolated call whose caller supplied [literals] in the workload.
+export positional fn polish_call(h: &Making, names: [[u8]], crew: Crews.Crew, literals: [Pir.Ends]) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   let roots = stack(Lists.List(u32))
   for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.way_room.push(&roots, one) } }
@@ -748,7 +766,15 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew)
+  let how = Polishing.Order(
+    roots = roots.used(),
+    writes_over = true,
+    crew = crew,
+    literals = literals,
+    placement = h.placement,
+    prices = h.prices,
+    tells_prices = h.tells_prices,
+  )
   if not passed(&h, how) { return false }
   return verified(&h, &told)
 }

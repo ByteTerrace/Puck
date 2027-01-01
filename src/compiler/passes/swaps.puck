@@ -38,6 +38,7 @@ import Bounds
 import Edited
 import Evaluator
 import Facts
+import Inviting
 import PutBack
 import Kinds
 import Lists
@@ -109,7 +110,7 @@ export positional fn polish(
 ) -> Came {
   let came = swap_all(&m, &rows, &by, aside, order.roots, order.writes_over, &did)
   if came != .done { return came }
-  return if Polishing.run(&m, &rows, &by, order, &did) then .done else .no_memory
+  return if Inviting.run(&m, &rows, &by, order, &did) then .done else .no_memory
 }
 
 /// What to say of [Came], which is not [Came.done], where [did] is what came of the passes.

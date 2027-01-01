@@ -33,6 +33,7 @@ import Columns
 import CommandLine
 import Commands
 import Cores
+import Costs
 import Cpu
 import Domains
 import Durations
@@ -355,6 +356,8 @@ export positional fn measure(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  h.prices = not CommandLines.given(&typed, CommandLine.opt_no_prices)
+  h.tells_prices = CommandLines.given(&typed, CommandLine.opt_decisions)
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let code = timed_all(&w, &m, &h, asks.used(), is_named, against, plain_time)
   Making.close(&h)
@@ -634,19 +637,24 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   // The tables of the cases lie where the steps are that they were drawn in.
   let data: [u8] = m.room.copy(h.steps.data.used())
   let keep = stack(Lists.List([u8]))
+  var literals: [Pir.Ends] = []
   for at in rows {
     let one = unsafe { &planned_at(at)[0] }
     if one.row.why != "" { continue }
+    if length(rows) == 1 { literals = one.cases.literals }
     m.room.push_all(&keep, one.names)
     for name in one.cases.functions.used() { m.room.push(&keep, name) }
   }
   if keep.count == 0 { return true }
-  if not Making.polish(&h, keep.used(), order.crew) {
+  if not Making.polish_call(&h, keep.used(), order.crew, literals) {
     Shell.say(h.program.messages.used())
     return false
   }
+  // Keep the decisions off the stream that carries a table or JSON, and outside the timed loop.
+  if h.tells_prices { Shell.warn(if h.decisions == "" then "No calls tried by price.\n" else h.decisions) }
   // The counts of the one block go into the code that is timed and priced.
   var is_modelled_row = false
+  var calls_made: [Costs.Visit] = []
   if length(rows) == 1 and is_modelled(amd(), w.is_upper) {
     let one = unsafe { &planned_at(rows[0])[0] }
     let seen = Pricing.counts(&m, &h)
@@ -654,7 +662,10 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     for name in one.names {
       if Pricing.count(&m.room, &h, name, &one.cases, seen) != "" { is_modelled_row = false }
     }
-    if is_modelled_row { Pricing.note(&m, &h, seen) }
+    if is_modelled_row {
+      calls_made = Pricing.visits(&m.room, &h.steps, seen, one.names, one.cases.stacks.count)
+      Pricing.note(&m, &h, seen)
+    }
   }
   let text = stack(Lists.List(u8))
   let roots = stack(Lists.List([u8]))
@@ -715,8 +726,8 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   if is_modelled_row {
     let one = unsafe { &planned_at(rows[0])[0] }
     let core = if w.is_upper then Cores.high else Cores.low
-    one.row.first.model = Pricing.price(&m, &h, one.names[0] else "", core)
-    if length(one.names) > 1 { one.row.second.model = Pricing.price(&m, &h, one.names[1] else "", core) }
+    one.row.first.model = Pricing.price(&m, &h, one.names[0] else "", core, calls_made)
+    if length(one.names) > 1 { one.row.second.model = Pricing.price(&m, &h, one.names[1] else "", core, calls_made) }
   }
   for at in rows {
     let one = unsafe { &planned_at(at)[0] }

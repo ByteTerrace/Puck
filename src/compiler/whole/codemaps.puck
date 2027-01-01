@@ -7,6 +7,7 @@ module CodeMaps
 import Arm64Instructions
 import Arm64Listing
 import Columns
+import Cores
 import Edited
 import Emitted
 import Excerpts
@@ -16,6 +17,7 @@ import Listing
 import Lists
 import Notes
 import Pir
+import Pipelines
 import Sourcing
 import Supplies
 import Targets
@@ -226,7 +228,7 @@ positional fn list(
   p.write(" bytes, with ")
   write_share(&p, a.total, met, 0)
   p.write(" of the samples\n\n   Share    Offset  Instruction\n")
-  if not instructions(&a.page, map, &s, placed, offsets, counts, a.total, false) {
+  if not instructions(&a.page, map, &s, placed, offsets, counts, a.total, false, none) {
     p.write("Could not read the instructions or jump tables.\n")
   }
 }
@@ -248,9 +250,16 @@ export positional fn instruction_count(map: Map, placed: Mapped) -> u32? {
 }
 
 /// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
-export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) -> bool {
-  p.write("\n            Offset  Instruction\n")
-  return instructions(&p, map, &s, placed, [], [], 0, false)
+export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped, upper: bool) -> bool {
+  if map.arm64 {
+    p.write("\n            Offset  Instruction\n")
+    return instructions(&p, map, &s, placed, [], [], 0, false, none)
+  }
+  p.write("Lat is the latency in cycles. Each instruction also shows its uops.\n")
+  p.write("Line counts cycles through this row from the start of the source line.\n")
+  p.write("One straight run, without callees, repeated turns or jump prediction. A jump starts a new run.\n")
+  p.write("\n  Lat  uops    Line    Offset  Instruction\n")
+  return instructions(&p, map, &s, placed, [], [], 0, false, upper)
 }
 
 /// Does so with how often each instruction ran in front of it: [counts] has that for the places [offsets] of the code,
@@ -264,7 +273,32 @@ export positional fn show_ran(
   counts: [u32],
 ) -> bool {
   p.write("\n     Ran    Offset  Instruction\n")
-  return instructions(&p, map, &s, placed, offsets, counts, 0, true)
+  return instructions(&p, map, &s, placed, offsets, counts, 0, true, none)
+}
+
+// Each run starts with ready inputs, at the first dispatch slot. Never add the latencies:
+// independent instructions on the same line can run together.
+struct Run { machine: Pipelines.Machine state: Pipelines.State begins: bool = true lacks: bool = false }
+
+positional fn columns(p: &Excerpts.Page, run: &Run, step: &Instructions.Step, starts: bool) {
+  let m = &run.machine
+  if starts or run.begins {
+    Pipelines.renew(&m)
+    Pipelines.begin(&run.state, 0, false)
+    run.lacks = false
+  }
+  run.begins = step.is_jump() or step.is_last()
+  let timing = Cores.timing(&m.core, &step) else {
+    run.lacks = true
+    p.write("    ?     ?       ?")
+    return
+  }
+  let n = Pipelines.operations(&m.core, &step, timing)
+  Columns.put_right(&p.room, &p.text, p.room.decimal(timing.latency), 5)
+  Columns.put_right(&p.room, &p.text, p.room.decimal(n), 6)
+  if run.lacks { p.write("       ?") return }
+  Pipelines.run(&m, &run.state, &step, timing)
+  Columns.put_right(&p.room, &p.text, p.room.decimal(Pipelines.cycles(&run.state)), 8)
 }
 
 // Match the spelling of branch destinations in both instruction printers.
@@ -282,7 +316,10 @@ positional fn instructions(
   counts: [u32],
   total: u64,
   counted: bool,
+  upper: bool?,
 ) -> bool {
+  let run = stack(Run)
+  if upper == true { run.machine.core = Cores.high }
   let end = u64(placed.offset) + placed.code
   let code = map.code[0..end] else { return false }
   let jumps = stack(Lists.List(Emitted.Told))
@@ -331,13 +368,19 @@ positional fn instructions(
     }
     let step = Instructions.read(code, at) else { return false }
     if step.next <= at or step.next > end { return false }
+    let before = last
     head(&p, &s, mark, &last)
     var own: u64 = 0
     while (offsets[next] else greatest(u32)) < step.next bound greatest(u32) {
       own = (own + (counts[next] else 0))
       next = (next + 1)
     }
-    write_met(&p, total, own, counted)
+    if upper != none {
+      let instruction = stack(step)
+      columns(&p, &run, &instruction, last.line != before.line or last.path != before.path)
+    } else {
+      write_met(&p, total, own, counted)
+    }
     Columns.put_right(&p.room, &p.text, offset(&p.room, sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))

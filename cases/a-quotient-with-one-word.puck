@@ -1,0 +1,11 @@
+// The general code can divide twice. Its measured inputs need only the low quotient.
+// puckc ask Division.part --code prints 2 times "  div "
+// puckc prices --percent 0 prints "Checked 1 price row"
+// price Division.part * 3142 25714 counted
+module Division
+
+export fn part(x: u128, by: u64 in 1..) -> u128 { return x / by }
+
+example { part(x = 1u128 << 126, by = 2) == 1u128 << 125 }
+
+workload(x: u64, by: u64 in 1..) { part(x = x, by = by) }

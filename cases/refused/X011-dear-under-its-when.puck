@@ -6,4 +6,4 @@ module DearUnderItsWhen
 fn i(x: u32) -> u32 { return if x > 100 then wrap(x - 100) else x }
 fn twice(y: u32) -> u32 { return if y > 100 then i(x = i(x = y)) else y }
 
-identity(y: u32) { twice(y = y) => i(x = y) when y <= 102 }  // says X011 "costs more"
+identity(y: u32) { twice(y = y) => i(x = y) when y <= 102 }  // says X011 "costs more", "left side usually takes 0.29 ns", "right side 0.63 ns"

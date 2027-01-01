@@ -1,0 +1,11 @@
+// Two products that wait for one another take three cycles each. The moves and return can overlap them.
+// At 3.5 GHz those six cycles take 1.71 ns.
+// puckc ask Products.twice --code prints "1.71 ns, longest 1.71 ns, by its `workload`"
+// puckc ask Products.twice --code prints 2 times "  imul "
+module Products
+
+export fn twice(x: u64, y: u64, z: u64) -> u64 {
+  return wrap(x * y * z)
+}
+
+workload(x: u64, y: u64, z: u64) { twice(x = x, y = y, z = z) }

@@ -1,0 +1,153 @@
+/// The module pages and name index of a program. Names and declarations come from the same trees as ask. A price is of
+/// the function in its source file, with each workload that file supplies.
+module ReferencePages
+import Arenas
+import Assembling
+import Checkouts
+import CommandLine
+import CommandLines
+import Documents
+import Grammar
+import Lists
+import NameBook
+import Pricing
+import Shell
+import Supplies
+import Symbols
+import Texts
+import Views
+
+struct Entry { word: [u8] = "" link: [u8] = "" }
+struct Index {
+  modules: Lists.List(Entry)
+  names: Lists.List(Entry)
+  priced: u64 = 0
+  missing: u64 = 0
+}
+
+// Include the page number since module names can differ only in case on a case-insensitive disk.
+positional fn page(
+  m: &Shell.Shell,
+  t: &Symbols.Table,
+  library: [Assembling.Source],
+  out: [u8],
+  at: u32,
+  index: &Index,
+) -> bool {
+  let own = t.pages.get(at) else { return false }
+  let file = t.sources.get(own.source) else { return false }
+  let read = t.tree(own.source)
+  if not t.is_open(at) { return false }
+  let tree = &read[0].tree
+  let r = &t.room
+  let stem = r.joined(["module-", own.name, "-", r.decimal(at), ".md"])
+  r.push(&index.modules, Entry(word = own.name, link = stem))
+  let text = stack(Lists.List(u8))
+  r.push_all(&text, r.joined(["[Modules](index.md) · [Names](names.md)\n\n# ", own.name, "\n\n", file.path, "\n\n"]))
+  let about = Documents.said(&r, &tree, own.node)
+  if about != "" { r.push_all(&text, r.joined([about, "\n\n"])) }
+  var item = Symbols.next_item(&tree, own.node, Grammar.nowhere)
+  while item != Grammar.nowhere bound Grammar.nowhere {
+    let kind = tree.kind(item)
+    if tree.is_exported(item) or kind == .InterfaceFunction {
+      let name = tree.titled(item)
+      let anchor = r.joined(["item-", r.decimal(item)])
+      r.push(&index.names, Entry(word = r.joined([name, " · ", own.name]), link = r.joined([stem, "#", anchor])))
+      r.push_all(
+        &text,
+        r.joined([
+          "<a id=\"",
+          anchor,
+          "\"></a>\n\n## ",
+          name,
+          "\n\n```puck\n",
+          Documents.head(&tree, item, 16),
+          "\n```\n\n"
+        ]),
+      )
+      let words = Documents.said(&r, &tree, item)
+      if words != "" { r.push_all(&text, r.joined([words, "\n\n"])) }
+      if kind == .Function {
+        let mark = m.arena.mark()
+        let paths = stack([Shell.Path(text = file.path)])
+        let lines = stack(Lists.List(u8))
+        let made: Pricing.Price? = Pricing.read_prices(&m, library, paths, own.name, name, .listing, "", &lines).price
+        if made == none { wrap(index.missing += 1) } else { wrap(index.priced += 1) }
+        r.push_all(&text, "**Steam Deck**\n\n")
+        if lines.count == 0 {
+          r.push_all(&text, "No time available for this declaration.\n")
+        } else {
+          let each = stack(Texts.Cursor(rest = lines.used()))
+          while each.rest != "" bound Views.most {
+            r.push_all(&text, "- ")
+            r.push_all(&text, each.read_line())
+            r.push(&text, '\n')
+          }
+        }
+        r.push(&text, '\n')
+        m.arena.reset(mark)
+      }
+    }
+    item = Symbols.next_item(&tree, own.node, item)
+  }
+  return not r.short and m.write(r.joined([out, "/", stem]), text.used(), false)
+}
+
+positional fn contents(m: &Shell.Shell, out: [u8], file: [u8], title: [u8], entries: &Lists.List(Entry)) -> bool {
+  let r = &m.room
+  r.sort(items = &entries.used(), less = (a, b) { Views.is_less(a = a.word, b = b.word) })
+  let text = stack(Lists.List(u8))
+  r.push_all(&text, r.joined(["# ", title, "\n\n[Modules](index.md) · [Names](names.md)\n\n"]))
+  for one in entries.used() { r.push_all(&text, r.joined(["- [", one.word, "](", one.link, ")\n"])) }
+  return not r.short and m.write(r.joined([out, "/", file]), text.used(), false)
+}
+
+/// Lists only the paths requested. The name book also contains the library modules that those paths need.
+export positional fn write(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let scope = stack(NameBook.Scope)
+  NameBook.read_scope(&m, &typed, 0, &scope)
+  let out = CommandLines.value(&typed, CommandLine.opt_out) else "out/reference"
+  let library = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, [], &library) or not m.claim(out) { return CommandLine.failed }
+  let b = stack(NameBook.Book)
+  if not b.open(&m, &scope) { return CommandLine.failed }
+  let index = stack(Index)
+  var ok = true
+  let t = &b.now.table
+  for at in 0..t.pages.count {
+    let own = t.pages.get(at) else { ok = false break }
+    if own.kind != .Module and own.kind != .Interface { continue }
+    let file = t.sources.get(own.source) else { ok = false break }
+    let path = m.whole(file.path)
+    var wanted = false
+    for root in scope.paths.used() {
+      let start = m.whole(root.text)
+      if path == start or Texts.starts_with(text = path, front = m.room.joined([start, "/"])) { wanted = true break }
+    }
+    if wanted and not page(&m, &t, library.used(), out, at, &index) { ok = false break }
+  }
+  let n = index.modules.count
+  let k = index.names.count
+  if ok and n != 0 {
+    ok = contents(&m, out, "names.md", "Names", &index.names)
+        and contents(&m, out, "index.md", "Modules", &index.modules)
+  }
+  b.close(&m)
+  if not ok or m.room.short {
+    return Checkouts.refuse(first = "could not write the reference in ", second = out, third = "")
+  }
+  if n == 0 { return Checkouts.refuse(first = "no modules to document", second = "", third = "") }
+  Shell.say(m.room.joined([
+    out,
+    "/index.md: ",
+    m.room.decimal(n),
+    if n == 1 then " module, " else " modules, ",
+    m.room.decimal(k),
+    if k == 1 then " export, " else " exports, ",
+    m.room.decimal(index.priced),
+    if index.priced == 1 then " priced function, " else " priced functions, ",
+    m.room.decimal(index.missing),
+    " without a complete estimate\n"
+  ]))
+  return CommandLine.success
+}

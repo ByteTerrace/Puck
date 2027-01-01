@@ -1,0 +1,8 @@
+// The listing has a variable divisor. Only the workload has the literal three.
+// puckc ask AThird.divide --code prints "  div "
+// puckc ask AThird.divide --code prints "1.20 ns, longest 1.20 ns, by its `workload`"
+module AThird
+
+export fn divide(x: u32, by: u32 in 1..) -> u32 { return x / by }
+
+workload(x: u32) { divide(x = x, by = 3) }

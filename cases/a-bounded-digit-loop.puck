@@ -1,0 +1,29 @@
+// Every prefix of 32 ternary digits fits in a word, but 41 digits need not.
+// puckc ask Digits.reverse --steps lacks "mul.carry"
+// puckc ask Digits.reverse --steps lacks "add.carry"
+// puckc ask Digits.reverse --code lacks "  seto "
+// puckc ask Digits.longer --steps prints "mul.carry"
+module Digits
+
+export fn reverse(x: u32) -> u64 {
+  var left = x
+  var n: u64 = 0
+  while left > 0 bound 32 {
+    n = n * 3 + left % 3 else { return greatest(u64) }
+    left = left / 3
+  }
+  return n
+}
+
+export fn longer(count: u32 in 0..=41) -> u64 {
+  var n: u64 = 1
+  for _ in 0..count { n = n * 3 else { return 0 } }
+  return n
+}
+
+example {
+  reverse(x = 5) == 7
+  reverse(x = 0) == 0
+  longer(count = 40) == 12157665459056928801
+  longer(count = 41) == 0
+}

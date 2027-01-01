@@ -1,0 +1,15 @@
+// For unsigned words the sum cannot fit again after the product has overflowed.
+// puckc ask ProductSum.digit --steps prints "mul.carry"
+// puckc ask ProductSum.digit --steps prints "add.carry"
+// puckc ask ProductSum.digit --code lacks "  sbb "
+module ProductSum
+
+export fn digit(n: u64, base: u32 in 2..=256, by: u32) -> u64 {
+  return n * base + by else 0
+}
+
+example {
+  digit(n = 1 << 63, base = 2, by = 1) == 0
+  digit(n = (1 << 63) - 1, base = 2, by = 3) == 0
+  digit(n = (1 << 63) - 1, base = 2, by = 1) == greatest(u64)
+}

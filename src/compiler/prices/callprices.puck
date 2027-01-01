@@ -1,0 +1,125 @@
+/// The price of a call by its symbol in the linked program.
+module CallPrices
+import Arenas
+import Cores
+import Costs
+import Linked
+import Pipelines
+
+/// How much of the code to run. A first comparison takes one starting slot and guesses every jump right. The board
+/// needs every slot and the guesses, for each of its two columns.
+export enum Question: u8 { quick = 0 usual = 1 longest = 2 }
+
+/// A price in picoseconds on the core the model was opened for. A guess uses the given length or a loop bound that the
+/// cases did not establish. Neither a failed question nor an unknown depth gives a number to compare.
+export enum Answer {
+  price(u64)
+  guess(u64)
+  missing
+  unpriced(u32)   /// Offset of the first instruction that has no price.
+  no_room
+  over_budget
+  recursive
+  unlimited
+}
+
+/// The approximation for a decision has to be cheap even on a function that calls most of a program. Use the same
+/// number of unknown turns on both sides. The limit counts instructions in the model, never elapsed time.
+export const trial_turns: u64 = 20
+export const trial_limit: u64 = 1 << 16
+
+// Code growth buys at least a cycle and more than fifteen percent of the shorter time.
+const margin: u64 = 15
+
+export positional fn worth(inside: u64, apart: u64) -> bool {
+  let cycle = u64(Cores.low.picoseconds) / max(Cores.low.cycles, 1)
+  return u128(apart) > u128(inside) + max(u128(inside) * margin / 100, u128(cycle))
+}
+
+example {
+  not worth(10000, 11500)
+  worth(10000, 11501)
+  not worth(0, 100)
+  not worth(greatest(u64), greatest(u64))
+}
+
+/// Prices [symbol] from the linked PIR that [c] was opened for. The cost and its graphs stay open for the next
+/// question. Capture the marks before another question clears them. With [elements] and [turns] both zero, a loop
+/// without a known limit gives [Answer.unlimited].
+export positional fn ask(
+  c: &Costs.Cost,
+  symbol: u32,
+  question: Question,
+  elements: u64,
+  turns: u64,
+  limit: u64 in 1..,
+) -> Answer {
+  let place = c.place_of(symbol) else { return .missing }
+  let own = c.placed[place] else { return .missing }
+  if Linked.code_bytes(own.piece) == 0 { return .missing }
+  c.renew(elements = elements, turns = turns)
+  c.patience = limit
+  c.asks = if elements == 0 then .counted else .time
+  let ps = if question == .quick then c.about(place) else c.time(place, question == .longest)
+  if c.lacks != 0 { return .unpriced(c.lacks - 1) }
+  if c.is_wrong or c.room.short or c.work.short { return .no_room }
+  if c.is_tired { return .over_budget }
+  if c.is_deep { return .recursive }
+  if ps == greatest(u64) or (elements == 0 and c.is_endless) { return .unlimited }
+  return if c.is_unknown then .guess(ps) else .price(ps)
+}
+
+/// The quick price for a candidate that the size limits left apart. Ask with the same baseline program and core for
+/// both alternatives, even on a machine that would run the upper target.
+export positional fn trial(c: &Costs.Cost, symbol: u32) -> Answer {
+  return ask(&c, symbol, .quick, trial_turns, trial_turns, trial_limit)
+}
+
+// Products.twice in cases/a-call-priced-by-its-multiplications.puck, then the first product alone, then a byte
+// with no instruction in 64-bit mode. A dependent imul takes three cycles on either core. Neither the register
+// move nor the return extends the chain. The final function counts down from rcx, with no supplied bound.
+example {
+  let bytes: [u8] = [
+    0x48, 0x0F, 0xAF, 0xFE, 0x48, 0x89, 0xD0, 0x48, 0x0F, 0xAF, 0xC7, 0xC3, 0x48, 0x0F, 0xAF, 0xFE, 0xC3, 0x06, 0x48,
+    0x83, 0xE9, 0x01, 0x75, 0xFA, 0xC3
+  ]
+  let twice: u32 = 1
+  let once: u32 = 2
+  let bad: u32 = 3
+  let countdown: u32 = 4
+  let starts: [u32] = [0, 12, 17, 18, 25]
+  let functions = stack([Linked.Placed; 4])
+  for k in 0..length(functions) {
+    functions[k].stands = true
+    functions[k].offset = starts[k]
+    functions[k].piece.bytes = bytes[starts[k]..starts[k + 1]] else []
+    functions[k].piece.line = 16
+  }
+  for core in stack([Cores.low, Cores.high]) {
+    let c = stack(Costs.Cost)
+    c.machine.core = core
+    c.text = bytes
+    c.placed = functions
+    c.placed_at = [0, 1, 2, 3, 4]
+    c.graph_of = stack([u32; 4])
+    c.states[0] = stack([Pipelines.State; 8])
+    c.arena.over(stack([u8; 65536]))
+    c.work_arena.over(stack([u8; 65536]))
+    c.room.open(&c.arena.source)
+    c.work.open(&c.work_arena.source)
+    c.room.push(&c.exits, Costs.Exit(to = 0, way = 0, next = 0))
+    c.room.push(&c.flips, Costs.Flip(number = 0, before = 0))
+    trial(&c, twice) == Answer.price(c.machine.core.time(6))
+    trial(&c, once) == Answer.price(c.machine.core.time(3))
+    trial(&c, bad) == Answer.unpriced(starts[2])
+    trial(&c, 5) == .missing
+    ask(&c, countdown, .usual, 0, 0, trial_limit) == .unlimited
+    let guessed = match trial(&c, countdown) { guess(ps) { ps > 0 } else { false } }
+    guessed
+    ask(&c, twice, .quick, 0, 0, 3) == .over_budget
+    ask(&c, twice, .quick, 0, 0, 4) == Answer.price(c.machine.core.time(6))
+    for question in stack([Question.usual, .longest]) {
+      ask(&c, twice, question, 0, 0, trial_limit) == Answer.price(c.machine.core.time(6))
+    }
+  }
+}

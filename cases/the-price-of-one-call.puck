@@ -1,0 +1,19 @@
+// Inside the caller both products fold to one.
+// puckc ask OneCall.outer --code --decide inner prints "inside 857 ps, apart 1428 ps, chose inside"
+// puckc ask OneCall.tie --code --decide inner prints "chose apart"
+// puckc ask OneCall.tie --code --decide inner prints "  call inner"
+// puckc ask OneCall.outer --code --decide inner lacks "  call "
+// puckc ask OneCall.outer --code --apart inner prints "  call "
+// puckc ask OneCall.outer --code --inside inner lacks "  call "
+// puckc ask OneCall.outer --code --decide missing fails "no direct call"
+module OneCall
+
+fn inner(x: u64) -> u64 { return wrap(x * 7) }
+export fn outer(x: u64) -> u64 { return wrap(inner(x = x) * 9) }
+export fn tie(x: u64) -> u64 { return wrap(inner(x = x) + 1) }
+
+example {
+  outer(x = 2) == 126
+  tie(x = 2) == 15
+  outer(x = greatest(u64)) == greatest(u64) - 62
+}

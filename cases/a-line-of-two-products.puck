@@ -1,0 +1,10 @@
+// puckc ask ByLine.chain --code lacks "and "
+// puckc ask ByLine.chain --code prints "Lat  uops    Line    Offset  Instruction"
+// puckc ask ByLine.chain --code prints "3     1       6{..}  imul "
+// puckc ask ByLine.chain --code --isa upper prints "3     1       6{..}  imul "
+// puckc ask ByLine.chain --code --arm64 lacks "uops"
+module ByLine
+
+export fn chain(x: u64, y: u64, z: u64) -> u64 { return wrap(x * y * z) }
+
+example { chain(x = 2, y = 3, z = 5) == 30 }

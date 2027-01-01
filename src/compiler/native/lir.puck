@@ -200,7 +200,8 @@ export struct Ins {
   /// What was counted of it for the price model ([Tallying]), or [uncounted]. Of a [Op.jcc] and of the [Op.label] of a
   /// loop it is the number of [Notes.Mark.taken] and of [Notes.Mark.usual], of a [Op.table] that of
   /// [Notes.Mark.missed], of the loop of [Op.zero_bytes] its mean turns, and of a division or a move of bits under a
-  /// mask the bits that the quotient has or that are set in the mask.
+  /// mask the bits that the quotient has or that are set in the mask. For a long division the high 32 bits hold the
+  /// measured share that fits one word, as in `Pir.Step.spread`.
   told: u64 = uncounted
 }
 

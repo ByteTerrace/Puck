@@ -55,6 +55,7 @@ import Pages
 import Pens
 import Pir
 import Polishing
+import Inviting
 import Placing
 import Planfaces
 import ProcessorStages
@@ -97,6 +98,8 @@ const first_bytes: u64 = 1 << 24
 export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
 
 export struct Order {
+  prices: bool = true
+  tells_prices: bool = false
   through: Through = .nothing  /// Only for a target with registers: that of the web is WebAssembly already.
   target: Targets.Which = .x64
   windows: bool = true           /// Which system a node runs on.
@@ -173,6 +176,7 @@ struct Change {
 }
 
 export struct Maker {
+  decisions: Lists.List(u8)
   program: Sourcing.Program
   added: Lists.List(Added)
   beside: Lists.List(Sourcing.Neighbour)  // The files that lie beside sources, which their constants take.
@@ -1860,9 +1864,11 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew, &did) {
     return refuse(&w, sheet.name, Polishing.lacks_words(&did))
   }
-  if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
+  let how = Polishing.Order(roots = roots.used(), prices = order.prices, tells_prices = order.tells_prices)
+  if not Inviting.run(&m, &w.room, &system(&w)[0], how, &did) {
     return refuse(&w, sheet.name, Polishing.lacks_words(&did))
   }
+  if order.tells_prices { w.room.push_all(&w.decisions, did.decisions) }
   w.untaken = w.room.joined([w.untaken, did.untaken])
   if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
     let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])

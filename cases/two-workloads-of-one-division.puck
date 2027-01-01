@@ -1,0 +1,12 @@
+// Both blocks use the same source rows. The first divisor must not reach the second call.
+// puckc ask Divisors.quotient --code prints "1.20 ns, longest 1.20 ns, by its `workload thirds`"
+// puckc ask Divisors.quotient --code prints "0.34 ns, longest 0.34 ns, by its `workload halves`"
+// puckc prices --percent 0 prints "Checked 2 price rows"
+// price Divisors.quotient halves 342 342 counted
+// price Divisors.quotient thirds 1199 1199 counted
+module Divisors
+
+export fn quotient(x: u32, by: u32 in 1..) -> u32 { return x / by }
+
+workload thirds(x: u32) { quotient(x = x, by = 3) }
+workload halves(x: u32) { quotient(x = x, by = 2) }

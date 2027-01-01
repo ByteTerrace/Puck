@@ -1,0 +1,10 @@
+// The multiply takes three cycles. Across starting slots the call costs 914 ps, just over 11% above the row.
+// price OnBoard.product - 820 820 counted
+// puckc prices --percent 10 fails "longest rose"
+// puckc prices --percent 12 prints "Checked 1 price row"
+// puckc prices --write-prices prints "OnBoard.product - 914 914 counted"
+module OnBoard
+
+export fn product(x: u64, y: u64) -> u64 { return wrap(x * y) }
+
+example { product(x = 7, y = 6) == 42 }

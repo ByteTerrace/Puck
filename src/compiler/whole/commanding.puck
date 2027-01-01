@@ -28,6 +28,8 @@ import Moving
 import Os
 import Performing
 import Planmaking
+import PriceBoards
+import ReferencePages
 import Renaming
 import Reviewing
 import Mutating
@@ -134,6 +136,8 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   }
   if word == CommandLine.verb_proofs { return Proving.proofs(&m, &typed) }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
+  if word == "prices" { return PriceBoards.check(&m, &typed) }
+  if word == "reference" { return ReferencePages.write(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
     return Checkouts.unless_short(&m, if shows then CodeShowing.show(&m, &typed) else Asking.ask(&m, &typed))

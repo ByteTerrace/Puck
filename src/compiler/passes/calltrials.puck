@@ -1,0 +1,60 @@
+/// What a function knows from all its callers, with the calls left apart.
+module CallTrials
+import Arenas
+import Pir
+import Polishing
+import RunTrials
+
+const calls: [u8] = """
+module m
+
+fn @start(%x: u32) -> (u32) effect pure {
+  %three = const u32 3
+  %seven = const u32 7
+  %a = call @part(%x, %three, %three) -> (u32)
+  %b = call @part(%x, %three, %seven) -> (u32)
+  %both = add.wrap %a, %b
+  return %both
+}
+
+fn @part(%x: u32, %base: u32, %digit: u32) -> (u32) effect pure {
+  %three = const u32 3
+  %eight = const u32 8
+  %yes = eq %base, %three
+  %fits = lt %digit, %eight
+  %v = select %yes, %x, %base
+  %w = select %fits, %digit, %base
+  %sum = add.wrap %v, %w
+  return %sum
+}
+"""
+
+// A second root admits calls we do not see. Switching the pass off must also leave both questions.
+example {
+  for mode in 0..3 {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1 << 20]))
+    let m = stack(Pir.Module)
+    RunTrials.read(calls, &m, &arena) == .same
+    let start = Pir.find(of = &m, name = "start") else { return false }
+    let part = Pir.find(of = &m, name = "part") else { return false }
+    let roots = stack([start, part])
+    let order = Polishing.Order(
+      arguments = mode != 1,
+      most = 0,
+      copies = 0,
+      known = 0,
+      roots = roots[0..(if mode == 2 then 2 else 1)],
+    )
+    RunTrials.held(calls, [greatest(u32)], 1, order, RunTrials.Stages()) == .same
+    RunTrials.passed(&m, &arena, order, RunTrials.Stages()) and RunTrials.verifies(&m, &arena)
+    let caller = Pir.function(of = &m, symbol = start) else { return false }
+    let callee = Pir.function(of = &m, symbol = part) else { return false }
+    let body = stack(Pir.Body)
+    Pir.show(of = &m, function = caller, to = &body)
+    count(for step in body.steps where step.op == .call) == 2
+    Pir.show(of = &m, function = callee, to = &body)
+    count(for step in body.steps where step.op == .select) == (if mode == 0 then 0 else 2)
+    any(for step in body.steps { step.op == .add })
+  }
+}

@@ -481,7 +481,9 @@ export struct Step {
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
   /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.
   mean: fixed64 = 0
-  spread: Spread = Spread()  /// Beside [mean], the turns of a [Op.loop].
+  /// Beside [mean], the turns of a [Op.loop]. For a two-word quotient, below holds one plus the share fitting one word
+  /// in parts of 2^31. Zero where nobody counted.
+  spread: Spread = Spread()
 }
 
 /// A value.

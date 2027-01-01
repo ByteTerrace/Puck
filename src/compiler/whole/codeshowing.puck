@@ -120,6 +120,8 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let h = stack(Making.Making)
+  h.prices = not CommandLines.given(&typed, CommandLine.opt_no_prices)
+  h.tells_prices = CommandLines.given(&typed, CommandLine.opt_decisions)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   h.program.lines_known = LineBooks.of(&m)
   h.program.keeps_names = true
@@ -159,17 +161,32 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     Making.close(&h)
     return CommandLine.failed
   }
-  if is_shared {
-    Making.share_steps(&h)
-    let _ = Making.begin_way(&h, false)
+  let function = plain[dot + 1..] else ""
+  if is_shared { Making.share_steps(&h) }
+  for option in stack([CommandLine.opt_decide, CommandLine.opt_inside, CommandLine.opt_apart]) {
+    let other = CommandLines.value(&typed, option) else { continue }
+    let force: bool? = if option.name == CommandLine.opt_decide.name then none
+        else option.name == CommandLine.opt_inside.name
+    if not is_shared or asked != plain {
+      Making.close(&h)
+      Narrowing.close(&m, &n)
+      return Checkouts.refuse(first = "a placement needs a baseline function outside a world", second = "", third = "")
+    }
+    if not Pricing.decide(&m, &h, module, function, other, force) {
+      Making.close(&h)
+      Narrowing.close(&m, &n)
+      return CommandLine.failed
+    }
   }
+  if is_shared { let _ = Making.begin_way(&h, false) }
   let code = shown(&m, &h, order, asked, plain, upper, steps, shares, ran, called, host)
   if is_shared { Making.end_way(&h) }
   let handed = if group then "" else handed_to(&m, &h, plain)
   let lines = stack(Lists.List(u8))
-  let function = plain[dot + 1..] else ""
   var is_told = true
-  if code == CommandLine.success and is_shared { is_told = Pricing.said_of(&m, &h, module, function, &lines) }
+  if code == CommandLine.success and is_shared {
+    is_told = Pricing.said_of(&m, &h, module, function, .listing, "", &lines).is_told
+  }
   Making.close(&h)
   Narrowing.close(&m, &n)
   if code == CommandLine.success and is_priced {
@@ -284,6 +301,7 @@ positional fn shown(
     return CommandLine.failed
   }
   // A limit of the search for where a line with `=>` fits, which is told where it is reached.
+  if h.tells_prices { Shell.say(if h.decisions == "" then "No calls tried by price.\n" else h.decisions) }
   Shell.warn(Swaps.kept_line(&m.room, h.kept_calls))
   Shell.warn(Polishing.untaken_words(&m.room, h.untaken))
   // A block that went into all that called it is gone.
@@ -385,7 +403,7 @@ positional fn shown(
         }
         read = CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
       } else {
-        read = CodeMaps.show(&p, map, &h.program, placed)
+        read = CodeMaps.show(&p, map, &h.program, placed, upper)
       }
       if not read {
         p.arena.close()

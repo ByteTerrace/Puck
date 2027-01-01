@@ -1,0 +1,150 @@
+/// The Steam Deck prices that a build promises to keep. Each row asks for the same entry point and workload every time.
+/// A lost workload, a new guess or an absent time fails the comparison.
+module PriceBoards
+import Arenas
+import Assembling
+import Checkouts
+import CommandLine
+import CommandLines
+import Lists
+import Pricing
+import Shell
+import Texts
+import Views
+
+positional fn rose(before: u64, after: u64, percent: u64) -> bool {
+  return u128(after) * 100 > u128(before) * (100 + u128(percent))
+}
+
+example {
+  not rose(1000, 1100, 10)
+  rose(1000, 1101, 10)
+  rose(0, 1, 100)
+  not rose(greatest(u64), greatest(u64), 1)
+}
+
+// A line belongs to a source file when it starts with this word. On a separate board the path follows the price.
+const front = "// price "
+
+positional fn row(
+  m: &Shell.Shell,
+  library: [Assembling.Source],
+  line: [u8],
+  file: [u8],
+  percent: u64,
+  writes: bool,
+) -> bool {
+  let r = stack(Texts.Cursor(rest = line))
+  let name = r.read_part(' ')
+  let block = r.read_part(' ')
+  let usual = r.read_part(' ')
+  let longest = r.read_part(' ')
+  let mark = r.read_part(' ')
+  let path = if file == "" then r.rest else file
+  let who = stack(Texts.Cursor(rest = name))
+  let module = who.read_part('.')
+  if path == "" or block == "" or module == "" or who.rest == "" or (file != "" and r.rest != "") {
+    Shell.say(m.room.joined(["invalid price row: ", line, "\n"]))
+    return false
+  }
+  let paths = stack([Shell.Path(text = path)])
+  let text = stack(Lists.List(u8))
+  let scope: Pricing.Scope = if block == "-" then .standalone else .workload
+  let price = Pricing.read_prices(&m, library, paths, module, who.rest, scope, block, &text).price
+      else Pricing.Price(mark = .no_time)
+  let label = m.room.joined([name, " ", block, " "])
+  let grade = match price.mark {
+    counted { "counted" }
+    elements { "elements" }
+    guess { "guess" }
+    else { "" }
+  }
+  if grade == "" or price.usual == greatest(u64) {
+    Shell.say(m.room.joined([label, "has no finite usual price in ", path, "\n", text.used()]))
+    return false
+  }
+  if writes {
+    Shell.say(m.room.joined([
+      if file == "" then "" else front,
+      label,
+      m.room.decimal(price.usual),
+      " ",
+      if price.longest == greatest(u64) then "?" else m.room.decimal(price.longest),
+      " ",
+      grade,
+      if file == "" then " " else "",
+      if file == "" then path else "",
+      "\n"
+    ]))
+    return true
+  }
+  if mark != grade {
+    Shell.say(m.room.joined([label, "changed from ", mark, " to ", grade, "\n"]))
+    return false
+  }
+  var ok = true
+  for k in 0..2 {
+    let was = if k == 0 then usual else longest
+    if k == 1 {
+      if was == "?" { continue }
+      if price.longest == greatest(u64) {
+        Shell.say(m.room.joined([label, "no longer has a finite longest time\n"]))
+        return false
+      }
+    }
+    let before = Texts.parse_u64(text = was) else {
+      Shell.say(m.room.joined([label, "has an invalid price: ", was, "\n"]))
+      return false
+    }
+    let now = if k == 0 then price.usual else price.longest
+    if rose(before, now, percent) {
+      Shell.say(m.room.joined([
+        label,
+        if k == 0 then "usual" else "longest",
+        " rose from ",
+        was,
+        " to ",
+        m.room.decimal(now),
+        " ps, beyond ",
+        m.room.decimal(percent),
+        "%\n"
+      ]))
+      ok = false
+    }
+  }
+  return ok
+}
+
+/// Checks all the rows, including the ones past the first failure. With --write-prices only the new rows are printed.
+export positional fn check(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let path = CommandLines.operand(&typed, 0) else "spec/prices.txt"
+  let source = m.read(path) else { return Checkouts.refuse(first = "cannot read ", second = path, third = "") }
+  let file = if Texts.ends_with(text = path, end = ".puck") then path else ""
+  let percent = CommandLines.number(&typed, CommandLine.opt_percent) else 1
+  let writes = CommandLines.given(&typed, CommandLine.write_prices)
+  let r = stack(Texts.Cursor(rest = source))
+  let library = stack(Lists.List(Assembling.Source))
+  if file == "" and not Assembling.gather(&m, [], &library) { return CommandLine.failed }
+  var total: u64 = 0
+  var ok = true
+  while r.rest != "" bound Views.most {
+    let line = Texts.trimmed(r.read_line())
+    if file != "" and not Texts.starts_with(text = line, front = front) { continue }
+    if line == "" or Texts.starts_with(text = line, front = "#") { continue }
+    let bare = if file == "" then line else (line[length(front)..] else "")
+    let mark = m.arena.mark()
+    if not row(&m, library.used(), bare, file, percent, writes) { ok = false }
+    m.arena.reset(mark)
+    wrap(total += 1)
+  }
+  if total == 0 { return Checkouts.refuse(first = "no prices in ", second = path, third = "") }
+  if not ok or m.room.short { return CommandLine.failed }
+  if not writes {
+    Shell.say(m.room.joined([
+      "Checked ",
+      m.room.decimal(total),
+      if total == 1 then " price row\n" else " price rows\n"
+    ]))
+  }
+  return CommandLine.success
+}

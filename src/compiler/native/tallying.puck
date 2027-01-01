@@ -140,7 +140,7 @@ export positional fn measured(c: &Lir.Code, step: Pir.Step, from: u32) {
   let counts = step.op == .divide or step.op == .remainder or step.op == .deposit or step.op == .gather
   if not counts { return }
   let bits: i64 = clamp(raw(step.mean) >> 16, 1, 129) - 1
-  if bits <= 0 { return }
+  if bits <= 0 and step.spread.below == 0 { return }
   for k in from..c.ins.count {
     let one = &c.ins.used()[k] else { break }
     if one.op == .divide
@@ -148,7 +148,11 @@ export positional fn measured(c: &Lir.Code, step: Pir.Step, from: u32) {
         or one.op == .fixed_divide
         or one.op == .deposit
         or one.op == .gather {
-      one.told = u64(bits)
+      if one.op == .divide_long and step.spread.below != 0 {
+        one.told = (step.spread.below << 32) | u64(max(bits, 1))
+      } else if bits > 0 {
+        one.told = u64(bits)
+      }
     }
   }
 }
@@ -159,7 +163,7 @@ positional fn width_of(c: &Lir.Code, i: Lir.Ins, is_moved: bool) -> u64 {
     let mask = c.used(i)[1] else Lir.Arg.absent
     if mask.is_immediate() { return u64(popcount(mask.immediate())) }
   }
-  if i.told != Lir.uncounted { return i.told }
+  if i.told != Lir.uncounted { return i.told & greatest(u32) }
   if is_moved { return if i.size == 8 then 32 else 16 }
   if i.op == .divide { return if i.size == 8 then usual_word else usual_half }
   return usual_long
@@ -171,11 +175,15 @@ export positional fn widths(n: &Notes.Notes, c: &Lir.Code, i: Lir.Ins, from: u32
   let count = u32(min(length(n.last()), u64(greatest(u32))))
   for k in from..count {
     let one = n.last()[k] else { break }
+    let note = if n.aside then k | Notes.behind else k
+    // The only jump of a divide_long skips the division of the high word.
+    if one.what == .jump and i.op == .divide_long and i.told != Lir.uncounted and i.told >> 32 != 0 {
+      n.supply.push(&n.marks, Notes.Said(note = note, mark = .taken, number = (i.told >> 32) - 1))
+    }
     if one.what != .instruction { continue }
     let is_divide = any(for x in divides { x.row == one.row and x.member == one.member })
     let is_moved = any(for x in moves_bits { x.row == one.row and x.member == one.member })
     if not is_divide and not is_moved { continue }
-    let note = if n.aside then k | Notes.behind else k
     n.supply.push(&n.marks, Notes.Said(note = note, mark = .width, number = width_of(&c, i, is_moved)))
   }
 }

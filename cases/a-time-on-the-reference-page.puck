@@ -1,0 +1,8 @@
+// puckc reference --out out/own prints "1 module, 1 export, 1 priced function"
+/// Products of a word.
+module WordProducts
+
+/// Returns the low word of the product.
+export fn product(x: u64, y: u64) -> u64 { return wrap(x * y) }
+
+workload(x: u64, y: u64) { product(x = x, y = y) }

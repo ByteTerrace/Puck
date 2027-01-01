@@ -1,0 +1,14 @@
+// The alternative to a random draw costs a subtraction, a widening and a minimum.
+// puckc ask LimitedChoice.pick --code prints 2 times "cmov"
+// puckc ask LimitedChoice.pick --code lacks "  jb "
+module LimitedChoice
+
+export fn pick(draw: u64, limit: u32, index: u64, other: u32, size: u64 in 1..) -> u64 {
+  if draw < limit { return index }
+  return min(other, size - 1)
+}
+
+example {
+  pick(draw = 0, limit = 1, index = 7, other = 3, size = 10) == 7
+  pick(draw = 1, limit = 1, index = 7, other = 3, size = 1) == 0
+}

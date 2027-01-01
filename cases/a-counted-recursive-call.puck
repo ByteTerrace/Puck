@@ -1,0 +1,12 @@
+// The depth limit prices the longest call. The visits in the workload price the usual one.
+// puckc ask Descents.count --code lacks "depth not known"
+// puckc ask Descents.count --code prints "by its `workload`"
+module Descents
+
+export fn count(n: u32 in 0..=10) -> u32 depth 12 bound 2048 {
+  if n < 2 { return 1 }
+  return wrap(count(n = n - 1) + count(n = n - 2))
+}
+
+example { count(n = 10) == 89 }
+workload(n: u32 in 0..=5) { count(n = n) }

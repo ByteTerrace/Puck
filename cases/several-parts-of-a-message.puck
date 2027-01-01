@@ -1,0 +1,20 @@
+// Each part fits in the room left by its predecessors.
+// puckc ask Parts.begin --code --decisions prints "Xxh128.update in begin"
+// puckc ask Parts.begin --code lacks "call Xxh128.update"
+// puckc ask Parts.begin --code --no-prices prints "call Xxh128.update"
+module Parts
+import Xxh128
+
+export fn begin(h: &Xxh128.Hasher, one: [u8; 32], two: [u8; 32]) {
+  h.begin()
+  h.update("parts")
+  h.update(one)
+  h.update(two)
+}
+
+example {
+  let h = stack(Xxh128.Hasher)
+  let data = stack([u8; 32])
+  begin(h = &h, one = data, two = data)
+  h.total_bytes == 69
+}

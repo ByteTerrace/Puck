@@ -20,6 +20,9 @@ fn down(n: u32 in 0..=400) -> u8 depth 401 {
   return wrap(below + room[n])
 }
 
+// Whoever calls from outside can go down any number of steps, so what the block hands over does not say how deep it gets.
+export fn goes_down(n: u32 in 0..=400) -> u8 { return down(n = n) }
+
 // Both hold.
 
 example { down(n = 1) == 2 }

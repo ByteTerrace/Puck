@@ -445,6 +445,32 @@ export const opt_self: CommandLines.Option = CommandLines.Option(
   says = "Profile this compiler, built from the checkout. Its own arguments follow --.",
 )
 export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
+export const opt_no_prices: CommandLines.Option = CommandLines.Option(
+  name = "--no-prices",
+  says = "Keep only the size and argument rules for putting a call inside its caller.",
+)
+export const opt_decisions: CommandLines.Option = CommandLines.Option(
+  name = "--decisions",
+  says = "Show which calls were tried by price and what both ways cost on Zen 2.",
+)
+export const opt_decide: CommandLines.Option = CommandLines.Option(
+  name = "--decide",
+  value = "<callee>",
+  kind = .text,
+  says = "Price a direct call inside and apart on Zen 2, then show the cheaper placement beyond the margin.",
+)
+export const opt_inside: CommandLines.Option = CommandLines.Option(
+  name = "--inside",
+  value = "<callee>",
+  kind = .text,
+  says = "Show the priced alternative with the direct call inside.",
+)
+export const opt_apart: CommandLines.Option = CommandLines.Option(
+  name = "--apart",
+  value = "<callee>",
+  kind = .text,
+  says = "Show the priced alternative with the direct call apart.",
+)
 export const opt_called: CommandLines.Option = CommandLines.Option(
   name = "--called",
   says = "Show code as a caller has it, with large structs passed by address.",
@@ -896,6 +922,20 @@ const verb_measure: [u8] = "measure"
 export const verb_land: [u8] = "land"
 export const verb_proofs: [u8] = "proofs"
 const verb_loops: [u8] = "loops"
+export const verb_prices: [u8] = "prices"
+export const verb_reference: [u8] = "reference"
+export const opt_percent: CommandLines.Option = CommandLines.Option(
+  name = "--percent",
+  value = "<share>",
+  kind = .number,
+  high = 100,
+  usual = 1,
+  says = "Allow either price to rise by this many percent at most.",
+)
+export const write_prices: CommandLines.Option = CommandLines.Option(
+  name = "--write-prices",
+  says = "Print fresh rows instead of checking them. No file is changed.",
+)
 export const verb_emulate: [u8] = "emulate"
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -903,7 +943,7 @@ export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
   verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops, verb_proofs
+  verb_measure, verb_loops, verb_prices, verb_reference, verb_proofs
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1080,7 +1120,8 @@ export positional fn with_command(
       summary = "Store images, interfaces, layouts and shaders by digest.",
       details = "Writes under out/o by default. The platform defaults to the host.",
       least = 1,
-      options = [opt_out, opt_platform],
+      options = [opt_out, opt_platform, opt_decisions, opt_no_prices],
+      rules = [CommandLines.Rule(option = opt_decisions.name, other = opt_no_prices.name, relation = .excludes)],
     ))
     return does(command = command, shared = shared)
   }
@@ -1117,8 +1158,9 @@ export positional fn with_command(
       details = "Choose a platform. The code goes through the passes. Defaults to the entry name with the platform suffix and baseline code. An upper program refuses processors without ISA 2. Product, company and version go together on Windows only.",
       options = [
         opt_platform_link, opt_target, opt_arch, opt_isa, opt_out_file, opt_subsystem, opt_reveals, opt_product,
-        opt_company, opt_version, opt_version_text, opt_description
+        opt_company, opt_version, opt_version_text, opt_description, opt_decisions, opt_no_prices
       ],
+      rules = [CommandLines.Rule(option = opt_decisions.name, other = opt_no_prices.name, relation = .excludes)],
       notes = [
         noted(opt_platform_link, "Choose one of --platform and --target."),
         noted(opt_arch, "Requires --platform uefi."),
@@ -1190,6 +1232,29 @@ export positional fn with_command(
     ))
     return does(command = command, shared = shared)
   }
+  if name == verb_reference {
+    let command = stack(CommandLines.Command(
+      name = verb_reference,
+      operands = "<path>...",
+      summary = "Write Markdown pages of exported names, their declarations and Steam Deck times.",
+      details = "The module and name indexes are index.md and names.md in out/reference, or the folder named by --out.",
+      least = 1,
+      options = [opt_out],
+    ))
+    return does(command = command, shared = shared)
+  }
+  if name == verb_prices {
+    let command = stack(CommandLines.Command(
+      name = verb_prices,
+      operands = "[<board>]",
+      summary = "Check the usual and longest Steam Deck prices against spec/prices.txt or the named board.",
+      details = "A row has Module.function, workload (* unnamed, - standalone), usual and longest picoseconds, confidence and source path. In a Puck file use // price followed by a row without the path.",
+      most = 1,
+      options = [opt_percent, write_prices],
+      rules = [CommandLines.Rule(option = opt_percent.name, other = write_prices.name, relation = .excludes)],
+    ))
+    return does(command = command, shared = shared)
+  }
   if name == verb_loops {
     let command = stack(CommandLines.Command(
       name = verb_loops,
@@ -1208,8 +1273,17 @@ export positional fn with_command(
       summary = "Show a declaration, its uses, similar functions or its machine code.",
       details = "Use --code for Module.function, the exports of Module, or std. Add --called to see the internal calling convention.",
       least = 1,
-      options = [opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code],
+      options = [
+        opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code, opt_decide,
+        opt_inside, opt_apart, opt_decisions, opt_no_prices
+      ],
       rules = [
+        wants(opt_decide, opt_code),
+        wants(opt_decisions, opt_code),
+        wants(opt_no_prices, opt_code),
+        CommandLines.Rule(option = opt_decisions.name, other = opt_no_prices.name, relation = .excludes),
+        wants(opt_inside, opt_code),
+        wants(opt_apart, opt_code),
         wants(opt_isa, opt_code),
         wants(opt_called, opt_code),
         wants(arm64_code, opt_code),
@@ -1340,9 +1414,11 @@ export positional fn with_command(
       details = "Defaults to host code. Use a quiet machine. Pass --judge before saved runs and --compare-runs before the second group. Pass --fit before tables with named columns.",
       options = [
         opt_compare_function, baseline_only, opt_tsc, opt_fit_l1, opt_layouts, opt_random_seed, opt_budget, opt_json,
-        opt_judge, opt_compare_runs, opt_share, opt_fit, opt_of, opt_by, opt_name, opt_table
+        opt_judge, opt_compare_runs, opt_share, opt_fit, opt_of, opt_by, opt_name, opt_table, opt_decisions,
+        opt_no_prices
       ],
       rules = [
+        CommandLines.Rule(option = opt_decisions.name, other = opt_no_prices.name, relation = .excludes),
         wants(opt_share, opt_judge),
         wants(opt_compare_runs, opt_judge),
         wants(opt_fit, opt_of),
@@ -1456,12 +1532,20 @@ positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> Command
 
 // What `ask` refuses of the options that say what to show.
 positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Problem {
+  for side in stack([opt_decide, opt_inside, opt_apart]) {
+    if not CommandLines.given(&parsed, side) { continue }
+    for other in stack([
+      opt_decide, opt_inside, opt_apart, opt_steps, opt_ran, arm64_code, opt_decisions, opt_no_prices
+    ]) {
+      if other.name != side.name and CommandLines.given(&parsed, other) { return conflict(side, other) }
+    }
+  }
   if CommandLines.given(&parsed, opt_alike) {
-    for o in stack([opt_source, opt_code, opt_steps]) {
+    for o in stack([opt_source, opt_code, opt_called, opt_steps]) {
       if CommandLines.given(&parsed, o) { return conflict(opt_alike, o) }
     }
   }
-  for o in stack([opt_code, opt_steps]) {
+  for o in stack([opt_code, opt_called, opt_steps]) {
     if not CommandLines.given(&parsed, o) { continue }
     if CommandLines.given(&parsed, opt_source) { return conflict(opt_source, o) }
     // A listing has one program, possibly narrowed to what its root needs.

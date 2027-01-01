@@ -395,6 +395,31 @@ positional fn kept(w: &Weaving.Loom, at: u32, own: Core.Step, v: u32) -> u32 {
   return Counting.is_no_more(&l, all.used(), plus)
 }
 
+// In an unsigned sum a product past the end cannot come back. Either carry suffices, even where the low
+// word of the product plus the addend fits. A signed addend could cancel the overflow.
+positional fn product_sum(l: &Lowered.Lowered, value: u32, x: u32, y: u32, type: Pir.Type) -> u32? {
+  let product = l.body.maker(x)
+  if product.op != .multiply { return none }
+  let a = l.body.read(product, 0)
+  let b = l.body.read(product, 1)
+  let all = Bounds.full(type.kind)
+  for v in stack([a, b, y]) {
+    if not l.is_here(v) or l.unit(v) != Edges.of(1) or not l.range(v).within(all) { return none }
+  }
+  let truth = Pir.single(kind = .bool)
+  let low = l.fresh(type)
+  let high = l.fresh(truth)
+  let factors = stack([l.as_type(a, type), l.as_type(b, type)])
+  let _ = l.c.append(Pir.Step(op = .multiply_carry), factors, stack([low, high]), l.region)
+  let sum = l.fresh(type)
+  let carry = l.fresh(truth)
+  let terms = stack([low, l.as_type(y, type), l.truth(false)])
+  let _ = l.c.append(Pir.Step(op = .add_carry), terms, stack([sum, carry]), l.region)
+  l.set(value, l.into(sum, l.class(value)))
+  let over = l.both(.bits_or, .proved, high, carry)
+  return l.of_one(.complement, over, truth)
+}
+
 // Whether the number [v] is one of the type of the check [own].
 positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 {
   let types = &l.types[0] else { return l.truth(true) }
@@ -414,6 +439,10 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
     let y = l.body.read(maker, 1)
     let are_here = l.is_here(x) and l.is_here(y)
     let are_whole = l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1)
+    if op == .add_carry and not type.kind.is_signed() and are_whole and l.words_in(v) == 0 {
+      if let ok = product_sum(&l, v, x, y, type) { return ok }
+      if let ok = product_sum(&l, v, y, x, type) { return ok }
+    }
     if are_here and are_whole and l.range(x).within(all) and l.range(y).within(all) {
       // The word is what goes on, and the processor says whether it is past an end.
       let made = l.fresh(type)
