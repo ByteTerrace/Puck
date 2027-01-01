@@ -18,6 +18,7 @@ import Faults
 import Hosting
 import Os
 import Texts
+import Types
 import WebTarget
 
 // How often the thread that looks does so, in milliseconds. A call, or one turn of a call that counts them
@@ -35,7 +36,7 @@ const no_event: u64 = greatest(u64)
 const page_bytes: u64 = 4096
 // The most that a stack can take, and the addresses behind it that nobody can reach. As many lie below it, of which the
 // system may need some to tell of a fault ([Os.heard_below]).
-const most_stack: u64 = Os.deep_stack
+const most_stack: u64 = Types.test_stack_bytes
 const behind_stack: u64 = 65536
 // What an instruction that runs alone takes of the stack beside: the system tells of each there.
 const step_stack: u64 = 65536
@@ -46,6 +47,9 @@ export const most_needed: u64 = most_stack - 2 * page_bytes
 const handler_stack: u64 = 65536
 /// How many threads can call at a time: a seat is also the place of its calls among those of [Faults].
 export const seats: u32 = Faults.ranges
+
+// Where the system gives no stack beside, a call runs on that of its thread ([lay_stack]).
+example { most_stack <= Os.deep_stack }
 
 // What all seats share.
 struct Root {

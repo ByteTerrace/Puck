@@ -4,6 +4,7 @@
 module Linked
 import Depths
 import Emitted
+import FirmwareStack
 import Lists
 import Pir
 import CodeNames
@@ -26,6 +27,15 @@ export const process_start: [u8] = "process start"
 
 /// Which system starts a program that is linked for a processor.
 export enum System: u8 { windows = 0 linux = 1 uefi = 2 }
+
+/// The most stack that a program for [system] may take with all that it calls. It is that of the system that runs the
+/// program, whatever system the compiler runs on.
+export positional fn most_stack(system: System) -> u64 in FirmwareStack.bytes..=256 << 20 {
+  return match system {
+    windows, linux { 256 << 20 }
+    uefi { FirmwareStack.bytes }
+  }
+}
 
 /// Whom code is made for.
 export struct Goal {
