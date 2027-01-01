@@ -26,6 +26,7 @@ import {
   frontDoorPublicContentReadCondition
   officialContentPublisherCondition
 } from './abacConditions.bicep'
+import { puckSiteRules } from './puckSite.bicep'
 
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Types
@@ -135,6 +136,10 @@ type frontDoorConfigType = {
     contentSecurityPolicy: { *: string[] }
     reportingEndpoints: { *: string }
   }
+  puckSite: {
+    containerName: string
+    hostName: string
+  }
   routes: {
     cacheConfiguration: resourceInput<'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15'>.properties.cacheConfiguration?
     customDomains: string[]
@@ -143,7 +148,7 @@ type frontDoorConfigType = {
     originGroupName: ('api' | 'blob-private' | 'blob-public' | 'configuration' | 'vsmarketplace')
     originPath: string?
     patternsToMatch: resourceInput<'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15'>.properties.patternsToMatch?
-    ruleSets: ('api' | 'blob' | 'configuration' | 'portal' | 'vsmarketplace')[]?
+    ruleSets: ('api' | 'blob' | 'configuration' | 'portal' | 'puckSite' | 'vsmarketplace')[]?
     securityPolicies: ('rate-limit')[]?
     supportedProtocols: resourceInput<'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15'>.properties.supportedProtocols?
   }[]
@@ -1629,6 +1634,10 @@ module frontDoor 'br/public:avm/res/cdn/profile:0.20.0' = {
         ]
       }
       {
+        name: 'puckSite'
+        rules: puckSiteRules(resources.frontDoor.puckSite.containerName, resources.frontDoor.puckSite.hostName)
+      }
+      {
         name: 'vsmarketplace'
         rules: []
       }
@@ -2738,6 +2747,7 @@ resource publicStorageWebsite_lifecycle 'Microsoft.Storage/storageAccounts/manag
               blobTypes: ['blockBlob']
               prefixMatch: [
                 '${storage.staticSiteContainerName}/'
+                '${resources.frontDoor.puckSite.containerName}/'
                 '${frontDoor_userAssignedIdentity.outputs.principalId}/public/puck/official/'
               ]
             }
@@ -2824,6 +2834,15 @@ module publicFlexApi_staticSiteRoleAssignmentPublishing './avm/resource-role-ass
       storage.staticSiteContainerName
     )
     roleDefinitionId: az.roleDefinitions('Storage Blob Data Contributor').id
+  }
+}
+// The website of the newer engine at its own host name. puckSite.bicep deploys this container and its rule set alone,
+// and grants whoever publishes there.
+resource puckSite_container 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-06-01' = {
+  dependsOn: [publicFlexApi]
+  name: '${publicStorageAccounts[0].name}/default/${resources.frontDoor.puckSite.containerName}'
+  properties: {
+    publicAccess: 'None'
   }
 }
 module redisCache 'br/public:avm/res/cache/redis-enterprise:0.5.1' = {
@@ -3398,7 +3417,11 @@ output configurationStoreEndpoint string = configurationStore.outputs.endpoint
 output containerRegistryEndpoint string = (containerRegistry.?outputs.loginServer ?? '')
 output functionApplicationEndpoint string = 'https://${publicFlexApi.outputs.function.defaultHostname}/api'
 output officialContentBaseUrl string = website.officialContentBaseUrl
-output websiteHostNames string[] = first(filter(resources.frontDoor.routes, route => (route.name == 'portal')))!.customDomains
+// The host names that show this deployment's own website, which its publication and verification read.
+output websiteHostNames string[] = filter(
+  first(filter(resources.frontDoor.routes, route => (route.name == 'portal')))!.customDomains,
+  domain => (domain != resources.frontDoor.puckSite.hostName)
+)
 output officialContentContainerName string = frontDoor_userAssignedIdentity.outputs.principalId
 output postgreSqlEndpoint string = (postgreSql.?outputs.fqdn ?? '')
 // azure.yml's Azure/login step consumes these two: AZURE_CLIENT_ID from clientId, plus the repo's

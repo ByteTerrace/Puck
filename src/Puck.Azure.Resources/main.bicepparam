@@ -268,6 +268,11 @@ param resources = {
         'csp-reports': 'https://api.${apexDomainName}/csp-report'
       }
     }
+    // KEEP IN SYNC with puckSite.bicepparam, which deploys the same website alone.
+    puckSite: {
+      containerName: 'puck-site'
+      hostName: 'puck.${apexDomainName}'
+    }
     routes: [
       {
         customDomains: [
@@ -366,7 +371,8 @@ param resources = {
         name: 'portal'
         originGroupName: 'blob-public'
         originPath: null
-        ruleSets: ['portal']
+        // The first set ends at its one host name, so every other host name goes on to the second.
+        ruleSets: ['puckSite', 'portal']
         securityPolicies: ['rate-limit']
       }
       {

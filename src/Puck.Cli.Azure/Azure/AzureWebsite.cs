@@ -267,12 +267,10 @@ public static partial class AzureCommand {
     }
     // AzCopy refuses a local path that mixes separators.
     private static string LocalPath(string path) => PuckPaths.Normalize(path: path);
-    private static string WebsiteAddress(JsonNode outputs) => Regex.Replace(
-        input: Text(value: Value(
-            key: "officialContentBaseUrl",
-            outputs: outputs
-        )),
-        pattern: "/official/?$",
-        replacement: ""
-    );
+    // Official content has a host name of its own, which another website may hold, so the website's own address is the
+    // first host name that shows it.
+    private static string WebsiteAddress(JsonNode outputs) => ("https://" + Text(value: Value(
+        key: "websiteHostNames",
+        outputs: outputs
+    )[0]));
 }

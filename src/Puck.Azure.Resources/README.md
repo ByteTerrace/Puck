@@ -235,6 +235,32 @@ platform deployments preserve the newest successful MCP policy. An ABAC-enabled
 ACR quick build needs `--source-acr-auth-id '[caller]'` to use the signed-in Entra
 identity; do not enable registry passwords.
 
+## The website at `puck.byteterrace.com`
+
+The newer engine's website has this host name for itself. Its files lie in the container `puck-site` of the public
+storage account, and the Front Door rule set `puckSite` leads the host name there. The rule set stands first on the
+shared `portal` route and ends at this one host name, so the other host names, `/api`, `/official` and `$web` stay as
+they are. [puckSite.bicep](./puckSite.bicep) declares both and [main.bicep](./main.bicep) includes them, so a platform
+reconcile keeps them.
+
+[puckSite.cs](./puckSite.cs) builds the newest commit of the website's branch and hosts it. It needs git, .NET 11 and a
+signed-in Azure CLI. From this directory:
+
+```sh
+dotnet run --file puckSite.cs -- build                 # build and stage; changes nothing in Azure
+dotnet run --file puckSite.cs -- plan                  # say what the next steps would change
+dotnet run --file puckSite.cs -- upload --apply        # container, rule set and files; no visitor sees them
+dotnet run --file puckSite.cs -- check --before-route  # ask for the uploaded files through Front Door
+dotnet run --file puckSite.cs -- route --apply         # show the website at its host name
+dotnet run --file puckSite.cs -- check                 # ask the public address for every file
+```
+
+A later version takes `build`, `upload --apply` and `check`. `undo --apply` takes the rule set off the route, which
+shows the old website there again and leaves the files. Front Door can take 15 minutes for a change of a route.
+
+The files are stored compressed because Front Door compresses none of 8 MB or more, and the edge keeps none of them,
+because the files of one build belong together and keep their names.
+
 ## Bicep sources
 
 Compilation and local tests do not issue certificates, deploy resources or grant live consent.
