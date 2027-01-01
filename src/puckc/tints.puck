@@ -34,8 +34,8 @@ positional struct Tint { sort: u32 marks: u32 }
 // What an item is that somebody asked for, so that not each of its uses looks for it.
 struct Seen { home: [u8] = "" name: [u8] = "" kind: Grammar.SyntaxKind = .Error }
 
-/// Answers with the sort of each name of the document [of].
-export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
+/// Answers with the sort of each name of the document [of] that begins in [within].
+export positional fn tokens(d: &OpenTexts.Desk, of: u32, within: Grammar.Span) -> bool {
   d.reply.write(",\"result\":{\"data\":[")
   let own = &d.document(of)[0] else {
     d.reply.write("]}")
@@ -56,6 +56,8 @@ export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
     let one = all[k]
     if one.sort == nothing or (tree.tokens.kinds[k] else .End) != .Name { continue }
     let token = tree.tokens.token(sat(u32(k)))
+    if token.start < within.start { continue }
+    if token.start >= within.end { break }
     let at = Replies.line_in(starts, token.start)
     let from = starts[at] else 0
     let front = tree.tokens.source[from..token.start] else ""

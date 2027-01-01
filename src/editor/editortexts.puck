@@ -33,6 +33,8 @@ export struct Edit {
   change: Change
   /// Edits with the same number are undone together.
   group: u32 = 0
+  /// Whether it goes on with the next character that is typed behind it.
+  is_typed: bool = false
   before: Parts.Selection
   after: Parts.Selection
   /// Where its removed bytes begin among [History.kept]. Its inserted bytes follow them.
@@ -247,7 +249,7 @@ positional fn keep(of: &Text, change: Change, with: [u8], by: By) -> bool {
     let next = with[0] else ' '
     let is_next = last.change.now_end == change.start and last.change.start < last.change.now_end
     let is_word = not (Texts.is_blank(c = before) and not Texts.is_blank(c = next)) and next != '\n'
-    let is_same = last.change.end == last.change.start and last.after == of.selection
+    let is_same = last.is_typed and last.after == of.selection
     if is_next and is_word and is_same and h.used + length(with) <= most_kept {
       Views.copy(to = &h.kept[h.used..h.used + length(with)], from = with) else { return false }
       h.used = clamp(h.used + length(with))
@@ -268,7 +270,7 @@ positional fn keep(of: &Text, change: Change, with: [u8], by: By) -> bool {
   let from = h.used
   Views.copy(to = &h.kept[from..from + gone], from = of.bytes[change.start..change.end]) else { return false }
   Views.copy(to = &h.kept[from + gone..from + needed], from = with) else { return false }
-  h.edits[h.count] = Edit(change = change, group = h.group, before = Parts.Selection(anchor = nowhere), from = from)
+  h.edits[h.count] = Edit(change = change, group = h.group, is_typed = by == .typing, before = Parts.Selection(anchor = nowhere), from = from)
   h.used = clamp(from + needed)
   h.count += 1
   h.now = h.count

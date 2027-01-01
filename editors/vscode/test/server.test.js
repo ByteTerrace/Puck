@@ -172,6 +172,18 @@ test('a new name goes everywhere, and one that is taken nowhere', async () => {
   assert.equal(own.changes[counts.uri].length, 3);
 });
 
+test('an editor of a large text asks for the sorts of the names in some of its lines', async () => {
+  const { data } = await counts.ask('textDocument/semanticTokens/full');
+  const lines = [];
+  for (let k = 0, line = 0; k < data.length; k += 5) lines.push([line += data[k], data.slice(k + 2, k + 5)]);
+  const part = await counts.ask('textDocument/semanticTokens/range', { range: { start: { line: 4, character: 0 }, end: { line: 6, character: 0 } } });
+  assert.equal(part.data[0], 4);
+  const some = [];
+  for (let k = 0, line = 0; k < part.data.length; k += 5) some.push([line += part.data[k], part.data.slice(k + 2, k + 5)]);
+  assert.ok(some.length > 0 && some.length < lines.length);
+  assert.deepEqual(some, lines.filter(([line]) => line === 4 || line === 5));
+});
+
 test('a rename that is not applied writes nothing', async () => {
   const read = () => [counts, sums].map(one => fs.readFileSync(one.file));
   const before = read();

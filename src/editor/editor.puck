@@ -597,8 +597,9 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     pick_take { take_pick(&model, &do) }
     query {
       model.aids.query.set(value)
+      model.aids.rows.filter(value)
       // The server knows more names than the list has room for, so it looks for them itself.
-      if model.aids.pick == .all_symbols { ask_symbols(&model) } else { model.aids.rows.filter(value) }
+      if model.aids.pick == .all_symbols { ask_symbols(&model, false) }
     }
     close { model.aids.pick = .none model.aids.question = .none }
     answer { model.aids.answer.set(value) }
@@ -837,9 +838,9 @@ positional fn ask_place(model: &Model, what: EditorWires.What, at: u32) {
   }
 }
 
-positional fn ask_symbols(model: &Model) {
+positional fn ask_symbols(model: &Model, begins: bool) {
   if model.desk.server != .ready { return }
-  model.desk.wire.ask(EditorWires.Asked(what = .symbols, document = model.desk.now), "workspace/symbol", (w) {
+  model.desk.wire.ask(EditorWires.Asked(what = .symbols, document = model.desk.now, at = if begins then 1 else 0), "workspace/symbol", (w) {
     EditorWires.raw(&w, "{\"query\":")
     EditorWires.quoted(&w, model.aids.query.shown())
     EditorWires.raw(&w, "}")
@@ -915,7 +916,7 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
   match what {
     line { aids.question = .line aids.answer.set("") }
     symbols { desk.ask(.outline, "textDocument/documentSymbol", 0, (_) { }) }
-    all_symbols { aids.query.set("") ask_symbols(&model) }
+    all_symbols { aids.query.set("") ask_symbols(&model, true) }
     find, replace {
       model.finder.is_on = true
       model.finder.replaces = what == .replace
@@ -1028,13 +1029,16 @@ positional fn fold(model: &Model, line: u32) {
   }
   if best.first == 0 or best.last >= one.text.line_count() { return }
   let _ = one.folds.close(best.first, best.last)
-  // The caret does not stay where nobody sees it.
-  let caret = one.text.line_at(one.text.selection.caret)
-  if caret >= best.first and caret <= best.last {
-    let head = one.text.line(best.first - 1)
-    let end = sat(head.from + head.bytes)
-    one.text.select(end, end)
-  }
+  // Nothing of what is selected may be where nobody sees it, and the caret neither.
+  let span = one.text.selected()
+  let first = one.text.line_at(span.from)
+  let last = one.text.line_at(sat(span.from + span.bytes))
+  if last < best.first or first > best.last { return }
+  let caret = one.text.selection.caret
+  let at = one.text.line_at(caret)
+  let head = one.text.line(best.first - 1)
+  let to = if at >= best.first and at <= best.last then sat(head.from + head.bytes) else caret
+  one.text.select(to, to)
 }
 
 positional fn fold_all(model: &Model) {
@@ -1236,7 +1240,8 @@ positional fn sheet_of(model: Model) -> Sheet {
 
 export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
   ui.controls(.frame, "Editor", () {
-    if model.finder.is_on { show_finder(&ui, model) }
+    // The box stays, so that what follows it keeps its place among its siblings, and with it its focus.
+    ui.group(none, () { if model.finder.is_on { show_finder(&ui, model) } })
     if model.desk.has_text() {
       ui.group(.scroller, () {
         let of = sheet_of(model)
