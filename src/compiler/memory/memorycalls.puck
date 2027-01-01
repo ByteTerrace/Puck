@@ -36,6 +36,7 @@ export enum Does: u8 {
   returns = 11      /// Returns with the answer [Step.answer].
   tests = 12     /// Tests the value in [Step.place], taking [Step.or_else] on false.
   changes = 13   /// Writes a new value into [Step.place], invalidating a test on that value.
+  secret = 14  /// Does what [Step.meaning] says about the address in a secret.
 }
 
 /// A step of a function. [holder], [place] and [from] are roles: numbers of what a caller binds.
@@ -53,6 +54,7 @@ export struct Step {
   jumps: u32? = none
   /// A step that can be gone to in place of doing this one: where a taking fails, a test says no, a block is not run.
   or_else: u32? = none
+  meaning: u32? = none  /// The bound row in [Meanings].
 }
 
 /// The most marks that the steps of one function keep, and the most blocks that it is handed.
@@ -153,6 +155,31 @@ positional fn call(q: &Walk, k: u32, key: Key, entry: Entry, after: u32, s: &Mem
   }
 }
 
+// The row chooses the operation. The address hidden in a number follows the same
+// versions as the original view. The copy reads those bytes but has its own version.
+positional fn secret(w: &MemoryStates.World, s: &MemoryStates.State, given: &Handed, one: Step, site: u32) -> bool {
+  let index = one.meaning else { return false }
+  let row = Meanings.row(index) else { return false }
+  if row.home != "Secrets" { return false }
+  if row.does == .leaves { return true }
+  let source = given.places[one.from] else { return false }
+  if row.does == .writes {
+    let _ = MemoryStates.write_under(&w, &s, source)
+    return true
+  }
+  let target = given.places[one.place] else { return false }
+  let _ = MemoryStates.use(&s, source)
+  match row.does {
+    carries, shows { MemoryStates.copy(&s, target, source) }
+    carries_copy {
+      let holder = given.holders[one.holder] else { return false }
+      if let block = MemoryStates.take_at(&w, &s, holder, site) { MemoryStates.hold(&s, target, block) }
+    }
+    else { return false }
+  }
+  return true
+}
+
 // Returns false for a missing binding. No missing role denotes holder or place zero.
 positional fn effect(
   w: &MemoryStates.World,
@@ -163,6 +190,7 @@ positional fn effect(
   marks: &[u32?],
 ) -> bool {
   match one.does {
+    secret { return secret(&w, &s, &given, one, site) }
     takes {
       let holder = given.holders[one.holder] else { return false }
       let place = given.places[one.place] else { return false }
@@ -314,7 +342,7 @@ positional fn walk(
     }
     if not effect(&w, &here, &given, one, site, marks) { break }
     match one.does {
-      writes_under { test = none }
+      writes_under, secret { test = none }
       changes, takes, copies, grows {
         let target = given.places[one.place] else { break }
         if let known = test { if known.choice == target { test = none } }
@@ -628,4 +656,80 @@ example {
   ]
   apply(&t.w, &t.s, check, &call)
   t.s.faults.count == 0
+}
+
+// A lying secret retains the address. Its disclosed view expires with the bytes.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let lying = Meanings.of("Secrets", "lying") else { return false }
+  let show = Meanings.of("Secrets", "disclosed") else { return false }
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .secret, place = 1, meaning = lying.first),
+    Step(does = .secret, place = 2, from = 1, meaning = show.first),
+    Step(does = .resets)
+  ]
+  let call = stack(Handed(places = stack([view, kept, scratch]), holders = stack([desk])))
+  apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 0
+  not MemoryStates.use(&t.s, kept) and not MemoryStates.use(&t.s, scratch)
+}
+
+// A kept secret lives with its supply, independently of the source of the bytes.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let _ = MemoryStates.opened(&t.w, &t.s, other_desk, none, none)
+  let copy = Meanings.of("Secrets", "kept") else { return false }
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .secret, holder = 1, place = 1, meaning = copy.first),
+    Step(does = .resets)
+  ]
+  let call = stack(Handed(places = stack([view, kept]), holders = stack([desk, other_desk])))
+  apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 0 and MemoryStates.use(&t.s, kept)
+  MemoryStates.reset(&t.w, &t.s, other_desk, none)
+  not MemoryStates.use(&t.s, kept)
+}
+
+// Wiping the bytes by the secret's address breaks an exclusive loan on them.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, view, first)
+  let _ = MemoryStates.opened(&t.w, &t.s, other_desk, view, none)
+  let lying = Meanings.of("Secrets", "lying") else { return false }
+  let wipe = Meanings.of("Secrets", "wipe") else { return false }
+  let run: [Step] = [
+    Step(does = .secret, place = 1, meaning = lying.first),
+    Step(does = .takes, place = 2),
+    Step(does = .secret, from = 1, meaning = wipe.first)
+  ]
+  let call = stack(Handed(places = stack([view, kept, scratch]), holders = stack([other_desk])))
+  apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 0 and not MemoryStates.use(&t.s, scratch)
+}
+
+// Invalid bindings must not name role zero. A row that reads no memory needs no binding.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 8192]))
+  let call = stack(Handed(places = stack([view]), holders = []))
+  let lies = Meanings.of("Secrets", "lying") else { return false }
+  let kept_row = Meanings.of("Secrets", "kept") else { return false }
+  let reads = Meanings.of("Secrets", "is_there") else { return false }
+  let other = Meanings.of("Arenas", "mark") else { return false }
+  let bad: [Step] = [
+    Step(does = .secret),
+    Step(does = .secret, meaning = greatest(u32)),
+    Step(does = .secret, meaning = other.first),
+    Step(does = .secret, from = 1, meaning = lies.first),
+    Step(does = .secret, place = 1, meaning = lies.first),
+    Step(does = .secret, meaning = kept_row.first)
+  ]
+  all(for one in bad { not secret(&t.w, &t.s, &call, one, 0) })
+  secret(&t.w, &t.s, &call, Step(does = .secret, meaning = reads.first), 0)
 }
