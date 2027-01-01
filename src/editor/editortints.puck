@@ -275,11 +275,29 @@ positional fn link(line: [u8], at: u32, starts_in: bool, ends_in: bool, to: &[Ti
   }
 }
 
+/// Works out the marks of the lines up to [line], so that what asks about a line behind them does not begin at the top.
+/// It goes on from the last one that holds.
+export positional fn settle(of: &EditorTexts.Text, line: u32) {
+  let last = min(line, of.line_count() - 1) / EditorTexts.lines_a_mark
+  for k in of.mark_count..=last {
+    let first = k * EditorTexts.lines_a_mark
+    let in_text = starts_in_text(of, first)
+    let depth = depth_to(of, first)
+    of.marks[k] = EditorTexts.Mark(in_text = in_text, has_depth = depth.is_sure, deep = depth.deep)
+    of.mark_count = k + 1
+  }
+}
+
 /// Returns whether [line] of [text] begins inside a text between lines with `"""`.
 export positional fn starts_in_text(of: EditorTexts.Text, line: u32) -> bool {
   let end = of.line(line).from
   var at: u32 = 0
   var is_in = false
+  if of.mark_count > 0 {
+    let k = min(line / EditorTexts.lines_a_mark, of.mark_count - 1)
+    at = of.line(k * EditorTexts.lines_a_mark).from
+    is_in = of.marks[k].in_text
+  }
   while at < end bound EditorTexts.most_bytes {
     let found = Texts.find(text = of.shown()[at..end] else "", part = fence) else { break }
     let here = sat(u32(at + found))
@@ -298,17 +316,31 @@ export positional fn starts_in_text(of: EditorTexts.Text, line: u32) -> bool {
   return is_in
 }
 
-/// Returns how many brackets are open where [line] of a text begins. It goes through all that stands before, without
-/// the tints, in a millisecond for the longest text.
-export positional fn depth_at(of: EditorTexts.Text, line: u32) -> u32 {
+/// Returns how many brackets are open where [line] of a text begins. It goes through all that stands between the last
+/// mark and the line, without the tints.
+export positional fn depth_at(of: EditorTexts.Text, line: u32) -> u32 { return depth_to(of, line).deep }
+
+// How deep a line is, and whether the way through the text came to its very start. Where a text goes on over it nobody
+// can begin there.
+struct Depth { deep: u32 = 0 is_sure: bool = false }
+
+positional fn depth_to(of: EditorTexts.Text, line: u32) -> Depth {
   let all = of.shown()
   let end = of.line(line).from
   var deep: u32 = 0
   var at: u32 = 0
+  var k = min(line / EditorTexts.lines_a_mark + 1, of.mark_count)
+  while k > 0 bound EditorTexts.most_lines {
+    k -= 1
+    if not of.marks[k].has_depth { continue }
+    deep = of.marks[k].deep
+    at = of.line(k * EditorTexts.lines_a_mark).from
+    break
+  }
   while at < end bound EditorTexts.most_bytes {
     let c = all[at] else 0
     at += 1
-    if c == '(' or c == '[' or c == '{' { deep += 1 continue }
+    if c == '(' or c == '[' or c == '{' { sat(deep += 1) continue }
     if c == ')' or c == ']' or c == '}' { deep = sat(deep - 1) continue }
     if c == '/' and (all[at] else 0) == '/' { at = of.end_at(at) continue }
     if c != '"' and c != '\'' { continue }
@@ -333,7 +365,7 @@ export positional fn depth_at(of: EditorTexts.Text, line: u32) -> u32 {
     }
     sat(at += 1)
   }
-  return deep
+  return Depth(deep = deep, is_sure = at == end)
 }
 
 /// Gives the brackets of [line] their tints, where [deep] are open at its start. Returns how many are open behind it.
@@ -364,6 +396,64 @@ example {
   tint_brackets("}", 0, &other) == 0 and tint_brackets(" {", 4, &other) == 5 and other[1] == .middle
 }
 
+// Lines of which each can turn what the ones behind it begin inside of.
+const turns: [[u8]] = [
+  "fn f(a: u32) {",
+  "}",
+  "  let t = \"\"\"",
+  "  \"\"\"",
+  "  \"\"\" (",
+  "// \"\"\"",
+  "  // ({[",
+  "  g(\"(\", '[')",
+  "\"never ends (",
+  "\"ends in \\",
+  "",
+  "  ))",
+  "x = \"\"\"",
+  "[1, 2",
+]
+
+// With its marks a text says of each line what it says without them, before edits and behind them.
+property(picks: [u8; 16], edits: [u32x2; 2], upto: u32 in 0..200) {
+  let text = stack(EditorTexts.Text)
+  let w = stack(Texts.Writer(to = stack([u8; 4096])))
+  for k in 0..140u32 {
+    w.write(turns[(picks[k % 16] + k / 16) % length(turns)])
+    w.write("\n")
+  }
+  text.set(w.written() else "")
+  settle(&text, upto)
+  text.mark_count > 0 and holds_marks(&text)
+  for one in edits {
+    let start = one.x % (text.count + 1)
+    text.edit(
+      start = start,
+      end = min(start + one.y % 40, text.count),
+      with = turns[one.y % length(turns)],
+      by = .other,
+    ) != none
+    holds_marks(&text)
+    settle(&text, one.x % 200)
+    holds_marks(&text)
+  }
+}
+
+// Asks at some lines around each mark that the text of the property has.
+positional fn holds_marks(of: &EditorTexts.Text) -> bool {
+  let lines: [u32] = [1, 63, 64, 65, 100, 127, 128, 129, 139]
+  let kept = of.mark_count
+  let depths = stack([u32; 9])
+  let texts = stack([bool; 9])
+  for k in 0..9u32 { depths[k] = depth_at(of, lines[k]) texts[k] = starts_in_text(of, lines[k]) }
+  of.mark_count = 0
+  let is_same = all(for k in 0..9u32 {
+    depths[k] == depth_at(of, lines[k]) and texts[k] == starts_in_text(of, lines[k])
+  })
+  of.mark_count = kept
+  return is_same
+}
+
 /// Returns the place of the bracket that belongs to the one at [at], or `none` if that is no bracket or has no partner
 /// in the nearest 2,000 lines. Brackets in texts and comments do not count.
 export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
@@ -375,8 +465,8 @@ export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
   var deep: i32 = 0
   var is_in = starts_in_text(of, first)
   let to = stack([Tint; most])
-  // Going back, each line asks from the top whether it is in a text, so then the partner has to be nearer.
-  let has_texts = Texts.find(text = of.shown(), part = fence) != none
+  // Going back, each line asks anew whether it is in a text, so then the partner has to be nearer.
+  let has_texts = not opens and Texts.find(text = of.shown(), part = fence) != none
   for _ in 0..(if has_texts and not opens then 100 else 2000) {
     let own = of.line(line)
     let all = of.bytes_of(own)
