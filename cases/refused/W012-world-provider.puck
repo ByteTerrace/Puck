@@ -1,0 +1,13 @@
+interface Way { fn open() -> bool pure }
+module Door
+export fn open() -> bool { return true }
+module Hall
+state { closed: bool = false }
+tick { closed = not Way.open() }
+world Gates {
+  rate 60
+  // says W012 "Gates -> Door does not implement Way"
+  bind Way = Door
+  Hall()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

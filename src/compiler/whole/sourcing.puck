@@ -639,7 +639,7 @@ export positional fn has_told(p: &Program, one: Told) -> bool {
 }
 
 // A composition is kept beside its modules. A program can have a file of its own with no module in it.
-export struct Composition { tree: Grammar.Tree file: u64 node: u32 path: [u8] name: [u8] }
+export struct Composition { tree: Grammar.Tree file: u64 node: u32 path: [u8] name: [u8] selected: bool = false }
 
 positional fn problem(p: &Program, c: &Composition, id: u32, words: [u8]) {
   tell(&p, c.path, c.tree.tokens.source, .W012, c.tree.span(id), "{a}", words, "", Grammar.Span(0, 0))
@@ -832,7 +832,9 @@ positional fn supplying(p: &Program, names: &Names, c: &Composition, id: u32, fa
   return provider
 }
 
-positional fn bindings(p: &Program, names: &Names, c: &Composition, defaults: bool) {
+positional fn bindings(p: &Program, names: &Names, c: &Composition, selected: bool) {
+  c.selected = selected
+  let defaults = c.tree.kind(c.node) == .Target
   let t = &table(&p)[0] else { return }
   let given = stack(Maps.Map(u32, u32))
   let end = c.tree.node(c.node).next
@@ -853,6 +855,7 @@ positional fn bindings(p: &Program, names: &Names, c: &Composition, defaults: bo
     let image: u32? = image_named(&c, choice)
     let name = if let instance = image then c.tree.own_name(instance, 1) else choice
     let provider = supplying(&p, &names, &c, id, face, name) else { continue }
+    if not selected { continue }
     let shown = &p.shown.used()[at] else { continue }
     if defaults and (shown.provider != none or shown.image != "") { continue }
     if image == none { shown.provider = provider } else { shown.image = choice }
@@ -863,7 +866,7 @@ positional fn bindings(p: &Program, names: &Names, c: &Composition, defaults: bo
 positional fn target_values(p: &Program, names: &Names, c: &Composition) {
   if c.tree.child(c.node, .Constant) == nowhere { return }
   let t = &table(&p)[0] else { return }
-  let name = t.enter_run("Target")
+  let name = t.enter_run(if c.selected then "Target" else p.room.joined(["Target.", c.name]))
   if names.modules.contains(name) {
     problem(&p, &c, c.node, "Target already names a module")
     return
@@ -893,7 +896,7 @@ positional fn select(p: &Program, names: &Names, c: &Composition) {
     p.entry = at
     p.composition = c.name
   }
-  bindings(&p, &names, &c, false)
+  bindings(&p, &names, &c, true)
   let target = field(&p, &c, "target")
   if target == "" { return }
   for k in 0..p.compositions.count {
@@ -903,8 +906,8 @@ positional fn select(p: &Program, names: &Names, c: &Composition) {
     p.format = field(&p, &other, "format")
     p.chip = field(&p, &other, "chip")
     p.isa = field(&p, &other, "isa")
-    target_values(&p, &names, &other)
     bindings(&p, &names, &other, true)
+    target_values(&p, &names, &other)
     return
   }
   problem(&p, &c, c.node, p.room.joined([c.name, " -> unknown target ", target]))
@@ -929,6 +932,13 @@ positional fn compose(p: &Program, names: &Names) {
     } else if p.world != "" and p.world == c.name and (kind == .World or kind == .Node) {
       select(&p, &names, &c)
     }
+  }
+  // A check of a declaration must reject bad choices even when no output has selected it.
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    if c.selected { continue }
+    bindings(&p, &names, &c, false)
+    if c.tree.kind(c.node) == .Target { target_values(&p, &names, &c) }
   }
 }
 
