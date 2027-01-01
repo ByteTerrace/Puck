@@ -8,7 +8,7 @@ ground is that of [Landscapes](../landscapes.puck).
 
     sh build.sh ../../../../../../n64-rs-decomp /tmp/reference
     /tmp/reference/reference 400 > reference.txt
-    puckc run $(world trial) --ticks 11604 --fresh --text "words=400" --export lines=port.txt
+    puckc run $(world trial) --ticks 12004 --fresh --text "words=400" --export lines=port.txt
     tr -d '\0' < port.txt | diff - reference.txt
 
 Both ask the same questions, drawn from one word, and write a digest of the answers to each block of them. Where a line
@@ -20,12 +20,13 @@ differs, `reference <group> <first> <count>` and `words=<group> <first> <count>`
 `CC` and `FLAGS` name another compiler. With `gcc -O2`, `gcc -O0` and `clang -O2` the lines are the same, so nothing in
 them hangs on what a compiler makes of the C.
 
-A run takes as many ticks as there are blocks in all 29 groups, and 4 more.
+A run takes as many ticks as there are blocks in all 30 groups, and 4 more.
 
 What differs from the console:
 
 - It turns results below the least normal number into 0, and has its own rule for a number too large for a whole one.
-  Here both sides do as x86-64 does. A look at a real console is due before that is right.
+  Here both sides do as x86-64 does. 47 flights were flown with such results made into 0: they differ in numbers below
+  1e-30 alone, and nobody flies another way. What the console does with a number too large hasn't been tried.
 - The constants of `sinf.c` and `cosf.c` are written as two words with the high one first. `build.sh` swaps them.
 - The questions about sights have stand-ins for `tile_cache.c`, water and light, which hand out one tile after another.
   Those about light use `tile_cache.c` itself, and leave out water and pictures.
@@ -131,6 +132,7 @@ A level that is left alone shows little. So more words change what happens in it
 | `RS_DIALS=1`, `RS_CAPTIONS=1`, `RS_PAUSE=<number>` | writes down the instruments as well, turns the written words of the radio on, and has the player open the menu of the level at random and press what is in it |
 | `RS_ARMS=real`, `RS_BETTER=<marks>` | gives the craft its second weapon as the game does, and better ones |
 | `RS_ALL=1`, `RS_WAITS=1` | Everybody is there at once, whatever the mission says. Now and then somebody has to wait. |
+| `RS_AUDIT_4MB=1`, `RS_LOW=1`, `RS_ROOMY=1` | The console has no memory pak. It has one, but the picture has half the lines. It never runs out of memory, which it does in a few levels without the pak once everybody in them is awake. The first two hold for films and menus too, and the recording says so. |
 | `RS_PLACE=<kind>,<n>` | The craft begins beside the <n>th thing of that kind. |
 | `RS_STRIKE=<ticks>`, `RS_PREFER=<kinds>`, `RS_AIM=<number>` | Somebody is hit from nowhere every so many ticks, most often one of these kinds. The number begins the dice for that, and says from which side one begins. |
 | `RS_TRIP=1`, `RS_TOW=<n>`, `RS_FAILS=1` | trips walkers, ties them up with a cable, lets a shield fail |
@@ -150,8 +152,8 @@ of it.
 
 A few lines of the PC build read a table of the cartridge the wrong way round, where the console reads it right: the
 pattern of the lamps in a cockpit, the goals of a mission, some events of the films, the places of the crafts beside a
-level, the speech of the hangar, and the colours of a shield that is hit. `tracing.patch` mends them, and the port does
-as the console does.
+level, the speech of the hangar, the colours of a shield that is hit, three tables of its effects, and which kind of
+lamp each lamp of a table is. `tracing.patch` mends them, and the port does as the console does.
 
 What hangs on memory that the original never sets, so that only a console could tell: how the plates of the reactor
 stand in the film before the level on Sullust, and whether the last line of a text in the command center glows once more
@@ -167,3 +169,21 @@ levels, 32 rows of 4 bytes of which the last says the usual craft.
     puckc run $(world itineraries) --ticks 62 --fresh --data rom=rogue.z64 --data run=run --export says=says.txt --export wrong=wrong
 
 compares what comes next and what the game knows by then, in 60,000 parts of the game.
+
+## What it looks like
+
+With `RS_PICTURES=<path>:<tick>,<tick>` the PC build keeps what its renderer, RT64, draws in these ticks, and with
+`RS_STEADY=1` the clock stands still for that, so that a picture shows the same moment each time. Tick `n` of a level is
+what `games` shows with `at(<2n - 1>, capture)`. Beside each other, and with the lines that a console's screen leaves
+out cut off, most moments of the levels, films and menus differ by 1 to 6 of 255 on average. Most of that is where a
+texture is mixed in another way, and where an edge falls on another pixel.
+
+This comparison isn't finished. In fog, a see-through surface takes how clear it is from its first corner alone in the
+original, and from each corner here, which shows on the beam of the power generator. The film before level 15
+after 14 seconds and the one after level 7 after seven differ by 10, which hasn't been looked into yet. Flights with
+large blasts, walkers and shields haven't been held beside each other.
+
+Three differences stay. RT64 doesn't cut what lies farther away than the picture goes, though the game's own graphics
+program has the plane for it, so the port does. A pass of Puck adds light as the eye would have it and the console as
+its numbers are, which makes smoke and shields paler or whiter. And in the film of the makers one tile of the ground
+close to the camera has its texture shifted. Both ask for the same one there, so that is probably RT64's.

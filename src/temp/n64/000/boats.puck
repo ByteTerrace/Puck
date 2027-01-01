@@ -29,6 +29,7 @@ const n60: Singles.Single = Singles.of("60")
 const n30: Singles.Single = Singles.of("30")
 const n14: Singles.Single = Singles.of("14")
 const n0_1: Singles.Single = Singles.of("0.1")
+const n0_2: Singles.Single = Singles.of("0.2")
 const n2: Singles.Single = Singles.of("2")
 const less1: Singles.Single = Singles.of("-1")
 const n0_05: Singles.Single = Singles.of("0.05")
@@ -134,6 +135,7 @@ export positional fn begin(s: &Stages.Stage, q: &Fleet, c: &Minds.Council, slot:
   let t = &q.all[slot]
   let is_assault = make == .assault
   let size = stack(Commons.set_down(&s, slot, if is_assault then "assault_boat" else "waveskimmer", true))
+  Stages.see_as(&s, slot, .boat)
   let level = Heads.Head(yaw = zero, pitch = zero)
   t = Boat(
     make = make,
@@ -335,7 +337,7 @@ positional fn stand(s: &Stages.Stage, t: Boat, slot: u32 in 0..most) {
 positional fn leave_wake(s: &Stages.Stage, t: &Boat, slot: u32 in 0..most) {
   t.wake_left = t.wake_left.minus(s.time)
   if not t.wake_left.at_most(zero) { return }
-  t.wake_left = n0_1
+  t.wake_left = if s.is_small and s.level == 3 then n0_2 else n0_1
   let a = &s.pool.actors[slot]
   let is_assault = t.make == .assault
   let part = t.size.scale.over(if is_assault then n0_05 else n0_0375)

@@ -22,6 +22,7 @@ import Frames
 import Grips
 import Grounds
 import Halls
+import Haptics
 import Jukeboxes
 import Lenses
 import Letters
@@ -37,6 +38,7 @@ import PlayerDevices
 import Poses
 import Radars
 import Rosters
+import Rumbles
 import Saves
 import Scenes
 import Seats
@@ -69,6 +71,7 @@ const n0_125: Singles.Single = Singles.of("0.125")
 const n1_7777778: Singles.Single = Singles.of("1.7777778")
 const n0_016666667: Singles.Single = Singles.of("0.016666667")
 const n1_3333334: Singles.Single = Singles.of("1.3333334")
+const n1_4117647: Singles.Single = Singles.of("1.4117647")
 const n0_008726646: Singles.Single = Singles.of("0.008726646")
 
 const n2: Singles.Single = Singles.of("2")
@@ -80,6 +83,9 @@ const n0_13: Singles.Single = Singles.of("0.13")
 const n0_55: Singles.Single = Singles.of("0.55")
 const n0_372: Singles.Single = Singles.of("0.372")
 const n200: Singles.Single = Singles.of("200")
+const n400: Singles.Single = Singles.of("400")
+const n448: Singles.Single = Singles.of("448")
+const n1_4285715: Singles.Single = Singles.of("1.4285715")
 const n224: Singles.Single = Singles.of("224")
 const film_degrees: Singles.Single = Singles.of("62.3546")
 const film_strip: fixed64 = 0.241             // The console shows 170 lines of 224.
@@ -126,7 +132,8 @@ const has_places: u32 = 2
 const is_plain: u32 = 4                       // No fog.
 const is_picture: u32 = 8
 const is_cut: u32 = 16
-const on_ground: u32 = 32
+const asks_no_depth: u32 = 32
+const is_glass: u32 = 64                      // One sees the inside of a craft through it, and not the sky.
 
 /// Where the picture of a texture lies, and how it goes on beyond its sides.
 export struct Sheet { first: u32 pitch: u32 wide: u32 deep: u32 marks: u32 }
@@ -197,6 +204,7 @@ export state {
   is_silent: bool = false                     // Something of the sound isn't there.
   dice: u32 = 1
   sound: [i16x2; samples_each]
+  haptics: Haptics.Effects                    // How the pad shakes.
   // What the card needs.
   colours: [u32; sheet_most]
   colours_used: u32 in 0..=sheet_most = 0
@@ -221,11 +229,15 @@ export state {
   down: fixed64x3 = (0, 1, 0)
   ahead: fixed64x3 = (0, 0, 1)
   half: fixed64 = 1                           // The tangent of half the angle of the view.
+  over_x: Singles.Single                      // What lies over the picture is counted in points of 400 by 448.
+  over_y: Singles.Single
+  over_wide: fixed64 = 1                      // How wide what lies over the picture is for its height.
   bars: fixed64 = 0                           // How wide the picture is for its height, if not as the window.
   strips: fixed64 = 0                         // Black strips over and under what a mission shows, as a part of half the picture,
   curtain: fixed64 = 0                        // and how black all of it is.
   is_left: bool = false                       // The player has left the film by a key.
   haze: u32 = 0
+  glass: u32 = Textures.nothing               // The texture of what glass throws back.
   haze_from: fixed64 = 1
   haze_to: fixed64 = 2
 }
@@ -384,11 +396,15 @@ positional fn read_level(rom: [u8], words: [u8], own: &State, c: Campaigns.Campa
   own.shows = Texts.has_word(words, "show")
   own.is_wide = not own.plays or Texts.has_word(words, "wide")
   s.level = n
+  s.is_small = if own.is_game then not k.player.has_more_room else Texts.has_word(words, "small")
+  // A flight that the title shows has all the lines that there is memory for.
+  s.is_coarse = if own.is_game then k.player.wishes & .high_lines == .none and (s.is_small or not c.is_shown)
+      else s.is_small or Texts.has_word(words, "coarse")
   s.make = .xwing
   for i in 0..9 { if Texts.has_word(words, crafts_by_name[i]) { s.make = CraftFlights.Make(u8(i)) } }
   // With "all" everybody is there, whatever the mission would say.
   s.begins_all = Texts.has_word(words, "all")
-  for i in 0..Pilots.keys_most { own.pad.keys[i] = Pilots.usual_keys[i] }
+  Pilots.take_keys(rom, &own.pad, 0)
   for i in 0..16 { own.pad.times[i] = zero }
   own.pad.buttons = 0
   own.pad.x = zero
@@ -424,7 +440,7 @@ positional fn read_level(rom: [u8], words: [u8], own: &State, c: Campaigns.Campa
   if own.is_game and c.is_shown { begin_shown(rom, &own, k) }
   Dials.begin(rom, &own.dials, b, own.pad)
   Radars.read_inks(rom, n, &own.radar_inks)
-  Letters.read(rom, Captions.letters_of_large, &own.letters)
+  Letters.read(rom, Captions.letters_of(s.is_coarse), &own.letters)
   Captions.begin(&own.captions, own.letters)
   PauseMenus.begin(&own.menu)
   if not Phrases.read(rom, "game_TXT", .english, &own.book) { own.failed = own.failed | 4 }
@@ -470,10 +486,8 @@ positional fn take_settings(rom: [u8], own: &State, c: Campaigns.Campaign, k: Sa
   b.stage.make = CraftFlights.Make(k.player.craft) else CraftFlights.Make.xwing
   b.stage.gifts = k.player.codes
   b.stage.begins_all = false
-  let table = Cartridges.word_at(rom, wrap(Cartridges.table_at(keys_at) + u32(k.player.control % 4) * 4))
-  for i in 0..Pilots.keys_most {
-    own.pad.keys[i] = u16(Cartridges.half_at(rom, wrap(Cartridges.table_at(table) + i * 2)))
-  }
+  // The title shows a flight with the usual keys. The level still begins with the marks of the player.
+  Pilots.take_keys(rom, &own.pad, if c.is_shown then 0 else u32(k.player.control % 4))
   own.pad.marks = Pilots.Marks(k.player.marks)
   own.wishes = PauseMenus.Wishes(
     music = k.player.volumes[0],
@@ -481,8 +495,6 @@ positional fn take_settings(rom: [u8], own: &State, c: Campaigns.Campaign, k: Sa
     speech = k.player.volumes[2],
     marks = PauseMenus.Wish(u32(k.player.wishes)),
   )
-  // The title shows a flight with the keys as they are at first. The level still begins with the marks of the player.
-  if c.is_shown { for i in 0..Pilots.keys_most { own.pad.keys[i] = Pilots.usual_keys[i] } }
 }
 // Has the player's place be taken by a flight that somebody flew once.
 positional fn begin_shown(rom: [u8], own: &State, k: Saves.Keeper) {
@@ -490,9 +502,9 @@ positional fn begin_shown(rom: [u8], own: &State, k: Saves.Keeper) {
   own.wishes = PauseMenus.Wishes(marks = .no_captions)
   own.battle.stage.dice.word = 1
   own.battle.is_recorded = true
+  own.battle.stage.is_shown = true
   own.failed = own.failed | (if Demos.begin(rom, &own.demo, u32(k.player.shown_flight), &own.works) then 0 else 8)
 }
-const keys_at: u32 = 0x800FB6C0
 
 // Reads a film and the level that it plays in. The words "after" and "special" ask for those films, and "bronze", "silver"
 // and "gold" for what has been won in the last one.
@@ -520,7 +532,11 @@ positional fn read_film(rom: [u8], words: [u8], own: &State, c: Campaigns.Campai
     s.make = CraftFlights.Make(k.player.craft) else CraftFlights.Make.xwing
     medal = Films.Medal(u8(Campaigns.medal_of(k))) else Films.Medal.nothing
     has_car = k.player.codes & 2 != 0
-    for i in 0..Pilots.keys_most { own.pad.keys[i] = Pilots.usual_keys[i] }
+    s.is_small = not k.player.has_more_room
+    // With the memory pack some have all their lines whatever the player wishes.
+    s.is_coarse = k.player.wishes & .high_lines == .none
+        and (s.is_small or (kind != .special and k.player.wishes & .shows_flight == .none))
+    Pilots.take_keys(rom, &own.pad, 0)
     own.wishes = PauseMenus.Wishes(marks = PauseMenus.Wish(u32(k.player.wishes)))
     // The films without a level, and those of a flight that is shown, are as loud as can be.
     if kind != .special and k.player.wishes & .shows_flight == .none {
@@ -530,11 +546,13 @@ positional fn read_film(rom: [u8], words: [u8], own: &State, c: Campaigns.Campai
     }
   } else {
     s.dice.word = 1
+    s.is_small = Texts.has_word(words, "small")
+    s.is_coarse = s.is_small or Texts.has_word(words, "coarse")
   }
   own.failed = if Films.begin(rom, &own.film, &b, &own.works, kind, s.make, medal, has_car) then 0 else 1
   s.is_played = not own.has_flown
   Dials.begin(rom, &own.dials, b, own.pad)
-  Letters.read(rom, Captions.letters_of_large, &own.letters)
+  Letters.read(rom, Captions.letters_of(s.is_coarse), &own.letters)
   Captions.begin(&own.captions, own.letters)
   PauseMenus.begin(&own.menu)
   if not Phrases.read(rom, "game_TXT", .english, &own.book) { own.failed = own.failed | 4 }
@@ -654,8 +672,9 @@ positional fn write_shape(own: &State, to: u32 in 0..shapes_most, d: u32 in 0..S
       | (if look.has_fog then 0 else is_plain)
       | (if look.is_cut then is_cut else 0)
       | (u32(from.mirrors) << 8)
-      | (if look.blends & 2 != 0 then on_ground else 0)
+      | (if look.blends & 2 != 0 then asks_no_depth else 0)
       | (if from.count == 1 then is_picture else 0)
+      | (if look.texture < Textures.textures_most and u32(look.texture) == own.glass then is_glass else 0)
   s.wide = from.wide
   s.high = from.high
   s.ink = from.ink
@@ -664,12 +683,13 @@ positional fn write_shape(own: &State, to: u32 in 0..shapes_most, d: u32 in 0..S
     s.x[k] = pair(from.spots[k].at[0], from.spots[k].at[1])
     s.z[k] = pair(from.spots[k].at[2], 0)
     s.on[k] = pair(from.spots[k].across, from.spots[k].down)
-    s.inks[k] = from.spots[k].ink
+    s.inks[k] = Scenes.ink_at(from, k)
   }
 }
 
 // Brings what is drawn into the three lists for the card. The sky has the first [skies] frames.
 positional fn sort(own: &State, skies: u32) {
+  own.glass = texture_of(&own, own.display.mirror[0])
   own.sky_count = 0
   own.clear_count = 0
   own.solid_count = 0
@@ -727,6 +747,9 @@ positional fn draw_ground(own: &State) {
       p.steps[i] = t.steps[i]
       p.parts[i] = t.parts[i]
     }
+    // The console has little room for lit tiles without its pak. What was lit before then goes, and is lit again.
+    let has_room = (Lights.tile_at(&l.night, on_x, on_z, l.ground.wide) else Lights.tiles_most) < Lights.tiles_most
+    if not has_room { Lights.forget_tiles(&l.night) }
     if let which = Lights.tile_at(&l.night, on_x, on_z, l.ground.wide) {
       Lights.paint(
         &l.night,
@@ -755,6 +778,9 @@ positional fn texture_of(own: &State, material: u16) -> u32 {
   return if material < Looks.materials_most then own.works.scene.materials[material].texture else Textures.nothing
 }
 // Lays a picture over all else, or the part of it between two of its rows.
+positional fn corner(own: &State, x: Singles.Single, y: Singles.Single) -> u32 {
+  return pair(in_16(x.times(own.over_x)), in_16(y.times(own.over_y)))
+}
 positional fn add_over(
   own: &State,
   x: Singles.Single,
@@ -771,21 +797,37 @@ positional fn add_over(
   if t >= Textures.textures_most or n >= overs_most { return }
   let across = own.sheets[t].wide
   let down = own.sheets[t].deep
-  let high_rows = if rows == 0 then down else rows
-  let right = in_16(x.plus(wide.times(Singles.whole(i32(min(across, 1024))))))
-  let bottom = in_16(y.plus(high.times(Singles.whole(i32(min(high_rows, 1024))))))
+  // What is as large as its picture shows each point of it as one point of the console's.
+  let is_sharp = wide.bits == one.bits and high.bits == one.bits
+  let right = x.plus(wide.times(Singles.whole(i32(min(across, 1024)))))
+  // The last row of a part isn't mixed with the one below it, which belongs to another.
+  let deep = if rows == 0 then min(down, 1024) else min(if is_sharp then rows else max(rows, 1) - 1, 1024)
+  let bottom = y.plus(high.times(Singles.whole(i32(deep))))
   let o = &own.overs[n]
-  o.at = [pair(in_16(x), in_16(y)), pair(right, in_16(y)), pair(right, bottom), pair(in_16(x), bottom)]
+  o.at = [corner(&own, x, y), corner(&own, right, y), corner(&own, right, bottom), corner(&own, x, bottom)]
   let end = edge_of(across, across)
   let top = edge_of(first, down)
   let low = edge_of(if rows == 0 then down else wrap(first + rows - 1), down)
   o.on = [pair(0, top), pair(end, top), pair(end, low), pair(0, low)]
+  if is_sharp { count_points(across, first, deep, &o.on) }
   o.ink = ink
-  o.sheet = t
+  o.sheet = if is_sharp then t | sharp else t
   own.over_count = n + 1
 }
+// The sheet of something that is drawn without mixing its points has this, and counts its places in points.
+const sharp: u32 = 0x10000
+positional fn count_points(across: u32, first: u32, rows: u32, to: &[u32; 4]) {
+  let end = i16(min(across, 1024))
+  let top = i16(min(first, 16384))
+  let low = i16(min(wrap(first + rows), 16384))
+  to[0] = pair(0, top)
+  to[1] = pair(end, top)
+  to[2] = pair(end, low)
+  to[3] = pair(0, low)
+}
+// Where a point of a picture begins. Once across is from the first point to the last one.
 positional fn edge_of(n: u32, side: u32) -> i16 {
-  return i16((min(n & 0x3FF, 1023) * 4096 / max(side & 0x7FF, 2)) & 0x3FFF)
+  return i16((min(n & 0x3FF, 1023) * 4096 / (max(side & 0x7FF, 2) - 1)) & 0x3FFF)
 }
 positional fn paint_radar(own: &State) {
   let t = texture_of(&own, own.display.radar[0])
@@ -797,6 +839,8 @@ positional fn paint_radar(own: &State) {
     if let to = &own.colours[first + i * 2 + 1] { to = own.radar_inks[byte & 15] }
   }
 }
+// What lies over the disc of the radar, whose first slice is the first of all that lies over the picture.
+const on_disc: u32 = 0x20000
 // The radar over the picture stands a little way before the camera, and a slice of it is a surface whose last two corners
 // are the same.
 positional fn add_slice(own: &State, s: Radars.Slice, material: u16) {
@@ -809,19 +853,22 @@ positional fn add_slice(own: &State, s: Radars.Slice, material: u16) {
   for k in 0..4 {
     let c = min(k, 2)
     let p = own.dials.radar.flat[min(s.corners[c], 10)]
-    let x = Singles.whole(p.x).times(n0_00390625).times(n0_13).plus(n0_55).times(deep).over(n1_3809524).times(n200)
+    let x = Singles.whole(p.x).times(n0_00390625).times(n0_13).plus(n0_55).times(deep).over(own.battle.stage.lens.wide).times(n200)
     let y = Singles.whole(p.y).times(n0_00390625).times(n0_13).minus(n0_372).times(deep).times(n224)
     o.at[k] = pair(in_16(x), in_16(y))
     o.on[k] = pair(s.across[c], s.down[c])
   }
   o.ink = s.ink
   o.sheet = t
+  if material == own.display.radar[1] { o.sheet = t | on_disc }
   own.over_count = n + 1
 }
 // Brings what the instruments show into the list for the card.
 positional fn lay_over(own: &State) {
   own.over_count = 0
   own.back_count = 0
+  own.over_x = one
+  own.over_y = one
   if own.is_film {
     for i in 0..FilmPictures.signs_most {
       let g = &own.reel.signs[i]
@@ -830,10 +877,13 @@ positional fn lay_over(own: &State) {
       }
     }
     own.back_count = own.over_count
+    own.over_x = n400.over(Singles.whole(own.dials.wide))
     lay_captions(&own)
     return
   }
   let d = &own.dials
+  own.over_x = n400.over(Singles.whole(d.wide))
+  own.over_y = n448.over(Singles.whole(d.high))
   if d.shows_radar { paint_radar(&own) }
   if d.shows_radar and not d.radar.is_in_seat {
     for i in 0..Radars.corners { add_slice(&own, d.radar.disc[i], own.display.radar[0]) }
@@ -856,10 +906,13 @@ positional fn lay_over(own: &State) {
         g.wide,
         g.high,
         material,
-        if is_figure then u32(g.figures[k & 1]) * Dials.figure_high else 0,
-        if is_figure then Dials.figure_high else 0,
+        if is_figure then u32(g.figures[k & 1]) * Dials.figure_high(d.is_coarse) else 0,
+        if is_figure then Dials.figure_high(d.is_coarse) else 0,
         g.ink,
       )
+      if u32(g.what) == Dials.radar_frame and d.shows_radar and not d.radar.is_in_seat and own.over_count > 0 {
+        own.overs[own.over_count - 1].sheet = own.overs[own.over_count - 1].sheet | on_disc
+      }
     }
   }
   if not d.wipe.above(zero) { lay_menu(&own) }
@@ -886,18 +939,11 @@ positional fn add_letter(
   let end_x = to_x.plus(Singles.whole(own.letters.wide).times(wide))
   let end_y = to_y.plus(Singles.whole(i32(rows)).times(high))
   let o = &own.overs[n]
-  o.at = [
-    pair(in_16(to_x), in_16(to_y)),
-    pair(in_16(end_x), in_16(to_y)),
-    pair(in_16(end_x), in_16(end_y)),
-    pair(in_16(to_x), in_16(end_y))
-  ]
-  let end = edge_of(u32(own.letters.wide), Displays.letters_wide)
-  let top = edge_of(l.what * rows, own.sheets[t].deep)
-  let low = edge_of(l.what * rows + rows, own.sheets[t].deep)
-  o.on = [pair(0, top), pair(end, top), pair(end, low), pair(0, low)]
+  o.at = [corner(&own, to_x, to_y), corner(&own, end_x, to_y), corner(&own, end_x, end_y), corner(&own, to_x, end_y)]
+  // The original never mixes the points of a letter, however large it is.
+  count_points(u32(own.letters.wide), l.what * rows, rows, &o.on)
   o.ink = ink
-  o.sheet = t
+  o.sheet = t | sharp
   own.over_count = n + 1
 }
 positional fn lay_menu(own: &State) {
@@ -910,16 +956,23 @@ positional fn lay_menu(own: &State) {
     for k in 0..l.count { add_letter(&own, l.letters[k], l.x, l.y, l.wide, l.high, l.ink) }
   }
 }
-// Whether the picture is as low as that of a film.
-positional fn is_low(own: &State) -> bool { return own.battle.is_shown or (own.is_film and own.level != logos) }
+// How many lines the whole picture has. A film has as many without the memory pack, and only fewer points in each.
+positional fn lines_of(own: &State) -> i32 {
+  return if not own.is_film then own.dials.high else if own.level == logos then 448 else 340
+}
 positional fn lay_captions(own: &State) {
   let c = &own.captions
-  let high = if is_low(&own) then own.dials.high * 170 / 224 else own.dials.high
+  let lines = lines_of(&own)
+  let high = if own.battle.is_shown then lines * 170 / 224 else lines
+  // Then the letters for half as many lines are drawn twice as high.
+  let is_drawn_out = own.is_film and own.dials.is_coarse
   let place = Captions.place_of(c, own.dials.wide, high)
   if not place.is_seen { return }
+  let low: i32 = if is_drawn_out then wrap(place.y + c.up) else place.y
+  let tall = if is_drawn_out then n2 else one
   for k in 0..c.count bound 300 {
     if let l = c.letters[c.first + k] {
-      add_letter(&own, l, Singles.whole(place.x), Singles.whole(place.y), one, one, Captions.ink)
+      add_letter(&own, l, Singles.whole(place.x), Singles.whole(low), one, tall, Captions.ink)
     }
   }
 }
@@ -956,7 +1009,7 @@ positional fn write_captions(rom: [u8], own: &State) {
     if is_film or b.stage.make == .speeder then 0 else 36,
     if is_film then -4 else -10,
     own.dials.wide,
-    own.dials.high,
+    lines_of(&own),
   )
   if let n = own.says {
     if own.wishes.marks & .no_captions == .none { Captions.show(&c, Radios.index_of(rom, n)) }
@@ -1088,6 +1141,7 @@ positional fn is_wanted(own: &State, c: Campaigns.Campaign) -> bool {
 }
 
 tick {
+  haptics = Haptics.at_rest(0)
   let is_mine = is_wanted(&state, lounge.campaign)
   if not is_mine {
     sleep(&state)
@@ -1120,12 +1174,18 @@ tick {
       }
       return
     }
+    let shaking = &battle.stage.rumble
+    Rumbles.look(&shaking)
+    if shaking.is_on {
+      haptics.low = 255
+      haptics.high = 255
+    }
     frame.m = battle.stage.eye.m
     v.lens = battle.stage.lens
     // What a mission shows is flatter, so the picture goes on behind the strips.
     if battle.is_shown {
       v.lens.degrees = film_degrees
-      v.lens.wide = n1_3809524
+      v.lens.wide = if battle.stage.is_coarse then n1_4285715 else n1_3809524
     }
   } else if is_film {
     show_film(&state, rom, player, Campaigns.may_leave(lounge.campaign, lounge.lobby.keeper, u32(max(film.picture, 0))))
@@ -1137,6 +1197,9 @@ tick {
       return
     }
     Films.write_camera(film, battle.stage, &frame, &v.lens)
+    // The whole picture of a film has 480 lines and not 464, so that its points are wider.
+    v.lens.wide = n1_4285715
+    v.shrinks = Films.high_of(film)
   } else if length(views) != 0 {
     // A recording has 30 pictures in a second.
     let goes_on = follow(views, &state, &v.lens)
@@ -1148,7 +1211,7 @@ tick {
   let s = &battle.stage
   if not plays and not is_film { Waters.pass(&s.sea, step) }
   Lights.paint_sea(&s.night, s.ground, s.sea)
-  Levels.turn_pages(&album, step)
+  if battle.stage.library.savings & .still_ground == .none { Levels.turn_pages(&album, step) }
 
   let own = stack(Sprays.Dice(word = dice))
   let signs = Jukeboxes.Signs(flags = s.mission.marks[..], counters = s.mission.counters[..])
@@ -1170,13 +1233,20 @@ tick {
   v.lens.far = Levels.end_of(reach)
   v.projection = Lenses.projection_of(v.lens)
   let how = stack(Sights.Detail(
-    wide = n1_3333334,
+    // The picture is wider than the console's. A film sees still more of the ground than it shows, and the special one
+    // less: at times a tile is missing at its sides.
+    wide = if not is_film then n1_3333334 else if level == 19 then Singles.one else n1_4117647,
     reach = reach,
     bands = stack([zero, zero, zero, zero, zero]),
     apart = zero,
   ))
   Levels.read_bands(rom, &how.bands)
-  Sights.look(&sight, s.ground, frame, v.lens.degrees, how)
+  // The picture of a film is less high, for which its camera gets turned out of shape. The ground doesn't know of that.
+  if is_film {
+    Sights.look(&sight, s.ground, s.eye, s.lens.degrees, how)
+  } else {
+    Sights.look(&sight, s.ground, frame, v.lens.degrees, how)
+  }
   if Lights.tiles_left(s.night) < tiles_drawn { Lights.forget_tiles(&s.night) }
   draw_ground(&state)
   // The medals are given out in space.
@@ -1218,6 +1288,7 @@ tick {
   haze_to = plain(v.lens.far)
   haze_from = plain(Levels.haze_from(level, v.lens.far))
   bars = if is_wide then 0 else plain(v.lens.wide)
+  over_wide = plain(if battle.stage.is_coarse or is_film then n1_4285715 else n1_3809524)
   strips = if (plays and battle.is_shown) or (is_film and level != logos) then film_strip else 0
   if not is_film { curtain = if plays and battle.is_black > 0 then 1 else 0 }
   time = wrap(time + 1)
@@ -1242,12 +1313,24 @@ positional fn light(c: float32x3) -> float32x3 {
 positional fn light1(c: float32) -> float32 { return if c <= 0.04045 then c / 12.92 else pow((c + 0.055) / 1.055, 2.4) }
 // What a surface that one sees through puts into the picture, and how much it takes of what was there. The console mixed
 // the numbers of its screen, but here it is the light that gets mixed. So this counts on what mostly lies behind: where
-// that is there, the picture is that of the console, and near it elsewhere.
+// that is there, the picture is that of the console, and so it is where something white is, or black behind a bright haze.
 positional fn mixed(c: float32x3, much: float32, haze: u32) -> float32x4 {
-  let behind = ink_of(haze) * 0.5 + (0.1, 0.1, 0.1)
-  let there = c * much + behind * (1 - much)
-  let keeps = clamp((1 - much) * (there.x + there.y + there.z) / (behind.x + behind.y + behind.z), 0, 1)
-  let glows = light(there) - light(behind) * keeps
+  return mixed_over(c, much, behind_of(haze))
+}
+positional fn behind_of(haze: u32) -> float32x3 { return ink_of(haze) * 0.9 + (0.03, 0.03, 0.03) }
+// The same where one knows better what lies behind.
+positional fn mixed_over(c: float32x3, much: float32, behind: float32x3) -> float32x4 {
+  let other: float32 = if behind.x + behind.y + behind.z < 1.5 then 1 else 0
+  let there = light(c * much + behind * (1 - much))
+  let else_there = light(c * much + (other, other, other) * (1 - much))
+  let was = light(behind)
+  let wide = other * 3 - (was.x + was.y + was.z)
+  let far = clamp((else_there.x + else_there.y + else_there.z - there.x - there.y - there.z) / wide, 0, 1)
+  // How it changes when what lies behind is only a little different counts more the more one sees of that.
+  let sum = c * much + behind * (1 - much)
+  let near = clamp((1 - much) * (sum.x + sum.y + sum.z) / max(behind.x + behind.y + behind.z, 0.01), 0, 1)
+  let keeps = near * (1 - much) + far * much
+  let glows = there - was * keeps
   return (max(glows.x, 0), max(glows.y, 0), max(glows.z, 0), 1 - keeps)
 }
 positional fn ink_of(h: u32) -> float32x3 {
@@ -1355,6 +1438,8 @@ pass corner_at: compute(32768) {
     return (at, 1)
   }
 }
+// Two numbers of 16 bits.
+positional fn spot_of(p: u32) -> float32x2 { return (part(p & 0xFFFF), part(p >> 16)) }
 positional fn part(half: u32) -> float32 {
   return float32(if half >= 32768 then i32(half & 0xFFFF) - 65536 else i32(half & 0xFFFF)) / 256
 }
@@ -1416,15 +1501,25 @@ positional fn point_of(t: u32x4, at: float32x2, n: i32 in 0..4) -> u32 in 0..she
   let down = side_at(y, deep, t.w & 0x100 != 0, t.w & 0x40 != 0)
   return min(wrap(t.x + down * (t.y & 0xFFFF) + across), sheet_most - 1)
 }
+// How much of each of the four points around a place counts. The console takes only the three that lie nearest.
 positional fn weight_of(t: u32x4, at: float32x2, n: i32 in 0..4) -> float32 {
   let s = fract(at.x * (float32(t.z) - 1))
   let r = fract(at.y * (float32(t.y >> 16) - 1))
-  return (if n % 2 == 0 then 1 - s else s) * (if n / 2 == 0 then 1 - r else r)
+  let is_far = s + r > 1
+  if n == 0 { return max(1 - s - r, 0) }
+  if n == 3 { return max(s + r - 1, 0) }
+  if n == 1 { return if is_far then 1 - r else s }
+  return if is_far then 1 - s else r
 }
 positional fn looks_away(a: float32x4, b: float32x4, c: float32x4) -> bool {
   let from: float32x3 = (a.x, a.y, a.z)
   let out = Vectors.cross3(a = (b.x, b.y, b.z) - from, b = (c.x, c.y, c.z) - from)
   return Vectors.dot(a = out, b = from) >= 0
+}
+
+// The depth of something so far ahead. What lies farther away than the haze reaches isn't drawn, as on the console.
+positional fn depth_of(ahead: float32, near: float32, far: float32) -> float32 {
+  return near * (1 - ahead / max(far, 1))
 }
 
 const order: [i32; 6] = [0, 1, 2, 0, 2, 3]
@@ -1467,7 +1562,7 @@ pass signs: graphics(screen, depth, blend = over) {
     let c = order[i]
     let p = latest(overs[k].at[c])
     let on = latest(overs[k].on[c])
-    let x = part(p & 0xFFFF) * 16 / 200 * film_wide * screen_size.y / screen_size.x
+    let x = part(p & 0xFFFF) * 16 / 200 * shown(over_wide) * screen_size.y / screen_size.x
     let y = part(p >> 16) * 16 / 224
     (
       (x, y, 0.0001 + float32(k) * 0.00001, 1),
@@ -1478,7 +1573,7 @@ pass signs: graphics(screen, depth, blend = over) {
   }
   fragment(on: float32x2, ink: float32x4, own: u32) -> color0 {
     let s = latest(overs[min(own, overs_most - 1)].sheet)
-    let k = min(s, Textures.textures_most - 1)
+    let k = min(s & 0xFFFF, Textures.textures_most - 1)
     let from = (
       latest(sheets[k].first),
       latest(sheets[k].pitch) | (latest(sheets[k].deep) << 16),
@@ -1486,7 +1581,13 @@ pass signs: graphics(screen, depth, blend = over) {
       latest(sheets[k].marks)
     )
     var t: float32x4 = (0, 0, 0, 0)
-    for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, on, n)])) * weight_of(from, on, n) }
+    if s & sharp != 0 {
+      let x = min(u32(clamp(i32(sat(floor(on.x * 4096))), 0, 16384)), max(from.z, 1) - 1)
+      let y = min(u32(clamp(i32(sat(floor(on.y * 4096))), 0, 16384)), max(from.y >> 16, 1) - 1)
+      t = colour_of(latest(colours[min(wrap(from.x + y * (from.y & 0xFFFF) + x), sheet_most - 1)]))
+    } else {
+      for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, on, n)])) * weight_of(from, on, n) }
+    }
     let much = clamp(t.w * ink.w, 0, 1)
     if much < 0.004 { discard }
     mixed((t.x * ink.x, t.y * ink.y, t.z * ink.z), much, latest(haze))
@@ -1517,7 +1618,12 @@ pass land: graphics(screen, depth) {
     let x = Vectors.dot(a = d, b = shown(right)) / shown(half) * screen_size.y / screen_size.x
     let y = Vectors.dot(a = d, b = shown(down)) / shown(half)
     // The picture stands on its head: its last row lies where the row of the tile begins.
-    ((x, y, 0.1, w), (float32(column) / 4, 1 - float32(row) / 4, w), (e.y, e.z, e.w), latest(patches[k].sheet))
+    (
+      (x, y, depth_of(w, 0.1, shown(haze_to)), w),
+      (float32(column) / 4, 1 - float32(row) / 4, haze_at(w, shown(haze_from), shown(haze_to))),
+      (e.y, e.z, e.w),
+      latest(patches[k].sheet)
+    )
   }
   fragment(on: float32x3, ink: float32x3, page: u32) -> color0 {
     var t: float32x4 = (1, 1, 1, 1)
@@ -1529,7 +1635,7 @@ pass land: graphics(screen, depth) {
       }
     }
     let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
-    (light(c + (ink_of(latest(haze)) - c) * haze_at(on.z, shown(haze_from), shown(haze_to))), 1)
+    (light(c + (ink_of(latest(haze)) - c) * on.z), 1)
   }
   draw 96, instances = 1024
 }
@@ -1538,15 +1644,16 @@ pass solids: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, own: u32) {
     let k = clamp(n, 0, 5887) + 2304
     let marks = latest(shapes[k].marks)
-    let away = marks & two_sided == 0 and looks_away(corner_at[k * 4], corner_at[k * 4 + 1], corner_at[k * 4 + 2])
+    let away = marks & two_sided == 0
+        and looks_away(corner_at[k * 4], corner_at[k * 4 + 1 + i / 3], corner_at[k * 4 + 2 + i / 3])
     if u32(k) - 2304 >= latest(solid_count) or away or (i >= 3 and latest(shapes[k].count) == 3) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
     }
     let p = corner_at[k * 4 + order[i]]
     let on = corner_on[k * 4 + order[i]]
     (
-      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), 0.1, p.z),
-      (on.x, on.y, p.z),
+      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), depth_of(p.z, 0.1, shown(haze_to)), p.z),
+      (on.x, on.y, haze_at(p.z, shown(haze_from), shown(haze_to))),
       corner_ink[k * 4 + order[i]],
       u32(k)
     )
@@ -1563,7 +1670,7 @@ pass solids: graphics(screen, depth) {
     }
     if marks & is_cut != 0 and t.w < 0.5 { discard }
     let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
-    let gone = if marks & is_plain != 0 then 0 else haze_at(on.z, shown(haze_from), shown(haze_to))
+    let gone = if marks & is_plain != 0 then 0 else on.z
     (light(c + (ink_of(latest(haze)) - c) * gone), 1)
   }
   draw 6, instances = 5888
@@ -1573,17 +1680,18 @@ pass clears: graphics(screen, depth, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, on: float32x3, ink: float32x4, own: u32) {
     let k = clamp(n, 0, 2047) + 256
     let marks = latest(shapes[k].marks)
-    let away = marks & two_sided == 0 and looks_away(corner_at[k * 4], corner_at[k * 4 + 1], corner_at[k * 4 + 2])
+    let away = marks & two_sided == 0
+        and looks_away(corner_at[k * 4], corner_at[k * 4 + 1 + i / 3], corner_at[k * 4 + 2 + i / 3])
     if u32(k) - 256 >= latest(clear_count) or away or (i >= 3 and latest(shapes[k].count) == 3) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
     }
     let p = corner_at[k * 4 + order[i]]
     let on = corner_on[k * 4 + order[i]]
-    // What lies on the ground is drawn a little nearer than it.
-    let near = if marks & on_ground != 0 then 0.1056 else 0.1
+    // What lies on the ground doesn't ask how deep the picture is there. The game draws it only where the camera sees it.
+    let deep = if marks & asks_no_depth != 0 then p.z * 0.9999 else depth_of(p.z, 0.1, shown(haze_to))
     (
-      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), near, p.z),
-      (on.x, on.y, p.z),
+      (p.x / shown(half) * screen_size.y / screen_size.x, p.y / shown(half), deep, p.z),
+      (on.x, on.y, haze_at(p.z, shown(haze_from), shown(haze_to))),
       corner_ink[k * 4 + order[i]],
       u32(k)
     )
@@ -1601,32 +1709,48 @@ pass clears: graphics(screen, depth, blend = over) {
     let much = clamp(t.w * ink.w, 0, 1)
     if much < 0.004 { discard }
     let c: float32x3 = (t.x * ink.x, t.y * ink.y, t.z * ink.z)
-    let gone = if marks & is_plain != 0 then 0 else haze_at(on.z, shown(haze_from), shown(haze_to))
-    mixed(c + (ink_of(latest(haze)) - c) * gone, much, latest(haze))
+    let gone = if marks & is_plain != 0 then 0 else on.z
+    let behind = if marks & is_glass != 0 then (0.3, 0.3, 0.3) else behind_of(latest(haze))
+    mixed_over(c + (ink_of(latest(haze)) - c) * gone, much, behind)
   }
   draw 6, instances = 2048
 }
 
 // The instruments, one over the other.
 pass instruments: graphics(screen, depth, blend = over) {
-  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x2, ink: float32x4, own: u32) {
+  vertex(i: vertex_index, n: instance_index) -> (position, on: float32x2, under: float32x4, ink: float32x4, own: u32) {
     let k = clamp(n, 0, i32(overs_most) - 1)
-    if u32(k) >= latest(over_count) or u32(k) < latest(back_count) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0, 0), 0) }
+    if u32(k) >= latest(over_count) or u32(k) < latest(back_count) {
+      return ((2, 2, 0, 1), (0, 0), (0, 0, 0, 0), (0, 0, 0, 0), 0)
+    }
     let c = order[i]
     let p = latest(overs[k].at[c])
     let on = latest(overs[k].on[c])
-    let x = part(p & 0xFFFF) * 16 / 200 * film_wide * screen_size.y / screen_size.x
+    // Where it lies on the picture of the disc: as far along two sides of the first slice as here.
+    let a = spot_of(latest(overs[0].at[0]))
+    let b = spot_of(latest(overs[0].at[1])) - a
+    let d = spot_of(latest(overs[0].at[2])) - a
+    let from = spot_of(p) - a
+    let all = b.x * d.y - b.y * d.x
+    let u = (from.x * d.y - from.y * d.x) / (if abs(all) < 0.0001 then 1 else all)
+    let v = (b.x * from.y - b.y * from.x) / (if abs(all) < 0.0001 then 1 else all)
+    let first = spot_of(latest(overs[0].on[0]))
+    let there = first + (spot_of(latest(overs[0].on[1])) - first) * u + (spot_of(latest(overs[0].on[2])) - first) * v
+    let by = shown(over_wide) * 1.12
+    let wide = max(sqrt(b.x * b.x * by * by + b.y * b.y), 0.0001)
+    let x = part(p & 0xFFFF) * 16 / 200 * shown(over_wide) * screen_size.y / screen_size.x
     let y = part(p >> 16) * 16 / 224
     (
       (x, y, 0.9 + float32(k) * 0.0001, 1),
       (part(on & 0xFFFF) / 16, part(on >> 16) / 16),
+      (there.x / 16, there.y / 16, from.x * by / wide, from.y / wide),
       colour_of(latest(overs[k].ink)),
       u32(k)
     )
   }
-  fragment(on: float32x2, ink: float32x4, own: u32) -> color0 {
+  fragment(on: float32x2, under: float32x4, ink: float32x4, own: u32) -> color0 {
     let s = latest(overs[min(own, overs_most - 1)].sheet)
-    let k = min(s, Textures.textures_most - 1)
+    let k = min(s & 0xFFFF, Textures.textures_most - 1)
     let from = (
       latest(sheets[k].first),
       latest(sheets[k].pitch) | (latest(sheets[k].deep) << 16),
@@ -1634,14 +1758,38 @@ pass instruments: graphics(screen, depth, blend = over) {
       latest(sheets[k].marks)
     )
     var t: float32x4 = (0, 0, 0, 0)
-    for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, on, n)])) * weight_of(from, on, n) }
+    if s & sharp != 0 {
+      let x = min(u32(clamp(i32(sat(floor(on.x * 4096))), 0, 16384)), max(from.z, 1) - 1)
+      let y = min(u32(clamp(i32(sat(floor(on.y * 4096))), 0, 16384)), max(from.y >> 16, 1) - 1)
+      t = colour_of(latest(colours[min(wrap(from.x + y * (from.y & 0xFFFF) + x), sheet_most - 1)]))
+    } else {
+      for n in 0..4 { t = t + colour_of(latest(colours[point_of(from, on, n)])) * weight_of(from, on, n) }
+    }
     let much = clamp(t.w * ink.w, 0, 1)
     if much < 0.004 { discard }
-    mixed((t.x * ink.x, t.y * ink.y, t.z * ink.z), much, latest(haze))
+    var behind = behind_of(latest(haze))
+    if s & on_disc != 0 and under.z * under.z + under.w * under.w < 0.92 {
+      // The disc comes first of all that lies over the picture.
+      let d = latest(overs[0].sheet) & 0xFFFF
+      let disc = min(d, Textures.textures_most - 1)
+      let of = (
+        latest(sheets[disc].first),
+        latest(sheets[disc].pitch) | (latest(sheets[disc].deep) << 16),
+        latest(sheets[disc].wide),
+        latest(sheets[disc].marks)
+      )
+      var c: float32x4 = (0, 0, 0, 0)
+      for n in 0..4 {
+        c = c + colour_of(latest(colours[point_of(of, (under.x, under.y), n)])) * weight_of(of, (under.x, under.y), n)
+      }
+      let own_ink = colour_of(latest(overs[0].ink))
+      let there = clamp(c.w * own_ink.w, 0, 1)
+      behind = (c.x * own_ink.x, c.y * own_ink.y, c.z * own_ink.z) * there + behind * (1 - there)
+    }
+    mixed_over((t.x * ink.x, t.y * ink.y, t.z * ink.z), much, behind)
   }
   draw 6, instances = 640
 }
-const film_wide: float32 = 1.3809524
 
 // What a mission shows lies between two strips, and the picture is black while the camera changes and as the level ends.
 pass curtains: graphics(screen, depth, blend = over) {

@@ -21,6 +21,7 @@ import Lenses
 import Levels
 import Poses
 import Rosters
+import Rumbles
 import Scenes
 import Shadows
 import Shines
@@ -92,10 +93,13 @@ export enum Key: u8 {
   right_brake = 11 thrusts = 12 fires = 13 second_fires = 14 changes = 15 rolls = 16 special = 17
 }
 export const keys_most: u32 = 18
-/// Which button of the pad stands for which key when nobody has changed that.
-export const usual_keys: [u16; 18] = [
-  0x1000, 0x20, 0x200, 0x8, 0x800, 0x100, 0x400, 0x800, 0x400, 0x2000, 0x2000, 0x10, 0x8000, 0x4000, 0x2, 0x4, 0x10, 0x1
-]
+const keys_at: u32 = 0x800FB6C0
+/// Which button of the pad stands for which key. There are four ways to hold the pad, and the first one is the usual
+/// one.
+export positional fn take_keys(rom: [u8], pad: &Pad, way: u32 in 0..4) {
+  let table = Cartridges.word_at(rom, wrap(Cartridges.table_at(keys_at) + way * 4))
+  for i in 0..keys_most { pad.keys[i] = u16(Cartridges.half_at(rom, wrap(Cartridges.table_at(table) + i * 2))) }
+}
 /// How the player wants it, and what a secret word has changed.
 export flags Marks: u32 {
   none = 0
@@ -173,6 +177,9 @@ export struct Pilot without == {
   id: u16 = nothing
   is_spared: bool = false                   // The first hit of each craft does no harm.
   walks: bool = false                       // It is a walker, which [PlayerWalkers] has go.
+  // Where one aims is over the picture. The pause menu's wish for that counts once the craft flies on, and for a walker
+  // in the next one.
+  shows_marks: bool = false
   engine: u16 = nothing
   shows: u16 = nothing                      // A list with whoever a mission shows.
   looks_on: u16 = nothing                   // Whom its camera still looks at when it has shown that and the level is over,
@@ -682,11 +689,13 @@ export positional fn begin(rom: [u8], s: &Stages.Stage, p: &Pilot, scene: Scenes
   s.player = id
   s.pool.actors[slot].has_pose = true
   if not Stages.dress(&s, slot, if p.walks then "atst" else names[u8(s.make)]) { return false }
+  Stages.see_as(&s, slot, if p.walks then .walker else .player)
   read_fittings(rom, s, slot, if arms.is_better then 1 else 0, &p.has)
   if p.walks { read_setups(rom, walker_setups_at, &p.has.setups) }
   place_at_start(s, &p, false)
   p.is_spared = pad.marks & .spares_first != .none
   Helms.begin(&p.f, &p.h, s.make, false, false, p.is_spared)
+  Rumbles.begin(rom, &s.rumble)
   if p.walks { p.f.state = .flies }
   p.attached = Actors.new_list(&s.pool)
   p.strength = if pad.marks & .strong != .none then n2 else one
@@ -707,6 +716,7 @@ export positional fn begin(rom: [u8], s: &Stages.Stage, p: &Pilot, scene: Scenes
   see(&s, p)
   if s.make == .ywing { Launchers.begin(&p.launchers[1], .charge, Launchers.endless, arms.on_release, false) }
   Launchers.begin(&p.launchers[0], arms.kind, arms.count, arms.on_release, false)
+  p.shows_marks = pad.marks & .shows_marks != .none
   for i in 0..2 {
     p.locks[i] = nothing
     p.is_charging[i] = false
@@ -778,6 +788,7 @@ export positional fn begin_again(s: &Stages.Stage, p: &Pilot, pad: &Pad) {
   place_at_start(s, &p, true)
   s.pool.actors[slot].marks = s.pool.actors[slot].marks & ~.dead
   Helms.begin(&p.f, &p.h, s.make, true, false, p.is_spared)
+  Rumbles.rest(&s.rumble)
   free_attached(&s, &p)
   end_scraping(&s, p)
   p.attached = Actors.new_list(&s.pool)
@@ -1087,6 +1098,9 @@ export positional fn hit(s: &Stages.Stage, p: &Pilot, by: Stages.Blow, pad: Pad)
     p.f.did = .none
     let place: Frames.Point? = if by.has_place then by.at else none
     CraftFlights.hurt(&p.f, s.ground, wishes_of(pad.marks), by.harm, place)
+    if p.f.did & .explodes != .none { Stages.shake(&s, .explodes) }
+    if p.f.did & .begins_to_fall != .none { Stages.shake(&s, .falls) }
+    Stages.shake(&s, .hit)
     if p.f.did & .explodes != .none {
       burst(&s, &p, false)
       say_end(&s)
@@ -1203,6 +1217,7 @@ export positional fn begin_flight(s: &Stages.Stage, p: &Pilot, pad: Pad, to: &St
   // A speeder that falls lays its flaps down.
   if s.make == .speeder or (flies and s.make == .xwing) { move_parts(&s, p, slot) }
   if p.quiet.above(zero) { p.quiet = p.quiet.minus(time) }
+  if flies and p.h.told & (.folds | .bursts) != .none { Stages.shake(&s, .wings) }
   let spots = stack([Poses.Pose; 5])
   for i in 0..5 { spots[i] = mounted_or(s, slot, p.has.spots[i], p.f.on) }
   let all = stack(Around)
@@ -1214,6 +1229,7 @@ export positional fn begin_flight(s: &Stages.Stage, p: &Pilot, pad: Pad, to: &St
   }
   CraftFlights.fly(&p.f, stick_of(s, pad), spots, s.ground, &s.bodies, &s.balls, all.at[0..all.count], p.bounds, time)
   var did = p.f.did
+  Stages.shake(&s, Rumbles.Shake(p.f.force) else Rumbles.Shake.nothing)
   if did & .begins_to_scrape != .none and not s.is_played {
     // Once the level is over, nobody hears it scrape.
     p.f.scrapes = false
@@ -1336,6 +1352,7 @@ positional fn hear_guns(s: &Stages.Stage, p: &Pilot, v: Guns.Volley) {
 positional fn second_weapon(s: &Stages.Stage, p: &Pilot, pad: Pad, i: u32 in 0..2, marks: [Guns.Mark]) {
   let slot = Stages.slot_of(s, p.id) else { return }
   let l = &p.launchers[i]
+  p.shows_marks = pad.marks & .shows_marks != .none
   let is_folded = s.make == .xwing and p.h.folded and p.h.fold.above(n0_95)
   let held = is_on(pad, if i == 0 then .second_fires else .special)
   let from = mounted_or(s, slot, mount_or_none(s, slot, "a", 0), p.f.on).at
@@ -1791,7 +1808,7 @@ export positional fn draw(s: &Stages.Stage, p: &Pilot, slot: u32 in 0..most) {
   if s.pool.actors[slot].kind == .player {
     Stages.let_ball_go(&s, slot)
     if p.f.state & .hidden != .none { return }
-    if s.sight != .inside and Lenses.sees_ball(s.lens, p.f.on.at, one).is { Stages.show(&s, slot) }
+    if s.sight != .inside { let _ = Stages.is_drawn(&s, slot, one) }
     if s.sight != .inside and p.f.state & .no_shadow == .none {
       let _ = Shadows.throw(
         &p.shadow,

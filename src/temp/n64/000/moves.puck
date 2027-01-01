@@ -250,7 +250,6 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
   let m = &c.moves[slot]
   let mind = &c.all[slot]
   let a = &s.pool.actors[slot]
-  let before = m.follower.path
   h.goes_on = FlightPaths.begin_step(
     &m.follower,
     &a.on,
@@ -265,7 +264,7 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
     s.time,
     &h.said,
   )
-  if m.follower.path != before { Crafts.forget(&s.crafts[slot]) }
+  if h.said.turns_over { Crafts.forget(&s.crafts[slot]) }
   let did = h.said.did
   if did & .is_over != .none { mind.goes = true }
   if did & .is_done != .none { mind.tells = true }

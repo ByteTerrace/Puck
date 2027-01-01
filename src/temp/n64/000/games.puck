@@ -17,6 +17,7 @@ world game {
   Lounges(player = player, rom = rom, words = words, book = book)
   Tours(player = player, rom = rom, words = words, views = views, lounge = Lounges)
   export sound = Tours.sound
+  export haptics = Tours.haptics
   export written = Lounges.written
   budget { cpu 256 MiB, gpu 180 MiB }
 }

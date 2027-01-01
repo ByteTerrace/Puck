@@ -98,7 +98,7 @@ positional fn begin_game(rom: [u8], words: [u8], book: [u8], own: &State) {
   if Texts.parse_u64(text = words[0..Texts.end_of_word(words, 0)]) != none { return }
   let l = &own.lobby
   let k = &l.keeper
-  Saves.begin_with(rom, &k, true, book)
+  Saves.begin_with(rom, &k, not Texts.has_word(words, "small"), book)
   Saves.write(&own.written, k.book)
   l.dice.word = 1
   k.player.level = u8((number_behind(words, "level") else 0) & 31)
@@ -292,9 +292,15 @@ positional fn light1(c: float32) -> float32 { return if c <= 0.04045 then c / 12
 // most behind it: where that is there, it is that of the console, and near it elsewhere.
 positional fn mixed(c: float32x3, much: float32) -> float32x4 {
   let behind: float32x3 = (0.3, 0.3, 0.3)
-  let there = c * much + behind * (1 - much)
-  let keeps = clamp((1 - much) * (there.x + there.y + there.z) / 0.9, 0, 1)
-  let glows = light(there) - light(behind) * keeps
+  let sum = c * much + behind * (1 - much)
+  let there = light(sum)
+  let over_white = light(c * much + (1, 1, 1) * (1 - much))
+  let was = light1(0.3)
+  let far = (over_white.x + over_white.y + over_white.z - there.x - there.y - there.z) / (3 - was * 3)
+  // How it changes when what lies behind is only a little different counts more the more one sees of that.
+  let near = clamp((1 - much) * (sum.x + sum.y + sum.z) / 0.9, 0, 1)
+  let keeps = near * (1 - much) + clamp(far, 0, 1) * much
+  let glows = there - light(behind) * keeps
   return (max(glows.x, 0), max(glows.y, 0), max(glows.z, 0), 1 - keeps)
 }
 positional fn colour_of(word: u32) -> float32x4 {
@@ -364,6 +370,14 @@ pass corner_on: compute(16384) {
   }
 }
 
+// How much of each of the four points around a place counts. The console takes only the three that lie nearest.
+positional fn weight_of(s: float32, r: float32, n: i32 in 0..4) -> float32 {
+  let is_far = s + r > 1
+  if n == 0 { return max(1 - s - r, 0) }
+  if n == 3 { return max(s + r - 1, 0) }
+  if n == 1 { return if is_far then 1 - r else s }
+  return if is_far then 1 - s else r
+}
 // The point of a side that stands for a place on it, as the console finds it.
 positional fn side_at(x: i32, side: u32, repeats: bool, mirrors: bool) -> u32 {
   let last = i32(min(max(side, 1), 1024)) - 1
@@ -391,7 +405,7 @@ pass solids: graphics(screen, depth) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
     }
     if marks & (Easels.Marks.two_sided | .is_sheet) == .none
-        and looks_away(corner_at[k * 4], corner_at[k * 4 + 1], corner_at[k * 4 + 2]) {
+        and looks_away(corner_at[k * 4], corner_at[k * 4 + 1 + i / 3], corner_at[k * 4 + 2 + i / 3]) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
     }
     let c = order[i]
@@ -434,9 +448,7 @@ pass solids: graphics(screen, depth) {
           marks & Easels.Marks.mirrors_down != .none,
         )
         let at = min(wrap(first + down * (size & 0xFFFF) + across), colours_most - 1)
-        t = t
-            + colour_of(latest(easel.colours[at]))
-                * ((if n % 2 == 0 then 1 - s else s) * (if n / 2 == 0 then 1 - r else r))
+        t = t + colour_of(latest(easel.colours[at])) * weight_of(s, r, n)
       }
     }
     if marks & Easels.Marks.is_cut != .none and t.w < 0.5 { discard }
@@ -458,7 +470,7 @@ pass clears: graphics(screen, depth, blend = over) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
     }
     if marks & (Easels.Marks.two_sided | .is_sheet) == .none
-        and looks_away(corner_at[k * 4], corner_at[k * 4 + 1], corner_at[k * 4 + 2]) {
+        and looks_away(corner_at[k * 4], corner_at[k * 4 + 1 + i / 3], corner_at[k * 4 + 2 + i / 3]) {
       return (nowhere, (0, 0, 0), (0, 0, 0, 0), 0)
     }
     let c = order[i]
@@ -501,9 +513,7 @@ pass clears: graphics(screen, depth, blend = over) {
           marks & Easels.Marks.mirrors_down != .none,
         )
         let at = min(wrap(first + down * (size & 0xFFFF) + across), colours_most - 1)
-        t = t
-            + colour_of(latest(easel.colours[at]))
-                * ((if n % 2 == 0 then 1 - s else s) * (if n / 2 == 0 then 1 - r else r))
+        t = t + colour_of(latest(easel.colours[at])) * weight_of(s, r, n)
       }
     }
     if marks & Easels.Marks.is_cut != .none and t.w < 0.5 { discard }
@@ -520,6 +530,8 @@ const corners: [i32x2; 6] = [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]
 // What the console's picture has no room for stays black: it is four parts wide and three high, and the view can be lower.
 pass sides: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> position {
+    // The picture of a level is a little wider.
+    if not latest(is_seen) { return (2, 2, 0, 1) }
     let c = corners[i % 6]
     if n < 2 {
       let edge = 4.0 / 3.0 * screen_size.y / screen_size.x

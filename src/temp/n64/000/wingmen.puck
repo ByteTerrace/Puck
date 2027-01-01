@@ -199,7 +199,7 @@ export positional fn begin(s: &Stages.Stage, q: &Wing, c: &Minds.Council, slot: 
     t.wings[1] = Stages.part_of(s, slot, "wngrot_b")
   }
   if t.state == .is_down {
-    Stages.join(&s, slot, .wingmen)
+    Stages.join(&s, slot, .wingmen_seen)
   } else {
     depart(&s, &t, &c, slot)
     start_engine(&s, &t, q.engines[i], slot)

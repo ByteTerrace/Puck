@@ -65,6 +65,7 @@ const n65: Singles.Single = Singles.of("65")
 const n0_1171875: Singles.Single = Singles.of("0.1171875")
 const n93_75: Singles.Single = Singles.of("93.75")
 const n1_3809524: Singles.Single = Singles.of("1.3809524")
+const n1_4285715: Singles.Single = Singles.of("1.4285715")
 
 const zero = Singles.zero
 const one = Singles.one
@@ -114,6 +115,7 @@ export struct Battle without == {
   yard: Scraps.Yard                         // What has come off somebody.
   places: SongPlaces.Places                 // Where songs begin.
   story: Stories.Story                      // What the mission has in mind.
+  goes_on_from: Frames.Point                // Where the player stood when the flight went on after a loss.
   shown: u32 = 0                            // The record of the camera that shows something, or 0 for the cable's.
   is_shown: bool = false                    // The craft of the player does nothing while that lasts,
   shows_fall: bool = false                  // and only its cable goes on while somebody falls over it.
@@ -168,6 +170,12 @@ positional fn read_tables(rom: [u8], s: &Stages.Stage, w: &Rosters.Works) {
   let smoke = Levels.open(rom, "smkexp_PAL", &w.desk, &w.room[..])
   s.dust_ink = ink_at(smoke, s.level * 4)
   s.water_ink = ink_at(smoke, 0x80 + s.level * 4)
+  // What flies up from the ground and from water has one colour, and gets clearer.
+  for i in 0..16u32 {
+    let much = (255 - i * 16) << 24
+    s.grains.inks[Blasts.ink_dust + i] = (s.dust_ink & 0xFFFFFF) | much
+    s.grains.inks[Blasts.ink_water + i] = (s.water_ink & 0xFFFFFF) | much
+  }
 }
 
 positional fn ink_at(b: [u8], at: u32) -> u32 {
@@ -195,6 +203,7 @@ positional fn clear(s: &Stages.Stage) {
   s.shots_fired = 0
   s.shots_met = 0
   s.shot_count = 0
+  s.trail_count = 0
   s.fallen_count = 0
   s.sound_count = 0
   s.mark_time = zero
@@ -225,14 +234,14 @@ positional fn lay_out(s: &Stages.Stage) {
     Frames.Point(x = s.ground.least_x, y = zero, z = s.ground.least_z),
     Frames.Point(x = s.ground.greatest_x, y = zero, z = s.ground.greatest_z),
   )
-  Zones.link(&s.things[..], &s.zones)
+  Zones.link(&s.things[..], &s.zones, s.is_small)
   for of in stack([Levels.Shelf.actor, Levels.Shelf.zone]) {
     for i in 0..Levels.count_of(s.things[..], of) {
       let at = Levels.record_at(s.things[..], of, i)
       let marks: u32 = if of == .actor then 0x4C else 0x20
       if Cartridges.word_at(s.things[..], wrap(at + marks)) & Zones.only_generated != 0 { continue }
       if not is_known(Cartridges.half_at(s.things[..], at)) { continue }
-      let begins = if of == .actor then Zones.begins(s.things[..], at) else .near
+      let begins = if of == .actor then Zones.begins(s.things[..], at, s.is_small) else .near
       if begins == .near {
         ThingGrids.put(&s.grid, at, Cartridges.point_at(s.things[..], wrap(at + place_at)))
       } else if begins == .at_once and s.grid.other_count < 512 {
@@ -267,6 +276,15 @@ positional fn make_places(s: &Stages.Stage) {
 }
 const area_marks: u32 = 0x34
 
+// Without the memory pack one level has only bombers, so that it needs no models of TIE fighters.
+positional fn spare_models(s: &Stages.Stage) {
+  for i in 0..Levels.count_of(s.things[..], .actor) {
+    let at = Levels.record_at(s.things[..], .actor, i)
+    if Cartridges.half_at(s.things[..], at) == 0x0C { Cartridges.put_half(&s.things[..], at, 0x13) }
+  }
+}
+const calamari: u32 = 3
+
 /// Begins a level that has been chosen in [Battle.stage], with its `level`, `difficulty` and `make`. False if something
 /// of it is missing.
 export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilots.Pad, arms: Pilots.Arms) -> bool {
@@ -287,10 +305,24 @@ export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilot
   b.stage.is_elsewhere = false
   // Whoever walks has what an X-wing has.
   if Pilots.is_on_foot(s) { s.make = .xwing }
-  let _ = Levels.load(rom, s.level, &w.desk, &w.room, &s.things, &s.ground, &s.night, &b.light, &s.sea, false)
+  let _ = Levels.load(
+    rom,
+    s.level,
+    if s.is_small then .small else .large,
+    &w.desk,
+    &w.room,
+    &s.things,
+    &s.ground,
+    &s.night,
+    &b.light,
+    &s.sea,
+    false,
+  )
+  if s.is_small and s.level == calamari { spare_models(&s) }
+  Rosters.read_savings(rom, &s.library, s.level, s.is_small, false)
   var is_good = Rosters.stock(rom, s.level, s.things[..], b.light, &w, &s.library) == 0
   is_good = read_models(rom, &b, &w) and is_good
-  Rosters.read_distances(rom, &s.library)
+  Rosters.read_distances(rom, &s.library, s.is_small)
   read_tables(rom, &s, &w)
   let table = stack(Levels.table_of(rom, s.level))
   b.sky_off = table.off
@@ -301,25 +333,30 @@ export positional fn begin(rom: [u8], b: &Battle, w: &Rosters.Works, pad: &Pilot
   Turrets.read(rom, &b.battery)
   Boats.read(rom, &b.fleet)
   Vehicles.read(rom, &b.convoy)
-  Walkers.read(rom, &w, &s.library, &b.herd)
+  Walkers.read(rom, &w, &b.herd)
   Wingmen.read(rom, &b.wing)
-  Freighters.read(rom, &s.library, &b.freight)
-  Trains.read(rom, &s.library, &b.railway)
+  Freighters.read(rom, &b.freight)
+  Trains.read(rom, &b.railway)
   Shields.read(rom, &b.domes)
   Devastators.read(rom, &b.giants)
-  Shuttles.read(rom, &s.library, &b.dock)
-  Striders.read(rom, &s.library, &b.parade)
-  Soldiers.read(rom, &w, &b.march)
+  Shuttles.read(rom, &b.dock)
+  Striders.read(rom, &b.parade)
+  Soldiers.read(rom, &w, &b.march, s.is_small)
   make_places(&s)
   SongPlaces.begin(&b.places, s.things[..])
   let world = Stages.make(&s, .world, .own, 100) else { return false }
   let _ = world
   let weather = Stages.make(&s, .weather, .own, 100) else { return false }
   let _ = weather
-  b.pilot.cams.view = CraftCameras.View(width = 400, height = 448, degrees = n65, near = n0_1171875)
+  b.pilot.cams.view = CraftCameras.View(
+    width = if s.is_coarse then 320 else 400,
+    height = if s.is_coarse then 224 else 448,
+    degrees = n65,
+    near = n0_1171875,
+  )
   s.lens.near = n0_1171875
   s.lens.far = n93_75
-  s.lens.wide = n1_3809524
+  s.lens.wide = if s.is_coarse then n1_4285715 else n1_3809524
   is_good = Pilots.begin(rom, &s, &b.pilot, w.scene, &pad, arms) and is_good
   if b.pilot.walks { PlayerWalkers.begin(&s, &b.pilot, &b.walker, b.herd.films) }
   Pilots.begin_sights(&s, &b.pilot)
@@ -384,14 +421,27 @@ export positional fn begin_film(rom: [u8], b: &Battle, w: &Rosters.Works, is_aft
   b.is_quiet = true
   b.is_shown = false
   b.shows_fall = false
-  let _ = Levels.load(rom, s.level, &w.desk, &w.room, &s.things, &s.ground, &s.night, &b.light, &s.sea, true)
+  let _ = Levels.load(
+    rom,
+    s.level,
+    if s.is_small then .small else .large,
+    &w.desk,
+    &w.room,
+    &s.things,
+    &s.ground,
+    &s.night,
+    &b.light,
+    &s.sea,
+    true,
+  )
+  Rosters.read_savings(rom, &s.library, s.level, s.is_small, true)
   leave_standing(&s)
   var is_good = Rosters.stock(rom, s.level, s.things[..], b.light, &w, &s.library) == 0
   let finish = stack(ModelFiles.Finish(tint = Frames.Point(x = one, y = one, z = one)))
   is_good = Rosters.read_pair(rom, "weapons", finish, &w, &s.library) and is_good
   is_good = Rosters.read_pair(rom, "gnrc_stuff/sfx", finish, &w, &s.library) and is_good
   is_good = Rosters.read_pair(rom, "gnrc_stuff/wtrspray", finish, &w, &s.library) and is_good
-  Rosters.read_distances(rom, &s.library)
+  Rosters.read_distances(rom, &s.library, s.is_small)
   read_tables(rom, &s, &w)
   let table = stack(Levels.table_of(rom, s.level))
   b.sky_off = table.off
@@ -787,13 +837,19 @@ positional fn draw_one(b: &Battle, slot: u32 in 0..most) {
     laser, missile { Bolts.draw(&s, slot) }
     player, glass {
       if kind == .player and (b.is_shown or b.shows_fall) {
-        if b.shows_fall { Stages.let_ball_go(&s, slot) }
+        if b.shows_fall {
+          Stages.let_ball_go(&s, slot)
+          Towing.draw(&s, &b.pilot.tow.cable)
+        }
         return
       }
       if b.pilot.walks {
-        PlayerWalkers.draw(&s, &b.pilot, b.walker, b.yard, b.herd.films, slot)
+        PlayerWalkers.draw(&s, &b.pilot, b.walker, &b.yard, b.herd.films, slot)
       } else {
         Pilots.draw(&s, &b.pilot, slot)
+        if kind == .player and s.make == .speeder and b.pilot.f.state & .hidden == .none {
+          Towing.draw(&s, &b.pilot.tow.cable)
+        }
       }
     }
     building, scenery { Buildings.draw(&s, &b.town, slot) }
@@ -810,12 +866,12 @@ positional fn draw_one(b: &Battle, slot: u32 in 0..most) {
     convoy { Freighters.draw(&s, b.freight, slot) }
     train { Trains.draw(&s, b.railway, slot) }
     shield { Shields.draw(&s, b.domes, slot) }
-    giant { Devastators.draw(&s, b.giants, b.yard, slot) }
+    giant { Devastators.draw(&s, b.giants, &b.yard, slot) }
     gun { Devastators.draw_gun(&s, &b.giants, slot) }
     dynamo { Devastators.draw_dynamo(&s, b.giants, slot) }
     vortex { Devastators.draw_vortex(&s, b.giants, slot) }
     panel { Devastators.draw_panel(&s, b.giants, slot) }
-    power { Reactors.draw(&s, &b.plant, b.yard, slot) }
+    power { Reactors.draw(&s, &b.plant, &b.yard, slot) }
     item { Items.draw(&s, b.hoard, slot) }
     wingman { Wingmen.draw(&s, b.wing, slot) }
     person { Soldiers.draw(&s, b.troop, slot) }
@@ -854,7 +910,9 @@ export positional fn see(b: &Battle) {
   s.eye = c.all[c.now].frame
   Frames.inverse(s.eye, &s.lens.eye)
   s.lens.degrees = if b.is_shown then film_degrees else c.view.degrees
-  s.lens.wide = if b.is_shown then film_wide else n1_3809524
+  s.lens.wide = if b.is_shown then (if s.is_coarse then coarse_film_wide else film_wide)
+      else if s.is_coarse then n1_4285715
+      else n1_3809524
 }
 
 /// The craft of the player begins again. Whoever asks in the next tick what is in the picture still goes by the old
@@ -893,6 +951,8 @@ export positional fn look(b: &Battle, pad: Pilots.Pad) {
 // What a mission shows is seen through a flatter window.
 const film_degrees: Singles.Single = Singles.of("49.330357")
 const film_wide: Singles.Single = Singles.of("1.8196079")
+// The same for a picture with half its lines, whose border takes more of them.
+const coarse_film_wide: Singles.Single = Singles.of("1.8823531")
 const taloraan: u32 = 10
 /// The third: everybody is drawn.
 export positional fn draw(b: &Battle, pad: Pilots.Pad) {

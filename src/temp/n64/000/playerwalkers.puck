@@ -426,7 +426,7 @@ export positional fn draw(
   s: &Stages.Stage,
   p: &Pilots.Pilot,
   w: Walker,
-  y: Scraps.Yard,
+  y: &Scraps.Yard,
   films: Gaits.Store,
   slot: u32 in 0..most,
 ) {
@@ -446,8 +446,8 @@ export positional fn draw(
   Stages.stand(&s, slot, Frames.Point(x = n0_2, y = n0_2, z = n0_2))
   Stages.let_ball_go(&s, slot)
   if s.sight == .inside { return }
-  if Lenses.sees_ball(s.lens, p.f.on.at, one).is { Stages.show(&s, slot) }
-  if let of = Stages.slot_of(s, w.piece) { Scraps.show(&s, y, of) }
+  let _ = Stages.is_drawn(&s, slot, one)
+  if let of = Stages.slot_of(s, w.piece) { Scraps.show(&s, &y, of) }
   let _ = Shadows.throw(
     &p.shadow,
     s.ground,

@@ -27,6 +27,7 @@ import MissionTaloraan
 import MissionTrench
 import Pilots
 import Rosters
+import Rumbles
 import Scripts
 import Singles
 import SongPlaces
@@ -101,6 +102,7 @@ positional fn lose_craft(b: &Battles.Battle) {
     b.result = .left
     return
   }
+  for i in 0..2 { Launchers.fill(&b.pilot.launchers[i]) }
   if b.stage.level == hopeless {
     b.asks = b.asks | .loses
     return
@@ -123,6 +125,7 @@ positional fn wait(b: &Battles.Battle) {
   b.stage.will_wait = false
   b.shows_dials_again = not b.pilot.cams.hides_view
   b.pilot.cams.hides_view = true
+  Rumbles.stop(&b.stage.rumble)
   Stages.ask(&b.stage, .holds, 0, 0)
 }
 positional fn end_wait(b: &Battles.Battle) {
@@ -254,6 +257,7 @@ positional fn begin_again(b: &Battles.Battle, pad: &Pilots.Pad, time: Singles.Si
     SongPlaces.forget(&b.places)
     Stages.ask(&b.stage, .ends_talk, 0, 0)
     Stages.ask(&b.stage, .talks_on, 0, 0)
+    b.goes_on_from = b.pilot.f.on.at
     b.mode = .plays
   }
 }

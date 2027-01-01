@@ -22,6 +22,7 @@ const before_at: u32 = 0x80093DD0
 const speeds_at: u32 = 0x80093CA0
 const half: Singles.Single = Singles.of("0.5")
 const n1_1: Singles.Single = Singles.of("1.1")
+const n1_3: Singles.Single = Singles.of("1.3")
 
 /// What the lights of one kind do now.
 export struct Blink { phase: Shines.Phase = .on steps: i16 }
@@ -68,8 +69,8 @@ const groups: [Group; 24] = [
   Group(bit = 0x80000, name = "glwb", kind = 18, is_wide = false, are_many = false)
 ]
 
-/// Reads what the cartridge says of them for the models of a level.
-export positional fn begin(rom: [u8], l: &Lights, library: Rosters.Library) {
+/// Reads what the cartridge says of them for the models of a level. In a picture with half its lines they are larger.
+export positional fn begin(rom: [u8], l: &Lights, library: Rosters.Library, is_coarse: bool) {
   for i in 0..Rosters.models_most { l.has[i] = 0 }
   for i in 0..most { l.owners[i] = Actors.nothing }
   for i in 0..64u32 {
@@ -83,7 +84,7 @@ export positional fn begin(rom: [u8], l: &Lights, library: Rosters.Library) {
     // The cartridge has the red one first.
     l.inks[i] = bswap(Cartridges.word_at(rom, wrap(Cartridges.table_at(inks_at) + i * 4)))
     let size = Singles.Single(bits = Cartridges.word_at(rom, wrap(Cartridges.table_at(sizes_at) + i * 4)))
-    l.sizes[i] = if size.above(half) then size else size.times(n1_1)
+    l.sizes[i] = if size.above(half) then size else size.times(if is_coarse then n1_3 else n1_1)
     l.before[i] = Singles.Single(bits = Cartridges.word_at(rom, wrap(Cartridges.table_at(before_at) + i * 4)))
     for k in 0..4 {
       l.speeds[i][k] = u16(Cartridges.half_at(rom, wrap(Cartridges.table_at(speeds_at) + i * 8 + u32(k) * 2)) & 0xFFFF)

@@ -14,6 +14,7 @@ import Levels
 import Lights
 import Poses
 import Rosters
+import Rumbles
 import Shadows
 import Shines
 import Shots
@@ -132,6 +133,7 @@ export struct Splash without == {
   growth: Singles.Single
   rate: Singles.Single
   is_wet: bool = false
+  reach: Singles.Single = Singles.zero
 }
 export struct Ember without == {
   on: Poses.Pose
@@ -178,6 +180,8 @@ export struct Wake without == {
   ink: u32 = 0
   rate: Singles.Single
   age: Singles.Single
+  reach: Singles.Single
+  eye: Crafts.Watch                         // That of the right one.
 }
 /// Where a trail begins on what it follows.
 export struct Tie without == {
@@ -288,6 +292,11 @@ export struct Stage without == {
   begins_all: bool = false                  // Whoever is near begins, whatever the mission says, for a test.
   is_frail: bool = false                    // Everybody breaks at the first hit, for a test.
   is_played: bool = true                    // The player flies, and nothing else goes on such as a new start.
+  is_small: bool = false                    // The console has no memory pack, and leaves out what it has no room for.
+  is_coarse: bool = false                   // The picture has half its lines.
+  trail_count: u32 = 0                      // How many trails there are.
+  rumble: Rumbles.Rumble                    // The motor of the pad,
+  is_shown: bool = false                    // which rests while the title shows a flight.
   is_film: bool = false                     // A film between two levels, in which nobody thinks.
   is_after: bool = false                    // It comes after the level, whose shields are gone.
   breaks: bool = false                      // What can be shot in it breaks as it begins,
@@ -499,10 +508,16 @@ positional fn end(s: &Stage, slot: u32 in 0..most) {
       if s.shots[slot].state & .homes != .none { leave_target(&s, slot) }
     }
     lamp { Lights.go_out(&s.night, slot) }
+    trail {
+      s.trail_count = sat(s.trail_count - 1)
+      Actors.free_list(&s.pool, s.belongs[slot].follows)
+    }
     else { Actors.free_list(&s.pool, s.belongs[slot].follows) }
   }
   Hulls.forget_ball(&s.bodies[slot], &s.balls)
-  Crafts.take_away(&s.crafts[slot], &s.turns)
+  // Nobody tells the original that a laser no longer needs to be looked for.
+  if kind == .laser { Crafts.forget(&s.crafts[slot]) } else { Crafts.take_away(&s.crafts[slot], &s.turns) }
+  if kind == .wake { Crafts.give_back(&s.wakes[slot].eye, &s.turns) }
   if kind == .spray {
     if s.sprays[slot].ways & .shards != .none {
       for _ in 0..Sprays.grains_most { if not drop_shard(&s, slot, s.sprays[slot].first) { break } }
@@ -553,6 +568,10 @@ export positional fn dress(s: &Stage, slot: u32 in 0..most, name: [u8]) -> bool 
   s.scales[slot] = Frames.Point(x = one, y = one, z = one)
   return true
 }
+/// Has its model get coarser where those of its kind do.
+export positional fn see_as(s: &Stage, slot: u32 in 0..most, of: Rosters.Sight) {
+  for i in 0..Crafts.levels_most { s.crafts[slot].far[i] = s.library.sights[u8(of)][i] }
+}
 /// Lights the lamps of its model. Whether it has any or not, chance says when they began.
 export positional fn light_lamps(s: &Stage, slot: u32 in 0..most) { s.lamp_times[slot] = throw(&s) & 0x7FF }
 /// Puts the model of an actor where that frame is.
@@ -590,7 +609,7 @@ export positional fn is_drawn(s: &Stage, slot: u32 in 0..most, radius: Singles.S
   // A film looks for everybody in each tick, and nobody gets coarser.
   if s.is_film {
     let is = Lenses.sees_ball(s.lens, s.pool.actors[slot].on.at, radius).is
-    s.crafts[slot].is_seen = is
+    s.crafts[slot].eye.is_seen = is
     if is { show(&s, slot) }
     return is
   }
@@ -605,6 +624,29 @@ export positional fn is_drawn(s: &Stage, slot: u32 in 0..most, radius: Singles.S
   )
   if is { show(&s, slot) }
   return is
+}
+/// The same for what the camera looks for in each tick, and which gets no coarser.
+export positional fn is_drawn_whole(s: &Stage, slot: u32 in 0..most, radius: Singles.Single) -> bool {
+  let_ball_go(&s, slot)
+  let is = Lenses.sees_ball(s.lens, s.pool.actors[slot].on.at, radius).is
+  if is { show(&s, slot) }
+  return is
+}
+/// Has the camera look for an actor whose model isn't its own alone, such as a ring or a splash.
+export positional fn look_for(s: &Stage, slot: u32 in 0..most, at: Frames.Point, radius: Singles.Single) {
+  if s.is_film {
+    s.crafts[slot].eye.is_seen = Lenses.sees_ball(s.lens, at, radius).is
+    return
+  }
+  let _ = Crafts.look(&s.crafts[slot].eye, s.lens, at, radius, s.ticks, &s.turns)
+}
+/// The same for something that an actor has besides its model.
+export positional fn watch(s: &Stage, w: &Crafts.Watch, at: Frames.Point, radius: Singles.Single) {
+  if s.is_film {
+    w.is_seen = Lenses.sees_ball(s.lens, at, radius).is
+    return
+  }
+  let _ = Crafts.look(&w, s.lens, at, radius, s.ticks, &s.turns)
 }
 /// Works out the shadow of an actor, if the camera sees it.
 export positional fn shade(s: &Stage, slot: u32 in 0..most) { shade_from(&s, slot, s.pool.actors[slot].on) }
@@ -992,4 +1034,9 @@ export positional fn sound_again(s: &Stage, music: u8, effects: u8, speech: u8, 
 /// one.
 export positional fn ask(s: &Stage, does: Does, n: u16, record: u32) {
   note(&s, Sound(does = does, effect = n, at = nowhere, way = nowhere, reach = zero, bow = zero, record = record))
+}
+
+/// Shakes the pad, as long as somebody flies.
+export positional fn shake(s: &Stage, what: Rumbles.Shake) {
+  if s.is_played and not s.is_shown { Rumbles.shake(&s.rumble, what) }
 }

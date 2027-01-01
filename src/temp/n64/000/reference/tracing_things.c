@@ -254,7 +254,7 @@ void things_begin(f32 dt) {
     if (!on()) return;
     if (count == 0 && getenv("RS_UNHARMED") != NULL && g_GameState[0] >= 0) g_PlayerCtrlFlags |= 0x800000;
     if (count == 0 && getenv("RS_CAPTIONS") != NULL) { extern u32 g_GameInfoFlags; g_GameInfoFlags &= ~0x10u; }
-    if (count++ == 0) { begin(10); put(g_CurrentLevelId); put(((u8 *)&g_GameInfo)[1]); put(g_Difficulty | things_frail() << 8 | things_all() << 9 | !things_no_mission() << 10 | 1 << 11); things(); end();
+    if (count++ == 0) { begin(10); put(g_CurrentLevelId); put(((u8 *)&g_GameInfo)[1]); put(g_Difficulty | things_frail() << 8 | things_all() << 9 | !things_no_mission() << 10 | 1 << 11 | !*((u8 *)&g_GameInfo + 0x23) << 12 | !(*(uint32_t *)((u8 *)&g_GameInfo + 0x10) & 1) << 13); things(); end();
         begin(15); for (i = 0; i < 18; i++) put(g_CtrlBindings[0][i]);
         put(*(uint32_t *)((u8 *)&g_GameInfo + 0xC)); put(g_PlayerCtrlFlags); put(g_SavedCheatFlags); put(g_GameProgressFlags); put(g_LoopFlags);
         for (i = 0; i < 8; i++) put(g_GameState[i]); end(); things_begin_near(); }
@@ -298,9 +298,40 @@ static void things_parts(void) {
     }
     words[at] = all; end();
 }
+/* On which ticks the camera looks for every model, whether it sees it, and how coarse it is drawn: the numbers of those that are looked for in either kind of tick come first. */
+static void things_seen(void) {
+    extern u16 g_hob_tagged_inst_count, g_hob_extra_inst_count;
+    Node *n = F5_PTR_GET(nodes_pool, Node); int at, all = 0; uint32_t kind; u16 i;
+    begin(49); put(g_hob_tagged_inst_count); put(g_hob_extra_inst_count); at = used++;
+    for (i = n[0].next; i != 0xFFFF; i = n[i].next) {
+        GameObj *o = F5_PTR_GET(n[i].obj, GameObj); ModelInst *m; ModelDef *d;
+        if (o == NULL || ((kind = kind_of(o->handler)) != 3 && kind != 12 && kind != 13 && kind < 29) || kind > 55 || kind == 51) continue;
+        m = kind == 12 ? F5_PTR_GET(o->data, ModelInst) : F5_PTR_GET(o->inst, ModelInst);
+        if (m == NULL || (d = F5_PTR_GET(m->def, ModelDef)) == NULL) continue;
+        put(o->id | kind << 16); put((((u16 *)m)[4] & 0x380) | ((u8 *)m)[10]); all++;
+    }
+    words[at] = all; end();
+}
+/* The light that goes over the domes of shields. */
+static void things_domes(void) {
+    extern int things_shine_of(void *, uint32_t *);
+    Node *n = F5_PTR_GET(nodes_pool, Node); u16 i;
+    begin(50);
+    for (i = n[0].next; i != 0xFFFF; i = n[i].next) {
+        GameObj *o = F5_PTR_GET(n[i].obj, GameObj); uint32_t kind; int c;
+        if (o == NULL || ((kind = kind_of(o->handler)) != 41 && kind != 55)) continue;
+        put(o->id | kind << 16); c = things_shine_of(F5_PTR_GET(o->data, void), words + used + 1); words[used] = c; used += 1 + c;
+    }
+    end();
+}
 /* Every grain of smoke, fire and water that flies, as its place in the pool and one number for where it is, where it goes and how long it lasts. */
 static void things_grains(void) {
     extern int particles_told(uint32_t *); int n; begin(37); n = particles_told(words + used + 1); words[used] = n; used += 1 + n * 2; end();
+}
+/* Whether the motor of the pad runs, and for how long it goes on with that. */
+int things_wanted(void) { return on(); }
+static void things_shakes(void) {
+    extern void things_motor(uint32_t *); uint32_t w[3]; things_motor(w); begin(48); put(w[0]); put(w[1]); put(w[2]); put(g_Players[0].craft.ffPrio); end();
 }
 /* Who has thrown the dice since the last part of a tick, and how they lay afterwards. */
 static uint32_t throws[2048]; static int threw; static uint32_t lay;
@@ -308,14 +339,14 @@ void things_phase(int n) {
     int i;
     if (!on()) return;
     if (getenv("RS_TOW") != NULL && getenv("RS_FILMS") == NULL) { extern u8 g_CameraTracking; hushed = g_LoopEvents & 0xC0; g_LoopEvents &= ~0xC0; g_CameraTracking = 0; }
-    if (getenv("RS_TRIP") != NULL) g_LoopEvents &= ~0x80; /* nobody looks at the fall through the cable's camera */
+    if (getenv("RS_TRIP") != NULL) { hushed |= g_LoopEvents & 0x80; g_LoopEvents &= ~0x80; } /* nobody looks at the fall through the cable's camera */
     begin(16); for (i = 0; i < threw; i++) put(throws[i]); end(); threw = 0; lay = s_rand_seed;
     begin(12); put(n); put(s_rand_seed);
     for (i = 0; i < 12; i++) putf(F5_PTR_GET(g_ViewCamera, Camera) != NULL ? F5_PTR_GET(g_ViewCamera, Camera)->view.m[i] : 0);
     if (n == 1 || n == 3) things(); else put(0);
     { CraftVars *c = &g_Players[0].craft; putf(c->health); putf(c->speed); put(c->statusFlags); put(c->fireMode); put(c->gunIndex); put(g_SecondaryAmmo); putf(c->rollImpulseDecay); }
     { extern int particles_free(void); put(particles_free()); }
-    end(); if (n == 1) { if (hushed) { begin(24); put(0); put(hushed); put(0); end(); hushed = 0; } things_mission(); things_effects(); things_parts(); things_grains(); } fflush(out);
+    end(); if (n == 1) { if (hushed) { begin(24); put(0); put(hushed); put(0); end(); hushed = 0; } things_mission(); things_effects(); things_parts(); things_seen(); things_domes(); things_grains(); things_shakes(); } fflush(out);
 }
 void things_message(void *obj, u32 msg, void *data, int is_over) {
     GameObj *o = obj; f32 *f = F5_PTR_GET(o->frame, f32); int i;
@@ -338,7 +369,7 @@ int things_keeps(int kind) {
     return all || keeps[kind & 0xFFFF];
 }
 /* Who is there after a part of a tick of a film. */
-void things_film_phase(int n) { if (!on()) return; begin(33); put(n); put(s_rand_seed); things(); { extern int particles_free(void); put(particles_free()); } end(); if (n == 1) { things_effects(); things_parts(); things_grains(); } if (n == 3) fflush(out); }
+void things_film_phase(int n) { if (!on()) return; begin(33); put(n); put(s_rand_seed); things(); { extern int particles_free(void); put(particles_free()); } end(); if (n == 1) { things_effects(); things_parts(); things_seen(); things_grains(); things_shakes(); } if (n == 3) fflush(out); }
 /* Each sound that begins somewhere: what [sound_note] was told. */
 void things_sound(int kind, int n, const uint32_t *w) {
     int i;
@@ -438,3 +469,33 @@ int things_dials_wanted(void) { static int read; if (!read) read = getenv("RS_DI
 void things_words(int kind, int n, const uint32_t *w) { int i; if (!on()) return; begin(kind); for (i = 0; i < n; i++) put(w[i]); end(); }
 /* With RS_LOG the file says who is made and who goes. */
 void things_made(void *obj) { static int read; if (!read) read = getenv("RS_LOG") != NULL ? 2 : 1; if (read == 2) { GameObj *o = obj; fprintf(stderr, "LOG %d made %d kind %d\n", count, o->id, kind_of(o->handler)); } }
+
+/* With RS_PICTURES="/some/folder/name:20,40" the program with the picture (PC_PORT_RT64_OFFLINE) keeps what the screen shows of these ticks. */
+extern void _exit(int); extern int pc_gfx_capture_png(const char *, unsigned); extern void present_barrier_and_frame_record_drain(void); extern void dc0_lock_round(void);
+static void things_picture_of(int count) {
+    static const char *wanted; static int read; const char *p; char name[512]; int i;
+    if (!read) { read = 1; wanted = getenv("RS_PICTURES"); } if (wanted == NULL || (p = strrchr(wanted, ':')) == NULL) return;
+    snprintf(name, sizeof name, "%.*s", (int)(p - wanted), wanted);
+    while (p != NULL && *p) { if (atoi(p + 1) == count) break; p = strchr(p + 1, ','); }
+    if (p == NULL || !*p) return;
+    for (i = 0; i < 3; i++) { present_barrier_and_frame_record_drain(); dc0_lock_round(); }
+    { extern int things_vi(char *, int); char w[300]; things_vi(w, sizeof w); fprintf(stderr, "[picture] VI %s\n", w); }
+    fprintf(stderr, "[picture] %d: %d\n", count, pc_gfx_capture_png(name, count));
+    if (strchr(p + 1, ',') == NULL) { fflush(NULL); _exit(0); } /* that was the last one */
+}
+/* With RS_STEADY each tick lasts a thirtieth of a second, whatever the picture has taken. */
+void things_picture(void) { things_picture_of(count); }
+void things_shown(void) { static int shown; things_picture_of(++shown); } /* The pictures of a film or of a menu, counted from 1. */
+int menus_count; void things_menu_shown(void) { things_picture_of(menus_count); }
+f32 things_time(f32 dt) { static int read; if (!read) read = getenv("RS_STEADY") != NULL ? 2 : 1; return read == 2 ? 1 / 30.0f : dt; }
+
+/* Without the Expansion Pak some effects are left out when memory is short. With RS_ROOMY it never is, and the log says how often it would have been. */
+int things_room(int what, int has) {
+    static int asked[4], short_of[4], roomy = -1; if (roomy < 0) roomy = getenv("RS_ROOMY") != NULL;
+    asked[what]++; if (!has) short_of[what]++;
+    if (asked[what] % 20 == 0 || (!has && short_of[what] < 4)) fprintf(stderr, "[room] %d: short %d of %d\n", what, short_of[what], asked[what]);
+    return has || roomy;
+}
+
+/* RS_HIDE=<kind>: nobody of that kind is drawn, for a test. */
+int things_hides(void *obj, u32 msg) { static int hide = -2; if (hide == -2) hide = getenv("RS_HIDE") ? atoi(getenv("RS_HIDE")) : -1; return hide >= 0 && msg == 4 && kind_of(((GameObj *)obj)->handler) == hide; }

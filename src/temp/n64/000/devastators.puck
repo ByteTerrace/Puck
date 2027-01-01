@@ -683,12 +683,12 @@ export positional fn update(s: &Stages.Stage, q: &Fleet, c: &Minds.Council, slot
   if c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
   return by
 }
-export positional fn draw(s: &Stages.Stage, q: Fleet, y: Scraps.Yard, slot: u32 in 0..most) {
+export positional fn draw(s: &Stages.Stage, q: Fleet, y: &Scraps.Yard, slot: u32 in 0..most) {
   let _ = Stages.is_drawn(&s, slot, q.hulls[slot].size.reach)
   let way = s.pool.actors[slot].way
   Stages.move_sound(&s, slot, 0, Stages.middle_of(s, slot), way, 0x7F)
   Stages.move_sound(&s, slot, 1, mount_at(s, slot, "vacu0", 0).at, way, 0x78)
-  for i in 0..4 { if let of = Stages.slot_of(s, q.hulls[slot].rims[i].piece) { Scraps.show(&s, y, of) } }
+  for i in 0..4 { if let of = Stages.slot_of(s, q.hulls[slot].rims[i].piece) { Scraps.show(&s, &y, of) } }
 }
 
 // ---- What hits it
@@ -1310,7 +1310,7 @@ export positional fn update_panel(s: &Stages.Stage, q: &Fleet, slot: u32 in 0..m
 export positional fn draw_panel(s: &Stages.Stage, q: Fleet, slot: u32 in 0..most) {
   var is_lit = false
   for i in 0..Shields.ripples_most { if q.lights[slot][i].ways != .none { is_lit = true } }
-  if is_lit and Stages.is_drawn(&s, slot, q.parts[slot].size.reach) { Stages.stand(&s, slot, q.parts[slot].wide) }
+  if is_lit and Stages.is_drawn_whole(&s, slot, q.parts[slot].size.reach) { Stages.stand(&s, slot, q.parts[slot].wide) }
 }
 export positional fn hit_panel(s: &Stages.Stage, q: &Fleet, g: Shields.Glow, slot: u32 in 0..most, by: Stages.Blow) {
   Shields.light_from(&s, &q.lights[slot], g, slot, by, true)

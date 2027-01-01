@@ -8,8 +8,8 @@ import Singles
 // Numbers that the original writes out.
 const n2000000: Singles.Single = Singles.of("2000000")
 
-/// Which set of letters it writes with in the larger view.
-export const letters_of_large: u32 = 11
+/// Which set of letters it writes with, in a picture with all its lines and in one with half of them.
+export positional fn letters_of(is_coarse: bool) -> u32 in 0..=11 { return if is_coarse then 4 else 11 }
 export const ink: u32 = 0xFF00AFE1
 const letters_most: u32 = 300
 const lines_most: u32 = 3

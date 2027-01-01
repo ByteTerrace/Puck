@@ -357,7 +357,7 @@ positional fn burst(s: &Stages.Stage, slot: u32 in 0..most, reach: Singles.Singl
   let count = Singles.whole(Stages.throw(&s) % 3 + 4).times(if room.less(one) then one else room).cut()
   let at = s.pool.actors[slot].on.at
   let far = reach.times(half)
-  for _ in 0..count bound 40 {
+  for _ in 0..(if s.is_small and Blasts.spares_rings(s.level) then min(count, 12) else count) bound 40 {
     let out = Stages.throw_way(&s, 0, 60, 0, 0)
     let from = out.scaled(far).sum(at)
     let way = Stages.throw_length(&s, out, n2, n3_5)
@@ -369,8 +369,8 @@ positional fn burst(s: &Stages.Stage, slot: u32 in 0..most, reach: Singles.Singl
   var wide = part.times(n2_5)
   if wide.less(one) { wide = one }
   if wide.above(three) { wide = three }
-  // The picture has all its lines, for which the original wants smaller clouds.
-  wide = wide.over(n1_5)
+  // The original wants smaller clouds if the picture has all its lines.
+  if not s.is_coarse { wide = wide.over(n1_5) }
   let ground = Frames.Point(x = middle.x, y = Stages.height(s, middle.x, middle.z), z = middle.z)
   let life = Stages.farther(&s, n64, long_1_5, one)
   let high = large.times(n0_8)

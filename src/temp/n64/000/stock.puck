@@ -337,7 +337,7 @@ tick {
       let water = stack(Waters.Sea)
       let light = stack(Levels.Light)
       let d = stack(Draws.Draw)
-      let tiles = Levels.load(rom, n, &desk, &file, &things, &ground, &night, &light, &water, false)
+      let tiles = Levels.load(rom, n, .large, &desk, &file, &things, &ground, &night, &light, &water, false)
       note_ground(&d, &to, n, ground, tiles)
       note_night(&d, &to, n, night, light, ground)
       Draws.note(&d, if water.is_there then 1 else 0)

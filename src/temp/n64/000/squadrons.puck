@@ -344,7 +344,7 @@ export positional fn advance(
     Shines.flicker(&points, f.flames[..], reach, &f.dice)
   }
   for i in 0..crafts_most {
-    if f.crafts[i].is_seen { let _ = Crafts.put(&f.scene, &used, f.crafts[i], f.model) }
+    if f.crafts[i].eye.is_seen { let _ = Crafts.put(&f.scene, &used, f.crafts[i], f.model) }
   }
 
   let air = stack(Looks.Air)

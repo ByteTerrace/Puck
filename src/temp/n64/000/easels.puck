@@ -104,6 +104,7 @@ export struct Easel without == {
   drawing_count: u32 in 0..12 = 0
   marks: [Region; 6]                          // The pictures of buttons and medals.
   spark: Region
+  sign_was: Frames.Frame                      // Where the sign of the rebels stood before, from which it shows the world.
   gradients: [Region; 2]
   places: [u32; Textures.textures_most]       // Where the textures of the models begin.
   casts: [u16; 16]                            // The shadows of the crafts,
@@ -247,15 +248,18 @@ export positional fn begin(rom: [u8], e: &Easel, l: Lobbies.Lobby, r: &Rounds.Ro
   e.shelf = w.shelf
   e.textures = w.store.count
 }
-// Gives all meshes of a model further rules, and has the lamps of the screen light it or not.
-positional fn rule(s: &Scenes.Scene, l: Rosters.Library, model: u32, more: u32, less: u32) {
+// Gives a model the colour of the text.
+positional fn gild(s: &Scenes.Scene, l: Rosters.Library, model: u32, ink: u32) {
   if model >= Rosters.models_most { return }
-  for i in 0..Crafts.lists_most {
-    if i >= l.models[model].levels[0].count + l.models[model].part_count { break }
-    let mesh = l.models[model].levels[0].meshes[i]
-    if mesh < Scenes.meshes_most { s.meshes[mesh].rules = Looks.Rules((u32(s.meshes[mesh].rules) | more) & ~less) }
+  let by = Frames.Point(x = part_of_ink(ink), y = part_of_ink(ink >> 8), z = part_of_ink(ink >> 16))
+  let mesh = l.models[model].levels[0].meshes[0]
+  if mesh >= Scenes.meshes_most { return }
+  for i in 0..s.meshes[mesh].face_count {
+    let f = &s.faces[s.meshes[mesh].faces + i] else { return }
+    for c in 0..4 { f.corners[c].ink = Crafts.scaled_ink(f.corners[c].ink, by) }
   }
 }
+positional fn part_of_ink(n: u32) -> Singles.Single { return Singles.whole(i32(n & 255)).over(Singles.of("256")) }
 positional fn paint(s: &Scenes.Scene, mesh: u32, material: u16) {
   if mesh >= Scenes.meshes_most or material == Scenes.nothing { return }
   for i in 0..s.meshes[mesh].face_count { if let f = &s.faces[s.meshes[mesh].faces + i] { f.material = material } }
@@ -265,6 +269,7 @@ positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Wo
   let l = &r.library
   let plain = Rosters.usual_finish()
   e.mirror[0] = Scenes.nothing
+  Frames.set_scale(&e.sign_was, one, one, one)
   match r.screen {
     title {
       let _ = Rosters.read_pair(rom, "frontend/controller/controller", plain, &w, &l)
@@ -273,17 +278,17 @@ positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Wo
       e.pad = Rosters.find(l, "controller")
       e.helmet = Rosters.find(l, "helmet")
       e.sign = Rosters.find(l, "r_logo_ref")
-      for model in stack([e.pad, e.helmet, e.sign]) { rule(&w.scene, l, model, 0x60000, 0) }
+      for model in stack([e.pad, e.helmet, e.sign]) { Displays.rule(&w.scene, l, model, 0x60000, 0) }
     }
     bridge {
       let _ = Rosters.read_pair(rom, "frontend/bridge/bridge", plain, &w, &l)
       for i in 0..4 {
         e.bridge[i] = Rosters.find(l, bridge_names[i])
-        rule(&w.scene, l, e.bridge[i], if i == 0 then 0x40000 else 0, 0x100000)
+        Displays.rule(&w.scene, l, e.bridge[i], if i == 0 then 0x40000 else 0, 0x100000)
       }
     }
     hangar {
-      for i in 0..r.bay.count { rule(&w.scene, l, r.bay.objects[i].model, Bays.rules_of(i), 0) }
+      for i in 0..r.bay.count { Displays.rule(&w.scene, l, r.bay.objects[i].model, Bays.rules_of(i), 0) }
       let _ = ModelFiles.read_pictures(
         Levels.open(rom, "pl_crafts/shadows_TM", &w.desk, &w.room),
         Textures.Marks(0x2000),
@@ -294,13 +299,14 @@ positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Wo
       )
     }
     story {
-      rule(&w.scene, l, r.crawl.stars.model, 0x60000, 0)
-      rule(&w.scene, l, r.crawl.name.model, 0x60000, 0)
+      Displays.rule(&w.scene, l, r.crawl.stars.model, 0x60000, 0)
+      Displays.rule(&w.scene, l, r.crawl.name.model, 0x60000, 0)
+      gild(&w.scene, l, r.crawl.name.model, r.crawl.ink)
     }
     tally {
       let _ = ModelFiles.read_pictures(
         Levels.open(rom, "frontend/gold_TM", &w.desk, &w.room),
-        .none,
+        .repeats_down | .repeats_across,
         &w.scene,
         &w.store,
         &w.shelf,
@@ -309,8 +315,8 @@ positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Wo
       let medal = Rosters.find(l, "medal")
       e.sign = Rosters.find(l, "r_logo_ref")
       e.helmet = medal
-      rule(&w.scene, l, medal, 0x60000, 0x100000)
-      rule(&w.scene, l, e.sign, 0x60000, 0x100000)
+      Displays.rule(&w.scene, l, medal, 0x60000, 0x100000)
+      Displays.rule(&w.scene, l, e.sign, 0x60000, 0x100000)
       if medal < Rosters.models_most {
         for i in 0..Crafts.lists_most { paint(&w.scene, l.models[medal].levels[0].meshes[i], e.mirror[0]) }
       }
@@ -327,7 +333,7 @@ positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Wo
         &w.shelf,
         &e.grains,
       )
-      Beacons.begin(rom, &e.beacons, l)
+      Beacons.begin(rom, &e.beacons, l, false)
     }
     else { }
   }
@@ -335,7 +341,7 @@ positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Wo
   if length(path) != 0 {
     let _ = ModelFiles.read_pictures(
       Levels.open(rom, path, &w.desk, &w.room),
-      .none,
+      .repeats_down | .repeats_across,
       &w.scene,
       &w.store,
       &w.shelf,
@@ -611,7 +617,7 @@ positional fn write_shape(e: &Easel, d: u32 in 0..Scenes.drawn_most, frame: u32,
     to.x[k] = pair(i32(from.spots[k].at[0]), i32(from.spots[k].at[1]))
     to.z[k] = pair(i32(from.spots[k].at[2]), 0)
     to.on[k] = pair(i32(from.spots[k].across), i32(from.spots[k].down))
-    to.inks[k] = from.spots[k].ink
+    to.inks[k] = Scenes.ink_at(from, k)
   }
   to.first = 0
   to.size = 0
@@ -1124,16 +1130,20 @@ positional fn put_thing(
             if at < Crafts.lists_most {
               let mesh = all.models[e.helmet].levels[0].meshes[at]
               if mesh < Scenes.meshes_most {
-                Shines.map_medal(&w.scene, mesh, t.frame, round(clock, "0.9", "0.8", "0.5", "6"), by)
+                // What it throws back comes from the model as it was made, and not as it turns.
+                let still = stack(Frames.Frame)
+                Frames.set_scale(&still, one, one, one)
+                Shines.map_medal(&w.scene, mesh, still, round(clock, "0.9", "0.8", "0.5", "6"), by)
               }
             }
             put_layer(&w.scene, &u, all, e.helmet, t.n, t.frame)
           }
           if t.n == 3 and e.sign < Rosters.models_most {
             if let mesh = Seats.tagged(all.models[e.sign], "wnd_a") {
-              Shines.map_canopy(&w.scene, mesh, t.frame, round(clock, "0.4", "0.4", "0.1", "8"))
+              Shines.map_canopy(&w.scene, mesh, e.sign_was, round(clock, "0.4", "0.4", "0.1", "8"))
             }
             put_model(&w.scene, &u, all, e.sign, t.frame)
+            e.sign_was = t.frame
           }
         }
         concert {

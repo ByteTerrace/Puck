@@ -151,11 +151,8 @@ export struct Parade { all: [Strider; most] shot_size: Frames.Point }
 
 const model_name: [u8; 4] = "atat"
 /// Reads from the cartridge what is the same for all of them.
-export positional fn read(rom: [u8], l: &Rosters.Library, p: &Parade) {
+export positional fn read(rom: [u8], p: &Parade) {
   p.shot_size = Cartridges.point_at(rom, Cartridges.table_at(0x800FC214))
-  let n = Rosters.find(l, model_name)
-  if n >= Rosters.models_most { return }
-  for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(0x800FC200) + k * 4)) }
 }
 
 // ---- The beginning
@@ -174,6 +171,7 @@ export positional fn begin(
   let is_alive = Commons.whole_of(s, slot, Commons.health_at + s.difficulty * 4) > 0
   let kept = Commons.word_of(s, slot, kept_at)
   let size = stack(Commons.set_down(&s, slot, model_name, true))
+  Stages.see_as(&s, slot, .strider)
   let name = stack([u8; 64])
   var long = Commons.copy_text(s, slot, path_at, &name)
   if born.maker != 0 {
@@ -542,13 +540,16 @@ positional fn burst(s: &Stages.Stage, t: Strider, slot: u32 in 0..most) {
   Blasts.explode(&s, on.at, t.size.reach.times(n4))
   Blasts.light_up(&s, s.pool.actors[slot].on.at, 0)
   Commons.hear(&s, slot, loud, n0_6, 0x20, 0x7D, 0x50)
-  Blasts.ring(&s, .fire, true, on.at, none, wide.times(n2_2), wide.times(n3_5), one, one)
-  Blasts.ring(&s, .flash, true, on.at, none, wide.times(two), wide.times(n3_3), one, n0_9)
-  Blasts.ring_in(&s, Blasts.brown, .second, false, on.at, none, wide, wide.times(n4_9), n1_5, two)
+  let is_spare = s.is_small and Blasts.spares_rings(s.level)
+  if not is_spare {
+    Blasts.ring(&s, .fire, true, on.at, none, wide.times(n2_2), wide.times(n3_5), one, one)
+    Blasts.ring(&s, .flash, true, on.at, none, wide.times(two), wide.times(n3_3), one, n0_9)
+    Blasts.ring_in(&s, Blasts.brown, .second, false, on.at, none, wide, wide.times(n4_9), n1_5, two)
+  }
   Commons.scatter(
     &s,
     on.at,
-    80,
+    if is_spare then 15 else if s.is_small then 40 else 80,
     Commons.Pieces(
       from = t.size.reach.times(half),
       cone = 160,

@@ -35,7 +35,10 @@ export state {
 positional fn begin(rom: [u8], own: &State, r: &Recordings.Reader) -> bool {
   let s = &own.battle.stage
   s.level = min(Recordings.next(&r), Levels.levels_most - 1)
-  let kind = FilmScripts.Kind(u8(Recordings.next(&r) & 255)) else .before
+  let what = Recordings.next(&r)
+  let kind = FilmScripts.Kind(u8(what & 255)) else .before
+  s.is_small = what & 0x1000 != 0
+  s.is_coarse = what & 0x2000 != 0
   s.make = CraftFlights.Make(u8(Recordings.next(&r) % 9))
   let has = Recordings.next(&r)
   let medal = Films.Medal(u8(Recordings.next(&r) & 3))

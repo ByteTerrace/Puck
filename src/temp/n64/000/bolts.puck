@@ -117,6 +117,7 @@ export positional fn fire(s: &Stages.Stage, o: Order) -> u16 {
   var ball = zero
   if not is_bomb {
     let _ = Stages.dress(&s, slot, model_of(o.kind))
+    Stages.see_as(&s, slot, if is_missile then .missile else if is_own then .own_shot else .shot)
     ball = s.bodies[slot].wide
     a.has_pose = true
     a.has_body = is_missile
@@ -583,8 +584,7 @@ export positional fn hit_missile(s: &Stages.Stage, slot: u32 in 0..most, by: Sta
 /// What goes on in a shot when it is drawn.
 export positional fn draw(s: &Stages.Stage, slot: u32 in 0..most) {
   Stages.stand(&s, slot, s.shots[slot].size)
-  Stages.show(&s, slot)
+  let _ = Stages.is_drawn(&s, slot, Singles.one)
   if s.pool.actors[slot].kind != .missile { return }
-  Stages.let_ball_go(&s, slot)
   Stages.move_sound(&s, slot, 0, s.shots[slot].on.at, s.shots[slot].way, 0x28)
 }

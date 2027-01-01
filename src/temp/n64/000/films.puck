@@ -249,13 +249,18 @@ positional fn look(s: &Stages.Stage, f: &Film) {
   Frames.inverse(s.eye, &s.lens.eye)
   s.elsewhere = at
 }
+/// How high the picture of a film is, against a whole one. The original makes all that it sees so much smaller, and
+/// with it the distances between the pictures that hang in the air, but not them: here they get smaller instead.
+export positional fn high_of(f: Film) -> Singles.Single {
+  let rows: Singles.Single = if f.level == logos then n448 else n340
+  return rows.over(n480)
+}
 
 const n0_008726646: Singles.Single = Singles.of("0.008726646")
 const n57_29578: Singles.Single = Singles.of("57.29578")
 /// Writes the camera as that of a level, with a picture of 448 rows, and how it stands in the world.
 export positional fn write_camera(f: Film, s: Stages.Stage, frame: &Frames.Frame, l: &Lenses.Lens) {
-  let rows: Singles.Single = if f.level == logos then n448 else n340
-  let high = rows.over(n480)
+  let high = high_of(f)
   frame.m = s.eye.m
   for r in 0..3 {
     frame.m[r * 3] = s.eye.m[r * 3].over(high)

@@ -29,7 +29,7 @@ export const level: u32 = 9
 export const marks: u32 = 10                  // Ten of them.
 /// All figures in one picture, one over the other.
 export const figures: u32 = 20
-export const figure_high: u32 = 20
+export positional fn figure_high(is_coarse: bool) -> u32 in 0..=20 { return if is_coarse then 10 else 20 }
 const nothing: u8 = 0xFF
 
 /// One of the small pictures. Its place is counted from the middle of the view, which has 400 by 448 points, and is
@@ -85,6 +85,7 @@ export struct Dials without == {
   weapon_level: u32 in 0..3 = 0
   cross_inks: [u32; 2]
   far: Singles.Single                         // How far one saw in the last tick.
+  is_coarse: bool = false                     // The picture has half its lines, and what lies over it has coarser pictures.
   wide: i32 = 400
   high: i32 = 448
 }
@@ -106,6 +107,7 @@ const half_pi: Singles.Single = Singles.of("1.5707964")
 const n16: Singles.Single = Singles.of("16")
 const n127: Singles.Single = Singles.of("127")
 const n129: Singles.Single = Singles.of("129")
+const n131: Singles.Single = Singles.of("131")
 const n177: Singles.Single = Singles.of("177")
 const n190: Singles.Single = Singles.of("190")
 const n200: Singles.Single = Singles.of("200")
@@ -163,6 +165,7 @@ export positional fn path_of(rom: [u8], d: Dials, make: u32, what: u32, to: &[u8
       match what { 0 { "ov/ov_wb" } 1 { "ov/ov_wp" } 6 { "ov/ov_player_id" } 20 { "ov/ov_font" } else { "ov/radar" } },
     )
   }
+  if d.is_coarse { return n }
   let first = to[3]
   to[3] = '1'
   if Cartridges.find(rom, to[0..n]) == none { to[3] = first }
@@ -183,7 +186,8 @@ positional fn text_at(rom: [u8], at: u32) -> [u8] {
 
 // ---- The beginning
 
-positional fn lay(d: &Dials, slot: u32 in 0..slots, what: u32, x: i32, y: i32, size: Singles.Single, is_fine: bool) {
+positional fn lay(d: &Dials, slot: u32 in 0..slots, what: u32, x: i32, y: i32, size: Singles.Single, has_finer: bool) {
+  let is_fine = has_finer and not d.is_coarse
   let p = &d.places[slot]
   let across = Singles.whole(d.wide).over(n320)
   let down = Singles.whole(d.high).over(n224)
@@ -219,6 +223,9 @@ positional fn read_weapon(d: &Dials, kind: Launchers.Kind, has: Pilots.Marks) {
 /// Begins with a level that has begun.
 export positional fn begin(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad) {
   Radars.begin(&d.radar, b.stage, b.pilot.f.on.at)
+  d.is_coarse = b.stage.is_coarse
+  d.wide = if d.is_coarse then 320 else 400
+  d.high = if d.is_coarse then 224 else 448
   d.clear = one
   d.wipe = zero
   d.wipes = false
@@ -230,31 +237,31 @@ export positional fn begin(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.
   read_weapon(&d, b.pilot.launchers[0].kind, pad.marks)
   lay(&d, s_wipe, black, 0, 0, one, false)
   lay(&d, s_frame, radar_frame, 76, -104, one, true)
-  d.places[s_frame].count = 4
-  d.places[s_frame].step_y = 32
+  d.places[s_frame].count = if d.is_coarse then 1 else 4
+  d.places[s_frame].step_y = if d.is_coarse then 0 else 32
   d.places[s_frame].ink = 0xFF0005BE
   lay(&d, s_own, own_mark, 106, -73, one, false)
-  d.places[s_own].x = Singles.whole(d.wide).times(n177).over(n512)
+  if not d.is_coarse { d.places[s_own].x = Singles.whole(d.wide).times(n177).over(n512) }
   d.places[s_own].ink = 0xFF0CA51F
   lay(&d, s_craft, craft, -140, -100, one, true)
   lay(&d, s_glow, craft, -142, -102, n1_125, true)
   lay(&d, s_lives, figures, -128, -88, one, true)
-  lay(&d, s_count, figures, -127, 80, one, true)
+  lay(&d, s_count, figures, -127, if d.is_coarse then 81 else 80, one, true)
   d.places[s_count].step_x = 8
   lay(&d, s_weapon, weapon, -140, 70, one, true)
   d.places[s_weapon].ink = ink_at(rom, wrap(weapon_inks_at + d.weapon_level * 4))
   lay(&d, s_level, level, -140, 70, one, true)
   d.places[s_level].ink = ink_at(rom, wrap(level_inks_at + d.weapon_level * 4))
-  begin_again(&d, b)
+  begin_again(&d, b, b.pilot.f.on.at)
 }
-/// Begins again with another craft.
-export positional fn begin_again(d: &Dials, b: Battles.Battle) {
+/// Begins again with another craft, which stood at [at].
+export positional fn begin_again(d: &Dials, b: Battles.Battle, at: Frames.Point) {
   d.places[s_lives].figures[0] = u8(clamp(b.lives, 0, 9))
   d.age = 0
   d.pulse = zero
   d.flash = zero
   d.health = zero
-  Radars.clear(&d.radar, b.stage.ground, b.pilot.f.on.at)
+  Radars.clear(&d.radar, b.stage.ground, at)
 }
 
 // ---- A tick
@@ -333,7 +340,7 @@ export positional fn is_hidden(b: Battles.Battle, pad: Pilots.Pad) -> bool {
 
 /// Lets a tick pass.
 export positional fn update(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad, time: Singles.Single) {
-  if d.was_lost and b.mode == .plays { begin_again(&d, b) }
+  if d.was_lost and b.mode == .plays { begin_again(&d, b, b.goes_on_from) }
   d.was_lost = b.mode == .loses_craft
   if b.is_shown and not d.was_shown { d.clear = zero }
   d.was_shown = b.is_shown
@@ -352,7 +359,7 @@ export positional fn update(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots
   p.count = if left >= 10 then 2 else 1
   p.figures[0] = if left >= 10 then left / 10 else left
   p.figures[1] = if left >= 10 then left % 10 else nothing
-  p.x = Singles.whole(d.wide).times(if left >= 10 then n129 else n127).negated().over(n320)
+  p.x = Singles.whole(d.wide).times(if left < 10 then n127 else if d.is_coarse then n131 else n129).negated().over(n320)
   Radars.update(&d.radar, time)
   if b.is_wiped and not d.wipes {
     d.wipes = true
@@ -425,9 +432,9 @@ positional fn from_seat(b: Battles.Battle) -> Frames.Point {
 }
 
 // The marks by which one aims, and those around what a weapon has found.
-positional fn add_marks(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad) {
+positional fn add_marks(rom: [u8], d: &Dials, b: Battles.Battle) {
   if b.pilot.f.state & .hidden != .none or b.pilot.cams.hides_view { return }
-  let always = pad.marks & .shows_marks != .none
+  let always = b.pilot.shows_marks
   if always and b.stage.make == .speeder and not Cables.is_free(b.pilot.tow.cable) { return }
   let looks = b.pilot.launchers[0].kind == .homing_missile or b.pilot.launchers[0].kind == .homing_torpedo
   let is_up = b.pilot.launchers[0].state != .rests
@@ -508,7 +515,7 @@ positional fn show_in_seat(d: &Dials, has_weapon: bool) {
 export positional fn draw(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad) {
   d.sign_count = 0
   d.shows_radar = false
-  add_marks(rom, &d, b, pad)
+  add_marks(rom, &d, b)
   d.far = b.stage.lens.far
   if b.stage.level != 20 {
     let inside = b.stage.sight == .inside

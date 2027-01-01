@@ -127,6 +127,7 @@ export struct Said without == {
   event: u32 = 0
   wait: Wait = no_wait
   holds: bool = false                       // It waits, and so does not swing.
+  turns_over: bool = false                  // It is on the next path, or on the same one once more.
 }
 
 /// Something that goes slowly from one value to the next.
@@ -692,6 +693,7 @@ positional fn go_ahead(
   f.part = f.part.minus(one).over(f.rate).times(f.speed.over(paths[next].long))
   f.rate = f.speed.over(paths[next].long)
   f.path = next
+  said.turns_over = true
   let look = Curves.look_along(paths[next].curve, paths[next].at, f.part, one, f.angles)
   f.on_curve = look.at
   f.angles.x = look.angles.x

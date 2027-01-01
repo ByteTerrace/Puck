@@ -52,6 +52,8 @@ $c -DObj_Get=Aiming_Obj -DObj_GetFrame=Aiming_Frame -DActor_Find=Following_Find 
   -DPlayer_GetFrame=Following_PlayerFrame -DPlayer_GetFrame2=Following_PlayerFrame "$from/decomp/src/ai/ai_flight_path.c" -o "$to/ai_flight_path.o"
 $c -DCockpit_HitShake=Real_HitShake "$from/decomp/src/craft/cockpit.c" -o "$to/cockpit.o"
 $c -Dcraft_contrail_disable=Real_contrail_disable "$from/decomp/src/craft/contrails.c" -o "$to/contrails.o"
+# The motor of the pad has names of its own there, since the flights have stand-ins for it.
+$c -I"$from/decomp/src" "$here/shaking.c" -o "$to/shaking.o"
 # The console has the high word of a long number first and this machine has it last, so the two words of each constant
 # change places. Nothing else of a file is changed.
 for f in sinf cosf; do

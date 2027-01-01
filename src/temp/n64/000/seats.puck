@@ -181,8 +181,8 @@ positional fn show(s: &Scenes.Scene, g: Glass, material: u16, ink: u32, top: i16
     )
   }
 }
-// Where a figure begins and ends in the picture of all of them, which has 200 rows.
-positional fn figure_edge(n: u32) -> i16 { return wrap(i32(n * 4096 / (Dials.figure_high * 10 - 1))) }
+// Where a figure begins and ends in the picture of all ten of them, each of which has so many rows.
+positional fn figure_edge(n: u32, high: u32 in 1..=20) -> i16 { return wrap(i32(n * 4096 / (high * 10 - 1))) }
 
 /// Puts the cockpit into the scene, if one sits in it and sees it. [pictures] has the materials of the instruments, and
 /// [glow] that of a lamp.
@@ -207,14 +207,15 @@ export positional fn put(
       let n = d.screens[i]
       let material = pictures[n.what] else Scenes.nothing
       let is_figure = n.what == Dials.figures
-      let first = u32(n.figure) * Dials.figure_high
+      let high = max(Dials.figure_high(d.is_coarse), 1)
+      let first = u32(n.figure) * high
       show(
         &s,
         c.screens[i],
         material,
         n.ink,
-        if is_figure then figure_edge(first) else 0,
-        if is_figure then figure_edge(first + Dials.figure_high - 1) else 0x1000,
+        if is_figure then figure_edge(first, high) else 0,
+        if is_figure then figure_edge(first + high - 1, high) else 0x1000,
       )
     }
   }

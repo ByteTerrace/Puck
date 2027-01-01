@@ -145,9 +145,13 @@ export struct Drawn {
   mirrors: u8
   wide: u32
   high: u32
+  is_inked: bool                              // A turned picture: all its corners have [ink], whatever they say.
   spots: [Spot; 4]
 }
 export struct Pass { first: u32 count: u32 frame: u16 }
+
+/// The colour of a corner of what is drawn.
+export positional fn ink_at(d: Drawn, k: u32 in 0..4) -> u32 { return if d.is_inked then d.ink else d.spots[k].ink }
 
 /// The light that a normal has, from lamps, from everywhere and of what glints.
 export struct Kept without == {
@@ -188,7 +192,11 @@ export struct Picture without == {
 }
 
 /// The view that a picture is made for.
-export struct View without == { lens: Lenses.Lens projection: Lenses.Projection }
+export struct View without == {
+  lens: Lenses.Lens
+  projection: Lenses.Projection
+  shrinks: Singles.Single = one               // How large the pictures that hang in the air are, against what they say.
+}
 
 export positional fn draw(p: &Picture, s: Scene, t: Textures.Store, a: Looks.Air, v: View) {
   p.drawn_count = 0
@@ -473,6 +481,7 @@ positional fn draw_face(
   p.drawn[own].has_ink = a.has_fog and f.side & .see_through != .none and m.rules & .clear_air == .none
   p.drawn[own].ink = f.corners[0].ink >> 24
   p.drawn[own].far = far
+  p.drawn[own].is_inked = false
   for i in 0..count {
     let at = s.points[m.points + f.corners[i].point] else nowhere
     let to = &p.drawn[own].spots[i]
@@ -659,12 +668,15 @@ positional fn point_of(v: [i16; 3]) -> Frames.Point {
 positional fn draw_sprite(p: &Picture, v: View, s: Sprite, look: u16, front: Frames.Frame) {
   if p.drawn_count >= drawn_most { return }
   let own = p.drawn_count
+  let wide = s.wide.times(v.shrinks)
+  let high = s.high.times(v.shrinks)
+  p.drawn[own].is_inked = is_turned(s.turn)
   if not is_turned(s.turn) {
     p.drawn[own].count = 1
     p.drawn[own].mirrors = u8((u32(s.turn) >> 10) & 7)
     p.drawn[own].spots[0].at = s.at
-    p.drawn[own].wide = wrap(s.wide.times(by_256).cut())
-    p.drawn[own].high = wrap(s.high.times(by_256).cut())
+    p.drawn[own].wide = wrap(wide.times(by_256).cut())
+    p.drawn[own].high = wrap(high.times(by_256).cut())
     p.drawn[own].far = 0
   } else {
     // It is turned before the camera, so its corners are worked out here.
@@ -687,10 +699,10 @@ positional fn draw_sprite(p: &Picture, v: View, s: Sprite, look: u16, front: Fra
       cosine = Waves.cosine(angle)
     }
     let half: Singles.Single = n0_5
-    let left = s.wide.times(Singles.whole(s.middle_x).times(by_256th).plus(half))
-    let up = s.high.times(Singles.whole(s.middle_y).times(by_256th).plus(half))
-    let right = s.wide.minus(left)
-    let down = s.high.minus(up)
+    let left = wide.times(Singles.whole(s.middle_x).times(by_256th).plus(half))
+    let up = high.times(Singles.whole(s.middle_y).times(by_256th).plus(half))
+    let right = wide.minus(left)
+    let down = high.minus(up)
     p.drawn[own].count = 4
     for i in 0..4u32 {
       let is_right = i == 1 or i == 2

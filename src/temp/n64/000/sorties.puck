@@ -20,6 +20,7 @@ import Pilots
 import Radars
 import Recordings
 import Rosters
+import Rumbles
 import Seats
 import Singles
 import SongPlaces
@@ -71,6 +72,8 @@ positional fn begin(rom: [u8], own: &State, r: &Recordings.Reader, is_demo: bool
   s.difficulty = how & 3
   s.is_frail = how & 0x100 != 0
   s.begins_all = how & 0x200 != 0
+  s.is_small = how & 0x1000 != 0
+  s.is_coarse = how & 0x2000 != 0
   own.tally.all_songs = how & 0x800 != 0
   let here = r.at
   let count = Recordings.next(&r)
@@ -92,6 +95,7 @@ positional fn begin(rom: [u8], own: &State, r: &Recordings.Reader, is_demo: bool
   if is_demo { own.pad.marks = Pilots.Marks(0x19B) }
   own.is_demo = is_demo
   own.battle.is_recorded = is_demo
+  own.battle.stage.is_shown = is_demo
   let state = stack([u32; 8])
   for i in 0..8 { state[i] = Recordings.next(&r) }
   s.dice.word = 1
@@ -113,7 +117,7 @@ positional fn begin(rom: [u8], own: &State, r: &Recordings.Reader, is_demo: bool
   r.at = here
   if is_good {
     Dials.begin(rom, &own.dials, own.battle, own.pad)
-    Letters.read(rom, Captions.letters_of_large, &own.letters)
+    Letters.read(rom, Captions.letters_of(s.is_coarse), &own.letters)
     Captions.begin(&own.captions, own.letters)
     let _ = Phrases.read(rom, "game_TXT", .english, &own.book)
     put_captions(&own)
@@ -247,6 +251,17 @@ positional fn step(
     35 { Recordings.compare_effects(&own.tally, &to, &s, &r) }
     36 { Recordings.compare_parts(&own.tally, &to, s, &r) }
     37 { Recordings.compare_grains(&own.tally, &to, s, &r) }
+    50 { Recordings.compare_domes(&own.tally, &to, &own.battle, &r, end) }
+    49 { Recordings.compare_seen(&own.tally, &to, s, &r) }
+    48 {
+      for _ in 0..2 { Rumbles.look(&s.rumble) }
+      let m = &s.rumble
+      Recordings.compare(&own.tally, &to, 1, 0, "shakes", if m.is_active then 1 else 0, Recordings.next(&r))
+      Recordings.compare(&own.tally, &to, 1, 0, "motor", if m.is_on then 1 else 0, Recordings.next(&r))
+      let left = if m.is_active then m.left.bits else 0
+      Recordings.compare(&own.tally, &to, 1, 0, "motor's time", left, Recordings.next(&r))
+      Recordings.compare(&own.tally, &to, 1, 0, "shake", u32(u8(m.shake)), Recordings.next(&r))
+    }
     27 {
       compare_written(rom, &own, &to, &r)
       // The last part of a tick isn't there while the level waits.
@@ -441,7 +456,10 @@ positional fn compare_texts(rom: [u8], own: &State, to: &Texts.Writer, r: &Recor
     Recordings.compare(&own.tally, &to, 6, 0, "part of the words", c.part, w[7])
     Recordings.compare(&own.tally, &to, 6, 0, "lines", wrap(u32(c.lines)) & 255, w[8])
     Recordings.compare(&own.tally, &to, 6, 0, "how high a line is", wrap(u32(c.line_high)) & 255, w[9])
-    Recordings.compare(&own.tally, &to, 6, 0, "how far up the words are", wrap(u32(c.up)) & 0xFFFF, w[10])
+    // The original never sets this before it shows its first words.
+    if w[7] != 0 {
+      Recordings.compare(&own.tally, &to, 6, 0, "how far up the words are", wrap(u32(c.up)) & 0xFFFF, w[10])
+    }
     Recordings.compare(&own.tally, &to, 6, 0, "letters seen", c.done, w[11])
     Recordings.compare(&own.tally, &to, 6, 0, "letters", c.all, w[12])
     Recordings.compare(&own.tally, &to, 6, 0, "x of the words", wrap(u32(c.x)) & 0xFFFF, w[13])
@@ -620,15 +638,19 @@ positional fn compare_dials(rom: [u8], own: &State, to: &Texts.Writer, r: &Recor
   if has & 1 != 0 {
     for i in 0..Dials.screens_most {
       let c = d.screens[i]
-      Recordings.compare(
-        &own.tally,
-        &to,
-        5,
-        i,
-        "screen",
-        if c.what == 0xFF then 0 else picture_of(c.what, if c.what == Dials.figures then c.figure else 255, 0),
-        Recordings.next(&r),
-      )
+      let shown = Recordings.next(&r)
+      // The fifth screen counts the lives, and those below none are as above.
+      if i != 4 or own.battle.lives >= 0 {
+        Recordings.compare(
+          &own.tally,
+          &to,
+          5,
+          i,
+          "screen",
+          if c.what == 0xFF then 0 else picture_of(c.what, if c.what == Dials.figures then c.figure else 255, 0),
+          shown,
+        )
+      }
       Recordings.compare(&own.tally, &to, 5, i, "ink of a screen", c.ink, Recordings.next(&r))
     }
   }

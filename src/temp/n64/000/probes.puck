@@ -21,6 +21,7 @@ import Lenses
 import Lights
 import Looks
 import Poses
+import Rumbles
 import Scenes
 import Shadows
 import Shines
@@ -39,13 +40,13 @@ export enum Group: u8 {
   numbers = 0 long_numbers = 1 waves = 2 frames = 3 grounds = 4 rough_grounds = 5 sights = 6 poses = 7 curves = 8
   hulls = 9 lights = 10 sprays = 11 textures = 12 scenes = 13 crafts = 14 shines = 15
   trails = 16 rings = 17 shadows = 18 flights = 19 steering = 20 guns = 21 shots = 22 launchers = 23 cameras = 24
-  aims = 25 paths = 26 strolls = 27 chases = 28
+  aims = 25 paths = 26 strolls = 27 chases = 28 shakes = 29
 }
 /// All of them, in the order of the lines.
-export const all: [Group; 29] = [
+export const all: [Group; 30] = [
   .numbers, .long_numbers, .waves, .frames, .grounds, .rough_grounds, .sights, .poses, .curves, .hulls, .lights,
   .sprays, .textures, .scenes, .crafts, .shines, .trails, .rings, .shadows, .flights, .steering, .guns, .shots,
-  .launchers, .cameras, .aims, .paths, .strolls, .chases
+  .launchers, .cameras, .aims, .paths, .strolls, .chases, .shakes
 ]
 const names: [[u8]; Group] = [
   numbers = "numbers",
@@ -77,6 +78,7 @@ const names: [[u8]; Group] = [
   paths = "paths",
   strolls = "strolls",
   chases = "chases",
+  shakes = "shakes",
 ]
 // The questions of a block.
 const counts: [u32; Group] = [
@@ -108,7 +110,8 @@ const counts: [u32; Group] = [
   aims = 64,
   paths = 64,
   strolls = 64,
-  chases = 64
+  chases = 64,
+  shakes = 64
 ]
 
 const zero = Singles.zero
@@ -2593,6 +2596,24 @@ positional fn strolls(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   }
 }
 
+positional fn shakes(d: &Draws.Draw, to: &Texts.Writer) {
+  let r = stack(Rumbles.Rumble)
+  let kind = Draws.next(&d)
+  let most: u32 = if kind & 1 != 0 then 80 else 400
+  for i in 0..13u32 { r.on_first[i] = u16(Draws.next(&d) % most) }
+  for i in 0..13u32 { r.off_first[i] = u16(Draws.next(&d) % most) }
+  r.lasts = if kind & 2 != 0 then 250 else u16((kind >> 8) & 0xFFF)
+  r.steps = 1 + (kind >> 20) % 40
+  for _ in 0..96 {
+    let how = Draws.next(&d)
+    if how & 15 == 0 { Rumbles.shake(&r, Rumbles.Shake(u8((how >> 4) % 13)) else Rumbles.Shake.hit) }
+    Rumbles.look(&r)
+    let now = (if r.is_on then 1u32 else 0) | (if r.is_active then 2u32 else 0) | (u32(r.shake) << 8)
+    Draws.fold(&d, &to, now)
+    if now & 2 != 0 { Draws.fold_single(&d, &to, r.left) }
+  }
+}
+
 positional fn chases(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let kind = Draws.next(&d)
   let b = begin_move(&d, m, kind)
@@ -2737,6 +2758,7 @@ positional fn ask(group: Group, n: u32, d: &Draws.Draw, to: &Texts.Writer, m: Gr
     paths { paths(&d, &to, m, &t.paths) }
     strolls { strolls(&d, &to, m) }
     chases { chases(&d, &to, m) }
+    shakes { shakes(&d, &to) }
   }
 }
 

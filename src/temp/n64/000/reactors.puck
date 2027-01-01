@@ -99,6 +99,7 @@ export struct Reactor without == {
   pieces: [Piece; 2]
   far: Commons.Away = Commons.Away(ticks = 0)
   ranks: Commons.Ranks = Commons.Ranks()
+  beam: Crafts.Watch = Crafts.Watch()
 }
 export struct Plant { all: [Reactor; most] }
 
@@ -251,7 +252,7 @@ export positional fn update(s: &Stages.Stage, q: &Plant, c: &Minds.Council, slot
   if not s.is_film and c.all[slot].goes { Stages.destroy(&s, s.pool.actors[slot].id) }
 }
 
-export positional fn draw(s: &Stages.Stage, q: &Plant, y: Scraps.Yard, slot: u32 in 0..most) {
+export positional fn draw(s: &Stages.Stage, q: &Plant, y: &Scraps.Yard, slot: u32 in 0..most) {
   let t = &q.all[slot]
   Stages.bend(&s, slot, t.bottom, none, t.bottom_turn, none, false)
   Stages.bend(&s, slot, t.middle, none, t.middle_turn, none, false)
@@ -259,7 +260,12 @@ export positional fn draw(s: &Stages.Stage, q: &Plant, y: Scraps.Yard, slot: u32
   for i in 0..plates_most { if t.left[i] > 0 { Stages.bend(&s, slot, t.plates[i], none, t.plate_turn, none, false) } }
   Stages.stand(&s, slot, Commons.even(t.size.scale))
   let _ = Stages.is_drawn(&s, slot, t.size.reach)
-  for i in 0..2 { if let of = Stages.slot_of(s, t.pieces[i].who) { Scraps.show(&s, y, of) } }
+  if one.minus(t.lift).above(zero) {
+    if let m = Stages.mount_of(s, slot, "03", 0) {
+      Stages.watch(&s, &t.beam, Stages.mounted(s, slot, m).at, t.size.reach)
+    }
+  }
+  for i in 0..2 { if let of = Stages.slot_of(s, t.pieces[i].who) { Scraps.show(&s, &y, of) } }
   Stages.move_sound(&s, slot, 0, s.pool.actors[slot].on.at, s.pool.actors[slot].way, 0x7F)
 }
 

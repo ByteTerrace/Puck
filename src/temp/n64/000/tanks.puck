@@ -83,6 +83,7 @@ export struct Column { all: [Tank; most] }
 export positional fn begin(s: &Stages.Stage, q: &Column, c: &Minds.Council, slot: u32 in 0..most) {
   let t = &q.all[slot]
   let size = stack(Commons.set_down(&s, slot, "tankdroid", true))
+  Stages.see_as(&s, slot, .tank)
   t = Tank(
     size = size,
     head = Heads.Head(yaw = zero, pitch = zero),

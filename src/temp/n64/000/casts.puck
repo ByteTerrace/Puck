@@ -365,7 +365,7 @@ export positional fn begin(
 const mouths: [[u8]; 4] = ["01", "02", "03", "04"]
 positional fn begin_member(m: &Member) {
   m = Member(
-    look = Crafts.Craft(level = 0, is_seen = false),
+    look = Crafts.Craft(level = 0),
     scale = zero,
     size = zero,
     pace = n5,

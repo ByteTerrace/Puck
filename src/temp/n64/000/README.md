@@ -71,6 +71,7 @@ the original need a dump of the cartridge (USA, Rev A, as `.z64`) or a recording
 | [Battles](battles.puck) | a whole level in play |
 | [Displays](displays.puck), [Clouds](clouds.puck), [Beacons](beacons.puck), [Flipbooks](flipbooks.puck), [Engines](engines.puck) | what is seen and heard of it: who is there, what flashes, burns and blinks, pictures that move, and how high an engine sounds |
 | [Grips](grips.puck) | `demo_controls.c`: the controller, as a keyboard or a gamepad |
+| [Rumbles](rumbles.puck) | `pad_event_daemon.c`: how the pad shakes |
 | [Sorties](sorties.puck) | flies a recording of the original again, and compares everybody in it, the dice, the camera and each sound that begins, moves, bends or ends |
 | [Screenings](screenings.puck), [Rehearsals](rehearsals.puck), [Recordings](recordings.puck) | the same for the films and the menus, and what all three share |
 | [Itineraries](itineraries.puck), [Courses](courses.puck), [Prints](prints.puck) | Campaigns against the main loop of the original, a line for each part of the game that begins, and the pictures of the menus unpacked |
@@ -99,6 +100,7 @@ More words after the number say more:
 | `better` | The craft has all that makes its weapons and shields better. |
 | `xwing`, `ywing`, `awing`, `vwing`, `speeder`, `falcon`, `tie`, `t16`, `naboo` | the craft |
 | `inside`, `wide` | It begins in the cockpit. The picture is as wide as the window, and otherwise 4:3 as on the console. |
+| `small`, `coarse` | as on a console without its memory pak, with fewer details and a picture of half the lines, or only such a picture. All that lies over the picture is coarser then, while the picture itself stays as sharp as the window, because a pass draws into no other picture. Both words work for films and menus too. |
 | `all` | Everybody is there from the beginning, even whoever a mission sends later. |
 | `show` | The craft flies and fires by itself. |
 | `beside 15`, `skip 1`, `high 3` | It begins near the second thing of kind 15, 3 units above it. |

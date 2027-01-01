@@ -381,6 +381,15 @@ export positional fn open(rom: [u8], path: [u8], desk: &Unzips.Desk, room: &[u8]
 const paths: [u8] = "level/lv_0/hmp"
 /// How many levels there are. Some are only for films and menus, and three are secret ones.
 export const levels_most: u32 = 21
+// How many tiles of the ground are kept at once, and how many places for lamps.
+positional fn tiles_kept(n: u32, has: Room) -> u32 {
+  if has == .large { return 2048 }
+  return match n { 3 { 400 } 7 { 625 } 5, 14 { 600 } else { 500 } }
+}
+positional fn places_kept(n: u32, has: Room) -> u32 {
+  if has == .large { return 2000 }
+  return match n { 4, 9, 13 { 400 } 11 { 500 } 14 { 600 } 16 { 1000 } else { 300 } }
+}
 
 /// The file with the things of the level [n].
 export positional fn open_things(rom: [u8], n: u32, desk: &Unzips.Desk, room: &[u8]) -> [u8] {
@@ -397,6 +406,7 @@ export positional fn open_things(rom: [u8], n: u32, desk: &Unzips.Desk, room: &[
 export positional fn load(
   rom: [u8],
   n: u32 in 0..levels_most,
+  has: Room,
   desk: &Unzips.Desk,
   room: &[u8],
   things: &[u8],
@@ -412,7 +422,7 @@ export positional fn load(
   let hmp = open(rom, path[..], &desk, &room)
   let tiles = tiles_of(hmp)
   read_ground(hmp, &m)
-  read_lights(hmp, m, .large, 2048, 2000, &night, &l)
+  read_lights(hmp, m, has, tiles_kept(n, has), places_kept(n, has), &night, &l)
   let dat = open_things(rom, n, &desk, &things)
   mark_areas(dat, &m)
   read_water(dat, &m, tiles, &sea)
@@ -535,6 +545,7 @@ export positional fn reach_between(
   near: Singles.Single,
   far: Singles.Single,
 ) -> Singles.Single {
+  if n == 10 { return Singles.of("22") }
   let low = Singles.of(if n == 12 then "-2" else "2")
   let high = Singles.of(if n == 12 then "-20" else "-8")
   if y.above(low) { return near }

@@ -5,6 +5,7 @@ import Actors
 import Battles
 import Crafts
 import Frames
+import Shields
 import Singles
 import SongPlaces
 import Sprays
@@ -313,6 +314,55 @@ export positional fn compare_parts(own: &Tally, to: &Texts.Writer, s: Stages.Sta
       for k in 0..12 { mine = mixed(mine, s.crafts[slot].frames[i].m[k]) }
       own.words_met = sat(own.words_met + 1)
       if mine != right { tell(&own, &to, head >> 16, id, "part", i, long) }
+    }
+  }
+}
+
+/// Compares on which ticks the camera looks for every model, whether it sees it, and how coarse it is drawn.
+export positional fn compare_seen(own: &Tally, to: &Texts.Writer, s: Stages.Stage, r: &Reader) {
+  compare(&own, &to, 49, 0, "looked for on even ticks", s.turns.even & 0xFFFF, next(&r))
+  compare(&own, &to, 49, 0, "looked for on odd ticks", s.turns.odd & 0xFFFF, next(&r))
+  let count = next(&r)
+  for _ in 0..count bound 256 {
+    let head = next(&r)
+    let right = next(&r)
+    let id = head & 0xFFFF
+    let slot = Stages.slot_of(s, u16(id)) else { continue }
+    let turn: u32 = match s.crafts[slot].eye.turn { none { 0 } even { 0x80 } odd { 0x100 } }
+    let seen: u32 = if s.crafts[slot].eye.is_seen then 0x200 else 0
+    compare(&own, &to, head >> 16, id, "way it is seen", turn | seen | s.crafts[slot].level, right)
+  }
+}
+
+/// The light that goes over the domes of shields.
+export positional fn compare_domes(own: &Tally, to: &Texts.Writer, b: &Battles.Battle, r: &Reader, end: u32) {
+  while r.at < end bound 256 else { } {
+    let head = next(&r)
+    let count = next(&r) / 6
+    let id = head & 0xFFFF
+    let slot = Stages.slot_of(b.stage, u16(id)) else {
+      for _ in 0..count bound 4 { for _ in 0..6 { let _ = next(&r) } }
+      continue
+    }
+    let all = if head >> 16 == 41 then &b.domes.all[slot].ripples else &b.giants.lights[slot]
+    var mine: u32 = 0
+    for i in 0..Shields.ripples_most { if all[i].ways != .none { mine += 1 } }
+    compare(&own, &to, 50, id, "lights", mine, count)
+    for _ in 0..count bound 4 {
+      let which = next(&r)
+      let l = &all[which & 3]
+      compare(&own, &to, 50, id, "light's kind", u32(u8(l.ways)), which >> 8)
+      let sides = next(&r)
+      let ahead = next(&r)
+      // The original never sets two of the three sides of one that goes round by itself. Whatever its memory held counts.
+      if l.ways & .is_flat != .none and l.age.less(b.stage.time.times(Singles.of("2.5"))) {
+        l.way = [wrap(i16(sides & 0xFFFF)), wrap(i16(sides >> 16)), wrap(i16(ahead & 0xFFFF))]
+      }
+      compare(&own, &to, 50, id, "light's way", (u32(l.way[0] & 0xFFFF)) | (u32(l.way[1] & 0xFFFF) << 16), sides)
+      compare(&own, &to, 50, id, "light's way ahead", u32(l.way[2] & 0xFFFF), ahead)
+      compare(&own, &to, 50, id, "light's least", l.least.bits, next(&r))
+      compare(&own, &to, 50, id, "light's age", l.age.bits, next(&r))
+      compare(&own, &to, 50, id, "light's clearness", l.clear.bits, next(&r))
     }
   }
 }

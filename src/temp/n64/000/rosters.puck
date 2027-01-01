@@ -25,11 +25,36 @@ export const models_most: u32 = 112
 export const actors_most: u32 = 1024
 export const nothing: u16 = 0xFFFF
 
+/// What a level does without if the console has no memory pack.
+export flags Savings: u32 {
+  none = 0
+  coarse_sky = 0x1
+  fine_walkers = 0x2
+  coarse_platforms = 0x8
+  coarse_turrets = 0x10
+  all_blasts = 0x20
+  still_ground = 0x80
+  has_pack = 0x100
+  other_moon = 0x200
+  usual = 0x122
+}
+const savings_at: u32 = 0x800937D0
+export positional fn read_savings(rom: [u8], l: &Library, level: u32, is_small: bool, is_film: bool) {
+  l.savings = .usual
+  if not is_small { return }
+  // A film has what the level would have with it, but for the models of walkers.
+  l.savings = if is_film then .usual & ~Savings.has_pack
+      else Savings(Cartridges.word_at(rom, wrap(Cartridges.table_at(savings_at) + level * 0x30)) & 0xBB) | .other_moon
+}
+positional fn saves(has: Savings, what: Savings) -> bool { return has & what != .none }
+
 /// All models that are there, by name. A later one goes before an earlier one of the same name.
 export struct Library {
   names: [[u8; 16]; models_most]
   models: [Crafts.Model; models_most]
   bodies: [Hulls.Body; models_most]
+  sights: [[Singles.Single; Crafts.levels_most]; sights_most]
+  savings: Savings = .usual
   count: u32 in 0..=models_most = 0
 }
 
@@ -103,17 +128,30 @@ positional fn a_kind(path: [u8], model: [u8], way: Way) -> Kind { return Kind(pa
 
 /// What is known of a kind of thing: which file its models are in, and which of them it has. One that names its model
 /// itself has none here.
-export positional fn kind_of(kind: u32, level: u32, record: [u8]) -> Kind {
+export positional fn kind_of(kind: u32, level: u32, record: [u8], has: Savings) -> Kind {
+  let is_small = not saves(has, .has_pack)
   return match kind {
     0x0C { a_kind("imp_stuff/tiefighter", "tie_fighter", .turned) }
-    0x0D { a_kind("imp_stuff/gun_turret", "i_gtu_hi", .turned) }
+    0x0D {
+      a_kind(
+        if saves(has, .coarse_turrets) then "imp_stuff/gun_turretl" else "imp_stuff/gun_turret",
+        "i_gtu_hi",
+        .turned,
+      )
+    }
     0x0E { a_kind("imp_stuff/prbdroid", "probe_droid", .sized) }
-    0x0F { a_kind("imp_stuff/atat", "atat", .sized) }
+    0x0F { a_kind(if is_small then "imp_stuff/atat_lo" else "imp_stuff/atat", "atat", .sized) }
     0x12 { a_kind("imp_stuff/tieinter", "tie_inter", .turned) }
     0x13 { a_kind("imp_stuff/tiebomber", "tie_bomber", .turned) }
     0x14 { a_kind("gnrc_stuff/destbuild", "", .posed) }
-    0x1E { a_kind("imp_stuff/mis_turretl", "i_mtu_hi", .turned) }
-    0x1F { a_kind("imp_stuff/atst_hi", "atst", .sized) }
+    0x1E {
+      a_kind(
+        if saves(has, .coarse_turrets) then "imp_stuff/mis_turret" else "imp_stuff/mis_turretl",
+        "i_mtu_hi",
+        .turned,
+      )
+    }
+    0x1F { a_kind(if saves(has, .fine_walkers) then "imp_stuff/atst_hi" else "imp_stuff/atst", "atst", .sized) }
     0x21 { a_kind("", "", .posed) }
     0x24 { a_kind("imp_stuff/shuttle", "imp_shuttle", .sized) }
     0x25 { a_kind("imp_stuff/tankdroid", "tankdroid", .sized) }
@@ -124,7 +162,7 @@ export positional fn kind_of(kind: u32, level: u32, record: [u8]) -> Kind {
           else "imp_stuff/megaturret"
       a_kind(path, "megaturret", .turned)
     }
-    0x29 { a_kind("imp_stuff/tie_d", "tie_d", .turned) }
+    0x29 { a_kind(if is_small then "imp_stuff/tie_dl" else "imp_stuff/tie_d", "tie_d", .turned) }
     0x2A { a_kind("gnrc_stuff/radardish", "radardish", .backward) }
     0x2B { a_kind("reb_stuff/r_transp", "reb_transport", .sized) }
     0x2C { a_kind("imp_stuff/hvyshut", "v_hls_hi", .sized) }
@@ -150,9 +188,11 @@ export positional fn kind_of(kind: u32, level: u32, record: [u8]) -> Kind {
     0x41 { a_kind("reb_stuff/r_turret", "r_tur_hi", .turned) }
     0x42 { a_kind("imp_stuff/tal_turret", "b_ttu_hi", .turned) }
     0x43 { a_kind("gnrc_stuff/cloudcar", "v_tcc_hi", .turned) }
-    0x44 { a_kind("imp_stuff/lplatform", "", .posed) }
+    0x44 {
+      a_kind(if saves(has, .coarse_platforms) then "imp_stuff/lplatformlo" else "imp_stuff/lplatform", "", .posed)
+    }
     0x46 { a_kind("", "", .turned) }
-    0x47 { a_kind("reb_stuff/atpt_i_hi", "atpt_imp", .sized) }
+    0x47 { a_kind(if is_small then "reb_stuff/atpt_i" else "reb_stuff/atpt_i_hi", "atpt_imp", .sized) }
     0x48 { a_kind("imp_stuff/bosshut", "mshuttle", .sized) }
     0x4A { a_kind("imp_stuff/pwrgen", "", .sized) }
     0x4C { a_kind("gnrc_stuff/powerup", "powerup", .sized) }
@@ -207,7 +247,8 @@ export positional fn stock(
   for i in 0..Levels.count_of(things, .actor) {
     let at = Levels.record_at(things, .actor, i)
     let kind = Cartridges.half_at(things, at)
-    let own = kind_of(kind, level, things[at..] else "")
+    if not saves(l.savings, .has_pack) and Cartridges.byte_at(things, wrap(at + 3)) != 0 { continue }
+    let own = kind_of(kind, level, things[at..] else "", l.savings)
     if own.path == "" or is_there[kind & 255] { continue }
     // Each kind of craft at the player's side has a file of its own, and is looked for by name.
     if kind == 0x27 { if find(l, own.model) != nothing { continue } } else { is_there[kind & 255] = true }
@@ -237,13 +278,37 @@ export positional fn stock(
   finish.is_tinted = true
   finish.tint = light.things
   if not read_pair(rom, path[0..15], finish, &w, &l) { failed = sat(failed + 1) }
-  let _ = read_pair(rom, path[..], finish, &w, &l)
+  if saves(l.savings, .has_pack) { let _ = read_pair(rom, path[..], finish, &w, &l) }
+  // The camera looks for the towers of Taloraan as if they were larger.
+  if level == 10 {
+    let tower = find(l, "b_tsp_hi")
+    if tower < models_most { l.models[tower].reach = l.models[tower].reach.times(Singles.of("1.5")) }
+  }
   return failed
 }
 
 /// How far off the models get coarser that say nothing else of it, from the game's own table.
 export const distances_at: u32 = 0x80092D80
-export positional fn read_distances(rom: [u8], l: &Library) {
+/// Those that do get coarser at distances of their own.
+export enum Sight: u8 {
+  own_shot = 0 shot = 1 missile = 2 player = 3 droid = 4 tank = 5 boat = 6 tie = 7 convoy = 8 shuttle = 9 train = 10
+  strider = 11 walker = 12 light_walker = 13
+}
+const sights_most: u32 = 14
+const sights_at: [u32; sights_most] = [
+  0x80092E14, 0x80092E0C, 0x80092E30, 0x80092CA0, 0x800FC1F0, 0x800FC470, 0x800FCB54, 0x800FC520, 0x800FC550,
+  0x800FC464, 0x800FC6F0, 0x800FC200, 0x800FC270, 0x800FCD50
+]
+// Walkers of both kinds get coarser sooner without the memory pack.
+const sights_small: [u32; 2] = [0x800FC278, 0x800FCD58]
+export positional fn read_distances(rom: [u8], l: &Library, is_small: bool) {
+  for i in 0..sights_most {
+    let is_walker = i == u32(u8(Sight.walker)) or i == u32(u8(Sight.light_walker))
+    let at = if is_small and is_walker then sights_small[i & 1] else sights_at[i]
+    for k in 0..Crafts.levels_most {
+      l.sights[i][k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(at) + k * 4))
+    }
+  }
   for i in 0..l.count {
     for k in 0..Crafts.levels_most {
       l.models[i].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4))
@@ -284,7 +349,7 @@ export positional fn read_actors(things: [u8], level: u32, l: Library, r: &Roste
     if r.count >= actors_most { return }
     let at = Levels.record_at(things, .actor, i)
     let kind = Cartridges.half_at(things, at)
-    let own = kind_of(kind, level, things[at..] else "")
+    let own = kind_of(kind, level, things[at..] else "", l.savings)
     if own.way == .missing or Cartridges.word_at(things, wrap(at + 0x4C)) & 4 != 0 { continue }
     let name = if own.model == "" then Levels.text_of(things, at, Levels.model_place) else own.model
     let model = find(l, name)

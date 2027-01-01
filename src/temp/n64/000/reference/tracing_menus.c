@@ -23,7 +23,8 @@ static void putf(f32 x) { uint32_t v; memcpy(&v, &x, 4); put(v); }
 static void done(int kind) { things_words(kind, n, w); n = 0; }
 extern f32 menus_dt;
 void menus_end(void);
-void menus_frame(f32 dt, uint32_t keys) { if (!wanted()) return; menus_end(); n = 0; putf(dt); put(keys); put(s_rand_seed); done(40); }
+extern int menus_count;
+void menus_frame(f32 dt, uint32_t keys) { if (!wanted()) return; menus_count++; menus_end(); n = 0; putf(dt); put(keys); put(s_rand_seed); done(40); }
 void menus_answer(int what, uint32_t value, uint32_t more) { if (!wanted()) return; n = 0; put(what); put(value); put(more); done(41); }
 static void sheet(FontLayer *l, int list) {
     int i, all = l->cols * l->rows; u16 *t = F5_PTR_GET(l->tiles, u16); s16 *p = F5_PTR_GET(l->positions, s16);
