@@ -41,6 +41,7 @@ import Leads
 import Lists
 import Made
 import MemoryComparison
+import MemoryFlow
 import Maps
 import Modules
 import NameTable
@@ -143,6 +144,7 @@ export struct Program {
   types: ptr               /// The table of types, one for all.
   units: Lists.List(Unit)
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
+  memory_answers: &[MemoryFlow.Unit] = []
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   finished: u32            // How many readings of a module are done.
   lies: Summaries.Shapes
@@ -681,7 +683,25 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   // The checks go the way of the reading, which worked out the summaries.
   let none = stack(Unjudged)
   p.unjudged = none
+  if by.counts {
+    p.memory_answers = p.room.zeros(p.shown.count)
+    for k in 0..p.shown.count {
+      let one = p.shown.get(k) else { return false }
+      p.memory_answers[k] = MemoryFlow.Unit(name = one.name, own = one.own) else { return false }
+    }
+  }
   for n in 0..p.order.count {
+    if by.counts {
+      let k = p.order.get(n) else { return false }
+      let one = p.shown.get(k) else { return false }
+      if let m = &one.module[0] {
+        let types = &table(&p)[0] else { return false }
+        if not MemoryFlow.solve(&types, &m, &p.memory_answers, k, &p.room, &by) {
+          let _ = Os.warn(text = "memory-comparison-failed\n")
+          return false
+        }
+      }
+    }
     if not check(&p, p.order.get(n) else nowhere, lies, crew, &by) {
       complain(&p, "puckc", "the system gives no memory for the checks")
       return false
@@ -1724,11 +1744,13 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   ))
   let found: &[Vetting.Found] = p.room.zeros(todo.count)
   let hands = Spreading.hands(&p.room, max(crew.cores, 1))
-  let is_whole = Vetting.all(&asked, crew, hands, found, &p.room, &by)
+  var is_whole = Vetting.all(&asked, crew, hands, found, &p.room, &by)
   if compares and is_whole {
     if let t = &table(&p)[0] {
-      if not MemoryComparison.compare(&t, &m, unit.path, todo.used(), found, &by) {
+      let unit_answers = p.memory_answers[k] else { return false }
+      if not MemoryComparison.compare(&t, &m, unit.path, todo.used(), found, unit_answers.answers, &by) {
         let _ = Os.warn(text = "memory-comparison-failed\n")
+        is_whole = false
       }
     }
   }

@@ -1,0 +1,684 @@
+/// The finite graph of places of a Core body. Solves summaries in call order. A cycle begins without a way back. Its
+/// callers learn new ways back and effects together. At a join a place may have any of its incoming origins. Contents
+/// are weak updates so a write through a second name never loses a possible earlier value.
+module MemoryFlow
+import Arenas
+import Callorder
+import Core
+import Givers
+import Lists
+import Meanings
+import Modules
+import Nosmaller
+import Pages
+import Supplies
+import Types
+
+enum Kind { parameter contents frame block payload outside mark }
+struct Origin { is: Kind v: u32 }
+struct Place {
+  names: Lists.List(Origin)
+  holds: Lists.List(Origin)
+  sources: Lists.List(Origin)
+}
+
+// Both sides of an effect are relative to the arguments. An allocation at the
+// callee is a different site at every call, even for a recursive result.
+export enum Does { returns reads puts ends frees grows borrows after runs }
+export struct Role { parameter: u32 inside: bool = false taken: bool = false }
+export struct Effect { does: Does from: Role to: Role = Role(parameter = 0) }
+export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
+export struct Answer {
+  verdict: Verdict
+  returns: bool
+  effects: Lists.List(Effect)
+}
+export struct Unit { name: u32 own: u32 answers: &[Answer] = [] }
+
+struct End { at: u32 does: Does of: Origin mark: u32 = Core.nowhere }
+struct Graph {
+  room: Supplies.Supply
+  body: Core.Body
+  places: &[Place]
+  holds: &[bool]
+  reached: &[bool]
+  edges: &[Lists.List(u32)]
+  later: &[bool]
+  arguments: Lists.List(Origin)
+  queue: Lists.List(u32)
+  ends: Lists.List(End)
+  effects: Lists.List(Effect)
+  changed: bool
+  returns: bool
+  verdict: Verdict
+}
+
+// Only these two Core operations carry the writer's lexical permission.
+// On the migration branch this bit of Core.Traits is named answered.
+const answered: u8 = 32
+positional fn permitted(step: Core.Step) -> bool {
+  return (step.op == .alloc or step.op == .call) and u8(step.flags) & answered != 0
+}
+
+positional fn fail(g: &Graph, at: u32, code: [u8], why: [u8], cause: u32?) {
+  if g.verdict.at != none or permitted(g.body.step(at)) { return }
+  g.verdict = Verdict(code = code, at = at, cause = cause, reason = why)
+}
+
+positional fn add(g: &Graph, to: &Lists.List(Origin), name: Origin) {
+  if any(for had in to.used() where had == name) { return }
+  g.room.push(&to, name)
+  g.changed = true
+}
+
+positional fn names(g: &Graph, v: u32) -> [Origin] {
+  let p = &g.places[v] else { return [] }
+  return p.names.used()
+}
+
+positional fn give(g: &Graph, v: u32, name: Origin) {
+  if not (g.holds[v] else false) { return }
+  if let p = &g.places[v] { add(&g, &p.names, name) }
+}
+
+positional fn copy(g: &Graph, to: u32, from: u32) {
+  if not (g.holds[to] else false) { return }
+  for name in names(&g, from) { give(&g, to, name) }
+}
+
+positional fn effect(g: &Graph, one: Effect) {
+  if not any(for had in g.effects.used() where one == had) { g.room.push(&g.effects, one) }
+}
+
+positional fn role(g: &Graph, name: Origin) -> Role? {
+  if name.is != .parameter and name.is != .contents { return none }
+  return Role(parameter = g.body.value(name.v).of, inside = name.is == .contents)
+}
+
+positional fn bind(g: &Graph, v: u32, name: Origin) {
+  let p = &g.places[v] else { return }
+  add(&g, &p.sources, name)
+}
+
+// Loads from a formal include its incoming contents. Repeated loads through
+// that formal use the same symbol, even for arbitrarily many nested views.
+positional fn contents(g: &Graph, name: Origin) -> [Origin] {
+  let p = &g.places[name.v] else { return [] }
+  if name.is == .parameter or name.is == .contents {
+    add(&g, &p.holds, Origin(is = .contents, v = name.v))
+  }
+  return p.holds.used()
+}
+
+positional fn load(g: &Graph, v: u32, from: Origin) {
+  if not (g.holds[v] else false) { return }
+  for one in contents(&g, from) { give(&g, v, one) }
+}
+
+positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
+  if let from = role(&g, name) {
+    effect(&g, Effect(does = does, from = from, to = to))
+    return
+  }
+  if name.is == .frame and (does == .returns or does == .puts or does == .borrows) {
+    fail(&g, at, "E011", "copy the local buffer to memory of the caller", g.body.value(name.v).of)
+  }
+  if name.is != .block { return }
+  let p = &g.places[name.v] else { return }
+  for source in p.sources.used() {
+    if let from = role(&g, source) {
+      var taken = from
+      taken.taken = true
+      effect(&g, Effect(does = does, from = taken, to = to))
+    }
+    if source.is == .frame and (does == .returns or does == .puts) {
+      fail(&g, at, "E011", "take the returned block from a caller source", g.body.value(source.v).of)
+    }
+  }
+}
+
+positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
+  let p = &g.places[to.v] else { return }
+  add(&g, &p.holds, name)
+  if let out = role(&g, to) {
+    relate(&g, .puts, name, out, at)
+  } else if to.is == .outside and name.is == .frame {
+    fail(&g, at, "E011", "copy the buffer before storing it outside the function", g.body.value(name.v).of)
+  }
+}
+
+positional fn take(g: &Graph, v: u32, from: Origin) -> Origin {
+  bind(&g, v, from)
+  if let p = &g.places[from.v] {
+    for backing in p.sources.used() { bind(&g, v, backing) }
+  }
+  return Origin(is = .block, v = v)
+}
+
+positional fn end(g: &Graph, at: u32, does: Does, of: Origin, mark: u32) {
+  let one = End(at = at, does = does, of = of, mark = mark)
+  if any(for had in g.ends.used() where one == had) { return }
+  g.room.push(&g.ends, one)
+  relate(&g, does, of, Role(parameter = 0), at)
+}
+
+positional fn argument(t: &Types.Table, m: &Modules.Module, g: &Graph, step: Core.Step, role: Meanings.Named?) -> u32 {
+  let named = role else { return Core.nowhere }
+  let f = m.functions.get(step.number) else { return Core.nowhere }
+  let params = f.params.view(m.params.used()) else { return Core.nowhere }
+  for i in 0..length(params) {
+    if t.run(params[i].name) == Meanings.spelled(named) { return g.body.read(step, u32(i)) }
+  }
+  return Core.nowhere
+}
+
+// Only tests on enclosing arms are facts at the resize. A sibling's proof
+// and the condition of a loop which has already been left do not count.
+positional fn grows(t: &Types.Table, g: &Graph, at: u32, asked: u32, had: u32) -> bool {
+  let facts = stack(Lists.List(Nosmaller.Known))
+  for k in 0..length(g.body.regions) {
+    let region = g.body.regions[k] else { continue }
+    if at < region.first or at >= region.end { continue }
+    let test = g.body.step(region.owner)
+    if test.op != .branch { continue }
+    if let fact = Nosmaller.said(&g.body, g.body.read(test, 0), k == test.region) {
+      g.room.push(&facts, fact)
+    }
+  }
+  let of = stack(Nosmaller.Asked(body = g.body, known = facts.used()))
+  return Nosmaller.at_least(&t, &of, asked, had)
+}
+
+positional fn resize(t: &Types.Table, g: &Graph, at: u32, prior: u32, asked: u32, had: u32, keeps: bool) {
+  let larger = grows(&t, &g, at, asked, had)
+  let result = g.body.step(at).value
+  for name in names(&g, prior) {
+    if not larger or not keeps { end(&g, at, if larger then .grows else .frees, name, Core.nowhere) }
+    for one in contents(&g, name) { put(&g, Origin(is = .block, v = result), one, at) }
+  }
+}
+
+positional fn library(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, run: Meanings.Run) {
+  let step = g.body.step(at)
+  for k in 0..run.count {
+    let row = Meanings.row(sat(run.first + k)) else {
+      fail(&g, at, "refuse", "declare the allocator operation", none)
+      return
+    }
+    let of = argument(&t, &m, &g, step, row.holder)
+    let other = argument(&t, &m, &g, step, row.other)
+    let block = argument(&t, &m, &g, step, row.block)
+    if (row.holder != none and of == Core.nowhere)
+        or (row.other != none and other == Core.nowhere)
+        or (row.block != none and block == Core.nowhere) {
+      fail(&g, at, "refuse", "match the allocator parameters to their declared roles", none)
+      return
+    }
+    match row.does {
+      carries, shows { copy(&g, step.value, other) }
+      marks { if let p = &g.places[step.value] { add(&g, &p.names, Origin(is = .mark, v = step.value)) } }
+      ends_all, ends_since, closes, moves {
+        for name in names(&g, of) {
+          end(&g, at, .ends, name, if row.does == .ends_since then other else Core.nowhere)
+          if row.does == .moves {
+            for to in names(&g, other) { bind(&g, to.v, name) }
+          }
+        }
+      }
+      opens, lays_over, takes_from {
+        for to in names(&g, of) {
+          for from in names(&g, other) {
+            bind(&g, to.v, from)
+            if let out = role(&g, to) { relate(&g, .borrows, from, out, at) }
+          }
+        }
+      }
+      takes, carries_copy, roots, resizes {
+        for name in names(&g, if row.does == .roots then other else of) {
+          give(&g, step.value, take(&g, step.value, name))
+        }
+        if row.does == .resizes {
+          let wanted = argument(&t, &m, &g, step, row.bytes)
+          let had = argument(&t, &m, &g, step, row.had)
+          let home = t.run((m.functions.get(step.number) else Modules.Function()).home)
+          resize(&t, &g, at, block, wanted, had, home == "Arenas" or home == "Reserves")
+        }
+      }
+      frees { for name in names(&g, block) { end(&g, at, .frees, name, Core.nowhere) } }
+      leaves, looks, uses, writes { }
+    }
+  }
+}
+
+// Each parameter number is substituted in the caller, including the distinction
+// between the place itself and what the callee can find inside it.
+positional fn actual(g: &Graph, step: Core.Step, one: Role) -> [Origin] {
+  let v = g.body.read(step, one.parameter)
+  if not one.inside { return names(&g, v) }
+  g.arguments.count = 0
+  for origin in names(&g, v) {
+    for item in contents(&g, origin) { g.room.push(&g.arguments, item) }
+  }
+  return g.arguments.used()
+}
+
+positional fn apply(g: &Graph, at: u32, answer: Answer) {
+  let step = g.body.step(at)
+  let all = stack(answer.effects)
+  for one in all.used() {
+    let targets = names(&g, g.body.read(step, one.to.parameter))
+    for origin in actual(&g, step, one.from) {
+      let site = if step.count == 0 then g.body.read(step, one.to.parameter) else step.value
+      let name = if one.from.taken then take(&g, site, origin) else origin
+      match one.does {
+        returns { give(&g, step.value, name) }
+        reads { relate(&g, .reads, name, Role(parameter = 0), at) }
+        puts { for to in targets { put(&g, to, name, at) } }
+        borrows {
+          for to in targets {
+            bind(&g, to.v, name)
+            if let out = role(&g, to) { relate(&g, .borrows, name, out, at) }
+          }
+        }
+        ends, frees, grows { end(&g, at, one.does, name, Core.nowhere) }
+        after {
+          for to in targets {
+            if let out = role(&g, to) { relate(&g, .after, name, out, at) }
+            if name.is != .block { continue }
+            let p = &g.places[name.v] else { continue }
+            if any(for source in p.sources.used() where source == to) {
+              fail(&g, at, "E019", "read the argument before releasing its source", none)
+            }
+          }
+        }
+        runs { effect(&g, one) }
+      }
+    }
+  }
+}
+
+positional fn answer(m: &Modules.Module, book: [Unit], own: u32, number: u32) -> Answer? {
+  let f = m.functions.get(number) else { return none }
+  if f.marks & .imported == .none {
+    if not Callorder.has_code(&m, number) { return none }
+    let local = book[own] else { return none }
+    return local.answers[number] else none
+  }
+  for unit in book {
+    if unit.name == f.home or unit.own == f.home {
+      if let found = unit.answers[f.there] { return found }
+    }
+  }
+  return none
+}
+
+positional fn edge(g: &Graph, at: u32, to: u32) {
+  if to >= length(g.body.steps) { return }
+  if let all = &g.edges[at] { g.room.push(&all, to) }
+}
+
+positional fn paths(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
+  for i in 0..length(g.body.steps) {
+    let at = u32(i)
+    let step = g.body.step(u32(i))
+    match step.op {
+      leave { if step.to != Core.nowhere { edge(&g, at, g.body.behind(step.to)) } }
+      fault, discard { }
+      again {
+        let head = g.body.regions[g.body.step(step.to).region] else { continue }
+        edge(&g, at, head.first)
+      }
+      answer {
+        for region in g.body.regions {
+          if region.first <= at and at < region.end and g.body.step(region.owner).op == .call {
+            edge(&g, at, region.owner)
+            edge(&g, at, g.body.behind(region.owner))
+          }
+        }
+      }
+      check {
+        edge(&g, at, sat(at + 1))
+        if step.to != Core.nowhere {
+          let tried = g.body.regions[g.body.step(step.to).region] else { continue }
+          if let failed = g.body.regions[tried.beside] { edge(&g, at, failed.first) }
+        }
+      }
+      else {
+        var r = step.region
+        while r != 0 bound greatest(u32) {
+          let region = g.body.regions[r] else { break }
+          edge(&g, at, region.first)
+          if step.op == .attempt { break }
+          r = region.beside
+        }
+        if step.op == .call {
+          let f = m.functions.get(step.number) else { continue }
+          if Meanings.of(t.run(f.home), t.run(f.name)) == none {
+            if let called = answer(&m, book, own, step.number) { if not called.returns { continue } }
+          }
+          edge(&g, at, g.body.behind(at))
+        } else if step.region == 0 {
+          edge(&g, at, sat(at + 1))
+        }
+      }
+    }
+  }
+}
+
+positional fn visit(g: &Graph, seen: &[bool], at: u32) {
+  let had = &seen[at] else { return }
+  if had { return }
+  had = true
+  g.room.push(&g.queue, at)
+}
+
+positional fn reach(g: &Graph, seen: &[bool], after: u32?) {
+  for k in 0..length(seen) { seen[k] = false }
+  if let start = after {
+    if let edges = &g.edges[start] { for to in edges.used() { visit(&g, &seen, to) } }
+  } else {
+    visit(&g, &seen, 0)
+  }
+  for _ in 0..length(seen) {
+    let v = g.queue.pop() else { break }
+    if let edges = &g.edges[v] { for to in edges.used() { visit(&g, &seen, to) } }
+  }
+}
+
+positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32, at: u32) {
+  let step = g.body.step(at)
+  let first = g.body.read(step, 0)
+  let second = g.body.read(step, 1)
+  let result = step.value
+  match step.op {
+    stack, stack_many { give(&g, result, Origin(is = .frame, v = result)) }
+    text, table, cell, state, input, look_up { give(&g, result, Origin(is = .outside, v = result)) }
+    holding {
+      give(&g, result, Origin(is = .payload, v = result))
+      copy(&g, result, first)
+    }
+    alloc {
+      for of in names(&g, first) { give(&g, result, take(&g, result, of)) }
+      if step.operands.count > 3 {
+        let source = g.body.maker(first)
+        let owner = g.body.value(g.body.read(source, 0)).type
+        let keeps = source.op == .member and Givers.says(&t, owner, sat(source.number + 1)) == .keeps
+        resize(&t, &g, at, g.body.read(step, 2), second, g.body.read(step, 3), keeps)
+      }
+    }
+    store, write, fill, copy, move_elements, pack {
+      for to in names(&g, first) {
+        for origin in names(&g, second) {
+          if step.op == .copy or step.op == .move_elements or step.op == .pack {
+            for one in contents(&g, origin) { put(&g, to, one, at) }
+          } else {
+            put(&g, to, origin, at)
+          }
+        }
+      }
+    }
+    load, read {
+      for from in names(&g, first) {
+        load(&g, result, from)
+        relate(&g, .reads, from, Role(parameter = 0), at)
+      }
+    }
+    loop, again, check {
+      if step.op == .check and step.to == Core.nowhere { return }
+      let target = if step.op == .loop then step else g.body.step(step.to)
+      var region = g.body.regions[target.region] else { return }
+      if step.op == .check { region = g.body.regions[region.beside] else { return } }
+      for n in 0..region.params.count {
+        let offset = if step.op == .check then step.extra else 0
+        copy(&g, sat(region.params.at + n), g.body.read(step, sat(offset + n)))
+      }
+    }
+    leave {
+      if step.to == Core.nowhere {
+        g.returns = true
+        for v in g.body.reads(step) {
+          for name in names(&g, v) { relate(&g, .returns, name, Role(parameter = 0), at) }
+        }
+      } else {
+        let to = g.body.step(step.to)
+        for n in 0..to.count { copy(&g, sat(to.value + n), g.body.read(step, n)) }
+      }
+    }
+    call {
+      let f = m.functions.get(step.number) else { fail(&g, at, "refuse", "supply the called function", none) return }
+      if let run = Meanings.of(t.run(f.home), t.run(f.name)) {
+        library(&t, &m, &g, at, run)
+      } else if let called = answer(&m, book, own, step.number) {
+        apply(&g, at, called)
+      } else if not permitted(step)
+          and (any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false)) {
+        fail(&g, at, "refuse", "provide a checked body for this memory call", none)
+      }
+      for i in 0..Callorder.handed_by(&t, &m, step) {
+        let handed = g.body.handed[sat(step.extra + i)] else { continue }
+        if handed.is == .function {
+          if let callback = answer(&m, book, own, handed.number) { apply(&g, at, callback) }
+        } else if handed.is == .block {
+          let region = g.body.regions[handed.number] else { continue }
+          for n in 0..region.params.count {
+            for v in g.body.reads(step) { copy(&g, sat(region.params.at + n), v) }
+          }
+        }
+      }
+    }
+    answer {
+      for region in g.body.regions {
+        if at < region.first or at >= region.end { continue }
+        let call = g.body.step(region.owner)
+        if call.op != .call { continue }
+        for n in 0..call.count { copy(&g, sat(call.value + n), g.body.read(step, n)) }
+      }
+    }
+    call_block, call_host, call_at {
+      if step.op == .call_block {
+        effect(&g, Effect(does = .runs, from = Role(parameter = step.number)))
+      } else if any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false) {
+        fail(&g, at, "refuse", "give the indirect call a checked memory contract", none)
+      }
+      for v in g.body.reads(step) { copy(&g, result, v) }
+    }
+    else {
+      for n in 0..step.count {
+        let v = sat(result + n)
+        if not (g.holds[v] else false) { continue }
+        for from in g.body.reads(step) { copy(&g, v, from) }
+      }
+    }
+  }
+}
+
+positional fn ends(g: &Graph, cut: End, name: Origin) -> bool {
+  if cut.does == .frees or cut.does == .grows { return cut.of == name }
+  if name.is != .block { return false }
+  let p = &g.places[name.v] else { return false }
+  if not any(for of in p.sources.used() where of == cut.of) { return false }
+  let born = g.body.value(name.v).of
+  let mark = g.body.maker(cut.mark)
+  if mark.op == .call and born < g.body.value(cut.mark).of {
+    for token in names(&g, cut.mark) {
+      if token.is == .mark and any(for of in names(&g, g.body.read(mark, 0)) where of == cut.of) { return false }
+    }
+  }
+  return born <= cut.at or ((g.later[born] else false) and (g.later[cut.at] else false))
+}
+
+// A use in the callee following an end of another formal is a requirement
+// on their simultaneous binding. Pass that pair on through wrappers.
+positional fn use(g: &Graph, cut: End, name: Origin, at: u32) {
+  if ends(&g, cut, name) {
+    fail(&g, at, "E019", "use the view before releasing its memory", cut.at)
+  } else if let to = role(&g, cut.of) {
+    if cut.does == .ends { relate(&g, .after, name, to, at) }
+  }
+}
+
+positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
+  for cut in g.ends.used() {
+    reach(&g, &g.later, cut.at)
+    for i in 0..length(g.body.steps) {
+      if not (g.later[i] else false) { continue }
+      let at = u32(i)
+      let step = g.body.step(u32(i))
+      if step.op == .note or step.op == .again or step.op == .make or step.op == .variant or step.op == .select {
+        continue
+      }
+      if step.op == .leave and step.to != Core.nowhere { continue }
+      for v in g.body.reads(step) {
+        for name in names(&g, v) { use(&g, cut, name, at) }
+      }
+      if step.op == .call {
+        let called = answer(&m, book, own, step.number) else { continue }
+        let all = stack(called.effects)
+        for one in all.used() {
+          if one.does != .reads or not one.from.inside { continue }
+          for name in actual(&g, step, one.from) { use(&g, cut, name, at) }
+        }
+      }
+    }
+  }
+  for i in 0..length(g.body.steps) {
+    let borrowed = g.body.step(u32(i))
+    if borrowed.op != .holding or not (g.reached[i] else false) { continue }
+    let type = t.row(g.body.value(g.body.read(borrowed, 0)).type).is.of
+    reach(&g, &g.later, u32(i))
+    let writes = stack(Lists.List(u32))
+    for j in 0..length(g.body.steps) {
+      if not (g.later[j] else false) { continue }
+      let step = g.body.step(u32(j))
+      var replaces = false
+      match step.op {
+        call_block { replaces = true }
+        call {
+          replaces = Callorder.handed_by(&t, &m, step) != 0
+          for v in g.body.reads(step) {
+            let row = t.row(g.body.value(v).type)
+            if (row.is.form == .reference or (row.is.form == .view and row.is.marks & .writes != .none))
+                and Givers.contains(&t, row.is.of, type) {
+              replaces = true
+            }
+          }
+        }
+        store, fill, copy, move_elements, begin, erase {
+          replaces = step.flags & .made == .none and Givers.contains(&t, step.type, type)
+        }
+        else { }
+      }
+      if replaces { g.room.push(&writes, u32(j)) }
+    }
+    for at in writes.used() {
+      reach(&g, &g.later, at)
+      for k in 0..length(g.body.steps) {
+        if not (g.later[k] else false) { continue }
+        let step = g.body.step(u32(k))
+        if step.op == .note { continue }
+        for v in g.body.reads(step) {
+          for name in names(&g, v) {
+            if name.is == .payload and name.v == borrowed.value {
+              fail(&g, u32(k), "E014", "borrow the payload again after replacing the variant", at)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], own: u32) {
+  g.places = g.room.zeros(length(g.body.values))
+  g.holds = g.room.zeros(length(g.body.values))
+  g.reached = g.room.zeros(length(g.body.steps))
+  g.later = g.room.zeros(length(g.body.steps))
+  g.edges = g.room.zeros(length(g.body.steps))
+  if g.room.short { return }
+  for i in 0..length(g.body.values) {
+    let v = g.body.value(u32(i))
+    let row = t.row(v.type)
+    let carries = row.traits & (.addressed | .holds_view | .holds_address | .open) != .none
+        or row.is.form == .reference
+        or row.is.kind == .ptr
+        or t.run(row.is.home) == "Secrets"
+    g.holds[i] = carries else { g.room.mark_short() return }
+    if carries and v.is == .param { give(&g, u32(i), Origin(is = .parameter, v = u32(i))) }
+  }
+  paths(&t, &m, &g, book, own)
+  reach(&g, &g.reached, none)
+  // Each new fact is a pair of a Core value and one of finitely many origins.
+  // A loop reuses those rows. No path or depth is appended to a name.
+  for _ in 0..greatest(u32) {
+    g.changed = false
+    for i in 0..length(g.body.values) {
+      let v = g.body.value(u32(i))
+      if v.is == .atom { copy(&g, u32(i), v.of) }
+    }
+    for i in 0..length(g.body.steps) {
+      if (g.reached[i] else false) { transfer(&t, &m, &g, book, own, u32(i)) }
+      if g.room.short { return }
+    }
+    if not g.changed {
+      losses(&t, &m, &g, book, own)
+      return
+    }
+  }
+  fail(&g, 0, "refuse", "separate the cyclic stores into smaller functions", none)
+}
+
+// The temporary graph is reclaimed after each body. Only parameter effects
+// and the locations of faults survive in the program.
+export positional fn solve(
+  t: &Types.Table,
+  m: &Modules.Module,
+  book: &[Unit],
+  own: u32,
+  room: &Supplies.Supply,
+  by: &Pages.System,
+) -> bool {
+  let local = &book[own] else { return false }
+  local.answers = room.zeros(m.functions.count)
+  let order = stack(Callorder.Order)
+  if room.short or not order.sort(&m, &room.from) { return false }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = 1 << 20) { return false }
+  var ok = true
+  for k in 0..order.count {
+    let group = order.group(k)
+    var done = false
+    for _ in 0..greatest(u32) {
+      var changed = false
+      for n in group {
+        if not Callorder.has_code(&m, n) { continue }
+        let f = m.functions.get(n) else { ok = false break }
+        let result = &local.answers[n] else { ok = false break }
+        arena.reset(0)
+        let g = stack(Graph)
+        g.verdict = Verdict(code = "pass")
+        g.room.open(&arena.source)
+        if not Core.show(&m.core, f.code, &g.body) { ok = false break }
+        run(&t, &m, &g, book, own)
+        if arena.lacks or g.room.short { ok = false break }
+        result.verdict = g.verdict
+        if g.returns and not result.returns { result.returns = true changed = true }
+        for one in g.effects.used() {
+          if not any(for had in result.effects.used() where had == one) {
+            room.push(&result.effects, one)
+            changed = true
+          }
+        }
+        if room.short { ok = false break }
+      }
+      if not ok { break }
+      if not changed { done = true break }
+      if length(group) == 1 {
+        let n = group[0] else { break }
+        if not any(for callee in order.callees(n) where callee == n) { done = true break }
+      }
+    }
+    if not done { ok = false break }
+  }
+  arena.close()
+  return ok
+}

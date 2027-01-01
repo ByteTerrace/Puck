@@ -1,0 +1,18 @@
+// Each way out of the circle returns a block of the caller's arena.
+module ReturnedThroughACircle
+import Arenas
+
+fn take(a: &Arenas.Arena, n: u32) -> [u32] bound 8 {
+  if n == 0 { return alloc([u32; 1], &a.source) else [] }
+  return again(a = &a, n = n - 1)
+}
+
+fn again(a: &Arenas.Arena, n: u32) -> [u32] bound 8 {
+  return take(a = &a, n = n)
+}
+
+export fn read(a: &Arenas.Arena) -> u32 {
+  let one = take(a = &a, n = 1)
+  a.reset(0)
+  return one[0] else 0  // says E019
+}

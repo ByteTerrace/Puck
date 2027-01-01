@@ -8,6 +8,7 @@ import Givers
 import Lists
 import Meanings
 import MemoryCalls
+import MemoryFlow
 import MemoryStates
 import Modules
 import Nosmaller
@@ -320,6 +321,7 @@ export positional fn compare(
   path: [u8],
   todo: [u32],
   found: [Vetting.Found],
+  answers: [MemoryFlow.Answer],
   by: &Pages.System,
 ) -> bool {
   let arena = stack(Arenas.Arena)
@@ -335,7 +337,9 @@ export positional fn compare(
     room.open(&arena.source)
     let b = stack(Core.Body)
     if not Core.show(&m.core, f.code, &b) { complete = false break }
-    let next = if f.is_wrong or f.awaits_before then "prior-error" else judge(&t, &m, &b, &room)
+    let answer = answers[n] else { complete = false break }
+    let verdict = answer.verdict
+    let next = if f.is_wrong or f.awaits_before then "prior-error" else verdict.code
     let prior = installed(&m, f, audited.mistakes)
     let line = room.joined([
       "memory-pair\t",
@@ -350,6 +354,12 @@ export positional fn compare(
       prior,
       "\t",
       next,
+      "\t",
+      if let step = verdict.at then room.decimal(step) else "",
+      "\t",
+      if let cause = verdict.cause then room.decimal(cause) else "",
+      "\t",
+      verdict.reason,
       "\n"
     ])
     if room.short or arena.lacks or not Os.warn(text = line) { complete = false break }
