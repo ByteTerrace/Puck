@@ -1,7 +1,7 @@
 /// The message that goes to an editor, by the Language Server Protocol, as it is written piece by piece, and places in
 /// a text as an editor counts them: lines and columns from 0, and columns in units of UTF-16. The module is raw because
 /// it knows a text by its address.
-raw module Replies
+module Replies
 import Arenas
 import Excerpts
 import JsonSupplies
@@ -149,7 +149,7 @@ export positional fn write_number(r: &Reply, number: u64) { r.page.write_number(
 
 // Puts the place of the byte [at] of [text] behind it.
 positional fn write_place(r: &Reply, text: [u8], at: u32) {
-  let there = u64(address(text))
+  let there = unsafe { u64(address(text)) }
   // One message has many places of one text.
   if r.lined != there or r.lined_length != length(text) {
     r.lined = there

@@ -1,5 +1,5 @@
 // A constant is no array of another length or of other numbers, wherever it stands.
-raw module Wrong
+module Wrong
 const cave: [[u8; 2]; 1] = ["ab"]
 const steps: [u8; 2] = [1, 2]
 // says T001

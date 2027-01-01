@@ -1,5 +1,5 @@
 // A supply holds a copy of a source, and the old place of a list is over with it as with the source itself.
-raw module Desks
+module Desks
 import Arenas
 import Buffers
 import Growable

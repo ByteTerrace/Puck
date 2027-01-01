@@ -9,7 +9,7 @@
 ///
 /// No `example` can ask this: the interpreter stops where a claim does not hold, so nothing is asked of the machine
 /// code there, so this one runs what was written.
-raw module JumpTrials takes Arenas, Bytes, Cpu, Faults, Gates, Heaps, Memory, Os, Pages, Native
+module JumpTrials takes Arenas, Bytes, Cpu, Faults, Gates, Heaps, Memory, Os, Pages, Native
 import Os
 
 // A view says of what lies in memory that it is one of these, and nobody checks it.
@@ -190,7 +190,7 @@ fn by_loop(all: [Claimed], turns: u32, x: u32) -> u32 {
 entry(start: ptr) -> u32 {
   let word = stack([u8; 64])
   // No pass knows this number, which is 0 without an argument.
-  let none = u64(length(Os.argument(start = start, index = 1, to = &word) else ""))
+  let none = unsafe { u64(length(Os.argument(start = start, index = 1, to = &word) else "")) }
   let numbers = stack([
     3u64,
     14,
@@ -220,15 +220,15 @@ entry(start: ptr) -> u32 {
   for number in numbers {
     let own = wrap(number + none)
     let low = wrap(u32(own))
-    store(u32, address(bytes), low)
-    store(u32, address(bytes) + 4, low)
-    store(u32, address(bytes) + 8, low)
-    store(u64, address(bytes) + 16, own)
-    store(u64, address(bytes) + 24, own)
-    for nth in 1..3 { store(u32, address(bytes) + nth * size(Claimed), low) }
-    let k = view_from_pointer([Claimed], address(bytes), 1)[0]
-    let all = view_from_pointer([Claimed], address(bytes), 3)
-    let kind = view_from_pointer([Kind], address(bytes), 1)[0]
+    unsafe { store(u32, address(bytes), low) }
+    unsafe { store(u32, address(bytes) + 4, low) }
+    unsafe { store(u32, address(bytes) + 8, low) }
+    unsafe { store(u64, address(bytes) + 16, own) }
+    unsafe { store(u64, address(bytes) + 24, own) }
+    for nth in 1..3 { unsafe { store(u32, address(bytes) + nth * size(Claimed), low) } }
+    let k = unsafe { view_from_pointer([Claimed], address(bytes), 1)[0] }
+    let all = unsafe { view_from_pointer([Claimed], address(bytes), 3) }
+    let kind = unsafe { view_from_pointer([Kind], address(bytes), 1)[0] }
     let x = wrap(low ^ 0x5A5A5A5A)
     let made = stack([
       by_few(k = k, x = x),

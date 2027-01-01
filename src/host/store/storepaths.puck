@@ -3,53 +3,53 @@
 ///
 /// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the host and launcher). This
 /// module is `raw` because it passes paths to OS calls.
-raw module StorePaths
+module StorePaths
 import Bytes
 import FileErrors
 import Os
 import Texts
 
 struct State { root: ptr }
-cell state
+unsafe { cell state }
 
 /// Makes the directory [at] (a NUL-terminated path) the store of this process. All functions of the store work in it.
-export fn set_root(at: ptr) { State(address(state)).root = at }
+export unsafe fn set_root(at: ptr) { State(address(state)).root = at }
 
 /// Returns the path of the store, or an empty text before [set_root]. A NUL follows a path.
-export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)).root) else "" }
+export fn root() -> [u8] { return unsafe { Bytes.borrow_c_string(p = State(address(state)).root) else "" } }
 
 /// Formats `root()` + [after] + lowercase hex of [name] into [out] (NUL-terminated), or no text if that has more than
 /// 1,023 bytes, so that no file is found. Returns the address of [out].
-export fn path_of(after: [u8], name: [u8], out: &[u8; Os.path_room]) -> ptr {
+export unsafe fn path_of(after: [u8], name: [u8], out: &[u8; Os.path_room]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = "", suffix = "", out = &out)
 }
 
 /// Formats the path of the file in [folder] that is called by the lowercase hex of [name] into [out], as [path_of]
 /// does. No [folder] gives no text, as half a path would lead to something else.
-export fn path_in(folder: ptr, name: [u8], out: &[u8; Os.path_room]) -> ptr {
+export unsafe fn path_in(folder: ptr, name: [u8], out: &[u8; Os.path_room]) -> ptr {
   let front = Bytes.borrow_c_string(p = folder) else { return nowhere(out = &out) }
   return joined(folder = front, after = "/", name = name, end = "", suffix = "", out = &out)
 }
 
 /// The same for the file in [folder] that is called [name] as it is. No [folder] or no [name] gives no text.
-export fn path_as(folder: ptr, name: ptr, out: &[u8; Os.path_room]) -> ptr {
+export unsafe fn path_as(folder: ptr, name: ptr, out: &[u8; Os.path_room]) -> ptr {
   let front = Bytes.borrow_c_string(p = folder) else { return nowhere(out = &out) }
   let last = Bytes.borrow_c_string(p = name) else { return nowhere(out = &out) }
   return joined(folder = front, after = "/", name = "", end = last, suffix = "", out = &out)
 }
 
 // The path that leads nowhere.
-fn nowhere(out: &[u8; Os.path_room]) -> ptr {
+unsafe fn nowhere(out: &[u8; Os.path_room]) -> ptr {
   out[0] = '\0'
   return address(out)
 }
 
 /// Formats the path of a program into [out] as [path_of] does, with [end] and [Os.suffix] behind [name].
-export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; Os.path_room]) -> ptr {
+export unsafe fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; Os.path_room]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = end, suffix = Os.suffix, out = &out)
 }
 
-fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; Os.path_room]) -> ptr {
+unsafe fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; Os.path_room]) -> ptr {
   let w = stack(Texts.Writer(to = &out[0..Os.path_room - 1]))
   w.write(folder)
   w.write(after)
@@ -65,6 +65,6 @@ fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &
 /// Creates the folder `root()` + [after] + lowercase hex of [name] if it is not there. Returns `false` after recording
 /// any error.
 export positional fn make_folder(after: [u8], name: [u8]) -> bool {
-  let path = path_of(after = after, name = name, out = stack([u8; Os.path_room]))
-  return Os.make_dir(path = path) or FileErrors.note(what = "mkdir", path = path)
+  let path = unsafe { path_of(after = after, name = name, out = stack([u8; Os.path_room])) }
+  return unsafe { Os.make_dir(path = path) or FileErrors.note(what = "mkdir", path = path) }
 }

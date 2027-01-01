@@ -2,7 +2,7 @@
 /// `Content-Length` (`spec/channel.md` §1). The server of a channel and that of a page respond over it. Every call
 /// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread. The module
 /// is raw because sockets take addresses.
-raw module HttpConnections
+module HttpConnections
 import Durations
 import HttpMessages
 import Lists
@@ -46,12 +46,12 @@ export struct Head {
 
 /// Connects to [ipv4] and [port]. Returns `false` if it cannot.
 export positional fn connect(c: &Connection, ipv4: u32, port: u32 in 0..=65535) -> bool {
-  let place = stack(16)
-  write_place(place, ipv4, port)
+  let place = unsafe { stack(16) }
+  unsafe { write_place(place, ipv4, port) }
   let socket = Os.open_socket()
   if socket == 0 { return false }
   c.use_socket(socket)
-  if Os.connect(s = socket, to = place) or (Os.unfinished() and c.waits(true) and Os.connected(s = socket)) {
+  if unsafe { Os.connect(s = socket, to = place) or (Os.unfinished() and c.waits(true) and Os.connected(s = socket)) } {
     return true
   }
   c.close()
@@ -59,7 +59,7 @@ export positional fn connect(c: &Connection, ipv4: u32, port: u32 in 0..=65535) 
 }
 
 // Writes a `sockaddr_in` to the 16 bytes at [to].
-positional fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
+positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
   store(u16, to, 2)      // AF_INET
   store(u16, to + 2, bswap(u16(port)))
   store(u32, to + 4, bswap(ipv4))
@@ -70,17 +70,17 @@ export struct Listener { socket: u64 port: u32 }
 
 /// Listens at [ipv4] and [port], or at a port that is free for 0. Returns `none` if it cannot.
 export positional fn listen(ipv4: u32, port: u32 in 0..=65535) -> Listener? {
-  let at = stack(16)
-  write_place(at, ipv4, port)
-  let socket = Os.listen(at = at)
+  let at = unsafe { stack(16) }
+  unsafe { write_place(at, ipv4, port) }
+  let socket = unsafe { Os.listen(at = at) }
   if socket == 0 { return none }
-  return Listener(socket = socket, port = bswap(load(u16, at + 2)))
+  return unsafe { Listener(socket = socket, port = bswap(load(u16, at + 2))) }
 }
 
 /// Has each who comes to the [socket] of a [Listener] served by the function [converse], a `fn(socket: ptr) -> u32`, on
 /// a thread of its own with [stack] bytes. Returns once the end was asked for, if the program listens for that
 /// (`Os.listen_quit`), and else never.
-export positional fn serve_connections(socket: u64, converse: ptr, stack: u64) {
+export positional unsafe fn serve_connections(socket: u64, converse: ptr, stack: u64) {
   while Os.times_asked() == 0 unbounded {
     let _ = Os.poll(s = socket, sends = false, milliseconds = 200)
     while true unbounded {

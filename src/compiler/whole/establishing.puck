@@ -7,7 +7,7 @@
 /// The walk takes the code, the function, the heads, the types and whether the module is raw, and the results that are
 /// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
 /// not ask about. So the walk gets them [bare]: of each nothing but its constants and their numbers.
-raw module Establishing
+module Establishing
 import Traces
 import BuildCaches
 import Core
@@ -210,7 +210,7 @@ positional fn bare(p: &Provers, c: &Writing.Writer) -> &[Modules.Shown] {
     if let shown = &from.module[0] {
       let words: &[u64] = room.zeros(each)
       if length(words) != 0 {
-        let view = view_from_pointer(&[Modules.Module], address(words), 1)
+        let view = unsafe { view_from_pointer(&[Modules.Module], address(words), 1) }
         let to = &view[0]
         to.name = shown.name
         to.constants = shown.constants

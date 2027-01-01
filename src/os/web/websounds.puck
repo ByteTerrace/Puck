@@ -1,11 +1,11 @@
 /// The microphone and the loudspeaker of a page for [SoundWays], by an audio worklet, which `Sound` in
 /// [system.js](../../host/web/system.js) has (`spec/web.md` §8).
 // Raw: the page takes addresses.
-raw module WebSounds
+module WebSounds
 import SoundRings
 import SoundWays
 
-foreign c {
+unsafe { foreign c {
   fn page_open(is_mic: u32, name: ptr, count: u64, bell: ptr) -> u32
   fn page_close(is_mic: u32)
   fn page_level() -> i32
@@ -14,12 +14,12 @@ foreign c {
   fn page_name(is_mic: u32, nth: u32, to: ptr, room: u64) -> i64
   fn page_give(from: ptr, count: u32, rate: u32, tick: u32) -> u32
   fn page_collect(who: u32, to: ptr, most: u32, told: ptr) -> u32
-}
+} }
 
 /// As in the module for Windows. The functions are those of the page.
 export const needs: u32 in 0..=SoundWays.entries_most = 8
 
-export positional fn name_of(nth: u32) -> ptr {
+export positional unsafe fn name_of(nth: u32) -> ptr {
   return match nth {
     0 { "sound_open" }
     1 { "sound_close" }
@@ -34,16 +34,16 @@ export positional fn name_of(nth: u32) -> ptr {
 
 /// Has [w] use the sound of the page. Returns `false` if it has none.
 export positional fn begin(w: &SoundWays.Ways) -> bool {
-  for i in 0..needs { if w.entries[i] == null { return false } }
-  SoundWays.put(&w, .open, address(open))
-  SoundWays.put(&w, .close, address(close))
-  SoundWays.put(&w, .rest, address(rest))
-  SoundWays.put(&w, .hear, address(hear))
-  SoundWays.put(&w, .level, address(level))
-  SoundWays.put(&w, .play, address(play))
-  SoundWays.put(&w, .name, address(name))
-  SoundWays.put(&w, .give, address(give))
-  SoundWays.put(&w, .collect, address(collect))
+  for i in 0..needs { if unsafe { w.entries[i] == null } { return false } }
+  unsafe { SoundWays.put(&w, .open, address(open)) }
+  unsafe { SoundWays.put(&w, .close, address(close)) }
+  unsafe { SoundWays.put(&w, .rest, address(rest)) }
+  unsafe { SoundWays.put(&w, .hear, address(hear)) }
+  unsafe { SoundWays.put(&w, .level, address(level)) }
+  unsafe { SoundWays.put(&w, .play, address(play)) }
+  unsafe { SoundWays.put(&w, .name, address(name)) }
+  unsafe { SoundWays.put(&w, .give, address(give)) }
+  unsafe { SoundWays.put(&w, .collect, address(collect)) }
   // Everything in a page takes turns in one thread. So a world keeps 80 ms, and a talk 20 for less delay.
   w.target = if w.hears then 960 else 3840
   w.between = 384
@@ -54,7 +54,7 @@ export positional fn begin(w: &SoundWays.Ways) -> bool {
 
 const most: u32 = 1024
 
-foreign puck {
+unsafe { foreign puck {
   fn open(ways: ptr, is_mic: u32) -> u32 {
     let w = &SoundWays.Ways(ways)
     let s = if is_mic != 0 then &w.mic else &w.speaker
@@ -129,4 +129,4 @@ foreign puck {
       to.came(count = count)
     }
   }
-}
+} }

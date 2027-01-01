@@ -1,6 +1,6 @@
 /// Computes frame start times (`spec/frame.md` §6) on the host monotonic clock (ns) using display refresh timestamps
 /// and present-wait completions. Owned and written exclusively by the frame thread.
-raw module Pacer
+module Pacer
 
 /// Maximum wait timeout for a single frame operation (100 ms, in ns).
 export const timeout: u64 = 100000000
@@ -276,6 +276,6 @@ export fn sleep(host: Host, p: &Block, at: u64) {
   for i in 0..4 {
     let left = sat(at - host.now_ns())
     if left < wait_slack { break }
-    let _ = host.wait(word = address(p.quiet), expected = 0, timeout = min(wrap(left - wait_slack + 1), timeout))
+    let _ = unsafe { host.wait(word = address(p.quiet), expected = 0, timeout = min(wrap(left - wait_slack + 1), timeout)) }
   }
 }

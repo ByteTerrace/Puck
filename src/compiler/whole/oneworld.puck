@@ -2,7 +2,7 @@
 /// after each tick whatever its code was made for, a save that another code goes on from, a world that is what it was
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Worldmaking.Through]).
-raw module OneWorld
+module OneWorld
 import Apart
 import Arenas
 import Blueprints
@@ -643,7 +643,7 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 // A world with something of each that a name can stand for, two modules that have the same functions, and a raw one
 // that only a constant runs.
 const walk = """
-raw module Cast
+module Cast
 export fn reach() -> u32 { return 40 }
 module Walk
 import Cast

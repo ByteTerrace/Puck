@@ -1,6 +1,6 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
-raw module Checkouts
+module Checkouts
 import Tracing
 import Arenas
 import CommandLine
@@ -234,9 +234,9 @@ export positional fn name_of_entry(m: &Shell.Shell, files: [Shell.Path], suffix:
   for path in files {
     let text = m.read(path.text) else ""
     if Texts.find(text = text, part = "entry") == none { continue }
-    let place = Files.read(source = text, asked = .tree, by = &m.system)
-    if place == null { return "" }
-    let file = &view_from_pointer(&[Files.File], place, 1)[0]
+    let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
+    if unsafe { place == null } { return "" }
+    let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
     let tree = &file.tree
     let end = tree.node(0).next
     var at: u32 = 1

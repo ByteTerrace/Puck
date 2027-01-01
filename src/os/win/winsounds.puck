@@ -2,13 +2,13 @@
 /// by one event when they want something, so nobody waits longer than the device does. Windows brings 48,000 samples in
 /// a second to the rate of a device that has another one.
 // Raw: calls the functions in the tables of COM objects.
-raw module WinSounds
+module WinSounds
 import SoundLinks
 import SoundWays
 import Texts
 import Uuids
 
-foreign c {
+unsafe { foreign c {
   fn begin_com(reserved: ptr, how: u32) -> i32
   fn end_com()
   fn create(class: ptr, outer: ptr, context: u32, id: ptr, out: ptr) -> i32
@@ -37,7 +37,7 @@ foreign c {
   fn open_mapping(access: u32, inherits: i32, name: ptr) -> ptr
   fn map_view(mapping: ptr, access: u32, high: u32, low: u32, bytes: u64) -> ptr
   fn unmap_view(place: ptr) -> i32
-}
+} }
 
 // ---- The functions of the system
 
@@ -49,9 +49,9 @@ enum Entry: u32 {
 /// into [SoundWays.Ways.entries] before [begin].
 export const needs: u32 in 0..=SoundWays.entries_most = 12
 
-export positional fn library_of(nth: u32) -> ptr { return if nth < 4 then "ole32.dll" else "kernel32.dll" }
+export positional unsafe fn library_of(nth: u32) -> ptr { return if nth < 4 then "ole32.dll" else "kernel32.dll" }
 
-export positional fn name_of(nth: u32) -> ptr {
+export positional unsafe fn name_of(nth: u32) -> ptr {
   return match nth {
     0 { "CoInitializeEx" }
     1 { "CoUninitialize" }
@@ -70,19 +70,19 @@ export positional fn name_of(nth: u32) -> ptr {
 
 /// Has [w] use the devices of Windows. Returns `false` if the system has no sound.
 export positional fn begin(w: &SoundWays.Ways) -> bool {
-  for i in 0..needs { if w.entries[i] == null { return false } }
-  w.own = make_event(at = entry(w, .make_event), security = null, manual = 0, initial = 0, name = null)
-  if w.own == null { return false }
-  SoundWays.put(&w, .open, address(open))
-  SoundWays.put(&w, .close, address(close))
-  SoundWays.put(&w, .rest, address(rest))
-  SoundWays.put(&w, .hear, address(hear))
-  SoundWays.put(&w, .level, address(level))
-  SoundWays.put(&w, .play, address(play))
-  SoundWays.put(&w, .name, address(name))
-  SoundWays.put(&w, .finish, address(finish))
-  SoundWays.put(&w, .map, address(map))
-  SoundWays.put(&w, .unmap, address(unmap))
+  for i in 0..needs { if unsafe { w.entries[i] == null } { return false } }
+  unsafe { w.own = make_event(at = entry(w, .make_event), security = null, manual = 0, initial = 0, name = null) }
+  if unsafe { w.own == null } { return false }
+  unsafe { SoundWays.put(&w, .open, address(open)) }
+  unsafe { SoundWays.put(&w, .close, address(close)) }
+  unsafe { SoundWays.put(&w, .rest, address(rest)) }
+  unsafe { SoundWays.put(&w, .hear, address(hear)) }
+  unsafe { SoundWays.put(&w, .level, address(level)) }
+  unsafe { SoundWays.put(&w, .play, address(play)) }
+  unsafe { SoundWays.put(&w, .name, address(name)) }
+  unsafe { SoundWays.put(&w, .finish, address(finish)) }
+  unsafe { SoundWays.put(&w, .map, address(map)) }
+  unsafe { SoundWays.put(&w, .unmap, address(unmap)) }
   // The device takes 10 ms at each event. 20 ms are there after it, and 10 just before the next.
   w.target = 960
   w.between = 0
@@ -91,7 +91,7 @@ export positional fn begin(w: &SoundWays.Ways) -> bool {
   return true
 }
 
-positional fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
+positional unsafe fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
 
 // ---- The devices
 
@@ -111,10 +111,10 @@ const event_flags: u32 = 0x88040000        // AUTOCONVERTPCM, SRC_DEFAULT_QUALIT
 // WAVEFORMATEX for floats of 32 bits.
 struct Format { tag: u16 = 3 channels: u16 rate: u32 = 48000 bytes: u32 frame: u16 bits: u16 = 32 more: u16 = 0 }
 
-positional fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
-positional fn let_go(of: ptr) { if of != null { let _ = release(at = method(of, 2), of = of) } }
+positional unsafe fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
+positional unsafe fn let_go(of: ptr) { if of != null { let _ = release(at = method(of, 2), of = of) } }
 
-positional fn enumerator(w: SoundWays.Ways) -> ptr {
+positional unsafe fn enumerator(w: SoundWays.Ways) -> ptr {
   let found = stack([u64; 1])
   let is_made = create(
     at = entry(w, .create),
@@ -127,7 +127,7 @@ positional fn enumerator(w: SoundWays.Ways) -> ptr {
   return if is_made then ptr(found[0]) else null
 }
 
-positional fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Name) {
+positional unsafe fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Name) {
   to.count = 0
   let store = stack([u64; 1])
   // IMMDevice::OpenPropertyStore to be read, and IPropertyStore::GetValue, which gives a text of 16 bits as VT_LPWSTR.
@@ -158,7 +158,7 @@ positional fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Name) {
   let_go(own)
 }
 
-foreign puck {
+unsafe { foreign puck {
   fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
     let w = &SoundWays.Ways(ways)
     // Another thread than that with the devices can ask.
@@ -167,27 +167,27 @@ foreign puck {
     if has_com { end_com(at = entry(w, .end_com)) }
     return if is_found then 1 else 0
   }
-}
+} }
 
 positional fn read_nth(w: SoundWays.Ways, flow: u32, nth: u32, to: &SoundWays.Name) -> bool {
-  let all = enumerator(w)
-  if all == null { return false }
+  let all = unsafe { enumerator(w) }
+  if unsafe { all == null } { return false }
   let found = stack([u64; 1])
-  let has = all_devices(at = method(all, 3), of = all, flow = flow, mask = 1, out = address(found)) >= 0
-  let_go(all)
+  let has = unsafe { all_devices(at = method(all, 3), of = all, flow = flow, mask = 1, out = address(found)) >= 0 }
+  unsafe { let_go(all) }
   if not has { return false }
-  let devices = ptr(found[0])
-  let is_there = item(at = method(devices, 4), of = devices, nth = nth, out = address(found)) >= 0
-  let_go(devices)
+  let devices = unsafe { ptr(found[0]) }
+  let is_there = unsafe { item(at = method(devices, 4), of = devices, nth = nth, out = address(found)) >= 0 }
+  unsafe { let_go(devices) }
   if not is_there { return false }
-  read_name(w, ptr(found[0]), &to)
-  let_go(ptr(found[0]))
+  unsafe { read_name(w, ptr(found[0]), &to) }
+  unsafe { let_go(ptr(found[0])) }
   return true
 }
 
 // The device with the name that was chosen, or the usual one: for talking (eCommunications) if somebody talks, or else
 // for all that plays (eConsole).
-positional fn find(w: &SoundWays.Ways, is_mic: bool, wanted: SoundWays.Name) -> ptr {
+positional unsafe fn find(w: &SoundWays.Ways, is_mic: bool, wanted: SoundWays.Name) -> ptr {
   // COINIT_MULTITHREADED. A thread that has COM already in another way uses that.
   if w.more[0] == 0 and begin_com(at = entry(w, .begin_com), reserved = null, how = 0) >= 0 { w.more[0] = 1 }
   let all = enumerator(w)
@@ -215,7 +215,7 @@ positional fn find(w: &SoundWays.Ways, is_mic: bool, wanted: SoundWays.Name) -> 
   return if has then ptr(found[0]) else null
 }
 
-foreign puck {
+unsafe { foreign puck {
   fn open(ways: ptr, is_mic: u32) -> u32 {
     let w = &SoundWays.Ways(ways)
     let s = if is_mic != 0 then &w.mic else &w.speaker
@@ -336,7 +336,7 @@ foreign puck {
     w.own = null
     w.more[0] = 0
   }
-}
+} }
 
 // ---- Memory that two programs have
 
@@ -354,7 +354,7 @@ example {
   to[5] == '\\' and to[16] == '.' and to[17] == '1' and to[21] == '7' and to[22] == 0
 }
 
-foreign puck {
+unsafe { foreign puck {
   fn map(ways: ptr, who: u32) -> ptr {
     let w = &SoundWays.Ways(ways)
     let name = stack([u16; 40])
@@ -390,4 +390,4 @@ foreign puck {
     if w.more[1] != 0 { let _ = close_handle(at = entry(w, .close), handle = ptr(w.more[1])) }
     w.more[1] = 0
   }
-}
+} }

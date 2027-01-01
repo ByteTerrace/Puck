@@ -1,6 +1,6 @@
 /// A stand-in for Entra ID and for the endpoints that the hosts of Azure have for their identities. It checks what the
 /// documents of each grant say, and issues tokens that the other stand-ins of [Stands] know.
-raw module EntraStand
+module EntraStand
 import Http
 import JsonSupplies
 import JsonTrees

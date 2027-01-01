@@ -1,6 +1,6 @@
 /// What the processor and the system can run: whether all that every program needs is there, the instruction set whose
 /// code runs here, and optional extensions. Raw because it asks the processor once and keeps the answer in a cell.
-raw module Cpu
+module Cpu
 
 /// Optional extensions of the processor beyond the instruction sets of [isa_level].
 export flags Features: u64 {
@@ -144,15 +144,15 @@ example {
 
 // A u64: 0 before the first question, then bit 0 set, bit 1 set for ISA 2, and the [Features] behind them. One store
 // publishes all of it. The answer is kept because a virtual machine leaves to its host at each CPUID.
-cell known
+unsafe { cell known }
 const asked: u64 = 1
 const upper: u64 = 2
 const features_at: u32 = 2
 
 // Returns what [known] holds, and asks the processor if nobody has.
 fn answers() -> u64 {
-  let at = address(known)
-  let kept = load(u64, at)
+  let at = unsafe { address(known) }
+  let kept = unsafe { load(u64, at) }
   if kept != 0 { return kept }
   let words = read_words()
   // [missing_baseline_feature] found OSXSAVE, which makes XGETBV valid.
@@ -161,7 +161,7 @@ fn answers() -> u64 {
   let found = if words.one_ecx & aes_bit != 0 then sha | .aes else sha
   let all = (u64(found) << features_at) | (if isa == 2 then upper else 0) | asked
   // Another thread may have called [limit_isa] since the load. Its choice stands.
-  let before = atomic_compare_exchange(u64, at = at, expected = 0, value = all)
+  let before = unsafe { atomic_compare_exchange(u64, at = at, expected = 0, value = all) }
   return if before == 0 then all else before
 }
 
@@ -179,9 +179,9 @@ export fn is_there() -> bool { return cpuid(leaf = 0, subleaf = 0).x != 0 }
 
 /// Has [isa_level] answer [level] from now on, where there is no processor to ask: a page of the web asks its browser.
 export fn take_isa(level: u32) {
-  store(u64, address(known), (answers() & ~upper) | (if level == 2 then upper else 0))
+  unsafe { store(u64, address(known), (answers() & ~upper) | (if level == 2 then upper else 0)) }
 }
 
 /// Has [isa_level] answer 1 from now on, whatever the processor has. [features] stays as it is. Call it before anything
 /// is mapped.
-export fn limit_isa() { store(u64, address(known), answers() & ~upper) }
+export fn limit_isa() { unsafe { store(u64, address(known), answers() & ~upper) } }

@@ -12,7 +12,7 @@
 /// nothing.
 ///
 /// The module is raw because a credential has the addresses of its functions.
-raw module GitHub
+module GitHub
 import Admissions
 import Base64
 import Credentials
@@ -49,10 +49,10 @@ export struct Options {
 /// whoever types it lets this program in as themselves. It holds for [seconds].
 export struct Prompt { address: [u8] code: [u8] seconds: u64 }
 
-foreign puck { fn shows(prompt: ptr) -> u32 }
+unsafe { foreign puck { fn shows(prompt: ptr) -> u32 } }
 
 /// The prompt at [at], for the function of [Options.shows_code]. It holds during that call.
-export positional fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
+export positional unsafe fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
 
 /// The address of GitHub, and that of its REST API.
 const usual_host: [u8] = "https://github.com"
@@ -98,7 +98,7 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
     )
   ]))
   if length(own) != 1 or base.room.short { return j.short() }
-  to = Credentials.Credential(
+  unsafe { to = Credentials.Credential(
     name = name,
     gives = u64(address(give)),
     applies = u64(address(put_on)),
@@ -106,14 +106,14 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
     own = u64(address(own)),
     key = own[0].key,
     lasts = options.lasts,
-  )
+  ) }
   return true
 }
 
 /// Forgets the user of [who], also in the file of [Credentials.keep_in]. The next request asks them to sign in again.
 /// GitHub itself takes the App back at a user's word alone, in their settings.
 export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
-  if who.gives != u64(address(give)) {
+  if unsafe { who.gives != u64(address(give)) } {
     return j.fail(.wrong, ["sign-out: `", who.name, "` is no user who signed in to GitHub here"])
   }
   return Credentials.forget_for(&j, &who)
@@ -138,7 +138,7 @@ positional fn key_of(j: &Jobs.Job, parts: [[u8]]) -> [u8] {
 
 // ---- The functions of the credential
 
-positional fn setup_at(at: ptr) -> [Setup] where length(result) == 1 { return view_from_pointer([Setup], at, 1) }
+positional unsafe fn setup_at(at: ptr) -> [Setup] where length(result) == 1 { return view_from_pointer([Setup], at, 1) }
 
 // Whether the token may go to [origin]. Whoever clones from a stranger hands over the same credential as for GitHub, and
 // a kept token is found without a look at where it goes, so this is asked ahead of getting one and of sending one.
@@ -148,7 +148,7 @@ positional fn is_ours(j: &Jobs.Job, s: Setup, origin: [u8]) -> bool {
       or j.fail(.unavailable, [name, ": the token is for ", s.host, " and not for ", origin])
 }
 
-fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = setup_at(own)[0]
   let wanted = &Credentials.want_at(want)[0]
@@ -163,7 +163,7 @@ fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
 }
 
 // Git takes the token as a password, and the API as it is.
-fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
+unsafe fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = setup_at(own)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
@@ -188,7 +188,7 @@ positional fn is_enterprise(s: Setup, url: [u8]) -> bool {
 }
 
 // A token that the user or an owner took back ends before its time: with another one it can go on.
-fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+unsafe fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   let answer = view_from_pointer([HttpRequests.Response], response, 1)[0]
   if answer.status != u32(HttpMessages.Status.unauthorized) { return 0 }
   Credentials.want_at(want)[0].is_new = true
@@ -327,7 +327,7 @@ positional fn sign_in(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool {
   }
   if s.shows_code == 0 {
     Surroundings.say(j.room.joined(["To sign in, open ", prompt.address, " and type the code ", prompt.code, "\n"]))
-  } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
+  } else if unsafe { shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 } {
     return j.fail(.signed_out, [name, ": the program did not show the code"])
   }
   let until = from.plus(Durations.seconds(min(seconds, s.patience)))

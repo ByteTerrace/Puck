@@ -5,14 +5,14 @@
 /// millisecond of it the kernel notes the next instruction. So a thread that waits has no notes and costs nothing, and
 /// nothing of this is in the process itself. The notes are of code outside of the kernel only, which every user may ask
 /// for unless `kernel.perf_event_paranoid` is above 2.
-raw module Sampler
+module Sampler
 import Bytes
 import Durations
 import Os
 import Texts
 import Timers
 
-foreign sysv "libc.so.6" {
+unsafe { foreign sysv "libc.so.6" {
   fn sampler_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sampler_mmap(
     address: ptr,
@@ -24,7 +24,7 @@ foreign sysv "libc.so.6" {
   ) -> ptr as "mmap" version "GLIBC_2.2.5"
   fn sampler_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
   fn sampler_close(fd: i32) as "close" version "GLIBC_2.2.5"
-}
+} }
 
 /// The most threads of a process that are looked at.
 export const most_threads: u32 = 256
@@ -96,14 +96,14 @@ const page: u64 = 4096
 export fn open(t: &Target, process: u32) -> bool {
   t.process = process
   find_threads(t = &t)
-  return any(for i in 0..t.count { t.threads[i].page != null })
+  return any(for i in 0..t.count { unsafe { t.threads[i].page != null } })
 }
 
 /// Gives back what [open] took. The names and the counts of the threads stay.
 export fn close(t: &Target) {
   for i in 0..t.count {
-    if t.threads[i].page != null { sampler_munmap(address = t.threads[i].page, length = page + notes) }
-    t.threads[i].page = null
+    if unsafe { t.threads[i].page != null } { unsafe { sampler_munmap(address = t.threads[i].page, length = page + notes) } }
+    unsafe { t.threads[i].page = null }
   }
 }
 
@@ -122,7 +122,7 @@ fn find_threads(t: &Target) {
   path.write_number(t.process)
   path.write("/task\0")
   for i in 0..t.count { t.threads[i].is_there = false }
-  let _ = Os.each_directory(path = address(path.to), given = address(t), visit = address(note_thread))
+  let _ = unsafe { Os.each_directory(path = address(path.to), given = address(t), visit = address(note_thread)) }
 }
 
 // How many notes are due in [length], one each [period].
@@ -130,7 +130,7 @@ positional fn notes_in(length: Durations.Duration) -> u64 {
   return length.whole_pieces(period) else fault("the period of the notes has no length")
 }
 
-fn note_thread(given: ptr, name: ptr) {
+unsafe fn note_thread(given: ptr, name: ptr) {
   let t = &view_from_pointer(&[Target], given, 1)[0]
   // A name that no view holds is no number of a thread.
   let entry = Bytes.borrow_c_string(p = name) else { return }
@@ -157,7 +157,7 @@ fn note_thread(given: ptr, name: ptr) {
 }
 
 // Has the kernel note where the thread [id] is, and returns the address of the page about these notes, or null.
-fn notes_of(t: &Target, id: u64) -> ptr {
+unsafe fn notes_of(t: &Target, id: u64) -> ptr {
   let asked = stack(attr_bytes)
   Bytes.fill(to = asked, value = 0, count = attr_bytes)
   store(u32, asked, type_software)
@@ -193,7 +193,7 @@ fn kernel_time(t: &Target, id: u64) -> u64 {
   path.write("/task/")
   path.write_number(id)
   path.write("/stat\0")
-  let file = Os.open_read(path = address(path.to))
+  let file = unsafe { Os.open_read(path = address(path.to)) }
   if file == 0 { return 0 }
   let text = stack([u8; stat_bytes])
   let count = Os.read(file = file, to = text) else 0
@@ -218,21 +218,21 @@ export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threa
   var found: u32 in 0..=most_threads = 0
   while t.next < t.count bound most_threads {
     let i = min(t.next, most_threads - 1)
-    let all = t.threads[i].page
-    if all != null {
-      let head = load(u64, all + data_head_at)
-      var tail = load(u64, all + data_tail_at)
+    let all = unsafe { t.threads[i].page }
+    if unsafe { all != null } {
+      let head = unsafe { load(u64, all + data_head_at) }
+      var tail = unsafe { load(u64, all + data_tail_at) }
       while tail < head and found < most_threads unbounded {
         // A `u32` that says what it is, and its size at 6. All of them are a multiple of 8 bytes, so none is cut within one.
-        let front = load(u64, all + page + (tail & (notes - 1)))
+        let front = unsafe { load(u64, all + page + (tail & (notes - 1))) }
         let bytes = front >> 48
         if front & 0xFFFFFFFF == record_sample {
-          to[found] = Sample(thread = i, at = load(u64, all + page + (wrap(tail + 8) & (notes - 1))))
+          unsafe { to[found] = Sample(thread = i, at = load(u64, all + page + (wrap(tail + 8) & (notes - 1)))) }
           found += 1
         }
         tail = if bytes == 0 then head else wrap(tail + bytes)
       }
-      atomic_exchange(u64, all + data_tail_at, tail)
+      unsafe { atomic_exchange(u64, all + data_tail_at, tail) }
       if found == most_threads { return found }
     }
     t.next = min(t.next + 1, most_threads)
@@ -245,21 +245,21 @@ export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threa
 export fn read(t: &Target, at: u64, to: &[u8]) -> bool {
   let here = stack([u64; 2])
   let there = stack([u64; 2])
-  here[0] = u64(address(to))
+  unsafe { here[0] = u64(address(to)) }
   here[1] = length(to)
   there[0] = at
   there[1] = length(to)
   // Linux lets a process read so of those that it started.
-  return sampler_syscall(nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
-          & 0x7FFFFFFF)
+  return unsafe { sampler_syscall(nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
+          & 0x7FFFFFFF) }
 }
 
-foreign puck { fn visit_code(given: ptr, from: u64, bytes: u64, file: ptr) }
+unsafe { foreign puck { fn visit_code(given: ptr, from: u64, bytes: u64, file: ptr) } }
 
 /// Calls [visit], a `fn(given: ptr, from: u64, bytes: u64, file: ptr)`, with the range of memory of the process that
 /// has the code at [place], and the path of the file that it is of, or null for memory that the process wrote itself.
 /// It calls nobody where no code is.
-export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
+export unsafe fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
   let path = stack(Texts.Writer(to = stack([u8; 64])))
   path.write("/proc/")
   path.write_number(t.process)
@@ -323,7 +323,7 @@ export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; name_room]) -
   path.write("/task/")
   path.write_number(t.threads[i].id)
   path.write("/comm\0")
-  let file = Os.open_read(path = address(path.to))
+  let file = unsafe { Os.open_read(path = address(path.to)) }
   if file == 0 { return "" }
   let count = Os.read(file = file, to = &to) else 0
   Os.close(file = file)

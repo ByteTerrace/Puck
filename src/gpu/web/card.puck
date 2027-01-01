@@ -5,7 +5,7 @@
 /// Of each program the page keeps the pipelines, the buffer of what the world shows and that of what its kernels work
 /// out. The browser has the canvas and what is behind it: nothing here makes swapchains, frees what a frame still uses,
 /// or says when to begin a frame.
-raw module WebCard implements Cards
+module WebCard implements Cards
 import FramePrograms
 import Integers
 import Plans
@@ -15,7 +15,7 @@ import Scenes
 import Texts
 
 // Functions of the page, whose addresses [open] asks for.
-foreign c {
+unsafe { foreign c {
   fn find(name: ptr) -> ptr
   // Whether the page has a card to draw with, or 2 where it wants no picture.
   fn begin_card() -> u32
@@ -30,7 +30,7 @@ foreign c {
   fn draw_frame(frame: ptr)
   // Ends that wait.
   fn release()
-}
+} }
 struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr release: ptr }
 
 // A program that the page has.
@@ -78,15 +78,15 @@ const microsecond = 1000
 // The steps in which the time of a frame counts a tick.
 const tick_steps = 65536
 
-positional fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
+positional unsafe fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
 
 // The page goes over these by their places.
 example {
   size(Command) == 40 and size(Frame) == 56
   let one = stack(Command)
   let all = stack(Frame)
-  address(one.pushed) == address(one) + 16
-  address(all.shown) == address(all) + 16 and address(all.clear) == address(all) + 40
+  unsafe { address(one.pushed) == address(one) + 16 }
+  unsafe { address(all.shown) == address(all) + 16 and address(all.clear) == address(all) + 40 }
 }
 
 export fn target() -> u32 { return u32(FramePrograms.Target.web) }
@@ -96,9 +96,9 @@ export fn room() -> u32 in 0..=1 << 30 { return size(Block) + most_shown }
 // The picture is in the memory of a device.
 export fn memory() -> bool { return false }
 
-export fn lend(card: ptr, memory: ptr, bytes: u64) { }
+export unsafe fn lend(card: ptr, memory: ptr, bytes: u64) { }
 
-export fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
+export unsafe fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
   let b = &Block(card)
   let all = host.sym(library = "page", symbol = "find")
   if all == null { return u32(Refusals.Why.no_web_gpu) }
@@ -115,28 +115,28 @@ export fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
   return u32(if has == 0 then Refusals.Why.no_web_gpu else .none)
 }
 
-export fn draws(card: ptr) -> bool { return not Block(card).blind }
+export unsafe fn draws(card: ptr) -> bool { return not Block(card).blind }
 
-export fn lost(card: ptr) -> bool { return Block(card).lost }
+export unsafe fn lost(card: ptr) -> bool { return Block(card).lost }
 
 // With each frame the display says how large the picture is.
-export fn resized(card: ptr) { }
+export unsafe fn resized(card: ptr) { }
 
-export fn stop(card: ptr) { release(at = Block(card).page.release) }
+export unsafe fn stop(card: ptr) { release(at = Block(card).page.release) }
 
 // The pipelines of a large program, which a browser makes one after the other.
 export fn longest() -> u64 { return pipelines_longest }
 
 // The page frees what the program had, once it has ended.
-export fn close(host: Host, card: ptr) -> bool { return true }
+export unsafe fn close(host: Host, card: ptr) -> bool { return true }
 
-export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
+export unsafe fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
   let _ = host.wait(word = asks, expected = seen, timeout = work_wait)
 }
 
-positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
 
-export fn make(
+export unsafe fn make(
   host: Host,
   card: ptr,
   which: u32,
@@ -167,7 +167,7 @@ export fn make(
   return false
 }
 
-export fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
+export unsafe fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
   let b = &Block(card)
   let p = &b.programs[which & 1]
   Plans.upload(state = state, fixed = fixed, to = shown_at(&b), fields = p.fields)
@@ -175,7 +175,7 @@ export fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
 }
 
 // Has the page make the pipelines of the program at [program].
-positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
+positional unsafe fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
   let needs = stack(FramePrograms.Needs)
   let fault = Scenes.check(
     program = program,
@@ -223,20 +223,20 @@ positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: pt
   return true
 }
 
-export fn next(host: Host, card: ptr) -> u64 {
+export unsafe fn next(host: Host, card: ptr) -> u64 {
   let b = &Block(card)
   if wait_for_display(at = b.page.next, to = address(b.wanted)) == 0 { b.lost = true }
   return b.wanted.now
 }
 
-export fn begin(host: Host, card: ptr) -> bool {
+export unsafe fn begin(host: Host, card: ptr) -> bool {
   let b = &Block(card)
   b.began = host.now_ns()
   b.frame.commands = null
   return not b.lost
 }
 
-export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
+export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
   let b = &Block(card)
   let p = &b.programs[which & 1]
   if p.program == null { return 0 }
@@ -301,7 +301,7 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
   return if is_whole then wrap(from + alpha) else 0
 }
 
-export fn show(host: Host, card: ptr) -> bool {
+export unsafe fn show(host: Host, card: ptr) -> bool {
   let b = &Block(card)
   if b.frame.commands != null { draw_frame(at = b.page.draw, frame = address(b.frame)) }
   wrap(b.counted += 1)
@@ -310,13 +310,13 @@ export fn show(host: Host, card: ptr) -> bool {
 }
 
 // The page has no way to ask for the pixels yet, and nobody opens a console there.
-export fn begin_still(host: Host, card: ptr) -> bool { return false }
-export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 { return 2 }
-export fn read_still(card: ptr, out: &[u64; 5]) { out[0] = 0 }
-export fn end_still(host: Host, card: ptr) { }
+export unsafe fn begin_still(host: Host, card: ptr) -> bool { return false }
+export unsafe fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 { return 2 }
+export unsafe fn read_still(card: ptr, out: &[u64; 5]) { out[0] = 0 }
+export unsafe fn end_still(host: Host, card: ptr) { }
 
 // How long the card takes for a pass a browser tells only coarsely, if at all.
-export fn tell(host: Host, card: ptr, which: u32) {
+export unsafe fn tell(host: Host, card: ptr, which: u32) {
   let b = &Block(card)
   let line = stack(Texts.Writer(to = stack([u8; 128])))
   line.write("the page: each frame written in ")

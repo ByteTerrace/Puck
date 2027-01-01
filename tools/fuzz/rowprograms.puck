@@ -1895,7 +1895,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let is_raw = p.drawn.is_so(50) and not is_long
   p.room.push_all(
     &p.sheet,
-    if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
+    if is_raw then "/// Drawn by tools/fuzz.\nmodule Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
   )
   if p.uses_bits { p.room.push_all(&p.sheet, "import Bits\n") }
   if p.uses_sets { p.room.push_all(&p.sheet, "import BitWords\n") }

@@ -1,7 +1,7 @@
 /// Trial of duplicate computations. Link with --root tests/twins/twins.puck and the compiler search folders. Give
 /// program names from Systems, or paths after "files". "source" reads just the declarations of a snapshot. Each group
 /// is evidence for review. Only a proof answers for every argument, and only for the lowered values.
-raw module TwinTrial takes TwinTrial, Shell, Making, Sourcing, Systems, Commands, Assembling, Examining, Arenas, Pages, Memory, Bytes, Files, Types, Crews, Os, Boots, Faults, Gates, Installs, Root, Terminal, Cpu, Clocks, Floats, Holders, Reserves, StoreLocks, StorePaths, DurableFiles, FileAccess, FileErrors, ContentStore, Versions, Workers, Polishing, Upholding, Derivation, Checkouts, OwnCode, Stores, Worldmaking, LineBooks, CodeKeys, SharedWords, Takers, Comments, Origins, TickEnvs
+module TwinTrial takes TwinTrial, Shell, Making, Sourcing, Systems, Commands, Assembling, Examining, Arenas, Pages, Memory, Bytes, Files, Types, Crews, Os, Boots, Faults, Gates, Installs, Root, Terminal, Cpu, Clocks, Floats, Holders, Reserves, StoreLocks, StorePaths, DurableFiles, FileAccess, FileErrors, ContentStore, Versions, Workers, Polishing, Upholding, Derivation, Checkouts, OwnCode, Stores, Worldmaking, LineBooks, CodeKeys, SharedWords, Takers, Comments, Origins, TickEnvs
 import Arenas
 import Assembling
 import BitProofs
@@ -19,7 +19,7 @@ import Systems
 import Texts
 import TwinFunctions
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(trial), start = start) }
+entry(start: ptr) -> u32 { return unsafe { Shell.run(work = address(trial), start = start) } }
 
 enum Stage: u8 { steps = 0 draws = 1 turn = 2 body = 3 members = 4 constant = 5 table = 6 condition = 7 }
 
@@ -556,7 +556,7 @@ positional fn run_programs(m: &Shell.Shell, index: &Index, first: [u8], args: [S
   return true
 }
 
-fn trial(start: ptr) -> u32 {
+unsafe fn trial(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 1 }
   m.most = 2

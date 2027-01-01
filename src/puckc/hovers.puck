@@ -1,6 +1,6 @@
 /// What an editor shows of the name under the pointer: how it is declared, what its comment says, and what is known of
 /// the value there. And where it is declared, and where it is used.
-raw module Hovers
+module Hovers
 import Documents
 import FileNames
 import Goals

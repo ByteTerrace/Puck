@@ -1,5 +1,5 @@
 // What no variant holds.
-raw module Payloads
+module Payloads
 struct Row { cells: [u8; 4] }
 struct Name { text: [u8] }
 // says T026 "A view"

@@ -3,7 +3,7 @@
 /// process that has them.
 ///
 /// This module is `raw` because it passes paths to OS calls.
-raw module StoreLocks
+module StoreLocks
 import Boots
 import Bytes
 import FileAccess
@@ -26,7 +26,7 @@ struct State {
   // Set while this process does not hold <root>/open shared; allows reads while preventing races with tmp/ cleanup.
   read_only: bool
 }
-cell state
+unsafe { cell state }
 
 // ---- The lock of all that write
 
@@ -37,26 +37,26 @@ export enum Joined { good unsynced unlocked }
 /// directory sync and file locking; removes a newly created directory on failure.
 export fn join(create: bool) -> Joined {
   // Test directory sync before creating lock files, even if another process already holds <root>/open.
-  let fresh = create and Os.create_dir(path = address(StorePaths.root()))
-  let unsynced = not Os.sync_dir(path = address(StorePaths.root())) and Os.no_directory_sync()
+  let fresh = unsafe { create and Os.create_dir(path = address(StorePaths.root())) }
+  let unsynced = unsafe { not Os.sync_dir(path = address(StorePaths.root())) and Os.no_directory_sync() }
   if not unsynced and hold_open() {
     if create { sync_own_name() }
     return .good
   }
-  if fresh { let _ = Os.remove_dir(path = address(StorePaths.root())) }
+  if fresh { let _ = unsafe { Os.remove_dir(path = address(StorePaths.root())) } }
   return if unsynced then .unsynced else .unlocked
 }
 
 // Makes the name of the store durable in the directory above it, where one just made can still be missing after a power
 // cut. That directory can belong to someone else, and the store works without this.
 fn sync_own_name() {
-  let path = StorePaths.path_of(after = "", name = "", out = stack([u8; Os.path_room]))
-  var at = Bytes.c_string_length(text = path, limit = Os.path_room)
+  let path = unsafe { StorePaths.path_of(after = "", name = "", out = stack([u8; Os.path_room])) }
+  var at = unsafe { Bytes.c_string_length(text = path, limit = Os.path_room) }
   while at > 0 bound Os.path_room {
     at -= 1
-    if load(u8, path + at) != '/' { continue }
-    store(u8, path + max(at, 1), '\0')
-    let _ = Os.sync_dir(path = path)
+    if unsafe { load(u8, path + at) != '/' } { continue }
+    unsafe { store(u8, path + max(at, 1), '\0') }
+    let _ = unsafe { Os.sync_dir(path = path) }
     return
   }
 }
@@ -71,26 +71,26 @@ fn excluded(file: u64) -> bool {
 
 // Sweep orphaned temp files only while holding an exclusive lock on <root>/open, then hold it shared for process life.
 fn hold_open() -> bool {
-  let path = StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room]))
+  let path = unsafe { StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room])) }
   let made = stack([bool; 1])
-  let alone = Os.first_lock(path = path, made = made)
-  let unsupported = if alone == 0 then Os.no_locks()
-      else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path))
+  let alone = unsafe { Os.first_lock(path = path, made = made) }
+  let unsupported = unsafe { if alone == 0 then Os.no_locks()
+      else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path)) }
   if alone != 0 {
     if not unsupported {
-      let tmp = StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; Os.path_room]))
-      let _ = Os.each_file(path = tmp, given = tmp, visit = address(sweep))
+      let tmp = unsafe { StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; Os.path_room])) }
+      let _ = unsafe { Os.each_file(path = tmp, given = tmp, visit = address(sweep)) }
     }
     Os.close(file = alone)
   }
   if unsupported {
-    if made[0] { let _ = Os.remove(path = path) }
+    if made[0] { let _ = unsafe { Os.remove(path = path) } }
     return false
   }
-  if FileAccess.share_file(path = path) == 0 {
+  if unsafe { FileAccess.share_file(path = path) == 0 } {
     if Os.no_locks() { return false }
-    let _ = FileErrors.note(what = "share", path = path)
-    State(address(state)).read_only = true
+    let _ = unsafe { FileErrors.note(what = "share", path = path) }
+    unsafe { State(address(state)).read_only = true }
   }
   return true
 }
@@ -101,7 +101,7 @@ const name_most = length("puck-") + digest_digits + length(".exe") + 1
 
 // Match only temporary files created by this store (puck-<32 hex> or puck-<64 hex>[.exe]): a mistaken store path must
 // not delete other files.
-fn temporary_name(name: ptr) -> bool {
+unsafe fn temporary_name(name: ptr) -> bool {
   let r = stack(
     Texts.Cursor(rest = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = name_most))),
   )
@@ -112,7 +112,7 @@ fn temporary_name(name: ptr) -> bool {
 }
 
 // Deletes the file [name] of the folder [tmp] if this store left it there.
-fn sweep(tmp: ptr, name: ptr) {
+unsafe fn sweep(tmp: ptr, name: ptr) {
   if not temporary_name(name = name) { return }
   let _ = Os.remove(path = StorePaths.path_as(folder = tmp, name = name, out = stack([u8; Os.path_room])))
 }
@@ -120,11 +120,11 @@ fn sweep(tmp: ptr, name: ptr) {
 /// Returns `true` if this process may write: it holds `open`, or gets it now. Else it can only read, since another one
 /// that holds it alone clears tmp/. Returns `false` after recording the error.
 export fn may_write() -> bool {
-  let s = &State(address(state))
+  let s = unsafe { &State(address(state)) }
   if not s.read_only { return true }
   // Re-attempt joining <root>/open before writing, in case the blocking holder exited since startup.
-  let open = StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room]))
-  if Os.share_file(path = open) == 0 { return FileErrors.note(what = "share", path = open) }
+  let open = unsafe { StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room])) }
+  if unsafe { Os.share_file(path = open) == 0 } { return unsafe { FileErrors.note(what = "share", path = open) } }
   s.read_only = false
   return true
 }
@@ -140,10 +140,10 @@ struct Unlocked { count: u32 in 0..=Boots.worlds_most worlds: [[u8; 32]; Boots.w
 export fn take_world(id: [u8; 32], until: Timers.Reading) -> Taken {
   let result = lock_world(id = id, until = until)
   if result != .unasked { return result }
-  let s = &State(address(state))
-  if s.unlocked == null { s.unlocked = Os.reserve(bytes = size(Unlocked)) }
-  if s.unlocked == null { return .full }
-  let list = &Unlocked(s.unlocked)
+  let s = unsafe { &State(address(state)) }
+  if unsafe { s.unlocked == null } { unsafe { s.unlocked = Os.reserve(bytes = size(Unlocked)) } }
+  if unsafe { s.unlocked == null } { return .full }
+  let list = unsafe { &Unlocked(s.unlocked) }
   let n = list.count
   if n >= Boots.worlds_most { return .full }
   list.worlds[n] = id
@@ -154,9 +154,9 @@ export fn take_world(id: [u8; 32], until: Timers.Reading) -> Taken {
 /// Returns `true` if [id] is not deferred or retrying its lock succeeds now. Sole ownership is required before saving
 /// so unreferenced save files can be deleted safely later.
 export fn can_save(id: [u8; 32]) -> bool {
-  let s = &State(address(state))
-  if s.unlocked == null { return true }
-  let list = &Unlocked(s.unlocked)
+  let s = unsafe { &State(address(state)) }
+  if unsafe { s.unlocked == null } { return true }
+  let list = unsafe { &Unlocked(s.unlocked) }
   let n = list.count
   for i in 0..n {
     if list.worlds[i] != id { continue }
@@ -170,8 +170,8 @@ export fn can_save(id: [u8; 32]) -> bool {
 
 fn lock_world(id: [u8; 32], until: Timers.Reading) -> Taken {
   if not StorePaths.make_folder("/worlds", "") { return .unasked }
-  let path = StorePaths.path_of(after = "/worlds/", name = id, out = stack([u8; Os.path_room]))
-  if FileAccess.lock_file(path = path, until = until) != 0 { return .taken }
+  let path = unsafe { StorePaths.path_of(after = "/worlds/", name = id, out = stack([u8; Os.path_room])) }
+  if unsafe { FileAccess.lock_file(path = path, until = until) != 0 } { return .taken }
   return if Os.in_use() then .busy else .unasked
 }
 
@@ -180,5 +180,5 @@ fn lock_world(id: [u8; 32], until: Timers.Reading) -> Taken {
 /// Attempts to lock `<root>/trial` without waiting; returns the handle or `0` if held or failed. Held by the launcher
 /// while running a trial host and by updates while replacing a waiting trial.
 export fn take_trial() -> u64 {
-  return Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; Os.path_room])))
+  return unsafe { Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; Os.path_room]))) }
 }

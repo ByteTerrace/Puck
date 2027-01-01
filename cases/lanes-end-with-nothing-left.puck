@@ -12,7 +12,7 @@
 // puckc ask LanesEndWithNothingLeft.total_of_64 --code --isa upper lacks "kmovq"
 // puckc ask LanesEndWithNothingLeft.total_of_65 --code --isa upper prints "kmovq"
 // puckc ask LanesEndWithNothingLeft.total_of_65 --code --isa upper lacks "and {..}, 7"
-raw module LanesEndWithNothingLeft
+module LanesEndWithNothingLeft
 import Views
 
 // The most elements that are four blocks: 64 lanes of one byte each in a block.
@@ -74,7 +74,7 @@ fn is_set(now: [T], x: T) -> bool depth most + 1 where T in unsigned {
 // The last [n] elements of [v], or its first ones.
 fn part_of(v: [T], n: u32 in 0..=most, ends: bool) -> &[T] where T in unsigned where length(result) == n {
   let from = if ends then sat(length(v) - n) else 0
-  return view_from_pointer(&[T], address(v) + from * size(T), n)
+  return unsafe { view_from_pointer(&[T], address(v) + from * size(T), n) }
 }
 
 // Loads.

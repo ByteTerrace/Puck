@@ -5,7 +5,7 @@
 ///
 /// Retirement needs no Vulkan extension: an image presented later on a swapchain was acquired again and waited for, so
 /// the earlier presents are done.
-raw module Swapchains
+module Swapchains
 import Device
 import Pacer
 import Vk
@@ -84,7 +84,7 @@ export struct Block {
 /// or `none` if unchanged (when not [forced]), zero-sized, or creation failed.
 export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   let said = stack(Vk.SurfaceCapabilitiesKHR)
-  let result = d.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(d.physical, d.surface, &said)
+  let result = unsafe { d.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(d.physical, d.surface, &said) }
   if result == .error_surface_lost_khr {
     lose_surface(d = &d, s = &s)
     return none
@@ -116,12 +116,12 @@ export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
   if made == .error_surface_lost_khr { lose_surface(d = &d, s = &s) }
   // Drain the queue under Turn.worker when the window is still bound to an old swapchain.
   if made == .error_native_window_in_use_khr and any(for i in 0..4 { s.chains[i].state != .free }) {
-    s.detached = d.observed(d.vk.queueWaitIdle(d.queue)) == .success
+    unsafe { s.detached = d.observed(d.vk.queueWaitIdle(d.queue)) == .success }
   }
   if d.observed(made) != .success { return none }
   s.replacing = false
   c.state = .live
-  atomic_exchange(u32, address(s.builds), wrap(s.builds + 1))
+  unsafe { atomic_exchange(u32, address(s.builds), wrap(s.builds + 1)) }
   return k
 }
 
@@ -146,7 +146,7 @@ fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
 
 // Creates the swapchain and its parts.
 fn make(d: &Device.Block, c: &Chain, info: Vk.SwapchainCreateInfoKHR) -> Vk.Result {
-  let made = d.vk.createSwapchainKHR(info, address(c.handle))
+  let made = unsafe { d.vk.createSwapchainKHR(info, address(c.handle)) }
   if made != .success { return made }
   c.surface = d.surface
   c.width = info.imageExtent.width
@@ -167,12 +167,12 @@ fn make(d: &Device.Block, c: &Chain, info: Vk.SwapchainCreateInfoKHR) -> Vk.Resu
 // images have both, for clear.
 fn fill(d: &Device.Block, c: &Chain) -> Vk.Result {
   let images = stack([most_images])
-  let got = d.vk.getSwapchainImagesKHR(c.handle, address(images), address(c.images))
+  let got = unsafe { d.vk.getSwapchainImagesKHR(c.handle, address(images), address(c.images)) }
   if got != .success { return got }
   if d.depth and not d.make_depth(width = c.width, height = c.height, out = &c.depth) { return .not_ready }
   for i in 0..min(images[0], most_images) {
-    if not d.make_view(image = c.images[i], out = address(c.views[i])) { return .not_ready }
-    let ready = d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), address(c.semaphores[i]))
+    if unsafe { not d.make_view(image = c.images[i], out = address(c.views[i])) } { return .not_ready }
+    let ready = unsafe { d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), address(c.semaphores[i])) }
     if ready != .success {
       d.vk.destroyImageView(c.views[i])
       return ready
@@ -266,8 +266,8 @@ fn lose_surface(d: &Device.Block, s: &Block) {
 // During a handover the frame thread cannot acquire or present until Turn.frame is restored, even after a timeout.
 // Retiring finished chains before building prevents resize storms from exhausting all four slots without a gap.
 export fn work(host: Host, d: &Device.Block, s: &Block) {
-  let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = gate_wait)
-  let asked = atomic_exchange(Ask, address(s.go), .nothing)
+  let _ = unsafe { host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = gate_wait) }
+  let asked = unsafe { atomic_exchange(Ask, address(s.go), .nothing) }
   retire(host = host, d = &d, s = &s, handed = asked != .nothing)
   if asked == .nothing { return }
   if asked == .lost { lose_surface(d = &d, s = &s) }
@@ -275,8 +275,8 @@ export fn work(host: Host, d: &Device.Block, s: &Block) {
   if d.surface != 0 or Device.new_surface(host = host, d = &d) {
     s.pending = build(d = &d, s = &s, before = s.current, forced = asked != .check)
   }
-  atomic_exchange(Turn, address(s.turn), .frame)
-  host.wake(word = address(s.turn), count = 1)
+  unsafe { atomic_exchange(Turn, address(s.turn), .frame) }
+  unsafe { host.wake(word = address(s.turn), count = 1) }
 }
 
 fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
@@ -294,15 +294,15 @@ fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
 
 // Acquires the gate for destruction immediately or waits up to 2 ms for the frame thread to exit.
 fn take_gate(host: Host, s: &Block) -> bool {
-  if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open { return true }
-  let _ = host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = gate_wait)
-  return atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open
+  if unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open } { return true }
+  let _ = unsafe { host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = gate_wait) }
+  return unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open }
 }
 
 /// Releases the destruction/frame gate and wakes a waiting thread.
 export fn open_gate(host: Host, s: &Block) {
-  atomic_exchange(Gate, address(s.gate), .open)
-  host.wake(word = address(s.gate), count = 1)
+  unsafe { atomic_exchange(Gate, address(s.gate), .open) }
+  unsafe { host.wake(word = address(s.gate), count = 1) }
 }
 
 // Frame thread entry points.
@@ -310,8 +310,8 @@ export fn open_gate(host: Host, s: &Block) {
 /// Acquires the gate for one frame; returns `false` if destruction still holds it after 100 ms.
 export fn enter_frame(host: Host, s: &Block) -> bool {
   for i in 0..50 {
-    if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open { return true }
-    let _ = host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = gate_wait)
+    if unsafe { atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open } { return true }
+    let _ = unsafe { host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = gate_wait) }
   }
   return false
 }
@@ -321,9 +321,9 @@ export fn enter_frame(host: Host, s: &Block) -> bool {
 export fn take_built(s: &Block) {
   if s.current != none {
     let prior = &s.chains[s.current & 3]
-    atomic_exchange(State, address(prior.state), .retiring)
+    unsafe { atomic_exchange(State, address(prior.state), .retiring) }
     // Chains lost before their first acquire have no presents to wait on, so mark them done immediately.
-    if prior.last == 0 { atomic_exchange(Use, address(prior.use), .done) }
+    if prior.last == 0 { unsafe { atomic_exchange(Use, address(prior.use), .done) } }
   }
   s.current = s.pending
   s.pending = none
@@ -337,17 +337,17 @@ fn retry(s: &Block, forced: bool) -> u32 {
 }
 
 /// Requests an unconditional swapchain rebuild after the current frame.
-export fn rebuild(s: &Block) { atomic_exchange(Ask, address(s.rebuild), .rebuild) }
+export fn rebuild(s: &Block) { unsafe { atomic_exchange(Ask, address(s.rebuild), .rebuild) } }
 
 /// Transfers swapchain ownership to the worker with request [how] and waits up to 1 second for return.
 export fn handover(host: Host, s: &Block, how: Ask) {
-  atomic_exchange(Turn, address(s.turn), .worker)
-  atomic_exchange(Ask, address(s.go), how)
-  host.wake(word = address(s.go), count = 1)
+  unsafe { atomic_exchange(Turn, address(s.turn), .worker) }
+  unsafe { atomic_exchange(Ask, address(s.go), how) }
+  unsafe { host.wake(word = address(s.go), count = 1) }
   for i in 0..10 {
     // The worker wrote `pending` and the new chain before it gave the turn back, and they are seen behind this.
-    if load_acquire(Turn, address(s.turn)) == .frame { return }
-    let _ = host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout)
+    if unsafe { load_acquire(Turn, address(s.turn)) == .frame } { return }
+    let _ = unsafe { host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout) }
   }
 }
 
@@ -355,7 +355,7 @@ export fn handover(host: Host, s: &Block, how: Ask) {
 export fn release(s: &Block, through: u64) {
   for i in 0..4 {
     let c = &s.chains[i]
-    if c.state == .retiring and c.last <= through { atomic_exchange(Use, address(c.use), .done) }
+    if c.state == .retiring and c.last <= through { unsafe { atomic_exchange(Use, address(c.use), .done) } }
   }
 }
 
@@ -364,5 +364,5 @@ export fn release(s: &Block, through: u64) {
 /// Signals that the window size changed so the swapchain extent is checked after the next frame. Does nothing if a
 /// rebuild or lost-surface request is already pending.
 export fn resized(s: &Block) {
-  atomic_compare_exchange(Ask, at = address(s.rebuild), expected = .nothing, value = .check)
+  unsafe { atomic_compare_exchange(Ask, at = address(s.rebuild), expected = .nothing, value = .check) }
 }

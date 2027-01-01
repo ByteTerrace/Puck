@@ -5,7 +5,7 @@
 /// can be reached by one of them only.
 ///
 /// The module is raw because it reads an engine that threads share.
-raw module Sights
+module Sights
 import CircleWire
 import Circles
 import Docks

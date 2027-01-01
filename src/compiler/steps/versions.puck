@@ -19,7 +19,7 @@
 /// bytes. At the end the functions are put in the order of the source.
 ///
 /// Each version costs a look-up by its name, so the whole costs what the functions cost.
-raw module Versions
+module Versions
 import Traces
 import Abilities
 import Core
@@ -94,7 +94,7 @@ export positional fn begin(
   by: &Pages.System,
 ) -> bool {
   if not v.o.open(types, others, root, &by) { return false }
-  v.by = u64(address(by))
+  unsafe { v.by = u64(address(by)) }
   v.is_whole_ = v.o.room.zeros(length(others))
   v.noted = v.o.room.zeros(length(others))
   return true
@@ -264,31 +264,31 @@ positional fn makes(v: &Versions) {
 }
 
 positional fn worker(at: u64) -> &[Workers.Worker] where length(result) == 1 {
-  return view_from_pointer(&[Workers.Worker], ptr(at), 1)
+  return unsafe { view_from_pointer(&[Workers.Worker], ptr(at), 1) }
 }
 
 // Where the workers take memory from.
 positional fn system(v: &Versions) -> &[Pages.System] where length(result) == 1 {
-  return view_from_pointer(&[Pages.System], ptr(if v.crew.by != 0 then v.crew.by else v.by), 1)
+  return unsafe { view_from_pointer(&[Pages.System], ptr(if v.crew.by != 0 then v.crew.by else v.by), 1) }
 }
 
 // Has [count] workers be there. Returns how many of them are.
 positional fn hires(v: &Versions, count: u32) -> u32 {
   while v.workers.count < count bound most_threads {
-    let at = v.o.kept.take(size(Workers.Worker))
-    if at == null { break }
-    let made = &view_from_pointer(&[Workers.Worker], at, 1)[0]
+    let at = unsafe { v.o.kept.take(size(Workers.Worker)) }
+    if unsafe { at == null } { break }
+    let made = unsafe { &view_from_pointer(&[Workers.Worker], at, 1)[0] }
     let by = &system(&v)[0]
     if not Workers.open(&made, v.o.types, v.o.others, v.o.root, &by) { break }
     made.w.l.c.tells = v.tells
     made.proof.is_checked = v.checks_trials
-    v.o.room.push(&v.workers, u64(at))
+    unsafe { v.o.room.push(&v.workers, u64(at)) }
   }
   return min(count, v.workers.count)
 }
 
 positional fn known(v: &Versions) -> Workers.Known {
-  return Workers.Known(
+  return unsafe { Workers.Known(
     module = u64(address(v.o.m)),
     all = v.all.used(),
     handings = v.handings.used(),
@@ -298,11 +298,11 @@ positional fn known(v: &Versions) -> Workers.Known {
     noted = v.noted,
     addressed = v.addressed.used(),
     seconds = v.seconds.used(),
-  )
+  ) }
 }
 
 // Takes one version of the round after the other until none is left.
-fn work(given: ptr) -> u32 {
+unsafe fn work(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Workers.Worker], given, 1)[0]
   let r = &view_from_pointer(&[Round], ptr(own.round), 1)[0]
   while true bound greatest(u32) {
@@ -324,12 +324,12 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   let lent = if v.crew.call == 0 then 1 else v.crew.cores
   let wanted = max(min(min(lent, sat(end - from)), most_threads), 1)
   let count = hires(&v, wanted)
-  let at = v.o.kept.take(size(Round))
-  if count == 0 or at == null {
+  let at = unsafe { v.o.kept.take(size(Round)) }
+  if unsafe { count == 0 or at == null } {
     v.o.room.mark_short()
     return
   }
-  let r = &view_from_pointer(&[Round], at, 1)[0]
+  let r = unsafe { &view_from_pointer(&[Round], at, 1)[0] }
   r.known = known(&v)
   r.trace = v.crew.trace
   r.next = from
@@ -338,12 +338,12 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   let all = stack(Lists.List(u64))
   for n in 0..count {
     let own = v.workers.get(n) else { break }
-    worker(own)[0].round = u64(at)
+    unsafe { worker(own)[0].round = u64(at) }
     v.o.room.push(&all, own)
   }
-  Crews.try_run(v.crew, address(work), all.used())
+  unsafe { Crews.try_run(v.crew, address(work), all.used()) }
   // What no thread had memory to start for.
-  if r.next < end { let _ = work(given = ptr(v.workers.get(0) else 0)) }
+  if r.next < end { let _ = unsafe { work(given = ptr(v.workers.get(0) else 0)) } }
   if r.differed != 0 { v.differed = r.differed }
   merges(&v, from, end)
 }

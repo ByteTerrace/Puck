@@ -15,7 +15,7 @@
 /// nothing here gives a number: then what is declared by such a name says it too, at the end ([put_kept]).
 ///
 /// The module is raw because it reaches trees by their addresses.
-raw module SourceDigests
+module SourceDigests
 import Arenas
 import Grammar
 import IdMaps
@@ -179,7 +179,7 @@ positional fn is_noted(noted: &IdSets.IdSet(Interners.Name), name: Interners.Nam
 
 positional fn tree_of(w: &Walk, module: Interners.Name?) -> &[Grammar.Tree] where length(result) <= 1 {
   let at = w.module_at(module).tree
-  return view_from_pointer(&[Grammar.Tree], ptr(at), if at == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Grammar.Tree], ptr(at), if at == 0 then 0 else 1) }
 }
 
 // The name of the module [name], or `none` where the program has none of it.
@@ -935,7 +935,7 @@ positional fn digest_of(text: [u8], arena: &Arenas.Arena, out: &[u8; Sha256.dige
   let tree = &parsed.tree
   var at: u32 = 1
   while at < tree.node(0).next bound nowhere {
-    if tree.kind(at) == .Module { w.add(Module(name = tree.own_name(at, 1), tree = u64(address(tree)), node = at)) }
+    if tree.kind(at) == .Module { unsafe { w.add(Module(name = tree.own_name(at, 1), tree = u64(address(tree)), node = at)) } }
     at = tree.node(at).next
   }
   w.begin(module = "Game", numbers = "", order = [], names = ["state", "begin", "tick"])

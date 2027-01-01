@@ -1,4 +1,4 @@
-raw module Wrong
+module Wrong
 struct Box { view: [u8] }
 // says T022 placeholder
 const cube = {

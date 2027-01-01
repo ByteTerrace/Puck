@@ -1,7 +1,7 @@
 /// The colour of each name for an editor, by what it stands for. Words, numbers and texts have theirs from the grammar
 /// of the editor, which knows nothing of names. What a name stands for is what the last whole check noted: one that it
 /// says nothing of has no colour but what the text alone gives it.
-raw module Tints
+module Tints
 import Goals
 import Grammar
 import Lists

@@ -1,7 +1,7 @@
 /// Gives the files of a page to a browser of this machine, and to nobody else: `GET` on 127.0.0.1 ([HttpConnections]).
 /// Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module
 /// is raw because each connection has a thread.
-raw module PageServing
+module PageServing
 import CacheDigests
 import Checkouts
 import HttpConnections
@@ -12,7 +12,7 @@ import Texts
 
 // What every connection finds: the arguments of the program, and the folder of the page.
 struct Server { start: ptr folder: ptr count: u64 datagrams: bool }
-cell server
+unsafe { cell server }
 
 const localhost: u32 = 0x7F000001
 
@@ -28,9 +28,9 @@ const common: [u8] = "Cache-Control: no-cache\r\nCross-Origin-Opener-Policy: sam
 /// Answers for the files in [folder] at [port] until the end is asked for, and with [datagrams] carries those of its
 /// worlds ([DatagramServing]). Returns the exit code.
 export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535, datagrams: bool) -> u32 {
-  let own = &Server(address(server))
-  own.start = m.start
-  own.folder = address(folder)
+  let own = unsafe { &Server(address(server)) }
+  unsafe { own.start = m.start }
+  unsafe { own.folder = address(folder) }
   own.count = length(folder)
   own.datagrams = datagrams
   let door = HttpConnections.listen(localhost, port) else {
@@ -44,11 +44,11 @@ export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535
   Shell.say_number(port)
   Shell.say("/ in a browser; Ctrl+C ends\n")
   let _ = Os.listen_quit()
-  HttpConnections.serve_connections(door.socket, address(converse), 1 << 21)
+  unsafe { HttpConnections.serve_connections(door.socket, address(converse), 1 << 21) }
   return 0
 }
 
-fn converse(given: ptr) -> u32 {
+unsafe fn converse(given: ptr) -> u32 {
   let c = stack(HttpConnections.Connection)
   c.use_socket(u64(given))
   var stays = true
@@ -79,7 +79,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
     return c.send_response_head(&m.room, 405, m.room.joined([common, "Allow: GET, HEAD\r\n"]), 0) and stays
   }
   if Texts.nth_part(h.target, '?', 0) == "/datagrams" and h.header_is("Upgrade", "websocket") {
-    let status = if Server(address(server)).datagrams then DatagramServing.serve(&c, &h) else 403
+    let status = unsafe { if Server(address(server)).datagrams then DatagramServing.serve(&c, &h) else 403 }
     if status == 0 { return false }
     // Which version is understood (RFC 6455 §4.2.2).
     let more = if status == 426 then "Sec-WebSocket-Version: 13\r\n" else ""
@@ -118,6 +118,6 @@ example {
 positional fn file_of(m: &Shell.Shell, target: [u8]) -> [u8]? {
   let path = target_of(target)
   if not is_plain(path) { return none }
-  let own = &Server(address(server))
-  return m.read(m.room.joined([view_from_pointer([u8], own.folder, min(own.count, Shell.longest)), path]))
+  let own = unsafe { &Server(address(server)) }
+  return unsafe { m.read(m.room.joined([view_from_pointer([u8], own.folder, min(own.count, Shell.longest)), path])) }
 }

@@ -1,5 +1,5 @@
 // A raw module answers for the numbers of the elements that it puts back.
-raw module PutBack
+module PutBack
 import Arenas
 import Lists
 

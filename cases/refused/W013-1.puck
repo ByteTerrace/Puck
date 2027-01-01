@@ -1,6 +1,6 @@
 // What runs a raw module is refused by the check and by `compose` alike.
 // puckc compose --out out/own fails "W013"
-raw module Peeks
+module Peeks
 export fn one() -> u32 { return 1 }
 module Counts
 import Peeks
@@ -16,7 +16,7 @@ import Peeks
 const n_of_one: u32 = Peeks.one()
 state { n: u32 = 0 }
 tick { n = n_of_one }
-raw module Pokes
+module Pokes
 state { n: u32 = 0 }
 tick { n = 1 }
 // What the instance calls,
