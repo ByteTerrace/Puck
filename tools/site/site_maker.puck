@@ -17,8 +17,10 @@ import Interners
 import Lists
 import Paths
 import Program
+import Reference
 import Services
 import SiteHome
+import SiteLooks
 import SystemErrors
 import Texts
 
@@ -118,6 +120,8 @@ positional fn makes(w: &Work) -> bool {
       and draws(&w, "site_account", ["--with", "src/site/site_lines.puck", "--tag", "puck-account"])
       and copies_from(&w, room.joined([w.made, "/site_home"]), ["index.html", "site_home.css"])
       and workshop_page(&w)
+      and reference_page(&w)
+      and copies_from(&w, "src/site", ["reference.css", "reference.js"])
       and copies_from(
         &w,
         room.joined([w.made, "/site_workshop"]),
@@ -158,6 +162,39 @@ positional fn makes(w: &Work) -> bool {
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
       and has_base(&w, ["site_home.css", "site_workshop.css"])
+}
+
+// Keep the reference in the static site. A missing template slot or truncated output fails the build.
+positional fn reference_page(w: &Work) -> bool {
+  let room = &w.p.room
+  let source = FileSystem.read("spec/lang.md", most_file, &room, &w.why) else { return false }
+  let page = FileSystem.read("src/site/reference.html", most_file, &room, &w.why) else { return false }
+  let sections = "<!-- sections -->"
+  let content = "<!-- reference -->"
+  let start = Texts.find(text = page, part = sections) else {
+    Console.write_error("Missing reference sections slot\n")
+    return false
+  }
+  let rest = page[start + length(sections)..]
+  let body = Texts.find(text = rest, part = content) else {
+    Console.write_error("Missing reference content slot\n")
+    return false
+  }
+  let menu = stack(Texts.Writer(to = room.zeros(length(source))))
+  let html = stack(Texts.Writer(to = room.zeros(length(source) * 4)))
+  if not Reference.render(&html, &menu, source) {
+    Console.write_error("Could not render spec/lang.md. Check tables, fences, headings and output size.\n")
+    return false
+  }
+  let document = room.joined([
+    page[0..start],
+    menu.shortened(),
+    rest[0..body],
+    html.shortened(),
+    rest[body + length(content)..]
+  ])
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/", SiteLooks.language]), document, .stored, FileSystem.How(), &w.why)
 }
 
 // Let the HTML scanner start the editor and its inputs alongside the stylesheet.

@@ -7,6 +7,7 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | File | Content |
 |---|---|
 | [`SiteHome`](site_home.puck) | the first page, which has no program of its own, and its [pictures](pictures) |
+| [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |
 | [`SiteFiles`](site_files.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds |
