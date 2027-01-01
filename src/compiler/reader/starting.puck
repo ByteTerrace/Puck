@@ -1,5 +1,6 @@
 /// Begins with the code of a function, and keeps it when it is written.
 module Starting
+import Typing
 import Writing
 import Core
 import Chances
@@ -51,12 +52,13 @@ export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
 positional fn split_names(c: &Writing.Writer, block: u32) {
   if block == nowhere { return }
   for at in block..c.s.tree.node(block).next {
-    if c.s.kind(at) != .Assign { continue }
-    var one = c.s.first(at)
+    let is_lent = c.s.kind(at) == .Unary and c.s.own(at) == "&" and c.s.kind(c.s.tree.parent(at)) == .Argument
+    if c.s.kind(at) != .Assign and not is_lent { continue }
+    var one = if is_lent then Typing.ungrouped(&c.s, c.s.first(at)) else c.s.first(at)
     if c.s.kind(one) == .Invoke { one = c.s.first(c.s.part(c.s.part(one, 1), 0)) }
     if c.s.kind(one) == .Binary { one = c.s.first(one) }
     if c.s.kind(one) != .Select { continue }
-    while c.s.kind(one) == .Select bound nowhere { one = c.s.first(one) }
+    while c.s.kind(one) == .Select bound nowhere { one = Typing.ungrouped(&c.s, c.s.first(one)) }
     if c.s.kind(one) != .Name { continue }
     let name = c.s.name(one, 0)
     if not any(for had in c.split.used() { had == name }) { c.work.push(&c.split, name) }

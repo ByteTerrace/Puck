@@ -40,6 +40,16 @@ export positional fn call(c: &Writing.Writer, node: u32, args: u32, led: u32) {
     }
   }
   if lends and not c.is_test and not is_alone(&c, node) { apart(&c, node) }
+  if is_alone(&c, node) { return }
+  var lent = c.s.first(args)
+  while lent != nowhere bound nowhere {
+    let local = changed_by(&c, c.s.first(lent))
+    if local != nowhere and is_named_beside(&c, node, local) {
+      named_twice(&c, node, local)
+      return
+    }
+    lent = c.s.after(args, lent)
+  }
 }
 
 // Tells what the block [block] of the call may not do, and returns whether something is told.
@@ -64,14 +74,9 @@ positional fn block_clashes(c: &Writing.Writer, node: u32, args: u32, led: u32, 
     )
     return true
   }
-  if changes_local(&c, block) and not is_alone(&c, node) {
-    c.s.tell(
-      .T036,
-      node,
-      "A call whose block changes a value must stand alone\nhelp: Bind the result with `let`.\nplaceholder: 0",
-      "",
-      "",
-    )
+  let changed = if is_alone(&c, node) then nowhere else named_beside(&c, node, block)
+  if changed != nowhere {
+    named_twice(&c, node, changed)
     return true
   }
   return false
@@ -124,26 +129,73 @@ positional fn uses_state(c: &Writing.Writer, block: u32) -> bool {
   return false
 }
 
-// Whether something in [block] assigns to a variable that stands around it.
-positional fn changes_local(c: &Writing.Writer, block: u32) -> bool {
+// A variable that stands around [block] and that something in it assigns to, if what the call [node] is a part of names
+// it too, outside of the blocks that the call hands over. Who reads that would have to know which comes first. A call
+// runs its blocks where it stands, so a variable that nothing beside it names is written in one place alone.
+positional fn named_beside(c: &Writing.Writer, node: u32, block: u32) -> u32 {
   for at in block..max(block, c.s.tree.node(block).next) {
-    if c.s.kind(at) != .Assign { continue }
-    // With a sign, as in `y += 1`, the place is the first part of the sum.
-    var to = c.s.first(at)
-    if c.s.tree.adds(at) { to = c.s.first(to) }
-    var is_part = false
-    while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere {
-      to = c.s.first(to)
-      is_part = true
-    }
-    if c.s.kind(to) != .Name { continue }
-    let local = c.draft.find(c.s.name(to, 0))
-    // What is written into a part of what a `let` names changes no value that the code around it holds.
-    if local != nowhere and (not is_part or (c.draft.locals.get(local) else Draft.Local()).changes) {
-      return true
-    }
+    let local = changed_by(&c, at)
+    if local != nowhere and is_named_beside(&c, node, local) { return local }
+  }
+  return nowhere
+}
+
+// Whether what the call [node] is a part of names the variable [local] outside of that call.
+positional fn is_named_beside(c: &Writing.Writer, node: u32, local: u32) -> bool {
+  let whole = all_of(&c, node)
+  let behind = c.s.tree.node(node).next
+  // What a `for` goes over is worked out before its block runs.
+  let last = last_of(&c, whole)
+  let is_loop = c.s.kind(whole) == .For and last != nowhere and c.s.kind(last) == .Block
+  for at in whole..max(whole, if is_loop then last else c.s.tree.node(whole).next) {
+    if at >= node and at < behind { continue }
+    if c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) == local { return true }
   }
   return false
+}
+
+positional fn named_twice(c: &Writing.Writer, node: u32, local: u32) {
+  c.s.tell(
+    .T036,
+    node,
+    "This call changes `{a}`, which the same line names too\nhelp: Bind the result with `let`.\nplaceholder: 0",
+    c.s.text((c.draft.locals.get(local) else Draft.Local()).name),
+    "",
+  )
+}
+
+// What is worked out together with the call [node]: its line, or the condition that it is in.
+positional fn all_of(c: &Writing.Writer, node: u32) -> u32 {
+  var at = node
+  while at != 0 bound nowhere {
+    let around = c.s.tree.parent(at)
+    let kind = c.s.kind(around)
+    if kind == .Block or kind == .Arm { return at }
+    if (kind == .If or kind == .While or kind == .Match) and at == c.s.first(around) { return at }
+    if kind == .For { return around }
+    at = around
+  }
+  return at
+}
+
+// The variable that [at] assigns to, if it is an assignment to one that stands there, or nowhere.
+positional fn changed_by(c: &Writing.Writer, at: u32) -> u32 {
+  let is_lent = c.s.kind(at) == .Unary and c.s.own(at) == "&" and c.s.kind(c.s.tree.parent(at)) == .Argument
+  if c.s.kind(at) != .Assign and not is_lent { return nowhere }
+  // With a sign, as in `y += 1`, the place is the first part of the sum.
+  var to = Typing.ungrouped(&c.s, c.s.first(at))
+  if not is_lent and c.s.tree.adds(at) { to = c.s.first(to) }
+  var is_part = false
+  while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere {
+    to = c.s.first(to)
+    is_part = true
+  }
+  if c.s.kind(to) != .Name { return nowhere }
+  let local = c.draft.find(c.s.name(to, 0))
+  // What is written into a part of what a `let` names changes no value that the code around it holds.
+  let own = c.draft.locals.get(local) else { return nowhere }
+  if (is_part or is_lent) and (not own.changes or own.stands != .value) { return nowhere }
+  return local
 }
 
 // The population that [node] is or leads to, or 0.

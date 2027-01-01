@@ -1,0 +1,114 @@
+/// Lending, leaving and writing in the harder places.
+module Hard
+import Lists
+struct Pair { a: u32 = 0 b: u32 = 0 }
+state { n: u32 = 0 at: u32 = 0 done: u32 = 0 }
+fn bump(n: &u32, by: u32) { n = wrap(n + by) }
+fn twice(x: &T, y: T) where T in any { x = y }
+fn of_any(a: T, b: T) -> T where T in any { var x = a twice(x = &x, y = b) return x }
+fn deep(n: &u32, left: u32) bound 9 { if left > 0 { bump(n = &n, by = left) deep(n = &n, left = left - 1) } }
+fn each(n: u32 in 0..=9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+fn find(n: u32 in 0..=9, wanted: fn(i: u32) -> bool) -> u32? { for i in 0..n { if wanted(i = i) { return i } } return none }
+fn sealed(k: secret u32) -> secret u32 { var x: secret u32 = k hide(x = &x) return x }
+fn hide(x: &secret u32) { x = x ^ 7 }
+fn conditional(c: bool) -> u32 {
+  var n: u32 = 1
+  if c { bump(n = &n, by = 1) } else { if n == 1 { return 50 } }
+  while n < 9 bound 20 { bump(n = &n, by = 3) if n == 8 { break } }
+  return n
+}
+fn in_an_and(c: bool) -> u32 { var n: u32 = 1 let d = c and raised(n = &n) return wrap(n * 10 + (if d then 1 else 0)) }
+fn raised(n: &u32) -> bool { bump(n = &n, by = 4) return n > 4 }
+fn in_a_value(c: bool) -> u32 { var n: u32 = 1 let d: u32 = if c then added(n = &n) else 7 return wrap(n * 100 + d) }
+fn added(n: &u32) -> u32 { bump(n = &n, by = 2) return n }
+fn in_an_else(c: bool) -> u32 { var n: u32 = 1 let v: [u32] = some() let d = v[0] else added(n = &n) return wrap(n * 100 + d) }
+fn block_lends(k: u32) -> u32 {
+  var p = Pair()
+  let found: u32 = find(n = 9, wanted = (i) {
+    bump(n = &p.a, by = 1)
+    if i < k { return false }
+    let _ = added(n = &p.b)
+    true
+  }) else 9
+  return wrap(p.a * 100 + p.b * 10 + (found))
+}
+fn with_list() -> u64 {
+  let all = stack(Lists.List(u32))
+  return all.count
+}
+script slow() {
+  var m: u32 = 1
+  bump(n = &m, by = 1)
+  wait 1 tick
+  bump(n = &m, by = 5)
+  each(n = 3, do = (i) { if i == 1 { return } m = wrap(m + i) })
+  wait 1 tick
+  done = m
+}
+tick {
+  var x: u32 = 3
+  bump(n = &x, by = at)
+  bump(n = &n, by = x)
+  at = sat(at + 1)
+  if at == 1 { slow() }
+}
+example {
+  of_any(a = 3u32, b = 4u32) == 4 and of_any(a = Pair(a = 1), b = Pair(b = 2)) == Pair(b = 2)
+  var n: u32 = 0
+  deep(n = &n, left = 4)
+  n == 10
+  conditional(c = true) == 8 and conditional(c = false) == 50
+  in_an_and(c = true) == 51 and in_an_and(c = false) == 10
+  in_a_value(c = true) == 303 and in_a_value(c = false) == 107
+  in_an_else(c = true) == 303
+}
+example {
+  let own = stack(State)
+  for _ in 0..4 { tick(own = &own) }
+  own.n == 18 and own.done == 9
+}
+
+struct Row { seats: [Seat; 4] low: u32 = 0 high: u32 = 9 kind: Kind? = none }
+struct Seat { score: u32 at: Pair names: [u8; 4] }
+enum Kind { one two(u32) }
+struct Span { low: u32 = 0 high: u32 = 9 } where low <= high
+fn set(p: &Pair) { p.a = 7 p.b = 8 }
+fn kind_of(k: &Kind?) { k = Kind.two(5) }
+discrete fn swap(a: &u32, b: &u32) { let t = a a = b b = t }
+fn members(i: u32 in 0..4, k: u32 in 0..4) -> u64 {
+  let row = stack(Row)
+  for n in 0..4 { row.seats[n].score = n * 10 }
+  swap(a = &row.seats[i].score, b = &row.seats[k].score)
+  bump(n = &row.low, by = 3)
+  set(p = &row.seats[i].at)
+  kind_of(k = &row.kind)
+  return u64(row.seats[i].score) * 1000000 + u64(row.seats[k].score) * 10000 + row.low * 100 + row.seats[i].at.b * 10
+      + (if row.kind == Kind.two(5) then 1 else 0)
+}
+fn of_a_local(k: u32) -> u32 {
+  var p = Pair(a = 1, b = 2)
+  swap(a = &p.a, b = &p.b)
+  bump(n = &p.a, by = k)
+  return wrap(p.a * 10 + p.b)
+}
+fn nested(x: u32) -> u32 { var n: u32 = x let once = plus(n = &n, by = 1) let twice = plus(n = &n, by = once) return wrap(twice * 100 + n) }
+fn plus(n: &u32, by: u32) -> u32 { n = wrap(n + by) return n }
+example {
+  members(i = 1, k = 3) == 30100381 and members(i = 2, k = 2) == 20200381
+  of_a_local(k = 5) == 71
+  nested(x = 4) == 1010
+  block_lends(k = 3) == 423
+}
+
+// A call that is lent a variable of its caller needs the frame of that, so it is no tail call.
+fn turns(n: &u32, left: u32 in 0..=9) -> u32 depth 12 {
+  if left == 0 { return n }
+  var own: u32 = wrap(n + left)
+  return turns(n = &own, left = left - 1)
+}
+example {
+  var n: u32 = 1
+  let sum = turns(n = &n, left = 9)
+  sum == 46 and n == 1
+}
+discrete fn some() -> [u32] { return [] }

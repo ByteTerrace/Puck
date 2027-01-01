@@ -220,7 +220,8 @@ positional fn reference(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth
   if not s.is_known(of) { return s.desk.unknown }
   let is = s.row(of).is
   let is_data = is.form == .open and is.marks & .data != .none
-  if is.form != .record and is.form != .population and not is_data {
+  let is_number = is.form == .plain or is.form == .choice or is.form == .maybe or is.form == .open
+  if is.form != .record and is.form != .population and not is_data and not is_number {
     s.tell(.T026, node, "`{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}", told(&s, of), "")
     return s.desk.unknown
   }

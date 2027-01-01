@@ -1,0 +1,10 @@
+module RangesWrong
+struct Queue { items: [T; 4] } where T in any
+fn put(q: &Queue(u8 in 0..4)) { q.items[0] = 4 }
+fn all(q: &Queue(u8)) { q.items[0] = 200 }
+fn other(q: &Queue(u8 in 0..4)) { all(q = &q) }
+fn float(q: Queue(float32 in 0..4)) { }
+fn empty(q: Queue(u8 in 4..4)) { }
+fn past(q: Queue(u8 in 0..400)) { }
+struct Many { items: [u8; N] } where N in 1..=9
+fn of_a_number(q: Many(3 in 0..4)) { }

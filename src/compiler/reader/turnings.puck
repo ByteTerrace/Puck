@@ -116,13 +116,14 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
     }
     let counts = Chances.count_of(&c, at)
     if counts != nowhere { noted(&c, &all, counts) }
-    if c.s.kind(at) != .Assign { continue }
-    var one = c.s.first(at)
+    let is_lent = c.s.kind(at) == .Unary and c.s.own(at) == "&" and c.s.kind(c.s.tree.parent(at)) == .Argument
+    if c.s.kind(at) != .Assign and not is_lent { continue }
+    var one = if is_lent then Typing.ungrouped(&c.s, c.s.first(at)) else c.s.first(at)
     if c.s.kind(one) == .Invoke { one = c.s.first(c.s.part(c.s.part(one, 1), 0)) }
     if c.s.kind(one) == .Binary { one = c.s.first(one) }
     var base = one
     while c.s.kind(base) == .Select or c.s.kind(base) == .Element or c.s.kind(base) == .Part bound 4096 {
-      base = c.s.first(base)
+      base = Typing.ungrouped(&c.s, c.s.first(base))
     }
     if c.s.kind(base) != .Name { continue }
     let local = d.find(c.s.name(base, 0))

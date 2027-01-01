@@ -1,0 +1,11 @@
+module Ltick
+
+struct Seat { gold: u32 = 10 hp: u32 = 5 }
+state { seats: [Seat; 4] all: u32 = 0 }
+fn pay(from: &u32, to: &u32, sum: u32) { if from < sum { return } from = from - sum to = sat(to + sum) }
+fn move(own: &State, a: u32 in 0..4, b: u32 in 0..4) { pay(from = &own.seats[a].gold, to = &own.seats[b].gold, sum = 10) }
+example {
+  let own = stack(State)
+  move(own = &own, a = 1, b = 1)
+  own.seats[1].gold == 10
+}

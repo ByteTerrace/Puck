@@ -1637,27 +1637,14 @@ positional fn named_type(p: &Parser) {
   }
 }
 
-// A type argument can look like a value, also in `stack(Lists.List(T?))`. A range before `?` belongs to the
-// payload and determines the pattern of `none`.
+// A type argument can look like a value, also in `stack(Lists.List(T?))`. It is written as a type is anywhere, so a range
+// stands in front of a `?` and says the pattern of its `none`.
 positional fn type_argument(p: &Parser) {
   let from = p.mark()
   p.given()
   if p.word == "in" {
-    let start = p.start
-    let end = p.end
     p.declared_range()
     p.close(from, .RangedType)
-    if p.kind != .Question {
-      p.tell(
-        .S002,
-        start,
-        end,
-        "An argument of a type cannot have a range\nhelp: Give a struct a member such as `n: u8 in 0..4` and pass the struct.",
-        "",
-        "",
-      )
-      return
-    }
   }
   while p.accept(.Question) bound Views.most { p.close(from, .MaybeType) }
 }

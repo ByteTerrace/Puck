@@ -1,0 +1,15 @@
+/// A type argument is a type, so it can have a range.
+module Ranges
+struct Queue { items: [T; 4] count: u32 in 0..=4 = 0 } where T in any
+struct Box { one: T? = none } where T in any
+state { q: Queue(u8 in 0..4) b: Box(u32 in 1..=9) n: u32 = 0 }
+fn first(q: Queue(u8 in 0..4)) -> u32 { let all = stack([10u32, 20, 30, 40]) return all[q.items[0]] }
+fn put(q: &Queue(u8 in 0..4), x: u8 in 0..4) { q.items[0] = x }
+fn top(b: Box(u32 in 1..=9)) -> u32 in 1..=9 { return b.one else 1 }
+tick { put(q = &q, x = 3) n = first(q = q) b.one = 4 n = wrap(n + top(b = b)) }
+example {
+  let q = stack(Queue(u8 in 0..4))
+  put(q = &q, x = 2)
+  first(q = q) == 30
+  size(Box(u32 in 1..=9)) == 4 and size(Box(u32)) == 8
+}

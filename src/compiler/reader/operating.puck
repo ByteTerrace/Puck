@@ -374,10 +374,7 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     found = Settling.load(&c, found, x)
     if found.is == .broken { return found }
   }
-  if is_value_field(&c, x) { return no_reference(&c, node) }
-  // A number is no struct, so where one of those is due nothing is referred to.
-  let is_number = c.s.row(found.type).is.form == .plain or c.s.row(found.type).is.form == .choice
-  if found.is == .place and is_number and c.s.row(want).is.form == .reference { return no_struct(&c, node) }
+  if is_value_field(&c, x) and (found.is != .place or not found.writes) { return no_reference(&c, node) }
   if found.is == .place {
     if not found.writes {
       // There is no `&` of what another module has.

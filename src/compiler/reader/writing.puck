@@ -107,8 +107,20 @@ export struct Taken { node: u32 = nowhere value: u32 = nowhere found: Found = Fo
 /// A struct whose members are worked out, and which only a place can take: a value for each, or what fills an array.
 export struct Making { type: u32 = 0 taken: &[Taken] = [] }
 
-/// What `break` and `continue` are about: a `break` leaves [step], and a `continue` begins the next turn of [turn].
-export struct Around { step: u32 = nowhere turn: u32 = nowhere is_block: bool = false }
+/// What `break`, `continue` and `return` are about: a `break` leaves [step], and a `continue` begins the next turn of
+/// [turn]. A `return` in a block that a call is handed ([is_block]) leaves the construct [out] with a value of the type
+/// [gives], or with none for 0. A [gives] of nowhere is that of a block whose call has a mistake: nobody knows it.
+export struct Around {
+  step: u32 = nowhere
+  turn: u32 = nowhere
+  is_block: bool = false
+  out: u32 = nowhere
+  gives: u32 = 0
+}
+
+/// A variable that the call which is read is lent: the room [at] that it stands for until the call is over, and the
+/// value that it [had], with so many [atoms].
+export struct Lent { local: u32 = nowhere at: u32 = nowhere had: u32 = nowhere atoms: u32 = 0 }
 
 /// An `until` in which a script stands: the construct that is left where it is over.
 export struct Until { node: u32 = nowhere over: u32 = nowhere }
@@ -201,6 +213,8 @@ export struct Writer {
   missed: u32               /// The node of the last member that goes there, or [nowhere].
   named: Lists.List(Named)  /// The members of populations whose places were looked up by their names.
   around: Lists.List(Around)
+  lent: Lists.List(Lent)    /// The variables that the calls which are read are lent, those of the innermost last.
+  calling: u32              /// The call whose arguments are read, or [nowhere].
   split: Lists.List(u32)    /// The names of the variables to whose members something is assigned.
   plays: bool               /// Whether the fields of the state go by their names here, as in `tick`.
   shades: bool              /// Whether a shader runs this.

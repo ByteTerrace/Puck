@@ -1,0 +1,5 @@
+module Cstore5
+
+fn bump(n: &u32) { n = wrap(n + 1) }
+fn m() -> u32 { var p: u32 = 0 for i in 0..3 { bump(n = &(p)) } return p }
+example { m() == 3 }

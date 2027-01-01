@@ -1,0 +1,22 @@
+module HardWrong
+struct Pair { a: u32 = 0 b: u32 = 0 }
+struct Span { low: u32 = 0 high: u32 = 9 } where low <= high
+struct Row { seats: [u32; 4] span: Span n: u32 in 0..10 = 0 }
+fn bump(n: &u32, by: u32) { n = wrap(n + by) }
+fn two(a: &u32, b: &u32) { a = 1 b = 2 }
+fn with(n: &u32, do: fn()) { do() n = 2 do() }
+fn whole(p: &Pair, n: &u32) { p.a = 1 n = 2 }
+fn breaks_a_fact() -> u32 { var s = Span(low = 1, high = 5) bump(n = &s.low, by = 9) return s.high - s.low }
+fn breaks_it_in_memory() { let r = stack(Row) bump(n = &r.span.low, by = 9) }
+fn past_a_range() { let r = stack(Row) bump(n = &r.n, by = 9) }
+fn same_variable() -> u32 { var n: u32 = 0 two(a = &n, b = &n) return n }
+fn same_part() -> u32 { var p = Pair() whole(p = &p, n = &p.a) return p.a }
+fn by_a_block() -> u32 { let r = stack(Row) with(n = &r.seats[1], do = () { r.seats[1] = 5 }) return r.seats[1] }
+fn a_let() -> u32 { let n: u32 = 4 bump(n = &n, by = 1) return n }
+fn read_only(p: Pair) { bump(n = &p.a, by = 1) }
+fn of_a_view(v: [u32; 4]) { bump(n = &v[1], by = 1) }
+fn a_constant() { bump(n = &3, by = 1) }
+fn a_sum(x: u32 in 0..9) { bump(n = &(x + 1), by = 1) }
+state { vault: u32 in 0..=10 = 10 purse: u32 in 0..=10 = 0 free: u32 = 0 } where vault + purse == 10
+fn take(n: &u32 in 0..=10) { n = 3 }
+tick { take(n = &vault) bump(n = &free, by = 1) }

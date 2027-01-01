@@ -1,0 +1,38 @@
+/// `match` over a text.
+module Texts2
+const start: [u8] = "start"
+fn kind(word: [u8]) -> u32 {
+  match word {
+    "tick" { return 1 }
+    "state", "begin" { return 2 }
+    start { return 3 }
+    "" { return 4 }
+    "migrate" { return 5 }
+    else { return 0 }
+  }
+}
+fn value_of(word: [u8]) -> u32 { return match word { "one" { 1 } "two" { 2 } "three" { 3 } else { u32(length(word) % 100) + 10 } } }
+fn chain(word: [u8]) -> u32 {
+  if word == "tick" { return 1 }
+  if word == "state" or word == "begin" { return 2 }
+  if word == start { return 3 }
+  if word == "" { return 4 }
+  if word == "migrate" { return 5 }
+  return 0
+}
+example {
+  kind(word = "tick") == 1 and kind(word = "tock") == 0 and kind(word = "ticks") == 0 and kind(word = "tic") == 0
+  kind(word = "state") == 2 and kind(word = "begin") == 2 and kind(word = "start") == 3 and kind(word = "") == 4 and kind(word = "migrate") == 5
+  kind(word = "statr") == 0 and kind(word = "migratE") == 0
+  value_of(word = "two") == 2 and value_of(word = "three") == 3 and value_of(word = "four") == 14
+}
+property (bytes: [u8; 8], n: u64 in 0..=8, which: u32 in 0..6) {
+  let all = stack([u8; 8])
+  for i in 0..8 { all[i] = bytes[i] }
+  let words: [[u8]] = ["tick", "state", "begin", "start", "", "migrate"]
+  let word = words[which]
+  for i in 0..length(word) { all[i] = word[i] else { break } }
+  let it: [u8] = all[0..n]
+  kind(word = it) == chain(word = it)
+  kind(word = word) == chain(word = word)
+}

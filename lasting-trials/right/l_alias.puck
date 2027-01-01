@@ -1,0 +1,12 @@
+module Lalias
+fn run(do: fn(i: u32) -> u32) -> u32 { return do(i = 1) }
+fn bump(n: &u32, by: u32) { n = wrap(n + by) }
+fn added(n: &u32) -> u32 { n = wrap(n + 2) return n }
+fn two(a: &u32, b: &u32) { a = wrap(a + 1) b = wrap(b + 1) }
+fn with(n: &u32, do: fn()) { do() n = wrap(n + 2) do() }
+struct Pair { a: u32 = 0 b: u32 = 0 }
+struct Span { low: u32 = 0 high: u32 = 9 } where low <= high
+struct Row { seats: [u32; 4] span: Span n: u32 in 0..10 = 0 free: u32 = 0 pair: Pair }
+
+fn f() -> u32 { let r = stack(Row) let q = &r with(n = &r.free, do = () { q.free = wrap(q.free + 10) }) return r.free }
+example { f() == 22 }

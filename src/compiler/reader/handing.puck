@@ -46,6 +46,7 @@ export struct Block {
   gives: u32 = 0         /// The type of what it gives, or 0.
   names: u32 = 0         /// How many names there were in front of it.
   region: u32 = 0
+  out: u32 = nowhere     /// The construct that a `return` in it leaves, or nowhere if it has none.
 }
 
 /// Begins the step of a call that hands over a function.
@@ -106,7 +107,12 @@ export positional fn block_begins(
   let names = d.locals.count
   let first = d.begin_block(b.at, types.used(), b.changed)
   let region = d.region
-  d.room.push(&c.around, Writing.Around(step = b.at, is_block = true))
+  var out = nowhere
+  if returns(&c, body) {
+    out = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+    let _ = d.enter(out)
+  }
+  d.room.push(&c.around, Writing.Around(step = b.at, is_block = true, out = out, gives = is.of))
   // The names stand between the brackets, one for each value.
   var named: u32 = 0
   for token in sat(c.s.tree.node(node).first + 1)..c.s.tree.node(body).first {
@@ -125,12 +131,38 @@ export positional fn block_begins(
       "",
     )
   }
-  return Block(body = body, gives = is.of, names = names, region = region)
+  return Block(body = body, gives = is.of, names = names, region = region, out = out)
+}
+
+// Whether a `return` in [body] leaves the block that this is the body of, and not one that it hands over itself.
+positional fn returns(c: &Writing.Writer, body: u32) -> bool {
+  var at = body
+  let end = max(body, c.s.tree.node(body).next)
+  while at < end bound nowhere {
+    let kind = c.s.kind(at)
+    if kind == .Return { return true }
+    at = if kind == .Handed then max(at + 1, c.s.tree.node(at).next) else at + 1
+  }
+  return false
 }
 
 /// Ends the block [one], whose value is [made] if it gives one.
-export positional fn block_ends(c: &Writing.Writer, b: &Blocks, k: u32, one: Block, made: u32) {
+export positional fn block_ends(c: &Writing.Writer, b: &Blocks, k: u32, one: Block, last: u32) {
   let d = &c.draft
+  var made = last
+  if one.out != nowhere {
+    // The last value is one of the ways out, beside those of each `return`.
+    if one.gives != 0 and last == nowhere and not d.is_dead { c.s.missed(one.body) }
+    if one.gives == 0 {
+      d.leave(one.out, [])
+      d.end()
+      let _ = d.close(one.out, [])
+    } else {
+      d.leave(one.out, stack([if last == nowhere then d.unknown_value(one.gives) else last]))
+      d.end()
+      made = d.operands.get(d.close(one.out, stack([one.gives])).at) else nowhere
+    }
+  }
   let values = stack(Lists.List(u32))
   if one.gives != 0 and made == nowhere and not d.is_dead { c.s.missed(one.body) }
   if one.gives != 0 { d.room.push(&values, if made == nowhere then d.unknown_value(one.gives) else made) }
@@ -209,7 +241,7 @@ export positional fn broken_begins(c: &Writing.Writer, node: u32) -> Broken {
   }
   let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(at)
-  d.room.push(&c.around, Writing.Around(step = at, is_block = true))
+  d.room.push(&c.around, Writing.Around(step = at, is_block = true, out = at, gives = nowhere))
   let last = if c.s.count(body) == 0 then nowhere else c.s.part(body, sat(c.s.count(body) - 1))
   let is_value = last != nowhere and c.s.kind(last) == .Value
   return Broken(body = body, last = if is_value then last else nowhere, at = at, names = names)

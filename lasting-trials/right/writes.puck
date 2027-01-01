@@ -1,0 +1,76 @@
+/// A call whose block writes a variable stands anywhere in a line that names that variable nowhere else.
+module Writes
+fn test(n: u32, do: fn(i: u32) -> bool) -> bool {
+  if not do(i = n) { return false }
+  return do(i = wrap(n + 1))
+}
+fn run(n: u32, do: fn(i: u32) -> u32) -> u32 { return do(i = n) }
+fn in_a_return(n: u32) -> bool {
+  var x: u32 = 0
+  return test(n = n, do = (i) {
+    x = i
+    i > 2
+  })
+}
+fn in_a_sum(n: u32) -> u32 {
+  var x: u32 = 5
+  let a: u32 = wrap(n + run(n = n, do = (i) {
+    x = wrap(i * 2)
+    i
+  }) * 3)
+  return wrap(a * 100 + x)
+}
+fn behind_an_and(n: u32) -> u32 {
+  var x: u32 = 5
+  let is_right = n > 3 and test(n = n, do = (i) {
+    x = i
+    i != 7
+  })
+  return wrap(x * 10 + (if is_right then 1 else 0))
+}
+fn in_a_way(n: u32) -> u32 {
+  var x: u32 = 1
+  let a = if n > 3 then run(n = n, do = (i) {
+    x = 7
+    i
+  }) else 2
+  return wrap(x * 100 + a)
+}
+fn two_in_a_line(n: u32) -> u32 {
+  var x: u32 = 1
+  var y: u32 = 1
+  let a: u32 = wrap(run(n = n, do = (i) {
+    x = i
+    3
+  }) * 10 + run(n = n, do = (i) {
+    y = wrap(i + 1)
+    4
+  }))
+  return wrap(a * 10000 + x * 100 + y)
+}
+fn in_a_while(n: u32 in 0..50) -> u32 {
+  var seen: u32 = 0
+  var k: u32 = 0
+  while k < n and test(n = k, do = (i) {
+    seen = wrap(seen + i)
+    i < 9
+  }) bound 50 { wrap(k += 1) }
+  return wrap(seen * 100 + k)
+}
+fn by_a_text(n: u32) -> u32 {
+  var x: u32 = 1
+  let a = min(run(n = n, do = (i) {
+    x = 9
+    i
+  }), 4)
+  return wrap(x * 10 + a)
+}
+example {
+  in_a_return(n = 3) and not in_a_return(n = 2)
+  in_a_sum(n = 4) == 1608
+  behind_an_and(n = 2) == 50 and behind_an_and(n = 5) == 61 and behind_an_and(n = 6) == 70
+  in_a_way(n = 2) == 102 and in_a_way(n = 9) == 709
+  two_in_a_line(n = 6) == 340607
+  in_a_while(n = 49) == 8108
+  by_a_text(n = 8) == 94
+}

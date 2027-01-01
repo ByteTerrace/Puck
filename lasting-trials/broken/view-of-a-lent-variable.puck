@@ -1,0 +1,10 @@
+raw module ResultRef2
+struct Pair { a: u32 = 0 b: u32 = 0 }
+struct Holder { at: ptr text: &[u8] }
+fn keep(h: &Holder, p: &Pair) { h.at = address(p) }
+fn shows(h: &Holder, p: &Pair) { h.text = view_from_pointer(&[u8], address(p), 8) else [] }
+fn bytes(p: &Pair) -> &[u8] { return view_from_pointer(&[u8], address(p), 8) else [] }
+fn f(h: &Holder) -> u32 { var p = Pair() keep(h = &h, p = &p) return p.a }
+fn f2(h: &Holder) -> u32 { var p = Pair() shows(h = &h, p = &p) return p.a }
+fn g() -> u32 { var p = Pair() let b = bytes(p = &p) if length(b) > 0 { b[0] = 4 } return p.a }
+example { g() == 4 }

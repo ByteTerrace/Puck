@@ -1,0 +1,14 @@
+raw module Aatomic
+struct Shared { lock: u32 = 0 count: u32 = 0 }
+fn claim(n: &u32) -> u32 { return atomic_add(u32, address(n), 1) }
+fn take(s: &Shared) -> u32 { return claim(n = &s.count) }
+fn is_there(s: &Shared, n: &u32) -> bool { return address(n) == address(s.count) }
+fn at_it(s: &Shared) -> bool { return is_there(s = &s, n = &s.count) }
+fn spin(s: &Shared, n: &u32) -> u32 { s.count = 5 return load_acquire(u32, address(n)) }
+fn sees(s: &Shared) -> u32 { return spin(s = &s, n = &s.count) }
+example {
+  let s = stack(Shared)
+  take(s = &s) == 0
+  s.count == 1
+  sees(s = &s) == 5
+}

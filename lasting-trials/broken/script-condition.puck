@@ -1,0 +1,15 @@
+module Yscr6
+
+fn run(do: fn(i: u32) -> bool) -> bool { return do(i = 1) }
+state { t: u32 = 0 log: u32 = 0 }
+script go() {
+  var x: u32 = 0
+  wait until run(do = (i) { x = wrap(x + 1) x >= 3 })
+  log = x
+}
+tick { t = sat(t + 1) if t == 1 { go() } }
+example {
+  let own = stack(State)
+  for _ in 0..20 { tick(own = &own) }
+  own.log == 3
+}

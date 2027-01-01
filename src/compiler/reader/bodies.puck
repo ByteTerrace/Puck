@@ -30,6 +30,7 @@ import Invocations
 import Keeping
 import Launches
 import Lending
+import Lends
 import Lettings
 import Lists
 import Matches
@@ -626,7 +627,25 @@ positional fn matched(
   }
   if is_value { Choosing.in_the_middle(&c, node) }
   let asked = stack(Matches.Asked)
-  Matches.begins(&c, node, expression(&c, test, 0), want, is_value, &asked)
+  var found = expression(&c, test, 0)
+  let texts = stack(Lists.List(Matches.Spelled))
+  let is_text = Matches.is_text(&c, found)
+  if is_text {
+    found = Settling.load(&c, found, test)
+    var of = c.s.after(node, test)
+    while of != nowhere bound nowhere {
+      var one = c.s.first(of)
+      while c.s.kind(of) == .Arm and one != nowhere and c.s.kind(one) != .Block bound nowhere {
+        Matches.spells(&c, one, value(&c, one, 0), &texts)
+        one = c.s.after(of, one)
+      }
+      of = c.s.after(node, of)
+    }
+    found = Matches.number_of_text(&c, node, found, texts.used())
+  }
+  Matches.begins(&c, node, found, want, is_value, &asked)
+  asked.is_text = is_text
+  asked.texts = texts.used()
   let all = stack(Lists.List(Core.Way))
   let ways = stack(Lists.List(Choosing.Way))
   var arm = c.s.after(node, test)
@@ -1152,8 +1171,12 @@ positional fn chosen(c: &Writing.Writer, node: u32, found: Writing.Found) -> Wri
 
 // A call whose parameters a type names, with the arguments [args].
 positional fn called_by_type(c: &Writing.Writer, args: u32, typed: Handing.Typed) -> Writing.Found {
+  let lent = c.lent.count
+  let calling = c.calling
+  c.calling = c.s.tree.parent(args)
   if not typed.is_right {
     unread(&c, args)
+    c.calling = calling
     return c.broken()
   }
   let t = stack(typed)
@@ -1163,10 +1186,13 @@ positional fn called_by_type(c: &Writing.Writer, args: u32, typed: Handing.Typed
     let value = placed(&c, one.node, type)
     Handing.given(&t, k, value)
   }
-  return Handing.calls(&c, &t)
+  c.calling = calling
+  let made = Handing.calls(&c, &t)
+  Lends.returned(&c, lent)
+  return made
 }
 
-// The call [node] of the function [at], in front of whose dot [led] stands at [led_node], or nothing.
+// The call [node] as [called] reads it, behind which what it was lent is a value again.
 positional fn call(
   c: &Writing.Writer,
   node: u32,
@@ -1175,7 +1201,23 @@ positional fn call(
   led_node: u32,
   want: u32,
 ) -> Writing.Found {
+  let lent = c.lent.count
+  let made = called(&c, node, at, led, led_node, want)
+  Lends.returned(&c, lent)
+  return made
+}
+
+// The call [node] of the function [at], in front of whose dot [led] stands at [led_node], or nothing.
+positional fn called(
+  c: &Writing.Writer,
+  node: u32,
+  at: u32,
+  led: Writing.Found,
+  led_node: u32,
+  want: u32,
+) -> Writing.Found {
   let args = c.s.part(node, 1)
+  let calling = c.calling
   c.s.note_call(node, c.s.m.functions.get(at) else Modules.Function())
   let state = stack(Applications.Call)
   if let ended = Applications.begins(&c, node, at, args, led, led_node, want, &state) {
@@ -1183,7 +1225,11 @@ positional fn call(
     return ended
   }
   // The arguments are worked out as they are written, whichever parameter each is for.
-  for nth in state.order { argument(&c, &state, sat(u32(nth))) }
+  for nth in state.order {
+    c.calling = node
+    argument(&c, &state, sat(u32(nth)))
+  }
+  c.calling = calling
   if (c.s.m.functions.get(at) else Modules.Function()).marks & .variadic != .none { followers(&c, &state, args) }
   if let ended = Applications.chooses(&c, &state) {
     if ended.is == .broken { broken_blocks(&c, &state) }
@@ -1707,7 +1753,10 @@ positional fn unary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
   let x = c.s.first(node)
   if sign == "&" {
     Lending.kept(&c, node)
+    let local = Lends.variable(&c, node)
+    if local != nowhere { Lends.lay(&c, node, local) }
     let given = expression(&c, x, Operating.wants_borrowed(&c, want))
+    if Lends.is_spoken_of(&c, node, given) { return c.broken() }
     return Operating.borrowed(&c, node, given, want)
   }
   if sign == "not" { return Operating.denied(&c, condition(&c, x)) }

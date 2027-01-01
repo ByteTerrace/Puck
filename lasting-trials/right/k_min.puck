@@ -1,0 +1,7 @@
+module Kmin
+
+fn bump(n: &u32) { n = wrap(n + 1) }
+fn made() -> u32 { var x: u32 = 1 bump(n = &x) return x }
+const k: u32 = made()
+state { t: u32 = 0 }
+tick { if t < 3 and t != 1 { bump(n = &t) } }

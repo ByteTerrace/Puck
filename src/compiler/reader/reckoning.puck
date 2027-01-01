@@ -36,6 +36,8 @@ export positional fn begin(c: &Writing.Writer) {
   c.function = nowhere
   c.fails = nowhere
   c.around.clear()
+  c.lent.clear()
+  c.calling = nowhere
   c.split.clear()
   c.is_constant = true
   c.is_expression = false

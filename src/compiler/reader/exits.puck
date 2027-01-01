@@ -1,7 +1,8 @@
 /// `return`, `break` and `continue`, and the line that no way leads to.
 ///
 /// A `return` with a value is read in two halves: [begins] says what the value is wanted as, and [gives] takes it. Each
-/// costs one step, and the look for a block around it one for each construct that is open.
+/// costs one step, and the look for a block around it one for each construct that is open. In a block that a call is
+/// handed it ends this run of the block, as it ends a function.
 module Exits
 import Core
 import Keeping
@@ -81,21 +82,46 @@ export positional fn leave_loop(c: &Writing.Writer, node: u32, goes_on: bool) {
   }
 }
 
+// The block of a call in which this stands, if it stands in one: what a `return` leaves.
+positional fn block_around(c: &Writing.Writer) -> Writing.Around? {
+  for k in 0..c.around.count {
+    let one = c.around.get(c.around.count - 1 - k) else { break }
+    if one.is_block { return one }
+  }
+  return none
+}
+
+// A `return` that gives no value to [block], with what is read for its mistakes alone, or nowhere.
+positional fn left(c: &Writing.Writer, block: Writing.Around, part: u32) -> Due {
+  if part != nowhere { return Due(reads = .dropped, part = part) }
+  if block.gives == 0 or block.gives == nowhere {
+    c.draft.leave(block.out, [])
+  } else {
+    c.draft.leave(block.out, stack([c.draft.unknown_value(block.gives)]))
+  }
+  return Due()
+}
+
 /// Begins the `return` [node]. All that needs no value is done here. One of a script is not ended here: see [gives].
 export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
   let d = &c.draft
   let part = c.s.first(node)
   let is_empty = part == nowhere or c.s.kind(part) == .Missing
-  if c.around.count > 0 and any(for one in c.around.used() { one.is_block }) {
-    c.s.tell(
-      .T044,
-      node,
-      "`return` cannot exit a block argument\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
-      "",
-      "",
-    )
-    d.is_dead = true
-    return Due()
+  if let block = block_around(&c) {
+    if block.gives == nowhere { return left(&c, block, if is_empty then nowhere else part) }
+    if is_empty and block.gives != 0 {
+      c.s.tell(.T022, node, "This block needs a result\nhelp: Return a value of the type that it gives.", "", "")
+    } else if not is_empty and block.gives == 0 {
+      c.s.tell(
+        .T022,
+        node,
+        "This block gives no result\nhelp: Remove the value.\nplaceholder: return",
+        "",
+        "",
+      )
+      return left(&c, block, part)
+    }
+    return if is_empty then left(&c, block, nowhere) else Due(reads = .placed, part = part, want = block.gives)
   }
   if c.is_constant {
     if not is_empty { return Due(reads = .placed, part = part, want = c.gives) }
@@ -148,7 +174,9 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
 }
 
 /// Ends the way behind a value that nobody takes.
-export positional fn drops(c: &Writing.Writer) { c.draft.give_back([]) }
+export positional fn drops(c: &Writing.Writer) {
+  if let block = block_around(&c) { c.draft.leave(block.out, []) } else { c.draft.give_back([]) }
+}
 
 /// The condition [asked] that a `return` of a test gives.
 export positional fn tested(c: &Writing.Writer, node: u32, asked: u32) { Testing.returned(&c, node, asked) }
@@ -156,6 +184,11 @@ export positional fn tested(c: &Writing.Writer, node: u32, asked: u32) { Testing
 /// Ends the way with [made], the value of the `return` [node].
 export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
   let d = &c.draft
+  if let block = block_around(&c) {
+    if made == nowhere and not d.is_dead { c.s.missed(node) }
+    d.leave(block.out, stack([if made == nowhere then d.unknown_value(block.gives) else made]))
+    return
+  }
   if not c.is_constant { Keeping.ends(&c, node) }
   let is_script = not c.is_constant and (c.s.m.functions.get(c.function) else Modules.Function()).role == .script
   if made == nowhere {
@@ -177,7 +210,7 @@ export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
 /// Asks for the single numbers of which the `where` of the function speaks where it promises something of its result
 /// [made], so that whoever proves that finds them.
 export positional fn names_promised(c: &Writing.Writer, made: u32) {
-  if made == nowhere or c.is_constant { return }
+  if made == nowhere or c.is_constant or block_around(&c) != none { return }
   let f = c.s.m.functions.get(c.function) else { return }
   let d = &c.draft
   let is_maybe = c.s.row(d.type_of(made)).is.form == .maybe

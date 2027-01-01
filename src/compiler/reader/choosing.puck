@@ -370,10 +370,11 @@ positional fn disturbs(c: &Writing.Writer, node: u32) -> bool {
   for one in node..max(node, c.s.tree.node(node).next) {
     let kind = c.s.kind(one)
     if kind == .Return or kind == .Break or kind == .Continue { return true }
-    if kind == .Assign {
+    let is_lent = kind == .Unary and c.s.own(one) == "&" and c.s.kind(c.s.tree.parent(one)) == .Argument
+    if kind == .Assign or is_lent {
       // With a sign, as in `y += 1`, the place is the first part of the sum.
-      var to = c.s.first(one)
-      if c.s.tree.adds(one) { to = c.s.first(to) }
+      var to = Typing.ungrouped(&c.s, c.s.first(one))
+      if kind == .Assign and c.s.tree.adds(one) { to = c.s.first(to) }
       while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere { to = c.s.first(to) }
       if c.s.kind(to) == .Name and c.draft.find(c.s.name(to, 0)) != nowhere { return true }
     }

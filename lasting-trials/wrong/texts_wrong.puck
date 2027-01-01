@@ -1,0 +1,9 @@
+module TextsWrong
+fn no_else(w: [u8]) -> u32 { match w { "a" { return 1 } "b" { return 2 } } return 0 }
+fn twice(w: [u8]) -> u32 { match w { "a" { return 1 } "b", "a" { return 2 } else { return 0 } } }
+fn a_number(w: [u8]) -> u32 { match w { 1 { return 1 } else { return 0 } } }
+fn a_variable(w: [u8], v: [u8]) -> u32 { match w { v { return 1 } else { return 0 } } }
+fn words(w: [u32]) -> u32 { match w { "a" { return 1 } else { return 0 } } }
+fn hidden(w: [secret u8]) -> u32 { match w { "a" { return 1 } else { return 0 } } }
+fn a_bool(w: bool) -> u32 { match w { true { return 1 } else { return 0 } } }
+fn payload(w: [u8]) -> u32 { match w { "a"(x) { return 1 } else { return 0 } } }

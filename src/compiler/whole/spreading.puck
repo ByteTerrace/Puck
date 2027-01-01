@@ -146,6 +146,7 @@ export positional fn renew(c: &Writing.Writer) {
   c.draft = draft
   c.named = Lists.List(memory = [])
   c.around = Lists.List(memory = [])
+  c.lent = Lists.List(memory = [])
   c.split = Lists.List(memory = [])
   c.walks = Lists.List(memory = [])
   c.makings = Lists.List(memory = [])
@@ -162,7 +163,7 @@ positional fn shows(arena: &Arenas.Arena, c: &Writing.Writer) -> bool {
 }
 
 // Each member that [renew] has to begin anew, by itself: it shows the memory, and nothing does behind [renew].
-property(nth: u32 in 0..16) {
+property(nth: u32 in 0..17) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
   let c = stack(Writing.Writer)
@@ -184,6 +185,7 @@ property(nth: u32 in 0..16) {
     12 { c.s.book.a = room.copy("a") }
     13 { c.s.book.b = room.copy("b") }
     14 { c.s.book.c = room.copy("c") }
+    15 { room.reserve(&c.lent, 1) }
     else { c.s.book.d = room.copy("d") }
   }
   not room.short and shows(&arena, &c)

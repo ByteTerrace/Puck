@@ -1,0 +1,95 @@
+/// What a call is lent with `&x`: the place where `x` lies. What lies in memory, a struct, a member or an element, is
+/// lent there. A variable is a value and lies nowhere, so for the length of the call it gets room in the frame: from the
+/// `&` on, the variable stands for that room, and behind the call it stands for the value that the room has then. All
+/// that the call does in between, another `&x`, a part `&x.a` and a block that names `x`, means the one room. So a line
+/// says the same whether `x` is a variable or lies in memory.
+///
+/// A member of which the `where` of its struct speaks is not lent by itself: whoever gets it alone can write it and
+/// knows nothing of the fact.
+///
+/// It costs a store and a load for a variable, which the passes take away where the function is put into its caller.
+module Lends
+import Core
+import Draft
+import Keeping
+import Lists
+import Operators
+import Settling
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// The variable from which the operand of the `&` at [node] takes members, if it is one that the call which is read can
+/// be lent, or nowhere. Of a name that cannot be assigned nothing is lent, which who writes the `&` tells.
+export positional fn variable(c: &Writing.Writer, node: u32) -> u32 {
+  if c.calling == nowhere or c.is_constant { return nowhere }
+  let part = c.s.tree.parent(node)
+  if c.s.kind(part) != .Argument or c.s.tree.parent(c.s.tree.parent(part)) != c.calling { return nowhere }
+  let x = root(&c, c.s.first(node))
+  if c.s.kind(x) != .Name { return nowhere }
+  let local = c.draft.find(c.s.name(x, 0))
+  let own = c.draft.locals.get(local) else { return nowhere }
+  let is_held = own.stands == .value and own.changes and c.s.row(own.type).is.form != .view
+  return if is_held then local else nowhere
+}
+
+/// The name at which [node] begins, which takes members, or [node] itself.
+export positional fn root(c: &Writing.Writer, node: u32) -> u32 {
+  var at = Typing.ungrouped(&c.s, node)
+  while c.s.kind(at) == .Select bound nowhere { at = Typing.ungrouped(&c.s, c.s.first(at)) }
+  return at
+}
+
+/// Has the variable [local] lie in room of its own until the call is over. It has to have a value.
+export positional fn lay(c: &Writing.Writer, node: u32, local: u32) {
+  let d = &c.draft
+  let value = d.standing(local)
+  let own = &d.locals.used()[local] else { return }
+  if value == nowhere or d.is_dead { return }
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(own.type, true), node = node), [])
+  let _ = d.put(Core.Step(op = .store, type = own.type), stack([at, value]))
+  d.room.push(&c.lent, Writing.Lent(local = local, at = at, had = own.value, atoms = own.atoms))
+  own.stands = .place
+  own.writes = true
+  own.value = at
+  own.atoms = 0
+}
+
+/// Has each variable that was lent since there were [count] of them be a value again: the one that its room has.
+export positional fn returned(c: &Writing.Writer, count: u32) {
+  let d = &c.draft
+  while c.lent.count > count bound nowhere {
+    let one = c.lent.pop() else { break }
+    let own = &d.locals.used()[one.local] else { break }
+    own.stands = .value
+    own.writes = false
+    own.value = one.had
+    own.atoms = one.atoms
+    if d.is_dead { continue }
+    let made = d.work(Core.Step(op = .load, type = own.type), stack([one.at]))
+    d.assign(one.local, made)
+  }
+}
+
+/// Whether the place [found], which the `&` at [node] shows, is a member that its struct speaks of, which is told.
+export positional fn is_spoken_of(c: &Writing.Writer, node: u32, found: Writing.Found) -> bool {
+  if found.is != .place { return false }
+  let d = &c.draft
+  let step = d.maker(found.value)
+  if step.op != .member { return false }
+  let whole = d.reads(step)[0] else { return false }
+  let type = c.s.row(d.type_of(whole)).is.of
+  let is_state = c.s.row(type).is.marks & .state != .none
+  // What a state says is asked where the function ends, and of what a script writes at once.
+  if is_state and c.script == nowhere { return false }
+  if not Keeping.names(&c, type, step.number, nowhere) { return false }
+  c.s.tell(
+    .R021,
+    node,
+    "`{a}` has a `where` that speaks of this member\nhelp: Lend the whole struct, or write the member here.\nplaceholder: 0",
+    Typing.told(&c.s, type),
+    "",
+  )
+  return true
+}

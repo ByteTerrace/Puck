@@ -1,0 +1,7 @@
+module WritesWrong
+fn run(do: fn(i: u32) -> u32) -> u32 { return do(i = 1) }
+fn ahead() -> u32 { var x: u32 = 0 return x + run(do = (i) { x = i i }) }
+fn after() -> u32 { var x: u32 = 0 return run(do = (i) { x = i i }) + x }
+fn twice() -> u32 { var x: u32 = 0 return run(do = (i) { x = i i }) + run(do = (i) { x = 2 i }) }
+fn in_a_condition() -> u32 { var x: u32 = 0 if run(do = (i) { x = i i }) > x { return 1 } return x }
+fn stale() -> u32 { var x: u32 in 1..=9 = 1 let a = 1 + run(do = (i) { x = 9 i }) let s: u32 in 1..=8 = x return a + s }

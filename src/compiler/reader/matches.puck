@@ -36,7 +36,108 @@ export struct Asked {
   names: u32 = 0            /// How many names there were before the arm that is read.
   is_value: bool = false
   is_enum: bool = false
+  texts: [Spelled] = []     /// The texts of the arms, if a text is asked.
+  is_text: bool = false
   is_right: bool = false
+}
+
+/// An arm of a `match` over a text: the node that says the text, its bytes, and the number that stands for it.
+export struct Spelled { node: u32 = nowhere text: [u8] = "" number: u32 = 0 }
+
+/// Whether [found] is a text, as a `match` can ask one: a view of bytes that are no secret.
+export positional fn is_text(c: &Writing.Writer, found: Writing.Found) -> bool {
+  let is = c.s.row(found.type).is
+  if (found.is != .value and found.is != .place) or is.form != .view { return false }
+  let of = c.s.row(is.of).is
+  return of.form == .plain and of.kind == .u8 and of.lanes <= 1 and of.marks & (.secret | .follows) == .none
+}
+
+/// Puts what the arm part [node] says behind [to], of which [found] is what it gave: a text that is known here. The same
+/// text has the same number.
+export positional fn spells(c: &Writing.Writer, node: u32, found: Writing.Found, to: &Lists.List(Spelled)) {
+  if found.is == .broken { return }
+  let d = &c.draft
+  let step = if is_text(&c, found) and found.is == .value then d.maker(d.atom(found.value, 0)) else Core.Step()
+  // A part of a longer text has another length than that. An empty one lies nowhere.
+  var text = ""
+  var is_whole = false
+  if is_text(&c, found) and found.is == .value {
+    if let count = d.constant(d.atom(found.value, 1)) {
+      if step.op == .text { text = c.s.text(step.number) }
+      is_whole = count == Edges.of(length(text)) and (step.op == .text or count == Edges.of(0))
+    }
+  }
+  if not is_whole {
+    c.s.tell(.T030, node, "`{}` is not a constant text\nhelp: Use a constant or test it with `if`.", "", "")
+    return
+  }
+  var number: u32 = 0
+  for one in to.used() {
+    if one.text == text { number = one.number break }
+    number = max(number, sat(one.number + 1))
+  }
+  d.room.push(&to, Spelled(node = node, text = text, number = number))
+}
+
+/// The number of the text among [texts] that [word] is, or as many as there are texts if it is none of them. It asks how
+/// long the word is, once, and then holds it against those alone that are as long.
+export positional fn number_of_text(c: &Writing.Writer, node: u32, word: Writing.Found, texts: [Spelled]) -> Writing.Found {
+  let d = &c.draft
+  let small = c.s.plain(.u32)
+  let bool_type = c.s.plain(.bool)
+  let byte = c.s.row(word.type).is.of
+  let address = d.atom(word.value, 0)
+  let count = d.atom(word.value, 1)
+  var most: u32 = 0
+  for one in texts { most = max(most, sat(one.number + 1)) }
+  let none_of_them = d.number(small, most)
+  let at = d.begin_way(Core.Step(op = .choose, flags = .made, node = node), stack([count]))
+  let rows = stack(Lists.List(Core.Way))
+  for k in 0..length(texts) {
+    let first = texts[k]
+    let long = length(first.text)
+    if any(for had in texts[0..k] where length(had.text) == long) { continue }
+    let end = Edges.of(long)
+    let region = d.enter(at)
+    d.room.push(&rows, Core.Way(region = region, low = end, high = end, node = first.node))
+    for j in k..length(texts) {
+      let one = texts[j]
+      if length(one.text) != long or any(for had in texts[0..j] where had.number == one.number) { continue }
+      if long == 0 {
+        d.leave(at, stack([d.number(small, one.number)]))
+        break
+      }
+      let there = d.work(
+        Core.Step(op = .text, type = d.place_type(byte, false), number = c.s.run(one.text)),
+        [],
+      )
+      let is_it = d.work(
+        Core.Step(op = .is_same, type = bool_type, node = node, number = byte),
+        stack([address, there, count]),
+      )
+      let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([is_it]))
+      let _ = d.enter(way)
+      d.leave(at, stack([d.number(small, one.number)]))
+      d.end()
+      let _ = d.enter(way)
+      d.leave(way, [])
+      d.end()
+      let _ = d.close(way, [])
+    }
+    d.leave(at, stack([none_of_them]))
+    d.end()
+  }
+  let rest = d.enter(at)
+  d.room.push(&rows, Core.Way(region = rest, node = node, is_rest = true))
+  d.leave(at, stack([none_of_them]))
+  d.end()
+  let all = d.room.put_all(&d.ways, rows.used())
+  if let own = &d.steps.used()[at] {
+    own.number = all.at
+    own.other = all.count
+  }
+  let given = d.close(at, stack([small]))
+  return Operators.value(&c, d.operands.get(given.at) else nowhere, small)
 }
 
 /// The value that ends the block [node], as a node, or that itself. Its look says what the arms are wanted as. A
@@ -94,6 +195,8 @@ export positional fn begins(
   to.rest = nowhere
   to.is_value = is_value
   to.is_enum = is_enum
+  to.texts = []
+  to.is_text = false
   to.is_right = is_right
 }
 
@@ -112,6 +215,8 @@ export positional fn arm_begins(c: &Writing.Writer, m: &Asked, arm: u32, all: &L
     broken_arm(&c, arm)
   } else if m.is_enum {
     named_arm(&c, &m, arm, region, &all)
+  } else if m.is_text {
+    spelled_arm(&c, &m, arm, region, &all)
   } else {
     numbered_arm(&c, arm, m.found, region, &all)
   }
@@ -136,7 +241,17 @@ export positional fn ends(c: &Writing.Writer, m: &Asked, all: [Core.Way], ways: 
     own.other = rows.count
   }
   if m.is_right and m.is_enum and not m.is_astray { whole_match(&c, m.node, m.found.type, m.named, m.rest) }
-  if m.is_right and not m.is_enum {
+  if m.is_text and m.rest == nowhere {
+    c.s.tell(
+      .A010,
+      m.node,
+      "This `match` has no arm for any other text\nhelp: Add an `else`, since a text can be anything.\nplaceholder: ",
+      "",
+      "",
+    )
+    d.is_dead = false
+  }
+  if m.is_right and not m.is_enum and not (m.is_text and m.rest == nowhere) {
     // Which numbers can come, the proof says, and it asks about no other `match` ([Shortfalls]).
     if let own = &d.steps.used()[m.at] { own.sort = 1 }
     overlapping(&c, all)
@@ -201,7 +316,7 @@ positional fn not_asked(c: &Writing.Writer, found: Writing.Found, test: u32) {
   c.s.tell(
     .T030,
     test,
-    "`match` needs an enum or integer but has `{a}`\nhelp: Test it with `if`.\nplaceholder: ",
+    "`match` needs an enum, an integer or a text but has `{a}`\nhelp: Test it with `if`.\nplaceholder: ",
     if found.is == .exact then "integer" else Typing.told(&c.s, found.type),
     "",
   )
@@ -336,7 +451,7 @@ positional fn overlapping(c: &Writing.Writer, all: [Core.Way]) {
       c.s.tell(
         .A014,
         own.node,
-        "`{}` has numbers that `{a}` takes too\nhelp: Give each number one arm.",
+        "`{}` is in the arm of `{a}` too\nhelp: Give each number or text one arm.",
         c.s.tree.text_of(one.node),
         "",
       )
@@ -392,6 +507,23 @@ positional fn stands_for_variant(c: &Writing.Writer, arm: u32, name: u32, names:
   let mark = c.s.book.mark()
   broken_arm(&c, arm)
   c.s.book.cut(mark)
+}
+
+// An arm over texts, each of which is a number by now.
+positional fn spelled_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to: &Lists.List(Core.Way)) {
+  let d = &c.draft
+  if c.s.kind(arm) == .Otherwise {
+    d.room.push(&to, Core.Way(region = region, node = arm, is_rest = true))
+    return
+  }
+  var one = c.s.first(arm)
+  while one != nowhere and c.s.kind(one) != .Block bound nowhere {
+    if let text = first(for it in m.texts where it.node == one) {
+      let end = Edges.of(text.number)
+      d.room.push(&to, Core.Way(region = region, low = end, high = end, node = one))
+    }
+    one = c.s.after(arm, one)
+  }
 }
 
 // An arm over numbers: single ones, constants and ranges.

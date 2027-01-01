@@ -1,0 +1,69 @@
+/// A variable can be lent for a call.
+module Refs
+struct Pair { a: u32 = 0 b: u32 = 0 }
+struct Span { low: u32 = 0 high: u32 = 0 } where low <= high
+enum Kind { idle busy(u32) }
+fn set(p: &Pair) { p.a = 1 }
+fn flag(on: &bool) { on = true }
+fn count(n: &u32, by: u32) -> u32 { n = wrap(n + by) return n }
+fn busy(k: &Kind, n: u32) { k = .busy(n) }
+fn digit(d: &u32 in 0..10, n: u32) { d = n % 10 }
+fn maybe(x: &u32?, n: u32) { if n > 2 { x = n } }
+fn widen(s: &Span, by: u32 in 0..9) { s = Span(low = s.low, high = sat(s.high + by)) }
+fn two(a: &u32, b: &u32) { a = 7 b = wrap(b + 1) }
+fn each(n: u32 in 0..9, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+discrete fn swap(a: &u32, b: &u32) { let t = a a = b b = t }
+
+fn f() -> u32 {
+  var p = Pair()
+  set(p = &p)
+  var on = false
+  flag(on = &on)
+  return wrap(p.a * 10 + (if on then 1 else 0))
+}
+fn adds() -> u32 {
+  var n: u32 = 5
+  let a = count(n = &n, by = 2)
+  let b = count(n = &n, by = 3)
+  return wrap(a * 10000 + b * 100 + n)
+}
+fn in_a_loop(k: u32 in 0..20) -> u32 {
+  var n: u32 = 0
+  for i in 0..k {
+    if i == 3 { continue }
+    let _ = count(n = &n, by = i)
+  }
+  return n
+}
+fn in_a_block() -> u32 {
+  var n: u32 = 0
+  each(n = 5, do = (i) { let _ = count(n = &n, by = i) })
+  return n
+}
+fn one_of_an_enum(x: u32) -> u32 {
+  var k = Kind.idle
+  if x > 3 { busy(k = &k, n = x) }
+  return match k { idle { 0 } busy(n) { n } }
+}
+fn digits(n: u32) -> u32 {
+  var d: u32 in 0..10 = 0
+  digit(d = &d, n = n)
+  let all = stack([u32; 10]) for i in 0..10 { all[i] = i * 10 } // [0, 10, 20, 30, 40, 50, 60, 70, 80, 90]
+  return all[d]
+}
+fn may(n: u32) -> u32 { var x: u32? = none maybe(x = &x, n = n) return x else 99 }
+fn span(by: u32 in 0..9) -> u32 { var s = Span(low = 3, high = 4) widen(s = &s, by = by) return s.high - s.low }
+fn swapped() -> u32 { var a: u32 = 3 var b: u32 = 4 swap(a = &a, b = &b) return wrap(a * 10 + b) }
+fn within(x: u32) -> u32 { var n: u32 = x return count(n = &n, by = count(n = &n, by = 1)) }
+example {
+  f() == 11
+  adds() == 71010
+  in_a_loop(k = 6) == 12
+  in_a_block() == 10
+  one_of_an_enum(x = 2) == 0 and one_of_an_enum(x = 5) == 5
+  digits(n = 37) == 70
+  may(n = 1) == 99 and may(n = 4) == 4
+  span(by = 5) == 6
+  swapped() == 43
+  within(x = 4) == 10
+}

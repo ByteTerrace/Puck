@@ -1,0 +1,20 @@
+module Gcb
+
+fn apply(do: fn(n: &u32, by: u32)) -> u32 { var x: u32 = 1 for i in 0u32..3 { do(n = &x, by = i) } return x }
+fn apply2(do: fn(n: &u32, by: u32)) -> u32 { let s = stack([u32; 2]) for i in 0u32..3 { do(n = &s[1], by = i) } return s[1] }
+fn apply3(x: &u32, do: fn(n: &u32, m: &u32)) { do(n = &x, m = &x) }
+fn bump(n: &u32, by: u32) { n = wrap(n * 10 + by) }
+fn both(a: &u32, do: fn(n: &u32)) { do(n = &a) do(n = &a) }
+fn twice(do: fn(n: &u32, m: &u32)) -> u32 { let s = stack([u32; 2]) do(n = &s[1], m = &s[1]) return s[1] }
+fn f() -> u32 { var y: u32 = 1 both(a = &y, do = (n) { n = wrap(n + 5) }) return y }
+fn g() -> u32 { return apply(do = (n, by) { if by == 1 { return } n = wrap(n * 10 + by) }) }
+fn lam() -> u32 { return twice(do = (n, m) { n = wrap(n + 1) m = wrap(m + 1) }) }
+example {
+  apply(do = bump) == 1012
+  apply2(do = bump) == 12
+  apply(do = (n, by) { bump(n = &n, by = by) }) == 1012
+  apply2(do = (n, by) { n = wrap(n + by) }) == 3
+  f() == 11
+  g() == 102
+  lam() == 2
+}
