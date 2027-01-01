@@ -45,6 +45,7 @@ export positional fn note(room: &Supplies.Supply, p: &Sourcing.Program, mark: u3
   let place = Edited.place_of(mark)
   if place.y == 0 { return "" }
   let unit = p.units.get(place.x) else { return "" }
+  if not is_read(unit) { return "" }
   let tree = &Sourcing.tree_of(unit)[0]
   let one = tree.node(place.y)
   let n = stack(Note(named = Lists.List(memory = []), text = Lists.List(memory = [])))
@@ -53,6 +54,10 @@ export positional fn note(room: &Supplies.Supply, p: &Sourcing.Program, mark: u3
   let whole = said(&tree, one.first, one.end)
   return room.joined([whole, if whole == "" then "" else ": ", n.text.used()])
 }
+
+// Whether the source of [unit] is there to walk. A unit that an earlier command found right is named and not read, and
+// has no tree: of its constants nothing is said.
+positional fn is_read(unit: Sourcing.Unit) -> bool { return unit.file != 0 or unit.parsed != 0 }
 
 // The text of the tokens [first] up to before [end], or nothing if it has more than one line or is long.
 positional fn said(tree: &Grammar.Tree, first: u32, end: u32) -> [u8] {
@@ -78,7 +83,7 @@ positional fn module_of(tree: &Grammar.Tree) -> [u8] {
 positional fn unit_called(p: &Sourcing.Program, name: [u8]) -> u32 {
   for i in 0..p.units.count {
     let unit = p.units.get(i) else { break }
-    if module_of(&Sourcing.tree_of(unit)[0]) == name { return i }
+    if is_read(unit) and module_of(&Sourcing.tree_of(unit)[0]) == name { return i }
   }
   return nowhere
 }
@@ -105,6 +110,7 @@ positional fn follow(
 ) depth most_deep bound greatest(u32) {
   if deep >= most_deep { return }
   let here = p.units.get(unit) else { return }
+  if not is_read(here) { return }
   let tree = &Sourcing.tree_of(here)[0]
   for k in first..end {
     if n.named.count >= most_named { return }
@@ -122,6 +128,7 @@ positional fn follow(
       if home == nowhere { continue }
     }
     let there = p.units.get(home) else { continue }
+    if not is_read(there) { continue }
     let other = &Sourcing.tree_of(there)[0]
     let at = constant_of(&other, name)
     if at == nowhere { continue }
