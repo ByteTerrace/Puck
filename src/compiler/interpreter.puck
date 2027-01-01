@@ -45,6 +45,9 @@ export const cells_at: u64 = 13 << 27
 export const functions_at: u64 = 7 << 28
 const cell_bytes: u32 = 64
 
+/// The steps that one value may take which the compiler works out, be it a constant of a module or a call in a body.
+export const patience: u64 = 1 << 22
+
 /// Why a run stands still.
 export enum Stop: u8 {
   none = 0             /// It does not.

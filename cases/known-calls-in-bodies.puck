@@ -1,0 +1,72 @@
+// A call whose arguments are all known is worked out where it stands, as a constant of the module is. What takes more
+// steps than a value may, what asks a clock and what is `discrete` stays and runs, and nothing is said of it.
+// puckc check --passes
+// puckc ask KnownCallsInBodies.tenth --steps prints "const u64 1"
+// puckc ask KnownCallsInBodies.tenth --steps lacks "load"
+// puckc ask KnownCallsInBodies.tenth --steps lacks "call"
+// puckc ask KnownCallsInBodies.squares --steps prints "const u32 328350"
+// puckc ask KnownCallsInBodies.squares --steps lacks "loop"
+// puckc ask KnownCallsInBodies.below_zero --steps prints "const i32 -338350"
+// puckc ask KnownCallsInBodies.letter --steps prints "const u32 108"
+// puckc ask KnownCallsInBodies.letter --steps lacks "loop"
+// puckc ask KnownCallsInBodies.long --steps prints "loop"
+// puckc ask Differing.timed --steps prints "stamp"
+// puckc ask Differing.placed --steps prints "stack 16"
+// puckc ask KnownCallsInBodies.apart --steps prints "call"
+module KnownCallsInBodies
+import Decimals
+
+const tenth_at_the_head = Decimals.read("0.1", 0)
+
+export fn tenth() -> u64 { return Decimals.read("0.1", 0).digits }
+
+positional fn sum_to(n: u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..n { sum = wrap(sum + i * i) }
+  return sum
+}
+
+export fn squares() -> u32 { return sum_to(100) }
+
+positional fn falls(n: u32) -> i32 {
+  var sum: i32 = 0
+  for i in 0..n { sum = wrap(sum - i32(i) * i32(i)) }
+  return sum
+}
+
+export fn below_zero() -> i32 { return falls(101) }
+
+// Which of two texts, by a loop: the view that comes back is of a table.
+positional fn name_of(n: u32) -> [u8] { return if sum_to(n) > 1000 then "large" else "small" }
+
+export fn letter() -> u32 { return u32(name_of(100)[0] else 0) }
+
+// More than 4,194,304 steps.
+export fn long() -> u32 { return sum_to(5000000) }
+
+positional discrete fn twice(n: u32) -> u32 { return wrap(n * 2) }
+
+export fn apart() -> u32 { return twice(4) }
+
+example {
+  tenth() == tenth_at_the_head.digits
+  squares() == 328350
+  below_zero() == -338350
+  letter() == 'l'
+  apart() == 8
+}
+
+// A clock says something else each time, and a number made of an address is that of the program.
+raw module Differing
+
+positional fn since(n: u64) -> u64 { return wrap(time_stamp() - n) }
+
+export fn timed() -> u64 { return since(7) }
+
+positional fn place_of(n: u32) -> u64 {
+  let own = stack([u32; 4])
+  for k in 0..4 { own[k] = n }
+  return u64(address(own))
+}
+
+export fn placed() -> u64 { return place_of(7) }

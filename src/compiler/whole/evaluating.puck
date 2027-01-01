@@ -136,7 +136,7 @@ positional fn why(m: &Machines.Machine, c: &Writing.Writer) -> [u8] {
     tired {
       c.s.work.joined([
         "it takes more than ",
-        Texts.decimal(Machines.patience, digits),
+        Texts.decimal(Interpreter.patience, digits),
         " steps, the most for one value"
       ])
     }

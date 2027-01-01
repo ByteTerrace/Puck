@@ -3,7 +3,8 @@
 /// so these are no passes but what the one walk does where it comes to
 ///
 /// - **a call**: the function is walked through in its place, if it is small or its common way is, with the arguments
-///   for its parameters. On a side of a branch that seldom runs one with calls of its own stays a call,
+///   for its parameters. On a side of a branch that seldom runs one with calls of its own stays a call. Where all that
+///   it is handed is known, `KnownCalls` works out what it gives, however large it is,
 /// - **a branch**: a side that nothing takes is left out, a check that ends the program lets the rest go on as if it
 ///   had no branch, and one of two values without any work is a choice,
 /// - **a load**: it is what was last known to lie there, or it goes in front of the loops that do not write there,
@@ -20,6 +21,8 @@ import Arenas
 import Evaluator
 import Folds
 import Integers
+import Interpreter
+import KnownCalls
 import Lists
 import Pir
 import PirText
@@ -218,6 +221,10 @@ export struct Walker {
   /// The code of each function by its row, as it is by now. That of one that is not done yet may change.
   bodies: [Pir.Body]
   order: Order
+  /// By the row of a function whether a call of it is worked out where its arguments are known, by [runner], the only
+  /// one in its view. Without these all calls stay that do not go in.
+  fits: [bool]
+  runner: &[KnownCalls.Runner]
   held: Lists.List(Held)
   ids: u32
   still: u32
@@ -389,6 +396,10 @@ positional fn steps(w: &Walker, t: &Todo, one: Pending) {
       break
     }
     let next = Pir.after(of = &g.body, at = at)
+    if step.op == .call and is_worked_out(&w, &g, step) {
+      at = next
+      continue
+    }
     if step.op == .branch or step.op == .loop or (step.op == .call and goes_in(&w, &g, step)) {
       w.p.room.push(&t.next, Pending(what = .region, of = one.of, at = next, end = one.end))
       if step.op == .branch {
@@ -2460,6 +2471,80 @@ positional fn is_changed(g: &Frame, region: Pir.Region, nth: u32, v: u32, nexts:
 }
 
 // ---- Calls
+
+// Whether all that [step] hands over is known and a run says what the function gives for it ([KnownCalls.gives]). Its
+// results are that then, and nothing is left of the call.
+positional fn is_worked_out(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
+  let p = &w.p
+  let row: u32 = (w.callees[step.symbol] else Scouting.Callee()).row - 1 else { return false }
+  // One that gives nothing does nothing either, if it fits, but to end the program where it does not hold.
+  if not (w.fits[row] else false) or step.extra.count != 0 or step.results.count == 0 { return false }
+  let runner = &w.runner[0] else { return false }
+  let m = &p.module[0] else { return false }
+  let takes = stack(Lists.List(u128))
+  for v in Pir.reads(of = &g.body, step = step) {
+    let n = node_of(&g, v)
+    if n == nowhere { return false }
+    if not known_bits(&w, p.known(n), &takes) { return false }
+  }
+  if p.room.short { return false }
+  let gives = KnownCalls.gives(&runner, &m, row, takes.used()) else { return false }
+  let results: &[u32] = p.room.zeros(step.results.count)
+  var at: u64 = 0
+  for k in 0..length(results) {
+    let type = (g.body.values[u64(step.results.at) + k] else Pir.Value()).type
+    let lanes = gives[at..at + max(type.lanes, 1)] else { return false }
+    results[k] = if type.kind == .ptr then place_known(&w, lanes[0] else 0) else p.constant(type, lanes)
+    if results[k] == nowhere { return false }
+    at = at + length(lanes)
+  }
+  for k in 0..length(results) { set(&g, wrap(u32(step.results.at + k)), results[k]) }
+  return not p.room.short
+}
+
+// Puts the bits of each lane of [n] behind [to], if they are known. Those of an address in a table are where it lies in
+// a run.
+positional fn known_bits(w: &Walker, n: u32, to: &Lists.List(u128)) -> bool {
+  let p = &w.p
+  let own = p.bare(n)
+  let is_place = p.type(own).kind == .ptr
+  if p.is_constant(own) {
+    // A number that became an address can be one where a run has something else.
+    if is_place and (p.lanes(own)[0] else 1) != 0 { return false }
+    p.room.push_all(&to, p.lanes(own))
+    return true
+  }
+  if not is_place { return false }
+  let place = Folds.place(&p, own)
+  let base = p.node(place.base)
+  if base.op != .address or base.root != .table { return false }
+  let m = &p.module[0] else { return false }
+  let nth: u32 = (w.callees[base.symbol] else Scouting.Callee()).table - 1 else { return false }
+  let table = m.tables.get(nth) else { return false }
+  if place.at < 0 or u64(place.at) > Pir.table_bytes(of = table) { return false }
+  p.room.push(&to, Interpreter.tables_at + table.at + u64(place.at))
+  return true
+}
+
+// The address that a run gave as [bits], or [nowhere] if it leads into no table: into a buffer that is gone, say.
+positional fn place_known(w: &Walker, bits: u128) -> u32 {
+  let p = &w.p
+  let m = &p.module[0] else { return nowhere }
+  if bits == 0 { return p.constant(Pir.single(kind = .ptr), [0]) }
+  if bits < Interpreter.tables_at or bits >= Interpreter.cells_at { return nowhere }
+  let at = u64(bits - Interpreter.tables_at)
+  for table in m.tables.used() {
+    if at < table.at or at - table.at >= Pir.table_bytes(of = table) { continue }
+    let like = stack(Pools.Node)
+    like = Pools.Node()
+    like.op = .address
+    like.type = Pir.single(kind = .ptr)
+    like.symbol = table.name
+    like.root = .table
+    return Folds.behind(&p, Folds.make(&p, &like, []), i64(at - table.at))
+  }
+  return nowhere
+}
 
 // Whether the function that [step] calls goes in here.
 positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {

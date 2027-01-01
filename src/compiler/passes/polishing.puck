@@ -13,6 +13,8 @@ import Crews
 import Evaluator
 import Forks
 import Graphs
+import Interpreter
+import KnownCalls
 import Lists
 import Pages
 import Pir
@@ -42,6 +44,8 @@ export struct Order {
   /// Nothing has measured it on Zen 2 or Zen 4.
   common: u32 = 16
   known: u32 = 480             /// How many may be left of one of whose arguments some are known.
+  /// How many steps the run of a call may take that is worked out since all of its arguments are known ([KnownCalls]).
+  patience: u64 = Interpreter.patience
   /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
   /// all functions stay.
   roots: [u32] = []
@@ -85,6 +89,7 @@ struct Desk {
   order: Order
   callees: &[Scouting.Callee]   // By symbol. A row is written by who works on the function, before that is done.
   has_secret: [bool]
+  known: KnownCalls.Found       // Which calls are worked out where their arguments are known.
   bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
   is_new: &[bool]
   why: &[Why]                   // By row why the walks could not take it.
@@ -100,12 +105,15 @@ struct Desk {
 }
 
 // What one thread works with. What it made lies in [kept], and what the first walk of a function gave to the second one
-// in [half], which is empty again behind the function.
+// in [half], which is empty again behind the function. What [runner] works in lies in [runs] until all are done, or in
+// the notes of [run_in].
 struct Hand {
   desk: ptr
   work: Arenas.Arena
   half: Arenas.Arena
   kept: Arenas.Arena
+  runs: Arenas.Arena
+  runner: KnownCalls.Runner
   is_open: bool
   is_short: bool
   told: Polish
@@ -196,6 +204,7 @@ positional fn works(
   d.order = order
   d.callees = callees
   d.has_secret = has_secret
+  if order.calls { KnownCalls.finds(&notes, &m, callees, has_secret, &d.known) }
   d.bodies = notes.zeros(count)
   d.is_new = notes.zeros(count)
   d.why = notes.zeros(count)
@@ -219,11 +228,13 @@ positional fn works(
   for k in 0..length(hands) {
     let hand = &hands[k]
     hand.desk = address(d)
+    hand.runner.patience = order.patience
     // The one hand of [run_in] has its memory already.
     if length(walking) != 0 {
       hand.work.over(walking)
       hand.half.over(handing)
       hand.kept.over(keeping)
+      hand.runner.room.open(&notes.from)
       hand.is_open = true
     }
     notes.push(&all, u64(address(hand)))
@@ -238,6 +249,7 @@ positional fn works(
     if hand.is_open {
       hand.work.close()
       hand.half.close()
+      hand.runs.close()
     }
     fits = fits and not hand.is_short
     told.functions = sat(told.functions + hand.told.functions)
@@ -321,8 +333,11 @@ fn work(given: ptr) -> u32 {
     let by = &d.by[0] else { return 0 }
     let has_both = h.work.open(by = &by, first = first_bytes) and h.half.open(by = &by, first = first_bytes)
     if not has_both or not h.kept.open(by = &by, first = first_bytes) { return 0 }
+    if not h.runs.open(by = &by, first = first_bytes) { return 0 }
+    h.runner.room.open(&h.runs.source)
     h.work.count_as(u32(Purposes.Purpose.polishing))
     h.half.count_as(u32(Purposes.Purpose.polishing))
+    h.runs.count_as(u32(Purposes.Purpose.polishing))
     h.kept.count_as(u32(Purposes.Purpose.finished))
     h.is_open = true
   }
@@ -800,6 +815,10 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   let order = d.order
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
   w.order.known = order.known
+  if not (d.known.tries[at] else true) {
+    w.fits = d.known.fits
+    w.runner = view_from_pointer(&[KnownCalls.Runner], address(h.runner), 1)
+  }
   Rewriting.walk(&w, d.m, f, body)
   if w.p.room.short { return .short }
   if w.fails { return if w.is_deep then .deep else .failed }

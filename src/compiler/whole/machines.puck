@@ -31,9 +31,6 @@ import Views
 
 const nowhere: u32 = greatest(u32)
 
-/// The steps that one value may take.
-export const patience: u64 = 1 << 22
-
 // The most bytes that are read of the words that a run ended with: more than any that the compiler writes there.
 const most_words: u64 = 4096
 
@@ -126,7 +123,7 @@ export positional fn runs(m: &Machine, row: u32) -> bool {
   for k in 0..min(length(to), m.handed.count) { to[k] = m.handed.get(k) else 0 }
   m.has_run = true
   m.halt = Halt()
-  m.run.left = patience
+  m.run.left = Interpreter.patience
   var stop = m.run.enter(row, &m.arena.source)
   if stop == .none { stop = m.run.go(&m.arena.source) }
   // A run that broke off leaves calls open.

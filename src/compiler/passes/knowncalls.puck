@@ -1,0 +1,281 @@
+/// Works out calls whose arguments are all known. [Interpreter] runs the function as the passes were given it, under
+/// the limits that a constant of a module has, and what it gives takes the place of the call ([Rewriting]). So the same
+/// call gives the same number at the head of a module and in a body, and no function that is called so needs to be
+/// small.
+///
+/// [finds] says beforehand which functions can be run so: those of which nothing hangs on the processor, on memory that
+/// others write, on a clock, on a system or on where something lies. A run that comes to no end within
+/// [Interpreter.patience], breaks a claim, ends at a fault or gives a `float32` that is no number has no answer, and
+/// then the call stays what it was. None of that is a mistake of the program: the call may never be reached.
+module KnownCalls
+import Arenas
+import Graphs
+import Growable
+import Indexes
+import Interpreter
+import Lists
+import Pir
+import PirText
+import Scouting
+import Spans
+import Supplies
+import Texts
+import Verifier
+
+/// What [finds] says of each function by its row.
+export struct Found {
+  fits: &[bool]      /// Whether a call of it can be worked out.
+  /// Whether its own calls stay: it is a block that tries functions, or it calls one. Their code has to run there, or
+  /// nobody would have tried it.
+  tries: &[bool]
+}
+
+/// What came of a call: where its arguments and what it gave lie in [Runner.numbers].
+export struct Answer {
+  function: u32
+  takes: Spans.Span = Spans.Span()
+  gives: Spans.Span = Spans.Span()
+  is_there: bool = false  /// Whether the run came to its end.
+}
+
+/// Runs calls for one thread, and keeps what came of each. A walk meets the same call again in its next round, and one
+/// without an answer can have cost as many steps as there may be.
+export struct Runner {
+  patience: u64  /// The steps that one call may take: [Interpreter.patience], or fewer for a trial.
+  room: Supplies.Supply
+  run: Interpreter.Run
+  is_open: bool
+  answers: Lists.List(Answer)
+  index: Indexes.Index
+  numbers: Lists.List(u128)
+}
+
+/// Finds out of the functions of [m] what [Found] says. [callees] has the row of each function and table by its symbol,
+/// and [has_secret] whether it has to do with a secret. It takes time in proportion to the steps. Too little memory is
+/// noted in [room].
+export positional fn finds(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  callees: [Scouting.Callee],
+  has_secret: [bool],
+  to: &Found,
+) {
+  let count = m.functions.count
+  // A mark here is for a function that does not fit, until all are found.
+  to.fits = room.zeros(count)
+  to.tries = room.zeros(count)
+  let calls = stack(Lists.List(Graphs.Edge))
+  for k in 0..count {
+    let f = m.functions.get(k) else { break }
+    let body = stack(Pir.Body)
+    let is_shown = Pir.show(of = &m, function = f, to = &body)
+    var is_bound = not is_shown
+        or f.stage != .none
+        or f.effect == .gpu
+        or f.inbound != .puck
+        or f.discrete
+        or f.takes.count != 0
+        or (has_secret[f.name] else true)
+    for step in body.steps {
+      if step.op == .call or step.op == .split {
+        let callee = callees[step.symbol] else Scouting.Callee()
+        // What is no function of the module belongs to another one or to a system.
+        if callee.row == 0 { is_bound = true } else { room.push(&calls, Graphs.Edge(from = k, to = callee.row - 1)) }
+      }
+      is_bound = is_bound or hangs_on_more(&body, step, callees)
+    }
+    to.fits[k] = is_bound else { break }
+    to.tries[k] = Texts.find(text = Pir.text(of = &m, symbol = f.name), part = "'test") != none else { break }
+  }
+  let graph = stack(Graphs.Graph)
+  let back = stack(Graphs.Graph)
+  // Both marks go from a function to all that call it.
+  let fits = not room.short
+      and graph.build(edges = calls.used(), count = count, from = &room.from)
+      and back.reverse(of = &graph, from = &room.from)
+      and back.mark_reachable(marks = to.fits, from = &room.from)
+      and back.mark_reachable(marks = to.tries, from = &room.from)
+  if not fits {
+    room.mark_short()
+    return
+  }
+  let marks = to.fits
+  for k in 0..length(marks) { marks[k] = not marks[k] }
+}
+
+// Whether what [step] of [body] gives or does hangs on more than numbers and tables, or a run of it would say something
+// of where things lie. An address may be moved, chosen and read or written at. It may not become a number, be compared
+// or be stored, where a number could be read of it: the addresses of a run are others than those of the program. For
+// the same reason no number may become one: that of a register of a device can be where a run has a table.
+positional fn hangs_on_more(body: &Pir.Body, step: Pir.Step, callees: [Scouting.Callee]) -> bool {
+  let op = step.op
+  if op == .address { return (callees[step.symbol] else Scouting.Callee()).table == 0 }
+  let is_bound = op.within(.enabled_state, .processor)
+      or op.within(.exchange, .exchange_if)
+      or op.within(.push, .computed)
+      or op.within(.call_pointer, .split)
+      or op == .pause
+      or op == .rank
+      or op.within(.reveal, .amount)
+  if is_bound { return true }
+  if op.within(.branch, .loop) or op.within(.fault, .leave) or op == .call { return false }
+  // A buffer with a shape hides a secret, and the program is asked to erase it.
+  if op == .stack { return step.shape != 0 }
+  if op == .offset or op == .index { return false }
+  if op == .convert and (body.values[step.results.at] else Pir.Value()).type.kind == .ptr { return true }
+  let reads = Pir.reads(of = &body, step = step)
+  let free = op == .load or op == .load_lanes or op == .keep_stores or op == .erase or op == .select or op == .disjoint
+  for nth in 0..length(reads) {
+    if (body.values[reads[nth]] else Pir.Value()).type.kind != .ptr { continue }
+    let is_place = nth == 1 and (op == .store or op == .store_lanes)
+    if not free and not is_place { return true }
+  }
+  return false
+}
+
+/// What the function in the row [function] of [m] gives for [takes], the bits of its arguments, one number for each
+/// lane, or `none` if a run does not say. An address is one of [Interpreter.tables_at]. It is for a function that
+/// [finds] says fits. All calls of one [k] ask for the same [m], and [k] has memory in [Runner.room].
+export positional fn gives(k: &Runner, m: &Pir.Module, function: u32, takes: [u128]) -> [u128]? {
+  let next: u32 in 0..=Indexes.most = k.answers.count else { return none }
+  let answers = k.answers.used()
+  let numbers = k.numbers.used()
+  let at = Growable.find_or_insert(
+    into = &k.index,
+    hash = (seed) { hash_of(function, takes, seed) },
+    number = next,
+    same = (n) { is_of(answers, numbers, n, function, takes) },
+    from = &k.room.from,
+  ) else { return none }
+  if at == next {
+    let made = stack(Answer(function = function))
+    made.takes = k.room.put_all(&k.numbers, takes)
+    if runs(&k, &m, function, takes) {
+      made.gives = k.room.put_all(&k.numbers, k.run.handed())
+      made.is_there = not k.room.short
+    }
+    k.room.push(&k.answers, made)
+  }
+  let found = k.answers.get(at) else { return none }
+  return if found.is_there then found.gives.view(k.numbers.used()) else none
+}
+
+positional fn hash_of(function: u32, takes: [u128], seed: u64) -> u64 {
+  var h = hash(function, seed)
+  for one in takes { h = hash(one, h) }
+  return h
+}
+
+// Whether the answer [n] is that of [function] for [takes].
+positional fn is_of(answers: [Answer], numbers: [u128], n: u32, function: u32, takes: [u128]) -> bool {
+  let one = answers[n] else { return false }
+  return one.function == function and (one.takes.view(numbers) else []) == takes
+}
+
+// Runs the call, and returns whether it came to its end. [Runner.run] hands over what it gave then.
+positional fn runs(k: &Runner, m: &Pir.Module, function: u32, takes: [u128]) -> bool {
+  if not k.is_open {
+    k.run.module = m
+    k.run.same_everywhere = true
+    if not Interpreter.open(r = &k.run, from = &k.room.from) { return false }
+    k.is_open = true
+  }
+  let to = k.run.arguments(u32(min(length(takes), greatest(u32))), &k.room.from) else { return false }
+  for nth in 0..length(to) { to[nth] = takes[nth] else 0 }
+  k.run.left = k.patience
+  var stop = k.run.enter(function, &k.room.from)
+  if stop == .none { stop = k.run.go(&k.room.from) }
+  // A run that broke off leaves calls open.
+  if stop != .done { k.run.unwind(0) }
+  return stop == .done
+}
+
+// ---- Trials of what fits. What is worked out is tried in `KnownTrials`.
+
+// Whether the steps [body] fit in a function that takes an address and a number, or `none` if they are no such code. The
+// module has a table, a cell, a function of another one, one that stays apart and one that asks the processor.
+positional fn fitting(body: [u8]) -> bool? {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = room.joined([around, "\nfn @main(%p: ptr 64, %n: u64) -> () effect node {\n", body, "  return\n}\n"])
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return none }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
+  let callees: &[Scouting.Callee] = room.zeros(m.symbols.count)
+  let has_secret: &[bool] = room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    callees[(m.functions.get(k) else Pir.Function()).name].row = k + 1 else { return none }
+  }
+  for k in 0..m.tables.count { callees[(m.tables.get(k) else Pir.Table()).name].table = k + 1 else { return none } }
+  let found = stack(Found)
+  finds(&room, &m, callees, has_secret, &found)
+  if room.short { return none }
+  return found.fits[m.functions.count - 1] else none
+}
+
+const around: [u8] = """
+module m
+
+table @t u32 [3, 1, 4, 1]
+cell @c
+extern @e sysv "lib" "name" (u32) -> (u32) effect node
+
+fn @plain(%a: u64) -> (u64) effect pure {
+  %b = add.wrap %a, %a
+  return %b
+}
+
+fn @apart(%a: u64) -> (u64) effect pure discrete {
+  %b = add.wrap %a, %a
+  return %b
+}
+
+fn @asks(%a: u64) -> (u64) effect node {
+  %x = xcr0
+  %b = add.wrap %a, %x
+  return %b
+}
+
+fn @asks_further(%a: u64) -> (u64) effect node {
+  %b = call @asks(%a) -> (u64)
+  return %b
+}
+"""
+
+// Numbers, tables and a buffer of its own, and addresses that only say where to read and write.
+property(nth: u32 in 0..length(works_alone)) { fitting(works_alone[nth]) else false }
+
+const works_alone: [[u8]] = [
+  "  %a = add.wrap %n, %n\n",
+  "  %q = offset %p + 8\n  %a = load u32, %q + 4\n",
+  "  %q = index %p, %n, 4\n",
+  "  %t = address @t\n  %a = load u32, %t + 4\n",
+  "  %s = stack 16\n  store %n, %s + 8\n",
+  "  %z = const u64 0\n  %b = eq %n, %z\n  %t = address @t\n  %q = select %b, %t, %p\n  %a = load u32, %q + 0\n",
+  "  %z = const u64 0\n  %b = eq %n, %z\n  if %b {\n    %t = address @t\n    fault %t\n    yield\n  }\n",
+  "  %a = call @plain(%n) -> (u64)\n",
+]
+
+// What hangs on more, each with one step that says so.
+property(nth: u32 in 0..length(hangs)) { not (fitting(hangs[nth]) else true) }
+
+const hangs: [[u8]] = [
+  "  %a = convert u64, %p\n",
+  "  %q = convert ptr, %n\n",
+  "  %s = stack 16\n  store %p, %s + 0\n",
+  "  %q = address @c\n",
+  "  %z = const u32 0\n  %a = cpuid %z, %z\n",
+  "  %a = xcr0\n",
+  "  %z = const u64 0\n  %a = stamp u64, %p + 0, %z\n",
+  "  %a = load.acquire u64, %p + 0\n",
+  "  store.release %p + 0, %n\n",
+  "  pause\n",
+  "  %s = stack 64 hides [secret u8, 64]\n",
+  "  %z = const u32 0\n  %a = call @e(%z) -> (u32)\n",
+  "  %a = call @apart(%n) -> (u64)\n",
+  "  %a = call @asks(%n) -> (u64)\n",
+  "  %a = call @asks_further(%n) -> (u64)\n",
+]

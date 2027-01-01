@@ -1,0 +1,283 @@
+/// Trials of [KnownCalls]: calls that are worked out, and give what they gave, and calls that have to stay.
+module KnownTrials
+import KnownCalls
+import Pir
+import Polishing
+import RunTrials
+
+const stages: RunTrials.Stages = RunTrials.Stages(pairs = false, forks = false)
+// More steps than a function goes in with because it is short, so that only [KnownCalls] takes a call away.
+const order: Polishing.Order = Polishing.Order(most = 0, copies = 0, common = 0, known = 0)
+
+// How many calls the walks leave in the first function of [source], if that does what it did, and else `none`.
+positional fn calls_left(source: [u8]) -> u32? {
+  if RunTrials.held(source, [], 1, order, stages) != .same { return none }
+  return RunTrials.left_of(source, .call, order, stages)
+}
+
+// How many calls the walks leave in the first function of [source], whatever the interpreter says of that.
+positional fn calls_stay(source: [u8]) -> u32? { return RunTrials.left_of(source, .call, order, stages) }
+
+// A loop of more turns than are written out with two results, one of them below zero, a table that is read by an address
+// with an offset, and an address that comes back.
+example {
+  (calls_left(sums) else 9) == 0
+  (calls_left(reads_a_table) else 9) == 0
+  (calls_left(gives_an_address) else 9) == 0
+}
+
+// What says where a buffer lies, what reads at a number, what asks the processor, what stays a function of its own and
+// what reads what others write: a run would say something else than the program, or takes away what was asked for.
+example {
+  (calls_stay(tells_an_address) else 0) == 2
+  (calls_stay(reads_at_a_number) else 0) == 2
+  (calls_stay(asks_the_processor) else 0) == 2
+  (calls_stay(stays_apart) else 0) == 2
+  (calls_stay(reads_a_cell) else 0) == 2
+}
+
+// What ends the program still does, with the same words.
+example { calls_left(ends_the_program) != none }
+
+// What does not come to its end in the steps that it may take runs in the program: 100 turns of this loop take more than
+// 100 steps. Its only caller takes the function in, so the loop says it and not the call.
+example {
+  var brief = order
+  brief.patience = 100
+  (RunTrials.left_of(sums, .loop, brief, stages) else 0) != 0
+  (RunTrials.left_of(sums, .loop, order, stages) else 9) == 0
+}
+
+// What a block calls that tries a function still runs, also where both went into what calls the block: the loop is there.
+example { (RunTrials.left_of(tries, .loop, order, stages) else 0) != 0 }
+
+const sums: [u8] = """
+module m
+
+fn @main() -> (u32, i32) effect pure {
+  %n = const u32 100
+  %a, %b = call @sum(%n) -> (u32, i32)
+  return %a, %b
+}
+
+fn @sum(%n: u32) -> (u32, i32) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %low = const i32 -7
+  %a, %i = loop bound 4294967295 ends carry(%s: u32 = %zero, %k: u32 = %zero) -> (u32, u32) {
+    %p = mul.wrap %k, %k
+    %t = add.wrap %s, %p
+    %l = add.wrap %k, %one
+    %more = lt %l, %n
+    next %t, %l while %more
+  }
+  return %a, %low
+}
+"""
+
+const reads_a_table: [u8] = """
+module m
+
+table @t u32 [3, 1, 4, 1, 5, 9, 2, 6]
+
+fn @main() -> (u32) effect sim {
+  %t = address @t
+  %p = offset %t + 4
+  %n = const u32 7
+  %a = call @sum(%p, %n) -> (u32)
+  return %a
+}
+
+fn @sum(%p: ptr, %n: u32) -> (u32) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %a, %i = loop bound 4294967295 ends carry(%s: u32 = %zero, %k: u32 = %zero) -> (u32, u32) {
+    %q = index %p, %k, 4
+    %v = load u32, %q + 0
+    %t = add.wrap %s, %v
+    %l = add.wrap %k, %one
+    %more = lt %l, %n
+    next %t, %l while %more
+  }
+  return %a
+}
+"""
+
+const gives_an_address: [u8] = """
+module m
+
+table @s u32 [7, 7, 7]
+table @t u32 [3, 1, 4, 1, 5, 9, 2, 6]
+
+fn @main() -> (u32) effect sim {
+  %n = const u32 9
+  %p = call @find(%n) -> (ptr)
+  %a = load u32, %p + 4
+  return %a
+}
+
+fn @find(%n: u32) -> (ptr) effect sim {
+  %zero = const u32 0
+  %one = const u32 1
+  %t = address @t
+  %i = loop bound 4294967295 ends carry(%k: u32 = %zero) -> (u32) {
+    %q = index %t, %k, 4
+    %v = load u32, %q + 0
+    %l = add.wrap %k, %one
+    %more = ne %v, %n
+    next %l while %more
+  }
+  %j = sub.wrap %i, %one
+  %r = index %t, %j, 4
+  return %r
+}
+"""
+
+const tells_an_address: [u8] = """
+module m
+
+fn @main() -> (u64) effect sim {
+  %n = const u32 20
+  %a = call @where(%n) -> (u64)
+  %b = call @where(%n) -> (u64)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @where(%n: u32) -> (u64) effect sim {
+  %s = stack 64
+  store %n, %s + 0
+  %a = convert u64, %s
+  return %a
+}
+"""
+
+const reads_at_a_number: [u8] = """
+module m
+
+table @t u32 [3, 1, 4, 1]
+
+fn @main() -> (u32) effect node {
+  %n = const u64 1610612736
+  %a = call @read(%n) -> (u32)
+  %b = call @read(%n) -> (u32)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @read(%n: u64) -> (u32) effect node {
+  %p = convert ptr, %n
+  %a = load u32, %p + 0
+  return %a
+}
+"""
+
+const asks_the_processor: [u8] = """
+module m
+
+fn @main() -> (u32) effect node {
+  %n = const u32 7
+  %a = call @has(%n) -> (u32)
+  %b = call @has(%n) -> (u32)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @has(%n: u32) -> (u32) effect node {
+  %zero = const u32 0
+  %all = cpuid %n, %zero
+  %a = extract %all, 1
+  return %a
+}
+"""
+
+const stays_apart: [u8] = """
+module m
+
+fn @main() -> (u32) effect pure {
+  %n = const u32 7
+  %a = call @twice(%n) -> (u32)
+  %b = call @twice(%n) -> (u32)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @twice(%n: u32) -> (u32) effect pure discrete {
+  %a = add.wrap %n, %n
+  return %a
+}
+"""
+
+const reads_a_cell: [u8] = """
+module m
+
+cell @kept
+
+fn @main() -> (u32) effect node {
+  %n = const u32 7
+  %a = call @more(%n) -> (u32)
+  %b = call @more(%n) -> (u32)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @more(%n: u32) -> (u32) effect node {
+  %p = address @kept
+  %a = load u32, %p + 0
+  %b = add.wrap %a, %n
+  return %b
+}
+"""
+
+const ends_the_program: [u8] = """
+module m
+
+table @why u8 [110, 111, 0]
+
+fn @main() -> (u32) effect sim {
+  %n = const u32 7
+  %a = call @must(%n) -> (u32)
+  %b = call @must(%n) -> (u32)
+  %c = add.wrap %a, %b
+  return %c
+}
+
+fn @must(%n: u32) -> (u32) effect sim {
+  %eight = const u32 8
+  %is = lt %n, %eight
+  if %is {
+    %why = address @why
+    fault %why
+    yield
+  }
+  return %n
+}
+"""
+
+const tries: [u8] = """
+module m
+
+fn @main() -> (u32) effect pure {
+  %a = call @'test1() -> (u32)
+  return %a
+}
+
+fn @'test1() -> (u32) effect pure {
+  %n = const u32 100
+  %a = call @sum(%n) -> (u32)
+  return %a
+}
+
+fn @sum(%n: u32) -> (u32) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %a, %i = loop bound 4294967295 ends carry(%s: u32 = %zero, %k: u32 = %zero) -> (u32, u32) {
+    %p = mul.wrap %k, %k
+    %t = add.wrap %s, %p
+    %l = add.wrap %k, %one
+    %more = lt %l, %n
+    next %t, %l while %more
+  }
+  return %a
+}
+"""
