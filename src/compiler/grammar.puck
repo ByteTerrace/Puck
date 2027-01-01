@@ -14,7 +14,7 @@ import Words
 
 /// The kinds of nodes.
 export enum SyntaxKind {
-  File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
+  File Module Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
   Kernel
   World Rate Seat Port Data Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction
@@ -22,7 +22,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
-  Ends Rules Between SecretType Bits Id
+  Ends Rules Between SecretType Bits Id Unsafe
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -45,7 +45,10 @@ export positional struct Meant {
   word: Said.Run
 }
 
-/// The tree of one source, flat: the kind of each node by its number, one byte, and beside it the [Node], twelve.
+/// A node's kind and lexical permission travel together, even when a deferred argument is read again.
+export positional struct Tag { kind: SyntaxKind permits: bool }
+
+/// The tree of one source, flat: the [Tag] of each node by its number, two bytes, and beside it the [Node], twelve.
 ///
 /// A node comes before its parts and they in the order of the text, so the root is node 0, the first part of a node
 /// that is a node itself is the one after it, and what follows that part begins at the number that it names as the
@@ -60,7 +63,7 @@ export positional struct Meant {
 /// lines of which only the first mistake is told, and the misspelt keywords.
 export struct Tree {
   tokens: Words.Tokens
-  kinds: [SyntaxKind]
+  kinds: [Tag]
   nodes: [Node]
   doubled: [u32]
   lost: [Span]
@@ -78,7 +81,7 @@ export struct Parsed {
 export fn node(of: &Tree, id: u32) -> Node { return of.nodes[id] else Node(id, 0, 0) }
 
 /// Returns the kind of the node [id], or [SyntaxKind.Error] for a number past the last.
-export fn kind(of: &Tree, id: u32) -> SyntaxKind { return of.kinds[id] else .Error }
+export fn kind(of: &Tree, id: u32) -> SyntaxKind { return of.kinds[id].kind else .Error }
 
 /// Returns whether the node [id] is an assignment with a sign, such as `+=`, or the argument that holds one in `wrap(x
 /// += e)`: its first part is then the binary node of the sum.
@@ -201,12 +204,18 @@ export positional fn is_discrete(of: &Tree, id: u32) -> bool {
   return of.own_name(id, nth) == "discrete"
 }
 
+/// Whether the function [id] asks its caller to answer for memory safety.
+export positional fn is_unsafe(of: &Tree, id: u32) -> bool {
+  if of.kind(id) != .Function and of.kind(id) != .InterfaceFunction { return false }
+  return of.kinds[id].permits else false
+}
+
 /// Whether the function [id] says `extra` behind its result: a caller may leave that, as `seen.add(70)` alone does.
 export positional fn is_extra(of: &Tree, id: u32) -> bool {
   if of.kind(id) != .Function and of.kind(id) != .InterfaceFunction { return false }
   let name = of.name_token(id) else { return false }
   // What it takes and gives are parts of it, and no other word of its own stands between the name and the mark.
-  for nth in 0..6 {
+  for nth in 0..7 {
     let at = of.own_token_of(id = id, kind = .Name, nth = nth) else { return false }
     if at > name { return of.tokens.text(at) == "extra" }
   }
@@ -223,7 +232,8 @@ positional fn is_nameless(kind: SyntaxKind) -> bool {
 export positional fn name_token(of: &Tree, id: u32) -> u32? {
   if is_nameless(of.kind(id)) { return none }
   let first: u32 = (if of.is_exported(id) then 1 else 0) + (if of.is_discrete(id) then 1 else 0)
-  return of.own_token_of(id = id, kind = .Name, nth = if of.is_positional(id) then first + 2 else first + 1)
+  let head = if of.is_unsafe(id) then first + 1 else first
+  return of.own_token_of(id = id, kind = .Name, nth = if of.is_positional(id) then head + 2 else head + 1)
 }
 
 /// The first token of `without ==` on the struct [id], if present.
@@ -290,6 +300,7 @@ export const items: [[u8]] = [
   "fn",
   "positional",
   "discrete",
+  "unsafe",
   "export",
   "foreign",
   "cell",
@@ -307,7 +318,7 @@ export const items: [[u8]] = [
 const tops = "module interface world node"
 
 // The items that can be exported.
-const exported = "state const struct enum flags id fn positional discrete script rules"
+const exported = "state const struct enum flags id fn positional discrete unsafe script rules"
 
 // The words that may stand before a type in brackets, and are functions in expressions.
 const besides = "unsigned signed wide unit"
@@ -369,6 +380,7 @@ export const max_depth: u32 = 200
 // A node as it closes, after its parts: the nodes in it are those from the number [least] on.
 positional struct Made {
   kind: SyntaxKind
+  permits: bool
   least: u32
   first: u32
   end: u32
@@ -410,6 +422,7 @@ struct Parser {
   whole: u32?                  // the token where the outermost expression began
   viewed: u32?                 // the token where the type of a `view_from_pointer` begins
   scripted: bool
+  permits: bool               // inside an unsafe function, declaration, statement or expression
   equates: bool                // whether it reads the lines of an `identity`
   // Where it lost its way: until it finds it again no mistake is told.
   astray: u32?
@@ -483,24 +496,23 @@ positional fn mark(p: &Parser) -> Mark { return (p.at, p.made.count) }
 
 // Makes one node of all that was read since [from].
 positional fn close(p: &Parser, from: Mark, kind: SyntaxKind) {
-  p.book.supply.push(&p.made, Made(kind, from.made, from.at, p.at))
+  p.book.supply.push(&p.made, Made(kind, p.permits, from.made, from.at, p.at))
 }
 
 // The node that closed [back] nodes before the last one.
 positional fn closed(p: &Parser, back: u32) -> Made {
-  return p.made.get(p.made.count - 1 - back) else Made(.Error, 0, 0, 0)
+  return p.made.get(p.made.count - 1 - back) else Made(.Error, false, 0, 0, 0)
 }
 
 // ---- what can begin here
 
-positional fn starts_raw(p: &Parser) -> bool { return p.word == "raw" and p.text(wrap(p.at + 1)) == "module" }
-positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) or p.starts_raw() }
+positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) }
 
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if p.kind_at(i) != .Name or not p.begins_line(i) or p.column_of(i) != 0 { return false }
   let word = p.text(i)
   // `id` begins an item only in front of one: it is a name everywhere else, so it is none of [items].
-  if not is_item(word) and word != "raw" and word != "id" and not Texts.has_word(tops, word) { return false }
+  if not is_item(word) and word != "id" and not Texts.has_word(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
   return next == .Name
       or (next == .OpenBrace and Texts.has_word("state begin tick migrate example", word))
@@ -1310,7 +1322,7 @@ positional fn secret_type(p: &Parser) -> bool {
 positional fn postfix(p: &Parser) {
   let from = p.mark()
   let kind = p.kind
-  let claims = p.word == "view_from_pointer"
+  let claims = p.word == "view_from_pointer" or p.word == "view_as"
   // A word that takes a type in brackets, and then the value.
   let beside = p.next == .OpenParen and Texts.has_word(besides, p.word)
   // Whether `(` calls what stands before it.
@@ -1331,6 +1343,15 @@ positional fn postfix(p: &Parser) {
     // `Hasher(secret u8)`, `stack([secret u8; 32])` and `store(secret_as(B, u64), to, x)`: a type where a value stands.
     p.type_of(false)
     return
+  } else if p.word == "unsafe" and p.next == .OpenBrace {
+    let outer = p.permits
+    p.permits = true
+    p.take()
+    p.take()
+    p.given()
+    p.need(.CloseBrace)
+    p.close(from, .Unsafe)
+    p.permits = outer
   } else if kind == .Name and p.word != "if" and p.starts_expr() {
     p.take()
     p.close(from, .Name)
@@ -1446,7 +1467,7 @@ positional fn list(p: &Parser) {
   p.close(from, .List)
 }
 
-// Parses the arguments of a call. [claims] says that the first one is a type of view, as only `view_from_pointer` takes it.
+// Parses the arguments of a call. [claims] says that the first one is a type of view.
 positional fn arguments(p: &Parser, claims: bool) {
   let from = p.mark()
   if not p.expect(.OpenParen) {
@@ -1808,6 +1829,39 @@ positional fn rest(p: &Parser) depth max_depth bound Views.most {
   p.close(from, .Error)
 }
 
+positional fn return_statement(p: &Parser, from: Mark) {
+  p.take()
+  let value = p.mark()
+  if p.goes_on() {
+    p.given()
+    p.grouped(value)
+  }
+  p.close(from, .Return)
+  if p.goes_on() and not p.fresh { p.muddle(from.at) }
+}
+
+// A statement that begins with an expression, including a call, an assignment or the last value of a block.
+positional fn expression_statement(p: &Parser, from: Mark) {
+  if p.cuts_step() {
+    p.cut_step(from)
+    return
+  }
+  if p.cuts_place() {
+    p.cut_around_place(from)
+    return
+  }
+  if not p.starts_expr() {
+    p.stray_for("a statement")
+    return
+  }
+  let twice = p.kind == .Name and p.again(p.at)
+  p.expression()
+  p.grouped(from)
+  p.end_statement(from)
+  // A name written twice, or more on the line after a value that is no call: one mistake, told once.
+  if twice or (p.goes_on() and not p.fresh and p.valued()) { p.muddle(from.at) }
+}
+
 positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   p.once()
   p.misspelt()
@@ -1815,6 +1869,21 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   let word = p.word
   if p.equates {
     p.equation()
+  } else if word == "unsafe" and p.next == .OpenBrace {
+    let outer = p.permits
+    p.permits = true
+    p.take()
+    p.block()
+    // At the end of an arm a single expression gives the arm its value. Keep the same tree as in a binding.
+    let last = p.closed(1)
+    if p.kind == .CloseBrace and last.kind == .Value and last.least == from.made {
+      p.made.truncate(sat(p.made.count - 2))
+      p.close(from, .Unsafe)
+      p.close(from, .Value)
+    } else {
+      p.close(from, .Unsafe)
+    }
+    p.permits = outer
   } else if word == "let" or word == "var" {
     p.local(true)
   } else if word == "if" {
@@ -1831,14 +1900,7 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     // With a value behind an `else` it is the value of the block around it, and no statement.
     if p.at_alternative() { p.end_statement(from) }
   } else if word == "return" {
-    p.take()
-    let value = p.mark()
-    if p.goes_on() {
-      p.given()
-      p.grouped(value)
-    }
-    p.close(from, .Return)
-    if p.goes_on() and not p.fresh { p.muddle(from.at) }
+    p.return_statement(from)
   } else if word == "discard" and p.next != .OpenParen {
     p.take()
     p.close(from, .Discard)
@@ -1855,19 +1917,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   } else if word == "break" or word == "continue" {
     p.take()
     p.close(from, if word == "break" then .Break else .Continue)
-  } else if p.cuts_step() {
-    p.cut_step(from)
-  } else if p.cuts_place() {
-    p.cut_around_place(from)
-  } else if p.starts_expr() {
-    let twice = p.kind == .Name and p.again(p.at)
-    p.expression()
-    p.grouped(from)
-    p.end_statement(from)
-    // A name written twice, or more on the line after a value that is no call: one mistake, told once.
-    if twice or (p.goes_on() and not p.fresh and p.valued()) { p.muddle(from.at) }
   } else {
-    p.stray_for("a statement")
+    p.expression_statement(from)
   }
   if p.kind == .Name and p.again(p.at) { p.muddle(from.at) }
 }
@@ -2696,7 +2747,6 @@ positional fn enumeration(p: &Parser, from: Mark) {
 
 // Parses the head of a function: its name, what it takes and what it gives.
 positional fn head(p: &Parser, what: [u8], sample: [u8]) {
-  let _ = p.accept_word("positional")
   p.need_word("fn")
   p.name(what, sample)
   p.signature(false)
@@ -2716,6 +2766,7 @@ positional fn foreign_block(p: &Parser) {
     let one = p.mark()
     if p.word == "fn" or p.word == "positional" {
       p.resume(2)
+      let _ = p.accept_word("positional")
       p.head("the foreign function", "Function")
       if p.accept_word("as") { p.need_as(.String, "\"symbol\"") }
       if p.accept_word("version") { p.need_as(.String, "\"GLIBC_2.34\"") }
@@ -2981,13 +3032,9 @@ positional fn exportable(p: &Parser) {
   } else {
     // `discrete` stands behind `positional`, and only a function of a module has it.
     let _ = p.accept_word("positional")
-    if p.accept_word("discrete") {
-      p.need_word("fn")
-      p.name("the function", "f")
-      p.signature(false)
-    } else {
-      p.head("the function", "f")
-    }
+    let _ = p.accept_word("discrete")
+    p.permits = p.accept_word("unsafe")
+    p.head("the function", "f")
     p.leaves()
     p.clause("depth", .Depth)
     p.limit_of_all()
@@ -2995,6 +3042,7 @@ positional fn exportable(p: &Parser) {
     p.wheres()
     p.block()
     p.close(from, .Function)
+    p.permits = false
   }
 }
 
@@ -3051,6 +3099,24 @@ positional fn module_items(p: &Parser) {
       continue
     }
     p.enter_item()
+    if word == "unsafe" and p.next == .OpenBrace {
+      p.permits = true
+      p.take()
+      p.take()
+      let item = p.mark()
+      if p.accept_word("cell") {
+        p.name("the cell", "context")
+        p.close(item, .Cell)
+      } else if p.word == "foreign" {
+        p.foreign_block()
+      } else {
+        p.stray_for("a cell or a foreign declaration")
+      }
+      p.need(.CloseBrace)
+      p.close(from, .Unsafe)
+      p.permits = false
+      continue
+    }
     if word == "export" or Texts.has_word(exported, word) {
       p.exportable()
       continue
@@ -3104,13 +3170,12 @@ positional fn module_items(p: &Parser) {
 
 positional fn module_block(p: &Parser) {
   let from = p.mark()
-  if p.accept_word("raw") { p.close(from, .Raw) }
   p.take()
   p.name("the module", "Main")
   if p.accept_word("implements") { p.name("the interface", "Os") }
   let takes = p.mark()
   if p.accept_word("takes") {
-    p.names("a raw module", false, false)
+    p.names("a module", false, false)
     p.close(takes, .Takes)
   }
   p.module_items()
@@ -3126,11 +3191,14 @@ positional fn interface_block(p: &Parser) {
   while p.goes_on() and not p.starts_top() bound Views.most {
     let one = p.mark()
     p.resume(2)
-    if p.word == "fn" or p.word == "positional" {
+    if p.word == "fn" or p.word == "positional" or p.word == "unsafe" {
+      let _ = p.accept_word("positional")
+      p.permits = p.accept_word("unsafe")
       p.head("the function", "f")
       p.leaves()
       if p.word == "node" or p.word == "pure" { p.take() }
       p.close(one, .InterfaceFunction)
+      p.permits = false
     } else {
       p.stray_for("a function declaration (`fn name(...) -> type`)")
       p.close(one, .Error)
@@ -3150,8 +3218,7 @@ positional fn parse_all(p: &Parser) {
   while p.kind != .End bound Views.most {
     p.resume(0)
     if not p.starts_top() and not is_item(p.word) and p.next == .Name and not p.next_fresh {
-      let words: [u8] = if p.text(wrap(p.at + 1)) == "module" then "module interface world node raw" else tops
-      p.mean(Spellings.nearest(p.word, words), places[in_file].wants)
+      p.mean(Spellings.nearest(p.word, tops), places[in_file].wants)
     }
     p.once()
     if p.word == "world" or p.word == "node" {
@@ -3201,7 +3268,7 @@ export fn parse(scanned: &Words.Scanned, to: &Parsed, from: &Memory.Source) -> b
 // Puts the nodes, which closed after their parts, in the order of the tree, each before its parts.
 fn settle(made: [Made], to: &Tree, supply: &Supplies.Supply) -> bool {
   let n = u32(length(made))
-  let kinds: &[SyntaxKind] = supply.zeros(n)
+  let kinds: &[Tag] = supply.zeros(n)
   let nodes: &[Node] = supply.zeros(n)
   // How many of the nodes that were met begin with each one.
   let begun: &[u32] = supply.zeros(n)
@@ -3214,7 +3281,7 @@ fn settle(made: [Made], to: &Tree, supply: &Supplies.Supply) -> bool {
     let one = made[id]
     let first = min(one.least, id)
     let at = wrap(first + depth)
-    kinds[at] = one.kind else { return false }
+    kinds[at] = Tag(one.kind, one.permits) else { return false }
     nodes[at] = Node(wrap(id + 1 + depth), one.first, one.end) else { return false }
     wrap(begun[first] += 1)
     depth = wrap(depth + 1 - begun[id])
@@ -3229,11 +3296,11 @@ fn settle(made: [Made], to: &Tree, supply: &Supplies.Supply) -> bool {
 example {
   // The parser finishes the nodes of (a + b) + c from the inside out.
   let made = stack([
-    Made(.Name, 0, 0, 1),
-    Made(.Name, 1, 2, 3),
-    Made(.Binary, 0, 0, 3),
-    Made(.Name, 3, 4, 5),
-    Made(.Binary, 0, 0, 5)
+    Made(.Name, false, 0, 0, 1),
+    Made(.Name, false, 1, 2, 3),
+    Made(.Binary, false, 0, 0, 3),
+    Made(.Name, false, 3, 4, 5),
+    Made(.Binary, false, 0, 0, 5)
   ])
   let tree = stack(Tree)
   let arena = stack(Arenas.Arena)
@@ -3292,7 +3359,7 @@ positional fn holds(source: [u8], wanted: [SyntaxKind]) -> bool {
   let made = stack(Parsed)
   if not read(source = source, to = &made, from = &arena.source) or not made.tree.check_tree() { return false }
   if made.book.mistakes.count != 0 { return false }
-  for one in wanted { if all(for it in made.tree.kinds { it != one }) { return false } }
+  for one in wanted { if all(for it in made.tree.kinds { it.kind != one }) { return false } }
   return true
 }
 
@@ -3348,7 +3415,7 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; Words.tried]))
   let made = stack(Parsed)
-  let source = "raw module Shed\nexport positional struct Tool { size: u32 }\nconst most: u32 = 4\nexport state { }\ntick { }\n"
+  let source = "module Shed\nexport positional struct Tool { size: u32 }\nconst most: u32 = 4\nexport state { }\ntick { }\n"
   read(source = source, to = &made, from = &arena.source) and made.book.mistakes.count == 0
   let tree = &made.tree
   let module = tree.child(0, .Module)
@@ -3407,14 +3474,13 @@ example {
 }
 
 const all_items: [SyntaxKind] = [
-  .Raw, .Takes, .Struct, .Where, .Enum, .Id, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World,
-  .Node
+  .Takes, .Struct, .Where, .Enum, .Id, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World, .Node
 ]
 const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .BehaviourType, .Bits]
 
 example {
   holds(
-    "raw module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
+    "module M takes A\nimport B\nrandom r timeless\nexport struct Box { lo: fixed64xN } where N in 2..=3\nenum E { a b(u8) from old_b }\nexport id V: u16 with A, B\nflags F: u8 { x = 1 }\nstate { n: u32 = 0 from m\n  retired old_n }\npass p: graphics() {\n  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }\n  fragment -> color0 { (1, 1, 1, 1) }\n  draw 3, instances = 1\n}\nforeign win64 \"k.dll\" { fn Foo(x: ptr) -> u32 as \"Foo\" version \"v1\" }\ninterface Os platform { fn ok() -> u32 node }\nworld W { rate 60\n  seat s from enter\n  budget { cpu 1000 ns } }\nnode N { os windows\n  rate 60\n  entry M() }\n",
     all_items,
   )
   holds(

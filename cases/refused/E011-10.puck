@@ -1,5 +1,5 @@
 // edits mend it
-raw module Wrong
+module Wrong
 struct Level { rest: [u8] }
 struct Room { levels: &[Level] }
 fn put(room: Room, rest: [u8]) { if length(room.levels) > 0 { room.levels[0].rest = rest } }

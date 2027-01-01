@@ -5,7 +5,7 @@
 // puckc ask AcquireRelease.again --code prints ", dword ptr [rdi + 0x10]"
 // puckc ask AcquireRelease.again --code --arm64 prints "stlr "
 // puckc ask AcquireRelease.again --code --arm64 prints "ldar "
-raw module AcquireRelease
+module AcquireRelease
 
 enum Turn: u32 { frame = 0 worker = 1 }
 flags Asked: u16 { scene = 1 sound = 2 }
@@ -14,53 +14,57 @@ struct Words { count: u64 turn: Turn asked: Asked open: u8 last: u8 }
 
 // Each width writes its own bytes and no others.
 fn written() -> bool {
-  let p = stack(32)
-  for i in 0..4 { store(u64, p + 8 * i, 0x5555555555555555) }
-  store_release(u8, p + 9, 0xA1)
-  store_release(u16, p + 12, 0xB2B3)
-  store_release(u32, p + 16, 0xC4C5C6C7)
-  store_release(u64, p + 24, 0xD8D9DADBDCDDDEDF)
-  return load(u64, p) == 0x5555555555555555
-      and load(u64, p + 8) == 0x5555B2B35555A155
-      and load(u64, p + 16) == 0x55555555C4C5C6C7
-      and load(u64, p + 24) == 0xD8D9DADBDCDDDEDF
+  let p = unsafe { stack(32) }
+  for i in 0..4 { unsafe { store(u64, p + 8 * i, 0x5555555555555555) } }
+  unsafe { store_release(u8, p + 9, 0xA1) }
+  unsafe { store_release(u16, p + 12, 0xB2B3) }
+  unsafe { store_release(u32, p + 16, 0xC4C5C6C7) }
+  unsafe { store_release(u64, p + 24, 0xD8D9DADBDCDDDEDF) }
+  return unsafe {
+    load(u64, p) == 0x5555555555555555
+        and load(u64, p + 8) == 0x5555B2B35555A155
+        and load(u64, p + 16) == 0x55555555C4C5C6C7
+        and load(u64, p + 24) == 0xD8D9DADBDCDDDEDF
+  }
 }
 example { written() }
 
 // Each width reads its own bytes, with zeros above them.
 fn read() -> bool {
-  let p = stack(16)
-  store(u64, p, 0xF1E2D3C4B5A69788)
-  store(u64, p + 8, 0x0123456789ABCDEF)
-  let all: u64 = load_acquire(u64, p + 8)
-  let half: u64 = load_acquire(u32, p + 4)
-  let short: u64 = load_acquire(u16, p + 2)
-  let byte: u64 = load_acquire(u8, p + 1)
+  let p = unsafe { stack(16) }
+  unsafe { store(u64, p, 0xF1E2D3C4B5A69788) }
+  unsafe { store(u64, p + 8, 0x0123456789ABCDEF) }
+  let all: u64 = unsafe { load_acquire(u64, p + 8) }
+  let half: u64 = unsafe { load_acquire(u32, p + 4) }
+  let short: u64 = unsafe { load_acquire(u16, p + 2) }
+  let byte: u64 = unsafe { load_acquire(u8, p + 1) }
   return all == 0x0123456789ABCDEF and half == 0xF1E2D3C4 and short == 0xB5A6 and byte == 0x97
 }
 example { read() }
 
 // A member is read and written at its address, an enum or flags as the number that it is made of.
 fn members() -> bool {
-  let w = &Words(stack(size(Words)))
+  let w = unsafe { &Words(stack(size(Words))) }
   w.last = 7
-  store_release(u64, address(w.count), 41)
-  store_release(Turn, address(w.turn), .worker)
-  store_release(Asked, address(w.asked), .scene | .sound)
-  store_release(u8, address(w.open), 1)
-  let count = load_acquire(u64, address(w.count))
-  return count == 41
-      and load_acquire(Turn, address(w.turn)) == .worker
-      and load_acquire(Asked, address(w.asked)) == .scene | .sound
-      and load_acquire(u8, address(w.open)) == 1
-      and w.turn == .worker
-      and w.last == 7
+  unsafe { store_release(u64, address(w.count), 41) }
+  unsafe { store_release(Turn, address(w.turn), .worker) }
+  unsafe { store_release(Asked, address(w.asked), .scene | .sound) }
+  unsafe { store_release(u8, address(w.open), 1) }
+  let count = unsafe { load_acquire(u64, address(w.count)) }
+  return unsafe {
+    count == 41
+        and load_acquire(Turn, address(w.turn)) == .worker
+        and load_acquire(Asked, address(w.asked)) == .scene | .sound
+        and load_acquire(u8, address(w.open)) == 1
+        and w.turn == .worker
+        and w.last == 7
+  }
 }
 example { members() }
 
 // What was read in front of a `load_acquire` is read again behind it, and a store in front of a `store_release` is
 // made though another one to the same place follows.
-fn again(p: ptr) -> u64 {
+unsafe fn again(p: ptr) -> u64 {
   let before = load(u64, p)
   store(u64, p + 8, 1)
   store_release(u32, p + 16, 1)
@@ -69,7 +73,7 @@ fn again(p: ptr) -> u64 {
   return wrap(before + load(u64, p) + load(u64, p + 8) + turn)
 }
 example {
-  let p = stack(24)
-  store(u64, p, 20)
-  again(p = p) == 43
+  let p = unsafe { stack(24) }
+  unsafe { store(u64, p, 20) }
+  unsafe { again(p = p) == 43 }
 }

@@ -1,6 +1,6 @@
 /// Texts that the generators of bindings put together, the files that they read, and the folder of the checkout that
-/// they work on. The module is raw because Program is.
-raw module Phrases
+/// they work on.
+module Phrases
 import Console
 import FileSystem
 import Lists

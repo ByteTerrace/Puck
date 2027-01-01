@@ -1,4 +1,4 @@
-raw module Main
-cell word
+module Main
+unsafe { cell word }
 // says N008 suggestion
 fn f() -> u64 { return word }

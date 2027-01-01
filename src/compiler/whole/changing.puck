@@ -1,6 +1,6 @@
 /// `puckc change`: gives a function another list of parameters, and each call the arguments for it. The sources are
 /// written even if something is wrong with them afterwards, and what is left to mend is said.
-raw module Changing
+module Changing
 import CommandLines
 import CommandLine
 import Alterations
@@ -46,9 +46,9 @@ positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
   if (text[0] else ' ') != '(' or (text[(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
   let list = w.names.now.table.room.joined([text[1..length(text) - 1]])
-  let made = Files.read(source = list, asked = .none, by = &m.system)
-  if u64(made) == 0 { return false }
-  let file = &view_from_pointer(&[Files.File], made, 1)[0]
+  let made = unsafe { Files.read(source = list, asked = .none, by = &m.system) }
+  if unsafe { u64(made) == 0 } { return false }
+  let file = unsafe { &view_from_pointer(&[Files.File], made, 1)[0] }
   let tokens = &file.tree.tokens
   var depth: u32 = 0
   var from: u32 = 0

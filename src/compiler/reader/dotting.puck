@@ -93,8 +93,12 @@ positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Wri
     let nth = first_position(for one in parts where one.name == run) else { return no_member(&c, node, found) }
     let type = parts[nth].type
     if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
-    // Only a raw module may change what a `Memory.Source` promises.
-    let writes = found.writes and (c.s.m.is_raw or not Naming.is_source_type(&c, found.type))
+    let source = found.writes and Naming.is_source_type(&c, found.type)
+    let writes = found.writes and (not source or c.s.permits(node))
+    if source and writes {
+      c.s.needs_unsafe(node, "Opening a memory source for writing")
+      Writing.reaches_node(&c)
+    }
     let at = d.pure(Core.Step(op = .member, type = d.place_type(type, writes), number = nth), stack([found.value]))
     return Settling.place(&c, at, type, writes)
   }

@@ -1,6 +1,6 @@
 /// A page of the web as Os. Its canvas is the window, which is there before the program and stays behind it. What the
 /// player does there the page tells ([WebInput]), and what it does for the player this asks of it (`spec/web.md` §5).
-raw module Web implements Os
+module Web implements Os
 import Devices
 import Refusals
 import SoundWays
@@ -10,18 +10,20 @@ import WebInput
 import WebSounds
 import InputRequests
 
-foreign c {
-  fn find(name: ptr) -> ptr
-  // Says which keys the page is to take from the browser: their names and places, each with a blank behind it.
-  // [requests] is what the world wants of the player ([InputRequests.Requests.some]).
-  fn use_keys(names: ptr, count: u64, requests: u32)
-  // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
-  fn write_at(place: u32, height: u32)
-  // Has the motors of a gamepad go: the large and the small one, and those of its triggers, a byte for each.
-  fn rumble(gamepad: u32, motors: u32)
-  // Writes up to [most] things that the player did, each a [WebInput.Heard], and returns how many. After them the page
-  // adds one to [bell] and wakes it as soon as there are more.
-  fn take_events(to: ptr, most: u32, bell: ptr) -> u32
+unsafe {
+  foreign c {
+    fn find(name: ptr) -> ptr
+    // Says which keys the page is to take from the browser: their names and places, each with a blank behind it.
+    // [requests] is what the world wants of the player ([InputRequests.Requests.some]).
+    fn use_keys(names: ptr, count: u64, requests: u32)
+    // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
+    fn write_at(place: u32, height: u32)
+    // Has the motors of a gamepad go: the large and the small one, and those of its triggers, a byte for each.
+    fn rumble(gamepad: u32, motors: u32)
+    // Writes up to [most] things that the player did, each a [WebInput.Heard], and returns how many. After them the page
+    // adds one to [bell] and wakes it as soon as there are more.
+    fn take_events(to: ptr, most: u32, bell: ptr) -> u32
+  }
 }
 
 // The most that is taken of what the player did at once.
@@ -43,15 +45,15 @@ struct Block {
 }
 
 // The function of the page that finds the others.
-positional fn page(host: Host) -> ptr { return host.sym(library = "page", symbol = "find") }
+positional unsafe fn page(host: Host) -> ptr { return host.sym(library = "page", symbol = "find") }
 
-export fn vulkan(host: Host) -> ptr { return null }
+export unsafe fn vulkan(host: Host) -> ptr { return null }
 
-export fn surface_extension() -> ptr { return "" }
+export unsafe fn surface_extension() -> ptr { return "" }
 
 export fn headless() -> bool { return false }
 
-export fn open(
+export unsafe fn open(
   host: Host,
   window: &[u8; 65536],
   width: u32,
@@ -78,21 +80,21 @@ export fn open(
 positional fn tell_keys(w: &Block, requests: u32) {
   let names = stack(Texts.Writer(to = stack([u8; names_bytes])))
   WebInput.names(requests = requests, w = &names)
-  use_keys(at = w.use_keys, names = address(names.to), count = names.used, requests = requests)
+  unsafe { use_keys(at = w.use_keys, names = address(names.to), count = names.used, requests = requests) }
 }
 
 // The page writes what it tells by these places, and all that is kept has room in the window.
 example {
   let heard = stack([WebInput.Heard; 2])
-  address(heard[0].x) == address(heard) + 16 and address(heard[0].device) == address(heard) + 36
-  address(heard[1]) == address(heard) + 40
+  unsafe { address(heard[0].x) == address(heard) + 16 and address(heard[0].device) == address(heard) + 36 }
+  unsafe { address(heard[1]) == address(heard) + 40 }
   let kept = stack([Block; 2])
-  u64(address(kept[1])) <= u64(address(kept)) + 65536
+  unsafe { u64(address(kept[1])) <= u64(address(kept)) + 65536 }
 }
 
-export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let to = &Devices.Ring(ring)
   if requests != null { w.follow(&InputRequests.Requests(requests)) }
@@ -129,7 +131,7 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
   let writing = requests.writing
   if some & InputRequests.text == 0 or writing == w.writing { return }
   w.writing = writing
-  write_at(at = w.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height)
+  unsafe { write_at(at = w.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height) }
 }
 
 /// Waits for the page to signal an event with a timeout of 20 ms. Returns immediately if [pump] filled its event buffer
@@ -137,15 +139,15 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
 // The page signals device events, including gamepad input. The timeout lets us pick up changes to the
 // program's requests even when the player is idle.
 export fn wait_events(host: Host, window: &[u8; 65536]) {
-  let w = &Block(address(window))
+  let w = unsafe { &Block(address(window)) }
   if w.has_more { return }
-  let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = poll_every)
+  let _ = unsafe { host.wait(word = address(w.bell), expected = w.rung, timeout = poll_every) }
 }
 
 // The page owns its title. The node reports failures in the log.
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
-export fn client_size(window: [u8; 65536]) -> u32x2 { return Block(address(window)).size }
+export fn client_size(window: [u8; 65536]) -> u32x2 { return unsafe { Block(address(window)).size } }
 
 export fn close(host: Host, window: &[u8; 65536]) { }
 
@@ -154,7 +156,7 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
-export fn sounds(host: Host, ways: ptr) -> bool {
+export unsafe fn sounds(host: Host, ways: ptr) -> bool {
   let w = &SoundWays.Ways(ways)
   let all = page(host)
   if all == null { return false }

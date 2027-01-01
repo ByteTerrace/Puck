@@ -1,6 +1,6 @@
 /// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
 /// knows no compiler.
-raw module Checkouts
+module Checkouts
 import Tracing
 import Arenas
 import CommandLine
@@ -160,8 +160,7 @@ export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths
   let names = stack(Lists.List(Shell.Path))
   for one in there.used() {
     let text = text_of(&m, one)
-    let name = word_behind(text, "raw module ")
-    m.room.push(&names, Shell.Path(text = if name == "" then word_behind(text, "module ") else name))
+    m.room.push(&names, Shell.Path(text = word_behind(text, "module ")))
   }
   // Each file is read and gone through once: what it imports and which modules it has.
   let imports = stack(Lists.List([u8]))
@@ -213,18 +212,16 @@ positional fn heads(m: &Shell.Shell, text: [u8], imports: &Lists.List([u8]), giv
     if first == 'i' {
       let name = word_behind(line, "import ")
       if name != "" { m.room.push(&imports, name) }
-    } else if first == 'm' or first == 'r' {
-      for front in stack(["raw module ", "module "]) {
-        let name = word_behind(line, front)
-        if name != "" { m.room.push(&given, name) }
-      }
+    } else if first == 'm' {
+      let name = word_behind(line, "module ")
+      if name != "" { m.room.push(&given, name) }
     }
   }
 }
 
 example {
-  let text = "/// Of `import B`.\nraw module A takes B\nimport Bc // x\n  import D\n"
-  word_behind(text, "import ") == "Bc" and word_behind(text, "raw module ") == "A" and word_behind(text, "node ") == ""
+  let text = "/// Of `import B`.\nmodule A takes B\nimport Bc // x\n  import D\n"
+  word_behind(text, "import ") == "Bc" and word_behind(text, "module ") == "A" and word_behind(text, "node ") == ""
   let m = stack(Shell.Shell)
   m.arena.over(stack([u8; 4096]))
   m.room.open(&m.arena.source)
@@ -241,9 +238,9 @@ export positional fn name_of_entry(m: &Shell.Shell, files: [Shell.Path], suffix:
   for path in files {
     let text = m.read(path.text) else ""
     if Texts.find(text = text, part = "entry") == none { continue }
-    let place = Files.read(source = text, asked = .tree, by = &m.system)
-    if place == null { return "" }
-    let file = &view_from_pointer(&[Files.File], place, 1)[0]
+    let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
+    if unsafe { place == null } { return "" }
+    let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
     let tree = &file.tree
     let end = tree.node(0).next
     var at: u32 = 1
@@ -325,4 +322,4 @@ export positional fn has_module(text: [u8], name: [u8]) -> bool {
   return false
 }
 
-example { has_module("raw module Bits takes Os\n", "Bits") and not has_module("module Bits2\n", "Bits") }
+example { has_module("module Bits takes Os\n", "Bits") and not has_module("module Bits2\n", "Bits") }

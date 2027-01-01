@@ -85,16 +85,15 @@ example {
   took_difference(&k) and not took_difference(&k)
 }
 
-/// Walks the code [body] of the function [f] of a module whose functions say [heads], and fills [to]. What lies in the
-/// memory of one that [is_raw] nobody knows. [given] is the run of types that stand where [f] leaves some open, for a
-/// version of it, or 0. What it finds lies in the memory of [k] and stays until the next walk.
+/// Walks the code [body] of the function [f] of a module whose functions say [heads], and fills [to]. [given] is the
+/// run of types that stand where [f] leaves some open, for a version of it, or 0. What it finds lies in the memory of
+/// [k] and stays until the next walk.
 export positional fn walk(
   k: &Proof.Knowledge,
   body: Core.Body,
   f: Modules.Function,
   heads: Modules.Heads,
   types: &[Types.Table],
-  is_raw: bool,
   given: u32,
   to: &Proven.Facts,
 ) {
@@ -153,7 +152,8 @@ export positional fn walk(
   for v in 0..length(body.values) { k.made[v] = Bounds.any else { continue } }
   k.r.begin(k.room, &k.body, types)
   Meetings.finds_reads(&k)
-  k.c.begin(types, k.room, length(body.values), is_raw)
+  k.c.begin(types, k.room, length(body.values))
+  Whereabouts.sharing(&k)
   // Behind the construct that made it, where a script can go on, a number still is one of its type.
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
     let value = k.body.value(v)
@@ -788,7 +788,7 @@ example {
   k.arena.over(stack([u8; 1 << 16]))
   k.room.open(&k.arena.source)
   k.c.is_checked = true
-  k.c.begin(k.types, k.room, 1, false)
+  k.c.begin(k.types, k.room, 1)
   let first = k.c.mark()
   k.c.places(0, 5)
   k.c.go_back(first)
@@ -796,7 +796,7 @@ example {
   let second = k.c.mark()
   let _ = k.c.of_value.set(index = 0, item = 5)
   k.c.go_back(second)
-  k.c.begin(k.types, k.room, 1, false)
+  k.c.begin(k.types, k.room, 1)
   took_difference(&k)
 }
 

@@ -1,4 +1,4 @@
 // edits mend it
-raw module Wrong
+module Wrong
 // says R008 placeholder
 struct Huge { a: [u32; 1073741824] }

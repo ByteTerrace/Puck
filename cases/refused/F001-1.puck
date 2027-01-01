@@ -1,4 +1,4 @@
 module Main
 // says F001
 enum Phase { idle busy from idle }
-raw module Kinds
+module Kinds

@@ -3,7 +3,7 @@
 /// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
 /// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
 /// call it says too what a call costs ([Pricing]), for which the module is built.
-raw module Asking
+module Asking
 import Alike
 import BitProofs
 import CommandLines
@@ -1264,7 +1264,7 @@ positional fn looked(a: &Answer, m: &Shell.Shell, crew: Crews.Crew, at: u32, nam
   })) else {
     return made
   }
-  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
+  let by = unsafe { &view_from_pointer(&[Pages.System], e.table.by, 1)[0] }
   let p = stack(Sourcing.Program)
   if not Sourcing.open(&p, &by) { return made }
   let marks: &[bool] = m.room.zeros(e.table.sources.count)

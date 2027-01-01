@@ -23,12 +23,7 @@ export positional struct Word { text: [u8] place: Place shows: [u8] says: [u8] }
 
 /// All of them. A word can mean something else in another place.
 export const words: [Word] = [
-  (
-    "module",
-    .item,
-    "module Name",
-    "Begins a module: all items down to the next one belong to it. `raw module` may use addresses."
-  ),
+  ("module", .item, "module Name", "Begins a module: all items down to the next one belong to it."),
   (
     "interface",
     .item,
@@ -102,6 +97,12 @@ export const words: [Word] = [
   ),
   ("discrete", .item, "discrete fn name() { ... }", "A function that is never copied into its callers."),
   (
+    "unsafe",
+    .item,
+    "unsafe fn name() { ... }",
+    "The caller must keep the function's memory contract. Use `unsafe { ... }` for a promise kept locally."
+  ),
+  (
     "export",
     .item,
     "export fn name()",
@@ -113,7 +114,7 @@ export const words: [Word] = [
     "foreign c \"library\" { fn name(a: u32) -> u32 }",
     "Functions that are no Puck code, with the convention by which they are called."
   ),
-  ("cell", .item, "cell name", "A place for an address that the system fills. Only raw modules have them."),
+  ("cell", .item, "unsafe { cell name }", "A place for an address that the system fills."),
   ("entry", .item, "entry(start: ptr) -> u32 { ... }", "Where a program starts. What it returns is the exit code."),
   (
     "pass",
@@ -216,12 +217,6 @@ export const words: [Word] = [
     "Of a function, what each call must keep to. Of a loop, which elements it takes. Of a struct, what always holds."
   ),
   ("implements", .inner, "module Name implements Interface", "Says of which interface this module has the functions."),
-  (
-    "raw",
-    .inner,
-    "raw module Name",
-    "A module that may use addresses. As a function, `raw(x)` is the whole number that a fixed-point one is stored as."
-  ),
   (
     "timeless",
     .inner,
@@ -361,7 +356,7 @@ export const words: [Word] = [
   ("win64", .inner, "foreign win64 \"library\" { ... }", "How functions are called on Windows."),
   ("c", .inner, "foreign c { ... }", "How C functions are called on the system that this is for."),
   ("puck", .inner, "foreign puck { ... }", "How exported functions of programs are called that are mapped later."),
-  ("takes", .inner, "raw module Name takes Other", "Which raw modules a program may use."),
+  ("takes", .inner, "module Name takes Other", "Which other modules a node can call for their node effects."),
   ("asker", .inner, "asker in 0..40", "Who asks: a number for each place that can ask at once."),
   ("_", .inner, "let _ = value", "No name, for what nobody needs."),
   (
@@ -428,7 +423,7 @@ export const words: [Word] = [
     "float32",
     "A floating-point number in 32 bits, for shaders and what is drawn. The state of a world has none."
   ),
-  ("ptr", .type, "ptr", "An address, in raw modules. `p + n` moves it by n bytes."),
+  ("ptr", .type, "ptr", "An address. Use it inside `unsafe`. `p + n` moves it by n bytes."),
   ("Host", .type, "host: Host", "What the launcher gives a node of the system, such as `host.log(...)`."),
   (
     "wrap",
@@ -505,6 +500,18 @@ export const words: [Word] = [
   ("load", .function, "load(T, v[i..])", "The number of the type T that the bytes begin with, the lowest one first."),
   ("store", .function, "store(T, v[i..], x)", "Writes x to the bytes as a T, the lowest one first."),
   ("address", .function, "address(x)", "The address of a variable, a member, a view or a function."),
+  (
+    "function_entry",
+    .function,
+    "function_entry(f)",
+    "A function entry for a callback or a system call. It cannot be used as a number."
+  ),
+  (
+    "view_as",
+    .function,
+    "view_as([u8], words)",
+    "Shows unrestricted integer elements as bytes or restores whole aligned elements. Preserves write permissions."
+  ),
   (
     "view_from_pointer",
     .function,
@@ -816,7 +823,7 @@ export positional fn find_any(text: [u8], is_called: bool, to: &Word) -> bool {
   return find(text, .statement, &to) or find(text, .item, &to) or find(text, .type, &to) or find(text, .inner, &to)
 }
 
-// How many lanes can stand behind the `x` of a type: 2 to 4, more in raw code, or `N` for any number.
+// How many lanes can stand behind the `x` of a type: 2 to 4, or `N` for any number.
 const lanes: [[u8]] = ["2", "3", "4", "8", "16", "32", "64", "N"]
 
 positional fn is_lanes(text: [u8]) -> bool { return any(for one in lanes { one == text }) }

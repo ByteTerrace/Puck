@@ -1,7 +1,7 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done], which is handed what its declaration read of the words ([CommandLine.with_command]); what it does lies in a
 /// module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Traces, Tracing, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, ReaderHosting, Arm64Reader, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LineBooks, ResultFiles, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats, LandingRuns, LandingWorlds, LandingTrials, Landing, Language, OpenTexts, Errands, Goals, Hovers, Completions, Outlines, Tints, Fixes, Replies, Remarks, Looks, CodeMaps, CommentCode, Packs, Ruling, Shortages, SourceDigests, Swaps, Booting, BootServing, UefiEmulator
+module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Traces, Tracing, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, ReaderHosting, Arm64Reader, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LineBooks, ResultFiles, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Editing, Asking, KeptFiles, Formats, LandingRuns, LandingWorlds, LandingTrials, Landing, Language, OpenTexts, Errands, Goals, Hovers, Completions, Outlines, Tints, Fixes, Replies, Remarks, Looks, CodeMaps, CommentCode, Packs, Ruling, Shortages, SourceDigests, Swaps, Booting, BootServing, UefiEmulator
 import Tracing
 import Asking
 import Assembling
@@ -71,10 +71,10 @@ entry(start: ptr) -> u32 {
     Shell.warn(" to run.\n")
     return 1
   }
-  return Shell.run(work = address(command), start = start)
+  return unsafe { Shell.run(work = address(command), start = start) }
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) {
     Shell.say("puckc: out of memory at startup\n")
@@ -96,7 +96,7 @@ positional fn ran(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> u
   if not Checkouts.take_settings(&m, &typed) { return CommandLine.invalid }
   let code = done(&m, word, &typed)
   // A command that decided a line with `=>` has a book of these.
-  let takes_nothing = m.lines == null and m.trials == null and not any(for one in keeping { one == word })
+  let takes_nothing = unsafe { m.lines == null and m.trials == null and not any(for one in keeping { one == word }) }
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }

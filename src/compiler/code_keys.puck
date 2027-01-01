@@ -10,7 +10,7 @@
 ///
 /// Whoever adds a member to a row of [Pir] adds it here. An example changes each byte of each row and fails for one
 /// that a key does not show, until it is here or among those that the example says are left out.
-raw module CodeKeys
+module CodeKeys
 import Arenas
 import Lists
 import Pir
@@ -52,7 +52,7 @@ export positional fn forget(r: &Reader) {
 
 /// Puts [words] behind [to].
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), words: [u32]) {
-  room.push_all(&to, view_from_pointer([u8], address(words), 4 * length(words)))
+  room.push_all(&to, view_as([u8], words))
 }
 
 /// Puts [text] behind [to] with its length before it, so that two texts in a row have one spelling.

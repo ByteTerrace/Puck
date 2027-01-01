@@ -53,7 +53,7 @@ export struct Image {
   unwind_at: u32
   unwind: u32          /// count of 12-byte unwind rows
   isa: u32             /// instruction set that the code uses: 1 or 2 (`spec/abi.md` §1)
-  raw: bool            /// true if the image is a raw module (disallowed in worlds)
+  needs_node: bool     /// An entry has effect node.
 }
 
 /// Decoded import entry: function target, data cell, offsets of System V ([ordinal]) and Win64 ([win64]) thunks, or the
@@ -94,7 +94,7 @@ export fn read(file: [u8], image: &Image) -> HostTables.Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != magic_word { return .magic }
   let head = file[0..header_bytes] else { return .short }
-  image.raw = word(head, flags_at) == 1
+  image.needs_node = word(head, flags_at) == 1
   image.isa = word(head, isa_at)
   if word(head, size_at) != header_bytes
       or word(head, flags_at) > 1

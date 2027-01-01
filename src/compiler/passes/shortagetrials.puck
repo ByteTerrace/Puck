@@ -4,7 +4,7 @@
 ///
 /// The memory is refused in two ways. A source that grants so many requests and no more ([Ration]) stands under each
 /// pass that takes a source. A pass that opens arenas of its own is lent ever more bytes instead.
-raw module ShortageTrials
+module ShortageTrials
 import Arenas
 import Clearings
 import Edited
@@ -27,27 +27,29 @@ import Supplies
 // that whoever asks later has enough and nothing else tells that there was too little.
 struct Ration { inner: ptr left: u32 = 0 asked: u32 = 0 refuses: u32 = greatest(u32) }
 
-fn grants(of: ptr) -> bool {
+unsafe fn grants(of: ptr) -> bool {
   let r = &Ration(of)
   r.asked = sat(r.asked + 1)
   return r.asked <= r.left or r.asked - r.left > r.refuses
 }
 
-fn ration_take(of: ptr, bytes: u64) -> ptr {
+unsafe fn ration_take(of: ptr, bytes: u64) -> ptr {
   if not grants(of = of) { return null }
   let arena = &Arenas.Arena(Ration(of).inner)
   return arena.take(bytes)
 }
 
-fn ration_resize(of: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
+unsafe fn ration_resize(of: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
   if not grants(of = of) { return null }
   let arena = &Arenas.Arena(Ration(of).inner)
   return arena.resize(at = at, had = had, bytes = bytes)
 }
 
 positional fn rationed(r: &Ration, inner: &Arenas.Arena, left: u32) -> Memory.Source {
-  r = Ration(inner = address(inner), left = left)
-  return Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true)
+  unsafe { r = Ration(inner = address(inner), left = left) }
+  return unsafe {
+    Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true)
+  }
 }
 
 // The two numbers that the functions run with, a pair after the other. Their addresses are those of `MemoryTrials`.
@@ -121,7 +123,7 @@ positional fn walked(nth: u32 in 0..length(MemoryTrials.shapes), behind: i32 in 
   w.p.table = tables
   w.callees = callees
   w.order = Rewriting.Order()
-  let one = view_from_pointer(&[Pir.Module], address(now), 1)
+  let one = unsafe { view_from_pointer(&[Pir.Module], address(now), 1) }
   Rewriting.walk(&w, one, f, body)
   if w.fails or w.p.room.short { return if w.p.room.short then .said else .silent }
   Clearings.run(&w.p)
@@ -462,9 +464,9 @@ positional fn doubled(bytes: u64 in 0..=1 << 17) -> End {
   let buffer = stack([u8; 1 << 17])
   let bench = stack(Pairing.Bench)
   bench.code.arena.over(&buffer[0..bytes])
-  let had = address(body.steps)
+  let had = unsafe { address(body.steps) }
   if not Pairing.run(&bench, &body) {
-    return if address(body.steps) == had then .said else .wrong
+    return unsafe { if address(body.steps) == had then .said else .wrong }
   }
   if not bench.code.changed { return .silent }
   Polishing.takes(&now, &room, 0, &body)
