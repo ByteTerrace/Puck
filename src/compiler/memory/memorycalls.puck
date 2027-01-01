@@ -40,6 +40,7 @@ export enum Does: u8 {
   changes = 13   /// Writes a new value into [Step.place], invalidating a test on that value.
   secret = 14  /// Does what [Step.meaning] says about the address in a secret.
   gives = 15   /// Returns [Step.place] from the frame represented by [Step.holder].
+  borrows = 16  /// A payload reference needs both the enclosing place and its unchanged variant.
 }
 
 /// A step of a function. [holder], [place] and [from] are roles: numbers of what a caller binds.
@@ -201,6 +202,17 @@ positional fn effect(
       let place = given.places[one.place] else { return false }
       return MemoryStates.give(&w, &s, place, frame_holder)
     }
+    borrows {
+      let holder = given.holders[one.holder] else { return false }
+      let place = given.places[one.place] else { return false }
+      let from = given.places[one.from] else { return false }
+      if place == from { return false }
+      let _ = MemoryStates.use(&s, from)
+      if let loan = MemoryStates.take_at(&w, &s, holder, site) {
+        MemoryStates.hold(&s, place, loan)
+        MemoryStates.put_too(&s, place, from)
+      }
+    }
     takes {
       let holder = given.holders[one.holder] else { return false }
       let place = given.places[one.place] else { return false }
@@ -353,7 +365,7 @@ positional fn walk(
     if not effect(&w, &here, &given, one, site, marks) { break }
     match one.does {
       writes_under, secret { test = none }
-      changes, takes, copies, grows {
+      changes, takes, copies, grows, borrows {
         let target = given.places[one.place] else { break }
         if let known = test { if known.choice == target { test = none } }
       }
@@ -754,4 +766,23 @@ example {
   t.s.faults.count == 0
   apply(&t.w, &t.s, run, &stack(Handed(places = stack([view, kept]), holders = stack([desk, desk]))))
   t.s.has(.escaped)
+}
+
+// Replacing the payload expires its reference, as does losing the outer storage.
+// Taking a new reference after replacement is allowed while the storage lives.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let _ = MemoryStates.opened(&t.w, &t.s, other_desk, none, none)
+  let run: [Step] = [
+    Step(does = .takes),
+    Step(does = .borrows, holder = 1, place = 1),
+    Step(does = .resets, holder = 1),
+    Step(does = .borrows, holder = 1, place = 2)
+  ]
+  let call = stack(Handed(places = stack([view, kept, scratch]), holders = stack([desk, other_desk])))
+  apply(&t.w, &t.s, run, &call)
+  t.s.faults.count == 0 and MemoryStates.use(&t.s, scratch) and not MemoryStates.use(&t.s, kept)
+  MemoryStates.reset(&t.w, &t.s, desk, none)
+  not MemoryStates.use(&t.s, scratch)
 }

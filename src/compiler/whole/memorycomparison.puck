@@ -4,6 +4,7 @@ module MemoryComparison
 import Arenas
 import Callorder
 import Core
+import Givers
 import Lists
 import Meanings
 import MemoryCalls
@@ -19,6 +20,10 @@ import Supplies
 import Types
 import Vetting
 
+// A payload lifetime is named by its enclosing type. A write through a second name
+// may replace it. These roles cannot coincide with the numbered places of the body.
+struct Role { number: u32 payload: bool = false }
+
 // Places are Core values. The extra holder represents this activation, so an alias of
 // a stack allocation cannot be returned. The labels are resolved after emission since
 // a single Core operation can check several operands or emit no action at all.
@@ -26,7 +31,7 @@ struct Graph {
   room: Supplies.Supply
   code: Lists.List(MemoryCalls.Step)
   labels: Lists.List(u32)
-  holders: Lists.List(u32)
+  holders: Lists.List(Role)
   frame: u32
 }
 
@@ -38,9 +43,9 @@ positional fn carries(t: &Types.Table, b: &Core.Body, v: u32) -> bool {
       or t.run(row.is.home) == "Secrets"
 }
 
-positional fn holder(g: &Graph, v: u32) -> u32 {
-  for k in 0..g.holders.count { if g.holders.get(k) == v { return k } }
-  return g.room.put(&g.holders, v)
+positional fn holder(g: &Graph, role: Role) -> u32 {
+  for k in 0..g.holders.count { if g.holders.get(k) == role { return k } }
+  return g.room.put(&g.holders, role)
 }
 
 // The identity of a named source member belongs to its holder. A path through a
@@ -87,7 +92,7 @@ positional fn library(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.B
     let action = stack(MemoryCalls.Step(does = .secret, place = step.value, from = from, meaning = run.first))
     if let supply = row.holder {
       let v = argument(&t, &m, &b, step, supply) else { return "secret-binding" }
-      action.holder = holder(&g, v)
+      action.holder = holder(&g, Role(number = v))
     }
     g.room.push(&g.code, action)
     return ""
@@ -95,7 +100,7 @@ positional fn library(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.B
   let role = row.holder else { return "holder" }
   let v = argument(&t, &m, &b, step, role) else { return "holder-binding" }
   if b.maker(v).op == .member { return "holder-path" }
-  let of = holder(&g, v)
+  let of = holder(&g, Role(number = v))
   match row.does {
     ends_since {
       let mark = row.other else { return "mark" }
@@ -108,6 +113,17 @@ positional fn library(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.B
     else { return "allocator" }
   }
   return ""
+}
+
+// Whole writes also invalidate references to nested optionals. A write to an
+// ordinary field of the payload does not replace the enclosing variant.
+positional fn replaced(g: &Graph, t: &Types.Table, type: u32) {
+  for k in 0..g.holders.count {
+    let role = g.holders.get(k) else { break }
+    if role.payload and Givers.contains(&t, type, role.number) {
+      g.room.push(&g.code, MemoryCalls.Step(does = .resets, holder = k))
+    }
+  }
 }
 
 positional fn emit(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body, step: Core.Step) -> [u8] {
@@ -141,7 +157,7 @@ positional fn emit(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body
     alloc {
       if step.operands.count != 2 { return "resize" }
       let root = source(&b, first) else { return "holder-path" }
-      g.room.push(&g.code, MemoryCalls.Step(does = .takes, holder = holder(&g, root), place = result))
+      g.room.push(&g.code, MemoryCalls.Step(does = .takes, holder = holder(&g, Role(number = root)), place = result))
     }
     member, element, whole, address, offset, place_at {
       if first != Core.nowhere {
@@ -163,8 +179,16 @@ positional fn emit(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body
     store, write, fill {
       if carries(&t, &b, b.read(step, 1)) { return "store" }
       g.room.push(&g.code, MemoryCalls.Step(does = .writes_under, place = first))
+      if step.op == .fill or (step.op == .store and step.flags & .made == .none) { replaced(&g, &t, step.type) }
     }
-    holding { return "payload" }
+    holding {
+      let type = t.row(b.value(first).type).is.of
+      let role = holder(&g, Role(number = type, payload = true))
+      g.room.push(&g.code, MemoryCalls.Step(does = .borrows, holder = role, place = result, from = first))
+    }
+    begin {
+      if b.maker(first).op != .stack { replaced(&g, &t, t.row(b.value(first).type).is.of) }
+    }
     call_block, call_host, call_at { return "indirect" }
     attempt { }
     choose, loop, again, answer, fault { return "control" }
@@ -210,7 +234,7 @@ positional fn judge(t: &Types.Table, m: &Modules.Module, b: &Core.Body, room: &S
     let v = b.value(u32(k))
     places[k] = if v.is == .atom and carries(&t, &b, u32(k)) then v.of else u32(k)
   }
-  g.frame = holder(&g, Core.nowhere)
+  g.frame = holder(&g, Role(number = Core.nowhere))
   for step in b.steps {
     g.room.push(&g.labels, g.code.count)
     let why = emit(&g, &t, &m, &b, step)
@@ -227,14 +251,24 @@ positional fn judge(t: &Types.Table, m: &Modules.Module, b: &Core.Body, room: &S
   let s = stack(MemoryStates.State)
   MemoryStates.open(&w, &room.from)
   MemoryStates.begin(&s, &room.from)
-  for v in g.holders.used() { let _ = MemoryStates.opened(&w, &s, v, none, none) }
-  let given = stack(MemoryCalls.Handed(places = places, holders = g.holders.used()))
+  let roles: &[u32] = room.zeros(g.holders.count)
+  if room.short { return "short" }
+  for i in 0..length(roles) {
+    roles[i] = u32(i)
+    let _ = MemoryStates.opened(&w, &s, roles[i], none, none)
+  }
+  let given = stack(MemoryCalls.Handed(places = places, holders = roles))
   let _ = MemoryCalls.apply(&w, &s, g.code.used(), &given)
   if w.room.short or s.room.short or s.has(.unfinished) { return "unfinished" }
   if s.has(.escaped) { return "E011" }
-  if s.has(.over) { return "E019" }
+  let regular = count(for role in g.holders.used() where not role.payload)
+  if s.has(.over) {
+    if regular == g.holders.count { return "E019" }
+    if regular == 1 { return "E014" }
+    return "mixed-expiry"
+  }
   if s.faults.count != 0 { return "holder-state" }
-  if g.holders.count > 2 { return "aliases" }
+  if regular > 2 { return "aliases" }
   return "pass"
 }
 

@@ -1,0 +1,19 @@
+// The same write is safe before replacement. Afterwards the reference names a
+// payload that no longer exists.
+module BehindReplacement
+struct Item { count: u32 }
+struct Slot { item: Item? }
+
+fn earlier(slot: &Slot) {
+  if let item = &slot.item {
+    item.count = 1
+    slot.item = none
+  }
+}
+
+fn later(slot: &Slot) {
+  if let item = &slot.item {
+    slot.item = none
+    item.count = 1  // says E014
+  }
+}
