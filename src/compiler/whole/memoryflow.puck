@@ -193,18 +193,24 @@ positional fn argument(t: &Types.Table, m: &Modules.Module, g: &Graph, step: Cor
   return Core.nowhere
 }
 
-// Only tests on enclosing arms are facts at the resize. A sibling's proof
-// and the condition of a loop which has already been left do not count.
+// A guard earlier in the same enclosing region also dominates the resize.
+// Its opposite arm must have no path to the resize, including loop edges.
 positional fn grows(t: &Types.Table, g: &Graph, at: u32, asked: u32, had: u32) -> bool {
   let facts = stack(Lists.List(Nosmaller.Known))
   for k in 0..length(g.body.regions) {
     let region = g.body.regions[k] else { continue }
-    if at < region.first or at >= region.end { continue }
     let test = g.body.step(region.owner)
-    if test.op != .branch { continue }
-    if let fact = Nosmaller.said(&g.body, g.body.read(test, 0), k == test.region) {
-      g.room.push(&facts, fact)
+    if test.op != .branch or region.owner >= at { continue }
+    let fact = Nosmaller.said(&g.body, g.body.read(test, 0), k == test.region) else { continue }
+    if at < region.first or at >= region.end {
+      let parent = g.body.regions[region.parent] else { continue }
+      if at >= parent.end or at < parent.first { continue }
+      let yes = g.body.regions[test.region] else { continue }
+      let other = g.body.regions[if k == test.region then yes.beside else test.region] else { continue }
+      reach(&g, &g.later, other.first)
+      if other.first == at or (g.later[at] else true) { continue }
     }
+    g.room.push(&facts, fact)
   }
   let of = stack(Nosmaller.Asked(body = g.body, known = facts.used()))
   return Nosmaller.at_least(&t, &of, asked, had)
@@ -422,7 +428,10 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       if step.operands.count > 3 {
         let source = g.body.maker(first)
         let owner = g.body.value(g.body.read(source, 0)).type
-        let keeps = source.op == .member and Givers.says(&t, owner, sat(source.number + 1)) == .keeps
+        let type = t.row(Givers.within(&t, owner)).is
+        let kind: Meanings.Kind? = Meanings.kind(t.run(type.home), t.run(type.name))
+        let stays = if let known = kind then known.before == .kept else false
+        let keeps = source.op == .member and (stays or Givers.says(&t, owner, sat(source.number + 1)) == .keeps)
         resize(&t, &g, at, g.body.read(step, 2), second, g.body.read(step, 3), keeps)
       }
     }

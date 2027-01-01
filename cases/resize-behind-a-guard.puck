@@ -1,0 +1,9 @@
+// The short way returns before the resize. Only the longer way reaches it.
+module ResizeBehindAGuard
+import Arenas
+
+fn grow(a: &Arenas.Arena, block: &[u32], n: u64) -> u32 {
+  if n < length(block) { return 0 }
+  let _ = resize([u32; n], &a.source, block) else { return 0 }
+  return block[0] else 0
+}
