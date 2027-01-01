@@ -354,6 +354,7 @@ The page calls `editor.tell(name, …)`:
 | `go` with file, line and column from 1 | goes to the place of a message |
 | `settings` with the stored text | gives the settings back |
 | `picker` with `commands` or `files` | opens the command palette or the file list |
+| `symbol` with `definition`, `references` or `rename` and a cell | acts at the text cell returned by `cell_at`, or at the caret for an empty string |
 | `focus` | moves the focus into the text |
 
 **Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of
@@ -376,8 +377,13 @@ a source with more than about 100 nested blocks or parentheses can exceed it, wh
 
 `page.js` takes its view from `panel.js`, which exports `page`, an interface that hears and says what
 [`Panel`](../src/host/web/panel/panel.puck) does. The [website](../src/site/README.md) has another one, and the page looks
-at two more things.
+at these other exports and page properties.
 
+- **Source and game bundles.** A panel can export `loadBundle(path)` to return a promise of a
+  `Uint8Array` for `code/<folder>` or `play/<folder>`. Each code bundle holds that folder's records
+  from `worlds`. `code/files` lists every original path, one per line, so file search works before
+  all folders are loaded. Worlds in a shared folder use the same bundle.
+  Without it, and for a game exported with `data-alone`, the page fetches the original path directly.
 - **A page that only plays.** If nothing in it has the id `editor`, the page plays one world and loads no editor, as with
   `play=`. With the attribute `data-alone` on `body` it also has no compiler: an author took the world out. Then `seed`
   says nothing, a page with another `version` begins the world anew, and the database and the lock of §11 are

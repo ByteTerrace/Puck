@@ -899,6 +899,53 @@ example {
   model.has_map
 }
 
+/// Runs a symbol command where the user opened a menu. With a keyboard menu the [cell] is empty and the caret decides.
+/// A pointer can be inside a selection, far from either of its ends.
+export fn hear_symbol(model: &Model, command: [u8], cell: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let one = &shown(&model)[0] else { return }
+  model.aids.close_cards()
+  var at = one.text.selection.caret
+  if cell != "" {
+    let place = place_at(&model, cell) else {
+      model.aids.say("There is no name here")
+      return
+    }
+    at = place
+  }
+  if command == "rename" {
+    if one.is_fixed { model.aids.say("This file can only be read") return }
+    ask_place(&model, .prepare, at)
+  } else if command == "definition" {
+    ask_place(&model, .definition, at)
+  } else if command == "references" {
+    ask_place(&model, .references, at)
+  } else {
+    return
+  }
+  go_on(&model, &do)
+}
+
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "module A\nfn turn() { }\n", fixed = false, do = &do)
+  goes_on(&model)
+  does(&model, .selected, "7 7")
+  hear_up(model = &model, do = &do)
+  goes_on(&model)
+  hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
+  goes_on(&model)
+  hear_symbol(model = &model, command = "rename", cell = "4 1 1 1", do = &do)
+  goes_on(&model)
+  is_said(model, .server, "textDocument/prepareRename") and is_said(model, .server, "\"line\":1,\"character\":4")
+  hear_symbol(model = &model, command = "rename", cell = "", do = &do)
+  goes_on(&model)
+  is_said(model, .server, "\"line\":0,\"character\":7")
+  hear_symbol(model = &model, command = "rename", cell = "80 0 1 1", do = &do)
+  not is_said(model, .server, "textDocument/prepareRename")
+}
+
 // ---- Events
 
 positional fn shown(model: &Model) -> &[EditorDesks.Document] {
@@ -1016,7 +1063,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       // The server knows more names than the list has room for, so it looks for them itself.
       if model.aids.pick == .all_symbols { ask_symbols(&model, false) }
     }
-    close { model.aids.pick = .none model.aids.question = .none }
+    close { model.aids.pick = .none model.aids.question = .none hear_focus(model = &model) }
     answer { model.aids.answer.set(value) }
     send { send(&model) }
     seek { model.finder.query.text.set(value) seek(&model, true) }
@@ -2043,7 +2090,8 @@ positional fn sheet_of(model: Model) -> Sheet {
   let rows = model.desk.documents[n].folds.rows(lines)
   var numbers: u32 = 3
   for most in stack([u32(1000), 10000]) { if lines >= most { numbers += 1 } }
-  let marks: u32 = if model.desk.block_count > 0 then 3 else 1
+  // The server sends the test buttons later. Keep the text under the pointer when they arrive.
+  let marks: u32 = 3
   return Sheet(
     n = n,
     marks = marks,
@@ -2055,6 +2103,14 @@ positional fn sheet_of(model: Model) -> Sheet {
     end = min(sat(sat(model.top + model.lines) + model.lines / 2 + 2), rows),
     wide = widest(model, n),
   )
+}
+
+example {
+  let model = stack(Model)
+  let before = sheet_of(model)
+  model.desk.block_count = 1
+  let after = sheet_of(model)
+  before.gutter == after.gutter and before.marks == after.marks
 }
 
 export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {

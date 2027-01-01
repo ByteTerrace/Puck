@@ -1,0 +1,198 @@
+/// Builds the language reference from the Markdown used by the compiler and the repository.
+module Reference
+import HtmlTexts
+import Texts
+
+// Links out to examples and related specifications are relative to spec/lang.md.
+positional fn address(w: &Texts.Writer, target: [u8]) {
+  if not HtmlTexts.is_safe(target) { return }
+  if (target[0] else '#') != '#' and not Texts.starts_with(text = target, front = "https://") {
+    w.write("https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/")
+  }
+  HtmlTexts.escaped(&w, target)
+}
+
+// Handle code before links so array types and calls in code stay literal.
+positional fn prose(w: &Texts.Writer, text: [u8]) {
+  var from: u64 = 0
+  var strong = false
+  var link = false
+  for i in 0..length(text) {
+    if i < from { continue }
+    let c = text[i]
+    if c == '`' {
+      let tail = text[i + 1..]
+      let end = Texts.end_of_part(tail, '`')
+      if end == length(tail) { continue }
+      HtmlTexts.escaped(&w, text[from..i])
+      w.write("<code>")
+      var code = tail[0..end]
+      while code != "" bound greatest(u32) {
+        let pipe = Texts.find(text = code, part = "\\|") else { break }
+        HtmlTexts.escaped(&w, code[0..pipe])
+        w.write("|")
+        code = code[pipe + 2..]
+      }
+      HtmlTexts.escaped(&w, code)
+      w.write("</code>")
+      from = i + end + 2
+    } else if c == '*' and (text[i + 1] else 0) == '*' {
+      HtmlTexts.escaped(&w, text[from..i])
+      w.write(if strong then "</strong>" else "<strong>")
+      strong = not strong
+      from = i + 2
+    } else if c == '[' and not link {
+      let tail = text[i + 1..]
+      let end = Texts.find(text = tail, part = "](") else { continue }
+      // A half-open interval can precede a link in the same paragraph.
+      if Texts.end_of_part(tail[0..end], '[') < end { continue }
+      let target = stack(Texts.Cursor(rest = tail[end + 2..]))
+      let path = target.read_until(')') else { continue }
+      HtmlTexts.escaped(&w, text[from..i])
+      w.write("<a href=\"")
+      address(&w, path)
+      w.write("\">")
+      link = true
+      from = i + 1
+    } else if c == ']' and link and (text[i + 1] else 0) == '(' {
+      HtmlTexts.escaped(&w, text[from..i])
+      w.write("</a>")
+      let path = text[i + 2..]
+      from = i + 3 + Texts.end_of_part(path, ')')
+      link = false
+    }
+  }
+  HtmlTexts.escaped(&w, text[from..] else "")
+}
+
+positional fn anchor(w: &Texts.Writer, title: [u8]) {
+  for c in title {
+    if c == ' ' { w.write("-") }
+    if Texts.is_name_byte(c = c) or c == '-' { w.write([Texts.lowercase(c = c)]) }
+  }
+}
+
+positional fn heading(w: &Texts.Writer, menu: &Texts.Writer, line: [u8]) {
+  let depth = Texts.end_of_part(line, ' ')
+  let title = line[depth + 1..] else ""
+  w.write("<h")
+  w.write_number(depth)
+  w.write(" id=\"")
+  anchor(&w, title)
+  w.write("\">")
+  prose(&w, title)
+  w.write("</h")
+  w.write_number(depth)
+  w.write(">\n")
+  if depth == 1 { return }
+  menu.write("<a class=\"level")
+  menu.write_number(depth)
+  menu.write("\" href=\"#")
+  anchor(&menu, title)
+  menu.write("\">")
+  prose(&menu, title)
+  menu.write("</a>\n")
+}
+
+positional fn row(w: &Texts.Writer, line: [u8], header: bool) {
+  w.write("<tr>")
+  var from: u64 = 1
+  for i in 1..max(1, length(line)) {
+    if (line[i] else 0) != '|' or line[i - 1] == '\\' { continue }
+    w.write(if header then "<th>" else "<td>")
+    let cell = Texts.trimmed(line[from..i] else "")
+    prose(&w, cell)
+    w.write(if header then "</th>" else "</td>")
+    from = i + 1
+  }
+  w.write("</tr>\n")
+}
+
+// The reference has headings, paragraphs, bullet lists, fenced samples and pipe tables.
+// Keep each paragraph together since links and code can cross a line break.
+export positional fn render(w: &Texts.Writer, menu: &Texts.Writer, source: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = source))
+  var bullets = false
+  var table = false
+  var sample = false
+  var indent: u64 = 0
+  var chapters: u32 = 0
+  while r.rest != "" bound greatest(u32) {
+    let all = r.rest
+    let raw = r.read_line()
+    let line = Texts.trimmed(raw)
+    let fence = Texts.starts_with(text = line, front = "```")
+    if sample {
+      if fence {
+        sample = false
+        w.write("</code></pre>\n")
+      } else {
+        HtmlTexts.escaped(&w, raw[indent..] else raw)
+        w.write("\n")
+      }
+      continue
+    }
+    let bullet = Texts.starts_with(text = line, front = "- ")
+    let cells = (line[0] else 0) == '|'
+    if bullets and not bullet { w.write("</ul>\n") bullets = false }
+    if table and not cells { w.write("</tbody></table></div>\n") table = false }
+    if line == "" { continue }
+    if fence {
+      indent = Texts.end_of_part(raw, '`')
+      sample = true
+      w.write("<pre><code>")
+    } else if (line[0] else 0) == '#' {
+      if Texts.starts_with(text = line, front = "## ") { chapters = chapters + 1 }
+      heading(&w, &menu, line)
+    } else if cells {
+      if not table {
+        w.write("<div class=\"scroll\"><table><thead>")
+        row(&w, line, true)
+        if not Texts.starts_with(text = r.read_line(), front = "|---") { return false }
+        w.write("</thead><tbody>")
+        table = true
+      } else {
+        row(&w, line, false)
+      }
+    } else {
+      while r.rest != "" bound greatest(u32) {
+        let next = Texts.trimmed(r.rest[0..Texts.end_of_part(r.rest, '\n')])
+        if next == ""
+            or Texts.starts_with(text = next, front = "- ")
+            or Texts.starts_with(text = next, front = "```")
+            or (next[0] else 0) == '#'
+            or (next[0] else 0) == '|' {
+          break
+        }
+        let _ = r.read_line()
+      }
+      let block = Texts.trimmed(all[0..sat(length(all) - length(r.rest))])
+      // The sidebar indexes every heading, replacing the Markdown page's hand-written contents.
+      if chapters == 0 and Texts.starts_with(text = block, front = "[1. ") { continue }
+      if bullet and not bullets { w.write("<ul>\n") bullets = true }
+      w.write(if bullet then "<li>" else "<p>")
+      prose(&w, if bullet then (block[2..] else "") else block)
+      w.write(if bullet then "</li>\n" else "</p>\n")
+    }
+  }
+  if bullets { w.write("</ul>\n") }
+  if table { w.write("</tbody></table></div>\n") }
+  return chapters > 0 and not sample and w.missed == 0 and menu.missed == 0
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  let menu = stack(Texts.Writer(to = stack([u8; 256])))
+  render(&w, &menu, "## 1. A, B\n\nSee [`A`](#1-a-b) and `a < b`.\n\n```puck\nx & y\n```\n")
+  menu.shortened() == "<a class=\"level2\" href=\"#1-a-b\">1. A, B</a>\n"
+  w.shortened() == "<h2 id=\"1-a-b\">1. A, B</h2>\n<p>See <a href=\"#1-a-b\"><code>A</code></a> and <code>a &lt; b</code>.</p>\n<pre><code>x &amp; y\n</code></pre>\n"
+  not render(&w, &menu, "## A\n```puck\nunfinished")
+  not render(&w, &menu, "")
+  w.clear()
+  prose(&w, "[-2, 2) is [refused](#diagnostics)")
+  w.shortened() == "[-2, 2) is <a href=\"#diagnostics\">refused</a>"
+  w.clear()
+  render(&w, &menu, "## Bits\n\n| Name | Value |\n|---|---|\n| or | `a \\| b` |\n")
+  Texts.find(text = w.shortened(), part = "<td><code>a | b</code></td>") != none
+  not render(&w, &menu, "## Bits\n| missing divider |")
+}

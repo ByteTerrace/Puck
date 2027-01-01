@@ -6,7 +6,7 @@ import { Card } from './card.js';
 import { Files, Program, Sound, isolated, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
-const { page, studio } = await import('./panel.js').catch(error => {
+const { page, studio, loadBundle } = await import('./panel.js').catch(error => {
   const log = document.querySelector('[role=log]') ?? document.body.appendChild(document.createElement('p'));
   log.textContent = String(error) + ' Try reopening the workshop in a new tab.';
   throw error;
@@ -417,13 +417,33 @@ const load = async path => {
 };
 const later = work => { let made; return () => made ??= work(); };
 const host_bytes = later(() => load('host.wasm'));
+// A site can serve one folder at a time. Standalone exports and plain puckc
+// pages keep their original wire format. Only the compiler needs every folder.
+const split_sources = has_sources && !!loadBundle;
+const load_bundle = split_sources ? loadBundle : load;
+const source_paths = later(async () => split_sources ? decode(await load('code/files')).trimEnd().split('\n') : []);
+const bundles = new Map();
+const source_bytes = folder => {
+  const path = split_sources ? 'code/' + folder : 'worlds';
+  if (!bundles.has(path)) bundles.set(path, load_bundle(path).catch(error => {
+    bundles.delete(path);
+    throw error;
+  }));
+  return bundles.get(path);
+};
+const all_sources = async () => {
+  if (!split_sources) return [await source_bytes()];
+  const folders = new Set((await source_paths()).map(path => path.split('/')[2]));
+  return Promise.all([...folders].map(source_bytes));
+};
 // A browser keeps the code that it made of a module which it compiled as it came. Not every server says what it is.
 const compiler = () => WebAssembly.compileStreaming(fetch('puckc.wasm'))
   .catch(async () => WebAssembly.compile(await load('puckc.wasm')));
 // What only an author needs comes when somebody edits or asks.
 const author_parts = later(async () => {
-  const [module, sources, worlds] = await Promise.all([compiler(), load('sources'), load('worlds')]);
-  const files = unpack(worlds, unpack(sources));
+  const [module, sources, worlds] = await Promise.all([compiler(), load('sources'), all_sources()]);
+  const files = unpack(sources);
+  for (const bytes of worlds) unpack(bytes, files);
   files.put('/web/host.wasm', await host_bytes());
   return { module, files };
 });
@@ -624,8 +644,9 @@ function run_command(module, args, files, changed, log, player, rests) {
 }
 
 async function start() {
-  kept = await Kept.open();
-  const [plays, version] = (await Promise.all([load('plays'), load('version')])).map(decode);
+  const [storage, catalog, release] = await Promise.all([Kept.open(), load('plays'), load('version')]);
+  kept = storage;
+  const plays = decode(catalog), version = decode(release);
   // Each world by its name, with the folder that it lies in and the store in which the worlds of that folder play
   // together.
   const worlds = new Map(plays.trim().split('\n').map(line => line.split(' '))
@@ -634,14 +655,17 @@ async function start() {
   poll();
 
   // What an older release kept of its work says nothing to this one. The saves stay.
-  const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
+  const [previous, changes, personal, recent] = await Promise.all([
+    kept.read('/version'), kept.read('/worlds/'), kept.read('/settings/own/'), studio && kept.read('/settings/world'),
+  ]);
+  const was = decode(previous[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
   let begins_anew = is_new && !has_sources;
   if (is_new) {
     kept.clear('/out/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
-  const edits = new Map(await kept.read('/worlds/'));
+  const edits = new Map(changes);
   // What somebody began in this browser. Such a world is built here, and lies in a store apart from those of the page.
   // `/settings/own` has a file for each, since a later release can bring a sample of its name.
   const own_root = folder => `/out/own/${folder}/run/`;
@@ -654,7 +678,7 @@ async function start() {
     kept.write([['/settings/own/' + folder, null]]);
   };
   const folders = new Set([...worlds.values()].map(one => one.folder));
-  const begun = (await kept.read('/settings/own/')).map(([path]) => path), has_edits = name => [...edits.keys()].some(path => path.startsWith(`/worlds/${name}/`));
+  const begun = personal.map(([path]) => path), has_edits = name => [...edits.keys()].some(path => path.startsWith(`/worlds/${name}/`));
   // A page that only plays has none of them, and leaves their sources out.
   if (!studio) for (const path of begun) for (const one of edits.keys()) if (one.startsWith(`/worlds/${path.split('/').pop()}/`)) edits.delete(one);
   for (const path of studio ? begun : []) {
@@ -694,8 +718,11 @@ async function start() {
   const cache = async build => build ? [] : kept.read('/out/cache/');
   const author = async (...more) => {
     // An edit before the compiler is there has another one begin, over all edits.
+    // While opening, play() will pick up the latest edits once the store arrives.
+    if (!player || player.stopped) return;
     const mine = turn, one = ++tries, own = player, { files } = await author_parts();
     const build = tools?.active;
+    if (mine !== turn || one !== tries) return;
     const all = [...files.list(), ...edits, ...own.files.list(), ...await cache(build)];
     if (mine !== turn || one !== tries) return;
     // The worlds of a store that plays here take edits of what plays.
@@ -752,7 +779,9 @@ async function start() {
     world = next;
     folder = worlds.get(world).folder;
     const { store: name, own: is_own } = worlds.get(world), front = is_own ? own_root(folder) : `/out/run/${name}/`;
-    const files = is_own ? new Files() : unpack(await load(`play/${folder}`)), was_there = await kept.read(front);
+    const [bundle, was_there] = await Promise.all([is_own ? null : load_bundle(`play/${folder}`), kept.read(front), graphics]);
+    if (mine !== turn) return;
+    const files = is_own ? new Files() : unpack(bundle);
     // The compiler names the store of a world that was built here after what is in it.
     const last_store = is_own ? decode((await kept.read(store_path(front.slice(0, -1))))[0]?.[1] ?? new Uint8Array()) + '/' : '';
     const has_last = last_store !== '/' && was_there.some(([path]) => path.startsWith(last_store));
@@ -847,22 +876,36 @@ async function start() {
   // The page begins with the world that stands first, unless the link names one.
   // A workshop goes on with the world that it had last.
   const wanted = asks.get('play') || asks.get('world'), is_known = !wanted || worlds.has(wanted);
-  const last = studio && decode((await kept.read('/settings/world'))[0]?.[1] ?? new Uint8Array());
+  const last = studio && decode(recent[0]?.[1] ?? new Uint8Array());
   const first = wanted && is_known ? wanted : worlds.has(last) ? last : [...worlds.keys()][0];
   if (!is_known) {
     say(wrong, `This page has no world ${JSON.stringify(wanted)}.${studio ? '' : ` It has ${[...worlds.keys()].join(', ')}.`}\n`);
     if (!studio) return;
   }
-  await open_card();
+  // A graphics driver can take much longer to open than the source files.
+  // Only the player needs it. Never hold up the editor or its input handlers.
+  const graphics = open_card();
   if (!only) await open_editor();
   await open_world(first);
 
   // ---- What an author sees
 
   async function open_editor() {
-    const first_sources = await load('worlds'), files = unpack(first_sources), made_there = new Files();
+    const first_world = worlds.get(first);
+    const [paths, preferences, initial] = await Promise.all([
+      source_paths(), kept.read('/settings/editor'),
+      first_world.own ? null : source_bytes(first_world.folder), import('./editor.js'),
+    ]);
+    const files = initial ? unpack(initial) : new Files(), made_there = new Files();
     let picked = first, file;
-    for (const [path, bytes] of edits) files.put(path, bytes);
+    // Files.put replaces its byte array. Keep references to the bundled sources and
+    // the opening versions of personal worlds without copying their contents.
+    const originals = new Map();
+    if (studio) for (const path of files.all.keys()) originals.set(path, files.get(path));
+    for (const [path, bytes] of edits) {
+      if (studio && !folders.has(path.split('/')[2])) originals.set(path, bytes);
+      files.put(path, bytes);
+    }
     const tell_worlds = () => {
       page.tell('worlds', [...worlds.keys()].filter(name => !studio || !worlds.get(name).own).join('\n'));
       note('own', [...worlds.keys()].filter(name => worlds.get(name).own).join('\n'));
@@ -870,18 +913,43 @@ async function start() {
     tell_worlds();
     note('folders', [...folders].join('\n'));
     // The editor comes with what an author needs, and not for a page that only plays.
-    await import('./editor.js');
     const editor = document.createElement('puck-editor');
     // The page is by night only, and so is the editor in it.
     editor.style.cssText = `display:block;height:100%;color-scheme:${getComputedStyle(document.body).colorScheme || 'dark'}`;
     document.getElementById('editor').append(editor);
+    // Let the browser distinguish a backdrop click from a drag that starts inside.
+    // The editor cancels its palette and prompts through the same path as Escape.
+    editor.shadowRoot.addEventListener('beforetoggle', event => {
+      if (event.newState === 'open' && event.target.matches('dialog')) {
+        event.target.setAttribute('closedby', 'any');
+      }
+    }, true);
     const on = (name, does) => editor.addEventListener(name, event => { event.stopPropagation(); does(event.detail); });
 
     // The files that the editor has, each with the bytes that it knows. It works with line feeds alone, so a file that has
     // other line breaks gets them back.
     const open = new Map();
     const editable = path => path.startsWith('/worlds/') || !!tools?.sources.has(path);
-    const bytes_of = async path => tools?.sources.get(path) ?? files.get(path) ?? (await author_parts()).files.get(path);
+    // Merge a folder only once. A late fetch must never replace an edit, even
+    // when another world shares this folder or the user switched while waiting.
+    const loaded = new Set(initial ? [first_world.folder] : []);
+    const prepare = async folder => {
+      if (!split_sources || !folders.has(folder) || loaded.has(folder)) return;
+      const bytes = await source_bytes(folder);
+      if (loaded.has(folder)) return;
+      const changed = [];
+      for (const [path, original] of unpack(bytes).list()) {
+        originals.set(path, original);
+        if (edits.has(path)) changed.push([path, edits.get(path)]);
+        else if (!gone.has(path)) files.put(path, original);
+      }
+      loaded.add(folder);
+      if (changed.length) tools?.changed(changed);
+    };
+    const bytes_of = async path => {
+      if (path.startsWith('/worlds/')) await prepare(path.split('/')[2]);
+      return tools?.sources.get(path) ?? files.get(path) ?? (await author_parts()).files.get(path);
+    };
     const give_editor = (how, path, bytes) => {
       open.set(path, { has_returns: bytes.includes(13) });
       editor.tell(how, path, decode(bytes), !editable(path));
@@ -927,6 +995,7 @@ async function start() {
       }
       files.put(path, bytes);
       edits.set(path, bytes);
+      tools?.changed?.([[path, bytes]]);
       keep([[path, bytes]]);
       note('builds');
       tell_edited();
@@ -940,8 +1009,8 @@ async function start() {
     };
 
     // The language server is `puckc` too, in a worker that starts on focus or the first hover.
-    let server, program, known = [];
-    let settings = decode((await kept.read('/settings/editor'))[0]?.[1] ?? new Uint8Array());
+    let server, program, known = paths;
+    let settings = decode(preferences[0]?.[1] ?? new Uint8Array());
     const tell_files = () => {
       const paths = [...files.all.keys(), ...known, ...(tools?.sources.keys() ?? [])];
       editor.tell('files', [...new Set(paths)].filter(path => path.endsWith('.puck') && !gone.has(path)).sort().join('\n'));
@@ -1061,7 +1130,20 @@ async function start() {
       asks.set('world', name);
       history.replaceState(null, '', `?${asks}`);
     };
+    let switching = 0;
     const go = (name, anew = false) => {
+      const request = ++switching, folder = worlds.get(name).folder;
+      if (split_sources && folders.has(folder) && !loaded.has(folder)) {
+        prepare(folder).then(() => {
+          if (request === switching) go(name, anew);
+        }).catch(error => {
+          if (request !== switching) return;
+          page.tell('world', picked);
+          say_error(error);
+          note('notice', 'Could not open ' + name + '. Try again.', false, false);
+        });
+        return;
+      }
       picked = name;
       marks(name);
       page.tell('world', name);
@@ -1089,27 +1171,29 @@ async function start() {
     tell_edited();
     note('kept', kept.mine ? 'saved' : 'lost');
 
-    // Makes the store of the world that is picked anew, as `puckc page` makes one, and plays nothing of it. Resolves to its
-    // path and its files, or to null if the sources have a mistake.
-    const store_of = async () => {
+    // The caller captured this world and compiler before starting any asynchronous work.
+    const store_of = async (folder, sources, build, { wait, run }) => {
       const own = new Player('', new Files(), false, '/out/new');
       let path = null;
       own.start = async words => { path = words[1]; return 0; };
-      const build = tools?.active;
-      const all = [...(await author_parts()).files.list(), ...edits, ...await cache(build)];
-      const words = ['run', `/worlds/${worlds.get(picked).folder}`, '--out', '/out/new', '--cache-at', '/out/cache'];
-      const made = await puckc(words, all, own, changed => own.files.take(changed), undefined, build);
-      await made.done;
+      const [base, cached] = await wait(Promise.all([author_parts(), cache(build)]));
+      const all = base.files.list().filter(([name]) => !name.startsWith('/worlds/'));
+      const words = ['run', folder, '--out', '/out/new', '--cache-at', '/out/cache'];
+      const made = compile(build ?? base, words, [...all, ...sources, ...cached], changed => own.files.take(changed),
+        (kind, text) => page.tell('tool_log', kind, text), own);
+      if (await run(made)) return null;
       return path && { path, files: own.files.list().filter(([name]) => name.startsWith(path + '/') && !is_passing(name)) };
     };
     // Takes files of the author away, or brings new ones, for the editor, the language server and the browser alike.
     // Without a compiler at work it begins one, unless the world [begins] anyway.
-    const change = (all, begins = false) => {
+    const change = (all, begins = false, bundled = false) => {
       note('builds');
       for (const [path, bytes] of all) {
         if (bytes) { gone.delete(path); files.put(path, bytes); edits.set(path, bytes); } else { gone.add(path); files.all.delete(path); edits.delete(path); open.delete(path); }
       }
-      keep(all);
+      if (bundled) for (const [path] of all) edits.delete(path);
+      tools?.changed?.(all);
+      keep(bundled ? all.map(([path]) => [path, null]) : all);
       server?.postMessage({ files: all });
       if (session) session.worker.postMessage({ files: all });
       else if (!begins) soon(() => author().catch(say_error));
@@ -1120,32 +1204,15 @@ async function start() {
       tell_files();
     };
     // Puts the sources of the page back, which the browser then need not keep.
-    const restore = all => {
-      change(all, true);
-      for (const [path] of all) { edits.delete(path); open.delete(path); }
-      keep(all.map(([path]) => [path, null]));
-    };
+    const restore = all => change(all, true, true);
     const stop = async () => {
       turn++;
       session?.stop();
       session = undefined;
       await player?.stop();
     };
-    // The modal blocks editing. Reuse the editor workers' memory budget while the
-    // native compiler runs. The player keeps its own store and can keep playing.
-    const suspend_editing = () => {
-      const editing = !!server, compiling = !!session, mine = turn;
-      server?.terminate();
-      server = undefined;
-      session?.stop();
-      session = undefined;
-      return () => {
-        if (editing && !server) start_server();
-        if (compiling && !session && turn === mine) author().catch(say_error);
-      };
-    };
     tools = await studio?.({
-      author_parts, tree_parts, version, keep, run_command, suspend_editing, bytes_of,
+      author_parts, tree_parts, version, keep, run_command, bytes_of,
       // Keep the minimap in the editor's own preferences. Its command and the switch share one value.
       has_map,
       defaults: ({ pauseOnLoad, expandHovers, minimap }) => {
@@ -1170,12 +1237,21 @@ async function start() {
         for (const path of open.keys()) if (sources.has(path)) give_editor('file', path, sources.get(path));
       },
       page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, store_of, tell_worlds, own_root, add_own, drop_own, own_word,
-      first_sources: () => unpack(first_sources),
+      prepare, originals, edits,
       list: () => files.list(),
       picked: () => picked,
       is_edited: path => edits.has(path),
       sources: own_sources,
       show: show_source,
+      revert_world_file(path, original) {
+        const others = own_sources().filter(other => other !== path);
+        if (!original && !others.length) return false;
+        change([[path, original ?? null]], false, !worlds.get(picked).own);
+        if (!original && file === path) show_source(others[0]); else list();
+        if (!original) editor.tell('gone', path);
+        tell_edited();
+        return true;
+      },
       removed: (path, replacement) => {
         // A context action on another row must leave the current selection and scroll position alone.
         if (file === path) show_source(replacement);
@@ -1185,7 +1261,7 @@ async function start() {
       hold: is => { is_held = is; player?.program?.hold(is); },
       held: () => is_held,
       step: () => player?.program?.step(display_step),
-      picture_fault: () => picture_fault,
+      picture_fault: graphics.then(() => picture_fault),
       canvas,
       is_played: () => document.activeElement === canvas || document.activeElement === writer,
       focus,

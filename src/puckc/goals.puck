@@ -665,7 +665,12 @@ positional fn in_comment(d: &OpenTexts.Desk, of: u32, at: u32) -> Goal {
     made.home = tree.own_name(one.top, 1)
     if one.item == one.top or one.item == 0 { return marked(&tree, made) }
     let item = item_around(&tree, one.top, one.item)
-    return item(made, tree.titled(item), if item == one.item then "" else tree.own_name(one.item, 0))
+    // Comments already resolved this exact node. Looking up a member by name loses parameters.
+    made.node = one.item
+    made.name = tree.titled(item)
+    made.is_local = tree.kind(one.item) == .Parameter
+    if item != one.item { made.member = tree.own_name(one.item, 0) }
+    return marked(&tree, made)
   }
   return Goal()
 }
