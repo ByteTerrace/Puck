@@ -1,0 +1,767 @@
+/// The picture unit, a [2C02G](https://www.nesdev.org/wiki/PPU): 262 lines of 341 dots, of which 240 times 256 show.
+/// This module does one dot at a time, in the order in which the chip does, so that a program that changes a register
+/// in the midst of a line finds what it would find there.
+///
+/// A dot ends with [step], and [turn] is the middle of the one that follows. The processor reads a register in two
+/// halves, [open_read] while its line M2 is high and [close_read] as it falls, since the chip takes some of its answer
+/// at one and some at the other.
+module DeckPictures
+import DeckBoards
+
+/// Dots across and lines down that show.
+export const wide: u32 = 256
+export const tall: u32 = 240
+/// All dots of a line, and all lines of a picture.
+export const dots: u32 = 341
+export const lines: u32 = 262
+/// The line on which a picture is over, and the last one, which readies the next picture.
+export const blank_line: u32 = 241
+export const ready_line: u32 = 261
+
+/// Colors of a picture, line by line. The low six bits are a color of the chip, and the next three make red, green and
+/// blue stronger.
+export const pixels: u32 = wide * tall
+
+/// What a sprite shows on the line that is drawn.
+export struct Sprite {
+  low: u8 = 0          // The two bits of each of its dots, which move out to the left.
+  high: u8 = 0
+  attributes: u8 = 0
+  wait: u8 = 0         // The dots to its left edge that are still to come,
+  waits: bool = false  // while it counts them.
+}
+
+/// All that the chip holds.
+export struct Picture {
+  line: u32 in 0..lines = ready_line
+  dot: u32 in 0..dots = dots - 1     /// the last one that is over
+  is_odd: bool = true                // whether this picture leaves out a dot
+  /// How many pictures are over.
+  count: u64 = 0
+  skips: bool = false                // whether it does so now
+  is_warming: bool = true            // The registers for scrolling and drawing take nothing before the first line 261.
+
+  control: u8 = 0                    // $2000
+  mask: u8 = 0                       // $2001 as the drawing sees it,
+  mask_written: u8 = 0               // and as it was written,
+  mask_waits: u32 in 0..=mask_dots = 0  // so many dots ago at most.
+  is_blank: bool = false             // The three bits of $2002.
+  hits: bool = false
+  overflows: bool = false
+  finds_hit: u32 in 0..3 = 0         // Both come late, so many middles of a dot and one end of it.
+  finds_overflow: bool = false
+  keeps_blank_out: bool = false      // A read of $2002 is under way.
+  blank_read: bool = false           // What it found as it began.
+  bus: u8 = 0                        // What was last on the wires to the processor, whose bits fade.
+  bus_set: [u32; 8]                  // the picture in which each bit was last set
+
+  v: u16 in 0..0x8000 = 0            // Where in memory the chip is, and where a line begins.
+  t: u16 in 0..0x8000 = 0            // What the processor wrote of it. It moves on to [v]
+  v_waits: u32 in 0..=v_dots = 0     // so many dots after the last write.
+  fine: u32 in 0..8 = 0
+  is_second: bool = false            // The next write to $2005 or $2006 is the second one.
+  buffer: u8 = 0                     // What a read of $2007 gives.
+  given: u8 = 0                      // What a write to $2007 is to store.
+  reads: Access                      // the steps of an access to $2007
+  writes: Access
+
+  memory: [u8; 4096]                 // Two pages of tiles, and two more of a board that has them.
+  low: u8 = 0                        // The low half of the address that the chip's outer latch holds.
+  data: u8 = 0                       // What the last read left on those wires.
+  name: u8 = 0                       // The tile that is being read,
+  attribute: u8 in 0..4 = 0
+  pattern_low: u8 = 0
+  pattern_high: u8 = 0
+  shift_low: u16 = 0                 // and the two that are shown, which move out to the left.
+  shift_high: u16 = 0
+  shift_attribute_low: u16 = 0
+  shift_attribute_high: u16 = 0
+
+  loads: bool = false                // The tile was read whole, and gets in line with the next dot.
+
+  palette: [u8 in 0..64; 32]
+  objects: [u8; 256]
+  object_at: u8 = 0                  // $2003, which also counts while sprites are looked for.
+  object: u8 = 0                     // what was last read of them,
+  object_shown: u8 = 0               // and what $2004 shows of that, a dot later
+  found: [u8; 32]                    // the sprites of the next line
+  found_at: u32 in 0..32 = 0
+  is_full: bool = false              // [found_at] came round, and stays.
+  restarts: bool = false             // It goes back to 0 with the next dot.
+  is_looked: bool = false            // All objects were looked at.
+  copies: u32 in 0..4 = 0            // Bytes of an object that are still to be copied.
+  is_first: bool = false
+  finds_first: bool = false          // The first of [found] is the object that hits.
+  shows_first: bool = false          // So is the first of [sprites].
+  sprite_y: u8 = 0
+  sprite_tile: u8 = 0
+  sprites: [Sprite; 8]
+  begins_wait: u32 in 0..4 = 0       // The dots after which all sprites wait for their left edge.
+  spoils: bool = false               // Drawing was stopped within a line, and a row of objects is lost as it goes on.
+  spoiled: u32 in 0..32 = 0          // which one
+}
+
+// A write to $2001 changes what is drawn two dots later.
+const mask_dots: u32 = 2
+// The second write to $2006 changes the address behind the second dot.
+const v_dots: u32 = 2
+
+// The steps that the chip takes an access to $2007 through, as five latches in a row. The first, third and fifth take
+// what is in front of them in the first half of a dot, the others in the second, and each hands on the opposite. An
+// access that ends while the fourth is off is lost: of two in a row the chip sees one.
+export struct Access {
+  latches: u8 in 0..32 = second | fourth
+  is_open: bool = false              // The processor holds its line.
+  waits: bool = false                // It did, and the first latch has not let go of it yet.
+}
+const first: u8 = 1
+const second: u8 = 2
+const third: u8 = 4
+const fourth: u8 = 8
+const fifth: u8 = 16
+
+positional fn first_half(a: &Access) {
+  let l = a.latches
+  a.latches = (if a.waits and not a.is_open then first else 0)
+      | (l & (second | fourth))
+      | ((~l & (second | fourth)) << 1)
+  settle(&a)
+}
+
+positional fn second_half(a: &Access) {
+  let l = a.latches
+  a.latches = (l & (first | third | fifth)) | ((~l & (first | third)) << 1)
+  settle(&a)
+}
+
+positional fn settle(a: &Access) { if a.latches & fourth == 0 and not a.is_open { a.waits = false } }
+
+positional fn open(a: &Access) {
+  a.is_open = true
+  a.waits = true
+}
+
+positional fn close(a: &Access) {
+  a.is_open = false
+  settle(&a)
+}
+
+// Whether the access puts its address out, whether a read takes its byte and whether a write leaves it.
+positional fn puts(a: Access) -> bool { return a.latches & (third | fifth) == third }
+positional fn takes(a: Access) -> bool { return a.latches & (third | fifth) == fifth }
+positional fn leaves(a: Access) -> bool { return a.latches & (second | fourth) == second }
+
+example {
+  // The steps as [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) writes them down: the address is out in the
+  // second dot behind the access, a write leaves its byte around the end of the third, and a read takes it in the
+  // fourth.
+  let a = stack(Access())
+  open(&a)
+  first_half(&a)
+  close(&a)
+  second_half(&a)
+  let address = 0x0C                 // bits by the half dot
+  let writes = 0x60
+  let reads = 0xC0
+  for half in 0..10 {
+    if half % 2 == 0 { first_half(&a) } else { second_half(&a) }
+    puts(a) == ((address >> half) & 1 != 0)
+    leaves(a) == ((writes >> half) & 1 != 0)
+    takes(a) == ((reads >> half) & 1 != 0)
+  }
+  a == Access()
+}
+
+example {
+  // Three accesses, one in each cycle of three dots: the second one is lost.
+  let a = stack(Access())
+  var count: u32 = 0
+  for half in 0..40 {
+    let is_open = half < 18 and half % 6 >= 3
+    if is_open and not a.is_open { open(&a) }
+    if not is_open and a.is_open { close(&a) }
+    let had = takes(a)
+    if half % 2 == 0 { first_half(&a) } else { second_half(&a) }
+    if had and not takes(a) { count += 1 }
+  }
+  count == 2
+}
+
+/// Whether the chip draws, by the last write to $2001 that has come to the drawing.
+export positional fn draws(p: Picture) -> bool { return p.mask & 0x18 != 0 }
+
+/// Whether the line is one on which it reads memory while it draws.
+export positional fn is_read_line(line: u32) -> bool { return line < tall or line == ready_line }
+
+/// The line to the processor that asks for its NMI.
+export positional fn asks(p: Picture) -> bool { return p.is_blank and p.control & 0x80 != 0 }
+
+/// Does the next dot. It is over at the tick [now] of the clock, and its color stands in [to].
+export positional fn step(
+  p: &Picture,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; pixels],
+  now: u64,
+) {
+  advance(&p)
+  if p.mask_waits != 0 {
+    p.mask_waits -= 1
+    if p.mask_waits == 0 { set_mask(&p) }
+  }
+  let dot = p.dot
+  let line = p.line
+  p.object_shown = p.object
+  let restarts = p.restarts
+  p.restarts = false
+  let loads = p.loads
+  p.loads = false
+  if p.finds_overflow {
+    p.finds_overflow = false
+    p.overflows = true
+  }
+  let reads = is_read_line(line) and draws(p)
+  if reads {
+    if p.spoils { spoil(&p) }
+    if line < tall { look(&p) }
+    fetch(&p, board, chips)
+    move(&p)
+    if dot == 63 or dot == 255 { p.restarts = true }
+    if loads { load_tile(&p) }
+    p.loads = dot != 0 and dot & 7 == 0 and (dot <= wide or dot > 320)
+  } else if takes(p.reads) {
+    p.data = memory_at(p, board, chips, (p.v & 0x3F00) | p.low)
+    p.buffer = p.data
+  } else if puts(p.reads) or puts(p.writes) {
+    p.low = u8(p.v & 0xFF)
+  }
+  if restarts {
+    p.found_at = 0
+    p.is_full = false
+  }
+  if line < tall and dot >= 1 and dot <= wide {
+    let shown = pixel(&p, dot - 1)
+    to[line * wide + dot - 1] = shown
+  }
+  if p.begins_wait != 0 {
+    p.begins_wait -= 1
+    if p.begins_wait == 0 and (line >= tall or dot == 0 or dot > wide) { for i in 0..8 { p.sprites[i].waits = true } }
+  }
+  if dot == 1 and line == blank_line {
+    if not p.keeps_blank_out { p.is_blank = true }
+    wrap(p.count += 1)
+  }
+  if dot == 1 and line == ready_line {
+    p.is_blank = false
+    p.hits = false
+    p.overflows = false
+    p.is_warming = false
+  }
+  // In every second picture the last line has no last dot, if the chip draws. The write to $2001 counts at once here.
+  if dot == dots - 2 and line == ready_line and p.is_odd and p.mask_written & 0x18 != 0 { p.skips = true }
+  if takes(p.reads) { pass(&p) }
+  if p.v_waits != 0 {
+    p.v_waits -= 1
+    if p.v_waits == 0 { p.v = p.t }
+  }
+  first_half(&p.reads)
+  first_half(&p.writes)
+  if board.watches() { board.see(lines_of(p), now) }
+}
+
+/// Does what falls into the middle of a dot.
+export positional fn turn(p: &Picture, board: &DeckBoards.Board, chips: DeckBoards.Chips, now: u64) {
+  if p.finds_hit != 0 {
+    p.finds_hit -= 1
+    if p.finds_hit == 0 { p.hits = true }
+  }
+  let leaves_now = leaves(p.writes)
+  second_half(&p.reads)
+  second_half(&p.writes)
+  if leaves_now and not leaves(p.writes) {
+    store(&p, board, chips)
+    pass(&p)
+    if board.watches() and not (is_read_line(p.line) and draws(p)) { board.see(p.v & 0x3FFF, now) }
+  }
+}
+
+positional fn advance(p: &Picture) {
+  if p.dot + 1 < dots and not p.skips {
+    p.dot += 1
+    return
+  }
+  p.skips = false
+  p.dot = 0
+  if p.line == ready_line {
+    p.line = 0
+    p.is_odd = not p.is_odd
+  } else {
+    p.line = (p.line + 1) % lines
+  }
+}
+
+/// Has the drawing see what was written to $2001.
+export positional fn set_mask(p: &Picture) {
+  let drew = draws(p)
+  p.mask = p.mask_written
+  if drew and not draws(p) and is_read_line(p.line) {
+    // The row of objects that the counter stands for loses its content when the chip draws again.
+    p.spoils = true
+    p.spoiled = if p.dot > 64 and p.dot <= wide then ((p.found_at + 3) & 0x1C) else p.found_at
+  }
+}
+
+positional fn spoil(p: &Picture) {
+  p.spoils = false
+  for i in 0..8 { p.objects[p.spoiled * 8 + i] = p.objects[i] }
+  p.found[p.spoiled] = p.found[0]
+}
+
+// The byte at an address of the picture unit. The colors lie inside the chip and are not reached here.
+positional fn memory_at(p: Picture, board: DeckBoards.Board, chips: DeckBoards.Chips, address: u16) -> u8 {
+  if address & 0x2000 == 0 { return board.read_pattern(chips, address & 0x1FFF) }
+  return p.memory[board.pages[(address >> 10) & 3] * 1024 + (address & 0x3FF)]
+}
+
+// Ends a write to $2007.
+positional fn store(p: &Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) {
+  let address = p.v & 0x3FFF
+  if address >= 0x3F00 {
+    if not (is_read_line(p.line) and draws(p)) { p.palette[color_at(address)] = p.given & 0x3F }
+    return
+  }
+  if address >= 0x2000 {
+    p.memory[board.pages[(address >> 10) & 3] * 1024 + (address & 0x3FF)] = p.given
+  } else {
+    board.write_pattern(chips, address, p.given)
+  }
+}
+
+/// Where a color lies: the first of each four sprite colors is that of the picture behind them.
+export positional fn color_at(address: u16) -> u32 in 0..32 {
+  let at: u32 = address & 0x1F
+  return if at & 0x13 == 0x10 then at & 0x0F else at
+}
+
+// Goes on behind an access to $2007. While the chip draws that moves both of its counters.
+positional fn pass(p: &Picture) {
+  if is_read_line(p.line) and draws(p) {
+    next_tile(&p)
+    next_row(&p)
+  } else {
+    p.v = (p.v + (if p.control & 4 != 0 then 32 else 1)) & 0x7FFF
+  }
+}
+
+/// Moves the address a tile to the right, and into the page beside this one behind the last.
+export positional fn next_tile(p: &Picture) {
+  p.v = if p.v & 0x1F == 31 then (p.v & 0x7FE0) ^ 0x0400 else (p.v + 1) & 0x7FFF
+}
+
+/// Moves the address a line down.
+export positional fn next_row(p: &Picture) {
+  if p.v & 0x7000 != 0x7000 {
+    p.v = (p.v + 0x1000) & 0x7FFF
+    return
+  }
+  let row = (p.v >> 5) & 31
+  let kept = p.v & 0x0C1F
+  p.v = if row == 29 then kept ^ 0x0800 else if row == 31 then kept else kept | ((row + 1) << 5)
+}
+
+/// What the chip has on its address lines behind the dot that is over, while its next read begins.
+export positional fn lines_of(p: Picture) -> u16 {
+  if not (is_read_line(p.line) and draws(p)) { return p.v & 0x3FFF }
+  let next = if p.dot == dots - 1 or p.skips then 0 else p.dot + 1
+  return address_of(p, next)
+}
+
+// The address that the dot is about: dot 1 puts the first one out and dot 2 reads there, and so on by eights.
+positional fn address_of(p: Picture, dot: u32) -> u16 in 0..0x4000 {
+  let name = 0x2000 | (p.v & 0x0FFF)
+  if dot == 0 { return pattern_of(p) }
+  let step = (dot - 1) & 7
+  if step < 2 or dot > 336 { return name }
+  if dot > wide and dot <= 320 {
+    return if step < 4 then name else if step < 6 then sprite_pattern_of(p) else sprite_pattern_of(p) + 8
+  }
+  if step < 4 { return 0x23C0 | (p.v & 0x0C00) | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7) }
+  return if step < 6 then pattern_of(p) else pattern_of(p) + 8
+}
+
+positional fn pattern_of(p: Picture) -> u16 in 0..0x1FF8 {
+  return ((u16(p.control) & 0x10) << 8) | (u16(p.name) << 4) | (p.v >> 12)
+}
+
+/// Lines of a sprite.
+export positional fn height_of(p: Picture) -> u32 in 8..=16 { return if p.control & 0x20 != 0 then 16 else 8 }
+
+/// Whether an object at [y] is on the line. The last line counts as line 5 here, since the chip compares eight bits.
+export positional fn is_on_line(p: Picture, y: u8) -> bool {
+  let line = p.line & 0xFF
+  return line >= y and line - y < height_of(p)
+}
+
+positional fn sprite_pattern_of(p: Picture) -> u16 in 0..0x1FF8 {
+  let slot = ((p.dot + 511) >> 3) & 7
+  let row = u16(wrap((p.line & 0xFF) - p.sprite_y) & 15)
+  let turned = if p.sprites[slot].attributes & 0x80 != 0 then row ^ 15 else row
+  let tile = u16(p.sprite_tile)
+  if p.control & 0x20 != 0 { return ((tile & 1) << 12) | ((tile & 0xFE) << 4) | ((turned & 8) << 1) | (turned & 7) }
+  return ((u16(p.control) & 8) << 9) | (tile << 4) | (turned & 7)
+}
+
+/// Puts an address out or reads a byte, as the dot is odd or even.
+export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) {
+  let dot = p.dot
+  let address = address_of(p, dot)
+  if dot & 1 != 0 or dot == 0 {
+    if takes(p.reads) {
+      // The outer latch is open while the memory answers on the same wires, so the byte becomes part of its address.
+      p.low = p.data
+      p.data = memory_at(p, board, chips, (address & 0x3F00) | p.low)
+      p.low = p.data
+      p.buffer = p.data
+    } else {
+      p.low = u8(address & 0xFF)
+    }
+    return
+  }
+  let value = memory_at(p, board, chips, (address & 0x3F00) | p.low)
+  p.data = value
+  if takes(p.reads) { p.buffer = value }
+  if puts(p.reads) or puts(p.writes) { p.low = value }
+  let step = (dot - 1) & 7
+  if step == 1 or dot > 336 {
+    p.name = value
+  } else if dot > wide and dot <= 320 {
+    let slot = ((dot - 1) >> 3) & 7
+    let one = &p.sprites[slot]
+    // A slot that nothing was found for has no line in common with this one, and stays empty.
+    let bits: u8 = if not is_on_line(p, p.sprite_y) then 0
+        else if one.attributes & 0x40 != 0 then turned(value)
+        else value
+    if step == 5 { one.low = bits }
+    if step == 7 { one.high = bits }
+  } else if step == 3 {
+    p.attribute = (value >> (((p.v >> 4) & 4) | (p.v & 2))) & 3
+  } else if step == 5 {
+    p.pattern_low = value
+  } else {
+    p.pattern_high = value
+  }
+}
+
+/// Returns the dots of a sprite from right to left.
+export positional fn turned(bits: u8) -> u8 {
+  let halves = (bits >> 4) | (bits << 4)
+  let pairs = ((halves >> 2) & 0x33) | ((halves & 0x33) << 2)
+  return ((pairs >> 1) & 0x55) | ((pairs & 0x55) << 1)
+}
+
+// Moves the counters and the two tiles that are shown.
+positional fn move(p: &Picture) {
+  let dot = p.dot
+  if (dot >= 2 and dot <= 257) or (dot >= 322 and dot <= 337) {
+    shift_tiles(&p)
+  }
+  if dot != 0 and dot & 7 == 0 and (dot <= wide or (dot > 320 and dot <= 336)) { next_tile(&p) }
+  if dot == wide { next_row(&p) }
+  if dot == 257 {
+    p.v = (p.v & 0x7BE0) | (p.t & 0x041F)
+    p.shows_first = p.finds_first
+  }
+  if p.line == ready_line and dot >= 280 and dot <= 304 { p.v = (p.v & 0x041F) | (p.t & 0x7BE0) }
+  if dot == 339 { p.begins_wait = 3 }
+  if dot > wide { load(&p, dot) }
+}
+
+/// Moves the tiles that are shown a dot out.
+export positional fn shift_tiles(p: &Picture) {
+  p.shift_low = p.shift_low << 1
+  // The second bit of the tiles takes in ones where nothing new was loaded.
+  p.shift_high = (p.shift_high << 1) | 1
+  p.shift_attribute_low = (p.shift_attribute_low << 1) | (p.shift_attribute_low & 1)
+  p.shift_attribute_high = (p.shift_attribute_high << 1) | (p.shift_attribute_high & 1)
+}
+
+/// Puts a tile that was read in line behind the one that is shown.
+export positional fn load_tile(p: &Picture) {
+  p.shift_low = (p.shift_low & 0xFF00) | p.pattern_low
+  p.shift_high = (p.shift_high & 0xFF00) | p.pattern_high
+  p.shift_attribute_low = (p.shift_attribute_low & 0xFF00) | (if p.attribute & 1 != 0 then 0xFF else 0)
+  p.shift_attribute_high = (p.shift_attribute_high & 0xFF00) | (if p.attribute & 2 != 0 then 0xFF else 0)
+}
+
+/// Hands the found objects to the sprites, eight dots for each.
+export positional fn load(p: &Picture, dot: u32 in wide..dots) {
+  if dot > 320 {
+    p.object = p.found[p.found_at]
+    if dot == 339 { p.restarts = true }
+    return
+  }
+  p.object_at = 0
+  p.object = p.found[p.found_at]
+  let one = &p.sprites[((dot - 1) >> 3) & 7]
+  let step = (dot - 1) & 7
+  match step {
+    0 { p.sprite_y = p.object }
+    1 { p.sprite_tile = p.object }
+    2 { one.attributes = p.object }
+    3 { one.wait = p.object }
+    else { }
+  }
+  if step < 3 or step == 7 { go_on(&p) }
+}
+
+// Counts one byte on in the found objects, unless the counter came round before.
+positional fn go_on(p: &Picture) {
+  if p.is_full { return }
+  if p.found_at == 31 { p.is_full = true }
+  p.found_at = (p.found_at + 1) & 31
+}
+
+/// Does what the dot does to look for the objects of the next line: 64 dots to clear what was found, and 192 to go over
+/// all objects.
+export positional fn look(p: &Picture) {
+  let dot = p.dot
+  if dot == 0 {
+    p.object = p.found[p.found_at]
+    return
+  }
+  if dot > wide { return }
+  if dot <= 64 {
+    p.object = 0xFF
+    if dot & 1 == 0 {
+      p.found[p.found_at] = 0xFF
+      go_on(&p)
+    }
+  } else if dot & 1 != 0 {
+    p.object = p.objects[p.object_at]
+  } else {
+    look_at(&p)
+  }
+  if dot == 64 {
+    p.copies = 0
+    p.is_looked = false
+    p.is_first = true
+  }
+}
+
+positional fn look_at(p: &Picture) {
+  if p.is_looked {
+    if p.is_full and p.copies != 0 {
+      p.copies -= 1
+      p.object_at = wrap(p.object_at + 1)
+      if p.copies == 0 { p.object_at = p.object_at & 0xFC }
+    } else {
+      p.object_at = wrap(p.object_at + 4)
+    }
+    p.object = p.found[p.found_at]
+    return
+  }
+  let is_there = is_on_line(p, p.object)
+  if not p.is_full {
+    p.found[p.found_at] = p.object
+    if p.copies != 0 {
+      p.copies -= 1
+      go_on(&p)
+      go_to(&p, u32(p.object_at) + 1)
+      // Behind the last byte a counter that stands askew falls back in step, unless that byte would be a line too.
+      if p.copies == 0 and not is_there { p.object_at = p.object_at & 0xFC }
+    } else if is_there {
+      go_on(&p)
+      p.copies = 3
+      go_to(&p, u32(p.object_at) + 1)
+    } else {
+      go_to(&p, (u32(p.object_at) + 4) & 0x1FC)
+    }
+    if p.is_first { p.finds_first = is_there }
+    p.is_first = false
+    return
+  }
+  p.object = p.found[p.found_at]
+  if is_there {
+    p.finds_overflow = true
+    p.is_looked = true
+    p.copies = 3
+    p.object_at = wrap(p.object_at + 1)
+    return
+  }
+  // With all places taken the counter of the byte moves with that of the object, which is why the chip misses some.
+  let next = u32(p.object_at) + 4
+  p.object_at = u8(next & 0xFC) | ((p.object_at + 1) & 3)
+  if next > 0xFF { p.is_looked = true }
+}
+
+positional fn go_to(p: &Picture, at: u32 in 0..0x200) {
+  p.object_at = u8(at & 0xFF)
+  if at > 0xFF { p.is_looked = true }
+}
+
+/// Returns the color at [x] of the line, and moves the sprites a dot on.
+export positional fn pixel(p: &Picture, x: u32 in 0..wide) -> u16 {
+  let is_drawing = draws(p)
+  var behind: u32 in 0..16 = 0
+  if is_drawing and p.mask & 0x08 != 0 and (x >= 8 or p.mask & 0x02 != 0) {
+    let bit = 15 - p.fine
+    let pattern = u32(((p.shift_low >> bit) & 1) | (((p.shift_high >> bit) & 1) << 1))
+    if pattern != 0 {
+      behind = pattern
+          | u32(((p.shift_attribute_low >> bit) & 1) << 2)
+          | u32(((p.shift_attribute_high >> bit) & 1) << 3)
+    }
+  }
+  let shows = is_drawing and p.mask & 0x10 != 0 and (x >= 8 or p.mask & 0x04 != 0)
+  let begins = p.begins_wait == 1
+  var color: u32 in 0..32 = behind
+  var is_done = false
+  for i in 0..8 {
+    let one = &p.sprites[i]
+    if one.waits and one.wait == 0 { one.waits = false }
+    if not one.waits {
+      let pattern = u32(((one.high >> 7) << 1) | (one.low >> 7))
+      if pattern != 0 and shows and not is_done {
+        is_done = true
+        if behind == 0 or one.attributes & 0x20 == 0 { color = 0x10 | (u32(one.attributes & 3) << 2) | pattern }
+        if i == 0 and p.shows_first and behind != 0 and x != 255 and not p.hits and p.finds_hit == 0 { p.finds_hit = 2 }
+      }
+      if is_drawing {
+        one.low = one.low << 1
+        one.high = one.high << 1
+      }
+      if begins { one.waits = true }
+    }
+    if one.waits and one.wait != 0 { one.wait -= 1 }
+  }
+  if begins { p.begins_wait = 0 }
+  // With the drawing off the chip shows its first color, or the one that its address points at.
+  if not is_drawing and p.v & 0x3F00 == 0x3F00 { color = color_at(p.v) }
+  let seen = p.palette[if color & 3 == 0 and is_drawing then 0 else color]
+  return (if p.mask & 1 != 0 then seen & 0x30 else seen) | ((u16(p.mask) & 0xE0) << 1)
+}
+
+/// Does what the button for a reset does here. The registers for scrolling and drawing go back to 0 and take nothing
+/// until the picture is over, while the memory stays.
+export fn reset(p: &Picture) {
+  p.control = 0
+  p.mask_written = 0
+  p.mask_waits = mask_dots
+  p.is_second = false
+  p.t = 0
+  p.fine = 0
+  p.buffer = 0
+  p.is_warming = true
+}
+
+// A bit on the wires to the processor lasts for about 0.6 seconds, which is so many pictures.
+const fade: u32 = 36
+
+positional fn bus_now(p: Picture) -> u8 {
+  let now = u32(p.count & 0xFFFFFFFF)
+  var left = p.bus
+  for i in 0..8 { if wrap(now - p.bus_set[i]) > fade { left = left & ~(1u8 << i) } }
+  return left
+}
+
+// Puts [value] on the wires, but for the bits that nothing drives.
+positional fn set_bus(p: &Picture, value: u8, driven: u8) {
+  let now = u32(p.count & 0xFFFFFFFF)
+  p.bus = (bus_now(p) & ~driven) | (value & driven)
+  for i in 0..8 { if driven & (1u8 << i) != 0 { p.bus_set[i] = now } }
+}
+
+/// Begins a read of the register [address], in the midst of the time that M2 is high.
+export positional fn open_read(p: &Picture, address: u16) {
+  match address & 7 {
+    2 {
+      p.blank_read = p.is_blank
+      p.is_blank = false
+      // The flag of a picture that ends within the read is lost.
+      p.keeps_blank_out = true
+    }
+    7 { open(&p.reads) }
+    else { }
+  }
+}
+
+/// Ends a read of the register [address], as M2 falls, and returns its byte.
+export positional fn close_read(p: &Picture, address: u16) -> u8 {
+  match address & 7 {
+    2 {
+      p.keeps_blank_out = false
+      p.is_second = false
+      let flags: u8 = (if p.blank_read then 0x80 else 0)
+          | (if p.hits then 0x40 else 0)
+          | (if p.overflows then 0x20 else 0)
+      set_bus(&p, flags, 0xE0)
+    }
+    4 { set_bus(&p, if is_read_line(p.line) and draws(p) then p.object_shown else p.objects[p.object_at], 0xFF) }
+    7 {
+      close(&p.reads)
+      if p.v & 0x3F00 == 0x3F00 {
+        let color = p.palette[color_at(p.v)]
+        set_bus(&p, if p.mask & 1 != 0 then color & 0x30 else color, 0x3F)
+      } else {
+        set_bus(&p, p.buffer, 0xFF)
+      }
+    }
+    else { }
+  }
+  return bus_now(p)
+}
+
+/// Begins a write to the register [address].
+export positional fn open_write(p: &Picture, address: u16) { if address & 7 == 7 { open(&p.writes) } }
+
+/// Ends a write of [value] to the register [address], as M2 falls.
+export positional fn close_write(p: &Picture, board: &DeckBoards.Board, address: u16, value: u8, now: u64) {
+  set_bus(&p, value, 0xFF)
+  match address & 7 {
+    0 {
+      if p.is_warming { return }
+      p.control = value
+      p.t = (p.t & 0x73FF) | ((u16(value) & 3) << 10)
+    }
+    1 {
+      if p.is_warming { return }
+      p.mask_written = value
+      p.mask_waits = mask_dots
+    }
+    3 { p.object_at = value }
+    4 {
+      if is_read_line(p.line) and draws(p) {
+        p.object_at = wrap(p.object_at + 4) & 0xFC
+        return
+      }
+      // Three bits of the third byte have no cells.
+      p.objects[p.object_at] = if p.object_at & 3 == 2 then value & 0xE3 else value
+      wrap(p.object_at += 1)
+    }
+    5 {
+      if p.is_warming { return }
+      if p.is_second {
+        p.t = (p.t & 0x0C1F) | ((u16(value) & 7) << 12) | ((u16(value) & 0xF8) << 2)
+      } else {
+        p.t = (p.t & 0x7FE0) | (value >> 3)
+        p.fine = value & 7
+      }
+      p.is_second = not p.is_second
+    }
+    6 {
+      if p.is_warming { return }
+      if p.is_second {
+        p.t = (p.t & 0x7F00) | value
+        p.v_waits = v_dots
+      } else {
+        p.t = (p.t & 0x00FF) | ((u16(value) & 0x3F) << 8)
+      }
+      p.is_second = not p.is_second
+    }
+    7 {
+      p.given = value
+      close(&p.writes)
+    }
+    else { }
+  }
+}
