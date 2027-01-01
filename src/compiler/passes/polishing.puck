@@ -33,6 +33,7 @@ const first_bytes: u64 = 1 << 24
 /// What to do.
 export struct Order {
   calls: bool = true           /// Whether functions go into their callers.
+  arguments: bool = true       /// Whether a closed program tells functions what all their callers give them.
   most: u32 = 12               /// Up to how many steps they go in everywhere.
   /// The same in loops, for one without loops and calls.
   leaf: u32 = 80
@@ -84,6 +85,7 @@ struct Desk {
   by: &[Pages.System]
   order: Order
   callees: &[Scouting.Callee]   // By symbol. A row is written by who works on the function, before that is done.
+  arguments: [Arguments]       // By row, settled before any walk begins.
   has_secret: [bool]
   bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
   is_new: &[bool]
@@ -210,6 +212,10 @@ positional fn works(
     let f = m.functions.get(k) else { return false }
     if not Pir.show(of = &m, function = f, to = &body) { return false }
   }
+  if order.arguments and order.calls and length(order.roots) != 0 {
+    d.arguments = arguments_of(&notes, d.bodies, callees)
+    if notes.short { return false }
+  }
   plans(&d, &m, &notes)
   let cores = min(min(if order.crew.call == 0 then 1 else order.crew.cores, count), most_hands)
   let room: &[u64] = notes.zeros(u64(max(cores, 1)) * (size(Hand) / 8 + 1))
@@ -252,6 +258,66 @@ positional fn works(
     if hand.is_open { hand.kept.close() }
   }
   return fits
+}
+
+// Calls that pass an unknown number count too. An address or a split has callers whose arguments are not here.
+struct Arguments { ranges: &[Pools.Range] seen: u32 = 0 escapes: bool = false }
+
+// What all direct calls give a function, in source order and before its body or any caller changes. The roots
+// and functions with an outside convention already stay apart. Without roots anyone can call any function.
+positional fn arguments_of(room: &Supplies.Supply, bodies: &[Pir.Body], callees: [Scouting.Callee]) -> [Arguments] {
+  let all: &[Arguments] = room.zeros(length(bodies))
+  for i in 0..length(bodies) {
+    let body = &bodies[i]
+    for filler in body.fillers {
+      let one = callees[filler.symbol] else { continue }
+      if one.row != 0 { all[one.row - 1].escapes = true else { continue } }
+    }
+    for step in body.steps {
+      if step.op != .call and step.op != .address and step.op != .split { continue }
+      let one = callees[step.symbol] else { continue }
+      if one.row == 0 or one.stays { continue }
+      let row = one.row - 1
+      let own = &all[row] else { continue }
+      if own.escapes { continue }
+      let target = bodies[row] else { continue }
+      let reads = Pir.reads(of = &body, step = step)
+      if step.op != .call or length(reads) != length(target.params) {
+        own.escapes = true
+        continue
+      }
+      if own.seen == 0 { own.ranges = room.zeros(length(reads)) }
+      let ranges = &own.ranges
+      for k in 0..length(ranges) {
+        let before = ranges[k]
+        if own.seen != 0 and not before.is_known { continue }
+        let given = argument(&body, reads[k] else nowhere)
+        ranges[k] = if own.seen == 0 then given else Pools.joins(before, given)
+      }
+      sat(own.seen += 1)
+    }
+  }
+  return all
+}
+
+// Constants, claims at the call and the declared bounds of the caller's parameters. A loop parameter has no
+// such bounds even where its initial value has them.
+positional fn argument(body: &Pir.Body, v: u32) -> Pools.Range {
+  let value = body.values[v] else { return Pools.Range() }
+  let type = value.type
+  if type.lanes != 1 or not type.kind.is_integer() or type.kind.bytes() > 8 { return Pools.Range() }
+  if value.step == nowhere and value.region == 0 {
+    let param = body.params[v] else { return Pools.Range() }
+    return if param.ends.is_said then Rewriting.ends_of(type, param.ends) else Pools.Range()
+  }
+  let step = body.steps[value.step] else { return Pools.Range() }
+  if step.op != .constant and step.op != .prove { return Pools.Range() }
+  let bits = step.extra.view(body.numbers) else { return Pools.Range() }
+  let x = bits[0] else { return Pools.Range() }
+  let y = if step.op == .constant then x else bits[1] else { return Pools.Range() }
+  let low: i128 = Evaluator.number(type.kind, x) else { return Pools.Range() }
+  let high: i128 = Evaluator.number(type.kind, y) else { return Pools.Range() }
+  return Pools.Range(is_known = low <= high, low = low, high = high)
 }
 
 // Notes for which functions each one waits. One that calls itself through others does not wait for the one of these
@@ -797,6 +863,9 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   w.p.table = d.tables
   w.callees = d.callees
   w.bodies = d.bodies
+  if let given = d.arguments[at] {
+    if not given.escapes and given.seen != 0 { w.arguments = given.ranges }
+  }
   let order = d.order
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
   w.order.known = order.known

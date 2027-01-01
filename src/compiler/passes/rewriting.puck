@@ -217,6 +217,7 @@ export struct Walker {
   callees: [Scouting.Callee]
   /// The code of each function by its row, as it is by now. That of one that is not done yet may change.
   bodies: [Pir.Body]
+  arguments: [Pools.Range] = []   /// What all callers give this function.
   order: Order
   held: Lists.List(Held)
   ids: u32
@@ -297,7 +298,22 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
     }
     if param.ends.is_said { p.limit(made, ends_of(value.type, param.ends)) }
     Pools.note(&nodes, k, made)
-    Pools.note(&g.now, v, made)
+    var known = made
+    if let fact = w.arguments[k] {
+      if fact.is_known {
+        known = if fact.low == fact.high then p.number(value.type, fact.low)
+            else Folds.claim(
+              &p,
+              made,
+              Evaluator.bits(value.type.kind, fact.low),
+              Evaluator.bits(value.type.kind, fact.high),
+              false,
+              nowhere,
+              0,
+            )
+      }
+    }
+    Pools.note(&g.now, v, known)
   }
   if let all = &p.regions.used()[0] { all.params = p.room.put_all(&p.kids, nodes) }
   let todo = stack(Todo)
@@ -326,7 +342,7 @@ positional fn works(w: &Walker, t: &Todo) {
   }
 }
 
-positional fn ends_of(type: Pir.Type, ends: Pir.Ends) -> Pools.Range {
+export positional fn ends_of(type: Pir.Type, ends: Pir.Ends) -> Pools.Range {
   let all = Pools.full(type)
   if not type.kind.is_signed() { return Pools.Range(is_known = all.is_known, low = ends.low, high = ends.high) }
   let low: i64 = wrap(i64(ends.low))
