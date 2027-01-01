@@ -21,7 +21,6 @@ import Indexes
 import Kinds
 import Lists
 import Measures
-import Os
 import Pages
 import Pir
 import Purposes
@@ -391,12 +390,13 @@ export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
 /// The most bytes of one room of a frame in a function that is not a test: what `stack(..)` makes, a list or a local
 /// array. Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack, as the threads of the
 /// compiler do (`whole/apart.puck`, `whole/performing.puck` and others), and the linker holds no chain of such a thread
-/// to its size. A test runs on the thread that `check` starts with `Os.deep_stack`, which `whole/establishing.puck`
-/// holds it to instead. Room of more than this comes from a source, such as an arena over pages of the system.
+/// to its size. A test has [test_stack_bytes], which `whole/establishing.puck` holds it to instead. Room of more than
+/// this comes from a source, such as an arena over pages of the system.
 export const most_stack_bytes: u32 = 1 << 20
 
-/// The most bytes of a buffer of a test, which runs on the thread that `check` starts with `Os.deep_stack`.
-export const test_stack_bytes: u32 = u32(Os.deep_stack)
+/// How much stack a test has, and so the most bytes of a buffer of one. The language says it, so that a test that holds
+/// on one system holds on each: no more than the least `Os.deep_stack`, which is that of a page.
+export const test_stack_bytes: u32 = 64 << 20
 
 /// What stands in [Core.Step.sort] of the check of a count for which there is room in a frame: of a function, or of a
 /// test. 0 is a count of a view that takes no room.
@@ -413,8 +413,8 @@ export const test_stack_too_long: [u8] = "This stack buffer may take more than t
 /// The same for one room of a function that is not a test, of `{a}` bytes, in the function `{b}`.
 export const room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and one room of a frame takes at most {number}\nnote: Such a function may run on a thread that `Os.thread` starts with 1 MiB of stack.\nhelp: Take the room from a source, such as an arena over pages."
 
-/// The same for one room of a test of `{a}` bytes, in the test `{b}`. A test runs on the thread that `check` starts
-/// with `Os.deep_stack` bytes of stack, which is `{number}`.
+/// The same for one room of a test of `{a}` bytes, in the test `{b}`. A test has [test_stack_bytes], which is
+/// `{number}`.
 export const test_room_too_large: [u8] = "`{b}` takes {a} bytes of the stack in one room, and a test has {number} bytes of stack in all\nnote: `check` runs each test on a thread that has that much stack.\nhelp: Take the room from a source, such as an arena over pages."
 
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room

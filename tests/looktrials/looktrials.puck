@@ -95,6 +95,7 @@ unsafe fn command(start: ptr) -> u32 {
   }
   if not tries(&m, "nothing", stack([Source(path = "halves.puck", text = halves)]), "") { is_right = false }
   if not answers(&m) { is_right = false }
+  if not ranged(&m) { is_right = false }
   if not looks(&m, "a sum in a text", "low.puck", low_wrong, .whole, "R001") { is_right = false }
   if not looks(&m, "a member that is not there", "high.puck", high_wrong, .whole, "N010") { is_right = false }
   if not looks(&m, "a struct with one more member", "low.puck", low_wider, .whole, "") { is_right = false }
@@ -502,6 +503,49 @@ positional fn times_look(
 // The time since [begun] in milliseconds.
 positional fn took(m: &Shell.Shell, begun: Timers.Reading) -> [u8] {
   return m.room.joined([m.room.decimal(Os.timer().since(begun).whole_milliseconds()), " ms"])
+}
+
+// One expression of each form, each between numbers that its type does not say.
+const forms: [u8] = "module Forms\nexport positional fn sum(n: u32 in 1..=9, m: u32 in 5..=20) -> u32 { return n + m }\nexport positional fn more(n: u32 in 1..=9, m: u32 in 5..=20) -> u32 { return max(n, m) }\nexport positional fn less(n: u32 in 1..=9, m: u32 in 5..=20) -> u32 { return min(n, m) }\nexport positional fn held(h: u32) -> u32 { return clamp(h, 6, 7) }\nexport positional fn far(i: i32 in -4..=3) -> i32 { return abs(i) }\nexport positional fn round(w: u32 in 1..=9) -> u32 { return wrap(w + 30) }\nexport positional fn floor(s: u32 in 1..=9) -> u32 { return sat(s - 5) }\nexport positional fn either(q: u32 in 1..=9) -> u32 { return if q > 3 then q else 12 }\nexport positional fn above(a: u32 in 10..=40, z: u32 in 5..=20) -> u32 { return max(a, z) }\n"
+// The bytes of an expression, and between which numbers it lies.
+struct Form { at: [u8] = "" is: [u8] = "" }
+
+// Asks between which numbers an expression of each form lies.
+positional fn ranged(m: &Shell.Shell) -> bool {
+  let h = &shelf(&m)[0] else { return hold(&m, false, ["no memory"]) }
+  let file = file_of(&m, forms)
+  if not Looks.open(&h, &m.system) or file == 0 { return hold(&m, false, ["no memory"]) }
+  Looks.add(&h, "forms.puck", file, true)
+  let watch = stack(Crews.Watch())
+  let came = Looks.hold(&h, Commands.deep_crew(&m), [], &watch)
+  var is_right = hold(
+    &m,
+    came == .whole and Looks.is_right(&h, "forms.puck"),
+    ["the forms: ", told(&m, &h, "forms.puck")],
+  )
+  for one in stack([
+    Form(at = "n + m", is = "6..=29"),
+    Form(at = "max(n, m)", is = "5..=20"),
+    Form(at = "min(n, m)", is = "1..=9"),
+    Form(at = "clamp(h, 6, 7)", is = "6..=7"),
+    Form(at = "abs(i)", is = "0..=4"),
+    Form(at = "wrap(w + 30)", is = "31..=39"),
+    Form(at = "sat(s - 5)", is = "0..=4"),
+    Form(at = "if q > 3 then q else 12", is = "4..=12"),
+    Form(at = "max(a, z)", is = "10..=40")
+  ]) {
+    let at = u32(Texts.find(text = forms, part = one.at) else 0)
+    let found = Looks.worth(&h, 0, at, sat(at + u32(length(one.at))), &m.room)
+    is_right = hold(&m, found.range == one.is, ["`", one.at, "` is `", found.type, "` in `", found.range, "`"])
+        and is_right
+  }
+  // A name that stands for a variable has no range, also as the last argument of a call.
+  let last = u32(Texts.find(text = forms, part = "z) }") else 0)
+  let name = Looks.worth(&h, 0, last, sat(last + 1), &m.room)
+  is_right = hold(&m, name.range == "", ["`z`, the last argument of `max`, is in `", name.range, "`"]) and is_right
+  Looks.close(&h)
+  drop(file)
+  return is_right
 }
 
 // Asks what names and expressions of a program without a mistake are.

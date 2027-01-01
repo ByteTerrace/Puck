@@ -2,7 +2,7 @@
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
 import { Files, Program, unpack } from './system.js';
-import { desk, settings } from './desk.js';
+import { desk, make, menuKeys, settings } from './desk.js';
 import { toolchain } from './toolchain.js';
 export { page } from './site_workshop.js';
 
@@ -34,6 +34,9 @@ class Failed extends Error {}
 function folders(hear) {
   const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
   const scope = document.querySelector('.desk .scope'), opened = new Map();
+  // The native picker puts :focus-visible on its selected option even on a mouse press.
+  scope.addEventListener('pointerdown', () => scope.setAttribute('data-pointer', ''));
+  scope.addEventListener('keydown', () => scope.removeAttribute('data-pointer'));
   const restore = file => {
     const chosen = file?.replace(/^\/(worlds\/)?/, '');
     const searching = !!filter.value.trim();
@@ -42,7 +45,7 @@ function folders(hear) {
       const path = (parent === tree ? '' : parent.dataset.path) + summary.textContent + '/';
       folder.dataset.path = path;
       const key = scope.value + '/' + path;
-      const count = folder.querySelectorAll('button').length;
+      const count = folder.querySelectorAll('.file-row').length;
       summary.title = path + ' · ' + count + (count === 1 ? ' file' : ' files');
       summary.dataset.count = String(count);
       if (chosen?.startsWith(path)) opened.set(key, true);
@@ -56,7 +59,7 @@ function folders(hear) {
   }, true);
   tree.addEventListener('keydown', event => {
     const row = event.target;
-    if (event.altKey || event.ctrlKey || event.metaKey || !row.matches('button, summary')) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || !row.matches('.source, .source-wrong, summary')) return;
     const folder = row.closest('details');
     if (!folder) return;
     if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
@@ -64,9 +67,10 @@ function folders(hear) {
     // Closed details can still give their children layout boxes. Only the summary is reachable.
     const rows = document.createTreeWalker(tree, NodeFilter.SHOW_ELEMENT, node => {
       if (node.tagName === 'SUMMARY') return NodeFilter.FILTER_ACCEPT;
-      if (node.parentElement !== tree && !node.parentElement.open) return NodeFilter.FILTER_REJECT;
+      if (node.parentElement.tagName === 'DETAILS' && !node.parentElement.open) return NodeFilter.FILTER_REJECT;
+      if (node.classList.contains('file-row')) return NodeFilter.FILTER_SKIP;
       if (node.tagName === 'DETAILS') return node.querySelector('button') ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
-      return node.tagName === 'BUTTON' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      return node.matches('.source, .source-wrong') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     });
     rows.currentNode = row;
     let next;
@@ -94,6 +98,207 @@ function folders(hear) {
   hear('shows', ({ file }) => restore(file));
   hear('browses', () => restore());
   return restore;
+}
+
+// One transient menu for the two switchers and the file tree. A context click never
+// opens a different document just to set the target of a destructive operation.
+function menus(at, browserMenu, save_as, manageWorlds) {
+  const { page, editor, hear, worlds } = at;
+  const tree = document.querySelector('.desk .files');
+  const command = make(document.getElementById('commands'), 'button');
+  make(command, 'span', 'Commands');
+  make(command, 'kbd', 'F1');
+  command.setAttribute('aria-label', 'Command palette');
+  command.title = 'Command palette (F1 or Ctrl+Shift+P)';
+  command.onclick = () => {
+    page.tell('code');
+    editor.tell('picker', 'commands');
+  };
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.target === editor || at.is_played() || document.querySelector('dialog[open]')) return;
+    if (event.key === 'F1' || ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p')) {
+      event.preventDefault();
+      command.click();
+    }
+  });
+
+  const menu = make(document.body, 'div');
+  menu.className = 'switch-menu';
+  menu.tabIndex = -1;
+  menu.popover = 'auto';
+  menu.id = 'workshop-menu';
+  let anchor, closing;
+  const close = () => { if (menu.matches(':popover-open')) menu.hidePopover(); };
+  menu.addEventListener('beforetoggle', event => {
+    if (event.newState === 'closed') {
+      anchor?.setAttribute('aria-expanded', 'false');
+      anchor?.removeAttribute('aria-controls');
+      anchor = null;
+    }
+  });
+  // Light dismissal runs before the triggering click.
+  document.addEventListener('pointerdown', event => {
+    closing = anchor?.contains(event.target) ? anchor : null;
+  }, true);
+  let width = innerWidth;
+  window.addEventListener('resize', () => {
+    // The on-screen keyboard changes the height while filtering.
+    if (width !== innerWidth) close();
+    width = innerWidth;
+  });
+  tree.addEventListener('scroll', close);
+  const item = (label, run, chosen = false) => {
+    const button = make(menu, 'button', label);
+    if (menu.getAttribute('role') === 'menu') button.setAttribute('role', 'menuitem');
+    if (chosen) button.setAttribute('aria-current', 'true');
+    button.onclick = () => { close(); run(); };
+    return button;
+  };
+  const section = text => make(menu, 'strong', text);
+  const open = (source, name, kind, point) => {
+    close();
+    menu.replaceChildren();
+    if (!source || (source === closing && !point)) { closing = null; return false; }
+    anchor = source;
+    anchor.setAttribute('aria-expanded', 'true');
+    anchor.setAttribute('aria-controls', menu.id);
+    menu.dataset.kind = kind;
+    menu.toggleAttribute('data-pointer', !anchor.matches(':focus-visible'));
+    menu.setAttribute('role', kind === 'worlds' ? 'dialog' : 'menu');
+    menu.setAttribute('aria-label', name);
+    return true;
+  };
+  const show = point => {
+    const box = anchor.getBoundingClientRect(), gap = 6;
+    menu.showPopover({ source: anchor });
+    const x = point?.clientX ?? box.left, y = point?.clientY ?? box.bottom + gap;
+    const above = (point?.clientY ?? box.top) - menu.offsetHeight - gap;
+    menu.style.left = Math.max(gap, Math.min(x, innerWidth - menu.offsetWidth - gap)) + 'px';
+    menu.style.top = Math.max(gap, y + menu.offsetHeight > innerHeight && above >= gap
+      ? above : Math.min(y, innerHeight - menu.offsetHeight - gap)) + 'px';
+    const search = menu.querySelector('input');
+    // A right-click can leave keyboard focus in the editor. Don't outline an arbitrary first action.
+    const focus = search ? (matchMedia('(pointer: fine)').matches ? search : menu)
+      : !point && anchor.matches(':focus-visible') ? menu.querySelector('button:enabled') : menu;
+    focus.focus({ preventScroll: true });
+    menu.scrollTop = 0;
+  };
+  menu.addEventListener('keydown', event => {
+    menu.removeAttribute('data-pointer');
+    if (event.key === 'Escape') { event.preventDefault(); const source = anchor; close(); source?.focus(); return; }
+    if (event.key === 'Tab') {
+      if (menu.getAttribute('role') === 'dialog') return;
+      const source = anchor;
+      close();
+      source?.focus();
+      return;
+    }
+    if (event.target.type === 'search' && event.key === 'Enter' && !event.isComposing) {
+      // Hiding the popover restores focus to its trigger. Do not activate that button as well.
+      event.preventDefault();
+      menu.querySelector('button.world:not([hidden])')?.click();
+      return;
+    }
+    menuKeys(menu, event);
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) close();
+  });
+  const manage = (action, path = '') => {
+    if (action === 'import') page.files.clear();
+    page.tell('manage', action, path);
+  };
+  const switchWorld = () => {
+    if (!open(document.querySelector('.world-button'), 'Switch world', 'worlds')) return;
+    const current = at.picked();
+    const search = make(menu, 'input');
+    search.type = 'search';
+    search.onpointerdown = () => menu.setAttribute('data-pointer', '');
+    search.placeholder = 'Find a world';
+    search.setAttribute('aria-label', search.placeholder);
+    item('New world…', () => page.tell('new'));
+    item('Import…', () => manage('import'));
+    item('Duplicate world…', () => manage('copy'));
+    item('Manage worlds…', manageWorlds);
+    for (const own of [true, false]) {
+      const names = [...worlds.keys()].filter(name => !!worlds.get(name).own === own);
+      if (!names.length) continue;
+      section(own ? 'Your worlds' : 'Built-in worlds');
+      for (const name of names) item(name, () => {
+        if (name !== current) at.go(name);
+      }, name === current).className = 'world';
+    }
+    const empty = make(menu, 'small', 'No matching worlds');
+    empty.hidden = true;
+    search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      let count = 0;
+      for (const row of menu.querySelectorAll('button, strong')) {
+        const world = row.classList.contains('world');
+        row.hidden = !!query && (!world || !row.textContent.toLowerCase().includes(query));
+        if (world && !row.hidden) count++;
+      }
+      empty.hidden = count > 0;
+      menu.scrollTop = 0;
+    };
+    show();
+  };
+  const fileMenu = (path, source, row, point) => {
+    const name = path.split('/').pop();
+    if (!open(source, 'File actions for ' + name, row ? 'actions' : 'files', point)) return;
+    const files = at.sources(), here = files.includes(path);
+    if (row) {
+      item('Open', () => row.click());
+    } else {
+      const go = item('Go to file…', () => editor.tell('picker', 'files'));
+      make(go, 'kbd', 'Ctrl+P');
+      if (here) {
+        make(menu, 'hr');
+        for (const file of files) item(file.split('/').pop(), () => {
+          if (file !== path) at.show(file);
+          editor.tell('focus');
+        }, file === path);
+      }
+    }
+    make(menu, 'hr');
+    item('Copy path', async () => {
+      try { await navigator.clipboard.writeText(path); page.tell('notice', 'Copied ' + path, false, false); }
+      catch { page.tell('notice', 'The browser blocked clipboard access.', false, false); }
+    });
+    item('Download file', async () => {
+      try {
+        const bytes = await at.bytes_of(path);
+        if (!bytes) throw new Failed('This file is no longer available.');
+        save_as(name, bytes);
+      } catch (error) { page.tell('notice', error.message, false, false); }
+    });
+    if (here) make(menu, 'hr');
+    if (here && worlds.get(at.picked()).own) {
+      item('Rename…', () => manage('rename', path));
+      const remove = item('Delete…', () => manage('delete', path));
+      remove.className = 'remove';
+      if (files.length === 1) {
+        remove.disabled = true;
+        remove.title = 'A world needs at least one file.';
+        remove.setAttribute('aria-description', remove.title);
+      }
+    } else if (here) {
+      item('Duplicate world…', () => manage('copy')).title = 'Make a copy to rename or delete files';
+    }
+    show(point);
+  };
+  hear('menu', ({ text, file }) => {
+    if (text === 'worlds') return switchWorld();
+    if (text === 'files') return fileMenu(file, document.querySelector('.desk .current'));
+    const row = tree.querySelector('button[title="' + CSS.escape(file) + '"]');
+    if (row) fileMenu(file, row.nextElementSibling, row);
+  });
+  tree.addEventListener('contextmenu', event => {
+    const row = event.target.closest('.source, .source-wrong');
+    if (!row || !row.title || browserMenu.checked || event.shiftKey) return;
+    event.preventDefault();
+    fileMenu(row.title, row, row, event.clientX || event.clientY ? event : undefined);
+  });
 }
 
 // A portable store is rooted at the launcher. Keep the install records and their relative
@@ -127,7 +332,8 @@ async function desktop_files(name, platform, files) {
 
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
-  settings(at.defaults);
+  const native = settings(at);
+  const layout = desk();
   const restore_folders = folders(hear);
   // One that did not come is asked for again.
   const code = () => studio.code ??= WebAssembly.compileStreaming(fetch('site_files.wasm')).catch(error => { studio.code = undefined; throw error; });
@@ -253,19 +459,21 @@ export async function studio(at) {
     if (told.said === was && was !== name) await at.command(`rename ${was} ${name} /worlds/${worlds.get(at.picked()).folder}`);
     const moved = all().find(([path]) => !before.some(([other]) => other === path));
     const bytes = (moved ?? all().find(([path]) => path === file))?.[1];
-    if (!bytes) return;
+    if (!bytes) throw new Failed('The file is no longer available.');
     at.change([...(moved ? [[moved[0], null]] : []), [file, null], [text, bytes]]);
-    at.show(text);
+    at.removed(file, text);
     const others = all().filter(([path, bytes]) => path !== text && before.some(([other, were]) => other === path && decode(were) !== decode(bytes)));
     const too = others.length ? `, and the module in ${others.length} other file${others.length > 1 ? 's' : ''}` : '';
     tells(`Renamed ${last(file)} to ${last(text)}${too}.`, () => { undo(); at.show(file); });
   });
   does('drops', async ({ file }) => {
     only_own(file);
-    const name = at.picked(), bytes = at.list().find(([path]) => path === file)[1];
+    const name = at.picked(), left = at.sources().filter(path => path !== file);
+    if (!left.length) throw new Failed('A world needs at least one file.');
+    const bytes = await at.bytes_of(file);
+    if (!bytes) throw new Failed('The file is no longer available.');
     at.change([[file, null]]);
-    const left = at.sources();
-    if (left.length) at.show(left[0]);
+    at.removed(file, left[0]);
     // The file alone comes back, and the edits of others since then stay.
     tells(`Deleted ${last(file)}.`, () => {
       at.change([[file, bytes]]);
@@ -316,30 +524,34 @@ export async function studio(at) {
     const wait = task => Promise.race([task, stopped]);
     try {
       status('Loading desktop sources…');
-      const [{ files }, extra] = await wait(Promise.all([at.author_parts(), at.load('desktop').then(bytes => unpack(bytes))]))
+      const [base, extra] = await wait(Promise.all([at.author_parts(), at.load('desktop').then(bytes => unpack(bytes))]))
         .catch(error => { throw error instanceof Failed ? error : new Failed('Could not load desktop sources. Retry or reload the page.'); });
       if (decode(extra.get('/web/desktop-of')) !== at.version) throw new Failed('Sources changed. Reload this page.');
-      const library = files.list().filter(([path]) => path.startsWith('/src/'));
+      const library = base.files.list().filter(([path]) => path.startsWith('/src/'));
       const output = new Files(), out = '/out/package';
       const args = ['package', folder, '--platform', platform, '--out', out, '--cache-read-only'];
       status('Starting the compiler…');
-      job = await at.compile(args, [...library, ...extra.list(), ...sources], changes => {
+      job = at.compile(build ?? base, args, [...library, ...extra.list(), ...sources], changes => {
         output.take(changes.filter(([path]) => path.startsWith(out + '/run/')));
       }, (kind, text) => {
         transcript += text;
         if (/^Building the (game|runtime node|native host|launcher)$/.test(text.trim())) status(text.trim() + '…');
-      }, build);
+      });
       const result = await wait(job.done);
       if (result) {
         const lines = transcript.trim().split('\n');
         const first = lines.find(line => /: error\b|^error\b|^refused|^RuntimeError|memory/i.test(line)) ?? lines.at(-1);
-        page.tell('tool_log', 2, transcript.slice(-4096));
+        layout.showOutput();
+        page.tell('console');
+        page.tell('tool_log', 2, transcript.slice(-4096) || 'Desktop build failed.\n');
         if (/could not allocate memory|too little memory/i.test(transcript)) {
           throw new Failed('The browser ran out of memory. Close unused tabs and reopen the workshop.');
         }
         throw new Failed(first || 'Desktop build failed. See Console.');
       }
       for (const line of new Set(transcript.split('\n').filter(line => line.includes('not judged whole')))) {
+        layout.showOutput();
+        page.tell('console');
         page.tell('tool_log', 2, line + '\n');
       }
       status('Checking the game files…');
@@ -389,19 +601,22 @@ export async function studio(at) {
   });
   // What each world is, in the first sentence of its source.
   let are_told = false;
-  hear('lists', () => {
+  const describe = () => {
     if (are_told) return;
     are_told = true;
     work(['tell', ...[...worlds].filter(([, { own }]) => !own).map(([name]) => name)], at.list().filter(([path]) => path.startsWith('/worlds/')))
-      .then(({ said }) => page.tell('about', said)).catch(at.say_error);
-  });
+      .then(({ said }) => page.tell('about', said)).catch(error => { are_told = false; at.say_error(error); });
+  };
+  hear('lists', describe);
+  const manageWorlds = () => { page.tell('all'); describe(); };
+  menus(at, native, save_as, manageWorlds);
   hear('forgets', () => page.files.clear());
   const fault = at.picture_fault();
   if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
   // The first page leads here to begin a world, and a link brings one.
   if (brought) page.tell('brought', brought[1]);
   else if (is_new) page.tell('new');
-  else if (shows_all) page.tell('all');
+  else if (shows_all) manageWorlds();
   for (const name of ['focusin', 'focusout']) document.addEventListener(name, () => setTimeout(() => page.tell('played', at.is_played())));
   page.tell('played', at.is_played());
 
@@ -422,6 +637,6 @@ export async function studio(at) {
   hear('steps', at.step);
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => at.editor.tell('go', file, line, 1));
-  const tools = toolchain({ ...at, save_as, restore_folders }, desk());
+  const tools = toolchain({ ...at, save_as, restore_folders }, layout);
   return tools;
 }

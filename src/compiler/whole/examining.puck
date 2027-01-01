@@ -113,10 +113,10 @@ example {
   arena.over(stack([u8; 4096]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  never_ended(&room, 10000000, 300000000, 268423168, "Forms.tree'loop") == room.joined([
+  never_ended(&room, 10000000, 300000000, 67096576, "Forms.tree'loop") == room.joined([
         " was not tried to its end: the interpreter gives up after 10000000 steps, and there is no machine code of it",
         " here, since that is reckoned to take 300000000 bytes of stack, most of it on the cycle of calls of",
-        " `Forms.tree'loop`, and a test has 268423168",
+        " `Forms.tree'loop`, and a test has 67096576",
       ])
   never_ended(&room, 25, 8192, 4096, "") == room.joined([
         " was not tried to its end: the interpreter gives up after 25 steps, and there is no machine code of it here,",
@@ -498,7 +498,8 @@ export positional fn one_way_words(room: &Supplies.Supply, halves: [Half], steps
     room.joined([
       "the machine code is reckoned to take more than the ",
       room.decimal(Trapping.most_needed - u64(report_bytes)),
-      " bytes of stack that a test has"
+      " bytes of stack that a test has, with every call that a `depth` lets be open at once. A lower `depth`, or large buffers",
+      " from a source, have it run both ways"
     ]),
   )
   let gives_up: [u8] = room.joined([

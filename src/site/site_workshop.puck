@@ -31,7 +31,7 @@ export enum Class: u8 {
   title = 4
   world_button = 5
   kept = 6
-  account = 7
+  file_row = 7
   first = 8
   second = 9
   plain = 10
@@ -132,6 +132,7 @@ export enum Class: u8 {
   export_running = 105
   export_world = 106
   export_build = 107
+  more = 108
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -193,11 +194,12 @@ export const styles: [Styles.Style; Class] = [
     color = .quiet,
     wide = Styles.Change(from = wide, flow = .stack),
   ),
-  account = Styles.Style(
+  file_row = Styles.Style(flow = .row, align = .center, is_rigid = true),
+  more = Styles.Style(
     is_rigid = true,
-    width = .rem(5.5),
-    height = SiteLooks.control,
-    wide = Styles.Change(from = wide, width = .rem(8)),
+    color = .quiet,
+    round = SiteLooks.round,
+    hover = Styles.Look(color = .accent, background = .soft),
   ),
   first = SiteLooks.first,
   second = SiteLooks.second,
@@ -688,7 +690,7 @@ export struct Model {
 
 export enum Event {
   panel(Panel.Event)
-  world(u32) own_world(u32) file(u32)
+  world(u32) own_world(u32) file(u32) options(u32) switch_world switch_file
   show(Area) problems log toggle_files filter browse
   hold step again fill
   problem(u32) fix
@@ -724,6 +726,16 @@ export fn hear_tool_log(model: &Model, kind: u32, text: [u8]) {
 export fn hear_console(model: &Model) {
   model.shows_log = true
   model.area = .talk
+}
+
+/// Reveal the editor before it opens a modal in the single-pane layout.
+export fn hear_code(model: &Model) { model.area = .code }
+
+example {
+  let model = stack(Model)
+  update(model = &model, event = .show(.files), value = "")
+  hear_code(model = &model)
+  model.area == .code
 }
 export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
 export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
@@ -903,10 +915,11 @@ example {
 
 positional fn is_own(model: Model) -> bool { return SiteNames.has_line(model.own.shown(), model.panel.world.shown()) }
 
-// Whether the file that shows is one of this world. The editor goes to files of other worlds and of the library too.
+// File actions can target a different file from the one in the editor.
 positional fn has_own_file(model: Model) -> bool {
-  let r = stack(Texts.Cursor(rest = model.panel.file.shown()))
+  let r = stack(Texts.Cursor(rest = model.from.shown()))
   return is_own(model)
+      and SiteNames.has_line(model.panel.files.shown(), model.from.shown())
       and r.consume_prefix("/worlds/")
       and r.consume_prefix(model.panel.world.shown())
       and r.consume_prefix("/")
@@ -950,9 +963,62 @@ positional fn open(model: &Model, what: Dialog) {
     copy { put_free_name(&model, world) }
     name_world { model.name.set(world) }
     add_file { model.name.set("") }
-    name_file { model.name.set(SiteNames.file_name(model.panel.file.shown())) }
+    name_file { model.name.set(SiteNames.file_name(model.from.shown())) }
     else { }
   }
+}
+
+/// The file menu owns its target even when the editor has another file open.
+export fn hear_manage(model: &Model, action: [u8], path: [u8]) {
+  if model.is_busy or model.dialog != .nothing { return }
+  if action == "copy" { open(&model, .copy) return }
+  if action == "import" { open(&model, .take) return }
+  if action != "rename" and action != "delete" { return }
+  model.from.set(path)
+  if not has_own_file(model) or model.from.shown() != path { return }
+  if action == "delete" and not has(model.panel.files.shown(), "\n") { return }
+  open(&model, if action == "rename" then .name_file else .delete_file)
+}
+
+example {
+  let model = stack(Model)
+  hear_world(model = &model, name = "mine")
+  let file = "/worlds/mine/other.puck"
+  hear_files(model = &model, all = "/worlds/mine/main.puck\n/worlds/mine/other.puck")
+  hear_file(model = &model, name = "/worlds/mine/main.puck")
+  update(model = &model, event = .switch_file, value = "")
+  model.dialog == .nothing
+  hear_manage(model = &model, action = "rename", path = file)
+  model.dialog == .nothing
+  hear_own(model = &model, all = "mine")
+  hear_manage(model = &model, action = "delete", path = "/worlds/mine/missing.puck")
+  model.dialog == .nothing
+  hear_manage(model = &model, action = "rename", path = file)
+  model.dialog == .name_file and model.name.shown() == "other"
+  update(model = &model, event = .name, value = "renamed")
+  update(model = &model, event = .send, value = "")
+  model.is_sent and model.from.shown() == file and model.to.shown() == "/worlds/mine/renamed.puck"
+  model.panel.file.shown() == "/worlds/mine/main.puck"
+}
+
+example {
+  let model = stack(Model)
+  hear_world(model = &model, name = "mine")
+  hear_own(model = &model, all = "mine")
+  let other = "/worlds/mine/other.puck"
+  hear_files(model = &model, all = other)
+  hear_manage(model = &model, action = "delete", path = other)
+  model.dialog == .nothing
+  hear_files(model = &model, all = "/worlds/mine/main.puck\n/worlds/mine/other.puck")
+  hear_file(model = &model, name = "/worlds/mine/main.puck")
+  hear_manage(model = &model, action = "delete", path = other)
+  model.dialog == .delete_file and not model.is_sent
+  update(model = &model, event = .send, value = "")
+  var deleted = false
+  says(event = .send, model = model, say = (said) {
+    if said.what == .drops and said.file == other { deleted = true }
+  })
+  deleted
 }
 
 positional fn put_free_name(model: &Model, name: [u8]) {
@@ -965,6 +1031,10 @@ positional fn put_free_name(model: &Model, name: [u8]) {
 
 // Whether the dialog can go on, and then what goes to the page.
 positional fn can_send(model: &Model) -> bool {
+  if (model.dialog == .name_file or model.dialog == .delete_file) and not has_own_file(model) {
+    model.failed.set("This file is no longer available.")
+    return false
+  }
   let name = model.name.shown()
   match model.dialog {
     create, copy, name_world, add_file, name_file, take, bring {
@@ -983,10 +1053,9 @@ positional fn can_send(model: &Model) -> bool {
     create { model.from.set("") }
     add_file { model.to.set(path.shortened()) }
     name_file {
-      if name == SiteNames.file_name(model.panel.file.shown()) { model.dialog = .nothing return false }
-      model.from.set(model.panel.file.shown())
+      if name == SiteNames.file_name(model.from.shown()) { model.dialog = .nothing return false }
       model.to.set(path.shortened())
-      SiteNames.put_module(&model.old_module, SiteNames.file_name(model.panel.file.shown()))
+      SiteNames.put_module(&model.old_module, SiteNames.file_name(model.from.shown()))
       SiteNames.put_module(&model.new_module, name)
     }
     name_world { if name == model.panel.world.shown() { model.dialog = .nothing return false } }
@@ -1026,7 +1095,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     problems { model.shows_log = false model.area = .talk }
     log { model.shows_log = true model.area = .talk }
     hold { model.is_held = not model.is_held }
-    again, step, fill, fix, play { }
+    again, step, fill, fix, play, options, switch_world, switch_file { }
     undo, dismiss { clear_notice(&model) }
     problem(n) {
       if n < model.problem_count {
@@ -1082,7 +1151,7 @@ example {
   not tree.short and not tree.misplaced
   count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].is_chosen) == 2
   count(for i in 0..tree.count where tree.parts[i].kind == .details and not tree.parts[i].is_chosen) == 1
-  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 5) == 1
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 7) == 1
   update(model = &model, event = .file(1), value = "")
   model.panel.file.shown() == "/src/puckc/two.puck"
   update(model = &model, event = .browse, value = "world")
@@ -1122,14 +1191,15 @@ example {
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "net") == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "web") == 1
-  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 9) == 1
-  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 6) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 15) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 10) == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .details and not ui.parts[i].is_chosen) == 2
   update(model = &model, event = .filter, value = "HTTP")
   let filtered = stack(Parts.Ui(Class, Event, 3000, 458752))
   files_of(&filtered, model)
   not filtered.short and not filtered.misplaced
   count(for i in 0..filtered.count where filtered.classes[i] == .source) == 1
+  count(for i in 0..filtered.count where filtered.classes[i] == .more) == 1
   for i in 0..filtered.count {
     if filtered.classes[i] == .source { update(model = &model, event = filtered.events[i], value = "") }
   }
@@ -1163,7 +1233,7 @@ example {
   hear_world(model = &model, name = "mine")
   hear_files(model = &model, all = "/worlds/mine/mine.puck")
   hear_file(model = &model, name = "/worlds/mine/mine.puck")
-  update(model = &model, event = .ask(.name_file), value = "")
+  hear_manage(model = &model, action = "rename", path = "/worlds/mine/mine.puck")
   update(model = &model, event = .name, value = "ice_rink.puck")
   update(model = &model, event = .send, value = "")
   model.to.shown() == "/worlds/mine/ice_rink.puck" and model.new_module.shown() == "IceRink"
@@ -1200,6 +1270,7 @@ export enum Saying {
   forgets
   holds steps fills
   /// Shows the line `line` of `file`.
+  menu
   browses
   goes
 }
@@ -1235,6 +1306,12 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       })
     }
     world, own_world { say(said = Said(what = .plays, text = model.panel.world.shown())) }
+    switch_world { say(said = Said(what = .menu, text = "worlds")) }
+    switch_file { say(said = Said(what = .menu, file = file, text = "files")) }
+    options(n) {
+      let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
+      say(said = Said(what = .menu, file = nth_line(paths, n), text = "options"))
+    }
     browse { say(said = Said(what = .browses, text = model.scope.shown())) }
     file { say(said = Said(what = .shows, file = file)) }
     hold { say(said = Said(what = .holds, is_yes = model.is_held)) }
@@ -1279,7 +1356,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
               name = model.new_module.shown(),
             )
           }
-          delete_file { Said(what = .drops, file = file) }
+          delete_file { Said(what = .drops, file = model.from.shown()) }
           take { Said(what = .takes, file = name) }
           bring { Said(what = .brings, file = name) }
           nothing, worlds, export, help { Said(what = .packs) }
@@ -1340,9 +1417,8 @@ positional fn kept_in(model: Model) -> [u8] {
     saving { "Saving\u{2026}" }
     lost { "Not saved" }
     saved {
-      if is_own(model) then "Saved in this browser"
-          else if model.is_edited then "Sample, changed and saved"
-          else "Sample"
+      if is_own(model) or model.is_edited then "Saved in this browser"
+          else "Built-in world. Edits are saved in this browser."
     }
   }
 }
@@ -1379,31 +1455,26 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     title.write(model.panel.world.shown())
     title.write(" \u{25BE}")
     let label = stack(Texts.Writer(to = stack([u8; 96])))
-    for part in stack(["Worlds. This is ", model.panel.world.shown()]) { label.write(part) }
+    for part in stack(["Switch world, current world ", model.panel.world.shown()]) { label.write(part) }
     ui.press_button(
       .world_button,
       title.shortened(),
-      .ask(.worlds),
-      Parts.Press(label = label.shortened(), tip = "Open, make, name or copy a world"),
+      .switch_world,
+      Parts.Press(label = label.shortened(), tip = "Switch or manage worlds"),
     )
-    ui.text(.kept, kept_in(model))
-    if model.is_edited and not is_own(model) {
-      ui.group(.side, () {
-        ui.press_button(.act, "Reset", .ask(.restore), Parts.Press(tip = "Back to the sample as it was"))
-      })
-    }
+    ui.text(.kept, if model.kept == .saved and not model.is_edited and not is_own(model) then "" else kept_in(model))
   })
+  ui.place(.build, "commands")
   ui.place(.build, "build")
-  ui.place(.side, "layout")
-  ui.group(.side, () { ui.press_button(.plain, "Help", .ask(.help), Parts.Press(tip = "Keys, and the language")) })
   ui.press_button(
     .first,
     "Export",
     .ask(.export),
     Parts.Press(tip = "Export for Windows, Linux or the web, copy a link or save source files"),
   )
+  ui.place(.side, "layout")
+  ui.press_button(.plain, "Help", .ask(.help), Parts.Press(tip = "Keyboard shortcuts and language help"))
   ui.place(.build, "settings")
-  ui.place(.account, "account")
 }
 
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1502,13 +1573,24 @@ positional fn files_below(
     let name = stack(Texts.Writer(to = stack([u8; 272])))
     name.write(file)
     if wrong > 0 { name.write("  (") name.write_number(wrong) name.write(")") }
-    ui.press_button(
-      if wrong > 0 then Class.source_wrong else Class.source,
-      name.shortened(),
-      .file(index),
-      Parts.Press(is_chosen = shows, tip = path),
-    )
-    if shows { ui.show_by(1) }
+    ui.group(.file_row, () {
+      ui.press_button(
+        if wrong > 0 then Class.source_wrong else Class.source,
+        name.shortened(),
+        .file(index),
+        Parts.Press(is_chosen = shows, tip = path),
+      )
+      if shows { ui.show_by(1) }
+      let label = stack(Texts.Writer(to = stack([u8; 288])))
+      label.write("Actions for ")
+      label.write(file)
+      ui.press_button(
+        .more,
+        "\u{22EF}",
+        .options(index),
+        Parts.Press(label = label.shortened(), tip = label.shortened()),
+      )
+    })
   }
 }
 
@@ -1541,12 +1623,12 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
   })
   let path = model.panel.file.shown()
   let file = Texts.last_part(path, '/')
-  if Texts.nth_part(path, '/', 1) == "worlds" and (has_own_file(model) or not is_own(model)) {
-    let tip = if is_own(model) then "Rename or delete this file" else "Make a copy to manage files"
-    ui.press_button(.current, file, .ask(.name_file), Parts.Press(tip = tip))
-  } else {
-    ui.text(.current, file)
-  }
+  ui.press_button(
+    .current,
+    if file == "" then "Files" else file,
+    .switch_file,
+    Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
+  )
 }
 
 positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1697,7 +1779,7 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         model,
         "Make a copy",
         if is_own(model) then "The copy begins with the files as they are now."
-            else "A sample keeps its files. In a copy of your own you can add, rename and delete them.",
+            else "Copy this built-in world with your edits. You can add, rename and delete files in the copy.",
         "Copy",
       )
     }
@@ -1730,9 +1812,17 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         "Delete",
       )
     }
-    delete_file { sure(&ui, model, "Delete this file?", "Undo brings it back, until your next step here.", "Delete") }
+    delete_file {
+      sure(
+        &ui,
+        model,
+        title_of("Delete ", model, &stack(Parts.Written(96))),
+        "Undo brings it back, until your next step here.",
+        "Delete",
+      )
+    }
     restore {
-      sure(&ui, model, "Reset the sample?", "Your changes to it go. Make a copy first to keep them.", "Reset")
+      sure(&ui, model, "Reset this built-in world?", "Your changes to it go. Make a copy first to keep them.", "Reset")
     }
   }
 }
@@ -1764,7 +1854,7 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
           ui.button(.second, "Rename", .ask(.name_world))
           ui.group(.end, () { ui.button(.risky, "Delete", .ask(.delete_world)) })
         } else if model.is_edited {
-          ui.button(.risky, "Reset the sample", .ask(.restore))
+          ui.button(.risky, "Reset changes", .ask(.restore))
         }
       })
     })
@@ -1779,7 +1869,7 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       })
     }
     ui.group(.part, () {
-      ui.text(.kicker, "SAMPLES")
+      ui.text(.kicker, "BUILT-IN WORLDS")
       ui.list(.worlds, () {
         let r = stack(Texts.Cursor(rest = model.panel.worlds.shown()))
         var n: u32 = 0
@@ -1951,7 +2041,7 @@ positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
 positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8] {
   let text = stack(Texts.Writer(to = stack([u8; 96])))
   text.write(front)
-  text.write(Texts.last_part(model.panel.file.shown(), '/'))
+  text.write(Texts.last_part(model.from.shown(), '/'))
   to.set(text.shortened())
   return to.shown()
 }
@@ -1987,9 +2077,6 @@ positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
       ui.group(.buttons, () {
         ui.press_send(.first, yes, Parts.Press(is_disabled = model.is_busy or model.wrong != none))
         ui.button(.second, "Cancel", .close)
-        if model.dialog == .name_file and has(model.panel.files.shown(), "\n") {
-          ui.group(.end, () { ui.button(.risky, "Delete", .ask(.delete_file)) })
-        }
       })
     })
   })

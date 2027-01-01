@@ -1,6 +1,101 @@
 /* Browser decorations for the workshop. Keep each button's name in the interface for assistive technology. */
-.bar:has(.world-button) { border-bottom: 1px solid var(--line); }
+.page .bar:has(.world-button) { border-bottom: 1px solid var(--line); gap: .5rem; }
 .bar .headline-side { padding-right: 1rem; border-right: 1px solid var(--line); }
+.bar .kept:empty { display: none; }
+.bar .world-button { text-overflow: ellipsis; }
+.bar .world-button[aria-expanded=true], .desk .current[aria-expanded=true] { color: var(--accent); background: var(--soft); }
+.bar #commands { flex: 0 1 22rem; min-width: 2.25rem; margin-right: auto; }
+.bar #commands button {
+  display: flex; gap: .625rem; align-items: center; justify-content: center; width: 100%; height: 2.25rem;
+  padding-inline: .625rem; color: var(--quiet); border: 1px solid var(--line); border-radius: .5rem;
+  background: var(--page); font-size: .875rem;
+}
+.bar #commands button::before {
+  content: ""; width: 1rem; height: 1rem; flex: none; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='m3 4 6 6-6 6m7 0h7'/%3E%3C/svg%3E") center / contain;
+}
+.bar #commands kbd {
+  padding: .0625rem .375rem; margin-left: auto; font: .75rem "JetBrains Mono", monospace;
+  background: var(--surface); border: 1px solid var(--line); border-radius: .25rem;
+}
+.bar #commands button:hover { color: var(--text); border-color: var(--quiet); }
+.bar :is(#settings, #layout, #build) > button { height: 2.25rem; border-color: transparent; }
+.bar #layout { padding-left: .5rem; border-left: 1px solid var(--line); }
+.bar .plain { padding-inline: .5rem; }
+@media (min-width: 72rem) {
+  .bar #commands { position: absolute; left: 50%; transform: translateX(-50%); width: min(25vw, 24rem); }
+  .bar .title { max-width: calc(37.5vw - 14rem); margin-right: auto; }
+}
+@media (width < 72rem) {
+  .bar #commands { flex-basis: auto; margin-inline: .25rem; }
+  .bar #commands kbd, .bar .kept { display: none; }
+}
+@media (width < 56rem) {
+  .bar #commands span, .bar > .plain { display: none; }
+  .bar #commands button { width: 2.25rem; padding: 0; }
+  .page .bar:has(.world-button) { gap: .25rem; }
+}
+@media (width < 25rem) {
+  .bar .first { padding-inline: .625rem; }
+  .bar #commands { margin: 0; }
+}
+/* Shared by the Workshop's top-layer menus and the browser's source picker. */
+.page {
+  --menu-bg: color-mix(in srgb, var(--raised) 64%, var(--page));
+  --menu-line: color-mix(in srgb, var(--quiet) 25%, var(--menu-bg));
+  --menu-hover: color-mix(in srgb, var(--text) 9%, var(--menu-bg));
+  --menu-shadow: 0 3px 12px rgb(0 0 0 / .18), 0 1px 3px rgb(0 0 0 / .12);
+  --menu-font: 400 .8125rem/1.35 system-ui, sans-serif;
+  --menu-row: 1.875rem;
+  --menu-pad: .75rem;
+  --menu-radius: .5rem;
+}
+@media (pointer: coarse), (width < 56rem) {
+  .page { --menu-row: 2.75rem; --menu-font: 400 .875rem/1.4 system-ui, sans-serif; }
+}
+.page [popover] {
+  position: fixed; inset: auto; margin: 0; width: min(var(--width, 15rem), 100vw - 1rem);
+  max-height: calc(100dvh - 5rem); overflow: auto; overscroll-behavior: contain;
+  padding: .25rem; color: var(--text); background: var(--menu-bg); font: var(--menu-font);
+  border: 1px solid var(--menu-line); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
+}
+.page [popover] hr { margin: .25rem 0; border: 0; border-top: 1px solid var(--menu-line); }
+.page [popover] button, .desk .scope option {
+  width: 100%; min-height: var(--menu-row); padding: .25rem var(--menu-pad);
+  color: var(--text); background: transparent; border: none; border-radius: .25rem;
+  text-align: left; font: var(--menu-font); cursor: pointer; overflow-wrap: anywhere;
+}
+.page [popover] button:not([hidden]) { display: flex; align-items: center; gap: .625rem; }
+.page [popover] button:disabled { opacity: .5; cursor: default; }
+.page [popover] button:enabled:is(:hover, :focus-visible), .desk .scope option:hover,
+.desk .scope:not([data-pointer]) option:focus-visible,
+#settings label:hover { background: var(--menu-hover); }
+.page [popover] :focus-visible, .desk .scope option:focus-visible {
+  outline: 1px solid var(--accent); outline-offset: -1px;
+}
+.desk .scope[data-pointer] option:focus-visible, .switch-menu[data-pointer] input:focus-visible { outline: none; }
+.switch-menu[data-pointer] input:focus { border-color: var(--quiet); }
+.page [popover] :is([aria-current], [aria-pressed=true])::after {
+  content: "✓"; margin-left: auto; color: var(--accent-strong); font-weight: 600;
+}
+.page .switch-menu { max-height: min(32rem, 78dvh); outline: none; }
+.switch-menu[data-kind=actions] { --width: 11rem; }
+.switch-menu[data-kind=worlds] { --width: 16rem; }
+.switch-menu input {
+  position: sticky; top: 0; background: var(--surface); border: 1px solid var(--menu-line);
+  min-height: var(--menu-row); padding: .375rem .625rem; border-radius: .25rem; margin-bottom: .25rem;
+}
+@media (pointer: coarse) { .switch-menu input { font-size: 1rem; } }
+.switch-menu[data-kind=worlds] button { scroll-margin-top: calc(var(--menu-row) + .5rem); }
+.switch-menu strong, #settings h3, .desk .dock-options legend {
+  font-size: .75rem; font-weight: 600; color: var(--quiet); padding: .375rem var(--menu-pad) .25rem;
+}
+.switch-menu strong:not([hidden]) {
+  display: block; margin-top: .25rem; border-top: 1px solid var(--menu-line);
+}
+.switch-menu kbd { margin-left: auto; font: inherit; color: var(--quiet); }
+.page .switch-menu button.remove { color: var(--danger); }
+.switch-menu small:not([hidden]) { display: block; padding: .625rem; color: var(--quiet); font: inherit; }
 .desk :is(.strip, .strip-game) { box-shadow: inset 0 -1px var(--line); }
 .desk :is(.current, .source, .source-wrong, .folder, .state) { text-overflow: ellipsis; }
 .desk button.current::after { content: "  ▾"; color: var(--quiet); }
@@ -87,22 +182,14 @@
   .desk .scope::picker(select) {
     min-width: 12rem;
     margin-block: .25rem;
-    background: var(--raised);
+    background: var(--menu-bg);
     color: var(--text);
     padding: .25rem;
-    border: 1px solid var(--line);
-    border-radius: .5rem;
-    box-shadow: var(--shadow-high);
+    border: 1px solid var(--menu-line);
+    border-radius: var(--menu-radius);
+    box-shadow: var(--menu-shadow);
   }
-  .desk .scope option {
-    padding: .625rem .5rem;
-    background: transparent;
-    color: var(--text);
-    border-radius: .375rem;
-    cursor: pointer;
-  }
-  .desk .scope option:checked { color: var(--accent); }
-  .desk .scope option:is(:hover, :focus-visible) { background: var(--soft); }
+  .desk .scope option::checkmark { order: 1; margin-left: auto; color: var(--accent-strong); font-weight: 600; }
 }
 .desk .files { --step: 1rem; --row-height: 2rem; }
 .desk .files details { position: relative; flex: none; min-width: 0; }
@@ -119,7 +206,16 @@
   pointer-events: none;
 }
 .desk .files details:focus-within::before { background: color-mix(in srgb, var(--quiet) 46%, transparent); }
-.desk .files details button { display: block; width: 100%; height: var(--row-height); padding-left: 2.25rem; }
+.desk .files .file-row { border-radius: .375rem; min-width: 0; }
+.desk .files .file-row:has([aria-pressed=true]) { background: var(--soft); }
+.desk .files .file-row:hover { background: var(--raised); }
+.desk .files .file-row button:first-child {
+  display: block; min-width: 0; flex: 1; height: var(--row-height); padding-inline: 2.25rem .125rem; background: transparent;
+}
+.desk .file-row button.more { width: var(--row-height); height: var(--row-height); font-size: 1.125rem; }
+@media (hover: hover) and (pointer: fine) and (min-width: 56rem) {
+  .desk .file-row:not(:hover, :focus-within, :has([aria-expanded=true], [aria-pressed=true])) .more { opacity: 0; }
+}
 .desk .files .folder {
   display: flex;
   align-items: center;
@@ -153,12 +249,8 @@
   .desk .files { --step: 1.2rem; --row-height: 2.75rem; }
 }
 #source-status:not(:empty) { padding: .6rem .75rem; font-size: .8rem; color: var(--quiet); }
-#build p, #layout p { font-size: .8rem; color: var(--quiet); line-height: 1.4; overflow-wrap: anywhere; }
-#build button, #layout button, #settings button {
-  padding: .4rem .6rem; border-radius: .375rem; background: var(--raised); color: var(--text);
-  min-height: 2rem; font-size: .875rem; cursor: pointer; border: 1px solid var(--line);
-}
 #build > button, #layout > button, #settings > button {
+  padding: .4rem .6rem; border-radius: .375rem; color: var(--text); font-size: .875rem; border: 1px solid transparent;
   display: flex; gap: .5rem; align-items: center; background: transparent; position: relative;
 }
 #build > button::before, #build strong::before, #settings > button::before {
@@ -185,28 +277,25 @@
               linear-gradient(currentColor,currentColor) right 55%/50% 1px;
   background-repeat: no-repeat;
 }
-#layout [popover], #build [popover], #settings [popover], .desk .dock-options {
-  --width: 19rem;
-  position: fixed; inset: auto; margin: 0; width: min(var(--width), 100vw - 1rem); padding: 1rem; color: var(--text);
+#layout [popover], #build [popover], #settings [popover] {
+  --width: 15rem;
   right: clamp(.5rem, var(--right), 100vw - var(--width) - .5rem);
-  max-height: calc(100dvh - 5rem); background: var(--raised); border: 1px solid var(--line);
-  border-radius: .75rem; box-shadow: var(--shadow-high); font-size: .9rem;
 }
 #settings > button {
   padding-inline: .5rem;
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linejoin='round' stroke-width='1.7'%3E%3Cpath d='M10 2h4l.6 2.5 2.1 1.2 2.5-.7 2 3.5-1.9 1.8v3.4l1.9 1.8-2 3.5-2.5-.7-2.1 1.2L14 22h-4l-.6-2.5-2.1-1.2-2.5.7-2-3.5 1.9-1.8v-3.4L2.8 8.5l2-3.5 2.5.7 2.1-1.2z'/%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3C/svg%3E");
 }
 #settings > button span { display: none; }
-#settings [popover] { --width: 22rem; padding: 0; }
-#settings [popover] > strong { display: block; padding: 1rem 1.125rem; font-size: 1rem; }
+#settings [popover] { --width: 21rem; }
+#settings [popover] > strong { display: block; padding: .5rem var(--menu-pad); font-weight: 600; }
+#settings h3 { margin-top: .25rem; border-top: 1px solid var(--menu-line); padding-top: .5rem; }
 #settings label, #settings [popover] > div {
-  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  padding: .875rem 1.125rem; border-top: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  padding: .375rem var(--menu-pad);
 }
-#settings label { cursor: pointer; }
-#settings label:hover { background: var(--surface); }
-#settings label strong { display: block; margin-bottom: .25rem; font-weight: 500; }
-#settings small { display: block; font-size: .8rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }
+#settings label { cursor: pointer; border-radius: .25rem; }
+#settings label strong { display: block; margin-bottom: .125rem; font-weight: 500; }
+#settings small { display: block; font-size: .75rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }
 #settings input[role=switch] {
   appearance: none; flex: none; display: flex; align-items: center; width: 2.375rem; height: 1.375rem;
   cursor: pointer; border: 1px solid var(--quiet); border-radius: 1rem; padding: 0 .1875rem;
@@ -218,17 +307,17 @@
 #settings input[role=switch]:checked {
   justify-content: flex-end; background: var(--accent); color: var(--on-accent); border-color: var(--accent);
 }
-#settings [popover] > div { background: var(--page); gap: .5rem; }
-#settings [popover] button { padding: .25rem .5rem; font-size: .8rem; font-weight: 500; }
+#settings [popover] > div { margin-top: .25rem; padding: .25rem 0 0 var(--menu-pad); border-top: 1px solid var(--menu-line); }
+#settings [popover] button { width: auto; flex: none; }
 @media (width < 24rem) {
   .bar:has(#settings) { gap: .2rem; padding-inline: .25rem; }
   .bar:has(#settings) .mark { display: none; }
 }
-#build [popover] { --width: 21rem; padding: 0; }
-#build section { padding: 1rem 1.125rem; }
-#build section + section, #build footer { border-top: 1px solid var(--line); }
-#build section > div, #build footer:not([hidden]) { display: flex; align-items: center; gap: .5rem; }
-#build section > div:first-child { justify-content: space-between; }
+#build [popover] { --width: 18rem; }
+#build section + section, #build footer { border-top: 1px solid var(--menu-line); margin-top: .25rem; padding-top: .25rem; }
+#build section > div:first-child {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .375rem var(--menu-pad);
+}
 #build strong { display: flex; gap: .55rem; align-items: center; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 #build .world-build strong {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10'/%3E%3C/svg%3E");
@@ -240,27 +329,19 @@
   font-size: .75rem; color: var(--quiet); padding: .125rem .5rem; border-radius: 1rem; background: var(--surface);
 }
 #build .world-build span { color: var(--good); }
-#build section p:not(:empty) { margin-top: .5rem; }
-#build section > p:first-of-type { margin-bottom: .75rem; }
-#build section > div:last-of-type, #build footer { flex-wrap: wrap; }
-#build section button { font-size: .8125rem; background: var(--surface); font-weight: 500; }
-#build footer { padding: .625rem 1rem; }
-#build footer button { color: var(--quiet); font-size: .8rem; border-color: transparent; overflow-wrap: anywhere; }
-#build button:disabled { opacity: .6; }
-#build:has(:popover-open) > button, #layout:has(:popover-open) > button, #settings:has(:popover-open) > button, #build button.activate {
+#build p:not(:empty) { padding: 0 var(--menu-pad) .375rem; font-size: .75rem; color: var(--quiet); overflow-wrap: anywhere; }
+#build button.activate { color: var(--accent-strong); }
+#build:has(:popover-open) > button, #layout:has(:popover-open) > button, #settings:has(:popover-open) > button {
   color: var(--accent-strong); background: var(--soft);
 }
-#layout [popover] > div { display: grid; grid-template-columns: repeat(2,1fr); gap: .5rem; margin-block: .8rem; }
-#layout [popover] > button { width: 100%; margin-top: .75rem; }
-#layout [popover] button span { font-size: .8125rem; }
 #layout [popover] button span:first-child {
-  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 3px;
-  width: 3.5rem; height: 2rem; margin: .2rem auto .375rem;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px;
+  width: 1.375rem; height: 1rem; flex: none;
 }
 #layout i { border-radius: 2px; background: var(--quiet); }
 #layout [data-pane=g] { background: var(--good); }
 #layout [data-pane=o] { background: var(--accent); }
-#layout button[aria-pressed=true], #layout button:hover, #build button:hover, #settings button:hover { border-color: var(--accent); color: var(--accent); }
+#layout > button:hover, #build > button:hover, #settings > button:hover { background: var(--menu-hover); }
 .desk .panes { position: relative; overflow: hidden; }
 .desk #dividers { display: none; }
 @media (min-width: 56rem) {
@@ -281,17 +362,13 @@
     color: var(--accent); background: var(--soft);
   }
   .desk .dock-options {
-    --width: 22rem; left: clamp(.5rem, var(--left), 100vw - var(--width) - .5rem); right: auto;
-    max-height: calc(50dvh - 2rem); cursor: default; font-size: .875rem;
+    --width: 19rem; left: clamp(.5rem, var(--left), 100vw - var(--width) - .5rem);
+    max-height: calc(50dvh - 2rem); cursor: default;
   }
-  .desk .dock-options p { margin: .25rem 0 .875rem; font-size: .8125rem; color: var(--quiet); }
-  .desk .dock-options fieldset { margin: .75rem 0 0; padding: 0; border: none; }
-  .desk .dock-options legend { padding: 0; margin-bottom: .25rem; font-weight: 600; }
-  .desk .dock-options button {
-    background: var(--surface); border: 1px solid var(--line); border-radius: .375rem; color: var(--text);
-    padding: .4rem .55rem; font-size: .8125rem; cursor: pointer; margin-right: .25rem;
-  }
-  .desk .dock-options button:is(:hover,:focus-visible) { color: var(--accent); border-color: var(--accent); }
+  .desk .dock-options:popover-open { display: flex; }
+  .desk .dock-options:has([hidden]) { --width: 10rem; }
+  .desk .dock-options fieldset { flex: 1; min-width: 0; border: none; }
+  .desk .dock-options fieldset:not([hidden]) + fieldset { border-left: 1px solid var(--menu-line); }
   .desk .panes.docking { cursor: grabbing; user-select: none; }
   .desk .panes.docking > section { pointer-events: none; }
   /* Paint above the sticky gutter, minimap and canvas without resizing the pane. */

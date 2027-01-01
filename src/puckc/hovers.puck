@@ -66,10 +66,15 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   Goals.find(&d, of, at, &goal)
   let own = &d.document(of)[0] else { return nothing(&d) }
   let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let whole = stack(Lists.List(u8))
+  if let link = goal.link {
+    // Comment links have a declaration, but no token or expression at the pointer.
+    put_goal(&r, &whole, &goal)
+    return reply_hover(&d, tree.tokens.source, link, whole.used())
+  }
   let token = Goals.token_at(&tree, at)
   if token == nowhere { return nothing(&d) }
   let place = tree.tokens.token(token)
-  let whole = stack(Lists.List(u8))
   let word = stack(Vocabulary.Word("", .inner, "", ""))
   if not goal.is_there { find_word(&d, &tree, token, &word) }
   // A function of the language that is called is worth what the whole call is.
@@ -118,10 +123,14 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
     r.push_all(&whole, type)
     r.push_all(&whole, "\n```")
   }
+  return reply_hover(&d, tree.tokens.source, Grammar.Span(place.start, place.end), whole.used())
+}
+
+positional fn reply_hover(d: &OpenTexts.Desk, source: [u8], place: Grammar.Span, text: [u8]) -> bool {
   d.reply.write(",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":")
-  d.reply.write_text(whole.used())
+  d.reply.write_text(text)
   d.reply.write("},\"range\":")
-  d.reply.write_range(tree.tokens.source, place.start, place.end)
+  d.reply.write_range(source, place.start, place.end)
   d.reply.write("}")
   return true
 }
