@@ -1403,10 +1403,16 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
   // The body, and behind it what seldom runs.
   for turn in 0..2 {
     if turn == 1 { w.m.n.bind(cold) }
+    // Where in the source the instructions so far come from. What seldom runs begins anew.
+    var statement: u32 = 0
     for k in 0..s.code.ins.count {
       let i = s.code.ins.get(k) else { break }
       if i.cold == (turn == 1) {
         resume(&w)
+        if i.statement != statement {
+          statement = i.statement
+          w.m.n.room.push(&w.m.begins, Arm64Moves.Begun(at = w.m.here(), statement = statement))
+        }
         instruction(&w, &s, i)
       }
     }
@@ -1420,6 +1426,14 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
 // from the stack pointer of the entry, which lies the frame above `x29`. That is told of every function, since one
 // without a secret of its own is checked too, if it calls some that has.
 positional fn tell(w: &ArmPlaces.Work, s: &Leaves.Work, out: &Emitted.Code) {
+  // In front of the rest, and in the order of the code: who asks for the step of a place reads up to the first that
+  // lies behind it.
+  out.statements.count = 0
+  for one in w.m.begins.used() {
+    let at = w.m.n.places[one.at] else { continue }
+    w.m.n.room.push(&out.told, Emitted.Told(at = at, mark = .begin, number = out.statements.count))
+    w.m.n.room.push(&out.statements, one.statement)
+  }
   if s.hides { w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0)) }
   for b in 0..length(w.frame.buffers) {
     let down: u32 = u32(max(i64(w.frame.size) - i64(w.frame.buffers[b] else 0), 0))
