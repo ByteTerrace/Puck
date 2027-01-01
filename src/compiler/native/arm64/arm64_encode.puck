@@ -1389,7 +1389,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
   out.fault = if w.m.n.room.short then .room else .none
 }
 
-positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes, out: &Emitted.Code) -> u32 {
+positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes) -> u32 {
   w.homes = homes.of
   w.regs = s.code.regs
   w.m.n.labels = s.code.labels
@@ -1401,20 +1401,12 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes,
   }
   enter(&w)
   // The body, and behind it what seldom runs.
-  var statement: u32 = 0
   for turn in 0..2 {
     if turn == 1 { w.m.n.bind(cold) }
     for k in 0..s.code.ins.count {
       let i = s.code.ins.get(k) else { break }
       if i.cold == (turn == 1) {
         resume(&w)
-        if i.statement != statement {
-          statement = i.statement
-          let label = w.m.n.new_label()
-          w.m.n.bind(label)
-          w.m.n.room.push(&out.told, Emitted.Told(at = label, mark = .begin, number = out.statements.count))
-          w.m.n.room.push(&out.statements, statement)
-        }
         instruction(&w, &s, i)
       }
     }
@@ -1461,17 +1453,8 @@ export positional fn encode(
   var ran = false
   let fits = w.m.n.room.run(from = &from, work = () {
     w.m.tells = s.hides
-    let cold = emit_all(&w, &s, &homes, &out)
+    let cold = emit_all(&w, &s, &homes)
     keep(&w, u64(w.frame.size), cold, &from, &out)
-    // Only now are the byte offsets known, since the assembler can lengthen a branch.
-    let marks = &out.told.used()
-    for k in 0..length(marks) {
-      if marks[k].mark != .begin { continue }
-      marks[k].at = w.m.n.places[marks[k].at] else {
-        out.fault = .room
-        break
-      }
-    }
     if out.fault == .none { tell(&w, &s, &out) }
     ran = true
   })

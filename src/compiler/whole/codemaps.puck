@@ -8,16 +8,12 @@ import Arm64Instructions
 import Arm64Listing
 import Columns
 import Edited
-import Edges
-import Grammar
 import Emitted
 import Excerpts
 import Instructions
 import Linked
 import Listing
 import Lists
-import NameTable
-import Numbered
 import Notes
 import Pir
 import Sourcing
@@ -105,100 +101,6 @@ export struct Asked {
   page: Excerpts.Page
 }
 
-// The name table distinguishes a read from a local of the same spelling. Decode it once per
-// source module, and only for functions being printed. No spelling becomes a PIR symbol.
-export struct Reads { known: bool lines: [NameTable.Line] }
-export struct Trail { modules: &[Reads] home: [u8] = "" wanted: [u8] = "" }
-struct Read { unit: u32 node: u32 name: [u8] value: Edges.End }
-
-positional fn collect(
-  r: &Supplies.Supply,
-  p: &Sourcing.Program,
-  trail: &Trail,
-  unit: u32,
-  node: u32,
-  found: &Lists.List(Read),
-) {
-  let page = &trail.modules[unit] else { return }
-  let read = &Sourcing.read_of(&p, unit)[0] else { return }
-  let s = &read.writer.s
-  let tree = &s.tree
-  if not page.known {
-    page.known = true
-    let bytes = stack(Lists.List(u8))
-    NameTable.write(&read.writer, tree.span(s.node).end, &bytes, &r)
-    page.lines = NameTable.lines(bytes.used(), tree.tokens.source, &r)
-  }
-  let span = tree.span(node)
-  let from = Views.partition_point(items = page.lines, before = (it) { it.start < span.start })
-  for line in (page.lines[from..] else []) {
-    if line.start >= span.end { break }
-    if line.use != .reads or line.member != "" or line.declared != 0 { continue }
-    let at = if line.home == "" then unit else s.module_named(s.run(line.home))
-    let there = &Sourcing.read_of(&p, at)[0] else { continue }
-    let subject = &there.writer.s
-    let item = subject.declared(subject.run(line.name))
-    if item.means != .constant { continue }
-    let c = subject.m.constants.get(item.at) else { continue }
-    let value = Numbered.worth(&subject, c) else { continue }
-    if any(for x in found.used() { x.unit == at and x.node == c.node }) { continue }
-    let module = subject.text(subject.m.name)
-    let name = if module == trail.home then line.name else r.joined([module, ".", line.name])
-    r.push(&found, Read(unit = at, node = c.node, name = name, value = value))
-  }
-}
-
-// Tokens preserve operators and literal spellings, but never a comment or newline.
-positional fn formula(r: &Supplies.Supply, tree: &Grammar.Tree, node: u32) -> [u8] {
-  let row = tree.node(node)
-  let out = stack(Lists.List(u8))
-  var last = row.first
-  for k in row.first..row.end {
-    if k > row.first and tree.tokens.token(k).start > last { r.push(&out, ' ') }
-    r.push_all(&out, tree.tokens.text(k))
-    last = tree.tokens.token(k).end
-  }
-  return out.used()
-}
-
-// Follow only reads of the expression that made the step. The work list also breaks diamonds
-// in definitions. Compare the value only to tell a direct use from what an operation made.
-export positional fn note(r: &Supplies.Supply, p: &Sourcing.Program, trail: &Trail, mark: u32, bits: u128) -> [u8] {
-  let place = Edited.place_of(mark)
-  if place.y == 0 { return "" }
-  let read = &Sourcing.read_of(&p, place.x)[0] else { return "" }
-  let s = &read.writer.s
-  let found = stack(Lists.List(Read))
-  collect(&r, &p, &trail, place.x, place.y, &found)
-  if found.count == 0 { return "" }
-  let out = stack(Lists.List(u8))
-  let direct = any(for one in found.used() { wrap(u128(one.value.bits())) == bits })
-  if not direct {
-    var expression = place.y
-    if s.kind(expression) == .Name or s.kind(expression) == .Select {
-      let parent = s.tree.parent(expression)
-      if s.kind(parent) == .Binary { expression = parent }
-    }
-    r.push_all(&out, formula(&r, &s.tree, expression))
-    r.push_all(&out, ", ")
-  }
-  var k: u32 = 0
-  while k < found.count bound greatest(u32) {
-    let one = found.get(k) else { break }
-    let owner = &Sourcing.read_of(&p, one.unit)[0] else { break }
-    let from = &owner.writer.s
-    let last = from.part(one.node, sat(from.count(one.node) - 1))
-    if k > 0 { r.push_all(&out, ", ") }
-    r.push_all(&out, one.name)
-    r.push_all(&out, " = ")
-    r.push_all(&out, formula(&r, &from.tree, last))
-    collect(&r, &p, &trail, one.unit, last, &found)
-    k += 1
-  }
-  if trail.wanted != "" and not any(for one in found.used() { one.name == trail.wanted }) { return "" }
-  return out.used()
-}
-
 positional fn number_of(i: Instructions.Step) -> u128? {
   let row = Instructions.rows[i.row] else { return none }
   for k in 0..4 {
@@ -211,53 +113,16 @@ positional fn number_of(i: Instructions.Step) -> u128? {
   return none
 }
 
-/// Every instruction that has a number made from [wanted], including the copies that went into callers.
-export positional fn uses(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, root: [u8], wanted: [u8]) -> bool {
-  let trail = stack(Trail)
-  trail.modules = s.room.zeros(s.units.count)
-  trail.wanted = wanted
-  for placed in map.functions {
-    var at = placed.offset
-    let end = u64(at) + placed.code
-    let code = map.code[0..end] else { return false }
-    var mark: u32 = 0
-    var next: u64 = 0
-    while at < end bound greatest(u32) {
-      let step = Instructions.read(code, at) else { return false }
-      if step.next > end or step.next <= at { return false }
-      while next < length(placed.told) bound greatest(u32) {
-        let one = placed.told[next]
-        if one.mark == .begin {
-          if u64(one.at) + placed.offset > at { break }
-          mark = wrap(u32(one.number))
-        }
-        next += 1
-      }
-      at = step.next
-      let bits = number_of(step) else { continue }
-      let text = note(&s.room, &s, &trail, mark, bits)
-      if text == "" { continue }
-      p.write("    ")
-      if not any(for c in placed.name { c == '.' }) {
-        p.write(root)
-        p.write(".")
-      }
-      p.write(placed.name)
-      p.write("  ")
-      p.write(offset(&p.room, sat(step.at - placed.offset)))
-      p.write("  ")
-      Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
-      p.write("  ; ")
-      p.write(text)
-      p.write("\n")
-    }
-  }
-  return not s.room.short and not p.room.short
+// The common place for a note on a numeric operand, after the instruction and before the newline.
+positional fn number_note(mark: u32, operand: u128) -> [u8]? {
+  let _ = mark
+  let _ = operand
+  return none
 }
 
-positional fn put_note(p: &Excerpts.Page, s: &Sourcing.Program, trail: &Trail, mark: u32, value: u128?) {
+positional fn put_note(p: &Excerpts.Page, mark: u32, value: u128?) {
   let bits = value else { return }
-  let text = note(&p.room, &s, &trail, mark, bits)
+  let text = number_note(mark, bits) else { return }
   if text == "" { return }
   p.write("  ; ")
   p.write(text)
@@ -427,14 +292,6 @@ positional fn instructions(
   let jumps = stack(Lists.List(Emitted.Told))
   for one in placed.told { if one.mark == .ways { p.room.push(&jumps, one) } }
   var jump: u64 = 0
-  let trail = stack(Trail)
-  trail.modules = p.room.zeros(s.units.count)
-  trail.home = Texts.nth_part(placed.name, '.', 0)
-  if not any(for c in placed.name { c == '.' }) {
-    let unit = first(for one in placed.told where one.mark == .begin { Edited.place_of(wrap(u32(one.number))).x })
-        else Pir.nowhere
-    if let read = &Sourcing.read_of(&s, unit)[0] { trail.home = read.writer.s.text(read.writer.s.m.name) }
-  }
   var told: u64 = 0
   var mark: u32 = 0
   var at = placed.offset
@@ -471,7 +328,7 @@ positional fn instructions(
         at = i64(sat(at - placed.offset)),
         name = name_of_word(map, placed, at, word),
       )
-      put_note(&p, &s, &trail, mark, Arm64Listing.number_of(word))
+      put_note(&p, mark, Arm64Listing.number_of(word))
       p.write("\n")
       at = after
       continue
@@ -488,7 +345,7 @@ positional fn instructions(
     Columns.put_right(&p.room, &p.text, offset(&p.room, sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
-    put_note(&p, &s, &trail, mark, number_of(step))
+    put_note(&p, mark, number_of(step))
     if let one = jumps.used()[jump] {
       if one.at == sat(at - placed.offset) {
         p.write("  ; through the table at ")

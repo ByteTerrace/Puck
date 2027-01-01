@@ -331,7 +331,7 @@ positional fn close_loop(w: &WebDesk.Work, next: Pir.Step) {
 positional fn open_branch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
   let forwards = w.name_results(step, k)
   w.get(w.lane_of(w.operand(step, 0), 0).low)
-  if not w.plan.listing and step.answers == .mostly { w.room.push(&w.hints, w.code.count) }
+  if step.answers == .mostly { w.room.push(&w.hints, w.code.count) }
   w.begin(.branch)
   w.room.push(&w.opens, WebDesk.Open(step = k, forwards = forwards))
 }
@@ -1181,7 +1181,6 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
   }
   for k in 0..length(w.body.steps) {
     let step = w.body.steps[k] else Pir.Step()
-    w.mark = step.mark
     take(&w, step, wrap(u32(k)))
     if w.refusal != "" { return }
     if step.op != .yield { w.release(wrap(u32(k))) }

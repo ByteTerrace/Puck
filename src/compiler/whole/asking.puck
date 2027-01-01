@@ -6,8 +6,6 @@
 raw module Asking
 import Alike
 import BitProofs
-import Binaries
-import CodeMaps
 import CommandLines
 import Alterations
 import Checkouts
@@ -19,26 +17,20 @@ import Documents
 import Edges
 import Excerpts
 import Grammar
-import Graphs
 import Lists
-import Making
 import Literals
 import Mentions
 import NameBook
-import Numbered
 import Pages
 import Passages
 import Paths
-import Pir
 import Pricing
 import Shell
 import Similar
 import Sourcing
 import Spans
-import Spreading
 import Spellings
 import Symbols
-import Systems
 import Texts
 import TwinFunctions
 import Views
@@ -88,64 +80,6 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   a.book.close(&m)
   if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
   return code
-}
-
-/// Counts a shared file just once. Each program has its own declarations, even for identical module names.
-export positional fn numbers(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
-  let scope = stack(NameBook.Scope)
-  NameBook.read_scope(&m, &typed, 0, &scope)
-  let b = stack(NameBook.Book)
-  if not b.open(&m, &scope) { return CommandLine.failed }
-  let e = &b.now
-  let t = &e.table
-  let counted = stack(Numbered.Count)
-  let digits: &[u64] = m.room.zeros(Spreading.exact_words)
-  let by = &view_from_pointer(&[Pages.System], t.by, 1)[0]
-  let crew = Commands.deep_crew(&m)
-  let seen: &[bool] = m.room.zeros(t.sources.count)
-  let all = scope.paths.count == 0 or all(for one in t.sources.used() { one.standard })
-  var ok = true
-  for k in 0..t.programs.count {
-    let program = t.programs.get(k) else { break }
-    let marks: &[bool] = m.room.zeros(t.sources.count)
-    for at in program.files { marks[at] = true else { break } }
-    let p = stack(Sourcing.Program)
-    if not Sourcing.open(&p, &by) {
-      ok = false
-      break
-    }
-    p.skims = true
-    let units = stack(Lists.List(u32))
-    NameBook.add_all(&m, &e, k, marks, marks, &p, &units)
-    ok = Sourcing.read(&p, true, crew, &by) and p.wrong == 0
-    if ok {
-      let homes: &[Numbered.Home] = p.room.zeros(p.units.count)
-      for n in 0..p.units.count {
-        let read = &Sourcing.read_of(&p, n)[0] else { continue }
-        let home = &homes[n] else { break }
-        Numbered.declarations(&p.room, &read.writer.s, &home)
-      }
-      for n in 0..p.units.count {
-        let at = units.get(n) else { break }
-        let file = t.sources.get(at) else { break }
-        if (seen[at] else true) or (not all and file.standard) { continue }
-        let read = &Sourcing.read_of(&p, n)[0] else { continue }
-        let home = &homes[n] else { break }
-        Numbered.gather(&m.room, &p.room, digits, &read.writer.s, file.path, &home, &homes, &counted)
-      }
-      for at in program.files { seen[at] = true else { break } }
-      ok = not p.room.short
-    } else {
-      Shell.say(p.messages.used())
-    }
-    NameBook.let_go(&p)
-    if not ok { break }
-  }
-  let report = if ok then Numbered.report(&m.room, &counted) else ""
-  b.close(&m)
-  if not ok or m.lacks() { return Checkouts.refuse(first = "could not count the numbers", second = "", third = "") }
-  Shell.say(report)
-  return CommandLine.success
 }
 
 positional fn say_reason(a: &Answer, first: bool, text: [u8]) -> bool {
@@ -654,9 +588,6 @@ positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
       a.say("\n")
     }
     tell(&a, &m, n)
-    if n.member == "" and a.book.now.table.tree(page(&a, n.page).source)[0].tree.kind(n.item) == .Constant {
-      if not destinations(&a, &m, n) { return CommandLine.failed }
-    }
   }
   return 0
 }
@@ -1299,74 +1230,6 @@ positional fn say_through(a: &Answer, m: &Shell.Shell, n: Symbols.Name, pages: [
       a.say("\n")
     }
   }
-}
-
-// Compile one program at a time. Ask for all functions so that an exported function without
-// callers and a copy in another function are both visible.
-positional fn destinations(a: &Answer, m: &Shell.Shell, n: Symbols.Name) -> bool {
-  let e = &a.book.now
-  let t = &e.table
-  let own = page(&a, n.page)
-  let wanted = text_of(&a, n)
-  if looked(&a, &m, Commands.deep_crew(&m), n.page, n.of).worth == "" { return true }
-  if length(picked(&a, n, .reads)) == 0 { return true }
-  let by = &view_from_pointer(&[Pages.System], t.by, 1)[0]
-  a.say("  In the baseline code:\n")
-  let before = a.text.text.count
-  for k in 0..t.programs.count {
-    let files = (t.programs.get(k) else Symbols.Program()).files
-    if not any(for at in files { at == own.source }) { continue }
-    let group = &e.groups[k] else { return false }
-    let imports = stack(Graphs.Graph(ways = group.leads, ends = group.ways.used()))
-    let callers = stack(Graphs.Graph)
-    let asked: &[bool] = m.room.zeros(t.sources.count)
-    asked[own.source] = true else { return false }
-    if not callers.reverse(of = &imports, from = &m.room.from)
-        or not callers.mark_reachable(marks = asked, from = &m.room.from) {
-      return false
-    }
-    let first = stack(Lists.List(u32))
-    for at in files { if (asked[at] else false) { m.room.push(&first, at) } }
-    let marks: &[bool] = m.room.zeros(t.sources.count)
-    NameBook.mark_needed(&e, k, first.used(), marks)
-    NameBook.mark_linked(&e, k, first.used(), marks)
-    let h = stack(Making.Making)
-    if not Making.open(&h, &by) { return false }
-    h.program.keeps_names = true
-    NameBook.add_all(&m, &e, k, marks, asked, &h.program, stack(Lists.List(u32)))
-    let ok = list_destinations(&a, &h, Commands.deep_crew(&m), wanted)
-    if not ok {
-      a.say("    Could not finish the listing.\n")
-      a.say(h.program.messages.used())
-    }
-    NameBook.detach(&h.program)
-    Making.close(&h)
-    if not ok { return false }
-  }
-  if a.text.text.count == before { a.say("    No instruction holds a number from this constant.\n") }
-  return true
-}
-
-positional fn list_destinations(a: &Answer, h: &Making.Making, crew: Crews.Crew, wanted: [u8]) -> bool {
-  let order = Making.Order(
-    system = if Systems.own == .windows then .windows else .linux,
-    examples = true,
-    crew = crew,
-    callers = true,
-    all_functions = true,
-    tells = true,
-    lines = true,
-  )
-  // Empty roots keep all functions without forcing each caller to make an out-of-line call.
-  if not Making.steps(&h, order) or not Making.polish(&h, [], crew) { return false }
-  let roots = stack(Lists.List([u8]))
-  for f in h.steps.functions.used() { h.room.push(&roots, h.room.copy(Pir.text(of = &h.steps, symbol = f.name))) }
-  if not Making.append(&h, "module begins\n", roots.used()) or not Making.program(&h, order, stack(Binaries.Image)) {
-    return false
-  }
-  let map = CodeMaps.listing(&h.room, &h.linked, &h.press.linked)
-  let root = Pir.text(of = &h.steps, symbol = h.steps.name)
-  return CodeMaps.uses(&a.text, map, &h.program, root, wanted)
 }
 
 // ---- What the module says of itself

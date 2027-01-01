@@ -297,9 +297,6 @@ example { finds_rows(7) }
 /// The name that the specification has for [op].
 export positional fn name_of(op: Op) -> [u8] { return rule_of(op).name }
 
-/// Which operands to print behind this instruction.
-export positional fn form_of(op: Op) -> Form { return rule_of(op).form }
-
 /// Puts the bytes of [op] behind [to].
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), op: Op) {
   let code = u16(op)

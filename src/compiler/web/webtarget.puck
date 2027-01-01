@@ -142,7 +142,6 @@ export struct Plan {
 
 /// What [make] wrote of one function.
 export struct Part {
-  origins: [u32]                 /// In a listing only, the source mark of each constant at an offset in hints.
   code: [u8]                     /// Its locals and instructions, with their size before them.
   hints: [u32]                   /// Where a jump stands that nearly always goes the first way.
   asked: [bool]                  /// By helper, whether the code calls it.
@@ -171,7 +170,7 @@ struct Whole {
 // Gives each call of a function that takes any number of arguments an external that takes those of the call. In
 // WebAssembly a function takes what its type says and no more, so each way to call one is an import of its own, all
 // with the same name. [m] stays the same program.
-export positional fn apart_by_arguments(room: &Supplies.Supply, m: &Pir.Module) {
+positional fn apart_by_arguments(room: &Supplies.Supply, m: &Pir.Module) {
   if not any(for one in m.externals.used() { one.variadic }) { return }
   let what = CodeNames.index(&room, &m)
   let first = m.externals.count
@@ -399,7 +398,6 @@ positional fn lower(
   if writes {
     part.code = keep.copy(code.used())
     part.hints = keep.copy(w.hints.used())
-    if p.desk.listing { part.origins = keep.copy(w.origins.used()) }
   }
   part.asked = keep.copy(w.asked)
   part.frame = w.frame

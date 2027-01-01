@@ -53,7 +53,6 @@ export struct Signatures {
 /// What all functions of a module are written with. It is made before the first one and only read while they are
 /// written, so any number of them can be written at once.
 export struct Plan {
-  listing: bool
   names: [CodeNames.Entry]       /// What each symbol of the module is.
   helps: [WebHelps.Help]
   help_index: Indexes.Index      /// The helpers by their names.
@@ -75,8 +74,6 @@ export struct Plan {
 
 /// What the function that is written now takes. Nobody else sees it before it is done.
 export struct Work {
-  mark: u32
-  origins: Lists.List(u32)
   plan: Plan
   room: Supplies.Supply          /// Where all of it lies.
   asked: &[bool]                 /// Which helpers the code calls.
@@ -184,14 +181,7 @@ export positional fn gives_of(s: &Signatures, k: u32) -> [u8] {
 export positional fn refuse(w: &Work, why: [u8]) { if w.refusal == "" { w.refusal = why } }
 
 /// Writes the instruction [op], of which [what stands behind it](WebRules.Form) is still to come, if anything does.
-export positional fn op(w: &Work, op: WebRules.Op) {
-  // A listing uses the relocation of offsets in WebFolds for constants instead of likely branches.
-  if w.plan.listing and (op == .i32_const or op == .i64_const or op == .v128_const) {
-    w.room.push(&w.hints, w.code.count)
-    w.room.push(&w.origins, w.mark)
-  }
-  WebRules.put(&w.room, &w.code, op)
-}
+export positional fn op(w: &Work, op: WebRules.Op) { WebRules.put(&w.room, &w.code, op) }
 
 export positional fn byte(w: &Work, n: u8) { w.room.push(&w.code, n) }
 

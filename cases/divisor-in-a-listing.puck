@@ -1,7 +1,0 @@
-// puckc ask Blocks.index --code --arm64 prints "lsr {..}#12  ; at / page, page = 4096"
-// puckc ask Blocks.index --code --platform web prints "i32.const 12  ;; at / page, page = 4096"
-// puckc ask Blocks.index --code prints "shr {..}12{..}; at / page, page = 4096"
-// puckc ask Blocks.index --steps prints "12{..}; at / page, page = 4096"
-module Blocks
-const page: u32 = 4096
-export fn index(at: u32) -> u32 { return at / page }

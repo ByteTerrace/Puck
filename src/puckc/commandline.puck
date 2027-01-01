@@ -553,12 +553,6 @@ export const opt_arm64: CommandLines.Option = CommandLines.Option(
   says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
 // `ask` takes the same word, and no program behind it.
-const web_code: CommandLines.Option = CommandLines.Option(
-  name = opt_platform.name,
-  value = "web",
-  kind = .choice,
-  says = "List the WebAssembly instructions.",
-)
 const arm64_code: CommandLines.Option = CommandLines.Option(
   name = opt_arm64.name,
   says = "Show the ARM64 code of Linux.",
@@ -881,7 +875,6 @@ export const verb_link: [u8] = "link"
 export const verb_cache: [u8] = "cache"
 export const verb_states: [u8] = "states"
 export const verb_ask: [u8] = "ask"
-export const verb_numbers: [u8] = "numbers"
 export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
 export const verb_move: [u8] = "move"
@@ -901,7 +894,7 @@ export const verbs: [[u8]] = [
   verb_help, verb_run, verb_hand, verb_replay, verb_profile, verb_why, verb_check, verb_explain, verb_format,
   verb_build, verb_compose, verb_page, verb_link, verb_cache, verb_states, verb_ask, verb_rename, verb_change,
   verb_move, verb_edit, verb_mutate, verb_seed, verb_land, verb_emulate, verb_worktree, verb_mcp, verb_language,
-  verb_measure, verb_loops, verb_numbers
+  verb_measure, verb_loops
 ]
 
 /// Whether the command [name] is for work on the compiler, which has a help page of its own.
@@ -1179,33 +1172,20 @@ export positional fn with_command(
     ))
     return does(command = command, shared = shared)
   }
-  if name == verb_numbers {
-    let command = stack(CommandLines.Command(
-      name = verb_numbers,
-      operands = "[<path>...]",
-      summary = "Group whole numbers by value and show literals with a name in scope.",
-      options = [opt_root, opt_and],
-    ))
-    return does(command = command, shared = shared)
-  }
   if name == verb_ask {
     let command = stack(CommandLines.Command(
       name = verb_ask,
       operands = "<name> [<path>...]",
       summary = "Show a declaration, its uses, similar functions or its machine code.",
-      details = "Ask about Module.function or an enum variant. Request code to select an instruction set. Defaults to baseline.",
+      details = "Use --code for Module.function, the exports of Module, or std. Add --called to see the internal calling convention.",
       least = 1,
       options = [
-        opt_root, opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code,
-        web_code
+        opt_root, opt_and, opt_source, opt_alike, opt_code, opt_called, opt_steps, opt_ran, opt_isa, arm64_code
       ],
       rules = [
         wants(opt_isa, opt_code),
         wants(opt_called, opt_code),
         wants(arm64_code, opt_code),
-        wants(web_code, opt_code),
-        CommandLines.Rule(option = web_code.name, other = arm64_code.name, relation = .excludes),
-        CommandLines.Rule(option = web_code.name, other = opt_ran.name, relation = .excludes),
         wants(opt_ran, opt_code),
         CommandLines.Rule(option = opt_ran.name, other = opt_steps.name, relation = .excludes),
         CommandLines.Rule(option = opt_ran.name, other = arm64_code.name, relation = .excludes),
