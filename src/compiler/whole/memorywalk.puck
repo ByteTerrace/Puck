@@ -658,6 +658,34 @@ positional fn run_of(t: &Types.Table, from: u32, to: u32, slot: u32) -> u32 {
   return if next > here then next - here else 1
 }
 
+// The holder [holder], which came in, gave its blocks back: what lay in a slot of the struct around it that some
+// function was seen to put such a block into may be one, so it is over wherever it is shown.
+positional fn end_related(t: &Types.Table, w: &Walk, holder: u32) {
+  let lies = w.contents.get(i64(sat(holder - first_inside))) else { return }
+  if not w.came_in(lies.version) or w.relations.count == 0 { return }
+  let type = kind_of(&t, &w, lies.version)
+  if type == 0 { return }
+  leading(&t, &w, type, &w.atoms)
+  let atoms = stack(Lists.List(u32))
+  w.room.push_all(&atoms, w.atoms.used())
+  for a in atoms.used() {
+    let asked = innermost(&t, type, a, lies.slot)
+    for r in w.relations.used() {
+      if r.type != asked.type or r.shown != asked.shown or r.holder != asked.holder { continue }
+      let found = stack(Lists.List(Fact))
+      w.read(w.inside(lies.version, a), &found)
+      let first = w.lain(w.inside(lies.version, a)) else { continue }
+      if r.deeper == nowhere {
+        w.end(first)
+      } else {
+        let below = stack(Lists.List(Fact))
+        w.read(w.inside(first, r.deeper), &below)
+        if let second = w.lain(w.inside(first, r.deeper)) { w.end(second) }
+      }
+    }
+  }
+}
+
 // ---- Addresses
 
 positional fn finds(op: Core.Op) -> bool {
@@ -823,10 +851,7 @@ positional fn touch(t: &Types.Table, w: &Walk, at: u32, f: Fact) {
     if one.holder != nowhere and one.does != .leaves {
       let lies = w.contents.get(i64(sat(one.holder - first_inside))) else Content(version = nowhere, slot = 0)
       if lies.version == of { continue }
-      if one.mark == nowhere and related(&t, &w, of, one.holder) {
-        w.fail(at, "E019", "use the view before releasing its memory", none)
-        continue
-      }
+
     }
     let need = Need(version = of, event = e)
     if not any(for n in w.needs.used() where n == need) { w.room.push(&w.needs, need) }
@@ -1084,6 +1109,7 @@ positional fn library(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, ru
           for o in by.used() {
             let kept: u32? = if row.does == .ends_since then mark_of(&t, &w, other, o) else none
             let _ = w.end_blocks(o, kept, row.does)
+            if kept == none { end_related(&t, &w, holder) }
           }
           if row.does == .closes {
             let _ = w.now.standings.remove_where(predicate = (it) { it.holder == holder })
@@ -1628,16 +1654,13 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
             }
           }
           let mine: u32? = w.end_blocks(o, kept, one.does)
+          if kept == none and one.mark == nowhere { end_related(&t, &w, holder) }
           if let event = mine {
             for need in said.needs {
               if need.event != i { continue }
               for n in (starts[need.version] else 0)..(stops[need.version] else 0) {
                 let used = before.get(n) else { break }
                 if not w.came_in(used.version) or w.whole_of(used.version) == w.whole_of(up.version) { continue }
-                if related(&t, &w, used.version, holder) {
-                  w.fail(at, "E019", "read the argument before releasing its source", none)
-                  continue
-                }
                 let new = Need(version = w.whole_of(used.version), event = event)
                 if not any(for x in w.needs.used() where x == new) { w.room.push(&w.needs, new) }
               }
@@ -1873,6 +1896,81 @@ positional fn keeps_old(t: &Types.Table, w: &Walk, v: u32) -> bool {
   let type = t.row(Givers.within(&t, owner)).is
   if let known = Meanings.kind(t.run(type.home), t.run(type.name)) { if known.before == .kept { return true } }
   return Givers.says(&t, owner, sat(source.number + 1)) == .keeps
+}
+
+// Puts behind [to] where in a value of [type] the structs that give memory lie, from the slot [first] on: the holders
+// of the library, and sources.
+positional fn find_givers(t: &Types.Table, w: &Walk, type: u32, first: u32, to: &Lists.List(u32)) {
+  let todo = stack(Lists.List(Typed))
+  w.room.push(&todo, Typed(version = first, type = type))
+  var k: u32 = 0
+  while k < todo.count bound 4096 {
+    let one = todo.get(k) else { break }
+    k += 1
+    let row = t.row(one.type)
+    if row.is.form != .record { continue }
+    if Givers.is_source(&t, one.type) or Meanings.kind(t.run(row.is.home), t.run(row.is.name)) != none {
+      w.room.push(&to, one.version)
+      continue
+    }
+    let firsts = t.firsts(one.type)
+    let parts = t.parts(row.is.parts)
+    for n in 0..length(parts) {
+      if parts[n].type != 0 { w.room.push(&todo, Typed(version = sat(one.version + (firsts[n] else 0)), type = parts[n].type)) }
+    }
+  }
+}
+
+// What the head of the called function says that it gives back: the memory that a parameter leads to. What its
+// sources gave is over, and what its views show.
+positional fn declared(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, f: Modules.Function) {
+  let step = w.body.step(at)
+  let params = f.params.view(m.params.used()) else { return }
+  let ends = f.ends.view(m.ends.used()) else []
+  for end in ends {
+    let position = u32(count(for k in 0..end.param where t.row((params[k] else Modules.Param()).type).is.form != .behaviour))
+    let operand = w.body.read(step, position)
+    let type = Givers.within(&t, w.body.value(operand).type)
+    var first: u32 = 0
+    var last = u32(length(t.atoms(type)))
+    var inner = type
+    if end.path != 0 {
+      let firsts = t.firsts(type)
+      first = firsts[end.path - 1] else 0
+      last = firsts[end.path] else last
+      inner = (t.parts(t.row(type).is.parts)[end.path - 1] else Types.Part()).type
+    }
+    let shown = stack(Lists.List(Fact))
+    show(&t, &w, operand, 0, &shown)
+    let holders = stack(Lists.List(u32))
+    find_givers(&t, &w, inner, first, &holders)
+    for f2 in shown.used() {
+      if f2.version == 0 or f2.over { continue }
+      for slot in holders.used() {
+        let by = stack(Lists.List(u32))
+        open_by(&w, w.giver(w.inside(f2.version, slot)), &by)
+        open_by(&w, w.inside(f2.version, slot), &by)
+        for o in by.used() { let _ = w.end_blocks(o, none, .ends_all) }
+        end_related(&t, &w, w.giver(w.inside(f2.version, slot)))
+        end_related(&t, &w, w.inside(f2.version, slot))
+      }
+      // What its views show.
+      let gone = stack(Lists.List(u32))
+      for slot in first..last {
+        let place = w.inside(f2.version, slot)
+        for x in w.now.facts.used() {
+          if x.place == place and x.version != 0 and not x.over and not any(for v in gone.used() where v == x.version) {
+            w.room.push(&gone, x.version)
+          }
+        }
+      }
+      for v in gone.used() {
+        // The struct that a holder lies in is not what it gave.
+        if w.whole_of(v) == w.whole_of(f2.version) { continue }
+        let _ = w.free(v)
+      }
+    }
+  }
 }
 
 // The call [at] returns: room of the frame of the called function is gone, and nothing that stays may show it.
@@ -2122,6 +2220,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
       } else {
         for v in w.body.reads(step) { if carries(&t, w.body.value(v).type) { use(&t, &w, at, v, 0) } }
       }
+      declared(&t, &m, &w, at, f)
       // A block that this function was handed and hands on may run in the call.
       for n in 0..Callorder.handed_by(&t, &m, step) {
         let handed = w.body.handed[sat(step.extra + n)] else { continue }
