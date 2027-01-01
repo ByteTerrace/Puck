@@ -11,12 +11,14 @@
 /// one is the return of the function. The states of all ways to a return with one answer are joined, and a caller that
 /// asks for the answer has each by itself ([apply_told]).
 ///
-/// Not in it yet: a way back to an earlier step. A loop of a function is said by its steps for one turn and a way
-/// around them, which is right for a function that keeps nothing from one turn to the next and for no other.
+/// An edge can lead back. A call waits for the returns of its entry, which may itself be waiting for this call. Only a
+/// reachable return lets the caller continue.
 module MemoryCalls
 import Arenas
+import Lists
 import Meanings
 import MemoryStates
+import Supplies
 
 /// What a step does.
 export enum Does: u8 {
@@ -70,26 +72,155 @@ export struct Handed {
 // The steps that one call can have, so that a step has a number of its own among those of all calls.
 const most_steps: u32 = 4096
 
-// Where the ways of a walk end: what holds on those that came to a return with one answer so far.
-struct Ends { state: MemoryStates.State any: bool = false }
+// The caller is a step in the graph, not the whole stack of callers. A recursive edge can
+// therefore reach an existing entry. Separate entries for the two outcomes of a test keep
+// the answer of one from returning to a caller that knows the other.
+struct Entry { block: u32? = none caller: u32? = none test: MemoryStates.Chosen? = none }
+struct Key { entry: Entry at: u32 test: MemoryStates.Chosen? = none answer: u32? = none }
+struct Point {
+  key: Key
+  state: MemoryStates.Saved
+  marks: &[u32?]
+  queued: bool = false
+}
+struct Wait { entry: Entry caller: u32 }
+struct Walk {
+  room: Supplies.Supply
+  points: Lists.List(Point)
+  todo: Lists.List(u32)
+  waiting: Lists.List(Wait)
+  faults: Lists.List(MemoryStates.Fault)
+}
 
-/// Walks [steps] on the state [s] of the caller with what [given] binds, and has [s] be what holds behind the call,
-/// whatever the function answered. The faults of the steps are faults of [s]. A function with no way to a return leaves
-/// [s] as the walk left it.
-export positional fn apply(w: &MemoryStates.World, s: &MemoryStates.State, steps: [Step], given: &Handed) {
-  let ends = stack([Ends; most_answers])
-  for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
-  walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
-  var any = false
-  for k in 0..most_answers {
-    if not ends[k].any { continue }
-    if any { let _ = MemoryStates.join(&s, &ends[k].state) } else { MemoryStates.fork(&ends[k].state, &s) }
-    any = true
+positional fn queue(q: &Walk, at: u32) {
+  let p = &q.points.used()[at] else { q.room.mark_short() return }
+  if not p.queued {
+    p.queued = true
+    q.room.push(&q.todo, at)
   }
 }
 
+// A mark that differs between ways protects nothing at the join. The same slot can be
+// used again after the next mark. An absent slot on a reset means the whole holder.
+positional fn reach(q: &Walk, key: Key, s: &MemoryStates.State, marks: [u32?]) {
+  for k in 0..q.points.count {
+    let p = &q.points.used()[k] else { break }
+    if p.key != key { continue }
+    let prior = stack(MemoryStates.State)
+    MemoryStates.borrow(&p.state, &prior, &q.room)
+    var changed = MemoryStates.join(&prior, &s)
+    MemoryStates.save(&prior, &p.state)
+    if prior.room.short { q.room.mark_short() return }
+    let saved_marks = p.marks
+    for i in 0..length(saved_marks) {
+      if saved_marks[i] != none and saved_marks[i] != (marks[i] else none) {
+        saved_marks[i] = none
+        changed = true
+      }
+    }
+    if changed { queue(&q, k) }
+    return
+  }
+  let fresh = stack(Point)
+  fresh.key = key
+  let copy = stack(MemoryStates.State)
+  MemoryStates.begin(&copy, &q.room.from)
+  MemoryStates.fork(&s, &copy)
+  MemoryStates.save(&copy, &fresh.state)
+  if copy.room.short { q.room.mark_short() return }
+  fresh.marks = q.room.copy(marks)
+  let k = q.room.put(&q.points, fresh)
+  if not q.room.short { queue(&q, k) }
+}
+
+// Register before asking for the entry. The first return wakes every waiting call.
+// A new caller of an old entry also needs the answers that have already arrived.
+positional fn call(q: &Walk, k: u32, key: Key, entry: Entry, after: u32, s: &MemoryStates.State, marks: [u32?]) {
+  let wait = Wait(entry = entry, caller = k)
+  if not any(for x in q.waiting.used() where x == wait) { q.room.push(&q.waiting, wait) }
+  reach(&q, Key(entry = entry, at = 0, test = entry.test), &s, [])
+  for i in 0..q.points.count {
+    let result = &q.points.used()[i] else { break }
+    if result.key.entry != entry or result.key.answer == none { continue }
+    // Copy before reach can grow the list of points.
+    let saved = stack(MemoryStates.State)
+    MemoryStates.borrow(&result.state, &saved, &q.room)
+    MemoryStates.fork(&saved, &s)
+    if s.room.short { q.room.mark_short() return }
+    reach(&q, Key(entry = key.entry, at = after, test = result.key.test), &s, marks)
+  }
+}
+
+// Returns false for a missing binding. No missing role denotes holder or place zero.
+positional fn effect(
+  w: &MemoryStates.World,
+  s: &MemoryStates.State,
+  given: &Handed,
+  one: Step,
+  site: u32,
+  marks: &[u32?],
+) -> bool {
+  match one.does {
+    takes {
+      let holder = given.holders[one.holder] else { return false }
+      let place = given.places[one.place] else { return false }
+      if let block = MemoryStates.take_at(&w, &s, holder, site) { MemoryStates.hold(&s, place, block) }
+    }
+    uses {
+      let bound_role = given.places[one.place] else { return false }
+      let _ = MemoryStates.use(&s, bound_role)
+    }
+    copies {
+      let place = given.places[one.place] else { return false }
+      let from = given.places[one.from] else { return false }
+      MemoryStates.copy(&s, place, from)
+    }
+    marks {
+      let holder = given.holders[one.holder] else { return false }
+      let slot = one.mark else { return false }
+      if slot >= length(marks) { return false }
+      marks[slot] = MemoryStates.mark(&w, &s, holder)
+    }
+    resets {
+      let holder = given.holders[one.holder] else { return false }
+      var to: u32? = none
+      if let slot = one.mark { to = marks[slot] else { return false } }
+      MemoryStates.reset(&w, &s, holder, to)
+    }
+    closes {
+      let bound_role = given.holders[one.holder] else { return false }
+      MemoryStates.close(&w, &s, bound_role)
+    }
+    frees {
+      let holder = given.holders[one.holder] else { return false }
+      let place = given.places[one.place] else { return false }
+      let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before)
+    }
+    grows {
+      let holder = given.holders[one.holder] else { return false }
+      let place = given.places[one.place] else { return false }
+      let other = given.places[one.from] else { return false }
+      if let block = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
+        MemoryStates.hold(&s, place, block)
+      }
+    }
+    writes_under {
+      let bound_role = given.places[one.place] else { return false }
+      let _ = MemoryStates.write_under(&w, &s, bound_role)
+    }
+    passes { }
+    else { return false }
+  }
+  return true
+}
+
+/// Joins all reachable returns. Faults survive even where no answer is possible.
+export positional fn apply(w: &MemoryStates.World, s: &MemoryStates.State, steps: [Step], given: &Handed) -> bool {
+  return walk(&w, &s, steps, &given, none)
+}
+
 /// Walks [steps] as [apply] does, and has [s] be what holds behind the call where the function gave the answer [answer]
-/// ([Does.returns]). Returns `false`, and leaves [s] as the walk left it, if no way gives that answer.
+/// ([Does.returns]). Returns `false`, and leaves no usable result, if no way gives that answer.
 ///
 /// This is the one tie between two facts that the model keeps: what a function answered, and what it did on the ways to
 /// that answer. A caller that asks for the answer goes on from each with its own state.
@@ -100,96 +231,90 @@ export positional fn apply_told(
   given: &Handed,
   answer: u32 in 0..most_answers,
 ) -> bool {
-  let ends = stack([Ends; most_answers])
-  for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
-  walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
-  if not ends[answer].any { return false }
-  MemoryStates.fork(&ends[answer].state, &s)
-  return true
+  return walk(&w, &s, steps, &given, answer)
 }
 
-// Has the way with the state [s] end with the answer [answer].
-positional fn arrive(ends: &[Ends; most_answers], s: &MemoryStates.State, answer: u32 in 0..most_answers) {
-  if ends[answer].any {
-    let _ = MemoryStates.join(&ends[answer].state, &s)
-  } else {
-    MemoryStates.fork(&s, &ends[answer].state)
-    ends[answer].any = true
-  }
-}
+// Step numbers form disjoint ranges for the root and each block at a call site.
+const per_call: u32 = most_steps * (most_blocks + 1)
+
+// Reaching this bound is a refusal, including when one path has already returned.
+const most_visits: u32 = 1 << 16
 
 positional fn walk(
   w: &MemoryStates.World,
   s: &MemoryStates.State,
   steps: [Step],
-  from: u32,
   given: &Handed,
-  marks: &[u32?; most_marks],
-  ends: &[Ends; most_answers],
-  inside: u32,
-) depth 64 bound greatest(u32) {
-  var at = from
-  for _ in 0..most_steps {
-    let one = steps[at] else { break }
-    // The way that leaves this step out goes on by itself, from what held in front of the step.
+  wanted: u32?,
+) -> bool {
+  let q = stack(Walk)
+  q.room.open(&s.room.from)
+  let here = stack(MemoryStates.State)
+  MemoryStates.begin(&here, &s.room.from)
+  let marks = stack([u32?; most_marks])
+  reach(&q, Key(entry = Entry(), at = 0), &s, [])
+  var at: u32 = 0
+  var done = false
+  var arrived = false
+  for _ in 0..most_visits {
+    if q.room.short or s.room.short or w.room.short or here.room.short { break }
+    let k = q.todo.pop() else { done = true break }
+    let p = &q.points.used()[k] else { break }
+    p.queued = false
+    let saved = stack(MemoryStates.State)
+    MemoryStates.borrow(&p.state, &saved, &q.room)
+    let key = p.key
+    at = key.at
+    if let answer = key.answer {
+      if key.entry.block != none {
+        for wait in q.waiting.used() { if wait.entry == key.entry { queue(&q, wait.caller) } }
+      } else if wanted == none or wanted == answer {
+        if arrived { let _ = MemoryStates.join(&s, &saved) } else { MemoryStates.fork(&saved, &s) }
+        arrived = true
+      }
+      continue
+    }
+    MemoryStates.fork(&saved, &here)
+    if here.room.short { break }
+    for i in 0..most_marks { marks[i] = p.marks[i] else none }
+    var body = steps
+    var base = given.site * per_call
+    if let block = key.entry.block {
+      body = given.blocks[block] else { break }
+      base = base + (block + 1) * most_steps
+    }
+    if length(body) > most_steps or at > length(body) { break }
+    let one = body[at] else Step(does = .returns)
+    let after = one.jumps else at + 1
+    let test: MemoryStates.Chosen? = key.test
     if let instead = one.or_else {
-      let way = stack(MemoryStates.State)
-      MemoryStates.begin(&way, &s.room.from)
-      MemoryStates.fork(&s, &way)
-      let own = stack([u32?; most_marks])
-      for k in 0..most_marks { own[k] = marks[k] }
-      walk(&w, &way, steps, instead, &given, own, &ends, inside)
+      reach(&q, Key(entry = key.entry, at = instead, test = test), &here, marks)
     }
-    let holder = given.holders[one.holder] else 0
-    let place = given.places[one.place] else 0
-    let other = given.places[one.from] else 0
-    match one.does {
-      takes {
-        let step = sat(given.site * most_steps + sat(inside * 256) + at)
-        if let block = MemoryStates.take_at(&w, &s, holder, step) { MemoryStates.hold(&s, place, block) }
-      }
-      uses { let _ = MemoryStates.use(&s, place) }
-      copies { MemoryStates.copy(&s, place, other) }
-      marks {
-        // A number past the marks that a function keeps is kept nowhere, and a reset to it is then a whole one, which
-        // ends no less.
-        if let slot = one.mark { if slot < most_marks { marks[slot] = MemoryStates.mark(&w, &s, holder) } }
-      }
-      resets {
-        var to: u32? = none
-        if let slot = one.mark { to = marks[slot] else none }
-        MemoryStates.reset(&w, &s, holder, to)
-      }
-      closes { MemoryStates.close(&w, &s, holder) }
-      frees { let _ = MemoryStates.resize(&w, &s, holder, place, .freed, one.before) }
-      grows {
-        if let block = MemoryStates.resize(&w, &s, holder, other, .longer, one.before) {
-          MemoryStates.hold(&s, place, block)
-        }
-      }
-      writes_under { let _ = MemoryStates.write_under(&w, &s, place) }
-      runs {
-        let block = given.blocks[one.block] else []
-        let behind = stack([Ends; most_answers])
-        for k in 0..most_answers { MemoryStates.begin(&behind[k].state, &s.room.from) }
-        // A block has marks of its own, and what it takes is told from what the function takes.
-        walk(&w, &s, block, 0, &given, stack([u32?; most_marks]), behind, sat(inside + 1 + one.block))
-        var any = false
-        for k in 0..most_answers {
-          if not behind[k].any { continue }
-          if any { let _ = MemoryStates.join(&s, &behind[k].state) } else { MemoryStates.fork(&behind[k].state, &s) }
-          any = true
-        }
-      }
-      returns {
-        arrive(&ends, &s, one.answer)
-        return
-      }
-      passes { }
+    let site = base + at
+    if one.does == .runs {
+      if one.block >= most_blocks { break }
+      let entry = Entry(block = one.block, caller = site, test = test)
+      call(&q, k, key, entry, after, &here, marks)
+      continue
     }
-    at = one.jumps else at + 1
+    if one.does == .returns {
+      reach(&q, Key(entry = key.entry, at = 0, test = test, answer = one.answer), &here, [])
+      continue
+    }
+    if not effect(&w, &here, &given, one, site, marks) { break }
+    // A fault is observable even where there is no return, or the caller asks for another answer.
+    for f in here.faults.used() {
+      if not any(for x in q.faults.used() where x == f) { q.room.push(&q.faults, f) }
+    }
+    here.faults.clear()
+    reach(&q, Key(entry = key.entry, at = after, test = test), &here, marks)
   }
-  arrive(&ends, &s, 0)
+  for f in q.faults.used() { if not any(for x in s.faults.used() where x == f) { s.room.push(&s.faults, f) } }
+  if not done or s.room.short {
+    MemoryStates.fails(&s, .unfinished, at)
+    return false
+  }
+  return arrived
 }
 // ---- The trial
 
@@ -379,4 +504,64 @@ example {
   // No way of it answers a third thing.
   let never: [Step] = [Step(does = .returns, answer = 0)]
   not apply_told(&t.w, &t.s, never, &call, 1)
+}
+
+// No path leaves the block. The use behind it must not run.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let round: [Step] = [Step(does = .resets, jumps = 0)]
+  call.blocks[0] = round
+  let first = MemoryStates.take(&t.w, &t.s, desk) else { return false }
+  MemoryStates.hold(&t.s, view, first)
+  let run: [Step] = [Step(does = .runs), Step(does = .uses)]
+  not apply_told(&t.w, &t.s, run, &call, 0)
+  not t.s.has(.over)
+}
+
+// Only the recursive way reaches the reset. The base return must wake both callers.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 131072]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let first: [Step] = [Step(does = .runs, block = 1, or_else = 2), Step(does = .resets)]
+  let second: [Step] = [Step(does = .runs)]
+  call.blocks[0] = first
+  call.blocks[1] = second
+  let run: [Step] = [Step(does = .takes), Step(does = .runs), Step(does = .uses)]
+  apply_told(&t.w, &t.s, run, &call, 0)
+  t.s.has(.over) and not t.s.has(.unfinished)
+}
+
+// A cycle with no base has no return. A fault before the call remains observable.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let again: [Step] = [Step(does = .runs)]
+  call.blocks[0] = again
+  let run: [Step] = [Step(does = .takes), Step(does = .resets), Step(does = .uses), Step(does = .runs)]
+  not apply_told(&t.w, &t.s, run, &call, 0)
+  t.s.has(.over) and not t.s.has(.unfinished)
+}
+
+// A use is wrong only on the second turn. Replacing the back edge by a return misses it.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 65536]))
+  let call = stack(Handed(places = stack([view]), holders = stack([desk])))
+  let run: [Step] = [Step(does = .takes), Step(does = .uses), Step(does = .resets, jumps = 1, or_else = 3)]
+  apply_told(&t.w, &t.s, run, &call, 0)
+  t.s.has(.over) and not t.s.has(.unfinished)
+}
+
+// A malformed way invalidates the entire result, even with a return on the other way.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 32768]))
+  let call = stack(Handed(places = [], holders = []))
+  let run: [Step] = [Step(does = .returns, or_else = 2)]
+  not apply_told(&t.w, &t.s, run, &call, 0)
+  t.s.has(.unfinished)
 }

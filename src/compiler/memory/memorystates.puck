@@ -99,6 +99,7 @@ export enum Why: u8 {
   unsettled = 2  /// A holder is opened that is open on one way and closed on another.
   not_whole = 3  /// A block is resized or freed through what is not the whole block as its holder has it now.
   foreign = 4    /// A holder is reset to the mark of another opening.
+  unfinished = 5  /// A graph could not be solved. No partial return is usable.
 }
 
 /// A fault, and the place or the holder that it is about.
@@ -142,6 +143,45 @@ export positional fn open(w: &World, from: &Memory.Source) {
   w.contents = stack(Lists.List(Content))
 }
 
+// A point owns the lists but borrows the walk's allocation source only while it is being updated.
+export struct Saved {
+  facts: Lists.List(Fact)
+  standings: Lists.List(Standing)
+  forked: Lists.List(u32)
+  given: Lists.List(u32)
+  whole: Lists.List(u32)
+  alive: Lists.List(u32)
+  befores: Lists.List(Before)
+  earliers: Lists.List(Earlier)
+  faults: Lists.List(Fault)
+  under: Chosen? = none
+}
+export positional fn save(s: &State, to: &Saved) {
+  to.facts = s.facts
+  to.standings = s.standings
+  to.forked = s.forked
+  to.given = s.given
+  to.whole = s.whole
+  to.alive = s.alive
+  to.befores = s.befores
+  to.earliers = s.earliers
+  to.faults = s.faults
+  to.under = s.under
+}
+export positional fn borrow(s: &Saved, to: &State, room: &Supplies.Supply) {
+  to.room = room
+  to.facts = s.facts
+  to.standings = s.standings
+  to.forked = s.forked
+  to.given = s.given
+  to.whole = s.whole
+  to.alive = s.alive
+  to.befores = s.befores
+  to.earliers = s.earliers
+  to.faults = s.faults
+  to.under = s.under
+}
+
 /// Opens [s] as the state in which nothing was given and every holder is closed, with memory from [from].
 export positional fn begin(s: &State, from: &Memory.Source) {
   s.room.open(&from)
@@ -157,7 +197,8 @@ export positional fn begin(s: &State, from: &Memory.Source) {
   s.under = none
 }
 
-positional fn fails(s: &State, why: Why, at: u32) { s.room.push(&s.faults, Fault(why = why, at = at)) }
+/// Records a refusal even where the path has no return.
+export positional fn fails(s: &State, why: Why, at: u32) { s.room.push(&s.faults, Fault(why = why, at = at)) }
 
 /// Whether [s] has a fault of the kind [why].
 export positional fn has(s: &State, why: Why) -> bool { return any(for one in s.faults.used() where one.why == why) }
