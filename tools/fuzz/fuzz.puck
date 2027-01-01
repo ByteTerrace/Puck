@@ -21,6 +21,7 @@ import NumberPrograms
 import OrderPrograms
 import Paths
 import Program
+import RoomPrograms
 import RowPrograms
 import SharedPrograms
 import Smaller
@@ -60,6 +61,7 @@ orders    Loops whose turns store several things one after the other and read wh
 closing   Loops with one count up and one down that begin anywhere in their type.
 floats    Comparisons of floating-point numbers and their vectors, joined with others, and what they choose between.
 beliefs   What the checker believes of lanes, structs, defaults, enums and counts. One in four breaks a limit.
+rooms     Views of memory that grows, shrinks, resets or ends across branches, loops, calls and blocks.
 """
 
 enum Kind: u8 {
@@ -72,6 +74,7 @@ enum Kind: u8 {
   closing = 15
   floats = 16
   beliefs = 17
+  rooms = 18
 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
@@ -92,7 +95,8 @@ const kinds: [Named] = [
   Named(kind = .orders, name = "orders", front = "o"),
   Named(kind = .closing, name = "closing", front = "l"),
   Named(kind = .floats, name = "floats", front = "v"),
-  Named(kind = .beliefs, name = "beliefs", front = "k")
+  Named(kind = .beliefs, name = "beliefs", front = "k"),
+  Named(kind = .rooms, name = "rooms", front = "u")
 ]
 
 struct Wish {
@@ -100,6 +104,7 @@ struct Wish {
   seed: u64
   count: u32
   only: u32        // The program to draw alone, or [nowhere].
+  knobs: u32       // 5-bit feature mask for `rooms` (31 = all enabled).
   puckc: [u8]
   words: Lists.List([u8])    // What its `check` gets in front of the path.
   out: [u8]
@@ -136,6 +141,7 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
   wish.seed = 1
   wish.count = 100
   wish.only = nowhere
+  wish.knobs = 31
   wish.puckc = ""
   wish.tries = 3000
   var out: [u8] = "out/fuzz"
@@ -177,6 +183,8 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
           wish.only = few
         } else if word == "--tries" {
           wish.tries = few
+        } else if word == "--knobs" and few <= 31 {
+          wish.knobs = few
         } else {
           return false
         }
@@ -206,11 +214,12 @@ struct Desk {
   belief: BeliefPrograms.Program
   choice: ChoicePrograms.Program
   step: StepPrograms.Program
+  room_sheet: Lists.List(u8)
 }
 
 // Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
 // back.
-positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
+positional fn draw(desk: &Desk, kind: Kind, knobs: u32) -> [u8] {
   if kind == .structs or kind == .blocks or kind == .turns {
     desk.whole.drawn = desk.drawn
     desk.whole.draw(desk.room, if kind == .blocks then .open else if kind == .turns then .turning else .closed)
@@ -277,6 +286,11 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.drawn = desk.belief.drawn
     return desk.belief.sheet.used()
   }
+  if kind == .rooms {
+    desk.room_sheet = Lists.List(memory = [])
+    RoomPrograms.draw_with(&desk.drawn, &desk.room, &desk.room_sheet, RoomPrograms.knobs_from(knobs))
+    return desk.room_sheet.used()
+  }
   if kind == .rows {
     desk.row.drawn = desk.drawn
     desk.row.draw(desk.room)
@@ -321,7 +335,7 @@ positional fn done(m: &Program.Program, wish: &Wish) -> u32 {
   for k in first..end {
     desk.begin()
     desk.drawn.begin(desk.room, wish.seed, k)
-    let text = draw(&desk, wish.kind.kind)
+    let text = draw(&desk, wish.kind.kind, wish.knobs)
     let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
     if desk.room.short { return 2 }
     // Any of them can be drawn again, so nobody waits for the disk.
@@ -506,7 +520,7 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
   best.run(&desk.drawn, wish.tries, () {
     desk.begin()
     desk.drawn.begin_again(desk.room, best.next.used())
-    let text = draw(&desk, wish.kind.kind)
+    let text = draw(&desk, wish.kind.kind, wish.knobs)
     let size = length(text)
     let is_found = best.is_smaller(&desk.drawn, size)
         and FileSystem.write(small, text, .visible, FileSystem.How(), &wish.why)
@@ -516,7 +530,7 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
   })
   desk.begin()
   desk.drawn.begin_again(desk.room, best.given.used())
-  let text = draw(&desk, wish.kind.kind)
+  let text = draw(&desk, wish.kind.kind, wish.knobs)
   if not FileSystem.write(small, text, .visible, FileSystem.How(), &wish.why) { return unwritten(&m, &wish) }
   let _ = Verdicts.check(&m, wish.puckc, wish.words.used(), small, &after)
   tell(small, &after)

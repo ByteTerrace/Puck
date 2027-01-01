@@ -1,289 +1,3021 @@
-/// Programs that ask a source for a block in place of another one, and read an old view of it behind that. The block
-/// grows and shrinks in an arena, a reserve or a heap, by `alloc` and `resize` themselves, by [Growable] or by a
-/// function of the program, and other blocks are taken between, which get what it gave back. A view that is still good
-/// shows what the block held when it was made. One that is over is read at most once, as the last thing: that line says
-/// `E019`, and a compiler that takes the program is wrong.
+/// Programs that exercise the memory lifetime check (`E019`, `E011`, `E014`) by combining orthogonal axes of the
+/// subject:
+///
+/// - Memory sources and policies: single and paired arenas, own and foreign marks, nested arenas, copied
+///   `Memory.Source` chains, heaps, reserves, buffers, supplies, custom `raw` sources (keeping, freeing, silent), local
+///   stack buffers and mutable optional/enum/state payloads.
+/// - Storage and path shapes: locals, struct members, deep nested structs (past path-step and summary limits), fixed 1D
+///   and 2D arrays with partial/full/ordered overwrites, slices, shifted slices (`s[i..][1]`), nested views behind
+///   views, optionals (`[u32]?`, `[u32]??`), generic open types (`T`), lists of optionals (`Lists.List([u8]?)`) and
+///   multi-module fact propagation.
+/// - Control flow and lifetimes: straight-line, branches and joins, correlated guards, conditional ends with renewal
+///   (`still` survival across branches, two ends, dead-branch drops and loop turns), callee boolean answers,
+///   loop-invariant guards, loop-carried growth, kin chains across members/functions and single-statement evaluation
+///   order.
+/// - Aliasing and callbacks: distinct, sure-aliased and may-aliased `&Struct` arguments, mutually recursive aliased
+///   cycles, sibling choices, higher-order runners (once, twice, before/after end, restoring, lending), nested
+///   callbacks, conditional inlaying and recursive block-swapping runners.
+///
+/// Each drawn program is backed by an abstract model that determines whether every read, write or escape is valid or
+/// must be refused (`E019`, `E011`, `E014`). Valid programs carry `// edits mend it` so `Casing.takes` judges them as
+/// cases (catching false refusals), and emit an `example` that runs and checks runtime values whenever stack-runnable.
 module RoomPrograms
 import Decisions
 import Lists
 import Supplies
 
-enum Kind: u8 { arena = 0 reserve = 1 heap = 2 }
+/// Controls which orthogonal families [draw_with] enables.
+export struct Knobs {
+  kinds: bool = true    /// Source lifecycles, marks, resizes, kin chains and custom `raw` sources.
+  holders: bool = true  /// Storage containers, arrays, slices, deep paths, optionals, lists, modules and aliases.
+  flow: bool = true     /// Branches, `still` survival, multi-arena joins, callee answers and loops.
+  blocks: bool = true   /// Composable callback runners, nested callbacks and recursive block swaps.
+  views: bool = true    /// Stack escapes (`E011`), payload/state refs (`E014`) and extended chain/kin shapes.
+}
 
-const kinds: [[u8]; 3] = ["Arenas.Arena", "Reserves.Reserve", "Heaps.Heap"]
-const imports: [[u8]; 3] = ["import Arenas\n", "import Reserves\n", "import Heaps\n"]
+/// Decodes a 5-bit mask (`1` kinds, `2` holders, `4` flow, `8` blocks, `16` views) into [Knobs].
+export positional fn knobs_from(mask: u32) -> Knobs {
+  return Knobs(
+    kinds = mask & 1 != 0,
+    holders = mask & 2 != 0,
+    flow = mask & 4 != 0,
+    blocks = mask & 8 != 0,
+    views = mask & 16 != 0,
+  )
+}
 
-// The most views, and the most elements of a block.
-const most_views: u32 = 8
+enum SourceKind: u8 {
+  arena = 0
+  arena_pair = 1
+  arena_marked = 2
+  nested = 3
+  reserve = 4
+  reserve_local = 5
+  heap = 6
+  buffer = 7
+  supply_arena = 8
+  raw_keep = 9
+  raw_free = 10
+  raw_silent = 11
+}
+
+// The most views tracked in `draw_chain_scene`, and the most elements of a block.
+const most_views: u32 = 7
 const most_items: u32 = 64
 
-// What a view shows.
+// Bitmask of imported std modules referenced by the drawn program.
+const imp_arenas: u32 = 1 << 0
+const imp_buffers: u32 = 1 << 1
+const imp_growable: u32 = 1 << 2
+const imp_heaps: u32 = 1 << 3
+const imp_lists: u32 = 1 << 4
+const imp_memory: u32 = 1 << 5
+const imp_pages: u32 = 1 << 6
+const imp_reserves: u32 = 1 << 7
+const imp_supplies: u32 = 1 << 8
+
+// What a tracked view in the chain state machine holds.
 struct View {
-  count: u32 in 0..=most_items = 0  // Its elements, of which
-  sure: u32 in 0..=most_items = 0   // so many are proved to be there.
-  filled: u32 in 0..=most_items = 0  // So many of them hold a number, and those behind them 0.
-  is_given: bool = false            // Whether it has as many as the last number that the function is given.
+  count: u32 in 0..=most_items = 0   // Its elements, of which
+  sure: u32 in 0..=most_items = 0    // so many are proved to be there.
+  filled: u32 in 0..=most_items = 0  // So many hold `i * spread + 1`, and those behind them 0.
+  born: u32 = 0                      // Allocation step number, for mark/reset tracking.
+  source: u8 = 0                     // 0 = primary, 1 = secondary/nested.
+  kin: u8 = 0                        // Resize kin group; a shrink or freeing resize ends the whole group.
+  is_given: bool = false             // Whether its length is the unknown parameter `n`.
   is_over: bool = false
 }
 
 struct Program {
   room: Supplies.Supply
+  knobs: Knobs
   views: [View; most_views]
   count: u32 in 0..=most_views
-  kind: Kind
+  kind: SourceKind
   spread: u32
-  // The last number that the function is given: what is asked for by a number that nobody knows.
   given: u32 in 0..=most_items
-  others: u32               // The blocks that have nothing to do with these.
+  others: u32
+  step_no: u32
+  next_kin: u8
+  has_mark: bool
+  mark_born: u32
+  mark_is_wrong: bool
+  has_nested: bool
+  backing_born: u32
+  backing_over: bool
+  allow_fault: bool
+  allow_cross_mod: bool
+  said_any: bool
+  is_raw: bool
+  raw_header: bool   // True when the scene writes its own `module` headers (e.g., two modules).
+  imports: u32
+  needs: u32
 }
 
-const world_text: [u8] = """
-import Growable
-import Memory
-fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {
-  let made = resize([u32; length(block) + more], &from, block) else { return none }
-  return made
-}
-fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
-  let made = resize([u32; count], &from, block) else { return none }
-  return made
-}
-fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_block(block = block, from = &from) }
-"""
+// Helper declaration bits for `draw_chain_scene`.
+const need_longer: u32 = 1 << 0
+const need_cut: u32 = 1 << 1
+const need_give_back: u32 = 1 << 2
+const need_drop_view: u32 = 1 << 3
+const need_peek: u32 = 1 << 4
+const need_end_a: u32 = 1 << 5
+const need_maybe_end: u32 = 1 << 6
+const need_rewind: u32 = 1 << 7
+const need_end_and_peek: u32 = 1 << 8
+const need_end_and_val: u32 = 1 << 9
+const need_zero_u64: u32 = 1 << 10
+const need_count_desk: u32 = 1 << 11
 
-/// Draws a program from [d], and writes it to [to], in memory of [room].
+/// Draws a program from [d] with default [Knobs], and writes it to [to], in memory of [room].
 export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)) {
-  let p = stack(Program)
+  draw_with(&d, &room, &to, Knobs())
+}
+
+/// Draws a program from [d] under [knobs], and writes it to [to], in memory of [room].
+export positional fn draw_with(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8), knobs: Knobs) {
+  let allow_fault = d.is_so(62)
+  let f1 = pick_family(&d, knobs)
+  let mod1 = stack(Lists.List(u8))
+  let p1 = stack(Program)
+  draw_module(&p1, &d, &room, knobs, f1, allow_fault, true, "PartA", &mod1)
+
+  let mod2 = stack(Lists.List(u8))
+  var any_said = p1.said_any
+  // Compose a second independent module when the first is compact and non-raw, keeping each file ~45-65 lines.
+  if not p1.raw_header and not p1.is_raw and length(mod1.used()) < 2200 {
+    let g = d.open()
+    var f2 = pick_family(&d, knobs)
+    if f2 == f1 and knobs.kinds and knobs.holders and knobs.flow and knobs.blocks and knobs.views {
+      f2 = (f1 + 1) % 7
+    }
+    let allow2 = if allow_fault then d.is_so(65) else false
+    let p2 = stack(Program)
+    draw_module(&p2, &d, &room, knobs, f2, allow2, false, "PartB", &mod2)
+    any_said = any_said or p2.said_any
+    d.close(g)
+  }
+
+  // Right programs still count as cases for `Casing.takes`, so false refusals are caught.
+  room.push_all(&to, "/// Drawn by tools/fuzz.\n")
+  if not any_said {
+    // Split so this generator file is not itself treated as a mended case.
+    room.push_all(&to, "// edits ")
+    room.push_all(&to, "mend it\n")
+  }
+  room.push_all(&to, mod1.used())
+  if length(mod2.used()) != 0 {
+    room.push_all(&to, "\n")
+    room.push_all(&to, mod2.used())
+  }
+}
+
+positional fn draw_module(
+  p: &Program,
+  d: &Decisions.Decisions,
+  room: &Supplies.Supply,
+  knobs: Knobs,
+  family: u32 in 0..7,
+  allow_fault: bool,
+  allow_cross_mod: bool,
+  mod_name: [u8],
+  to: &Lists.List(u8),
+) {
   p.room = room
-  p.kind = Kind(d.below(3))
+  p.knobs = knobs
   p.spread = 1 + d.below(50)
   p.given = d.below(most_items + 1)
-  p.room.push_all(&to, "/// Drawn by tools/fuzz.\nmodule Made\n")
-  p.room.push_all(&to, imports[u8(p.kind)])
-  p.room.push_all(&to, world_text)
-  p.room.push_all(&to, "\nfn work(kept: &")
-  p.room.push_all(&to, kinds[u8(p.kind)])
-  p.room.push_all(&to, ", n: u32 in 0..=64) -> u32 {\n")
-  begin_block(&p, &d, &to)
-  for _ in 0..most_views - 1 {
-    let group = d.open()
-    let is_last = not d.is_so(80)
-    if not is_last { draw_step(&p, &d, &to) }
-    d.close(group)
-    if is_last { break }
+  p.allow_fault = allow_fault
+  p.allow_cross_mod = allow_cross_mod
+
+  let body = stack(Lists.List(u8))
+  if family == 0 {
+    draw_axes_scene(&p, &d, &body)
+  } else if family == 1 {
+    draw_chain_scene(&p, &d, &body)
+  } else if family == 2 {
+    draw_container_scene(&p, &d, &body)
+  } else if family == 3 {
+    draw_flow_still_scene(&p, &d, &body)
+  } else if family == 4 {
+    draw_alias_twins_scene(&p, &d, &body)
+  } else if family == 5 {
+    draw_block_scene(&p, &d, &body)
+  } else {
+    draw_escape_ref_scene(&p, &d, &body)
   }
-  let uses_old = d.is_so(50)
-  for k in 0..p.count { if not p.views[k].is_over { read(&p, &d, &to, k) } }
-  let overs = count(for one in p.views[0..p.count] where one.is_over and one.count != 0)
-  if uses_old and overs != 0 {
-    let nth = d.below(max(overs, 1))
-    var seen: u32 = 0
-    for k in 0..p.count {
-      let one = p.views[k] else { break }
-      if not one.is_over or one.count == 0 { continue }
-      if seen == nth { read(&p, &d, &to, k) }
-      wrap(seen += 1)
+
+  if not p.raw_header {
+    say(&p, &to, "module ")
+    say(&p, &to, mod_name)
+    say(&p, &to, "\n")
+    emit_imports(&p, &to)
+    emit_chain_helpers(&p, &to)
+  }
+  say(&p, &to, body.used())
+}
+
+// Weighted choice among the 7 orthogonal families respecting [knobs].
+positional fn pick_family(d: &Decisions.Decisions, knobs: Knobs) -> u32 in 0..7 {
+  let pick = d.below(100)
+  if pick < 24 and knobs.kinds and knobs.holders { return 0 }
+  if pick < 40 and knobs.kinds { return 1 }
+  if pick < 60 and knobs.holders { return 2 }
+  if pick < 74 and knobs.flow { return 3 }
+  if pick < 81 and knobs.holders { return 4 }
+  if pick < 88 and knobs.blocks { return 5 }
+  if knobs.views { return 6 }
+  if knobs.kinds { return 1 }
+  if knobs.holders { return 2 }
+  if knobs.flow { return 3 }
+  if knobs.blocks { return 5 }
+  return 1
+}
+
+// ---- Text and annotation helpers
+
+positional fn say(p: &Program, to: &Lists.List(u8), text: [u8]) { p.room.push_all(&to, text) }
+
+positional fn num(p: &Program, to: &Lists.List(u8), n: u32) { p.room.push_number(&to, n) }
+
+// Split `// ` and `says ` so this file is never read as a case itself.
+positional fn mark_code(p: &Program, to: &Lists.List(u8), code: [u8]) {
+  say(&p, &to, "  // ")
+  say(&p, &to, "says ")
+  say(&p, &to, code)
+  p.said_any = true
+}
+
+positional fn mark_e019(p: &Program, to: &Lists.List(u8)) { mark_code(&p, &to, "E019") }
+
+positional fn mark_e011(p: &Program, to: &Lists.List(u8)) { mark_code(&p, &to, "E011") }
+
+positional fn mark_e014(p: &Program, to: &Lists.List(u8)) { mark_code(&p, &to, "E014") }
+
+positional fn emit_imports(p: &Program, to: &Lists.List(u8)) {
+  if p.imports & imp_arenas != 0 { say(&p, &to, "import Arenas\n") }
+  if p.imports & imp_buffers != 0 { say(&p, &to, "import Buffers\n") }
+  if p.imports & imp_growable != 0 { say(&p, &to, "import Growable\n") }
+  if p.imports & imp_heaps != 0 { say(&p, &to, "import Heaps\n") }
+  if p.imports & imp_lists != 0 { say(&p, &to, "import Lists\n") }
+  if p.imports & imp_memory != 0 { say(&p, &to, "import Memory\n") }
+  if p.imports & imp_pages != 0 { say(&p, &to, "import Pages\n") }
+  if p.imports & imp_reserves != 0 { say(&p, &to, "import Reserves\n") }
+  if p.imports & imp_supplies != 0 { say(&p, &to, "import Supplies\n") }
+}
+
+positional fn use_helper(p: &Program, bit: u32, imps: u32) {
+  p.needs = p.needs | bit
+  p.imports = p.imports | imps
+}
+
+positional fn emit_chain_helpers(p: &Program, to: &Lists.List(u8)) {
+  if p.kind == .raw_keep {
+    say(
+      &p,
+      &to,
+      "struct KeepPool { source: Memory.Source = unsafe { Memory.Source(take = null, resize = null, of = null, keeps = true) } }\n",
+    )
+  } else if p.kind == .raw_free {
+    say(
+      &p,
+      &to,
+      "struct FreePool { source: Memory.Source = unsafe { Memory.Source(take = null, resize = null, of = null, frees = true) } }\n",
+    )
+  }
+  if p.needs & need_longer != 0 {
+    say(&p, &to, "fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {\n")
+    say(
+      &p,
+      &to,
+      "  let made = resize([u32; length(block) + more], &from, block) else { return none }\n  return made\n}\n",
+    )
+  }
+  if p.needs & need_cut != 0 {
+    say(&p, &to, "fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {\n")
+    say(&p, &to, "  let made = resize([u32; count], &from, block) else { return none }\n  return made\n}\n")
+  }
+  if p.needs & need_give_back != 0 {
+    say(
+      &p,
+      &to,
+      "fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_block(block = block, from = &from) }\n",
+    )
+  }
+  if p.needs & need_drop_view != 0 { say(&p, &to, "fn drop_view(block: &[u32]) ends block { }\n") }
+  if p.needs & need_peek != 0 { say(&p, &to, "fn peek(v: [u32], at: u32) -> u32 { return v[at] else 1000 }\n") }
+  if p.needs & need_end_a != 0 { say(&p, &to, "fn end_a(a: &Arenas.Arena) { a.reset(0) }\n") }
+  if p.needs & need_maybe_end != 0 {
+    say(&p, &to, "fn maybe_end(a: &Arenas.Arena, yes: bool) { if yes { a.reset(0) } }\n")
+  }
+  if p.needs & need_rewind != 0 { say(&p, &to, "fn rewind(a: &Arenas.Arena, m: u64) ends a since m { a.reset(m) }\n") }
+  if p.needs & need_end_and_peek != 0 {
+    say(&p, &to, "fn end_and_peek(a: &Arenas.Arena, v: [u32]) -> u32 {\n  a.reset(0)\n  return v[0] else 0\n}\n")
+  }
+  if p.needs & need_end_and_val != 0 {
+    say(&p, &to, "fn end_and_val(a: &Arenas.Arena) -> u32 {\n  a.reset(0)\n  return 7\n}\n")
+  }
+  if p.needs & need_zero_u64 != 0 { say(&p, &to, "fn zero_mark() -> u64 { return 0 }\n") }
+  if p.needs & need_count_desk != 0 {
+    say(&p, &to, "struct CountDesk { many: u64 }\nfn clear_many(d: &CountDesk) { d.many = 1 }\n")
+  }
+}
+
+// ============================================================================
+// FAMILY 0: Unified Compositional Axes Engine
+//   Cross-product of (Place x Delivery x End x Flow/Overwrite x Read),
+//   judged by an exact abstract model and verified at runtime when valid.
+// ============================================================================
+
+positional fn draw_axes_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let place = d.below(8)   // 0=local 1=member 2=nested 3=elem0 4=elem_i 5=elem_member 6=opt 7=behind_view
+  let put = d.below(4)     // 0=direct 1=callee_ret 2=callback_put 3=loop_put
+  var end = d.below(9)     // 0=reset_b 1=reset_a 2=mark_after 3=mark_before 4=wrong_mark 5=callee_end 6=cb_end 7=free_or_shrink 8=nested_backing
+  if (end == 7 or end == 8) and put != 0 { end = 1 }
+  let end_yes = if end == 5 then d.is_so(65) else true
+  let use_nested_cb = end == 6 and d.is_so(45)
+  let use_shrink = end == 7 and d.is_so(50)
+  var flow = d.below(5)    // 0=straight 1=overwrite 2=branch_renew 3=correlated 4=loop_read_end
+  let renew = d.is_so(55)
+  let full_cover = d.is_so(55)
+  let once_loop = flow == 4 and d.is_so(35)
+  let read = d.below(3)    // 0=direct 1=callee_peek 2=callback_read
+  let val: u32 = 10 + (p.spread % 40)
+  let val2: u32 = 60 + (p.spread % 30)
+
+  let end_kills_a = end == 1 or end == 3 or end == 4 or (end == 5 and end_yes) or end == 6 or end == 7 or end == 8
+  let end_kills_b = end == 0
+  let container_killed = place == 7 and end_kills_b
+  let held_killed = end_kills_a
+  if container_killed and flow == 1 { flow = 0 }
+
+  // When `put == 1` (`make_v`), optionally renew by calling `make_v` again after reset (tests site reuse / `outdate`).
+  let renew_by_call = put == 1
+      and (flow == 1 or (flow == 2 and renew))
+      and not container_killed
+      and place != 4
+      and place != 5
+      and place != 6
+      and d.is_so(55)
+
+  // Abstract model verdict.
+  let strong_clear = (place != 4 and place != 5) or full_cover
+  let is_dead = if flow == 0 then (container_killed or held_killed)
+      else if flow == 1 then (held_killed and not strong_clear)
+      else if flow == 2 then (container_killed or (held_killed and not (renew and strong_clear)))
+      else if flow == 3 then false
+      else if once_loop then false
+      else (container_killed or held_killed)
+
+  let fallback: u32 = 1
+  let exp_single: u32 = if flow == 1 and strong_clear then (if renew_by_call then val2 else fallback) else val
+  let exp_val: u32 = if flow == 4 then (if once_loop then val else wrap(val * 2)) else exp_single
+
+  // Emit only needed structs & helpers.
+  if place == 1 or place == 2 or place == 5 or place == 7 { say(&p, &to, "struct Desk { v: [u32] = [] }\n") }
+  if place == 2 { say(&p, &to, "struct Outer { in1: Desk = Desk() }\n") }
+  if put == 1 {
+    say(&p, &to, "fn make_v(a: &Arenas.Arena, x: u32) -> [u32] {\n")
+    say(&p, &to, "  let r = alloc([u32; 2], &a.source) else { return [] }\n  r[0] = x\n  return r\n}\n")
+    if place == 6 { say(&p, &to, "fn pass(x: T) -> T where T in any { return x }\n") }
+  }
+  if place == 6 { say(&p, &to, "fn wrap_opt(x: T) -> T? where T in any { return x }\n") }
+  if put == 2 or (end == 6 and not use_nested_cb) or read == 2 { say(&p, &to, "fn run_once(do: fn()) { do() }\n") }
+  if end == 5 {
+    if end_yes {
+      say(&p, &to, "fn end_a(a: &Arenas.Arena) { a.reset(0) }\n")
+    } else {
+      say(&p, &to, "fn maybe_end(a: &Arenas.Arena, yes: bool) { if yes { a.reset(0) } }\n")
     }
   }
-  p.room.push_all(&to, "  return 0\n}\n")
-  // The others need a system, so of them only the check says something.
-  if p.kind == .arena {
-    p.room.push_all(
+  if use_nested_cb {
+    say(&p, &to, "fn end_a(a: &Arenas.Arena) { a.reset(0) }\n")
+    say(&p, &to, "fn run_fn(a: &Arenas.Arena, cb: fn(a: &Arenas.Arena)) { cb(a = &a) }\n")
+  }
+  if end == 7 and not use_shrink { p.imports = p.imports | imp_growable }
+  if read == 1 { say(&p, &to, "fn peek_v(v: [u32]) -> u32 { return v[0] else 1 }\n") }
+
+  say(
+    &p,
+    &to,
+    "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, fresh: [u32], i: u32 in 0..2, flag: bool, turns: u32 in 0..=3) -> u32 {\n",
+  )
+
+  // Declare storage container.
+  if place == 0 {
+    say(&p, &to, "  var slot: [u32] = []\n")
+  } else if place == 1 {
+    say(&p, &to, "  let d = stack(Desk)\n")
+  } else if place == 2 {
+    say(&p, &to, "  let o = stack(Outer)\n")
+  } else if place == 3 or place == 4 {
+    say(&p, &to, "  let arr = stack([[u32]; 2])\n")
+  } else if place == 5 {
+    say(&p, &to, "  let row = stack([Desk; 2])\n")
+  } else if place == 6 {
+    say(&p, &to, "  var opt: [u32]? = none\n")
+  } else {
+    say(&p, &to, "  let box = alloc([Desk; 2], &b.source) else { return 0 }\n")
+  }
+
+  if end == 8 {
+    say(&p, &to, "  let backing = alloc([u8; 2048], &a.source) else { return 0 }\n")
+    say(&p, &to, "  let nested = stack(Arenas.Arena)\n  nested.over(backing)\n")
+  }
+
+  // Mark before alloc (end == 3) or foreign mark (end == 4).
+  if end == 3 {
+    say(&p, &to, "  let m0 = a.mark()\n")
+  } else if end == 4 {
+    say(&p, &to, "  let m0 = b.mark()\n")
+  }
+
+  // Allocate & store into the drawn place via the drawn delivery.
+  if put == 0 {
+    say(
+      &p,
       &to,
-      "example {\n  let kept = stack(Arenas.Arena)\n  kept.over(stack([u8; 8192]))\n  work(kept = &kept, n = ",
+      if end == 8 then "  let raw = alloc([u32; 2], &nested.source) else { return 0 }\n  raw[0] = "
+          else "  let raw = alloc([u32; 2], &a.source) else { return 0 }\n  raw[0] = ",
     )
-    p.room.push_number(&to, p.given)
-    p.room.push_all(&to, ") == 0\n}\n")
+    num(&p, &to, val)
+    say(&p, &to, "\n  let view: [u32] = if turns == 0 then [] else raw\n")
+    emit_axes_store(&p, &to, place, "  ", "view")
+  } else if put == 1 {
+    say(&p, &to, "  let got = make_v(a = &a, x = ")
+    num(&p, &to, val)
+    say(&p, &to, ")\n")
+    emit_axes_store(&p, &to, place, "  ", if place == 6 then "pass(x = got)" else "got")
+  } else if put == 2 {
+    say(&p, &to, "  run_once(do = () {\n    if let tmp = alloc([u32; 2], &a.source) {\n      tmp[0] = ")
+    num(&p, &to, val)
+    say(&p, &to, "\n      let view: [u32] = tmp\n")
+    emit_axes_store(&p, &to, place, "      ", "view")
+    say(&p, &to, "    }\n  })\n")
+  } else {
+    say(&p, &to, "  for _ in 0..turns {\n    let tmp = alloc([u32; 2], &a.source) else { return 0 }\n    tmp[0] = ")
+    num(&p, &to, val)
+    say(&p, &to, "\n    let view: [u32] = tmp\n")
+    emit_axes_store(&p, &to, place, "    ", "view")
+    say(&p, &to, "  }\n")
+  }
+
+  // Own mark taken AFTER alloc (spares `a`'s allocation).
+  if end == 2 { say(&p, &to, "  let m0 = a.mark()\n") }
+
+  // Emit control flow + end + overwrite + read.
+  if flow == 0 {
+    emit_axes_end(&p, &to, end, end_yes, use_nested_cb, use_shrink, "  ", false)
+    emit_axes_read(&p, &to, place, read, "  ", is_dead, false)
+  } else if flow == 1 {
+    emit_axes_end(&p, &to, end, end_yes, use_nested_cb, use_shrink, "  ", false)
+    if renew_by_call {
+      say(&p, &to, "  let fresh2 = make_v(a = &a, x = ")
+      num(&p, &to, val2)
+      say(&p, &to, ")\n")
+      emit_axes_store(&p, &to, place, "  ", "fresh2")
+    } else {
+      emit_axes_clear(&p, &to, place, full_cover, "  ")
+    }
+    emit_axes_read(&p, &to, place, read, "  ", is_dead, false)
+  } else if flow == 2 {
+    say(&p, &to, "  if flag {\n")
+    emit_axes_end(&p, &to, end, end_yes, use_nested_cb, use_shrink, "    ", false)
+    if renew and not container_killed {
+      if renew_by_call {
+        say(&p, &to, "    let fresh2 = make_v(a = &a, x = ")
+        num(&p, &to, val2)
+        say(&p, &to, ")\n")
+        emit_axes_store(&p, &to, place, "    ", "fresh2")
+      } else {
+        emit_axes_clear(&p, &to, place, full_cover, "    ")
+      }
+    }
+    say(&p, &to, "  }\n")
+    emit_axes_read(&p, &to, place, read, "  ", is_dead, false)
+  } else if flow == 3 {
+    say(&p, &to, "  if flag {\n")
+    emit_axes_end(&p, &to, end, end_yes, use_nested_cb, use_shrink, "    ", false)
+    say(&p, &to, "  }\n  if not flag {\n")
+    emit_axes_read(&p, &to, place, read, "    ", false, false)
+    say(&p, &to, "  }\n  return 0\n")
+  } else {
+    say(
+      &p,
+      &to,
+      if once_loop then "  var sum: u32 = 0\n  for _ in 0..1u32 {\n" else "  var sum: u32 = 0\n  for _ in 0..turns {\n",
+    )
+    emit_axes_read(&p, &to, place, read, "    ", is_dead, true)
+    emit_axes_end(&p, &to, end, end_yes, use_nested_cb, use_shrink, "    ", not once_loop and end == 7)
+    say(&p, &to, "  }\n  return sum\n")
+  }
+  say(&p, &to, "}\n")
+
+  // Every valid axes program is stack-runnable and verified against the model's exact value.
+  if not p.said_any {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 8192]))\n")
+    say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 8192]))\n")
+    say(&p, &to, "  let f = stack([1u32, 2])\n")
+    say(&p, &to, "  work(a = &a, b = &b, fresh = f, i = 0, flag = false, turns = 2) == ")
+    num(&p, &to, exp_val)
+    say(&p, &to, "\n}\n")
   }
 }
 
-// Begins the line that makes the next view.
-positional fn name_next(p: &Program, to: &Lists.List(u8)) {
-  p.room.push_all(&to, "  let v")
-  p.room.push_number(&to, p.count)
+positional fn emit_axes_store(p: &Program, to: &Lists.List(u8), place: u32, ind: [u8], rhs: [u8]) {
+  say(&p, &to, ind)
+  if place == 0 {
+    say(&p, &to, "slot = ")
+    say(&p, &to, rhs)
+  } else if place == 1 {
+    say(&p, &to, "d.v = ")
+    say(&p, &to, rhs)
+  } else if place == 2 {
+    say(&p, &to, "o.in1.v = ")
+    say(&p, &to, rhs)
+  } else if place == 3 {
+    say(&p, &to, "arr[0] = ")
+    say(&p, &to, rhs)
+  } else if place == 4 {
+    say(&p, &to, "arr[i] = ")
+    say(&p, &to, rhs)
+  } else if place == 5 {
+    say(&p, &to, "row[i].v = ")
+    say(&p, &to, rhs)
+  } else if place == 6 {
+    say(&p, &to, "opt = wrap_opt(x = ")
+    say(&p, &to, rhs)
+    say(&p, &to, ")")
+  } else {
+    say(&p, &to, "box[0].v = ")
+    say(&p, &to, rhs)
+  }
+  say(&p, &to, "\n")
 }
 
-// What ends that line, and what a function takes a source by.
-const or_leave: [u8] = " else { return 1000 }\n"
-const kept_source: [u8] = "&kept.source"
+positional fn emit_axes_clear(p: &Program, to: &Lists.List(u8), place: u32, full_cover: bool, ind: [u8]) {
+  if place == 0 {
+    say(&p, &to, ind)
+    say(&p, &to, "slot = fresh\n")
+  } else if place == 1 {
+    say(&p, &to, ind)
+    say(&p, &to, "d.v = fresh\n")
+  } else if place == 2 {
+    say(&p, &to, ind)
+    say(&p, &to, "o.in1.v = fresh\n")
+  } else if place == 3 {
+    say(&p, &to, ind)
+    say(&p, &to, "arr[0] = fresh\n")
+  } else if place == 4 {
+    if full_cover {
+      say(&p, &to, ind)
+      say(&p, &to, "arr[0] = fresh\n")
+    }
+    say(&p, &to, ind)
+    say(&p, &to, "arr[1] = fresh\n")
+  } else if place == 5 {
+    if full_cover {
+      say(&p, &to, ind)
+      say(&p, &to, "row[0] = Desk(v = fresh)\n")
+    }
+    say(&p, &to, ind)
+    say(&p, &to, "row[1] = Desk(v = fresh)\n")
+  } else if place == 6 {
+    say(&p, &to, ind)
+    say(&p, &to, "opt = if turns == 0 then none else wrap_opt(x = fresh)\n")
+  } else {
+    say(&p, &to, ind)
+    say(&p, &to, "box[0].v = fresh\n")
+  }
+}
 
-positional fn add(p: &Program, one: View) {
+positional fn emit_axes_end(
+  p: &Program,
+  to: &Lists.List(u8),
+  end: u32,
+  end_yes: bool,
+  use_nested_cb: bool,
+  use_shrink: bool,
+  ind: [u8],
+  expect_e019: bool,
+) {
+  say(&p, &to, ind)
+  if end == 0 {
+    say(&p, &to, "b.reset(0)")
+  } else if end == 1 or end == 8 {
+    say(&p, &to, "a.reset(0)")
+  } else if end == 2 or end == 3 or end == 4 {
+    say(&p, &to, "a.reset(m0)")
+  } else if end == 5 {
+    say(&p, &to, if end_yes then "end_a(a = &a)" else "maybe_end(a = &a, yes = false)")
+  } else if end == 6 {
+    say(&p, &to, if use_nested_cb then "run_fn(a = &a, cb = end_a)" else "run_once(do = () { a.reset(0) })")
+  } else {
+    say(
+      &p,
+      &to,
+      if use_shrink then "let _ = resize([u32; 1], &a.source, raw)"
+          else "Growable.free_block(block = raw, from = &a.source)",
+    )
+  }
+  if expect_e019 { mark_e019(&p, &to) }
+  say(&p, &to, "\n")
+}
+
+positional fn axes_slot_expr(place: u32) -> [u8] {
+  if place == 0 { return "slot" }
+  if place == 1 { return "d.v" }
+  if place == 2 { return "o.in1.v" }
+  if place == 3 or place == 4 { return "arr[0]" }
+  if place == 5 { return "row[0].v" }
+  if place == 6 { return "unwrapped" }
+  return "box[0].v"
+}
+
+positional fn emit_axes_read(
+  p: &Program,
+  to: &Lists.List(u8),
+  place: u32,
+  read: u32,
+  ind: [u8],
+  is_dead: bool,
+  in_loop: bool,
+) {
+  if place == 6 {
+    say(&p, &to, ind)
+    say(&p, &to, "let unwrapped: [u32] = opt else []\n")
+  }
+  let expr = axes_slot_expr(place)
+  if read == 2 {
+    say(&p, &to, ind)
+    say(&p, &to, "var out: u32 = 0\n")
+    say(&p, &to, ind)
+    say(&p, &to, "run_once(do = () { out = ")
+    say(&p, &to, expr)
+    say(&p, &to, "[0] else 1 })")
+    if is_dead { mark_e019(&p, &to) }
+    say(&p, &to, "\n")
+    say(&p, &to, ind)
+    say(&p, &to, if in_loop then "sum = wrap(sum + out)\n" else "return out\n")
+    return
+  }
+  say(&p, &to, ind)
+  say(&p, &to, if in_loop then "sum = wrap(sum + (" else "return ")
+  if read == 1 {
+    say(&p, &to, "peek_v(v = ")
+    say(&p, &to, expr)
+    say(&p, &to, ")")
+  } else {
+    say(&p, &to, expr)
+    say(&p, &to, "[0] else 1")
+  }
+  if in_loop { say(&p, &to, "))") }
+  if is_dead { mark_e019(&p, &to) }
+  say(&p, &to, "\n")
+}
+
+// ============================================================================
+// FAMILY 0: Source lifecycles, marks, resizes, non-monotonic counts & kin chains
+// ============================================================================
+
+positional fn is_freeing_kind(kind: SourceKind) -> bool {
+  return kind == .heap or kind == .buffer or kind == .raw_free
+}
+
+positional fn is_arena_kind(kind: SourceKind) -> bool {
+  return kind == .arena or kind == .arena_pair or kind == .arena_marked or kind == .nested or kind == .supply_arena
+}
+
+positional fn kept_type(kind: SourceKind) -> [u8] {
+  return match kind {
+    arena, arena_pair, arena_marked, nested, supply_arena { "Arenas.Arena" }
+    reserve, reserve_local { "Reserves.Reserve" }
+    heap { "Heaps.Heap" }
+    buffer { "Buffers.Buffer" }
+    raw_keep { "KeepPool" }
+    raw_free, raw_silent { "FreePool" }
+  }
+}
+
+const or_leave: [u8] = " else { return 1000 }\n"
+
+positional fn add_view(p: &Program, one: View) {
   p.views[p.count] = one else { return }
   p.count = min(p.count + 1, most_views)
 }
 
-// Every view of the block that is there is over.
-positional fn end_all(p: &Program) { for k in 0..p.count { p.views[k].is_over = true } }
-
-// Writes a block that has nothing to do with the ones before, whose elements each hold a number.
-positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
-  let count = 1 + d.below(most_items / 2)
-  name_next(&p, &to)
-  p.room.push_all(&to, " = alloc([u32; ")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, "], ")
-  p.room.push_all(&to, kept_source)
-  p.room.push_all(&to, ")")
-  p.room.push_all(&to, or_leave)
-  p.room.push_all(&to, "  for i in 0..")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, " { v")
-  p.room.push_number(&to, p.count)
-  p.room.push_all(&to, "[i] = i * ")
-  p.room.push_number(&to, p.spread)
-  p.room.push_all(&to, " + 1 }\n")
-  add(&p, View(count = count, sure = count, filled = count))
+positional fn end_kin(p: &Program, kin: u8) {
+  for k in 0..p.count { if p.views[k].kin == kin { p.views[k].is_over = true } }
 }
 
-// Writes a block that takes what was given back by then, and fills it.
+positional fn end_source(p: &Program, src: u8, since_born: u32) {
+  for k in 0..p.count {
+    if p.views[k].source == src and p.views[k].born >= since_born { p.views[k].is_over = true }
+  }
+  if src == 0 and p.has_nested and p.backing_born >= since_born {
+    p.backing_over = true
+    for k in 0..p.count { if p.views[k].source == 1 { p.views[k].is_over = true } }
+  }
+}
+
+positional fn src_expr(p: &Program, src: u8) -> [u8] {
+  if src == 1 {
+    return if p.kind == .arena_pair then "&other.source" else "&nested.source"
+  }
+  return "&kept.source"
+}
+
+positional fn name_next(p: &Program, to: &Lists.List(u8)) {
+  say(&p, &to, "  let v")
+  num(&p, &to, p.count)
+}
+
+positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), src: u8) {
+  if p.count >= most_views { return }
+  let count = 2 + d.below(most_items / 2 - 1)
+  p.step_no = wrap(p.step_no + 1)
+  p.next_kin = wrap(p.next_kin + 1)
+  name_next(&p, &to)
+  say(&p, &to, " = alloc([u32; ")
+  num(&p, &to, count)
+  say(&p, &to, "], ")
+  say(&p, &to, src_expr(&p, src))
+  say(&p, &to, ")")
+  say(&p, &to, or_leave)
+  say(&p, &to, "  for i in 0..")
+  num(&p, &to, count)
+  say(&p, &to, " { v")
+  num(&p, &to, p.count)
+  say(&p, &to, "[i] = i * ")
+  num(&p, &to, p.spread)
+  say(&p, &to, " + 1 }\n")
+  add_view(&p, View(count = count, sure = count, filled = count, born = p.step_no, source = src, kin = p.next_kin))
+}
+
 positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   let count = 1 + d.below(most_items)
-  p.others += 1 else { return }
-  p.room.push_all(&to, "  let o")
-  p.room.push_number(&to, p.others)
-  p.room.push_all(&to, " = alloc([u32; ")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, "], ")
-  p.room.push_all(&to, kept_source)
-  p.room.push_all(&to, ")")
-  p.room.push_all(&to, or_leave)
-  p.room.push_all(&to, "  for i in 0..")
-  p.room.push_number(&to, count)
-  p.room.push_all(&to, " { o")
-  p.room.push_number(&to, p.others)
-  p.room.push_all(&to, "[i] = 0xFFFFFFFF }\n")
+  p.others = wrap(p.others + 1)
+  say(&p, &to, "  let o")
+  num(&p, &to, p.others)
+  say(&p, &to, " = alloc([u32; ")
+  num(&p, &to, count)
+  say(&p, &to, "], &kept.source)")
+  say(&p, &to, or_leave)
+  say(&p, &to, "  for i in 0..")
+  num(&p, &to, count)
+  say(&p, &to, " { o")
+  num(&p, &to, p.others)
+  say(&p, &to, "[i] = 0xFFFFFFFF }\n")
 }
 
-// Writes that the block is asked for again, or given back.
-positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
-  if p.count >= most_views { return }
-  let last = p.count - 1 else { return }
-  let was = p.views[last] else { return }
-  let how = d.below(10)
-  // Of a view that was cut to nothing nobody knows that it shows nothing.
-  let is_known = was.count != 0 and was.sure == was.count
+positional fn draw_chain_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  // Non-monotonic resize counts and multi-step source growth (`nosmaller`, kin chains).
+  if p.knobs.views and d.is_so(25) {
+    draw_tricky_resize(&p, &d, &to)
+    return
+  }
+
+  p.kind = SourceKind(d.below(12))
+  if p.kind == .raw_silent and not p.allow_fault { p.kind = .raw_keep }
+  if p.kind == .raw_silent {
+    draw_silent_source(&p, &d, &to)
+    return
+  }
+  if p.kind == .reserve_local {
+    draw_local_reserve(&p, &d, &to)
+    return
+  }
+  if p.kind == .supply_arena and d.is_so(55) {
+    draw_supply_scene(&p, &d, &to)
+    return
+  }
+
+  p.is_raw = p.kind == .raw_keep or p.kind == .raw_free
+  match p.kind {
+    arena, arena_pair, arena_marked, nested, supply_arena { p.imports = p.imports | imp_arenas }
+    reserve, reserve_local { p.imports = p.imports | imp_reserves }
+    heap { p.imports = p.imports | imp_heaps }
+    buffer { p.imports = p.imports | imp_buffers }
+    raw_keep, raw_free, raw_silent { p.imports = p.imports | imp_memory }
+  }
+
+  let has_other = p.kind == .arena_pair or p.kind == .arena_marked
+  say(&p, &to, "\nfn work(kept: &")
+  say(&p, &to, kept_type(p.kind))
+  if has_other { say(&p, &to, ", other: &Arenas.Arena") }
+  say(&p, &to, ", n: u32 in 0..=64, flag: bool, turns: u32 in 0..=4) -> u32 {\n")
+
+  if p.kind == .nested {
+    p.step_no = wrap(p.step_no + 1)
+    p.has_nested = true
+    p.backing_born = p.step_no
+    say(&p, &to, "  let backing = alloc([u8; 4096], &kept.source) else { return 1000 }\n")
+    say(&p, &to, "  let nested = stack(Arenas.Arena)\n")
+    say(&p, &to, "  nested.over(backing)\n")
+  }
+
+  let first_src: u8 = if (p.has_nested or p.kind == .arena_pair) and d.is_so(55) then 1 else 0
+  begin_block(&p, &d, &to, first_src)
+
+  // Marks: own mark spares earlier views; foreign mark (`other.mark()` or `zero_mark()`) kills all of `kept`.
+  if p.kind == .arena_marked or (is_arena_kind(p.kind) and d.is_so(40)) {
+    p.step_no = wrap(p.step_no + 1)
+    p.has_mark = true
+    p.mark_born = p.step_no
+    let wrong_choice = if p.kind == .arena_marked and p.allow_fault and d.is_so(65) then 1 + d.below(2) else 0
+    if wrong_choice == 1 {
+      p.mark_is_wrong = true
+      say(&p, &to, "  let m0 = other.mark()\n")
+    } else if wrong_choice == 2 {
+      p.mark_is_wrong = true
+      use_helper(&p, need_zero_u64, 0)
+      say(&p, &to, "  let m0 = zero_mark()\n")
+    } else {
+      say(&p, &to, "  let m0 = kept.mark()\n")
+    }
+    let next_src: u8 = if (p.has_nested or p.kind == .arena_pair) and not p.backing_over and d.is_so(45) then 1 else 0
+    begin_block(&p, &d, &to, next_src)
+  }
+
+  // Draw composable chain steps.
+  var work_said = false
+  let steps = 3 + d.below(if p.knobs.views then 3 else 2)
+  for _ in 0..steps {
+    if work_said or p.count >= most_views { break }
+    let g = d.open()
+    work_said = draw_chain_step(&p, &d, &to)
+    d.close(g)
+  }
+
+  // Verify every live view against the model.
+  for k in 0..p.count { if not p.views[k].is_over { emit_read(&p, &d, &to, k, false) } }
+
+  // If faults are allowed and none emitted yet, exercise a dead view, RHS release, or late-read call.
+  if p.allow_fault and not work_said {
+    let overs = count(for one in p.views[0..p.count] where one.is_over and one.count != 0)
+    let live_primary = count(for one in p.views[0..p.count] where not one.is_over and one.source == 0 and one.sure != 0)
+    if overs != 0 and (live_primary == 0 or d.is_so(70)) {
+      let nth = d.below(max(overs, 1))
+      var seen: u32 = 0
+      for k in 0..p.count {
+        let one = p.views[k] else { break }
+        if not one.is_over or one.count == 0 { continue }
+        if seen == nth {
+          emit_read(&p, &d, &to, k, true)
+          work_said = true
+          break
+        }
+        seen = wrap(seen + 1)
+      }
+    } else if is_arena_kind(p.kind) and live_primary != 0 {
+      let nth = d.below(max(live_primary, 1))
+      var seen: u32 = 0
+      for k in 0..p.count {
+        let one = p.views[k] else { break }
+        if one.is_over or one.source != 0 or one.sure == 0 { continue }
+        if seen == nth {
+          if d.is_so(50) {
+            use_helper(&p, need_end_and_val, imp_arenas)
+            say(&p, &to, "  v")
+            num(&p, &to, k)
+            say(&p, &to, "[0] = end_and_val(a = &kept)")
+            mark_e019(&p, &to)
+            say(&p, &to, "\n")
+          } else {
+            use_helper(&p, need_end_and_peek, imp_arenas)
+            say(&p, &to, "  if end_and_peek(a = &kept, v = v")
+            num(&p, &to, k)
+            say(&p, &to, ") != 0 { return 99 }")
+            mark_e019(&p, &to)
+            say(&p, &to, "\n")
+          }
+          end_source(&p, 0, 0)
+          break
+        }
+        seen = wrap(seen + 1)
+      }
+    }
+  }
+  say(&p, &to, "  return 0\n}\n")
+
+  // Emit runnable `example` for stack-runnable valid programs.
+  if not p.said_any {
+    if p.kind == .arena or p.kind == .nested or p.kind == .arena_pair or p.kind == .arena_marked {
+      say(&p, &to, "\nexample {\n  let kept = stack(Arenas.Arena)\n  kept.over(stack([u8; 16384]))\n")
+      if has_other {
+        say(&p, &to, "  let other = stack(Arenas.Arena)\n  other.over(stack([u8; 8192]))\n")
+      }
+      say(&p, &to, "  work(kept = &kept")
+      if has_other { say(&p, &to, ", other = &other") }
+      say(&p, &to, ", n = ")
+      num(&p, &to, p.given)
+      say(&p, &to, ", flag = false, turns = 2) == 0\n}\n")
+    } else if p.kind == .buffer {
+      p.imports = p.imports | imp_arenas
+      say(&p, &to, "\nexample {\n  let back = stack(Arenas.Arena)\n  back.over(stack([u8; 16384]))\n")
+      say(&p, &to, "  let kept = stack(Buffers.Buffer)\n  kept.over(memory = stack([u8; 1024]), next = &back.source)\n")
+      say(&p, &to, "  work(kept = &kept, n = ")
+      num(&p, &to, p.given)
+      say(&p, &to, ", flag = false, turns = 2) == 0\n}\n")
+    }
+  }
+}
+
+// Draws one composable operation in `work`. Returns true if it emitted an expected fault.
+positional fn draw_chain_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) -> bool {
+  if p.count >= most_views { return false }
+  let last = p.count - 1 else { return false }
+  let was = p.views[last] else { return false }
+  let how = d.below(15)
+
   if how == 0 {
     put_other(&p, &d, &to)
-    return
+    return false
   }
   if was.is_over {
-    begin_block(&p, &d, &to)
-    return
+    let src: u8 = if (p.has_nested or p.kind == .arena_pair) and not p.backing_over and d.is_so(45) then 1 else 0
+    begin_block(&p, &d, &to, src)
+    return false
   }
-  if how == 1 {
-    // From some element on, or all of it.
-    let from = if d.is_so(50) and was.sure != 0 then d.below(was.sure) else 0
-    let is_plain = d.is_so(50)
-    p.room.push_all(&to, if is_plain then "  Growable.free_block(block = v" else "  give_back(block = v")
-    p.room.push_number(&to, last)
-    if from != 0 {
-      p.room.push_all(&to, "[")
-      p.room.push_number(&to, from)
-      p.room.push_all(&to, "..")
-      p.room.push_number(&to, was.sure)
-      p.room.push_all(&to, "]")
+
+  // Arena resets (full, marked, wrong mark, conditional, correlated, or callee).
+  if (how == 10 or how == 11) and is_arena_kind(p.kind) {
+    let mode = if p.has_mark and d.is_so(55) then 0u32 else d.below(6)
+    if mode == 0 and p.has_mark {
+      if not p.mark_is_wrong and d.is_so(45) {
+        use_helper(&p, need_rewind, imp_arenas)
+        say(&p, &to, "  rewind(a = &kept, m = m0)\n")
+      } else {
+        say(&p, &to, "  kept.reset(m0)\n")
+      }
+      end_source(&p, 0, if p.mark_is_wrong then 0 else p.mark_born)
+      return false
     }
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")\n")
-    end_all(&p)
-    if d.is_so(70) { put_other(&p, &d, &to) }
-    return
+    if mode == 1 {
+      use_helper(&p, need_maybe_end, imp_arenas)
+      say(&p, &to, "  maybe_end(a = &kept, yes = false)\n")
+      return false
+    }
+    if mode == 2 {
+      if d.is_so(50) {
+        use_helper(&p, need_end_a, imp_arenas)
+        say(&p, &to, "  end_a(a = &kept)\n")
+      } else {
+        use_helper(&p, need_maybe_end, imp_arenas)
+        say(&p, &to, "  maybe_end(a = &kept, yes = true)\n")
+      }
+      end_source(&p, 0, 0)
+      return false
+    }
+    if mode == 3 {
+      let target: u8 = if p.kind == .arena_pair and d.is_so(45) then 1 else 0
+      say(&p, &to, if target == 1 then "  other.reset(0)\n" else "  kept.reset(0)\n")
+      end_source(&p, target, 0)
+      return false
+    }
+    if mode == 4 {
+      say(&p, &to, if d.is_so(50) then "  if flag { kept.reset(0) }\n" else "  if flag { } else { kept.reset(0) }\n")
+      end_source(&p, 0, 0)
+      return false
+    }
+    if was.sure != 0 and was.source == 0 {
+      say(&p, &to, "  if flag { kept.reset(0) }\n")
+      say(&p, &to, "  if not flag { if v")
+      num(&p, &to, last)
+      say(&p, &to, "[0] == 999999 { return 55 } }\n")
+      end_source(&p, 0, 0)
+    }
+    return false
   }
-  let grows = how < 6
-  let more = min(1 + d.below(16), most_items - was.count)
-  if grows and more == 0 { return }
-  let count = if grows then min(was.count + more, most_items) else d.below(max(was.count, 1))
-  var made = View(count = count, sure = count, filled = min(was.filled, count))
+
+  // Loop-carried reset or loop-carried growth.
+  if how == 12 and p.allow_fault and was.sure != 0 {
+    if is_arena_kind(p.kind) and was.source == 0 and d.is_so(55) {
+      say(&p, &to, "  for _ in 0..turns {\n    if v")
+      num(&p, &to, last)
+      say(&p, &to, "[0] == 999999 { return 77 }")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n    kept.reset(0)\n  }\n")
+      end_source(&p, 0, 0)
+      return true
+    }
+    if is_freeing_kind(p.kind) and was.source == 0 {
+      say(&p, &to, "  var cur = v")
+      num(&p, &to, last)
+      say(&p, &to, "\n  for j in 0..3u32 {\n    let nxt = resize([u32; 4 + j * 2], &kept.source, cur)")
+      say(&p, &to, or_leave)
+      say(&p, &to, "    cur = nxt\n  }\n  if v")
+      num(&p, &to, last)
+      say(&p, &to, "[0] == 999999 { return 78 }")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n")
+      end_kin(&p, was.kin)
+      return true
+    }
+  }
+
+  // Freeing (whole, subslice, callee, or declared `ends`).
+  if how == 1 or how == 13 {
+    let from = if d.is_so(40) and was.sure != 0 then d.below(was.sure) else 0
+    let way = d.below(3)
+    if way == 0 {
+      use_helper(&p, need_drop_view, 0)
+      say(&p, &to, "  drop_view(block = v")
+      num(&p, &to, last)
+      say(&p, &to, ")\n")
+      p.views[last].is_over = true
+      return false
+    }
+    if way == 1 {
+      p.imports = p.imports | imp_growable
+      say(&p, &to, "  Growable.free_block(block = v")
+    } else {
+      use_helper(&p, need_give_back, imp_growable | imp_memory)
+      say(&p, &to, "  give_back(block = v")
+    }
+    num(&p, &to, last)
+    if from != 0 {
+      say(&p, &to, "[")
+      num(&p, &to, from)
+      say(&p, &to, "..")
+      num(&p, &to, was.sure)
+      say(&p, &to, "]")
+    }
+    say(&p, &to, ", from = ")
+    say(&p, &to, src_expr(&p, was.source))
+    say(&p, &to, ")\n")
+    end_kin(&p, was.kin)
+    if d.is_so(50) { put_other(&p, &d, &to) }
+    return false
+  }
+
+  // Resize: grow or shrink (direct, `length(v) + more`, `longer`, `cut`, `shrink_block`, or unknown `n`).
+  let is_known = was.count != 0 and was.sure == was.count
+  let grows = how < 6 or how == 14
+  let more = min(1 + d.below(12), most_items - was.count)
+  if grows and more == 0 { return false }
+  let shrink_to: u32 = if not grows and was.count >= 2 and d.is_so(60) then was.count - 1
+      else d.below(max(was.count, 1))
+  let count = if grows then min(was.count + more, most_items) else shrink_to
+  p.step_no = wrap(p.step_no + 1)
+  var made = View(
+    count = count,
+    sure = count,
+    filled = min(was.filled, count),
+    born = p.step_no,
+    source = was.source,
+    kin = was.kin,
+  )
   name_next(&p, &to)
-  // Whether the check can prove that the block gets no shorter.
   var is_proved = grows
+  let src = src_expr(&p, was.source)
   if how == 5 or how == 9 {
-    // By a number that nobody knows, which the example has be large enough.
     made.count = p.given
     made.filled = min(was.filled, p.given)
     made.sure = 0
     made.is_given = true
-    // That is no less than itself.
     is_proved = was.is_given
-    p.room.push_all(&to, " = resize([u32; n], ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ", v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ")")
-  } else if how == 4 {
+    say(&p, &to, " = resize([u32; n], ")
+    say(&p, &to, src)
+    say(&p, &to, ", v")
+    num(&p, &to, last)
+    say(&p, &to, ")")
+  } else if how == 4 or how == 14 {
     made.sure = 0
-    p.room.push_all(&to, " = longer(block = v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ", more = ")
-    p.room.push_number(&to, more)
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")")
+    use_helper(&p, need_longer, imp_memory)
+    say(&p, &to, " = longer(block = v")
+    num(&p, &to, last)
+    say(&p, &to, ", more = ")
+    num(&p, &to, more)
+    say(&p, &to, ", from = ")
+    say(&p, &to, src)
+    say(&p, &to, ")")
   } else if how == 3 and is_known {
-    p.room.push_all(&to, " = resize([u32; length(v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ") + ")
-    p.room.push_number(&to, more)
-    p.room.push_all(&to, "], ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ", v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ")")
+    say(&p, &to, " = resize([u32; length(v")
+    num(&p, &to, last)
+    say(&p, &to, ") + ")
+    num(&p, &to, more)
+    say(&p, &to, "], ")
+    say(&p, &to, src)
+    say(&p, &to, ", v")
+    num(&p, &to, last)
+    say(&p, &to, ")")
   } else if how == 8 {
     made.sure = 0
-    p.room.push_all(&to, " = Growable.shrink_block(block = v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ", count = ")
-    p.room.push_number(&to, count)
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ").block\n")
+    p.imports = p.imports | imp_growable
+    say(&p, &to, " = Growable.shrink_block(block = v")
+    num(&p, &to, last)
+    say(&p, &to, ", count = ")
+    num(&p, &to, count)
+    say(&p, &to, ", from = ")
+    say(&p, &to, src)
+    say(&p, &to, ").block\n")
   } else if how == 7 {
     made.sure = 0
-    p.room.push_all(&to, " = cut(block = v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ", count = ")
-    p.room.push_number(&to, count)
-    p.room.push_all(&to, ", from = ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ")")
+    use_helper(&p, need_cut, imp_memory)
+    say(&p, &to, " = cut(block = v")
+    num(&p, &to, last)
+    say(&p, &to, ", count = ")
+    num(&p, &to, count)
+    say(&p, &to, ", from = ")
+    say(&p, &to, src)
+    say(&p, &to, ")")
   } else {
-    // The number that nobody knows is no greater than the most.
     is_proved = grows and (is_known or (was.is_given and count == most_items))
-    p.room.push_all(&to, " = resize([u32; ")
-    p.room.push_number(&to, count)
-    p.room.push_all(&to, "], ")
-    p.room.push_all(&to, kept_source)
-    p.room.push_all(&to, ", v")
-    p.room.push_number(&to, last)
-    p.room.push_all(&to, ")")
+    say(&p, &to, " = resize([u32; ")
+    num(&p, &to, count)
+    say(&p, &to, "], ")
+    say(&p, &to, src)
+    say(&p, &to, ", v")
+    num(&p, &to, last)
+    say(&p, &to, ")")
   }
-  if how != 8 { p.room.push_all(&to, or_leave) }
-  if not is_proved or p.kind == .heap { end_all(&p) }
-  add(&p, made)
-  if d.is_so(50) { put_other(&p, &d, &to) }
+  if how != 8 {
+    // On a failed resize, the old block was NOT freed or shrunk — reading it in `else` is valid.
+    if how != 4 and how != 14 and how != 7 and was.sure != 0 and d.is_so(40) {
+      say(&p, &to, " else { return v")
+      num(&p, &to, last)
+      say(&p, &to, "[0] }\n")
+    } else {
+      say(&p, &to, or_leave)
+    }
+  }
+  let src_frees = was.source == 0 and is_freeing_kind(p.kind)
+  if not is_proved or src_frees { end_kin(&p, was.kin) }
+  add_view(&p, made)
+  if d.is_so(35) { put_other(&p, &d, &to) }
+  return false
 }
 
-// Writes that an element of the view [k] is asked for.
-positional fn read(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
+positional fn emit_read(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32, expect_e019: bool) {
   let one = p.views[k] else { return }
   if one.count == 0 { return }
   let at = d.below(max(one.count, 1))
   let value: u32 = if at < one.filled then wrap(at * p.spread + 1) else 0
-  p.room.push_all(&to, if at < one.sure then "  if v" else "  if (v")
-  p.room.push_number(&to, k)
-  p.room.push_all(&to, "[")
-  p.room.push_number(&to, at)
-  p.room.push_all(&to, if at < one.sure then "] != " else "] else 1000) != ")
-  p.room.push_number(&to, value)
-  p.room.push_all(&to, " { return ")
-  p.room.push_number(&to, k + 1)
-  p.room.push_all(&to, " }")
-  // In one piece the text would make a case of this file.
-  if one.is_over {
-    p.room.push_all(&to, "  // ")
-    p.room.push_all(&to, "says E019")
+  let via_call = at >= one.sure or (expect_e019 and d.is_so(35))
+  if via_call {
+    use_helper(&p, need_peek, 0)
+    say(&p, &to, "  if peek(v = v")
+    num(&p, &to, k)
+    say(&p, &to, ", at = ")
+    num(&p, &to, at)
+    say(&p, &to, ") != ")
+  } else {
+    say(&p, &to, "  if v")
+    num(&p, &to, k)
+    say(&p, &to, "[")
+    num(&p, &to, at)
+    say(&p, &to, "] != ")
   }
-  p.room.push_all(&to, "\n")
+  num(&p, &to, value)
+  say(&p, &to, " { return ")
+  num(&p, &to, k + 1)
+  say(&p, &to, " }")
+  if expect_e019 { mark_e019(&p, &to) }
+  say(&p, &to, "\n")
+}
+
+// Non-monotonic resize count shapes: mutated field (direct/callee/loop), wrap, sat, or signed add.
+positional fn draw_tricky_resize(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let which = d.below(6)
+  let bad = p.allow_fault
+  if which < 3 {
+    use_helper(&p, need_count_desk, imp_arenas)
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, d: &CountDesk, block: &[u32]) -> u32 {\n")
+    say(&p, &to, "  if length(block) > d.many { return 0 }\n")
+    if which == 0 {
+      if bad { say(&p, &to, "  d.many = 1\n") }
+      say(&p, &to, "  let grown = resize([u32; d.many], &a.source, block) else { return 0 }\n")
+      say(&p, &to, "  let _ = grown\n  return block[0] else 0")
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n}\n")
+    } else if which == 1 {
+      if bad { say(&p, &to, "  clear_many(d = &d)\n") }
+      say(&p, &to, "  let grown = resize([u32; d.many], &a.source, block) else { return 0 }\n")
+      say(&p, &to, "  let _ = grown\n  return block[0] else 0")
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  let limit = d.many\n  var sum: u32 = 0\n  for _ in 0..2u32 {\n")
+      say(
+        &p,
+        &to,
+        if bad then "    let grown = resize([u32; d.many], &a.source, block) else { return 0 }"
+            else "    let grown = resize([u32; limit], &a.source, block) else { return 0 }",
+      )
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n    let _ = grown\n    sum = wrap(sum + (block[0] else 0))")
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n")
+      if bad { say(&p, &to, "    d.many = 1\n") }
+      say(&p, &to, "  }\n  return sum\n}\n")
+    }
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = alloc([u32; 4], &a.source) else { return false }\n  b[0] = 7\n")
+      say(&p, &to, "  let d = stack(CountDesk(many = 8))\n  work(a = &a, d = &d, block = b) == ")
+      num(&p, &to, if which == 2 then 14 else 7)
+      say(&p, &to, "\n}\n")
+    }
+    return
+  }
+  if which == 3 {
+    // Signed add: negative delta may shrink; nonnegative delta is guaranteed >= old length.
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, delta: i32 in ")
+    say(&p, &to, if bad then "-4..=4" else "0..=4")
+    say(
+      &p,
+      &to,
+      ") -> u32 {\n  let b = alloc([u32; 8], &a.source) else { return 0 }\n  b[0] = 9\n  let base: i32 = 8\n",
+    )
+    say(&p, &to, "  let grown = resize([u32; base + delta], &a.source, b) else { return 0 }\n")
+    say(&p, &to, "  let _ = grown\n  return b[0]")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  work(a = &a, delta = 2) == 9\n}\n")
+    }
+    return
+  }
+  if which == 4 {
+    // Wrap or sat narrows the new length below the original length.
+    let use_sat = d.is_so(50)
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, block: &[u32]) -> u32 {\n")
+    if bad {
+      if use_sat {
+        say(&p, &to, "  let long: u64 = length(block) + 1\n  let count = sat(u8(long))\n")
+      } else {
+        say(&p, &to, "  let count: u8 = wrap(length(block) + 1)\n")
+      }
+    } else {
+      say(&p, &to, "  let count: u64 = length(block) + 1\n")
+    }
+    say(&p, &to, "  let grown = resize([u32; count], &a.source, block) else { return 0 }\n")
+    say(&p, &to, "  let _ = grown\n  return block[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = alloc([u32; 4], &a.source) else { return false }\n  b[0] = 5\n")
+      say(&p, &to, "  work(a = &a, block = b) == 5\n}\n")
+    }
+    return
+  }
+  // Multi-step growth from `Supply`, `Reserve` or `Buffer`.
+  let src_kind = d.below(3)
+  if src_kind == 0 {
+    p.imports = p.imports | imp_growable | imp_memory | imp_supplies
+    say(
+      &p,
+      &to,
+      "\nfn grow(s: &Memory.Source, v: &[u32]) -> &[u32]? { return resize([u32; length(v) + 1], &s, v) else none }\n",
+    )
+    say(&p, &to, "fn work(s: &Supplies.Supply) -> u32 {\n  let x = alloc([u32; 2], &s.from) else { return 0 }\n")
+    say(
+      &p,
+      &to,
+      "  let y = grow(s = &s.from, v = x) else { return 0 }\n  let z = grow(s = &s.from, v = y) else { return 0 }\n",
+    )
+    if bad {
+      say(&p, &to, "  let few = Growable.shrink_block(block = z, count = 1, from = &s.from)\n")
+      say(&p, &to, "  return wrap(x[0] + (few[0] else 0))")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return wrap(x[0] + (z[0] else 0))\n}\n")
+    }
+  } else if src_kind == 1 {
+    p.imports = p.imports | imp_growable | imp_memory | imp_reserves
+    say(
+      &p,
+      &to,
+      "\nfn grow(s: &Memory.Source, v: &[u32]) -> &[u32]? { return resize([u32; length(v) + 1], &s, v) else none }\n",
+    )
+    say(&p, &to, "fn work(r: &Reserves.Reserve) -> u32 {\n  let x = alloc([u32; 2], &r.source) else { return 0 }\n")
+    say(
+      &p,
+      &to,
+      "  let y = grow(s = &r.source, v = x) else { return 0 }\n  let z = grow(s = &r.source, v = y) else { return 0 }\n",
+    )
+    if bad {
+      say(&p, &to, "  Growable.free_block(block = z, from = &r.source)\n  return x[0]")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return wrap(x[0] + (z[0] else 0))\n}\n")
+    }
+  } else {
+    p.imports = p.imports | imp_buffers | imp_memory
+    say(
+      &p,
+      &to,
+      "\nfn grow(s: &Memory.Source, v: &[u32]) -> &[u32]? { return resize([u32; length(v) + 1], &s, v) else none }\n",
+    )
+    say(&p, &to, "fn work(b: &Buffers.Buffer) -> u32 {\n  let x = alloc([u32; 2], &b.source) else { return 0 }\n")
+    say(&p, &to, "  x[0] = 6\n  let y = grow(s = &b.source, v = x) else { return 0 }\n")
+    say(&p, &to, "  let z = grow(s = &b.source, v = y) else { return 0 }\n")
+    if bad {
+      say(&p, &to, "  return wrap(x[0] + (z[0] else 1))")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return z[0] else 1\n}\n")
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Buffers.Buffer)\n  b.over(memory = stack([u8; 512]), next = &a.source)\n")
+      say(&p, &to, "  work(b = &b) == 6\n}\n")
+    }
+  }
+}
+
+positional fn draw_silent_source(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.is_raw = true
+  p.imports = p.imports | imp_memory
+  let which = d.below(3)
+  say(&p, &to, "struct SilentPool { source: Memory.Source at: u64 }\n")
+  say(&p, &to, "unsafe fn fake_take(of: &SilentPool, bytes: u64) -> ptr { return null }\n")
+  say(&p, &to, "unsafe fn fake_resize(of: &SilentPool, at: ptr, had: u64, bytes: u64) -> ptr { return null }\n")
+  say(&p, &to, "\nfn work(sp: &SilentPool) {\n")
+  if which == 0 {
+    say(
+      &p,
+      &to,
+      "  unsafe { sp.source = Memory.Source(take = address(fake_take), resize = address(fake_resize), of = address(sp)) }",
+    )
+  } else if which == 1 {
+    say(
+      &p,
+      &to,
+      "  unsafe { sp.source.take = address(fake_take) }\n  unsafe { sp.source.resize = address(fake_resize) }",
+    )
+  } else {
+    say(
+      &p,
+      &to,
+      "  unsafe { sp.source = Memory.Source(take = address(fake_take), resize = address(fake_resize), of = address(sp), frees = true) }",
+    )
+  }
+  mark_e019(&p, &to)
+  say(&p, &to, "\n}\n")
+}
+
+positional fn draw_local_reserve(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_pages | imp_reserves
+  say(&p, &to, "\nfn work(sys: &Pages.System) -> u32 {\n  let r = stack(Reserves.Reserve)\n")
+  say(&p, &to, "  if not r.open(by = &sys, long = Pages.step) { return 0 }\n")
+  if p.allow_fault and d.is_so(65) {
+    p.imports = p.imports | imp_supplies
+    say(&p, &to, "  let sup = stack(Supplies.Supply)\n  sup.open(&r.source)\n  let w: &[u32] = sup.zeros(4)\n")
+    say(&p, &to, "  r.reset()\n  let x = w[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n  r.close()\n  return x\n}\n")
+  } else {
+    say(&p, &to, "  r.reset()\n  let v = alloc([u32; 4], &r.source) else {\n    r.close()\n    return 0\n  }\n")
+    say(&p, &to, "  v[0] = 7\n  let x = v[0]\n  r.close()\n  return x\n}\n")
+  }
+}
+
+positional fn draw_supply_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas | imp_heaps | imp_lists | imp_supplies
+  let bad = p.allow_fault and d.is_so(55)
+  say(&p, &to, "struct SupplyBox { heap: Heaps.Heap arena: Arenas.Arena s: Supplies.Supply l: Lists.List(u32) }\n")
+  say(&p, &to, "fn more_s(s: &Supplies.Supply, l: &Lists.List(u32)) { s.push(&l, 1) }\n")
+  say(&p, &to, "fn open_on_heap(sb: &SupplyBox) {\n  sb.s.open(&sb.heap.source)\n  more_s(s = &sb.s, l = &sb.l)\n}\n")
+  say(&p, &to, "\nfn work(sb: &SupplyBox) -> u32 {\n")
+  if bad {
+    say(&p, &to, "  sb.s.open(&sb.heap.source)\n  let v = sb.l.used()\n  more_s(s = &sb.s, l = &sb.l)\n")
+    say(&p, &to, "  return v[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    say(&p, &to, "  sb.s.open(&sb.arena.source)\n  let v = sb.l.used()\n  more_s(s = &sb.s, l = &sb.l)\n")
+    say(&p, &to, "  return v[0] else 0\n}\n")
+  }
+}
+
+// ============================================================================
+// FAMILY 1: Storage containers, deep paths, arrays, slices, nested views,
+//           optionals, lists of optionals, source copies, kin members & modules
+// ============================================================================
+
+positional fn draw_container_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let which = d.below(8)
+  if which == 0 {
+    draw_deep_struct(&p, &d, &to)
+  } else if which == 1 {
+    draw_fixed_array(&p, &d, &to)
+  } else if which == 2 {
+    draw_slice_and_shift(&p, &d, &to)
+  } else if which == 3 {
+    draw_nested_view(&p, &d, &to)
+  } else if which == 4 {
+    draw_optional_and_list(&p, &d, &to)
+  } else if which == 5 {
+    draw_source_chain_or_modules(&p, &d, &to)
+  } else if which == 6 {
+    draw_kin_members(&p, &d, &to)
+  } else {
+    draw_box_holder(&p, &d, &to)
+  }
+}
+
+positional fn emit_chain(p: &Program, to: &Lists.List(u8), base: [u8], hops: u32) {
+  say(&p, &to, base)
+  for _ in 0..hops { say(&p, &to, ".a") }
+}
+
+// Deeply nested structs: depth 3, 9 (past path_steps=8), or 13 (past summary depth=12).
+positional fn draw_deep_struct(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(3)
+  let bad = p.allow_fault
+  let depth: u32 = if mode == 2 then 13 else if mode == 1 then 9 else 3
+  say(&p, &to, "struct L")
+  num(&p, &to, depth)
+  say(&p, &to, " { x: [u32] = [] y: [u32] = [] }\n")
+  var lv = depth - 1
+  while lv >= 1 bound 16 {
+    say(&p, &to, "struct L")
+    num(&p, &to, lv)
+    say(&p, &to, " { a: L")
+    num(&p, &to, lv + 1)
+    say(&p, &to, " = L")
+    num(&p, &to, lv + 1)
+    say(&p, &to, "()")
+    if lv == depth - 1 { say(&p, &to, " v: [u32] = []") }
+    say(&p, &to, " }\n")
+    if lv == 1 { break }
+    lv -= 1
+  }
+
+  if mode == 2 {
+    // Summary past 12 steps behind a callee and callback.
+    say(&p, &to, "positional fn read_deep(d: &L1) -> [u32] { return ")
+    emit_chain(&p, &to, "d", depth - 1)
+    say(&p, &to, ".x }\n")
+    say(
+      &p,
+      &to,
+      "fn write_and_run(d: &L1, a: &Arenas.Arena, do: fn()) {\n  let m = alloc([u32; 2], &a.source) else []\n",
+    )
+    say(&p, &to, "  ")
+    emit_chain(&p, &to, "d", depth - 1)
+    say(&p, &to, ".x = m\n")
+    if bad { say(&p, &to, "  a.reset(0)\n") }
+    say(&p, &to, "  do()\n}\n\nfn work(d: &L1, a: &Arenas.Arena) -> u32 {\n  var got: u32 = 0\n")
+    say(&p, &to, "  write_and_run(d = &d, a = &a, do = () {\n    let v = read_deep(&d)\n    got = v[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n  })\n  return got\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let d = stack(L1)\n  work(d = &d, a = &a) == 0\n}\n")
+    }
+    return
+  }
+
+  let write_sibling_step8 = mode == 1 and bad and d.is_so(50)
+  let overwrite_y = d.is_so(65)
+  say(&p, &to, "\nfn work(a: &Arenas.Arena, fresh: [u32]) -> u32 {\n  let dead = alloc([u32; 2], &a.source) else []\n")
+  say(&p, &to, "  let s = stack(L1)\n  ")
+  if write_sibling_step8 {
+    // Write `.v` at step 8 (`1..1.2`) and read `.a.x` past step 8 (`1..1.anywhere`): meets via `is_open`.
+    emit_chain(&p, &to, "s", depth - 2)
+    say(&p, &to, ".v = dead\n")
+  } else {
+    emit_chain(&p, &to, "s", depth - 1)
+    say(&p, &to, ".x = dead\n")
+    if overwrite_y {
+      say(&p, &to, "  ")
+      emit_chain(&p, &to, "s", depth - 1)
+      say(&p, &to, ".y = []\n")
+    }
+    if not bad {
+      say(&p, &to, "  ")
+      emit_chain(&p, &to, "s", depth - 1)
+      say(&p, &to, ".x = fresh\n")
+    }
+  }
+  if bad { say(&p, &to, "  a.reset(0)\n") }
+  say(&p, &to, "  return ")
+  emit_chain(&p, &to, "s", depth - 1)
+  say(&p, &to, ".x[0] else 0")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let f = stack([4u32, 5])\n  work(a = &a, fresh = f) == 4\n}\n")
+  }
+}
+
+// 1D and 2D fixed arrays with constant/unknown writes and partial/ordered/full overwrites.
+positional fn draw_fixed_array(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(4)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // 1D fixed array `[[u32]; 2]`: store at `i`, overwrite all vs partial vs out-of-order.
+    let sub = if bad then d.below(3) else 3
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, i: u32 in 0..2, j: u32 in 0..2) -> u32 {\n")
+    say(&p, &to, "  let dead = alloc([u32; 2], &a.source) else { return 0 }\n  dead[0] = 3\n")
+    say(&p, &to, "  let live = alloc([u32; 2], &b.source) else { return 0 }\n  live[0] = 9\n")
+    say(&p, &to, "  let arr = stack([[u32]; 2])\n")
+    if sub == 0 {
+      // `arr[0]` cleared BEFORE unknown write `arr[i]`, then `arr[1]` cleared -> `arr[0]` may hold `dead`!
+      say(&p, &to, "  arr[0] = live\n  arr[i] = dead\n  arr[1] = live\n  a.reset(0)\n  return arr[0][0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else if sub == 1 {
+      // Only `arr[1]` overwritten after unknown write -> `arr[j]` may still read `dead` at 0.
+      say(&p, &to, "  arr[i] = dead\n  arr[1] = live\n  a.reset(0)\n  return arr[j][0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else if sub == 2 {
+      // Loop overwrites `arr[0]` zero or more times -> not guaranteed covered.
+      say(
+        &p,
+        &to,
+        "  arr[i] = dead\n  for _ in 0..j { arr[0] = live }\n  arr[1] = live\n  a.reset(0)\n  return arr[0][0] else 0",
+      )
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      // Full constant overwrite of every slot of fixed array covers `arr[i]`.
+      say(&p, &to, "  arr[i] = dead\n  arr[0] = live\n  arr[1] = live\n  a.reset(0)\n  return arr[j][0] else 0\n}\n")
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  work(a = &a, b = &b, i = 0, j = 1) == 9\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Array of structs `[Desk; 2]` with unknown write via direct store or callee.
+    let via_call = d.is_so(50)
+    say(&p, &to, "struct Desk { taken: [u32] = [] }\n")
+    if via_call {
+      say(&p, &to, "fn put(a: &Arenas.Arena, d: &Desk) { d.taken = alloc([u32; 2], &a.source) else [] }\n")
+    }
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, i: u32 in 0..2) -> u32 {\n  let r = stack([Desk; 2])\n  r[0] = Desk()\n")
+    if via_call {
+      say(&p, &to, "  put(a = &a, d = &r[i])\n")
+    } else {
+      say(&p, &to, "  let dead = alloc([u32; 2], &a.source) else { return 0 }\n  r[i].taken = dead\n")
+    }
+    if not bad { say(&p, &to, "  r[0] = Desk()\n") }
+    say(&p, &to, "  r[1] = Desk()\n  a.reset(0)\n  return r[0].taken[0] else 1")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(
+        &p,
+        &to,
+        "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a, i = 0) == 1\n}\n",
+      )
+    }
+    return
+  }
+
+  if mode == 2 {
+    // 2D fixed array `[[[u32]; 2]; 3]`: read same slot `[0][1]` (bad) vs disjoint `[0][0]` (safe).
+    say(&p, &to, "fn read_slot(s: &[[[u32]; 2]; 3], a: &Arenas.Arena) -> u32 {\n  a.reset(0)\n  return s[0][")
+    say(&p, &to, if bad then "1" else "0")
+    say(&p, &to, "][0] else 4\n}\n\nfn work(a: &Arenas.Arena) -> u32 {\n")
+    say(&p, &to, "  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 8\n")
+    say(&p, &to, "  let s = stack([[[u32]; 2]; 3])\n  s[0][1] = v\n  return read_slot(s = &s, a = &a)")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 4\n}\n")
+    }
+    return
+  }
+
+  // Nested array-of-struct-with-array `[Hall; 2]`: clearing row 0 leaves row 1 untouched; clearing whole `s[0]` and `s[1]` covers all.
+  say(&p, &to, "struct Desk { taken: [u32] = [] }\nstruct Hall { row: [Desk; 2] }\n")
+  say(&p, &to, "\nfn work(a: &Arenas.Arena, i: u32 in 0..2, j: u32 in 0..2) -> u32 {\n")
+  say(&p, &to, "  let s = stack([Hall; 2])\n  let dead = alloc([u32; 2], &a.source) else { return 0 }\n")
+  say(&p, &to, "  s[i].row[j].taken = dead\n")
+  if bad {
+    say(&p, &to, "  s[0].row[0] = Desk()\n  s[0].row[1] = Desk()\n")
+  } else {
+    say(&p, &to, "  s[0] = Hall()\n  s[1] = Hall()\n")
+  }
+  say(&p, &to, "  a.reset(0)\n  return s[1].row[0].taken[0] else 5")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(
+      &p,
+      &to,
+      "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a, i = 1, j = 0) == 5\n}\n",
+    )
+  }
+}
+
+// Slices: slice-of-arrays partial cover, shifted slices `s[i..][1]`, and raw indexed overwrite.
+positional fn draw_slice_and_shift(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(3)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Shifted slice `s[i..][1]` is distinct from `s[i]`; writing `s[i]` does not clear `tail[1]`.
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, s: &[[u32]], i: u32) -> u32 {\n")
+    say(&p, &to, "  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 6\n")
+    say(&p, &to, "  let tail = s[i..] else { return 0 }\n  tail[1] = v else { return 0 }\n")
+    say(&p, &to, "  s[i] = [] else { return 0 }\n")
+    say(&p, &to, if bad then "  a.reset(0)\n" else "  b.reset(0)\n")
+    say(&p, &to, "  return tail[1][0] else 2")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let s = stack([[u32]; 4])\n  work(a = &a, b = &b, s = &s, i = 1) == 6\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Slice of 2-element arrays `&[[[u32]; 2]]`: overwriting `s[0]` and `s[1]` leaves `s[2]` live/dead.
+    say(&p, &to, "fn overwrite_two(s: &[[[u32]; 2]], a: &Arenas.Arena) -> u32 {\n  a.reset(0)\n")
+    say(
+      &p,
+      &to,
+      "  let blank = stack([[u32]; 2])\n  s[0] = blank else { return 0 }\n  s[1] = blank else { return 0 }\n",
+    )
+    say(&p, &to, "  let row = &s[")
+    say(&p, &to, if bad then "2" else "1")
+    say(&p, &to, "] else { return 0 }\n  return row[0][0] else 3\n}\n\nfn work(a: &Arenas.Arena) -> u32 {\n")
+    say(&p, &to, "  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 8\n")
+    say(&p, &to, "  let s = stack([[[u32]; 2]; 3])\n  s[2][0] = v\n  return overwrite_two(s = s, a = &a)")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 3\n}\n")
+    }
+    return
+  }
+
+  // Raw module indexed overwrite via helper `put_at(s, i, [])`: `i = 0` clears `s[0]` (safe) but not `s[1]` (bad).
+  p.is_raw = true
+  let slot: u32 = if bad then 1 else 0
+  say(&p, &to, "fn put_at(s: &[[u32]], i: u32, v: [u32]) { s[i] = v else { return } }\n")
+  say(&p, &to, "\nfn work(a: &Arenas.Arena, s: &[[u32]]) -> u32 {\n")
+  say(&p, &to, "  let dead = alloc([u32; 2], &a.source) else { return 0 }\n  dead[0] = 4\n")
+  say(&p, &to, "  s[")
+  num(&p, &to, slot)
+  say(&p, &to, "] = dead else { return 0 }\n  put_at(s = &s, i = 0, v = [])\n  a.reset(0)\n  return s[")
+  num(&p, &to, slot)
+  say(&p, &to, "][0] else 7")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let s = stack([[u32]; 2])\n  work(a = &a, s = &s) == 7\n}\n")
+  }
+}
+
+// Nested views behind views: `&[&[&[[u32]]]]` and `&[&[Holder]]` (aliasing in `Grounds.meets` & `lies_in`).
+positional fn draw_nested_view(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(2)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // 3-level nested views: `r[0][0][0]` and `r[i][0][0]` may alias!
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, r: &[&[&[[u32]]]], i: u32) -> u32 {\n")
+    say(&p, &to, "  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 5\n")
+    say(&p, &to, "  let first = r[0] else { return 0 }\n  let other = r[i] else { return 0 }\n")
+    say(&p, &to, "  let inner_first = first[0] else { return 0 }\n  let inner_other = other[0] else { return 0 }\n")
+    say(&p, &to, "  inner_first[0] = v else { return 0 }\n")
+    say(&p, &to, if bad then "  a.reset(0)\n" else "  b.reset(0)\n")
+    say(&p, &to, "  return inner_other[0][0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let leaf = stack([[u32]; 2])\n  let mid = stack([&leaf[..], &leaf[..]])\n")
+      say(&p, &to, "  let top = stack([&mid[..], &mid[..]])\n  work(a = &a, b = &b, r = &top, i = 0) == 5\n}\n")
+    }
+    return
+  }
+
+  // `PoolU`: reading `w.u` stored via aliased found memory `w.r[i]` through a `still` memory `w.r[0]`.
+  say(&p, &to, "struct Holder { v: [u32] }\nstruct Ptr { h: &[Holder] }\n")
+  say(&p, &to, "struct PoolU { a: Arenas.Arena b: Arenas.Arena r: &[&[Holder]] u: [u32] }\n")
+  say(&p, &to, "fn init_pool(w: &PoolU) {\n  let inner = alloc([Holder; 2], &w.a.source) else []\n")
+  say(&p, &to, "  let outer = alloc([&[Holder]; 2], &w.a.source) else []\n  outer[0] = inner else { return }\n")
+  say(&p, &to, "  w.r = outer\n  w.u = alloc([u32; 2], &w.")
+  say(&p, &to, if bad then "b" else "a")
+  say(&p, &to, ".source) else []\n}\n\nfn work(w: &PoolU, other: &[Holder], box: &Ptr, i: u32, k: u32) -> u32 {\n")
+  say(&p, &to, "  let h = w.r[0] else { return 0 }\n  let h2 = w.r[i] else { return 0 }\n")
+  say(
+    &p,
+    &to,
+    "  h2[0].v = w.u else { return 0 }\n  box.h = h\n  if k == 0 {\n    w.a.reset(0)\n    box.h = other\n  }\n",
+  )
+  if bad { say(&p, &to, "  w.b.reset(0)\n") }
+  say(&p, &to, "  return box.h[0].v[0] else 0")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let w = stack(PoolU)\n  w.a.over(stack([u8; 4096]))\n  w.b.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  init_pool(w = &w)\n  let other = stack([Holder; 2])\n  let box = stack(Ptr)\n")
+    say(&p, &to, "  work(w = &w, other = &other, box = &box, i = 0, k = 1) == 0\n}\n")
+  }
+}
+
+// Optionals (`[u32]?`, `[u32]??`), generic open type `T`, and `Lists.List([u8]?)` (batch-149).
+positional fn draw_optional_and_list(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(4)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Single optional passed through open-type generic `pass(x: T) -> T`.
+    say(&p, &to, "fn pass(x: T) -> T where T in any { return x }\n")
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena) -> u8 {\n")
+    say(&p, &to, "  let raw = alloc([u8; 2], &a.source) else { return 0 }\n  raw[0] = 42\n")
+    say(&p, &to, "  let opt: [u8]? = raw\n  let after = pass(x = opt) else { return 0 }\n")
+    say(&p, &to, if bad then "  a.reset(0)\n" else "  b.reset(0)\n")
+    say(&p, &to, "  return after[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n  work(a = &a, b = &b) == 42\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Double optional `[u8]??` unwrapped after reset (bad) vs before reset (safe).
+    say(&p, &to, "\nfn work(a: &Arenas.Arena) -> u8 {\n")
+    say(&p, &to, "  let raw = alloc([u8; 2], &a.source) else { return 0 }\n  raw[0] = 17\n")
+    say(&p, &to, "  let twice: [u8]?? = raw\n")
+    if bad {
+      say(&p, &to, "  a.reset(0)\n  let inner: [u8]? = twice else { return 0 }\n  let text = inner else { return 0 }\n")
+      say(&p, &to, "  return text[0]")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  let inner: [u8]? = twice else { return 0 }\n  let text = inner else { return 0 }\n")
+      say(&p, &to, "  let val = text[0]\n  a.reset(0)\n  return val\n}\n")
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 17\n}\n")
+    }
+    return
+  }
+
+  if mode == 2 {
+    // `Lists.List([u8]?)` holding views from an arena.
+    p.imports = p.imports | imp_growable | imp_lists
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, list: &Lists.List([u8]?)) -> u8 {\n")
+    say(&p, &to, "  let raw = alloc([u8; 2], &a.source) else { return 0 }\n  raw[0] = 23\n")
+    say(
+      &p,
+      &to,
+      "  let bytes: [u8]? = raw\n  if not Growable.push(to = &list, item = bytes, from = &b.source) { return 0 }\n",
+    )
+    say(&p, &to, if bad then "  a.reset(0)\n" else "  let _ = b.mark()\n")
+    say(&p, &to, "  if let row = list.last() {\n    let text = row else { return 0 }\n    return text[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n  }\n  return 0\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let l = stack(Lists.List([u8]?))\n  work(a = &a, b = &b, list = &l) == 23\n}\n")
+    }
+    return
+  }
+
+  // `Lists.List([u8]?)` grown on a heap (invalidates `list.used()`) vs arena (keeps `list.used()`).
+  p.imports = p.imports | imp_growable | imp_lists | (if bad then imp_heaps else 0)
+  say(&p, &to, "\nfn work(pool: &")
+  say(&p, &to, if bad then "Heaps.Heap" else "Arenas.Arena")
+  say(&p, &to, ", list: &Lists.List([u8]?)) -> u8 {\n  let view = list.used()\n")
+  say(&p, &to, "  let _ = Growable.push(to = &list, item = none, from = &pool.source)\n")
+  say(&p, &to, "  if let one = view[0] { return one[0] else 0 }")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n  return 0\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let l = stack(Lists.List([u8]?))\n  work(pool = &a, list = &l) == 0\n}\n")
+  }
+}
+
+// 1-hop or 2-hop `Memory.Source` copies, or cross-module struct fact propagation.
+positional fn draw_source_chain_or_modules(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let bad = p.allow_fault
+  let cross_mod = p.allow_cross_mod and d.is_so(55)
+
+  if cross_mod {
+    // Two modules in one file: `Part1` ends/copies `d.desk.list`, `Made` allocates into it later!
+    p.raw_header = true
+    let mode = d.below(3)
+    say(&p, &to, "module Part1\nimport Arenas\nexport struct Desk { arena: Arenas.Arena list: [u32] other: [u32] }\n")
+    say(&p, &to, "export struct Shown { desk: Desk }\n")
+    if mode == 0 {
+      say(&p, &to, "export fn ends_and_copies(d: &Shown) {\n  d.desk.arena.reset(0)\n  d.desk.other = d.desk.list\n}\n")
+    } else if mode == 1 {
+      say(
+        &p,
+        &to,
+        "export fn may_end(d: &Shown, c: u32) {\n  if c > 3 { d.desk.arena.reset(0) }\n  d.desk.other = d.desk.list\n}\n",
+      )
+    } else {
+      say(&p, &to, "export fn clear_other(d: &Shown) { d.desk.other = [] }\n")
+    }
+    say(&p, &to, "\nmodule Made\nimport Arenas\nimport Part1\n")
+    say(&p, &to, "fn put(d: &Part1.Shown) { d.desk.list = alloc([u32; 2], &d.desk.arena.source) else [] }\n")
+    say(&p, &to, "\nfn work(d: &Part1.Shown, c: u32) -> u32 {\n")
+    if mode == 0 {
+      say(&p, &to, "  put(d = &d)\n  Part1.ends_and_copies(d = &d)\n")
+      if not bad { say(&p, &to, "  d.desk.other = []\n") }
+      say(&p, &to, "  return d.desk.other[0] else 1")
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n}\n")
+    } else if mode == 1 {
+      say(&p, &to, "  put(d = &d)\n  Part1.may_end(d = &d, c = c)\n")
+      if not bad { say(&p, &to, "  d.desk.other = []\n") }
+      say(&p, &to, "  return d.desk.other[0] else 1")
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  Part1.clear_other(d = &d)\n  put(d = &d)\n")
+      if bad { say(&p, &to, "  d.desk.arena.reset(0)\n") }
+      say(&p, &to, "  return d.desk.list[0] else 1")
+      if bad { mark_e019(&p, &to) }
+      say(&p, &to, "\n}\n")
+    }
+    if not bad {
+      say(&p, &to, "\nexample {\n  let d = stack(Part1.Shown)\n  d.desk.arena.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  work(d = &d, c = 1) == ")
+      num(&p, &to, if mode == 2 then 0 else 1)
+      say(&p, &to, "\n}\n")
+    }
+    return
+  }
+
+  // 2-hop source copy: `a.source -> s1 -> s2 -> v` (tests transitive closure in `WhereFrom.copies`).
+  p.imports = p.imports | imp_arenas | imp_memory
+  say(&p, &to, "struct SourceChain { a: Arenas.Arena b: Arenas.Arena s1: Memory.Source s2: Memory.Source v: [u32] }\n")
+  say(&p, &to, "fn copy_1(s: &SourceChain) { s.s1 = s.a.source }\n")
+  say(&p, &to, "fn copy_2(s: &SourceChain) { s.s2 = s.s1 }\n")
+  say(&p, &to, "fn make_v(s: &SourceChain) { s.v = alloc([u32; 2], &s.s2) else [] }\n")
+  say(&p, &to, "\nfn work(s: &SourceChain) -> u32 {\n")
+  say(&p, &to, if bad then "  s.a.reset(0)\n" else "  s.b.reset(0)\n")
+  say(&p, &to, "  return s.v[0] else 0")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let s = stack(SourceChain)\n  s.a.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  s.b.over(stack([u8; 4096]))\n  copy_1(s = &s)\n  copy_2(s = &s)\n  make_v(s = &s)\n")
+    say(&p, &to, "  work(s = &s) == 0\n}\n")
+  }
+}
+
+// Kin chains & aliases across struct members (1-hop & 2-hop, with late-defined hop testing `Auditing` re-check!).
+positional fn draw_kin_members(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let bad = p.allow_fault
+  let mode = d.below(3)
+  if mode == 0 {
+    // 2-hop kin chain `a -> b -> c` where `grow_bc` stands AFTER `work`!
+    p.imports = p.imports | imp_heaps
+    say(&p, &to, "struct KinChain { a: &[u32] b: &[u32] c: &[u32] d: &[u32] }\n")
+    say(&p, &to, "fn grow_ab(x: &KinChain, h: &Heaps.Heap) { x.b = resize([u32; 8], &h.source, x.a) else [] }\n")
+    say(&p, &to, "fn shrink_a(x: &KinChain, h: &Heaps.Heap) { let _ = resize([u32; 1], &h.source, x.a) }\n")
+    say(&p, &to, "\nfn work(x: &KinChain, h: &Heaps.Heap) -> u32 {\n  shrink_a(x = &x, h = &h)\n  return x.")
+    say(&p, &to, if bad then "c" else "d")
+    say(&p, &to, "[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    say(&p, &to, "fn grow_bc(x: &KinChain, h: &Heaps.Heap) { x.c = resize([u32; 16], &h.source, x.b) else [] }\n")
+    return
+  }
+
+  p.imports = p.imports | imp_arenas | imp_growable
+  if mode == 1 {
+    // Backward alias across members (`p.b = p.a`; freeing `p.b` ends `p.a`).
+    say(&p, &to, "struct Pair { a: &[u32] b: &[u32] c: &[u32] }\nfn alias_fields(p: &Pair) { p.b = p.a }\n")
+    say(&p, &to, "\nfn work(p: &Pair, a: &Arenas.Arena) -> u32 {\n")
+    say(&p, &to, "  Growable.free_block(block = p.b, from = &a.source)\n  return p.")
+    say(&p, &to, if bad then "a" else "c")
+    say(&p, &to, "[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let p = stack(Pair)\n  work(p = &p, a = &a) == 0\n}\n")
+    }
+    return
+  }
+
+  // Growth across members (`p.b = resize(..., p.a)`) — freeing `p.b` ends `p.a`, leaves `p.c` alone.
+  say(&p, &to, "struct GrownPair { a: &[u32] b: &[u32] c: &[u32] }\n")
+  say(&p, &to, "fn grow_into_b(p: &GrownPair, a: &Arenas.Arena) {\n")
+  say(&p, &to, "  let grew = resize([u32; length(p.a) + 4], &a.source, p.a) else { return }\n  p.b = grew\n}\n")
+  say(&p, &to, "\nfn work(p: &GrownPair, a: &Arenas.Arena) -> u32 {\n")
+  say(&p, &to, "  Growable.free_block(block = p.b, from = &a.source)\n  return p.")
+  say(&p, &to, if bad then "a" else "c")
+  say(&p, &to, "[0] else 0")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let p = stack(GrownPair)\n  work(p = &p, a = &a) == 0\n}\n")
+  }
+}
+
+// Struct holders with declared `ends` on values/fields, wrappers, and `Lists.List.used()` freeing.
+positional fn draw_box_holder(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas | imp_lists
+  let mode = d.below(4)
+  let bad = p.allow_fault
+  say(&p, &to, "struct Box { pool: Arenas.Arena v: [u32] w: [u32] l: Lists.List(u32) }\n")
+
+  if mode == 0 {
+    let via_wrap = d.is_so(55)
+    say(&p, &to, "fn drop_box(b: &Box) ends b { }\n")
+    if via_wrap { say(&p, &to, "fn close_box(b: &Box, buf: &[u8]) {\n  b.pool.over(buf)\n  drop_box(b = &b)\n}\n") }
+    say(&p, &to, "\nfn work(b: &Box, buf: &[u8], ext: [u32]) -> u32 {\n  b.v = ext\n")
+    say(&p, &to, if via_wrap then "  close_box(b = &b, buf = buf)\n" else "  drop_box(b = &b)\n")
+    if bad {
+      say(&p, &to, "  return ext[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return 0\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    say(&p, &to, "fn fill_box(b: &Box) { b.v = alloc([u32; 4], &b.pool.source) else [] }\n")
+    say(&p, &to, "fn drop_pool(b: &Box) ends b.pool { }\nfn drop_v(b: &Box) ends b.v { }\n")
+    let on_pool = d.is_so(50)
+    say(&p, &to, "\nfn work(b: &Box, ext: [u32]) -> u32 {\n")
+    say(&p, &to, if on_pool then "  drop_pool(b = &b)\n" else "  b.v = ext\n  drop_v(b = &b)\n")
+    say(&p, &to, if bad then "  return b.v[0] else 0" else "  return b.w[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    return
+  }
+
+  if mode == 2 {
+    say(&p, &to, "fn fill_box(b: &Box) { b.v = alloc([u32; 4], &b.pool.source) else [] }\n")
+    say(&p, &to, "fn peek_box(b: &Box) -> u32 { return b.v[0] else 0 }\n")
+    say(&p, &to, "fn clear_if(b: &Box, keep: bool) { if not keep { b.v = [] } }\n")
+    say(&p, &to, "\nfn work(b: &Box) -> u32 {\n  b.pool.reset(0)\n")
+    if not bad { say(&p, &to, "  clear_if(b = &b, keep = false)\n") }
+    say(&p, &to, "  return peek_box(b = &b)")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(
+        &p,
+        &to,
+        "\nexample {\n  let b = stack(Box)\n  b.pool.over(stack([u8; 4096]))\n  fill_box(b = &b)\n  work(b = &b) == 0\n}\n",
+      )
+    }
+    return
+  }
+
+  p.imports = p.imports | imp_growable
+  say(&p, &to, "\nfn work(b: &Box) -> u32 {\n  let view = b.l.used()\n")
+  say(&p, &to, "  Growable.free(of = &b.l, from = &b.pool.source)\n")
+  if bad {
+    say(&p, &to, "  return view[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    say(&p, &to, "  return b.l.count\n}\n")
+    say(&p, &to, "\nexample {\n  let b = stack(Box)\n  b.pool.over(stack([u8; 4096]))\n  work(b = &b) == 0\n}\n")
+  }
+}
+
+// ============================================================================
+// FAMILY 2: Control flow, `still` survival, two-arena joins, callee answers & loops
+// ============================================================================
+
+positional fn draw_flow_still_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let which = d.below(8)
+  if which == 0 {
+    draw_still_two_ends(&p, &d, &to)
+  } else if which == 1 {
+    draw_crossed_two_arenas(&p, &d, &to)
+  } else if which == 2 {
+    draw_dead_branch_or_collapse(&p, &d, &to)
+  } else if which == 3 {
+    draw_still_across_turns(&p, &d, &to)
+  } else if which == 4 {
+    draw_loop_invariant_or_buf(&p, &d, &to)
+  } else if which == 5 {
+    draw_callee_way_split(&p, &d, &to)
+  } else if which == 6 {
+    draw_callee_bool_answer(&p, &d, &to)
+  } else {
+    draw_many_still_names(&p, &d, &to)
+  }
+}
+
+// Loaded between two conditional/unconditional ends, inline or over calls, with same or second arena.
+positional fn draw_still_two_ends(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let bad = p.allow_fault
+  let via_call = d.is_so(55)
+  let by_bool = d.is_so(50)
+  let two_arenas = d.is_so(40)
+
+  say(&p, &to, "struct Desk { taken: [u32] }\n")
+  say(
+    &p,
+    &to,
+    "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 7 return v }\n",
+  )
+
+  if two_arenas {
+    // Caller-known source: outlived `a.reset(0)` does NOT outlive `b.reset(0)` when view came from `b`!
+    say(&p, &to, "fn ends_second(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, c: bool) -> u32 {\n")
+    say(
+      &p,
+      &to,
+      "  if c {\n    a.reset(0)\n    d.taken = []\n  }\n  let v = d.taken\n  b.reset(0)\n  return v[0] else 1\n}\n",
+    )
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, d: &Desk, c: bool) -> u32 {\n")
+    say(&p, &to, if bad then "  d.taken = some(a = &b)\n" else "  d.taken = some(a = &a)\n")
+    say(&p, &to, "  return ends_second(a = &a, b = &b, d = &d, c = c)")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n  let d = stack(Desk)\n")
+      say(&p, &to, "  work(a = &a, b = &b, d = &d, c = false) == 7\n}\n")
+    }
+    return
+  }
+
+  if via_call {
+    say(&p, &to, "fn may_end(d: &Desk, a: &Arenas.Arena, c: ")
+    say(&p, &to, if by_bool then "bool) {\n  if c" else "u32) {\n  if c > 3")
+    say(&p, &to, " {\n    a.reset(0)\n    d.taken = []\n  }\n}\n")
+  }
+  say(&p, &to, "\nfn work(d: &Desk, a: &Arenas.Arena, p: ")
+  say(&p, &to, if by_bool then "bool, q: bool" else "u32, q: u32")
+  say(&p, &to, ") -> u32 {\n  d.taken = some(a = &a)\n")
+  if via_call {
+    say(&p, &to, "  may_end(d = &d, a = &a, c = p)\n")
+  } else {
+    say(&p, &to, if by_bool then "  if p" else "  if p > 3")
+    say(&p, &to, " {\n    a.reset(0)\n    d.taken = []\n  }\n")
+  }
+  if bad { say(&p, &to, "  let snap = d.taken\n") }
+  if via_call {
+    say(&p, &to, "  may_end(d = &d, a = &a, c = q)\n")
+  } else {
+    say(&p, &to, if by_bool then "  if q" else "  if q > 3")
+    say(&p, &to, " {\n    a.reset(0)\n    d.taken = []\n  }\n")
+  }
+  say(&p, &to, if bad then "  return snap[0] else 1" else "  return d.taken[0] else 1")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  let d = stack(Desk)\n")
+    say(
+      &p,
+      &to,
+      if by_bool then "  work(d = &d, a = &a, p = false, q = true) == 1\n}\n"
+          else "  work(d = &d, a = &a, p = 0, q = 5) == 1\n}\n",
+    )
+  }
+}
+
+// Two arenas `x` and `y`: row in `y`, inner view in `x`; conditional reset on one or both branches.
+positional fn draw_crossed_two_arenas(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let bad = p.allow_fault
+  let over_call = d.is_so(45)
+  say(&p, &to, "struct Inner { v: [u32] }\n")
+  say(
+    &p,
+    &to,
+    "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 9 return v }\n",
+  )
+  say(&p, &to, "fn rows(a: &Arenas.Arena) -> &[Inner] { return alloc([Inner; 2], &a.source) else [] }\n")
+  if over_call { say(&p, &to, "fn maybe_reset(y: &Arenas.Arena, c: bool) { if c { y.reset(0) } }\n") }
+  say(&p, &to, "\nfn work(x: &Arenas.Arena, y: &Arenas.Arena, c: bool) -> u32 {\n  let all = rows(a = &y)\n")
+  say(&p, &to, "  if let one = &all[0] { one.v = some(a = &x) }\n")
+  if over_call {
+    say(&p, &to, "  maybe_reset(y = &y, c = c)\n  if c { return 0 }\n")
+    if bad { say(&p, &to, "  x.reset(0)\n") }
+  } else {
+    say(&p, &to, "  if c { y.reset(0) }")
+    if bad { say(&p, &to, " else { x.reset(0) }") }
+    say(&p, &to, "\n  if c { return 0 }\n")
+  }
+  say(&p, &to, "  return (all[0] else Inner(v = [])).v[0] else 1")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let x = stack(Arenas.Arena)\n  x.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let y = stack(Arenas.Arena)\n  y.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  work(x = &x, y = &y, c = false) == 9\n}\n")
+  }
+}
+
+// Dead-branch store dropped at join (`fill_joined`), or collapsing `still` names on overwrite (`one_name`).
+positional fn draw_dead_branch_or_collapse(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(2)
+  let bad = p.allow_fault
+  say(
+    &p,
+    &to,
+    "struct Holder { v: [u32] }\nstruct Ptr { h: &[Holder] }\nstruct PoolOne { a: Arenas.Arena h: &[Holder] }\n",
+  )
+  say(&p, &to, "fn init_one(w: &PoolOne) { w.h = alloc([Holder; 2], &w.a.source) else [] }\n")
+
+  if mode == 0 {
+    // Dead-branch store into `w.h[0].v` from `b`: dropped when `w.a` resets & `box.h` repoints (safe) vs kept (bad).
+    say(&p, &to, "\nfn work(w: &PoolOne, b: &Arenas.Arena, other: &[Holder], box: &Ptr, k: u32) -> u32 {\n")
+    say(&p, &to, "  box.h = w.h\n  if k == 0 {\n    let dead = alloc([u32; 2], &b.source) else { return 0 }\n")
+    say(&p, &to, "    w.h[0].v = dead else { return 0 }\n    w.a.reset(0)\n")
+    if not bad { say(&p, &to, "    box.h = other\n") }
+    say(&p, &to, "  } else {\n    w.h[0].v = [] else { return 0 }\n  }\n  b.reset(0)\n")
+    say(&p, &to, "  return box.h[0].v[0] else 3")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let w = stack(PoolOne)\n  w.a.over(stack([u8; 4096]))\n  init_one(w = &w)\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let other = stack([Holder; 2])\n  let box = stack(Ptr)\n")
+      say(&p, &to, "  work(w = &w, b = &b, other = &other, box = &box, k = 1) == 3\n}\n")
+    }
+    return
+  }
+
+  // Collapsing `{w.h, w.h_still({w.a})}` (`one_name`): writing `box.h[0].v = fresh` clears `dead` before `c.reset(0)`.
+  say(&p, &to, "\nfn work(w: &PoolOne, c: &Arenas.Arena, box: &Ptr, fresh: [u32], k: u32) -> u32 {\n")
+  say(&p, &to, "  let dead = alloc([u32; 2], &c.source) else { return 0 }\n  w.h[0].v = dead else { return 0 }\n")
+  say(&p, &to, "  box.h = w.h\n  if k == 0 { w.a.reset(0) }\n")
+  if bad {
+    say(&p, &to, "  box.h[0].v = fresh else { return 0 }")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n  c.reset(0)\n  return box.h[0].v[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    say(&p, &to, "  if k == 0 { return 0 }\n  box.h[0].v = fresh else { return 0 }\n  c.reset(0)\n")
+    say(&p, &to, "  return box.h[0].v[0] else 4\n}\n")
+    say(&p, &to, "\nexample {\n  let w = stack(PoolOne)\n  w.a.over(stack([u8; 4096]))\n  init_one(w = &w)\n")
+    say(&p, &to, "  let c = stack(Arenas.Arena)\n  c.over(stack([u8; 4096]))\n  let box = stack(Ptr)\n")
+    say(&p, &to, "  work(w = &w, c = &c, box = &box, fresh = [], k = 1) == 4\n}\n")
+  }
+}
+
+// `still` survival aged across loop turns (`E019-still-across-turns`).
+positional fn draw_still_across_turns(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let bad = p.allow_fault
+  let _ = d.is_so(50)
+  say(&p, &to, "struct Holder { v: [u32] }\n")
+  say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, flags: [bool]) -> u32 {\n  let h = stack(Holder)\n")
+  say(&p, &to, "  var i: u32 = 0\n  while i < 3 bound 4 {\n    if i == 1 {\n")
+  if bad {
+    say(&p, &to, "      a.reset(0)\n      return h.v[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n")
+  } else {
+    say(&p, &to, "      return h.v[0] else 0\n")
+  }
+  say(&p, &to, "    }\n    let v = alloc([u32; 2], &a.source) else { return 0 }\n    v[0] = 55\n")
+  say(&p, &to, "    let on = flags[i] else false\n    if on {\n      a.reset(0)\n")
+  say(&p, &to, "      let w = alloc([u32; 2], &b.source) else { return 0 }\n      w[0] = 12\n      h.v = w\n")
+  say(&p, &to, "    } else {\n      h.v = v\n    }\n    i = wrap(i + 1)\n  }\n  return 0\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n")
+    say(&p, &to, "  let f = stack([false, false, false])\n  work(a = &a, b = &b, flags = f) == 55\n}\n")
+  }
+}
+
+// Loop-invariant guard (`Forkings`), loop-local stack buffer, or loop list refill.
+positional fn draw_loop_invariant_or_buf(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let mode = d.below(3)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Loop-invariant `k == 0` keeps reset and read on disjoint ways across turns (safe) vs same way (bad).
+    p.imports = p.imports | imp_arenas
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, k: u32, n: u32 in 0..=4) -> u32 {\n")
+    say(&p, &to, "  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 3\n  var sum: u32 = 0\n")
+    say(&p, &to, "  for _ in 0..n {\n    if k == 0 { a.reset(0) }\n    if k ")
+    say(&p, &to, if bad then "== 0" else "!= 0")
+    say(&p, &to, " { sum = wrap(sum + v[0]) }")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n  }\n  return sum\n}\n")
+    if not bad {
+      say(
+        &p,
+        &to,
+        "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a, k = 1, n = 3) == 9\n}\n",
+      )
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Loop-body `stack([u32; 4])` carried to next turn says `E019` ("earlier loop iteration").
+    say(&p, &to, "\nfn work(n: u32 in 0..=4) -> u32 {\n  var prev: [u32] = []\n  var sum: u32 = 0\n  for _ in 0..n {\n")
+    if bad {
+      say(&p, &to, "    sum = wrap(sum + (prev[0] else 0))")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n    let buf = stack([u32; 4])\n    prev = buf\n")
+    } else {
+      say(&p, &to, "    let buf = stack([u32; 4])\n    buf[0] = 2\n    sum = wrap(sum + buf[0])\n")
+    }
+    say(&p, &to, "  }\n  return sum\n}\n")
+    if not bad { say(&p, &to, "\nexample { work(n = 3) == 6 }\n") }
+    return
+  }
+
+  // Loop list refill (valid) vs reading view across loop reset (bad).
+  p.imports = p.imports | imp_arenas | imp_growable | imp_lists
+  say(&p, &to, "struct LoopList { a: Arenas.Arena l: Lists.List(u32) }\n")
+  if bad {
+    say(&p, &to, "fn fill_list(b: &LoopList) { let _ = Growable.push(to = &b.l, item = 1, from = &b.a.source) }\n")
+  }
+  say(&p, &to, "\nfn work(b: &LoopList, n: u32 in 0..=3) -> u32 {\n")
+  if bad {
+    say(&p, &to, "  let view = b.l.used()\n  for _ in 0..n { b.a.reset(0) }\n  return view[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    say(&p, &to, "  for _ in 0..n {\n    Growable.free(of = &b.l, from = &b.a.source)\n")
+    say(&p, &to, "    for _ in 0..n { let _ = Growable.push(to = &b.l, item = 1, from = &b.a.source) }\n  }\n")
+    say(&p, &to, "  return b.l.count\n}\n")
+    say(
+      &p,
+      &to,
+      "\nexample {\n  let b = stack(LoopList)\n  b.a.over(stack([u8; 4096]))\n  work(b = &b, n = 2) == 2\n}\n",
+    )
+  }
+}
+
+// Callee splits ways over two arenas `a`, `b`: caller passes view from `a` (safe) vs `b` (bad), direct/wrapped/loop.
+positional fn draw_callee_way_split(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let bad = p.allow_fault
+  let mode = d.below(3)
+  say(
+    &p,
+    &to,
+    "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 6 return v }\n",
+  )
+
+  if mode == 2 {
+    // In a loop: reads on even turns, ends `a` on odd turns, ends `b` after loop.
+    say(&p, &to, "fn in_loop(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], n: u32) -> u32 {\n  var sum: u32 = 0\n")
+    say(&p, &to, "  for k in 0..n { if k % 2 == 0 { sum = wrap(sum + (v[0] else 1)) } else { a.reset(0) } }\n")
+    say(&p, &to, "  b.reset(0)\n  return sum\n}\n\nfn work(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {\n")
+    say(&p, &to, if bad then "  let v = some(a = &a)\n" else "  let v = some(a = &b)\n")
+    say(&p, &to, "  return in_loop(a = &a, b = &b, v = v, n = 4)")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n  work(a = &a, b = &b) == 12\n}\n")
+    }
+    return
+  }
+
+  say(&p, &to, "fn by_ways(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], c: bool) -> u32 {\n")
+  say(&p, &to, "  if c {\n    let s = v[0] else 1\n    a.reset(0)\n    b.reset(0)\n    return s\n  }\n")
+  say(&p, &to, "  b.reset(0)\n  return v[0] else 1\n}\n")
+  if mode == 1 {
+    say(&p, &to, "fn hands_on(a: &Arenas.Arena, b: &Arenas.Arena, v: [u32], c: bool) -> u32 {\n")
+    say(&p, &to, "  return by_ways(a = &a, b = &b, v = v, c = c)\n}\n")
+  }
+  say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {\n")
+  say(&p, &to, if bad then "  let v = some(a = &b)\n" else "  let v = some(a = &a)\n")
+  say(
+    &p,
+    &to,
+    if mode == 1 then "  return hands_on(a = &a, b = &b, v = v, c = c)"
+        else "  return by_ways(a = &a, b = &b, v = v, c = c)",
+  )
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+    say(
+      &p,
+      &to,
+      "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n  work(a = &a, b = &b, c = false) == 6\n}\n",
+    )
+  }
+}
+
+// Callee boolean answer propagation (`refuse -> false` vs `agree -> true`, or mutual recursion).
+positional fn draw_callee_bool_answer(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let bad = p.allow_fault
+  let mutual = bad and d.is_so(45)
+  say(&p, &to, "struct Desk { v: [u32] n: u32 }\n")
+  say(
+    &p,
+    &to,
+    "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 8 return v }\n",
+  )
+  say(&p, &to, "fn refuse(d: &Desk) -> bool { d.n = 1 return false }\n")
+  say(&p, &to, "fn agree(d: &Desk) -> bool { d.n = 1 return true }\n")
+
+  if mutual {
+    say(
+      &p,
+      &to,
+      "fn one(d: &Desk, n: u32) -> bool bound 99 { if n == 0 { return refuse(d = &d) } return other(d = &d, n = n - 1) }\n",
+    )
+    say(
+      &p,
+      &to,
+      "fn other(d: &Desk, n: u32) -> bool bound 99 { if n == 0 { return agree(d = &d) } return one(d = &d, n = n - 1) }\n",
+    )
+    say(&p, &to, "\nfn work(d: &Desk, a: &Arenas.Arena, n: u32) -> u32 {\n  d.v = some(a = &a)\n  a.reset(0)\n")
+    say(&p, &to, "  if one(d = &d, n = n) { return d.v[0] else 1 }")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n  return 0\n}\n")
+    return
+  }
+
+  say(&p, &to, "fn renews(d: &Desk, a: &Arenas.Arena, c: bool) -> bool {\n  if c { return ")
+  say(&p, &to, if bad then "agree" else "refuse")
+  say(
+    &p,
+    &to,
+    "(d = &d) }\n  d.v = some(a = &a)\n  return true\n}\n\nfn work(d: &Desk, a: &Arenas.Arena, c: bool) -> u32 {\n",
+  )
+  say(&p, &to, "  d.v = some(a = &a)\n  a.reset(0)\n  if not renews(d = &d, a = &a, c = c) { return 0 }\n")
+  say(&p, &to, "  return d.v[0] else 1")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad {
+    say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  let d = stack(Desk)\n")
+    say(&p, &to, "  work(d = &d, a = &a, c = false) == 8\n}\n")
+  }
+}
+
+// Many pools with `still` survival (tests subset check in `lesser_name` when distinct `still` names exceed 16).
+positional fn draw_many_still_names(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let bad = p.allow_fault
+  let pools: u32 = if bad and d.is_so(65) then 16 else 4
+  say(&p, &to, "struct ManyPools {\n")
+  for k in 0..pools {
+    say(&p, &to, "  a")
+    num(&p, &to, k)
+    say(&p, &to, ": Arenas.Arena\n")
+  }
+  say(&p, &to, "  v: [u32]\n}\nfn init_pools(w: &ManyPools, k: u32) {\n")
+  for k in 0..pools {
+    say(&p, &to, "  if k == ")
+    num(&p, &to, k)
+    say(&p, &to, " { w.v = alloc([u32; 2], &w.a")
+    num(&p, &to, k)
+    say(&p, &to, ".source) else [] }\n")
+  }
+  say(
+    &p,
+    &to,
+    "}\n\nfn work(w: &ManyPools, branch: u32, k: u32, m: u32) -> u32 {\n  if branch == 0 {\n    var s = w.v\n",
+  )
+  for idx in 1..pools {
+    say(&p, &to, if idx == 1 then "    if k == " else "    } else if k == ")
+    num(&p, &to, idx)
+    say(&p, &to, " {\n      w.a")
+    num(&p, &to, idx)
+    say(&p, &to, ".reset(0)\n      s = []\n")
+  }
+  say(&p, &to, "    } else if k == 0 {\n      w.a0.reset(0)\n      s = []\n    }\n    return s[0] else 0\n  }\n")
+  say(&p, &to, "  var t = w.v\n  if m == 1 {\n    w.a1.reset(0)\n    t = []\n  }\n")
+  if bad and pools == 16 {
+    // 16 `still` names already used with `a0`; `{a1}` alone is not a subset -> falls back to `w.v` (E019).
+    say(&p, &to, "  return t[0] else 0")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    if bad { say(&p, &to, "  w.a0.reset(0)\n") }
+    say(&p, &to, "  return t[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+  }
+}
+
+// ============================================================================
+// FAMILY 3: Aliased parameters (`Twins`), sibling choices & mutual alias cycles
+// ============================================================================
+
+positional fn draw_alias_twins_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(4)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Symmetric `Twins` alias swap: either `p` clears & `q` allocs, or `q` clears & `p` allocs!
+    let flip = d.is_so(50)
+    say(&p, &to, "struct Pair { x: [u32] y: [u32] }\n")
+    say(&p, &to, "fn alias_swap(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u32] {\n")
+    if flip {
+      say(&p, &to, "  q.x = []\n  p.x = alloc([u32; 2], &a.source) else []\n  return q.x\n}\n")
+    } else {
+      say(&p, &to, "  p.x = []\n  q.x = alloc([u32; 2], &a.source) else []\n  return p.x\n}\n")
+    }
+    say(&p, &to, "\nfn work(p0: &Pair, p1: &Pair, a: &Arenas.Arena) -> u32 {\n")
+    say(
+      &p,
+      &to,
+      if bad then "  let got = alias_swap(p = &p0, q = &p0, a = &a)\n"
+          else "  let got = alias_swap(p = &p0, q = &p1, a = &a)\n",
+    )
+    say(&p, &to, "  a.reset(0)\n  return got[0] else 2")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(&p, &to, "  let p0 = stack(Pair)\n  let p1 = stack(Pair)\n  work(p0 = &p0, p1 = &p1, a = &a) == 2\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Sure-alias call followed by may-alias call (`Twins` summary cache), in either parameter order.
+    let flip = d.is_so(50)
+    say(&p, &to, "struct Holder { v: [u32] }\n")
+    say(&p, &to, "fn overwrite_and_read(a: &Holder, b: &Holder, good: [u32]) -> u32 {\n")
+    if flip {
+      say(&p, &to, "  b.v = good\n  return a.v[0] else 0\n}\n")
+    } else {
+      say(&p, &to, "  a.v = good\n  return b.v[0] else 0\n}\n")
+    }
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Arenas.Arena, i: u32 in 0..2) -> u32 {\n")
+    say(&p, &to, "  let good = alloc([u32; 2], &b.source) else { return 0 }\n  good[0] = 5\n")
+    say(&p, &to, "  let dead = alloc([u32; 2], &a.source) else { return 0 }\n  dead[0] = 9\n")
+    say(&p, &to, "  let hs = stack([Holder(v = good), Holder(v = dead)])\n  a.reset(0)\n")
+    say(&p, &to, "  let _ = overwrite_and_read(a = &hs[0], b = &hs[0], good = good)\n")
+    if bad {
+      say(
+        &p,
+        &to,
+        if flip then "  return overwrite_and_read(a = &hs[i], b = &hs[0], good = good)"
+            else "  return overwrite_and_read(a = &hs[0], b = &hs[i], good = good)",
+      )
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return overwrite_and_read(a = &hs[0], b = &hs[0], good = good)\n}\n")
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n")
+      say(
+        &p,
+        &to,
+        "  let b = stack(Arenas.Arena)\n  b.over(stack([u8; 4096]))\n  work(a = &a, b = &b, i = 1) == 5\n}\n",
+      )
+    }
+    return
+  }
+
+  if mode == 2 {
+    // Mutually recursive functions taking aliased `(&d, &d.p)`: values propagate across turns via the other name.
+    say(&p, &to, "struct Pair { x: [u32] y: [u32] z: [u32] }\nstruct Desk { a: Arenas.Arena p: Pair }\n")
+    say(
+      &p,
+      &to,
+      "fn took(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 4 return v }\n",
+    )
+    say(&p, &to, "fn one(d: &Desk, s: &Pair, n: u32) depth 6 bound 256 {\n")
+    say(&p, &to, "  if n > 0 { two(d = &d, s = &s, n = n - 1) }\n  s.x = took(a = &d.a)\n}\n")
+    say(&p, &to, "fn two(d: &Desk, s: &Pair, n: u32) depth 6 bound 256 {\n")
+    say(
+      &p,
+      &to,
+      "  if n > 0 { three(d = &d, s = &s, n = n - 1) }\n  if n > 1 {\n    one(d = &d, s = &s, n = n - 2)\n    s.y = d.p.x\n  }\n}\n",
+    )
+    say(&p, &to, "fn three(d: &Desk, s: &Pair, n: u32) depth 6 bound 256 {\n")
+    say(&p, &to, "  if n > 0 {\n    two(d = &d, s = &s, n = n - 1)\n    s.z = d.p.y\n  }\n}\n")
+    say(&p, &to, "\nfn work(d: &Desk, n: u32) -> u32 {\n  d.p = Pair(x = [], y = [], z = [])\n")
+    say(&p, &to, "  three(d = &d, s = &d.p, n = min(n, 4))\n")
+    if bad {
+      say(&p, &to, "  let v = d.p.z\n  d.a.reset(0)\n  return v[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  let got = d.p.z[0] else 0\n  d.a.reset(0)\n  return got\n}\n")
+      say(&p, &to, "\nexample {\n  let d = stack(Desk)\n  d.a.over(stack([u8; 4096]))\n  work(d = &d, n = 4) == 4\n}\n")
+    }
+    return
+  }
+
+  // Sibling choice across three boxes: close-and-clear chosen box vs close without clear.
+  p.imports = p.imports | imp_lists | imp_supplies
+  say(
+    &p,
+    &to,
+    "struct Box { pool: Arenas.Arena room: Supplies.Supply v: [u32] }\nstruct Three { a: Box b: Box c: Box pick: bool }\n",
+  )
+  say(&p, &to, "fn put_box(b: &Box, ext: [u32]) { b.v = b.room.copy(ext) }\n")
+  say(&p, &to, "fn see_box(b: &Box) -> u32 { return b.v[0] else 0 }\n")
+  say(&p, &to, "fn close_box(b: &Box) ends b {\n  b.pool.close()\n")
+  if not bad { say(&p, &to, "  let empty = stack(Box)\n  b = empty\n") }
+  say(&p, &to, "}\n\nfn work(t: &Three, ext: [u32], c1: bool) -> u32 {\n")
+  say(&p, &to, "  let chosen = if c1 then &t.a else if t.pick then &t.b else &t.c\n")
+  say(&p, &to, "  put_box(b = &chosen, ext = ext)\n  let n = see_box(b = &chosen)\n  close_box(b = &chosen)\n")
+  say(&p, &to, "  let ra = see_box(b = &t.a)")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n  let rb = see_box(b = &t.b)")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n  let rc = see_box(b = &t.c)")
+  if bad { mark_e019(&p, &to) }
+  say(&p, &to, "\n  return wrap(n + ra + rb + rc)\n}\n")
+}
+
+// ============================================================================
+// FAMILY 4: Higher-order callbacks, runners, nested blocks & recursive swaps
+// ============================================================================
+
+positional fn draw_block_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  p.imports = p.imports | imp_arenas
+  let mode = d.below(9)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Nested block calling another block (`is_quiet` / `is_quiet_block`).
+    say(&p, &to, "fn my_reset(a: &Arenas.Arena) { a.reset(0) }\nfn noop(a: &Arenas.Arena) { let _ = a.mark() }\n")
+    say(&p, &to, "fn run_fn(a: &Arenas.Arena, cb: fn(a: &Arenas.Arena)) { cb(a = &a) }\n")
+    say(&p, &to, "fn use_after(v: [u32], do: fn()) -> u32 {\n  do()\n  return v[0] else 0\n}\n")
+    say(
+      &p,
+      &to,
+      "\nfn work(a: &Arenas.Arena) -> u32 {\n  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 42\n",
+    )
+    say(&p, &to, "  return use_after(v = v, do = () { run_fn(a = &a, cb = ")
+    say(&p, &to, if bad then "my_reset" else "noop")
+    say(&p, &to, ") })")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 42\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Recursive runner swapping two block arguments (`open_with` `is_same_bound`).
+    say(&p, &to, "fn rec_swap(n: u32, do: fn(), other: fn()) depth 8 {\n")
+    say(&p, &to, "  if n > 0 { rec_swap(n = n - 1, do = other, other = do) }\n  do()\n}\n")
+    say(
+      &p,
+      &to,
+      "\nfn work(a: &Arenas.Arena) -> u32 {\n  let v = alloc([u32; 2], &a.source) else { return 0 }\n  v[0] = 19\n",
+    )
+    say(&p, &to, "  var got: u32 = 0\n  rec_swap(n = 1, do = () { got = v[0] }, other = () { ")
+    say(&p, &to, if bad then "a.reset(0)" else "let _ = a.mark()")
+    say(&p, &to, " })")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n  return got\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 19\n}\n")
+    }
+    return
+  }
+
+  if mode == 2 {
+    // Function with `takes` + `over` taking a block (`inlaid.does`): `k = 0` avoids shrink (safe), `k = 1` shrinks (bad).
+    p.imports = p.imports | imp_heaps
+    say(&p, &to, "struct Box { v: [u32] }\n")
+    say(&p, &to, "fn maybe_put_dead(h: &Heaps.Heap, b: &Box, k: u32, do: fn()) {\n  if k != 0 {\n")
+    say(
+      &p,
+      &to,
+      "    let v = alloc([u32; 4], &h.source) else { return }\n    b.v = v\n    let _ = resize([u32; 1], &h.source, v)\n",
+    )
+    say(&p, &to, "  }\n  do()\n}\n\nfn work(h: &Heaps.Heap, a: &Arenas.Arena, b: &Box) -> u32 {\n")
+    say(&p, &to, "  let u = alloc([u32; 2], &a.source) else { return 0 }\n  u[0] = 5\n  var got: u32 = 0\n")
+    say(&p, &to, "  maybe_put_dead(h = &h, b = &b, k = ")
+    say(&p, &to, if bad then "1" else "0")
+    say(&p, &to, ", do = () { got = u[0] })\n  return wrap(got + (b.v[0] else 0))")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    return
+  }
+
+  if mode == 3 {
+    // Recursive walk calling `do` before or after deeper call (`MemoryOfDeeperCalls`).
+    let post = d.is_so(50)
+    say(&p, &to, "struct Desk { v: [u32] }\n")
+    say(
+      &p,
+      &to,
+      "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 3 return v }\n",
+    )
+    say(&p, &to, "fn walk(n: u32, d: &Desk, do: fn(d: &Desk)) ")
+    say(&p, &to, if post then "depth 8 bound 9" else "bound 9")
+    say(&p, &to, " {\n  if n == 0 { return }\n")
+    say(
+      &p,
+      &to,
+      if post then "  walk(n = n - 1, d = &d, do = do)\n  do(d = &d)\n}\n"
+          else "  do(d = &d)\n  walk(n = n - 1, d = &d, do = do)\n}\n",
+    )
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, d: &Desk) -> u32 {\n  d.v = some(a = &a)\n  var sum: u32 = 0\n")
+    if bad {
+      say(&p, &to, "  walk(n = 3, d = &d, do = (e) {\n    sum = wrap(sum + (e.v[0] else 1))")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n    a.reset(0)\n  })\n")
+    } else {
+      say(
+        &p,
+        &to,
+        "  walk(n = 3, d = &d, do = (e) {\n    let v = some(a = &a)\n    sum = wrap(sum + (v[0] else 1))\n    a.reset(0)\n  })\n",
+      )
+    }
+    say(&p, &to, "  return sum\n}\n")
+    if not bad {
+      say(
+        &p,
+        &to,
+        "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  let d = stack(Desk)\n  work(a = &a, d = &d) == 9\n}\n",
+      )
+    }
+    return
+  }
+
+  if mode == 4 {
+    // Once vs twice runner where callback reads then resets.
+    say(
+      &p,
+      &to,
+      "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 7 return v }\n",
+    )
+    say(&p, &to, if bad then "fn run(do: fn()) {\n  do()\n  do()\n}\n" else "fn run(do: fn()) { do() }\n")
+    say(&p, &to, "\nfn work(a: &Arenas.Arena) -> u32 {\n  let v = some(a = &a)\n  var got: u32 = 0\n")
+    say(&p, &to, "  run(do = () {\n    got = v[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n    a.reset(0)\n  })\n  return got\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 7\n}\n")
+    }
+    return
+  }
+
+  if mode == 5 {
+    // `held` runner loads `b.v` between two `do()` calls.
+    say(&p, &to, "struct Box { v: [u32] }\n")
+    say(
+      &p,
+      &to,
+      "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 5 return v }\n",
+    )
+    say(&p, &to, "fn held(b: &Box, do: fn()) -> u32 {\n  do()\n  let v = b.v\n  do()\n  return v[0] else 0\n}\n")
+    say(&p, &to, "\nfn work(a: &Arenas.Arena, b: &Box) -> u32 {\n")
+    if bad {
+      say(&p, &to, "  return held(b = &b, do = () { a.reset(0) b.v = some(a = &a) })")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(&p, &to, "  return held(b = &b, do = () { b.v = some(a = &a) })\n}\n")
+      say(
+        &p,
+        &to,
+        "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  let b = stack(Box)\n  work(a = &a, b = &b) == 5\n}\n",
+      )
+    }
+    return
+  }
+
+  if mode == 6 {
+    // `restores` saves `b.v`, runs `do`, restores `b.v`: callback clearing `b.v` and resetting `a` leaves restored `b.v` dead!
+    say(&p, &to, "struct Box { v: [u32] }\n")
+    say(
+      &p,
+      &to,
+      "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 6 return v }\n",
+    )
+    say(&p, &to, "fn restores(b: &Box, do: fn()) {\n  let was = b.v\n  do()\n  b.v = was\n}\n")
+    say(&p, &to, "\nfn work(a: &Arenas.Arena) -> u32 {\n  let b = stack(Box)\n  b.v = some(a = &a)\n")
+    say(&p, &to, "  restores(b = &b, do = () {\n    b.v = []\n")
+    if bad { say(&p, &to, "    a.reset(0)\n") }
+    say(&p, &to, "  })\n  return b.v[0] else 0")
+    if bad { mark_e019(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 6\n}\n")
+    }
+    return
+  }
+
+  if mode == 7 {
+    // `keeps_first`: runner hands `b.v` to callback, stores callback result in `b.w`, then resets `a`.
+    say(&p, &to, "struct Box { v: [u32] w: [u32] }\n")
+    say(
+      &p,
+      &to,
+      "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 9 return v }\n",
+    )
+    say(&p, &to, "fn keeps_first(a: &Arenas.Arena, b: &Box, do: fn(v: [u32]) -> [u32]) {\n  let v = b.v\n")
+    say(&p, &to, "  b.v = []\n  b.w = do(v = v)\n  a.reset(0)\n  let _ = do(v = [])\n}\n")
+    say(&p, &to, "\nfn work(a: &Arenas.Arena) -> u32 {\n  let b = stack(Box)\n  b.v = some(a = &a)\n")
+    if bad {
+      say(&p, &to, "  keeps_first(a = &a, b = &b, do = (v) { v })\n  return b.w[0] else 0")
+      mark_e019(&p, &to)
+      say(&p, &to, "\n}\n")
+    } else {
+      say(
+        &p,
+        &to,
+        "  var got: u32 = 0\n  keeps_first(a = &a, b = &b, do = (v) {\n    got = wrap(got + (v[0] else 0))\n    []\n  })\n  return got\n}\n",
+      )
+      say(&p, &to, "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  work(a = &a) == 9\n}\n")
+    }
+    return
+  }
+
+  // `lends_two`: lends `b.v`, clears `b.v`, lends `[]`, then resets `a` (safe if second call overwrites `seen`, bad if kept).
+  say(&p, &to, "struct Box { v: [u32] }\n")
+  say(
+    &p,
+    &to,
+    "fn some(a: &Arenas.Arena) -> [u32] { let v = alloc([u32; 2], &a.source) else { return [] } v[0] = 4 return v }\n",
+  )
+  say(&p, &to, "fn lends_two(a: &Arenas.Arena, b: &Box, do: fn(v: [u32])) {\n  do(v = b.v)\n  b.v = []\n")
+  say(&p, &to, "  do(v = b.v)\n  a.reset(0)\n}\n\nfn work(a: &Arenas.Arena, b: &Box) -> u32 {\n  b.v = some(a = &a)\n")
+  say(&p, &to, "  var seen: [u32] = []\n  var got: u32 = 0\n  lends_two(a = &a, b = &b, do = (v) {\n")
+  say(&p, &to, "    got = wrap(got + (v[0] else 0))\n")
+  if bad {
+    say(&p, &to, "    if length(v) > 0 { seen = v }\n  })\n  return wrap(got + (seen[0] else 0))")
+    mark_e019(&p, &to)
+    say(&p, &to, "\n}\n")
+  } else {
+    say(&p, &to, "    seen = v\n  })\n  return wrap(got + (seen[0] else 0))\n}\n")
+    say(
+      &p,
+      &to,
+      "\nexample {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 4096]))\n  let b = stack(Box)\n  work(a = &a, b = &b) == 4\n}\n",
+    )
+  }
+}
+
+// ============================================================================
+// FAMILY 5: Stack buffer escapes (`E011`) and payload/state invalidations (`E014`)
+// ============================================================================
+
+positional fn draw_escape_ref_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  if d.is_so(50) {
+    draw_e011_scene(&p, &d, &to)
+  } else {
+    draw_e014_scene(&p, &d, &to)
+  }
+}
+
+positional fn draw_e011_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let mode = d.below(5)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Direct, chosen, optional, or generic return of a local `stack([u32; 4])` vs caller's `ext`.
+    let shape = d.below(3)
+    if shape == 2 { say(&p, &to, "fn pass(x: T) -> T where T in any { return x }\n") }
+    say(&p, &to, "\nfn work(ext: [u32], flag: bool) -> ")
+    say(&p, &to, if shape == 1 then "[u32]?" else "[u32]")
+    say(&p, &to, " {\n  let buf = stack([u32; 4])\n  buf[0] = 7\n")
+    if shape == 0 {
+      say(&p, &to, if bad then "  return if flag then buf else ext" else "  return ext")
+    } else if shape == 1 {
+      say(&p, &to, if bad then "  let opt: [u32]? = buf\n  return opt" else "  let opt: [u32]? = ext\n  return opt")
+    } else {
+      say(&p, &to, if bad then "  return pass(x = buf)" else "  return pass(x = ext)")
+    }
+    if bad { mark_e011(&p, &to) }
+    say(&p, &to, "\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let ext = stack([9u32, 8])\n  let out = work(ext = ext, flag = true)")
+      say(&p, &to, if shape == 1 then " else []\n  (out[0] else 0) == 9\n}\n" else "\n  (out[0] else 0) == 9\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Callback-lent local buffer stored into member, array element, or one branch (vs only read).
+    let target = d.below(3)
+    say(
+      &p,
+      &to,
+      "struct Desk { taken: [u32] = [] }\nfn lend(n: u32, do: fn(v: [u32])) {\n  let v = stack([n, n])\n  do(v = v)\n}\n",
+    )
+    say(&p, &to, "\nfn work(i: u32 in 0..2, flag: bool) -> u32 {\n")
+    if target == 0 {
+      say(&p, &to, "  let d = stack(Desk)\n  var got: u32 = 0\n")
+      if bad {
+        say(&p, &to, "  lend(n = 4, do = (v) { d.taken = v })")
+        mark_e011(&p, &to)
+        say(&p, &to, "\n  return d.taken[0] else 1\n}\n")
+      } else {
+        say(&p, &to, "  lend(n = 4, do = (v) { got = v[0] else 1 })\n  return got\n}\n")
+      }
+    } else if target == 1 {
+      say(&p, &to, "  let row = stack([Desk; 2])\n  var got: u32 = 0\n")
+      if bad {
+        say(&p, &to, "  lend(n = 4, do = (v) { row[i].taken = v })")
+        mark_e011(&p, &to)
+        say(&p, &to, "\n  return row[0].taken[0] else 1\n}\n")
+      } else {
+        say(&p, &to, "  lend(n = 4, do = (v) { got = v[0] else 1 })\n  return got\n}\n")
+      }
+    } else {
+      say(&p, &to, "  let d = stack(Desk)\n  var got: u32 = 0\n")
+      if bad {
+        say(&p, &to, "  lend(n = 4, do = (v) {")
+        mark_e011(&p, &to)
+        say(&p, &to, "\n    d.taken = v\n    if flag { d.taken = [] }\n  })\n  return d.taken[0] else 1\n}\n")
+      } else {
+        say(
+          &p,
+          &to,
+          "  lend(n = 4, do = (v) {\n    d.taken = v\n    got = d.taken[0] else 1\n    d.taken = []\n  })\n  return got\n}\n",
+        )
+      }
+    }
+    if not bad { say(&p, &to, "\nexample { work(i = 0, flag = false) == 4 }\n") }
+    return
+  }
+
+  if mode == 2 {
+    // Nested callback storing a lent local buffer (`QuietBlockCallsBlock` escape).
+    say(
+      &p,
+      &to,
+      "struct Holder { v: [u8] }\nfn give_buf(do: fn(v: [u8])) {\n  let b = stack([u8; 4])\n  b[0] = 42\n  do(v = b)\n}\n",
+    )
+    say(&p, &to, "fn store_buf(h: &Holder, v: [u8]) { h.v = v }\nfn peek_buf(h: &Holder, v: [u8]) { let _ = v }\n")
+    say(&p, &to, "fn run_store(h: &Holder, v: [u8], cb: fn(h: &Holder, v: [u8])) { cb(h = &h, v = v) }\n")
+    say(&p, &to, "\nfn work() -> u8 {\n  let h = stack(Holder)\n  give_buf(do = (v) { run_store(h = &h, v = v, cb = ")
+    say(&p, &to, if bad then "store_buf" else "peek_buf")
+    say(&p, &to, ") })")
+    if bad { mark_e011(&p, &to) }
+    say(&p, &to, "\n  return h.v[0] else 0\n}\n")
+    if not bad { say(&p, &to, "\nexample { work() == 0 }\n") }
+    return
+  }
+
+  if mode == 3 {
+    // Lent buffer stored into an arena-allocated block inside a callback.
+    p.imports = p.imports | imp_arenas
+    say(
+      &p,
+      &to,
+      "struct Desk { taken: [u32] = [] }\nfn lend(n: u32, do: fn(v: [u32])) {\n  let v = stack([n, n])\n  do(v = v)\n}\n",
+    )
+    say(&p, &to, "\nfn work(ext: [u32]) -> u32 {\n  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 512]))\n")
+    say(&p, &to, "  let row = stack([[Desk]; 1])\n  lend(n = 4, do = (v) {")
+    if bad { mark_e011(&p, &to) }
+    say(&p, &to, "\n    if let one = alloc([Desk; 2], &a.source) {\n      one[0].taken = ")
+    say(&p, &to, if bad then "v" else "ext")
+    say(&p, &to, "\n      row[0] = one\n    }\n  })\n  return row[0][0].taken[0] else 1\n}\n")
+    if not bad { say(&p, &to, "\nexample {\n  let e = stack([6u32, 7])\n  work(ext = e) == 6\n}\n") }
+    return
+  }
+
+  // Block returns outer local buffer through a runner (`E011-out-of-a-block`).
+  say(&p, &to, "fn apply(v: [u8], by: fn(it: [u8]) -> [u8]) -> [u8] { return by(it = v) }\n")
+  say(
+    &p,
+    &to,
+    "\nfn work(n: u8, ext: [u8]) -> [u8] {\n  let own = stack([n, n])\n  let x = apply(v = ext, by = (it) { ",
+  )
+  say(&p, &to, if bad then "own" else "it")
+  say(&p, &to, " })\n  return x")
+  if bad { mark_e011(&p, &to) }
+  say(&p, &to, "\n}\n")
+  if not bad { say(&p, &to, "\nexample {\n  let e = stack([5u8, 6])\n  (work(n = 9, ext = e)[0] else 0) == 5\n}\n") }
+}
+
+positional fn draw_e014_scene(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let mode = d.below(4)
+  let bad = p.allow_fault
+
+  if mode == 0 {
+    // Optional element/member ref invalidated by direct write, whole-struct write, callee, callback, loop, or RHS.
+    let way = d.below(5)
+    say(&p, &to, "struct Unit { hp: u32 = 9 }\nstruct Seat { unit: Unit? = none n: u32 = 0 }\n")
+    if way == 2 { say(&p, &to, "fn clear_all(v: &[Unit?]) { if length(v) > 0 { v[0] = none } }\n") }
+    if way == 3 { say(&p, &to, "fn run(do: fn()) { do() }\n") }
+    if way == 4 { say(&p, &to, "fn next(v: &[Unit?]) -> u32 { if length(v) > 0 { v[0] = none } return 3 }\n") }
+    say(&p, &to, "\nfn work(v: &[Unit?; 2], s: &Seat, i: u32, flag: bool) -> u32 {\n")
+    if way == 0 {
+      say(&p, &to, "  if let u = &v[0] {\n")
+      if bad { say(&p, &to, "    if flag { v[i & 1] = none }\n") } else { say(&p, &to, "    s.n = 2\n") }
+      say(&p, &to, "    u.hp = 1")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, if bad then "\n    return 0\n  }\n  return 0\n}\n" else "\n    return u.hp\n  }\n  return 0\n}\n")
+    } else if way == 1 {
+      say(&p, &to, "  if let u = &s.unit {\n")
+      if bad { say(&p, &to, "    s = Seat()\n") } else { say(&p, &to, "    s.n = 4\n") }
+      say(&p, &to, "    u.hp = 2")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, if bad then "\n    return 0\n  }\n  return 0\n}\n" else "\n    return u.hp\n  }\n  return 0\n}\n")
+    } else if way == 2 {
+      say(&p, &to, "  if let u = &v[0] {\n")
+      if bad { say(&p, &to, "    clear_all(v = &v)\n") }
+      say(&p, &to, "    u.hp = 3")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, if bad then "\n    return 0\n  }\n  return 0\n}\n" else "\n    return u.hp\n  }\n  return 0\n}\n")
+    } else if way == 3 {
+      say(&p, &to, "  if let u = &v[0] {\n    run(do = () { ")
+      say(&p, &to, if bad then "v[0] = none" else "s.n = 5")
+      say(&p, &to, " })\n    u.hp = 4")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, if bad then "\n    return 0\n  }\n  return 0\n}\n" else "\n    return u.hp\n  }\n  return 0\n}\n")
+    } else {
+      say(&p, &to, "  if let u = &v[0] {\n    u.hp = ")
+      say(&p, &to, if bad then "next(v = &v)" else "5")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, if bad then "\n    return 0\n  }\n  return 0\n}\n" else "\n    return u.hp\n  }\n  return 0\n}\n")
+    }
+    if not bad {
+      let exp: u32 = if way == 0 then 1 else if way == 1 then 2 else if way == 2 then 3 else if way == 3 then 4 else 5
+      say(
+        &p,
+        &to,
+        "\nexample {\n  let v = stack([Unit?; 2])\n  v[0] = Unit(hp = 9)\n  let s = stack(Seat(unit = Unit(hp = 9)))\n",
+      )
+      say(&p, &to, "  work(v = &v, s = &s, i = 0, flag = true) == ")
+      num(&p, &to, exp)
+      say(&p, &to, "\n}\n")
+    }
+    return
+  }
+
+  if mode == 1 {
+    // Enum payload reference invalidated by writing another variant to the array (or loop turn).
+    let in_loop = d.is_so(45)
+    say(&p, &to, "struct Spot { x: u32 = 0 }\nenum Goal { idle at(Spot) near(Spot) }\n")
+    say(&p, &to, "\nfn work(v: &[Goal; 2]) -> u32 {\n  match &v[0] {\n    at(s) {\n")
+    if in_loop {
+      say(&p, &to, "      for i in 0..3u32 {\n        s.x = i")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, "\n")
+      if bad { say(&p, &to, "        v[1] = .near(Spot(x = 2))\n") }
+      say(&p, &to, if bad then "      }\n      return 0\n" else "      }\n      return s.x\n")
+    } else {
+      if bad { say(&p, &to, "      v[1] = .near(Spot(x = 2))\n") }
+      say(&p, &to, "      s.x = 7")
+      if bad { mark_e014(&p, &to) }
+      say(&p, &to, if bad then "\n      return 0\n" else "\n      return s.x\n")
+    }
+    say(&p, &to, "    }\n    near(s) { return s.x }\n    idle { return 0 }\n  }\n}\n")
+    if not bad {
+      say(&p, &to, "\nexample {\n  let v = stack([Goal.at(Spot(x = 1)), .idle])\n  work(v = &v) == ")
+      num(&p, &to, if in_loop then 2 else 7)
+      say(&p, &to, "\n}\n")
+    }
+    return
+  }
+
+  if mode == 2 {
+    // State bag chosen reference (`if` / `match` / `else`): removing either backing bag invalidates the chosen ref!
+    let choice = d.below(3)
+    say(&p, &to, "enum Way { one two }\nstruct Unit { hp: u32 = 9 }\n")
+    say(&p, &to, "state { units: [Unit; ..=8] others: [Unit; ..=8] spare: [Unit; 2] }\n")
+    say(&p, &to, "\nfn work(own: &State, id: units.Id, other: others.Id, way: Way, x: bool) -> u32 {\n")
+    say(&p, &to, "  let u = &own.units[id] else { return 0 }\n  let o = &own.others[other] else { return 0 }\n")
+    if choice == 0 {
+      say(&p, &to, "  let z = match way { one { &u } two { &o } }\n")
+      if bad { say(&p, &to, "  own.units.remove(id)\n") }
+    } else if choice == 1 {
+      say(&p, &to, "  let z = if x then &u else &o\n")
+      if bad { say(&p, &to, "  own.others.remove(other)\n") }
+    } else {
+      say(&p, &to, "  let z = &own.units[id] else &own.spare[0]\n")
+      if bad { say(&p, &to, "  own.units.remove(id)\n") }
+    }
+    say(&p, &to, "  z.hp = 1")
+    if bad { mark_e014(&p, &to) }
+    say(&p, &to, if bad then "\n  return 0\n}\n" else "\n  return z.hp\n}\n")
+    return
+  }
+
+  // Nested optional ref `&u.pay` inside `&own.units[id]`: removing or adding to `own.units` invalidates `pay`.
+  say(&p, &to, "struct Pay { sum: u32 = 0 }\nstruct Unit { pay: Pay? = none }\nstruct Other { n: u32 = 0 }\n")
+  say(&p, &to, "state { units: [Unit; ..=8] others: [Other; ..=8] }\n")
+  say(&p, &to, "\nfn work(own: &State, id: units.Id) -> u32 {\n  let u = &own.units[id] else { return 0 }\n")
+  say(&p, &to, "  if let pay = &u.pay {\n")
+  if bad {
+    say(&p, &to, if d.is_so(50) then "    own.units.remove(id)\n" else "    let _ = own.units.add(Unit())\n")
+  } else {
+    say(&p, &to, "    let _ = own.others.add(Other())\n")
+  }
+  say(&p, &to, "    pay.sum = 3")
+  if bad { mark_e014(&p, &to) }
+  say(&p, &to, if bad then "\n    return 0\n  }\n  return 0\n}\n" else "\n    return pay.sum\n  }\n  return 0\n}\n")
 }

@@ -120,6 +120,19 @@ All named mistakes are told, and some lines besides. Whether those are wrong too
 | [near-memory-ran-for-sure](missed/near-memory-ran-for-sure.puck) | 3 that no line names told | `memory-judged` |
 | [near-memory-stored-from-the-block](missed/near-memory-stored-from-the-block.puck) | 4 that no line names told | `memory-judged` |
 
+## Programs that are drawn
+
+On this branch the kind `rooms` of [the generator](../tools/fuzz/README.md) is the one of `case-cover`. It draws a place, how a
+view got there, who ends the memory and in which ways, and a model of its own says which line has to be refused:
+
+    bootstrap/seed/puckc link tools/fuzz --platform windows --out-file out/fuzz/fuzz.exe
+    out/fuzz/fuzz.exe rooms --seed 1 --count 500 --puckc bootstrap/seed/puckc.exe
+
+Of those 500 the seed of 17bac2d94a gets 109 wrong by that model: 54 have a mistake that it misses, and 55 are refused though the
+model calls them right. The model goes by the rules of `memory-judged`. So it also counts a function that frees one member and
+reads another one, where only some other function makes the two the same memory. Whether that is to be refused in that
+function, in its caller or nowhere is not decided, and the same holds for `E019-kin-across-members` above.
+
 ## The branches that these come from
 
 Origin has them no more. Their checks were older tries, far behind the compiler of today. These were their last commits:
@@ -132,3 +145,4 @@ Origin has them no more. Their checks were older tries, far behind the compiler 
 | `twins-made-of` | `f9a005b9afca629c6ea942431b690ff960881b4e` |
 | `vnext-doors` | `23d2ba21e303d57f46632ddd19d1f93287233789` |
 | `deck-e011-shape` | `6a96ba26624d2083e331b168e490fed735bf2180` |
+| `case-cover` | `57fb5f7cb3` |
