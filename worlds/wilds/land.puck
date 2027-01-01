@@ -36,7 +36,7 @@ positional fn grid_of(on: Lattices.Lattice, part: i32) -> Lattices.Lattice {
 
 /// How high the land is at a place in hills: below 0 lies the sea. [of] is Perlin noise: a tick works out the grids
 /// where it asks, and the picture has them in two compute passes.
-positional fn height_by(
+export positional fn height_by(
   on: Lattices.Lattice,
   at: Tx2,
   of: fn(part: i32 in 0..all_cells, grid: Lattices.Lattice, at: Tx2) -> T,

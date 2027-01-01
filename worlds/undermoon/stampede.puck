@@ -6,11 +6,11 @@ module Stampede
 import Hero
 
 /// Where the way ends.
-const goal: fixed64 = 112
+export const goal: fixed64 = 112
 export const pillars: u32 = 40
 /// The great pillar, which falls over the way in one piece, and where one has to be for it to begin.
-const great: u32 = 26
-const great_from: fixed64 = 66.4
+export const great: u32 = 26
+export const great_from: fixed64 = 66.4
 /// How long it falls, in ticks, and in which of them time goes slowly.
 export const great_ticks: fixed64 = 98
 const slow_from: fixed64 = 68
@@ -90,10 +90,10 @@ export fn anew(own: &Rush) {
 }
 
 /// Where a pillar stands along the way.
-fn place(k: u32 in 0..pillars) -> fixed64 { return -8 + k * apart }
+export fn place(k: u32 in 0..pillars) -> fixed64 { return -8 + k * apart }
 
 /// Whether time goes slowly: while the great pillar comes down on one.
-fn is_slow(own: Rush) -> bool {
+export fn is_slow(own: Rush) -> bool {
   return own.act == .runs and own.falls > 0 and own.time - own.falls > slow_from and own.time - own.falls < great_ticks
 }
 

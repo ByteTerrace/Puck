@@ -38,7 +38,7 @@ export const columns: u32 = 16
 export const rows: u32 = 8
 export const bricks: u32 = columns * rows
 /// The longest round in ticks. The paddle is written down for each of them.
-const longest: u32 = 3600
+export const longest: u32 = 3600
 // Every so many ticks the state is written down as a number, to compare on the way back.
 const stride: u32 = 60
 const stops: u32 = longest / stride + 1
@@ -46,7 +46,7 @@ const most_pairs: u32 = 4 * most
 // The fastest that the paddle goes in a tick, and how far from the middle.
 const paddle_speed: fixed64 = 0.2
 /// How far the paddle goes from the middle. A ball fits between it and the wall, or the two would crush the ball.
-const paddle_far: fixed64 = 12.5
+export const paddle_far: fixed64 = 12.5
 // How fast a ball begins, in a slice of a tick.
 const speed: fixed64 = 0.12 / Bounces.slices
 /// How far the energy may be from what it was, as a part of the most that the balls have had. A contact is off by a
@@ -147,7 +147,7 @@ fn note(own: &State, what: Fault, number: u32) {
 }
 
 /// The brick with a number, which counts through the rows.
-fn brick(n: u32 in 0..bricks) -> Boxes.Box(2) {
+export fn brick(n: u32 in 0..bricks) -> Boxes.Box(2) {
   return Boxes.around(center = (i32(n % columns) * 1.9 - 14.25, fixed64(n / columns) * 0.9 - 7.6), half = (0.87, 0.37))
 }
 
@@ -293,7 +293,7 @@ fn hit(own: &State, a: u32 in 0..most, b: u32 in 0..most, push: &[fixed64x2; mos
 }
 
 /// A number for all that a tick changes and undoes.
-fn digest(own: &State) -> u64 {
+export fn digest(own: &State) -> u64 {
   let physical = hash(own.idle, hash(own.paddle, hash(own.work, hash(own.left, hash(own.balls, own.clock)))))
   var all: u64 = hash(own.off, hash(own.pairs, physical))
   for i in 0..own.balls { wrap(all += hash((own.at[i].x, own.at[i].y, own.way[i].x, own.way[i].y), i)) }
@@ -553,7 +553,7 @@ fn steer(own: &State, to: fixed64, most_move: fixed64 in 0..=1) {
 }
 
 /// Reaching the target on the final tick counts.
-fn is_over(own: &State) -> bool {
+export fn is_over(own: &State) -> bool {
   if own.left <= bricks - own.goal or own.clock >= own.limit { return true }
   return all(for i in 0..own.balls { is_lost(at = own.at[i]) })
 }

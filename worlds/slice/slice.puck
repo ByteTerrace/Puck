@@ -33,13 +33,13 @@ input players: [PlayerDevices.State?; 4]
 random sea
 
 /// How many panes there can be, and strokes that are drawn at a time: twelve touches of four players, and the cursor.
-const panes_most: u32 = 4096
+export const panes_most: u32 = 4096
 /// How many lines the dial can draw in one tick.
-const strokes_most: u32 = 4096
+export const strokes_most: u32 = 4096
 const tracks_most: u32 = 4 * PlayerDevices.touches_most + 1
 const cursor_track: u32 = tracks_most - 1
 /// How many ticks the histories go back.
-const past_most: u32 = 256
+export const past_most: u32 = 256
 // One half-height in glass units. The sheet is square on a 16:9 display. Keep the same transform at every size
 // so normalized input, including a drag through a resize, always hits the same place on the glass.
 const width: float32 = 0.5625

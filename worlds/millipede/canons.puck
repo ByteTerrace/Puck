@@ -45,15 +45,19 @@ export positional fn write(score: &Score(N), kind: u32 in 0..Cars.kinds) -> bool
 }
 
 /// The same place from the other end.
-positional fn turned(at: u32, count: u32) -> u32 { return if at < count then count - 1 - at else at }
+export positional fn turned(at: u32, count: u32) -> u32 { return if at < count then count - 1 - at else at }
 identity(at: u32 in 0..256, count: u32 in 0..256) { turned(turned(at, count), count) => at }
 
 /// The same step from the other end of the chord.
-positional fn mirrored(step: u32 in 0..steps) -> u32 in 0..steps { return steps - 1 - step }
+export positional fn mirrored(step: u32 in 0..steps) -> u32 in 0..steps { return steps - 1 - step }
 identity(step: u32 in 0..steps) { mirrored(mirrored(step)) => step }
 
 /// A place so many places farther, round and round.
-positional fn moved(at: u32 in 0..longest, by: u32 in 0..longest, count: u32 in 1..=longest) -> u32 in 0..longest {
+export positional fn moved(
+  at: u32 in 0..longest,
+  by: u32 in 0..longest,
+  count: u32 in 1..=longest,
+) -> u32 in 0..longest {
   return (at + by) % count
 }
 identity(at: u32 in 0..longest, by: u32 in 0..longest, count: u32 in 1..=longest) {

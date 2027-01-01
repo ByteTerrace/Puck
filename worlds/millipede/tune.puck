@@ -17,7 +17,7 @@ export struct Tune {
 
 /// How many notes a bar has: as many as the train has cars, filled up to a whole number of fours, so that there is
 /// always a beat.
-positional fn bar(count: u32 in 1..=Convoy.longest) -> u32 in 4..=16 { return (count + 3) / 4 * 4 }
+export positional fn bar(count: u32 in 1..=Convoy.longest) -> u32 in 4..=16 { return (count + 3) / 4 * 4 }
 
 /// The echo in the hills comes after so many ticks. All gears of the tune fit into that, so it is always in time.
 export const echo_after: u32 = 18
