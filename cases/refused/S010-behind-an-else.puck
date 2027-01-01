@@ -1,0 +1,22 @@
+// An operator behind `else 0` or `else false` joins that, and reads as if it were for either value.
+module Behind
+fn f(x: u32?) -> u32 {
+  // says S010 fix "Write `x else (0 / 2)`" "or `(x else 0) / 2`"
+  return x else 0 / 2
+}
+fn g(x: bool?, y: bool) -> bool {
+  // says S010 fix "Write `x else (false or y)`"
+  let b = x else false or y
+  return b
+}
+
+// With brackets it is clear, and so it is where the operator stands before the `else`. Another value behind it begins a
+// computation.
+module Clear
+fn f(x: u32?, a: u32 in 0..9, by: u32 in 0..9) -> u32 {
+  let b = x else (0 + a)
+  let c = a / by else 0
+  let d = x else 1 << a
+  let e = x else 8 * a
+  return wrap(b + c + d + e + (x else 0) * 2)
+}

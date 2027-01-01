@@ -1,13 +1,13 @@
 # Humble Gaming Deck
 
 A machine that plays the cartridges of the Nintendo Entertainment System, cycle by cycle, with the picture dot by dot. It
-is a part of the engine that any world can take, and a [world](humblegamingdeck.puck) that plays a file which you give
+is a part of the engine that any world can take, and a [world](../../../../worlds/humblegamingdeck/humblegamingdeck.puck) that plays a file which you give
 it. No game is here.
 
 ## Playing
 
-    puckc run src/std/emulators/humblegamingdeck --data cartridge=game.nes
-    puckc page src/std/emulators/humblegamingdeck --serve
+    puckc run worlds/humblegamingdeck --data cartridge=game.nes
+    puckc page --serve
 
 The second command gives a page at `http://127.0.0.1:8080/?play=humblegamingdeck` that asks for the file.
 
