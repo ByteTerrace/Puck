@@ -579,7 +579,7 @@ positional fn drop_held(d: &Desk, at: u64) {
   let own = unsafe { &view_from_pointer(&[Held], ptr(at), 1)[0] }
   Looks.close(&own.looks)
   for one in own.entries.used() { leave(&d, one.file) }
-  if own.bell != 0 { Letters.drop(own.bell) }
+  if own.bell != 0 { unsafe { Letters.drop(own.bell) } }
   own.arena.close()
 }
 
@@ -686,8 +686,8 @@ unsafe fn check_all(given: ptr) -> u32 {
       Letters.wait(&d.work, greatest(u64))
       continue
     }
-    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
-    Letters.drop(letter)
+    let at = Texts.parse_u64(text = unsafe { Letters.read(letter)[0].body }) else 0
+    unsafe { Letters.drop(letter) }
     if at == 0 { continue }
     let own = &view_from_pointer(&[Held], ptr(at), 1)[0]
     if not is_open {
@@ -707,7 +707,7 @@ unsafe fn check_all(given: ptr) -> u32 {
     own.bell = 0
     // Behind this the check is of the thread that answers.
     let _ = atomic_exchange(u32, address(own.done), 1)
-    Letters.put(&d.box, bell)
+    unsafe { Letters.put(&d.box, bell) }
   }
   return 0
 }
