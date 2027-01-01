@@ -1,0 +1,22 @@
+// The adjacent view stays local when a generic store copies only the bytes.
+module ItemsByValue
+import Views
+
+struct Pair { data: [u8; 4] other: [u8] }
+
+fn take(to: &[u8]) {
+  if length(to) < 4 { return }
+  let p = stack(Pair)
+  p.other = stack([u8; 1])
+  Views.copy_items(to = to, from = p.data)
+}
+
+fn send(tag: A, to: &[B], from: [B]) where A in any, B in any {
+  if length(from) <= length(to) { Views.copy_items(to = to, from = from) }
+}
+
+fn forwarded(to: &[u8]) {
+  let p = stack(Pair)
+  p.other = stack([u8; 1])
+  send(tag = "tag", to = to, from = p.data)
+}

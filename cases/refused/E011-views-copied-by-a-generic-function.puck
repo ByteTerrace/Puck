@@ -1,0 +1,14 @@
+// The stored type is the second open type. Only the first one is a number.
+module ItemsWithViews
+import Views
+
+fn send(tag: A, to: &[B], from: [B]) where A in any, B in any {
+  if length(from) <= length(to) { Views.copy_items(to = to, from = from) }
+}
+
+fn forwarded(to: &[[u8]]) {
+  let local = stack([u8; 1])
+  let row = stack([[u8]; 1])
+  row[0] = local
+  send(tag = 0u32, to = to, from = row)  // says E011
+}

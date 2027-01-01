@@ -1,0 +1,10 @@
+module BytesReadAfterReset
+import Arenas
+import Views
+
+fn stale(a: &Arenas.Arena, to: &[u8]) {
+  if length(to) < 4 { return }
+  let bytes = alloc([u8; 4], &a.source) else { return }
+  a.reset(0)
+  Views.copy_items(to = to, from = bytes)  // says E019
+}

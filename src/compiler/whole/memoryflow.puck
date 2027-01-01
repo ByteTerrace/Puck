@@ -42,6 +42,7 @@ struct Place {
 export enum Does { returns reads puts fills ends frees grows borrows after runs hands unbound }
 export struct Role {
   parameter: u32 inside: bool = false taken: bool = false member: u32? = none deep: bool = false callback: bool = false
+  stored: u32? = none  /// Open type number of the value written by a puts effect.
 }
 export struct Effect { does: Does from: Role to: Role = Role(parameter = 0) }
 export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
@@ -274,7 +275,7 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
   if out.local != none { fail(&g, at, "E011", "take the returned block from a caller source", out.local) }
 }
 
-positional fn put(t: &Types.Table, g: &Graph, to: Origin, name: Origin, at: u32) {
+positional fn put(t: &Types.Table, g: &Graph, to: Origin, name: Origin, at: u32, stored: u32?) {
   if to.is == .callback {
     fail(&g, at, "refuse", "pass writable callback storage as a separate argument", none)
     return
@@ -315,7 +316,9 @@ positional fn put(t: &Types.Table, g: &Graph, to: Origin, name: Origin, at: u32)
     if source { bind(&g, to.v, name) }
   }
   if let out = role(&g, to) {
-    relate(&g, .puts, name, out, at)
+    var target = out
+    target.stored = stored
+    relate(&g, .puts, name, target, at)
   } else if to.is == .outside and name.is == .frame {
     fail(&g, at, "E011", "copy the buffer before storing it outside the function", g.body.value(name.v).of)
   }
@@ -389,7 +392,7 @@ positional fn resize(t: &Types.Table, g: &Graph, at: u32, prior: u32, asked: u32
   for name in names(&g, prior) {
     if not larger or not keeps { end(&g, at, if larger then .grows else .frees, name, Core.nowhere) }
     if not transfers { continue }
-    for one in contents(&g, name) { put(&t, &g, Origin(is = .block, v = result), one, at) }
+    for one in contents(&g, name) { put(&t, &g, Origin(is = .block, v = result), one, at, none) }
   }
 }
 
@@ -561,7 +564,7 @@ positional fn expanded(g: &Graph, at: u32, one: Role, releasing: bool) -> [Origi
   return b.values.used()
 }
 
-positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, answer: Answer) {
+positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, answer: Answer, given: [u32]) {
   if g.incomplete { return }
   if answer.incomplete {
     g.incomplete = true
@@ -580,6 +583,19 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
   g.bound_count = 0
   for one in all.used() {
     if one.does == .hands or one.does == .unbound { continue }
+    // A store through a generic view copies one value. A byte cannot
+    // retain any views found beside it. A wrapper can leave that value
+    // open under a different number. Reads remain separate effects.
+    var stored: u32? = none
+    if one.does == .puts {
+      if let slot = one.to.stored {
+        if let type = given[slot] {
+          if not copied(&t, type, Types.most_deep) { continue }
+          let row = t.row(type)
+          if row.is.form == .open { stored = row.is.count }
+        }
+      }
+    }
     let dest = g.body.read(step, one.to.parameter)
     let targets = if one.to.taken then expanded(&g, at, one.to, false) else names(&g, dest)
     let inputs = if one.from.callback then answers(&t, &m, &g, at, one.from.parameter)
@@ -606,7 +622,7 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
               if first { let _ = take(&g, site, target) }
             }
           }
-          put(&t, &g, Origin(is = .block, v = site), name, at)
+          put(&t, &g, Origin(is = .block, v = site), name, at, none)
         }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
         puts {
@@ -622,9 +638,9 @@ positional fn apply(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, ans
             if one.to.inside {
               let slots = contents(&g, to)
               if not visit(&g, at, length(slots)) { return }
-              for slot in slots { put(&t, &g, slot, name, at) }
+              for slot in slots { put(&t, &g, slot, name, at, stored) }
             } else {
-              put(&t, &g, to, name, at)
+              put(&t, &g, to, name, at, stored)
             }
           }
         }
@@ -820,14 +836,17 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       // The source place may also hold other fields. Only the copied type
       // can carry their memory across. The read itself still counts in losses.
       let bulk = step.op == .copy or step.op == .move_elements or step.op == .pack
-      if bulk and not copied(&t, if step.op == .pack then step.other else step.type, Types.most_deep) { return }
+      let type = if step.op == .pack then step.other else step.type
+      if bulk and not copied(&t, type, Types.most_deep) { return }
+      let row = t.row(type)
+      let stored: u32? = if row.is.form == .open then row.is.count else none
       for target in names(&g, first) {
         let to = project(&g, first, target, none)
         for origin in names(&g, second) {
           if bulk {
-            for one in contents(&g, project(&g, second, origin, none)) { put(&t, &g, to, one, at) }
+            for one in contents(&g, project(&g, second, origin, none)) { put(&t, &g, to, one, at, stored) }
           } else {
-            put(&t, &g, to, origin, at)
+            put(&t, &g, to, origin, at, stored)
           }
         }
       }
@@ -879,7 +898,7 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       if let run = Meanings.of(t.run(f.home), t.run(f.name)) {
         library(&t, &m, &g, at, run)
       } else if let called = answer(&m, book, own, step.number) {
-        apply(&t, &m, &g, at, called)
+        apply(&t, &m, &g, at, called, t.types(step.other))
       } else if not permitted(step)
           and (any(for v in g.body.reads(step) where (g.holds[v] else false)) or (g.holds[result] else false)) {
         fail(&g, at, "refuse", "provide a checked body for this memory call", none)
@@ -895,7 +914,9 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
         let handed = g.body.handed[k] else { g.room.mark_short() return }
         wrap(k += 1)
         if handed.is == .function {
-          if let callback = answer(&m, book, own, handed.number) { apply(&t, &m, &g, at, callback) }
+          if let callback = answer(&m, book, own, handed.number) {
+            apply(&t, &m, &g, at, callback, t.types(handed.types))
+          }
         } else if handed.is == .param {
           for one in all {
             if one.to.parameter != i or (one.does != .hands and one.does != .unbound) { continue }
