@@ -2066,7 +2066,7 @@ positional fn show_map(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, 
       for k in 0..bar_classes {
         let w = stack(Texts.Writer(to = stack([u8; 65536])))
         for one in bars.all[0..bars.count] { if one.class == k { write_bar(&w, one) } }
-        ui.group(Class(u8(Class.bar_plain) + k) else .bar_plain, () { })
+        ui.group(Class(u8(Class.bar_plain) + k), () { })
         ui.place_on(.at, Parts.Cells(columns = wide, lines = sat(model.map_lines * map_per), per = map_per))
         ui.shape_by(w.written() else "")
       }
@@ -2840,4 +2840,77 @@ example {
   model.lines = 9
   is_tight(model, Parts.Cells(line = 104), offers_lines) and not is_tight(model, Parts.Cells(line = 104), 4)
   lines_of(["one\ntwo"], 16) == 4 and lines_of(["01234567890123456789"], 16) == 4 and lines_of(["a\n\n\n\nb"], 16) == 7
+}
+
+// The matches in all files come with the nearest ones first, in the text that an open file has now. Something else can
+// go to each of them that the user may write in.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/w/a.puck", text = "a\n  cat 1 cat\n", fixed = false, do = &do)
+  does(&model, .typed, "a\n  cat 2 cat\n")
+  does(&model, .act(.find_all), "")
+  not model.gathers
+  does(&model, .query, "cat")
+  does(&model, .gather(7), "")
+  not model.gathers
+  does(&model, .gather(model.gatherer.nth), "")
+  model.gathers and model.gatherer.is_on
+  goes_on(&model)
+  hear_texts(model = &model, files = "/v/b.puck", texts = "\n\ncat", fixed = false, do = &do)
+  hear_texts(model = &model, files = "/w/a.puck\n/w/c.puck", texts = "cat 1\0dog", fixed = false, do = &do)
+  hear_texts(model = &model, files = "/l.puck", texts = "// \u{E9} cat", fixed = true, do = &do)
+  hear_gathered(model = &model, do = &do)
+  let of = &model.gatherer
+  not of.is_on and of.places == 4 and of.files == 3 and of.own_places == 3 and of.own_files == 2
+  of.own.shown() == "/v/b.puck\n/w/a.puck\n"
+  let row = model.aids.rows.chosen_row() else EditorLists.Row()
+  let last = model.aids.rows.shown_row(3) else EditorLists.Row()
+  model.aids.rows.text(row.label) == "cat 2 cat" and model.aids.rows.text(row.detail) == "a.puck:2"
+  row.line == 1 and row.unit == 2 and row.sort == 3
+  model.aids.rows.text(last.more) == "/l.puck" and last.unit == 5 and last.sort == 6 * most_mark + 3
+  // One after the other, and the page brings what is not open.
+  does(&model, .seek_with, "cow")
+  does(&model, .change_files, "")
+  model.wants.shown() == "/v/b.puck" and model.aids.pick == .none
+  goes_on(&model)
+  hear_file(model = &model, file = "/v/b.puck", text = "\n\ncat", fixed = false, do = &do)
+  goes_on(&model)
+  model.desk.documents[0].text.shown() == "a\n  cow 2 cow\n" and not model.aids.rework.is_on
+  model.desk.documents[1].text.shown() == "\n\ncow" and model.aids.note.shown() == "3 edits in 2 files"
+}
+
+// What copying takes: the line, the lines of all carets, each once, or what they selected.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let room = stack([u8; 65536])
+  hear_show(model = &model, file = "/a.puck", text = "one\ntwo\n", fixed = false, do = &do)
+  does(&model, .selected, "1 1")
+  copied_text(model, &room) == "one\n"
+  does(&model, .copied, "copy")
+  model.desk.line_copy.shown() == "one\n"
+  does(&model, .selected, "1 2")
+  copied_text(model, &room) == ""
+  does(&model, .selected, "5 5")
+  does(&model, .act(.add_above), "")
+  copied_text(model, &room) == "one\ntwo\n"
+  does(&model, .act(.add_next), "")
+  copied_text(model, &room) == "one\ntwo"
+  does(&model, .copied, "cut")
+  model.desk.documents[0].text.shown() == "\n\n" and model.desk.line_copy.count == 0
+  does(&model, .drop_carets, "")
+  model.desk.other_count == 0
+}
+
+// The picture moves along with a text that is higher than it, and both come to their ends together.
+example {
+  let model = stack(Model(map_lines = 40, lines = 40))
+  map_first(model, 320) == 0 and map_first(model, 1000) == 0
+  model.top = 480
+  map_first(model, 1000) == 340
+  model.top = 960
+  map_first(model, 1000) == 680 and map_first(model, 30) == 0
+  model.top = 9999
+  map_first(model, 1000) == 680
 }
