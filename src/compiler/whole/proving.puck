@@ -202,7 +202,7 @@ positional fn call_sites(m: &Shell.Shell, h: &Making.Making, uses: &[Uses], call
   after = h.steps
   let did = stack(Polishing.Polish)
   let came = Swaps.swap_all(&after, &h.room, &m.system, [], [], false, &did)
-  if came != .done { Shell.say(Swaps.said(came)) return false }
+  if came != .done { Shell.say(Swaps.said(came, &did)) return false }
   let before_rows = Merged.by_symbol(&h.room, &h.steps)
   let after_rows = Merged.by_symbol(&h.room, &after)
   let left = stack(Maps.Map(u32x2, u32))
