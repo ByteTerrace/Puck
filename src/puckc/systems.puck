@@ -142,9 +142,6 @@ export positional fn paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.L
     }
     let files = stack(Lists.List(Shell.Path))
     let _ = m.list(path[0..length(path) - 2] else "", false, &files)
-    // A system lists a folder in an order of its own, and the order of the modules is part of what is made of them.
-    let found = &files.used()[0..files.count] else { continue }
-    m.sort_paths(&found)
     for one in files.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
   }
 }
