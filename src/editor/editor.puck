@@ -976,6 +976,12 @@ positional fn reveal(model: &Model, lines: u32) {
 
 export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
   open_event(&model)
+  // The marks up to the lines in sight and the caret hold behind an edit there, so showing it does not go through all
+  // before it.
+  if let one = &shown(&model)[0] {
+    let last = one.folds.line_of(sat(model.top + model.lines))
+    EditorTints.settle(&one.text, max(last, one.text.line_at(one.text.selection.caret)))
+  }
   let was = version_of(model)
   let at = model.desk.now
   match event {
@@ -2166,7 +2172,7 @@ positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]
 positional fn widest(model: Model, n: u32 in 0..EditorDesks.most_documents) -> u32 {
   var most: u32 = 0
   for k in 0..model.desk.documents[n].text.line_count() { most = max(most, model.desk.documents[n].text.line(k).bytes) }
-  if Texts.find(text = model.desk.documents[n].text.shown(), part = "\t") == none { return most }
+  if model.desk.documents[n].text.tabs == 0 { return most }
   for k in 0..model.desk.documents[n].text.line_count() {
     most = max(most, EditorPictures.columns_of(model.desk.documents[n].text.line_text(k)))
   }

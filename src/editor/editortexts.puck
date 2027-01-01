@@ -22,6 +22,18 @@ export const most_lines: u32 = 65536
 export const most_edits: u32 = 4096
 export const most_kept: u32 = 1048576
 
+/// There is a [Mark] for the first of each so many lines.
+export const lines_a_mark: u32 = 64
+const most_marks: u32 = most_lines / lines_a_mark
+
+/// What stands in front of a line, for whoever would go through the whole text before it to know
+/// ([EditorTints.settle]).
+export struct Mark {
+  in_text: bool = false        /// Whether the line begins inside a text of several lines.
+  has_depth: bool = false      /// Whether [deep] says how many brackets are open there.
+  deep: u32 = 0
+}
+
 /// Who makes an edit. Typed characters that follow each other are one edit until the next word begins.
 export enum By: u8 { typing = 0 other = 1 }
 
@@ -62,6 +74,11 @@ export struct Text {
   selection: Parts.Selection
   /// Increases with each edit.
   version: u32 = 1
+  /// How many tabs the text has.
+  tabs: u32 = 0
+  /// How many of [marks] hold. An edit leaves those of the lines up to its first one.
+  mark_count: u32 in 0..=most_marks = 0
+  marks: [Mark; most_marks]
   history: History
   /// The index of the first byte of each line.
   starts: [u32; most_lines]
@@ -81,6 +98,8 @@ export positional fn set(of: &Text, text: [u8]) -> bool {
   of.version = wrap(of.version + 1)
   of.count = 0
   of.breaks = 0
+  of.tabs = 0
+  of.mark_count = 0
   if length(text) > most_bytes { return false }
   var n: u32 in 0..=most_bytes = 0
   var lines: u32 in 1..=most_lines = 1
@@ -100,8 +119,11 @@ export positional fn set(of: &Text, text: [u8]) -> bool {
   }
   of.count = n
   of.breaks = lines - 1
+  of.tabs = tabs_in(text)
   return true
 }
+
+positional fn tabs_in(text: [u8]) -> u32 { return u32(count(for c in text where c == '\t')) }
 
 /// Returns how many lines the text has, which is never 0.
 export positional fn line_count(of: Text) -> u32 in 1..=most_lines { return of.breaks + 1 }
@@ -230,6 +252,7 @@ positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
   if lines > most_lines or lines < 1 { return false }
   let count = sat(of.count - sat(change.end - change.start)) + length(with)
   if count > most_bytes { return false }
+  let tabs = sat(sat(of.tabs - tabs_in(of.bytes[change.start..change.end] else "")) + tabs_in(with))
   Views.copy_within(items = of.bytes, to = change.now_end, from = change.end, count = sat(of.count - change.end)) else {
     return false
   }
@@ -254,6 +277,8 @@ positional fn replace(of: &Text, change: Change, with: [u8]) -> bool {
   }
   of.count = clamp(count)
   of.breaks = end - 1
+  of.tabs = tabs
+  of.mark_count = min(of.mark_count, first / lines_a_mark + 1)
   of.version = wrap(of.version + 1)
   return true
 }
@@ -401,7 +426,7 @@ property(was: [u8], now: [u8], end: u32) {
   was[0..by.start] == now[0..by.start] and was[by.end..] == now[by.now_end..]
 }
 
-// The lines are those that a count of all line breaks finds.
+// The lines and tabs are those that a count of all finds.
 positional fn is_sound(of: &Text) -> bool {
   var nth: u32 = 0
   if of.starts[0] != 0 { return false }
@@ -410,7 +435,7 @@ positional fn is_sound(of: &Text) -> bool {
     nth += 1
     if nth >= of.line_count() or of.starts[nth % most_lines] != i + 1 { return false }
   }
-  return nth + 1 == of.line_count()
+  return nth + 1 == of.line_count() and of.tabs == tabs_in(of.shown())
 }
 
 example {

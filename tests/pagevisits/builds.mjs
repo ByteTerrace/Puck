@@ -8,11 +8,12 @@
 // gives a command `page`, each folder listed in reverse. With `puckc` first, that command is typed into the page in
 // headless Chrome. It ends with 0 if every file of the page was made again byte for byte, and with 1 and the names of
 // those that were not. It reads nothing of the checkout but `system.js` and these scripts, so what the page lacks, the
-// build lacks. A page builds no host and no node: `host.wasm` and the node in `sources` come out as the page had them.
+// build lacks. Only the links of [links_deep] are given the systems of a desktop from there. A page builds no host and no node: `host.wasm` and the node in `sources` come out as the page had them.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { browse } from './chrome.mjs';
 
 const words = process.argv.slice(2);
@@ -41,6 +42,40 @@ function within_budget(bytes) {
   if (bytes > ceiling) throw new Error(`the compiler took ${bytes / mib} MiB, above ${ceiling / mib} MiB`);
 }
 
+// How much stack a program may take is for the system that runs it to say. So the compiler of a page, which has 64 MiB
+// itself, links one that takes about 100 MiB where a desktop runs it, and none that takes more than any system gives.
+async function links_deep(module, tree, sources, { Files, Program, unpack }) {
+  // A page brings no system of a desktop, so these files alone are those of the checkout.
+  const root = new URL('../../', import.meta.url);
+  const given = ['programs', 'targets', 'src/system', 'src/host'].flatMap(folder =>
+    readdirSync(new URL(folder, root), { recursive: true, withFileTypes: true }).filter(one => one.isFile())
+      .map(one => join(one.parentPath, one.name)));
+  for (const [deep, platform, is_linked] of [[100, 'windows', true], [100, 'linux', true], [300, 'linux', false]]) {
+    const files = unpack(tree, unpack(sources, new Files()));
+    for (const path of given) files.put('/' + relative(fileURLToPath(root), path).replaceAll('\\', '/'), readFileSync(path));
+    files.put('/deep.puck', new TextEncoder().encode(`module Deep
+fn sink(n: u32) -> u32 depth ${deep} {
+  let b = stack([u8; 1048576])
+  b[n % 1048576] = 1
+  if n == 0 { return u32(b[n % 1048576]) }
+  let below = sink(n = n - 1)
+  return wrap(below + u32(b[n % 1048575 + 1]))
+}
+entry(start: ptr) -> u32 { return unsafe { sink(n = if start == null then 1 else 2) } }
+`));
+    let said = '';
+    const program = new Program(files, ['puckc', 'link', 'deep.puck', '--platform', platform, '--out-file', 'deep.out'], {
+      say: (kind, text) => { said += text; }, shared: false, run: async () => 0,
+    });
+    const code = await program.run(module);
+    const is_refused = code !== 0 && said.includes('bytes of stack, and a thread of a program has at most 268369920');
+    if (is_linked ? code !== 0 : !is_refused) {
+      throw new Error(`a program of ${deep} MiB of stack for ${platform}: the link ended with ${code}:\n${said.slice(-2000)}`);
+    }
+  }
+  console.log('the compiler of the page holds a program to the stack of the system that it is for');
+}
+
 // The files that the compiler of the page made under node, by their paths in the page: each with its digest.
 async function under_node() {
   if (!WebAssembly.Suspending) {
@@ -61,6 +96,7 @@ async function under_node() {
     return names.reverse();
   };
   const module = await WebAssembly.compile(compiler);
+  await links_deep(module, tree, sources, { Files, Program, unpack });
   let said = '';
   const program = new Program(files, ['puckc', 'page'], {
     say: (kind, text) => { said += text; }, shared: false, run: async () => 0,

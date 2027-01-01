@@ -1,0 +1,152 @@
+/// The ways in which a cartridge that tests the machine says how it went.
+module Verdicts
+import BrickColors
+import BrickModels
+import BrickPictures
+import Stands
+import Texts
+
+export enum Verdict: u8 { passed = 0 failed = 1 nothing = 2 }
+
+export enum Kind: u8 {
+  text = 0             /// It writes its verdict to the port for the cable, or at $A000.
+  signs = 1            /// It sends six numbers there, and they are the first ones of Fibonacci,
+  registers = 2        /// or it has them in B to L and comes to an instruction that does nothing else there.
+  high = 3             /// It puts 1 or 0xFF at $FF82.
+  screen = 4           /// What it shows is the picture beside it.
+  darker = 5           /// The same with the colours as another machine mixed them.
+  digits = 6           /// It writes the digits that its name has in the upper left of the screen.
+  quiet = 7            /// Its sound stays the same for a picture,
+  loud = 8             /// or does not.
+}
+
+/// How a cartridge is tried: on which machine, for how many pictures, and what has to come out of it.
+export struct Case {
+  image: [u8]
+  model: BrickModels.Model
+  kind: Kind
+  pictures: u32
+  digits: [u8] = []
+  shown: [u32] = []              // the picture, each point as `0xAABBGGRR`
+}
+
+const signs: [u8; 6] = [3, 5, 8, 13, 21, 34]
+const bad_sign: u8 = 0x42
+const trap: u8 = 0x40                    // LD B, B
+
+/// Tries it on the machine [stand].
+export positional fn try(stand: &Stands.Stand, one: Case) -> Verdict {
+  if stand.begin(one.image, [], one.model) != none { return .nothing }
+  let heard = stack([u8; 4096])
+  var count: u32 in 0..=4096 = 0
+  var begun = stand.brick.port.begun
+  var is_trapped = false
+  var has_begun = false
+  for picture in 1..=one.pictures {
+    if picture == one.pictures and (one.kind == .quiet or one.kind == .loud) { stand.out.tones.listen(192000, 0) }
+    let end = u64(picture) * Stands.picture_dots
+    while stand.brick.now / 2 < end bound greatest(u32) {
+      if one.kind == .registers and stand.peek(stand.brick.processor.pc) == trap { is_trapped = true }
+      stand.step()
+      if stand.brick.port.begun == begun { continue }
+      begun = stand.brick.port.begun
+      if count < length(heard) {
+        heard[count] = stand.brick.port.sent
+        count += 1
+      }
+    }
+    match one.kind {
+      text {
+        let said = heard[0..count]
+        if Texts.find(text = said, part = "Passed") != none { return .passed }
+        if Texts.find(text = said, part = "Failed") != none { return .failed }
+        if stand.peek(0xA001) == 0xDE and stand.peek(0xA002) == 0xB0 and stand.peek(0xA003) == 0x61 {
+          let status = stand.peek(0xA000)
+          if status == 0x80 { has_begun = true } else if has_begun { return if status == 0 then .passed else .failed }
+        }
+      }
+      signs {
+        if count < length(signs) { continue }
+        let last = heard[count - 6..count]
+        if last == signs { return .passed }
+        if all(for b in last { b == bad_sign }) { return .failed }
+      }
+      registers {
+        let p = stand.brick.processor
+        if not p.is_jammed and not is_trapped { continue }
+        let seen = stack([p.b, p.c, p.d, p.e, p.h, p.l])
+        if all(for i in 0..6u32 { seen[i] == signs[i] }) { return .passed }
+        if all(for b in seen { b == bad_sign }) { return .failed }
+        if p.is_jammed { return .nothing }
+      }
+      high {
+        let flag = stand.peek(0xFF82)
+        if flag == 1 { return .passed }
+        if flag == 0xFF { return .failed }
+      }
+      else { }
+    }
+  }
+  return match one.kind {
+    screen, darker {
+      if length(one.shown) != BrickPictures.pixels { return .nothing }
+      let is_same = all(for i in 0..BrickPictures.pixels {
+        let rgb = BrickColors.rgb_of(stand.out.screen[i])
+        let own = if one.kind == .darker then mixed(rgb) else rgb
+        own == turned(one.shown[i])
+      })
+      if is_same then .passed else .failed
+    }
+    digits { if shows(&stand, one.digits) then .passed else .failed }
+    quiet { if is_even(&stand) then .passed else .failed }
+    loud { if is_even(&stand) then .failed else .passed }
+    else { .nothing }
+  }
+}
+
+// From blue in the highest byte to red there.
+positional fn turned(c: u32) -> u32 { return ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF) }
+
+positional fn mixed(rgb: u32) -> u32 {
+  let r = (rgb >> 19) & 31
+  let g = (rgb >> 11) & 31
+  let b = (rgb >> 3) & 31
+  return (((r * 13 + g * 2 + b) >> 1) << 16) | (((g * 3 + b) * 2) << 8) | ((r * 3 + g * 2 + b * 11) >> 1)
+}
+
+positional fn is_even(stand: &Stands.Stand) -> bool {
+  let tones = &stand.out.tones
+  let count = tones.count
+  let one = stack([i16x2; 1])
+  tones.take(&one)
+  let first = one[0]
+  return count > 1 and all(for _ in 1..count {
+        tones.take(&one)
+        one[0] == first
+      })
+}
+
+// ---- Digits
+
+// Eight by eight points each, a row in a byte.
+const shapes: [u64; 16] = [
+  0x007F41414141417F, 0x0008080808080808, 0x007F01017F40407F, 0x007F01013F01017F, 0x004141417F010101,
+  0x007F40407E01017E, 0x007F40407F41417F, 0x007F010204081010, 0x003E41413E41413E, 0x007F41417F01017F,
+  0x000822417F414141, 0x007E41417E41417E, 0x003E41404040413E, 0x007E41414141417E, 0x007F40407F40407F, 0x007F40407F404040
+]
+const bright: u32 = 0xF8F8F8
+
+positional fn shows(stand: &Stands.Stand, digits: [u8]) -> bool {
+  for nth in 0..length(digits) {
+    let c = Texts.uppercase(c = digits[nth])
+    let digit = first(for i in 0..16u32 where "0123456789ABCDEF"[i] == c) else { return false }
+    let shape = shapes[digit]
+    for i in 0..64u32 {
+      let at = nth * 8 + i / 8 * BrickPictures.wide + i % 8
+      if at >= BrickPictures.pixels { return false }
+      let rgb = BrickColors.rgb_of(stand.out.screen[at]) & bright
+      if rgb != (if (shape >> (63 - i)) & 1 != 0 then 0 else bright) { return false }
+    }
+  }
+  return length(digits) != 0
+}

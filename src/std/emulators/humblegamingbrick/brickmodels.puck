@@ -1,0 +1,107 @@
+/// The fourteen revisions of the machine, and what tells them apart. Every other module asks here, so that a difference
+/// has one place and one name.
+module BrickModels
+
+/// A revision of the chip. Save files keep the number.
+export enum Model: u8 {
+  dmg_0 = 0            /// The first of 1989, whose start-up program lies in another order.
+  dmg_b = 1
+  dmg_c = 2
+  mgb = 3              /// The small one of 1996.
+  sgb = 4              /// A cartridge for a console under the television.
+  sgb_2 = 5
+  cgb_0 = 6            /// The first with colours, of 1998.
+  cgb_a = 7
+  cgb_b = 8
+  cgb_c = 9
+  cgb_d = 10
+  cgb_e = 11
+  agb = 12             /// The one of 2001, as it plays the cartridges of those before it.
+  ags = 13
+}
+
+export const models: u32 = 14
+
+/// What each is called, by the letters on its board and the revision of its chip.
+export const names: [[u8]] = [
+  "dmg-0",
+  "dmg-b",
+  "dmg-c",
+  "mgb",
+  "sgb",
+  "sgb-2",
+  "cgb-0",
+  "cgb-a",
+  "cgb-b",
+  "cgb-c",
+  "cgb-d",
+  "cgb-e",
+  "agb",
+  "ags",
+]
+
+/// Returns the machine with that name, or `none`.
+export positional fn named(name: [u8]) -> Model? {
+  for i in 0..models { if names[i] == name { return Model(u8(i)) } }
+  return none
+}
+
+/// Whether [m] shows colours, runs at double speed and has the larger memories.
+export positional fn has_color(m: Model) -> bool { return rank(m) >= rank(Model.cgb_0) }
+
+/// How long the program is that [m] starts with.
+export positional fn firmware_size(m: Model) -> u32 { return if has_color(m) then 0x900 else 0x100 }
+
+/// Whether a sixteen-bit register that moves through the memory of the objects garbles it.
+export positional fn garbles_objects(m: Model) -> bool { return not has_color(m) }
+
+/// Whether the start-up program leaves the pad with no group of buttons selected.
+export positional fn deselects_pad(m: Model) -> bool { return is_super(m) }
+
+/// Whether the console under the television runs this one.
+export positional fn is_super(m: Model) -> bool { return m == .sgb or m == .sgb_2 }
+
+/// Whether the objects go away with the first dot of a tile when their bit is turned off there.
+export positional fn drops_objects_early(m: Model) -> bool { return m != .mgb }
+
+/// Whether the start-up program ends with one more in B, by which a cartridge knows the machine of 2001.
+export positional fn adds_to_b(m: Model) -> bool { return rank(m) >= rank(Model.agb) }
+
+/// Whether the sound steps as on the chips up to CGB-C.
+export positional fn steps_sound_early(m: Model) -> bool { return rank(m) <= rank(Model.cgb_c) }
+
+/// Whether the sound has what only CGB-D and CGB-E do.
+export positional fn has_late_sound(m: Model) -> bool { return m == .cgb_d or m == .cgb_e }
+
+/// Whether each channel has a converter of its own, and not one for all of them.
+export positional fn has_own_converters(m: Model) -> bool { return rank(m) <= rank(Model.cgb_e) }
+
+/// Whether the sweep waits a shorter time behind a restart.
+export positional fn holds_sweep_shortly(m: Model) -> bool { return m == .cgb_d }
+
+/// Whether the background takes the row of its tile one step later.
+export positional fn latches_row_late(m: Model) -> bool { return rank(m) >= rank(Model.cgb_d) }
+
+/// Whether the picture takes a write to a palette of the older machine one tick sooner than before.
+export positional fn takes_palette_early(m: Model) -> bool { return rank(m) >= rank(Model.cgb_d) }
+
+/// Whether the start-up program writes the memory of the wave channel.
+export positional fn writes_wave(m: Model) -> bool { return has_color(m) and m != .cgb_0 }
+
+/// Whether the chime of the start-up program still counts as on when the cartridge begins.
+export positional fn leaves_chime(m: Model) -> bool { return not is_super(m) }
+
+/// Whether A is 0xFF when the cartridge begins, which the small one and the second cartridge for a console say.
+export positional fn has_later_sign(m: Model) -> bool { return m == .mgb or m == .sgb_2 }
+
+/// Whether the start-up program is the one of the first revision, with its parts in another order.
+export positional fn has_first_program(m: Model) -> bool { return m == .dmg_0 }
+
+/// Whether the eye for infrared light sees the lamp beside it.
+export positional fn sees_own_light(m: Model) -> bool {
+  return rank(m) >= rank(Model.cgb_0) and rank(m) <= rank(Model.cgb_e)
+}
+
+example {
+  named("sgb-2") == .sgb_2 and named("ags") == .ags and named("") == none
+}

@@ -1,0 +1,42 @@
+/// The memories inside the machine, apart from those of the cartridge. The older machines have half as much for the
+/// picture and a quarter for the work, and see only the first banks here.
+module BrickMemories
+
+export const video_bank: u32 = 0x2000
+export const work_bank: u32 = 0x1000
+export const objects_size: u32 = 160
+
+export struct Memory {
+  video: [u8; 2 * video_bank]
+  work: [u8; 8 * work_bank]
+  objects: [u8; objects_size]
+  high: [u8; 127]
+  /// The bank of each that the processor sees. The lower half of the work memory is always the first one.
+  video_bank: u32 in 0..2 = 0
+  work_bank: u32 in 1..8 = 1
+}
+
+/// Where the processor finds the byte at [address], of which the lowest 13 bits count, in the memory of the picture.
+export positional fn video_at(m: Memory, address: u16) -> u32 in 0..2 * video_bank {
+  return m.video_bank * video_bank + (address & 0x1FFF)
+}
+
+/// The same for the work memory.
+export positional fn work_at(m: Memory, address: u16) -> u32 in 0..8 * work_bank {
+  let inside: u32 = address & 0xFFF
+  return if address & 0x1000 == 0 then inside else m.work_bank * work_bank + inside
+}
+
+/// Chooses the bank of the work memory, where 0 is the same as 1.
+export positional fn choose_work(m: &Memory, value: u8) { m.work_bank = max(u32(value & 7), 1) }
+
+example {
+  let m = stack(Memory)
+  work_at(m, 0xDFFF) == 0x1FFF and work_at(m, 0xC123) == 0x123
+  choose_work(&m, 7)
+  work_at(m, 0xDFFF) == 0x7FFF and work_at(m, 0xCFFF) == 0xFFF
+  choose_work(&m, 8)
+  m.work_bank == 1
+  m.video_bank = 1
+  video_at(m, 0x9FFF) == 0x3FFF
+}

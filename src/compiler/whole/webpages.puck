@@ -2,6 +2,7 @@
 /// browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
 module WebPages
 import Arenas
+import Booting
 import CommandLine
 import CommandLines
 import Checkouts
@@ -10,6 +11,7 @@ import Os
 import PageServing
 import Paths
 import Performing
+import Processors
 import Purposes
 import Seeding
 import Shell
@@ -80,8 +82,9 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
       else 0
 }
 
-/// Makes the portable store and its launcher in a new output directory. No host is started.
-export positional fn desktop(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+/// Makes the game in a new output directory: for a system its portable store with the launcher in it, and for UEFI the
+/// folder that a boot medium holds. No host is started.
+export positional fn package(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let target = CommandLines.value(&typed, CommandLine.opt_platform) else { return CommandLine.invalid }
   let system = Systems.named(target) else { return CommandLine.invalid }
   let folder = m.whole(CommandLines.operand(&typed, 0) else "")
@@ -95,6 +98,7 @@ export positional fn desktop(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   }
   Shell.say("Building the game\n")
   let root = Performing.prepare(&m, folder, out, system) else { return 1 }
+  if system == .uefi { return lays_out(&m, root) }
   Shell.say("Building the launcher\n")
   let paths = stack(Lists.List(Shell.Path))
   Systems.sources(&m, home, "launcher/shared", &paths)
@@ -105,6 +109,17 @@ export positional fn desktop(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   let path = m.room.joined([root, "/launcher", Systems.suffix_of(system)])
   if not m.write(path, launcher, true) { return Checkouts.cannot(&m, "write", path) }
   Shell.say(m.room.joined([path, "\n"]))
+  return 0
+}
+
+// Lays out the boot folder of the store at [root], whose host is the program that the firmware starts.
+positional fn lays_out(m: &Shell.Shell, root: [u8]) -> u32 {
+  let host = m.room.joined([root, Stores.host_name, Systems.suffix_of(.uefi)])
+  let program = m.read(host) else { return Checkouts.cannot(&m, "read", host) }
+  let medium = Booting.lay_out(&m, root, program, "", Processors.names[u32(Processors.Processor.x86_64)]) else {
+    return 1
+  }
+  Shell.say(m.room.joined([medium, "\n"]))
   return 0
 }
 

@@ -899,11 +899,11 @@ const verb_loops: [u8] = "loops"
 export const verb_emulate: [u8] = "emulate"
 
 const verb_package: [u8] = "package"
-const opt_desktop: CommandLines.Option = CommandLines.Option(
+const opt_platform_package: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux",
+  value = "windows|linux|uefi",
   kind = .choice,
-  says = "Build a portable x86-64 game for this system.",
+  says = "Build a portable x86-64 game for this system, or for a machine that starts it with no system.",
 )
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -1107,11 +1107,11 @@ export positional fn with_command(
     let command = stack(CommandLines.Command(
       name = verb_package,
       operands = "<folder>",
-      summary = "Build a desktop game and its launcher without starting it.",
-      details = "Give --platform and a new --out directory. The portable store is under run in that directory.",
+      summary = "Build a game that runs without puckc, and start nothing.",
+      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive.",
       least = 1,
       most = 1,
-      options = [opt_desktop, opt_out],
+      options = [opt_platform_package, opt_out],
     ))
     return does(command = command, shared = shared)
   }
@@ -1573,7 +1573,7 @@ positional fn combinations(command: CommandLines.Command, parsed: &CommandLines.
   let name = command.name
   let n = parsed.operands
   if name == verb_package {
-    for option in stack([opt_desktop, opt_out]) {
+    for option in stack([opt_platform_package, opt_out]) {
       if not CommandLines.given(&parsed, option) { return refused("supply", option.name) }
     }
   }
@@ -1818,6 +1818,7 @@ example {
   accepts("help", ["compiler"])
   accepts("package", ["game", "--platform", "windows", "--out", "win"])
   accepts("package", ["game", "--platform", "linux", "--out", "linux"])
+  accepts("package", ["game", "--platform", "uefi", "--out", "uefi"])
   not accepts("package", ["game", "--platform", "web", "--out", "web"])
   not accepts("package", ["game", "--out", "win"])
   not accepts("package", ["game", "--platform", "linux"])

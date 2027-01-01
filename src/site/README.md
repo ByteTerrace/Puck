@@ -79,7 +79,7 @@ with the bundled compiler. **Use build** switches this tab to the result and reb
 
 ## What a world that is taken out needs
 
-In **Export**, select **Windows**, **Linux** or **Web**, then use the build button for that platform.
+In **Export**, select **Windows**, **Linux**, **UEFI** or **Web**, then use the build button for that platform.
 **Copy link** shares an editable copy, and **Save ZIP** in the source row saves the files for importing later.
 
 **Windows** and **Linux** build an x86-64 game from the current world files with the active compiler and library.
@@ -88,7 +88,15 @@ and packs them in the browser. Use **Download ZIP**, then extract the whole fold
 files beside the launcher. Start `launcher.exe` on Windows or `./launcher` on Linux. If an extractor dropped the
 execute bits on Linux, run `chmod +x launcher hosts/*/puck` in the extracted folder first.
 
-The ZIP contains a fresh local store. It excludes the preview's saves, build cache and source files. These are
+**UEFI** builds the same kind of game for an x86-64 PC that starts it without an operating system
+([spec/uefi.md](../../spec/uefi.md)). Format a USB stick as FAT32, which erases it, and extract the ZIP onto it, so that
+the folders `EFI` and `puck` lie at the top. Turn Secure Boot off in the firmware's settings, as the game is not signed,
+and choose the stick in the boot menu. The PC needs UEFI firmware and a processor with AVX2, as every game here does. The
+processor draws the picture and there is no sound. Saves go onto the stick once a minute. Nothing in the game ends it, so
+turning the PC off does, and at a bad moment [that loses the save](../../spec/uefi.md#38-storage). Firmware without
+`EFI_RNG_PROTOCOL` saves nothing.
+
+Each of these ZIPs contains a fresh local store. It excludes the preview's saves, build cache and source files. These are
 development builds using the test channel. They carry no publisher signature or update service.
 
 **Build web ZIP** packs the built world with the page that only plays. It runs from a web host. It cannot run from a

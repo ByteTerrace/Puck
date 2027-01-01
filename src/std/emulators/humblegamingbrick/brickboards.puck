@@ -1,0 +1,998 @@
+/// The board of a cartridge: which bytes of its chips the processor sees, and what else the board has. Nine have a
+/// [controller](https://gbdev.io/pandocs/MBCs.html), and some of these a clock, a motor, scales, a lamp or a camera.
+///
+/// Another board is a variant of [BrickCartridges.Board] and an arm in [write_control], [map], [read] and [write].
+/// Everything that goes on by itself goes on with the dots of the picture in [go], which keep their pace at double
+/// speed.
+module BrickBoards
+import BrickCartridges
+import Views
+
+/// The bytes that a machine works on and does not hold itself.
+export struct Chips {
+  image: [u8]          /// the file of the cartridge
+  memory: &[u8]        /// the memory of its board, as long as [BrickCartridges.memory_of] says
+  firmware: [u8] = []  /// the start-up program, or nothing
+  /// What a camera sees now, [sight_wide] by [sight_tall] points from the upper left, or nothing for a plain picture of
+  /// its own.
+  sight: [u8] = []
+}
+
+export const sight_wide: u32 = 128
+export const sight_tall: u32 = 112
+
+/// The clock on a board: what it shows, or what the cartridge last had it hold still.
+export struct Clock {
+  seconds: u32 in 0..=63 = 0
+  minutes: u32 in 0..0x1000 = 0          // One kind of board counts those of the whole day.
+  hours: u32 in 0..=31 = 0
+  days: u32 in 0..0x10000 = 0
+  carry: bool = false                    // whether the days have come round
+}
+
+/// What a board has in its registers, and what follows from them.
+export struct Board {
+  kind: BrickCartridges.Board = .plain
+  has_ram: bool = false
+  has_motor: bool = false
+  is_multicart: bool = false
+  size: u32 = 0                          // bytes of [Chips.image],
+  ram: u32 in 0..=BrickCartridges.ram_most = 0  // and of [Chips.memory]
+  /// Where the two windows of the programs begin in the image.
+  low_at: u32 = 0
+  high_at: u32 = 0
+  ram_at: u32 = 0                        // where the window at $A000 begins in the memory
+  ram_on: bool = false
+  low_bank: u32 in 0..=0x1FF = 1         // the register that chooses programs,
+  ram_bank: u32 = 0                      // and the one for the memory or for more of them
+  is_advanced: bool = false              // whether that one has both windows follow it
+  menu: Menu
+  /// Whether the motor runs.
+  shakes: bool = false
+  // ---- A clock
+  clock: Clock
+  held: Clock                            // as the cartridge last had it stand still
+  dots: u32 in 0..minute = 0             // since the last second, or minute
+  is_halted: bool = false
+  trigger: u8 = 0xFF                     // what was written last to have it hold still
+  // ---- The serial protocol of a HuC3
+  mode: u8 in 0..16 = 0
+  place: u32 = 0
+  flags: u8 in 0..16 = 0
+  answer: u8 in 0..16 = 0
+  // ---- The lamp of a HuC1 or HuC3
+  /// Whether it is on.
+  lamp: bool = false
+  // ---- The scales and the serial memory of an MBC7
+  scales: Scales
+  eye: Eye
+}
+
+// The registers of an MMM01, which hold what the menu chose until the machine is switched off.
+export struct Menu {
+  is_locked: bool = false
+  is_split: bool = false                 // whether the middle bits of programs and memory change their places
+  keeps_mode: bool = false
+  high: u32 in 0..16 = 0
+  middle: u32 in 0..8 = 0
+  mask: u32 in 0..64 = 0
+  ram_high: u32 in 0..64 = 0
+  ram_mask: u32 in 0..16 = 0
+}
+
+export struct Scales {
+  is_open: bool = false                  // the second of two locks
+  is_erased: bool = false
+  x: u32 in 0..0x10000 = scales_erased
+  y: u32 in 0..0x10000 = scales_erased
+  now_x: u32 in 0..0x10000 = scales_level  // what they would say now
+  now_y: u32 in 0..0x10000 = scales_level
+  selects: bool = false                  // the four lines of the serial memory
+  ticks: bool = false
+  data_in: bool = false
+  data_out: bool = true
+  order: u32 in 0..0x800 = 0             // what has come in of an order of eleven bits
+  bits_left: u32 in 0..=16 = 0           // and how many are still to come behind it
+  reads: u32 in 0..0x10000 = 0xFFFF      // what goes out, the highest bit first
+  can_write: bool = false
+}
+
+export struct Eye {
+  is_shown: bool = false                 // whether the window shows its registers
+  registers: [u8; eye_registers]
+  busy: u32 in 0..=eye_busy_most = 0     // dots until the picture is there
+}
+
+const second: u32 = 1 << 22              // dots
+const minute: u32 = 60 * second
+const scales_erased: u32 = 0x8000
+const scales_level: u32 = 0x81D0
+/// How far the scales go to each side when the machine stands on its edge.
+export const scales_most: i32 = 0x700
+
+/// Sets [of] as it is at power on, with the board of [cartridge] and the chips that it has.
+export positional fn begin(of: &Board, cartridge: BrickCartridges.Cartridge, chips: Chips) {
+  of = Board(
+    kind = cartridge.board,
+    has_ram = cartridge.has_ram,
+    has_motor = cartridge.has_motor,
+    is_multicart = cartridge.board == .mbc1 and is_multicart(chips.image),
+    size = u32(min(length(chips.image), greatest(u32))),
+    ram = cartridge.ram,
+  )
+  if of.kind == .mmm01 { of.low_bank = 0 }
+  map(&of)
+}
+
+// A cartridge with several games has the picture of the makers in each of them. Nothing else says that its board has one
+// line less.
+positional fn is_multicart(image: [u8]) -> bool {
+  if length(image) != 1 << 20 { return false }
+  return all(for i in 1..4u32 {
+    let at = 0x10 * i * BrickCartridges.program_bank + BrickCartridges.mark_at
+    image[at..at + BrickCartridges.mark_size] == BrickCartridges.era_mark
+  })
+}
+
+/// Has the scales stand so, each of the two up to [scales_most] to both sides.
+export positional fn tilt(
+  of: &Board,
+  right: i32 in -scales_most..=scales_most,
+  down: i32 in -scales_most..=scales_most,
+) {
+  of.scales.now_x = u32(i32(scales_level) + right)
+  of.scales.now_y = u32(i32(scales_level) - down)
+}
+
+// The number that keeps a bank inside a memory of so many: one less than there are, if these are a power of two.
+positional fn bank_mask(bytes: u32, bank: u32 in 1..) -> u32 {
+  let count = bytes / bank
+  return if count > 1 and popcount(count) == 1 then count - 1 else 0
+}
+
+positional fn program_at(of: Board, bank: u32) -> u32 {
+  return u32((u64(bank) * BrickCartridges.program_bank % max(of.size, 1)) & 0xFFFFFFFF)
+}
+
+// Sets the windows from the registers.
+positional fn map(of: &Board) {
+  var low: u32 = 0
+  var high = of.low_bank
+  var ram: u32 = 0
+  let ram_mask = bank_mask(of.ram, BrickCartridges.ram_bank)
+  match of.kind {
+    plain { high = 1 }
+    mbc1 {
+      let shift: u32 = if of.is_multicart then 4 else 5
+      let upper = (of.ram_bank & 3) << shift
+      high = upper | (if of.is_multicart then of.low_bank & 0x0F else of.low_bank)
+      if of.is_advanced {
+        low = upper
+        ram = of.ram_bank & ram_mask
+      }
+    }
+    mbc2, mbc7 { }
+    mbc3 { ram = of.ram_bank & 3 }
+    mbc5 { ram = of.ram_bank }
+    huc1, huc3, camera { ram = of.ram_bank & ram_mask }
+    mmm01 {
+      let m = of.menu
+      let programs = bank_mask(of.size, BrickCartridges.program_bank)
+      // Until the menu has chosen, the last two banks are its own.
+      if not m.is_locked {
+        low = ~1u32 & programs
+        high = ~0u32 & programs
+      } else {
+        let middle = if m.is_split then of.ram_bank else m.middle
+        low = (of.low_bank & (m.mask << 1))
+            | ((if m.is_split and of.is_advanced then 0 else middle) << 5)
+            | (m.high << 7)
+        high = of.low_bank | (middle << 5) | (m.high << 7)
+        if high == low { high = wrap(high + 1) }
+        low = low & programs
+        high = high & programs
+        ram = ((if m.is_split then m.middle else of.ram_bank) | (m.ram_high << 2)) & ram_mask
+      }
+    }
+  }
+  of.low_at = program_at(of, low)
+  of.high_at = program_at(of, high)
+  of.ram_at = wrap(ram * BrickCartridges.ram_bank)
+}
+
+/// Returns the byte at [address] below $8000.
+export positional fn read_program(of: Board, chips: Chips, address: u16) -> u8 {
+  let at = u64(if address < 0x4000 then of.low_at else of.high_at) + (address & 0x3FFF)
+  return chips.image[if at < of.size then at else at % max(of.size, 1)] else 0xFF
+}
+
+// Returns the byte of the memory behind the window at $A000, or 0xFF where there is none.
+positional fn read_memory(of: Board, chips: Chips, address: u16) -> u8 {
+  let at = ram_place(of, address)
+  return if at < of.ram then (chips.memory[at] else 0xFF) else 0xFF
+}
+
+positional fn ram_place(of: Board, address: u16) -> u32 {
+  let inside: u32 = address & 0x1FFF
+  return if of.kind == .mbc2 then inside & 0x1FF else wrap(of.ram_at + inside)
+}
+
+positional fn write_memory(of: Board, chips: Chips, address: u16, value: u8) {
+  let at = ram_place(of, address)
+  if at < of.ram { chips.memory[at] = value else { return } }
+}
+
+/// Returns the byte at [address] from $A000 to $BFFF. [sees_light] says whether infrared light falls on the eye.
+export positional fn read(of: Board, chips: Chips, address: u16, sees_light: bool) -> u8 {
+  match of.kind {
+    plain { return if of.has_ram then read_memory(of, chips, address) else 0xFF }
+    mbc1, mbc5, mmm01 { return if of.has_ram and of.ram_on then read_memory(of, chips, address) else 0xFF }
+    mbc2 { return if of.ram_on then 0xF0 | (read_memory(of, chips, address) & 15) else 0xFF }
+    mbc3 {
+      if not of.ram_on { return 0xFF }
+      if of.ram_bank >= 8 { return read_clock(of) }
+      return if of.has_ram then read_memory(of, chips, address) else 0xFF
+    }
+    mbc7 { return read_scales(of, chips, address) }
+    huc1 {
+      if of.mode == mode_light { return 0xC0 | (if sees_light then 1 else 0) }
+      return if of.has_ram then read_memory(of, chips, address) else 0xFF
+    }
+    huc3 {
+      return match of.mode {
+        mode_memory { if of.has_ram then read_memory(of, chips, address) else 0xFF }
+        mode_answer { if of.flags == 2 then 1 else of.answer }
+        mode_light { if sees_light then 1 else 0 }
+        else { 1 }
+      }
+    }
+    camera {
+      if of.eye.is_shown { return if address & 0x7F == 0 then of.eye.registers[0] else 0 }
+      return if of.has_ram and of.ram_on then read_memory(of, chips, address) else 0xFF
+    }
+  }
+}
+
+/// Writes [value] at [address] from $A000 to $BFFF.
+export positional fn write(of: &Board, chips: Chips, address: u16, value: u8) {
+  match of.kind {
+    plain { if of.has_ram { write_memory(of, chips, address, value) } }
+    mbc1, mbc5, mmm01 { if of.has_ram and of.ram_on { write_memory(of, chips, address, value) } }
+    mbc2 { if of.ram_on { write_memory(of, chips, address, value & 15) } }
+    mbc3 {
+      if not of.ram_on { return }
+      if of.ram_bank >= 8 { write_clock(&of, value) } else if of.has_ram { write_memory(of, chips, address, value) }
+    }
+    mbc7 { write_scales(&of, chips, address, value) }
+    huc1 {
+      if of.mode == mode_light {
+        of.lamp = value & 1 != 0
+      } else if of.has_ram {
+        write_memory(of, chips, address, value)
+      }
+    }
+    huc3 {
+      match of.mode {
+        mode_memory { if of.has_ram { write_memory(of, chips, address, value) } }
+        mode_order { obey(&of, value) }
+        mode_light { of.lamp = value & 1 != 0 }
+        else { }
+      }
+    }
+    camera {
+      if of.eye.is_shown {
+        write_eye(&of, chips, address, value)
+      } else if of.has_ram and of.ram_on {
+        write_memory(of, chips, address, value)
+      }
+    }
+  }
+}
+
+// What the window of a HuC1 or HuC3 shows, by what is written below $2000.
+const mode_memory: u8 = 0x0A
+const mode_order: u8 = 0x0B
+const mode_answer: u8 = 0x0C
+const mode_light: u8 = 0x0E
+
+positional fn opens(value: u8) -> bool { return value & 15 == 0x0A }
+// Most boards cannot choose bank 0 for the upper window and take the next one.
+positional fn bank_of(value: u8) -> u32 in 1..=0xFF { return max(u32(value), 1) }
+
+/// Writes [value] at [address] below $8000, where a board has its registers.
+export positional fn write_control(of: &Board, address: u16, value: u8) {
+  let quarter = u32((address >> 13) & 3)
+  match of.kind {
+    plain { return }
+    mbc1 {
+      match quarter {
+        0 { of.ram_on = opens(value) }
+        1 { of.low_bank = bank_of(value & 0x1F) }
+        2 { of.ram_bank = value & 3 }
+        else { of.is_advanced = value & 1 != 0 }
+      }
+    }
+    mbc2 {
+      if address >= 0x4000 { return }
+      if address & 0x100 == 0 { of.ram_on = opens(value) } else { of.low_bank = bank_of(value & 15) }
+    }
+    mbc3 {
+      match quarter {
+        0 { of.ram_on = opens(value) }
+        1 { of.low_bank = bank_of(value & 0x7F) }
+        2 { of.ram_bank = value & 15 }
+        else {
+          if of.trigger == 0 and value == 1 { of.held = of.clock }
+          of.trigger = value
+        }
+      }
+    }
+    mbc5 {
+      match address >> 12 {
+        0, 1 { of.ram_on = opens(value) }
+        2 { of.low_bank = (of.low_bank & 0x100) | value }
+        3 { of.low_bank = (of.low_bank & 0xFF) | (u32(value & 1) << 8) }
+        4, 5 {
+          of.ram_bank = value & (if of.has_motor then 7 else 15)
+          of.shakes = of.has_motor and value & 8 != 0
+        }
+        else { }
+      }
+    }
+    mbc7 {
+      match quarter {
+        0 {
+          of.ram_on = opens(value)
+          if not of.ram_on { of.scales.is_open = false }
+        }
+        1 { of.low_bank = bank_of(value) }
+        2 { if of.ram_on { of.scales.is_open = value == 0x40 } }
+        else { }
+      }
+    }
+    mmm01 { write_menu(&of, quarter, value) }
+    huc1 {
+      match quarter {
+        0 { of.mode = if value == mode_light then mode_light else mode_memory }
+        1 { of.low_bank = bank_of(value & 0x3F) }
+        2 { of.ram_bank = value & 3 }
+        else { }
+      }
+    }
+    huc3 {
+      match quarter {
+        0 { of.mode = value & 15 }
+        1 { of.low_bank = bank_of(value) }
+        2 { of.ram_bank = value }
+        else { }
+      }
+    }
+    camera {
+      match quarter {
+        0 { of.ram_on = opens(value) }
+        1 { of.low_bank = bank_of(value & 0x3F) }
+        2 {
+          of.eye.is_shown = value & 0x10 != 0
+          of.ram_bank = value & 15
+        }
+        else { }
+      }
+    }
+  }
+  map(&of)
+}
+
+positional fn write_menu(of: &Board, quarter: u32, value: u8) {
+  let m = &of.menu
+  let is_free = not m.is_locked
+  match quarter {
+    0 {
+      of.ram_on = opens(value)
+      if is_free {
+        m.ram_mask = value >> 4
+        m.is_locked = value & 0x40 != 0
+      }
+    }
+    1 {
+      if is_free { m.middle = value >> 5 }
+      // The bits under the mask stay as the menu left them.
+      let fixed = m.mask << 1
+      of.low_bank = (of.low_bank & fixed) | (value & ~fixed)
+    }
+    2 {
+      of.ram_bank = u32(value) | ~u32(m.ram_mask)
+      if is_free {
+        m.ram_high = value >> 2
+        m.high = value >> 4
+        m.keeps_mode = value & 0x40 != 0
+      }
+    }
+    else {
+      if not m.keeps_mode { of.is_advanced = value & 1 != 0 }
+      if is_free {
+        m.mask = value >> 2
+        m.is_split = value & 0x40 != 0
+      }
+    }
+  }
+}
+
+// ---- The clocks
+
+/// Whether anything on the board goes on by itself.
+export positional fn goes(of: Board) -> bool {
+  return of.kind == .mbc3 or of.kind == .huc3 or (of.kind == .camera and of.eye.busy != 0)
+}
+
+/// Goes [dots] dots on.
+export positional fn go(of: &Board, dots: u32 in 0..=1 << 20) {
+  match of.kind {
+    mbc3 {
+      if of.is_halted { return }
+      let now = of.dots + dots
+      of.dots = now % second
+      if now >= second { pass_second(&of.clock) }
+    }
+    huc3 {
+      let now = of.dots + dots
+      of.dots = now % minute
+      if now >= minute { pass_minute(&of.clock) }
+    }
+    camera {
+      if of.eye.busy == 0 { return }
+      of.eye.busy = sat(of.eye.busy - dots)
+      if of.eye.busy == 0 { of.eye.registers[0] = of.eye.registers[0] & 0xFE }
+    }
+    else { }
+  }
+}
+
+positional fn pass_second(c: &Clock) {
+  if c.seconds < 59 {
+    c.seconds += 1
+    return
+  }
+  c.seconds = 0
+  if c.minutes < 59 {
+    c.minutes += 1
+    return
+  }
+  c.minutes = 0
+  if c.hours < 23 {
+    c.hours += 1
+    return
+  }
+  c.hours = 0
+  if c.days < 511 {
+    c.days += 1
+    return
+  }
+  c.days = 0
+  c.carry = true
+}
+
+positional fn pass_minute(c: &Clock) {
+  if c.minutes < 24 * 60 - 1 {
+    c.minutes += 1
+  } else {
+    c.minutes = 0
+    c.days = (c.days + 1) & 0xFFF
+  }
+}
+
+// The days from 256 on, whether the clock stands, and whether the days have come round.
+positional fn upper_days(c: Clock, is_halted: bool) -> u8 {
+  return u8((c.days >> 8) & 1) | (if is_halted then 0x40 else 0) | (if c.carry then 0x80 else 0)
+}
+
+positional fn read_clock(of: Board) -> u8 {
+  return match of.ram_bank {
+    0x08 { u8(of.held.seconds) }
+    0x09 { u8(of.held.minutes & 0xFF) }
+    0x0A { u8(of.held.hours) }
+    0x0B { u8(of.held.days & 0xFF) }
+    0x0C { upper_days(of.held, of.is_halted) }
+    else { 0xFF }
+  }
+}
+
+positional fn write_clock(of: &Board, value: u8) {
+  let c = &of.clock
+  match of.ram_bank {
+    0x08 {
+      c.seconds = value & 0x3F
+      of.dots = 0
+    }
+    0x09 { c.minutes = value & 0x3F }
+    0x0A { c.hours = value & 0x1F }
+    0x0B { c.days = (c.days & 0x100) | value }
+    0x0C {
+      c.days = (c.days & 0xFF) | (u32(value & 1) << 8)
+      of.is_halted = value & 0x40 != 0
+      c.carry = value & 0x80 != 0
+    }
+    else { }
+  }
+}
+
+// A HuC3 takes orders of four bits each with four more, and has its clock in such pieces: three for the minutes of the
+// day and four for the days.
+positional fn obey(of: &Board, value: u8) {
+  let piece: u32 = value & 15
+  match value >> 4 {
+    1 {
+      of.answer = piece_at(of.clock, of.place)
+      wrap(of.place += 1)
+    }
+    2 { set_piece(&of.clock, of.place, piece) }
+    3 {
+      set_piece(&of.clock, of.place, piece)
+      wrap(of.place += 1)
+    }
+    4 { of.place = (of.place & 0xF0) | piece }
+    5 { of.place = (of.place & 0x0F) | (piece << 4) }
+    6 { of.flags = u8(piece) }
+    else { }
+  }
+}
+
+positional fn piece_at(c: Clock, place: u32) -> u8 in 0..16 {
+  if place < 3 { return u8((c.minutes >> (4 * place)) & 15) }
+  return if place < 7 then u8((c.days >> (4 * (place - 3))) & 15) else 0
+}
+
+positional fn set_piece(c: &Clock, place: u32, piece: u32 in 0..16) {
+  if place < 3 {
+    c.minutes = ((c.minutes & ~(15u32 << (4 * place))) | (piece << (4 * place))) & 0xFFF
+  } else if place < 7 {
+    let by = 4 * (place - 3)
+    c.days = ((c.days & ~(15u32 << by)) | (piece << by)) & 0xFFFF
+  }
+}
+
+/// Writes what the clock says to [to], as long as [BrickCartridges.clock_of] says: the form that other machines have
+/// behind the memory in a file `.sav`. The time of day at the end of it stays 0, since this machine knows none.
+export positional fn write_kept_clock(of: Board, to: &[u8]) {
+  Views.clear(of = &to)
+  if of.kind == .mbc3 and length(to) >= 40 {
+    for half in 0..2u64 {
+      let c = if half == 0 then of.clock else of.held
+      store(u32, to[20 * half..], c.seconds)
+      store(u32, to[20 * half + 4..], c.minutes)
+      store(u32, to[20 * half + 8..], c.hours)
+      store(u32, to[20 * half + 12..], c.days & 0xFF)
+      store(u32, to[20 * half + 16..], u32(upper_days(c, of.is_halted)))
+    }
+  }
+  if of.kind == .huc3 and length(to) >= 8 {
+    store(u32, to, of.clock.minutes)
+    store(u32, to[4..], of.clock.days)
+  }
+}
+
+/// Sets the clock to what such a file says. It goes on from there, however long ago that was.
+export positional fn read_kept_clock(of: &Board, from: [u8]) {
+  if of.kind == .mbc3 and length(from) >= 40 {
+    of.clock = kept_clock(from[0..20])
+    of.held = kept_clock(from[20..40])
+    of.is_halted = from[16] & 0x40 != 0
+    of.dots = 0
+  }
+  if of.kind == .huc3 and length(from) >= 8 {
+    of.clock.minutes = load(u32, from) & 0xFFF
+    of.clock.days = load(u32, from[4..]) & 0xFFF
+    of.dots = 0
+  }
+}
+
+positional fn kept_clock(from: [u8; 20]) -> Clock {
+  return Clock(
+    seconds = from[0] & 0x3F,
+    minutes = from[4] & 0x3F,
+    hours = from[8] & 0x1F,
+    days = from[12] | (u32(from[16] & 1) << 8),
+    carry = from[16] & 0x80 != 0,
+  )
+}
+
+// ---- The scales and the serial memory of an MBC7
+
+positional fn read_scales(of: Board, chips: Chips, address: u16) -> u8 {
+  let s = of.scales
+  if not of.ram_on or not s.is_open or address >= 0xB000 { return 0xFF }
+  return match (address >> 4) & 15 {
+    2 { u8(s.x & 0xFF) }
+    3 { u8(s.x >> 8) }
+    4 { u8(s.y & 0xFF) }
+    5 { u8(s.y >> 8) }
+    6 { 0 }
+    8 {
+      (if s.data_out then 1 else 0)
+          | (if s.data_in then 2 else 0)
+          | (if s.ticks then 0x40 else 0)
+          | (if s.selects then 0x80 else 0)
+    }
+    else { 0xFF }
+  }
+}
+
+positional fn write_scales(of: &Board, chips: Chips, address: u16, value: u8) {
+  let s = &of.scales
+  if not of.ram_on or not s.is_open or address >= 0xB000 { return }
+  match (address >> 4) & 15 {
+    0 {
+      if value == 0x55 {
+        s.is_erased = true
+        s.x = scales_erased
+        s.y = scales_erased
+      }
+    }
+    1 {
+      if value == 0xAA and s.is_erased {
+        s.is_erased = false
+        s.x = s.now_x
+        s.y = s.now_y
+      }
+    }
+    8 {
+      s.selects = value & 0x80 != 0
+      s.data_in = value & 2 != 0
+      let ticks = value & 0x40 != 0
+      if s.selects and ticks and not s.ticks {
+        s.data_out = s.reads & 0x8000 != 0
+        s.reads = ((s.reads << 1) | 1) & 0xFFFF
+        if s.bits_left == 0 { take_order_bit(&s, chips) } else { take_data_bit(&s, chips) }
+      }
+      s.ticks = ticks
+    }
+    else { }
+  }
+}
+
+// What the serial memory says once it is ready: first that it is busy for so many bits.
+const ready_late: u32 = 0x00FF
+const ready_soon: u32 = 0x3FFF
+
+positional fn take_order_bit(s: &Scales, chips: Chips) {
+  s.order = ((s.order << 1) | (if s.data_in then 1 else 0)) & 0x7FF
+  // The bit that begins an order has to come up to the top.
+  if s.order & 0x400 == 0 { return }
+  let word = s.order & 0x7F
+  match (s.order >> 6) & 15 {
+    0 {
+      s.can_write = false
+      s.order = 0
+    }
+    1 {
+      if s.can_write { fill_words(chips, 0) }
+      s.bits_left = 16
+    }
+    2 {
+      if s.can_write {
+        fill_words(chips, 0xFF)
+        s.reads = ready_late
+      }
+      s.order = 0
+    }
+    3 {
+      s.can_write = true
+      s.order = 0
+    }
+    4..=7 {
+      if s.can_write { set_word(chips, word, 0) }
+      s.bits_left = 16
+    }
+    8..=11 {
+      s.reads = word_at(chips, word)
+      s.order = 0
+    }
+    12..=15 {
+      if s.can_write {
+        set_word(chips, word, 0xFFFF)
+        s.reads = ready_soon
+      }
+      s.order = 0
+    }
+  }
+}
+
+positional fn take_data_bit(s: &Scales, chips: Chips) {
+  let left = sat(s.bits_left - 1)
+  s.bits_left = left
+  s.data_out = true
+  let is_one = s.order & 0x100 != 0
+  if s.data_in and s.can_write {
+    // The words were emptied before, so the ones only have to come in.
+    let bit = (1u32 << left) & 0xFFFF
+    if is_one {
+      let word = s.order & 0x7F
+      set_word(chips, word, word_at(chips, word) | bit)
+    } else {
+      for word in 0..serial_words { set_word(chips, word, word_at(chips, word) | bit) }
+    }
+  }
+  if left == 0 {
+    s.reads = if is_one then ready_late else ready_soon
+    s.order = 0
+  }
+}
+
+const serial_words: u32 = 128
+
+positional fn word_at(chips: Chips, word: u32 in 0..serial_words) -> u32 in 0..0x10000 {
+  let at = chips.memory[2 * word..2 * word + 2] else { return 0 }
+  return at[0] | (u32(at[1]) << 8)
+}
+
+positional fn set_word(chips: Chips, word: u32 in 0..serial_words, value: u32 in 0..0x10000) {
+  let at = &chips.memory[2 * word..2 * word + 2] else { return }
+  at[0] = u8(value & 0xFF)
+  at[1] = u8(value >> 8)
+}
+
+positional fn fill_words(chips: Chips, value: u8) {
+  let all = &chips.memory[0..2 * serial_words] else { return }
+  Views.fill(to = &all, value = value)
+}
+
+// ---- The camera
+
+const eye_registers: u32 = 54
+// From here on three borders between the four shades for each point of a square of four by four.
+const eye_borders: u32 = 6
+const eye_busy_least: u32 = 129792
+const eye_busy_more: u32 = 2048          // where the filter along a line is off,
+const eye_busy_step: u32 = 64            // and for each step of the exposure
+const eye_busy_most: u32 = eye_busy_least + eye_busy_more + 0xFFFF * eye_busy_step
+const picture_at: u32 = 0x100            // where the picture goes in the memory
+
+// How much the chip makes of its light, times 2^16, and how much of an edge, times 4.
+const gains: [u32; 32] = [
+  57733, 59960, 61981, 63830, 65536, 67118, 68593, 69976, 71276, 73664, 75818, 77778, 79577, 81240, 83518, 86228, 88639,
+  90810, 92785, 94597, 96270, 97824, 99275, 100635, 101916, 103126, 104273, 105362, 106400, 107391, 108339, 109247
+]
+const edges: [i32; 8] = [2, 3, 4, 5, 8, 12, 16, 20]
+
+positional fn write_eye(of: &Board, chips: Chips, address: u16, value: u8) {
+  let e = &of.eye
+  let register = address & 0x7F
+  if register >= eye_registers { return }
+  if register != 0 {
+    e.registers[register] = value
+    return
+  }
+  let was_busy = e.registers[0] & 1 != 0
+  // Nothing stops a picture that is being taken.
+  e.registers[0] = (value & 7) | (if was_busy then 1 else 0)
+  if value & 1 != 0 and not was_busy { take_picture(&of, chips) }
+}
+
+positional fn exposure_of(e: Eye) -> u32 in 0..=0xFFFF { return (u32(e.registers[2]) << 8) | e.registers[3] }
+
+positional fn take_picture(of: &Board, chips: Chips) {
+  let e = &of.eye
+  let has_edges = e.registers[1] & 0xE0 == 0xE0
+  let edge = edges[(e.registers[4] >> 4) & 7]
+  let gain = gains[e.registers[1] & 31]
+  let exposure = exposure_of(e)
+  e.busy = eye_busy_least + (if e.registers[1] & 0x80 != 0 then 0 else eye_busy_more) + exposure * eye_busy_step
+  let to = &chips.memory[picture_at..picture_at + sight_wide * sight_tall / 4] else { return }
+  for tile in 0..sight_wide * sight_tall / 64 {
+    for row in 0..8u32 {
+      var low: u8 = 0
+      var high: u8 = 0
+      for column in 0..8u32 {
+        let x = i32(8 * (tile % (sight_wide / 8)) + column)
+        let y = i32(8 * (tile / (sight_wide / 8)) + row)
+        var light = light_at(chips, x, y, gain, exposure)
+        if has_edges {
+          let around = light_at(chips, x - 1, y, gain, exposure)
+              + light_at(chips, x + 1, y, gain, exposure)
+              + light_at(chips, x, y - 1, gain, exposure)
+              + light_at(chips, x, y + 1, gain, exposure)
+          light = i32(clamp(i64(light) + i64(edge) * (4 * i64(light) - around) / 4, least(i32), greatest(i32)))
+        }
+        let borders = eye_borders + 3 * (u32(x & 3) + 4 * u32(y & 3))
+        let shade: u8 = if light < e.registers[borders] then 3
+            else if light < e.registers[borders + 1] then 2
+            else if light < e.registers[borders + 2] then 1
+            else 0
+        low = low | ((shade & 1) << (7 - column))
+        high = high | ((shade >> 1) << (7 - column))
+      }
+      to[16 * tile + 2 * row] = low
+      to[16 * tile + 2 * row + 1] = high
+    }
+  }
+}
+
+// The light at a point, or at the nearest one in the picture.
+positional fn light_at(
+  chips: Chips,
+  x: i32 in -1..=128,
+  y: i32 in -1..=112,
+  gain: u32 in 0..=109247,
+  exposure: u32 in 0..=0xFFFF,
+) -> i32 in 0..=6800 {
+  let column = u32(clamp(x, 0, i32(sight_wide) - 1))
+  let row = u32(clamp(y, 0, i32(sight_tall) - 1))
+  // Without anything to see it gets brighter to the right, and a little downwards.
+  let plain = min(column * 252 / (sight_wide - 1) + row * 24 / sight_tall, 255)
+  let seen: u32 = chips.sight[row * sight_wide + column] else plain
+  return i32(((seen * gain) >> 16) * exposure / 0x1000)
+}
+
+// ---- Examples
+
+// What a board shows after some writes: the numbers of the banks in its two windows of programs, and of the one in the
+// window of its memory. Every bank begins with its own number.
+struct Write { at: u16 value: u8 }
+
+positional fn shown(
+  image: &[u8; 1 << 23],
+  kind: BrickCartridges.Board,
+  banks: u32 in 1..=512,
+  ram_banks: u32 in 0..=16,
+  writes: [Write],
+  is: [u32],
+) -> bool {
+  let memory = stack([u8; BrickCartridges.ram_most])
+  for i in 0..banks { store(u16, image[i * BrickCartridges.program_bank..], u16(i)) }
+  for i in 0..ram_banks { memory[i * BrickCartridges.ram_bank] = u8(i) }
+  let chips = Chips(image = image[0..banks * BrickCartridges.program_bank], memory = &memory)
+  let of = stack(Board)
+  of.begin(BrickCartridges.Cartridge(board = kind, has_ram = true, ram = ram_banks * BrickCartridges.ram_bank), chips)
+  for w in writes { of.write_control(w.at, w.value) }
+  let low = read_program(of, chips, 0) | (u32(read_program(of, chips, 1)) << 8)
+  let high = read_program(of, chips, 0x4000) | (u32(read_program(of, chips, 0x4001)) << 8)
+  return stack([low, high, u32(read(of, chips, 0xA000, false))]) == is
+}
+
+example {
+  let image = stack([u8; 1 << 23])
+  let on = Write(at = 0, value = 0x0A)
+  shown(&image, .plain, 2, 1, [], [0, 1, 0])
+  // Without the word that opens it no memory answers.
+  shown(&image, .mbc1, 128, 4, [], [0, 1, 0xFF])
+  // Bank 0 is never in the upper window, and the other register counts for the lower one only in its second way.
+  shown(&image, .mbc1, 128, 4, [on, Write(at = 0x2000, value = 0), Write(at = 0x4000, value = 2)], [0, 65, 0])
+  shown(&image, .mbc1, 128, 4, [on, Write(at = 0x4000, value = 2), Write(at = 0x6000, value = 1)], [64, 65, 2])
+  // A number past the last bank comes round.
+  shown(&image, .mbc1, 16, 1, [on, Write(at = 0x2000, value = 0x12), Write(at = 0x6000, value = 1)], [0, 2, 0])
+  shown(&image, .mbc2, 16, 1, [Write(at = 0x2000, value = 5), Write(at = 0x2100, value = 7)], [0, 7, 0xFF])
+  shown(&image, .mbc3, 128, 4, [on, Write(at = 0x2000, value = 0x7F), Write(at = 0x4000, value = 3)], [0, 127, 3])
+  // This one can have bank 0 twice, and has nine bits.
+  shown(&image, .mbc5, 512, 16, [on, Write(at = 0x2000, value = 0)], [0, 0, 0])
+  shown(&image, .mbc5, 512, 16, [on, Write(at = 0x3000, value = 1), Write(at = 0x4000, value = 15)], [0, 257, 15])
+  shown(&image, .huc1, 64, 4, [Write(at = 0x2000, value = 0x3F), Write(at = 0x4000, value = 2)], [0, 63, 2])
+  shown(&image, .huc3, 128, 4, [on, Write(at = 0x2000, value = 0x45), Write(at = 0x4000, value = 1)], [0, 69, 1])
+  shown(&image, .camera, 64, 16, [on, Write(at = 0x2000, value = 9), Write(at = 0x4000, value = 7)], [0, 9, 7])
+  shown(&image, .camera, 64, 16, [Write(at = 0x4000, value = 0x10)], [0, 1, 0])
+  // A cartridge with a menu begins in its last two banks, and what the menu chose stays below the mask.
+  shown(&image, .mmm01, 64, 1, [], [62, 63, 0xFF])
+  shown(&image, .mmm01, 64, 1, [
+      Write(at = 0x2000, value = 0x28),
+      Write(at = 0x6000, value = 0x30),
+      Write(at = 0, value = 0x40),
+      Write(at = 0x2000, value = 0x03)
+    ], [40, 43, 0xFF])
+}
+
+// The clocks count as people do, and hold still for a cartridge only when it asks.
+example {
+  let memory = stack([u8; 0x2000])
+  let chips = Chips(image = stack([u8; 0x8000]), memory = &memory)
+  let of = stack(Board)
+  of.begin(BrickCartridges.Cartridge(board = .mbc3, has_ram = true, ram = 0x2000), chips)
+  of.write_control(0, 0x0A)
+  for x in [
+    Write(at = 8, value = 59),
+    Write(at = 9, value = 59),
+    Write(at = 10, value = 23),
+    Write(at = 11, value = 0xFF),
+    Write(at = 12, value = 1)
+  ] {
+    of.write_control(0x4000, u8(x.at & 15))
+    of.write(chips, 0xA000, x.value)
+  }
+  for _ in 0..3 { of.go(1 << 20) }
+  of.go((1 << 20) - 1)
+  of.clock.seconds == 59
+  of.go(1)
+  of.clock == Clock(carry = true) and of.held == Clock()
+  of.write_control(0x6000, 0)
+  of.write_control(0x6000, 1)
+  of.write_control(0x4000, 12)
+  of.read(chips, 0xA000, false) == 0x80
+  // The form of a save says all of it, and a clock that stands goes on standing.
+  of.write(chips, 0xA000, 0x41)
+  let kept = stack([u8; 48])
+  of.write_kept_clock(&kept)
+  kept[16] == 0x41 and kept[36] == 0xC0
+  of.begin(BrickCartridges.Cartridge(board = .mbc3, has_ram = true, ram = 0x2000), chips)
+  of.read_kept_clock(kept)
+  of.clock == Clock(days = 256) and of.held == Clock(carry = true) and of.is_halted
+  for _ in 0..4 { of.go(1 << 20) }
+  of.clock.seconds == 0
+}
+
+// The serial memory: an order to write, a word, and the same word read back.
+example {
+  let memory = stack([u8; 256])
+  let chips = Chips(image = stack([u8; 0x8000]), memory = &memory)
+  let of = stack(Board)
+  of.begin(BrickCartridges.Cartridge(board = .mbc7, ram = 256), chips)
+  of.write_control(0, 0x0A)
+  of.read(chips, 0xA020, false) == 0xFF
+  of.write_control(0x4000, 0x40)
+  send(&of, chips, 0b10011_000000, 11)
+  send(&of, chips, 0b101_00000101, 11)
+  send(&of, chips, 0xBEEF, 16)
+  memory[10] == 0xEF and memory[11] == 0xBE
+  send(&of, chips, 0b110_00000101, 11)
+  var word: u32 = 0
+  for _ in 0..16 {
+    of.write(chips, 0xA080, 0x80)
+    of.write(chips, 0xA080, 0xC0)
+    word = (word << 1) | (of.read(chips, 0xA080, false) & 1)
+  }
+  word == 0xBEEF
+  // The scales say something only once they were asked to.
+  of.tilt(scales_most, -3)
+  of.read(chips, 0xA030, false) == 0x80
+  of.write(chips, 0xA010, 0xAA)
+  of.read(chips, 0xA030, false) == 0x80
+  of.write(chips, 0xA000, 0x55)
+  of.write(chips, 0xA010, 0xAA)
+  of.read(chips, 0xA030, false) == 0x88
+      and of.read(chips, 0xA020, false) == 0xD0
+      and of.read(chips, 0xA040, false) == 0xD3
+}
+
+// Gives the serial memory so many bits, the highest first.
+positional fn send(of: &Board, chips: Chips, bits: u32, count: u32 in 1..=16) {
+  of.write(chips, 0xA080, 0)
+  for i in 0..count {
+    let bit: u8 = if (bits >> (count - 1 - i)) & 1 != 0 then 2 else 0
+    of.write(chips, 0xA080, 0x80 | bit)
+    of.write(chips, 0xA080, 0xC0 | bit)
+  }
+}
+
+// A HuC3 gives its clock in pieces of four bits, and sends light.
+example {
+  let memory = stack([u8; 0x2000])
+  let chips = Chips(image = stack([u8; 0x8000]), memory = &memory)
+  let of = stack(Board)
+  of.begin(BrickCartridges.Cartridge(board = .huc3, has_ram = true, ram = 0x2000), chips)
+  of.clock = Clock(minutes = 1439, days = 0xFFF)
+  for _ in 0..240 { of.go(1 << 20) }
+  of.clock == Clock()
+  of.write_control(0, mode_order)
+  for order: u8 in [0x40, 0x50, 0x39, 0x35, 0x31, 0x40, 0x10, 0x10] { of.write(chips, 0xA000, order) }
+  of.clock.minutes == 0x159 and of.answer == 5
+  of.write_control(0, mode_light)
+  of.write(chips, 0xA000, 1)
+  of.lamp and of.read(chips, 0xA000, true) == 1 and of.read(chips, 0xA000, false) == 0
+}
+
+// A camera without anything to see takes the same picture each time, and is busy for as long as it lets light in.
+example {
+  let memory = stack([u8; 0x2000])
+  let chips = Chips(image = stack([u8; 0x8000]), memory = &memory)
+  let of = stack(Board)
+  of.begin(BrickCartridges.Cartridge(board = .camera, has_ram = true, ram = 0x2000), chips)
+  of.write_control(0x4000, 0x10)
+  for i in 0..48u16 { of.write(chips, 0xA006 + i, u8(64 * (i % 3) + 64)) }
+  of.write(chips, 0xA001, 0x84)
+  of.write(chips, 0xA002, 0x10)
+  of.write(chips, 0xA000, 1)
+  of.eye.busy == eye_busy_least + 0x1000 * eye_busy_step
+  // Dark at the left, and light at the right.
+  memory[0x100] == 0xFF and memory[0x101] == 0xFF and memory[0x1F0] == 0 and memory[0x1F1] == 0
+  of.read(chips, 0xA000, false) == 1
+  of.write(chips, 0xA000, 0)
+  of.read(chips, 0xA000, false) == 1
+  of.go(1 << 20)
+  of.read(chips, 0xA000, false) == 0
+}

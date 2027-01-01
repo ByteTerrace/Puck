@@ -3,6 +3,6 @@ module CountsPastTestThread
 export fn asked() -> u32 in ..=300000000 { return 300000000 }
 example {
   let n = asked()
-  let b = stack([u8; n])  // says R008 "more than the 268435456 bytes of stack", "268435456 elements fit"
+  let b = stack([u8; n])  // says R008 "more than the 67108864 bytes of stack", "67108864 elements fit"
   length(b) == u64(asked())
 }
