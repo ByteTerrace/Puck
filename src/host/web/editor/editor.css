@@ -262,6 +262,7 @@ hr {
   @media (hover: hover) {
     &:hover {
       background-color: var(--_soft);
+      color: var(--_text);
     }
   }
 }

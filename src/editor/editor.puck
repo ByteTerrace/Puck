@@ -53,6 +53,7 @@ const code_size: Styles.Length = .rem(1)
 const small_size: Styles.Length = .rem(0.8125)
 const quiet_ink: Styles.Paint = .pair(Styles.Shade(0x6B6478, 0x9A92A8))
 const plain_button: Styles.Look = Styles.Look(background = .soft)
+const quiet_button: Styles.Look = Styles.Look(color = .text, background = .soft)
 
 export const styles: [Styles.Style; Class] = [
   frame = Styles.Style(flow = .column, height = .percent(100), size = small_size, color = .text, background = .surface),
@@ -83,7 +84,7 @@ export const styles: [Styles.Style; Class] = [
   gutter = Styles.Style(flow = .layers, own = .start, own_down = .start, background = .surface, sticks = true),
   count = Styles.Style(lean = .end, color = quiet_ink),
   run = Styles.Style(lean = .center, color = .accent, hover = plain_button),
-  fold = Styles.Style(lean = .center, color = quiet_ink, hover = plain_button),
+  fold = Styles.Style(lean = .center, color = quiet_ink, hover = quiet_button),
   popup = Styles.Style(
     flow = .column,
     size = small_size,

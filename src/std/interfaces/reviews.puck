@@ -102,6 +102,9 @@ struct Worn {
   color: Styles.Paint = .text behind: Styles.Paint = .page size: fixed64 = Styles.text_size weight: u16 = 400
   blanks: Styles.Blanks = .joined
   past: u32 = 0 at: u32 = 0
+  /// Whether screen readers leave it out. Text in no color has a use only there, to put a line or a background under
+  /// letters that another part shows.
+  is_decoration: bool = false
 }
 
 /// Checks [ui] and reports each fault to [tell] with the index of the part. [is_live] states whether a program handles
@@ -256,13 +259,14 @@ export fn check(
     // ---- The style of its text
     var worn = up
     worn.blanks = blanks
+    worn.is_decoration = up.is_decoration or part.is_decoration
     worn.color = s.color else up.color
     if s.background != .clear { worn.behind = s.background }
     if let size = s.size {
       worn.size = match size { px(n) { n } rem(n) { min(n * Styles.text_size, 100000) } else { up.size } }
     }
     if let weight = s.weight { worn.weight = u16(weight) }
-    if text != "" or part.hint.bytes != 0 {
+    if (text != "" or part.hint.bytes != 0) and not (worn.is_decoration and worn.color == .clear) {
       let least: u32 = if worn.size >= 24 or (worn.size >= 18.66 and worn.weight >= 700) then 300 else 450
       var is_plain = true
       for look in stack([none, s.hover, s.pressed, s.chosen]) {
@@ -378,14 +382,20 @@ example {
   contrast(theme, .text, .page, false) > 700 and contrast(theme, .text, .page, true) > 700
 }
 
-enum Class: u8 { page = 0 faint = 1 }
+enum Class: u8 { page = 0 faint = 1 clear = 2 }
 
 // Returns the faults of an interface as a set of bits.
 positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 {
   var found: u32 = 0
   check(
     ui = &ui,
-    style = (class) { if class == .faint then Styles.Style(color = .rgb(0xDDDDDD)) else Styles.Style(flow = .column) },
+    style = (class) {
+      match class {
+        page { Styles.Style(flow = .column) }
+        faint { Styles.Style(color = .rgb(0xDDDDDD)) }
+        clear { Styles.Style(color = .clear, background = .soft) }
+      }
+    },
     theme = Styles.Theme(),
     is_live = is_live,
     is_part = false,
@@ -426,6 +436,19 @@ example {
     ui.item(none, 1, () { })
   })
   faults(&ui, true) == 1 | 2 | 4 | 8 | 16 | 32 | 128 | 256 | 512
+}
+
+// Text in no color is a fault where somebody has to read it, and none where it only puts a background under other letters.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  for is_decoration in stack([true, false]) {
+    ui.clear()
+    ui.main(.page, () {
+      ui.heading(none, 1, "Books")
+      if is_decoration { ui.decoration(none, () { ui.paragraph(.clear, "one") }) } else { ui.paragraph(.clear, "one") }
+    })
+    faults(&ui, true) == (if is_decoration then 0 else 128)
+  }
 }
 
 // Returns how many times a view has the expected fault, or 100 if it has any other.

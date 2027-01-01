@@ -70,7 +70,12 @@ entry(start: ptr) -> u32 {
     Console.write_error(msg.shortened())
     return p.end(1)
   }
-%live:  let model = stack({Name}.Model)
+%live:  let models = alloc([{Name}.Model; 1], &p.room.from) else {
+%live:    Console.write_error("not enough memory for the model\n")
+%live:    return p.end(1)
+%live:  }
+%live:  models[0] = {Name}.Model()
+%live:  let model = &models[0]
   let moods = stack(Drawings.Moods)
   let touched = stack(Drawings.Touched)
 %effects:  let do = stack(Requests.Wants({Name}.Event))

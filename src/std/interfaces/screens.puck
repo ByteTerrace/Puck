@@ -571,8 +571,9 @@ positional fn speak(
       if text == "" { continue }
       let first = LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = 0).scalar)
       let is_apart = before == .blank or first == .blank
-      if first == .blank and before != .blank and screen.words > start {
-        // A space at the start of a piece belongs to the word before it.
+      let is_joined = worn_all[i].blanks == .joined
+      if is_joined and first == .blank and before != .blank and screen.words > start {
+        // A space at the start of a piece belongs to the word before it. Where each space counts, the piece has it.
         let last = screen.words - 1
         if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], faces) }
       }
@@ -862,7 +863,7 @@ export positional fn byte_at(
 
 // ---- Examples
 
-enum Class: u8 { page = 0 lead = 1 hidden = 2 }
+enum Class: u8 { page = 0 lead = 1 hidden = 2 code = 3 }
 
 fn style(class: Class) -> Styles.Style {
   return match class {
@@ -875,6 +876,7 @@ fn style(class: Class) -> Styles.Style {
     }
     lead { Styles.Style(size = .px(8), line = 2, lean = .end) }
     hidden { Styles.Style(flow = .gone) }
+    code { Styles.Style(size = .px(8), blanks = .whole) }
   }
 }
 
@@ -920,6 +922,25 @@ example {
   room.at[1].x == 8 * Placements.step
   show(ui = &ui, screen = &screen, wide = 400)
   room.at[1].x == 20 * Placements.step
+}
+
+// Where each space counts, one between two pieces of a passage is as wide as any, whichever piece has it.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  let room = stack(Room(16, 64, 32))
+  let screen = stack(over(&room))
+  ui.page(none, () {
+    for is_first in stack([true, false]) {
+      ui.passage(.code, () {
+        ui.strong(if is_first then "let " else "let")
+        ui.words(if is_first then "a" else " a")
+      })
+    }
+  })
+  show(ui = &ui, screen = &screen, wide = 88)
+  for past in stack([room.page.items[1].past_words, room.page.items[4].past_words]) {
+    room.said[sat(past - 1) % 64].x == 24 * Placements.step
+  }
 }
 
 example {
