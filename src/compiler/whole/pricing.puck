@@ -345,9 +345,12 @@ positional fn one_line(
   // [h] keeps these names, so they are copies that stay as long as [m].
   let kept = stack(Lists.List([u8]))
   m.room.push(&kept, m.room.copy(name))
-  m.room.push(&kept, Making.runner)
+  // The runner of the examples calls this same function with other arguments. Keep only the measured call
+  // and give the linker an empty entry, as the measurement loops do.
+  let isolated = drawn.why == "" and has_block and any(for x in drawn.cases.literals { x.is_said })
+  if not isolated { m.room.push(&kept, Making.runner) }
   if has_block { for one in drawn.cases.functions.used() { m.room.push(&kept, m.room.copy(one)) } }
-  if not Making.polish(&h, kept.used(), order.crew) {
+  if not Making.polish_call(&h, kept.used(), order.crew, if isolated then drawn.cases.literals else []) {
     arena.close()
     return
   }
@@ -358,7 +361,13 @@ positional fn one_line(
     if why == "" { note(&m, &h, seen) }
   }
   let image = stack(Binaries.Image)
-  if not Making.append(&h, "module begins\n", kept.used()) or not Making.program(&h, order, &image) {
+  let entry = if isolated
+      then m.room.joined([
+        "module begins\nfn @", Making.runner,
+        "(%start: ptr) -> (u32) effect node {\n  %ok = const u32 0\n  return %ok\n}\n"
+      ])
+      else "module begins\n"
+  if not Making.append(&h, entry, kept.used()) or not Making.program(&h, order, &image) {
     arena.close()
     return
   }

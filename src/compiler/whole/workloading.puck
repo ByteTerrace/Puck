@@ -57,6 +57,8 @@ positional fn drawn(d: &Pcg32.Stream, one: Domains.Item) -> u256 {
 /// What the call took each time: [count] numbers behind each other in [given], and the buffers that were open then, as
 /// the interpreter has them ([Interpreter.buffers_at]).
 export struct Cases {
+  /// Literal integer arguments of the measured call, independent of the draws.
+  literals: [Pir.Ends] = []
   given: Lists.List(u128)
   stacks: Lists.List([u8])
   count: u32
@@ -333,6 +335,25 @@ export positional fn gather(
   let now = stack(Domains.Input)
   let limit = sat(2 * most)
   let last = last_call(&m, f, copy)
+  // A number supplied by the block is known to the caller. Agreement between draws proves nothing.
+  let body = stack(Pir.Body)
+  if Pir.show(of = &m, function = m.functions.get(f) else Pir.Function(), to = &body) {
+    let call = body.steps[last] else { return false }
+    let reads = Pir.reads(of = &body, step = call)
+    let literals: &[Pir.Ends] = r.zeros(length(reads))
+    for k in 0..length(literals) {
+      let v = reads[k] else { continue }
+      let value = body.values[v] else { continue }
+      let type = value.type
+      if type.lanes != 1 or not type.kind.is_integer() or type.kind.bytes() > 8 { continue }
+      let step = body.steps[value.step] else { continue }
+      if step.op != .constant { continue }
+      let bits = body.numbers[step.extra.at] else { continue }
+      let n: u64 = wrap(u64(bits))
+      literals[k] = Pir.Ends(is_said = true, low = n, high = n)
+    }
+    to.literals = literals
+  }
   while to.stacks.count < most and to.drawn < limit bound nowhere {
     to.drawn += 1
     draw(&i, &r, &d, &now)
@@ -385,6 +406,7 @@ example {
   let drawn = stack(Cases)
   gather(&i, &m, &room, 2, 0, "block", 1, 0, false, &drawn)
   drawn.stacks.count == 1 and drawn.given.get(0) == 3
+  drawn.literals == [Pir.Ends(is_said = true, low = 3, high = 3)]
 }
 
 /// Runs the function [f] of [m] for all cases of [from], and puts into [took] the steps of each. Returns how many did

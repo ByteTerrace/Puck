@@ -643,7 +643,8 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     for name in one.cases.functions.used() { m.room.push(&keep, name) }
   }
   if keep.count == 0 { return true }
-  if not Making.polish(&h, keep.used(), order.crew) {
+  let literals: [Pir.Ends] = if length(rows) == 1 then planned_at(rows[0])[0].cases.literals else []
+  if not Making.polish_call(&h, keep.used(), order.crew, literals) {
     Shell.say(h.program.messages.used())
     return false
   }

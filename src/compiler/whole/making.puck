@@ -707,6 +707,11 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
 /// called from outside. In front of [program], and once for each [Making].
 export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool {
+  return polish_call(&h, names, crew, [])
+}
+
+/// Does [polish] for an isolated call whose caller supplied [literals] in the workload.
+export positional fn polish_call(h: &Making, names: [[u8]], crew: Crews.Crew, literals: [Pir.Ends]) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
   let roots = stack(Lists.List(u32))
   for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.way_room.push(&roots, one) } }
@@ -717,7 +722,7 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew)
+  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew, literals = literals)
   if not passed(&h, how) { return false }
   return verified(&h, &told)
 }

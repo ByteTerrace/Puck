@@ -54,6 +54,8 @@ export struct Order {
   writes_over: bool = false
   crew: Crews.Crew = Crews.Crew()   /// The threads, none for one function after the other. Each needs a deep stack.
   again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
+  /// Integer constants supplied by the only caller of an isolated workload.
+  literals: [Pir.Ends] = []
 }
 
 /// What came of it.
@@ -187,6 +189,19 @@ positional fn works(
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
   if length(words) == 0 or not rules(&notes, tables) { return false }
   finds(&m, &notes, callees, has_secret)
+  // Only a single isolated entry can use its workload's literals. A cycle, a secret, a foreign entry or
+  // another route to the same function must keep the general body.
+  var sample: u32 = nowhere
+  if order.arguments and length(order.roots) == 1 and length(order.literals) != 0 {
+    let target = order.roots[0]
+    let one = callees[target] else Scouting.Callee()
+    if one.row != 0
+        and not one.stays
+        and not any(for step in m.steps.used() { step.symbol == target and (step.op == .address or step.op == .split) })
+        and not any(for filler in m.fillers.used() { filler.symbol == target }) {
+      sample = one.row - 1
+    }
+  }
   // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
   // root like itself, stays a function of its own.
   for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
@@ -213,7 +228,22 @@ positional fn works(
     if not Pir.show(of = &m, function = f, to = &body) { return false }
   }
   if order.arguments and order.calls and length(order.roots) != 0 {
-    d.arguments = arguments_of(&notes, d.bodies, callees)
+    let arguments = arguments_of(&notes, d.bodies, callees)
+    if let own = &arguments[sample] {
+      let target = d.bodies[sample] else { return false }
+      if length(order.literals) != length(target.params) { return false }
+      let ranges: &[Pools.Range] = notes.zeros(length(order.literals))
+      for k in 0..length(ranges) {
+        let literal = order.literals[k] else { break }
+        if not literal.is_said or literal.low != literal.high { continue }
+        let value = target.values[k] else { return false }
+        let n: i128 = Evaluator.number(value.type.kind, literal.low) else { continue }
+        ranges[k] = Pools.Range(is_known = true, low = n, high = n)
+      }
+      own.ranges = ranges
+      own.seen = 1
+    }
+    d.arguments = arguments
     if notes.short { return false }
   }
   plans(&d, &m, &notes)
@@ -265,7 +295,7 @@ struct Arguments { ranges: &[Pools.Range] seen: u32 = 0 escapes: bool = false }
 
 // What all direct calls give a function, in source order and before its body or any caller changes. The roots
 // and functions with an outside convention already stay apart. Without roots anyone can call any function.
-positional fn arguments_of(room: &Supplies.Supply, bodies: &[Pir.Body], callees: [Scouting.Callee]) -> [Arguments] {
+positional fn arguments_of(room: &Supplies.Supply, bodies: &[Pir.Body], callees: [Scouting.Callee]) -> &[Arguments] {
   let all: &[Arguments] = room.zeros(length(bodies))
   for i in 0..length(bodies) {
     let body = &bodies[i]
