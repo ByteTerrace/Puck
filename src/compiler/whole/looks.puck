@@ -195,6 +195,9 @@ export positional fn hold(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache
 /// asked of a [Held] can be asked of it then, with the same numbers for the modules. [close] has to follow, before that
 /// of [of].
 ///
+/// With [Sourcing.Program.skims] set on the receiving program, only read for names. Leave tests and proofs for a later
+/// look. Such a reading cannot say that the file is right.
+///
 /// It reads the modules of this file and those that lead to it from its tests, and nothing else. So it says nothing of
 /// worlds and nodes, for which [is_right] is `false`, nor of the modules that name the file. A text without a mistake
 /// here can have one that only [hold] finds: what other modules learned of where views lie is taken as it was with the
@@ -226,7 +229,7 @@ export positional fn look(
   own.watch = u64(address(watch))
   p.cache = cache
   end_at_syntax(&to, path)
-  let is_read = Sourcing.read(&p, true, own, &by)
+  let is_read = Sourcing.read(&p, not p.skims, own, &by)
   if not is_read and not Crews.goes_on(own) { return ends(&to, .gave_way, "") }
   // Both are said of no place, so without this the text would look right.
   if p.goes_round or p.lacks_file { return ends(&to, .needs_whole, "") }
@@ -235,6 +238,7 @@ export positional fn look(
     take_messages(&to, path)
     to.unplaced = unplaced_of(&p)
   }
+  if p.skims { to.is_ended = true }
   return settled(&to)
 }
 

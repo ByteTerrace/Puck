@@ -172,6 +172,7 @@ positional fn serve(d: &OpenTexts.Desk) -> u32 {
     let code = answer(&d, Letters.read(at)[0].sort, Letters.read(at)[0].body)
     m.arena.reset(mark)
     Letters.drop(at)
+    if d.lost_text { return 1 }
     if code != nowhere { return code }
   }
   return 0
@@ -435,7 +436,9 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
     var path = FileNames.path_of(uri, &d.shell()[0].room)
     // A text that no file has yet is a program by itself.
     if path == "" { path = r.joined([m.here, "/", "untitled.puck"]) }
-    let _ = d.open_document(uri, path, version, j.text(j.at(given, ["textDocument", "text"])) else "")
+    if d.open_document(uri, path, version, j.text(j.at(given, ["textDocument", "text"])) else "") == nowhere {
+      d.unread()
+    }
   } else if method == "textDocument/didChange" {
     changed(&d, &j, d.find(uri), version, j.member(given, "contentChanges"))
   } else if method == "textDocument/didSave" {
@@ -483,7 +486,7 @@ positional fn changed(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, version: 
     }
     one = j.next(all, one)
   }
-  if not d.change(at, version, text) { Shell.warn("puckc: the system gives no memory for this text\n") }
+  if not d.change(at, version, text) { d.unread() }
 }
 
 // The byte of [text] at the place [at].
