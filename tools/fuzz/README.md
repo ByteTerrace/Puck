@@ -206,9 +206,8 @@ before the loop, and read on from there. In 3,000 programs `rows` finds that in 
 outside all memory or as a wrong number. With `--platform web` it finds 146 and 155: the WebAssembly was one that a browser would
 refuse.
 
-Raw code may share its memory with other threads, so the compiler takes nothing there for known. That
-is why only half of `rows`, and one in seven of `shared`, are raw modules with a `property` over a page: a kind
-that is raw throughout is blind to the passes that remember what memory holds.
+Half of `rows` and about one in seven of `shared` include a `property` over a page. Each view made from
+a pointer there has its own `unsafe` scope. Those runs exercise accesses at both ends of memory.
 
 `shared` finds these in what memory holds, here in 6,000 programs:
 

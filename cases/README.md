@@ -142,7 +142,7 @@ well.
 ## Pages
 
 `puckc check --each <path>` checks fenced `puck` blocks in the named page
-or directory tree. In a `puck` fence, `module` or `raw module` after comments
+or directory tree. In a `puck` fence, `module` after comments
 starts a complete case. Otherwise each blank-line-separated paragraph
 must parse as module items, state or world members, or function statements.
 Use `...` for omitted code in fragments.

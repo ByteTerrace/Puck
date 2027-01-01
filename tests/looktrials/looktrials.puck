@@ -381,12 +381,9 @@ const comment: [u8] = "\n// One more."
 
 // The end of the line that says which module [text] is, or of the text where none does.
 positional fn behind_head(text: [u8]) -> u32 {
-  for word in stack([Shell.Path(text = "\nmodule "), Shell.Path(text = "\nraw module ")]) {
-    let found = Texts.find(text = text, part = word.text) else { continue }
-    let line = text[found + 1..] else ""
-    return sat(u32(found + 1 + Texts.end_of_part(line, '\n')))
-  }
-  return sat(u32(length(text)))
+  let found = Texts.find(text = text, part = "\nmodule ") else { return sat(u32(length(text))) }
+  let line = text[found + 1..] else ""
+  return sat(u32(found + 1 + Texts.end_of_part(line, '\n')))
 }
 
 // How many texts of a program are looked at.

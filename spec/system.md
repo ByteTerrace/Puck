@@ -60,7 +60,7 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
     puckc link out/turned/turned.puck --platform linux --out-file out/turned/turned
 
 `check` has to be given them: `src/system/*.puck` and one of `src/system/win`, `linux`, `web` and `memory`. The program
-names in `takes` each raw module whose code it runs, and the names are the same for every system.
+names in `takes` each other module whose `node` functions it reaches, and the names are the same for every system.
 
 ## When something fails
 

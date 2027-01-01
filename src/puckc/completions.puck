@@ -923,7 +923,6 @@ positional fn put_names(
     put(&d, &p, Candidate(label = "world", order = '2'))
     put(&d, &p, Candidate(label = "interface", order = '2'))
     put(&d, &p, Candidate(label = "node", order = '2'))
-    put(&d, &p, Candidate(label = "raw", order = '2'))
     return
   }
   put_words(&d, &p, .inner, "", '6')

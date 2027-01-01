@@ -282,8 +282,8 @@ const swaps: [Swap] = [
   ("u32", "u64"),
   (" == ", " != "),
   ("true", "false"),
-  ("\nmodule ", "\nraw module "),
-  ("\nraw module ", "\nmodule "),
+  ("\nfn ", "\nunsafe fn "),
+  ("\nunsafe fn ", "\nfn "),
   (" = 0", " = 1"),
   ("..", "..=")
 ]
@@ -296,7 +296,7 @@ const heads: [[u8]] = [
   "export enum ",
   "export const ",
   "\nmodule ",
-  "\nraw module ",
+  "\nunsafe fn ",
 ]
 
 // Draws one edit and makes it if its text is there. A source is edited once in a round.

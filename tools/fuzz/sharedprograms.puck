@@ -1283,8 +1283,8 @@ property(a: [u32; 24], n: u32 in 0..=24, c: [u8; 40], m: u32 in 0..=40, ends: bo
   let two = stack(World)
   fill(w = &one)
   fill(w = &two)
-  let v = view_from_pointer(&[u32], address(a) + (if ends then 24 - n else 0) * 4, n)
-  let y = view_from_pointer(&[u8], address(c) + (if ends then 40 - m else 0), m)
+  let v = unsafe { view_from_pointer(&[u32], address(a) + (if ends then 24 - n else 0) * 4, n) }
+  let y = unsafe { view_from_pointer(&[u8], address(c) + (if ends then 40 - m else 0), m) }
   let u = &two.all[8..8 + n]
   let z = &two.bytes[20..20 + m]
   for i in 0..n { u[i] = v[i] }
@@ -1329,13 +1329,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.made[k] = Function(first = first, end = p.steps.count, stays = p.drawn.is_so(75))
   }
   for k in 0..functions { write_function(&p, functions - 1 - k) }
-  // Only a raw module may take views by an address. Other threads may see what one does, so a compiler leaves much there
-  // as it is written, and most programs are none.
-  let is_raw = p.drawn.is_so(15)
-  p.room.push_all(
-    &p.sheet,
-    if is_raw then "/// Drawn by tools/fuzz.\nmodule Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
-  )
+  let tests_ends = p.drawn.is_so(15)
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
   p.room.push_all(&p.sheet, world_text)
   p.room.push_all(&p.sheet, "fn first(at: u32 in 0..200) -> u32 { return wrap(at * ")
   p.room.push_number(&p.sheet, p.spread)
@@ -1348,7 +1343,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room.push_all(&p.sheet, p.body.used())
   draw_calls(&p)
   p.room.push_all(&p.sheet, if p.is_far then "example { far(o = 0) == 0 }\n" else "example { all(o = 0) == 0 }\n")
-  if is_raw { p.room.push_all(&p.sheet, ends_text) }
+  if tests_ends { p.room.push_all(&p.sheet, ends_text) }
 }
 
 // Draws the calls, one after the other in the same world. `all` returns the number of the first one that gives something
