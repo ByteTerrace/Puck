@@ -20,6 +20,11 @@ A file marked PAL selects the PAL console. For a file with a missing or incorrec
 or `--text region=ntsc`. Use `--text region=` to follow the header again. Changing the region restarts the
 machine with the same battery. The processor, picture unit, sound and cartridge all follow the selected clock.
 
+The loader accepts the padded 48 KiB [NROM-368](https://www.nesdev.org/wiki/NROM-368) layout and mirrors
+small AxROM pattern RAM in whole 1 KiB windows. It accepts a damaged fourth signature byte of `$1B` only
+on a plain 32 KiB NROM with no extra header fields, exactly the declared length and all three vectors
+pointing into program ROM. The input file stays untouched.
+
 | The old pad | Keys | A gamepad |
 |---|---|---|
 | the cross | the arrows, or W, A, S and D | the stick or the cross |
@@ -101,7 +106,7 @@ are when boards, regions or channels are added. The fields within a machine are 
 | [`DeckProcessors`](deckprocessors.puck) | the processor: all 256 opcodes, each cycle with its address, also those that nobody wrote down |
 | [`DeckPictures`](deckpictures.puck) | the picture unit, dot by dot |
 | [`DeckSounds`](decksounds.puck), [`DeckTones`](decktones.puck) | the five channels, and the samples that are made of them |
-| [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | the boards NROM, MMC1, UxROM, CNROM, MMC3 (including alternate MMC3 and MMC6) and AxROM, and the file, as iNES or NES 2.0 |
+| [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | iNES and NES 2.0 files for NROM, NROM-368, MMC1, UxROM, CNROM, MMC3 (including alternate MMC3 and MMC6), MMC5, AxROM, Color Dreams, VRC2a, Action 53 and BNROM |
 | [`DeckMachines`](deckmachines.puck) | all of it together, tick by tick: who has the bus, and when who sees what |
 | [`DeckClocks`](deckclocks.puck) | crystal frequencies and processor dividers |
 | [`DeckRunners`](deckrunners.puck), [`DeckLines`](decklines.puck) | the same, fast |
@@ -115,6 +120,12 @@ real one goes there first. `DeckRunners.run` ends at the same state, bit for bit
 - The sound follows from one change of a tone to the next.
 - A program that only waits, in a loop or for a flag of the picture, is not run round by round.
 - Whatever does not fit goes cycle by cycle, by the code of the plain way.
+
+[MMC5](https://www.nesdev.org/wiki/INES_Mapper_005) uses the tick-by-tick path throughout. The chip can
+map writable memory over program code and counts scanlines from individual picture reads. It has program
+and pattern banks, RAM protection, ExRAM, extended attributes, fill mode, the multiplier and scanline IRQs.
+Vertical split and expansion audio are unimplemented. Mapper 34 selects BNROM only. NINA-001 boards are
+refused when the submapper or pattern ROM size identifies them.
 
 No shortcut knows a game, and none is right only most of the time. [The trials](../../../../tests/decktrials/README.md) hold the
 two against each other, with cartridges that they make by chance and with real ones.
@@ -137,18 +148,19 @@ NTSC uses the RP2A03G and RP2C02G, PAL the RP2A07 and RP2C07. Where a real chip 
 that hangs on its warmth or on the one that somebody has, such as the constant in two opcodes, one value is taken.
 
 [The collection](https://github.com/christopherpow/nes-test-roms) that includes nestest and blargg's tests has 290 cartridges.
-At phase zero, 114 report success at `$6000`, none report failure there, 15 are refused and 161 have no final verdict at
+At phase zero, 114 report success at `$6000`, none report failure there, none are refused and 176 have no final verdict at
 that address. This run selects MMC6 for `6-MMC6` and alternate MMC3 for `6-MMC3_alt` and `5.MMC3_rev_A`.
 The last of those displays a pass on screen. The command `verdicts` prints what it can read of the screen and counts
 only the results at `$6000` as verdicts. A refusal or a missing verdict fails the command.
 
-- 15 are refused. 13 want another board, such as MMC5 or Color Dreams, one does not begin as such a file does, and the
-  header of one has 1 KiB of patterns.
+- The separate `boards` and `boards-plain` commands check 15 of the cartridges without verdicts. They cover
+  BNROM, Color Dreams, VRC2a, Action 53, MMC5, NROM-368, small AxROM pattern RAM and the damaged NROM header.
+  Both commands match all 15 recorded states after 120 frame intervals.
 - The ten `pal_apu_tests` run on PAL. They print a result and store it at `$F8`, so they are among the
-  161 with no verdict at `$6000`. The separate `pal-apu` command checks both outputs.
+  176 with no verdict at `$6000`. The separate `pal-apu` command checks both outputs.
 
 [Holy Mapperel](https://github.com/pinobatch/holy-mapperel) (zlib) finds out on which board it is, and tries all of its
-banks and its memory. Of 320 cartridges made of it, in every size that the six boards take, 307 get a clean sheet. The other
+banks and its memory. Of 320 cartridges made of it for NROM, MMC1, UxROM, CNROM, MMC3 and AxROM, 307 get a clean sheet. The other
 13 ask for what such a board does not do: that 2 or 4 KiB of memory hold 8, or that one with 16 or 32 KiB chooses its banks
 as others do. [The sound tests of bbbradsmith](https://github.com/bbbradsmith/nes-audio-tests) play the channels at all
 their levels beside each other. Each pulse and triangle comes out within 0.02% of the loudest from what the

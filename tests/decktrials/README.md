@@ -41,6 +41,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
+| `boards`, `boards-plain` | compare the startup and state of 15 cartridges, by relative path | run from the collection directory |
 | `lockstep <seed> <pictures> [--pal] <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures> [--pal]` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
@@ -60,6 +61,13 @@ each group that needs it. The same flags work with `verdicts-plain`.
 
 MMC6 has no RAM at `$6000`. The trials observe the program's writes there, including its signature and status.
 The processor still reads the open bus. A missing status cannot count as success.
+
+From the root of the NES test ROM collection, run the linked executable with `boards` and again with
+`boards-plain`. The paths distinguish the two versions of `mmc5test.nes`. Each case checks the board and
+reset vector, runs 120 frame intervals at phase zero with Start held for intervals 60 through 63, and rejects
+a jammed processor. Its digest covers the image, the processor and picture registers sampled after each interval,
+and the final memories and picture. These are regression values from the tick-by-tick machine. The MMC5 cases
+use that machine in both commands. No digest counts as a cartridge's own verdict.
 
 The PAL audio tests leave the region byte at zero. The dedicated command selects the PAL console and takes all
 ten files in any order. In a shell that expands wildcards, run it from the collection directory with

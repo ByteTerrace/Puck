@@ -12,6 +12,7 @@ import FileSystem
 import Json
 import JsonSupplies
 import Lists
+import MulCrc
 import Program
 import Stands
 import StepVectors
@@ -33,6 +34,7 @@ unsafe fn command(start: ptr) -> u32 {
     Console.write_error("decktrials steps <file>...\ndecktrials log <nestest.nes> <nestest.log>\n")
     Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
     Console.write_error("decktrials pal-apu <phase> <ten cartridges>\nThe same as verdicts-plain, pal-apu-plain and coin-plain, tick by tick\n")
+    Console.write_error("decktrials boards or boards-plain (from the collection directory)\n")
     Console.write_error("decktrials lockstep <seed> <pictures> [--pal] <cartridge>...\n")
     Console.write_error("decktrials speed <pictures> <cartridge>...\n")
     Console.write_error("decktrials speed-heard <pictures> <cartridge>...\n")
@@ -47,6 +49,9 @@ unsafe fn command(start: ptr) -> u32 {
   if first.text == "verdicts" { is_right = verdicts(&p, rest, false) }
   if first.text == "pal-apu" or first.text == "pal-apu-plain" {
     is_right = pal_apu(&p, rest, first.text == "pal-apu-plain")
+  }
+  if first.text == "boards" or first.text == "boards-plain" {
+    is_right = length(rest) == 0 and boards(&p, first.text == "boards-plain")
   }
   if first.text == "coin" { is_right = coin(&p, rest, false) }
   if first.text == "verdicts-plain" { is_right = verdicts(&p, rest, true) }
@@ -404,6 +409,65 @@ positional fn pal_apu(p: &Program.Program, words: [Environment.Argument], is_pla
   Console.write_number(passed)
   Console.write(" of 10 PAL APU tests pass\n")
   return passed == pal_cases
+}
+
+struct BoardCase { file: [u8] board: DeckCartridges.Board reset: u16 expected: u64 }
+
+// The collection includes two different mmc5test files. Read by relative path, with no way to skip a case.
+positional fn boards(p: &Program.Program, is_plain: bool) -> bool {
+  let cases = stack([
+    BoardCase(file = "240pee/240pee-bnrom.nes", board = .bnrom, reset = 0xFFE2, expected = 1615374543059591046),
+    BoardCase(file = "exram/mmc5exram.nes", board = .mmc5, reset = 0xE57B, expected = 16162791036903876058),
+    BoardCase(file = "m22chrbankingtest/0-127.nes", board = .vrc2a, reset = 0xFC00, expected = 11258201360815437217),
+    BoardCase(file = "mmc5test/mmc5test.nes", board = .mmc5, reset = 0xFFED, expected = 1881298155785449248),
+    BoardCase(file = "mmc5test_v2/mmc5test.nes", board = .mmc5, reset = 0xE000, expected = 16414189239801546616),
+    BoardCase(file = "nrom368/test1.nes", board = .plain, reset = 0x4800, expected = 17022014512314336599),
+    BoardCase(file = "other/fceuxd.nes", board = .dreams, reset = 0xFFC1, expected = 10139413833858586561),
+    BoardCase(file = "other/firefly.nes", board = .mmc5, reset = 0xE000, expected = 12863511832361107887),
+    BoardCase(file = "other/LINUSMUS.NES", board = .plain, reset = 0xC000, expected = 1519337659100282220),
+    BoardCase(file = "other/nestopia.nes", board = .dreams, reset = 0xFFC1, expected = 4664834390102959617),
+    BoardCase(file = "other/nintendulator.nes", board = .dreams, reset = 0xFFC1, expected = 16979226810643862427),
+    BoardCase(file = "other/oam3.nes", board = .axrom, reset = 0xF931, expected = 8740379247119159220),
+    BoardCase(file = "other/Streemerz_bundle.nes", board = .action53, reset = 0xC192, expected = 10728136646425854938),
+    BoardCase(file = "other/test001.nes", board = .dreams, reset = 0xFFC4, expected = 2078672884779560667),
+    BoardCase(file = "other/test28.nes", board = .action53, reset = 0xC204, expected = 17339717983995744675)
+  ])
+  let s = stack(Stands.Stand)
+  s.is_plain = is_plain
+  var passed: u32 = 0
+  for test in cases {
+    Console.write(test.file)
+    let image = read(&p, test.file) else { return false }
+    if s.begin(image, 0) != none { Console.write(": refused\n") continue }
+    if s.cartridge.board != test.board or ((u16(s.peek(0xFFFD)) << 8) | s.peek(0xFFFC)) != test.reset {
+      Console.write(": wrong board or reset vector\n")
+      continue
+    }
+    var all = MulCrc.hash(data = image, seed = 0)
+    for frame in 0..120 {
+      if frame == 60 { DeckMachines.press(&s.deck, 0, .start) }
+      if frame == 64 { DeckMachines.press(&s.deck, 0, .none) }
+      s.go(s.frame_ticks())
+      all = s.digest(all)
+    }
+    let result = s.digest_memory(all)
+    if s.deck.processor.is_jammed() { Console.write(": processor jammed\n") continue }
+    if result != test.expected {
+      Console.write(": unexpected state ")
+      Console.write_number(result)
+      Console.write(" expected ")
+      Console.write_number(test.expected)
+      Console.write("\n")
+      continue
+    }
+    Console.write(": matched\n")
+    passed += 1
+  }
+  Console.write_number(passed)
+  Console.write(" of ")
+  Console.write_number(length(cases))
+  Console.write(" board regressions match\n")
+  return passed == length(cases) and passed == 15
 }
 
 // Has AccuracyCoin run all its tests, and prints what each came to. The table of its tests in the file has the name of
