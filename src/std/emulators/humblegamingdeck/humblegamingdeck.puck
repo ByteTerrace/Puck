@@ -57,7 +57,7 @@ positional fn change_cartridge(s: &State, image: [u8], own: u64) {
   put_away(&s)
   s.playing = own
   s.deck.tones.is_on = true
-  if let why = Decks.insert(&s.deck, image, 0) {
+  if let why = Decks.insert(&s.deck, image, DeckMachines.PowerOn()) {
     say(&s.deck.picture, image, why)
     return
   }

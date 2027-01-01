@@ -33,13 +33,16 @@ tones are that much lower, and what scrolls never stumbles.
 [`Decks`](decks.puck) has all that it takes:
 
 ```puck
-if let why = Decks.insert(&deck, cartridge, 0) { return }   // The bytes of the file. It says why it does not take one.
+if let why = Decks.insert(&deck, cartridge, DeckMachines.PowerOn()) { return }
 Decks.press(&deck, 0, .a | .right)                          // what the first player holds from now on
 Decks.run_picture(&deck, cartridge)
 let color = DeckColors.colors[deck.picture[y * Decks.wide + x] & 511]
 Decks.hear(&deck, &samples)                                 // as many samples as there is room for, if `deck.tones.is_on`
 let save = Decks.kept(&deck)                                // the memory that the battery keeps
 ```
+
+`DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses how the picture clock lies to the processor's (0 to 3) and the
+byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
 
 `Decks.run` goes on by any number of ticks of the clock instead, and stops in the midst of whatever there is.
 

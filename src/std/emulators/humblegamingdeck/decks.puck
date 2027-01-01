@@ -33,14 +33,13 @@ export struct Deck {
 }
 
 /// Puts the cartridge file [image] in and switches the machine on. All that was in the deck before is lost. Returns why
-/// it does not take that file, or `none`. Consoles differ in how the clocks of their chips lie to each other when they
-/// come on, and [phase] says which of the four ways it is. It hardly matters to any game.
-export positional fn insert(deck: &Deck, image: [u8], phase: u32 in 0..4) -> DeckCartridges.Refusal? {
+/// it does not take that file, or `none`. [power] chooses how the clocks align and what fills work memory.
+export positional fn insert(deck: &Deck, image: [u8], power: DeckMachines.PowerOn) -> DeckCartridges.Refusal? {
   let hears = deck.tones.is_on
   deck = Deck()
   if let why = DeckCartridges.read(image, &deck.cartridge) { return why }
   let memory = memory_in(&deck) else { return .memory }
-  deck.machine.begin(deck.cartridge, DeckBoards.Chips(image = image, memory = memory), phase)
+  deck.machine.begin(deck.cartridge, DeckBoards.Chips(image = image, memory = memory), power)
   deck.tones.is_on = hears
   deck.is_on = true
   return none
@@ -106,12 +105,12 @@ positional fn make(image: &[u8; cartridge_bytes]) {
 example {
   let image = stack([u8; cartridge_bytes])
   let deck = stack(Deck)
-  insert(&deck, image, 0) == DeckCartridges.Refusal.signature
+  insert(&deck, image, DeckMachines.PowerOn()) == DeckCartridges.Refusal.signature
   not deck.is_on and length(kept(&deck)) == 0
   run_picture(&deck, image)
   make(&image)
   deck.tones.is_on = true
-  insert(&deck, image, 0) == none
+  insert(&deck, image, DeckMachines.PowerOn()) == none
   for _ in 0..4 { run_picture(&deck, image) }
   deck.picture[0] == 0x2A and deck.picture[DeckPictures.pixels - 1] == 0x2A
   let count = kept(&deck)[0] else 0
@@ -131,6 +130,20 @@ example {
   (kept(&deck)[0] else 0) != 0
 }
 
+example {
+  let image = stack([u8; cartridge_bytes])
+  let deck = stack(Deck)
+  make(&image)
+  insert(&deck, image, DeckMachines.PowerOn(phase = 3, fill = 0xA5)) == none
+  deck.machine.phase == 3 and all(for x in deck.machine.ram { x == 0xA5 })
+  length(kept(&deck)) == 8192 and all(for x in kept(&deck) { x == 0 })
+  deck.machine.ram[0] = 42
+  reset(&deck, image)
+  deck.machine.ram[0] == 42 and deck.machine.ram[1] == 0xA5
+  insert(&deck, image, DeckMachines.PowerOn()) == none
+  deck.machine.phase == 0 and all(for x in deck.machine.ram { x == 0 })
+}
+
 // The half of the patterns that a battery keeps is where the picture unit has the upper one.
 example {
   let image = stack([u8; cartridge_bytes])
@@ -140,7 +153,7 @@ example {
   image[7] = 8
   image[10] = 0x66
   image[11] = 0x66
-  insert(&deck, image, 0) == none
+  insert(&deck, image, DeckMachines.PowerOn()) == none
   let save = kept(&deck)
   if length(save) != 8192 { return false }
   save[4096] = 77
