@@ -132,6 +132,14 @@ const class_names: [[u8]; Editor.Class] = [
   info_warning = "info-warning",
   info_small = "info-small",
   info_short_body = "info-short-body",
+  status_action = "status-action",
+  palette = "palette",
+  prompt = "prompt",
+  choice = "choice",
+  shortcut = "shortcut",
+  pick_head = "pick-head",
+  guidance = "guidance",
+  ready = "ready",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }
@@ -235,6 +243,10 @@ export positional fn step(live: &Live) -> u32 {
     if name == "focus" {
       is_known = true
       Editor.hear_focus(model = &live.model)
+    }
+    if name == "picker" {
+      is_known = true
+      Editor.hear_picker(model = &live.model, list = LivePages.piece(handed, 1) else "", do = &do)
     }
     if not is_known { return 0 }
   }

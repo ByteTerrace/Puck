@@ -583,8 +583,12 @@ const seed_of = text => text.toLowerCase().replace(/0+$/, '');
 // Runs `puckc` with [args] in a worker over [files], whose worlds [player] plays when it wants a run. [changed] hears
 // of the files that it wrote, and [rests] that nothing more comes of the last ones that it got. Returns the worker and a promise of its exit code.
 async function puckc(args, files, player, changed, rests, build, log = say) {
-  const { module } = build ?? await author_parts();
-  if (build) files = [...files, ...build.library];
+  return compile(build ?? await author_parts(), args, files, changed, log, player, rests);
+}
+
+// Once the inputs are available, the caller owns the worker immediately, including on cancellation.
+function compile({ module, library }, args, files, changed, log, player, rests) {
+  if (library) files = [...files, ...library];
   return run_command(module, ['puckc', ...args], files, changed, log, player, rests);
 }
 
@@ -614,7 +618,8 @@ function run_command(module, args, files, changed, log, player, rests) {
     };
     worker.onerror = event => { worker.terminate(); log(wrong, `${event.message}\n`); end(1); };
   });
-  worker.postMessage({ command: { module, args, files } });
+  try { worker.postMessage({ command: { module, args, files } }); }
+  catch (error) { worker.terminate(); throw error; }
   return { worker, done };
 }
 
@@ -899,6 +904,11 @@ async function start() {
       list();
       if (file) give_editor('show', file, files.get(file));
     };
+    const show_source = path => {
+      file = path;
+      list();
+      give_editor('show', path, files.get(path));
+    };
 
     // An edit goes on to the world that plays, a moment after the last key.
     let waiting;
@@ -995,7 +1005,9 @@ async function start() {
       editor.tell('gathered');
     });
     on('shows', shown => { file = shown.file; list(); });
-    on('sets', ({ text }) => { settings = text; kept.write([['/settings/editor', encode(text)]]); });
+    const save_settings = text => { settings = text; kept.write([['/settings/editor', encode(text)]]); };
+    const has_map = () => !/^map no$/m.test(settings);
+    on('sets', ({ text }) => save_settings(text));
     editor.tell('settings', settings);
     tell_files();
 
@@ -1133,12 +1145,17 @@ async function start() {
       };
     };
     tools = await studio?.({
-      author_parts, tree_parts, version, keep, run_command, suspend_editing,
-      defaults: ({ pauseOnLoad, expandHovers }) => {
+      author_parts, tree_parts, version, keep, run_command, suspend_editing, bytes_of,
+      // Keep the minimap in the editor's own preferences. Its command and the switch share one value.
+      has_map,
+      defaults: ({ pauseOnLoad, expandHovers, minimap }) => {
         pause_on_load = pauseOnLoad;
+        if (minimap !== has_map()) {
+          save_settings('map ' + (minimap ? 'yes' : 'no') + '\n' + settings.replace(/^map .*\n?/gm, ''));
+        }
         editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') + '\n');
       },
-      compile: (words, inputs, changed, log, build) => puckc(words, inputs, null, changed, undefined, build, log),
+      compile,
       rebuild: () => {
         note('builds');
         return play(picked, false, false, true);
@@ -1158,7 +1175,13 @@ async function start() {
       picked: () => picked,
       is_edited: path => edits.has(path),
       sources: own_sources,
-      show: path => { file = path; list(); give_editor('show', path, files.get(path)); },
+      show: show_source,
+      removed: (path, replacement) => {
+        // A context action on another row must leave the current selection and scroll position alone.
+        if (file === path) show_source(replacement);
+        else list();
+        editor.tell('gone', path);
+      },
       hold: is => { is_held = is; player?.program?.hold(is); },
       held: () => is_held,
       step: () => player?.program?.step(display_step),

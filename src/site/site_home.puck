@@ -160,18 +160,18 @@ export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
         ui.group(.facts, () {
           fact_of(
             &ui,
-            "It compiles here",
-            "The compiler is WebAssembly and runs on your machine. No server sees your source.",
+            "Build in your browser",
+            "Your code stays on your machine. You can even edit the Puck compiler and its standard library, then rebuild them in the Workshop.",
           )
           fact_of(
             &ui,
-            "You edit while it runs",
-            "The world keeps its state and takes the change a moment after the last key.",
+            "Edit as you play",
+            "Press Resume to start playing. Change the code and see what happens without losing your place.",
           )
           fact_of(
             &ui,
-            "It stays in your browser",
-            "Your worlds are kept in this browser until you clear its data. Send one as a link, or download it.",
+            "Share a playable build",
+            "Send a link or export a web game or a native Windows or Linux build for x86-64. Download the source to keep a backup.",
           )
         })
       })
