@@ -126,15 +126,15 @@ positional fn done(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) -> 
   if word == "why" { return Why.why(&m, &typed) }
   if word == "profile" { return Profiling.profile(&m, &typed) }
   if word == "measure" {
-    if CommandLines.given(&typed, CommandLine.opt_judge) { return Judging.judge(&m, &typed) }
-    if CommandLines.given(&typed, CommandLine.opt_fit) { return Fitting.fit(&m, &typed) }
-    return Measuring.measure(&m, &typed)
+    let code = if CommandLines.given(&typed, CommandLine.opt_judge) then Judging.judge(&m, &typed)
+        else if CommandLines.given(&typed, CommandLine.opt_fit) then Fitting.fit(&m, &typed)
+        else Measuring.measure(&m, &typed)
+    return Checkouts.unless_short(&m, code)
   }
   if word == "loops" { return LoopCounting.loops(&m, &typed) }
   if word == "ask" {
     let shows = CommandLines.given(&typed, CommandLine.opt_code) or CommandLines.given(&typed, CommandLine.opt_steps)
-    if shows { return CodeShowing.show(&m, &typed) }
-    return Asking.ask(&m, &typed)
+    return Checkouts.unless_short(&m, if shows then CodeShowing.show(&m, &typed) else Asking.ask(&m, &typed))
   }
   if word == "rename" { return Renaming.rename(&m, &typed) }
   if word == "change" { return Changing.change(&m, &typed) }
