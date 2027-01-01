@@ -15,7 +15,7 @@ export positional fn address_of(m: &Shell.Shell, name: [u8]) -> [u8] {
   // Winsock starts with the first socket of [Os].
   let first = Os.open_socket()
   if first != 0 { Os.close_socket(s = first) }
-  let library: ptr = if Os.system == "win" then "ws2_32.dll" else "libc.so.6"
+  let library: ptr = unsafe { if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
   let looks = unsafe { Os.symbol(library = library, name = "getaddrinfo") }
   let gives = unsafe { Os.symbol(library = library, name = "freeaddrinfo") }
   if unsafe { looks == null or gives == null } { return "" }

@@ -773,7 +773,7 @@ positional fn set_motors(slot: &Slot, haptics: Haptics.Effects) {
 // says. If there is one Xbox gamepad, that is it, and else the one whose buttons are down as those of a single slot
 // are.
 fn match_motors(s: &State) {
-  let missing = count(for k in 0..xuser_max_count unsafe { where s.slots[k].is_there and s.slots[k].motors == null })
+  let missing = count(for k in 0..xuser_max_count where unsafe { s.slots[k].is_there and s.slots[k].motors == null })
   if missing == 0 { return }
   let got = unsafe { stack([null]) }
   if unsafe { reading(

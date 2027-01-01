@@ -1301,7 +1301,7 @@ positional fn postfix(p: &Parser) {
     p.permits = true
     p.take()
     p.take()
-    p.expression()
+    p.given()
     p.need(.CloseBrace)
     p.close(from, .Unsafe)
     p.permits = outer
@@ -1801,7 +1801,15 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     p.permits = true
     p.take()
     p.block()
-    p.close(from, .Unsafe)
+    // At the end of an arm a single expression gives the arm its value. Keep the same tree as in a binding.
+    let last = p.closed(1)
+    if p.kind == .CloseBrace and last.kind == .Value and last.least == from.made {
+      p.made.truncate(sat(p.made.count - 2))
+      p.close(from, .Unsafe)
+      p.close(from, .Value)
+    } else {
+      p.close(from, .Unsafe)
+    }
     p.permits = outer
   } else if word == "let" or word == "var" {
     p.local(true)

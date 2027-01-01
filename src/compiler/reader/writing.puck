@@ -335,6 +335,11 @@ export positional fn is_for_several(c: &Writer) -> bool {
 /// Stops where a construct of two ways got a third one: the reader began one of them twice, and what stands in it would
 /// be left out without a word.
 export positional fn asks_ways(c: &Writer) {
+  // An argument can take responsibility for a call without granting it to the call around it.
+  for i in 0..c.draft.steps.count {
+    let step = &c.draft.steps.used()[i] else { break }
+    if (step.op == .call or step.op == .alloc) and c.s.permits(step.node) { step.flags = step.flags | .answered }
+  }
   if let node = c.draft.third_way { Subjects.stop(&c.s, node, "a construct of two ways got a third one") }
 }
 

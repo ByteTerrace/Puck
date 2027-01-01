@@ -729,8 +729,12 @@ export positional fn stored(
   }
   if found.is == .constant { return stored(&c, Constants.value_of(&c, found, node), type, node) }
   if is.form == .view { return view_in(&c, found, type, node) }
-  if is.form == .plain and is.kind == .ptr and c.s.kind(Typing.ungrouped(&c.s, node)) == .Text and c.s.permits(node) {
-    return text_at(&c, Typing.ungrouped(&c.s, node), type)
+  if is.form == .plain and is.kind == .ptr {
+    let inner = Typing.ungrouped(&c.s, c.s.inside_scope(node))
+    if c.s.kind(inner) == .Text {
+      c.s.needs_unsafe(inner, "Taking the address of text")
+      return text_at(&c, inner, type)
+    }
   }
   if found.is == .place and is.form == .reference and Operators.kind_of(&c, found.type) != .ptr {
     return place_in(&c, found, type, node)

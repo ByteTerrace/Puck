@@ -203,10 +203,18 @@ export positional fn scope_of(tree: &Grammar.Tree, node: u32) -> u32 {
         or kind == .Constant {
       break
     }
+    if kind == .Where { break }
     if kind == .If or kind == .While or kind == .For or kind == .Match or kind == .Arm { break }
     if kind == .Member or kind == .Field or kind == .Parameter or kind == .EnumValue { break }
     at = above
   }
+  return at
+}
+
+/// The expression under the memory scopes at [node]. Its spelling still decides whether a binding borrows.
+export positional fn inside_scope(s: &Subject, node: u32) -> u32 {
+  var at = node
+  while s.kind(at) == .Unsafe bound nowhere { at = s.first(at) }
   return at
 }
 

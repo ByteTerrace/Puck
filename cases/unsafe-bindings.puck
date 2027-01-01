@@ -1,0 +1,19 @@
+module Bindings
+
+struct Pair { a: u32 b: u32 }
+
+fn fallback() -> u32? { return none }
+
+example {
+  let text: ptr = unsafe { "a" }
+  unsafe { load(u8, text) == 97 }
+  let pair = stack(Pair)
+  let alias = unsafe { &Pair(address(pair)) }
+  alias.a = 7
+  pair.a == 7
+  let value = unsafe { fallback() else 11 }
+  value == 11
+  let words = stack([1u32, 2, 3])
+  any(for x in words { unsafe { x == 2 } })
+  count(for x in words where unsafe { x == 3 }) == 1
+}

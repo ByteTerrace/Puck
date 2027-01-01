@@ -399,7 +399,7 @@ export unsafe fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_op
 export fn file_size(file: u64) -> u64? {
   let told = unsafe { stack(statx_bytes) }
   // An empty path with AT_EMPTY_PATH asks of the open file itself.
-  let nothing: ptr = ""
+  let nothing: ptr = unsafe { "" }
   if unsafe { sys_syscall(nr_statx, fd(of = file), nothing, at_empty_path, statx_type, told) == 0
       and load(u16, told + stx_mode_at) & s_ifmt == s_ifdir } {
     unsafe { store(i32, sys_errno(), eisdir) }

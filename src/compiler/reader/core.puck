@@ -148,7 +148,7 @@ export enum Op {
   alloc              /// Asks the source at the first for as many elements as the second says.
   erase              /// Writes zeros over all that a view shows, which stays.
   reveal             /// Gives a secret as a public value.
-  // ---- Addresses, which only a raw module has
+  // ---- Addresses
   offset             /// An address and so many bytes.
   address            /// The address of a place or of a function.
   place_at           /// The place of something of its type at an address.
@@ -558,8 +558,8 @@ export flags Traits: u8 {
   limited = 8
   /// A [Op.branch] that is an `and`, an `or` or a choice of values, and no statement.
   choice = 16
-  /// The value lies in a place that other threads write too.
-  shared = 32
+  /// The source accepts the memory contract of this operation.
+  answered = 32
   /// A [Op.check] whose `else` stands for more than this.
   covered = 64
   /// Nothing reads what it gives.

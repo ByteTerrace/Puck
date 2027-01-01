@@ -1188,7 +1188,7 @@ export positional fn show_file(path: [u8]) {
 
 /// Has the program start with the system, or not any more. [line] is what starts it.
 export positional fn start_with_system(line: [u8], on: bool) -> bool {
-  let library: ptr = "advapi32.dll"
+  let library: ptr = unsafe { "advapi32.dll" }
   let text = stack([u16; 600])
   let count = wide_text(line, &text[0..599])
   let path = stack([u16; 100])

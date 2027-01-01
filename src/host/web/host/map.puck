@@ -127,7 +127,7 @@ fn place(m: &Mapping, entries: &[Entry]) -> HostTables.Refusal {
   if unsafe { m.memory == null or m.slots == null } { return .pages }
   // Each gets its row first: two images of a plan can name each other only by those.
   for i in 0..length(entries) {
-    let row = first_position(for one in all unsafe { where one.stamp == 0 and one.bytes == null }) else { return .full }
+    let row = first_position(for one in all where unsafe { one.stamp == 0 and one.bytes == null }) else { return .full }
     let image = &all[row]
     let own = entries[i].file
     unsafe { image.bytes = address(own) }
