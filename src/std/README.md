@@ -60,7 +60,7 @@ Which of two neighbours to take:
   `read_number` and `write_number` for a number of a width that is known only as the program runs, and
   `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A `copy`,
   `copy_items` or `copy_within` that is not known to fit needs an `else`. [Bytes](memory/bytes.puck)
-  takes pointers in `unsafe` code, with counts that nothing checks.
+  takes pointers in `raw` code, with counts that nothing checks.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
 - [Patterns](text/patterns.puck) for what one literal or a cursor cannot find: regular expressions in the style of RE#,
@@ -69,7 +69,7 @@ Which of two neighbours to take:
   from the source of the caller, matching takes none, and `make_whole` makes all states ahead, for where each machine has
   to give the same answer. The classes such as `\w` and `\p{Greek}` and the folding of case are those of Unicode. The
   terms and the machine under it read letters that are small numbers, apart from text.
-  [PatternTables](text/patterntables.puck) matches by a written table, also in a world's tick, without a memory contract for the caller. For a
+  [PatternTables](text/patterntables.puck) matches by a written table, also in a world's tick, with nothing raw. For a
   table that is built into a program, `Patterns.table_words` and `Patterns.table_into` make it of the pattern's text in a
   constant, and `PatternTables.sealed` checks it there, also in a world, where `Patterns` runs only for the constant. A
   table that is loaded is checked once, where it is loaded.

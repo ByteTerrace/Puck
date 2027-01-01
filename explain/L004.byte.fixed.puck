@@ -1,0 +1,2 @@
+module Mark
+const mark: [u8] = "\x08"

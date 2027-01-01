@@ -1,16 +1,16 @@
 // Functions of other code, and those that it calls. Each module is a program of its own, and has to be refused.
-module Foreigners1
+raw module Foreigners1
 // says E009
-unsafe { foreign win64 { } }
-module Foreigners2
+foreign win64 { }
+raw module Foreigners2
 // says E009
-unsafe { foreign sysv { } }
-module Foreigners3
+foreign sysv { }
+raw module Foreigners3
 // says N005
-unsafe { foreign puck "os" { fn f() } }
-module Foreigners4
+foreign puck "os" { fn f() }
+raw module Foreigners4
 // says N005
-unsafe { foreign win32 { fn f() } }
+foreign win32 { fn f() }
 module Foreigners5
 // says E012
 foreign c "os" { }

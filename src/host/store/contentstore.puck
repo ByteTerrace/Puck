@@ -3,7 +3,8 @@
 /// waiting/ has what no head names yet, each named by its lowercase hex SHA-256 content digest, which every read
 /// verifies. [DurableFiles] writes them, so readers never observe partial bytes.
 ///
-module ContentStore
+/// This module is `raw` because it passes paths to OS calls and has a list in OS-reserved pages.
+raw module ContentStore
 import DurableFiles
 import FileAccess
 import FileErrors
@@ -37,7 +38,7 @@ struct State {
   missed: bool
   failures: u32        // [DurableFiles.failures] when [sync_opened] looked last.
 }
-unsafe { cell state }
+cell state
 
 /// Joins the store as [StoreLocks.join] does, and notes from then on which objects this process opens ([sync_opened]).
 export fn enter(create: bool) -> StoreLocks.Joined {
@@ -47,7 +48,7 @@ export fn enter(create: bool) -> StoreLocks.Joined {
 }
 
 /// Formats the path of the file for [name] in [folder] into [out], as [StorePaths.path_of] does.
-export unsafe fn path_of(folder: Folder, name: [u8; 32], out: &[u8; Os.path_room]) -> ptr {
+export fn path_of(folder: Folder, name: [u8; 32], out: &[u8; Os.path_room]) -> ptr {
   let after: [u8] = match folder {
     objects { "/objects/" }
     saves { "/saves/" }
@@ -68,7 +69,7 @@ export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
 /// Returns `true` if a file for [name] exists in [folder] and can be opened for reading. Does not verify its content
 /// digest; use [open_object] for that.
 export fn has(folder: Folder, name: [u8; 32]) -> bool {
-  let file = unsafe { FileAccess.open_read(path = folder.path_of(name = name, out = stack([u8; Os.path_room]))) }
+  let file = FileAccess.open_read(path = folder.path_of(name = name, out = stack([u8; Os.path_room])))
   if file == 0 { return false }
   Os.close(file = file)
   return true
@@ -77,8 +78,8 @@ export fn has(folder: Folder, name: [u8; 32]) -> bool {
 /// Reads object [name] from [folder] into [to] and verifies its SHA-256 content digest. On [FileAccess.Result.good],
 /// release [to.rest] with [FileAccess.drop]. A truncated file is [FileAccess.Result.wrong].
 export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> FileAccess.Result {
-  let path = unsafe { folder.path_of(name = name, out = stack([u8; Os.path_room])) }
-  let result = unsafe { FileAccess.read_file(path = path, most = FileAccess.largest_file, to = &to) }
+  let path = folder.path_of(name = name, out = stack([u8; Os.path_room]))
+  let result = FileAccess.read_file(path = path, most = FileAccess.largest_file, to = &to)
   if result == .cut { return .wrong }
   if result == .good and not hashes(bytes = to.rest, name = name) {
     FileAccess.drop(file = to.rest)
@@ -93,27 +94,27 @@ struct Opened { lock: u32 synced: u32 count: u32 in 0..=opened_most names: [[u8;
 const opened_most: u32 = 4096
 
 fn open_list() {
-  let s = unsafe { &State(address(state)) }
-  if unsafe { s.opened == null } { unsafe { s.opened = Os.reserve(bytes = size(Opened)) } }
-  if unsafe { s.opened == null } { s.missed = true }
+  let s = &State(address(state))
+  if s.opened == null { s.opened = Os.reserve(bytes = size(Opened)) }
+  if s.opened == null { s.missed = true }
 }
 
 fn lock_list(list: &Opened) {
-  while unsafe { atomic_exchange(u32, address(list.lock), 1) != 0 } unbounded {
-    let _ = unsafe { Os.wait_u32(at = address(list.lock), expected = 1, timeout = greatest(u64)) }
+  while atomic_exchange(u32, address(list.lock), 1) != 0 unbounded {
+    let _ = Os.wait_u32(at = address(list.lock), expected = 1, timeout = greatest(u64))
   }
 }
 
 fn unlock_list(list: &Opened) {
-  unsafe { atomic_exchange(u32, address(list.lock), 0) }
-  unsafe { Os.wake(at = address(list.lock), count = 1) }
+  atomic_exchange(u32, address(list.lock), 0)
+  Os.wake(at = address(list.lock), count = 1)
 }
 
 // Leaves the object [name] to the next [sync_opened], unless it had one.
 fn remember(name: [u8; 32]) {
-  let s = unsafe { &State(address(state)) }
-  if unsafe { s.opened == null } { return }
-  let list = unsafe { &Opened(s.opened) }
+  let s = &State(address(state))
+  if s.opened == null { return }
+  let list = &Opened(s.opened)
   lock_list(list = &list)
   let n = list.count
   if not any(for i in 0..n { list.names[i] == name }) {
@@ -131,16 +132,16 @@ fn remember(name: [u8; 32]) {
 /// them without waiting for the disk. A world runs from no others, so a save that names its plan can be loaded after
 /// that. Returns `false` after recording any error. Only one thread at a time may call this.
 export fn sync_opened() -> bool {
-  let s = unsafe { &State(address(state)) }
+  let s = &State(address(state))
   if s.missed {
     // One wait for all that is written, as nobody knows their names.
-    unsafe { s.missed = s.opened == null }      // Without the list, each time.
-    if unsafe { Os.sync_all(path = address(StorePaths.root())) } { return true }
+    s.missed = s.opened == null      // Without the list, each time.
+    if Os.sync_all(path = address(StorePaths.root())) { return true }
     s.missed = true
-    return unsafe { FileErrors.note(what = "syncfs", path = address(StorePaths.root())) }
+    return FileErrors.note(what = "syncfs", path = address(StorePaths.root()))
   }
-  if unsafe { s.opened == null } { return true }
-  let list = unsafe { &Opened(s.opened) }
+  if s.opened == null { return true }
+  let list = &Opened(s.opened)
   let failures = DurableFiles.failures()
   lock_list(list = &list)
   // Nobody knows which of them are there after one that failed.
@@ -152,18 +153,18 @@ export fn sync_opened() -> bool {
   if from >= to { return true }
   let path = stack([u8; Os.path_room])
   for i in from..to {
-    let _ = unsafe { path_of(folder = .objects, name = list.names[i], out = path) }
-    let file = unsafe { FileAccess.open_read(path = address(path)) }
+    let _ = path_of(folder = .objects, name = list.names[i], out = path)
+    let file = FileAccess.open_read(path = address(path))
     if file == 0 {
       // One that is gone cannot be put there: the save counts without it.
       if Os.absent() { continue }
-      return unsafe { FileErrors.note(what = "open", path = address(path)) }
+      return FileErrors.note(what = "open", path = address(path))
     }
     Os.begin_sync(file = file)
     Os.close(file = file)
-    if unsafe { not DurableFiles.sync_file(path = address(path), flush = .later) } { return false }
+    if not DurableFiles.sync_file(path = address(path), flush = .later) { return false }
   }
-  if unsafe { not DurableFiles.sync_name(path = address(path), flush = .later) } { return false }
+  if not DurableFiles.sync_name(path = address(path), flush = .later) { return false }
   lock_list(list = &list)
   list.synced = to
   // Those that are opened again are written already, which is soon seen.
@@ -216,7 +217,7 @@ export fn abandon(w: &Writer) { w.draft.abandon() }
 // Moves the closed file of [w] to its name in [folder]. A crash before it is on the disk leaves a damaged file at most,
 // which counts as none and is replaced.
 fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: DurableFiles.Flush) -> bool {
-  let path = unsafe { folder.path_of(name = name, out = stack([u8; Os.path_room])) }
+  let path = folder.path_of(name = name, out = stack([u8; Os.path_room]))
   // Verify existing content instead of trusting the filename: new bytes can match the digest of a damaged file.
   // Keep a valid duplicate and replace a damaged file.
   let there = stack(Texts.Cursor)
@@ -226,16 +227,16 @@ fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: DurableFiles.Flush
     DurableFiles.drop_draft(name = w.draft.name)
     if existing == .refused { return false }
     FileAccess.drop(file = there.rest)
-  } else if unsafe { not DurableFiles.move_draft(name = w.draft.name, path = path) } {
+  } else if not DurableFiles.move_draft(name = w.draft.name, path = path) {
     return false
   }
   // Another writer of it can have been killed before its bytes were on the disk, and those of a draft that was left to
   // [DurableFiles.settle] have another path now.
   let is_left = existing == .good or DurableFiles.waits(flush = flush)
-  if unsafe { is_left and not DurableFiles.sync_file(path = path, flush = flush) } { return false }
+  if is_left and not DurableFiles.sync_file(path = path, flush = flush) { return false }
   // The same goes for the directories.
   // A failed post-rename fsync leaves durability indeterminate even if the file reads back cleanly.
-  return unsafe { DurableFiles.sync_move(path = path, flush = flush) }
+  return DurableFiles.sync_move(path = path, flush = flush)
 }
 
 fn wrote(w: &Writer, bytes: [u8]) -> bool {
@@ -255,18 +256,16 @@ export fn put(name: [u8; 32], bytes: [u8]) -> FileAccess.Result {
 /// Returns `false` after recording any error.
 export fn publish(name: [u8; 32]) -> bool {
   if has(folder = .objects, name = name) { return true }
-  let from = unsafe { path_of(folder = .waiting, name = name, out = stack([u8; Os.path_room])) }
-  let to = unsafe { path_of(folder = .objects, name = name, out = stack([u8; Os.path_room])) }
-  return unsafe { FileAccess.rename(from = from, to = to) }
+  let from = path_of(folder = .waiting, name = name, out = stack([u8; Os.path_room]))
+  let to = path_of(folder = .objects, name = name, out = stack([u8; Os.path_room]))
+  return FileAccess.rename(from = from, to = to)
 }
 
 /// Puts on the disk what [publish] moved. Returns `false` after recording any error.
 export fn settle_published() -> bool {
-  let objects = unsafe { StorePaths.path_of(after = "/objects", name = "", out = stack([u8; Os.path_room])) }
-  let waiting = unsafe { StorePaths.path_of(after = "/waiting", name = "", out = stack([u8; Os.path_room])) }
-  return unsafe {
-    DurableFiles.sync_dir(path = objects, flush = .now) and DurableFiles.sync_dir(path = waiting, flush = .now)
-  }
+  let objects = StorePaths.path_of(after = "/objects", name = "", out = stack([u8; Os.path_room]))
+  let waiting = StorePaths.path_of(after = "/waiting", name = "", out = stack([u8; Os.path_room]))
+  return DurableFiles.sync_dir(path = objects, flush = .now) and DurableFiles.sync_dir(path = waiting, flush = .now)
 }
 
 /// Writes machine-local [bytes], which begin with [head], into saves/ under their SHA-256 digest, written to [name].
@@ -288,7 +287,5 @@ export fn put_save(head: [u8], bytes: [u8], name: &[u8; 32], flush: DurableFiles
 
 /// Deletes [name] from saves/; returns `true` if the file is gone (including when it was already absent).
 export fn remove_save(name: [u8; 32]) -> bool {
-  return unsafe {
-    Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; Os.path_room]))) or Os.absent()
-  }
+  return Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; Os.path_room]))) or Os.absent()
 }

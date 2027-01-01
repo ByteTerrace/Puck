@@ -187,7 +187,7 @@ example {
   rm.read(&miss) and miss.a == 7 and miss.b == 9
 }
 
-module Patterns
+raw module Patterns
 import Lists
 
 // Observe the two reserved patterns independently of the reader.
@@ -196,7 +196,7 @@ fn patterns() -> bool {
   let list = stack(Lists.List(memory = memory))
   let inner: bool? = none
   if not list.push(none) or not list.push(inner) or not list.push(false) { return false }
-  let bytes = unsafe { view_from_pointer([u8], address(memory), 3) }
+  let bytes = view_from_pointer([u8], address(memory), 3)
   return bytes[0] == 254 and bytes[1] == 255 and bytes[2] == 0
 }
 

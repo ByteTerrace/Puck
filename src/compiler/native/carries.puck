@@ -34,7 +34,7 @@ export const alone: u32 = 0
 /// or one of two at once, in the carry flag,
 export const first: u32 = 1
 /// or in the overflow flag.
-export const second: u32 = 2
+const second: u32 = 2
 
 // The members of the family of add that [Lir.Op.overflows] has here, and in [Lir.Op.alu].
 const with_add: u8 = 0

@@ -1,7 +1,7 @@
 /// What the proof found of one function, for `Checks` and [Steps]: between which numbers each value lies, what became
 /// of each check, which steps are reached and how often each loop turns.
 ///
-///     Prover.walk(&proof, body, f, heads, types, 0, &facts)
+///     Prover.walk(&proof, body, f, heads, types, is_raw, 0, &facts)
 ///     if facts.outcome(at) == .proved { ... }     // the check at `at` stands in PIR as a `prove`
 ///
 /// Its views lie in the memory of the walk that made it, and end with the next one. A range counts whole steps of the

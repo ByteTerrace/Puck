@@ -10,7 +10,7 @@
 /// Where the sources that lead to a plan, the plan before it and the compiler are as they were, all of it is taken from
 /// the cache folder and no source is read ([Performing.planned]). Else each world is made by itself
 /// ([Assembling.made]), out of the sources that something in it leads to ([Narrowing]).
-module Planmaking
+raw module Planmaking
 import Assembling
 import Checkouts
 import CommandLines

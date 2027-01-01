@@ -1,12 +1,13 @@
 /// The sound of Linux for this program: the devices are those of the whole engine ([SoundWays]).
-module OwnSounds
+// Raw: has the addresses of functions of the system.
+raw module OwnSounds
 import LinuxSounds
 import Os
 import SoundWays
 
 export positional fn begin(w: &SoundWays.Ways) -> bool {
   for i in 0..LinuxSounds.needs {
-    unsafe { w.entries[i] = Os.symbol(library = LinuxSounds.library_of(i), name = LinuxSounds.name_of(i)) }
+    w.entries[i] = Os.symbol(library = LinuxSounds.library_of(i), name = LinuxSounds.name_of(i))
   }
   return LinuxSounds.begin(&w)
 }

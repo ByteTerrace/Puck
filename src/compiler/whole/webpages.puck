@@ -1,6 +1,6 @@
 /// `puckc page`: writes a page that has the compiler, the host and the worlds of the checkout in it, and gives it to a
 /// browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
-module WebPages
+raw module WebPages
 import Arenas
 import CommandLine
 import CommandLines

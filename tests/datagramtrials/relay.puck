@@ -1,7 +1,7 @@
 /// Has the relay for a page ([DatagramServing]) carry datagrams both ways, over a WebSocket of its own on 127.0.0.1 and
 /// UDP at the ports 18746 and 18747, and holds that each of them wakes it: a relay that waits on one end alone lets
 /// what comes at the other lie for as long as it waits.
-module RelayTrial takes Arenas, Bytes, Console, Cpu, DatagramServing, Disk, Environment, Faults, Gates, HttpConnections, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+raw module RelayTrial takes Arenas, Bytes, Console, Cpu, DatagramServing, Disk, Environment, Faults, Gates, HttpConnections, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
 import Console
 import DatagramServing
 import Durations
@@ -22,9 +22,9 @@ const localhost: u32 = 0x7F000001
 const rounds: u32 = 101
 const soon: Durations.Duration = Durations.microseconds(500)
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 20) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   if not p.open(start, stack(SystemErrors.Failure)) { return p.end(1) }
   let here = stack(Udp.socket_address(address = Udp.loopback_address, port = peer_port))
@@ -47,12 +47,12 @@ unsafe fn command(start: ptr) -> u32 {
   return p.end(if quick > rounds / 2 then 0 else 1)
 }
 
-unsafe fn serve(door: ptr) -> u32 {
+fn serve(door: ptr) -> u32 {
   HttpConnections.serve_connections(u64(door), address(converse), 1 << 21)
   return 0
 }
 
-unsafe fn converse(given: ptr) -> u32 {
+fn converse(given: ptr) -> u32 {
   let p = stack(Program.Program)
   let c = stack(HttpConnections.Connection)
   let h = stack(HttpConnections.Head)
@@ -97,14 +97,14 @@ positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64)
   let h = stack(HttpConnections.Head)
   if not is_sent or c.read_head(&room, &h) != .none or h.status != 101 { return none }
   let there = stack(Udp.socket_address(address = Udp.loopback_address, port = relay_port))
-  let from = unsafe { stack(16) }
+  let from = stack(16)
   let back = stack([u8; 16])
   var quick: u32 = 0
   for i in 0..rounds {
     // By then the relay waits.
     Os.sleep_ms(milliseconds = 3)
     let began = Os.timer()
-    unsafe { Os.send_datagram(s = peer, to = address(there), bytes = stack([u8(i)])) }
+    Os.send_datagram(s = peer, to = address(there), bytes = stack([u8(i)]))
     // The front of a frame with 7 bytes, the address and the port of the peer, and what it sent.
     let frame = stack([u8; 9])
     if not take(&c, &frame) or frame[0] != 0x82 or frame[1] != 7 or frame[8] != i { return none }
@@ -116,9 +116,7 @@ positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64)
     for k in 0..7 { reply[6 + k] = frame[2 + k] }
     if not c.send(reply) { return none }
     let is_there = Os.poll(s = peer, sends = false, milliseconds = 1000) else false
-    if unsafe { not is_there or Os.receive_datagram(s = peer, from = from, to = back) != 1 or back[0] != i } {
-      return none
-    }
+    if not is_there or Os.receive_datagram(s = peer, from = from, to = back) != 1 or back[0] != i { return none }
   }
   c.close()
   return quick

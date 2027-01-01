@@ -365,14 +365,6 @@ export positional fn scale_copy_vector16(data_out: &[i16], data_in: [i16], gain_
   }
 }
 
-// Multiply a vector by a constant
-positional fn scale_vector32_q26_lshift_18(data1: &[i32], gain_q26: i32, data_size: i32) {
-  for i in 0..data_size {
-    // OUTPUT: Q18
-    data1[i] = wrap(wrap(i64(data1[i]) * gain_q26) >> 8) else { return }
-  }
-}
-
 /// Note for ARM asm: inVec1 and inVec2 should be at least 2 byte aligned. len should be positive 16bit integer. only
 /// when len>6, memory access can be reduced by half.
 export positional fn inner_prod_aligned(in_vec1: [i16], in_vec2: [i16], len: i32) -> i32 {

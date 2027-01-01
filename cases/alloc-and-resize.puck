@@ -1,5 +1,5 @@
 // `alloc` takes a block of zeros from a source, and `resize` keeps what fits, zeros what is new and frees with 0.
-module Main
+raw module Main
 import Arenas
 import Memory
 

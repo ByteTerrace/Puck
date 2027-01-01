@@ -3,8 +3,8 @@
 /// that of any other run, which is much faster than what `Replays` can do, and the states and recordings are the same.
 ///
 /// The node ends with the last tick before anybody can read it. What the field holds then stands in the `state.txt` of
-/// the run.
-module FieldTimes
+/// the run. The module is raw because the run calls [begun] by its address.
+raw module FieldTimes
 import Arenas
 import Consoles
 import Consoling
@@ -40,7 +40,7 @@ export struct Times {
 
 /// Makes [t] ready to look at the [field] in the run whose store will be [root]. Returns `false` without memory.
 export positional fn open(t: &Times, m: &Shell.Shell, root: [u8], field: [u8]) -> bool {
-  unsafe { t.m = address(m) }
+  t.m = address(m)
   t.root = root
   t.field = field
   t.why = "the run did not begin"
@@ -54,12 +54,17 @@ export positional fn close(t: &Times) { t.arena.close() }
 
 /// What [Performing.play_watched] needs to look at [t]. The words of the run have to say `--paused`.
 export positional fn watcher(t: &Times) -> Stores.Watcher {
-  return unsafe {
-    Stores.Watcher(given = address(t), begun = address(begun), stopped = null, ended = null, most = none, quiet = true)
-  }
+  return Stores.Watcher(
+    given = address(t),
+    begun = address(begun),
+    stopped = null,
+    ended = null,
+    most = none,
+    quiet = true,
+  )
 }
 
-unsafe fn begun(given: ptr, process: u32) {
+fn begun(given: ptr, process: u32) {
   let t = &view_from_pointer(&[Times], given, 1)[0]
   let m = &view_from_pointer(&[Shell.Shell], t.m, 1)[0]
   t.why = ""

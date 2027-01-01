@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 struct Box { view: [u8] }
 // says T026
 fn f(r: &Box) -> u64 { var w = &r return length(w.view) }

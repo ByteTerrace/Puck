@@ -2,7 +2,7 @@
 /// and the table of functions of the program that is there. The address of a function is its place in that table. Every
 /// thread of a page has a table of its own, so what lies where stands in rows that all of them read ([Image]), and each
 /// thread fills its table by them.
-module Map
+raw module Map
 import ContentStore
 import Cpu
 import ImageStamps
@@ -17,18 +17,16 @@ import Team
 import Terminal
 import Texts
 
-unsafe {
-  foreign sysv "page" {
-    // Places the image of the row [nth], whose stamp is set, for this thread, or takes it away where the stamp is 0.
-    // Returns 0 where the bytes are no module that the browser takes.
-    fn place_image(nth: u32) -> u32
-    // Says where the rows are, and which function runs the loops of images on several threads.
-    fn images_at(rows: ptr, count: u32, last: ptr, split: ptr)
-  }
+foreign sysv "page" {
+  // Places the image of the row [nth], whose stamp is set, for this thread, or takes it away where the stamp is 0.
+  // Returns 0 where the bytes are no module that the browser takes.
+  fn place_image(nth: u32) -> u32
+  // Says where the rows are, and which function runs the loops of images on several threads.
+  fn images_at(rows: ptr, count: u32, last: ptr, split: ptr)
 }
 
 /// An image that is placed. The page reads this.
-export struct Image {
+struct Image {
   stamp: u64           /// Another number for each image that a row had, or 0 for a free one.
   bytes: ptr           /// The module, which stays there as long as the image does.
   count: u64
@@ -46,41 +44,39 @@ const most_images: u32 = 4096
 // The page goes over the rows by these places ([system.js](../system.js)).
 example {
   let one = stack(Image)
-  let at = unsafe { address(one) }
-  unsafe {
-    size(Image) == 64 and address(one.stamp) == at and address(one.bytes) == at + 8 and address(one.count) == at + 16
-  }
-  unsafe { address(one.base) == at + 24 and address(one.first) == at + 32 and address(one.places) == at + 40 }
-  unsafe { address(one.exports) == at + 44 and address(one.slots) == at + 48 and address(one.slot_count) == at + 56 }
+  let at = address(one)
+  size(Image) == 64 and address(one.stamp) == at and address(one.bytes) == at + 8 and address(one.count) == at + 16
+  address(one.base) == at + 24 and address(one.first) == at + 32 and address(one.places) == at + 40
+  address(one.exports) == at + 44 and address(one.slots) == at + 48 and address(one.slot_count) == at + 56
 }
 
 struct State { rows: ptr last: u64 table: u64 }
-unsafe { cell state }
+cell state
 
 // Header for a mapped plan stored in reserved memory, followed by a [Entry] for each code image.
 struct Mapping { plan: Plan.Plan file: [u8] table: [u8] slots: ptr memory: ptr }
 struct Entry { file: [u8] head: ModuleHeads.Head row: u32 placed: bool }
 
-positional unsafe fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
+positional fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
   return view_from_pointer(&[Mapping], mapping, 1)
 }
 
-positional unsafe fn entries_of(mapping: ptr) -> &[Entry] {
+positional fn entries_of(mapping: ptr) -> &[Entry] {
   return view_from_pointer(&[Entry], mapping + size(Mapping), header(mapping)[0].plan.codes)
 }
 
-unsafe fn find_symbol(library: ptr, name: ptr) -> ptr { return Pictures.find(library = library, name = name) }
+fn find_symbol(library: ptr, name: ptr) -> ptr { return Pictures.find(library = library, name = name) }
 
 fn rows() -> &[Image] {
-  let s = unsafe { &State(address(state)) }
-  if unsafe { s.rows == null } {
-    unsafe { Os.find_symbols(find = address(find_symbol)) }
-    unsafe { s.rows = Os.reserve(bytes = most_images * size(Image)) }
-    if unsafe { s.rows != null } {
-      unsafe { images_at(rows = s.rows, count = most_images, last = address(s.last), split = Team.split_steps()) }
+  let s = &State(address(state))
+  if s.rows == null {
+    Os.find_symbols(find = address(find_symbol))
+    s.rows = Os.reserve(bytes = most_images * size(Image))
+    if s.rows != null {
+      images_at(rows = s.rows, count = most_images, last = address(s.last), split = Team.split_steps())
     }
   }
-  return unsafe { view_from_pointer(&[Image], s.rows, if s.rows == null then 0 else most_images) }
+  return view_from_pointer(&[Image], s.rows, if s.rows == null then 0 else most_images)
 }
 
 // The bytes that the constants and cells of a module take, up to where those of the next one begin.
@@ -91,7 +87,7 @@ positional fn room_of(head: ModuleHeads.Head) -> u64 in 0..=1 << 33 {
 /// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the files of
 /// the plan and its code table, which [ContentStore.open_object] opened, until [unmap]. On failure they remain the
 /// caller's.
-export unsafe fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
+export fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
   let m = &header(pages)[0]
@@ -126,31 +122,31 @@ fn place(m: &Mapping, entries: &[Entry]) -> HostTables.Refusal {
     bytes = sat(bytes + room_of(entries[i].head))
     sat(slots += length(next.slots) / 8)
   }
-  unsafe { m.memory = Os.reserve(bytes = bytes) }
-  unsafe { m.slots = Os.reserve(bytes = sat(slots * 8)) }
-  if unsafe { m.memory == null or m.slots == null } { return .pages }
+  m.memory = Os.reserve(bytes = bytes)
+  m.slots = Os.reserve(bytes = sat(slots * 8))
+  if m.memory == null or m.slots == null { return .pages }
   // Each gets its row first: two images of a plan can name each other only by those.
   for i in 0..length(entries) {
-    let row = first_position(for one in all where unsafe { one.stamp == 0 and one.bytes == null }) else { return .full }
+    let row = first_position(for one in all where one.stamp == 0 and one.bytes == null) else { return .full }
     let image = &all[row]
     let own = entries[i].file
-    unsafe { image.bytes = address(own) }
+    image.bytes = address(own)
     image.count = length(own)
     entries[i].row = row
     entries[i].placed = true
   }
   r.rest = m.plan.code
-  var at = unsafe { m.memory }
-  var slot = unsafe { m.slots }
+  var at = m.memory
+  var slot = m.slots
   for i in 0..length(entries) {
     Plan.next_code(r = &r, isa = Cpu.isa_level(), code = &next)
     let image = &all[entries[i].row] else { return .slot }
-    unsafe { image.base = at }
-    unsafe { at += room_of(entries[i].head) }
+    image.base = at
+    at += room_of(entries[i].head)
     image.places = entries[i].head.places
     image.exports = entries[i].head.exports
     image.take_places()
-    unsafe { image.slots = slot }
+    image.slots = slot
     image.slot_count = 0
     let pairs = stack(Readers.Reader)
     pairs.rest = next.slots
@@ -159,9 +155,9 @@ fn place(m: &Mapping, entries: &[Entry]) -> HostTables.Refusal {
       let ordinal = pairs.word()
       let other = &entries[code] else { return .slot }
       if ordinal >= other.head.exports { return .slot }
-      unsafe { store(u32, slot, other.row) }
-      unsafe { store(u32, slot + 4, ordinal) }
-      unsafe { slot += 8 }
+      store(u32, slot, other.row)
+      store(u32, slot + 4, ordinal)
+      slot += 8
       sat(image.slot_count += 1)
     }
   }
@@ -170,7 +166,7 @@ fn place(m: &Mapping, entries: &[Entry]) -> HostTables.Refusal {
 
 // Has each image stand behind those that it calls, for a module takes functions that are there.
 fn enter(entries: &[Entry]) -> HostTables.Refusal {
-  let s = unsafe { &State(address(state)) }
+  let s = &State(address(state))
   let all = rows()
   var left = length(entries)
   while left > 0 bound greatest(u32) {
@@ -180,12 +176,12 @@ fn enter(entries: &[Entry]) -> HostTables.Refusal {
       if image.stamp != 0 { continue }
       var waits = false
       for k in 0..image.slot_count {
-        let row = unsafe { load(u32, image.slots + u64(k) * 8) }
+        let row = load(u32, image.slots + u64(k) * 8)
         if let other = &all[row] { waits = waits or other.stamp == 0 }
       }
       if waits { continue }
-      unsafe { ImageStamps.place(stamp = address(image.stamp), last = address(s.last)) }
-      if unsafe { place_image(nth = entries[i].row) == 0 } { return .header }
+      ImageStamps.place(stamp = address(image.stamp), last = address(s.last))
+      if place_image(nth = entries[i].row) == 0 { return .header }
       sat(left -= 1)
     }
     // Images that call each other in a circle: no compiler makes them.
@@ -196,7 +192,7 @@ fn enter(entries: &[Entry]) -> HostTables.Refusal {
 
 // Gives a row as many places in the table as it needs. Those that it had before are enough for many an edit.
 positional fn take_places(image: &Image) {
-  let s = unsafe { &State(address(state)) }
+  let s = &State(address(state))
   let wanted = sat(image.places + image.exports)
   if image.room >= wanted and image.first != 0 { return }
   if s.table == 0 { s.table = first_place }
@@ -218,14 +214,14 @@ export fn say_full() {
 }
 
 /// Returns the address of export [ordinal] in [code], or null if absent.
-export unsafe fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
+export fn export_address(mapping: ptr, code: u32, ordinal: u32) -> ptr {
   let e = &entries_of(mapping)[code] else { return null }
   let image = &rows()[e.row] else { return null }
   return if ordinal < image.exports then ptr(wrap(image.first + image.places + ordinal)) else null
 }
 
 /// Returns the address of export [ordinal] in block [instance], or null if absent.
-export unsafe fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
+export fn export_instance(mapping: ptr, instance: u32, ordinal: u32) -> ptr {
   let code = header(mapping)[0].plan.code_of(instance) else { return null }
   return export_address(mapping = mapping, code = code, ordinal = ordinal)
 }
@@ -238,19 +234,19 @@ export struct Place {
 
 /// Which image of [mapping] an instruction lies in, nobody can say here: a browser tells it to people and not to
 /// programs. So this names no image, and the message says what happened.
-export unsafe fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
+export fn find(mapping: ptr, at: ptr, to: &Place) -> bool {
   to.image = ""
   to.offset = 0
   return true
 }
 
 /// Returns the byte capacity of reservable pool [pool] ([Plan.pool_bytes]).
-export unsafe fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
+export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   return header(mapping)[0].plan.pool_bytes(pool)
 }
 
 /// Takes the images away, and gives back their memory and the retained files of the plan.
-export unsafe fn unmap(mapping: ptr) {
+export fn unmap(mapping: ptr) {
   let m = &header(mapping)[0]
   let entries = entries_of(mapping)
   let all = rows()

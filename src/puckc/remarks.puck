@@ -1,10 +1,8 @@
 /// What was said of a text: by a look at it alone, by the check of its program, or by a trial of its blocks. Each has
 /// memory of its own, since one goes while the others stay. And how the protocol has it.
-module Remarks
+raw module Remarks
 import Arenas
 import Excerpts
-import Files
-import Grammar
 import Lists
 import Looks
 import NameTable
@@ -42,17 +40,6 @@ export struct Facts {
   names: [NameTable.Line]           /// What names stand for.
   remarks: Lists.List(Remark)
   is_right: bool                    /// Whether nothing is wrong.
-}
-
-/// Has the remarks of [f] go with a change of their text. Those in what changed go.
-export positional fn shift(f: &Facts, was: [u8], now: [u8]) {
-  let by = TextChanges.change_of(was, now)
-  let _ = f.remarks.remove_where(predicate = (it) { it.start < by.end and it.end > by.start })
-  for k in 0..f.remarks.count {
-    let one = &f.remarks.used()[k] else { break }
-    one.start = TextChanges.moved_start(by, one.start, one.end)
-    one.end = TextChanges.moved(by, one.end)
-  }
 }
 
 // The words of [run] in [words].
@@ -99,13 +86,6 @@ example {
 /// Puts what of [all] was said of the file [path] behind [f].
 export positional fn take_messages(f: &Facts, by: By, all: [Looks.Message], path: [u8]) {
   for one in all { if one.path == path { put_remark(&f, by, one) } }
-}
-
-/// Puts what the parser says of the text [own] behind [f].
-export positional fn put_grammar(f: &Facts, own: &Files.File) {
-  for x in own.mistakes {
-    put_remark(&f, .look, Looks.Message(path = "", said = x, words = own.words, edits = own.edits, is_remark = false))
-  }
 }
 
 /// Whether the byte [at] of [tree] lies in a world or a node, which only the check of the program looks at.

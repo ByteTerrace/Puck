@@ -64,7 +64,7 @@ positional fn renew(b: &Bench) {
 }
 
 /// Whether [e] is the function of a system that ends a program.
-export positional fn is_exit(m: &Pir.Module, e: Pir.External) -> bool {
+positional fn is_exit(m: &Pir.Module, e: Pir.External) -> bool {
   let name = Pir.text(of = &m, symbol = e.symbol)
   return e.convention != .puck and (name == "ExitProcess" or name == "exit")
 }

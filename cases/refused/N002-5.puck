@@ -1,13 +1,9 @@
 // edits mend it
-module Main
-unsafe {
-  foreign win64 "kernel32.dll" {
-  }
+raw module Main
+foreign win64 "kernel32.dll" {
 }
-unsafe {
-  foreign win64 {
-    // says N002 suggestion
-    fn pointer(at: u32) -> u32
-  }
+foreign win64 {
+  // says N002 suggestion
+  fn pointer(at: u32) -> u32
 }
 module Math

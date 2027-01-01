@@ -91,7 +91,7 @@ export struct BuiltIn {
   is_bare: bool = false          /// Whether its value may be a number without a type.
   stays: bool = false            /// Whether it only makes a number of others, and so writes nowhere.
   reads: bool = false            /// Whether it can be written once more in place of its value, for next to nothing.
-  needs_scope: bool = false           /// Whether using it requires a memory contract.
+  is_raw: bool = false           /// Whether only a raw module has it.
 }
 
 /// A name. [words] are those that a call has to give its values, with a space between, if it has to.
@@ -149,25 +149,25 @@ export const rows: [Row] = [
   Row(text = "size", is = BuiltIn(does = .size)),
   Row(text = "load", is = BuiltIn(does = .load, takes = 2)),
   Row(text = "store", is = BuiltIn(does = .store, takes = 3)),
-  Row(text = "address", is = BuiltIn(does = .address, needs_scope = true)),
+  Row(text = "address", is = BuiltIn(does = .address, is_raw = true)),
   Row(text = "function_entry", is = BuiltIn(does = .address)),
   Row(text = "view_as", is = BuiltIn(does = .claim, takes = 2)),
-  Row(text = "view_from_pointer", is = BuiltIn(does = .claim, takes = 3, needs_scope = true)),
-  Row(text = "atomic_exchange", is = BuiltIn(does = .share, op = .exchange, takes = 3, needs_scope = true)),
-  Row(text = "atomic_add", is = BuiltIn(does = .share, op = .exchange_add, takes = 3, needs_scope = true)),
-  Row(text = "atomic_and", is = BuiltIn(does = .share, op = .exchange_and, takes = 3, needs_scope = true)),
-  Row(text = "atomic_or", is = BuiltIn(does = .share, op = .exchange_or, takes = 3, needs_scope = true)),
-  Row(text = "atomic_xor", is = BuiltIn(does = .share, op = .exchange_xor, takes = 3, needs_scope = true)),
+  Row(text = "view_from_pointer", is = BuiltIn(does = .claim, takes = 3, is_raw = true)),
+  Row(text = "atomic_exchange", is = BuiltIn(does = .share, op = .exchange, takes = 3, is_raw = true)),
+  Row(text = "atomic_add", is = BuiltIn(does = .share, op = .exchange_add, takes = 3, is_raw = true)),
+  Row(text = "atomic_and", is = BuiltIn(does = .share, op = .exchange_and, takes = 3, is_raw = true)),
+  Row(text = "atomic_or", is = BuiltIn(does = .share, op = .exchange_or, takes = 3, is_raw = true)),
+  Row(text = "atomic_xor", is = BuiltIn(does = .share, op = .exchange_xor, takes = 3, is_raw = true)),
   Row(
     text = "atomic_compare_exchange",
     words = " at expected value",
-    is = BuiltIn(does = .swap_if, op = .exchange_if, takes = 4, needs_scope = true),
+    is = BuiltIn(does = .swap_if, op = .exchange_if, takes = 4, is_raw = true),
   ),
-  Row(text = "load_acquire", is = BuiltIn(does = .share, op = .load_acquire, takes = 2, needs_scope = true)),
-  Row(text = "store_release", is = BuiltIn(does = .share, op = .store_release, takes = 3, needs_scope = true)),
+  Row(text = "load_acquire", is = BuiltIn(does = .share, op = .load_acquire, takes = 2, is_raw = true)),
+  Row(text = "store_release", is = BuiltIn(does = .share, op = .store_release, takes = 3, is_raw = true)),
   Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
   Row(text = "pause", is = BuiltIn(does = .rest, op = .pause, takes = 0)),
-  Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, needs_scope = true)),
+  Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),
   Row(text = "erase", is = BuiltIn(does = .erase, op = .erase)),
   Row(text = "reveal", is = BuiltIn(does = .reveal, op = .reveal)),
   Row(text = "fault", is = BuiltIn(does = .fail)),

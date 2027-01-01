@@ -1,7 +1,7 @@
 // edits mend it
-module Main
+raw module Main
 struct Seat { a: u32 b: u64 }
-export unsafe fn a(p: ptr) {
+export fn a(p: ptr) {
   let s = Seat(p)
   // says N011 suggestion "`s` is a copy of `Seat(p)`"
   s.a = 4

@@ -20,7 +20,7 @@ import Supplies
 const outer: u32 = Abodes.outer
 
 /// In place of a number: there is none.
-export const nowhere: u32 = greatest(u32)
+const nowhere: u32 = greatest(u32)
 
 /// One step of the ways of all places: the shape in front of it, the first place that stands there, and what goes on
 /// from here, each as one more than a number or 0.

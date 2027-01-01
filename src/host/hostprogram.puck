@@ -1,7 +1,8 @@
 /// Host executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the launcher. Reads the install
 /// record, fetches updates, maps the node plan ([Map]), builds the host table and boot record, and invokes [run] with
 /// the host table, arena, and boot record. When [run] returns `1`, the host hot-swaps to the next node plan; the host
-/// itself exits with `2` so the launcher restarts into a staged host.
+/// itself exits with `2` so the launcher restarts into a staged host. This module is raw because it enters mapped code
+/// and builds raw ABI structures.
 ///
 ///     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
 ///       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>] [--devices none|<name>]
@@ -21,7 +22,7 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the launcher).
-module HostProgram takes ArmFirmware, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Firmware, Gates, Heads, Host, Identities, Installs, Map, MemoryFiles, Os, Pages, PageSounds, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
+raw module HostProgram takes ArmFirmware, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Firmware, Gates, Heads, Host, Identities, Installs, Map, MemoryFiles, Os, Pages, PageSounds, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
 import FileAccess
 import Heads
@@ -50,7 +51,7 @@ import Boots
 import Identities
 import Installs
 
-unsafe { foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 } }
+foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
 // The most words that [read_asked] reads behind <store>, and the most cores that --cores takes.
 const most_words = 1024
@@ -92,11 +93,11 @@ const trying: u32 = 0x10000
 const consoled: u32 = 0x20000
 
 entry(start: ptr) -> u32 {
-  if unsafe { not Os.begin(start = start) } { return Os.end(code = u32(Exit.refused)) }
-  return unsafe { Os.end(code = launched(start = start)) }
+  if not Os.begin(start = start) { return Os.end(code = u32(Exit.refused)) }
+  return Os.end(code = launched(start = start))
 }
 
-unsafe fn launched(start: ptr) -> u32 {
+fn launched(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
   Terminal.begin(start = start)
   let verb = Terminal.argument(index = 1, to = stack([u8; Terminal.argument_room])) else { return usage() }
@@ -147,7 +148,7 @@ fn first_install() -> u32 {
     Terminal.say(text = "refused REL05\n")
     return u32(Exit.refused)
   }
-  unsafe { ChannelDownloads.set_server(at = address(server)) }
+  ChannelDownloads.set_server(at = address(server))
   let good = Terminal.enter(create = true, who = "the host's first install")
       and Updates.install(channel = channel, own = own, pinned = true)
   return u32(if good then Exit.good else Exit.refused)
@@ -323,7 +324,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
       plain = "",
     )
   }
-  unsafe { ChannelDownloads.set_server(at = address(asked.server)) }
+  ChannelDownloads.set_server(at = address(asked.server))
   let is_served = length(ChannelDownloads.server()) > 0
   // [Installs.may_begin] takes an empty `saves` away, so only a system that then installs asks it.
   if is_served and before != .whole and Os.installs_alone() and before.may_begin() {
@@ -336,9 +337,9 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   let found = r.read()
   if found != .whole { return found.refuse() }
-  let pages = unsafe { Os.reserve(bytes = size(Launch)) }
-  if unsafe { pages == null } { return refused(text = "refused: the launch's pages\n", plain = Terminal.no_memory) }
-  let l = unsafe { &Launch(pages) }
+  let pages = Os.reserve(bytes = size(Launch))
+  if pages == null { return refused(text = "refused: the launch's pages\n", plain = Terminal.no_memory) }
+  let l = &Launch(pages)
   l.flags = asked.flags & ~(trying | consoled)
   l.ticks = asked.ticks
   l.frames = asked.frames
@@ -366,7 +367,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     )
   }
   let follows = asked.flags & Boots.following != 0
-  if unsafe { not Codes.take_release(text = accepted.rest, name = address(l.manifest), follows = follows) } {
+  if not Codes.take_release(text = accepted.rest, name = address(l.manifest), follows = follows) {
     Terminal.say_failure(text = "the store could not keep which rules belong to which plan", after = "\n")
   }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
@@ -552,7 +553,7 @@ fn say_world(family: [u8], id: [u8; 32], what: [u8]) {
 
 // Builds the read-only boot record (`spec/abi.md` §1): header, world entries, and scheduled switches. Returns null if
 // reserving or protecting memory fails.
-unsafe fn boot(l: &Launch, plays: &[Replays.Play; Replays.most_plays], ordinal: u32) -> ptr {
+fn boot(l: &Launch, plays: &[Replays.Play; Replays.most_plays], ordinal: u32) -> ptr {
   let count = l.worlds
   var switches: u32 = 0
   for i in l.order[0..count] {
@@ -598,9 +599,9 @@ unsafe fn boot(l: &Launch, plays: &[Replays.Play; Replays.most_plays], ordinal: 
 // Reads which data the worlds of this store are given (`spec/release.md` §4): the file `data` has a line for each, with
 // its name and the digest of the object with its bytes. Returns how many there are, none without the file.
 fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_most {
-  let path = unsafe { StorePaths.path_of(after = "/data", name = "", out = stack([u8; Os.path_room])) }
+  let path = StorePaths.path_of(after = "/data", name = "", out = stack([u8; Os.path_room]))
   let file = stack(Texts.Cursor)
-  if unsafe { FileAccess.read_file(path = path, most = data_most, to = &file) != .good } { return 0 }
+  if FileAccess.read_file(path = path, most = data_most, to = &file) != .good { return 0 }
   var count: u32 in 0..=Boots.given_most = 0
   var left = file.rest
   for turn in 0..data_lines {
@@ -622,22 +623,22 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
 // Runs the node and handles hot swaps: closes gates and parks workers (Host.swap_begin), maps the new plan, switches
 // execution (Host.swap_end), and only then unmaps the previous plan.
 fn run_node(l: &Launch, plays: &[Replays.Play; Replays.most_plays]) -> u32 {
-  let host = unsafe { Host.table(directory = address(StorePaths.root())) }
+  let host = Host.table(directory = address(StorePaths.root()))
   // The node runs its ticks on this thread, and gets others for the rest.
   Os.name_thread(name = "ticks")
-  if unsafe { host == null } { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }
+  if host == null { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }
   // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md` §6).
-  var arena = unsafe { null }
+  var arena = null
   var arena_bytes: u32 = 0
-  var retiring = unsafe { null }
+  var retiring = null
   let plan = stack(Plan.Plan)
   for round in 0..greatest(u32) {
-    let mapping = unsafe { l.map_node(&plan) }
-    if unsafe { mapping == null } { return u32(Exit.refused) }
-    if unsafe { arena == null } {
+    let mapping = l.map_node(&plan)
+    if mapping == null { return u32(Exit.refused) }
+    if arena == null {
       arena_bytes = (min(plan.arena, last_page) + (page_bytes - 1)) & last_page  // The next one may use the rest.
-      unsafe { arena = Os.reserve(bytes = arena_bytes) }
-      if unsafe { arena == null } {
+      arena = Os.reserve(bytes = arena_bytes)
+      if arena == null {
         return refused(text = "refused: the OS refused the arena's pages\n", plain = Terminal.no_memory)
       }
     }
@@ -650,26 +651,22 @@ fn run_node(l: &Launch, plays: &[Replays.Play; Replays.most_plays]) -> u32 {
       )
       return u32(Exit.refused)
     }
-    let target = unsafe { Map.export_address(mapping = mapping, code = plan.entry, ordinal = plan.run) }
-    if unsafe { target == null } {
-      return refused(text = "refused: the entry block's image has no run export\n", plain = "")
-    }
-    let block = unsafe { arena + plan.entry_at }
-    if unsafe { retiring == null } {
-      unsafe { Host.begin(mapping = mapping, code = plan.entry, block = block) }
+    let target = Map.export_address(mapping = mapping, code = plan.entry, ordinal = plan.run)
+    if target == null { return refused(text = "refused: the entry block's image has no run export\n", plain = "") }
+    let block = arena + plan.entry_at
+    if retiring == null {
+      Host.begin(mapping = mapping, code = plan.entry, block = block)
     } else {
-      unsafe { Host.swap_end(mapping = mapping, code = plan.entry, block = block) }
-      unsafe { Map.unmap(mapping = retiring) }
+      Host.swap_end(mapping = mapping, code = plan.entry, block = block)
+      Map.unmap(mapping = retiring)
       l.reason = 3
     }
-    unsafe { retiring = mapping }
-    let record = unsafe { l.boot(plays = &plays, ordinal = plan.run) }
-    if unsafe { record == null } {
-      return refused(text = "refused: the boot record's pages\n", plain = Terminal.no_memory)
-    }
-    unsafe { Saves.set_boot(boot = record) }
-    let result = unsafe { run(at = target, host = host, arena = block, boot = record) }
-    unsafe { Os.release(at = record) }
+    retiring = mapping
+    let record = l.boot(plays = &plays, ordinal = plan.run)
+    if record == null { return refused(text = "refused: the boot record's pages\n", plain = Terminal.no_memory) }
+    Saves.set_boot(boot = record)
+    let result = run(at = target, host = host, arena = block, boot = record)
+    Os.release(at = record)
     if result != swaps_plan {
       Endpoint.finish()
       Saves.settle()
@@ -688,7 +685,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; Replays.most_plays]) -> u32 {
       return u32(Exit.refused)
     }
     Host.swap_begin()
-    unsafe { Bytes.copy(to = address(l.node), from = Host.next_plan(), count = length(l.node)) }
+    Bytes.copy(to = address(l.node), from = Host.next_plan(), count = length(l.node))
   }
   return u32(Exit.refused)
 }
@@ -707,7 +704,7 @@ fn explain_node(line: [u8]) {
 }
 
 // Loads, validates, and maps the node plan named by l.node; returns null after logging any refusal.
-unsafe fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
+fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   if Codes.find(kind = "node", family = Os.system, plan = l.node, to = l.code) != .got {
     Terminal.say_name(
       before = "refused PKM20: the release gives no code table of the node plan ",

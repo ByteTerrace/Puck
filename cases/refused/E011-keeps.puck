@@ -1,5 +1,5 @@
 // What a function keeps is found from its body and from what it calls, and the refusal says which view goes where.
-module Wrong
+raw module Wrong
 import Lists
 struct Work { last: [u8] = "" names: [[u8]] = [] }
 fn note(w: &Work, names: [[u8]]) { for n in names { w.last = n } }
@@ -42,4 +42,4 @@ fn pushed(to: &Lists.List([u8]), n: u8) -> bool {
   return Lists.push(to = &to, item = [n])
 }
 // Nothing is known of code that takes an address, so it counts as keeping all.
-fn at(w: &Work, key: [u8]) -> u64 { return unsafe { if length(w.last) > 0 then 0 else u64(address(key)) } }
+fn at(w: &Work, key: [u8]) -> u64 { return if length(w.last) > 0 then 0 else u64(address(key)) }

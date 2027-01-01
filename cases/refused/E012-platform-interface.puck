@@ -1,3 +1,4 @@
+// says E012 placeholder
 module Door implements Way
 export fn opens(key: u32) -> bool { return key == 3 }
 interface Way platform {

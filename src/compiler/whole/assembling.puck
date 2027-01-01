@@ -9,7 +9,7 @@
 ///
 /// Each world is read and made by itself ([Worldmaking]), so the cost is that of reading the program for each world.
 /// What the cache folder has of the proofs and the code of its functions is not made again ([Packs]).
-module Assembling
+raw module Assembling
 import Arenas
 import CommandLines
 import Composing

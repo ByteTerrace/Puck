@@ -1,7 +1,7 @@
-module sched
+raw module sched
 state {
 }
-export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
+export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return 0
 }
 module os

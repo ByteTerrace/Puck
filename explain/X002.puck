@@ -1,4 +1,4 @@
-module Far
-unsafe { cell box }
-unsafe fn far() -> ptr { return address(box) }
-example { unsafe { far() == null } }  // says X002
+raw module Far
+cell box
+fn far() -> ptr { return address(box) }
+example { far() == null }  // says X002

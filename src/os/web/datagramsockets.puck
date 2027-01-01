@@ -1,24 +1,22 @@
 /// Uses the page server's IPv4 socket through a WebSocket (`spec/web.md` §10). Open the page with `?network` and allow
 /// networking. Loopback refers to the server. The relay binds before it accepts the WebSocket. A browser hides the HTTP
 /// status of a refused connection, so a busy port and a missing relay both give `unavailable`.
-module WebDatagramSockets implements DatagramSockets
+raw module WebDatagramSockets implements DatagramSockets
 import Datagrams
 import Udp
 
-unsafe {
-  foreign c {
-    fn find(name: ptr) -> ptr
-    // send_datagrams returns 2 while connecting, 1 on success, 3 for a zero destination port and 0 when closed.
-    // receive_datagrams returns the count or -1 if the relay closed, even if it delivered a final batch.
-    fn move(batch: ptr) -> u32
-  }
+foreign c {
+  fn find(name: ptr) -> ptr
+  // send_datagrams returns 2 while connecting, 1 on success, 3 for a zero destination port and 0 when closed.
+  // receive_datagrams returns the count or -1 if the relay closed, even if it delivered a final batch.
+  fn move(batch: ptr) -> u32
 }
 
 // The page owns the receive queue. Keep the callbacks and the bind request while the handshake is pending.
 struct Socket { send: ptr receive: ptr port: u16 loopback: bool pending: bool }
 
 // The page takes its bind request from the batch header. Never overwrite the world's export.
-positional unsafe fn hand(own: &Socket, batch: ptr) -> u32 {
+positional fn hand(own: &Socket, batch: ptr) -> u32 {
   let given = stack(Datagrams.Batch)
   if batch != null { given = Datagrams.Batch(batch) }
   given.port = own.port
@@ -30,21 +28,21 @@ example { size(Socket) <= 64 }
 
 /// Starts a relay request or polls the one in progress. Only an accepted connection counts as an open port.
 export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
-  let own = unsafe { &Socket(address(socket)) }
+  let own = &Socket(address(socket))
   if not own.pending or port != own.port or loopback != own.loopback { close(host = host, socket = &socket) }
-  if unsafe { own.send == null } {
-    let all = unsafe { host.sym(library = "page", symbol = "find") }
-    if unsafe { all == null } { return u32(Udp.Failure.unavailable) }
-    unsafe { own.send = find(at = all, name = "send_datagrams") }
-    unsafe { own.receive = find(at = all, name = "receive_datagrams") }
-    if unsafe { own.send == null or own.receive == null } {
-      unsafe { own.send = null }
+  if own.send == null {
+    let all = host.sym(library = "page", symbol = "find")
+    if all == null { return u32(Udp.Failure.unavailable) }
+    own.send = find(at = all, name = "send_datagrams")
+    own.receive = find(at = all, name = "receive_datagrams")
+    if own.send == null or own.receive == null {
+      own.send = null
       return u32(Udp.Failure.unavailable)
     }
   }
   own.port = port
   own.loopback = loopback
-  match unsafe { hand(&own, null) } {
+  match hand(&own, null) {
     1 { own.pending = false return 0 }
     2 { own.pending = true return u32(Udp.Failure.connecting) }
     else {
@@ -55,7 +53,7 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
 }
 
 /// Reports acceptance by the browser. The page cannot see whether the server's UDP send succeeded.
-export unsafe fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let own = &Socket(address(socket))
   if own.port == 0 or own.pending { return u32(Udp.Failure.closed) }
   return match hand(&own, batch) {
@@ -66,7 +64,7 @@ export unsafe fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 }
 
 /// Takes up to 16 messages. The page drops new arrivals while its queue holds 256.
-export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let came = &Datagrams.Batch(batch)
   came = Datagrams.Batch()
   let own = &Socket(address(socket))
@@ -83,9 +81,9 @@ export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 
 /// Cancels a pending request or closes the WebSocket. The server releases the port when it sees the close.
 export fn close(host: Host, socket: &[u8; 64]) {
-  let own = unsafe { &Socket(address(socket)) }
+  let own = &Socket(address(socket))
   if own.port == 0 { return }
   own.port = 0
   own.pending = false
-  let _ = unsafe { hand(&own, null) }
+  let _ = hand(&own, null)
 }

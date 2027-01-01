@@ -1,7 +1,7 @@
 /// What the client of Git leaves behind if the disk fails at any step, or the power goes there. Each change is made on
 /// a disk of memory ([Disk.World]) as often as it makes calls, and each time another one is refused: once, once
 /// although it was done, or that one and all behind it. See the README.
-module GitFaultTrials
+raw module GitFaultTrials
 import Arenas
 import Disk
 import FileSystem
@@ -64,10 +64,6 @@ positional fn at(b: &Bench, path: [u8]) -> [u8] { return b.room.joined(stack([b.
 
 positional fn put(b: &Bench, path: [u8], text: [u8]) {
   let _ = FileSystem.write(at(&b, path), text, .stored, FileSystem.How(), stack(SystemErrors.Failure))
-}
-
-positional fn has(b: &Bench, path: [u8], text: [u8]) -> bool {
-  return (FileSystem.read(at(&b, path), 1024, &b.room, stack(SystemErrors.Failure)) else "") == text
 }
 
 positional fn is_absent(b: &Bench, path: [u8]) -> bool {

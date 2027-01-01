@@ -54,7 +54,7 @@ export struct Effects {
 }
 
 /// The effect of the function [at] of [m].
-export positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
+positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
   return (m.functions.get(at) else Modules.Function(effect = .node)).effect
 }
 
@@ -220,9 +220,8 @@ positional fn walk_one(
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
   if supply.short { return false }
-  // The question and answer of an image entry are buffers supplied by the node. Their addresses
-  // are part of the calling convention. The steps of the entry and its callees still count.
-  if not Modules.answers(f) and takes_address(&types, &m, at) { effect = .node }
+  // Who takes or gives a bare address works for a node, whatever it does with it.
+  if takes_address(&types, &m, at) { effect = .node }
   for value in body.values {
     // Shaders have numbers of 128 bits, and no vectors of them.
     let is = types.row(value.type).is
@@ -609,7 +608,7 @@ positional fn beyond_interface(
       // It is told at the header of the module, by its name, since the interface is what says the limit.
       // An interface can stand in the file in front of that header.
       let first = tree.node(tree.child(0, .Module)).first
-      let name = tree.tokens.token(sat(first + 1))
+      let name = tree.tokens.token(sat(first + (if tree.tokens.text(first) == "raw" then 2 else 1)))
       let say = "Function `{a}` {b}, which its interface does not allow"
       book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
       break

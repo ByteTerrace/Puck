@@ -1,8 +1,9 @@
 /// Whether the saves of a channel reach a release. A plan has a migration from the plan before it alone, so a node
 /// brings an older save over each plan between the two, which it fetches (`spec/plan.md` §7). It runs each of them too,
 /// so it needs their code for its processor, to which it comes from code table to code table (`src/host/codes.puck`).
-/// Where the author composed one of them and never released it, that save goes no further and its world stops.
-module ReachableSaves
+/// Where the author composed one of them and never released it, that save goes no further and its world stops. The
+/// module is raw because a plan is opened in memory that its reader has by address.
+raw module ReachableSaves
 import Arenas
 import CodeTables
 import Console
@@ -22,7 +23,7 @@ import Supplies
 import SystemErrors
 
 /// The most plans that [check] follows from one of a release.
-export const most_plans: u32 = 65536
+const most_plans: u32 = 65536
 
 // Where the way back from a plan ended: at one that the channel [met], at one that [began] with nothing before it, at one
 // that the channel lacks and nobody can read, at [most_plans], or at a question without an answer.
@@ -261,16 +262,14 @@ positional fn open(m: &Program.Program, name: u256, bytes: [u8], table: [u8], wh
   store(u256, digest, name) else { return false }
   let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
   let target = if who == "web" then FramePrograms.Target.web else .vulkan
-  return unsafe {
-    to.open(
-      name = digest,
-      bytes = bytes,
-      table = table,
-      memory = address(memory),
-      processor = Processors.named(who),
-      target = u32(target),
-    ) == .none
-  }
+  return to.open(
+    name = digest,
+    bytes = bytes,
+    table = table,
+    memory = address(memory),
+    processor = Processors.named(who),
+    target = u32(target),
+  ) == .none
 }
 
 // What stands before [at], which is not the first one.

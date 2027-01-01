@@ -31,26 +31,11 @@ export positional fn mac16_16(c: i32, a: i16, b: i16) -> i32 { return wrap(c + i
 /// Returns `c + (a * b >> 15)`.
 export positional fn mac16_32_q15(c: i32, a: i16, b: i32) -> i32 { return wrap(c + ((i64(a) * b) >> 15)) }
 
-/// Returns `c + (a * b >> 16)`.
-export positional fn mac16_32_q16(c: i32, a: i16, b: i32) -> i32 { return wrap(c + ((i64(a) * b) >> 16)) }
-
-/// Returns `a * b >> 11`.
-export positional fn mult16_16_q11(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 11 }
-
-/// Returns `a * b >> 13`.
-export positional fn mult16_16_q13(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 13 }
-
 /// Returns `a * b >> 14`.
 export positional fn mult16_16_q14(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 14 }
 
 /// Returns `a * b >> 15`.
 export positional fn mult16_16_q15(a: i16, b: i16) -> i32 { return (i32(a) * b) >> 15 }
-
-/// Returns `a * b >> 13`, rounded to the nearest.
-export positional fn mult16_16_p13(a: i16, b: i16) -> i32 { return (i32(a) * b + 4096) >> 13 }
-
-/// Returns `a * b >> 14`, rounded to the nearest.
-export positional fn mult16_16_p14(a: i16, b: i16) -> i32 { return (i32(a) * b + 8192) >> 14 }
 
 /// Returns `a * b >> 15`, rounded to the nearest.
 export positional fn mult16_16_p15(a: i16, b: i16) -> i32 { return (i32(a) * b + 16384) >> 15 }
@@ -81,17 +66,8 @@ export positional fn smulbb(a: i32, b: i32) -> i32 { return i32(low(a)) * low(b)
 /// Returns `a + low(b) * low(c)`.
 export positional fn smlabb(a: i32, b: i32, c: i32) -> i32 { return wrap(a + i32(low(b)) * low(c)) }
 
-/// Returns `low(a) * high(b)`.
-export positional fn smulbt(a: i32, b: i32) -> i32 { return i32(low(a)) * high(b) }
-
-/// Returns `a + low(b) * high(c)`.
-export positional fn smlabt(a: i32, b: i32, c: i32) -> i32 { return wrap(a + i32(low(b)) * high(c)) }
-
 /// Returns `high(a) * high(b)`.
 export positional fn smultt(a: i32, b: i32) -> i32 { return i32(high(a)) * high(b) }
-
-/// Returns `a + high(b) * high(c)`.
-export positional fn smlatt(a: i32, b: i32, c: i32) -> i32 { return wrap(a + i32(high(b)) * high(c)) }
 
 /// Returns `a * b >> 16`.
 export positional fn smulww(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 16) }
@@ -156,12 +132,6 @@ export positional fn saturate(x: i32, a: i32) -> i32 { return if x > a then a el
 /// Returns [x], or the nearest number that has 16 bits.
 export positional fn sat16(x: i32) -> i16 { return clamp(x, -32768, 32767) }
 
-/// Returns [x], or the nearest number that has 8 bits.
-export positional fn sat8(x: i32) -> i8 { return clamp(x, -128, 127) }
-
-/// Returns [x], or the nearest number that has 32 bits.
-export positional fn sat32(x: i64) -> i32 { return clamp(x, -2147483648, 2147483647) }
-
 /// Returns `x >> by`, rounded, in its low 16 bits.
 export positional fn round16(x: i32, by: i32) -> i16 { return low(pshr32(x, by)) }
 
@@ -188,9 +158,6 @@ export positional fn limit(a: i32, one: i32, other: i32) -> i32 {
   return if one > other then max(min(a, one), other) else max(min(a, other), one)
 }
 
-/// Returns 1, 0 or -1.
-export positional fn sign(a: i32) -> i32 { return if a > 0 then 1 else if a < 0 then -1 else 0 }
-
 // ---- Logarithms, roots and quotients
 
 /// Returns how many bits [x] needs, 0 for 0.
@@ -204,9 +171,6 @@ export positional fn zlog2(x: i32) -> i32 in 0..=31 { return max(ilog2(max(x, 1)
 
 /// Returns how many zeros stand in front of the bits of [x].
 export positional fn clz32(x: i32) -> i32 in 0..=32 { return i32(lzcnt(u32(wrap(u32(x))))) }
-
-/// Does the same for 16 bits, of which the lowest counts as one.
-export positional fn clz16(x: i16) -> i32 in 0..=32 { return clz32((i32(x) << 16) | 0x8000) }
 
 /// Does the same for 64 bits.
 export positional fn clz64(x: i64) -> i32 in 0..=64 {

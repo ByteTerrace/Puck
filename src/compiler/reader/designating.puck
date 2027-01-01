@@ -64,14 +64,14 @@ export positional fn of_local(c: &Writing.Writer, at: u32, node: u32) -> Writing
 }
 
 /// The token of the name that the declaration [node] gives.
-export positional fn name_token(c: &Writing.Writer, node: u32) -> u32 {
+positional fn name_token(c: &Writing.Writer, node: u32) -> u32 {
   let first = c.s.tree.node(node).first
   let kind = c.s.kind(node)
   return if kind == .Let or kind == .Var or kind == .For then sat(first + 1) else first
 }
 
 /// What [what] gives, which [node] names.
-export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32) -> Writing.Found {
+positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32) -> Writing.Found {
   let d = &c.draft
   match what.means {
     constant { return Constants.found(&c, nowhere, what.at) }
@@ -170,7 +170,7 @@ export positional fn script_place(c: &Writing.Writer, node: u32, at: u32) -> Wri
 }
 
 /// What the world gives an instance as the input [at].
-export positional fn input(c: &Writing.Writer, at: u32) -> Writing.Found {
+positional fn input(c: &Writing.Writer, at: u32) -> Writing.Found {
   let own = c.s.m.inputs.get(at) else { return c.broken() }
   if not c.s.is_known(own.type) { return c.broken() }
   let d = &c.draft
@@ -214,7 +214,7 @@ export positional fn no_value(c: &Writing.Writer, node: u32, what: Modules.Meani
         node,
         if c.s.permits(node)
             then "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nsuggestion: address({a})"
-            else "`{a}` names a cell\nhelp: Check what memory the cell holds.\nsuggestion: unsafe { address({a}) }",
+            else "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nplaceholder: 0",
         text,
         "",
       )

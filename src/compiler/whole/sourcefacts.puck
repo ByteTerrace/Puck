@@ -7,7 +7,7 @@
 /// a name that leads nowhere can hang on whether there is a module of that name, and on nothing in it.
 ///
 /// It costs one walk over the tokens of the source and one over its tree.
-module SourceFacts
+raw module SourceFacts
 import Arenas
 import CacheDigests
 import Files
@@ -89,7 +89,7 @@ positional fn test_at(tree: &Grammar.Tree, at: u32) -> u32? {
 
 /// The facts of the [Files.File] at the address [at], in memory of [room].
 export positional fn of_file(at: u64, room: &Supplies.Supply) -> Facts {
-  let file = unsafe { &view_from_pointer(&[Files.File], ptr(at), 1)[0] }
+  let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
   return of_tree(&file.tree, length(file.mistakes) != 0, &room)
 }
 
@@ -243,7 +243,7 @@ positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
 
 const text_of_example: [u8] = """
 /// It leads to [Linked.there].
-module Named implements Faces
+raw module Named implements Faces
 import Near
 const page: [u8] = file("page.txt")
 fn own(a: Types.One) -> u32 { return Far.far(a) }

@@ -1,35 +1,35 @@
 // A cell has 64 bytes wherever a program runs, and the next one lies right behind it.
-module Cells
+raw module Cells
 struct Whole { words: [u64; 8] }
 struct Long { words: [u64; 8] last: u8 }
 struct Pair { at: u64 bytes: u64 }
-unsafe { cell context }
-fn whole() -> u64 { return unsafe { Whole(address(context)).words[7] } }
+cell context
+fn whole() -> u64 { return Whole(address(context)).words[7] }
 fn first() -> u64 {
-  return unsafe { Long(address(context)).words[0] }  // says E020 "`Long` can reach 72 bytes behind the start of a cell, which has 64"
+  return Long(address(context)).words[0]  // says E020 "`Long` can reach 72 bytes behind the start of a cell, which has 64"
 }
 fn behind() -> u64 {
-  let at = unsafe { address(context) }
-  return unsafe { Pair(at + 48).bytes + Pair(at + 56).at }  // says E020 "`Pair` can reach 72 bytes"
+  let at = address(context)
+  return Pair(at + 48).bytes + Pair(at + 56).at  // says E020 "`Pair` can reach 72 bytes"
 }
-fn read() -> u32 { return unsafe { load(u32, address(context) + 60) } }
+fn read() -> u32 { return load(u32, address(context) + 60) }
 fn read_past() -> u32 {
-  return unsafe { load(u32, address(context) + 64) }  // says E020 "`u32` can reach 68 bytes"
+  return load(u32, address(context) + 64)  // says E020 "`u32` can reach 68 bytes"
 }
 fn write_past(n: u64) {
-  unsafe { store(u64, address(context) + 60, n) }  // says E020 "`u64` can reach 68 bytes"
+  store(u64, address(context) + 60, n)  // says E020 "`u64` can reach 68 bytes"
 }
-fn share() -> u32 { return unsafe { atomic_add(u32, address(context) + 60, 1) } }
+fn share() -> u32 { return atomic_add(u32, address(context) + 60, 1) }
 fn share_past() -> u32 {
-  return unsafe { atomic_add(u32, address(context) + 64, 1) }  // says E020 "`u32` can reach 68 bytes"
+  return atomic_add(u32, address(context) + 64, 1)  // says E020 "`u32` can reach 68 bytes"
 }
-fn view() -> [Pair] { return unsafe { view_from_pointer([Pair], address(context), 4) } }
+fn view() -> [Pair] { return view_from_pointer([Pair], address(context), 4) }
 fn view_past() -> [Pair] {
-  return unsafe { view_from_pointer([Pair], address(context), 5) }  // says E020 "`Pair` can reach 80 bytes"
+  return view_from_pointer([Pair], address(context), 5)  // says E020 "`Pair` can reach 80 bytes"
 }
-fn some(count: u64 in 0..=4) -> [Pair] { return unsafe { view_from_pointer([Pair], address(context), count) } }
+fn some(count: u64 in 0..=4) -> [Pair] { return view_from_pointer([Pair], address(context), count) }
 fn more(count: u64 in 0..=5) -> [Pair] {
-  return unsafe { view_from_pointer([Pair], address(context), count) }  // says E020 "`Pair` can reach 80 bytes"
+  return view_from_pointer([Pair], address(context), count)  // says E020 "`Pair` can reach 80 bytes"
 }
 // What an address of somebody else has behind it nobody knows here.
-unsafe fn given(at: ptr) -> u8 { return Long(at).last }
+fn given(at: ptr) -> u8 { return Long(at).last }

@@ -1,0 +1,28 @@
+module Counts
+export enum Color: u8 { red = 0 blue = 1 }
+export struct Tally { of: [u32; Color] }
+export state { totals: [u32; Color] }
+tick { wrap(totals[.blue] += 1) }
+export positional fn count(t: &Tally, c: Color) -> u32 {
+  wrap(t.of[c] += 1)
+  return t.of[c]
+}
+example {
+  let t = stack(Tally)
+  count(&t, .blue) == 1
+  count(&t, .blue) == 2
+  count(&t, .red) == 1
+  t.of[.blue] == 2
+  let own = stack(State)
+  tick(own = &own)
+  own.totals[.red] == 0 and own.totals[.blue] == 1
+}
+
+module Reads
+import Counts
+fn read(t: &Counts.Tally, c: Counts.Color) -> u32 { return t.of[c] }
+example {
+  let t = stack(Counts.Tally)
+  Counts.count(&t, .blue) == 1
+  read(t = &t, c = .blue) == 1
+}

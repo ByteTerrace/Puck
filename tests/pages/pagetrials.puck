@@ -1,7 +1,7 @@
 /// `pages`: goes over views that end where a page does, with nothing behind it, and over views that begin where one
 /// does, with nothing before it. The pages beside it are reserved and not committed, so one byte read or written past
 /// the view stops the program, also where the answer would be right. See the [README](README.md).
-module PageTrials takes Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+raw module PageTrials takes Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
 import BitWords
 import Console
 import Environment
@@ -11,7 +11,7 @@ import Program
 import SystemErrors
 import Views
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
 
 // Loops that only read. The answer takes in what each says.
 fn scans(a: [T], b: [T], it: T) -> u32 where T in unsigned {
@@ -86,7 +86,7 @@ fn sets(a: &[u64], b: [u64]) -> u32 {
 }
 
 // Goes over all lengths in the page at [at], at its end and at its start, and beside a view in memory of the stack.
-unsafe fn over(at: ptr, inner: &[T]) -> u32 where T in unsigned {
+fn over(at: ptr, inner: &[T]) -> u32 where T in unsigned {
   let most: u32 = Pages.page / size(T)
   let page: &[T] = view_from_pointer(&[T], at, most)
   var h: u32 = 0
@@ -111,7 +111,7 @@ unsafe fn over(at: ptr, inner: &[T]) -> u32 where T in unsigned {
 }
 
 // The same for sets.
-unsafe fn over_sets(at: ptr, inner: &[u64]) -> bool {
+fn over_sets(at: ptr, inner: &[u64]) -> bool {
   let most: u32 = Pages.page / size(u64)
   let page: &[u64] = view_from_pointer(&[u64], at, most)
   for n in 0..=200u32 {
@@ -130,7 +130,7 @@ unsafe fn over_sets(at: ptr, inner: &[u64]) -> bool {
 }
 
 // Says a number for each width, the same on every system, or stops.
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(9) }

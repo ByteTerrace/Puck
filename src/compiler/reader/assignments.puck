@@ -33,7 +33,7 @@ export struct Target {
 }
 
 /// The variable that the name at [node] is, with no member yet.
-export positional fn variable(c: &Writing.Writer, node: u32) -> Target {
+positional fn variable(c: &Writing.Writer, node: u32) -> Target {
   let at = c.draft.find(c.s.name(node, 0))
   let own = c.draft.locals.get(at) else { return Target() }
   if at == nowhere or own.stands != .value { return Target() }
@@ -41,7 +41,7 @@ export positional fn variable(c: &Writing.Writer, node: u32) -> Target {
 }
 
 /// What the member or lane [name] of [base] at [node] is.
-export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8], node: u32) -> Target {
+positional fn member_of(c: &Writing.Writer, base: Target, name: [u8], node: u32) -> Target {
   if not base.is_there or base.lane != nowhere { return Target() }
   let is = c.s.row(base.type).is
   var own = base

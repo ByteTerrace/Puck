@@ -10,7 +10,7 @@
 ///
 /// Of each byte only the last writer is kept. A few whole states lie between, with these, so that a tick can be played
 /// again one step at a time. What a value was made of is read off the steps that lead to it, back to what they load.
-module Retracing
+raw module Retracing
 import Arenas
 import Blueprints
 import Edited
@@ -38,7 +38,7 @@ import Worlds
 
 const nowhere: u32 = Pir.nowhere
 /// The address of the first byte of the arena.
-export const base: u64 = 4096
+const base: u64 = 4096
 // The bytes that the states between may take, and the steps of one call.
 const between: u64 = 32 << 20
 const most_steps: u64 = 1000000000
@@ -218,7 +218,7 @@ export positional fn open(
   until: u64,
   by: &Pages.System,
 ) -> bool {
-  unsafe { h.maker = address(w) }
+  h.maker = address(w)
   if not h.arena.open(by = &by, first = 1 << 26) or not h.scratch_arena.open(by = &by, first = 1 << 24) {
     h.trouble = "the system gives no memory"
     return false
@@ -328,7 +328,7 @@ positional fn wire(h: &History, w: &Worldmaking.Maker) -> bool {
   if not h.genesis(0) { return false }
   // Such a code is too large to be handed on, so it only gets its room here.
   let shelf: &[u64] = h.room.zeros(wrap(length(blocks) * (size(Code) / 8 + 1)))
-  unsafe { h.codes = view_from_pointer(&[Code], address(shelf), length(shelf) / (size(Code) / 8 + 1)) }
+  h.codes = view_from_pointer(&[Code], address(shelf), length(shelf) / (size(Code) / 8 + 1))
   var env = envs
   for k in 0..length(blocks) {
     let b = blocks[k]
@@ -350,7 +350,7 @@ positional fn wire(h: &History, w: &Worldmaking.Maker) -> bool {
     if one.begin == nowhere and one.tick == nowhere and not h.answers_of(k) { continue }
     let place = &h.memory[env..u64(env) + env_bytes(b)] else { return false }
     let oldest = if length(b.was) > 0 then b.was[0] else b.key
-    let head = unsafe { &TickEnvs.TickEnv(address(place)) }
+    let head = &TickEnvs.TickEnv(address(place))
     Origins.draws(out = &head.draws, world = h.world, instance = oldest)
     head.inputs = wrap(u32(length(b.inputs)))
     for i in 0..length(b.inputs) {
@@ -577,7 +577,7 @@ positional fn place_of(ask: Blueprints.Ask, nth: u32) -> u32 { return wrap(ask.o
 positional fn row_of(answer: Blueprints.Answer, nth: u32) -> u32 { return wrap(answer.offset + answer.stride * nth) }
 
 // What another world shows lies in a port behind the name of that world, the tick there, and a mark.
-export struct Shown { tag: u32 value: u32 }
+struct Shown { tag: u32 value: u32 }
 positional fn port_of(h: &History, port: Blueprints.Port) -> Shown {
   let v = stack(Layouts.Layout)
   let align = if h.layout_of(port.layout, &v) then max(v.align, 1) else 1
@@ -971,7 +971,7 @@ export const most_used: u32 = 12
 positional fn site_of(h: &History, c: &Code, function: u32, at: u32) -> Site {
   let m = &c.run.module
   let f = m.functions.get(function) else { return Site() }
-  let w = unsafe { &view_from_pointer(&[Worldmaking.Maker], h.maker, 1)[0] }
+  let w = &view_from_pointer(&[Worldmaking.Maker], h.maker, 1)[0]
   let made = stack(Site)
   made.function = h.room.copy(Pir.text(of = &m, symbol = f.name))
   let body = stack(Pir.Body)
@@ -1183,7 +1183,7 @@ positional fn put_used(h: &History, at: u32) {
 }
 
 /// What the place called [name] holds now, or nothing where it has no name that can be asked for.
-export positional fn value_of(h: &History, name: [u8]) -> [u8] {
+positional fn value_of(h: &History, name: [u8]) -> [u8] {
   let found = stack(Located.Found)
   if not Located.find(&h.room, &h.map, name, &found) { return "" }
   let place = stack(Located.Location)

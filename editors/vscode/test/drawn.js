@@ -31,7 +31,7 @@ const words = ['Sums', 'Pairs', 'Counts', 'next', 'most', 'twice', 'a', 'n', 'zz
 // first of these begins. A block goes to the last brace that closes in front of the next line that begins an item, or
 // else to that line.
 function without_torn(text, mistakes) {
-  const item = /^ *(\/\/\/|(module|interface|world|node|unsafe|import|input|state|random|const|struct|enum|flags|begin|tick|migrate|fn|positional|discrete|export|foreign|cell|entry|pass|example|property|identity|workload|script|rules)(?= +[A-Za-z_]| *\{| *\())/gm;
+  const item = /^ *(\/\/\/|(module|interface|world|node|raw|import|input|state|random|const|struct|enum|flags|begin|tick|migrate|fn|positional|discrete|export|foreign|cell|entry|pass|example|property|identity|workload|script|rules)(?= +[A-Za-z_]| *\{| *\())/gm;
   const lines = [...text.matchAll(item)].map(x => x.index);
   let at, now = text;
   for (const { index: begin } of text.matchAll(/example|property|identity/g)) {

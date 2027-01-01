@@ -24,7 +24,7 @@ export struct Step { does: Does = .saves register: u8 = 0 part: u8 = 0 bytes: u3
 export const most_steps: u32 = 15
 
 /// The most parts of a function that have a frame of their own.
-export const most_parts: u32 = 8
+const most_parts: u32 = 8
 
 /// From the byte [at] of the function on, [stands] of the steps of the part [part] stand. [from] is where the
 /// instruction begins that does or undoes the last one, or [at] if only the place in the code makes the difference. It
@@ -51,7 +51,7 @@ export const push_nonvol: u8 = 0
 export const alloc_large: u8 = 1
 export const alloc_small: u8 = 2
 export const save_xmm128: u8 = 8
-export const table_version: u8 = 1
+const table_version: u8 = 1
 export const chain_info: u8 = 4
 
 /// The operations on call frames (DWARF 5, §6.4.2): `DW_CFA_advance_loc`, `_offset` and `_restore` have their operand

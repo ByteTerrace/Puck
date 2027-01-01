@@ -16,7 +16,7 @@ The file uses [fixed records](README.md#conventions) without strings.
 off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 02 ("PUCKPKM", version 2)
 8    4     header size = 96
-12   4     flags = 1 when an entry has effect node, 0 otherwise
+12   4     flags = 1 for a raw module, 0 otherwise
 16   4     isa: 1 or 2 (spec/abi.md §1)
 20   4     page = 4096
 24   32    binding interface hash (plan.md §1)
@@ -99,7 +99,7 @@ slots and cells even when another names the same image. The same code can thus c
 
 The node names a [code table](plan.md#the-code-table), and that names the plan. Verify both digests, and choose
 [one image per entry](abi.md#1-the-puck-abi).
-Check ISA, reject world images with a node entry and match each import to a slot in order.
+Check ISA, reject raw world images and match each import to a slot in order.
 Functions require a code entry and ordinal. Other kinds use the
 [sentinel targets](plan.md#the-code-table).
 
@@ -114,7 +114,7 @@ Functions require a code entry and ordinal. Other kinds use the
 ## 6. What the host refuses
 
 `PKM20` means that the bytes of a plan, a code table or an image could not be verified or obtained. `PKM21` covers
-invalid plans, a code table for another plan or processor, and slot or ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects an image with a node entry
+invalid plans, a code table for another plan or processor, and slot or ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image
 in a world plan. Status 100 means OS allocation, protection or registration failed, or the store refused a read.
 Status 101 means the code pool could not supply an extent, or the system refused to commit it (`BUD04`).
 

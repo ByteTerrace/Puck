@@ -3,8 +3,8 @@
 ///
 /// [begin] reads a script, has the checker of the language try each question against the program of the worlds, and
 /// hands it to the node. [ask] says how far that is. Everything that the answer needs beside what the node keeps lies
-/// in the store, so any other process can ask too.
-module Consoling
+/// in the store, so any other process can ask too. The module is raw because a session is known by its address.
+raw module Consoling
 import Arenas
 import Askings
 import Blueprints
@@ -60,7 +60,7 @@ export struct Told {
 }
 
 /// Where the store [root] keeps its objects.
-export positional fn objects_of(r: &Supplies.Supply, root: [u8]) -> [u8] { return r.joined([root, "/objects"]) }
+positional fn objects_of(r: &Supplies.Supply, root: [u8]) -> [u8] { return r.joined([root, "/objects"]) }
 
 /// Connects to the worlds of the store of [p], if [p] is not connected. Returns nothing, or why it cannot.
 export positional fn reach(m: &Shell.Shell, p: &Place) -> [u8] {

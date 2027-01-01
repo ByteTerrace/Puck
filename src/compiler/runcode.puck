@@ -337,7 +337,7 @@ export const first_at: u32 = 33
 export const bound_bits: u64 = (1 << first_at) - 1
 
 /// How many words a value of [type] takes.
-export positional fn words_of(type: Pir.Type) -> u32 { return u32(type.lanes) * lane_words(type.kind) }
+positional fn words_of(type: Pir.Type) -> u32 { return u32(type.lanes) * lane_words(type.kind) }
 
 /// How many words a lane of [kind] takes.
 export positional fn lane_words(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }

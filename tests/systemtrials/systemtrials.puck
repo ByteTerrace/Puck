@@ -9,7 +9,7 @@
 /// for a user who may read all.
 ///
 /// A loss of power is no trial: what is said of that rests on what the documentation says ([FileSystem]).
-module SystemTrials takes Arenas, Bytes, ChildPromises, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Promises, Services, Startup, Streams, SystemTrials, Threads, Time
+raw module SystemTrials takes Arenas, Bytes, ChildPromises, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Promises, Services, Startup, Streams, SystemTrials, Threads, Time
 import ChildPromises
 import Children
 import Console
@@ -24,9 +24,9 @@ import SystemErrors
 import Texts
 import Time
 
-entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
 
-unsafe fn command(start: ptr) -> u32 {
+fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }

@@ -1,9 +1,9 @@
 // edits mend it
-module Main
+raw module Main
 // says T010 placeholder "`One` is ambiguous"
 positional struct One { a: u32 }
 export positional struct Far { at: ptr size: u32 = 0 }  // says T010 placeholder "`Far` is ambiguous"
-positional struct Near { size: u32 at: ptr = unsafe { null } }
+positional struct Near { size: u32 at: ptr = null }
 fn one(x: u32) -> u32 {
   let near = Near(x)
   return near.size

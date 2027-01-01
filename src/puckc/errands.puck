@@ -6,7 +6,8 @@
 /// files and the editor can hold newer texts than the disk. A name that reaches all of the checkout is worked out on
 /// the checkout itself, and only while no open text there differs from its file.
 ///
-module Errands
+/// The module is raw because threads, letters and errands are reached by their addresses.
+raw module Errands
 import Arenas
 import Commands
 import Examining
@@ -42,19 +43,19 @@ const address_digits: u32 = 20
 export enum Sort: u8 { tries = 0 rename = 1 }
 
 /// A file of the program.
-export struct Text { path: [u8] = "" text: [u8] = "" }
+struct Text { path: [u8] = "" text: [u8] = "" }
 
 /// A block of the text that is tried: the line where it begins, from 0, and its bytes.
-export struct Block { line: u32 = 0 start: u32 = 0 end: u32 = 0 }
+struct Block { line: u32 = 0 start: u32 = 0 end: u32 = 0 }
 
 /// What came of a block that was tried.
-export struct Outcome { line: u32 = 0 passed: bool = false }
+struct Outcome { line: u32 = 0 passed: bool = false }
 
 /// A new text of a file.
-export struct Changed { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
+struct Changed { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
 
 /// One piece of work. It lies at the start of its own arena, and whoever has its letter is alone with it.
-export struct Errand {
+struct Errand {
   arena: Arenas.Arena
   room: Supplies.Supply
   sort: Sort
@@ -84,7 +85,7 @@ export struct Errand {
 /// The thread, and the letters to it.
 export struct Office { box: Letters.Box desk: u64 is_open: bool count: u32 }
 
-positional unsafe fn errand_at(at: u64) -> &[Errand] where length(result) == 1 {
+positional fn errand_at(at: u64) -> &[Errand] where length(result) == 1 {
   return view_from_pointer(&[Errand], ptr(at), 1)
 }
 
@@ -125,19 +126,19 @@ export positional fn send(
   let m = &d.shell()[0]
   if not o.is_open {
     Letters.open(&o.box, &m.system)
-    unsafe { o.desk = u64(address(d)) }
-    unsafe { o.is_open = Os.thread(start = address(work), given = address(o), stack = Shell.stack_bytes) }
+    o.desk = u64(address(d))
+    o.is_open = Os.thread(start = address(work), given = address(o), stack = Shell.stack_bytes)
     if not o.is_open {
       refuse(&d, id, "The system gives no thread for this.")
       return true
     }
   }
-  let made = unsafe { u64(Arenas.root(by = &m.system, first = 1 << 22, bytes = size(Errand))) }
+  let made = u64(Arenas.root(by = &m.system, first = 1 << 22, bytes = size(Errand)))
   if made == 0 {
     refuse(&d, id, "puckc has no memory for this.")
     return true
   }
-  let e = unsafe { &errand_at(made)[0] }
+  let e = &errand_at(made)[0]
   e.room.open(&e.arena.source)
   let r = &e.room
   e.sort = sort
@@ -145,7 +146,7 @@ export positional fn send(
   e.uri = r.copy(own.uri)
   e.path = r.copy(own.path)
   e.version = r.copy(own.version)
-  e.was = r.copy(unsafe { OpenTexts.text_at(own.file) })
+  e.was = r.copy(OpenTexts.text_at(own.file))
   e.asked = r.copy(asked)
   e.now = r.copy(now)
   e.here = r.copy(m.here)
@@ -160,7 +161,7 @@ export positional fn send(
   if wide {
     for k in 0..d.documents.count {
       let one = &d.document(k)[0] else { break }
-      if one.is_open and (m.read(one.path) else "") != unsafe { OpenTexts.text_at(one.file) } { e.is_dirty = true }
+      if one.is_open and (m.read(one.path) else "") != OpenTexts.text_at(one.file) { e.is_dirty = true }
     }
   } else {
     let listed = stack(Lists.List(OpenTexts.Listed))
@@ -174,7 +175,7 @@ export positional fn send(
   }
   if sort == .tries { put_blocks(&e, own.file, only) }
   if r.short or e.letter == 0 or not is_read or not Letters.post(&o.box, .tried, r.decimal(made)) {
-    if e.letter != 0 { unsafe { Letters.drop(e.letter) } }
+    if e.letter != 0 { Letters.drop(e.letter) }
     e.arena.close()
     refuse(&d, id, if is_read then "puckc has no memory for this." else "A file of the program cannot be read.")
   }
@@ -183,7 +184,7 @@ export positional fn send(
 
 // Puts the blocks of the text [file] that can be tried into [e]: all, or the one that begins where [only] does.
 positional fn put_blocks(e: &Errand, file: u64, only: Grammar.Span) {
-  let tree = unsafe { &OpenTexts.file_at(file)[0].tree }
+  let tree = &OpenTexts.file_at(file)[0].tree
   let starts = e.room.line_starts(e.was)
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
@@ -204,7 +205,7 @@ positional fn put_blocks(e: &Errand, file: u64, only: Grammar.Span) {
 
 // ---- The thread
 
-unsafe fn work(given: ptr) -> u32 {
+fn work(given: ptr) -> u32 {
   let o = &view_from_pointer(&[Office], given, 1)[0]
   let d = &view_from_pointer(&[OpenTexts.Desk], ptr(o.desk), 1)[0]
   let m = stack(Shell.Shell)
@@ -217,10 +218,10 @@ unsafe fn work(given: ptr) -> u32 {
       Letters.wait(&o.box, greatest(u64))
       continue
     }
-    let at = Texts.parse_u64(text = unsafe { Letters.read(letter)[0].body }) else 0
-    unsafe { Letters.drop(letter) }
+    let at = Texts.parse_u64(text = Letters.read(letter)[0].body) else 0
+    Letters.drop(letter)
     if at == 0 { continue }
-    let e = unsafe { &errand_at(at)[0] }
+    let e = &errand_at(at)[0]
     if not is_open {
       e.said = "The system gives no memory for this."
     } else {
@@ -235,7 +236,7 @@ unsafe fn work(given: ptr) -> u32 {
 
 // Writes the address [at] into the letter [letter] and hands that to the thread that answers.
 positional fn finish(d: &OpenTexts.Desk, letter: u64, at: u64) {
-  let to = unsafe { Letters.read(letter)[0].body }
+  let to = Letters.read(letter)[0].body
   let digits = Texts.decimal(at, stack([u8; Texts.longest_number]))
   // [Texts.parse_u64] takes no zeros in front, so blanks fill the letter.
   for k in 0..length(to) { to[k] = ' ' }
@@ -243,7 +244,7 @@ positional fn finish(d: &OpenTexts.Desk, letter: u64, at: u64) {
   Views.copy(to = &to[from..], from = digits) else {
     Shell.warn("puckc: the letter of a finished errand is too short\n")
   }
-  unsafe { Letters.put(&d.box, letter) }
+  Letters.put(&d.box, letter)
 }
 
 positional fn is_trial_code(code: [u8]) -> bool { return code == "X004" or code == "X011" }
@@ -258,26 +259,26 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   // As the editor shows it, the program is taken without the tests whose syntax is wrong. A block of a file that has
   // one is not tried.
   for one in e.files.used() {
-    let read = unsafe { u64(Files.read(source = one.text, asked = .tree, by = &m.system)) }
+    let read = u64(Files.read(source = one.text, asked = .tree, by = &m.system))
     let left = Looks.without_torn_tests(&m.room, read, &m.system)
     var text = one.text
     if left.file != 0 {
       if one.path == e.path {
         say_torn(&e, one.text, read, left.first)
-        unsafe { file_at(left.file)[0].arena.close() }
-        unsafe { file_at(read)[0].arena.close() }
+        file_at(left.file)[0].arena.close()
+        file_at(read)[0].arena.close()
         Making.close(&h)
         return
       }
-      text = e.room.copy(unsafe { file_at(left.file)[0].tree.tokens.source })
-      unsafe { file_at(left.file)[0].arena.close() }
+      text = e.room.copy(file_at(left.file)[0].tree.tokens.source)
+      file_at(left.file)[0].arena.close()
     }
-    if read != 0 { unsafe { file_at(read)[0].arena.close() } }
+    if read != 0 { file_at(read)[0].arena.close() }
     Examining.add(&m, &h, one.path, text, one.path == e.path)
   }
   let told = stack(Examining.Told)
   // The blocks run as machine code too, as for `puckc check`. The interpreter alone gives up on a long block.
-  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   let _ = Trapping.open_trials(&host)
   let _ = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
   Sourcing.settle(&h.program)
@@ -333,14 +334,14 @@ example {
   below("D:/a", "D:/a/b.puck") == "b.puck" and below("D:/a", "D:/ab.puck") == "D:/ab.puck" and below("", "/b") == "/b"
 }
 
-positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
 // Says that no block of the text [text] of [e] was tried, since a test of it does not read: the mistake [said] of the
 // [Files.File] at [read].
 positional fn say_torn(e: &Errand, text: [u8], read: u64, said: Said.Mistake) {
-  let words = unsafe { file_at(read)[0].words }[said.problem.start..] else ""
+  let words = file_at(read)[0].words[said.problem.start..] else ""
   let problem = words[0..said.problem.length] else words
   e.said = e.room.joined([
     "This block was not tried, since a test of this text does not read, at line ",
@@ -491,10 +492,10 @@ positional fn why_not(m: &Shell.Shell, e: &Errand, root: [u8], asked: [u8], path
   for one in paths { m.room.push_all(&words, m.room.joined([one.text, "\0"])) }
   let log = m.room.joined([root, "/why.txt"])
   Shell.make_folders(root)
-  let to = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
+  let to = Os.open_append(path = address(m.room.joined([log, "\0"])))
   if to == 0 { return unsaid }
   let program = m.room.joined([m.own_path(), "\0"])
-  let _ = unsafe { Os.run_program_told(path = address(program), arguments = words.used(), to = to, started = null) }
+  let _ = Os.run_program_told(path = address(program), arguments = words.used(), to = to, started = null)
   Os.close(file = to)
   let said = Texts.trimmed(m.read(log) else "")
   return if said == "" then unsaid else e.room.copy(first_mistake(said))
@@ -516,7 +517,7 @@ positional fn first_mistake(said: [u8]) -> [u8] {
 export positional fn take(d: &OpenTexts.Desk, body: [u8]) {
   let at = Texts.parse_u64(text = Texts.trimmed(body)) else 0
   if at == 0 { return }
-  let e = unsafe { &errand_at(at)[0] }
+  let e = &errand_at(at)[0]
   if e.sort == .tries { give_tried(&d, &e) } else { give_renamed(&d, &e) }
   e.arena.close()
 }
@@ -524,7 +525,7 @@ export positional fn take(d: &OpenTexts.Desk, body: [u8]) {
 // The answer names the version that was tried. Of a text that has changed since nothing is published.
 positional fn give_tried(d: &OpenTexts.Desk, e: &Errand) {
   let of = d.find(e.uri)
-  if let own = &d.document(of)[0] { if unsafe { OpenTexts.text_at(own.file) } == e.was { d.take_trial(of, &e.facts) } }
+  if let own = &d.document(of)[0] { if OpenTexts.text_at(own.file) == e.was { d.take_trial(of, &e.facts) } }
   d.reply.begin()
   if e.id != "" {
     d.reply.write_id(e.id)

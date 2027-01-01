@@ -676,7 +676,7 @@ positional fn direction(c: &Writing.Writer, found: Writing.Found, x: u32) -> Wri
 }
 
 /// The struct that a sum with a carry gives, or for one of those that take away the difference with a borrow.
-export positional fn carry_type(c: &Writing.Writer, word: u32, adds: bool) -> u32 {
+positional fn carry_type(c: &Writing.Writer, word: u32, adds: bool) -> u32 {
   let types = &c.s.desk.types[0] else { return 0 }
   return c.s.typed(Types.Type(
     form = .record,
@@ -733,7 +733,7 @@ positional fn hashed(c: &Writing.Writer, taken: [Writing.Taken], node: u32) -> W
 
 /// Whether the values of [type] have an order of their own that a word can hold: numbers of up to 64 bits, truth values
 /// and the variants of an enum that hold nothing, by their numbers.
-export positional fn has_order(c: &Writing.Writer, type: u32) -> bool {
+positional fn has_order(c: &Writing.Writer, type: u32) -> bool {
   let row = c.s.row(type)
   if row.is.form == .choice { return row.is.marks & (.set | .optional) == .none and row.traits & .holds == .none }
   if row.is.form == .open { return row.is.marks & .number == .none }

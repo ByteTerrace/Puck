@@ -69,7 +69,7 @@ export positional fn due_beside(c: &Writing.Writer, op: Core.Op, other: u32, wan
 
 /// The type that is due for the operand [node] of a sum of the [type]: a choice between single numbers is one number
 /// for each lane of a vector.
-export positional fn for_each_lane(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+positional fn for_each_lane(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   if Operators.lanes_of(&c, type) < 2 { return type }
   let kind = c.s.kind(Typing.ungrouped(&c.s, node))
   let is_choice = kind == .Conditional or kind == .Match or kind == .Instead or kind == .Binary or kind == .Unary
@@ -94,7 +94,7 @@ positional fn holds_written(c: &Writing.Writer, node: u32) -> bool depth Desks.m
 
 /// The type of the single number [node] without one beside something of the [type]. Whole numbers beside a vector of
 /// `unit64` stay such, since hardly one of them is a `unit64`.
-export positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   let is_unit = Operators.lanes_of(&c, type) > 1 and Operators.kind_of(&c, type) == .unit64
   let is_whole = is_unit and Calling.hint(&c, node) == 0 and Calling.decimal_in(&c, node) == nowhere
   return if is_whole then c.s.plain(.i32) else Operators.spread(&c, type, 1)
@@ -102,7 +102,7 @@ export positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u3
 
 /// Whether [node], a factor of a product of vectors where a [want] is due, is made of a vector that is written there
 /// and whose lanes have another type ([is_made_written]). It keeps that, as what is made of a name does.
-export positional fn is_own_factor(c: &Writing.Writer, op: Core.Op, node: u32, want: u32) -> bool {
+positional fn is_own_factor(c: &Writing.Writer, op: Core.Op, node: u32, want: u32) -> bool {
   if op != .multiply or Operators.lanes_of(&c, want) < 2 or not is_made_written(&c, node) { return false }
   let type = Calling.hint(&c, node)
   return is_formula_type(&c, type) and Operators.kind_of(&c, type) != Operators.kind_of(&c, want)
@@ -158,13 +158,13 @@ positional fn keeps_lanes(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// Whether [node] is a choice of which each way is a vector that is written there.
-export positional fn chooses_written(c: &Writing.Writer, node: u32) -> bool {
+positional fn chooses_written(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
   return c.s.kind(one) == .Conditional and is_vector_node(&c, c.s.part(one, 1)) and is_vector_node(&c, c.s.part(one, 2))
 }
 
 /// The type that is due for the side [node] beside [first]: that of a set of flags for one whose flags say no type.
-export positional fn set_beside(c: &Writing.Writer, first: Writing.Found, node: u32, due: u32) -> u32 {
+positional fn set_beside(c: &Writing.Writer, first: Writing.Found, node: u32, due: u32) -> u32 {
   let is_set = first.is == .value and c.s.row(first.type).is.marks & .set != .none
   return if is_set and Calling.waits(&c, node) then Operators.bare(&c, first.type) else due
 }
@@ -181,7 +181,7 @@ export positional fn is_formula_type(c: &Writing.Writer, type: u32) -> bool {
 }
 
 /// What [op] makes of two sets of flags, or `none` where neither is one.
-export positional fn of_flags(
+positional fn of_flags(
   c: &Writing.Writer,
   op: Core.Op,
   a: Writing.Found,
@@ -225,7 +225,7 @@ export positional fn of_flags(
 }
 
 /// An address and so many bytes, or `none` where neither operand is an address.
-export positional fn of_address(
+positional fn of_address(
   c: &Writing.Writer,
   op: Core.Op,
   a: Writing.Found,

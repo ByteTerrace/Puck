@@ -1,0 +1,103 @@
+/// Lists the E012 edits that a module's permission now covers. Each reading has its own set of modules. Callers take
+/// the union of the edits before replacing any source.
+raw module ScopeEdits
+import Assembling
+import Builtins
+import Commands
+import Core
+import Examining
+import Making
+import Grammar
+import Lists
+import Shell
+import Sourcing
+import Subjects
+import Texts
+
+/// Read the requested program together, or each independent example on its own.
+export positional fn list(m: &Shell.Shell, paths: [Shell.Path], each: bool) -> u32 {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return 1 }
+  if not each { return if read(&m, sources.used()) then 0 else 1 }
+  for one in sources.used() {
+    if not one.is_asked or Texts.find_word(text = one.text, word = "raw module", from = 0) == none { continue }
+    if not read(&m, stack([one])) { return 1 }
+  }
+  return 0
+}
+
+positional fn read(m: &Shell.Shell, sources: [Assembling.Source]) -> bool {
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { return false }
+  for one in sources { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  h.program.skims = true
+  let ok = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = Commands.deep_crew(&m)))
+  let p = &h.program
+  if ok {
+    for k in 0..p.units.count {
+      let unit = p.units.get(k) else { break }
+      if not unit.is_given { continue }
+      let tree = &Sourcing.tree_of(unit)[0]
+      if tree.child(unit.node, .Raw) == Core.nowhere { continue }
+      let own = &Sourcing.read_of(&p, k)[0] else {
+        put(&m, unit.path, &tree, unit.node, [])
+        continue
+      }
+      put(&m, unit.path, &tree, unit.node, own.writer.s.notes)
+    }
+  }
+  Making.close(&h)
+  return ok
+}
+
+// Even a deliberate error can stop the reader before the operation a case needs. The parser still knows
+// about declarations and memory primitives. Do not guess a contract from an unresolved callee name.
+positional fn put(m: &Shell.Shell, path: [u8], tree: &Grammar.Tree, node: u32, notes: [Subjects.Noted]) {
+  let end = tree.node(node).next
+  let scopes: &[bool] = m.room.zeros(end)
+  for at in node..max(node, end) {
+    let kind = tree.kind(at)
+    if (tree.kinds[at].permits else false) { continue }
+    if kind == .Raw {
+      edit(&m, path, "header", tree.start(at), tree.tokens.token(tree.node(at).end).start)
+      continue
+    }
+    var needed = notes[at].needs_scope else false
+    if kind == .Function {
+      let block = tree.child(at, .Block)
+      let until = min(block, tree.node(at).next)
+      if length(notes) > 0 and not needed { continue }
+      if not needed and not any(for i in at..max(at, until) {
+            tree.kind(i) == .NamedType and tree.text_of(i) == "ptr" and tree.kind(tree.parent(i)) != .BehaviourType
+          }) {
+        continue
+      }
+      let name = tree.name_token(at) else { continue }
+      edit(&m, path, "contract", tree.tokens.token(sat(name - 1)).start, tree.span(at).end)
+      continue
+    }
+    if kind == .Cell or kind == .Foreign { needed = true }
+    if kind == .Name {
+      let word = tree.text_of(at)
+      if word == "null"
+          or (tree.kind(tree.parent(at)) == .Invoke
+              and (word == "ptr" or any(for row in Builtins.rows { row.is.is_raw and row.text == word }))) {
+        needed = true
+      }
+    }
+    if not needed { continue }
+    let scope = Subjects.scope_of(&tree, at)
+    if scope < length(scopes) { scopes[scope] = true }
+  }
+  var until = node
+  for at in node..max(node, end) {
+    if at < until or not (scopes[at] else false) { continue }
+    let span = tree.span(at)
+    edit(&m, path, "block", span.start, span.end)
+    until = tree.node(at).next
+  }
+}
+
+positional fn edit(m: &Shell.Shell, path: [u8], what: [u8], start: u32, end: u32) {
+  Shell.say(m.room.joined([what, "\t", path, "\t", m.room.decimal(start), "\t", m.room.decimal(end), "\n"]))
+}

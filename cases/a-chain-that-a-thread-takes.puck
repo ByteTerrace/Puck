@@ -3,7 +3,7 @@
 
 /// Eight calls with a buffer of 1 MiB each take more than a thread has unasked, and the program asks for what they
 /// take.
-module Deep
+raw module Deep
 fn sink(n: u32) -> u32 depth 8 {
   let b = stack([u8; 1048576])
   b[n % 1048576] = 1
@@ -11,4 +11,4 @@ fn sink(n: u32) -> u32 depth 8 {
   let below = sink(n = n - 1)
   return wrap(below + u32(b[n % 1048575 + 1]))
 }
-entry(start: ptr) -> u32 { return unsafe { sink(n = if start == null then 1 else 2) } }
+entry(start: ptr) -> u32 { return sink(n = if start == null then 1 else 2) }

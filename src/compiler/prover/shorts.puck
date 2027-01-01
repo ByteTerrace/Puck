@@ -16,7 +16,7 @@ export const most: u32 = 16
 /// The furthest that a factor, an end and the number of a sum can be, in both directions. An end holds every number of
 /// 64 bits. A factor times an end takes 121 bits, so sixteen of them and the number fit in 128.
 export const widest: i64 = 1 << 40
-export const furthest: i128 = 1 << 80
+const furthest: i128 = 1 << 80
 export const farthest: i128 = 1 << 100
 
 export struct Short {
@@ -88,7 +88,7 @@ export positional fn number_of(n: i256) -> i128 in -farthest..=farthest? {
 }
 
 /// The end [end] of a range, if it fits.
-export positional fn held(end: Edges.End) -> i128 in -furthest..=furthest? {
+positional fn held(end: Edges.End) -> i128 in -furthest..=furthest? {
   if end.laps != 0 or end.at < -i256(furthest) or end.at > i256(furthest) { return none }
   return i128(end.at)
 }

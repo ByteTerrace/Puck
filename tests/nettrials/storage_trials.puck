@@ -1,5 +1,5 @@
 /// What every storage service has to do behind the interface of [Storage], whatever let the program in.
-module StorageTrials
+raw module StorageTrials
 import Http
 import HttpRequests
 import Jobs
@@ -216,9 +216,9 @@ positional fn trouble(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: 
   TrialRuns.works(&r, &j, "a busy service is asked again when it says (`Retry-After`)", is_put and is_waited)
   let asked = TrialRuns.count(&r, "failed")
   let _ = TrialRuns.tell(&r, door, "fail?status=503&times=1")
-  let source = unsafe { TrialRuns.take_random(false) }
+  let source = TrialRuns.take_random(false)
   let is_again = Storage.put(&j, &box, "patient", "it came again", &nothing, &thing)
-  unsafe { TrialRuns.give_random(source) }
+  TrialRuns.give_random(source)
   let is_once = TrialRuns.count(&r, "failed") == asked + 1
   TrialRuns.fails(&r, &j, "but not without random numbers for the pause", is_again or not is_once, .busy, "503")
   let new = stack(Storage.How(if_none_match = "*"))
@@ -326,7 +326,7 @@ export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.B
 }
 
 /// Writes the SHA-256 of the file [path] to [to], and returns how many bytes it has.
-export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64 {
+positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64 {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   let h = stack(Sha256.Hasher(u8))
   Sha256.begin(h = &h)
@@ -350,10 +350,10 @@ const two_parts: u64 = 12 << 20      // One of 8 MiB, and the rest.
 // Whether the second part breaks off, and how often a part was asked for.
 // And whether what is under the name has other bytes with the same tag and the same size.
 struct Half { breaks: bool asked: u32 is_other: bool }
-unsafe { cell half }
+cell half
 
 // A service with one thing in it, which gives the parts of it that [half] lets through.
-unsafe fn give_halves(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
+fn give_halves(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
   let c = &Storage.call_at(call)[0]
   let thing = &Storage.thing_of(&c)[0]
   let now = &Half(address(half))
@@ -376,10 +376,10 @@ export positional fn resumed(r: &TrialRuns.Run) {
   if r.folder == "" { return }
   TrialRuns.begin(&r, "a download that goes on")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let box = unsafe { stack(Storage.Box(name = "halves", does = u64(address(give_halves)))) }
+  let box = stack(Storage.Box(name = "halves", does = u64(address(give_halves))))
   let how = stack(Storage.How(lanes = 1))
   let thing = stack(Storage.Thing)
-  let now = unsafe { &Half(address(half)) }
+  let now = &Half(address(half))
   let path = j.room.joined([r.folder, "/halves.bin"])
   let part = j.room.joined([path, ".part\0"])
   let notes = j.room.joined([path, ".parts\0"])

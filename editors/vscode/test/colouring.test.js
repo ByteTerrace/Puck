@@ -27,9 +27,9 @@ async function scope(line, word, nth = 0) {
 }
 
 const cases = [
-  ['unsafe fn peek(p: ptr)', 'unsafe', 'storage.modifier.puck'],
-  ['module Bytes takes Os', 'Bytes', 'entity.name.namespace.puck'],
-  ['module Bytes takes Os', 'takes', 'storage.modifier.puck'],
+  ['raw module Bytes takes Os', 'raw', 'storage.modifier.puck'],
+  ['raw module Bytes takes Os', 'Bytes', 'entity.name.namespace.puck'],
+  ['raw module Bytes takes Os', 'takes', 'storage.modifier.puck'],
   ['import Lists', 'Lists', 'entity.name.namespace.puck'],
   ['export positional fn copy(to: ptr) {', 'copy', 'entity.name.function.puck'],
   ['export positional fn copy(to: ptr) {', 'positional', 'storage.modifier.puck'],

@@ -1,6 +1,7 @@
 /// Cross-thread handoffs for places in the scheduler's world table (`src/node/README.md`). Kept in a module of its own
-/// so `tests/threadtrials` exercises the same operations that `Scheduler` runs.
-module Places
+/// so `tests/threadtrials` exercises the same operations that `Scheduler` runs. It is `raw` because threads share the
+/// atomic state and handoff words here.
+raw module Places
 import AtomicBitSets
 import Boots
 
@@ -10,13 +11,13 @@ export const worlds_most: u32 = Boots.worlds_most
 /// Bits of the edit-handoff word (`Scheduler.State.edit_waits`). An edit claims [editing] until it settles; a question
 /// claims [seating] while taking a place and adding it to `coming` and `called`.
 export const editing: u32 = 1
-export const seating: u32 = 2
+const seating: u32 = 2
 
 /// Releases a world's place on the tick thread (or on the worker before agreement). Writes `.none` (`0`) to [state]
 /// before clearing [going] so a late [watch_enter] cannot see an absent `going` bit alongside the old state. Removes
 /// [i] from [used] last, which hands the place back to `begin_world` in one observable step. When [keep] is true (a
 /// lost or refused world kept by the index), leaves [going], [lasting] and [used] alone.
-export unsafe fn free_place(
+export fn free_place(
   state: ptr,
   coming: &AtomicBitSets.Set(worlds_most),
   going: &AtomicBitSets.Set(worlds_most),
@@ -48,26 +49,26 @@ export fn return_place(
 
 /// Claims [seating] in [edit_waits] when neither an edit nor another start holds it. Hold through seating into `coming`
 /// and `called`, then call [release_seat].
-export unsafe fn claim_seat(edit_waits: ptr) -> bool {
+export fn claim_seat(edit_waits: ptr) -> bool {
   return atomic_compare_exchange(u32, at = edit_waits, expected = 0, value = seating) == 0
 }
 
 /// Releases [seating] in [edit_waits] after the new world is in `coming`, `used` and `called`.
-export unsafe fn release_seat(edit_waits: ptr) { let _ = atomic_and(u32, edit_waits, ~seating) }
+export fn release_seat(edit_waits: ptr) { let _ = atomic_and(u32, edit_waits, ~seating) }
 
 /// Marks [editing] in [edit_waits] so no new start begins while an edit waits for active starts or switches to finish.
-export unsafe fn note_edit(edit_waits: ptr) {
+export fn note_edit(edit_waits: ptr) {
   if load_acquire(u32, edit_waits) & editing == 0 { let _ = atomic_or(u32, edit_waits, editing) }
 }
 
 /// Claims [editing] in [edit_waits] and returns whether no start is in flight ([seating]) or already in [coming]. When
 /// `false`, [editing] stays set so later starts wait until the edit is taken.
-export unsafe fn claim_edit(edit_waits: ptr, coming: &AtomicBitSets.Set(worlds_most)) -> bool {
+export fn claim_edit(edit_waits: ptr, coming: &AtomicBitSets.Set(worlds_most)) -> bool {
   return atomic_or(u32, edit_waits, editing) & seating == 0 and coming.is_empty()
 }
 
 /// Clears [editing] in [edit_waits] and returns whether it was set.
-export unsafe fn clear_edit(edit_waits: ptr) -> bool { return atomic_and(u32, edit_waits, ~editing) & editing != 0 }
+export fn clear_edit(edit_waits: ptr) -> bool { return atomic_and(u32, edit_waits, ~editing) & editing != 0 }
 
 /// Marks [at] in [watched] before checking [going] so a concurrent [leaving_watched] either sees [watched] or this call
 /// sees [going] (`spec/pir.md` §3.4). Caller must remove [at] from [watched] when this returns `false` or the world has

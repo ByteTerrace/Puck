@@ -1,14 +1,14 @@
 /// `keep_stores` keeps what a function writes to a buffer of its own that nobody reads again. This looks below its own
 /// frame at what a call left there. Only machine code has such a place: the interpreter ends a buffer with its call,
 /// and a page of the web has no processor to ask.
-module KeepStores
+raw module KeepStores
 import Cpu
 import Secrets
 
 const looked: u64 = 4096
 
 // How many of the words below [at] are the opposite of [turned]. The word itself would be found where it is handed on.
-positional unsafe fn seen(at: ptr, turned: u64) -> u32 {
+positional fn seen(at: ptr, turned: u64) -> u32 {
   var all: u32 = 0
   for i in 1..=looked / 8 { if ~load(u64, at - 8 * i) == turned { wrap(all += 1) } }
   return all
@@ -18,33 +18,33 @@ positional unsafe fn seen(at: ptr, turned: u64) -> u32 {
 // Each of these is `discrete`: it has a frame of its own, below that of who calls it, where the next call finds what it
 // left.
 discrete fn painted() {
-  let all = unsafe { stack(looked) }
-  for i in 0..looked / 8 { unsafe { store(u64, all + 8 * i, 0x5555555555555555) } }
-  unsafe { keep_stores(all) }
+  let all = stack(looked)
+  for i in 0..looked / 8 { store(u64, all + 8 * i, 0x5555555555555555) }
+  keep_stores(all)
 }
 
 discrete fn written(turned: u64) {
-  let own = unsafe { stack(32) }
+  let own = stack(32)
   let x = ~turned
-  unsafe { store(u64, own, x) }
-  unsafe { store(u64, own + 8, x) }
-  unsafe { store(u64, own + 16, x) }
-  unsafe { store(u64, own + 24, x) }
-  unsafe { keep_stores(own) }
+  store(u64, own, x)
+  store(u64, own + 8, x)
+  store(u64, own + 16, x)
+  store(u64, own + 24, x)
+  keep_stores(own)
 }
 
 // The same, and then one word is written over, which nobody reads either.
 discrete fn written_over(turned: u64) {
-  let own = unsafe { stack(32) }
+  let own = stack(32)
   let x = ~turned
-  unsafe { store(u64, own, x) }
-  unsafe { store(u64, own + 8, x) }
-  unsafe { store(u64, own + 16, x) }
-  unsafe { store(u64, own + 24, x) }
-  unsafe { keep_stores(own) }
-  unsafe { store(u64, own + 8, 0) }
-  unsafe { store(u64, own + 24, 0) }
-  unsafe { keep_stores(own) }
+  store(u64, own, x)
+  store(u64, own + 8, x)
+  store(u64, own + 16, x)
+  store(u64, own + 24, x)
+  keep_stores(own)
+  store(u64, own + 8, 0)
+  store(u64, own + 24, 0)
+  keep_stores(own)
 }
 
 // A buffer that something secret went through, and what is left of that behind `erase`.
@@ -55,41 +55,41 @@ discrete fn erased(turned: u64) {
   own[1] = x
   own[2] = x
   own[3] = x
-  unsafe { keep_stores(address(own)) }
+  keep_stores(address(own))
   erase(&own)
 }
 
 const word: u64 = 0x1234567890ABCDEF
 
 // Reads the word at [at]. A call of it is a call, so that the word has to be written for it.
-discrete unsafe fn told(at: ptr) -> u64 {
+discrete fn told(at: ptr) -> u64 {
   return load(u64, at)
 }
 
 // Writes [value] into a buffer of its own that a call reads, so that the store is made without `keep_stores`.
 discrete fn marked(value: u64) -> u64 {
-  let own = unsafe { stack(16) }
-  unsafe { store(u64, own, value) }
-  return unsafe { told(at = own) }
+  let own = stack(16)
+  store(u64, own, value)
+  return told(at = own)
 }
 
 fn all_stay() -> bool {
   if not Cpu.is_there() { return true }
-  let here = unsafe { stack(16) }
+  let here = stack(16)
   // Under `check --scribble` the memory below the stack is written over behind each instruction, so nothing that a
   // call left there can be looked at, and this case has nothing to say: a word that a call wrote is gone at once.
   let _ = marked(value = ~word)
-  if unsafe { seen(here, word) == 0 } { return true }
+  if seen(here, word) == 0 { return true }
   let _ = marked(value = 0)
   painted()
-  let before = unsafe { seen(here, word) }
+  let before = seen(here, word)
   written(turned = word)
-  let all = unsafe { seen(here, word) }
+  let all = seen(here, word)
   painted()
   written_over(turned = word)
-  let some = unsafe { seen(here, word) }
+  let some = seen(here, word)
   painted()
   erased(turned = word)
-  return unsafe { before == 0 and all == 4 and some == 2 and seen(here, word) == 0 }
+  return before == 0 and all == 4 and some == 2 and seen(here, word) == 0
 }
 example { all_stay() }

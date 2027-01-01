@@ -42,7 +42,7 @@ export positional fn all(c: &Writing.Writer) {
   for one in c.s.m.inputs.used() { c.s.work.push(&names, c.s.text(one.name)) }
   Modules.place(&c.s.m.inputs.used(), names.used())
   // Read here, where the inputs are known and the source is at hand: a test of another module asks it
-  // ([Intrinsics.state_here]).
+  // (`Intrinsics.state_here`).
   for k in 0..c.s.m.functions.count {
     let f = c.s.m.functions.get(k) else { break }
     if f.role != .begin or f.node == nowhere { continue }

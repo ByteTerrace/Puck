@@ -598,6 +598,14 @@ positional fn escape(s: &State, quote: u8) {
   var valid = c == quote or c == 'n' or c == 'r' or c == 't' or c == '0' or c == '\\'
   let size = max(Utf8.decode(bytes = s.source, at = s.at).length, 1)
   wrap(s.at += size)
+  if c == 'x' and quote == '"' {
+    let end = s.at + 2
+    if let byte = Texts.parse_hexadecimal(text = s.source[s.at..end]) {
+      s.push(wrap(u8(byte)))
+      wrap(s.at += 2)
+      return
+    }
+  }
   if c == 'u' and s.byte(0) == '{' {
     let digits = wrap(s.at + 1)
     s.at = past(s.source, digits, .hex)
@@ -632,6 +640,10 @@ positional fn escape(s: &State, quote: u8) {
       s.at,
       if c == 'u'
           then "Invalid Unicode escape sequence\nhelp: Write a hexadecimal Unicode scalar value, such as `\\u{1B}`."
+          else if c == 'x' and quote == '"'
+          then "Invalid byte escape\nhelp: Write exactly two hexadecimal digits after `\\x`, as in `\\x81`."
+          else if quote == '"'
+          then "Unknown escape sequence `{}`\nnote: Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\`, `\\xHH` and `\\u{...}`.\nhelp: Use a valid escape sequence or double the backslash (`\\\\`) for a literal backslash."
           else "Unknown escape sequence `{}`\nnote: Valid escapes are `\\n`, `\\r`, `\\t`, `\\0`, `\\{a}`, `\\\\`, and `\\u{...}`.\nhelp: Use a valid escape sequence or double the backslash (`\\\\`) for a literal backslash.",
       if quote == '"' then "\"" else "'",
       "",

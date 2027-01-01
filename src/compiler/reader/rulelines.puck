@@ -652,9 +652,9 @@ positional fn called(s: &Subjects.Subject, l: &Line, node: u32, word: [u8], of: 
       or of.is == .power
   let is_code = of.is == .step or of.is == .type
   // A conversion on the right side takes the steps of a fixed-point number by itself, and says which type they have.
-  let is_representation = of.is == .step and of.op == .raw and l.side == .right
+  let is_raw = of.is == .step and of.op == .raw and l.side == .right
   let is_wrap = of.is == .wrap and l.side != .right
-  if (asks and l.side != .asks) or (l.side == .left and not is_code) or is_wrap or is_representation {
+  if (asks and l.side != .asks) or (l.side == .left and not is_code) or is_wrap or is_raw {
     return misplaced(&s, &l, node, word)
   }
   let is_about = of.is == .low

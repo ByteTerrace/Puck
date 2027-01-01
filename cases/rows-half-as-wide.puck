@@ -2,7 +2,7 @@
 /// asks for is at an end of its type: indexes of 8 and 16 bits that come round or stop short of it, rows that begin so
 /// far behind their address that the distance needs 30 bits, bits of a wide product that no lane has, and masks beside
 /// the one that spreads. The model takes each element by itself and spreads one bit after the other.
-module RowsHalfAsWide
+raw module RowsHalfAsWide
 import Bits
 
 const most: u32 = 300
@@ -148,7 +148,7 @@ property(n: u32 in 0..=most, seed: u64) {
   let a = stack([u32; most])
   let to = stack([u64; most])
   draw(to = &a, seed = seed)
-  unsafe { from_afar(to = &to, a = view_from_pointer([u32], address(a[0]) - 4 * u64(behind), behind + most), n = n) }
+  from_afar(to = &to, a = view_from_pointer([u32], address(a[0]) - 4 * u64(behind), behind + most), n = n)
   all(for i in 0..most { to[i] == (if i < n then u64(a[i]) | 0x700000000 else 0) })
 }
 

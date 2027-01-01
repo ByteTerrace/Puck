@@ -1,5 +1,5 @@
 // edits mend it
-module Wrong
+raw module Wrong
 import Arenas
 import Memory
 fn from_arena(arena: &Arenas.Arena) -> bool {

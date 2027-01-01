@@ -1,7 +1,7 @@
 /// Tells how long the card takes for each pass (`spec/frame.md` §7), by two timestamps for each pass and frame in
 /// flight. They are read when the fence of their frame has signalled, and never waited for. Only the frame thread calls
 /// this, but for [open] and [close].
-module PassTimes
+raw module PassTimes
 import Device
 import FramePrograms
 import Sorts
@@ -37,18 +37,18 @@ struct Stamp { at: u64 there: u64 }
 /// Makes the queries. A queue without timestamps is told of once, and then nothing is measured.
 export fn open(t: &Block, host: Host, d: &Device.Block) {
   let card = stack(Vk.PhysicalDeviceProperties)
-  unsafe { d.instance.getPhysicalDeviceProperties(d.physical, &card) }
+  d.instance.getPhysicalDeviceProperties(d.physical, &card)
   let queues = stack([Vk.QueueFamilyProperties; 16])
   let count = stack([u32; 1])
   count[0] = length(queues)
-  unsafe { d.instance.getPhysicalDeviceQueueFamilyProperties(d.physical, address(count), address(queues)) }
+  d.instance.getPhysicalDeviceQueueFamilyProperties(d.physical, address(count), address(queues))
   let bits = queues[d.family & 15].timestampValidBits
-  unsafe { t.period = in_65536ths(load(u32, address(card.limits.timestampPeriod))) }
+  t.period = in_65536ths(load(u32, address(card.limits.timestampPeriod)))
   t.mask = if bits >= 64 then greatest(u64) else (1 << (bits & 63)) - 1
   let info = Vk.QueryPoolCreateInfo(queryType = .timestamp, queryCount = 2 * 2 * entries)
-  if unsafe { bits == 0 or not Device.created(d.vk.createQueryPool(info, address(t.pool)), address(t.pool)) } {
+  if bits == 0 or not Device.created(d.vk.createQueryPool(info, address(t.pool)), address(t.pool)) {
     let line = "this card has no timestamps, so nothing tells how long a pass takes"
-    unsafe { host.log(text = address(line), length = length(line)) }
+    host.log(text = address(line), length = length(line))
   }
 }
 
@@ -72,21 +72,14 @@ export fn close(t: &Block, d: &Device.Block) { if t.pool != 0 { d.vk.destroyQuer
 fn first(frame: u32) -> u32 in 0..=2 * entries { return (frame & 1) * (2 * entries) }
 
 /// Prepares the timestamps of a frame with [passes] passes, outside of its rendering.
-export unsafe fn begin(t: &Block, d: &Device.Block, commands: ptr, frame: u32, passes: u32) {
+export fn begin(t: &Block, d: &Device.Block, commands: ptr, frame: u32, passes: u32) {
   if t.pool == 0 { return }
   d.vk.cmdResetQueryPool(commands, t.pool, first(frame = frame), 2 * entries)
   t.asked[frame & 1] = min(passes, most_passes) + 1
 }
 
 /// Has the card write a timestamp here.
-export unsafe fn mark(
-  t: &Block,
-  d: &Device.Block,
-  commands: ptr,
-  frame: u32,
-  entry: u32 in 0..=most_passes,
-  edge: Edge,
-) {
+export fn mark(t: &Block, d: &Device.Block, commands: ptr, frame: u32, entry: u32 in 0..=most_passes, edge: Edge) {
   if t.pool == 0 { return }
   d.vk.cmdWriteTimestamp2(commands, .all_commands, t.pool, first(frame = frame) + 2 * entry + u32(edge))
 }
@@ -98,17 +91,15 @@ export fn read(t: &Block, d: &Device.Block, frame: u32) {
   if asked == 0 { return }
   t.asked[frame & 1] = 0
   let stamps = stack([Stamp; 2 * entries])
-  let said = unsafe {
-    d.vk.getQueryPoolResults(
-      t.pool,
-      first(frame = frame),
-      2 * asked,
-      size([Stamp; 2 * entries]),
-      address(stamps),
-      size(Stamp),
-      .result_64 | .with_availability,
-    )
-  }
+  let said = d.vk.getQueryPoolResults(
+    t.pool,
+    first(frame = frame),
+    2 * asked,
+    size([Stamp; 2 * entries]),
+    address(stamps),
+    size(Stamp),
+    .result_64 | .with_availability,
+  )
   if said != .success and said != .not_ready { return }
   for e in 0..asked {
     let start = &stamps[2 * e]

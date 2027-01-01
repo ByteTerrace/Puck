@@ -1,13 +1,13 @@
 /// What an atomic operation takes is the whole sum, also where the type of its parts does not have it.
-module AnAtomicAddsAWholeSum
+raw module AnAtomicAddsAWholeSum
 
-unsafe fn added(p: ptr, a: u8, b: u8) -> u32 {
+fn added(p: ptr, a: u8, b: u8) -> u32 {
   store(u32, p, 0)
   atomic_add(u32, p, a + b)
   return load(u32, p)
 }
 
 property(a: u8, b: u8) {
-  let p = unsafe { stack(4) }
-  unsafe { added(p = p, a = a, b = b) == u32(a) + u32(b) }
+  let p = stack(4)
+  added(p = p, a = a, b = b) == u32(a) + u32(b)
 }

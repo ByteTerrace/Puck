@@ -1,5 +1,5 @@
 // edits mend it
-module Wrong
+raw module Wrong
 fn g(n: u32) { }
 // says T032 placeholder
 fn f(n: u32) { g(n = n) else { return } }

@@ -1,6 +1,6 @@
 /// What the client makes of the bytes of a response: whether it takes a body in chunks, and whether it keeps the
 /// connection behind it. A stand-in sends each response as it stands here.
-module WireTrials
+raw module WireTrials
 import Http
 import HttpRequests
 import TrialRuns

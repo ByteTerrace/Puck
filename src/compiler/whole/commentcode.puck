@@ -9,7 +9,7 @@
 /// A move gives no name anything new. It has the author look at each place whose meaning the new home can change.
 ///
 ///     CommentCode.go_along(&w, every, targets)
-module CommentCode
+raw module CommentCode
 import Alterations
 import Grammar
 import Lists

@@ -1,6 +1,6 @@
 /// What another program does at the wrong moment, and what cannot be read: neither may take the work of anybody, and
 /// what is refused leaves everything as it was. A disk that fails is for [gitfaults](../gitfaults/README.md).
-module GitLossTrials
+raw module GitLossTrials
 import FileSystem
 import Git
 import GitCommits

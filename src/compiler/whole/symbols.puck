@@ -7,8 +7,9 @@
 ///     for one in table.incoming(page) { ... }
 ///     table.close()
 ///
-/// A source gets its tree once somebody asks for that ([tree]), since most commands look into few of them.
-module Symbols
+/// A source gets its tree once somebody asks for that ([tree]), since most commands look into few of them. The module
+/// is raw because trees lie at addresses.
+raw module Symbols
 import Arenas
 import Comments
 import Files
@@ -87,7 +88,7 @@ export struct Name {
 
 /// Opens [t] with memory from [by]. Returns `false` if the system gives none.
 export fn open(t: &Table, by: &Pages.System) -> bool {
-  unsafe { t.by = address(by) }
+  t.by = address(by)
   if not t.arena.open(by = &by, first = 1 << 26) { return false }
   t.arena.count_as(u32(Purposes.Purpose.command))
   t.room.open(&t.arena.source)
@@ -96,7 +97,7 @@ export fn open(t: &Table, by: &Pages.System) -> bool {
 
 /// Gives back all memory of [t], with the trees that it read.
 export fn close(t: &Table) {
-  for at in t.opened.used() { unsafe { view_from_pointer(&[Files.File], ptr(at), 1)[0].arena.close() } }
+  for at in t.opened.used() { view_from_pointer(&[Files.File], ptr(at), 1)[0].arena.close() }
   t.arena.close()
 }
 
@@ -107,12 +108,12 @@ export positional fn owns(t: &Table, file: u64) { t.room.push(&t.opened, file) }
 
 /// The tree of the source [at], which is read if nobody did.
 export positional fn tree(t: &Table, at: u32) -> &[Files.File] where length(result) == 1 {
-  let own = &t.sources.used()[at] else { return unsafe { view_from_pointer(&[Files.File], null, 1) } }
+  let own = &t.sources.used()[at] else { return view_from_pointer(&[Files.File], null, 1) }
   if own.file == 0 {
-    unsafe { own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(t.by))) }
+    own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(t.by)))
     if own.file != 0 { t.owns(own.file) }
   }
-  return unsafe { view_from_pointer(&[Files.File], ptr(own.file), 1) }
+  return view_from_pointer(&[Files.File], ptr(own.file), 1)
 }
 
 /// Whether the tree of the source of the page [at] is there.
@@ -132,7 +133,6 @@ export positional fn text_of(t: &Table, at: u32) -> [u8] {
 export positional fn next_item(tree: &Grammar.Tree, page: u32, item: u32) -> u32 {
   let end = tree.node(page).next
   var at = if item == nowhere then wrap(page + 1) else tree.node(item).next
-  if at < end and tree.kind(at) == .Unsafe { at = wrap(at + 1) }
   if at < end and tree.kind(at) == .Foreign { at = wrap(at + 1) }
   return if at < end then at else nowhere
 }

@@ -1,4 +1,4 @@
-module Wrong
+raw module Wrong
 fn within3(a: fixed64x3, b: fixed64x3, r: fixed64) -> bool { return a.x - b.x <= r }
 // says T001
 export fn g(p: fixed64x3, r: fixed64) -> bool { return within3(a = p, b = r, r = r) }

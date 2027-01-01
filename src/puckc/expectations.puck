@@ -1,6 +1,6 @@
 /// What a case says of itself (`cases/README.md`) and how what a check said is held against it. Of the compiler it
 /// knows only the lexer, which says what a comment is.
-module Expectations
+raw module Expectations
 import Arenas
 import Memory
 import Paths
@@ -15,7 +15,7 @@ export const says: [u8] = "// says "
 /// The command that says the message of a case.
 export enum By: u8 { check = 0 compose = 1 measure = 2 }
 
-export const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "measure"]
+const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "measure"]
 
 /// The word for it.
 export positional fn word_of(by: By) -> [u8] { return commands[by] }
@@ -254,7 +254,7 @@ export positional fn told_at(m: &Shell.Shell, text: [u8], comments: [u8], code: 
   return first(for one in all.used() where one.code == code { one.line })
 }
 
-export positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
+positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
 
 // ---- What a case says of a command
 

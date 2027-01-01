@@ -2,48 +2,48 @@
 /// there what was written, and not what it knew of the buffer before. The function looks at a word that threads share,
 /// which makes it one for nodes. There the passes once left its plain stores out of what they tell its callers, and
 /// these went on with the old words.
-module WrittenBehindAParameter
+raw module WrittenBehindAParameter
 
 const most: u32 = 8
 
 fn mixed(had: u64, by: u64) -> u64 { return ((had << 1) | (had >> 63)) ^ ~by ^ (by >> 7) }
 
 // Writes unless the gate is closed. It stays a call.
-discrete unsafe fn turned(at: ptr, gate: ptr, words: u32 in 0..=most, by: u64) {
+discrete fn turned(at: ptr, gate: ptr, words: u32 in 0..=most, by: u64) {
   if load_acquire(u32, gate) != 0 { return }
   for i in 0..words { store(u64, at + 8 * i, mixed(had = load(u64, at + 8 * i), by = by)) }
 }
 
 // What it reads behind the call, of a word that it wrote in front of it.
 fn read_behind(words: u32 in 1..=most, by: u64) -> u64 {
-  let own = unsafe { stack(8 * most) }
-  let gate = unsafe { stack(4) }
-  unsafe { store(u64, own, by) }
-  unsafe { turned(at = own, gate = gate, words = words, by = by) }
-  return unsafe { load(u64, own) }
+  let own = stack(8 * most)
+  let gate = stack(4)
+  store(u64, own, by)
+  turned(at = own, gate = gate, words = words, by = by)
+  return load(u64, own)
 }
 
 // The same in each turn of a loop: how often the word was another one behind the call.
 fn read_in_turns(words: u32 in 1..=most, by: u64, turns: u32 in 0..=16) -> u32 {
-  let own = unsafe { stack(8 * most) }
-  let gate = unsafe { stack(4) }
-  unsafe { store(u64, own, by) }
+  let own = stack(8 * most)
+  let gate = stack(4)
+  store(u64, own, by)
   var all: u32 = 0
   for _ in 0..turns {
-    let before = unsafe { load(u64, own) }
-    unsafe { turned(at = own, gate = gate, words = words, by = by) }
-    if unsafe { load(u64, own) != before } { wrap(all += 1) }
+    let before = load(u64, own)
+    turned(at = own, gate = gate, words = words, by = by)
+    if load(u64, own) != before { wrap(all += 1) }
   }
   return all
 }
 
 // A word that the function does not reach stays what it was.
 fn read_beside(words: u32 in 1..most, by: u64) -> u64 {
-  let own = unsafe { stack(8 * most) }
-  let gate = unsafe { stack(4) }
-  unsafe { store(u64, own + 8 * words, by) }
-  unsafe { turned(at = own, gate = gate, words = words, by = by) }
-  return unsafe { load(u64, own + 8 * words) }
+  let own = stack(8 * most)
+  let gate = stack(4)
+  store(u64, own + 8 * words, by)
+  turned(at = own, gate = gate, words = words, by = by)
+  return load(u64, own + 8 * words)
 }
 
 example {

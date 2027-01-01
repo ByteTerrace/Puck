@@ -1,3 +1,3 @@
-module Count
+raw module Count
 state { n: u32 = 0 }
-tick { unsafe { atomic_add(u32, null, 1) } }  // says E002
+tick { atomic_add(u32, null, 1) }  // says E002

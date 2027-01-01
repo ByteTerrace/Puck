@@ -10,7 +10,7 @@
 ///
 /// Whoever adds a member to a row of [Pir] adds it here. An example changes each byte of each row and fails for one
 /// that a key does not show, until it is here or among those that the example says are left out.
-module CodeKeys
+raw module CodeKeys
 import Arenas
 import Lists
 import Pir
@@ -50,12 +50,9 @@ export positional fn forget(r: &Reader) {
   r.shaped.count = 0
 }
 
-/// The place of [symbol] in [Reader.met], from 1, or 0 if nothing named it.
-export positional fn place_of(r: &Reader, symbol: u32) -> u32 { return (r.symbols[symbol] else 0) / 8 }
-
 /// Puts [words] behind [to].
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), words: [u32]) {
-  room.push_all(&to, view_as([u8], words))
+  room.push_all(&to, view_from_pointer([u8], address(words), 4 * length(words)))
 }
 
 /// Puts [text] behind [to] with its length before it, so that two texts in a row have one spelling.
@@ -65,7 +62,7 @@ export positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text:
 }
 
 /// All of [type] in one word.
-export positional fn word_of(type: Pir.Type) -> u32 {
+positional fn word_of(type: Pir.Type) -> u32 {
   return u32(u8(type.kind)) | (u32(type.lanes) << 8) | (u32(type.open) << 16)
 }
 

@@ -1,5 +1,5 @@
-module Lib
-unsafe { foreign win32 {  // says N005
+raw module Lib
+foreign win32 {  // says N005
   fn pointer(x: u32) -> u32
-} }
+}
 // edits mend it

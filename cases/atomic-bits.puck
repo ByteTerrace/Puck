@@ -11,12 +11,12 @@
 // puckc ask AtomicBits.change --code --arm64 prints "ldaxr"
 // puckc ask AtomicBits.change --code --arm64 prints "stlxr"
 // puckc ask AtomicBits.change --code --arm64 prints "dmb ish"
-module AtomicBits
+raw module AtomicBits
 
 export struct Was { both: u32 either: u32 other: u32 now: u32 }
 
 /// Changes a word of 4 bytes three times and gives what each found there.
-export unsafe fn narrow(p: ptr, first: u32, mask: u32) -> Was {
+export fn narrow(p: ptr, first: u32, mask: u32) -> Was {
   store(u32, p, first)
   let both = atomic_and(u32, p, mask)
   let either = atomic_or(u32, p, mask)
@@ -25,17 +25,17 @@ export unsafe fn narrow(p: ptr, first: u32, mask: u32) -> Was {
 }
 
 property(first: u32, mask: u32) {
-  let p = unsafe { stack(16) }
-  unsafe { store(u32, p + 4, 0x55555555) }
-  let was = unsafe { narrow(p = p, first = first, mask = mask) }
+  let p = stack(16)
+  store(u32, p + 4, 0x55555555)
+  let was = narrow(p = p, first = first, mask = mask)
   was.both == first and was.either == first & mask
   was.other == (first & mask) | mask
   was.now == ((first & mask) | mask) ^ mask
-  unsafe { load(u32, p + 4) == 0x55555555 }
+  load(u32, p + 4) == 0x55555555
 }
 
 /// The same of a word of 8 bytes, of which nobody asks what was there.
-export unsafe fn wide(p: ptr, first: u64, mask: u64) -> u64 {
+export fn wide(p: ptr, first: u64, mask: u64) -> u64 {
   store(u64, p, first)
   atomic_or(u64, p, mask)
   atomic_xor(u64, p, 1)
@@ -44,30 +44,30 @@ export unsafe fn wide(p: ptr, first: u64, mask: u64) -> u64 {
 }
 
 property(first: u64, mask: u64) {
-  let p = unsafe { stack(24) }
-  unsafe { wide(p = p + 8, first = first, mask = mask) == ((first | mask) ^ 1) & ~(mask << 1) }
-  unsafe { load(u64, p) == 0 and load(u64, p + 16) == 0 }
+  let p = stack(24)
+  wide(p = p + 8, first = first, mask = mask) == ((first | mask) ^ 1) & ~(mask << 1)
+  load(u64, p) == 0 and load(u64, p + 16) == 0
 }
 
 /// Sets the bit [at], and returns whether nobody had set it before.
-export unsafe fn claims(p: ptr, at: u32 in 0..64) -> bool {
+export fn claims(p: ptr, at: u32 in 0..64) -> bool {
   let bit = 1u64 << at
   return atomic_or(u64, p, bit) & bit == 0
 }
 
 example {
-  let p = unsafe { stack(8) }
-  unsafe { claims(p = p, at = 63) and not claims(p = p, at = 63) and claims(p = p, at = 0) }
-  unsafe { load(u64, p) == (1u64 << 63) | 1 }
+  let p = stack(8)
+  claims(p = p, at = 63) and not claims(p = p, at = 63) and claims(p = p, at = 0)
+  load(u64, p) == (1u64 << 63) | 1
 }
 
 struct Row { head: u64 words: [u64; 4] }
 
 // The retry needs both registers of the address even after the first load. The secret stays live across both changes.
 fn change(row: &Row, at: u32 in 0..4, mask: u64, key: secret u64) -> secret u64 {
-  let p = unsafe { address(row.words[at]) }
-  let was = unsafe { atomic_xor(u64, p, mask) }
-  let changed = unsafe { atomic_compare_exchange(u64, at = p, expected = was ^ mask, value = was) }
+  let p = address(row.words[at])
+  let was = atomic_xor(u64, p, mask)
+  let changed = atomic_compare_exchange(u64, at = p, expected = was ^ mask, value = was)
   return changed ^ key
 }
 

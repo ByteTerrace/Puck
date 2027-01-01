@@ -4,10 +4,10 @@
 /// Each function and each code of a constant is walked once, one after the other: a walk per function of the module.
 /// Who asks later what the numbers of one are has it walked again ([knows]).
 ///
-/// The walk takes the code, the function, the heads and the types, and the results that are kept between builds
-/// ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does not ask about. So
-/// the walk gets them [bare]: of each nothing but its constants and their numbers.
-module Establishing
+/// The walk takes the code, the function, the heads, the types and whether the module is raw, and the results that are
+/// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
+/// not ask about. So the walk gets them [bare]: of each nothing but its constants and their numbers.
+raw module Establishing
 import Traces
 import BuildCaches
 import Core
@@ -136,7 +136,7 @@ positional fn proved(
 }
 
 /// Whether the function [at] is one whose body gets proved.
-export positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
+positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
   let f = c.s.m.functions.get(at) else { return false }
   return f.role != .test and f.marks & .imported == .none and f.state == .known
 }
@@ -210,7 +210,7 @@ positional fn bare(p: &Provers, c: &Writing.Writer) -> &[Modules.Shown] {
     if let shown = &from.module[0] {
       let words: &[u64] = room.zeros(each)
       if length(words) != 0 {
-        let view = unsafe { view_from_pointer(&[Modules.Module], address(words), 1) }
+        let view = view_from_pointer(&[Modules.Module], address(words), 1)
         let to = &view[0]
         to.name = shown.name
         to.constants = shown.constants
@@ -251,7 +251,7 @@ export positional fn knows(
   if not c.s.m.core.show(f.code, &body) { return false }
   if length(p.shows) == 0 { p.shows = bare(&p, &c) }
   if not veils(&c, &body, at, &from) { return false }
-  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, 0, &facts)
+  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
   return facts.is_whole
 }
 
@@ -273,7 +273,7 @@ positional fn walk(
   if length(p.shows) == 0 { p.shows = bare(&p, &c) }
   if not veils(&c, &body, at, &c.work.from) { c.work.mark_short() }
   p.proof.is_checked = c.checks_trials
-  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, 0, &facts)
+  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
   if Prover.took_difference(&p.proof) { differed(&c, f.name) }
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, refused, &c.loose)
   if at == nowhere { return }

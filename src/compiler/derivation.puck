@@ -7,7 +7,7 @@
 ///
 /// The types of both plans lie in one table, in which types that say the same are one ([opened]). So a type is a number
 /// here, and has changed if it is another number.
-module Derivation
+raw module Derivation
 import Arenas
 import Bits
 import Drafts
@@ -846,7 +846,7 @@ positional fn put_string(w: &Work, to: &Lists.List(u8), text: [u8]) {
 }
 
 positional fn words(w: &Work, all: [u32]) {
-  w.put(&w.to.program, view_as([u8], all))
+  w.put(&w.to.program, view_from_pointer([u8], address(all), length(all) * 4))
 }
 
 // Begins a step with the numbers that it has. The texts and the bytes that it says come next.

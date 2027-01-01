@@ -1,7 +1,7 @@
 // A function of WebAssembly takes what its type says and no more, so each way to call this one is an import of its own.
 // puckc link --platform web --out-file out/each/any-number.wasm
-module Many
+raw module Many
 
-unsafe { foreign sysv "lib" { fn call_it(number: i64, ...) -> i64 as "call_it" } }
+foreign sysv "lib" { fn call_it(number: i64, ...) -> i64 as "call_it" }
 
-entry(start: ptr) -> u32 { return unsafe { wrap(u32(call_it(1, start, 2i32) ^ call_it(3))) } }
+entry(start: ptr) -> u32 { return wrap(u32(call_it(1, start, 2i32) ^ call_it(3))) }
