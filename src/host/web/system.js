@@ -853,6 +853,7 @@ export class Program {
 
   wait(at, time) {
     const key = Number(at);
+    if (time !== never) this.naps?.();
     return new Promise(done => {
       const own = { until: time === never ? Infinity : this.clock() + Number(time) / 1e6 };
       own.end = result => {
@@ -1287,6 +1288,9 @@ async function command({ module, args, files: given, variables, hears }) {
     end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),
   });
   here = { files, program, input, slept: 0 };
+  // New files wait for its next sleep, so that it never reads some of before and some of after a change.
+  const pending = here.pending = [];
+  program.naps = () => { if (pending.length) files.take(pending.splice(0)); };
   // Says once after each change that nothing more comes of it, which a change that changes nothing would not show.
   program.rested = time => {
     const before = here.slept;
@@ -1306,8 +1310,10 @@ if (typeof WorkerGlobalScope !== 'undefined') {
     else if (data.command) command(data.command);
     else if (data.input !== undefined) here?.input?.give(data.input);
     else if (data.files) {
-      if (here) here.slept = 0;
-      here?.files.take(data.files);
+      if (!here) return;
+      here.slept = 0;
+      // A server reads what it is told of at once.
+      if (here.input) here.files.take(data.files); else here.pending.push(...data.files);
     }
     else if ('ended' in data) here.ended(data.ended);
   };
