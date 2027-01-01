@@ -2105,6 +2105,8 @@ positional fn declared(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, f
   let params = f.params.view(m.params.used()) else { return }
   let ends = f.ends.view(m.ends.used()) else []
   for end in ends {
+    // What is given back since a mark the function's steps say.
+    if end.since != nowhere { continue }
     let position = u32(count(for k in 0..end.param where t.row((params[k] else Modules.Param()).type).is.form != .behaviour))
     let operand = w.body.read(step, position)
     let type = Givers.within(&t, w.body.value(operand).type)
@@ -2246,8 +2248,11 @@ positional fn called_does(
 ) {
   let step = w.body.step(at)
   if let run = Meanings.of(t.run(f.home), t.run(f.name)) {
+    // The table says all that a function of an allocator does.
     library(&t, &m, &w, at, run)
-  } else if let called = answer_of(&m, book, own, step.number) {
+    return
+  }
+  if let called = answer_of(&m, book, own, step.number) {
     apply(&t, &w, at, called.said, none)
   } else {
     for v in w.body.reads(step) { if carries(&t, w.body.value(v).type) { use(&t, &w, at, v, 0) } }
