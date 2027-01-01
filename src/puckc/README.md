@@ -268,6 +268,12 @@ steps name the constants read there and follow their definitions. A division by 
 marked `at / page, page = 4096`. A literal alone gets no name. Ask the other way with `puckc ask Module.page` to see
 which instructions of the baseline code still have a number from it, including in callers.
 
+`puckc ask Module --code` lists the exports with code of their own. Use `std` for the library. The total counts
+code shared between exports once and includes the functions they reach. Add `--called` to see the internal calling
+convention, where a caller can pass a large struct by address. Use `--root <file>` to limit the program to what
+the file needs. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
+shows the destination of each index after the last instruction.
+
 A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
 never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of
 those files that come to the function, one instruction at a time, and shows in front of each instruction how often it
