@@ -31,8 +31,8 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `deck`, `voice-windows`, `voice-linux`, `voice-web`,
-`voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `humble-gaming-deck`, `voice-windows`, `voice-linux`,
+`voice-web`, `voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
@@ -59,7 +59,7 @@ the folders of other systems are no candidates. A `takes` names modules and impl
 
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
-A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
+A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes, and changes no file where one that it wrote would not parse. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
 
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in

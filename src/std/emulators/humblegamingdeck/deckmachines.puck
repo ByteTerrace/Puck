@@ -6,6 +6,7 @@ import DeckPictures
 import DeckProcessors
 import DeckSounds
 import DeckTones
+import Views
 
 /// Ticks of the clock in a second, times [clock_seconds]. The processor takes twelve for a cycle and the picture unit
 /// four for a dot.
@@ -65,16 +66,22 @@ export struct Machine {
   pads: [Pad; 2]
 }
 
-/// Puts the cartridge that [cartridge] describes into [deck] and switches it on. The [phase] is how the dots of the
-/// picture lie to the cycles of the processor, one of four ways that a real machine falls into by chance.
+/// How the machine wakes when switched on. The dots of the picture can lie four ways to the processor's cycles.
+export struct PowerOn {
+  phase: u32 in 0..4 = 0
+  fill: u8 = 0                 /// The byte in the processor's work memory, outside the cartridge.
+}
+
+/// Puts the cartridge that [cartridge] describes into [deck] and switches it on.
 export positional fn begin(
   deck: &Machine,
   cartridge: DeckCartridges.Cartridge,
   chips: DeckBoards.Chips,
-  phase: u32 in 0..4,
+  power: PowerOn,
 ) {
   deck = Machine()
-  deck.phase = phase
+  deck.phase = power.phase
+  if power.fill != 0 { Views.fill(to = &deck.ram, value = power.fill) }
   DeckBoards.begin(&deck.board, cartridge)
   if cartridge.trainer_at != 0 {
     let from = chips.image[cartridge.trainer_at..] else []

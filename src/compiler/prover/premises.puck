@@ -304,10 +304,6 @@ positional fn apart(k: &Proof.Knowledge, a: u32, b: u32) {
   } else if k.r.proves_in(&other, asked_for_order) {
     other.more(1)
     k.r.learn(&other)
-  } else if s.count == 1 and s.terms[0].times == 1 {
-    // `x + 3 != 5`
-    let out = Relations.opposite(s.plus)
-    k.r.narrow(s.terms[0].atom, k.r.range(s.terms[0].atom).without(Edges.of(out)))
   } else {
     k.r.learn_unlike(&s)
   }

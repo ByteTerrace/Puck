@@ -1,11 +1,11 @@
 # Trials of the Humble Gaming Deck
 
-[`src/deck`](../../src/deck/README.md) against others: against itself, and against what others published about the real
-machine.
+[`src/std/emulators/humblegamingdeck`](../../src/std/emulators/humblegamingdeck/README.md) against others: against itself, and against what others
+published about the real machine.
 
 ## Without any file
 
-    puckc check --program deck
+    puckc check --program humble-gaming-deck
 
 [WildPromises](wildpromises.puck) makes [cartridges by chance](wildcartridges.puck) and runs each on two machines, one tick by
 tick and one the fast way, and they have to be the same to the last bit after every piece. The programs in them use
@@ -19,7 +19,7 @@ The interpreter gives these up for their length. Machine code and WebAssembly ru
 
 No cartridge of anybody is in the checkout. The program takes them by path:
 
-    puckc link tests/decktrials src/deck --platform linux --out-file out/decktrials
+    puckc link tests/decktrials src/std/emulators/humblegamingdeck --platform linux --out-file out/decktrials
     out/decktrials coin 0 AccuracyCoin.nes
 
 | Command | What it does | With |
@@ -32,7 +32,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `lockstep <seed> <pictures> <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures>` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
-| `hear <pictures> <cartridge>` | writes the samples, 16 bits each and 48,000 in a second | any |
+| `hear <ticks> <cartridge>` | writes 800 samples of 16 bits for each sixtieth of a second, 48,000 in a second | any |
 
 The phase, from 0 to 3, is how the clocks of the chips lie to each other when the power comes on. A change of the machine
 has to pass `verdicts` and `coin` with all four. Where `lockstep` or `wild` finds a difference, it looks for the shortest
