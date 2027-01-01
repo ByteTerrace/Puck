@@ -11,7 +11,8 @@ const magic_word = 0x024D4B504B435550
 // The bytes of the header and of an entry of either table, and where the header has its words.
 const header_bytes = 96
 const import_bytes = 80
-const export_bytes = 48
+/// The bytes of an entry of the exports.
+export const export_bytes = 48
 const size_at = 8
 const flags_at = 12
 const isa_at = 16
@@ -34,6 +35,9 @@ const most_slots = 268435456
 const most_extent = 2147479552               // What an image maps to is smaller.
 const code_align = 16
 const unwind_align = 4
+/// The bit of the flags of an image for an ESP32, whose functions lie on any multiple of 4. In place of unwind rows it
+/// has those of the places in its code where an address stands, counted from the start of the image.
+export const for_esp32: u32 = 4
 const function_export = 1                    // The only kind of export.
 
 /// Import slot kind requested by a module image.
@@ -51,7 +55,8 @@ export struct Image {
   slots_at: u32
   extent: u32          /// total mapped size in bytes (page-aligned)
   unwind_at: u32
-  unwind: u32          /// count of 12-byte unwind rows
+  unwind: u32          /// count of 12-byte unwind rows, or of 4-byte rows of places ([for_esp32])
+  chip: u32            /// 0, or [for_esp32]
   isa: u32             /// instruction set that the code uses: 1 or 2 (`spec/abi.md` §1)
   needs_node: bool     /// An entry has effect node.
 }
@@ -90,14 +95,18 @@ positional fn pages(n: u64 in 0..1 << 35) -> u64 in 0..1 << 36 {
 positional fn word(head: [u8; header_bytes], at: u32 in 0..=header_bytes - 4) -> u32 { return load(u32, head[at..]) }
 
 /// Parses and validates PKM v2 image bytes in [file] into [image]. On failure, [image] may be partially populated.
-export fn read(file: [u8], image: &Image) -> HostTables.Refusal {
+export fn read(file: [u8], image: &Image) -> HostTables.Refusal { return read_for(0, file, &image) }
+
+/// The same for an image of the [chip] 0, whose code runs under a system, or [for_esp32].
+export positional fn read_for(chip: u32, file: [u8], image: &Image) -> HostTables.Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != magic_word { return .magic }
   let head = file[0..header_bytes] else { return .short }
-  image.needs_node = word(head, flags_at) == 1
+  image.needs_node = word(head, flags_at) & 1 == 1
+  image.chip = word(head, flags_at) & ~1u32
   image.isa = word(head, isa_at)
   if word(head, size_at) != header_bytes
-      or word(head, flags_at) > 1
+      or image.chip != chip
       or image.isa == 0
       or image.isa > highest_isa
       or word(head, page_size_at) != page_bytes {
@@ -170,11 +179,22 @@ fn tables(image: &Image, text: u32) -> HostTables.Refusal {
     if r.word() != function_export { return .header }
     let at = r.word()
     let count = r.word()
-    if at % code_align != 0 or count == 0 or at + count > text { return .function }
+    if at % (if image.chip == for_esp32 then 4 else code_align) != 0 or count == 0 or at + count > text { return .function }
     r.skip(32)
     wrap(ordinal += 1)
   }
   return .none
+}
+
+// Checks the places of addresses in the code: each is one of four bytes, behind the one before.
+positional fn has_places(r: &Readers.Reader, image: &Image) -> bool {
+  var least: u32 = 0
+  for i in 0..image.unwind {
+    let at = r.word()
+    if r.cut or at < least or at % 4 != 0 or at >= length(image.text) { return false }
+    least = sat(at + 4)
+  }
+  return true
 }
 
 // Validates Windows unwind rows: sorted, non-overlapping ranges inside text referencing 4-byte-aligned constants.
@@ -186,6 +206,7 @@ fn unwinds(image: &Image) -> bool {
   let r = stack(Readers.Reader)
   r.rest = image.constants
   r.skip(at - first)
+  if image.chip == for_esp32 { return has_places(&r, &image) }
   var previous: u32 = 0
   for i in 0..image.unwind {
     let begin = r.word()

@@ -1,0 +1,331 @@
+/// Puts beside a program for the ODROID-GO what it plays (`spec/xtensa.md` §7): the files of a store, and the images of
+/// its plans where they run. The chip runs code from its flash alone, so what a host does elsewhere when it maps a plan
+/// ([Map]) is done here: each image gets its place, its imports are bound, and the addresses in its code are those of
+/// that place.
+module Shelving
+import CodeTables
+import EspMemory
+import Espfile
+import FramePrograms
+import Lists
+import Memory
+import Pens
+import Pkm
+import Readers
+import Sha256
+import Shelves
+import Supplies
+import Texts
+import Views
+
+/// A file by the path that the program knows it by.
+export struct File { path: [u8] = "" bytes: [u8] = "" }
+
+// An image of the store, and its digest.
+struct Known { digest: [u8] image: Pkm.Image }
+
+// An image that has its place: where its code begins, and, counted from the start of the shelf, where its constants, its
+// slots and the addresses of its exports do.
+struct Placed { of: u32 = no_place text: u32 = 0 constants: u32 = 0 slots: u32 = 0 exports: u32 = 0 }
+
+struct Work {
+  room: Supplies.Supply
+  ends: Espfile.Ends
+  shelf: Lists.List(u8)
+  code: Lists.List(u8)
+  known: Lists.List(Known)
+  files: Lists.List(File)
+  maps: Lists.List(Shelves.Mapped)
+  placed: Lists.List(Placed)
+  cells: u32
+  stack: u64           // The most that a call into the code of a plan takes.
+}
+
+// The image that is made for all chips of this kind, by its number among those of a code.
+const baseline: u32 = 1
+const line: u32 = 64
+// What the code of a world has below that of the node that calls it (`src/system/odroid-go/sizes.puck`).
+const worlds_stack: u64 = 64 << 10
+const no_place: u32 = greatest(u32)
+const unknown: [u8] = "an image of the store has no meaning for this chip"
+
+// The digest of an object is its name, the last part of its path.
+positional fn name_of(path: [u8]) -> [u8] { return path[sat(length(path) - 2 * Sha256.digest_bytes)..] else "" }
+
+positional fn has(bytes: [u8], front: [u8]) -> bool { return Texts.starts_with(text = bytes, front = front) }
+
+// Where the next bytes of the shelf or of the code go, behind zeros up to a line.
+positional fn next_in(w: &Work, list: &Lists.List(u8)) -> u32 {
+  Supplies.fill_to(&w.room, &list, line, 0)
+  return list.count
+}
+
+positional fn shown(w: &Work, at: u32) -> u32 { return wrap(w.ends.constants + at) }
+
+positional fn put_word(to: &Lists.List(u8), at: u32, value: u32) -> bool {
+  let place = &to.used()[at..u64(at) + 4] else { return false }
+  store(u32, place, value)
+  return true
+}
+
+/// Makes the file of the program [app] that has [files] beside it and is started with [words], each with a NUL behind it.
+/// Returns `none` once it told why not, or where there is no memory, which it does not tell.
+export positional fn shelve(
+  app: [u8],
+  files: [File],
+  words: [u8],
+  from: &Memory.Source,
+  told: &Texts.Writer,
+) -> &[u8]? {
+  let w = stack(Work)
+  w.room.open(&from)
+  w.ends = Espfile.ends_of(app) else {
+    told.write("the host is no program for this chip")
+    return none
+  }
+  w.room.extend_zeroed(&w.shelf, size(Shelves.Shelf))
+  w.cells = Shelves.before_cells
+  if not take(&w, files) or not place_all(&w, &told) or not bind(&w, &told) { return none }
+  let s = stack(Shelves.Shelf)
+  s.magic = Shelves.magic
+  s.cells = w.cells
+  s.words = shown(&w, next_in(&w, &w.shelf))
+  s.word_bytes = wrap(u32(length(words)))
+  w.room.push_all(&w.shelf, words)
+  put_files(&w, &s)
+  s.maps = shown(&w, next_in(&w, &w.shelf))
+  s.map_count = clamp(w.maps.count)
+  for one in w.maps.used() { for n in stack([one.rows, one.row_bytes, one.first, one.count]) { Supplies.push_bytes(&w.room, &w.shelf, n) } }
+  let digests = next_in(&w, &w.shelf)
+  for one in w.placed.used() { if let known = &w.known.used()[one.of] { w.room.push_all(&w.shelf, known.digest) } }
+  s.images = shown(&w, next_in(&w, &w.shelf))
+  s.image_count = clamp(w.placed.count)
+  for k in 0..w.placed.count {
+    let one = w.placed.get(k) else { break }
+    let image = &w.known.used()[one.of].image else { break }
+    for n in stack([
+      one.text,
+      wrap(u32(length(image.text))),
+      shown(&w, one.exports),
+      wrap(u32(length(image.exports) / Pkm.export_bytes)),
+      shown(&w, wrap(digests + k * Sha256.digest_bytes)),
+      if image.needs_node then 1 else 0
+    ]) {
+      Supplies.push_bytes(&w.room, &w.shelf, n)
+    }
+  }
+  if w.room.short { return none }
+  let head = &w.shelf.used()[0..size(Shelves.Shelf)] else { return none }
+  unsafe { Shelves.Shelf(address(head)) = s }
+  return Espfile.with_more(app, w.shelf.used(), w.code.used(), sat(w.stack + worlds_stack), &from, &told)
+}
+
+// Tells apart the images of a store and what stays a file, in the order of the paths.
+positional fn take(w: &Work, files: [File]) -> bool {
+  for one in files {
+    let image = stack(Pkm.Image)
+    if not has(one.bytes, "PUCKPKM") {
+      w.room.push(&w.files, one)
+      continue
+    }
+    // One for another chip lies there for nobody here.
+    if Pkm.read_for(Pkm.for_esp32, one.bytes, &image) != .none { continue }
+    let digest: &[u8] = w.room.zeros(Sha256.digest_bytes)
+    if length(digest) != Sha256.digest_bytes or not Texts.read_hex(text = name_of(one.path), to = &digest) { continue }
+    w.room.push(&w.known, Known(digest = digest, image = image))
+  }
+  w.room.sort(items = &w.files.used(), less = (a, b) { Views.is_less(a = a.path, b = b.path) })
+  return not w.room.short
+}
+
+// Goes over the code tables and the frame programs, and gives the images of each their places.
+positional fn place_all(w: &Work, told: &Texts.Writer) -> bool {
+  for one in w.files.used() {
+    let pen = stack(Pens.Pen)
+    var codes: [CodeTables.Code] = []
+    var rows: [u8] = ""
+    if has(one.bytes, "PUCKCOD") {
+      let table = stack(CodeTables.Table)
+      pen.read(one.bytes, &w.room.from)
+      if not CodeTables.pass(&pen, &table) or table.processor != .xtensa { continue }
+      codes = table.codes
+      w.stack = max(w.stack, table.stack)
+      rows = rows_in(&w, one.bytes, rows_of_table)
+    } else if has(one.bytes, "PUCKFRM") {
+      let at = unsafe { address(one.bytes) }
+      if unsafe { not FramePrograms.is_program(program = at, length = length(one.bytes)) } { continue }
+      if unsafe { FramePrograms.image_at(program = at, length = length(one.bytes), nth = 0) == null } { continue }
+      let from = unsafe { FramePrograms.rows_at(program = at) }
+      pen.read(one.bytes[sat(from - 4)..] else "", &w.room.from)
+      codes = CodeTables.codes(&pen, [])
+      rows = rows_in(&w, one.bytes, from)
+    } else {
+      continue
+    }
+    if not pen.is_whole() or not place_rows(&w, codes, rows, &told) { return false }
+  }
+  return not w.room.short
+}
+
+// Where the rows of a code table begin: behind "PUCKCOD" and its number, the processor and a zero, two digests, the
+// bytes of the stack and how many rows there are.
+const rows_of_table: u64 = 8 + 8 + 2 * Sha256.digest_bytes + 8 + 4
+
+// The bytes of the rows that begin at [from] in [bytes], of which the four before say how many there are.
+positional fn rows_in(w: &Work, bytes: [u8], from: u64) -> [u8] {
+  let pen = stack(Pens.Pen)
+  let all = bytes[sat(from - 4)..] else { return "" }
+  pen.read(all, &w.room.from)
+  let _ = CodeTables.codes(&pen, [])
+  let behind = sat(length(all) - length(pen.bytes.rest))
+  return all[4..behind] else ""
+}
+
+// The number of the image [digest], or `none`.
+positional fn known_as(w: &Work, digest: [u8]) -> u32? {
+  for k in 0..w.known.count { if let one = &w.known.used()[k] { if one.digest == digest { return k } } }
+  return none
+}
+
+// Gives the images of [codes] their places, side by side, as the codes name each other by their numbers.
+positional fn place_rows(w: &Work, codes: [CodeTables.Code], rows: [u8], told: &Texts.Writer) -> bool {
+  let first = w.placed.count
+  for code in codes {
+    var which = no_place
+    for made in code.images { if made.target == baseline { which = known_as(&w, made.name) else no_place } }
+    let of = which
+    let known = &w.known.used()[of] else {
+      told.write("an image that a plan names is not in the store")
+      return false
+    }
+    let image = known.image
+    if length(code.slots) != image.slots {
+      told.write(unknown)
+      return false
+    }
+    // An image that is bound to nothing is the same wherever it is asked for.
+    if let had = first(for k in 0..w.placed.count where image.slots == 0 and (w.placed.get(k) else Placed(of = no_place)).of == of) {
+      w.room.push(&w.placed, w.placed.get(had) else Placed(of = of))
+      continue
+    }
+    let one = stack(Placed(of = of))
+    one.text = wrap(w.ends.code + next_in(&w, &w.code))
+    w.room.push_all(&w.code, image.text)
+    one.constants = next_in(&w, &w.shelf)
+    w.room.push_all(&w.shelf, image.constants)
+    one.slots = next_in(&w, &w.shelf)
+    w.room.extend_zeroed(&w.shelf, one.slots + 8 * u64(image.slots))
+    one.exports = next_in(&w, &w.shelf)
+    let export = stack(Pkm.Export)
+    for k in 0..u32(min(length(image.exports) / Pkm.export_bytes, 1 << 20)) {
+      if not Pkm.export_at(image = &known.image, ordinal = k, export = &export) { break }
+      Supplies.push_bytes(&w.room, &w.shelf, wrap(one.text + export.at))
+    }
+    w.room.push(&w.placed, one)
+  }
+  // What a code is bound to is known once all of them have their places.
+  for k in 0..length(codes) {
+    let code = codes[k] else { break }
+    if length(code.slots) == 0 { continue }
+    if not fill_slots(&w, first, first + u32(min(k, 1 << 20)), code.slots) {
+      told.write(unknown)
+      return false
+    }
+  }
+  let at = next_in(&w, &w.shelf)
+  w.room.push_all(&w.shelf, rows)
+  w.room.push(&w.maps, Shelves.Mapped(rows = shown(&w, at), row_bytes = wrap(u32(length(rows))), first = first, count = wrap(u32(length(codes)))))
+  return true
+}
+
+// Binds the imports of the placed image [nth] to [slots], whose codes count from [first] on.
+positional fn fill_slots(w: &Work, first: u32, nth: u32, slots: [CodeTables.Slot]) -> bool {
+  let one = w.placed.get(nth) else { return false }
+  let image = &w.known.used()[one.of].image else { return false }
+  let imports = stack(Readers.Reader)
+  imports.rest = image.imports
+  for k in 0..length(slots) {
+    let slot = slots[k] else { return false }
+    let import = stack(Pkm.Import)
+    if not Pkm.next_import(r = &imports, import = &import) { return false }
+    var to: u32 = 0
+    match import.kind {
+      none, platform { return false }
+      function {
+        let other = w.placed.get(u64(first) + slot.target) else { return false }
+        let own = &w.known.used()[other.of].image else { return false }
+        let export = stack(Pkm.Export)
+        if slot.ordinal != import.ordinal
+            or own.interface != import.interface
+            or not Pkm.export_at(image = &own, ordinal = import.ordinal, export = &export)
+            or export.signature != import.signature {
+          return false
+        }
+        to = wrap(other.text + export.at)
+      }
+      cell {
+        if slot.target != CodeTables.cell { return false }
+        to = wrap(EspMemory.outer + EspMemory.outer_book + w.cells)
+        w.cells = sat(w.cells + Shelves.cell_stride)
+      }
+      // The program puts that address where [bind] has the code look for it.
+      split { if slot.target != CodeTables.split { return false } }
+    }
+    if not put_word(&w.shelf, wrap(one.slots + 8 * u32(min(k, 1 << 20))), to) { return false }
+  }
+  return true
+}
+
+// Makes the addresses in the code of each image those of the places that they say.
+positional fn bind(w: &Work, told: &Texts.Writer) -> bool {
+  for nth in 0..w.placed.count {
+    let one = w.placed.get(nth) else { break }
+    // One that several codes share stands there once.
+    if any(for k in 0..nth { (w.placed.get(k) else Placed()).text == one.text }) { continue }
+    let image = &w.known.used()[one.of].image else { break }
+    if image.unwind == 0 { continue }
+    let splits = stack(Lists.List(u32))
+    let imports = stack(Readers.Reader)
+  imports.rest = image.imports
+    for k in 0..image.slots {
+      let import = stack(Pkm.Import)
+      if not Pkm.next_import(r = &imports, import = &import) { break }
+      if import.kind == .split { w.room.push(&splits, k) }
+    }
+    let base = wrap(one.text - w.ends.code)
+    for k in 0..image.unwind {
+      let at = u64(wrap(image.unwind_at - image.constants_at)) + 4 * u64(k)
+      let place = load(u32, image.constants[at..] else "") else no_place
+      let said = load(u32, image.text[place..] else "") else 0
+      let to = if said < image.constants_at then wrap(one.text + said)
+          else if said < image.slots_at then shown(&w, wrap(one.constants + (said - image.constants_at)))
+          else if any(for s in splits.used() { said == image.slots_at + 8 * s }) then EspMemory.outer + EspMemory.outer_book
+          else shown(&w, wrap(one.slots + (said - image.slots_at)))
+      if not put_word(&w.code, wrap(base + place), to) {
+        told.write(unknown)
+        return false
+      }
+    }
+  }
+  return true
+}
+
+positional fn put_files(w: &Work, s: &Shelves.Shelf) {
+  let rows = stack(Lists.List(Shelves.File))
+  for one in w.files.used() {
+    let path = w.shelf.count
+    w.room.push_all(&w.shelf, one.path)
+    Supplies.fill_to(&w.room, &w.shelf, 8, 0)
+    let at = w.shelf.count
+    w.room.push_all(&w.shelf, one.bytes)
+    w.room.push(&rows, Shelves.File(
+      path = shown(&w, path),
+      path_bytes = wrap(u32(length(one.path))),
+      at = shown(&w, at),
+      bytes = wrap(u32(length(one.bytes))),
+    ))
+  }
+  s.files = shown(&w, next_in(&w, &w.shelf))
+  s.file_count = clamp(rows.count)
+  for one in rows.used() { for n in stack([one.path, one.path_bytes, one.at, one.bytes]) { Supplies.push_bytes(&w.room, &w.shelf, n) } }
+}

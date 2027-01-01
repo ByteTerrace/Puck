@@ -7,3 +7,11 @@ export const worlds_most: u32 = 4096
 
 /// The bytes of stack that a thread has for the code of a world.
 export const world_stack: u64 = 512 << 10
+
+/// The bytes of stack of the threads of a node that own its window, draw and help, and of those that save and play
+/// sound.
+export const thread_stack: u64 = 1 << 20
+export const small_stack: u64 = 512 << 10
+
+/// The bytes in which a node has the index of its own plan, on the stack as it begins.
+export const plan_room: u64 = 128 << 10

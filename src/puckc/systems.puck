@@ -20,7 +20,7 @@ positional struct Row {
   compiler: [u8]
 }
 
-const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck"
+const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/pkm.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck"
 // A node takes of these what its declaration names, so the files of all systems lie among those of each.
 const node_everywhere: [u8] = "src/node src/os src/gpu src/system/odroid-go/buttons.puck src/system/odroid-go/chip.puck src/system/odroid-go/screen.puck src/system/odroid-go/speaker.puck"
 
@@ -228,7 +228,7 @@ positional struct Whole { word: [u8] files: [u8] }
 const wholes: [Whole; Program] = [
   puckc = (
     "puckc",
-    "tests/foldertrials tests/looktrials tests/stagetrials tests/texttrials tests/waytrials src/host/map.puck src/host/pkm.puck src/host/plan.puck src/host/pool.puck src/host/team.puck"
+    "tests/foldertrials tests/looktrials tests/stagetrials tests/texttrials tests/waytrials src/host/map.puck src/host/plan.puck src/host/pool.puck src/host/team.puck"
   ),
   channel = (
     "channel",

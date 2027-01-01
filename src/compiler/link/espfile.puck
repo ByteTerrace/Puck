@@ -61,6 +61,122 @@ positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), image: &Bina
   room.push(&to, '\n')
 }
 
+/// Where something more goes in the file of a program: [constants] behind its constants and [code] behind its code, each
+/// as the address at which the chip shows it, a multiple of 64.
+export struct Ends { constants: u32 code: u32 }
+
+// A part of a file: its address, and its bytes.
+struct Part { to: u32 = 0 bytes: [u8] = "" }
+
+// Reads the constants, the code and the cells of the program [file], in this order, as [write] has them. Returns `false`
+// if it is no such file.
+positional fn read_parts(file: [u8], to: &[Part; 3]) -> bool {
+  let count = file[1] else { return false }
+  if file[0] != magic or count < 2 or count > 3 { return false }
+  var at = head_bytes
+  for k in 0..count {
+    let head = file[at..] else { return false }
+    let goes_to = load(u32, head) else { return false }
+    let bytes = load(u32, head[4..] else "") else { return false }
+    let own = head[part_bytes..part_bytes + bytes] else { return false }
+    to[k] = Part(to = goes_to, bytes = own) else { return false }
+    at = sat(at + part_bytes + bytes)
+  }
+  return to[0].to >= EspMemory.constants_at and to[1].to >= EspMemory.code_at
+}
+
+/// Where more goes in the program [file], or `none` if it is no such file.
+export positional fn ends_of(file: [u8]) -> Ends? {
+  let parts = stack([Part; 3])
+  if not read_parts(file, parts) { return none }
+  return Ends(
+    constants = wrap(u32(Binaries.up(x = parts[0].to + min(length(parts[0].bytes), 1 << 30), to = constants_line))),
+    code = wrap(u32(Binaries.up(x = parts[1].to + min(length(parts[1].bytes), 1 << 30), to = constants_line))),
+  )
+}
+
+/// Makes the file of the program [file] anew with [constants] and [code] at its [ends_of]. The constants begin with the
+/// shelf, whose address the program finds where it is told ([Shelves]). That code takes up to [stack_bytes] more of its
+/// stack. Returns `none` once it told why not, or where
+/// there is no memory, which it does not tell.
+export positional fn with_more(
+  file: [u8],
+  constants: [u8],
+  code: [u8],
+  stack_bytes: u64,
+  from: &Memory.Source,
+  told: &Texts.Writer,
+) -> &[u8]? {
+  let parts = stack([Part; 3])
+  if not read_parts(file, parts) { return none }
+  let ends = ends_of(file) else { return none }
+  let more_at = u64(wrap(ends.constants - EspMemory.constants_at))
+  let shown = sat(more_at + length(constants))
+  let runs = sat(u64(wrap(ends.code - EspMemory.code_at)) + length(code))
+  if shown > EspMemory.constants_end - EspMemory.constants_at or runs > EspMemory.code_end - EspMemory.code_at {
+    told.write("EXE09 The program and what lies beside it take ")
+    told.write_number(runs)
+    told.write(" bytes of code and ")
+    told.write_number(shown)
+    told.write(" of constants, and the chip shows at most 3342336 and 4194304")
+    return none
+  }
+  let first = head_bytes + part_bytes
+  let behind = Binaries.up(x = min(more_at + length(constants), 1 << 30), to = 4)
+  // The code stays at its addresses, so it begins at the same place of a page as before.
+  let place = u64(parts[1].to) % page
+  let code_at = Binaries.up(x = sat(behind + part_bytes - place), to = page) + place
+  let code_more_at = code_at + u64(wrap(ends.code - parts[1].to))
+  let code_end = Binaries.up(x = min(code_more_at + length(code), 1 << 30), to = 4)
+  let cells = parts[2].bytes
+  let end = if length(cells) == 0 then code_end else code_end + part_bytes + length(cells)
+  let summed = Binaries.up(x = min(end, 1 << 30) + 1, to = 16)
+  // The names of the functions stand behind all that.
+  var rest: u64 = head_bytes
+  for part in parts { if part.to != 0 { rest = sat(rest + part_bytes + length(part.bytes)) } }
+  let names = file[Binaries.up(x = min(rest, 1 << 30) + 1, to = 16) + Sha256.digest_bytes..] else ""
+  let made = alloc([u8; summed + Sha256.digest_bytes + length(names)], &from) else { return none }
+  let t = stack(Binaries.Tape)
+  t.to = made
+  t.put(file[0..head_bytes] else "")
+  put_part(&t, first, parts[0].to, min(sat(code_at - part_bytes - first), Binaries.far))
+  t.put(parts[0].bytes)
+  t.used = first
+  put_stack(&t, sat(u64(load(u32, parts[0].bytes[4..] else "") else 0) + stack_bytes))
+  t.patch(at = EspMemory.shelf_told_at - EspMemory.constants_at, value = ends.constants, count = 4)
+  t.used = min(more_at, Binaries.far)
+  t.put(constants)
+  put_part(&t, code_at, parts[1].to, min(sat(code_end - code_at), Binaries.far))
+  t.put(parts[1].bytes)
+  t.used = min(code_more_at, Binaries.far)
+  t.put(code)
+  if length(cells) != 0 {
+    put_part(&t, code_end + part_bytes, parts[2].to, min(length(cells), Binaries.far))
+    t.put(cells)
+  }
+  var sum = sum_of(made[first..code_at - part_bytes] else "", sum_begins)
+  sum = sum_of(made[code_at..code_end] else "", sum)
+  sum = sum_of(cells, sum)
+  seal(&t, summed, sum)
+  t.put(names)
+  return made
+}
+
+// Says where the stack begins and how many bytes it takes ([EspMemory.stack_told_at]).
+positional fn put_stack(t: &Binaries.Tape, bytes: u64) {
+  t.put_low(if bytes <= EspMemory.most_stack then EspMemory.end else EspMemory.outer_end, 4)
+  t.put_low(min(bytes, most_stack), 4)
+}
+
+// Writes the [sum] of all parts as the last byte ahead of [at], and behind it the digest of all that is ahead.
+positional fn seal(t: &Binaries.Tape, at: u64, sum: u8) {
+  if let last = &t.to[sat(at - 1)] { last = sum }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = t.to[0..at] else "", out = &digest)
+  t.used = min(at, Binaries.far)
+  t.put(digest)
+}
+
 /// How many bytes of stack a program for the chip can have at most.
 export const most_stack: u64 = EspMemory.outer_end - EspMemory.outer
 
@@ -116,8 +232,7 @@ export fn write(image: &Binaries.Image, stack_bytes: u64, from: &Memory.Source, 
   put_part(&t, head_bytes + part_bytes, seen_at(EspMemory.constants_at, head_bytes + part_bytes), sat(
     code_at - part_bytes - head_bytes - part_bytes,
   ))
-  t.put_low(if stack_bytes <= EspMemory.most_stack then EspMemory.end else EspMemory.outer_end, 4)
-  t.put_low(min(stack_bytes, most_stack), 4)
+  put_stack(&t, stack_bytes)
   t.used = constants_at
   t.put(image.constants)
   put_part(&t, code_at, wrap(u32(places.code)), code)
@@ -129,11 +244,7 @@ export fn write(image: &Binaries.Image, stack_bytes: u64, from: &Memory.Source, 
   var sum = sum_of(file[head_bytes + part_bytes..code_at - part_bytes] else "", sum_begins)
   sum = sum_of(file[code_at..code_at + code] else "", sum)
   if cells != 0 { sum = sum_of(file[cells_at..cells_at + cells] else "", sum) }
-  file[summed - 1] = sum else { return none }
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = file[0..summed] else "", out = &digest)
-  t.used = summed
-  t.put(digest)
+  seal(&t, summed, sum)
   t.put(names.used())
   return file
 }

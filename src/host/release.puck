@@ -18,6 +18,7 @@ export const rel_codes_end = 100
 /// Whom the code is for that runs here.
 export fn processor() -> Processors.Processor {
   if Os.system == "web" { return .web }
+  if Os.system == "odroid-go" { return .xtensa }
   return if Os.system == "uefi" and not Cpu.is_there() then .arm64 else .x86_64
 }
 /// What a manifest and the store call it.
@@ -178,7 +179,7 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
     let bytes = l.last()
     if worlds {
       if length(name) == 0 or length(name) > family_most { l.refuse(.form) }
-    } else if name != "win" and name != "linux" and name != "uefi" {
+    } else if name != "win" and name != "linux" and name != "uefi" and name != "odroid-go" {
       l.refuse(.platform)
     }
     if not Texts.read_hex(text = digits, to = hash) { l.refuse(.hash) }

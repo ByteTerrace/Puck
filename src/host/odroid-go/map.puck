@@ -76,6 +76,11 @@ export unsafe fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   return .none
 }
 
+/// Whether the image with the digest [name] stands where it runs without a file of the store, as all do here.
+export fn stands(name: [u8; 32]) -> bool {
+  return any(for one in images() { Shelves.seen(one.digest, 32) == name[..] })
+}
+
 /// Says what is used up if [map] refused a plan as [HostTables.Refusal.full], which it does not do here.
 export fn say_full() { Terminal.say(text = "refused BUD04: no room for the plan's code\n") }
 

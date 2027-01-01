@@ -387,6 +387,10 @@ export fn random(to: &[u8]) -> bool { return Chip.chance(&to) }
 
 // ---- Threads
 
+// What stands at the far end of each stack but the first. Nothing keeps a stack that runs over from what lies below it,
+// so whoever finds another number there stops the program.
+const untouched: u32 = 0x5AC4ED0E
+
 positional fn can_run(t: &Thread, now: Timers.Reading) -> bool {
   return match t.state {
     free { false }
@@ -411,6 +415,11 @@ positional fn deadline(timeout: u64) -> Timers.Reading? {
 fn turn() {
   let s = unsafe { &Machine(m()) }
   let own = s.current
+  if s.threads[own].low != 0 and unsafe { load(u32, ptr(s.threads[own].low)) != untouched } {
+    let _ = out(text = "puck: a thread ran over its stack\n")
+    let _ = end(code = 1)
+    while true unbounded { }
+  }
   while true unbounded {
     hear_console()
     let now = timer()
@@ -511,6 +520,7 @@ export unsafe fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   }
   t.start = start
   t.given = given
+  store(u32, ptr(t.low), untouched)
   let top = ptr(wrap(t.low + bytes - laid_down))
   Bytes.fill(to = top, value = 0, count = laid_down)
   store(u32, top, wrap(u32(u64(address(thread_begun)))))

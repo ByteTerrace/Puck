@@ -170,7 +170,7 @@ export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
 export const far: u64 = 1 << 40
 
 /// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
-export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
+export fn up(x: u64, to: u64 in 1..=65536) -> u64 in 0..=far {
   return min(Integers.align_up(x = x, to = to) else far, far)
 }
 

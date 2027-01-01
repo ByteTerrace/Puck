@@ -22,6 +22,7 @@ import CommandLine
 import Commands
 import Consoling
 import Descriptions
+import Handhelds
 import Installs
 import JsonSupplies
 import LineBooks
@@ -669,36 +670,30 @@ positional fn say_plans(m: &Shell.Shell, worlds: [Stores.Made]) {
   }
 }
 
-// Plays or serves the store of [p] on UEFI firmware (`spec/uefi.md` §5).
-positional fn play_uefi(
-  m: &Shell.Shell,
-  o: &Stores.Options,
-  p: &Stores.Play,
-  names: [Shell.Path],
-  worlds: [Stores.Made],
-  program: [u8],
-  told: &Lists.List(u8),
-  keeps: bool,
-) -> u32 {
-  if not o.quiet {
-    Shell.say("seed ")
-    Shell.say(Stores.without_zeros(p.seed))
-    Shell.say(", host ")
-    Shell.say(p.made_of)
-    Shell.say(", store ")
-    Shell.say(p.root)
-    Shell.say(if p.goes_on then " (resuming from save, --fresh discards it)\n" else "\n")
-  }
-  let records = m.room.joined([p.root, RunRecords.file])
-  // The one file of the store that this command writes anew each time.
-  Shell.remove(records)
-  let counts = stack(Lists.List(u8))
+// Says which store a machine without a system plays.
+positional fn say_store(o: &Stores.Options, p: &Stores.Play) {
+  if o.quiet { return }
+  Shell.say("seed ")
+  Shell.say(Stores.without_zeros(p.seed))
+  Shell.say(", host ")
+  Shell.say(p.made_of)
+  Shell.say(", store ")
+  Shell.say(p.root)
+  Shell.say(if p.goes_on then " (resuming from save, --fresh discards it)\n" else "\n")
+}
+
+// Puts the words of the run behind [counts] that such a machine is started with, each behind a blank, and returns how
+// many ticks it takes, or `none` once it said why it cannot be.
+positional fn words_of(m: &Shell.Shell, o: &Stores.Options, p: &Stores.Play, counts: &Lists.List(u8)) -> u64? {
   var ticks = o.ticks
   if o.replay != "" {
     let name = m.room.hex(Stores.digest_of(&m, o.bytes))
     let file = m.room.joined([p.root, "/saves/", name])
     Shell.make_folders(m.room.joined([p.root, "/saves/"]))
-    if not m.write(file, o.bytes, false) { return Checkouts.cannot(&m, "write", file) }
+    if not m.write(file, o.bytes, false) {
+      let _ = Checkouts.cannot(&m, "write", file)
+      return none
+    }
     m.room.push_all(&counts, m.room.joined([" --replay ", name]))
     if o.headless and ticks == 0 { ticks = ReplayFiles.tick_most }
   }
@@ -711,6 +706,26 @@ positional fn play_uefi(
   if o.twice { m.room.push_all(&counts, " --verify-replay") }
   if o.record { m.room.push_all(&counts, " --record") }
   if o.network { m.room.push_all(&counts, " --network") }
+  return ticks
+}
+
+// Plays or serves the store of [p] on UEFI firmware (`spec/uefi.md` §5).
+positional fn play_uefi(
+  m: &Shell.Shell,
+  o: &Stores.Options,
+  p: &Stores.Play,
+  names: [Shell.Path],
+  worlds: [Stores.Made],
+  program: [u8],
+  told: &Lists.List(u8),
+  keeps: bool,
+) -> u32 {
+  say_store(&o, &p)
+  let records = m.room.joined([p.root, RunRecords.file])
+  // The one file of the store that this command writes anew each time.
+  Shell.remove(records)
+  let counts = stack(Lists.List(u8))
+  let ticks = words_of(&m, &o, &p, &counts) else { return 1 }
   // A machine that counts ticks runs them as fast as it can. One that counts nothing plays until told to end.
   let total = sat(ticks + o.frames)
   let seconds: u64 = if total == 0 then 86400 else sat(120 + total / 50)
@@ -743,6 +758,14 @@ positional fn play_uefi(
   let ended = Booting.play(&m, o.emulator, p.root, program, counts.used(), seconds, Processors.names[u32(o.arch)])
   if ended != 0 { return ended }
   return Stores.report_uefi(&m, &o, &p, names, worlds, &told, keeps)
+}
+
+// Makes the files by which an ODROID-GO plays the store of [p], and says where they are.
+positional fn play_odroid_go(m: &Shell.Shell, o: &Stores.Options, p: &Stores.Play, name: [u8], program: [u8]) -> u32 {
+  say_store(&o, &p)
+  let words = stack(Lists.List(u8))
+  if words_of(&m, &o, &p, &words) == none { return 1 }
+  return Handhelds.write(&m, p.root, name, program, words.used())
 }
 
 // Does the run with what stays of it however it ends.
@@ -824,6 +847,7 @@ positional fn play_in(
   if o.system == .uefi {
     return play_uefi(&m, &o, &p, names.used(), made.worlds.used(), program, &told, is_kept)
   }
+  if o.system == .odroid_go { return play_odroid_go(&m, &o, &p, (names.get(0) else Shell.Path()).text, program) }
   // Read now, since an edit can change them.
   let drawn = stack(Lists.List(CardTimes.Known))
   if o.frames != 0 {

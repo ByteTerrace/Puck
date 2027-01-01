@@ -208,6 +208,9 @@ positional fn take_places(image: &Image) {
 // The places before this one are those of the program itself.
 const first_place: u64 = 1 << 16
 
+/// Whether the image with the digest [name] stands where it runs without a file of the store. None does here.
+export fn stands(name: [u8; 32]) -> bool { return false }
+
 /// Says what is used up if [map] refused a plan as [HostTables.Refusal.full].
 export fn say_full() {
   Terminal.say_number(

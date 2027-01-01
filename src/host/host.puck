@@ -355,6 +355,7 @@ unsafe fn object(digest: ptr, length: ptr) -> ptr {
 // Returns 0 on success, 1 if missing (or no server set), 2 if hash verification fails, 3 on network or response error,
 // or 4 if the store cannot read or keep it.
 unsafe fn fetch(digest: ptr) -> u32 {
+  if Map.stands(name = digest_at(digest)) { return 0 }
   let bytes = stack(Texts.Cursor)
   let code = ChannelDownloads.open_or_download(
     name = digest_at(digest),

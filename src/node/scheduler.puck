@@ -434,9 +434,9 @@ const follow_every: u64 = 5000000
 // Stack bytes of a helper. The code of a world gets [Processors.stack_most] of them. [run] is on the host's first
 // thread, which has 1 MiB on Windows too, and the frames of the host and the node below a tick take well under a
 // quarter of that.
-const helper_stack: u64 = 1048576
+const helper_stack: u64 = Sizes.thread_stack
 // Bytes for the index of the node's own plan ([Plans.room]).
-const own_room: u64 = 131072
+const own_room: u64 = Sizes.plan_room
 // Interval between periodic saves in a run by the clock (ns).
 const save_every: u64 = 60000000000
 
@@ -511,8 +511,8 @@ const frame_after: u32 = 4
 const save_after: u32 = 5
 const sound_after: u32 = 6
 // Stack bytes of the threads that own the window and draw, and of those that save and play sound.
-const thread_stack: u64 = 1048576
-const small_stack: u64 = 524288
+const thread_stack: u64 = Sizes.thread_stack
+const small_stack: u64 = Sizes.small_stack
 // The threads that the host lets run the code of worlds. All but the one that ticks and the worker are helpers.
 const code_places: u32 = 16
 // What [run] returns besides 0: it stopped for a fault that its documentation names, or it could not start.

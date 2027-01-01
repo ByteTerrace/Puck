@@ -1,0 +1,102 @@
+/// Makes the files by which an ODROID-GO plays a store (`spec/xtensa.md` §7): its program with the store beside it, as
+/// it lies in the flash, and the file by which the menu that the handheld has from its maker puts that there.
+///
+/// That file is "ODROIDGO_FIRMWARE_V00_01", a name of 40 bytes, a picture of 86 x 48 pixels, each part of the flash with
+/// its bytes, and a CRC-32 of all of it (OtherCrashOverride/odroid-go-firmware, `tools/mkfw`).
+module Handhelds
+import Checkouts
+import Crcs
+import Lists
+import Paths
+import Shell
+import Shelving
+import Texts
+
+// The store on the handheld.
+const store: [u8] = "/puck"
+
+const signature: [u8] = "ODROIDGO_FIRMWARE_V00_01"
+const name_bytes: u64 = 40
+const tile_pixels: u64 = 86 * 48
+const label_bytes: u64 = 16
+// A part of the flash takes whole blocks of this many bytes, and its bytes are written in pages.
+const block: u64 = 65536
+const page: u64 = 4096
+// A part with a program (`esp_partition.h`): its kind, and the first of those that can be written anew.
+const program_part: [u8] = [0, 16, 0, 0]
+
+// What of a store belongs to who holds it, or to who made it, and is not for the handheld.
+const left: [[u8]] = [
+  "/open", "/running", "/process", "/lock", "/puck-made", "/sources", "/edit", "/console", "/round", "/state"
+]
+const left_folders: [[u8]] = ["/tmp/", "/cache/"]
+
+positional fn is_left(path: [u8]) -> bool {
+  return any(for one in left { path == one })
+      or any(for one in left_folders { Texts.starts_with(text = path, front = one) })
+      or Texts.ends_with(text = path, end = ".bin")
+}
+
+/// Writes both files for the store [root], whose first world is [name], beside it. [program] is the host, and [words]
+/// are those behind `run` and the store, each behind a blank. Returns 0 once it said where they are, and else why there
+/// are none.
+export positional fn write(m: &Shell.Shell, root: [u8], name: [u8], program: [u8], words: [u8]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  if not m.list_all(root, "", &paths) { return Checkouts.cannot(&m, "read", root) }
+  let files = stack(Lists.List(Shelving.File))
+  for one in paths.used() {
+    let path = one.text[length(root)..] else ""
+    if is_left(path) { continue }
+    let bytes = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
+    m.room.push(&files, Shelving.File(path = m.room.joined([store, path]), bytes = bytes))
+  }
+  let given = stack(Lists.List(u8))
+  m.room.push_all(&given, "run\0")
+  m.room.push_all(&given, store)
+  for c in words { m.room.push(&given, if c == ' ' then 0 else c) }
+  m.room.push(&given, 0)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let flash = Shelving.shelve(program, files.used(), given.used(), &m.room.from, &told) else {
+    let why = if told.used == 0 then "out of memory" else told.shortened()
+    return Checkouts.refuse(first = why, second = "", third = "")
+  }
+  let folder = m.room.joined([root, "-odroid-go"])
+  let image = m.room.joined([folder, "/", name, ".bin"])
+  let installs = m.room.joined([folder, "/", name, ".fw"])
+  Shell.make_folders(m.room.joined([folder, "/"]))
+  if not m.write(image, flash, false) { return Checkouts.cannot(&m, "write", image) }
+  if not m.write(installs, firmware(&m, name, flash), false) { return Checkouts.cannot(&m, "write", installs) }
+  Shell.say(m.room.joined([
+    "the handheld's own menu installs ",
+    installs,
+    "\nin the flash the program is ",
+    image,
+    "\n"
+  ]))
+  return 0
+}
+
+// The file of the menu that installs the program [flash] under [name].
+positional fn firmware(m: &Shell.Shell, name: [u8], flash: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, signature)
+  m.room.push_all(&to, name[0..min(length(name), name_bytes - 1)])
+  m.room.extend_zeroed(&to, length(signature) + name_bytes)
+  // A plain picture, darker to the right.
+  for k in 0..tile_pixels {
+    let blue = 31 - k % 86 * 20 / 86
+    m.room.push(&to, wrap(u8(blue)))
+    m.room.push(&to, wrap(u8(blue >> 2)))
+  }
+  m.room.push_all(&to, program_part)
+  m.room.push_all(&to, "puck")
+  m.room.extend_zeroed(&to, to.count + label_bytes - 4)
+  let bytes = (min(length(flash), 1 << 30) + (page - 1)) / page * page
+  let words = stack([0u32, wrap(u32((bytes + (block - 1)) / block * block)), wrap(u32(bytes))])
+  for one in words { m.room.push_all(&to, m.room.copy(stack([wrap(u8(one)), wrap(u8(one >> 8)), wrap(u8(one >> 16)), wrap(u8(one >> 24))]))) }
+  m.room.push_all(&to, flash)
+  for _ in length(flash)..bytes { m.room.push(&to, 0xFF) }
+  let sum = Crcs.of(data = to.used(), kind = .crc32)
+  for k in 0..4u32 { m.room.push(&to, wrap(u8(sum >> (8 * k)))) }
+  return to.used()
+}
