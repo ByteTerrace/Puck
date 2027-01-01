@@ -170,6 +170,8 @@ example {
   rank_of("write", "wri") == 0 and rank_of("Write", "wri") == 1 and rank_of("end_of_word", "word") == 2
   rank_of("lastPart", "part") == 2 and rank_of("rewrite", "wri") == 3 and rank_of("first_position", "fpos") == 4
   rank_of("write", "wx") == none and rank_of("", "a") == none and rank_of("a", "") == 0
+  // Each character of the query needs one of its own, and letters apart rank last when the first one is another.
+  rank_of("a", "aa") == none and rank_of("first_position", "rpos") == 5
 }
 
 example {

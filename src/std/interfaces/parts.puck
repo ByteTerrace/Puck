@@ -407,6 +407,7 @@ example {
   holds(.pick, .option) and not holds(.pick, .text) and not holds(.group, .option) and holds(.steps, .item)
   holds(.group, .paragraph) and holds(.passage, .link) and holds(.label, .field) and holds(.list, .item)
   not holds(.passage, .group) and not holds(.label, .label) and not holds(.group, .item) and not holds(.main, .page)
+  holds(.offers, .offer) and not holds(.group, .offer) and not holds(.offers, .text)
 }
 
 /// Appends a part after all others. Use it for a kind of part that has no function in this module. Sets [Ui.short] and
@@ -1237,6 +1238,10 @@ example {
   told_event_of(ui = &ui, way = [0, 1], what = .key, chord = Chord(character = 'z')) == none
   told_event_of(ui = &ui, way = [0, 1], what = .select, chord = Chord()) == .go
   told_event_of(ui = &ui, way = [0, 1], what = .scroll, chord = Chord()) == none
+  ui.tells(1, .key) and ui.tells(1, .select) and not ui.tells(1, .scroll) and not ui.tells(0, .key)
+  ui.rule(none)
+  ui.on(.select, .go)
+  ui.tells(2, .select) and not ui.tells(2, .key)
   tells(&ui, 1, .select) and not tells(&ui, 0, .select) and not tells(&ui, 1, .point)
   ui.parts[1].selects and ui.parts[1].selection.caret == 2 and ui.parts[1].cells.line == 3 and ui.parts[1].shows == 4
   ui.parts[1].focuses == 5 and not ui.parts[1].leaves_focus
