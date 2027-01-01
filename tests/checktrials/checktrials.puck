@@ -1465,6 +1465,13 @@ export fn mixed() -> u32 { return 0 }
 """
 
 positional fn try_uses(r: &Run) {
+  says(
+    &r,
+    "an edit can add the instance while the world runs",
+    stack(["check", "--unreached", "tests/edits/late"]),
+    true,
+    "2 declarations, 0 unreached",
+  )
   let file: [u8] = "uses/main.puck"
   let words = stack(["check", "--unreached", path(&r, file)])
   let entry = edited(

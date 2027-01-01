@@ -1,0 +1,12 @@
+// puckc check --unreached prints "3 declarations, 0 unreached"
+// Boats.hold is read from the console or a replay.
+module Boats
+export const capacity: u32 = 4
+export struct Cargo { crates: [u32; capacity] = 0 }
+export state { hold: Cargo }
+
+world harbor {
+  rate 60
+  Boats()
+  budget { cpu 64 KiB, gpu 0 }
+}

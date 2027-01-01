@@ -84,7 +84,12 @@ check one program instead. It uses the same resolved names as `ask`. Calls, func
 types, constants and member references count. Imports alone, local names, strings and comments
 do not. An entry and its callable exports, the instances and exports of a world, the entry of
 a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
-start the search. A system's `holds` table supplies the service functions. The tick and shader
+start the search. Instance arguments can name a module even without an instance of it.
+Seats and data feed the inputs. State fields and world exports can be read by the host,
+the console, MCP, replays and `why`. Console arguments are compiled beside the world's
+sources. Since future commands are unknown, the check counts every export of those
+sources as reached, including exports of helper modules. The standard library added
+to a program gets no such exemption. A system's `holds` table supplies the service functions. The tick and shader
 bodies of an overload share a name. Unlisted source folders have their own scope. In interface
 templates the check includes generated `hear_` calls and the capacities read from `view`,
 resolves qualified names of imports and binds
@@ -96,8 +101,8 @@ A function, type or constant exported but named only locally is marked `only wit
 Types exposed through public signatures and fields count as uses by their callers (T029).
 The checkout report lists standard library findings separately. Trial programs count as programs.
 The command ends with 1 for other non-library findings or if the search cannot finish.
-The report describes the checked sources. Edits a trial makes to its own copy at run time are
-outside the search.
+Trials add and remove instances in copies of `tests/edits` while the worlds run. The check
+counts the modules there as possible instances. It does not execute the edits.
 
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
