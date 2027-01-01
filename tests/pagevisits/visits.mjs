@@ -107,6 +107,21 @@ const network = async () => {
   holds('it asks no second time', !again);
 };
 
+// A link names a world, whatever its folder is called. `tide` is one of several in the folder `harbor`.
+const names = async () => {
+  await visit('', 'tide');
+  await until('a world', async () => (await log()).includes(' accepted '));
+  const source = await look(`document.querySelector('[aria-label=Source]').value`);
+  holds('the name of a world of a folder of several opens that folder, at the source that declares it',
+    (await log()).includes('world tide ') && /^world tide\b/m.test(source));
+  await look('window.was = true');
+  await command('Page.navigate', { url: home + 'harbor' });
+  await until('the page', async () => await look(`!window.was && document.readyState === 'complete'`));
+  await until('what the page says', async () => (await log()).includes('This page has no world "harbor".'));
+  await sleep(1000);
+  holds('a name that no world has is said, and nothing plays', !(await log()).includes(' accepted '));
+};
+
 // ---- What the browser keeps
 
 // A step that the browser gives up, as where there is no room, loses no file for good: the next one has all of it.
@@ -293,6 +308,7 @@ try {
   await connect();
   if (picture) await pixels(picture);
   else {
+    await names();
     await seeds();
     await network();
     await steps();

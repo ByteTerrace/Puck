@@ -117,7 +117,7 @@ export struct Asked { name: Parts.Written(64) words: Parts.Written(4096) }
 /// All that can change.
 export struct Model {
   is_alone: bool = false               /// Whether the page only plays.
-  worlds: Parts.Written(4096)          /// Their folders, one on a line, and so with the files.
+  worlds: Parts.Written(4096)          /// Their names, one on a line, and so with the files.
   world: Parts.Written(64)
   files: Parts.Written(8192)
   file: Parts.Written(256)

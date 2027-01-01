@@ -196,7 +196,7 @@ const by_name = async () => {
 
 // The words of a link are offered, and the data that the browser keeps stays.
 const begin = async (page, words) => {
-  await open(`/?${page}=000&words=` + encodeURIComponent(words));
+  await open(`/?${page}=doom&words=` + encodeURIComponent(words));
   await until('the question for the words', question);
 };
 const went_wrong = /\berror [A-Z]|\w*Error: |\bfault|stopped after tick|ended with/;
@@ -230,7 +230,7 @@ const plays = async ({ tics, needs }) => {
   const native = run_natively('native', states_words, needs);
   holds(`puckc run plays ${native.lines.length} tics of the demo, in ${needs} ticks`, tics > 0 && native.lines.length === tics);
 
-  await open('/?play=000&words=' + encodeURIComponent(states_words));
+  await open('/?play=doom&words=' + encodeURIComponent(states_words));
   await give_data();
   const from = performance.now();
   await press_play();
@@ -266,7 +266,7 @@ const draws = async ({ needs }) => {
   const came_to = Object.fromEntries([...state.matchAll(/^Doom\.program\.report\.(\w+) = (\w+)/gm)].map(([, name, value]) => [name, value]));
   const hex = name => BigInt(came_to[name] ?? 0).toString(16).padStart(16, '0');
 
-  await open('/?play=000&words=' + encodeURIComponent(pictures_words));
+  await open('/?play=doom&words=' + encodeURIComponent(pictures_words));
   await give_data();
   await press_play();
   await sleep(4000);

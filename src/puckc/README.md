@@ -799,7 +799,8 @@ the memory that a page has. It builds no host and no node, and takes those of th
 the option refuses the command.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
-the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.
+the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone: a link names a
+world, not its folder, and `?play=tide` also plays the worlds that share the folder `harbor` with it.
 
 A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The page
 starts `puckc run` with the first change and gives it the word `--joins`, which only a page takes: the world plays already,
