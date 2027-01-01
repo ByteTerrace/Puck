@@ -3,6 +3,7 @@
 /// the picture](https://gbdev.io/pandocs/CGB_Registers.html), in blocks of 16 bytes that can wait for the end of each
 /// line. Both say what they want read and get it from their caller.
 module BrickCopies
+import BrickMemories
 import BrickSpeeds
 
 /// What a unit wants in this tick.
@@ -14,7 +15,6 @@ export enum Wish {
 
 // ---- The objects
 
-export const objects_size: u32 = 160
 const objects_wait: u32 = 8              // ticks from the write to the register to the first byte
 const objects_ticks: u32 = 4             // for each byte
 
@@ -25,7 +25,7 @@ export struct Objects {
   waits: u32 in 0..=objects_wait = 0     // until the next copy takes the place of this one
   from: u16 = 0                          // what is copied now, and what comes next
   next: u16 = 0
-  at: u32 in 0..=objects_size = 0        // the byte that is under way
+  at: u32 in 0..=BrickMemories.objects_size = 0        // the byte that is under way
   phase: u32 in 0..objects_ticks = 0
   is_spoilt: bool = false                // whether the processor put a zero in its place
 }
@@ -59,11 +59,11 @@ export positional fn step_objects(o: &Objects, speed: BrickSpeeds.Speed, has_col
     return .nothing
   }
   o.phase = 0
-  let at = min(o.at, objects_size - 1)
+  let at = min(o.at, BrickMemories.objects_size - 1)
   to.at = at
   let from: u16 = wrap(o.from + at)
   o.at = at + 1
-  if o.at == objects_size { o.is_on = false }
+  if o.at == BrickMemories.objects_size { o.is_on = false }
   if o.is_spoilt {
     o.is_spoilt = false
     return .byte(0)
@@ -287,7 +287,7 @@ example {
   speed.is_stopped = true
   for _ in 0..9 { o.step_objects(speed, true, &to) == .nothing }
   speed.is_stopped = false
-  for i in 1..objects_size {
+  for i in 1..BrickMemories.objects_size {
     for _ in 0..3 { o.step_objects(speed, true, &to) == .nothing }
     o.step_objects(speed, true, &to) == .read(0xC100 + u16(i))
     to.at == i
