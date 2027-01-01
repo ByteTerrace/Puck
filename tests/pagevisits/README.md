@@ -33,18 +33,27 @@ node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --pic
 
 [`builds.mjs`](builds.mjs) has the compiler of a page build that page, itself in it, and holds every file that it made
 against the file of the page, byte for byte, but for the folder `work`, in which `puckc` builds. The page is one that
-`puckc page` made of the checkout, without further folders of worlds. It ends with 1 and names what differs, what was not
+`puckc page --compiler-sources` made of the checkout, without further folders of worlds. It ends with 1 and names what differs, what was not
 made and what only the page made, and it has failed if `puckc.wasm` was not compared. With one word the compiler runs
 under node, and with `puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
 minutes and about 4 GiB.
 
 ```
-puckc page --out out/page
+puckc page --compiler-sources --out out/page
 node tests/pagevisits/builds.mjs out/page
 node tests/pagevisits/builds.mjs <path of puckc> out/page [<path of Chrome>]
 ```
 
 [`visits.mjs`](visits.mjs), `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
+
+[`holds.mjs`](holds.mjs) holds what a page folder has of the compiler's sources. It has `puckc` make a page with
+`--compiler-sources` in the folder, which has to write `tree` for that page, and then one without it in the same folder,
+which has to leave none. It says nothing of its own if all holds and ends with 1 otherwise. Arguments after the folder
+go to `puckc`.
+
+```
+node tests/pagevisits/holds.mjs <path of puckc> out/holds
+```
 
 [`inputs.mjs`](inputs.mjs) takes the listeners out of the [page](../../src/host/web/page.js) and plays events to them
 that a browser sends: a gamepad that leaves while its motors run, and a composition whose last input is told twice. It

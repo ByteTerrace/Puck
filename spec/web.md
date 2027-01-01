@@ -22,7 +22,7 @@ place, and nothing else is.
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources that a world is built with (the library and [`ShaderMath`](../src/compiler/shader_math.puck)) and the compiled objects of the node, which no page builds |
 | `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
-| `tree` | a bundle with the sources of the compiler and of what stands around the world, which the command `page` needs to build the page again in the browser. Only that command fetches it. Its file `/web/tree-of` names the `version` that it belongs to, and with another one the command is refused. |
+| `tree` | only with `--compiler-sources`: a bundle with the sources of the compiler and of what stands around the world, which the command `page` needs to build the page again in the browser. Only that command fetches it. Its file `/web/tree-of` names the `version` that it belongs to, and with another one, or without the file, the command is refused. A page that `page` builds in such a page has it too. |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
 
