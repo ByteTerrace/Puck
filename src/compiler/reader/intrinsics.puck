@@ -288,8 +288,8 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
       else Operators.bare(&c, Settling.inner_of(&c, want))
   let own = Builtins.row(at)
   let state = stack(Invoked(node = node, at = at, args = args, want = want, ends = ends, is_placed = is_placed))
-  if own.does == .address and c.plays and not c.s.m.is_raw {
-    // In the simulation the address is what is wrong, not that the module is not raw.
+  if own.does == .address and own.needs_scope and c.plays and not c.s.permits(node) {
+    // The simulation has to give the address up even inside an unsafe block.
     c.s.tell(
       .E002,
       node,
@@ -297,8 +297,8 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
       "",
       "",
     )
-  } else if own.is_raw {
-    Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", c.s.word(node, 0), "`"]))
+  } else if own.needs_scope {
+    c.s.needs_unsafe(node, c.s.kept.joined(["`", c.s.word(node, 0), "`"]))
   }
   match own.does {
     stack { begins_room(&c, &state) }
@@ -1015,16 +1015,13 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     takes_parts(&c, &state, 1)
     return
   }
-  if kind == .Number and not c.s.m.is_raw {
-    let none_there = Rooms.no_type_there(&c, node, one)
-    is_all(&state, none_there)
-    return
-  }
-  let bytes_said = if c.s.m.is_raw then (Typing.quiet_constant_of_all(&c.s, one) else Typing.Constant())
+  if kind == .Number { c.s.needs_unsafe(node, "An untyped stack buffer") }
+  let bytes_said = if c.s.permits(node) then (Typing.quiet_constant_of_all(&c.s, one) else Typing.Constant())
       else Typing.Constant()
   // `stack(size(T))` is so many bytes too.
-  let is_size = c.s.m.is_raw and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
+  let is_size = c.s.permits(node) and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
   if kind == .Number or bytes_said.is_there or is_size {
+    c.s.needs_unsafe(node, "An untyped stack buffer")
     let bytes = Typing.counted(&c.s, one, most_said(&c))
     let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u8), count = max(c.s.row(bytes).is.count, 1)))
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
@@ -1331,6 +1328,7 @@ positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 // The address of a cell is that of its words, and nothing is read for it.
 positional fn begins_address(c: &Writing.Writer, state: &Invoked) {
   takes_parts(&c, &state, 1)
+  if not Builtins.row(state.at).needs_scope { return }
   let one = argument(&c, &state, 0)
   if c.s.kind(one) != .Name or c.draft.find(c.s.name(one, 0)) != nowhere { return }
   let what = c.s.meaning(c.s.name(one, 0))
@@ -1359,7 +1357,16 @@ positional fn interface_digest(c: &Writing.Writer) -> Writing.Found {
 
 positional fn ends_address(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let one = argument(&c, &state, 0)
-  return Addressing.address(&c, state.node, one, state.found[0] else Writing.Found())
+  var found = state.found[0] else Writing.Found()
+  if Builtins.row(state.at).needs_scope { return Addressing.address(&c, state.node, one, found) }
+  let f = c.s.m.functions.get(found.at) else Modules.Function()
+  if found.is != .function or f.opens != 0 or f.first != nowhere or f.twin != nowhere {
+    c.s.tell(.T001, one, "`function_entry` needs a function with one fixed signature", "", "")
+    return c.broken()
+  }
+  // Keep its signature. Only the foreign argument turns this into a machine address.
+  found.is_entry = true
+  return found
 }
 
 positional fn begins_addressed(c: &Writing.Writer, state: &Invoked) {
@@ -1422,6 +1429,7 @@ positional fn given_addressed(c: &Writing.Writer, state: &Invoked, k: u64) {
 positional fn ends_addressed(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let own = Builtins.row(state.at)
   if state.is_wrong or not c.s.is_known(state.due) { return c.broken() }
+  if own.does == .claim and not own.needs_scope { return Addressing.view_as(&c, state.node, state.due, state.taken) }
   return if own.does == .claim then Addressing.view(&c, state.node, state.due, state.taken)
       else Addressing.made(&c, state.node, own, state.due, state.taken)
 }

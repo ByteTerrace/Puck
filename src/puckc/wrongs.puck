@@ -2,7 +2,7 @@
 ///
 /// It is a module of its own since the parts of `puckc states` that find something lie below the one that ends the run,
 /// and none of them can import that one. Their lines have to outlive what each part gives back of its memory.
-raw module Wrongs
+module Wrongs
 import Lists
 import Arenas
 import Shell

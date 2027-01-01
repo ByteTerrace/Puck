@@ -11,7 +11,7 @@
 /// has come that its end is among it. The changes to other objects follow behind the last byte, on several threads:
 /// from each whole object down through all that is made from it. Until all of it is right the file is a draft with a
 /// name of its own, and no reader sees it.
-raw module GitReceives
+module GitReceives
 import Crcs
 import Deflates
 import FileSystem
@@ -115,7 +115,7 @@ export struct Receiver {
   path: [u8] = ""              // That of the draft.
   file: FileSystem.File = FileSystem.File()
   room: Supplies.Supply
-  system: ptr = null
+  system: ptr = unsafe { null }
   threads: u32 = 1
   /// How many objects were announced, how many have come, and how many bytes.
   count: u32 = 0
@@ -158,7 +158,7 @@ export positional fn begin(
 ) -> bool {
   let disk = stack(SystemErrors.Failure)
   v.naming = store.naming
-  v.system = address(system)
+  unsafe { v.system = address(system) }
   v.limits = limits
   v.limits.most_object = min(limits.most_object, GitPacks.most_object)
   v.threads = clamp(threads, 1, GitCrews.most)
@@ -453,12 +453,12 @@ const kept_room: u64 = 1 << 21
 
 // Gives the room for long texts back once nothing in them counts any more: a few of them can be most of what a
 // repository has. Whoever calls has no view of them.
-fn tidy(hand: ptr, shared: ptr, deepest: u32 in 0..=most_levels) {
+unsafe fn tidy(hand: ptr, shared: ptr, deepest: u32 in 0..=most_levels) {
   for i in 0..deepest + 2 { give_back(hand = hand, shared = shared, nth = i) }
 }
 
 // Gives back the room of the level [nth], or of what stands behind the levels up to there.
-fn give_back(hand: ptr, shared: ptr, nth: u32) {
+unsafe fn give_back(hand: ptr, shared: ptr, nth: u32) {
   let h = &view_from_pointer(&[Hand], hand, 1)[0]
   let level = &h.levels[nth] else { return }
   let of = if nth == h.deepest then &h.spare else if nth == h.deepest + 1 then &h.delta else &level.text
@@ -469,7 +469,7 @@ fn give_back(hand: ptr, shared: ptr, nth: u32) {
 }
 
 // The work of one thread: it takes one root after the other.
-fn resolve(given: ptr, nth: u32) -> u32 {
+unsafe fn resolve(given: ptr, nth: u32) -> u32 {
   let s = &view_from_pointer(&[Shared], given, 1)[0]
   let v = &view_from_pointer(&[Receiver], s.v, 1)[0]
   let h = &view_from_pointer(&[Hand], s.hands + u64(nth) * size(Hand), 1)[0]
@@ -493,7 +493,7 @@ positional fn make_room(h: &Hand, s: &Shared, to: &Lists.List(u8), count: u64) -
   let wanted = sat(count + Inflates.slack_behind)
   if wanted > before {
     // Counted before it is taken, and by what it is then.
-    let held = atomic_add(u64, address(s.held), wanted - before)
+    let held = unsafe { atomic_add(u64, address(s.held), wanted - before) }
     if sat(held + wanted - before) > s.most_held {
       return GitTroubles.refuse(
         &h.why,
@@ -504,7 +504,7 @@ positional fn make_room(h: &Hand, s: &Shared, to: &Lists.List(u8), count: u64) -
     }
     h.room.reserve(&to, wanted)
     let more = sat(length(to.memory) - max(wanted, before))
-    let _ = atomic_add(u64, address(s.held), more)
+    let _ = unsafe { atomic_add(u64, address(s.held), more) }
   }
   if h.room.short or length(to.memory) < count { return no_memory(&h) }
   to.count = u32(count) else { return no_memory(&h) }
@@ -531,7 +531,7 @@ positional fn go_down(v: &Receiver, s: &Shared, h: &Hand, root: u32) -> bool {
     let there = v.entries.used()[next..u64(next) + 1] else { return damaged(&h.why) }
     let own = &there[0]
     // Two objects of the same name can both have it for a change.
-    if atomic_exchange(u32, address(own.is_taken), 1) != 0 { continue }
+    if unsafe { atomic_exchange(u32, address(own.is_taken), 1) != 0 } { continue }
     let change = h.packs.head_at(0, own.at, &h.why) else { return false }
     if not make_room(&h, &s, &h.delta, change.count) { return false }
     if not h.packs.unpack(0, sat(own.at + change.taken), change.count, h.delta.memory, &h.why) { return false }
@@ -571,10 +571,12 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
   let count: u32 = clamp(min(v.threads, length(roots)))
   let hands: &[u8] = v.room.zeros(u64(count) * size(Hand))
   if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  let system = &view_from_pointer(&[Pages.System], v.system, 1)[0]
-  let s = stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots))
+  let system = unsafe { &view_from_pointer(&[Pages.System], v.system, 1)[0] }
+  let s = unsafe {
+    stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots))
+  }
   for i in 0..count {
-    let h = &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0]
+    let h = unsafe { &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0] }
     let _ = h.heap.open(by = &system)
     h.room.open(&h.heap.source)
     h.found.begin_found()
@@ -582,10 +584,10 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
     let _ = h.packs.add_bare(v.file, v.bytes)
     h.levels = h.room.zeros(most_levels + 2)
   }
-  GitCrews.run(count = count, task = address(resolve), given = address(s))
+  unsafe { GitCrews.run(count = count, task = address(resolve), given = address(s)) }
   var is_right = true
   for i in 0..count {
-    let h = &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0]
+    let h = unsafe { &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0] }
     if is_right and h.why.kind != .none {
       why = h.why
       // Its words go with the memory of the thread.

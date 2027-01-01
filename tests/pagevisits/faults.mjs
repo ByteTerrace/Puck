@@ -28,13 +28,13 @@ const cases = {
 }`, 'did not end in time'],
   reaches_past: [`property(x: [u32]) {
   let s = busy(1)
-  load(u32, address(x) + u64(length(x)) * 4) != s
+  unsafe { load(u32, address(x) + u64(length(x)) * 4) != s }
 }`, 'reached outside of a view here'],
 };
 
 for (const [name, [test, expected]] of Object.entries(cases)) {
   const files = unpack(sources), said = [];
-  const head = name === 'reaches_past' ? 'raw module Bad\n' : 'module Bad\n';
+  const head = 'module Bad\n';
   files.put('/worlds/bad/bad.puck', new TextEncoder().encode(`${head}${busy}\n${test}\n`));
   const program = new Program(files, ['puckc', 'check', '/worlds/bad'], { say: (kind, text) => said.push(text), shared: false });
   const code = await program.run(module);

@@ -36,14 +36,13 @@ The digest of a body covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
 name appears in fault messages.
 
-Bodies travel into callers unless the module is raw, implements an interface, has a
-cell or calls code whose body cannot travel. Those of a raw module that exports a function which
-[leaves something open](lang.md#a-type-left-open) travel into raw modules.
+A body containing `unsafe` code or referring to a cell stays in its image.
+A call to such a function can travel with its caller.
 
 [PUCKIFC v25](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
-Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
+Flags mark implementation (2), numbers (8), lane parameters
 (16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
 
 A start value is the bits of one number: a byte that says which of its four words of 64 bits are not 0, and these words,
@@ -121,7 +120,7 @@ a part of the world all the same: the state holds how far it is, and a state fro
   composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
   `write_json` of the types and to all functions of `Json` and `JsonSupplies`, which the language calls.
-- A constant counts with all that its code names, also in a `raw` module that
+- A constant counts with all that its code names, also in a module that
   [only the compiler runs](lang.md#what-makes-a-constant). An edit there makes another world, whether or not it changes
   the value.
 - A constant from a [file](lang.md#data) counts with what the file has.

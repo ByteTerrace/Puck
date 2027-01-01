@@ -1,6 +1,5 @@
 /// Has Microsoft's SignTool sign programs for Windows, and asks Windows whether it trusts one (`spec/release.md` §5).
-/// The module is raw because Windows takes addresses.
-raw module CodeSigning
+module CodeSigning
 import Arenas
 import Children
 import Console
@@ -274,7 +273,7 @@ export positional fn is_trusted(m: &Program.Program, program: [u8]) -> bool {
   return is_good
 }
 
-foreign c { fn verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
+unsafe { foreign c { fn verify_trust(window: ptr, action: ptr, data: ptr) -> u32 } }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2, 00AAC56B-CD44-11d0-8CC2-00C04FC295EE.
 const generic: [u8; 16] = [0x6B, 0xC5, 0xAA, 0, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0, 0xC0, 0x4F, 0xC2, 0x95, 0xEE]
@@ -296,23 +295,23 @@ struct TrustData {
 positional fn trust(m: &Program.Program, path: [u8]) -> u32 {
   let nothing: u32 = 0x800B0001      // TRUST_E_PROVIDER_UNKNOWN
   if not Environment.is_windows() { return nothing }
-  let verify = Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust")
-  if verify == null { return nothing }
+  let verify = unsafe { Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust") }
+  if unsafe { verify == null } { return nothing }
   let units: &[u16] = m.room.zeros(length(path) + 1)
   let _ = Utf16.from_utf8(text = path, to = &units) else { return nothing }
   let file = stack(TrustFile)
   file.bytes = size(TrustFile)
-  file.path = address(units)
+  unsafe { file.path = address(units) }
   let data = stack(TrustData)
   data.bytes = size(TrustData)
   data.ui = 2                        // WTD_UI_NONE
   data.revocation = 1                // WTD_REVOKE_WHOLECHAIN
   data.choice = 1                    // WTD_CHOICE_FILE
-  data.file = address(file)
+  unsafe { data.file = address(file) }
   data.action = 1                    // WTD_STATEACTION_VERIFY
-  let nobody = null - 1
-  let status = verify_trust(at = verify, window = nobody, action = address(generic), data = address(data))
+  let nobody = unsafe { null - 1 }
+  let status = unsafe { verify_trust(at = verify, window = nobody, action = address(generic), data = address(data)) }
   data.action = 2                    // WTD_STATEACTION_CLOSE
-  let _ = verify_trust(at = verify, window = nobody, action = address(generic), data = address(data))
+  let _ = unsafe { verify_trust(at = verify, window = nobody, action = address(generic), data = address(data)) }
   return status
 }

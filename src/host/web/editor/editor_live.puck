@@ -1,10 +1,10 @@
 /// The program of the live page of [Editor].
-raw module EditorLive takes EditorLive, EditorSteps
+module EditorLive takes EditorLive, EditorSteps
 import EditorSteps
 
 /// Handles an event of the page. The page first calls it without an address to get the size of the memory that it must
 /// provide, and then passes that memory with each event. Returns a `LivePages.Becomes` for an event.
 entry(start: ptr) -> u32 {
-  if start == null { return u32(size(EditorSteps.Live)) }
-  return EditorSteps.step(&EditorSteps.Live(start))
+  if unsafe { start == null } { return u32(size(EditorSteps.Live)) }
+  return unsafe { EditorSteps.step(&EditorSteps.Live(start)) }
 }

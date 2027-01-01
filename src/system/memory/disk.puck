@@ -12,7 +12,7 @@
 /// An example has no memory of its own but its stack, and no function can keep an address between two calls (`X002`).
 /// So the first part of each path says where the world lies, and the number of an open file where that does. Nothing
 /// else is shared, and two of them can stand beside each other. A path that is not from such a root on names nothing.
-raw module Disk
+module Disk
 import Services
 import Texts
 import Views
@@ -95,7 +95,7 @@ export struct Name {
 }
 
 export struct Open {
-  world: ptr = null
+  world: ptr = unsafe { null }
   node: u32 in 0..most_names = 0
   at: u64 = 0
   is_open: bool = false
@@ -128,7 +128,7 @@ export struct World {
 export positional fn begin(w: &World) -> [u8] {
   w.nodes[0].kind = .folder
   w.root[0] = '/'
-  let at = u64(address(w))
+  let at = unsafe { u64(address(w)) }
   for i in 0..address_digits {
     let digit = u8((at >> (60 - 4 * i)) & 15)
     w.root[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
@@ -203,7 +203,7 @@ fn copy_name(from: &Name, to: &Name) {
   for k in 0..longest_name { to.text[k] = from.text[k] }
 }
 
-fn world_at(at: ptr) -> &[World] { return view_from_pointer(&[World], at, if at == null then 0 else 1) }
+unsafe fn world_at(at: ptr) -> &[World] { return view_from_pointer(&[World], at, if at == null then 0 else 1) }
 
 // Counts a call of [w], and gives the number that it is refused with, or 0.
 fn met(w: &World) -> u32 {
@@ -214,7 +214,7 @@ fn met(w: &World) -> u32 {
 // Where a path leads: its last part [name] in the folder [parent], and the [node] of that if it [is_there].
 struct Place {
   code: u32 = 0
-  world: ptr = null
+  world: ptr = unsafe { null }
   parent: u32 in 0..most_names = 0
   node: u32 in 0..most_names = 0
   is_there: bool = false
@@ -231,7 +231,7 @@ fn find(w: &World, parent: u32, text: [u8]) -> u32 in 0..most_names? {
 }
 
 // The world that [path] begins with, whose root is [root_bytes] long.
-fn world_of(path: [u8]) -> ptr {
+unsafe fn world_of(path: [u8]) -> ptr {
   let digits = path[1..root_bytes] else { return null }
   if path[0] != '/' or (path[root_bytes] else '/') != '/' { return null }
   return ptr(wrap(u64(Texts.parse_hexadecimal(text = digits) else 0)))
@@ -240,11 +240,11 @@ fn world_of(path: [u8]) -> ptr {
 // Goes along [path], through links on the way and with [follows] through one at its end. It counts no call.
 positional fn locate(path: [u8], follows: bool) -> Place {
   if path == "" or any(for c in path { c == '\0' }) { return Place(code = no_name) }
-  let at = world_of(path = path)
-  let all = &world_at(at = at)
+  let at = unsafe { world_of(path = path) }
+  let all = unsafe { &world_at(at = at) }
   if length(all) == 0 { return Place(code = no_entry) }
   let w = &all[0]
-  var own = Place(world = at, is_there = true)
+  var own = unsafe { Place(world = at, is_there = true) }
   let rest = stack(Texts.Cursor(rest = path[root_bytes..] else ""))
   while rest.rest != "" bound path_max {
     let part = rest.read_part('/')
@@ -277,7 +277,7 @@ positional fn locate(path: [u8], follows: bool) -> Place {
 // Does [locate] as a call that can be refused.
 positional fn asked(path: [u8], follows: bool) -> Place {
   let own = locate(path, follows)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if length(all) == 0 { return own }
   let code = met(w = &all[0])
   return if code == 0 then own else Place(code = code)
@@ -327,7 +327,7 @@ export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
   let own = asked(path, follows)
   if own.code != 0 { return answer(code = own.code) }
   if not own.is_there { return answer(code = no_entry) }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   return Services.Answer(value = if length(all) == 0 then 0 else u32(all[0].nodes[own.node].kind))
 }
 
@@ -335,7 +335,7 @@ export fn may_run(path: [u8]) -> u32 {
   let own = asked(path, true)
   if own.code != 0 { return own.code }
   if not own.is_there { return no_entry }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if length(all) == 0 or all[0].nodes[own.node].rights != .program { return no_permission }
   return 0
 }
@@ -345,13 +345,13 @@ fn opened(w: &World, node: u32 in 0..most_names, use: Services.Use) -> Services.
   for i in 0..most_open {
     let one = &w.opens[i]
     if one.is_open { continue }
-    one.world = address(w)
+    unsafe { one.world = address(w) }
     one.node = node
     one.at = 0
     one.is_open = true
     one.is_lock = false
     one.use = use
-    return Services.Answer(value = u64(address(one)))
+    return unsafe { Services.Answer(value = u64(address(one))) }
   }
   return answer(code = 24)      // EMFILE
 }
@@ -359,7 +359,7 @@ fn opened(w: &World, node: u32 in 0..most_names, use: Services.Use) -> Services.
 export fn open(path: [u8], use: Services.Use) -> Services.Answer {
   let own = asked(path, true)
   if own.code != 0 { return answer(code = own.code) }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if length(all) == 0 { return answer(code = no_entry) }
   let w = &all[0]
   if not own.is_there {
@@ -378,7 +378,7 @@ export fn open(path: [u8], use: Services.Use) -> Services.Answer {
 
 export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
   let own = asked(path, false)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if length(all) == 0 { return answer(code = max(own.code, 1)) }
   let w = &all[0]
   let given = if like == "" then rights else (rights_of(&w, like) else rights)
@@ -388,26 +388,28 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
 }
 
 // The row of the open file `file` with its world and what a call to it is refused with.
-struct Row { code: u32 = 0 world: ptr = null node: u32 in 0..most_names = 0 at: u64 = 0 use: Services.Use = .reads }
+struct Row {
+  code: u32 = 0 world: ptr = unsafe { null } node: u32 in 0..most_names = 0 at: u64 = 0 use: Services.Use = .reads
+}
 
 fn row(file: u64) -> Row {
-  let own = view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1)
+  let own = unsafe { view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1) }
   if length(own) == 0 or not own[0].is_open { return Row(code = no_file_open) }
   let one = &own[0]
-  let all = &world_at(at = one.world)
+  let all = unsafe { &world_at(at = one.world) }
   let code = if length(all) == 0 then no_file_open else met(w = &all[0])
-  return Row(code = code, world = one.world, node = one.node, at = one.at, use = one.use)
+  return unsafe { Row(code = code, world = one.world, node = one.node, at = one.at, use = one.use) }
 }
 
 export fn size_of(file: u64) -> Services.Answer {
   let own = row(file = file)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
   return Services.Answer(value = all[0].nodes[own.node].count)
 }
 
 export fn read(file: u64, to: &[u8]) -> Services.Answer {
-  let own = &view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1)
+  let own = unsafe { &view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1) }
   if length(own) == 0 { return answer(code = no_file_open) }
   let got = read_at(file = file, at = own[0].at, to = &to)
   if got.code == 0 { sat(own[0].at += got.value) }
@@ -416,7 +418,7 @@ export fn read(file: u64, to: &[u8]) -> Services.Answer {
 
 export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
   let own = row(file = file)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
   let node = &all[0].nodes[own.node]
   let from = min(at, node.count)
@@ -427,7 +429,7 @@ export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
 
 export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
   let own = row(file = file)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
   if own.use == .reads or own.use == .appends { return answer(code = no_file_open) }
   return put(node = &all[0].nodes[own.node], at = at, bytes = bytes[0..min(length(bytes), all[0].at_once)])
@@ -435,7 +437,7 @@ export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
 
 export fn append(file: u64, bytes: [u8]) -> Services.Answer {
   let own = row(file = file)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
   let node = &all[0].nodes[own.node]
   return put(node = &node, at = node.count, bytes = bytes[0..min(length(bytes), all[0].at_once)])
@@ -453,7 +455,7 @@ fn put(node: &Node, at: u64, bytes: [u8]) -> Services.Answer {
 
 export fn flush(file: u64) -> u32 {
   let own = row(file = file)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if own.code != 0 or length(all) == 0 { return max(own.code, 1) }
   flush_node(node = &all[0].nodes[own.node])
   return 0
@@ -466,8 +468,8 @@ fn flush_node(node: &Node) {
 
 export fn close(file: u64) -> u32 {
   let own = row(file = file)
-  if own.world == null { return max(own.code, 1) }
-  view_from_pointer(&[Open], ptr(file), 1)[0].is_open = false
+  if unsafe { own.world == null } { return max(own.code, 1) }
+  unsafe { view_from_pointer(&[Open], ptr(file), 1)[0].is_open = false }
   return own.code
 }
 
@@ -475,7 +477,7 @@ export fn flush_at(path: [u8]) -> u32 {
   let own = asked(path, true)
   if own.code != 0 { return own.code }
   if not own.is_there { return no_entry }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if length(all) == 0 { return no_entry }
   let w = &all[0]
   if w.nodes[own.node].kind != .folder {
@@ -497,7 +499,7 @@ export fn flush_at(path: [u8]) -> u32 {
 
 export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
   let code = asked(from, false).code
-  let all = &world_at(at = world_of(path = from))
+  let all = unsafe { &world_at(at = world_of(path = from)) }
   if code != 0 and (length(all) == 0 or not all[0].moves_all_the_same) { return answer(code = code) }
   let done = moved(from = from, to = to, replaces = replaces)
   return if code == 0 then done else answer(code = code)
@@ -506,12 +508,12 @@ export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.An
 fn moved(from: [u8], to: [u8], replaces: bool) -> Services.Answer {
   let own = locate(from, false)
   if own.code != 0 { return answer(code = own.code) }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if not own.is_there or length(all) == 0 { return answer(code = no_entry) }
   let w = &all[0]
   let there = locate(to, false)
   if there.code != 0 { return answer(code = there.code) }
-  if there.world != own.world { return answer(code = crosses_disks) }
+  if unsafe { there.world != own.world } { return answer(code = crosses_disks) }
   if there.is_there {
     if not replaces { return answer(code = is_there) }
     if there.node == own.node { return Services.Answer(value = 1) }
@@ -534,7 +536,7 @@ fn moved(from: [u8], to: [u8], replaces: bool) -> Services.Answer {
 fn unnamed(path: [u8], is_folder: bool) -> u32 {
   let own = asked(path, false)
   if own.code != 0 { return own.code }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if not own.is_there or length(all) == 0 { return no_entry }
   let w = &all[0]
   if is_folder and w.nodes[own.node].kind != .folder { return no_directory }
@@ -554,7 +556,7 @@ export fn remove_folder(path: [u8]) -> u32 { return unnamed(path = path, is_fold
 export fn make_folder(path: [u8]) -> u32 {
   let own = asked(path, false)
   if own.code != 0 { return own.code }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if length(all) == 0 { return no_entry }
   return named_new(&all[0], path, .folder, .ordinary).code
 }
@@ -562,7 +564,7 @@ export fn make_folder(path: [u8]) -> u32 {
 export fn open_folder(path: [u8]) -> Services.Answer {
   let own = asked(path, true)
   if own.code != 0 { return answer(code = own.code) }
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if not own.is_there or length(all) == 0 { return answer(code = no_entry) }
   let node = &all[0].nodes[own.node]
   if node.kind != .folder { return answer(code = no_directory) }
@@ -572,7 +574,7 @@ export fn open_folder(path: [u8]) -> Services.Answer {
 
 export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
   let own = row(file = folder)
-  let all = &world_at(at = own.world)
+  let all = unsafe { &world_at(at = own.world) }
   if own.code != 0 or length(all) == 0 { return Services.Found(code = max(own.code, 1)) }
   let w = &all[0]
   for i in 0..most_names {
@@ -580,7 +582,7 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
     let one = &w.now[i]
     if not one.is_there or one.parent != own.node { continue }
     Views.copy(to = to, from = one.text[0..one.count]) else { return Services.Found(code = too_long) }
-    view_from_pointer(&[Open], ptr(folder), 1)[0].at = i + 1
+    unsafe { view_from_pointer(&[Open], ptr(folder), 1)[0].at = i + 1 }
     return Services.Found(count = one.count, kind = w.nodes[one.node].kind)
   }
   return Services.Found()
@@ -594,10 +596,10 @@ fn is_locked(w: &World, node: u32) -> bool {
 
 export fn lock(path: [u8]) -> Services.Answer {
   let place = locate(path, true)
-  let all = &world_at(at = place.world)
+  let all = unsafe { &world_at(at = place.world) }
   if place.is_there and length(all) != 0 and is_locked(w = &all[0], node = place.node) { return answer(code = 11) }
   let own = open(path = path, use = .appends)
-  if own.code == 0 { view_from_pointer(&[Open], ptr(own.value), 1)[0].is_lock = true }
+  if own.code == 0 { unsafe { view_from_pointer(&[Open], ptr(own.value), 1)[0].is_lock = true } }
   return own
 }
 
@@ -606,7 +608,7 @@ export fn unlock(file: u64) -> u32 { return close(file = file) }
 export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
   let place = asked(path, follows)
   if place.code != 0 { return place.code }
-  let w = &world_at(at = place.world)[0] else { return no_entry }
+  let w = unsafe { &world_at(at = place.world)[0] } else { return no_entry }
   let node = &w.nodes[place.node]
   to = Services.Seen(kind = node.kind, runs = node.rights == .program, size = node.count, number = place.node)
   return 0
@@ -619,7 +621,7 @@ export fn read_link(path: [u8], to: &[u8]) -> Services.Answer { return Services.
 export fn let_run(path: [u8], runs: bool) -> u32 {
   let place = asked(path, true)
   if place.code != 0 { return place.code }
-  let w = &world_at(at = place.world)[0] else { return no_entry }
+  let w = unsafe { &world_at(at = place.world)[0] } else { return no_entry }
   w.nodes[place.node].rights = if runs then Services.Rights.program else .ordinary
   return 0
 }

@@ -1,5 +1,5 @@
 // edits mend it
-raw module Wrong
+module Wrong
 export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 {
   let b = u64(x)
   let c = u64(y)

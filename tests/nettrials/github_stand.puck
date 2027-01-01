@@ -1,6 +1,6 @@
 /// A stand-in for GitHub: the device flow of a GitHub App, refresh tokens that do once, a repository that Git asks for,
 /// and one thing of the REST API. It says a no to a sign-in with the status 200, as GitHub does.
-raw module GitHubStand
+module GitHubStand
 import Base64
 import Lists
 import Stands

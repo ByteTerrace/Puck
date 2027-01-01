@@ -1,5 +1,5 @@
 // The tick runs what it hands over by its name.
-raw module Main
+module Main
 state { n: u32 = 0 }
 fn waits() -> u32 {
   var n: u32 = 0

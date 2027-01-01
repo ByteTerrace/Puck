@@ -1,9 +1,8 @@
-/// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`). Raw module because compiled ticks take
-/// raw addresses (`spec/abi.md` §1) and callers supply index memory.
+/// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`).
 ///
 /// A plan is the same on every machine, and its code table is that of the processor here. All indexed views reference
 /// the caller's bytes of both, which must remain valid for the lifetime of the [Plan].
-raw module Plans
+module Plans
 import Bytes
 import CodeTables
 import Integers
@@ -221,10 +220,12 @@ const asked_bytes = 68     // A new asker and its question.
 /// Declared memory pool entry in a node plan: sorted index and capacity in bytes.
 export struct Pool { number: u32 bytes: u64 }
 
-foreign puck {
-  fn beat(self: ptr, env: ptr)
-  fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
-  fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
+unsafe {
+  foreign puck {
+    fn beat(self: ptr, env: ptr)
+    fn decide(self: ptr, question: ptr, answer: ptr, asker: u32)
+    fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
+  }
 }
 
 /// Returns the upper-bound index memory size (in bytes) required for a valid plan and code table of [length] bytes.
@@ -236,11 +237,11 @@ export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 fn more(p: &Plan, count: u64) -> ptr? {
   let some = Integers.align_up(x = count, to = 8) else { return none }
   if some > p.spare_bytes { return none }
-  let at = p.spare
-  p.spare = at + some
+  let at = unsafe { p.spare }
+  unsafe { p.spare = at + some }
   wrap(p.spare_bytes -= some)
-  Bytes.fill(to = at, value = 0, count = some)
-  return at
+  unsafe { Bytes.fill(to = at, value = 0, count = some) }
+  return unsafe { at }
 }
 
 // Offset helpers within p.bytes.
@@ -286,7 +287,7 @@ export fn text(p: &Plan, at: u32) -> [u8] {
 
 /// Parses the plan [bytes] with the digest [name] and its code table [table] for [processor] into [p] using [memory]
 /// (sized by [room] for both lengths together) and runs all self-contained `spec/plan.md` §8 checks.
-export fn open(
+export unsafe fn open(
   p: &Plan,
   name: [u8],
   bytes: [u8],
@@ -340,7 +341,9 @@ property(number: u32 in 0..=8) {
   bytes[8] = u8(u32(Kind.node))
   bytes[12] = u8(number)
   let p = stack(Plan)
-  let why = open(p = &p, name = "", bytes = &bytes, table = "", memory = null, processor = .x86_64, target = 1)
+  let why = unsafe {
+    open(p = &p, name = "", bytes = &bytes, table = "", memory = null, processor = .x86_64, target = 1)
+  }
   (why == .plan_kind) == (not PlanDigests.is_platform(number = number))
 }
 
@@ -373,7 +376,7 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
   p.deepest = r.long()
   let code_count = u64(r.entries())
   let code_room = p.more(code_count * size(Code)) else { return .room }
-  let codes = view_from_pointer(&[Code], code_room, code_count) else { return .room }
+  let codes = unsafe { view_from_pointer(&[Code], code_room, code_count) } else { return .room }
   p.codes = codes
   for i in 0..length(codes) {
     // An image for instruction set 1, which every processor can run, and one for set 2 where its code differs.
@@ -410,14 +413,14 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
 // A table with one frame program, for target 1, opened for that one and then for another.
 example {
   let bytes = stack([u8; 136])
-  let at = address(bytes)
-  store(u64, at, table_magic)
-  store(u32, at + 8, u32(Processors.Processor.x86_64))
-  store(u32, at + 96, 1)
-  store(u32, at + 100, 1)
+  let at = unsafe { address(bytes) }
+  unsafe { store(u64, at, table_magic) }
+  unsafe { store(u32, at + 8, u32(Processors.Processor.x86_64)) }
+  unsafe { store(u32, at + 96, 1) }
+  unsafe { store(u32, at + 100, 1) }
   let p = stack(Plan)
   p.table = bytes
-  p.spare = address(stack([u64; 8]))
+  unsafe { p.spare = address(stack([u64; 8])) }
   p.spare_bytes = 64
   p.coded(name = bytes[16..48], processor = .x86_64, target = 1) == .none
   length(p.frame) == 32
@@ -437,7 +440,7 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
   r.skip(32)
   let block_count = u64(r.entries())
   let block_room = p.more(block_count * size(Block)) else { return .room }
-  let blocks = view_from_pointer(&[Block], block_room, block_count) else { return .room }
+  let blocks = unsafe { view_from_pointer(&[Block], block_room, block_count) } else { return .room }
   p.blocks = blocks
   for i in 0..length(blocks) {
     let block = &blocks[i]
@@ -460,13 +463,13 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
 
   let step_count = u64(r.entries())
   let step_room = p.more(step_count * size(Step)) else { return .room }
-  let steps = view_from_pointer(&[Step], step_room, step_count) else { return .room }
+  let steps = unsafe { view_from_pointer(&[Step], step_room, step_count) } else { return .room }
   p.steps = steps
   for i in 0..length(steps) { steps[i].block = r.word() }
 
   let seat_count = u64(r.entries())
   let seat_room = p.more(seat_count * size(Seat)) else { return .room }
-  let seats = view_from_pointer(&[Seat], seat_room, seat_count) else { return .room }
+  let seats = unsafe { view_from_pointer(&[Seat], seat_room, seat_count) } else { return .room }
   p.seats = seats
   for i in 0..length(seats) {
     seats[i].key = r.string()
@@ -481,7 +484,7 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
 
   let port_count = u64(r.entries())
   let port_room = p.more(port_count * size(Port)) else { return .room }
-  let ports = view_from_pointer(&[Port], port_room, port_count) else { return .room }
+  let ports = unsafe { view_from_pointer(&[Port], port_room, port_count) } else { return .room }
   p.ports = ports
   for i in 0..length(ports) {
     ports[i].key = r.string()
@@ -493,7 +496,7 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
 
   let export_count = u64(r.entries())
   let export_room = p.more(export_count * size(Export)) else { return .room }
-  let exports = view_from_pointer(&[Export], export_room, export_count) else { return .room }
+  let exports = unsafe { view_from_pointer(&[Export], export_room, export_count) } else { return .room }
   p.exports = exports
   for i in 0..length(exports) {
     exports[i].key = r.string()
@@ -504,7 +507,7 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
 
   let ask_count = u64(r.entries())
   let ask_room = p.more(ask_count * size(Ask)) else { return .room }
-  let asks = view_from_pointer(&[Ask], ask_room, ask_count) else { return .room }
+  let asks = unsafe { view_from_pointer(&[Ask], ask_room, ask_count) } else { return .room }
   p.asks = asks
   var started: u32 = 0
   for i in 0..length(asks) {
@@ -530,7 +533,7 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
 
   let answer_count = u64(r.entries())
   let answer_room = p.more(answer_count * size(Answer)) else { return .room }
-  let answers = view_from_pointer(&[Answer], answer_room, answer_count) else { return .room }
+  let answers = unsafe { view_from_pointer(&[Answer], answer_room, answer_count) } else { return .room }
   p.answers = answers
   for i in 0..length(answers) {
     answers[i].key = r.string()
@@ -554,7 +557,7 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
   }
   let data_count = u64(r.entries())
   let data_room = p.more(data_count * size(Data)) else { return .room }
-  let data = view_from_pointer(&[Data], data_room, data_count) else { return .room }
+  let data = unsafe { view_from_pointer(&[Data], data_room, data_count) } else { return .room }
   p.data = data
   for i in 0..length(data) {
     data[i].key = r.string()
@@ -868,7 +871,7 @@ export fn shape(p: &Plan, i: u64) -> &[Shape] {
   return []
 }
 
-fn alone(one: &Shape) -> &[Shape] { return view_from_pointer(&[Shape], address(one), 1) }
+fn alone(one: &Shape) -> &[Shape] { return unsafe { view_from_pointer(&[Shape], address(one), 1) } }
 
 /// Checks that the values of every layout fit in their places once all are opened, and works out what a tick would else
 /// read from a layout's text or look up by name: the places of the ports' records, who goes over with an answer, what
@@ -883,23 +886,23 @@ export fn dress(p: &Plan) -> Refusals.Why {
     let own = &seats[i].layout
     if own.bytes > greatest(u16) or u64(seats[i].offset) + own.bytes > world { return .outside }
     // A seat that gives no command has one of zeros.
-    let layout = view_from_pointer(&[Layouts.Layout], own.view, 1)
+    let layout = unsafe { view_from_pointer(&[Layouts.Layout], own.view, 1) }
     let command = layout[0].types[layout[0].root] else { return .type_index }
     if not command.zeros { return .command_value }
     let from = seats[i].from
     if from == none { continue }
     let asked = &p.answers[from] else { return .port }
-    let laid = view_from_pointer(&[Layouts.Layout], asked.answer.view, 1)
+    let laid = unsafe { view_from_pointer(&[Layouts.Layout], asked.answer.view, 1) }
     let given = member_at(layout = &laid[0], type = laid[0].root, offset = 0) else { return .type_index }
     if seats[i].taken >= asked.answer.bytes { return .outside }
     seats[i].gives = gives_of(layout = &laid[0], type = given, at = seats[i].taken)
   }
   // Where a port's optional record lies in the state, and how, its layout says (`spec/input.md` §5).
-  let state = view_from_pointer(&[Layouts.Layout], first.layout.view, 1)
+  let state = unsafe { view_from_pointer(&[Layouts.Layout], first.layout.view, 1) }
   let ports = p.ports
   for i in 0..length(ports) {
     let port = &ports[i]
-    let align = view_from_pointer(&[Layouts.Layout], port.layout.view, 1)[0].align
+    let align = unsafe { view_from_pointer(&[Layouts.Layout], port.layout.view, 1)[0].align }
     if align > 16 or port.layout.bytes != port.bytes { return .outside }
     let head = if align == 16 then wide_sample_head else sample_head
     let whole = member_at(layout = &state[0], type = state[0].root, offset = port.offset) else { return .block }
@@ -979,7 +982,7 @@ export fn receive(p: &Plan, i: u32, record: [u8], state: &[u8]) -> Refusals.Why 
   let port = &p.ports[i] else { return .absent }
   if length(record) != u64(port.bytes) { return .record_size }
   let world = &p.blocks[0] else { return .block }
-  let layout = view_from_pointer(&[Layouts.Layout], world.layout.view, 1)
+  let layout = unsafe { view_from_pointer(&[Layouts.Layout], world.layout.view, 1) }
   let part = layout[0].types[port.type] else { return .type_index }
   let to = state[port.value..] else { return .outside }
   // A record that is one number is stored as it is. Another one has a tag before it.
@@ -995,7 +998,7 @@ export fn forget(p: &Plan, i: u32, state: &[u8]) {
   let whole = state[port.offset..port.value + port.bytes] else { return }
   Views.clear(of = whole)
   let world = &p.blocks[0] else { return }
-  let layout = view_from_pointer(&[Layouts.Layout], world.layout.view, 1)
+  let layout = unsafe { view_from_pointer(&[Layouts.Layout], world.layout.view, 1) }
   let part = layout[0].types[port.type] else { return }
   // Of a record with a tag, zeros are `none`. One that is one number has a pattern for it, which need not be zeros.
   if not part.folded { return }
@@ -1006,14 +1009,14 @@ export fn forget(p: &Plan, i: u32, state: &[u8]) {
 // The type of the optional that [shape], the layout of a question or an answer, has as its one member, or `none` for
 // one without content.
 fn optional_of(shape: &Shape) -> u32? {
-  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  let layout = unsafe { view_from_pointer(&[Layouts.Layout], shape.view, 1) }
   return member_at(layout = &layout[0], type = layout[0].root, offset = 0)
 }
 
 /// Gives [shape] its opened [layout], which has to outlive the plan, and works out what a tick would else read from the
 /// layout's text: the `none` of the optional that a question or an answer has as its one member.
 export fn learn(shape: &Shape, layout: &Layouts.Layout) {
-  shape.view = address(layout)
+  unsafe { shape.view = address(layout) }
   shape.bytes = layout.bytes
   shape.unsaid = Pattern()
   let type = shape.optional_of() else { return }
@@ -1069,7 +1072,7 @@ export struct Declined { lead: u8 = 0 at: u32 = 0 size: u32 in 0..=16 = 0 patter
 
 // What the node answers to a question whose answer has the layout of [shape], where it asks no world.
 fn declined_of(shape: &Shape) -> Declined {
-  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  let layout = unsafe { view_from_pointer(&[Layouts.Layout], shape.view, 1) }
   let type = shape.optional_of() else { return Declined() }
   let whole = layout[0].types[type] else { return Declined() }
   if whole.folded {
@@ -1299,7 +1302,7 @@ export fn accepts(p: &Plan, seat: u32, command: [u8]) -> Refusals.Why {
 
 // Validates value against the opened layout of shape, which has its size.
 fn holds(shape: &Shape, value: [u8]) -> Refusals.Why {
-  let layout = view_from_pointer(&[Layouts.Layout], shape.view, 1)
+  let layout = unsafe { view_from_pointer(&[Layouts.Layout], shape.view, 1) }
   return if layout[0].holds(value) then .none else .command_value
 }
 
@@ -1393,7 +1396,7 @@ export fn digests(p: &Plan, rules: &[u8; 32], present: &[u8; 32], arena: &[u8; 3
 export fn surroundings(p: &Plan) -> u64 { return sat(p.records() + size(Shown) * length(p.data)) }
 
 /// Has the modules of [p] see [bytes] as the data number [nth]. [envs] is where its surroundings lie.
-export fn show(p: &Plan, envs: ptr, nth: u64, bytes: [u8]) {
+export unsafe fn show(p: &Plan, envs: ptr, nth: u64, bytes: [u8]) {
   if nth >= length(p.data) { return }
   let to = &Shown(envs + p.records() + nth * size(Shown))
   to.at = address(bytes)
@@ -1411,7 +1414,7 @@ fn records(p: &Plan) -> u64 {
 
 /// Initializes each step's state pointer relative to [base] and TickEnv layout inside [envs] ([surroundings] bytes),
 /// with each instance's draw words for the 32-byte WorldId at [world].
-export fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
+export unsafe fn wire(p: &Plan, base: ptr, envs: ptr, world: ptr) {
   let steps = p.steps
   var at = envs
   for i in 0..length(steps) {
@@ -1445,16 +1448,18 @@ export fn step_of(p: &Plan, block: u32) -> u64? {
 }
 
 /// Returns whether a switch added a step whose `begin` has not run yet.
-export fn has_fresh(p: &Plan) -> bool { return any(for step in p.steps where step.start != null and step.fresh != 0) }
+export fn has_fresh(p: &Plan) -> bool {
+  return any(for step in p.steps where unsafe { step.start != null and step.fresh != 0 })
+}
 
 /// Runs `begin` of every step before tick 1, and of newly added steps at tick [t] after a switch.
 export fn start(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
-    if steps[i].start == null or (t != 1 and steps[i].fresh == 0) { continue }
+    if unsafe { steps[i].start == null or (t != 1 and steps[i].fresh == 0) } { continue }
     steps[i].fresh = 0
-    TickEnvs.TickEnv(steps[i].env).tick = t
-    beat(at = steps[i].start, self = steps[i].self, env = steps[i].env)
+    unsafe { TickEnvs.TickEnv(steps[i].env).tick = t }
+    unsafe { beat(at = steps[i].start, self = steps[i].self, env = steps[i].env) }
   }
 }
 
@@ -1483,15 +1488,13 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   let self = state[block.offset..] else { return }
   // A script also says whether it goes on. WebAssembly stops a call that asks for another result than the function gives.
   if one.later {
-    let _ = still(
-      at = one.call,
-      self = address(self),
-      question = address(scratch),
-      answer = address(place),
-      asker = asker,
-    )
+    let _ = unsafe {
+      still(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
+    }
   } else {
-    decide(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
+    unsafe {
+      decide(at = one.call, self = address(self), question = address(scratch), answer = address(place), asker = asker)
+    }
   }
   let seat = &p.seats[one.seat] else { return }
   if brings == 0 { return }
@@ -1503,15 +1506,17 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
 export fn advance(p: &Plan, t: u64) {
   let steps = p.steps
   for i in 0..length(steps) {
-    TickEnvs.TickEnv(steps[i].env).tick = t
-    if steps[i].call != null { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
+    unsafe { TickEnvs.TickEnv(steps[i].env).tick = t }
+    if unsafe { steps[i].call != null } {
+      unsafe { beat(at = steps[i].call, self = steps[i].self, env = steps[i].env) }
+    }
   }
 }
 
 /// Keeps the answers of the scripts that returned in this tick, after all steps ran.
 export fn finish_tick(p: &Plan, state: &[u8]) {
   finish(answers = p.answers, blocks = p.blocks, state = state, poll = (call, self, answer, asker) {
-    still(at = call, self = self, question = null, answer = answer, asker = asker)
+    unsafe { still(at = call, self = self, question = null, answer = answer, asker = asker) }
   })
 }
 
@@ -1529,7 +1534,7 @@ fn finish(
     let row = state[one.row_at(asker)..] else { return }
     let place = row[one.answer_at..] else { return }
     let self = state[block.offset..] else { return }
-    let runs = poll(call = one.call, self = address(self), answer = address(place), asker = asker)
+    let runs = unsafe { poll(call = one.call, self = address(self), answer = address(place), asker = asker) }
     row[runs_at] = if runs then 1 else 0 else { return }
     if runs or one.answer_in(row) != none or length(row) < row_head { continue }
     // An edit stopped the script. The question is as good as never decided, also to a world that is resumed later.
@@ -1571,7 +1576,7 @@ example {
   // `false` is an answer, though it is zeros.
   row[45] = 0
   finish(answers = answers, blocks = blocks, state = state, poll = (call, self, answer, asker) {
-    load(u8, self) != 7 or load(u8, answer) != 0
+    unsafe { load(u8, self) != 7 or load(u8, answer) != 0 }
   })
   row[runs_at] == 0 and row[45] == 0 and load(u64, row[decided_at..]) == 8
   state[runs_at] == 0 and state[45] == 0
@@ -1613,7 +1618,7 @@ example {
 }
 
 /// Copies the checked fixed rows of a generation from its state to the inactive program, before the first submission.
-export fn upload(state: ptr, fixed: [u8], to: ptr, fields: u32) {
+export unsafe fn upload(state: ptr, fixed: [u8], to: ptr, fields: u32) {
   let base = 2 * PresentBuffers.half_bytes(count = fields)
   var rest = fixed
   while length(rest) >= copy_bytes bound greatest(u32) {
@@ -1661,7 +1666,7 @@ example {
   p.arena = 8
   p.present = 8
   let rows = stack([0u32, 0, 0, 4, 4, 4, 0, once_bit, 4, 0, once_bit | 4, 0])
-  p.shown = view_from_pointer([u8], address(rows), size([u32; 12]))
+  unsafe { p.shown = view_from_pointer([u8], address(rows), size([u32; 12])) }
   rows[6] = 5
   placed(p = &p) == .outside
   rows[6] = 0
@@ -1673,7 +1678,7 @@ example {
   let state = stack([11u8, 0, 0, 0, 13, 0, 0, 0])
   let to = stack([u8; 8])
   let picture = stack([u8; 24])
-  upload(state = address(state), fixed = p.fixed, to = address(picture), fields = 8)
+  unsafe { upload(state = address(state), fixed = p.fixed, to = address(picture), fields = 8) }
   copies(list = p.shown, source = state, to = to)
   load(u32, to) == 4 and to[4] == 13 and picture[16] == 11 and load(u32, picture[20..]) == 4
 }

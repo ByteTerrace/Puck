@@ -21,7 +21,7 @@
 ///
 /// `--devices` says which gamepads the window of the game takes (`spec/input.md` §7), and each host that is started
 /// gets it as it was given. It stands behind all other words. `install` and `setup` open no window and do not take it.
-raw module Launcher takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
+module Launcher takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
 import ChannelDownloads
 import ContentStore
 import DurableFiles
@@ -64,7 +64,7 @@ fn refused(text: [u8]) -> u32 {
   return 1
 }
 
-fn is_named(path: ptr, name: [u8; 32]) -> bool {
+unsafe fn is_named(path: ptr, name: [u8; 32]) -> bool {
   let file = stack(Texts.Cursor)
   if FileAccess.read_file(path = path, most = program_most, to = &file) != .good { return false }
   let same = ContentStore.hashes(bytes = file.rest, name = name)
@@ -75,17 +75,17 @@ fn is_named(path: ptr, name: [u8; 32]) -> bool {
 // Ensures the host matching [name] exists on disk and hashes to [name]. If missing or corrupt, places it again from the
 // store's object, which is fetched from the channel if it is missing or corrupt itself.
 fn ready_host(name: [u8; 32]) -> bool {
-  let path = StoredHosts.path_of(name = name, out = stack([u8; path_room]))
-  if is_named(path = path, name = name) {
+  let path = unsafe { StoredHosts.path_of(name = name, out = stack([u8; path_room])) }
+  if unsafe { is_named(path = path, name = name) } {
     // Re-apply execute permission even when bytes match; a copy or older launcher may have dropped it.
-    let _ = Os.make_executable(path = path)
+    let _ = unsafe { Os.make_executable(path = path) }
     return true
   }
   let program = stack(Texts.Cursor)
   if ChannelDownloads.open_or_download(name = name, most = program_most, to = &program) != .got { return false }
   let placed = StoredHosts.place(name = name, program = program.rest)
   FileAccess.drop(file = program.rest)
-  if not placed or not is_named(path = path, name = name) { return false }
+  if unsafe { not placed or not is_named(path = path, name = name) } { return false }
   Terminal.say_name(before = "placed the host ", name = name, after = " again\n")
   return true
 }
@@ -177,7 +177,7 @@ fn refuse_devices() -> u32 {
 // code, or `none` if it did not start. Pass the expected digest as [name] (the active host normally, or the staged trial
 // host during a trial) so the host requests a restart if the record changed.
 fn run_host(told: &Told, trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
-  let path = StoredHosts.path_of(name = program, out = stack([u8; path_room]))
+  let path = unsafe { StoredHosts.path_of(name = program, out = stack([u8; path_room])) }
   let w = stack(Texts.Writer(to = stack([u8; run_words_room])))
   put(&w, "run")
   put(&w, StorePaths.root())
@@ -194,9 +194,9 @@ fn run_host(told: &Told, trial: bool, program: [u8; 32], name: [u8; 32]) -> u32?
   w.write_hex(name)
   put(&w, "")
   let arguments = w.written() else { return none }
-  let code = Os.run_program(path = path, arguments = arguments) else {
+  let code = unsafe { Os.run_program(path = path, arguments = arguments) } else {
     Terminal.say(text = "refused: could not start host ")
-    Terminal.say(text = Bytes.borrow_c_string(p = path) else "(whose path has no end)")
+    unsafe { Terminal.say(text = Bytes.borrow_c_string(p = path) else "(whose path has no end)") }
     Terminal.refuse(
       text = if Os.system == "linux" then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
       plain = "Your system would not start a part of the game. A virus scanner may hold it back: look there, and start the game again.\n",
@@ -215,7 +215,7 @@ fn run_host(told: &Told, trial: bool, program: [u8; 32], name: [u8; 32]) -> u32?
 
 entry(start: ptr) -> u32 {
   if Terminal.lacks() { return 1 }
-  Terminal.begin(start = start)
+  unsafe { Terminal.begin(start = start) }
   let code = begin()
   if Terminal.refused() { Terminal.tell_end(code = code) }
   return code
@@ -260,7 +260,7 @@ fn first_install(alone: bool) -> u32 {
   if not ChannelDownloads.is_server_address(text = server) or not ChannelDownloads.is_channel_name(text = channel) {
     return refused(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -")
   }
-  ChannelDownloads.set_server(at = address(server))
+  unsafe { ChannelDownloads.set_server(at = address(server)) }
   let name = stack([u8; 32])
   if not Texts.read_hex(text = digest, to = name) {
     return refused(text = "refused REL03: the digest is not 64 lowercase hex digits")
@@ -301,13 +301,14 @@ fn place_self() -> bool {
     return false
   }
   let program = stack(Texts.Cursor)
-  if FileAccess.read_file(path = address(own), most = program_most, to = &program) != .good
-      or length(program.rest) == 0 {
+  if unsafe {
+    FileAccess.read_file(path = address(own), most = program_most, to = &program) != .good or length(program.rest) == 0
+  } {
     Terminal.say(text = "refused: cannot read the launcher within 256 MiB\n")
     return false
   }
-  let path = StorePaths.program_path(after = "/launcher", name = "", end = "", out = stack([u8; path_room]))
-  let placed = DurableFiles.write_file(path = path, bytes = program.rest, runs = true)
+  let path = unsafe { StorePaths.program_path(after = "/launcher", name = "", end = "", out = stack([u8; path_room])) }
+  let placed = unsafe { DurableFiles.write_file(path = path, bytes = program.rest, runs = true) }
   FileAccess.drop(file = program.rest)
   if not placed { let _ = refused(text = "refused: the launcher could not be placed") }
   return placed
@@ -389,7 +390,7 @@ fn launch(told: &Told) -> u32 {
   if given and not ChannelDownloads.is_server_address(text = server) {
     return refused(text = "refused: give an IPv4 address and port")
   }
-  ChannelDownloads.set_server(at = if given then address(server) else address(r.server))
+  unsafe { ChannelDownloads.set_server(at = if given then address(server) else address(r.server)) }
   if not Terminal.enter(create = false, who = "the launcher") { return 1 }
   for round in 0..16 {
     let found = r.read()
@@ -447,25 +448,27 @@ fn install(channel: [u8], name: [u8; 32]) -> u32 {
   if not StoredHosts.may_follow(name = name) {
     return refused(text = "refused REL27: the host's signature is not as good as the launcher's")
   }
-  let path = StorePaths.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; path_room]))
-  if not DurableFiles.write_file(path = path, bytes = program.rest, runs = true) {
+  let path = unsafe {
+    StorePaths.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; path_room]))
+  }
+  if unsafe { not DurableFiles.write_file(path = path, bytes = program.rest, runs = true) } {
     return refused(text = "refused: the host could not be written")
   }
-  if not accepts(path = path, channel = channel, name = name) {
-    let _ = Os.remove(path = path)
+  if unsafe { not accepts(path = path, channel = channel, name = name) } {
+    let _ = unsafe { Os.remove(path = path) }
     Terminal.say(text = "nothing was installed, for the host did not accept the channel's head\n")
     return 1
   }
   if not StoredHosts.place(name = name, program = program.rest) {
     return refused(text = "refused: the host could not be kept")
   }
-  let _ = Os.remove(path = path)
+  let _ = unsafe { Os.remove(path = path) }
   Terminal.say_name(before = "installed host ", name = name, after = "\n")
   return 0
 }
 
 // Runs the host at [path] with `first <store> <server> <channel> <name>`, and says whether it accepted the head.
-fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
+unsafe fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
   let w = stack(Texts.Writer(to = stack([u8; first_words_room])))
   put(&w, "first")
   put(&w, StorePaths.root())

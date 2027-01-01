@@ -6,7 +6,7 @@
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Texts, Threads, TickEnvs, TraceTrials, Traces, TurnTrials, Views, WakeTrials
+module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PlaceTrials, Places, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Texts, Threads, TickEnvs, TraceTrials, Traces, TurnTrials, Views, WakeTrials
 import Console
 import Crews
 import Environment
@@ -26,9 +26,9 @@ import TraceTrials
 import TurnTrials
 import WakeTrials
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(1) }
@@ -82,11 +82,13 @@ fn region(
   milliseconds: u32,
 ) -> bool {
   let bytes = size(RegionTrials.Trial)
-  let memory = Os.reserve(bytes = sat(bytes + 64 + PresentBuffers.region_bytes(slots = slots, count = count)))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[RegionTrials.Trial], memory, 1)[0]
-  t.region = memory + (bytes + 63) / 64 * 64
-  PresentBuffers.make(region = t.region, slots = slots)
+  let memory = unsafe {
+    Os.reserve(bytes = sat(bytes + 64 + PresentBuffers.region_bytes(slots = slots, count = count)))
+  }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[RegionTrials.Trial], memory, 1)[0] }
+  unsafe { t.region = memory + (bytes + 63) / 64 * 64 }
+  unsafe { PresentBuffers.make(region = t.region, slots = slots) }
   t.slots = slots
   t.count = count
   tell(slots, " slots, ")
@@ -110,17 +112,17 @@ fn region(
 }
 
 fn waking() -> bool {
-  let memory = Os.reserve(bytes = size(WakeTrials.Trial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[WakeTrials.Trial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(WakeTrials.Trial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[WakeTrials.Trial], memory, 1)[0] }
   tell(WakeTrials.waiters, " threads that wait for a word, with a wake of none and one of all")
   return told(wrong = WakeTrials.run(t = &t), crew = &t.crew)
 }
 
 fn traces(by: &Pages.System, milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(TraceTrials.Trial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[TraceTrials.Trial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(TraceTrials.Trial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[TraceTrials.Trial], memory, 1)[0] }
   tell(TraceTrials.leads, " crews at once that tell a trace: ")
   let wrong = TraceTrials.run(t = &t, by = &by, milliseconds = milliseconds)
   tell(t.told, " pieces in ")
@@ -129,9 +131,9 @@ fn traces(by: &Pages.System, milliseconds: u32) -> bool {
 }
 
 fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(SetTrials.Trial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[SetTrials.Trial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(SetTrials.Trial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[SetTrials.Trial], memory, 1)[0] }
   Console.write("atomic bit set, ")
   tell(SetTrials.changers, " threads that change it, ")
   tell(walkers, if walkers == 1 then " that walks: " else " that walk: ")
@@ -149,9 +151,9 @@ fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {
 }
 
 fn stamps(readers: u32 in 1..=2, milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(StampTrials.Trial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[StampTrials.Trial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(StampTrials.Trial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[StampTrials.Trial], memory, 1)[0] }
   Console.write("stamps of images, ")
   tell(readers, if readers == 1 then " thread that looks: " else " threads that look: ")
   if not StampTrials.begin(t = &t, readers = readers, milliseconds = milliseconds) {
@@ -166,9 +168,9 @@ fn stamps(readers: u32 in 1..=2, milliseconds: u32) -> bool {
 }
 
 fn turns(milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(TurnTrials.Trial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[TurnTrials.Trial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(TurnTrials.Trial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[TurnTrials.Trial], memory, 1)[0] }
   Console.write("turns of two players: ")
   if not TurnTrials.begin(t = &t, milliseconds = milliseconds) {
     Console.write("the system gives no thread\n")
@@ -181,9 +183,9 @@ fn turns(milliseconds: u32) -> bool {
 }
 
 fn ring(sound: bool, milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(RingTrials.Trial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[RingTrials.Trial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(RingTrials.Trial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[RingTrials.Trial], memory, 1)[0] }
   Console.write(if sound then "ring of samples: " else "ring of events: ")
   if not RingTrials.begin(t = &t, sound = sound, milliseconds = milliseconds) {
     Console.write("the system gives no thread\n")
@@ -198,9 +200,9 @@ fn ring(sound: bool, milliseconds: u32) -> bool {
 }
 
 fn places_return(milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(PlaceTrials.ReturnTrial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[PlaceTrials.ReturnTrial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(PlaceTrials.ReturnTrial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[PlaceTrials.ReturnTrial], memory, 1)[0] }
   Console.write("places freed and watched across threads: ")
   if not PlaceTrials.begin_return(t = &t, milliseconds = milliseconds) {
     Console.write("the system gives no thread\n")
@@ -213,9 +215,9 @@ fn places_return(milliseconds: u32) -> bool {
 }
 
 fn places_edit(milliseconds: u32) -> bool {
-  let memory = Os.reserve(bytes = size(PlaceTrials.EditTrial))
-  if memory == null { return false }
-  let t = &view_from_pointer(&[PlaceTrials.EditTrial], memory, 1)[0]
+  let memory = unsafe { Os.reserve(bytes = size(PlaceTrials.EditTrial)) }
+  if unsafe { memory == null } { return false }
+  let t = unsafe { &view_from_pointer(&[PlaceTrials.EditTrial], memory, 1)[0] }
   Console.write("starts and edits claiming one word: ")
   if not PlaceTrials.begin_edit(t = &t, milliseconds = milliseconds) {
     Console.write("the system gives no thread\n")

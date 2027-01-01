@@ -1,5 +1,5 @@
 // edits mend it
-raw module Wrong
+module Wrong
 export fn f(data: [u8]) -> u8 {
   var v = data
   var c: u8 = 0

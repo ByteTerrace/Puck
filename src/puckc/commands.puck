@@ -1,13 +1,12 @@
-/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work. The
-/// module is raw because threads take and give addresses.
-raw module Commands
+/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work.
+module Commands
 import Traces
 import Crews
 import Os
 import OwnCode
 import Shell
 
-foreign puck { fn work(start: ptr) -> u32 }
+unsafe { foreign puck { fn work(start: ptr) -> u32 } }
 
 /// The digest of the program that runs, which says which compiler this is ([OwnCode.program]). Its file is not asked:
 /// `puckc seed` can put another one there while this one starts. It is empty if a compiler linked it that puts no
@@ -27,7 +26,7 @@ const crew_stack: u64 = 6 << 20
 struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 trace: Traces.Trace }
 
 // What a thread runs that [together] starts, which has a lane of the trace as long as it is there.
-fn join_started(given: ptr) -> u32 {
+unsafe fn join_started(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Crew], given, 1)[0]
   Traces.joined(c.trace, mark_of(&c))
   works_through(&c)
@@ -36,27 +35,31 @@ fn join_started(given: ptr) -> u32 {
 }
 
 // What the trace tells this crew by: where its threads meet, which no other crew that works now has.
-positional fn mark_of(c: &Crew) -> u64 { return u64(address(c)) }
+positional fn mark_of(c: &Crew) -> u64 { return unsafe { u64(address(c)) } }
 
 positional fn works_through(c: &Crew) {
-  let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
+  let all = unsafe { view_from_pointer([u64], c.given, min(c.count, most_tasks)) }
   while true bound greatest(u32) {
-    let one = all[atomic_add(u32, address(c.next), 1)] else { break }
-    let _ = work(at = c.work, start = ptr(one))
+    let one = unsafe { all[atomic_add(u32, address(c.next), 1)] } else { break }
+    let _ = unsafe { work(at = c.work, start = ptr(one)) }
   }
 }
 
 positional fn leaves(c: &Crew) -> u32 {
-  if atomic_add(u32, address(c.busy), greatest(u32)) == 1 { Os.wake(at = address(c.busy), count = 1) }
+  if unsafe { atomic_add(u32, address(c.busy), greatest(u32)) == 1 } {
+    unsafe { Os.wake(at = address(c.busy), count = 1) }
+  }
   return 0
 }
 
 /// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
 /// time on a processor with several cores, and waits for all. What one works with no other may touch.
-export positional fn together(m: &Shell.Shell, task: ptr, given: [u64]) { together_on(&m, crew_stack, task, given) }
+export positional unsafe fn together(m: &Shell.Shell, task: ptr, given: [u64]) {
+  together_on(&m, crew_stack, task, given)
+}
 
 // The same on threads with [stack] bytes of stack.
-positional fn together_on(m: &Shell.Shell, stack: u64, task: ptr, given: [u64]) {
+positional unsafe fn together_on(m: &Shell.Shell, stack: u64, task: ptr, given: [u64]) {
   let count: u32 = clamp(length(given))
   let c = stack(Crew)
   c.work = task
@@ -90,30 +93,30 @@ positional fn together_on(m: &Shell.Shell, stack: u64, task: ptr, given: [u64]) 
   Traces.rejoined(c.trace, begun, told, threads, mark_of(&c))
 }
 
-fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
+unsafe fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
   let m = &view_from_pointer(&[Shell.Shell], given, 1)[0]
   together(&m, task, view_from_pointer([u64], all, min(count, most_tasks)))
 }
 
-fn run_deep(given: ptr, task: ptr, all: ptr, count: u32) {
+unsafe fn run_deep(given: ptr, task: ptr, all: ptr, count: u32) {
   let m = &view_from_pointer(&[Shell.Shell], given, 1)[0]
   together_on(&m, Shell.stack_bytes, task, view_from_pointer([u64], all, min(count, most_tasks)))
 }
 
-fn sleep(word: ptr, is: u32) { let _ = Os.wait_u32(at = word, expected = is, timeout = greatest(u64)) }
+unsafe fn sleep(word: ptr, is: u32) { let _ = Os.wait_u32(at = word, expected = is, timeout = greatest(u64)) }
 
-fn wake(word: ptr, count: u32) { Os.wake(at = word, count = count) }
+unsafe fn wake(word: ptr, count: u32) { Os.wake(at = word, count = count) }
 
 fn pause() { Os.step_aside() }
 
 /// The threads of this command, for [Crews.run]. [m] has to stay where it is.
-export positional fn crew(m: &Shell.Shell) -> Crews.Crew { return crew_of(&m, address(run_together)) }
+export positional fn crew(m: &Shell.Shell) -> Crews.Crew { return unsafe { crew_of(&m, address(run_together)) } }
 
 /// The same threads, each with a stack as deep as that of the command, for work that checks modules or calls the code
 /// of their blocks.
-export positional fn deep_crew(m: &Shell.Shell) -> Crews.Crew { return crew_of(&m, address(run_deep)) }
+export positional fn deep_crew(m: &Shell.Shell) -> Crews.Crew { return unsafe { crew_of(&m, address(run_deep)) } }
 
-positional fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
+positional unsafe fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
   return Crews.Crew(
     call = u64(call),
     given = u64(address(m)),
@@ -131,7 +134,7 @@ positional fn crew_of(m: &Shell.Shell, call: ptr) -> Crews.Crew {
 /// takes while it checks one or tries its blocks. Without a number two threads of one core count as one: a run ends a
 /// call by the clock, and they would slow each other down. The guard of arenas is for one thread.
 export positional fn cores(m: &Shell.Shell) -> u32 in 1.. {
-  if m.system.guard != null { return 1 }
+  if unsafe { m.system.guard != null } { return 1 }
   return max(if m.most == 0 then Os.cores() else min(Os.threads(), m.most), 1)
 }
 

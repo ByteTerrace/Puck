@@ -70,8 +70,9 @@ export positional fn settle(o: &Output.Output) {
             }
           }
           convert {
-            // Only a node makes an address of a number.
             let to = body.values[step.results.at] else Pir.Value()
+            // A source conversion in either direction already carries node through Workers. Lowering
+            // also reads a pointer as a word to test the absent question of a script against null.
             if to.type.kind == .ptr { made = .node }
           }
           call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
