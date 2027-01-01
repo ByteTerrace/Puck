@@ -1,0 +1,8 @@
+// puckc ask Shapes.twice --code prints "Shapes.twice has no code of its own"
+// puckc ask Shapes.twice --code prints "supplies code for `f`"
+// puckc ask Shapes.twice --code prints "callers-in-a-listing.puck:3  Shapes.more"
+// puckc ask Shapes.twice --code prints "callers-in-a-listing.puck:4  Shapes.less"
+module Shapes
+fn twice(f: fn(x: u64) -> u64, v: u64) -> u64 { return f(x = f(x = v)) }
+export fn more(v: u64) -> u64 { return twice(f = (x) { wrap(x + 1) }, v = v) }
+export fn less(v: u64) -> u64 { return twice(f = (x) { wrap(x - 1) }, v = v) }

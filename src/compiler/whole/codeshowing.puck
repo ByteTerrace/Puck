@@ -47,6 +47,7 @@ import Literals
 import Making
 import Merged
 import Modules
+import NameTable
 import Narrowing
 import Pir
 import PirText
@@ -56,6 +57,7 @@ import Readers
 import Rooting
 import Purposes
 import Shell
+import Sourcing
 import Spans
 import Supplies
 import Swaps
@@ -256,6 +258,13 @@ positional fn shown(
     if called == "" or any(for had in names.used() { had == called }) { continue }
     m.room.push(&names, called)
     m.room.push(&kept, called)
+  }
+  if not group and asked == plain and not steps {
+    let handed = handed_to(&m, &h, plain)
+    if handed != "" {
+      if not call_sites(&m, &h.program, home, own, handed) { return CommandLine.failed }
+      if names.count == 0 { return CommandLine.success }
+    }
   }
   if names.count == 0 {
     if group {
@@ -815,6 +824,41 @@ positional fn handed_to(m: &Shell.Shell, h: &Making.Making, plain: [u8]) -> [u8]
     }
   }
   return ""
+}
+
+// Calls in functions that no example reaches still tell the reader where to ask for a version.
+positional fn call_sites(m: &Shell.Shell, p: &Sourcing.Program, home: [u8], name: [u8], handed: [u8]) -> bool {
+  let r = &m.room
+  Shell.say(r.joined([
+    home, ".", name, " has no code of its own. Each call supplies code for ", handed,
+    " and makes a version that goes into the caller or stays beside it.\n"
+  ]))
+  var found = false
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { return false }
+    let read = &Sourcing.read_of(&p, k)[0] else { continue }
+    let s = &read.writer.s
+    let tree = &s.tree
+    if Texts.find(text = tree.tokens.source, part = name) == none { continue }
+    let bytes = stack(Lists.List(u8))
+    NameTable.write(&read.writer, tree.span(s.node).end, &bytes, &r)
+    let module = s.text(s.m.name)
+    var item = sat(s.node + 1)
+    let end = tree.node(s.node).next
+    let starts = r.line_starts(tree.tokens.source)
+    for line in NameTable.lines(bytes.used(), tree.tokens.source, &r) {
+      if line.use != .calls or line.declared != 0 or line.member != "" or line.name != name { continue }
+      if (if line.home == "" then module else line.home) != home { continue }
+      while item < end and tree.span(item).end <= line.start bound greatest(u32) { item = tree.node(item).next }
+      if item >= end { return false }
+      if not found { Shell.say("These call it, by line. Ask for the caller with `--code`:\n") }
+      found = true
+      let number = Views.partition_point(items = starts, before = (it) { it <= line.start })
+      Shell.say(r.joined(["  ", unit.path, ":", r.decimal(number), "  ", module, ".", tree.titled(item), "\n"]))
+    }
+  }
+  if not found { Shell.say("No call in these files hands it a block.\n") }
+  return not m.lacks()
 }
 
 // What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.
