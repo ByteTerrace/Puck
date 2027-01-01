@@ -15,7 +15,6 @@ import Crews
 import Proven
 import Memory
 import Modules
-import Os
 import Overruns
 import Pages
 import Proof
@@ -34,11 +33,11 @@ const nowhere: u32 = Core.nowhere
 // The most modules of a program that a walk can look into.
 const most_others: u32 = 1 << 16
 
-// The most bytes that one room of a frame in [f] may take, by the thread that runs it. A test runs on the thread that
-// `check` starts with `Os.deep_stack` (`puckc/shell.puck`). Any other function may run on a thread that `Os.thread` starts
+// The most bytes that one room of a frame in [f] may take, by the thread that runs it. A test has
+// `Types.test_stack_bytes`. Any other function may run on a thread that `Os.thread` starts
 // with 1 MiB, which is what the compiler's own threads ask for, so it gets `Types.most_stack_bytes`.
 positional fn most_room(f: Modules.Function) -> u32 {
-  if f.role == .test { return u32(Os.deep_stack) }
+  if f.role == .test { return Types.test_stack_bytes }
   return Types.most_stack_bytes
 }
 

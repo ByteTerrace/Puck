@@ -1796,11 +1796,12 @@ with its backing integer. It supports `| & ^ ~` within the type.
   [a struct, a value and an array](../cases/refused/R008-a-room-past-the-frame.puck)): a thread that Windows begins has
   1 MiB of stack in all unless it is asked for more, so a larger one fits on no such thread. Take larger room from a
   [source](#memory-from-a-source), such as an arena over pages of the system. Of a type that is left open the size is not
-  known here. A test runs on a thread with 256 MiB, so a room of a test
+  known here. A test has 64 MiB of stack on each system, so a room of a test
   [may take as much](../cases/a-buffer-in-a-test-block.puck), whether the source says its size or the code
   [works it out](../cases/a-buffer-by-a-count-in-a-test-block.puck).
 - What all rooms of all calls that are open at once take, with what the calls take themselves, is known once there is
-  code. A thread of a program is given at most 256 MiB, so a program in which a function and what it calls can take more
+  code. A program for Windows or Linux is given at most 256 MiB, and one for
+  [UEFI](uefi.md) 16 MiB, whatever system links it. So a program in which a function and what it calls can take more
   is not linked ([`R008`](../cases/a-chain-past-any-thread.puck), with the function and the bytes); a function that
   calls itself counts for as often as its `depth` lets it. Windows is asked for what the program takes. Linux gives the
   first thread what its user set for all programs, which nothing compares. A thread that the code starts has the stack
