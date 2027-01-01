@@ -1513,6 +1513,26 @@ positional fn counts_of(m: &Modules.Module, circle: Circle, nth: u32) -> bool {
   return Modules.counts(m.functions.get(member.function) else Modules.Function())
 }
 
+// A bound on the whole call tree can saturate even though a single chain of tail calls is short.
+// Between two counted calls, and before and after them, no uncounted member can repeat. Cycles.ends
+// has excluded such a circle unless a formula proves it ends or it is explicitly unbounded.
+positional fn loop_turns(m: &Modules.Module, circle: Circle, cycle: Modules.Cycle) -> u64 {
+  var free: u64 = 0
+  var chooses = false
+  var counted = cycle.total != 0
+  for member in circle.members {
+    let f = m.functions.get(member.function) else { return greatest(u64) }
+    if f.chooses != nowhere { chooses = true }
+    if f.is_endless or f.falls.count != 0 { counted = false }
+    if f.most_calls == 0 or f.chooses != nowhere { sat(free += 1) }
+  }
+  // Selecting a function from a constant takes a turn of its own behind a call.
+  let tree = if chooses then sat(sat(cycle.most + cycle.most) + 1) else cycle.most
+  if not counted or tree <= 1 << 32 { return tree }
+  let chain = sat(u64(cycle.total) + sat(free * (u64(cycle.total) + 1)))
+  return if chain <= 1 << 32 then chain else tree
+}
+
 // Makes the merged function of [circle] as [own], with an arm for each member, and the blocks that these hand over.
 positional fn writes_loop(
   t: &Worker,
@@ -1564,12 +1584,7 @@ positional fn writes_loop(
       queues_block(&t, &blocks, Block(member = n, region = t.w.blocks.get(nth) else 0))
     }
   }
-  // A function that only chooses among the functions of a constant takes a turn of its own, which neither a formula nor
-  // a `bound` counts: one at most behind each call.
-  let chooses = any(for member in circle.members {
-    (m.functions.get(member.function) else Modules.Function()).chooses != nowhere
-  })
-  Lowering.closes_loop(&t.w, if chooses then sat(sat(cycle.most + cycle.most) + 1) else cycle.most)
+  Lowering.closes_loop(&t.w, loop_turns(&m, circle, cycle))
   reports(&t, one)
   says_slots(&t)
   puts_loop(&t, own, merged_limits(&m, cycle, circle))
