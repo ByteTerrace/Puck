@@ -57,10 +57,14 @@ export struct Order {
   /// Integer constants supplied by the only caller of an isolated workload.
   literals: [Pir.Ends] = []
   placement: Rewriting.Placement? = none
+  prices: bool = true
+  tells_prices: bool = false
+  invited: [Rewriting.Placement] = []
 }
 
 /// What came of it.
 export struct Polish {
+  decisions: [u8] = ""
   functions: u32 = 0           /// How many functions were walked through,
   left: u32 = 0                /// how many of those the walks could not take,
   changed: u32 = 0             /// and how many changed when the walks ran once more.
@@ -902,6 +906,10 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   w.order.known = order.known
   if let choice = order.placement {
     if choice.caller == f.name { w.order.placement = choice }
+  } else {
+    for choice in order.invited {
+      if choice.caller == f.name { w.order.placement = choice break }
+    }
   }
   Rewriting.walk(&w, d.m, f, body)
   if w.p.room.short { return .short }

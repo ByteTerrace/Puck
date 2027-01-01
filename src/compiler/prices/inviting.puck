@@ -1,0 +1,144 @@
+/// Price the calls of small wrappers that a limit on copies would keep apart. A saving can invite a function in. A tie
+/// or an unanswered question leaves the ordinary rules alone. Trials use Polishing directly, so they never start
+/// another trial.
+module Inviting
+import Arenas
+import CallPrices
+import Lists
+import Merged
+import Pages
+import Pir
+import Polishing
+import Rewriting
+import Scouting
+import Supplies
+import Weighed
+
+// Each side needs a link. Bound the number of links even for a program as large as the compiler.
+// A wrapper and its leaf together fit within the usual allowance for copies.
+const most_pairs: u32 = 8
+const first_bytes: u64 = 1 << 18
+
+// A wrapper calls just one function, with no other call or back edge on the way. A trial whose
+// caller is recursive, or which would bring in another body, would measure more than that pair.
+positional fn small(f: Pir.Function, limit: u32) -> bool {
+  return f.steps.count <= limit
+      and f.effect == .pure
+      and f.stage == .none
+      and f.inbound == .puck
+      and f.depth == 0
+      and f.calls == 0
+      and f.takes.count == 0
+      and not f.holds
+}
+
+positional fn simple(steps: [Pir.Step]) -> bool {
+  return not any(for s in steps {
+    s.op == .loop or s.op == .split or s.op == .call_pointer or s.op == .stack or s.op == .address
+  })
+}
+
+positional fn candidate(
+  m: &Pir.Module,
+  caller: Pir.Function,
+  order: Polishing.Order,
+  rows: [u32],
+  calls: [u32],
+) -> u32? {
+  if not small(caller, order.common) { return none }
+  let body = caller.steps.view(m.steps.used()) else { return none }
+  let target = first(for step in body where step.op == .call { step.symbol }) else { return none }
+  if caller.name == target or not simple(body) or count(for step in body where step.op == .call) != 1 { return none }
+  let n = calls[target] else { return none }
+  if n < 2 or any(for root in order.roots { root == target }) or any(for root in order.apart { root == target }) {
+    return none
+  }
+  let row = rows[target] else { return none }
+  if row == 0 { return none }
+  let leaf = m.functions.get(row - 1) else { return none }
+  if leaf.discrete or not small(leaf, order.leaf) or leaf.steps.count <= order.most { return none }
+  let steps = leaf.steps.view(m.steps.used()) else { return none }
+  if not simple(steps) or any(for s in steps { s.op == .call }) { return none }
+  let size = count(for s in steps where Scouting.takes_time(s.op))
+  if size <= order.most or size * u64(n - 1) <= order.copies { return none }
+  return target
+}
+
+positional fn choices(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  by: &Pages.System,
+  how: &Polishing.Order,
+  lines: &Lists.List(u8),
+) -> bool {
+  let rows = Merged.by_symbol(&r, &m)
+  let calls: &[u32] = r.zeros(m.symbols.count)
+  for f in m.functions.used() {
+    for step in (f.steps.view(m.steps.used()) else []) {
+      if step.op == .call { if let n = &calls[step.symbol] { sat(n += 1) } }
+    }
+  }
+  let wins = stack(Lists.List(Rewriting.Placement))
+  var tried: u32 = 0
+  for f in m.functions.used() {
+    let target = candidate(&m, f, how, rows, calls) else { continue }
+    if tried == most_pairs {
+      if how.tells_prices { r.push_all(&lines, "Trial limit reached. Other calls keep the size rules.\n") }
+      break
+    }
+    tried += 1
+    let times = stack([u64; 2])
+    var priced = true
+    for k in 0..2 {
+      let choice = Rewriting.Placement(caller = f.name, callee = target, inside = k == 0)
+      match Weighed.placement(&by, &m, choice) {
+        price(ps) { times[k] = ps }
+        no_room { return false }
+        else { priced = false }
+      }
+      if not priced { break }
+    }
+    let win = priced and CallPrices.worth(times[0], times[1])
+    if win { r.push(&wins, Rewriting.Placement(caller = f.name, callee = target, inside = true)) }
+    if how.tells_prices {
+      r.push_all(
+        &lines,
+        r.joined([
+          Pir.text(of = &m, symbol = target),
+          " in ",
+          Pir.text(of = &m, symbol = f.name),
+          ": ",
+          if priced then r.joined(["inside ", r.decimal(times[0]), " ps, apart ", r.decimal(times[1]), " ps"])
+              else "no comparable price",
+          if win then ", invite inside\n" else ", keep size rules\n"
+        ]),
+      )
+    }
+  }
+  how.invited = wins.used()
+  return not r.short
+}
+
+/// After applying identities and splitting parallel loops, before the shared walk of the passes.
+export positional fn run(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  order: Polishing.Order,
+  did: &Polishing.Polish,
+) -> bool {
+  if not order.prices or not order.calls or order.placement != none {
+    return Polishing.run(&m, &rows, &by, order, &did)
+  }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = first_bytes) { return false }
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let how = stack(order)
+  let lines = stack(Lists.List(u8))
+  let ok = choices(&m, &r, &by, &how, &lines)
+  if how.tells_prices { did.decisions = rows.copy(lines.used()) }
+  let ran = ok and not rows.short and Polishing.run(&m, &rows, &by, how, &did)
+  arena.close()
+  return ran
+}

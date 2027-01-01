@@ -18,6 +18,7 @@ module Weighed
 import Arenas
 import BuildCaches
 import ByBlock
+import CallPrices
 import Cores
 import Costs
 import Edited
@@ -32,6 +33,7 @@ import Pir
 import Placing
 import Polishing
 import Regions
+import Rewriting
 import Spans
 import Supplies
 import Texts
@@ -672,18 +674,11 @@ positional fn work(
     }
     to.branches = if is_run then .counted else .long_case
   }
-  if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) {
+  let state = link(&b, &m, roots.used(), &by, &told)
+  if state != .priced {
     to.why = r.copy(told.shortened())
-    return .bad_passes
+    return state
   }
-  let l = &b.linker
-  l.prepare(&m)
-  if not Placing.link(&l, &m, roots.used(), false, &b.linked, stack(BuildCaches.Cache), &told, &by) {
-    to.why = r.copy(told.shortened())
-    return .unlinked
-  }
-  b.has_cost = true
-  if not b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by) { return .no_memory }
   let x = stack(Weight())
   let y = stack(Weight())
   let first = b.weight_of(one, 0, &x)
@@ -706,6 +701,54 @@ positional fn work(
   return .priced
 }
 
+// Both a line of an identity and an invitation compare the linked baseline code of the same roots.
+positional fn link(b: &Bench, m: &Pir.Module, roots: [u32], by: &Pages.System, told: &Texts.Writer) -> State {
+  let c = &b.code
+  if not ByBlock.run(&m, roots, &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) { return .bad_passes }
+  let l = &b.linker
+  l.prepare(&m)
+  if not Placing.link(&l, &m, roots, false, &b.linked, stack(BuildCaches.Cache), &told, &by) { return .unlinked }
+  b.has_cost = true
+  return if b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by) then .priced else .no_memory
+}
+
+/// Makes just the caller and what it reaches. Its other callers are absent, so this trial must not derive bounds from
+/// the subset. Only the real pass with the entire program may use those.
+export positional fn placement(by: &Pages.System, from: &Pir.Module, choice: Rewriting.Placement) -> CallPrices.Answer {
+  let result = stack([CallPrices.Answer.no_room])
+  let ok = weighs(&by, (b) { result[0] = placed(&b, &by, &from, choice) })
+  return if ok then result[0] else .no_room
+}
+
+positional fn placed(
+  b: &Bench,
+  by: &Pages.System,
+  from: &Pir.Module,
+  choice: Rewriting.Placement,
+) -> CallPrices.Answer {
+  let held: &[Pir.Module] = b.room.zeros(1)
+  let m = &held[0] else { return .no_room }
+  m = from
+  let c = &b.code
+  let roots = b.room.copy(stack([choice.caller]))
+  if not Merged.keep_shared(&c, &m, roots, false) { return .no_room }
+  Edited.own_names(&b.room, &m)
+  if b.room.short or c.is_short() { return .no_room }
+  let did = stack(Polishing.Polish)
+  let how = Polishing.Order(arguments = false, roots = roots, writes_over = true, placement = choice)
+  if not Polishing.run(&m, &c.rows, &by, how, &did) { return .no_room }
+  if did.left != 0 { return .missing }
+  let f = Pir.function(of = &m, symbol = choice.caller) else { return .missing }
+  let steps = f.steps.view(m.steps.used()) else { return .missing }
+  if any(for step in steps { step.op == .call and step.symbol == choice.callee }) == choice.inside { return .missing }
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not Verifier.verify(of = &m, told = &told, from = &c.rows.from) { return .missing }
+  let state = link(&b, &m, roots, &by, &told)
+  if state == .no_memory { return .no_room }
+  if state != .priced { return .missing }
+  return CallPrices.trial(&b.cost, choice.caller)
+}
+
 /// Weighs the values [lefts] and [rights] of the function in row [row] of [m], which is the code of an `identity` for
 /// one of its lines and whose last parameter is the address of a report. [cases] are inputs that meet the condition of
 /// the line. [m] stays as it is. What [Both.why] says lies in [keeps].
@@ -718,7 +761,7 @@ export positional fn weigh(
   cases: &Cases,
   keeps: &Supplies.Supply,
 ) -> Both {
-  return weighs(&by, &m, row, lefts, rights, [], &cases, &keeps)
+  return sides(&by, &m, row, lefts, rights, [], &cases, &keeps)
 }
 
 /// The same where a line is used, with what is [known] there of each parameter. No cases are drawn for that: each way
@@ -733,10 +776,10 @@ export positional fn weigh_use(
   keeps: &Supplies.Supply,
 ) -> Both {
   let cases = stack(Cases(lanes = []))
-  return weighs(&by, &m, row, lefts, rights, known, &cases, &keeps)
+  return sides(&by, &m, row, lefts, rights, known, &cases, &keeps)
 }
 
-positional fn weighs(
+positional fn sides(
   by: &Pages.System,
   m: &Pir.Module,
   row: u32,
@@ -747,10 +790,20 @@ positional fn weighs(
   keeps: &Supplies.Supply,
 ) -> Both {
   let made = stack(Both)
-  let b = stack(Bench)
-  made.state = if open(&b, &by) then work(&b, &by, &m, row, lefts, rights, known, &cases, &made) else .no_memory
-  made.why = keeps.copy(made.why)
-  if b.room.short or b.code.is_short() { made.state = .no_memory }
-  close_bench(&b)
+  let ok = weighs(&by, (b) {
+    made.state = work(&b, &by, &m, row, lefts, rights, known, &cases, &made)
+    made.why = keeps.copy(made.why)
+  })
+  if not ok { made.state = .no_memory }
   return made
+}
+
+// One place owns all the memory of a comparison, including a linker which only partly opened.
+positional fn weighs(by: &Pages.System, use: fn(b: &Bench)) -> bool {
+  let b = stack(Bench)
+  let opened = open(&b, &by)
+  if opened { use(b = &b) }
+  let ok = opened and not b.room.short and not b.code.is_short()
+  close_bench(&b)
+  return ok
 }

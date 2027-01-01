@@ -55,6 +55,7 @@ import Pages
 import Pens
 import Pir
 import Polishing
+import Inviting
 import Placing
 import Planfaces
 import ProcessorStages
@@ -1816,7 +1817,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
     return refuse(&w, sheet.name, no_memory)
   }
-  if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
+  if not Inviting.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
     return refuse(&w, sheet.name, no_memory)
   }
   w.untaken = w.room.joined([w.untaken, did.untaken])

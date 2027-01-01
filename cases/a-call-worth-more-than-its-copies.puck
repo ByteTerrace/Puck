@@ -1,0 +1,30 @@
+// When the inputs are the same the whole chain folds. By size the copies alone keep the call apart.
+// puckc ask SameInputs.same --code lacks "  call chain"
+// puckc ask SameInputs.same --code --no-prices prints "  call chain"
+// puckc ask SameInputs.same --code --decisions prints "chain in same"
+module SameInputs
+
+fn chain(x: u64, y: u64) -> u64 {
+  var v = x ^ y
+  v = wrap(v * 3 + 1)
+  v = v ^ (v >> 11)
+  v = wrap(v * 5 + 3)
+  v = v ^ (v >> 13)
+  v = wrap(v * 7 + 5)
+  v = v ^ (v >> 17)
+  v = wrap(v * 9 + 7)
+  v = v ^ (v >> 19)
+  return v
+}
+
+export fn same(x: u64) -> u64 { return chain(x = x, y = x) }
+
+example {
+  same(x = 7) == 556
+  chain(x = 0, y = 0) == chain(x = 1, y = 1)
+  chain(x = 2, y = 3) == chain(x = 3, y = 2)
+  chain(x = 4, y = 5) == chain(x = 5, y = 4)
+  chain(x = 6, y = 8) == chain(x = 8, y = 6)
+  chain(x = 9, y = 12) == chain(x = 12, y = 9)
+  chain(x = 5, y = 11) == chain(x = 11, y = 5)
+}

@@ -210,21 +210,6 @@ positional fn trial(m: &Shell.Shell, h: &Making.Making, name: [u8]) -> Price? {
   }
 }
 
-// Code growth buys at least a cycle and more than fifteen percent of the shorter time.
-const margin: u64 = 15
-
-positional fn worth(inside: u64, apart: u64) -> bool {
-  let cycle = u64(Cores.low.picoseconds) / max(Cores.low.cycles, 1)
-  return u128(apart) > u128(inside) + max(u128(inside) * margin / 100, u128(cycle))
-}
-
-example {
-  not worth(10000, 11500)
-  worth(10000, 11501)
-  not worth(0, 100)
-  not worth(greatest(u64), greatest(u64))
-}
-
 positional fn calls(steps: &Pir.Module, caller: u32, callee: u32) -> bool {
   let f = Pir.function(of = &steps, symbol = caller) else { return false }
   let body = f.steps.view(steps.steps.used()) else { return false }
@@ -260,7 +245,7 @@ export positional fn decide(
     return false
   }
   let guessed = together.mark == .guess or apart.mark == .guess
-  let win = worth(together.usual, apart.usual)
+  let win = CallPrices.worth(together.usual, apart.usual)
   let inside = force else win
   h.placement = Rewriting.Placement(caller = caller, callee = callee, inside = inside)
   Shell.say(m.room.joined([

@@ -107,6 +107,9 @@ export struct Coded { path: [u8] = "" text: [u8] = "" }
 
 export struct Making {
   placement: Rewriting.Placement? = none
+  prices: bool = true
+  tells_prices: bool = false
+  decisions: [u8] = ""
   program: Sourcing.Program
   /// Qualified names to compare under [Order.all_functions]. An empty set selects all plain functions.
   selected: Interners.Interner
@@ -407,6 +410,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   let did = stack(Polishing.Polish)
   // Where several ways run, what comes of this outlasts the way that had it made, so it lies with what lasts.
   let came = Swaps.polish(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, how, &did)
+  h.decisions = did.decisions
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
   h.settled = h.room.joined([h.settled, did.settled])
@@ -730,6 +734,8 @@ export positional fn polish_call(h: &Making, names: [[u8]], crew: Crews.Crew, li
     crew = crew,
     literals = literals,
     placement = h.placement,
+    prices = h.prices,
+    tells_prices = h.tells_prices,
   )
   if not passed(&h, how) { return false }
   return verified(&h, &told)

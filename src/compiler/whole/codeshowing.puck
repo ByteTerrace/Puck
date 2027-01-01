@@ -110,6 +110,8 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   let h = stack(Making.Making)
+  h.prices = not CommandLines.given(&typed, CommandLine.opt_no_prices)
+  h.tells_prices = CommandLines.given(&typed, CommandLine.opt_decisions)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   h.program.lines_known = LineBooks.of(&m)
   let n = stack(Narrowing.Narrowed)
@@ -257,6 +259,7 @@ positional fn shown(
     return CommandLine.failed
   }
   // A limit of the search for where a line with `=>` fits, which is told where it is reached.
+  if h.tells_prices { Shell.say(if h.decisions == "" then "No calls tried by price.\n" else h.decisions) }
   Shell.warn(Swaps.kept_line(&m.room, h.kept_calls))
   Shell.warn(Polishing.untaken_words(&m.room, h.untaken))
   // A block that went into all that called it is gone.

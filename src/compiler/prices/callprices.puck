@@ -28,6 +28,21 @@ export enum Answer {
 export const trial_turns: u64 = 20
 export const trial_limit: u64 = 1 << 16
 
+// Code growth buys at least a cycle and more than fifteen percent of the shorter time.
+const margin: u64 = 15
+
+export positional fn worth(inside: u64, apart: u64) -> bool {
+  let cycle = u64(Cores.low.picoseconds) / max(Cores.low.cycles, 1)
+  return u128(apart) > u128(inside) + max(u128(inside) * margin / 100, u128(cycle))
+}
+
+example {
+  not worth(10000, 11500)
+  worth(10000, 11501)
+  not worth(0, 100)
+  not worth(greatest(u64), greatest(u64))
+}
+
 /// Prices [symbol] from the linked PIR that [c] was opened for. The cost and its graphs stay open for the next
 /// question. Capture the marks before another question clears them. With [elements] and [turns] both zero, a loop
 /// without a known limit gives [Answer.unlimited].

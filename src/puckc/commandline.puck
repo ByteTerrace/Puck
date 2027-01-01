@@ -439,6 +439,14 @@ export const opt_self: CommandLines.Option = CommandLines.Option(
   says = "Profile this compiler, built from the checkout. Its own arguments follow --.",
 )
 export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
+export const opt_no_prices: CommandLines.Option = CommandLines.Option(
+  name = "--no-prices",
+  says = "Keep only the size and argument rules for putting a call inside its caller.",
+)
+export const opt_decisions: CommandLines.Option = CommandLines.Option(
+  name = "--decisions",
+  says = "Show which calls were tried by price and what both ways cost on Zen 2.",
+)
 export const opt_decide: CommandLines.Option = CommandLines.Option(
   name = "--decide",
   value = "<callee>",
@@ -1232,10 +1240,13 @@ export positional fn with_command(
       least = 1,
       options = [
         opt_root, opt_and, opt_source, opt_alike, opt_code, opt_steps, opt_ran, opt_isa, arm64_code, opt_decide,
-        opt_inside, opt_apart
+        opt_inside, opt_apart, opt_decisions, opt_no_prices
       ],
       rules = [
         wants(opt_decide, opt_code),
+        wants(opt_decisions, opt_code),
+        wants(opt_no_prices, opt_code),
+        CommandLines.Rule(option = opt_decisions.name, other = opt_no_prices.name, relation = .excludes),
         wants(opt_inside, opt_code),
         wants(opt_apart, opt_code),
         wants(opt_isa, opt_code),
@@ -1479,7 +1490,9 @@ positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> Command
 positional fn ask_combinations(parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   for side in stack([opt_decide, opt_inside, opt_apart]) {
     if not CommandLines.given(&parsed, side) { continue }
-    for other in stack([opt_decide, opt_inside, opt_apart, opt_steps, opt_ran, arm64_code]) {
+    for other in stack([
+      opt_decide, opt_inside, opt_apart, opt_steps, opt_ran, arm64_code, opt_decisions, opt_no_prices
+    ]) {
       if other.name != side.name and CommandLines.given(&parsed, other) { return conflict(side, other) }
     }
   }
