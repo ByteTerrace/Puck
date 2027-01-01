@@ -408,7 +408,7 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   h.kept_calls = sat(h.kept_calls + did.kept)
   h.untaken = h.room.joined([h.untaken, did.untaken])
   h.settled = h.room.joined([h.settled, did.settled])
-  if came != .done { return refuse(&h, Swaps.said(came)) }
+  if came != .done { return refuse(&h, Swaps.said(came, &did)) }
   h.is_polished = true
   return true
 }
@@ -699,8 +699,10 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   let did = stack(Polishing.Polish)
   let came = Swaps.swap_all(&h.steps, &h.versions.o.room, &system(&h)[0], h.aside, [], false, &did)
   h.kept_calls = sat(h.kept_calls + did.kept)
-  if came != .done { return refuse(&h, Swaps.said(came)) }
-  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew) { return refuse(&h, no_memory) }
+  if came != .done { return refuse(&h, Swaps.said(came, &did)) }
+  if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew, &did) {
+    return refuse(&h, Polishing.lacks_words(&did))
+  }
   return verified(&h, &told)
 }
 

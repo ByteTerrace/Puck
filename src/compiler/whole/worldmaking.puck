@@ -1624,13 +1624,13 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   let did = stack(Polishing.Polish)
   let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false, &did)
   w.kept_calls = sat(w.kept_calls + did.kept)
-  if came != .done { return refuse(&w, sheet.name, Swaps.said(came)) }
+  if came != .done { return refuse(&w, sheet.name, Swaps.said(came, &did)) }
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
-  if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
-    return refuse(&w, sheet.name, no_memory)
+  if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew, &did) {
+    return refuse(&w, sheet.name, Polishing.lacks_words(&did))
   }
   if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
-    return refuse(&w, sheet.name, no_memory)
+    return refuse(&w, sheet.name, Polishing.lacks_words(&did))
   }
   w.untaken = w.room.joined([w.untaken, did.untaken])
   if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
@@ -2105,7 +2105,9 @@ positional fn stage_image(
   let roots = stack([entry])
   // A stage runs for each pixel, so its steps go through the passes in every build.
   let did = stack(Polishing.Polish)
-  if not Polishing.run(&m, &rows, &by, Polishing.Order(roots = roots), &did) { return refuse(&w, module, no_memory) }
+  if not Polishing.run(&m, &rows, &by, Polishing.Order(roots = roots), &did) {
+    return refuse(&w, module, Polishing.lacks_words(&did))
+  }
   w.untaken = w.room.joined([w.untaken, did.untaken])
   if not ByBlock.run(&m, roots, &rows, &by, &told) { return refuse(&w, module, Texts.shortened(w = &told)) }
   if not Polishing.ways(&m, &rows, &by) { return refuse(&w, module, no_memory) }

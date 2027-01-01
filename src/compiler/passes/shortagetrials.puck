@@ -208,8 +208,7 @@ property(nth: u32 in 0..length(MemoryTrials.shapes), left: u32 in 0..200, is_not
   came == .right or came == .said
 }
 
-// The walks in memory that ends at any place. A function whose walk had too little stays as it was, so what comes of
-// it is right either way, or the whole run says that it failed.
+// The walks in memory that ends at any place: what comes of it is right, or the whole run says that it failed.
 property(nth: u32 in 0..length(MemoryTrials.shapes), kilobytes: u64 in 0..=256) {
   let came = polished(nth, greatest(u32), false, min(kilobytes * 1024, RunTrials.lent_bytes))
   came == .right or came == .said
@@ -220,41 +219,61 @@ property(nth: u32 in 0..length(MemoryTrials.shapes)) {
   polished(nth, greatest(u32), false, RunTrials.lent_bytes) == .right
 }
 
-// How many functions of the first shape the walks leave as they were with [bytes] bytes in each of their rooms, or
-// none where the run failed or does not name as many as it counts.
-positional fn left_at(bytes: u64 in 0..=RunTrials.lent_bytes) -> u32? {
-  let from = stack(Arenas.Arena)
-  from.over(stack([u8; 1 << 20]))
+// Has the walks go over the shape [nth], with [bytes] bytes for what a walk works in and all else with enough. Returns
+// whether the run says that it is done.
+positional fn walks_in(
+  m: &Pir.Module,
+  nth: u32 in 0..length(MemoryTrials.shapes),
+  bytes: u64 in 0..=RunTrials.lent_bytes,
+  did: &Polishing.Polish,
+  from: &Arenas.Arena,
+) -> bool {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
-  let now = stack(Pir.Module)
-  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[0]), &now, &from) != .same { return none }
-  let rows = stack(Supplies.Supply)
-  rows.open(&from.source)
+  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[nth]), &m, &from) != .same { return false }
   let notes = stack(Supplies.Supply)
   notes.open(&from.source)
   let walking = stack([u8; RunTrials.lent_bytes])
   let handing = stack([u8; RunTrials.lent_bytes])
   let keeping = stack([u8; RunTrials.lent_bytes])
-  let did = stack(Polishing.Polish)
-  let is_done = Polishing.run_in(
-    &now,
-    &rows,
-    &notes,
-    &walking[0..bytes],
-    &handing[0..bytes],
-    &keeping[0..bytes],
-    Polishing.Order(),
-    &did,
-  )
-  if not is_done or count(for c in did.untaken where c == '\n') != did.left { return none }
-  return did.left
+  return Polishing.run_in(&m, &room, &notes, &walking[0..bytes], &handing, &keeping, Polishing.Order(), &did)
 }
 
-// A walk that had too little memory leaves its function as it was, which is counted and named.
+// What came of a walk of the shape [nth] in [bytes] bytes: the code that one with enough makes, or the word that there
+// was too little.
+positional fn cramped(nth: u32 in 0..length(MemoryTrials.shapes), bytes: u64 in 0..=RunTrials.lent_bytes) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let whole = stack(Pir.Module)
+  if not walks_in(&whole, nth, RunTrials.lent_bytes, &stack(Polishing.Polish), &from) { return .unread }
+  let now = stack(Pir.Module)
+  let did = stack(Polishing.Polish)
+  if not walks_in(&now, nth, bytes, &did, &from) { return .said }
+  let is_same = now.steps.used() == whole.steps.used()
+      and now.operands.used() == whole.operands.used()
+      and now.numbers.used() == whole.numbers.used()
+  return if is_same and did.left == 0 then .right else .wrong
+}
+
+// A machine whose memory ends in a walk makes no other code than one with enough: a build that went on would be right
+// and slower, and differ from that of another machine.
+property(nth: u32 in 0..length(MemoryTrials.shapes), half_kilobytes: u64 in 0..=512) {
+  let came = cramped(nth, min(half_kilobytes * 512, RunTrials.lent_bytes))
+  came == .right or came == .said
+}
+
+// It says which function had too little and how much that had, and nothing where there was enough. The shapes have a
+// second function, which has no room either.
 example {
-  any(for k in 1u64..=64 { (left_at(min(k * 256, RunTrials.lent_bytes)) else 0) != 0 })
-  (left_at(RunTrials.lent_bytes) else 1) == 0
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let m = stack(Pir.Module)
+  let did = stack(Polishing.Polish)
+  not walks_in(&m, 0, 1024, &did, &from)
+  Polishing.lacks_words(&did) == "out of memory optimizing `main`: its walk had 1024 bytes and needed more; 1 more function had too little too"
+  let other = stack(Polishing.Polish)
+  walks_in(&m, 0, RunTrials.lent_bytes, &other, &from) and other.lacks == ""
+  Polishing.lacks_words(&other) == "out of memory optimizing code"
 }
 
 // ---- Calls that are worked out

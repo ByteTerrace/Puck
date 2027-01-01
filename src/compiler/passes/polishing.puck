@@ -4,7 +4,9 @@
 ///
 /// A function that holds a secret (`spec/secrets.md`) stays as it is, and so does one of a shader and one that leaves a
 /// type open. A function that the walks cannot take stays as it was too: [Polish.left] counts those and
-/// [Polish.untaken] names them, which whoever makes a program says ([untaken_words]).
+/// [Polish.untaken] names them, which whoever makes a program says ([untaken_words]). That hangs on the function alone.
+/// Too little memory is no such reason, since a machine with less of it would make other code: all of it fails then,
+/// and [lacks_words] says where.
 raw module Polishing
 import Traces
 import Arenas
@@ -68,6 +70,9 @@ export struct Polish {
   kept: u32 = 0
   /// A line `name: why` for each function that [left] counts.
   untaken: [u8] = ""
+  /// Where the run failed since a function had too little memory, which one that was and how much it had
+  /// ([lacks_words]).
+  lacks: [u8] = ""
   /// A line `name: ..` for each claim that the walk of a function settled, since its value is one that breaks it
   /// ([Folds.claim]). Nothing gets to such a place, so a claim in this list of a place that something does get to is a
   /// fault of who made it.
@@ -78,7 +83,14 @@ export struct Polish {
 struct Lines { text: [u8] }
 
 // Why the walks could not take a function.
-enum Why: u8 { none = 0 memory = 1 walk = 2 deep = 3 }
+enum Why: u8 { none = 0 walk = 1 deep = 2 }
+
+// What of a function had too little memory: nothing, a walk in [Hand.work], a run of a call in [Hand.runs], or what was
+// made, in [Hand.kept] or [Hand.half].
+enum Part: u8 { nothing = 0 walk = 1 run = 2 made = 3 }
+
+// That part of a function, and the bytes that it had when it asked for more.
+struct Lack { part: Part = .nothing bytes: u64 = 0 }
 
 // What the threads share. Nobody writes [m] before all functions are done: each thread keeps what it made in memory of
 // its own. What stands behind [gate] is changed by who holds it.
@@ -92,7 +104,8 @@ struct Desk {
   known: KnownCalls.Found       // Which calls are worked out where their arguments are known.
   bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
   is_new: &[bool]
-  why: &[Why]                   // By row why the walks could not take it.
+  why: &[Why]                   // By row why the walks could not take it,
+  lacks: &[Lack]                // and what of it had too little memory. With one such row all of it fails.
   settled: &[Lines]             // By row the lines of [Polish.settled] that are of it.
   calls: [Spans.Span]           // By row the functions that wait for that one, in [callers].
   callers: [u32]
@@ -153,8 +166,8 @@ export positional fn run(
 /// take memory from: [walking] for a walk, [handing] for what a walk hands to the next one and [keeping] for what is
 /// kept, all of them zeros. [notes] has what the whole run needs beside them.
 ///
-/// A function whose walk had too little stays as it was, and [Polish.left] counts it. Returns `false` if something else
-/// had too little, and then [m] is not to be used.
+/// Returns `false` if anything had too little, and then [m] is not to be used. Where that was a function,
+/// [Polish.lacks] says which one.
 export positional fn run_in(
   m: &Pir.Module,
   rows: &Supplies.Supply,
@@ -208,6 +221,7 @@ positional fn works(
   d.bodies = notes.zeros(count)
   d.is_new = notes.zeros(count)
   d.why = notes.zeros(count)
+  d.lacks = notes.zeros(count)
   d.settled = notes.zeros(count)
   d.waits = notes.zeros(count)
   d.ready = notes.zeros(count)
@@ -260,7 +274,7 @@ positional fn works(
     told.changed = sat(told.changed + hand.told.changed)
   }
   // In front of [joins], which leaves out functions and so moves the rows of those behind them.
-  if fits { names(&d, &m, &rows, &told) }
+  if fits { names(&d, &m, &rows, &told) } else { tells(&d, &m, &rows, &told) }
   if fits { joins(&d, &m, &rows, &notes) }
   for k in 0..length(hands) {
     let hand = &hands[k]
@@ -404,7 +418,51 @@ positional fn lists(d: &Desk, h: &Hand, f: Pir.Function, at: u32, p: &Pools.Pool
       "\n"
     ])
   }
-  if kept.short { h.is_short = true }
+  if kept.short { lacks(&d, &h, at, .made, &h.kept) }
+}
+
+// Notes that the [part] of the function in the row [at] that works in [of] had too little memory. All of it fails then.
+positional fn lacks(d: &Desk, h: &Hand, at: u32, part: Part, of: &Arenas.Arena) {
+  h.is_short = true
+  let row = &d.lacks[at] else { return }
+  // What a function lacked first made the rest of it short.
+  if row.part == .nothing { row = Lack(part = part, bytes = of.held()) }
+}
+
+// Says in [Polish.lacks] which function had too little memory, in memory of [rows]: the first one of the program, and
+// how many more, since where the memory of a machine is at its end each one behind it has too little too.
+positional fn tells(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Polish) {
+  let all: [Lack] = d.lacks
+  let at = first(for k in 0..length(all) where all[k].part != .nothing { k }) else { return }
+  let more = count(for one in all[at + 1..] where one.part != .nothing)
+  let one = all[at]
+  let f = m.functions.get(at) else { return }
+  let what: [u8] = match one.part {
+    run { "`: the run of a call in it had " }
+    made { "`: the new code, with that of the functions before it, had " }
+    else { "`: its walk had " }
+  }
+  let others: [u8] = if more == 0 then ""
+      else rows.joined([
+        "; ",
+        rows.decimal(more),
+        if more == 1 then " more function" else " more functions",
+        " had too little too"
+      ])
+  told.lacks = rows.joined([
+    "out of memory optimizing `",
+    Pir.text(of = &m, symbol = f.name),
+    what,
+    rows.decimal(one.bytes),
+    " bytes and needed more",
+    others
+  ])
+}
+
+/// What to say where [run] failed: which function had too little memory and how much it had, or only that there was too
+/// little where it was none or where there is no room for that.
+export positional fn lacks_words(did: &Polish) -> [u8] {
+  return if did.lacks == "" then "out of memory optimizing code" else did.lacks
 }
 
 // Puts a line for each function that the walks could not take behind [Polish.untaken], in memory of [rows].
@@ -416,7 +474,6 @@ positional fn names(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Pol
     let f = m.functions.get(k) else { break }
     rows.push_all(&lines, Pir.text(of = &m, symbol = f.name))
     match why {
-      memory { rows.push_all(&lines, ": the walks had too little memory. Report with a minimal program\n") }
       deep {
         rows.push_all(&lines, ": more than ")
         rows.push_all(&lines, rows.decimal(Pir.most_regions))
@@ -452,9 +509,9 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   untaken_words(&room, "") == ""
-  untaken_words(&room, "a.f: the walks had too little memory\n") == room.joined([
+  untaken_words(&room, "a.f: the walks met what they cannot take\n") == room.joined([
         "1 function is not as the passes would make it, since they could not finish.\n",
-        "a.f: the walks had too little memory\n",
+        "a.f: the walks met what they cannot take\n",
       ])
 }
 
@@ -780,15 +837,18 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
       let did = goes(&d, &h, f, at, &body, round > 0 or d.order.again != 0)
       h.work.reset(to = 0)
       if did == .failed or did == .short or did == .deep {
-        h.told.left = sat(h.told.left + 1)
-        if let why = &d.why[at] { why = if did == .short then .memory else if did == .deep then .deep else .walk }
-        // What the first round made of it would go with [Hand.half].
+        if did != .short {
+          h.told.left = sat(h.told.left + 1)
+          if let why = &d.why[at] { why = if did == .deep then .deep else .walk }
+        }
+        // What the first round made of it would go with [Hand.half], and its callers read it, also where all of it
+        // fails: they are on their way.
         if round > 0 {
           let kept = stack(Supplies.Supply)
           kept.open(&h.kept.source)
           let made = stack(body)
           copies(&kept, made, &body)
-          if kept.short { h.is_short = true }
+          if kept.short { lacks(&d, &h, at, .made, &h.kept) }
         }
         break
       }
@@ -801,7 +861,7 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
     // What it holds is said in its own steps, and would be said nowhere in a caller.
     of.stays = true
   }
-  counts(&h, f, &body, d.callees, d.order, &of)
+  counts(&d, &h, at, f, &body, &of)
 }
 
 // What one walk of a function came to.
@@ -823,19 +883,28 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
     w.runner = view_from_pointer(&[KnownCalls.Runner], address(h.runner), 1)
   }
   Rewriting.walk(&w, d.m, f, body)
-  // A call that stays since a run had no memory would make this code another one than that of a machine with more. So
-  // all of it fails, and not only this function.
+  // A call that stays since a run had no memory would make this code another one than that of a machine with more, and so
+  // would a function that stays since its walk had none. So all of it fails, and not only this function.
   if h.runner.room.short {
-    h.is_short = true
+    // It stays short for all functions behind this one, which lack nothing of their own.
+    if not h.is_short { lacks(&d, &h, at, .run, &h.runs) }
     return .short
   }
-  if w.p.room.short { return .short }
+  if w.p.room.short {
+    lacks(&d, &h, at, .walk, &h.work)
+    return .short
+  }
   if w.fails { return if w.is_deep then .deep else .failed }
   Clearings.run(&w.p)
   let to = stack(Pourings.Rows)
-  if not Pourings.pour(&w.p, &body, &to) { return if w.p.room.short then .short else .failed }
+  if not Pourings.pour(&w.p, &body, &to) {
+    if not w.p.room.short { return .failed }
+    lacks(&d, &h, at, .walk, &h.work)
+    return .short
+  }
   let kept = stack(Supplies.Supply)
-  kept.open(if is_last or not w.took then &h.kept.source else &h.half.source)
+  let stays = is_last or not w.took
+  kept.open(if stays then &h.kept.source else &h.half.source)
   let made = stack(body)
   made.steps = kept.copy(to.steps.used())
   made.values = kept.copy(to.values.used())
@@ -844,7 +913,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   made.numbers = kept.copy(to.numbers.used())
   made.names = kept.copy(to.names.used())
   if kept.short {
-    h.is_short = true
+    lacks(&d, &h, at, .made, if stays then &h.kept else &h.half)
     return .short
   }
   body = made
@@ -904,15 +973,11 @@ export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.Sys
 // So many places behind its parameters are said of a function apart. Of one with more it is only said behind which.
 const most_touches: u32 = 16
 
-// Says of the function [f], which is done and has the code [body], what its callers ask, in its row [to] of [callees].
-positional fn counts(
-  h: &Hand,
-  f: Pir.Function,
-  body: &Pir.Body,
-  callees: [Scouting.Callee],
-  order: Order,
-  to: &Scouting.Callee,
-) {
+// Says of the function [f] in the row [at], which is done and has the code [body], what its callers ask, in its row [to]
+// of [Desk.callees].
+positional fn counts(d: &Desk, h: &Hand, at: u32, f: Pir.Function, body: &Pir.Body, to: &Scouting.Callee) {
+  let callees = d.callees
+  let order = d.order
   var of = to
   of.size = 0
   for step in body.steps {
@@ -974,7 +1039,7 @@ positional fn counts(
   of.touches = kept.copy(touches.used())
   of.shares = kept.copy(shares.used())
   if room.short or kept.short {
-    h.is_short = true
+    if room.short { lacks(&d, &h, at, .walk, &h.work) } else { lacks(&d, &h, at, .made, &h.kept) }
     return
   }
   of.is_done = true
