@@ -13,10 +13,10 @@ type frontDoorRuleType = {
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 // Functions
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-func forHost(hostName string) frontDoorRuleType.conditions[*] => {
+func forHosts(hostNames string[]) frontDoorRuleType.conditions[*] => {
   name: 'HostName'
   parameters: {
-    matchValues: [hostName]
+    matchValues: hostNames
     negateCondition: false
     operator: 'Equal'
     transforms: ['Lowercase']
@@ -42,15 +42,15 @@ func rewrite(destination string, keepsPath bool) frontDoorRuleType.actions[*] =>
   }
 }
 /*
-    The rules of the website at one host name of the shared `portal` route. They stand before that route's own rule set
-    and end it, so no rule of the old website reaches this host name, and no other host name meets these rules.
+    The rules of the website at its host names of the shared `portal` route. They stand before that route's own rule
+    set and end it, so no rule of the old website reaches these host names, and no other host name meets these rules.
 
     What the website asks of its server is in src/site/README.md of its own branch. No file name is listed here: a name
     with or without an ending is the blob of that name, and a missing one is the 404 of the storage account.
     Front Door takes at most five actions in one rule.
 */
 @export()
-func puckSiteRules(containerName string, hostName string) frontDoorRuleType[] => [
+func puckSiteRules(containerName string, hostNames string[]) frontDoorRuleType[] => [
   {
     // Threads of a page share memory only behind the first two.
     actions: [
@@ -60,7 +60,7 @@ func puckSiteRules(containerName string, hostName string) frontDoorRuleType[] =>
       header('X-Content-Type-Options', 'nosniff')
       header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload')
     ]
-    conditions: [forHost(hostName)]
+    conditions: [forHosts(hostNames)]
     matchProcessingBehavior: 'Continue'
     name: 'PuckSiteIsolation'
     order: 0
@@ -81,7 +81,7 @@ func puckSiteRules(containerName string, hostName string) frontDoorRuleType[] =>
       header('Referrer-Policy', 'strict-origin-when-cross-origin')
       header('X-Frame-Options', 'SAMEORIGIN')
     ]
-    conditions: [forHost(hostName)]
+    conditions: [forHosts(hostNames)]
     matchProcessingBehavior: 'Continue'
     name: 'PuckSiteDelivery'
     order: 1
@@ -89,7 +89,7 @@ func puckSiteRules(containerName string, hostName string) frontDoorRuleType[] =>
   {
     actions: [rewrite('/${containerName}/public/index.html', false)]
     conditions: [
-      forHost(hostName)
+      forHosts(hostNames)
       {
         // The path without its first slash has no character: the address without a path.
         name: 'UrlPath'
@@ -110,7 +110,7 @@ func puckSiteRules(containerName string, hostName string) frontDoorRuleType[] =>
     // Front Door's identity reads `public/` of every container that is not a system container
     // (frontDoorPublicContentReadCondition), so the folder has that name and needs no further grant.
     actions: [rewrite('/${containerName}/public/', true)]
-    conditions: [forHost(hostName)]
+    conditions: [forHosts(hostNames)]
     matchProcessingBehavior: 'Stop'
     name: 'PuckSiteFiles'
     order: 3
@@ -122,10 +122,10 @@ func puckSiteRules(containerName string, hostName string) frontDoorRuleType[] =>
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 @description('The container that holds the website, and nothing else.')
 param containerName string
-@description('The Front Door profile whose `portal` route carries the host name.')
+@description('The Front Door profile whose `portal` route carries the host names.')
 param frontDoorName string
-@description('The host name that shows the website.')
-param hostName string
+@description('The host names that show the website.')
+param hostNames string[]
 @description('Who may write the website: whoever deploys this, unless another is named.')
 param publisher { objectId: string, principalType: 'ServicePrincipal' | 'User' } = {
   objectId: deployer().objectId
@@ -167,7 +167,7 @@ resource ruleSet 'Microsoft.Cdn/profiles/ruleSets@2025-04-15' = {
   parent: frontDoor
 }
 resource ruleSet_rules 'Microsoft.Cdn/profiles/ruleSets/rules@2025-04-15' = [
-  for rule in puckSiteRules(containerName, hostName): {
+  for rule in puckSiteRules(containerName, hostNames): {
     name: rule.name
     parent: ruleSet
     properties: {
@@ -183,6 +183,6 @@ resource ruleSet_rules 'Microsoft.Cdn/profiles/ruleSets/rules@2025-04-15' = [
 // Outputs
 // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 output containerUrl string = 'https://${storageAccountName}.blob.${environment().suffixes.storage}/${containerName}'
-output hostName string = hostName
+output hostNames string[] = hostNames
 output routeId string = resourceId('Microsoft.Cdn/profiles/afdEndpoints/routes', frontDoorName, 'default', 'portal')
 output ruleSetId string = ruleSet.id

@@ -2,12 +2,12 @@
 #:sdk Microsoft.NET.Sdk
 #:property PublishAot=false
 /*
-    Builds the Puck website from the newest commit of its branch and hosts it at its own host name (puckSite.bicep).
+    Builds the Puck website from the newest commit of its branch and hosts it at its own host names (puckSite.bicep).
 
         dotnet run --file puckSite.cs -- build     Builds the site and stages it. Writes only under artifacts/puck-site.
         dotnet run --file puckSite.cs -- plan      Reads Azure and says what the next two would change.
         dotnet run --file puckSite.cs -- upload    Makes the container and the rule set, and uploads. Visitors see nothing of it.
-        dotnet run --file puckSite.cs -- route     Shows the site at its host name.
+        dotnet run --file puckSite.cs -- route     Shows the site at its host names.
         dotnet run --file puckSite.cs -- check     Asks the public address for every file and for what has to be missing.
         dotnet run --file puckSite.cs -- undo      Shows the old website there again.
 
@@ -66,6 +66,8 @@ var types = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
     [".webp"] = "image/webp",
     [".woff2"] = "font/woff2",
     [".xml"] = "application/xml",
+    // The page unpacks these itself, so they are data and no encoding.
+    [".zlib"] = "application/octet-stream",
 };
 using var http = new HttpClient(handler: new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None }) { Timeout = TimeSpan.FromMinutes(minutes: 5) };
 var options = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
@@ -344,7 +346,8 @@ async Task RouteAsync(bool shows) {
     var subscription = Text(node: Json(text: Az("account", "show", "-o", "json"))["id"]);
     var profile = $"/subscriptions/{subscription}/resourceGroups/{ResourceGroup}/providers/Microsoft.Cdn/profiles/{Parameter(name: "frontDoorName")}";
     var place = new[] { "-g", ResourceGroup, "--profile-name", Parameter(name: "frontDoorName"), "--endpoint-name", "default", "-n", "portal" };
-    var host = Parameter(name: "hostName");
+    var hosts = HostNames();
+    var shown = string.Join(separator: ", ", values: hosts);
     var route = Json(text: Az(["afd", "route", "show", .. place, "-o", "json"]));
     var old = RuleSets(route: route);
     var own = $"{profile}/ruleSets/{RuleSetName}";
@@ -353,10 +356,10 @@ async Task RouteAsync(bool shows) {
 
     Console.WriteLine(value: $"Route `portal`, rule sets: {Names(ids: old)} -> {Names(ids: wanted)}.");
     if (old.SequenceEqual(comparer: StringComparer.OrdinalIgnoreCase, second: wanted)) {
-        Console.WriteLine(value: $"It is so already: {host} shows the {(shows ? "new" : "old")} website.");
+        Console.WriteLine(value: $"It is so already: {shown} show the {(shows ? "new" : "old")} website.");
         return;
     }
-    if (!route["customDomains"]!.AsArray().Any(predicate: domain => Text(node: domain!["id"]).EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: ("/" + host.Replace(newChar: '-', oldChar: '.'))))) { throw new InvalidOperationException(message: $"The route `portal` does not carry {host}."); }
+    foreach (var host in hosts) { if (!route["customDomains"]!.AsArray().Any(predicate: domain => Text(node: domain!["id"]).EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: ("/" + host.Replace(newChar: '-', oldChar: '.'))))) { throw new InvalidOperationException(message: $"The route `portal` does not carry {host}."); } }
     if (others.Length == 0) { throw new InvalidOperationException(message: "The route `portal` has no rule set for the old website."); }
     if (!apply) { return; }
     if (shows) {
@@ -364,7 +367,7 @@ async Task RouteAsync(bool shows) {
         var rules = Json(text: Az("afd", "rule", "list", "-g", ResourceGroup, "--profile-name", Parameter(name: "frontDoorName"), "--rule-set-name", RuleSetName, "-o", "json"));
 
         if (rules.AsArray().Count == 0) { throw new InvalidOperationException(message: "The rule set has no rules yet: run `upload --apply` first."); }
-        WriteJson(path: before, value: await Task.WhenAll(tasks: OtherAddresses(route: route, host: host).Select(selector: AnswerAsync)));
+        WriteJson(path: before, value: await Task.WhenAll(tasks: OtherAddresses(hosts: hosts, route: route).Select(selector: AnswerAsync)));
     }
     Az(["afd", "route", "update", .. place, "--formatted-rule-sets", $"[{string.Join(separator: ",", values: wanted.Select(selector: id => $"{{id:{id}}}"))}]", "-o", "none"]);
     var now = Json(text: Az(["afd", "route", "show", .. place, "-o", "json"]));
@@ -372,13 +375,13 @@ async Task RouteAsync(bool shows) {
     if (!RuleSets(route: now).SequenceEqual(comparer: StringComparer.OrdinalIgnoreCase, second: wanted)) { throw new InvalidOperationException(message: "The route did not take the rule sets."); }
     foreach (var side in new[] { route, now }) { foreach (var name in new[] { "deploymentStatus", "etag", "provisioningState", "ruleSets", "systemData" }) { side.AsObject().Remove(propertyName: name); } }
     if (!JsonNode.DeepEquals(node1: now, node2: route)) { throw new InvalidOperationException(message: $"The route changed in more than its rule sets. It was: {route.ToJsonString()}"); }
-    Console.WriteLine(value: $"{host} will show the {(shows ? "new" : "old")} website. Microsoft says that a change can take up to 15 minutes to reach every place.");
+    Console.WriteLine(value: $"{shown} will show the {(shows ? "new" : "old")} website. Microsoft says that a change can take up to 15 minutes to reach every place.");
 }
-static IEnumerable<string> OtherAddresses(JsonNode route, string host) => route["customDomains"]!.AsArray()
+static IEnumerable<string> OtherAddresses(JsonNode route, string[] hosts) => route["customDomains"]!.AsArray()
     .Select(selector: domain => Text(node: domain!["id"]).Split(separator: '/')[^1])
-    .Where(predicate: name => (name != host.Replace(newChar: '-', oldChar: '.')))
+    .Where(predicate: name => !hosts.Any(predicate: host => (name == host.Replace(newChar: '-', oldChar: '.'))))
     .Select(selector: name => $"https://{name.Replace(newChar: '.', oldChar: '-')}/")
-    .Append(element: $"https://{host}/official/stable/manifest.json");
+    .Concat(second: hosts.Select(selector: host => $"https://{host}/official/stable/manifest.json"));
 async Task<Answer> AnswerAsync(string address) {
     using var response = await http.GetAsync(requestUri: address);
 
@@ -390,10 +393,16 @@ static string Names(IEnumerable<string> ids) => string.Join(separator: " + ", va
 // ---- Checking
 
 async Task CheckAsync() {
+    foreach (var host in HostNames()) {
+        await CheckHostAsync(host: host);
+        if (options.ContainsKey(key: "--address")) { return; }
+    }
+}
+async Task CheckHostAsync(string host) {
     var site = ReadSite();
     var early = options.ContainsKey(key: "--before-route");
     var address = options.GetValueOrDefault(
-        defaultValue: (early ? $"https://{Parameter(name: "hostName")}/public/{Parameter(name: "containerName")}" : $"https://{Parameter(name: "hostName")}"),
+        defaultValue: (early ? $"https://{host}/public/{Parameter(name: "containerName")}" : $"https://{host}"),
         key: "--address"
     ).TrimEnd(trimChar: '/');
     var faults = new ConcurrentBag<string>();
@@ -482,6 +491,12 @@ string Parameter(string name) {
     var match = Regex.Match(input: lines, pattern: $"(?m)^param {name} = '([^']*)'");
 
     return (match.Success ? match.Groups[1].Value.Replace(newValue: prefix, oldValue: "${prefix}") : throw new InvalidDataException(message: $"puckSite.bicepparam has no text `{name}`."));
+}
+string[] HostNames() {
+    var match = Regex.Match(input: File.ReadAllText(path: Path.Combine(path1: resources, path2: "puckSite.bicepparam")), pattern: @"(?m)^param hostNames = \[([^\]]*)\]");
+    var names = Regex.Matches(input: match.Groups[1].Value, pattern: "'([^']+)'").Select(selector: name => name.Groups[1].Value).ToArray();
+
+    return ((names.Length != 0) ? names : throw new InvalidDataException(message: "puckSite.bicepparam names no host."));
 }
 string Az(params string[] arguments) {
     var program = "az";

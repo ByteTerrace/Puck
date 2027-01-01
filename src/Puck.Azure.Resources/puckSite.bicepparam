@@ -5,5 +5,5 @@ var prefix = 'bytrc'
 
 param containerName = 'puck-site'
 param frontDoorName = '${prefix}fdp000'
-param hostName = 'puck.byteterrace.com'
+param hostNames = ['puck.byteterrace.com', 'byteterrace.com', 'www.byteterrace.com']
 param storageAccountName = '${prefix}stp001'

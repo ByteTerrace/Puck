@@ -235,11 +235,11 @@ platform deployments preserve the newest successful MCP policy. An ABAC-enabled
 ACR quick build needs `--source-acr-auth-id '[caller]'` to use the signed-in Entra
 identity; do not enable registry passwords.
 
-## The website at `puck.byteterrace.com`
+## The website at `puck.byteterrace.com`, `byteterrace.com` and `www.byteterrace.com`
 
-The newer engine's website has this host name for itself. Its files lie in the container `puck-site` of the public
-storage account, and the Front Door rule set `puckSite` leads the host name there. The rule set stands first on the
-shared `portal` route and ends at this one host name, so the other host names, `/api`, `/official` and `$web` stay as
+The newer engine's website has these host names for itself. Its files lie in the container `puck-site` of the public
+storage account, and the Front Door rule set `puckSite` leads them there. The rule set stands first on the
+shared `portal` route and ends at these host names, so the other host names, `/api`, `/official` and `$web` stay as
 they are. [puckSite.bicep](./puckSite.bicep) declares both and [main.bicep](./main.bicep) includes them, so a platform
 reconcile keeps them.
 
@@ -251,8 +251,8 @@ dotnet run --file puckSite.cs -- build                 # build and stage; change
 dotnet run --file puckSite.cs -- plan                  # say what the next steps would change
 dotnet run --file puckSite.cs -- upload --apply        # container, rule set and files; no visitor sees them
 dotnet run --file puckSite.cs -- check --before-route  # ask for the uploaded files through Front Door
-dotnet run --file puckSite.cs -- route --apply         # show the website at its host name
-dotnet run --file puckSite.cs -- check                 # ask the public address for every file
+dotnet run --file puckSite.cs -- route --apply         # show the website at its host names
+dotnet run --file puckSite.cs -- check                 # ask the public addresses for every file
 ```
 
 A later version takes `build`, `upload --apply` and `check`. `undo --apply` takes the rule set off the route, which

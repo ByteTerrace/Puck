@@ -271,7 +271,7 @@ param resources = {
     // KEEP IN SYNC with puckSite.bicepparam, which deploys the same website alone.
     puckSite: {
       containerName: 'puck-site'
-      hostName: 'puck.${apexDomainName}'
+      hostNames: ['puck.${apexDomainName}', apexDomainName, 'www.${apexDomainName}']
     }
     routes: [
       {
@@ -371,7 +371,7 @@ param resources = {
         name: 'portal'
         originGroupName: 'blob-public'
         originPath: null
-        // The first set ends at its one host name, so every other host name goes on to the second.
+        // The first set ends at its own host names, so every other host name goes on to the second.
         ruleSets: ['puckSite', 'portal']
         securityPolicies: ['rate-limit']
       }

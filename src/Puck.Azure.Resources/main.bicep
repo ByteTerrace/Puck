@@ -138,7 +138,7 @@ type frontDoorConfigType = {
   }
   puckSite: {
     containerName: string
-    hostName: string
+    hostNames: string[]
   }
   routes: {
     cacheConfiguration: resourceInput<'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15'>.properties.cacheConfiguration?
@@ -1635,7 +1635,7 @@ module frontDoor 'br/public:avm/res/cdn/profile:0.20.0' = {
       }
       {
         name: 'puckSite'
-        rules: puckSiteRules(resources.frontDoor.puckSite.containerName, resources.frontDoor.puckSite.hostName)
+        rules: puckSiteRules(resources.frontDoor.puckSite.containerName, resources.frontDoor.puckSite.hostNames)
       }
       {
         name: 'vsmarketplace'
@@ -3420,7 +3420,7 @@ output officialContentBaseUrl string = website.officialContentBaseUrl
 // The host names that show this deployment's own website, which its publication and verification read.
 output websiteHostNames string[] = filter(
   first(filter(resources.frontDoor.routes, route => (route.name == 'portal')))!.customDomains,
-  domain => (domain != resources.frontDoor.puckSite.hostName)
+  domain => !contains(resources.frontDoor.puckSite.hostNames, domain)
 )
 output officialContentContainerName string = frontDoor_userAssignedIdentity.outputs.principalId
 output postgreSqlEndpoint string = (postgreSql.?outputs.fqdn ?? '')
