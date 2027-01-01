@@ -306,7 +306,7 @@ positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
     return
   }
   t.owns(one.file)
-  let file = &KeptFiles.tree_at(one.file)[0]
+  let file = unsafe { &KeptFiles.tree_at(one.file)[0] }
   if length(file.mistakes) != 0 {
     say_mistakes(&e, &m, source.used())
     refuse(&e, &one, "The text cannot be read")
@@ -399,7 +399,7 @@ positional fn say_mistakes(e: &Work, m: &Shell.Shell, text: [u8]) {
 // The text of [one] with the parts of the declaration before that it leaves out.
 positional fn whole_text(e: &Work, one: &Edit) -> [u8] {
   let t = &e.own.names.now.table
-  let now = &KeptFiles.tree_at(one.file)[0].tree
+  let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
   let source = now.tokens.source
   let had = page(&e, one.at.page)
   if one.verb != .replace or is_plan(had.kind) or one.is_whole { return Passages.part(source, one.from, one.end) }
@@ -444,7 +444,7 @@ positional fn put(e: &Work, one: &Edit) {
   }
   let text = Texts.trimmed(whole_text(&e, &one))
   if one.verb == .replace {
-    let now = &KeptFiles.tree_at(one.file)[0].tree
+    let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
     let is_same = not is_plan(had.kind)
         and is_same_head(&tree, one.at.item, &now, item_in(&now, one.page, tree.titled(one.at.item)))
     one.reaches = is_seen and not is_same
@@ -514,7 +514,7 @@ positional fn settle_imports(e: &Work, m: &Shell.Shell) -> bool {
     }
     if file == 0 { return false }
     t.owns(file)
-    let now = &KeptFiles.tree_at(file)[0].tree
+    let now = unsafe { &KeptFiles.tree_at(file)[0].tree }
     let was = &t.tree(source)[0].tree
     let pages = (t.sources.get(source) else Symbols.Source()).pages
     var node: u32 = 1
@@ -770,7 +770,7 @@ positional fn put_codes(e: &Work, m: &Shell.Shell, one: &Edit, to: &Lists.List(u
       else if one.keeps_comment then ", with the comment that it had"
       else if one.keeps_tests then ", with the tests that it had"
       else ""
-  let now = &KeptFiles.tree_at(one.file)[0].tree
+  let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
   let tree = &after.tree(own.source)[0].tree
   var item = Symbols.next_item(&tree, page_node(&after, one.at.page), nowhere)
   while item != nowhere bound nowhere {

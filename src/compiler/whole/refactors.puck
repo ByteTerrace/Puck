@@ -406,7 +406,7 @@ export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
   w.next = t.room.zeros(t.sources.count)
   for one in layouts.used() {
     let to = &w.next[one.at] else { break }
-    to = Symbols.Source(text = KeptFiles.text_at(one.file), file = one.file)
+    to = Symbols.Source(text = unsafe { KeptFiles.text_at(one.file) }, file = one.file)
   }
   if any(for one in layouts.used() { one.file == 0 }) or t.room.short {
     let _ = no_memory()
@@ -797,7 +797,7 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
 
 /// Gives back the memory of [w], and keeps for the next command what was found out.
 export positional fn close(w: &Work, m: &Shell.Shell) {
-  for one in w.next { if one.file != 0 { KeptFiles.tree_at(one.file)[0].arena.close() } }
+  for one in w.next { if one.file != 0 { unsafe { KeptFiles.tree_at(one.file)[0].arena.close() } } }
   if unsafe { u64(w.after.table.by) != 0 } { NameBook.close_edition(&w.after) }
   w.names.close(&m)
 }
