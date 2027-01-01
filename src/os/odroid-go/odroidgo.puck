@@ -29,18 +29,24 @@ export unsafe fn surface_extension() -> ptr { return "" }
 
 export fn headless() -> bool { return false }
 
-// Takes the picture of the card, blue first, for the screen, and sends it once the one before is there.
-unsafe fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
-  let from = view_from_pointer([u8x4], pixels, width * height) else { return false }
-  let to = Screen.pixels()
-  if length(from) != length(to) { return false }
-  Screen.wait()
-  for k in 0..length(to) {
-    let one = from[k]
-    to[k] = Screen.color(one.z, one.y, one.x)
+unsafe {
+  foreign puck {
+    // Takes a line of the picture that the card draws, blue first, to where the screen takes it from.
+    fn take_line(display: ptr, pixels: ptr, line: u32, count: u32) {
+      let from = view_from_pointer([u8x4], pixels, min(count, Screen.width)) else { return }
+      let to = &Screen.pixels()[u64(line) * Screen.width..] else { return }
+      Screen.wait_for(line)
+      for k in 0..length(from) {
+        let one = from[k]
+        to[k] = Screen.color(one.z, one.y, one.x) else { break }
+      }
+    }
+    // Sends the lines that the screen has got to the glass.
+    fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
+      Screen.show()
+      return true
+    }
   }
-  Screen.show()
-  return true
 }
 
 /// Starts the screen and the buttons. The size that is asked for is not the screen's to give.
@@ -96,7 +102,7 @@ export fn client_size(window: [u8; 65536]) -> u32x2 { return (Screen.width, Scre
 
 export fn close(host: Host, window: &[u8; 65536]) { }
 
-/// Has the card hand over each picture as a whole, which [present] brings to the form that the screen takes.
+/// Has the card hand over each line, which [take_line] brings to the form that the screen takes.
 export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool {
   to[0] = unsafe { u64(address(window)) }
   to[1] = Screen.width
@@ -104,7 +110,7 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
   to[3] = Screen.height
   to[4] = 3
   unsafe { to[5] = u64(address(present)) }
-  to[6] = 0
+  unsafe { to[6] = u64(address(take_line)) }
   to[7] = 0
   return true
 }

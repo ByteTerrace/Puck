@@ -440,7 +440,7 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
   to[3] = w.height
   to[4] = w.format
   unsafe { to[5] = if w.format == without_memory then u64(address(present)) else w.red }
-  to[6] = w.green
+  to[6] = if w.format == without_memory then 0 else w.green
   to[7] = w.blue
   return w.base != 0
 }

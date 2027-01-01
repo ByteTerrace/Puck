@@ -9,5 +9,5 @@ node OdroidGo {
   OdroidGoDatagramSockets()
   SoftwareCard()
   entry Scheduler()
-  budget { code 64 KiB, gpu 1 MiB, scratch 384 KiB, saves 64 KiB, staging 64 KiB, worlds 1 MiB }
+  budget { code 64 KiB, gpu 576 KiB, scratch 448 KiB, saves 64 KiB, staging 64 KiB, worlds 1 MiB }
 }

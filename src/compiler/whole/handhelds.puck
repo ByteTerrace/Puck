@@ -37,6 +37,42 @@ positional fn is_left(path: [u8]) -> bool {
       or Texts.ends_with(text = path, end = ".bin")
 }
 
+// The part of a path that says that its file is known by its digest.
+const named: [[u8]] = ["/objects/", "/saves/", "/code/", "/rules/"]
+
+positional fn digits_of(path: [u8]) -> [u8] {
+  return if any(for one in named { Texts.find(text = path, part = one) != none }) then Paths.name_of(path) else ""
+}
+
+// Takes out of [files] each that is known by its digest and that nothing names which the store needs: a store keeps what
+// earlier runs made, and the flash has no room for it. A file names another by the digest in bytes or in digits.
+positional fn take_needed(m: &Shell.Shell, files: &Lists.List(Shelving.File)) {
+  let needed = stack(Lists.List(Shelving.File))
+  let rest = stack(Lists.List(Shelving.File))
+  for one in files.used() { m.room.push(if digits_of(one.path) == "" then &needed else &rest, one) }
+  var next: u32 = 0
+  while next < needed.count bound greatest(u32) {
+    let from = needed.get(next) else { break }
+    next = sat(next + 1)
+    var k: u32 = 0
+    while k < rest.count bound greatest(u32) {
+      let one = rest.get(k) else { break }
+      let digits = digits_of(one.path)
+      let digest = stack([u8; 32])
+      let is_named = Texts.find(text = from.bytes, part = digits) != none
+          or (Texts.read_hex(text = digits, to = &digest) and Texts.find(text = from.bytes, part = digest) != none)
+      if is_named {
+        m.room.push(&needed, one)
+        let _ = rest.swap_remove(k)
+      } else {
+        k = k + 1
+      }
+    }
+  }
+  files.count = 0
+  m.room.push_all(&files, needed.used())
+}
+
 /// Writes both files for the store [root], whose first world is [name], beside it. [program] is the host, and [words]
 /// are those behind `run` and the store, each behind a blank. Returns 0 once it said where they are, and else why there
 /// are none.
@@ -50,6 +86,7 @@ export positional fn write(m: &Shell.Shell, root: [u8], name: [u8], program: [u8
     let bytes = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     m.room.push(&files, Shelving.File(path = m.room.joined([store, path]), bytes = bytes))
   }
+  take_needed(&m, &files)
   let given = stack(Lists.List(u8))
   m.room.push_all(&given, "run\0")
   m.room.push_all(&given, store)

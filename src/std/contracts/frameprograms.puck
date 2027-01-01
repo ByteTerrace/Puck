@@ -102,9 +102,8 @@ unsafe fn check_images(program: ptr, passes: u32 in 0..=most_passes, rest: ptr, 
   if length < head { return .truncated }
   // Machine code is for one of the processors that have any: a page of the web has none.
   let made_for = load(u32, rest)
-  if made_for != u32(Processors.Processor.x86_64) and made_for != u32(Processors.Processor.arm64) {
-    return .not_a_program
-  }
+  let processor = Processors.Processor(made_for) else .none
+  if processor == .none or processor == .web { return .not_a_program }
   for i in 0..passes {
     let one = &Outputs(outputs_at(program = program, i = i))
     let is_one = Pass(pass_at(program = program, i = i)).mode == is_kernel

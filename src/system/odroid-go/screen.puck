@@ -93,6 +93,18 @@ export fn is_sending() -> bool { return Chip.read(bus, run_at) & runs != 0 }
 /// Waits until the last picture is on the glass.
 export fn wait() { while is_sending() unbounded { } }
 
+// When the last picture was begun, in microseconds, and how long the wires take for a row: 16 bits for each pixel, 40 of
+// them in a microsecond.
+struct Sent { began: u64 }
+unsafe { cell sent }
+const row_takes: u64 = width * 16 / 40
+
+/// Waits until the row [row] of the last picture is on its way, so that it can be written anew.
+export positional fn wait_for(row: u32) {
+  let until = sat(unsafe { Sent(address(sent)).began } + (u64(row) + 2) * row_takes)
+  while is_sending() and Chip.microseconds() < until unbounded { }
+}
+
 // Sends [bytes] bytes that lie at [from], as a command or as what belongs to one.
 positional fn send(from: u32, bytes: u32 in 1..picture_bytes + 1, is_command: bool) {
   wait()
@@ -130,7 +142,7 @@ positional fn tell(values: [u8], is_command: bool) {
   if count != 0 { send(said_at, count, is_command) }
 }
 
-/// Starts the screen, with the picture that [put] has written so far. It takes an eighth of a second, which the glass
+/// Starts the screen, with the [pixels] that are written so far. It takes an eighth of a second, which the glass
 /// needs to wake.
 export fn start() {
   Chip.change(Chip.shared, clocks_at, bus_and_dma, bus_and_dma)
@@ -170,6 +182,7 @@ export fn start() {
 export fn show() {
   tell([picture_follows], true)
   send(EspMemory.picture_at, picture_bytes, false)
+  unsafe { Sent(address(sent)).began = Chip.microseconds() }
 }
 
 /// The color [red], [green] and [blue] as the screen has it: the 5, 6 and 5 highest bits, the high byte first.

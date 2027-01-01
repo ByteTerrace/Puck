@@ -12,5 +12,8 @@ export const world_stack: u64 = 64 << 10
 export const thread_stack: u64 = 48 << 10
 export const small_stack: u64 = 80 << 10
 
+/// The most threads that draw a picture at one time: one for each processor.
+export const drawing_most: u32 = 2
+
 /// The bytes in which a node has the index of its own plan, on the stack as it begins.
 export const plan_room: u64 = 32 << 10

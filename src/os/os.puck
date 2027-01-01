@@ -63,7 +63,9 @@ interface Os platform {
   /// format (0 for red, green and blue from the lowest byte of a pixel on, 1 for blue, green and red, 2 for masks), and
   /// the masks of red, green and blue. Format 3 takes a complete picture with blue first. The address then names the
   /// display and the first mask names a Puck function `(display: ptr, pixels: ptr, width: u32, height: u32) -> bool`
-  /// that the frame thread calls to put the picture on it. Returns `false` where the system has no display: then the
+  /// that the frame thread calls to put the picture on it. Where the second mask is not 0, it names a Puck function
+  /// `(display: ptr, pixels: ptr, line: u32, count: u32)` that takes each line of the picture in the same form as soon
+  /// as it is drawn, in any order and on any thread that draws, and the first function gets no pixels. Returns `false` where the system has no display: then the
   /// card keeps the picture to itself.
   fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool
   /// Queries the window's display timing without waiting for the next refresh and returns `false` if unavailable. The
