@@ -33,6 +33,7 @@ struct Graph {
   labels: Lists.List(u32)
   holders: Lists.List(Role)
   frame: u32
+  has_callback: bool
 }
 
 positional fn carries(t: &Types.Table, b: &Core.Body, v: u32) -> bool {
@@ -75,6 +76,17 @@ positional fn argument(
 
 positional fn library(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body, step: Core.Step) -> [u8] {
   let f = m.functions.get(step.number) else { return "missing-callee" }
+  // A forwarded block need not have a region or an ordinary operand. A call of
+  // the parameter may write through a name captured outside this function.
+  let handed = Callorder.handed_by(&t, &m, step)
+  if handed != 0 {
+    if handed != 1 or step.region != 0 or step.count != 0 or step.operands.count != 0 { return "block" }
+    let work = b.handed[step.extra] else { return "block" }
+    if work.is != .param { return "block" }
+    g.has_callback = true
+    replaced(&g, &t, none)
+    return ""
+  }
   let home = t.run(f.home)
   let run = Meanings.of(home, t.run(f.name)) else {
     if Meanings.speaks_for(home) { return "missing-row" }
@@ -117,12 +129,12 @@ positional fn library(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.B
 
 // Whole writes also invalidate references to nested optionals. A write to an
 // ordinary field of the payload does not replace the enclosing variant.
-positional fn replaced(g: &Graph, t: &Types.Table, type: u32) {
+positional fn replaced(g: &Graph, t: &Types.Table, type: u32?) {
   for k in 0..g.holders.count {
     let role = g.holders.get(k) else { break }
-    if role.payload and Givers.contains(&t, type, role.number) {
-      g.room.push(&g.code, MemoryCalls.Step(does = .resets, holder = k))
-    }
+    if not role.payload { continue }
+    if let written = type { if not Givers.contains(&t, written, role.number) { continue } }
+    g.room.push(&g.code, MemoryCalls.Step(does = .resets, holder = k))
   }
 }
 
@@ -189,7 +201,12 @@ positional fn emit(g: &Graph, t: &Types.Table, m: &Modules.Module, b: &Core.Body
     begin {
       if b.maker(first).op != .stack { replaced(&g, &t, t.row(b.value(first).type).is.of) }
     }
-    call_block, call_host, call_at { return "indirect" }
+    call_block {
+      if step.count != 0 or step.operands.count != 0 { return "indirect" }
+      g.has_callback = true
+      replaced(&g, &t, none)
+    }
+    call_host, call_at { return "indirect" }
     attempt { }
     choose, loop, again, answer, fault { return "control" }
     copy, move_elements, pack, erase { return "contents" }
@@ -268,6 +285,8 @@ positional fn judge(t: &Types.Table, m: &Modules.Module, b: &Core.Body, room: &S
     return "mixed-expiry"
   }
   if s.faults.count != 0 { return "holder-state" }
+  // The payload rule alone does not say what a callback does to a holder.
+  if g.has_callback and regular > 1 { return "callback" }
   if regular > 2 { return "aliases" }
   return "pass"
 }

@@ -1,0 +1,13 @@
+// No ordinary operand names the slot. The block can still replace the payload.
+module ForwardedWrite
+struct Item { count: u32 }
+struct Slot { item: Item? }
+
+fn relay(work: fn()) { work() }
+
+fn change(slot: &Slot, work: fn()) {
+  if let item = &slot.item {
+    relay(work = work)
+    item.count = 1  // says E014
+  }
+}
