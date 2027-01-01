@@ -123,18 +123,22 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
     return 2
   }
   if is_live {
-    let live = unsafe { stack(TrialRuns.Run(
-      origins = [],
-      folder = folder,
-      side = address(side),
-      spoken = Lists.List(memory = []),
-      names = Lists.List(memory = []),
-    )) }
+    let live = unsafe {
+      stack(TrialRuns.Run(
+        origins = [],
+        folder = folder,
+        side = address(side),
+        spoken = Lists.List(memory = []),
+        names = Lists.List(memory = []),
+      ))
+    }
     LiveTrials.all(&live)
     return finish(&live, &side)
   }
   let port = if is_kept then (u32(Texts.parse_u64(text = third) else 18502) else 18502) else 0
-  let s = unsafe { &Stands.open(folder, min(port, 65000), address(serve), is_kept or second == "loud", is_kept)[0] } else {
+  let s = unsafe {
+    &Stands.open(folder, min(port, 65000), address(serve), is_kept or second == "loud", is_kept)[0]
+  } else {
     Surroundings.say("The doors of the stand-ins do not open.\n")
     return 2
   }
@@ -146,14 +150,16 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
     }
     while true unbounded { Surroundings.sleep(60000) }
   }
-  let r = unsafe { stack(TrialRuns.Run(
-    origins = s.origins,
-    folder = folder,
-    side = address(side),
-    spoken = Lists.List(memory = []),
-    names = Lists.List(memory = []),
-    mark = s.mark,
-  )) }
+  let r = unsafe {
+    stack(TrialRuns.Run(
+      origins = s.origins,
+      folder = folder,
+      side = address(side),
+      spoken = Lists.List(memory = []),
+      names = Lists.List(memory = []),
+      mark = s.mark,
+    ))
+  }
   // The job that talks to the stand-ins about the trials is one of the run too.
   base.agent = s.mark
   for text in stack(["made-up-refresh-", EntraStand.word, GitHubStand.token_front, GitHubStand.refresh_front]) {
