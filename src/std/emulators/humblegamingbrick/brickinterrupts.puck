@@ -1,0 +1,20 @@
+/// What asks the processor to leave its program for a while, and what it lets.
+module BrickInterrupts
+
+/// Who asks, each with its bit in the two registers. The lowest one that is set comes first.
+export const blank: u8 = 0x01            /// the picture is whole
+export const picture: u8 = 0x02          /// the picture unit, for what the cartridge chose
+export const timer: u8 = 0x04
+export const serial: u8 = 0x08           /// a byte has gone over the cable
+export const pad: u8 = 0x10              /// a button has gone down
+
+export struct Interrupts {
+  asked: u8 in 0..0x20 = 0
+  enabled: u8 = 0
+}
+
+/// Notes that [who] asks.
+export positional fn ask(i: &Interrupts, who: u8 in 0..0x20) { i.asked = i.asked | who }
+
+/// Returns those that ask and that the cartridge lets.
+export positional fn pending(i: Interrupts) -> u8 in 0..0x20 { return i.asked & i.enabled }

@@ -1,0 +1,56 @@
+/// The eight buttons, which a cartridge reads four at a time.
+module BrickPads
+import BrickInterrupts
+
+/// The buttons, each group of four as its lines lie.
+export flags Buttons: u8 {
+  none = 0 right = 0x01 left = 0x02 up = 0x04 down = 0x08 a = 0x10 b = 0x20 select = 0x40 start = 0x80
+}
+
+export struct Pad {
+  buttons: Buttons
+  select: u8 in 0..=0x30 = 0     // The groups whose bit is 0 are the ones that answer.
+  lines: u8 in 0..16 = 0x0F      // as they were last, 0 for a button that is down
+}
+
+export const neither: u8 = 0x30
+
+positional fn lines(p: Pad) -> u8 in 0..16 {
+  let down = u8(p.buttons)
+  return ~((if p.select & 0x10 == 0 then down else 0) | (if p.select & 0x20 == 0 then down >> 4 else 0)) & 0x0F
+}
+
+// A line that goes down asks for an interrupt, whether by a button or by the choice of a group.
+positional fn look(p: &Pad, interrupts: &BrickInterrupts.Interrupts) {
+  let now = lines(p)
+  if p.lines & ~now & 0x0F != 0 { interrupts.ask(BrickInterrupts.pad) }
+  p.lines = now
+}
+
+/// Says which buttons are down.
+export positional fn press(p: &Pad, buttons: Buttons, interrupts: &BrickInterrupts.Interrupts) {
+  p.buttons = buttons
+  look(&p, &interrupts)
+}
+
+export positional fn read(p: Pad) -> u8 { return 0xC0 | p.select | lines(p) }
+
+export positional fn write(p: &Pad, value: u8, interrupts: &BrickInterrupts.Interrupts) {
+  p.select = value & neither
+  look(&p, &interrupts)
+}
+
+example {
+  let p = stack(Pad)
+  let i = stack(BrickInterrupts.Interrupts)
+  p.write(neither, &i)
+  p.press(.a | .left, &i)
+  p.read() == 0xFF and i.asked == 0
+  p.write(0x10, &i)
+  p.read() == 0xDE and i.asked == BrickInterrupts.pad
+  p.write(0x20, &i)
+  p.read() == 0xED
+  i.asked = 0
+  p.press(.none, &i)
+  p.read() == 0xEF and i.asked == 0
+}

@@ -1,0 +1,189 @@
+/// The file of a cartridge, which is the bytes of its program chip. From $0100 on [it says
+/// itself](https://gbdev.io/pandocs/The_Cartridge_Header.html) which board it has and how much memory.
+module BrickCartridges
+
+/// The boards that the machine has. A new one comes behind the others, since a save keeps the number.
+export enum Board: u8 {
+  plain = 0            /// No chip but the memories.
+  mbc1 = 1             /// Banks by two registers, which share their work in two ways.
+  mbc2 = 2             /// 512 halves of a byte inside the chip.
+  mbc3 = 3             /// A clock that goes on by its battery.
+  mbc5 = 4             /// Up to 512 banks, and in some a motor that shakes the machine.
+  mbc7 = 5             /// Two scales that feel how it is held, and a memory with a serial port.
+  mmm01 = 6            /// Several games behind one menu.
+  huc1 = 7             /// A lamp and an eye for infrared light.
+  huc3 = 8             /// The same with a clock.
+  camera = 9           /// A camera.
+}
+
+/// Why a file is no cartridge of this machine.
+export enum Refusal: u8 {
+  length = 0           /// It ends before its own description does.
+  header = 1           /// The sum of its description is not the one that stands there.
+  board = 2            /// It has a board that the machine does not have.
+}
+
+/// Bytes up to the end of the description.
+export const header_end: u32 = 0x150
+/// Where the picture stands that a start-up program shows, and its bytes.
+export const mark_at: u32 = 0x104
+export const mark_size: u32 = 48
+const title_at: u32 = 0x134
+const color_at: u32 = 0x143
+const newer_maker_at: u32 = 0x144
+const first_party: u16 = 0x3031         // "01"
+const board_at: u32 = 0x147
+const memory_at: u32 = 0x149
+const maker_at: u32 = 0x14B
+const sum_at: u32 = 0x14D
+
+/// The most memory that any board has, and the bytes behind it in a save that hold a clock.
+export const ram_most: u32 = 1 << 17
+export const clock_most: u32 = 48
+
+/// Bytes of a bank of programs, and of one of memory.
+export const program_bank: u32 = 0x4000
+export const ram_bank: u32 = 0x2000
+
+/// The picture that the makers of the time put into every cartridge, which the first start-up programs asked for.
+export const era_mark: [u8; mark_size] = [
+  0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D, 0x00, 0x08, 0x11,
+  0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99, 0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E,
+  0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E
+]
+
+/// The picture of the house, which Puck's own cartridges carry in that place.
+export const house_mark: [u8; mark_size] = [
+  0xF0, 0x32, 0xF0, 0x2A, 0xF0, 0xB9, 0xF0, 0xB2, 0xF0, 0xB1, 0xF0, 0xB2, 0xF0, 0xB2, 0xF0, 0x3A, 0xF0, 0x1A, 0xF0,
+  0x1A, 0xF0, 0xB2, 0xF0, 0x80, 0x32, 0x3F, 0x19, 0x1F, 0x11, 0x1F, 0x32, 0x3F, 0x11, 0x9F, 0x32, 0x3F, 0x33, 0xAF,
+  0x33, 0xAF, 0x32, 0xAF, 0xAA, 0x9F, 0x32, 0xBF, 0x00, 0x8F
+]
+
+/// What a file says of its cartridge.
+export struct Cartridge {
+  board: Board = .plain
+  has_ram: bool = false
+  has_battery: bool = false    /// whether the memory keeps what is in it
+  has_motor: bool = false
+  /// Whether it was made for colours. One that says nothing of them still plays on a machine that has them.
+  has_color: bool = false
+  needs_color: bool = false    /// whether it says that it plays nowhere else
+  ram: u32 in 0..=ram_most = 0
+  /// Whether its makers are those of the machine, in which case the start-up program chooses colours by its title.
+  is_first_party: bool = false
+  title_sum: u8 = 0            /// the sum of the bytes of its title
+  title_fourth: u8 = 0         /// the fourth of them
+  newer_maker: u16 = 0         /// the two letters of its maker, the first one high, where the older number is 0x33
+  maker: u8 = 0                /// the older number
+  header_bits: u32 in 0..=8 * 76 = 0  /// the bits that are 1 from the picture to the end of the description
+}
+
+/// Bytes of memory that a board has.
+export positional fn memory_of(c: Cartridge) -> u32 in 0..=ram_most { return c.ram }
+
+/// Bytes of a save: the memory behind a battery, and behind it what a clock says.
+export positional fn kept_of(c: Cartridge) -> u32 in 0..=ram_most + clock_most {
+  return if c.has_battery then c.ram + clock_of(c) else 0
+}
+
+/// How many of those the clock takes.
+export positional fn clock_of(c: Cartridge) -> u32 in 0..=clock_most {
+  return match c.board { mbc3 { 48 } huc3 { 16 } else { 0 } }
+}
+
+/// Returns the sum that a description needs at $014D.
+export positional fn sum_of(image: [u8]) -> u8 {
+  var sum: u8 = 0
+  for i in title_at..sum_at { sum = wrap(sum - (image[i] else 0) - 1) }
+  return sum
+}
+
+/// Reads the description in [image] into [to]. Returns `none`, or why it is refused.
+export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
+  to = Cartridge()
+  if length(image) < header_end { return .length }
+  describe(image, &to)
+  if image[sum_at] != sum_of(image) { return .header }
+  return if set_board(&to, image[board_at]) then none else .board
+}
+
+// What stands there beside the board.
+positional fn describe(image: [u8], to: &Cartridge) {
+  let h = image[0..header_end] else { return }
+  let color = h[color_at]
+  to.has_color = color == 0x80 or color == 0xC0
+  to.needs_color = color == 0xC0
+  to.title_fourth = h[title_at + 3]
+  for i in title_at..=color_at { wrap(to.title_sum += h[i]) }
+  to.maker = h[maker_at]
+  to.newer_maker = (u16(h[newer_maker_at]) << 8) | h[newer_maker_at + 1]
+  to.is_first_party = to.maker == 0x01 or (to.maker == 0x33 and to.newer_maker == first_party)
+  var bits: u32 in 0..=8 * 76 = 0
+  for i in 0..76 { bits = min(bits + popcount(h[mark_at + i]), 8 * 76) }
+  to.header_bits = bits
+  to.ram = match h[memory_at] { 1 { 0x800 } 2 { 0x2000 } 3 { 0x8000 } 4 { 0x20000 } 5 { 0x10000 } else { 0 } }
+}
+
+positional fn set_board(to: &Cartridge, number: u8) -> bool {
+  to.board = match number {
+    0x00, 0x08, 0x09 { .plain }
+    0x01..=0x03 { .mbc1 }
+    0x05, 0x06 { .mbc2 }
+    0x0B..=0x0D { .mmm01 }
+    0x0F..=0x13 { .mbc3 }
+    0x19..=0x1E { .mbc5 }
+    0x22 { .mbc7 }
+    0xFC { .camera }
+    0xFE { .huc3 }
+    0xFF { .huc1 }
+    else { return false }
+  }
+  to.has_ram = match number {
+    0x02, 0x03, 0x08, 0x09, 0x0C, 0x0D, 0x10, 0x12, 0x13, 0x1A, 0x1B, 0x1D, 0x1E, 0xFC, 0xFE, 0xFF { true }
+    else { false }
+  }
+  to.has_battery = match number {
+    0x03, 0x06, 0x09, 0x0D, 0x0F, 0x10, 0x13, 0x1B, 0x1E, 0x22, 0xFC, 0xFE, 0xFF { true }
+    else { false }
+  }
+  to.has_motor = match number { 0x1C..=0x1E { true } else { false } }
+  // These two have their memory inside the chip, and the description does not count it.
+  if to.board == .mbc2 { to.ram = 512 }
+  if to.board == .mbc7 { to.ram = 256 }
+  return true
+}
+
+example {
+  let image = stack([u8; 0x8000])
+  let c = stack(Cartridge)
+  read(image[0..header_end - 1], &c) == Refusal.length
+  read(image, &c) == Refusal.header
+  image[sum_at] = sum_of(image)
+  read(image, &c) == none
+  c.board == .plain and memory_of(c) == 0 and kept_of(c) == 0 and not c.has_color and c.header_bits == 6
+  // A board with a clock keeps its memory and the clock.
+  image[board_at] = 0x10
+  image[memory_at] = 3
+  image[color_at] = 0x80
+  image[maker_at] = 0x33
+  image[newer_maker_at] = '0'
+  image[newer_maker_at + 1] = '1'
+  image[sum_at] = sum_of(image)
+  read(image, &c) == none
+  c.board == .mbc3 and kept_of(c) == 0x8000 + 48 and c.has_color and not c.needs_color and c.is_first_party
+  c.title_sum == 0x80
+  image[board_at] = 0x04
+  image[sum_at] = sum_of(image)
+  read(image, &c) == Refusal.board
+}
+
+// Every number that a board can have: none of them has more memory than there is room for.
+property(number: u8, size: u8) {
+  let image = stack([u8; header_end])
+  let c = stack(Cartridge)
+  image[board_at] = number
+  image[memory_at] = size
+  image[sum_at] = sum_of(image)
+  if let why = read(image, &c) { if why != .board { return false } }
+  kept_of(c) <= ram_most + clock_most and (c.has_battery or kept_of(c) == 0)
+}

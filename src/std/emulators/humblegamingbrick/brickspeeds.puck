@@ -1,0 +1,127 @@
+/// The register that doubles the [speed](https://gbdev.io/pandocs/CGB_Registers.html) of the processor, and the mode in
+/// which everything stands still until somebody presses a button. A change of the speed stops the processor for about
+/// two pictures, and the units around it stop and go on at times of their own.
+module BrickSpeeds
+import BrickInterrupts
+
+// Ticks of the processor from the start of a change.
+const to_double: u32 = 4 * 2 * 16386     // until it goes on at double speed,
+const to_plain: u32 = 4 * (4 * 16384 + 2)  // or at the plain one
+const changes_at: u32 = 4 * 2            // The speed itself changes here.
+const interrupts_wait: u32 = 4 * 3
+const interrupts_hurry: u32 = 4 * 1      // So near to the end of that, one that asks ends the wait.
+const timer_waits_to_double: u32 = 4 * 4
+const timer_waits_to_plain: u32 = 4 * 2
+const copies_wait_to_double: u32 = 4 * 3
+const copies_wait_to_plain: u32 = 4 * 1
+const copies_go_on: u32 = 4 * 2          // after the processor goes on
+
+export struct Speed {
+  is_double: bool = false
+  /// Whether the next STOP changes the speed.
+  is_armed: bool = false
+  /// Whether everything stands still.
+  is_stopped: bool = false
+  changes_in: u32 in 0..=changes_at = 0
+  stalls_for: u32 in 0..=to_plain = 0
+  /// Whether the processor takes no interrupt now, whether the timer stands, and whether the copies for the picture do.
+  blocks_interrupts: bool = false
+  blocks_timer: bool = false
+  blocks_copies: bool = false
+  interrupts_in: u32 in 0..=interrupts_wait = 0
+  timer_in: u32 in 0..=timer_waits_to_double = 0
+  copies_in: u32 in 0..=copies_wait_to_double = 0
+}
+
+/// Whether a change is under way and the processor stands.
+export positional fn is_changing(s: Speed) -> bool { return s.stalls_for != 0 }
+
+/// Begins a change to the other speed.
+export positional fn begin(s: &Speed) {
+  s.changes_in = changes_at
+  s.stalls_for = if s.is_double then to_plain else to_double
+  s.blocks_timer = true
+  if s.is_double {
+    s.timer_in = timer_waits_to_plain
+    s.copies_in = copies_wait_to_plain
+  } else {
+    s.blocks_interrupts = true
+    s.interrupts_in = interrupts_wait
+    s.timer_in = timer_waits_to_double
+    s.copies_in = copies_wait_to_double
+  }
+}
+
+/// Has the processor go on before its time, as an interrupt does.
+export positional fn cut_short(s: &Speed) {
+  s.stalls_for = 0
+  s.blocks_copies = false
+  s.copies_in = 0
+}
+
+/// Goes one tick of the processor on.
+export positional fn step(s: &Speed, interrupts: BrickInterrupts.Interrupts) {
+  if (s.changes_in | s.stalls_for | s.copies_in | s.interrupts_in | s.timer_in) == 0 { return }
+  if s.changes_in != 0 {
+    s.changes_in -= 1
+    if s.changes_in == 0 {
+      s.is_double = not s.is_double
+      s.is_armed = false
+    }
+  }
+  if s.stalls_for != 0 {
+    s.stalls_for -= 1
+    if s.stalls_for == 0 { s.copies_in = copies_go_on }
+  }
+  if s.copies_in != 0 {
+    s.copies_in -= 1
+    if s.copies_in == 0 { s.blocks_copies = not s.blocks_copies }
+  }
+  if s.interrupts_in != 0 {
+    s.interrupts_in -= 1
+    if s.interrupts_in <= interrupts_hurry and interrupts.pending() != 0 { s.interrupts_in = 0 }
+    if s.interrupts_in == 0 { s.blocks_interrupts = false }
+  }
+  if s.timer_in != 0 {
+    s.timer_in -= 1
+    if s.timer_in == 0 { s.blocks_timer = false }
+  }
+}
+
+/// Returns what the register shows.
+export positional fn read(s: Speed) -> u8 {
+  return 0x7E | (if s.is_armed then 1 else 0) | (if s.is_double then 0x80 else 0)
+}
+
+// Up to the double speed and back, with each part at its own time.
+example {
+  let s = stack(Speed)
+  let calm = BrickInterrupts.Interrupts()
+  s.is_armed = true
+  s.begin()
+  for tick in 1..=to_double {
+    s.step(calm)
+    s.is_double == (tick >= 8) and s.blocks_interrupts == (tick < 12) and s.blocks_timer == (tick < 16)
+    s.blocks_copies == (tick >= 12)
+  }
+  not s.is_changing() and not s.is_armed and s.read() == 0xFE
+  for _ in 0..8 { s.step(calm) }
+  not s.blocks_copies
+  s.begin()
+  not s.blocks_interrupts
+  for tick in 1..=to_plain { s.step(calm) }
+  not s.is_changing() and not s.is_double and s.blocks_copies
+}
+
+// One that asks ends the wait for interrupts early, but not at once.
+example {
+  let s = stack(Speed)
+  let asks = BrickInterrupts.Interrupts(asked = BrickInterrupts.timer, enabled = BrickInterrupts.timer)
+  s.begin()
+  for tick in 1..=8 {
+    s.step(asks)
+    s.blocks_interrupts == (tick < 8)
+  }
+  s.cut_short()
+  not s.is_changing()
+}

@@ -1,0 +1,27 @@
+/// The port for infrared light, which machines with colours have, and a gun that sees whether the place on the screen
+/// that it points at is bright.
+module BrickLights
+
+export struct Light {
+  register: u8 = 0
+  far: bool = false              // whether the machine across has its lamp on
+  gun: Gun
+}
+
+/// Where somebody points, or nowhere.
+export struct Gun { aims: bool = false x: u32 in 0..160 = 0 y: u32 in 0..144 = 0 }
+
+/// Whether the port itself has its lamp on.
+export positional fn shines(l: Light) -> bool { return l.register & 1 != 0 }
+
+/// Returns what the register shows while light falls on the eye or does not. Only one that was told to look says so.
+export positional fn read(l: Light, sees: bool) -> u8 {
+  let looks = l.register & 0xC0 == 0xC0
+  return (l.register & 0xC1) | (if looks and sees then 0x3C else 0x3E)
+}
+
+example {
+  read(Light(), true) == 0x3E
+  read(Light(register = 0xC1), true) == 0xFD and read(Light(register = 0xC1), false) == 0xFF
+  read(Light(register = 0x40), true) == 0x7E
+}
