@@ -1,0 +1,78 @@
+/// What the machines without colours do to the memory of the objects when the processor has an address of it on the bus
+/// while the picture unit [searches it](https://gbdev.io/pandocs/OAM_Corruption_Bug.html). The unit reads a row of
+/// eight bytes at a time, as four words. The row that it is at takes words from the ones before, and some bits of them
+/// run together.
+module BrickGarbles
+import BrickMemories
+
+export const row_size: u32 = 8
+export const rows: u32 = BrickMemories.objects_size / row_size
+
+positional fn word(m: BrickMemories.Memory, row: u32 in 0..rows, nth: u32 in 0..4) -> u16 {
+  let at = row * row_size + 2 * nth
+  return m.objects[at] | (u16(m.objects[at + 1]) << 8)
+}
+
+positional fn set_first(m: &BrickMemories.Memory, row: u32 in 0..rows, value: u16) {
+  m.objects[row * row_size] = u8(value & 0xFF)
+  m.objects[row * row_size + 1] = u8(value >> 8)
+}
+
+positional fn copy(m: &BrickMemories.Memory, from: u32 in 0..rows, to: u32 in 0..rows) {
+  for i in 0..row_size { m.objects[to * row_size + i] = m.objects[from * row_size + i] }
+}
+
+/// A write, or an address that only went up or down in a register, while the unit is at [row].
+export positional fn write(m: &BrickMemories.Memory, row: u32 in 1..rows) {
+  let a = word(m, row, 0)
+  let b = word(m, row - 1, 0)
+  let c = word(m, row - 1, 2)
+  copy(&m, row - 1, row)
+  set_first(&m, row, ((a ^ c) & (b ^ c)) ^ c)
+}
+
+/// A read while the unit is at [row]. Which bits run together hangs on the row.
+export positional fn read(m: &BrickMemories.Memory, row: u32 in 1..rows) {
+  let a = word(m, row, 0)
+  let b = word(m, row - 1, 0)
+  let c = word(m, row - 1, 2)
+  if row % 4 == 2 {
+    let e = word(m, row - 2, 0)
+    set_first(&m, row - 1, (b & (e | a | c)) | (e & a & c))
+    copy(&m, row - 1, row - 2)
+  } else if row % 4 == 0 {
+    let two = sat(row - 2)
+    let four = sat(row - 4)
+    let d = word(m, two, 0)
+    let e = word(m, four, 0)
+    let made = match row {
+      4 { (b & (a | c | d | e)) | (a & c & d & e) }
+      8 { (b & (e | d | (~word(m, row - 1, 1) & word(m, two, 1)) | c | a)) | (c & d & e) }
+      12 { (b & (a | c | d | e)) | (c & d & e) }
+      else { b | (a & c & d & e) }
+    }
+    set_first(&m, row - 1, made)
+    copy(&m, row - 1, two)
+    copy(&m, row - 1, four)
+  } else {
+    set_first(&m, row - 1, b | (a & c))
+  }
+  copy(&m, row - 1, row)
+  // The row in the midst of the last ones runs into the first.
+  if row == 16 { copy(&m, row, 0) }
+}
+
+example {
+  let m = stack(BrickMemories.Memory)
+  for i in 0..BrickMemories.objects_size { m.objects[i] = u8(i) }
+  write(&m, 1)
+  // 0x0908 with 0x0100 and 0x0504 is 0x0100 where two of three agree.
+  m.objects[8] == 0 and m.objects[9] == 1 and m.objects[10] == 2 and m.objects[15] == 7 and m.objects[16] == 16
+  read(&m, 3)
+  m.objects[16] == 0x10 | (0x18 & 0x14)
+      and m.objects[24] == m.objects[16]
+      and m.objects[31] == 23
+      and m.objects[32] == 32
+  read(&m, 16)
+  for i in 0..8 { m.objects[i] == m.objects[128 + i] and m.objects[96 + i] == m.objects[112 + i] }
+}

@@ -1,0 +1,113 @@
+/// The vectors of [SingleStepTests](https://github.com/SingleStepTests/sm83), 1,000 for each opcode: the registers and
+/// the memory before one instruction and behind it, and what the bus did in each cycle.
+///
+/// Their memory is 64 KB that all takes writes, and the machine has none such. So each is put where the machine has
+/// such bytes: in the image of a plain cartridge, which the trial can change, in its memory, and in those of the
+/// machine with the screen switched off. What does not fit there is left out and counted.
+module StepVectors
+import BrickCartridges
+import BrickModels
+import BrickProcessors
+import Stands
+
+/// An address and the byte there.
+export positional struct Cell { address: u16 value: u8 }
+
+/// What the bus did in one cycle.
+export positional struct Cycle { address: u16? = none value: u8? = none kind: [u8] = "" }
+
+/// The registers and the memory at one moment.
+export struct Moment {
+  a: u8 = 0
+  b: u8 = 0
+  c: u8 = 0
+  d: u8 = 0
+  e: u8 = 0
+  f: u8 = 0
+  h: u8 = 0
+  l: u8 = 0
+  pc: u16 = 0
+  sp: u16 = 0
+  ime: u8 = 0
+  ei: u8 = 0
+  ie: u8 = 0
+  ram: [Cell] = []
+}
+
+/// One instruction.
+export struct Vector { name: [u8] = "" initial: Moment final: Moment cycles: [Cycle] = [] }
+
+export const image_size: u32 = 0x8000
+const control: u16 = 0xFF40
+const asked: u16 = 0xFF0F
+const enabled: u16 = 0xFFFF
+const mirror_first: u16 = 0xE000
+const mirror_end: u16 = 0xFE00           // behind it the sprites and the registers
+const high_first: u16 = 0xFF80
+const ticks: u64 = 8                     // of the machine in a cycle of the processor
+
+/// Puts a cartridge that is nothing but memory into [s], and switches the screen off.
+export positional fn begin(s: &Stands.Stand, image: &[u8; image_size]) -> bool {
+  for i in 0..image_size { image[i] = 0 }
+  image[BrickCartridges.board_at] = 0x08         // no controller, and memory
+  image[BrickCartridges.memory_at] = 3
+  image[BrickCartridges.sum_at] = BrickCartridges.sum_of(image)
+  if s.begin(image, "", BrickModels.Model.dmg_c) != none { return false }
+  s.poke(control, 0)
+  return true
+}
+
+/// Runs [vector] on the machine. Returns nothing, or what was not as it should be, or `none` where its memory does not
+/// fit.
+export positional fn told(s: &Stands.Stand, image: &[u8; image_size], vector: Vector) -> [u8]? {
+  for cell in vector.initial.ram { if not fits(cell.address, vector.initial.ram) { return none } }
+  for cell in vector.final.ram {
+    if cell.address < image_size and value_in(vector.initial.ram, cell.address) != cell.value { return none }
+  }
+  for cell in vector.initial.ram {
+    if cell.address < image_size { image[cell.address] = cell.value } else { s.poke(cell.address, cell.value) }
+  }
+  let from = vector.initial
+  let p = &s.brick.processor
+  p = BrickProcessors.Processor(
+    a = from.a,
+    f = from.f,
+    b = from.b,
+    c = from.c,
+    d = from.d,
+    e = from.e,
+    h = from.h,
+    l = from.l,
+    sp = from.sp,
+    pc = from.pc,
+    takes = from.ime != 0,
+  )
+  s.poke(enabled, from.ie)
+  s.poke(asked, 0)
+  let since = s.brick.now
+  s.step()
+  // A HALT is as long as somebody looks.
+  for _ in 1..length(vector.cycles) { if p.is_halted { s.step() } }
+  let to = vector.final
+  if p.a != to.a or p.b != to.b or p.c != to.c or p.d != to.d { return "registers" }
+  if p.e != to.e or p.h != to.h or p.l != to.l { return "registers" }
+  if p.f != to.f { return "flags" }
+  if p.sp != to.sp { return "stack" }
+  if p.pc != to.pc { return "counter" }
+  if p.takes != (to.ime != 0) or p.takes_soon != (to.ei != 0) { return "interrupts" }
+  for cell in to.ram { if s.peek(cell.address) != cell.value { return "memory" } }
+  if s.brick.now - since != length(vector.cycles) * ticks { return "length" }
+  return ""
+}
+
+// Whether the machine has a byte of its own there. One and the same byte is at two addresses in the work memory.
+positional fn fits(address: u16, all: [Cell]) -> bool {
+  if address >= mirror_end { return address >= high_first and address != enabled }
+  if address < mirror_first { return true }
+  return value_in(all, address - 0x2000) == none
+}
+
+positional fn value_in(all: [Cell], address: u16) -> u8? {
+  let at = first(for i in 0..length(all) where all[i].address == address) else { return none }
+  return all[at].value
+}

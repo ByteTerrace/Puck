@@ -1,0 +1,854 @@
+/// The programs that the machines start with, one for each of them, made here from nothing but what a cartridge can see
+/// of the original ones behind them. Each shows a mark, looks at the description of the cartridge and hands over with
+/// every register, and the timer to the tick, as the makers' own does.
+///
+/// A program takes as long as its loops do, so nobody counts cycles here. [build] runs what it has made on the machine,
+/// looks how far the timer and the picture are off, and sets two delays by that.
+///
+/// The programs that come out of it are under the Apache License 2.0 or the MIT license, as you like, with the notice
+/// in `FIRMWARE-LICENSE` beside this file.
+module BrickFirmwares
+import BrickCartridges
+import BrickColors
+import BrickMachines
+import BrickModels
+import BrickPictures
+import BrickProcessors
+import BrickStarts
+import BrickTapes
+import Bricks
+
+/// What is on the screen, and which picture of its makers a cartridge has to have.
+export enum Mark: u8 {
+  era = 0                        /// a single letter, and the one that the cartridges of the time have
+  house = 1                      /// the same with the one of this house
+  own = 2                        /// four letters in colours with two notes, and every cartridge starts
+}
+
+/// The longest of them.
+export const size_most: u32 = 0x900
+// The jump to the cartridge at $0100 is none: the last instruction ends there.
+const end_at: u32 = 0xFE
+// Machines with colours have room behind the description of the cartridge.
+const color_base: u16 = 0x200
+const cycles_a_line: i32 = BrickPictures.line_dots / 4
+
+// What [settle] finds out, in cycles of the processor.
+const delay_most: i32 = 1 << 18
+struct Delays {
+  tail: i32 in -delay_most..=delay_most = 0                  // from the start of the timer to the end, less what the program waits
+  on_colored: i32 in -delay_most..=delay_most = 0            // from turning the screen on to the end, for a cartridge with colours
+  on_plain: i32 in -delay_most..=delay_most = 0              // and for one without
+}
+
+// The names of what lies behind the program.
+enum Name: u32 {
+  mark = 0 registers = 1 makers = 2 wait = 3 copy = 4 by_maker = 5 by_title = 6 by_letter = 7 choices = 8 colors = 9
+}
+
+// Registers of the machine, by the lower byte of their address.
+const pad: u8 = 0x00
+const divider: u8 = 0x04
+const volume_1: u8 = 0x12
+const period_1: u8 = 0x13
+const start_1: u8 = 0x14
+const control: u8 = 0x40
+const scroll_y: u8 = 0x42
+const line: u8 = 0x44
+const line_wanted: u8 = 0x45
+const back: u8 = 0x47
+const knows_colors: u8 = 0x4C
+const back_index: u8 = 0x68
+const back_color: u8 = 0x69
+const object_index: u8 = 0x6A
+const object_color: u8 = 0x6B
+
+// Places in the highest memory.
+const counter: u8 = 0x80                 // what the timer has to say at the end, two bytes
+const shown_for: u8 = 0x82               // cycles from turning the screen on to the end, two bytes
+const for_b: u8 = 0x84                   // what B, D, E, H and L have to be
+const sum: u8 = 0x89                     // of the title
+const fourth: u8 = 0x8A                  // its fourth letter
+const index_port: u8 = 0x8B              // the registers that the last colours go through, or two places of no use
+const color_port: u8 = 0x8C
+const no_index: u8 = 0x8E
+const no_color: u8 = 0x8F
+
+// What the description of a cartridge has.
+const title: u16 = 0x134
+const color_flag: u16 = 0x143
+const newer_maker: u16 = 0x144
+const older_maker: u16 = 0x14B
+
+const scroll_steps: u8 = 32
+const shown: u8 = 0x91
+const hidden: u8 = 0x11
+const tiles: u16 = 0x8010
+const map: u16 = 0x9908
+
+// A letter, one bit for each of its points. The program writes each row twice, which makes it as dark as can be.
+const letter: [u8] = [0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00]
+const word: [u8] = [
+  0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00, 0x3C, 0x66, 0x60,
+  0x60, 0x60, 0x66, 0x3C, 0x00, 0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00
+]
+
+positional fn low(value: i32) -> u8 { return u8(value & 0xFF) }
+positional fn high(value: i32) -> u8 { return u8((value >> 8) & 0xFF) }
+
+// ---- The whole
+
+/// Makes the program for [model] in [to], and returns as much of that as it takes, or `none` if its times cannot be
+/// met.
+export positional fn build(model: BrickModels.Model, mark: Mark, to: &[u8; size_most]) -> [u8]? {
+  // The two strict ones are the same but for a table, and only the cartridges of the time are at hand here.
+  let tried: Mark = if mark == .house then .era else mark
+  let delays = settle(model, tried, &to) else { return none }
+  return emit(model, mark, delays, &to)
+}
+
+positional fn emit(model: BrickModels.Model, mark: Mark, delays: Delays, to: &[u8; size_most]) -> [u8]? {
+  let has_color = BrickModels.has_color(model)
+  let size = BrickModels.firmware_size(model)
+  let t = stack(BrickTapes.Tape)
+  if has_color { t.base = color_base }
+  write_program(&t, model, mark, delays)
+  let code = t.finish() else { return none }
+  for i in 0..length(to) { to[i] = 0 }
+  let from: u32 = t.base
+  if from + length(code) > (if has_color then size else end_at) { return none }
+  for i in 0..length(code) { to[from + i] = code[i] else { return none } }
+  if has_color {
+    let head = stack(BrickTapes.Tape)
+    head.put_word(0xC3, color_base)      // jp program
+    head.put(BrickColors.sums)
+    head.put(BrickColors.choice_of)
+    head.put(BrickColors.fourths)
+    let first = head.finish() else { return none }
+    if length(first) > end_at { return none }
+    for i in 0..length(first) { to[i] = first[i] else { return none } }
+  }
+  to[end_at] = 0xE0                      // ldh ($50), a
+  to[end_at + 1] = 0x50
+  return to[0..size] else none
+}
+
+// Where the tables lie in front of the program.
+const sums_at: u16 = 3
+const choices_at: u16 = sums_at + length(BrickColors.sums)
+const fourths_at: u16 = choices_at + length(BrickColors.choice_of)
+
+positional fn write_program(t: &BrickTapes.Tape, model: BrickModels.Model, mark: Mark, delays: Delays) {
+  let has_color = BrickModels.has_color(model)
+  let is_super = BrickModels.is_super(model)
+  write_setup(&t, model, mark)
+  if not is_super { write_checks(&t, mark) }
+  if has_color { write_lookups(&t, model, mark, delays) }
+  t.set(control, shown)
+  if mark == .own and not is_super {
+    write_registers(&t, model)
+    // A rising fifth, D and then A, and soft.
+    t.set(volume_1, 0x83)
+    t.set(period_1, 0x20)
+    t.set(start_1, 0x87)
+  }
+  write_scroll(&t, mark == .own and not is_super)
+  if is_super { write_super_time(&t, delays) }
+  write_waits(&t, model, delays)
+  write_end(&t, model)
+  if has_color or is_super { write_wait(&t) }
+  if has_color { write_copy(&t) }
+  write_tables(&t, model, mark)
+}
+
+// ---- The start
+
+positional fn write_setup(t: &BrickTapes.Tape, model: BrickModels.Model, mark: Mark) {
+  t.put_word(0x31, 0xFFFE)               // ld sp, $fffe
+  // No line is that one, so nobody is told of it.
+  t.set(line_wanted, 0xFF)
+  t.set(back, 0xFC)
+  if BrickModels.writes_wave(model) {
+    t.put_word(0x21, 0xFF30)             // ld hl, $ff30
+    t.put([0x0E, 8])                     // ld c, 8
+    let pair = t.here()
+    t.put([0xAF, 0x22, 0x3E, 0xFF, 0x22, 0x0D])  // xor a : ld (hl+), a : ld a, $ff : ld (hl+), a : dec c
+    t.back(.not_zero, pair)
+  }
+  if BrickModels.deselects_pad(model) { t.set(pad, 0x30) }
+  let drawing = if mark == .own then word else letter
+  t.put_word(0x21, tiles)                // ld hl, tiles
+  t.put_address(0x11, rank(Name.mark))   // ld de, mark
+  t.put(stack([0x0E, u8(length(drawing))]))  // ld c, rows
+  let row = t.here()
+  t.put([0x1A, 0x13, 0x22, 0x22, 0x0D])  // ld a, (de) : inc de : ld (hl+), a : ld (hl+), a : dec c
+  t.back(.not_zero, row)
+  if mark == .own {
+    t.put_word(0x21, map)                // ld hl, map
+    t.put([0x3E, 1, 0x22])               // ld a, 1 : ld (hl+), a
+    for _ in 0..3 { t.put([0x3C, 0x22]) }  // inc a : ld (hl+), a
+  } else {
+    t.put_word(0x21, map + 1)
+    t.put([0x3E, 1, 0x22])
+  }
+}
+
+// A cartridge whose description does not add up does not start, and with the strict marks also none that has another
+// picture of its makers.
+positional fn write_checks(t: &BrickTapes.Tape, mark: Mark) {
+  let start = t.skip(.always)
+  let stands = t.here()
+  t.back(.always, stands)
+  t.land(start)
+  if mark != .own {
+    t.put_word(0x21, BrickCartridges.mark_at)  // ld hl, $0104
+    t.put_address(0x11, rank(Name.makers))     // ld de, makers
+    t.put([0x0E, BrickCartridges.mark_size])   // ld c, 48
+    let next = t.here()
+    t.put([0x1A, 0x13, 0xBE])            // ld a, (de) : inc de : cp (hl)
+    t.back(.not_zero, stands)
+    t.put([0x23, 0x0D])                  // inc hl : dec c
+    t.back(.not_zero, next)
+  }
+  t.put_word(0x21, title)                // ld hl, title
+  t.put([0x0E, 25, 0xAF])                // ld c, 25 : xor a
+  let next = t.here()
+  t.put([0x96, 0x3D, 0x23, 0x0D])        // sub (hl) : dec a : inc hl : dec c
+  t.back(.not_zero, next)
+  t.put([0xBE])                          // cp (hl)
+  t.back(.not_zero, stands)
+}
+
+// The mark comes down from above, one line with each picture.
+positional fn write_scroll(t: &BrickTapes.Tape, plays: bool) {
+  t.put([0x06, scroll_steps])            // ld b, steps
+  let step = t.here()
+  t.put([0x78, 0xE0, scroll_y])          // ld a, b : ldh (scroll_y), a
+  if plays {
+    t.put([0xFE, scroll_steps / 2])      // cp half
+    let keeps = t.skip(.not_zero)
+    t.set(period_1, 0x6B)
+    t.set(start_1, 0x87)
+    t.land(keeps)
+  }
+  let above = t.here()
+  t.put([0xF0, line, 0xFE, BrickPictures.tall])  // ldh a, (line) : cp 144
+  t.back(.not_zero, above)
+  let below = t.here()
+  t.put([0xF0, line, 0xFE, BrickPictures.tall])
+  t.back(.zero, below)
+  t.put([0x05])                          // dec b
+  t.back(.not_zero, step)
+}
+
+// ---- How long it takes
+
+// Under a television each bit of the description that is 1 makes it a cycle shorter. HL becomes how long it still is.
+positional fn write_super_time(t: &BrickTapes.Tape, delays: Delays) {
+  t.put_word(0x21, BrickCartridges.mark_at)    // ld hl, $0104
+  t.put_word(0x11, 0)                    // ld de, 0
+  t.put([0x0E, 76])                      // ld c, 76
+  let byte = t.here()
+  t.put([0x2A, 0x06, 8])                 // ld a, (hl+) : ld b, 8
+  let bit = t.here()
+  t.put([0x0F])                          // rrca
+  let clear = t.skip(.not_carry)
+  t.put([0x13])                          // inc de
+  t.land(clear)
+  t.put([0x05])                          // dec b
+  t.back(.not_zero, bit)
+  t.put([0x0D])                          // dec c
+  t.back(.not_zero, byte)
+  let all = i32(BrickStarts.counter_super / 4) - delays.tail
+  t.put(stack([0x3E, low(all), 0x93, 0x6F]))   // ld a, low : sub e : ld l, a
+  t.put(stack([0x3E, high(all), 0x9A, 0x67]))  // ld a, high : sbc d : ld h, a
+}
+
+// Waits so many cycles.
+positional fn write_cycles(t: &BrickTapes.Tape, cycles: i32) {
+  if cycles < 9 {
+    t.is_broken = true
+    return
+  }
+  t.put_word(0x01, u16(((cycles - 2) / 7) & 0xFFFF))  // ld bc, turns
+  let turn = t.here()
+  t.put([0x0B, 0x78, 0xB1])              // dec bc : ld a, b : or c
+  t.back(.not_zero, turn)
+  for _ in 0..(cycles - 2) % 7 { t.put([0]) }  // nop
+}
+
+// Waits 38 cycles and as many more as HL says, counted from the call to what comes behind it: turns of eight, and a run
+// of up to seven cycles that it jumps into.
+positional fn write_wait(t: &BrickTapes.Tape) {
+  t.mark(rank(Name.wait))
+  // ld a, l : and 7 : cpl : and 7 : ld e, a : ld d, 0
+  t.put([0x7D, 0xE6, 7, 0x2F, 0xE6, 7, 0x5F, 0x16, 0])
+  for _ in 0..3 { t.put([0xCB, 0x3C, 0xCB, 0x1D]) }  // srl h : rr l
+  t.put([0x44, 0x4D])                    // ld b, h : ld c, l
+  let run_at = t.base + t.size + 5
+  t.put_word(0x21, wrap(u16(run_at & 0xFFFF)))  // ld hl, run
+  t.put([0x19, 0xE9])                    // add hl, de : jp hl
+  for _ in 0..7 { t.put([0]) }           // nop
+  let turn = t.here()
+  t.put([0, 0x0B, 0x78, 0xB1])           // nop : dec bc : ld a, b : or c
+  t.back(.not_zero, turn)
+  t.put([0xC9])                          // ret
+}
+
+// HL becomes the cycles that the timer needs to what it has to say at the end.
+positional fn write_cycles_wanted(t: &BrickTapes.Tape) {
+  t.put([0xF0, counter, 0x6F, 0xF0, counter + 1, 0x67])  // ldh a, (counter) : ld l, a : ldh a, (counter + 1) : ld h, a
+  for _ in 0..2 { t.put([0xCB, 0x3C, 0xCB, 0x1D]) }      // srl h : rr l
+}
+
+// Turns the screen on where that has its time, starts the timer, and waits for the rest.
+positional fn write_waits(t: &BrickTapes.Tape, model: BrickModels.Model, delays: Delays) {
+  let has_color = BrickModels.has_color(model)
+  let ticks = if BrickModels.has_first_program(model) then BrickStarts.counter_dmg_0 else BrickStarts.counter_dmg
+  let fixed = i32(ticks / 4)
+  if ends_below(model) {
+    t.set(control, hidden)
+    // Nobody reaches the colours while lines are drawn.
+    if has_color { write_white(&t) }
+    t.set(control, shown)
+    if has_color {
+      write_cycles_wanted(&t)
+      // ldh a, (shown_for) : sub l : ld e, a : ldh a, (shown_for + 1) : sbc h : ld d, a
+      t.put([0xF0, shown_for, 0x95, 0x5F, 0xF0, shown_for + 1, 0x9C, 0x57])
+      t.put([0x62, 0x6B])                // ld h, d : ld l, e
+      t.put_address(0xCD, rank(Name.wait))  // call wait
+    } else {
+      write_cycles(&t, cycles_a_line * probes[first_probe(model)].line - fixed - delays.on_plain)
+    }
+  }
+  t.put([0xAF, 0xE0, divider])           // xor a : ldh (divider), a
+  if has_color {
+    write_cycles_wanted(&t)
+    // ld a, l : sub low : ld l, a : ld a, h : sbc high : ld h, a
+    t.put(stack([0x7D, 0xD6, low(delays.tail), 0x6F, 0x7C, 0xDE, high(delays.tail), 0x67]))
+  }
+  if has_color or BrickModels.is_super(model) {
+    t.put_address(0xCD, rank(Name.wait))
+  } else {
+    write_cycles(&t, fixed - delays.tail)
+  }
+}
+
+// Whether the cartridge begins while the lines below the picture go by, and so at a line of its own.
+positional fn ends_below(model: BrickModels.Model) -> bool {
+  return BrickModels.has_color(model) or BrickModels.has_first_program(model)
+}
+
+// ---- The end
+
+positional fn registers_of(model: BrickModels.Model) -> BrickProcessors.Processor {
+  let p = stack(BrickProcessors.Processor)
+  BrickStarts.set_registers(&p, model, BrickCartridges.Cartridge(has_color = true))
+  return p
+}
+
+positional fn write_end(t: &BrickTapes.Tape, model: BrickModels.Model) {
+  let p = registers_of(model)
+  let has_color = BrickModels.has_color(model)
+  // What the program had in the highest memory goes, first all but what the registers still come from.
+  if has_color {
+    t.put([0xAF, 0x21, sum, 0xFF, 0x0E, 0xFF - sum])  // xor a : ld hl, $ff00 | sum : ld c, to the end
+    let clear = t.here()
+    t.put([0x22, 0x0D])                  // ld (hl+), a : dec c
+    t.back(.not_zero, clear)
+  } else if BrickModels.is_super(model) {
+    t.put([0xAF, 0xE0, 0xFC, 0xE0, 0xFD])  // xor a : ldh ($fc), a : ldh ($fd), a
+  }
+  write_registers(&t, model)
+  if has_color {
+    let moves: [u8] = [0x47, 0x57, 0x5F, 0x67, 0x6F]  // ld b, a and so on for D, E, H and L
+    for i in 0..length(moves) { t.put(stack([0xF0, for_b + u8(i & 7), moves[i]])) }  // ldh a, (place)
+    t.put([0x0E, 0])                     // ld c, 0
+  } else {
+    t.put_word(0x01, p.bc())             // ld bc
+    t.put_word(0x11, p.de())             // ld de
+    t.put_word(0x21, p.hl())             // ld hl
+  }
+  t.put_word(0x31, 0xFFFE)               // ld sp, $fffe
+  // The flags come from a sum, and nothing behind it changes them.
+  if has_color {
+    t.put([0xAF])                        // xor a
+    if BrickModels.adds_to_b(model) { t.put([0x04]) }  // inc b
+  } else if p.f == 0 {
+    t.put(stack([0x3E, p.a, 0xB7]))      // ld a, n : or a
+  } else {
+    t.put([0x3E, 0xFF, 0xC6, 1])         // ld a, $ff : add 1
+  }
+  if not ends_below(model) {
+    // Here the picture begins anew with the cartridge.
+    t.set(control, hidden)
+    t.set(control, shown)
+  }
+  t.set(line_wanted, 0)
+  if has_color { for place in counter..sum { t.put(stack([0xE0, place])) } }  // ldh (place), a
+  t.put(stack([0x3E, if has_color then 0x11 else p.a]))  // ld a, n
+  t.put_word(0xC3, end_at)               // jp end
+}
+
+positional fn write_registers(t: &BrickTapes.Tape, model: BrickModels.Model) {
+  t.put_address(0x21, rank(Name.registers))    // ld hl, registers
+  t.put(stack([0x06, u8(length(register_values) / 2)]))  // ld b, count
+  let next = t.here()
+  t.put([0x2A, 0x4F, 0x2A, 0xE2, 0x05])  // ld a, (hl+) : ld c, a : ld a, (hl+) : ld (c), a : dec b
+  t.back(.not_zero, next)
+}
+
+// What the cartridge finds in the registers, each behind its address. The sound of the first channel goes on.
+const register_values: [u8] = [
+  0x26, 0x80, 0x11, 0x80, 0x12, 0xF3, 0x13, 0xC1, 0x14, 0x87, 0x24, 0x77, 0x25, 0xF3, 0x42, 0x00, 0x43, 0x00, 0x4A,
+  0x00, 0x4B, 0x00, 0x47, 0xFC, 0x48, 0xFF, 0x49, 0xFF, 0x0F, 0x01
+]
+const start_value_at: u32 = 9
+
+positional fn write_tables(t: &BrickTapes.Tape, model: BrickModels.Model, mark: Mark) {
+  t.mark(rank(Name.mark))
+  t.put(if mark == .own then word else letter)
+  t.mark(rank(Name.registers))
+  for i in 0..length(register_values) {
+    // A machine under a television plays nothing.
+    let is_silent = i == start_value_at and not BrickModels.leaves_chime(model)
+    t.put(stack([if is_silent then 0x07 else register_values[i]]))
+  }
+  if not BrickModels.is_super(model) and mark != .own {
+    t.mark(rank(Name.makers))
+    t.put(if mark == .house then BrickCartridges.house_mark else BrickCartridges.era_mark)
+  }
+  if not BrickModels.has_color(model) { return }
+  t.mark(rank(Name.by_maker))
+  for ticks in BrickStarts.by_maker { put_half(&t, ticks) }
+  // Most titles add the same, and the others have a row each.
+  let usual = usual_ticks()
+  t.mark(rank(Name.by_title))
+  for i in 0..length(BrickStarts.by_title) {
+    let ticks = BrickStarts.by_title[i]
+    if ticks == usual { continue }
+    t.put(stack([u8(i & 0xFF)]))
+    put_half(&t, ticks)
+  }
+  t.mark(rank(Name.by_letter))
+  for row in BrickStarts.by_letter {
+    t.put(stack([row.sum, row.fourth]))
+    put_half(&t, row.ticks)
+  }
+  t.put([0, 0, 0, 0])
+  t.mark(rank(Name.choices))
+  t.put(BrickColors.choices)
+  t.mark(rank(Name.colors))
+  for color in BrickColors.colors { put_half(&t, color) }
+}
+
+positional fn put_half(t: &BrickTapes.Tape, value: u16) { t.put(stack([low(value), high(value)])) }
+
+// The ticks that most titles add, and the lowest of these where several are as frequent.
+fn usual_ticks() -> u16 {
+  var usual: u16 = 0
+  var most: u32 = 0
+  for a in BrickStarts.by_title {
+    let count = count(for b in BrickStarts.by_title where b == a)
+    if count > most or (count == most and a < usual) {
+      most = u32(count)
+      usual = a
+    }
+  }
+  return usual
+}
+
+// ---- What machines with colours look up
+
+positional fn write_lookups(t: &BrickTapes.Tape, model: BrickModels.Model, mark: Mark, delays: Delays) {
+  // The sum of the title, in B too, and its fourth letter.
+  t.put_word(0x21, title)                // ld hl, title
+  t.put([0x0E, 16, 0xAF])                // ld c, 16 : xor a
+  let next = t.here()
+  t.put([0x86, 0x23, 0x0D])              // add (hl) : inc hl : dec c
+  t.back(.not_zero, next)
+  t.put([0xE0, sum, 0x47])               // ldh (sum), a : ld b, a
+  t.put_word(0xFA, title + 3)            // ld a, (title + 3)
+  t.put([0xE0, fourth])                  // ldh (fourth), a
+  write_party(&t)
+  write_places(&t, model, mark, delays)
+  write_counter(&t, model)
+}
+
+// C becomes the sum if the makers of the machine made the cartridge too, and 0 otherwise.
+positional fn write_party(t: &BrickTapes.Tape) {
+  t.put_word(0xFA, older_maker)          // ld a, (older_maker)
+  t.put([0xFE, 1])                       // cp 1
+  let is_first = t.skip(.zero)
+  t.put([0xFE, 0x33])                    // cp $33
+  let other = t.skip(.not_zero)
+  t.put_word(0xFA, newer_maker)
+  t.put([0xFE, 0x30])                    // cp "0"
+  let other_0 = t.skip(.not_zero)
+  t.put_word(0xFA, newer_maker + 1)
+  t.put([0xFE, 0x31])                    // cp "1"
+  let is_first_too = t.skip(.zero)
+  t.land(other)
+  t.land(other_0)
+  t.put([0x0E, 0])                       // ld c, 0
+  let done = t.skip(.always)
+  t.land(is_first)
+  t.land(is_first_too)
+  t.put([0x48])                          // ld c, b
+  t.land(done)
+}
+
+positional fn stage(t: &BrickTapes.Tape, nth: u8 in 0..5, value: u8) {
+  if value == 0 { t.put([0xAF]) } else { t.put(stack([0x3E, value])) }  // xor a, or ld a, value
+  t.put(stack([0xE0, for_b + nth]))      // ldh (place), a
+}
+
+// Two jumps for a cartridge with colours.
+struct IfColored { a: u32 b: u32 }
+positional fn skip_if_colored(t: &BrickTapes.Tape) -> IfColored {
+  t.put_word(0xFA, color_flag)           // ld a, (color_flag)
+  t.put([0xFE, 0x80])                    // cp $80
+  let a = t.skip(.zero)
+  t.put([0xFE, 0xC0])                    // cp $c0
+  return IfColored(a = a, b = t.skip(.zero))
+}
+
+// Puts down what the registers have to be at the end, the last colours and how long the screen has to be on.
+positional fn write_places(t: &BrickTapes.Tape, model: BrickModels.Model, mark: Mark, delays: Delays) {
+  let colored = skip_if_colored(&t)
+  let plain = t.skip(.always)
+  t.land(min(colored.a, BrickTapes.room))
+  t.land(min(colored.b, BrickTapes.room))
+  // The registers of the first machines, since the later ones add to B at the very end.
+  let p = registers_of(.cgb_e)
+  let values = stack([p.b, p.d, p.e, p.h, p.l])
+  for i in 0..length(values) { stage(&t, u8(i), values[i]) }
+  write_colors(&t, mark)
+  t.set(index_port, back_index)
+  t.set(color_port, back_color)
+  t.put_word(0x21, u16((cycles_a_line * probes[first_probe(model)].line - delays.on_colored) & 0xFFFF))  // ld hl, cycles
+  // jp done, which is too far for a short jump. The hole is filled by hand.
+  let done = t.size + 1
+  t.put_word(0xC3, 0)
+  t.land(plain)
+  t.put([0x79, 0xE0, for_b])             // ld a, c : ldh (for_b), a
+  stage(&t, 1, 0x00)
+  stage(&t, 2, 0x08)
+  t.put([0x79])                          // ld a, c
+  t.put(stack([0xFE, BrickStarts.shows_mark[0]]))  // cp n
+  let marked = t.skip(.zero)
+  t.put(stack([0xFE, BrickStarts.shows_mark[1]]))
+  let marked_too = t.skip(.zero)
+  stage(&t, 3, 0x00)
+  stage(&t, 4, 0x7C)
+  let staged = t.skip(.always)
+  t.land(marked)
+  t.land(marked_too)
+  stage(&t, 3, 0x99)
+  stage(&t, 4, 0x1A)
+  t.land(staged)
+  t.set(knows_colors, 0x04)
+  t.set(pad, 0x30)
+  // Such a cartridge finds no white behind the colours that it gets, but the program takes as long for it.
+  t.set(index_port, no_index)
+  t.set(color_port, no_color)
+  write_choice(&t)
+  t.put_word(0x21, u16((cycles_a_line * probes[plain_probe].line - delays.on_plain) & 0xFFFF))
+  let here: u32 = t.base + t.size
+  if done + 1 < BrickTapes.room {
+    t.bytes[done] = u8(here & 0xFF)
+    t.bytes[done + 1] = u8((here >> 8) & 0xFF)
+  }
+  t.put([0x7D, 0xE0, shown_for, 0x7C, 0xE0, shown_for + 1])  // ld a, l : ldh (..), a : ld a, h : ldh (..), a
+}
+
+const own_shades: [u16; 4] = [0x1C83, 0x5F6C, 0x294A, 0x6FBC]  // ink, ivory, and mint behind a dark gray
+const plain_shades: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000]
+
+// The colours for the mark, and white for all others.
+positional fn write_colors(t: &BrickTapes.Tape, mark: Mark) {
+  t.set(back_index, 0x80)
+  for shade in if mark == .own then own_shades else plain_shades {
+    t.set(back_color, low(shade))
+    t.set(back_color, high(shade))
+  }
+  t.put([0x0E, 28])                      // ld c, 28
+  let next = t.here()
+  t.set(back_color, 0xFF)
+  t.set(back_color, 0x7F)
+  t.put([0x0D])                          // dec c
+  t.back(.not_zero, next)
+  t.put([0xAF, 0xE0, back_index])        // xor a : ldh (back_index), a
+}
+
+// Makes all colours of the background white, through the ports that were put down.
+positional fn write_white(t: &BrickTapes.Tape) {
+  t.put([0xF0, index_port, 0x4F, 0x3E, 0x80, 0xE2])  // ldh a, (index_port) : ld c, a : ld a, $80 : ld (c), a
+  t.put([0xF0, color_port, 0x4F, 0x06, 32])          // ldh a, (color_port) : ld c, a : ld b, 32
+  let next = t.here()
+  t.put([0x3E, 0xFF, 0xE2, 0x3E, 0x7F, 0xE2, 0x05])  // ld a, $ff : ld (c), a : ld a, $7f : ld (c), a : dec b
+  t.back(.not_zero, next)
+  t.put([0xF0, index_port, 0x4F, 0xAF, 0xE2])        // ldh a, (index_port) : ld c, a : xor a : ld (c), a
+}
+
+// Makes HL the place that lies A behind [table].
+positional fn write_index(t: &BrickTapes.Tape, table: u16) {
+  t.put_word(0x21, table)                // ld hl, table
+  t.put([0x85, 0x6F, 0x3E, 0, 0x8C, 0x67])  // add l : ld l, a : ld a, 0 : adc h : ld h, a
+}
+
+// Chooses the colours of a cartridge without any by the sum in C, and where several titles have that one by the fourth
+// letter too. The first row is for all that are not in the table.
+positional fn write_choice(t: &BrickTapes.Tape) {
+  t.put_word(0x21, sums_at)              // ld hl, sums
+  t.put([0x16, 0])                       // ld d, 0
+  let scan = t.here()
+  t.put([0x2A, 0xB9])                    // ld a, (hl+) : cp c
+  let found = t.skip(.zero)
+  let next = t.here()
+  t.put(stack([0x14, 0x7A, 0xFE, u8(length(BrickColors.sums))]))  // inc d : ld a, d : cp rows
+  t.back(.not_zero, scan)
+  t.put([0x16, 0])                       // ld d, 0
+  let none_fits = t.skip(.always)
+  t.land(found)
+  t.put([0x7A, 0xFE, BrickColors.twice])  // ld a, d : cp twice
+  let is_only = t.skip(.carry)
+  t.put([0xD6, BrickColors.twice, 0xE5])  // sub twice : push hl
+  write_index(&t, fourths_at)
+  t.put([0x7E, 0xE1, 0x5F, 0xF0, fourth, 0xBB])  // ld a, (hl) : pop hl : ld e, a : ldh a, (fourth) : cp e
+  t.back(.not_zero, next)
+  t.land(none_fits)
+  t.land(is_only)
+  t.put([0x7A])                          // ld a, d
+  write_index(&t, choices_at)
+  // ld a, (hl) : and $7f : ld e, a : add a : add e : ld e, a : ld d, 0, for three numbers to a choice
+  t.put([0x7E, 0xE6, 0x7F, 0x5F, 0x87, 0x83, 0x5F, 0x16, 0])
+  t.put_address(0x21, rank(Name.choices))  // ld hl, choices
+  t.put([0x19, 0x2A, 0x47, 0x2A, 0x57, 0x7E, 0x5F])  // add hl, de, and B, D and E from there
+  t.set(back_index, 0x80)
+  t.set(object_index, 0x80)
+  write_copy_call(&t, 0x7B, back_color)  // ld a, e
+  write_copy_call(&t, 0x78, object_color)  // ld a, b
+  write_copy_call(&t, 0x7A, object_color)  // ld a, d
+}
+
+positional fn write_copy_call(t: &BrickTapes.Tape, from: u8, port: u8) {
+  t.put(stack([from, 0x0E, port]))       // ld a, r : ld c, port
+  t.put_address(0xCD, rank(Name.copy))   // call copy
+}
+
+// Writes the four colours that lie A bytes into the table to the port in C.
+positional fn write_copy(t: &BrickTapes.Tape) {
+  t.mark(rank(Name.copy))
+  t.put([0xC5, 0xD5, 0x5F, 0x16, 0])     // push bc : push de : ld e, a : ld d, 0
+  t.put_address(0x21, rank(Name.colors))  // ld hl, colors
+  t.put([0x19, 0x06, 8])                 // add hl, de : ld b, 8
+  let next = t.here()
+  t.put([0x2A, 0xE2, 0x05])              // ld a, (hl+) : ld (c), a : dec b
+  t.back(.not_zero, next)
+  t.put([0xD1, 0xC1, 0xC9])              // pop de : pop bc : ret
+}
+
+// Jumps where the ticks in two registers are no more than [BrickStarts.least], which says to look further.
+positional fn skip_small(t: &BrickTapes.Tape, from_low: u8, from_high: u8) -> u32 in 0..=BrickTapes.room {
+  let more = BrickStarts.least + 1
+  t.put(stack([from_low, 0xD6, low(more), from_high, 0xDE, high(more)]))  // ld a, r : sub n : ld a, r : sbc n
+  return t.skip(.carry)
+}
+
+// Puts down what the timer has to say at the end, from the same tables as [BrickStarts.counter].
+positional fn write_counter(t: &BrickTapes.Tape, model: BrickModels.Model) {
+  t.put_word(0xFA, older_maker)          // ld a, (older_maker)
+  t.put([0xFE, 1])                       // cp 1
+  let is_0 = t.skip(.zero)
+  t.put([0xFE, 0x33])                    // cp $33
+  let is_1 = t.skip(.zero)
+  t.put([0x1E, 2])                       // ld e, 2
+  let has_2 = t.skip(.always)
+  t.land(is_0)
+  t.put([0x1E, 0])
+  let has_0 = t.skip(.always)
+  t.land(is_1)
+  t.put([0x1E, 1])
+  t.land(has_2)
+  t.land(has_0)
+  let colored = skip_if_colored(&t)
+  let plain = t.skip(.always)
+  t.land(min(colored.a, BrickTapes.room))
+  t.land(min(colored.b, BrickTapes.room))
+  t.put([0x7B, 0xC6, 3, 0x5F])           // ld a, e : add 3 : ld e, a
+  t.land(plain)
+  for _ in 0..2 { t.put([0xCB, 0x23]) }  // sla e
+  t.put_word(0xFA, newer_maker)
+  t.put([0xFE, 0x30])                    // cp "0"
+  let other_0 = t.skip(.not_zero)
+  t.put([0x7B, 0xC6, 2, 0x5F])           // ld a, e : add 2 : ld e, a
+  t.land(other_0)
+  t.put_word(0xFA, newer_maker + 1)
+  t.put([0xFE, 0x31])                    // cp "1"
+  let other_1 = t.skip(.not_zero)
+  t.put([0x1C])                          // inc e
+  t.land(other_1)
+  t.put([0xCB, 0x23, 0x16, 0])           // sla e : ld d, 0
+  t.put_address(0x21, rank(Name.by_maker))  // ld hl, by_maker
+  // add hl, de : ld a, (hl+) : ld e, a : ldh (counter), a : ld a, (hl) : ld d, a : ldh (counter + 1), a
+  t.put([0x19, 0x2A, 0x5F, 0xE0, counter, 0x7E, 0x57, 0xE0, counter + 1])
+  let asks_title = skip_small(&t, 0x7B, 0x7A)
+  let done = t.skip(.always)
+  // The row for this sum, or what most have.
+  t.land(asks_title)
+  t.put([0xF0, sum, 0x5F])               // ldh a, (sum) : ld e, a
+  t.put_address(0x21, rank(Name.by_title))  // ld hl, by_title
+  let usual = usual_ticks()
+  let rows = count(for ticks in BrickStarts.by_title where ticks != usual)
+  t.put(stack([0x16, u8(rows & 0xFF)]))  // ld d, rows
+  let scan = t.here()
+  t.put([0x2A, 0xBB])                    // ld a, (hl+) : cp e
+  let found = t.skip(.zero)
+  t.put([0x23, 0x23, 0x15])              // inc hl : inc hl : dec d
+  t.back(.not_zero, scan)
+  t.put(stack([0x0E, low(usual), 0x06, high(usual)]))  // ld c, low : ld b, high
+  let has_usual = t.skip(.always)
+  t.land(found)
+  t.put([0x2A, 0x4F, 0x7E, 0x47])        // ld a, (hl+) : ld c, a : ld a, (hl) : ld b, a
+  t.land(has_usual)
+  let asks_letter = skip_small(&t, 0x79, 0x78)
+  let adds = t.skip(.always)
+  t.land(asks_letter)
+  let unknown = write_letters(&t)
+  t.land(adds)
+  // ldh a, (counter) : add c : ldh (counter), a, and the same with the carry for the upper half
+  t.put([0xF0, counter, 0x81, 0xE0, counter, 0xF0, counter + 1, 0x88, 0xE0, counter + 1])
+  t.land(done)
+  t.land(unknown)
+  let more: u16 = if model == .cgb_0 then BrickStarts.later_cgb_0
+      else if BrickModels.adds_to_b(model) then BrickStarts.later_agb
+      else 0
+  if more == 0 { return }
+  // ldh a, (counter) : add low : ldh (counter), a, and so on
+  t.put(stack([0xF0, counter, 0xC6, low(more), 0xE0, counter]))
+  t.put(stack([0xF0, counter + 1, 0xCE, high(more), 0xE0, counter + 1]))
+}
+
+// Goes through the rows for titles that share a sum, and has BC what the first one says that fits. Returns the jump for
+// none.
+positional fn write_letters(t: &BrickTapes.Tape) -> u32 in 0..=BrickTapes.room {
+  t.put_address(0x21, rank(Name.by_letter))  // ld hl, by_letter
+  let scan = t.here()
+  t.put([0x7E, 0xB7])                    // ld a, (hl) : or a
+  let ends = t.skip(.zero)
+  t.put([0x57, 0xF0, sum, 0xBA])         // ld d, a : ldh a, (sum) : cp d
+  let other = t.skip(.not_zero)
+  t.put([0x23, 0x7E, 0x2B, 0xB7])        // inc hl : ld a, (hl) : dec hl : or a
+  let fits_all = t.skip(.zero)
+  t.put([0x57, 0xF0, fourth, 0xBA])      // ld d, a : ldh a, (fourth) : cp d
+  let fits = t.skip(.zero)
+  t.land(other)
+  t.put([0x23, 0x23, 0x23, 0x23])        // inc hl
+  t.back(.always, scan)
+  t.land(fits_all)
+  t.land(fits)
+  t.put([0x23, 0x23, 0x2A, 0x4F, 0x7E, 0x47])  // inc hl : inc hl : ld a, (hl+) : ld c, a : ld a, (hl) : ld b, a
+  return ends
+}
+
+// ---- Setting the delays
+
+// Cartridges to try a program with, and the line at which each has to begin, or 0 for the first one.
+positional struct Probe { title: [u8] color: u8 older: u8 newer: [u8] line: i32 in 0..154 }
+const probes: [Probe] = [
+  ("PUCK", 0x00, 0x01, "  ", 0), ("PUCK", 0x00, 0x01, "  ", 0x91), ("PUCK SUPER TEST", 0x00, 0x33, "77", 0),
+  ("PUCK COLOR", 0x80, 0x33, "01", 0x90), ("PUCK MONO", 0x00, 0x01, "  ", 0x94)
+]
+const super_probe: u32 = 2
+const plain_probe: u32 = 4               // one without colours on a machine that has them
+
+positional fn first_probe(model: BrickModels.Model) -> u32 in 0..length(probes) {
+  return if BrickModels.has_color(model) then 3 else if BrickModels.has_first_program(model) then 1 else 0
+}
+
+const probe_size: u32 = 0x8000
+positional fn make(nth: u32 in 0..length(probes), to: &[u8; probe_size]) {
+  let probe = probes[nth]
+  for i in 0..probe_size { to[i] = 0 }
+  to[0x100] = 0x18                       // It stays where it begins.
+  to[0x101] = 0xFE
+  for i in 0..BrickCartridges.mark_size { to[BrickCartridges.mark_at + i] = BrickCartridges.era_mark[i] }
+  for i in 0..min(length(probe.title), 15) { to[title + i] = probe.title[i] }
+  to[color_flag] = probe.color
+  for i in 0..min(length(probe.newer), 2) { to[newer_maker + i] = probe.newer[i] }
+  to[older_maker] = probe.older
+  to[0x14D] = BrickCartridges.sum_of(to)
+}
+
+const rounds: u32 = 16
+const steps_most: u32 = 8000000
+
+struct Off { timer: i32 in -0x10000..=0x10000 = 0 lines: i32 in -200..=200 = 0 }
+
+// Runs the program with a cartridge, and returns how far the timer and the picture are off as that one begins.
+positional fn try(model: BrickModels.Model, firmware: [u8], nth: u32 in 0..length(probes)) -> Off? {
+  let image = stack([u8; probe_size])
+  make(nth, &image)
+  let brick = stack(Bricks.Brick)
+  let files = Bricks.Files(image = image, firmware = firmware)
+  if Bricks.insert(&brick, files, model) != none { return none }
+  for _ in 0..steps_most {
+    if not brick.machine.is_starting { break }
+    Bricks.step(&brick, files)
+  }
+  if brick.machine.is_starting { return none }
+  let off = i32(brick.machine.picture.line_seen) - probes[nth].line
+  let around = (off + i32(BrickPictures.lines)) % i32(BrickPictures.lines)
+  return Off(
+    timer = i32(brick.machine.timer.counter) - i32(BrickStarts.counter(model, brick.cartridge)),
+    lines = if probes[nth].line == 0 then 0
+        else if around > i32(BrickPictures.lines) / 2 then around - i32(BrickPictures.lines)
+        else around,
+  )
+}
+
+positional fn settle(model: BrickModels.Model, mark: Mark, to: &[u8; size_most]) -> Delays? {
+  let delays = stack(Delays)
+  let first = first_probe(model)
+  let second = if BrickModels.has_color(model) then plain_probe
+      else if BrickModels.is_super(model) then super_probe
+      else first
+  for _ in 0..rounds {
+    let made = emit(model, mark, delays, &to) else { return none }
+    var nth = first
+    var off = try(model, made, nth) else { return none }
+    if off == Off() {
+      nth = second
+      off = try(model, made, nth) else { return none }
+      if off == Off() { return delays }
+    }
+    delays.tail = later(delays.tail, off.timer / 4)
+    let cycles = off.lines * cycles_a_line
+    if probes[nth].color != 0 {
+      delays.on_colored = later(delays.on_colored, cycles)
+    } else {
+      delays.on_plain = later(delays.on_plain, cycles)
+    }
+  }
+  return none
+}
+
+positional fn later(delay: i32 in -delay_most..=delay_most, by: i32) -> i32 in -delay_most..=delay_most {
+  return i32(clamp(i64(delay) + by, -delay_most, delay_most))
+}
+
+// Whatever its delays are, a program is as long as the memory for it, ends on the instruction that has it go, and keeps
+// out of the place where the cartridge shows through.
+example {
+  let to = stack([u8; size_most])
+  for model in stack([BrickModels.Model.dmg_0, .sgb, .cgb_e]) {
+    for mark in stack([Mark.house, .own]) {
+      let made = emit(model, mark, Delays(), &to) else { return false }
+      length(made) == BrickModels.firmware_size(model)
+      (made[end_at..end_at + 2] else []) == stack([0xE0u8, 0x50])
+      let hole = made[end_at + 2..color_base] else []
+      all(for b in hole { b == 0 }) and (length(hole) != 0) == BrickModels.has_color(model)
+    }
+  }
+}

@@ -1,0 +1,243 @@
+/// The processor of the machine, an [SM83](https://gbdev.io/pandocs/CPU_Instruction_Set.html), as far as it is alone:
+/// its registers, and what it works out from them. What an instruction does on the bus and when is in [BrickSteps].
+module BrickProcessors
+
+/// The flags in [Processor.f].
+export const zero: u8 = 0x80
+export const subtracts: u8 = 0x40
+export const half: u8 = 0x20             /// a carry out of the lower four bits
+export const carry: u8 = 0x10
+
+export struct Processor {
+  a: u8 = 0
+  f: u8 = 0
+  b: u8 = 0
+  c: u8 = 0
+  d: u8 = 0
+  e: u8 = 0
+  h: u8 = 0
+  l: u8 = 0
+  sp: u16 = 0
+  pc: u16 = 0
+  /// Whether it takes interrupts.
+  takes: bool = false
+  takes_soon: bool = false               // behind the next instruction
+  is_halted: bool = false
+  /// Whether an opcode that means nothing has stopped it for good.
+  is_jammed: bool = false
+  repeats: bool = false                  // whether the next opcode is read without moving on
+}
+
+export positional fn af(p: Processor) -> u16 { return (u16(p.a) << 8) | p.f }
+export positional fn bc(p: Processor) -> u16 { return (u16(p.b) << 8) | p.c }
+export positional fn de(p: Processor) -> u16 { return (u16(p.d) << 8) | p.e }
+export positional fn hl(p: Processor) -> u16 { return (u16(p.h) << 8) | p.l }
+
+export positional fn set_af(p: &Processor, value: u16) {
+  p.a = u8(value >> 8)
+  p.f = u8(value & 0xF0)
+}
+export positional fn set_bc(p: &Processor, value: u16) {
+  p.b = u8(value >> 8)
+  p.c = u8(value & 0xFF)
+}
+export positional fn set_de(p: &Processor, value: u16) {
+  p.d = u8(value >> 8)
+  p.e = u8(value & 0xFF)
+}
+export positional fn set_hl(p: &Processor, value: u16) {
+  p.h = u8(value >> 8)
+  p.l = u8(value & 0xFF)
+}
+
+/// Returns one of the four pairs that most instructions with sixteen bits choose from.
+export positional fn pair(p: Processor, place: u32 in 0..4) -> u16 {
+  return match place { 0 { bc(p) } 1 { de(p) } 2 { hl(p) } else { p.sp } }
+}
+
+export positional fn set_pair(p: &Processor, place: u32 in 0..4, value: u16) {
+  match place { 0 { set_bc(&p, value) } 1 { set_de(&p, value) } 2 { set_hl(&p, value) } else { p.sp = value } }
+}
+
+positional fn flag(of: u8, is_set: bool) -> u8 { return if is_set then of else 0 }
+positional fn into(p: Processor) -> u8 in 0..2 { return (p.f & carry) >> 4 }
+
+/// Whether the condition of a jump holds, by its two bits in the opcode.
+export positional fn holds(p: Processor, condition: u32 in 0..4) -> bool {
+  return match condition {
+    0 { p.f & zero == 0 }
+    1 { p.f & zero != 0 }
+    2 { p.f & carry == 0 }
+    else { p.f & carry != 0 }
+  }
+}
+
+/// Does what the three bits [operation] of an opcode say with A and [value].
+export positional fn work(p: &Processor, operation: u32 in 0..8, value: u8) {
+  match operation {
+    0 { add(&p, value, 0) }
+    1 { add(&p, value, into(p)) }
+    2 { p.a = taken(&p, value, 0) }
+    3 { p.a = taken(&p, value, into(p)) }
+    4 { set_a(&p, p.a & value, half) }
+    5 { set_a(&p, p.a ^ value, 0) }
+    6 { set_a(&p, p.a | value, 0) }
+    else {
+      let _ = taken(&p, value, 0)
+    }
+  }
+}
+
+positional fn set_a(p: &Processor, value: u8, flags: u8) {
+  p.a = value
+  p.f = flag(zero, value == 0) | flags
+}
+
+positional fn add(p: &Processor, value: u8, more: u8 in 0..2) {
+  let sum = u16(p.a) + value + more
+  let low = (p.a & 15) + (value & 15) + more
+  set_a(&p, u8(sum & 0xFF), flag(half, low > 15) | flag(carry, sum > 0xFF))
+}
+
+// What is left of A, with the flags of that.
+positional fn taken(p: &Processor, value: u8, more: u8 in 0..2) -> u8 {
+  let left = i32(p.a) - value - more
+  let low = i32(p.a & 15) - (value & 15) - more
+  p.f = flag(zero, left & 0xFF == 0) | subtracts | flag(half, low < 0) | flag(carry, left < 0)
+  return u8(left & 0xFF)
+}
+
+/// Returns one more than [value], and sets the flags but for the carry.
+export positional fn raised(p: &Processor, value: u8) -> u8 {
+  let more: u8 = wrap(value + 1)
+  p.f = flag(zero, more == 0) | flag(half, more & 15 == 0) | (p.f & carry)
+  return more
+}
+
+/// The same for one less.
+export positional fn lowered(p: &Processor, value: u8) -> u8 {
+  let less: u8 = wrap(value - 1)
+  p.f = flag(zero, less == 0) | subtracts | flag(half, value & 15 == 0) | (p.f & carry)
+  return less
+}
+
+/// Adds [value] to HL.
+export positional fn add_to_hl(p: &Processor, value: u16) {
+  let before = hl(p)
+  let sum = u32(before) + value
+  let low = (before & 0xFFF) + (value & 0xFFF)
+  p.f = (p.f & zero) | flag(half, low > 0xFFF) | flag(carry, sum > 0xFFFF)
+  set_hl(&p, u16(sum & 0xFFFF))
+}
+
+/// Returns SP with the signed [offset] added, which sets the carries of the lower byte.
+export positional fn sp_with(p: &Processor, offset: u8) -> u16 {
+  let low = (p.sp & 0xFF) + offset
+  p.f = flag(half, (p.sp & 15) + (offset & 15) > 15) | flag(carry, low > 0xFF)
+  return moved(p.sp, offset)
+}
+
+/// Returns the address that lies the signed [offset] from [address].
+export positional fn moved(address: u16, offset: u8) -> u16 { return wrap(address + ((u16(offset) ^ 0x80) - 0x80)) }
+
+/// Makes two decimal digits of what an addition or a subtraction of such left in A.
+export positional fn adjust(p: &Processor) {
+  let subtracted = p.f & subtracts != 0
+  let was_half = p.f & half != 0
+  var carries = p.f & carry != 0
+  var by: u8 = 0
+  if carries or (not subtracted and p.a > 0x99) {
+    by = 0x60
+    carries = true
+  }
+  if was_half or (not subtracted and p.a & 15 > 9) { by = by | 6 }
+  p.a = wrap(if subtracted then p.a - by else p.a + by)
+  p.f = flag(zero, p.a == 0) | (p.f & subtracts) | flag(carry, carries)
+}
+
+/// The eight turns and shifts, by three bits of their opcode.
+export positional fn shifted(p: &Processor, operation: u32 in 0..8, value: u8) -> u8 {
+  let high = value >> 7
+  let low = value & 1
+  let out: u8 = match operation { 0, 2, 4 { high } 6 { 0 } else { low } }
+  let made: u8 = match operation {
+    0 { (value << 1) | high }
+    1 { (value >> 1) | (low << 7) }
+    2 { (value << 1) | into(p) }
+    3 { (value >> 1) | (into(p) << 7) }
+    4 { value << 1 }
+    5 { (value >> 1) | (value & 0x80) }
+    6 { (value >> 4) | (value << 4) }
+    else { value >> 1 }
+  }
+  p.f = flag(zero, made == 0) | (out << 4)
+  return made
+}
+
+/// The four of them that turn A, which never say that it is 0.
+export positional fn turn_a(p: &Processor, operation: u32 in 0..4) {
+  p.a = shifted(&p, operation, p.a)
+  p.f = p.f & carry
+}
+
+/// Says whether a bit of [value] is 0.
+export positional fn test(p: &Processor, bit: u32 in 0..8, value: u8) {
+  p.f = flag(zero, (value >> bit) & 1 == 0) | half | (p.f & carry)
+}
+
+// Two digits as a byte.
+positional fn digits(n: u32 in 0..100) -> u8 { return u8(n / 10 * 16 + n % 10) }
+
+// Sums and differences of numbers of two digits come out as such.
+property(a: u32 in 0..100, b: u32 in 0..100) {
+  let p = stack(Processor)
+  p.a = digits(a)
+  work(&p, 0, digits(b))
+  adjust(&p)
+  p.a == digits((a + b) % 100) and (p.f & carry != 0) == (a + b >= 100)
+  p.a = digits(a)
+  work(&p, 2, digits(b))
+  adjust(&p)
+  p.a == digits((a + 100 - b) % 100) and (p.f & carry != 0) == (a < b)
+}
+
+// What a turn puts out on one side comes in on the other, by the same number of steps.
+property(value: u8, flags: u8) {
+  let p = stack(Processor)
+  p.f = flags & 0xF0
+  var v = value
+  for _ in 0..8 { v = shifted(&p, 0, v) }
+  v == value
+  for _ in 0..8 { v = shifted(&p, 1, v) }
+  v == value
+  p.f = flags & 0xF0
+  for _ in 0..9 { v = shifted(&p, 2, v) }
+  v == value and p.f & carry == flags & carry
+  for _ in 0..9 { v = shifted(&p, 3, v) }
+  v == value and p.f & carry == flags & carry
+}
+
+example {
+  let p = stack(Processor)
+  p.a = 0x0F
+  work(&p, 0, 1)
+  p.a == 0x10 and p.f == half
+  work(&p, 7, 0x10)
+  p.a == 0x10 and p.f == zero | subtracts
+  p.f = carry
+  work(&p, 3, 0x0F)
+  p.a == 0 and p.f == zero | subtracts | half
+  work(&p, 4, 0xFF)
+  p.f == zero | half
+  p.sp = 0xFFF8
+  sp_with(&p, 8) == 0 and p.f == half | carry
+  sp_with(&p, 0xFE) == 0xFFF6 and p.f == half | carry
+  p.f = zero
+  set_hl(&p, 0x8FFF)
+  add_to_hl(&p, 0x7001)
+  hl(p) == 0 and p.f == zero | half | carry
+  raised(&p, 0xFF) == 0 and p.f == zero | half | carry
+  lowered(&p, 0) == 0xFF and p.f == subtracts | half | carry
+  shifted(&p, 5, 0x81) == 0xC0 and p.f == carry
+  shifted(&p, 6, 0x12) == 0x21 and p.f == 0
+}

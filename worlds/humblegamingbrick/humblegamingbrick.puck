@@ -1,0 +1,302 @@
+/// A portable machine as a world. It plays the cartridge file that is given at the start as `cartridge`, at the speed
+/// of the machine. Give `even = true` for one picture a tick and even scrolling instead. What the battery of a
+/// cartridge keeps stays when another one is played, for the last eight of them. A save of another program can be given
+/// as `battery`, and what the battery keeps comes out as `kept`. `model` names the machine, and `firmware` is a program
+/// for that one to start with.
+module HumbleGamingBrick
+import BrickBoards
+import BrickCartridges
+import BrickColors
+import BrickModels
+import BrickPads
+import BrickPictures
+import Bricks
+import DotLetters
+import Gamepads
+import MulCrc
+import PlayerDevices
+import Texts
+input players: [PlayerDevices.State?; 1]
+input cartridge: [u8]
+input battery: [u8]
+input firmware: [u8]
+input model: [u8]
+input rate: u32 in 1..=Bricks.fastest
+input even: bool = false
+
+/// The rate of the world below and the size of its sound buffer.
+export const ticks_per_second: u32 = 60
+const samples_per_second: u32 = 48000
+export const heard: u32 = samples_per_second / ticks_per_second
+
+/// What the battery of a cartridge kept that is not in the machine now.
+export struct Shelf { of: u64 = 0 since: u64 = 0 length: u32 in 0..=Bricks.kept_most = 0 bytes: [u8; Bricks.kept_most] }
+
+export state {
+  brick: Bricks.Brick
+  playing: u64 = 0             // the digest of the cartridge that is in it and of all that it was started with,
+  own: u64 = 0                 // that of the cartridge alone,
+  given: u64 = 0               // and that of the last save that was given
+  turn: u64 = 0
+  shelves: [Shelf; 8]
+  picture: [u32; BrickPictures.pixels]  // the colours of its last picture, red in the lowest byte
+  sound: [i16x2; heard]
+  kept: [u8; Bricks.kept_most]
+}
+
+// Never 0, which stands for nothing.
+positional fn digest_of(bytes: [u8]) -> u64 { return max(MulCrc.hash(data = bytes, seed = length(bytes)), 1) }
+
+// The place where the save of a cartridge is, or the one that was not used for longest.
+positional fn shelf_of(shelves: [Shelf; 8], of: u64) -> u32 in 0..8 {
+  if let own = first(for i in 0..8u32 where shelves[i].of == of) { return own }
+  var oldest: u32 in 0..8 = 0
+  for i in 1..8u32 { if shelves[i].since < shelves[oldest].since { oldest = i } }
+  return oldest
+}
+
+positional fn put_away(s: &State) {
+  let shelf = &s.shelves[shelf_of(s.shelves, s.own)]
+  let bytes = Bricks.keep(&s.brick, &s.kept)
+  if length(bytes) == 0 { return }
+  shelf.of = s.own
+  shelf.since = s.turn
+  shelf.length = u32(min(length(bytes), Bricks.kept_most))
+  for i in 0..shelf.length { shelf.bytes[i] = bytes[i] }
+}
+
+// Switches the machine on with a cartridge, and with what its battery kept.
+positional fn start(s: &State, files: Bricks.Files, name: [u8]) {
+  let machine: BrickModels.Model = BrickModels.named(name) else .cgb_e
+  Bricks.listen(&s.brick, samples_per_second)
+  if length(name) != 0 and BrickModels.named(name) == none {
+    s.brick = Bricks.Brick()
+    begin_page(&s.brick.picture)
+    write(&s.brick.picture, 6, "No machine has this name:")
+    write(&s.brick.picture, 8, name)
+    return
+  }
+  if length(files.firmware) != 0 and length(files.firmware) != BrickModels.firmware_size(machine) {
+    s.brick = Bricks.Brick()
+    begin_page(&s.brick.picture)
+    write(&s.brick.picture, 6, "The firmware is for")
+    write(&s.brick.picture, 7, "another machine.")
+    return
+  }
+  if let why = Bricks.insert(&s.brick, files, machine) {
+    say(&s.brick.picture, files.image, why)
+    return
+  }
+  let shelf = &s.shelves[shelf_of(s.shelves, s.own)]
+  if shelf.of == s.own { Bricks.give_back(&s.brick, shelf.bytes[0..shelf.length]) }
+}
+
+// ---- Words in place of a picture
+
+const letter_wide: u32 = DotLetters.width + 1
+const line_tall: u32 = DotLetters.height + 3
+const margin: u32 = 4
+const line_letters: u32 = (Bricks.wide - margin) / letter_wide
+
+positional fn begin_page(to: &[u16; BrickPictures.pixels]) {
+  for i in 0..BrickPictures.pixels { to[i] = BrickColors.shade(0) }
+}
+
+positional fn write(to: &[u16; BrickPictures.pixels], line: u32 in 0..14, words: [u8]) {
+  for i in 0..min(length(words), line_letters) {
+    let bits = DotLetters.dots(code = words[i])
+    for y in 0..DotLetters.height {
+      for x in 0..DotLetters.width {
+        let nth = DotLetters.width * DotLetters.height - 1 - (y * DotLetters.width + x)
+        let at = (margin + line * line_tall + y) * Bricks.wide + margin + i * letter_wide + x
+        if (bits >> nth) & 1 != 0 { to[at] = BrickColors.shade(3) }
+      }
+    }
+  }
+}
+
+positional fn say(to: &[u16; BrickPictures.pixels], image: [u8], why: BrickCartridges.Refusal) {
+  begin_page(&to)
+  if length(image) == 0 {
+    write(&to, 5, "No cartridge is in.")
+    write(&to, 7, "--data cartridge=")
+    write(&to, 8, "gives one.")
+    return
+  }
+  write(&to, 5, "This file cannot be played:")
+  write(&to, 7, match why {
+    length { "its end is missing." }
+    header { "its description is wrong." }
+    board { "its board is not here." }
+  })
+}
+
+// ---- The pad
+
+// The numbers of keys by their places, as `input-event-codes.h` has them.
+const key_z: u32 = 44
+const key_x: u32 = 45
+const key_j: u32 = 36
+const key_k: u32 = 37
+const key_enter: u32 = 28
+const key_shift: u32 = 54
+const key_backspace: u32 = 14
+const key_r: u32 = 19
+const key_up: u32 = 103
+const key_w: u32 = 17
+const key_down: u32 = 108
+const key_s: u32 = 31
+const key_left: u32 = 105
+const key_a: u32 = 30
+const key_right: u32 = 106
+const key_d: u32 = 32
+
+positional fn holds(d: PlayerDevices.State, one: u32 in 0..256, two: u32 in 0..256) -> bool {
+  // A key that is up again already counts for one world tick.
+  return PlayerDevices.is_down(devices = d, key = one)
+      or PlayerDevices.is_down(devices = d, key = two)
+      or PlayerDevices.is_struck(devices = d, key = one)
+      or PlayerDevices.is_struck(devices = d, key = two)
+}
+
+positional fn touches(d: PlayerDevices.State, some: Gamepads.Buttons) -> bool {
+  return Gamepads.is_down(gamepad = d.gamepad, some = some) or Gamepads.is_pressed(gamepad = d.gamepad, some = some)
+}
+
+/// The buttons that somebody holds with these devices. The cross could not be pressed on two sides at once, and some
+/// games do strange things if it seems so, so then neither of them counts.
+export positional fn buttons_of(d: PlayerDevices.State) -> BrickPads.Buttons {
+  let push = d.gamepad.push
+  let up = holds(d, key_up, key_w) or push.y < -0.5
+  let down = holds(d, key_down, key_s) or push.y > 0.5
+  let left = holds(d, key_left, key_a) or push.x < -0.5
+  let right = holds(d, key_right, key_d) or push.x > 0.5
+  var all = BrickPads.Buttons.none
+  if up and not down { all = all | .up }
+  if down and not up { all = all | .down }
+  if left and not right { all = all | .left }
+  if right and not left { all = all | .right }
+  if holds(d, key_x, key_k) or touches(d, .south | .east) { all = all | .a }
+  if holds(d, key_z, key_j) or touches(d, .west | .north) { all = all | .b }
+  if holds(d, key_enter, key_enter) or touches(d, .start) { all = all | .start }
+  if holds(d, key_shift, key_backspace) or touches(d, .back) { all = all | .select }
+  return all
+}
+
+example {
+  var d = PlayerDevices.State()
+  buttons_of(d) == .none
+  d.gamepad.buttons = .south | .start
+  d.gamepad.push = (0.9, -0.2)
+  buttons_of(d) == .a | .start | .right
+  // The arrow to the left against a stick to the right.
+  d.down = PlayerDevices.with_key(keys = d.down, key = key_left, down = true)
+  buttons_of(d) == .a | .start
+}
+
+// The right stick is how the machine lies in the hand, for the cartridges that feel it.
+positional fn lean(stick: fixed64 in -1..=1) -> i32 in -BrickBoards.scales_most..=BrickBoards.scales_most {
+  return i32(clamp(floor(stick * BrickBoards.scales_most), -BrickBoards.scales_most, BrickBoards.scales_most))
+}
+
+// ---- The tick
+
+tick {
+  wrap(turn += 1)
+  let files = Bricks.Files(image = cartridge, firmware = firmware)
+  let name = Texts.trimmed(model)
+  // Another machine or another firmware is a new start too, with the same save.
+  let all = max(digest_of(cartridge) ^ (digest_of(name) << 1) ^ (digest_of(firmware) >> 1), 1)
+  var starts = all != playing
+  if starts {
+    put_away(&state)
+    playing = all
+    own = digest_of(cartridge)
+  }
+  if let d = players[0] {
+    Bricks.press(&brick, buttons_of(d))
+    Bricks.tilt(&brick, lean(d.gamepad.right_stick.x), lean(d.gamepad.right_stick.y))
+    if PlayerDevices.is_struck(devices = d, key = key_r) and not starts {
+      // There is no such button on the machine, so this switches it off and on.
+      put_away(&state)
+      starts = true
+    }
+  } else {
+    Bricks.press(&brick, .none)
+  }
+  if starts { start(&state, files, name) }
+  if length(battery) != 0 and digest_of(battery) != given and brick.is_on {
+    // It counts once, so what is saved after it stays. The game has to look for it anew.
+    given = digest_of(battery)
+    Bricks.give_back(&brick, battery)
+    put_away(&state)
+    start(&state, files, name)
+  }
+  if even { Bricks.run_picture(&brick, files) } else { Bricks.run_tick(&brick, files, rate) }
+  for i in 0..BrickPictures.pixels {
+    let rgb = BrickColors.rgb_of(brick.picture[i])
+    picture[i] = ((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16)
+  }
+  Bricks.hear(&brick, &sound)
+  let count = length(Bricks.keep(&brick, &kept))
+  for i in count..length(kept) { kept[i] = 0 }
+}
+
+// ---- The picture
+
+// The place of a point in the picture. What lies beside it is as the point next to it.
+positional fn place_of(x: i32, y: i32) -> u32 in 0..BrickPictures.pixels {
+  return u32(clamp(y, 0, i32(Bricks.tall) - 1)) * Bricks.wide + u32(clamp(x, 0, i32(Bricks.wide) - 1))
+}
+
+// The light of a colour. Two lights can be mixed, and two colours cannot.
+positional fn light_of(color: u32) -> float32x3 {
+  let c: float32x3 = 0.00392156862 * (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255))
+  return c * c * (c * 0.28 + 0.72)
+}
+
+// The picture is as large as the window has room for, and its dots have sharp edges: only a point of the window on such
+// an edge has something of two.
+pass screen_of_brick: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let corner = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
+    ((corner, 0, 1), (corner * 0.5 + 0.5) * screen_size)
+  }
+  fragment(at: float32x2) -> color0 {
+    let size = max(min(screen_size.x / 160, screen_size.y / 144), 0.01)
+    // In dots, from the middle of the first one on.
+    let place = (at - screen_size * 0.5) / size + (80, 72) - 0.5
+    if place.x < -0.5 or place.x > 159.5 or place.y < -0.5 or place.y > 143.5 { discard }
+    let x: i32 = sat(floor(place.x))
+    let y: i32 = sat(floor(place.y))
+    let part = clamp((place - (float32(x), float32(y)) - 0.5) * size + 0.5, 0, 1)
+    let a = light_of(latest(picture[place_of(x, y)]))
+    let b = light_of(latest(picture[place_of(wrap(x + 1), y)]))
+    let c = light_of(latest(picture[place_of(x, wrap(y + 1))]))
+    let d = light_of(latest(picture[place_of(wrap(x + 1), wrap(y + 1))]))
+    let upper: float32x3 = a * (1 - part.x) + b * part.x
+    let lower: float32x3 = c * (1 - part.x) + d * part.x
+    (upper * (1 - part.y) + lower * part.y, 1)
+  }
+  draw 3
+}
+
+world humblegamingbrick {
+  rate 60
+  seat players
+  data cartridge
+  data battery
+  data firmware
+  data model
+  HumbleGamingBrick(
+    players = players,
+    cartridge = cartridge,
+    battery = battery,
+    firmware = firmware,
+    model = model,
+    rate = HumbleGamingBrick.ticks_per_second,
+  )
+  export sound = HumbleGamingBrick.sound
+  export kept = HumbleGamingBrick.kept
+  budget { cpu 16 MiB, gpu 4 MiB }
+}
