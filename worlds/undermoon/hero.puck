@@ -334,11 +334,6 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
 
 // ---- Tried
 
-// Runs and jumps in the tick [when], and holds on.
-fn runs(own: &Body, tick: u32, when: u32, blocks: [Block]) {
-  moved(own = &own, wish = Wish(way = 1, jump = tick >= when, jumped = tick == when), blocks = blocks)
-}
-
 // A press that comes a little late is the one in time, and each tick from there on is the same to the last bit.
 example {
   // A ledge that ends at 0, a pit, and a ledge that a held jump from the very end reaches.
@@ -348,7 +343,7 @@ example {
   placed(own = &own, at = (-3, 0))
   var last: u32 = 0
   for t in 0u32..200 {
-    runs(own = &own, tick = t, when = 999, blocks = pit)
+    own.moved(wish = Wish(way = 1), blocks = pit)
     if own.now.stands { last = t + 1 }
   }
   last > 10 and last < 60
@@ -358,8 +353,8 @@ example {
     placed(own = &one, at = (-3, 0))
     placed(own = &other, at = (-3, 0))
     for t in 0u32..120 {
-      runs(own = &one, tick = t, when = last, blocks = pit)
-      runs(own = &other, tick = t, when = last + late, blocks = pit)
+      one.moved(wish = Wish(way = 1, jump = t >= last, jumped = t == last), blocks = pit)
+      other.moved(wish = Wish(way = 1, jump = t >= last + late, jumped = t == last + late), blocks = pit)
       if t >= last + late { one.now == other.now }
     }
     one.now.stands and one.now.at.y == 1.2 and other.eased == (0, 0)
@@ -370,7 +365,8 @@ example {
   // One later than that falls.
   let far = stack(Body)
   placed(own = &far, at = (-3, 0))
-  for t in 0u32..120 { runs(own = &far, tick = t, when = last + grace + 1, blocks = pit) }
+  let missed = last + grace + 1
+  for t in 0u32..120 { far.moved(wish = Wish(way = 1, jump = t >= missed, jumped = t == missed), blocks = pit) }
   far.now.at.y < 0
 }
 
@@ -389,9 +385,10 @@ example {
       moved(own = &probe, wish = Wish(), blocks = floor)
       sat(lands += 1)
     }
+    let pressed = lands - min(early, lands)
     for t in 0u32..90 {
-      runs(own = &one, tick = t, when = lands, blocks = floor)
-      runs(own = &other, tick = t, when = lands - min(early, lands), blocks = floor)
+      one.moved(wish = Wish(way = 1, jump = t >= lands, jumped = t == lands), blocks = floor)
+      other.moved(wish = Wish(way = 1, jump = t >= pressed, jumped = t == pressed), blocks = floor)
       if t >= lands { one.now == other.now }
       if t == lands { one.now.v.y > 0 }
     }
@@ -399,7 +396,8 @@ example {
 }
 
 // Whatever she wants, she is never inside of anything, and in the open she never comes higher than a held jump.
-fn carve(blocks: &[Block; 14], seed: u64) {
+property(seed: u64) {
+  let blocks = stack([Block; 14])
   for k in 0u32..14 {
     let r = hash((seed, k))
     let x = fixed64(u32(r % 97)) / 4 - 12
@@ -408,11 +406,6 @@ fn carve(blocks: &[Block; 14], seed: u64) {
     let deep = fixed64(u32((r >> 24) % 17)) / 4 + 0.05
     blocks[k] = Block(lo = (x, y), hi = (x + wide, y + deep), is_slat = (r >> 32) % 4 == 0)
   }
-}
-
-property(seed: u64) {
-  let blocks = stack([Block; 14])
-  carve(blocks = &blocks, seed = seed)
   let own = stack(Body)
   own.now.at = (0, 12)
   var was_seen: fixed64x2 = (0, 12)
@@ -444,6 +437,36 @@ property(seed: u64) {
       is_new = true
     }
   }
+
+  // In a random canyon too: wherever she leaves the ground or a wall without a jump, one that comes late ends where one in
+  // time does.
+  let runner = stack(Body)
+  let before = stack(Body)
+  let one = stack(Body)
+  let other = stack(Body)
+  runner.now.at = (0, 12)
+  var intent = Wish()
+  for t in 0u32..300 {
+    let r = hash((seed, t))
+    if r % 9 == 0 { intent.way = clamp(fixed64(u32((r >> 8) % 3)) - 1) }
+    before = runner
+    moved(own = &runner, wish = intent, blocks = blocks)
+    if runner.now.at.y < -8 { placed(own = &runner, at = (0, 12)) }
+    if runner.since == 1 {
+      one = before
+      other = before
+      let late = 1 + u32((r >> 16) % grace)
+      var is_late = true
+      for k in 0..late + 9 {
+        // Whoever has come down again meanwhile is not late any more.
+        if k == late and other.since != late { is_late = false }
+        let way: fixed64 in -1..=1 = if k % 4 == 3 then -intent.way else intent.way
+        moved(own = &one, wish = Wish(way = way, jump = true, jumped = k == 0), blocks = blocks)
+        moved(own = &other, wish = Wish(way = way, jump = k >= late, jumped = k == late), blocks = blocks)
+      }
+      if is_late and one.now != other.now { return false }
+    }
+  }
   true
 }
 
@@ -466,34 +489,24 @@ property(seed: u64) {
   top <= highest and own.now.at.y >= 0
 }
 
-fn act(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
-  for _ in 0..ticks { moved(own = &own, wish = Wish(way = way), blocks = blocks) }
-}
-fn jump(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
-  for t in 0..ticks { moved(own = &own, wish = Wish(way = way, jump = true, jumped = t == 0), blocks = blocks) }
-}
-fn duck(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
-  for _ in 0..ticks { moved(own = &own, wish = Wish(way = way, down = true), blocks = blocks) }
-}
-
 // The run is there in four ticks, gone in three, and turns on the spot. Then she stands quite still.
 example {
   let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
   let own = stack(Body)
   placed(own = &own, at = (0, 0))
-  act(own = &own, ticks = 3, way = 1, blocks = floor)
+  for _ in 0..3 { own.moved(wish = Wish(way = 1), blocks = floor) }
   own.now.v.x < pace and pose(of = own.now) == .run
-  act(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.moved(wish = Wish(way = 1), blocks = floor)
   own.now.v.x == pace and own.now.faces == 1
-  act(own = &own, ticks = 1, way = -1, blocks = floor)
+  own.moved(wish = Wish(way = -1), blocks = floor)
   own.now.v.x == -starts and own.now.faces == -1
-  act(own = &own, ticks = 3, way = -1, blocks = floor)
+  for _ in 0..3 { own.moved(wish = Wish(way = -1), blocks = floor) }
   own.now.v.x == -pace
-  act(own = &own, ticks = 2, way = 0, blocks = floor)
+  for _ in 0..2 { own.moved(wish = Wish(), blocks = floor) }
   own.now.v.x == -2.5 and own.still == 0
-  act(own = &own, ticks = 10, way = 0, blocks = floor)
+  for _ in 0..10 { own.moved(wish = Wish(), blocks = floor) }
   own.now.v.x == 0 and own.still == 10 and pose(of = own.now) == .still
-  act(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.moved(wish = Wish(way = 1), blocks = floor)
   own.still == 0
 }
 
@@ -525,22 +538,22 @@ example {
   ])
   let own = stack(Body)
   own.now.at = (0, 10)
-  act(own = &own, ticks = 40, way = 1, blocks = shaft)
+  for _ in 0..40 { own.moved(wish = Wish(way = 1), blocks = shaft) }
   own.now.wall == 1 and own.now.v.y == -slide and pose(of = own.now) == .slide and own.now.at.x == 1.5 - half
   // Off the wall she cannot turn back at once.
-  jump(own = &own, ticks = 5, way = 1, blocks = shaft)
+  for tick in 0..5 { own.moved(wish = Wish(way = 1, jump = true, jumped = tick == 0), blocks = shaft) }
   own.now.v.x == -wall_off and own.now.v.y > 0 and own.now.faces == -1 and own.now.thrown == wall_ticks - 5
   let from = own.now.at.y
   for k in 0..4 {
     let way = if k % 2 == 0 then -1 else 1
     while own.now.wall == 0 bound 30 { moved(own = &own, wish = Wish(way = way, jump = true), blocks = shaft) }
     own.now.wall == way
-    jump(own = &own, ticks = 1, way = way, blocks = shaft)
+    own.moved(wish = Wish(way = way, jump = true, jumped = true), blocks = shaft)
   }
   own.now.at.y > from + 7
   // Whoever lets go of the wall falls faster.
   own.now.v = (0, 0)
-  act(own = &own, ticks = 12, way = 0, blocks = shaft)
+  for _ in 0..12 { own.moved(wish = Wish(), blocks = shaft) }
   own.now.v.y < -10 and own.now.wall == 0
 }
 
@@ -549,13 +562,13 @@ example {
   let floors = stack([Block(lo = (-5, -1), hi = (5, 0)), Block(lo = (-5, 1.8), hi = (5, 2), is_slat = true)])
   let own = stack(Body)
   placed(own = &own, at = (0, 0))
-  jump(own = &own, ticks = 50, way = 0, blocks = floors)
+  for tick in 0..50 { own.moved(wish = Wish(jump = true, jumped = tick == 0), blocks = floors) }
   own.now.stands and own.now.at.y == 2
-  duck(own = &own, ticks = 5, way = 0, blocks = floors)
+  for _ in 0..5 { own.moved(wish = Wish(down = true), blocks = floors) }
   own.now.is_low and own.now.at.y == 2
   moved(own = &own, wish = Wish(jump = true, jumped = true, down = true), blocks = floors)
   not own.now.stands and own.now.at.y < 2 and own.now.v.y < 0
-  duck(own = &own, ticks = 40, way = 0, blocks = floors)
+  for _ in 0..40 { own.moved(wish = Wish(down = true), blocks = floors) }
   own.now.stands and own.now.at.y == 0
   moved(own = &own, wish = Wish(jump = true, jumped = true, down = true), blocks = floors)
   own.now.v.y > 0
@@ -566,13 +579,13 @@ example {
   let low_way = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (1, 1.2), hi = (3, 4))])
   let own = stack(Body)
   placed(own = &own, at = (0, 0))
-  act(own = &own, ticks = 30, way = 1, blocks = low_way)
+  for _ in 0..30 { own.moved(wish = Wish(way = 1), blocks = low_way) }
   own.now.at.x == 1 - half and own.now.v.x == 0 and own.now.wall == 0
-  duck(own = &own, ticks = 20, way = 1, blocks = low_way)
+  for _ in 0..20 { own.moved(wish = Wish(way = 1, down = true), blocks = low_way) }
   own.now.v.x == crawl and own.now.at.x > 1 and pose(of = own.now) == .duck
-  act(own = &own, ticks = 10, way = 1, blocks = low_way)
+  for _ in 0..10 { own.moved(wish = Wish(way = 1), blocks = low_way) }
   own.now.is_low and own.now.v.x == crawl
-  act(own = &own, ticks = 70, way = 1, blocks = low_way)
+  for _ in 0..70 { own.moved(wish = Wish(way = 1), blocks = low_way) }
   not own.now.is_low and own.now.at.x > 3 + half
 }
 
@@ -585,7 +598,7 @@ example {
     placed(own = &own, at = (0, 0))
     var most: fixed64 = 0
     for _ in 0..20 {
-      act(own = &own, ticks = 1, way = 1, blocks = steps)
+      own.moved(wish = Wish(way = 1), blocks = steps)
       most = max(most, abs(own.eased.y))
     }
     if by == 0 { own.now.at.y == high and own.now.v.x == pace and most > 0.2 } else { own.now.at == (1 - half, 0) }
@@ -594,7 +607,7 @@ example {
   let own = stack(Body)
   own.now.at = (0.6, 0.02)
   own.now.v = (pace, -4)
-  act(own = &own, ticks = 2, way = 1, blocks = ledge)
+  for _ in 0..2 { own.moved(wish = Wish(way = 1), blocks = ledge) }
   own.now.stands and own.now.at.y == 0
 }
 
@@ -634,13 +647,13 @@ example {
   let wall = stack([Block(lo = (1, -90), hi = (2, 90))])
   let one = stack(Body)
   let other = stack(Body)
-  act(own = &one, ticks = 30, way = 1, blocks = wall)
-  act(own = &other, ticks = 30, way = 1, blocks = wall)
+  for _ in 0..30 { one.moved(wish = Wish(way = 1), blocks = wall) }
+  for _ in 0..30 { other.moved(wish = Wish(way = 1), blocks = wall) }
   one.now.wall == 1
-  jump(own = &one, ticks = 12, way = -1, blocks = wall)
-  act(own = &other, ticks = 4, way = -1, blocks = wall)
+  for tick in 0..12 { one.moved(wish = Wish(way = -1, jump = true, jumped = tick == 0), blocks = wall) }
+  for _ in 0..4 { other.moved(wish = Wish(way = -1), blocks = wall) }
   other.now.wall == 0
-  jump(own = &other, ticks = 8, way = -1, blocks = wall)
+  for tick in 0..8 { other.moved(wish = Wish(way = -1, jump = true, jumped = tick == 0), blocks = wall) }
   one.now == other.now and one.now.v.x == -pace
 }
 
@@ -652,51 +665,16 @@ example {
   placed(own = &own, at = (-1, 0))
   placed(own = &falls, at = (-1, 0))
   while own.since < 5 bound 60 {
-    act(own = &own, ticks = 1, way = 1, blocks = floors)
-    act(own = &falls, ticks = 1, way = 1, blocks = floors)
+    own.moved(wish = Wish(way = 1), blocks = floors)
+    falls.moved(wish = Wish(way = 1), blocks = floors)
   }
-  jump(own = &own, ticks = 1, way = 1, blocks = floors)
-  act(own = &falls, ticks = 1, way = 0, blocks = floors)
+  own.moved(wish = Wish(way = 1, jump = true, jumped = true), blocks = floors)
+  falls.moved(wish = Wish(), blocks = floors)
   own.shed == husk_ticks - 1 and own.husk == falls.now and own.now.v.y > 0
-  jump(own = &own, ticks = 60, way = 1, blocks = floors)
+  for tick in 0..60 { own.moved(wish = Wish(way = 1, jump = true, jumped = tick == 0), blocks = floors) }
   own.husk.stands and own.husk.v.x == 0 and own.husk.at.y == -4
-  act(own = &own, ticks = husk_ticks, way = 0, blocks = floors)
+  for _ in 0..husk_ticks { own.moved(wish = Wish(), blocks = floors) }
   own.shed == 0
-}
-
-// In a random canyon too: wherever she leaves the ground or a wall without a jump, one that comes late ends where one in
-// time does.
-property(seed: u64) {
-  let blocks = stack([Block; 14])
-  carve(blocks = &blocks, seed = seed)
-  let own = stack(Body)
-  let before = stack(Body)
-  let one = stack(Body)
-  let other = stack(Body)
-  own.now.at = (0, 12)
-  var wish = Wish()
-  for t in 0u32..300 {
-    let r = hash((seed, t))
-    if r % 9 == 0 { wish.way = clamp(fixed64(u32((r >> 8) % 3)) - 1) }
-    before = own
-    moved(own = &own, wish = wish, blocks = blocks)
-    if own.now.at.y < -8 { placed(own = &own, at = (0, 12)) }
-    if own.since == 1 {
-      one = before
-      other = before
-      let late = 1 + u32((r >> 16) % grace)
-      var is_late = true
-      for k in 0..late + 9 {
-        // Whoever has come down again meanwhile is not late any more.
-        if k == late and other.since != late { is_late = false }
-        let way: fixed64 in -1..=1 = if k % 4 == 3 then -wish.way else wish.way
-        moved(own = &one, wish = Wish(way = way, jump = true, jumped = k == 0), blocks = blocks)
-        moved(own = &other, wish = Wish(way = way, jump = k >= late, jumped = k == late), blocks = blocks)
-      }
-      if is_late and one.now != other.now { return false }
-    }
-  }
-  true
 }
 
 // Stillness is no place to live in: a guest comes, and it glows.
@@ -704,12 +682,12 @@ example {
   let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
   let own = stack(Body)
   placed(own = &own, at = (0, 0))
-  duck(own = &own, ticks = guest_ticks, way = 0, blocks = floor)
+  for _ in 0..guest_ticks { own.moved(wish = Wish(down = true), blocks = floor) }
   own.guest == guest_ticks - 1
-  duck(own = &own, ticks = 9, way = 0, blocks = floor)
+  for _ in 0..9 { own.moved(wish = Wish(down = true), blocks = floor) }
   own.guest == guest_ticks
-  duck(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.moved(wish = Wish(way = 1, down = true), blocks = floor)
   own.guest == guest_ticks - guest_flees
-  act(own = &own, ticks = guest_ticks / guest_flees, way = 1, blocks = floor)
+  for _ in 0..guest_ticks / guest_flees { own.moved(wish = Wish(way = 1), blocks = floor) }
   own.guest == 0
 }
