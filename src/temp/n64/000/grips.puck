@@ -1,0 +1,150 @@
+/// The controller in the player's hands: which buttons are down, where its stick stands, and for how long each button
+/// has been held. The original has this in `demo_controls.c`. A keyboard or a gamepad stands for the controller.
+module Grips
+import Gamepads
+import Pilots
+import PlayerDevices
+import Singles
+
+const zero = Singles.zero
+const one = Singles.one
+
+/// The buttons of the controller.
+export flags Buttons: u16 {
+  none = 0
+  c_right = 0x1
+  c_left = 0x2
+  c_down = 0x4
+  c_up = 0x8
+  right_shoulder = 0x10
+  left_shoulder = 0x20
+  right = 0x100
+  left = 0x200
+  down = 0x400
+  up = 0x800
+  start = 0x1000
+  under = 0x2000                              // Z, below the stick.
+  second = 0x4000                             // B,
+  first = 0x8000                              // and A.
+}
+
+/// What is held now, with all that has been pressed since [take].
+export struct Grip {
+  buttons: Buttons = .none
+  x: i32 in -stick_most..=stick_most = 0
+  y: i32 in -stick_most..=stick_most = 0      // Up is above 0.
+  before: Buttons = .none                     // What was down in the last tick,
+  once: Buttons = .none                       // and which of the buttons only count when they are pressed.
+}
+/// As far as the stick goes in each way.
+export const stick_most: i32 = 80
+
+/// Begins with the buttons that count only once, by what they stand for.
+export positional fn begin(g: &Grip, pad: Pilots.Pad) {
+  g = Grip()
+  for key in stack([
+    Pilots.Key.halt, Pilots.Key.next_view, Pilots.Key.outside, Pilots.Key.second_fires, Pilots.Key.changes
+  ]) {
+    g.once = g.once | Buttons(pad.keys[u8(key)])
+  }
+}
+
+struct Place { key: u32 in 0..256 is: Buttons }
+// The keys of the keyboard by their places, as `input-event-codes.h` numbers them.
+const places: [Place; 23] = [
+  Place(key = 42, is = .first),
+  Place(key = 54, is = .first),                       // Shift: A, faster.
+  Place(key = 57, is = .second),                                                    // Space: B, fires.
+  Place(key = 29, is = .under),
+  Place(key = 97, is = .under),                       // Control: Z, brakes.
+  Place(key = 56, is = .c_left),
+  Place(key = 33, is = .c_left),                     // Alt or F: the second weapon.
+  Place(key = 19, is = .right_shoulder),                                            // R: rolls or thrusts.
+  Place(key = 15, is = .left_shoulder),                                             // Tab: the next view.
+  Place(key = 46, is = .c_down),
+  Place(key = 47, is = .c_up),
+  Place(key = 34, is = .c_right),
+  Place(key = 28, is = .start),
+  Place(key = 2, is = .up),
+  Place(key = 3, is = .right),
+  Place(key = 4, is = .down),
+  Place(key = 5, is = .left),
+  Place(key = 23, is = .up),
+  Place(key = 38, is = .right),
+  Place(key = 37, is = .down),
+  Place(key = 36, is = .left),
+  Place(key = 96, is = .start),
+  Place(key = 100, is = .c_left)
+]
+struct Side { button: Gamepads.Buttons is: Buttons }
+const sides: [Side; 14] = [
+  Side(button = .south, is = .second),
+  Side(button = .right_trigger, is = .first),
+  Side(button = .west, is = .first),
+  Side(button = .left_trigger, is = .under),
+  Side(button = .east, is = .c_left),
+  Side(button = .north, is = .c_down),
+  Side(button = .right_shoulder, is = .right_shoulder),
+  Side(button = .left_shoulder, is = .left_shoulder),
+  Side(button = .right_stick, is = .c_up),
+  Side(button = .left_stick, is = .c_right),
+  Side(button = .start, is = .start),
+  Side(button = .up, is = .up),
+  Side(button = .right, is = .right),
+  Side(button = .down, is = .down)
+]
+
+/// Takes what the player has done since the last time.
+export positional fn hold(g: &Grip, d: PlayerDevices.State) {
+  for p in places {
+    if PlayerDevices.is_down(devices = d, key = p.key) or PlayerDevices.is_struck(devices = d, key = p.key) {
+      g.buttons = g.buttons | p.is
+    }
+  }
+  for s in sides {
+    if d.gamepad.buttons & s.button != .none or d.gamepad.pressed & s.button != .none { g.buttons = g.buttons | s.is }
+  }
+  if d.gamepad.buttons & .left != .none { g.buttons = g.buttons | .left }
+  let across = way(d, 106, 32) - way(d, 105, 30)
+  let up = way(d, 103, 17) - way(d, 108, 31)
+  g.x = part(fixed64(across) + d.gamepad.left_stick.x)
+  g.y = part(fixed64(up) - d.gamepad.left_stick.y)
+}
+positional fn way(d: PlayerDevices.State, key: u32 in 0..256, other: u32 in 0..256) -> i32 in 0..=1 {
+  return if PlayerDevices.is_down(devices = d, key = key) or PlayerDevices.is_down(devices = d, key = other) then 1
+      else 0
+}
+positional fn part(x: fixed64 in -3..=3) -> i32 in -stick_most..=stick_most {
+  return clamp(i32(floor(x * stick_most)), -stick_most, stick_most)
+}
+
+/// Flies to and fro and up and down, fires, and tries the other buttons now and then, for a look at all that.
+export positional fn show(g: &Grip, time: u32) {
+  let turn = time / 90
+  g.x = if turn % 5 == 1 then 50 else if turn % 5 == 3 then -50 else 0
+  g.y = if turn % 7 == 2 then 25 else if turn % 7 == 4 then -30 else 0
+  if time / 40 % 3 == 1 { g.buttons = g.buttons | .second }
+  if time % 170 == 100 or time == 24 { g.buttons = g.buttons | .c_left }
+  if time / 200 % 5 == 2 { g.buttons = g.buttons | .first }
+  if time % 900 == 500 { g.buttons = g.buttons | .left_shoulder }
+}
+
+const whole_across: Singles.Single = Singles.of("75")
+const whole_up: Singles.Single = Singles.of("80")
+const nearly_nothing: Singles.Single = Singles.of("0.015")
+positional fn axis(n: i32, whole: Singles.Single) -> Singles.Single {
+  let x = Singles.whole(n).over(whole)
+  if x.above(one) { return one }
+  if x.less(one.negated()) { return one.negated() }
+  return if x.size_of().less(nearly_nothing) then zero else x
+}
+/// Hands on what is held to a tick that lasts for [time], and lets go of all buttons.
+export positional fn take(g: &Grip, pad: &Pilots.Pad, time: Singles.Single) {
+  let now = g.buttons
+  pad.buttons = u16(now & ~(g.before & g.once))
+  g.before = now
+  g.buttons = .none
+  pad.x = axis(g.x, whole_across)
+  pad.y = axis(g.y, whole_up)
+  for i in 0..16u32 { pad.times[i] = if (u16(now) >> i) & 1 != 0 then pad.times[i].plus(time) else zero }
+}

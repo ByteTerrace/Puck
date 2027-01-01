@@ -1,7 +1,7 @@
 /// The second weapon of a craft: missiles, torpedoes and clusters, those that first look for a target, bombs with a
 /// sight on the ground, and the shot that grows while its button is held. A Y-wing has two of them.
 module Launchers
-import Flights
+import CraftFlights
 import Frames
 import Grounds
 import Guns
@@ -147,7 +147,7 @@ positional fn look(l: &Launcher, on: Poses.Pose, marks: [Guns.Mark], time: Singl
 }
 
 // Where a bomb that is dropped now meets the ground.
-positional fn find_spot(l: &Launcher, from: Frames.Point, f: Flights.Flyer, m: Grounds.Map) {
+positional fn find_spot(l: &Launcher, from: Frames.Point, f: CraftFlights.Flyer, m: Grounds.Map) {
   var now = from
   var way = way_of_bomb(f)
   var time = zero
@@ -165,7 +165,7 @@ positional fn find_spot(l: &Launcher, from: Frames.Point, f: Flights.Flyer, m: G
     time = time.plus(tenth)
   }
 }
-positional fn way_of_bomb(f: Flights.Flyer) -> Frames.Point {
+positional fn way_of_bomb(f: CraftFlights.Flyer) -> Frames.Point {
   var way = f.on.ahead.scaled(four).sum(f.way)
   way.y = way.y.plus(n2)
   return way
@@ -197,7 +197,7 @@ positional fn lose(l: &Launcher) {
 
 positional fn update_looking(
   l: &Launcher,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   held: bool,
   is_folded: bool,
   marks: [Guns.Mark],
@@ -305,7 +305,7 @@ positional fn update_looking(
 
 positional fn update_dropping(
   l: &Launcher,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   held: bool,
   is_folded: bool,
   from: Frames.Point,
@@ -395,7 +395,7 @@ positional fn update_growing(l: &Launcher, held: bool, is_folded: bool, time: Si
 /// [now_at] where [Launcher.target] is, if it is still there. With [Did.fires] a shot is to [load].
 export positional fn update(
   l: &Launcher,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   held: bool,
   is_folded: bool,
   from: Frames.Point,
@@ -461,7 +461,7 @@ export struct Load without == {
 /// how it goes after its target if it has one.
 export positional fn load(
   l: &Launcher,
-  f: Flights.Flyer,
+  f: CraftFlights.Flyer,
   on: Poses.Pose,
   loads: [Load; 10],
   seat: Frames.Point?,

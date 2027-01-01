@@ -17,7 +17,7 @@ place, and nothing else is.
 | `index.html` `panel.css` `panel.js` `panel.wasm` `interface.js` | what is on the page: an [interface](interfaces.md) written in [Puck](../src/host/web/panel/panel.puck), and what keeps it alive |
 | `page.js` `system.js` `card.js` | what the page does: the programs and their files, what a program finds (§5), and the picture (§6) |
 | `host.wasm` | the host for every game |
-| `plays` | a line for each folder of worlds: its name and the name of its store |
+| `plays` | a line for each folder of worlds: its name, the name of its store and those of its worlds. No two folders of a page have one name, and no two worlds. |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources that a world is built with (the library and [`ShaderMath`](../src/compiler/shader_math.puck)) and the compiled objects of the node, which no page builds |
@@ -32,14 +32,16 @@ A bundle has for each file a line `<path> <bytes>` and then its bytes.
 | `Content-Type: application/wasm` for modules | The compiler is compiled while it comes, and the browser keeps that code for the next visit. |
 | `Cache-Control: no-cache` and an `ETag` | A file that is still the same is not sent again. |
 
-The page opens the first world of `plays`. Its address can say more, and anybody can write a link. So what a link brings
+The page opens the first world of `plays`. The worlds of one folder play together in one store, so the name of each opens
+all of them, and **World** shows the source that declares the chosen one. For a name that no world has, the page says so
+and which it has, and opens nothing. Its address can say more, and anybody can write a link. So what a link brings
 is offered and not given: the page shows it and asks, unless the player took the same before. It never takes the place of
 a save by itself. Once the player says no, the page goes on as if the link had not said it.
 
 | Parameter | What it does | Asks |
 |---|---|---|
-| `world=<folder>` | opens this world, with its sources | no: the world goes on from its save |
-| `play=<folder>` | opens this world alone | no, as above |
+| `world=<name>` | opens the world of this name, with its sources | no: the world goes on from its save |
+| `play=<name>` | opens it alone | no, as above |
 | `seed=<hex>` | begins the world again with that seed. **Begin again** takes the seed too. | if there is a save |
 | `replay=<name>` | shows the [replay](input.md#10-replays) `<name>.replay` that lies beside the world. The browser keeps nothing of it, and `seed` and `network` say nothing then. | no |
 | a data input, such as `words=-warp+1+3` | gives the world these words, as [data](#9-what-a-player-gives) | yes, with the words in the field |

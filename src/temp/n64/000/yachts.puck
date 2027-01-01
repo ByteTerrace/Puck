@@ -7,11 +7,11 @@ import Blasts
 import Bolts
 import Commons
 import Doubles
+import FlightPaths
 import Frames
 import Minds
 import Moves
-import Paths
-import Routes
+import PathFiles
 import Singles
 import Stages
 import Waves
@@ -128,7 +128,7 @@ export positional fn begin(s: &Stages.Stage, q: &Harbour, c: &Minds.Council, slo
   // Chance also says how fast it is to roll, which nobody asks for.
   let _ = Stages.throw(&s)
   if t.state != .drifts and (name[0] != '-' or long == 0) {
-    if let n = Routes.named(s.things[..], name[0..long]) {
+    if let n = PathFiles.named(s.things[..], name[0..long]) {
       Moves.attach(
         &s,
         &c,
@@ -145,7 +145,7 @@ export positional fn begin(s: &Stages.Stage, q: &Harbour, c: &Minds.Council, slo
       )
       Moves.set_ways(&c, slot, .tells_speed)
       slow_down(t, &c, slot, zero, zero)
-      if Commons.word_of(s, slot, stands_up_at) != 0 { Paths.stand_up(&c.moves[slot].follower) }
+      if Commons.word_of(s, slot, stands_up_at) != 0 { FlightPaths.stand_up(&c.moves[slot].follower) }
     }
     t.state = .flies
     Stages.begin_sound(
@@ -178,7 +178,7 @@ positional fn slow_down(
 ) {
   if c.moves[slot].how != .path { return }
   let part = Singles.whole(t.engines).over(Singles.whole(t.engines_most))
-  Paths.set_speed(&c.moves[slot].follower, c.atlas.paths[..], part, least, time, true)
+  FlightPaths.set_speed(&c.moves[slot].follower, c.atlas.paths[..], part, least, time, true)
 }
 positional fn crackle(s: &Stages.Stage, slot: u32 in 0..most) {
   for _ in 0..6 { Blasts.arcs(&s, none, s.pool.actors[slot].id, n0_6, true) }
@@ -278,19 +278,19 @@ export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..mo
 }
 positional fn stun(s: &Stages.Stage, t: &Yacht, c: &Minds.Council, slot: u32 in 0..most, by: Stages.Blow) {
   if by.has_place { Blasts.flash_small(&s, by.at.difference(by.normal.scaled(n0_2)), n0_4) }
-  if t.engines > 0 {
-    Commons.hear(&s, slot, n20, n0_3, 0x34, 0x7D, 0x50)
-    t.engines = wrap(t.engines - i32(by.harm))
-    if t.engines <= 0 {
-      t.engines = 0
-      if c.all[slot].maker == 0 {
-        Commons.put_word(&s, slot, engines_at + s.difficulty * 4, 0)
-        Minds.keep_place(&s, slot)
-      }
-      Commons.hear(&s, slot, loud, n0_8, 0x43, 0x7E, 0x5A)
-      Minds.tell_mission(&s, slot, stunned_gains_at)
-      crackle(&s, slot)
+  // Engines that have stopped already stay as they are.
+  if t.engines <= 0 { return }
+  Commons.hear(&s, slot, n20, n0_3, 0x34, 0x7D, 0x50)
+  t.engines = wrap(t.engines - i32(by.harm))
+  if t.engines <= 0 {
+    t.engines = 0
+    if c.all[slot].maker == 0 {
+      Commons.put_word(&s, slot, engines_at + s.difficulty * 4, 0)
+      Minds.keep_place(&s, slot)
     }
+    Commons.hear(&s, slot, loud, n0_8, 0x43, 0x7E, 0x5A)
+    Minds.tell_mission(&s, slot, stunned_gains_at)
+    crackle(&s, slot)
   }
   slow_down(t, &c, slot, if t.engines > 0 then n0_1 else zero, n4)
 }

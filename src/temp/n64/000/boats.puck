@@ -1,10 +1,10 @@
 /// Boats with two guns: the assault boat, with a head behind and one before, and the wave skimmer. The original has
 /// them in `attackcraft.c`.
 module Boats
-import Cartridges
 import Actors
 import Aims
 import Blasts
+import Cartridges
 import Commons
 import Crafts
 import Doubles
@@ -13,8 +13,8 @@ import Heads
 import Levels
 import Minds
 import Moves
+import PathFiles
 import Poses
-import Routes
 import Singles
 import Stages
 
@@ -185,7 +185,7 @@ export positional fn begin(s: &Stages.Stage, q: &Fleet, c: &Minds.Council, slot:
   }
   let path = Levels.text_of(s.things[..], s.records[slot], path_at)
   if (path[0] else 0) != '-' {
-    if let n = Routes.named(s.things[..], path) {
+    if let n = PathFiles.named(s.things[..], path) {
       Moves.attach(
         &s,
         &c,
@@ -293,15 +293,15 @@ positional fn fire(s: &Stages.Stage, t: &Boat, c: &Minds.Council, slot: u32 in 0
   let is_assault = t.make == .assault
   if gun == 1 {
     let on = stack(aim(&s, &c, slot, "a", 0))
-    if not Minds.is_free(s, &c, slot, 1, on) { return }
+    if not Minds.is_free(&s, &c, slot, 1, on) { return }
     t.recoils[1].fired = zero
     send(&s, c, slot, on, true, Minds.room_of(c, slot, 1))
   } else {
     let first = stack(aim(&s, &c, slot, if is_assault then "b_c" else "a", 0))
     let second = stack(aim(&s, &c, slot, if is_assault then "b_c" else "b", if is_assault then 1 else 0))
-    if not Minds.is_free(s, &c, slot, 0, first) { return }
+    if not Minds.is_free(&s, &c, slot, 0, first) { return }
     let far = Minds.room_of(c, slot, 0)
-    if not Minds.is_free(s, &c, slot, 0, second) { return }
+    if not Minds.is_free(&s, &c, slot, 0, second) { return }
     t.recoils[0].fired = zero
     if not is_assault { t.recoils[1].fired = zero }
     send(&s, c, slot, first, true, far)
@@ -384,7 +384,7 @@ positional fn burst(s: &Stages.Stage, t: Boat, slot: u32 in 0..most) {
   Commons.hear(&s, slot, loud, if is_assault then half else n0_7, 0x20, 0x7D, 0x50)
   if not is_assault {
     Blasts.ring(&s, .fire, true, middle, none, large.times(n0_75), large.times(n1_2), one, n0_6)
-    Blasts.ring(&s, .second, true, middle, none, large.times(half), large.times(n0_7), one, n0_4)
+    Blasts.ring_in(&s, 0xFFFBFECE, .second, true, middle, none, large.times(half), large.times(n0_7), one, n0_4)
   }
   let count = if is_assault then Stages.throw(&s) % 3 + 4 else Stages.throw(&s) % 5 + 10
   Commons.scatter(

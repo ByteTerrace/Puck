@@ -1,7 +1,7 @@
 /// What makes each craft of the player its own: how strong and how nimble it is, how it takes speed, and what of it
 /// moves: wings that fold, brakes and flaps. The original has a file for each, from `xwing.c` to `koelsch.c`.
 module Helms
-import Flights
+import CraftFlights
 import Frames
 import Singles
 import Waves
@@ -113,7 +113,7 @@ struct Kind without == {
   dead_y: Singles.Single = n0_1
 }
 
-const kinds: [Kind; Flights.Make] = [
+const kinds: [Kind; CraftFlights.Make] = [
   xwing = Kind(
     health = n150,
     speed = n2_625,
@@ -318,9 +318,9 @@ export struct Helm without == {
 /// Gives a craft all that it begins with. One that comes back after a fall is [is_fresh]. It keeps its place, which is
 /// for others to give.
 export positional fn begin(
-  f: &Flights.Flyer,
+  f: &CraftFlights.Flyer,
   h: &Helm,
-  make: Flights.Make,
+  make: CraftFlights.Make,
   is_fresh: bool,
   is_weak: bool,
   is_spared: bool,
@@ -328,7 +328,7 @@ export positional fn begin(
   let k = kinds[make]
   // A speeder that tows is slower, also when it begins again.
   let part = if make == .speeder and h.tows then half else one
-  f.traits = Flights.Traits(
+  f.traits = CraftFlights.Traits(
     make = make,
     health = if is_weak then n40 else k.health,
     faster = k.faster.times(part),
@@ -385,10 +385,10 @@ export positional fn begin(
 }
 
 /// Whether the stick of such a craft banks it into a turn.
-export positional fn banks(make: Flights.Make) -> bool { return make != .vwing and make != .speeder }
+export positional fn banks(make: CraftFlights.Make) -> bool { return make != .vwing and make != .speeder }
 
 /// How far behind the craft its camera is at rest.
-export positional fn distance(make: Flights.Make) -> Singles.Single {
+export positional fn distance(make: CraftFlights.Make) -> Singles.Single {
   return match make {
     xwing, ywing, awing { n0_28125 }
     vwing, tie, t16, naboo { n0_375 }
@@ -398,7 +398,7 @@ export positional fn distance(make: Flights.Make) -> Singles.Single {
 }
 
 /// How much of that distance the camera takes at the speed that the craft has now.
-export positional fn stretch(f: Flights.Flyer, h: Helm) -> Singles.Single {
+export positional fn stretch(f: CraftFlights.Flyer, h: Helm) -> Singles.Single {
   let k = kinds[f.traits.make]
   return match f.traits.make {
     xwing { h.scale }
@@ -441,7 +441,7 @@ export positional fn pass_trail(h: &Helm, time: Singles.Single) {
 }
 
 // Folds the wings of an X-wing, or unfolds them.
-positional fn fold(f: &Flights.Flyer, h: &Helm, k: Keys, time: Singles.Single) {
+positional fn fold(f: &CraftFlights.Flyer, h: &Helm, k: Keys, time: Singles.Single) {
   let is_asked = k & .special != .none
   if not h.folded {
     if not h.fold.same(zero) {
@@ -477,9 +477,9 @@ positional fn fold(f: &Flights.Flyer, h: &Helm, k: Keys, time: Singles.Single) {
 }
 
 // The speed that a V-wing is to have. A burst makes it fast for half of the time until the next.
-positional fn burst(f: &Flights.Flyer, h: &Helm, k: Keys, time: Singles.Single) -> Singles.Single {
+positional fn burst(f: &CraftFlights.Flyer, h: &Helm, k: Keys, time: Singles.Single) -> Singles.Single {
   let three: Singles.Single = n3
-  let has = kinds[Flights.Make.vwing]
+  let has = kinds[CraftFlights.Make.vwing]
   let brakes = k & .brakes != .none
   let thrusts = k & .thrusts != .none
   let is_free = h.burst.same(zero)
@@ -523,8 +523,14 @@ positional fn flap(at: Singles.Single, is_out: bool, time: Singles.Single) -> Si
 }
 
 // The speed that a speeder is to have, which can brake on either side to turn sharper.
-positional fn glide(f: &Flights.Flyer, h: &Helm, k: Keys, x: Singles.Single, time: Singles.Single) -> Singles.Single {
-  let has = kinds[Flights.Make.speeder]
+positional fn glide(
+  f: &CraftFlights.Flyer,
+  h: &Helm,
+  k: Keys,
+  x: Singles.Single,
+  time: Singles.Single,
+) -> Singles.Single {
+  let has = kinds[CraftFlights.Make.speeder]
   let part = if h.tows then half else one
   let least = has.least.times(part)
   let cruise = has.speed.times(part)
@@ -558,7 +564,7 @@ positional fn glide(f: &Flights.Flyer, h: &Helm, k: Keys, x: Singles.Single, tim
 }
 
 // The speed that any other craft is to have.
-positional fn throttle(f: Flights.Flyer, h: &Helm, k: Keys, held: Singles.Single) -> Singles.Single {
+positional fn throttle(f: CraftFlights.Flyer, h: &Helm, k: Keys, held: Singles.Single) -> Singles.Single {
   let make = f.traits.make
   let has = kinds[make]
   let brakes = k & .brakes != .none
@@ -591,7 +597,7 @@ positional fn throttle(f: Flights.Flyer, h: &Helm, k: Keys, held: Singles.Single
 /// Takes what the player holds down for the speed of the craft and what moves on it, before it flies on. [held] is how
 /// long the throttle has been held, and [x] the stick.
 export positional fn steer(
-  f: &Flights.Flyer,
+  f: &CraftFlights.Flyer,
   h: &Helm,
   k: Keys,
   held: Singles.Single,
@@ -615,7 +621,7 @@ export positional fn steer(
 }
 
 /// Moves the flaps of a craft that has them as the stick asks for, after it has flown on. False if they stay.
-export positional fn move_flaps(f: Flights.Flyer, h: &Helm, k: Keys, x: Singles.Single) -> bool {
+export positional fn move_flaps(f: CraftFlights.Flyer, h: &Helm, k: Keys, x: Singles.Single) -> bool {
   match f.traits.make {
     awing {
       if k & (.holds | .rolls) != .none { return false }

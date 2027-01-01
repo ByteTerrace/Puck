@@ -33,5 +33,5 @@ paths of the link too, and `src/system/*.puck` with `src/system/web` besides.
 
 [PageGitTrials](../pagegittrials/page_git_trials.puck) does the trials of `src/git` and `src/github` in the same way. It is
 linked with `src/git`, `src/github` and `src/voice/ways/web/native.puck` besides, with all of these trials but `NetTrials`,
-`LiveTrials`, `WireTrials` and `JobTrials`, and takes the six addresses as its words. GitHub signs nobody in from a page,
-so the trials of that are refused there.
+`LiveTrials`, `WireTrials`, `JobTrials` and `GitToolTrials`, and takes the six addresses as its words. GitHub signs nobody
+in from a page, so the trials of that are refused there.

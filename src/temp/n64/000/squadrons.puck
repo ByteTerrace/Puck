@@ -112,7 +112,7 @@ export positional fn begin(f: &Flight) {
   }
   for i in 0..crafts_most {
     Crafts.begin(&f.crafts[i], f.model)
-    Shadows.begin(&f.shadows[i], n1_35, n1_3)
+    Shadows.begin(&f.shadows[i], 0, n1_35, n1_3)
     f.shadows[i].high = n9
   }
   for i in 0..trails_most { Shines.begin_trail(&f.trails[i], n0_06, 14, 150) }

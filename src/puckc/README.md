@@ -31,8 +31,8 @@ and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For ex
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
 together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `voice-windows`, `voice-linux`, `voice-web`,
-`voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `humble-gaming-deck`, `voice-windows`, `voice-linux`,
+`voice-web`, `voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
@@ -799,7 +799,8 @@ the memory that a page has. It builds no host and no node, and takes those of th
 the option refuses the command.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
-the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.
+the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone: a link names a
+world, not its folder, and `?play=tide` also plays the worlds that share the folder `harbor` with it.
 
 A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The page
 starts `puckc run` with the first change and gives it the word `--joins`, which only a page takes: the world plays already,

@@ -273,10 +273,20 @@ export positional fn ahead_of(
 
 /// Turns [on] by [most] degrees at most toward where a shot meets [o].
 export positional fn turn_toward(on: &Poses.Pose, o: Other, speed: Singles.Single, most: Singles.Single) {
+  turn_from(&on, o, speed, most, n0_1)
+}
+/// The same, if it is more than [first] degrees beside it.
+export positional fn turn_from(
+  on: &Poses.Pose,
+  o: Other,
+  speed: Singles.Single,
+  most: Singles.Single,
+  first: Singles.Single,
+) {
   let way = ahead_of(on.at, o.middle, o.way, speed).difference(on.at)
   let near = cosine_to(on, way)
   let angle = Frames.arc_cosine(near).times(radian)
-  if not angle.size_of().above(n0_1) { return }
+  if not angle.size_of().above(first) { return }
   let least = most.negated()
   let turn = if angle.above(most) then most else if angle.less(least) then least else angle
   let axis = Frames.cross(on.ahead, way)
@@ -420,7 +430,8 @@ export positional fn is_free(
   on: Poses.Pose,
   own: u16,
   side: Side,
-  bodies: [Hulls.Body],
+  bodies: &[Hulls.Body],
+  balls: &Hulls.Balls,
   which: [u8],
   ids: [u16],
   sides: [Side],
@@ -440,7 +451,9 @@ export positional fn is_free(
   let body_hit = stack(Hulls.Hit)
   for i in 0..min(min(length(which), length(ids)), length(sides)) {
     if met.count == 8 or which[i] >= length(bodies) { break }
-    if not Hulls.meets(bodies[which[i]], on.at, way, &body_hit) { continue }
+    let b = &bodies[min(which[i], u8(min(length(bodies), 256) - 1))]
+    Hulls.keep_ball(&b, &balls)
+    if not Hulls.meets(b, on.at, way, &body_hit) { continue }
     if met.count < Shots.found_most {
       // The place in the lists stands for who it is.
       met.ids[met.count] = u16(i & 0xFFFF)

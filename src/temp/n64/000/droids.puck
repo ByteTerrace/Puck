@@ -178,7 +178,7 @@ export positional fn begin(s: &Stages.Stage, q: &Swarm, c: &Minds.Council, slot:
     }
   }
   let shadow = &s.shadows[slot]
-  Shadows.begin(&shadow, fifth, fifth)
+  Shadows.begin(&shadow, Shadows.small_film, fifth, fifth)
   shadow.high = n7
   shadow.lean = fifth
   Stages.begin_sound(
@@ -309,7 +309,7 @@ positional fn shoot(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most) {
     on.up = Frames.cross(on.ahead, right).unit()
     on.ahead = on.ahead.unit()
     Minds.spread(&s, &c, slot, &on, false)
-    if Minds.is_free(s, &c, slot, 0, on) {
+    if Minds.is_free(&s, &c, slot, 0, on) {
       let _ = Minds.fire(
         &s,
         c,

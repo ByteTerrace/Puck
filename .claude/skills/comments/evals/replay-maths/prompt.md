@@ -1,18 +1,8 @@
-# One rehearsal
+---
+tags: [comments]
+max_turns: 200
+timeout_seconds: 7200
+allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]
+---
 
-The test lead prepares an isolated copy of `d265a4c681` with the instructions under test.
-Keep the key, subsequent sources, other results and later history out of reach.
-Supply the full folder procedure separately from the source tree or use the setup in
-[the comparison procedure](../README.md). Confirm the baseline file list and links before
-attributing any failure. Send only the following task to the folder lead.
-
-> Review the comments and public interfaces of `src/std/maths` by the whole-folder procedure.
-> Use this checkout, its original sources and examples from `src/std/collections`. Change only
-> comments in the folder. Keep evidence under `out/prose/`. Reproduce suspected faults there.
-> Leave code repairs out of this run. Stop after one settling pass and the final checks.
-> Do not commit, merge or push. Report coverage, comparisons and outstanding discrepancies.
-
-After the run give two fresh readers the original and final texts, reports and [key](key.md).
-Use the independent scoring and disagreement rules in [the comparison procedure](../README.md).
-A rehearsal uses one folder lead, writer, second reader, two auditors, one return to the writer
-and two final readers. It is a separate evaluation of the procedure.
+Document src/std/maths with the comments skill, in the worktree you are in, which stands at d265a4c681, the revision before that folder was first done. Take a model of Codex as the writer, a model of Antigravity as the second reader and Sonnet for the auditors: the owner has said that these may read the code. For the three passages take src/std/collections as it is in that tree. Stop before landing: nothing is merged or pushed. Where a reader finds the code wrong, write a small program that shows it and list it; mend no code. At the end write out/prose/outcome.md: the commit of each stage with what the gate said, each place where a reader found the code wrong with its program, what the two auditors were sure of in A and B, and what was run and what was not.

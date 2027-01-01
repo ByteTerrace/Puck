@@ -2,13 +2,14 @@
 /// questions, so the first line that differs names a block, and [show] writes each word of one question.
 module Probes
 import Aims
-import Cameras
 import Chases
+import CraftCameras
+import CraftFlights
 import Crafts
 import Curves
 import Doubles
 import Draws
-import Flights
+import FlightPaths
 import Frames
 import Grounds
 import Guns
@@ -19,7 +20,6 @@ import Launchers
 import Lenses
 import Lights
 import Looks
-import Paths
 import Poses
 import Scenes
 import Shadows
@@ -1414,7 +1414,7 @@ positional fn shadows(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     let aside = if how & 1 != 0 then Draws.within(&d, 0) else zero
     let ahead = if how & 2 != 0 then Draws.within(&d, 0) else zero
     let wide = Draws.within(&d, 1).size_of()
-    Shadows.begin(&own[i], wide, Draws.within(&d, 1).size_of())
+    Shadows.begin(&own[i], 0, wide, Draws.within(&d, 1).size_of())
     own[i].aside = aside
     own[i].ahead = ahead
     own[i].high = if how & 4 != 0 then Singles.of("2") else Singles.of("8")
@@ -1453,7 +1453,7 @@ positional fn fold_points(d: &Draws.Draw, to: &Texts.Writer, p: [Frames.Point]) 
   for x in p { Draws.fold_point(&d, &to, x) }
 }
 
-positional fn fold_flyer(d: &Draws.Draw, to: &Texts.Writer, f: Flights.Flyer) {
+positional fn fold_flyer(d: &Draws.Draw, to: &Texts.Writer, f: CraftFlights.Flyer) {
   let angles = Frames.Point(x = f.yaw, y = f.pitch, z = f.roll)
   let rates = Frames.Point(x = f.yaw_rate, y = f.pitch_rate, z = f.roll_rate)
   fold_points(&d, &to, stack([f.on.at, f.on.ahead, f.on.up, f.way, angles, rates]))
@@ -1465,7 +1465,7 @@ positional fn fold_flyer(d: &Draws.Draw, to: &Texts.Writer, f: Flights.Flyer) {
   Draws.fold_single(&d, &to, f.near_pitch)
   Draws.fold_single(&d, &to, f.near_roll)
   Draws.fold(&d, &to, mark(f.recovers, 0) | mark(f.shields, 1) | mark(f.scrapes, 2))
-  // The original has no word for [Flights.Did.flies_on].
+  // The original has no word for [CraftFlights.Did.flies_on].
   Draws.fold(&d, &to, u32(u16(f.did) & 0xFFF) | (u32(f.force) << 16))
   if f.did & .strikes != .none { Draws.fold(&d, &to, u32(f.struck) | (u32(f.harm) << 16)) }
 }
@@ -1500,8 +1500,8 @@ positional fn things(d: &Draws.Draw, bodies: &[Hulls.Body; 3], near: Frames.Poin
 positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let one = Singles.one
   let kind = Draws.next(&d)
-  let f = stack(Flights.Flyer)
-  f.traits.make = Flights.Make(u8((kind & 255) % 9))
+  let f = stack(CraftFlights.Flyer)
+  f.traits.make = CraftFlights.Make(u8((kind & 255) % 9))
   f.traits.health = Singles.of("40").plus(size_within(&d, 7))
   f.health = if kind & 0x100 != 0 then size_within(&d, 6) else f.traits.health
   f.grace = if kind & 0x600 == 0 then one else if kind & 0x600 == 0x200 then size_within(&d, 0) else zero
@@ -1534,7 +1534,7 @@ positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   f.near_roll = size_within(&d, 0)
   f.shields = true
 
-  let b = stack(Flights.Bounds)
+  let b = stack(CraftFlights.Bounds)
   b.least_x = m.least_x.plus(size_within(&d, 4))
   b.greatest_x = m.greatest_x.minus(size_within(&d, 4))
   b.least_z = m.least_z.plus(size_within(&d, 4))
@@ -1544,7 +1544,7 @@ positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   b.is_space = kind & 0x60000 == 0
   b.heals = kind & 0x80000 == 0
   let how = Draws.next(&d)
-  var wishes: Flights.Wishes = .none
+  var wishes: CraftFlights.Wishes = .none
   if how & 1 != 0 { wishes = wishes | .levels_pitch }
   if how & 2 != 0 { wishes = wishes | .levels_roll }
   if how & 4 != 0 { wishes = wishes | .inverted }
@@ -1577,6 +1577,7 @@ positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     spots[i].up = Draws.point_within(&d, 0)
   }
   let bodies = stack([Hulls.Body; 3])
+  let balls = stack(Hulls.Balls(left = Hulls.balls_most))
   let said = (how >> 20) & 7
   let count = if said > 3 then 0 else said
   things(&d, &bodies, f.on.at)
@@ -1588,7 +1589,7 @@ positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     let y = Draws.within(&d, 0)
     if now & 0xC == 0 { lean.y = if now & 0x20 != 0 then y else zero }
     let mode = (now >> 12) & 3
-    let stick = Flights.Stick(
+    let stick = CraftFlights.Stick(
       x = lean.x,
       y = lean.y,
       rolls = now & 0xC0 == 0,
@@ -1603,17 +1604,17 @@ positional fn flights(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     let seed = Draws.next(&d) | 1
     if now & 0x3000000 == 0 {
       f.did = .none
-      f.force = Flights.no_force
+      f.force = CraftFlights.no_force
       let at = Draws.point_within(&d, 0).sum(f.on.at)
       let harm = u16((now >> 26) & 31)
       let from: Frames.Point? = if now & 0x80000000 != 0 then at else none
-      Flights.hurt(&f, m, wishes, harm, from)
-      if f.did & .begins_to_fall != .none { Flights.lean_over(&f, &stack(Sprays.Dice(word = seed))) }
+      CraftFlights.hurt(&f, m, wishes, harm, from)
+      if f.did & .begins_to_fall != .none { CraftFlights.lean_over(&f, &stack(Sprays.Dice(word = seed))) }
       fold_flyer(&d, &to, f)
     }
     for i in 0..5 { spots[i].at = f.on.at.sum(offsets[i]) }
-    Flights.fly(&f, stick, spots, m, &bodies, in_order[0..count], b, time)
-    if f.did & .begins_to_fall != .none { Flights.lean_over(&f, &stack(Sprays.Dice(word = seed))) }
+    CraftFlights.fly(&f, stick, spots, m, &bodies, &balls, in_order[0..count], b, time)
+    if f.did & .begins_to_fall != .none { CraftFlights.lean_over(&f, &stack(Sprays.Dice(word = seed))) }
     fold_flyer(&d, &to, f)
   }
 }
@@ -1638,7 +1639,7 @@ positional fn keys_of(how: u32) -> Helms.Keys {
   return k
 }
 
-positional fn fold_traits(d: &Draws.Draw, to: &Texts.Writer, t: Flights.Traits) {
+positional fn fold_traits(d: &Draws.Draw, to: &Texts.Writer, t: CraftFlights.Traits) {
   for x in stack([
     t.health, t.faster, t.slower, t.bank_turn, t.hover, t.roll_gain, t.pitch_gain, t.bank_most, t.climb_most, t.dead_x,
     t.dead_y, t.recovers, t.levels, t.roll_kick, t.pitch_kick, t.pitch_kick_falls
@@ -1648,14 +1649,14 @@ positional fn fold_traits(d: &Draws.Draw, to: &Texts.Writer, t: Flights.Traits) 
 positional fn steering(d: &Draws.Draw, to: &Texts.Writer) {
   let nowhere = Frames.Point(x = zero, y = zero, z = zero)
   let kind = Draws.next(&d)
-  let make = Flights.Make(u8((kind & 255) % 9))
+  let make = CraftFlights.Make(u8((kind & 255) % 9))
   let joints = stack([Crafts.Joint; 4])
   for i in 0..4 { joint(&d, &joints[i]) }
-  let f = stack(Flights.Flyer)
+  let f = stack(CraftFlights.Flyer)
   let h = stack(Helms.Helm)
   h.tows = make == .speeder and kind & 0x400 != 0
   Helms.begin(&f, &h, make, kind & 0x800 != 0, kind & 0x100 != 0, kind & 0x200 != 0)
-  f.force = Flights.no_force
+  f.force = CraftFlights.no_force
   fold_traits(&d, &to, f.traits)
   fold_flyer(&d, &to, f)
   Draws.fold(&d, &to, mark(Helms.banks(make), 0))
@@ -1744,10 +1745,10 @@ positional fn fold_target(d: &Draws.Draw, to: &Texts.Writer, g: Guns.Guns) {
 
 positional fn guns(d: &Draws.Draw, to: &Texts.Writer) {
   let kind = Draws.next(&d)
-  let make = Flights.Make(u8((kind & 255) % 9))
+  let make = CraftFlights.Make(u8((kind & 255) % 9))
   let joints = stack([Crafts.Joint; 6])
   for i in 0..6 { joint(&d, &joints[i]) }
-  let f = stack(Flights.Flyer)
+  let f = stack(CraftFlights.Flyer)
   let h = stack(Helms.Helm)
   Helms.begin(&f, &h, make, false, false, false)
   let g = stack(Guns.Guns)
@@ -1876,6 +1877,7 @@ positional fn shots(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   order.speed = size_within(&d, 4)
   order.strength = size_within(&d, 1)
   let bodies = stack([Hulls.Body; 3])
+  let balls = stack(Hulls.Balls(left = Hulls.balls_most))
   let ids = stack([100u16, 101, 102])
   things(&d, &bodies, order.on.at.sum(order.on.ahead.scaled(Singles.of("2"))))
   let targets = stack([Guns.Mark; 6])
@@ -1915,7 +1917,7 @@ positional fn shots(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     let time = if now & 7 == 0 then size_within(&d, -2) else Singles.of("0.033333335")
     if now & 0x3F00 == 0 { has_target = false }
     let at: Frames.Point? = if has_target then targets[aimed].at else none
-    Shots.meet(&s, m, at, &bodies, in_order, ids[..], i + (kind >> 28), time)
+    Shots.meet(&s, m, at, &bodies, &balls, in_order, ids[..], i + (kind >> 28), time)
     let met = s.met
     let where = s.where
     let harm = s.harm
@@ -1991,7 +1993,7 @@ const launcher_kinds: [Launchers.Kind; 8] = [
 positional fn launchers(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let kind = Draws.next(&d)
   let type = launcher_kinds[kind & 7]
-  let f = stack(Flights.Flyer)
+  let f = stack(CraftFlights.Flyer)
   f.traits.make = if kind & 8 != 0 then .xwing else .ywing
   let is_inside = (kind >> 4) & 3 == 3
   let loads = stack([Launchers.Load; 10])
@@ -2113,7 +2115,7 @@ positional fn launchers(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   }
 }
 
-struct Usual { mode: Cameras.Mode kind: Cameras.Kind state: Cameras.State }
+struct Usual { mode: CraftCameras.Mode kind: CraftCameras.Kind state: CraftCameras.State }
 const usual_cameras: [Usual; 6] = [
   Usual(mode = .inside, kind = .rides, state = .none),
   Usual(mode = .behind, kind = .follows, state = .none),
@@ -2122,14 +2124,14 @@ const usual_cameras: [Usual; 6] = [
   Usual(mode = .near, kind = .follows, state = .level | .keeps_behind),
   Usual(mode = .free, kind = .turns, state = .seeks)
 ]
-const other_modes: [Cameras.Mode; 8] = [.near, .behind, .circles, .free, .free, .near, .behind, .free]
-const other_kinds: [Cameras.Kind; 8] = [.rides, .turns, .turns, .fixed, .follows, .turns, .follows, .turns]
-const camera_states: [Cameras.State; 8] = [
+const other_modes: [CraftCameras.Mode; 8] = [.near, .behind, .circles, .free, .free, .near, .behind, .free]
+const other_kinds: [CraftCameras.Kind; 8] = [.rides, .turns, .turns, .fixed, .follows, .turns, .follows, .turns]
+const camera_states: [CraftCameras.State; 8] = [
   .none, .level, .keeps_behind, .seeks, .flat, .seeks | .keeps_behind, .none, .stays
 ]
-const camera_buttons: [Cameras.Button; 8] = [.none, .next, .next, .outside, .first, .second, .third, .next]
+const camera_buttons: [CraftCameras.Button; 8] = [.none, .next, .next, .outside, .first, .second, .third, .next]
 
-positional fn watch_craft(w: &Cameras.Watched, on: Poses.Pose) {
+positional fn watch_craft(w: &CraftCameras.Watched, on: Poses.Pose) {
   Poses.write_frame(on, Frames.Point(x = Singles.one, y = Singles.one, z = Singles.one), &w.frame)
   w.angles = Frames.euler_of(w.frame)
 }
@@ -2137,14 +2139,14 @@ positional fn watch_craft(w: &Cameras.Watched, on: Poses.Pose) {
 positional fn cameras(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let one = Singles.one
   let kind = Draws.next(&d)
-  let c = stack(Cameras.Cameras)
-  let w = stack(Cameras.Watched)
+  let c = stack(CraftCameras.Cameras)
+  let w = stack(CraftCameras.Watched)
   c.view.width = if kind & 0x100 != 0 then 320 else 448
   c.view.height = if kind & 0x200 != 0 then 240 else 360
   c.view.degrees = Singles.of("45").plus(size_within(&d, 5))
   c.view.near = Singles.of("0.1171875")
   w.is_space = kind & 0x1C00 == 0
-  w.make = Flights.Make(u8((kind & 255) % 9))
+  w.make = CraftFlights.Make(u8((kind & 255) % 9))
   c.chosen = ((kind >> 13) & 7) % 5
   w.state = .flies
   if kind & 0x10000 != 0 { w.stick.wishes = .banks }
@@ -2154,7 +2156,7 @@ positional fn cameras(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   c.limits.yaw = size_within(&d, 7)
   c.limits.least = size_within(&d, 6).negated()
   c.limits.most = size_within(&d, 6)
-  let setups = stack([Cameras.Setup; 6])
+  let setups = stack([CraftCameras.Setup; 6])
   for i in 0..6 {
     let how = Draws.next(&d)
     let s = &setups[i]
@@ -2193,10 +2195,11 @@ positional fn cameras(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   var rates = Draws.point_within(&d, 3)
   let speed = size_within(&d, 3)
   let bodies = stack([Hulls.Body; 3])
+  let balls = stack(Hulls.Balls(left = Hulls.balls_most))
   things(&d, &bodies, on.at)
   Poses.set_angles(&on, angles)
   watch_craft(&w, on)
-  Cameras.begin(&c, setups, w, m)
+  CraftCameras.begin(&c, setups, w, m)
   let usual = Singles.of(if kind & 0x800000 != 0 then "0.1" else "0.033333335")
   for tick in 0..80 {
     let how = Draws.next(&d)
@@ -2223,21 +2226,21 @@ positional fn cameras(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     let far = size_within(&d, 2)
     let near = size_within(&d, 2)
     let scale = size_within(&d, 1)
-    Cameras.set_distance(&c, w, far, near, scale, not w.stick.is_close, time)
+    CraftCameras.set_distance(&c, w, far, near, scale, not w.stick.is_close, time)
     let dice = stack(Sprays.Dice(word = how | 1))
     if how & 0x1F000000 == 0 and tick > 8 {
       if how & 0x800 != 0 {
-        Cameras.watch_burst(&c, w, m, &dice)
+        CraftCameras.watch_burst(&c, w, m, &dice)
       } else {
-        Cameras.watch_fall(&c, w, speed, m, &dice)
+        CraftCameras.watch_fall(&c, w, speed, m, &dice)
       }
       w.is_dying = how & 0x3000 == 0
     }
     if how & 0x1C00 == 0 {
-      Cameras.press(&c, w, m, camera_buttons[(how >> 13) & 7], kind & 0x1C00 == 0x400)
+      CraftCameras.press(&c, w, m, camera_buttons[(how >> 13) & 7], kind & 0x1C00 == 0x400)
     }
     if how & 0x70000 == 0 { things(&d, &bodies, c.all[c.now].at) }
-    Cameras.update(&c, w, m, &bodies, in_order[..], time)
+    CraftCameras.update(&c, w, m, &bodies, &balls, in_order[..], time)
     Draws.fold(&d, &to, c.now)
     Draws.fold(&d, &to, c.chosen)
     for i in 0..10 {
@@ -2296,6 +2299,7 @@ positional fn aims(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     spread,
   )
   let bodies = stack([Hulls.Body; 3])
+  let balls = stack(Hulls.Balls(left = Hulls.balls_most))
   let ids = stack([100u16, 101, 102])
   things(&d, &bodies, on.at)
   let others = stack([Aims.Other; 8])
@@ -2366,17 +2370,17 @@ positional fn aims(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     Draws.fold(
       &d,
       &to,
-      mark(Aims.is_free(&g, t, aim, own, side, bodies[..], stack([0u8, 1, 2]), ids[..], sides[..], m), 0),
+      mark(Aims.is_free(&g, t, aim, own, side, &bodies, &balls, stack([0u8, 1, 2]), ids[..], sides[..], m), 0),
     )
     Draws.fold(&d, &to, mark(g.is_blocked, 0))
     Draws.fold_single(&d, &to, g.free)
   }
 }
 
-const happenings: [Paths.What; 8] = [.note, .speed, .swing, .leave, .target, .wait, .nose, .tell]
+const happenings: [FlightPaths.What; 8] = [.note, .speed, .swing, .leave, .target, .wait, .nose, .tell]
 const note_kinds: [u32; 8] = [0, 0, 0, 0, 4, 1, 0, 7]
 
-positional fn draw_path(d: &Draws.Draw, m: Grounds.Map, p: &Paths.Path) {
+positional fn draw_path(d: &Draws.Draw, m: Grounds.Map, p: &FlightPaths.Path) {
   let how = Draws.next(&d)
   p.curve.count = 4 + (how & 255) % 9
   let last = p.curve.count - 3
@@ -2393,7 +2397,7 @@ positional fn draw_path(d: &Draws.Draw, m: Grounds.Map, p: &Paths.Path) {
   p.end_to = u8((how >> 15) & 1)
   for k in 0..8 {
     let b = Draws.next(&d)
-    p.branches[k].choice = Paths.Choice(u8(b & 7))
+    p.branches[k].choice = FlightPaths.Choice(u8(b & 7))
     p.branches[k].a = i32((b >> 3) & 3)
     p.branches[k].b = i32((b >> 5) & 3)
     p.branches[k].time = Singles.whole((b >> 3) & 3)
@@ -2402,13 +2406,13 @@ positional fn draw_path(d: &Draws.Draw, m: Grounds.Map, p: &Paths.Path) {
   }
   p.events_count = (how >> 16) & 3
 }
-positional fn draw_event(d: &Draws.Draw, k: u32 in 0..3) -> Paths.Event {
+positional fn draw_event(d: &Draws.Draw, k: u32 in 0..3) -> FlightPaths.Event {
   let e = Draws.next(&d)
   let when = Singles.whole(k).plus(size_within(&d, 0)).times(Singles.of("0.25"))
   let value = size_within(&d, 2)
   let time = size_within(&d, 1)
   let long = if (e >> 21) & 3 == 0 then zero else time
-  return Paths.Event(
+  return FlightPaths.Event(
     when = when,
     what = happenings[e & 7],
     need_flag = if (e >> 3) & 7 == 0 then u8(1 + ((e >> 6) & 1)) else if (e >> 3) & 15 == 1 then 0x81 else 0,
@@ -2423,7 +2427,7 @@ positional fn draw_event(d: &Draws.Draw, k: u32 in 0..3) -> Paths.Event {
     time = long,
     is_up = (e >> 23) & 1 != 0,
     is_done = (e >> 23) & 1 != 0,
-    wait = Paths.Wait(
+    wait = FlightPaths.Wait(
       left = long,
       flag = if (e >> 24) & 3 == 0 then u8(1 + ((e >> 26) & 1)) else 0,
       to = u8((e >> 27) & 1),
@@ -2435,9 +2439,9 @@ positional fn draw_event(d: &Draws.Draw, k: u32 in 0..3) -> Paths.Event {
   )
 }
 
-positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[Paths.Path; 3]) {
+positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[FlightPaths.Path; 3]) {
   let kind = Draws.next(&d)
-  let events = stack([Paths.Event; 9])
+  let events = stack([FlightPaths.Event; 9])
   for i in 0..3 {
     draw_path(&d, m, &roads[i])
     roads[i].events = i * 3
@@ -2445,7 +2449,7 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
   }
   let dice = stack(Sprays.Dice(word = Draws.next(&d) | 1))
   var how = Draws.next(&d)
-  let f = stack(Paths.Follower)
+  let f = stack(FlightPaths.Follower)
   let on = stack(Poses.Pose)
   let way = stack(Frames.Point)
   let t = stack(Aims.Target)
@@ -2458,7 +2462,7 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
   let lift = size_within(&d, 1)
   let roll = Draws.within(&d, 8)
   let leaning = size_within(&d, 1)
-  let start = Paths.Start(
+  let start = FlightPaths.Start(
     path = how % 3,
     speed = speed,
     after = after,
@@ -2466,29 +2470,29 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
     lift_roll = roll,
     leaning = leaning,
   )
-  Paths.begin(&f, start, roads[..], events[..], &on, false)
-  let ways = Paths.Ways(u16(kind & 0x1F)) | (if kind & 0xE0 == 0 then .keeps else .none)
+  FlightPaths.begin(&f, start, roads[..], events[..], &on, false)
+  let ways = FlightPaths.Ways(u16(kind & 0x1F)) | (if kind & 0xE0 == 0 then .keeps else .none)
   let most = size_within(&d, 3)
   let bank = size_within(&d, 0)
   let turn_most = size_within(&d, 4)
-  if (kind >> 12) & 1 != 0 { Paths.set_swing(&f, most, bank, turn_most) }
+  if (kind >> 12) & 1 != 0 { FlightPaths.set_swing(&f, most, bank, turn_most) }
   f.high = size_within(&d, 2)
-  if (kind >> 13) & 7 == 0 { Paths.stand_up(&f) }
+  if (kind >> 13) & 7 == 0 { FlightPaths.stand_up(&f) }
   fold_pose(&d, &to, on)
-  let said = stack(Paths.Said)
+  let said = stack(FlightPaths.Said)
   for tick in 0..32 {
     how = Draws.next(&d)
     let long = Singles.of("0.0625").plus(size_within(&d, -2))
     let time = if how & 7 != 0 then Singles.of("0.033333335") else long
     if (how >> 3) & 31 == 0 {
       let by = Draws.point_within(&d, 2)
-      Paths.push_away(&f, on, if (how >> 26) & 3 == 0 then Frames.Point(x = zero, y = zero, z = zero) else by)
+      FlightPaths.push_away(&f, on, if (how >> 26) & 3 == 0 then Frames.Point(x = zero, y = zero, z = zero) else by)
     }
     if (how >> 8) & 31 == 0 {
       let to_speed = size_within(&d, 3)
       let least = size_within(&d, 0)
       let within = size_within(&d, 0)
-      Paths.set_speed(
+      FlightPaths.set_speed(
         &f,
         roads[..],
         to_speed,
@@ -2504,7 +2508,7 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
     if (how >> 21) & 63 == 0 {
       let again_speed = half.plus(size_within(&d, 3))
       let again_after = size_within(&d, 0)
-      let again = Paths.Start(
+      let again = FlightPaths.Start(
         path = (how >> 27) % 3,
         speed = again_speed,
         after = again_after,
@@ -2512,9 +2516,9 @@ positional fn paths(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, roads: &[
         lift_roll = zero,
         leaning = size_within(&d, 1),
       )
-      Paths.begin(&f, again, roads[..], events[..], &on, true)
+      FlightPaths.begin(&f, again, roads[..], events[..], &on, true)
     }
-    Paths.go(&f, &on, &way, roads[..], events[..], m, ways, &signs, &t, &g, &dice, time, &said)
+    FlightPaths.go(&f, &on, &way, roads[..], events[..], m, ways, &signs, &t, &g, &dice, time, &said)
     let kind_told = if (said.did & .has_event) == .none then 0u32 else note_kinds[u8(events[said.event % 9].what)]
     if kind_told == 1 { f.wait = said.wait }
     Draws.fold(&d, &to, u32(u16(said.did)))
@@ -2595,6 +2599,7 @@ positional fn chases(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
   let dice = stack(b.dice)
   let way = stack(Frames.Point)
   let bodies = stack([Hulls.Body; 3])
+  let balls = stack(Hulls.Balls(left = Hulls.balls_most))
   things(&d, &bodies, on.at)
   let around = stack([Chases.Thing; 3])
   var list: u32 in 0..=3 = 0
@@ -2614,8 +2619,8 @@ positional fn chases(d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map) {
     size = b.size,
   )
   Chases.begin(&c, on, area, speed, turn, i32(((kind >> 23) & 15) % 11))
-  let ways = (if (kind >> 27) & 3 == 0 then Paths.Ways.over_ground else .none)
-      | (if (kind >> 29) & 3 == 0 then Paths.Ways.over_things else .none)
+  let ways = (if (kind >> 27) & 3 == 0 then FlightPaths.Ways.over_ground else .none)
+      | (if (kind >> 29) & 3 == 0 then FlightPaths.Ways.over_things else .none)
   let prey = stack(Chases.Prey(is_there = true, at = on.at, way = way, is_watched = is_watched))
   for tick in 0..32 {
     let how = Draws.next(&d)
@@ -2697,7 +2702,7 @@ export struct Things without == {
   picture: Scenes.Picture
   model: Crafts.Model
   crafts: [Crafts.Craft; 3]
-  paths: [Paths.Path; 3]
+  paths: [FlightPaths.Path; 3]
 }
 
 positional fn ask(group: Group, n: u32, d: &Draws.Draw, to: &Texts.Writer, m: Grounds.Map, t: &Things) {

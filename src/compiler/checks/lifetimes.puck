@@ -1964,7 +1964,28 @@ positional fn note_read(l: &Lifetimes, what: u32, since: u64, shared: u32) {
     }
     if base.kind == .found { say(&l, .reads, of, Summaries.Entry()) }
     if base.nth & Abodes.still != 0 { continue }
-    if is_behind_end(&l, k) { say(&l, .late, of, Summaries.Entry()) }
+    if is_behind_end(&l, k) {
+      // An end on another way can stand before this read in the summary. For a view read behind
+      // sources that gave back all, say which ones. A local source cannot have given the caller
+      // its view, but a local that held a view of the caller can have ended that too.
+      if l.now.ended == l.now.spent and l.now.shown == empty {
+        for m in 0..size(&l, l.now.ended) {
+          let end = member(&l, l.now.ended, m)
+          let kind = abode(&l, end).kind
+          if kind == .local and l.now.dead == empty and l.now.asked == empty { continue }
+          if kind == .place {
+            if let place = entry_of(&l, end) {
+              say(&l, .late, of, Summaries.but(place, place.rest | Summaries.present))
+              continue
+            }
+          }
+          say(&l, .late, of, Summaries.Entry())
+          break
+        }
+      } else {
+        say(&l, .late, of, Summaries.Entry())
+      }
+    }
     if not l.now.ran { continue }
     // Whoever has the place of a parameter itself has that for as long as the function runs.
     let own = if base.kind == .found then since else Summaries.at_call
@@ -2090,7 +2111,7 @@ positional fn is_of_nobody(l: &Lifetimes, set: u32) -> bool {
 // ---- What the function says
 
 // Adds that sentence, unless it was said or there is no room for it. They stand in the order in which things are done:
-// what is read behind an end is read behind all that are said before. So one that comes again goes behind the last end.
+// a read that names no end is behind all those said before it. One that comes again goes behind the last end.
 positional fn say(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Entry, of_what: Summaries.Entry) bound 2 {
   let by = Summaries.but(of_what, of_what.rest | (if verb == .puts then l.side else 0))
   let one = Summaries.Said(what = Summaries.as_said(what, verb), by = by)
@@ -4890,14 +4911,26 @@ positional fn end_all(
       let opened = stack(Opened)
       l.early_ends = both(&l, l.early_ends, inside(&l, givers_at(&l, &types, there, &opened)))
     }
-    // What it reads behind an end is read behind those that it said before that.
+    // Where the read names a source, only what that source gave back can have ended what lay there at
+    // the call. The argument may name several places, or the same place as another argument.
     if verb == u32(Summaries.Verb.late) {
       if which != 0 { continue }
+      let spent = l.now.spent
+      let earlier = l.now.ended
+      if one.by.rest & Summaries.present != 0 {
+        let opened = stack(Opened)
+        let source = meant(&l, &types, &m, f, at, step, one.by, 0)
+        let of = givers_at(&l, &types, source, &opened)
+        l.now.spent = SetPools.common(&l.sets, spent, of)
+        l.now.ended = SetPools.common(&l.sets, earlier, of)
+      }
       if SetPools.without(&l.sets, over_of(&l, &types, &lies, there), before) != empty {
         fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = Summaries.param(one.what)))
       }
       // Whether what ended is what is read here only a caller may know.
       note_read(&l, there, since(&l, noted(&l, times + k)), empty)
+      l.now.spent = spent
+      l.now.ended = earlier
     } else if verb == u32(Summaries.Verb.moves) {
       let had = both(&l, l.now.dead, l.now.asked)
       let was = stack(State)

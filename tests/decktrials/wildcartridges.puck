@@ -1,0 +1,130 @@
+/// Cartridges full of programs by chance, which use the registers of the machine more than any game does. They need no
+/// file and no right, and what they do is of no interest but for being the same each time.
+module WildCartridges
+import DeckProcessors
+
+/// Bytes of the largest one.
+export const most: u32 = 16 + (1 << 17) + (1 << 15)
+
+/// A row of numbers that look like chance.
+export struct Chance { state: u64 }
+
+export positional fn next(c: &Chance) -> u64 {
+  c.state = after(c.state)
+  return c.state
+}
+
+/// Returns the number of such a row that comes behind [number].
+export positional fn after(number: u64) -> u64 {
+  var n = wrap(number + 0x9E3779B97F4A7C15)
+  n = wrap((n ^ (n >> 30)) * 0xBF58476D1CE4E5B9)
+  n = wrap((n ^ (n >> 27)) * 0x94D049BB133111EB)
+  return n ^ (n >> 31)
+}
+
+positional fn below(c: &Chance, end: u32 in 1..) -> u32 in 0..end { return u32(next(&c) >> 32) % end }
+
+// An address that is worth a visit: memory, a register, or the program itself.
+positional fn address(c: &Chance) -> u16 {
+  let any = u16(next(&c) & 0xFFFF)
+  return match below(&c, 16) {
+    0, 1, 2, 3 { any & 0x07FF }
+    4, 5, 6 { 0x2000 | (any & 7) }
+    7 { 0x2000 | (any & 0x1FFF) }
+    8, 9 { 0x4000 | (any & 0x1F) }
+    10 { 0x4014 + (any & 3) }
+    11 { 0x6000 | (any & 0x1FFF) }
+    12 { any }
+    else { 0x8000 | any }
+  }
+}
+
+/// Fills [image] with the cartridge that [seed] stands for and returns how long it is.
+export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
+  let c = stack(Chance(state = seed))
+  let kind = below(&c, 4)
+  let programs: u32 = if kind == 0 then 2 else 1 << (1 + (next(&c) >> 32) % 3)
+  let patterns: u32 = if kind == 0 then 1 else below(&c, 5)
+  let mapper: u32 = match kind { 0 { 0 } 1 { 1 } else { 4 } }
+  let head: [u8] = "NES\u{1A}"
+  for i in 0..16 { image[i] = 0 }
+  for i in 0..4 { image[i] = head[i] else { break } }
+  image[4] = u8(programs & 0xFF)
+  image[5] = u8(patterns & 0xFF)
+  image[6] = u8((mapper << 4) | (below(&c, 2) & 1))
+  let end = 16 + programs * 16384
+  var at: u32 = 16
+  while at + 3 <= min(end, most) bound most {
+    let opcode = u8(next(&c) & 0xFF)
+    let operation = DeckProcessors.operations[opcode]
+    // One that stops the processor for good would end the show, and one that breaks off comes often enough by itself.
+    if operation == .jam or (opcode == 0 and below(&c, 8) != 0) { continue }
+    let size: u32 = match DeckProcessors.mode_of(opcode) {
+      implied, accumulator { 1 }
+      absolute, absolute_x, absolute_y, indirect { 3 }
+      special { if operation == .jsr then 3 else 1 }
+      else { 2 }
+    }
+    let to = if operation == .jmp or operation == .jsr then 0x8000 | address(&c) else address(&c)
+    let place = &image[at..at + 3]
+    place[0] = opcode
+    if size >= 2 { place[1] = u8(to & 0xFF) }
+    if size == 3 { place[2] = u8(to >> 8) }
+    // Jumps go forwards for the most part, so that the program gets around.
+    if DeckProcessors.mode_of(opcode) == .relative and below(&c, 4) != 0 { place[1] = u8(below(&c, 24) & 31) }
+    at += size
+    // A short loop around the last few of them, by a branch or a jump.
+    if below(&c, 6) != 0 { continue }
+    let back = 1 + below(&c, 8)
+    if at + 3 > min(end, most) or at < 32 + back { break }
+    let loop = &image[at..at + 3]
+    if below(&c, 2) == 0 {
+      loop[0] = u8(0x10 | (below(&c, 8) << 5))
+      loop[1] = u8((254 - back) & 0xFF)
+      at += 2
+    } else {
+      let start = 0x8000 | ((at - 16 - back) & 0x7FFF)
+      loop[0] = 0x4C
+      loop[1] = u8(start & 0xFF)
+      loop[2] = u8((start >> 8) & 0xFF)
+      at += 3
+    }
+  }
+  let last = min(end, most)
+  for i in at..last { image[i] = 0xEA }
+  for i in last..min(last + patterns * 8192, most) { image[i] = u8(next(&c) & 0xFF) }
+  // Every bank has the three vectors and what starts the picture.
+  for bank in 0..programs * 2 {
+    let from = 16 + bank * 8192
+    let code: [u8] = [
+      0xA2,
+      u8(next(&c) & 0xFF),
+      0x9A,
+      0x58,
+      0xA9,
+      u8(0x18 | (next(&c) & 0xFF)),
+      0x8D,
+      0x01,
+      0x20,
+      0xA9,
+      u8(next(&c) & 0xFF),
+      0x8D,
+      0x00,
+      0x20,
+      0xAD,
+      0x02,
+      0x20,
+      0x10,
+      0xEC
+    ]
+    for i in 0..length(code) { if from + 0x1F00 + u32(i) < most { image[from + 0x1F00 + u32(i)] = code[i] } }
+    for i in 0..3u32 {
+      let to = 0xE000 | u16(next(&c) & 0x1EFF)
+      let place = from + 0x1FFA + 2 * i
+      if place + 1 >= most { continue }
+      image[place] = if i == 1 then 0x00 else u8(to & 0xFF)
+      image[place + 1] = if i == 1 then 0xFF else u8(to >> 8)
+    }
+  }
+  return min(last + patterns * 8192, most)
+}
