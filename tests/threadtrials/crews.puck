@@ -1,7 +1,7 @@
 /// Threads that work on the same memory at once until their time is over, and the first thing that one of them found
 /// wrong. A trial gives each thread one function, says what it found with [wrong], and ends with [wait]. The module is
 /// `raw` because it starts threads and shares memory between them.
-raw module Crews
+module Crews
 import Durations
 import Os
 import Timers
@@ -30,7 +30,7 @@ export struct Seat { shared: ptr place: u32 }
 
 /// Starts a thread for each of [size] places, which calls [work] with the address of its [Seat]. In that is [shared],
 /// what the trial is about. Returns false if the system gives none.
-export fn begin(crew: &Crew, size: u32 in 1..=most, shared: ptr, work: ptr, milliseconds: u32) -> bool {
+export unsafe fn begin(crew: &Crew, size: u32 in 1..=most, shared: ptr, work: ptr, milliseconds: u32) -> bool {
   crew.size = size
   crew.began = Os.timer()
   crew.time = Durations.milliseconds(milliseconds)
@@ -47,47 +47,47 @@ export fn begin(crew: &Crew, size: u32 in 1..=most, shared: ptr, work: ptr, mill
 
 /// Whether the threads have to end. It is a plain load, which holds no other thread back. One of them looks at the
 /// clock now and then with [watch_clock].
-export fn is_over(crew: &Crew) -> bool { return load(u32, address(crew.is_over)) != 0 }
+export fn is_over(crew: &Crew) -> bool { return unsafe { load(u32, address(crew.is_over)) != 0 } }
 
 /// Ends the time of all once it has passed.
 export fn watch_clock(crew: &Crew) {
-  if not Os.timer().is_before(crew.until) { let _ = atomic_exchange(u32, address(crew.is_over), 1) }
+  if not Os.timer().is_before(crew.until) { let _ = unsafe { atomic_exchange(u32, address(crew.is_over), 1) } }
 }
 
 /// Says that [what] is wrong, which ends the time of all. The first one counts.
 export positional fn wrong(crew: &Crew, what: [u8]) {
-  if atomic_exchange(u32, address(crew.is_wrong), 1) == 0 {
+  if unsafe { atomic_exchange(u32, address(crew.is_wrong), 1) == 0 } {
     crew.wrong_after = Os.timer().since(crew.began).nanoseconds
     crew.what = what
   }
-  let _ = atomic_exchange(u32, address(crew.is_over), 1)
+  let _ = unsafe { atomic_exchange(u32, address(crew.is_over), 1) }
 }
 
 /// Waits until all threads of the crew have come here. Their time starts at the first meeting, so a machine that is
 /// slow to start one of them does not end the trial before it began.
 export fn meet(crew: &Crew) {
-  let before = atomic_add(u32, address(crew.meetings), 0)
-  if atomic_add(u32, address(crew.arrived), 1) == sat(crew.size - 1) {
-    let _ = atomic_exchange(u32, address(crew.arrived), 0)
+  let before = unsafe { atomic_add(u32, address(crew.meetings), 0) }
+  if unsafe { atomic_add(u32, address(crew.arrived), 1) == sat(crew.size - 1) } {
+    let _ = unsafe { atomic_exchange(u32, address(crew.arrived), 0) }
     if before == 0 { crew.until = Os.timer().plus(crew.time) }
-    let _ = atomic_add(u32, address(crew.meetings), 1)
+    let _ = unsafe { atomic_add(u32, address(crew.meetings), 1) }
     return
   }
-  while atomic_add(u32, address(crew.meetings), 0) == before unbounded { Os.step_aside() }
+  while unsafe { atomic_add(u32, address(crew.meetings), 0) == before } unbounded { Os.step_aside() }
 }
 
 /// The last thing that a thread does with the crew.
 export fn leave(crew: &Crew) {
-  let _ = atomic_add(u32, address(crew.ended), 1)
-  Os.wake(at = address(crew.ended), count = 1)
+  let _ = unsafe { atomic_add(u32, address(crew.ended), 1) }
+  unsafe { Os.wake(at = address(crew.ended), count = 1) }
 }
 
 /// Waits until all threads have left. Returns what was wrong, or an empty text.
 export fn wait(crew: &Crew) -> [u8] {
   for _ in 0..4294967295 {
-    let ended = atomic_add(u32, address(crew.ended), 0)
+    let ended = unsafe { atomic_add(u32, address(crew.ended), 0) }
     if ended >= crew.size { break }
-    let _ = Os.wait_u32(at = address(crew.ended), expected = ended, timeout = greatest(u64))
+    let _ = unsafe { Os.wait_u32(at = address(crew.ended), expected = ended, timeout = greatest(u64)) }
   }
   return if crew.is_wrong != 0 then crew.what else ""
 }

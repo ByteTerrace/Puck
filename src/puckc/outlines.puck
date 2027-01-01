@@ -1,6 +1,6 @@
 /// What an editor asks of a text that its tree alone knows: what it declares, which lines fold, and how it should be
 /// written. So these are there at once, also for a text that is half written.
-raw module Outlines
+module Outlines
 import FileNames
 import Files
 import Grammar
@@ -321,7 +321,7 @@ export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
     return true
   }
   let text = OpenTexts.text_at(own.file)
-  let made = u64(Files.read(source = text, asked = .text, by = &d.shell()[0].system))
+  let made = unsafe { u64(Files.read(source = text, asked = .text, by = &d.shell()[0].system)) }
   if made != 0 {
     let file = &OpenTexts.file_at(made)[0]
     if length(file.mistakes) == 0 and file.text != text { put_edits(&d, text, file.text) }

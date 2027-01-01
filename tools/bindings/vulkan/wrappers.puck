@@ -2,7 +2,7 @@
 /// it. The names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a
 /// structure is written with only the members that matter, and a command takes the one structure that it reads by
 /// value. The module is raw because Program is.
-raw module Wrappers
+module Wrappers
 import Console
 import Lists
 import Paths
@@ -334,7 +334,7 @@ const head: [[u8]] = [
   "// words of its size, named beside them. A union is the one member the engine uses, which has all of its size.",
   "//",
   "// A member that is left out is zero, and sType is the structure's own. A command takes the structure that it reads by value.",
-  "raw module Vk",
+  "module Vk",
   "",
 ]
 

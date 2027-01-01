@@ -7,7 +7,7 @@
 /// the end under `<folder>-emulated/volume`. Behind a copy of all of it, and only then, it writes
 /// `<folder>-emulated/complete`: the number of files under `volume/puck`, a space, the bytes that they hold and a
 /// newline ([is_whole_copy]).
-raw module Booting
+module Booting
 import BootFiles
 import Checkouts
 import Lists
@@ -145,7 +145,7 @@ export positional fn play(
       medium,
       "\0"
     ])
-    code = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
+    unsafe { code = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32) }
     if code == greatest(u32) { return Checkouts.refuse(first = "cannot start `", second = runs, third = "`") }
   }
   let said = m.read(console) else {

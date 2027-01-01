@@ -73,7 +73,7 @@ struct A {
 fn count(p: [A]) -> u64 { return length(p) }
 property(p: [A]) { count(p = p) == length(p) }
 
-raw module OtherWidths
+module OtherWidths
 fn f(a: T, b: T) -> T where T in integer { return min(a, b) }
 export fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }
 
@@ -170,10 +170,10 @@ fn open(x: T) -> bool where T in any {
 }
 example { open(x = 3u32) }
 
-raw module AddressOrNone
+module AddressOrNone
 fn c(of: ptr?) -> bool { return true }
 
-raw module SizeOfAValue
+module SizeOfAValue
 struct Seat { a: u32 = 0 }
 fn e(s: Seat) -> u64 { return size(s) }
 

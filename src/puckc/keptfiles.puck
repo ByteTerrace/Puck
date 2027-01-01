@@ -9,7 +9,7 @@
 ///
 /// The tree of a text that is gone stays until [settle]. The module is raw because trees lie at addresses and threads
 /// take them.
-raw module KeptFiles
+module KeptFiles
 import Commands
 import Crews
 import Files
@@ -65,7 +65,7 @@ export fn begin_round(s: &Store) {
 
 /// The [Files.File] at an address that is not 0.
 export positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
+  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
 }
 
 /// The text that the [Files.File] at the address [at] was read from.
@@ -101,7 +101,7 @@ const most_tries: u32 = 4
 // A source has fewer bytes ([Files]).
 const most_bytes: u64 = 1 << 27
 
-fn look_one(given: ptr) -> u32 {
+unsafe fn look_one(given: ptr) -> u32 {
   let l = &view_from_pointer(&[Look], given, 1)[0]
   l.now = Shell.version(l.path)
   for _ in 0..most_tries {
@@ -136,15 +136,15 @@ export positional fn look(s: &Store, m: &Shell.Shell, all: [u32]) {
     m.room.push(&looks, Look(at = at, path = one.path, was = one.version))
   }
   let given = stack(Lists.List(u64))
-  for k in 0..looks.count { if let one = &looks.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(look_one), given.used())
+  for k in 0..looks.count { if let one = &looks.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
+  unsafe { Crews.run(Commands.crew(&m), address(look_one), given.used()) }
   for l in looks.used() {
     let one = &s.files.used()[l.at] else { break }
     if l.now == l.was { continue }
     s.drop(&one)
     one.version = l.now
     one.memory = l.memory
-    one.text = if l.memory == 0 then "" else view_from_pointer([u8], ptr(l.memory), l.bytes)
+    unsafe { one.text = if l.memory == 0 then "" else view_from_pointer([u8], ptr(l.memory), l.bytes) }
     one.heads = heads_of(&s.room, one.text)
     sat(s.read += 1)
   }
@@ -163,7 +163,7 @@ export positional fn put(s: &Store, at: u32, version: u128, tree: u64) {
 
 // Has [one] have no text. Its tree stays until [settle].
 positional fn drop(s: &Store, one: &Kept) {
-  if one.memory != 0 { Os.release(at = ptr(one.memory)) }
+  if one.memory != 0 { unsafe { Os.release(at = ptr(one.memory)) } }
   if one.tree != 0 { s.room.push(&s.gone, one.tree) }
   one.memory = 0
   one.text = ""

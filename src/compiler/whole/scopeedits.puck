@@ -1,6 +1,6 @@
 /// Lists the E012 edits that a module's permission now covers. Each reading has its own set of modules. Callers take
 /// the union of the edits before replacing any source.
-raw module ScopeEdits
+module ScopeEdits
 import Assembling
 import Builtins
 import Commands

@@ -1,8 +1,8 @@
 /// The functions of a page for sound, which `WebSounds` asks for by their names (`spec/web.md` §5). They are apart from
 /// `Pictures` because the voice program has them as well and no launcher.
-raw module PageSounds
+module PageSounds
 
-foreign sysv "page" {
+unsafe { foreign sysv "page" {
   fn sound_open(is_mic: u32, name: ptr, count: u64, bell: ptr) -> u32
   fn sound_close(is_mic: u32)
   fn sound_level() -> i32
@@ -11,9 +11,9 @@ foreign sysv "page" {
   fn sound_name(is_mic: u32, nth: u32, to: ptr, room: u64) -> i64
   fn sound_give(from: ptr, count: u32, rate: u32, tick: u32) -> u32
   fn sound_collect(who: u32, to: ptr, most: u32, told: ptr) -> u32
-}
+} }
 
-foreign sysv {
+unsafe { foreign sysv {
   fn to_open(is_mic: u32, name: ptr, count: u64, bell: ptr) -> u32 {
     return sound_open(is_mic = is_mic, name = name, count = count, bell = bell)
   }
@@ -30,10 +30,10 @@ foreign sysv {
   fn to_collect(who: u32, to: ptr, most: u32, told: ptr) -> u32 {
     return sound_collect(who = who, to = to, most = most, told = told)
   }
-}
+} }
 
 /// The address of the function [name], or null.
-export positional fn find(name: [u8]) -> ptr {
+export positional unsafe fn find(name: [u8]) -> ptr {
   return if name == "sound_open" then address(to_open)
       else if name == "sound_close" then address(to_close)
       else if name == "sound_level" then address(to_level)

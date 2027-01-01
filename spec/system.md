@@ -18,7 +18,7 @@ call them (`E002`): what a world needs of outside comes as an [input](input.md).
 This one puts the lines of a file in reverse order. Save it as `out/turned/turned.puck`:
 
 ```
-raw module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
+module Turned takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads, Turned
 import Console
 import Environment
 import FileSystem
@@ -30,7 +30,7 @@ import Texts
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return p.end(1) }
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count != 2 {
     Console.write_error("turned <from> <to>\n")

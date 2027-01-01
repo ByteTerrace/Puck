@@ -1,5 +1,5 @@
 /// The files that the constants of a source name.
-raw module Workspace
+module Workspace
 import Texts
 
 const beside: [u8] = "file(\""

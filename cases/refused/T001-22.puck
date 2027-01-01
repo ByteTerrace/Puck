@@ -1,4 +1,4 @@
-raw module Wrong
+module Wrong
 fn fill(all: &[[u8]]) { if length(all) > 0 { all[0] = "constant" } }
 export fn f(all: &[&[u8]]) {
   // says T001

@@ -1,6 +1,6 @@
 /// Runs the machine of `src/std/emulators/humblegamingdeck` against what others have published about the real one. No
 /// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
-raw module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
+module DeckTrials takes Arenas, Bytes, Console, DeckTrials, Disk, Environment, Json, JsonSupplies, Memory, Pages, Program, Services, Startup, Streams, Supplies, Threads
 import Console
 import DeckMachines
 import Decks
@@ -17,9 +17,9 @@ import Texts
 import Time
 import WildCartridges
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 24) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 24) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(1) }
@@ -525,7 +525,7 @@ positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
     stand.deck.press(0, if i % 120 < 8 then .start else .none)
     stand.run(Decks.ticks_for(&clock, rate))
     stand.tones.take(stand.deck.now, &samples)
-    Console.write(view_from_pointer([u8], address(samples), heard * size(i16)))
+    unsafe { Console.write(view_from_pointer([u8], address(samples), heard * size(i16))) }
   }
   return true
 }

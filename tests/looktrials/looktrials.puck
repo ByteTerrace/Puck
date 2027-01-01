@@ -35,7 +35,7 @@
 /// alone, by `nth != most`: then a check is whole and lacks the sum that no proof holds, which is the worst that can
 /// happen here. Leave out [Types.close] in [Sourcing.close]: each check keeps addresses. To take out the last look
 /// alone makes nothing fail, since each loop says too that it was ended.
-raw module LookTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module LookTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Looks, Memory, Os, Pages, Polishing, PresentBuffers, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
 import Arenas
 import BuildCaches
 import Commands
@@ -71,9 +71,9 @@ const low_round: [u8] = "module Low\nimport High\nexport struct Pair { a: u32 = 
 const low_split: [u8] = "module Low\nexport struct Pair { a: u32 = 0 }\nexport positional fn half(n: u32) -> u32 { return n / 2 }\nmodule More\nexport const one: u32 = 1\n"
 const high_wrong: [u8] = "module High\nimport Low\nexport fn first(of: Low.Pair) -> u32 { return Low.half(of.b) }\n"
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return unsafe { Shell.run(work = address(command), start = start) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 1 }
   let words = m.arguments() else { return 2 }
@@ -128,11 +128,11 @@ positional fn checked(
   let files = stack(Lists.List(u64))
   let shelf: &[u64] = m.room.zeros(size(Looks.Held) / 8 + 1)
   if length(shelf) == 0 { return Found(came = .failed) }
-  let h = &view_from_pointer(&[Looks.Held], address(shelf), 1)[0]
+  let h = unsafe { &view_from_pointer(&[Looks.Held], address(shelf), 1)[0] }
   var found = Found(came = .failed)
   if Looks.open(&h, &m.system) {
     for one in sources {
-      let file = u64(Files.read(source = one.text, asked = .tree, by = &m.system))
+      let file = unsafe { u64(Files.read(source = one.text, asked = .tree, by = &m.system)) }
       m.room.push(&files, file)
       Looks.add(&h, one.path, file, true)
     }
@@ -151,7 +151,7 @@ positional fn checked(
   }
   Looks.close(&h)
   for file in files.used() {
-    if file != 0 { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) }
+    if file != 0 { unsafe { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) } }
   }
   found.ranges = sat(m.system.reserved.all.ranges - before)
   return found
@@ -171,7 +171,7 @@ positional fn tries(m: &Shell.Shell, name: [u8], sources: [Source], code: [u8]) 
         cache.compiler = "trial"
         let _ = cache.begin(name)
       }
-      let store = view_from_pointer(&[BuildCaches.Cache], address(cache), if keeps then 1 else 0)
+      let store = unsafe { view_from_pointer(&[BuildCaches.Cache], address(cache), if keeps then 1 else 0) }
       if not ends_everywhere(&m, name, sources, cores, crew, store, whole) { is_right = false }
       if keeps { cache.close() }
     }
@@ -245,7 +245,7 @@ positional fn occurs(text: [u8], part: [u8]) -> bool { return Texts.find(text = 
 // Zeroed memory for a check, or none.
 positional fn shelf(m: &Shell.Shell) -> &[Looks.Held] {
   let words: &[u64] = m.room.zeros(size(Looks.Held) / 8 + 1)
-  return view_from_pointer(&[Looks.Held], address(words), if length(words) == 0 then 0 else 1)
+  return unsafe { view_from_pointer(&[Looks.Held], address(words), if length(words) == 0 then 0 else 1) }
 }
 
 // What [h] says of the file [path].
@@ -264,11 +264,11 @@ positional fn told_before(m: &Shell.Shell, h: &Looks.Held, path: [u8], at: u32, 
 
 // Reads [text], or 0.
 positional fn file_of(m: &Shell.Shell, text: [u8]) -> u64 {
-  return u64(Files.read(source = text, asked = .tree, by = &m.system))
+  return unsafe { u64(Files.read(source = text, asked = .tree, by = &m.system)) }
 }
 
 positional fn drop(file: u64) {
-  if file != 0 { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) }
+  if file != 0 { unsafe { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) } }
 }
 
 // Looks at the text [now] of the file [path] against the program of `Low` and `High`, which has to come out as [how]
@@ -403,7 +403,7 @@ positional fn times(m: &Shell.Shell, folders: [Shell.Path]) -> bool {
   }
   let held = &shelf(&m)[0] else { return hold(&m, false, ["no memory"]) }
   let words: &[u64] = m.room.zeros(size(BuildCaches.Cache) / 8 + 1)
-  let store = view_from_pointer(&[BuildCaches.Cache], address(words), if length(words) == 0 then 0 else 1)
+  let store = unsafe { view_from_pointer(&[BuildCaches.Cache], address(words), if length(words) == 0 then 0 else 1) }
   let cache = &store[0] else { return hold(&m, false, ["no memory"]) }
   if not cache.open(by = &m.system) or not Looks.open(&held, &m.system) { return hold(&m, false, ["no memory"]) }
   cache.compiler = "trial"

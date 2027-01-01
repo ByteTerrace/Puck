@@ -1,11 +1,11 @@
 /// The functions of a page that a node asks for by their names: those of the picture, what the player did, datagrams
 /// and sound (`spec/web.md` §6, §7 and §10). An image takes no function of the page itself, so each stands here once
 /// more, and its address leads there. `host.sym` gives the node the function `find` of `page`, which finds the others.
-raw module Pictures
+module Pictures
 import Bytes
 import PageSounds
 
-foreign sysv "gpu" {
+unsafe { foreign sysv "gpu" {
   fn begin() -> u32
   fn program(which: u32, shown: u64, work: u64)
   fn pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32)
@@ -13,17 +13,17 @@ foreign sysv "gpu" {
   fn next(to: ptr) -> u32
   fn draw(frame: ptr)
   fn release()
-}
-foreign sysv "page" {
+} }
+unsafe { foreign sysv "page" {
   fn use_keys(names: ptr, count: u64, requests: u32)
   fn write_at(place: u32, height: u32)
   fn rumble(gamepad: u32, motors: u32)
   fn take_events(to: ptr, most: u32, bell: ptr) -> u32
   fn send_datagrams(batch: ptr) -> u32
   fn receive_datagrams(batch: ptr) -> u32
-}
+} }
 
-foreign sysv {
+unsafe { foreign sysv {
   fn to_begin() -> u32 { return begin() }
   fn to_program(which: u32, shown: u64, work: u64) { program(which = which, shown = shown, work = work) }
   fn to_pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32) {
@@ -46,9 +46,9 @@ foreign sysv {
   fn to_events(to: ptr, most: u32, bell: ptr) -> u32 { return take_events(to = to, most = most, bell = bell) }
   fn to_send(batch: ptr) -> u32 { return send_datagrams(batch = batch) }
   fn to_receive(batch: ptr) -> u32 { return receive_datagrams(batch = batch) }
-}
+} }
 
-foreign sysv {
+unsafe { foreign sysv {
   fn find_own(name: ptr) -> ptr {
     // A name that cannot be read names no function.
     let own = Bytes.borrow_c_string(p = name) else { return null }
@@ -67,10 +67,10 @@ foreign sysv {
         else if own == "receive_datagrams" then address(to_receive)
         else PageSounds.find(own)
   }
-}
+} }
 
 /// The address of the function [name] of [library], or null.
-export fn find(library: ptr, name: ptr) -> ptr {
+export unsafe fn find(library: ptr, name: ptr) -> ptr {
   let of = Bytes.borrow_c_string(p = library) else { return null }
   let wanted = Bytes.borrow_c_string(p = name) else { return null }
   return if of == "page" and wanted == "find" then address(find_own) else null

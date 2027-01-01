@@ -15,7 +15,7 @@
 /// which the file of losses has a `1`, one letter for each packet, and uses what the packet behind a missing one says
 /// of it if the last word is 1. The last one needs no file: it has the codec open what it packs itself ([OpusRounds]),
 /// 25 packets each time, whose bytes add up to the same on every machine, or as many as it is told and says their sums.
-raw module OpusTrials takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages
+module OpusTrials takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages
 import Arenas
 import OpusDecoder
 import OpusEncoder
@@ -34,7 +34,7 @@ struct Room {
 entry(start: ptr) -> u32 {
   let words = stack([[u8]; 11])
   let kept = stack([[u8; 1024]; 11])
-  for i in 0..11 { words[i] = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
+  for i in 0..11 { unsafe { words[i] = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" } }
   if words[0] == "decode" { return decode(&kept[1], &kept[2], number(words[3]), number(words[4])) }
   if words[0] == "encode" {
     let ask = stack(Ask)
@@ -79,12 +79,12 @@ const all_rounds: [Round] = [
 ]
 
 positional fn rounds(packets: u32) -> u32 {
-  let place = Os.reserve(bytes = size(OpusRounds.Pair))
-  if place == null { return 1 }
+  let place = unsafe { Os.reserve(bytes = size(OpusRounds.Pair)) }
+  if unsafe { place == null } { return 1 }
   var other: u64 = 0
   for one in all_rounds {
     let count = if packets == 0 then 25 else packets
-    let bytes = OpusRounds.there_and_back(&OpusRounds.Pair(place), one.how, one.use, one.channels, one.count, count)
+    let bytes = unsafe { OpusRounds.there_and_back(&OpusRounds.Pair(place), one.how, one.use, one.channels, one.count, count) }
     told(one.what, bytes)
     if bytes == 0 or (count == 25 and bytes != one.bytes) { wrap(other += 1) }
   }
@@ -121,9 +121,9 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
   if not arena.open(by = &system, first = 1 << 20) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   if not own.decoder.open(rate = rate, channels = channels) { return 2 }
-  let packets = Os.open_read(path = address(from))
-  let _ = Os.remove(path = address(to))
-  let samples = Os.open_over(path = address(to))
+  let packets = unsafe { Os.open_read(path = address(from)) }
+  let _ = unsafe { Os.remove(path = address(to)) }
+  let samples = unsafe { Os.open_over(path = address(to)) }
   if packets == 0 or samples == 0 { return 1 }
   var count: u64 = 0
   var other: u64 = 0
@@ -147,7 +147,7 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
     if made == 0 { wrap(refused += 1) }
     if bytes != 0 and range != 0 and range != own.decoder.last_range { wrap(other += 1) }
     let done = own.samples[0..u64(made) * channels] else { return 1 }
-    let _ = Os.write(file = samples, bytes = view_from_pointer([u8], address(done), size(done)))
+    let _ = unsafe { Os.write(file = samples, bytes = view_from_pointer([u8], address(done), size(done))) }
     wrap(count += 1)
   }
   Os.close(file = samples)
@@ -172,10 +172,10 @@ positional fn lose(
   if not arena.open(by = &system, first = 1 << 20) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   if not own.decoder.open(rate = rate, channels = channels) { return 2 }
-  let packets = Os.open_read(path = address(from))
-  let missing = Os.open_read(path = address(losses))
-  let _ = Os.remove(path = address(to))
-  let samples = Os.open_over(path = address(to))
+  let packets = unsafe { Os.open_read(path = address(from)) }
+  let missing = unsafe { Os.open_read(path = address(losses)) }
+  let _ = unsafe { Os.remove(path = address(to)) }
+  let samples = unsafe { Os.open_over(path = address(to)) }
   if packets == 0 or missing == 0 or samples == 0 { return 1 }
   var lost: u32 in 0..=1000 = 0
   var last: u32 in 0..=OpusDecoder.samples_most = 0
@@ -202,7 +202,7 @@ positional fn lose(
       )
           else 0
       let done = own.samples[0..u64(made) * channels] else { return 1 }
-      let _ = Os.write(file = samples, bytes = view_from_pointer([u8], address(done), size(done)))
+      let _ = unsafe { Os.write(file = samples, bytes = view_from_pointer([u8], address(done), size(done))) }
       last = min(made, OpusDecoder.samples_most)
     }
     lost = 0
@@ -228,15 +228,15 @@ positional fn encode(from: [u8; 1024], to: [u8; 1024], ask: Ask) -> u32 {
   let e = &own.encoder
   if not e.open(rate = ask.rate, channels = ask.channels, use = ask.use) { return 2 }
   e.set(how = ask.how)
-  let samples = Os.open_read(path = address(from))
-  let _ = Os.remove(path = address(to))
-  let packets = Os.open_over(path = address(to))
+  let samples = unsafe { Os.open_read(path = address(from)) }
+  let _ = unsafe { Os.remove(path = address(to)) }
+  let packets = unsafe { Os.open_over(path = address(to)) }
   if samples == 0 or packets == 0 { return 1 }
   let pcm = &own.samples[0..u64(ask.count) * ask.channels] else { return 2 }
   var count: u64 = 0
   var bytes: u64 = 0
   var time: u64 = 0
-  while read_all(samples, &view_from_pointer(&[u8], address(pcm), size(pcm))) unbounded {
+  while unsafe { read_all(samples, &view_from_pointer(&[u8], address(pcm), size(pcm))) } unbounded {
     let begun = Os.timer().nanoseconds
     let made = e.encode(pcm = pcm, to = &own.packet[0..1500]) else { return 1 }
     wrap(time += Os.timer().nanoseconds - begun)

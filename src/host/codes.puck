@@ -1,7 +1,7 @@
 /// Which plans may give this process code, and the code table of each (`spec/release.md` §4). A store holds more than
 /// was signed: a save, a replay or an argument can name a plan of anybody. So [find] is asked before a plan is opened
 /// or fetched, and it goes only from the release that runs to what came before.
-raw module Codes
+module Codes
 import ContentStore
 import DurableFiles
 import FileAccess
@@ -21,7 +21,7 @@ struct State {
   // A Found, or null if the system gave no memory for one.
   last: ptr
 }
-cell state
+unsafe { cell state }
 
 // The most bytes of a file under rules/, the characters of its line, and the most tables that [find] walks.
 const rules_file_most = 1024
@@ -48,7 +48,7 @@ const after_names: u64 = 80
 /// Has [find] go from the release [text], whose digest is at [name], from here on. Where an author [follows] the
 /// launch, it takes what `puckc` made instead. Has the worlds of the release be found by their rules, and returns
 /// `false` after recording the error if the store cannot keep that. [name] stays.
-export fn take_release(text: [u8], name: ptr, follows: bool) -> bool {
+export unsafe fn take_release(text: [u8], name: ptr, follows: bool) -> bool {
   let s = &State(address(state))
   s.release = name
   s.follows = follows
@@ -71,18 +71,18 @@ fn note_rules(plan: [u8; 32]) -> bool {
   FileAccess.drop(file = opened.rest)
   let there = stack([u8; 32])
   if leads(folder = of_rules, from = rules, to = there) and there == plan { return true }
-  let path = StorePaths.path_of(after = of_rules, name = rules, out = stack([u8; Os.path_room]))
+  let path = unsafe { StorePaths.path_of(after = of_rules, name = rules, out = stack([u8; Os.path_room])) }
   let text = stack([u8; rules_line])
   let w = stack(Texts.Writer(to = text))
   w.write_hex(plan)
   w.write("\n")
-  return StorePaths.make_folder("/rules", "") and DurableFiles.write_file(path = path, bytes = text, runs = false)
+  return unsafe { StorePaths.make_folder("/rules", "") and DurableFiles.write_file(path = path, bytes = text, runs = false) }
 }
 
 fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
-  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; Os.path_room]))
+  let path = unsafe { StorePaths.path_of(after = folder, name = from, out = stack([u8; Os.path_room])) }
   let file = stack(Texts.Cursor)
-  if FileAccess.read_file(path = path, most = rules_file_most, to = &file) != .good { return false }
+  if unsafe { FileAccess.read_file(path = path, most = rules_file_most, to = &file) != .good } { return false }
   let good = Texts.read_hex(text = file.rest[0..64] else "", to = to)
   FileAccess.drop(file = file.rest)
   return good
@@ -99,10 +99,10 @@ export fn plan_of(rules: [u8; 32], plan: &[u8; 32]) -> bool { return leads(folde
 /// only what was signed is opened or fetched on the way, and [plan] itself is not. Returns `none` if the release does
 /// not go back to it, and what else than `.got` if a table on the way cannot be had. One thread asks at a time.
 export fn find(kind: [u8], family: [u8], plan: [u8; 32], to: &[u8; 32]) -> ChannelDownloads.Outcome? {
-  let s = &State(address(state))
+  let s = unsafe { &State(address(state)) }
   if s.follows { return if leads(folder = of_code(), from = plan, to = to) then .got else .not_found }
   let w = stack(Way)
-  let last = if s.last == null then stack(Found) else &Found(s.last)
+  let last = unsafe { if s.last == null then stack(Found) else &Found(s.last) }
   if Texts.nth_part(last.kind, '\0', 0) == kind and Texts.nth_part(last.family, '\0', 0) == family {
     w.table = last.table
     if walk(w = &w, plan = plan, most = 2, next = () { read(w = &w) }) == .got {
@@ -111,13 +111,13 @@ export fn find(kind: [u8], family: [u8], plan: [u8; 32], to: &[u8; 32]) -> Chann
       return .got
     }
   }
-  if s.release == null { return none }
+  if unsafe { s.release == null } { return none }
   let manifest = stack(Texts.Cursor)
-  let had = ChannelDownloads.open_or_download(
+  let had = unsafe { ChannelDownloads.open_or_download(
     name = view_from_pointer(&[[u8; 32]], s.release, 1)[0],
     most = ChannelDownloads.text_most,
     to = &manifest,
-  )
+  ) }
   if had != .got { return had }
   let newest = stack([u8; 32])
   let is_listed = Release.plan_of(text = manifest.rest, kind = kind, name = family, plan = newest)

@@ -6,7 +6,7 @@
 /// A version costs what its function costs. One of a function on a cycle of calls with a tail call costs what the
 /// functions of the cycle cost, since it looks through them for those of its loop (`spec/pir.md` §3.11). The function
 /// with their loop has them all, and each other version of one of them finds them to say where its values go.
-raw module Workers
+module Workers
 import Claiming
 import Core
 import Edited
@@ -154,7 +154,7 @@ export positional fn close(t: &Worker) {
 
 // The text of the symbol [symbol] of the program.
 positional fn program_name(k: &Known, symbol: u32) -> [u8] {
-  let m = &view_from_pointer(&[Pir.Module], ptr(k.module), 1)[0]
+  let m = unsafe { &view_from_pointer(&[Pir.Module], ptr(k.module), 1)[0] }
   return Pir.text(of = &m, symbol = symbol)
 }
 

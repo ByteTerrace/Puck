@@ -1,6 +1,6 @@
 /// What holds for any cartridge, tried with those of [WildCartridges]: the fast way of the machine is the plain one,
 /// and a change that was not meant to change what the machine does changes nothing.
-raw module WildPromises
+module WildPromises
 import MulCrc
 import Stands
 import WildCartridges

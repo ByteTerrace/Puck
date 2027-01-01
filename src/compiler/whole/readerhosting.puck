@@ -13,7 +13,7 @@
 /// The system's functions are not bound, so a call of one ends there, as it does in machine code.
 ///
 /// The cost beside that of [Trapping] is some hundred instructions for each one that is run.
-raw module ReaderHosting
+module ReaderHosting
 import Arm64Reader
 import Bytes
 import Faults
@@ -55,40 +55,40 @@ struct Root {
   seats: ptr           // The [Seat] of each.
   images: ptr          // As many [Image]s: each seat has a copy of the program of its own.
 }
-cell root
+unsafe { cell root }
 
-positional fn seat_at(seat: u32) -> ptr {
+positional unsafe fn seat_at(seat: u32) -> ptr {
   return Root(address(root)).seats + u64(min(seat, Trapping.seats - 1)) * size(Seat)
 }
 
-positional fn image_at(k: u32) -> ptr {
+positional unsafe fn image_at(k: u32) -> ptr {
   return Root(address(root)).images + u64(min(k, Trapping.seats - 1)) * size(Image)
 }
 
 /// Fills [to] with how ARM64 code runs here. Returns `false` where it cannot: the reader needs machine code of this
 /// processor to run in.
 export positional fn open(to: &Hosting.Host) -> bool {
-  let native = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let native = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
   if not Trapping.open(&native) { return false }
-  let r = &Root(address(root))
-  r.call = native.call
-  r.enter = native.enter
-  if r.seats == null { r.seats = Os.reserve(bytes = u64(Trapping.seats) * size(Seat)) }
-  if r.images == null { r.images = Os.reserve(bytes = u64(Trapping.seats) * size(Image)) }
-  if r.seats == null or r.images == null { return false }
-  to = Hosting.Host(
+  let r = unsafe { &Root(address(root)) }
+  unsafe { r.call = native.call }
+  unsafe { r.enter = native.enter }
+  if unsafe { r.seats == null } { unsafe { r.seats = Os.reserve(bytes = u64(Trapping.seats) * size(Seat)) } }
+  if unsafe { r.images == null } { unsafe { r.images = Os.reserve(bytes = u64(Trapping.seats) * size(Image)) } }
+  if unsafe { r.seats == null or r.images == null } { return false }
+  unsafe { to = Hosting.Host(
     place = address(place),
     release = address(release),
     call = address(call),
     enter = address(enter),
     windows = false,
     lend = address(give),
-  )
+  ) }
   return true
 }
 
 // Copies the program to memory that begins on a page, as `adrp` counts, and finds the row of each instruction.
-fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
+unsafe fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let code = min(executable, count)
   let behind = sat(count + 15) / 16 * 16
   let at = Os.reserve(bytes = sat(behind + code / 2))
@@ -109,7 +109,7 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   return null
 }
 
-fn release(copy: ptr) {
+unsafe fn release(copy: ptr) {
   for k in 0..Trapping.seats {
     let image = &Image(image_at(k))
     if image.from == copy { image.from = null }
@@ -118,13 +118,13 @@ fn release(copy: ptr) {
 }
 
 fn enter(seat: u32) {
-  let r = &Root(address(root))
-  let native = stack(Hosting.Host(place = null, release = null, call = r.call, enter = r.enter, windows = false))
+  let r = unsafe { &Root(address(root)) }
+  let native = unsafe { stack(Hosting.Host(place = null, release = null, call = r.call, enter = r.enter, windows = false)) }
   Hosting.enter_seat(native, seat)
 }
 
 // [Hosting.lend].
-fn give(seat: u32, slot: u32, from: ptr, bytes: u64) {
+unsafe fn give(seat: u32, slot: u32, from: ptr, bytes: u64) {
   let s = &Seat(seat_at(seat))
   if slot >= Arm64Reader.most_stretches - 1 { return }
   s.given[slot + 1] = Arm64Reader.Stretch(at = u64(from), bytes = bytes, writes = true)
@@ -133,8 +133,8 @@ fn give(seat: u32, slot: u32, from: ptr, bytes: u64) {
 // The place of the image whose code has [target], or `none`.
 positional fn image_of(target: u64) -> u32? {
   for k in 0..Trapping.seats {
-    let image = &Image(image_at(k))
-    let from = u64(image.from)
+    let image = unsafe { &Image(image_at(k)) }
+    let from = unsafe { u64(image.from) }
     if from != 0 and target >= from and wrap(target - from) < image.code { return k }
   }
   return none
@@ -142,10 +142,10 @@ positional fn image_of(target: u64) -> u32? {
 
 // Gives the seat a stack of [needed] bytes and a page, all zeros.
 positional fn lay_stack(s: &Seat, needed: u64) {
-  if s.stack != null { Os.release(at = s.stack) }
+  if unsafe { s.stack != null } { unsafe { Os.release(at = s.stack) } }
   let bytes = sat(min(needed, Trapping.most_needed) + 2 * page - 1) / page * page
-  s.stack = Os.reserve(bytes = bytes)
-  s.laid = if s.stack == null then 0 else bytes
+  unsafe { s.stack = Os.reserve(bytes = bytes) }
+  unsafe { s.laid = if s.stack == null then 0 else bytes }
 }
 
 // Says in [to] that the call ended with a fault that has these words.
@@ -156,7 +156,7 @@ positional fn say(to: &Hosting.Ended, words: [u8]) {
   to.count = wrap(u32(length(w.shortened())))
 }
 
-fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
+unsafe fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let r = &Root(address(root))
   let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
   let seat = min(to.seat, Trapping.seats - 1)

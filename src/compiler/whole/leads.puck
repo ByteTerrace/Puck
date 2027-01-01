@@ -1,7 +1,7 @@
 /// Where a module names other modules, decided by its tree alone. [Sourcing] hands to the reading of a module what this
 /// says and what that leads to, and [SourceFacts] has a kept verdict hang on the same: one that hung on less would hold
 /// where it does not.
-raw module Leads
+module Leads
 import Grammar
 import Lists
 import Supplies

@@ -1,7 +1,7 @@
 /// Multi-threaded trials of [Places]: freeing and reusing the last place of a full table, watching a leaving place, and
 /// racing a new start against an edit. Runs the same functions that `Scheduler` calls. The module is `raw` because
 /// threads share the sets and handoff words.
-raw module PlaceTrials
+module PlaceTrials
 import AtomicBitSets
 import Crews
 import Os
@@ -39,14 +39,14 @@ export fn begin_return(t: &ReturnTrial, milliseconds: u32) -> bool {
   t.going.add(last_place)
   t.busy.add(last_place)
   t.called.add(last_place)
-  store_release(u32, address(t.state), leaving)
-  return Crews.begin(
+  unsafe { store_release(u32, address(t.state), leaving) }
+  return unsafe { Crews.begin(
     crew = &t.crew,
     size = 3,
     shared = address(t),
     work = address(return_work),
     milliseconds = milliseconds,
-  )
+  ) }
 }
 
 /// Waits for [ReturnTrial] to finish and returns what was wrong, or an empty text.
@@ -57,7 +57,7 @@ export fn end_return(t: &ReturnTrial) -> [u8] {
   return if t.watches == 0 then "no frame watched the new world" else ""
 }
 
-fn return_work(given: ptr) -> u32 {
+unsafe fn return_work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[ReturnTrial], seat.shared, 1)[0]
   Crews.meet(crew = &t.crew)
@@ -79,7 +79,7 @@ fn worker_return(t: &ReturnTrial) {
       Os.step_aside()
       continue
     }
-    store_release(u32, address(t.freed), 1)
+    unsafe { store_release(u32, address(t.freed), 1) }
     Places.return_place(called = &t.called, busy = &t.busy, finished = &t.finished, i = last_place)
   }
 }
@@ -97,13 +97,13 @@ fn tick_return(t: &ReturnTrial) {
       Crews.wrong(&t.crew, "the old world lost its place before the tick thread freed it")
       return
     }
-    if t.busy.contains(last_place) or t.called.contains(last_place) or load_acquire(u32, address(t.freed)) == 0 {
+    if unsafe { t.busy.contains(last_place) or t.called.contains(last_place) or load_acquire(u32, address(t.freed)) == 0 } {
       Crews.wrong(&t.crew, "worker returned a place it was still using")
       return
     }
     let _ = t.finished.remove(last_place)
-    store_release(u32, address(t.state), gone)
-    Places.free_place(
+    unsafe { store_release(u32, address(t.state), gone) }
+    unsafe { Places.free_place(
       state = address(t.state),
       coming = &t.coming,
       going = &t.going,
@@ -111,23 +111,23 @@ fn tick_return(t: &ReturnTrial) {
       used = &t.used,
       i = last_place,
       keep = false,
-    )
-    if t.used.first_absent() != last_place or t.going.contains(last_place) or load_acquire(u32, address(t.state)) != 0 {
+    ) }
+    if unsafe { t.used.first_absent() != last_place or t.going.contains(last_place) or load_acquire(u32, address(t.state)) != 0 } {
       Crews.wrong(&t.crew, "freed place was not available")
       return
     }
-    store_release(u32, address(t.freed), 0)
+    unsafe { store_release(u32, address(t.freed), 0) }
     t.used.add(last_place)
-    store_release(u32, address(t.state), active)
+    unsafe { store_release(u32, address(t.state), active) }
     // Give the first frame a turn even on a machine running one thread at a time.
     if t.rounds == 0 {
-      while load_acquire(u64, address(t.watches)) == 0 unbounded {
+      while unsafe { load_acquire(u64, address(t.watches)) == 0 } unbounded {
         if Crews.is_over(crew = &t.crew) { return }
         Os.step_aside()
       }
     }
     t.going.add(last_place)
-    store_release(u32, address(t.state), leaving)
+    unsafe { store_release(u32, address(t.state), leaving) }
     t.busy.add(last_place)
     t.called.add(last_place)
     wrap(t.rounds += 1)
@@ -139,7 +139,7 @@ fn frame_watch(t: &ReturnTrial) {
   var attempts: u64 = 0
   while not Crews.is_over(crew = &t.crew) unbounded {
     if Places.watch_enter(watched = &t.watched, going = &t.going, at = last_place) {
-      let state = load_acquire(u32, address(t.state))
+      let state = unsafe { load_acquire(u32, address(t.state)) }
       if state == gone {
         Crews.wrong(&t.crew, "watch saw a gone world after going was cleared")
         let _ = t.watched.remove(last_place)
@@ -147,13 +147,13 @@ fn frame_watch(t: &ReturnTrial) {
       }
       if state == active {
         for _ in 0..8 {
-          if load_acquire(u32, address(t.freed)) != 0 {
+          if unsafe { load_acquire(u32, address(t.freed)) != 0 } {
             Crews.wrong(&t.crew, "worker freed a world while a frame watched it")
             let _ = t.watched.remove(last_place)
             return
           }
         }
-        store_release(u64, address(t.watches), wrap(t.watches + 1))
+        unsafe { store_release(u64, address(t.watches), wrap(t.watches + 1)) }
       }
     }
     let _ = t.watched.remove(last_place)
@@ -175,13 +175,13 @@ export struct EditTrial {
 /// Starts worker and tick threads racing [Places.claim_seat]/[Places.release_seat] against
 /// [Places.claim_edit]/[Places.clear_edit].
 export fn begin_edit(t: &EditTrial, milliseconds: u32) -> bool {
-  return Crews.begin(
+  return unsafe { Crews.begin(
     crew = &t.crew,
     size = 2,
     shared = address(t),
     work = address(edit_work),
     milliseconds = milliseconds,
-  )
+  ) }
 }
 
 /// Waits for [EditTrial] to finish and returns what was wrong, or an empty text.
@@ -192,7 +192,7 @@ export fn end_edit(t: &EditTrial) -> [u8] {
   return if t.edits == 0 then "no edit was taken" else ""
 }
 
-fn edit_work(given: ptr) -> u32 {
+unsafe fn edit_work(given: ptr) -> u32 {
   let seat = &Crews.Seat(given)
   let t = &view_from_pointer(&[EditTrial], seat.shared, 1)[0]
   // Stop the first start twice after the worker's empty scan. First the bit is still absent,
@@ -232,41 +232,41 @@ fn worker_edit(t: &EditTrial) {
   while not Crews.is_over(crew = &t.crew) unbounded {
     wrap(attempts += 1)
     if attempts % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
-    if not Places.claim_edit(edit_waits = address(t.edit_waits), coming = &t.coming) {
+    if unsafe { not Places.claim_edit(edit_waits = address(t.edit_waits), coming = &t.coming) } {
       Os.step_aside()
       continue
     }
-    store_release(u32, address(t.edit_active), 1)
+    unsafe { store_release(u32, address(t.edit_active), 1) }
     for _ in 0..8 {
       if not t.coming.is_empty() {
         Crews.wrong(&t.crew, "a start slipped into coming during an edit")
-        store_release(u32, address(t.edit_active), 0)
-        let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
+        unsafe { store_release(u32, address(t.edit_active), 0) }
+        let _ = unsafe { Places.clear_edit(edit_waits = address(t.edit_waits)) }
         return
       }
     }
-    store_release(u32, address(t.edit_active), 0)
-    let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
+    unsafe { store_release(u32, address(t.edit_active), 0) }
+    let _ = unsafe { Places.clear_edit(edit_waits = address(t.edit_waits)) }
     wrap(t.edits += 1)
     // Without this the next claim can win every time, and a short trial ends before any question got in.
     Os.step_aside()
   }
-  let _ = Places.clear_edit(edit_waits = address(t.edit_waits))
+  let _ = unsafe { Places.clear_edit(edit_waits = address(t.edit_waits)) }
 }
 
 fn tick_seat(t: &EditTrial) {
   while not Crews.is_over(crew = &t.crew) unbounded {
-    if not Places.claim_seat(edit_waits = address(t.edit_waits)) {
+    if unsafe { not Places.claim_seat(edit_waits = address(t.edit_waits)) } {
       Os.step_aside()
       continue
     }
-    if load_acquire(u32, address(t.edit_active)) != 0 {
+    if unsafe { load_acquire(u32, address(t.edit_active)) != 0 } {
       Crews.wrong(&t.crew, "a start claimed seating during an edit")
-      Places.release_seat(edit_waits = address(t.edit_waits))
+      unsafe { Places.release_seat(edit_waits = address(t.edit_waits)) }
       return
     }
     t.coming.add(last_place)
-    Places.release_seat(edit_waits = address(t.edit_waits))
+    unsafe { Places.release_seat(edit_waits = address(t.edit_waits)) }
     wrap(t.starts += 1)
     if t.starts % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
     let _ = t.coming.remove(last_place)

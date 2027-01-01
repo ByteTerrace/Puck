@@ -7,7 +7,7 @@
 /// others are the ends of the kind or lie around zero ([draw]). A product of half its width, a lane of another width or
 /// a sign taken for a bit shows only with such numbers. They have their turn too where memory ends right behind them,
 /// or begins, as in `LoopsWhereMemoryEnds`.
-raw module LoopsOverEachKind
+module LoopsOverEachKind
 import Bits
 
 const most: u32 = 200
@@ -446,7 +446,7 @@ fn part_of(
   ends: bool,
 ) -> &[T] where T in u8, i8, u16, i16, u32, i32, u64, i64 where length(result) == n {
   let from = if ends then sat(length(v) - n) else 0
-  return view_from_pointer(&[T], address(v) + from * size(T), n)
+  return unsafe { view_from_pointer(&[T], address(v) + from * size(T), n) }
 }
 
 // ---- Every loop at every length
@@ -1365,14 +1365,14 @@ property(n: u32 in 0..=60, half: u32 in 0..=130, whole: u32 in 0..=66, seed: u64
   let two = stack([u64; 130])
   draw(to = one, seed = seed)
   draw(to = two, seed = seed)
-  widen_row(
+  unsafe { widen_row(
     to = view_from_pointer(&[u64], address(one[0]) + 8 * whole, n),
     a = view_from_pointer([u32], address(one[0]) + 4 * half, n),
-  )
-  widen_slowly(
+  ) }
+  unsafe { widen_slowly(
     to = view_from_pointer(&[u64], address(two[0]) + 8 * whole, n),
     a = view_from_pointer([u32], address(two[0]) + 4 * half, n),
     no = stack([bool; 60]),
-  )
+  ) }
   all(for i in 0..130 { one[i] == two[i] })
 }

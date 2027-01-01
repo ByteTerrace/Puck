@@ -1,7 +1,7 @@
 /// What the console tells of the worlds that run (`spec/console.md` §1, `describe`): what each exports, with types and
 /// the first sentence of its comment, and which parts its state has. It is all taken from the sources, so whatever a
 /// world exports is told here without a word more. The module is raw because a tree is known by its address.
-raw module Descriptions
+module Descriptions
 import Arenas
 import Assembling
 import Checkouts

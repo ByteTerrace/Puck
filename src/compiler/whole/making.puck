@@ -16,7 +16,7 @@
 /// With a [Making.cache] that is open, a second [make] of the same files and order gives back the bytes and messages of
 /// the first one and reads no module further than [add] did: it costs one digest of the sources. Where the sources are
 /// other ones, what the cache has of proofs and checks of functions and of their code is not made again.
-raw module Making
+module Making
 import Traces
 import Arenas
 import Binaries
@@ -175,7 +175,7 @@ const long_list_bytes: u64 = 1 << 28
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
 export positional fn open(h: &Making, by: &Pages.System) -> bool {
-  h.by = address(by)
+  unsafe { h.by = address(by) }
   if not h.kept.open(by = &by, first = first_bytes) { return false }
   h.kept.count_as(u32(Purposes.Purpose.making))
   h.room.open(&h.kept.source)
@@ -192,7 +192,7 @@ export positional fn open(h: &Making, by: &Pages.System) -> bool {
 }
 
 positional fn system(h: &Making) -> &[Pages.System] where length(result) == 1 {
-  return view_from_pointer(&[Pages.System], ptr(h.by), 1)
+  return unsafe { view_from_pointer(&[Pages.System], ptr(h.by), 1) }
 }
 
 /// Takes the file [path] with its [text], whose modules are compiled if [is_asked] and else only known by name. The
@@ -259,7 +259,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   let by = &system(&h)[0]
   h.image = []
   let p = &h.program
-  if h.cache.is_open { h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1) }
+  if h.cache.is_open { unsafe { h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1) } }
   // The passes use the lines with `=>` of every module that the program has, also of one that it only names.
   p.lines = order.lines
   p.checks_trials = order.checks_trials

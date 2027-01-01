@@ -1,4 +1,4 @@
 /// An address made of a sum that its own type does not have is the whole sum.
-raw module AnAddressOutOfTwoNumbers
-fn past(a: u32, b: u32) -> u64 { return u64(ptr(a + b)) }
+module AnAddressOutOfTwoNumbers
+fn past(a: u32, b: u32) -> u64 { return unsafe { u64(ptr(a + b)) } }
 example { past(a = greatest(u32), b = 1) == 1 << 32 }

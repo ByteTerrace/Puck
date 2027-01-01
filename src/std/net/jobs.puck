@@ -15,7 +15,7 @@
 /// that last part is kept, whatever in it looks like a token or a key is taken out ([add_foreign]).
 ///
 /// The module is raw because threads share a base by its address.
-raw module Jobs
+module Jobs
 import Arenas
 import Admissions
 import Durations
@@ -117,11 +117,11 @@ export fn open_base() -> &[Base] {
   let system = stack(Pages.System)
   if not Surroundings.give_memory(&system) { return [] }
   let bytes = Pages.whole(bytes = size(Base)) else { return [] }
-  let at = system.reserve(bytes)
-  if at == null or not system.commit(at = at, bytes = bytes) { return [] }
-  let own = &view_from_pointer(&[Base], at, 1)
+  let at = unsafe { system.reserve(bytes) }
+  if unsafe { at == null or not system.commit(at = at, bytes = bytes) } { return [] }
+  let own = unsafe { &view_from_pointer(&[Base], at, 1) }
   if not start_base(&own[0]) {
-    system.release(at = at, bytes = bytes)
+    unsafe { system.release(at = at, bytes = bytes) }
     return []
   }
   return own
@@ -145,7 +145,7 @@ export positional fn close_base(b: &Base) {
   b.arena.close()
   let system = stack(Pages.System)
   if not Surroundings.give_memory(&system) { return }
-  system.release(at = address(b), bytes = Pages.whole(bytes = size(Base)) else 0)
+  unsafe { system.release(at = address(b), bytes = Pages.whole(bytes = size(Base)) else 0) }
 }
 
 /// Has the setting [name] be [value], whatever the variable of that name says. Any thread can do so, and the lock is
@@ -167,29 +167,29 @@ positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
 
 /// Takes the lock of [b], for a few steps in memory and never for a request.
 export positional fn lock(b: &Base) {
-  if atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked { return }
-  while atomic_exchange(u32, address(b.word), awaited) != unlocked unbounded {
-    Surroundings.wait(address(b.word), awaited, Durations.seconds(1))
+  if unsafe { atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked } { return }
+  while unsafe { atomic_exchange(u32, address(b.word), awaited) != unlocked } unbounded {
+    unsafe { Surroundings.wait(address(b.word), awaited, Durations.seconds(1)) }
   }
 }
 
 /// Lets go of the lock.
 export positional fn unlock(b: &Base) {
-  if atomic_exchange(u32, address(b.word), unlocked) == awaited { Surroundings.wake(address(b.word)) }
+  if unsafe { atomic_exchange(u32, address(b.word), unlocked) == awaited } { unsafe { Surroundings.wake(address(b.word)) } }
 }
 
 /// Lets go of the lock, waits until another thread calls [tell], for [milliseconds] at most, and takes the lock again.
 export positional fn wait_for_news(b: &Base, milliseconds: u32) {
-  let seen = atomic_add(u32, address(b.turns), 0)
+  let seen = unsafe { atomic_add(u32, address(b.turns), 0) }
   unlock(&b)
-  Surroundings.wait(address(b.turns), seen, Durations.milliseconds(milliseconds))
+  unsafe { Surroundings.wait(address(b.turns), seen, Durations.milliseconds(milliseconds)) }
   lock(&b)
 }
 
 /// Tells all who wait for news that there are some.
 export positional fn tell(b: &Base) {
-  atomic_add(u32, address(b.turns), 1)
-  Surroundings.wake(address(b.turns))
+  unsafe { atomic_add(u32, address(b.turns), 1) }
+  unsafe { Surroundings.wake(address(b.turns)) }
 }
 
 // A copy of a secret in the heap. The lock is held.
@@ -204,7 +204,7 @@ positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
 positional fn moved_out(b: &Base, s: Secrets.Secret) {
   if not Secrets.is_there(s) { return }
   Secrets.wipe(s)
-  b.heap.free(at = ptr(s.at), had = s.count)
+  unsafe { b.heap.free(at = ptr(s.at), had = s.count) }
 }
 
 /// Returns a copy of [grant] in the heap of [b]. The lock is held.
@@ -222,7 +222,7 @@ export positional fn unshelve(b: &Base, grant: Admissions.Grant) {
 // ---- A job
 
 /// The job at [at], for a function that a credential or a service has by its address.
-export positional fn at_address(at: ptr) -> &[Job] where length(result) == 1 { return view_from_pointer(&[Job], at, 1) }
+export positional unsafe fn at_address(at: ptr) -> &[Job] where length(result) == 1 { return view_from_pointer(&[Job], at, 1) }
 
 /// Returns a job for the work of [b], as a view of one, or an empty one if the system gives no memory. Any thread can
 /// ask for one.
@@ -231,7 +231,7 @@ export positional fn open(b: &Base) -> &[Job] {
   let at = b.spare.pop() else 0
   if at != 0 {
     unlock(&b)
-    let own = &view_from_pointer(&[Job], ptr(at), 1)
+    let own = unsafe { &view_from_pointer(&[Job], ptr(at), 1) }
     if not start(&own[0], &b) { return [] }
     return own
   }
@@ -245,7 +245,7 @@ export positional fn open(b: &Base) -> &[Job] {
 }
 
 positional fn start(j: &Job, b: &Base) -> bool {
-  j.base = address(b)
+  unsafe { j.base = address(b) }
   j.until = none
   if not Surroundings.give_memory(&j.system)
       or not j.arena.open(by = &j.system, first = first_block)
@@ -275,13 +275,13 @@ export positional fn close(j: &Job) {
   j.lasting.close()
   let b = &base_of(&j)[0]
   lock(&b)
-  b.room.push(&b.spare, u64(address(j)))
+  unsafe { b.room.push(&b.spare, u64(address(j))) }
   unlock(&b)
 }
 
 /// The base of [j].
 export positional fn base_of(j: &Job) -> &[Base] where length(result) == 1 {
-  return view_from_pointer(&[Base], j.base, 1)
+  return unsafe { view_from_pointer(&[Base], j.base, 1) }
 }
 
 // No clock is taken to be farther off, in seconds.
