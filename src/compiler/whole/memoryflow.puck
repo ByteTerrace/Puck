@@ -17,10 +17,11 @@ import Supplies
 import Types
 
 enum Kind { parameter contents frame block payload outside mark }
-struct Origin { is: Kind v: u32 }
+struct Origin { is: Kind v: u32 previous: bool = false }
 struct Place {
   names: Lists.List(Origin)
   holds: Lists.List(Origin)
+  below: Lists.List(Origin)
   sources: Lists.List(Origin)
   source: bool
 }
@@ -108,7 +109,11 @@ positional fn bind(g: &Graph, v: u32, name: Origin) {
 // that formal use the same symbol, even for arbitrarily many nested views.
 positional fn contents(g: &Graph, name: Origin) -> [Origin] {
   let p = &g.places[name.v] else { return [] }
-  if name.is == .parameter or name.is == .contents {
+  if name.is == .contents {
+    add(&g, &p.below, name)
+    return p.below.used()
+  }
+  if name.is == .parameter {
     add(&g, &p.holds, Origin(is = .contents, v = name.v))
   }
   return p.holds.used()
@@ -122,14 +127,18 @@ positional fn born(g: &Graph, v: u32) -> u32 {
   return g.body.value(v).of
 }
 
+// A block made at a call cannot also be its input. In a loop the same
+// site can supply an input, but only an instance from an earlier turn.
+positional fn incoming(g: &Graph, at: u32, name: Origin) -> Origin? {
+  if name.is != .block or born(&g, name.v) < at { return name }
+  if not (g.repeats[at] else false) { return none }
+  return Origin(is = .block, v = name.v, previous = true)
+}
+
 positional fn load(g: &Graph, v: u32, from: Origin) {
   if not (g.holds[v] else false) { return }
   for one in contents(&g, from) {
-    // A later store cannot change a saved value. A loop can bring the
-    // later allocation back to the load on its next turn.
-    let at = g.body.value(v).of
-    if one.is == .block and born(&g, one.v) > at and not (g.repeats[at] else false) { continue }
-    give(&g, v, one)
+    if let had = incoming(&g, g.body.value(v).of, one) { give(&g, v, had) }
   }
 }
 
@@ -159,7 +168,7 @@ positional fn relate(g: &Graph, does: Does, name: Origin, to: Role, at: u32) {
 
 positional fn put(g: &Graph, to: Origin, name: Origin, at: u32) {
   let p = &g.places[to.v] else { return }
-  add(&g, &p.holds, name)
+  if to.is == .contents { add(&g, &p.below, name) } else { add(&g, &p.holds, name) }
   if p.source { bind(&g, to.v, name) }
   if let out = role(&g, to) {
     relate(&g, .puts, name, out, at)
@@ -180,6 +189,9 @@ positional fn end(g: &Graph, at: u32, does: Does, of: Origin, mark: u32) {
   let one = End(at = at, does = does, of = of, mark = mark)
   if any(for had in g.ends.used() where one == had) { return }
   g.room.push(&g.ends, one)
+  // The callee checks its earlier iterations. Projecting their releases
+  // onto the block made on the final turn would expire the result itself.
+  if of.previous { return }
   relate(&g, does, of, Role(parameter = 0), at)
 }
 
@@ -279,12 +291,15 @@ positional fn library(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, r
 
 // Each parameter number is substituted in the caller, including the distinction
 // between the place itself and what the callee can find inside it.
-positional fn actual(g: &Graph, step: Core.Step, one: Role) -> [Origin] {
+positional fn actual(g: &Graph, at: u32, one: Role) -> [Origin] {
+  let step = g.body.step(at)
   let v = g.body.read(step, one.parameter)
   if not one.inside { return names(&g, v) }
   g.arguments.count = 0
   for origin in names(&g, v) {
-    for item in contents(&g, origin) { g.room.push(&g.arguments, item) }
+    for item in contents(&g, origin) {
+      if let had = incoming(&g, at, item) { g.room.push(&g.arguments, had) }
+    }
   }
   return g.arguments.used()
 }
@@ -294,13 +309,23 @@ positional fn apply(g: &Graph, at: u32, answer: Answer) {
   let all = stack(answer.effects)
   for one in all.used() {
     let targets = names(&g, g.body.read(step, one.to.parameter))
-    for origin in actual(&g, step, one.from) {
+    for origin in actual(&g, at, one.from) {
       let site = sat(u32(length(g.body.values)) + at)
       let name = if one.from.taken then take(&g, site, origin) else origin
       match one.does {
         returns { give(&g, step.value, name) }
         reads { relate(&g, .reads, name, Role(parameter = 0), at) }
-        puts { for to in targets { put(&g, to, name, at) } }
+        puts {
+          for to in targets {
+            // Writing an element through a view leaves the view itself
+            // alone. The element can be in a block made by this very call.
+            if one.to.inside {
+              for slot in contents(&g, to) { put(&g, slot, name, at) }
+            } else {
+              put(&g, to, name, at)
+            }
+          }
+        }
         borrows {
           for to in targets {
             bind(&g, to.v, name)
@@ -486,7 +511,19 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
       if step.op == .check { region = g.body.regions[region.beside] else { return } }
       for n in 0..region.params.count {
         let offset = if step.op == .check then step.extra else 0
-        copy(&g, sat(region.params.at + n), g.body.read(step, sat(offset + n)))
+        let dest = sat(region.params.at + n)
+        let source = g.body.read(step, sat(offset + n))
+        if step.op == .again {
+          for name in names(&g, source) {
+            if name.is == .block and born(&g, name.v) >= region.first {
+              give(&g, dest, Origin(is = .block, v = name.v, previous = true))
+            } else {
+              give(&g, dest, name)
+            }
+          }
+        } else {
+          copy(&g, dest, source)
+        }
       }
     }
     leave {
@@ -634,7 +671,7 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
         let all = stack(called.effects)
         for one in all.used() {
           if one.does != .reads or not one.from.inside { continue }
-          for name in actual(&g, step, one.from) { use(&g, cut, name, at) }
+          for name in actual(&g, at, one.from) { use(&g, cut, name, at) }
         }
       }
     }

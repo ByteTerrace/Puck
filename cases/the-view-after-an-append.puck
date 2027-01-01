@@ -1,0 +1,29 @@
+// An append can end the place that it found. The place it leaves behind
+// can still be read, even where that append runs on every turn.
+module TheViewAfterAnAppend
+import Lists
+import Supplies
+
+fn single(s: &Supplies.Supply) -> [u32] {
+  let list = stack(Lists.List(u32))
+  s.push(&list, 1)
+  return list.used()
+}
+
+fn many(s: &Supplies.Supply) -> [u32] {
+  let list = stack(Lists.List(u32))
+  for i in 0..8u32 { s.push(&list, i) }
+  return list.used()
+}
+
+fn strings(s: &Supplies.Supply, texts: [[u8]]) -> [[u8]] {
+  let list = stack(Lists.List([u8]))
+  for text in texts { s.push(&list, s.copy(text)) }
+  return list.used()
+}
+
+fn simply(s: &Supplies.Supply, texts: [[u8]]) -> [[u8]] {
+  let list = stack(Lists.List([u8]))
+  for text in texts { s.push(&list, text) }
+  return list.used()
+}
