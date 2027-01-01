@@ -1882,8 +1882,7 @@ positional fn is_twice(code: u32, said: [u8], first: [u8], second: [u8]) -> bool
       and Texts.find(text = said, part = second) != none
 }
 
-// Two folders of systems with a module of one name each. The one of Linux has a mistake, which only a command that
-// reads it tells.
+// Duplicate declarations remain visible on every target, even in nested folders.
 positional fn try_systems(r: &Run) {
   write(&r, "systems/main.puck", "module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "systems/win/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
@@ -1891,16 +1890,16 @@ positional fn try_systems(r: &Run) {
   let folder = path(&r, "systems")
   let out = path(&r, "systems/out/main")
   let windows = stack(["link", folder, "--platform", "windows", "--out-file", out])
-  says(&r, "`link --platform windows` does not read Linux's module of a name", windows, true, "")
+  says(&r, "`link --platform windows` refuses two declarations of Pick", windows, false, "error N002")
   let linux = stack(["link", folder, "--platform", "linux", "--out-file", out])
-  says(&r, "  and `--platform linux` reads that one", linux, false, "linux/pick.puck")
+  says(&r, "  and `--platform linux` refuses them too", linux, false, "error N002")
   let web = stack(["link", folder, "--platform", "web", "--out-file", out])
-  says(&r, "  and a system that neither folder is for is refused", web, false, "` is declared in ")
+  says(&r, "  and `--platform web` names the conflict", web, false, "error N002")
   write(&r, "nearest/main.puck", "module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "nearest/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
   write(&r, "nearest/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let shared = stack(["link", path(&r, "nearest"), "--platform", "windows", "--out-file", out])
-  says(&r, "  and one for no system goes before that of another system", shared, true, "")
+  says(&r, "  and a parent folder cannot shadow a child", shared, false, "error N002")
 }
 
 // A module whose comments show its function called in each way, and one of its name of another module's type.
