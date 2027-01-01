@@ -565,7 +565,10 @@ const rules: [[u8]; Code] = [
   L001 = "This character can appear only in a string or comment.",
   L002 = "Use a full type suffix on a number, as in `0.5fixed64`, and no suffix on a character literal.",
   L003 = "Close each string or character literal with its matching delimiter.",
-  L004 = "A string escape is one of `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\` or a Unicode scalar such as `\\u{1F41F}`.",
+  L004 = """
+  escape: A string escape is one of `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, a byte such as `\x81` or a Unicode scalar such as `\u{1F41F}`.
+  byte: A byte escape in a string has exactly two hexadecimal digits after `\x`.
+  """,
   L005 = "Use escapes for direction marks so the displayed text follows the source order.",
   L006 = "Indent each line of a multiline string at least as far as its closing delimiter.",
   L007 = "Source files must contain valid UTF-8, which excludes lone UTF-16 surrogates.",

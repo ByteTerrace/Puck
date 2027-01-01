@@ -23,10 +23,15 @@ expression that it can, such as `- x` below `let y = a`. There a line may not be
 its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
 `//` ends at newline. Hex integers need `0x` and at least one hex digit, binary ones `0b` and at least one of `0` and `1`. The `x` and the
 `b` are lowercase. A `_` may stand among or behind the digits of a number, as in `1_000_000` and `0b1010_0000`.
-Source and text are UTF-8. Escape direction marks.
+Source is UTF-8. Escape direction marks.
 
 - A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
 - Single-line escapes: `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, and Unicode scalars such as `\u{1F41F}`.
+- In double quotes `\x` takes exactly two hexadecimal digits of either case and writes one byte.
+  `"\xC2\x81"` and `"\u{81}"` give the same UTF-8. A byte above `0x7F` can also leave the view
+  ill-formed. `"\x81ok"` holds three bytes, which a `for` visits as in any other `[u8]`.
+  `Utf8.valid(bytes = "\x81ok")` is false. A walk with `Utf8.decode` gets `valid = false` and
+  length 1 at the first byte. Single quotes do not take `\x` (`L004`).
 - A line ending in `"""` opens literal text. The closing `"""` starts a line after zero or more spaces; strip that many spaces from intervening lines and join with LF. Empty lines may stand bare.
 - A single-quoted character is a bare integer (`'0'` is 48). Allow one printable ASCII character or `\n`, `\r`, `\t`, `\0`, `\'`, `\\`, `\u{0}`–`\u{7F}`. Multi-byte UTF-8 characters are refused. Convert to specify a width: `u8('0')`.
 
