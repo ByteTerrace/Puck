@@ -39,7 +39,7 @@ export enum Check {
 }
 
 /// So long a table may stand still although somebody has a speed.
-export const patience = 30
+const patience = 30
 
 /// The first time that something was wrong: in which tick, whom it concerns and how far it was off.
 export struct Fault {
@@ -95,7 +95,7 @@ example {
 }
 
 /// How many ticks the history goes back.
-export const kept: u32 = 256
+const kept: u32 = 256
 
 export state {
   fault: Fault?
@@ -104,12 +104,12 @@ export state {
   before: Fault?
   /// What nobody looked at in this scene: ways for which there was no room. Each tick begins elsewhere among them.
   unseen: u64 = 0
-  /// How often the table retired its promises on a change to [Eclipse.rules].
+  /// How often the table retired its promises on a change to `Eclipse.rules`.
   edits: u32 = 0
   /// Where the body was whose promise was broken.
   broken_at: fixed64x2 in -32..=32 = (0, 0)
   /// The last ticks.
-  recent: Histories.History(Summary, 256)
+  recent: Histories.History(Summary, kept)
   /// The deepest overlap in the last tick.
   worst: Pair
   /// The tick with the most events so far, and how many it had.
@@ -167,7 +167,7 @@ example {
 }
 
 /// How far a way stays from a rail, beyond both radii.
-export fn clearance(leg: Table.Leg, rail: Cushions.Rail) -> fixed64 {
+fn clearance(leg: Table.Leg, rail: Cushions.Rail) -> fixed64 {
   let by = leg.to - leg.from
   let along = rail.b - rail.a
   let near = Segments.closest_points(a = (leg.from, 0), a_by = (by, 0), b = (rail.a, 0), b_by = (along, 0))

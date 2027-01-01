@@ -11,18 +11,6 @@ import Simplex
 
 /// How many kinds there are.
 export const kinds = 8
-/// Their names, for whoever reads which one differs.
-export const names: [[u8]; kinds] = [
-  "value",
-  "Perlin",
-  "simplex",
-  "cells",
-  "borders",
-  "ridges",
-  "bent billows",
-  "worn terraces",
-]
-
 /// The noise of the kind [nth] at a place in cells.
 export positional fn value(on: Lattices.Lattice, nth: u32, at: Tx2) -> T where T in fixed64, float32 {
   if nth == 0 { return Noise.value(on = on, cell = (0, 0), at = at) }
