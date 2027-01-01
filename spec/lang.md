@@ -1639,6 +1639,8 @@ It counts against the [stack that a world has](budget.md) (`BUD07`). Only the mo
 Worlds mutate only their own state. `export` exposes an instance's state field or function; `port` binds it to another world's input.
 
 - **Read:** `export level = Tide.level` (requires `export state`) binds `input sea: fixed64?` (or `[fixed64; 4]?` read-only view, counting in reader `cpu` budget; no arrays inside exported structs). Yields `none` until the exporter completes a tick, or while it is [stopped](plan.md#a-tick-that-fails).
+  A path through structs exports only the last field. For example, `export text = Book.maker.text`
+  can supply `input text: [u8; 8]?` even though the surrounding struct holds an array.
 - **Ask:** `export cast = Tide.cast` exposes a fn taking `&State` and `asker in 0..160` (assigned per asking slot; plain `u32` for local callers).
 
 ```puck
