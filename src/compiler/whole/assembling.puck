@@ -200,10 +200,7 @@ export positional fn gather_for(
   if let chosen = system { Rooting.of_system(&m, chosen, &files) }
   for file in files.used() {
     if any(for had in to.used() { had.path == file.text }) { continue }
-    let text = m.read(file.text) else {
-      let _ = refuse("cannot read ", file.text, 2)
-      return false
-    }
+    let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) == 0 }
     m.room.push(&to, Source(path = file.text, text = text, is_asked = true))
   }
   let root = home(&m)
@@ -213,10 +210,7 @@ export positional fn gather_for(
   for file in library.used() {
     if any(for had in to.used() { had.path == file.text }) { continue }
     // Without one of them a reading would say what it misses there, and not which file is gone.
-    let text = m.read(file.text) else {
-      let _ = refuse("cannot read ", file.text, 2)
-      return false
-    }
+    let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) == 0 }
     m.room.push(&to, Source(path = file.text, text = text))
   }
   return true
@@ -322,7 +316,7 @@ export positional fn put(m: &Shell.Shell, folder: [u8], bytes: [u8]) -> [u8] {
   let digest = digest_of(&m, bytes)
   let path = m.room.joined([folder, "/", digest])
   if object(&m, folder, digest) != none or m.write(path, bytes, false) { return digest }
-  let _ = refuse("cannot write ", path, 1)
+  let _ = Checkouts.cannot(&m, "write", path)
   return ""
 }
 
@@ -330,7 +324,7 @@ export positional fn put(m: &Shell.Shell, folder: [u8], bytes: [u8]) -> [u8] {
 export positional fn lead(m: &Shell.Shell, path: [u8], digest: [u8]) -> bool {
   let text = m.room.joined([digest, "\n"])
   if (m.read(path) else "") == text or m.write(path, text, false) { return true }
-  let _ = refuse("cannot write ", path, 1)
+  let _ = Checkouts.cannot(&m, "write", path)
   return false
 }
 

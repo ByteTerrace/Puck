@@ -362,7 +362,7 @@ export positional fn is_folder(path: [u8]) -> bool {
 
 /// Why [read], [write], [replace] or [make_folder] failed last, or what [heed] heard, in a few words.
 export positional fn why(m: &Shell) -> [u8] {
-  if m.lacks() { return "the system gives no memory" }
+  if m.lacks() or m.room.short { return "the system gives no memory" }
   if m.refused == outside { return m.room.joined(["it lies outside of `", m.within, "`, where alone this may write"]) }
   return m.room.copy(SystemErrors.why(m.refused, Os.system == "win", stack([u8; SystemErrors.longest])))
 }
