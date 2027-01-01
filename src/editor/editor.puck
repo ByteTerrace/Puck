@@ -681,14 +681,39 @@ export fn hear_server(model: &Model, piece: [u8], do: &Requests.Wants(Event)) {
 /// Says that a file changed which the editor may not have open, so that the language server reads it again.
 export fn hear_changed(model: &Model, file: [u8], do: &Requests.Wants(Event)) {
   open_event(&model)
-  if model.desk.server != .ready { return }
-  model.desk.flush()
-  model.desk.wire.tell("workspace/didChangeWatchedFiles", (w) {
-    EditorWires.raw(&w, "{\"changes\":[{\"uri\":")
-    EditorWires.uri(&w, file)
-    EditorWires.raw(&w, ",\"type\":2}]}")
-  })
+  model.desk.hear_change(file)
   go_on(&model, &do)
+}
+
+/// Says that a file has another name now. An open text stays, with its carets and the way back.
+export fn hear_renamed(model: &Model, file: [u8], name: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let at = model.desk.now
+  if not model.desk.rename(file, name) { model.aids.say("This name is too long for the editor") }
+  turned(&model, at)
+  go_on(&model, &do)
+}
+
+/// Says that there is no such file any more. Where it was shown, the one before it shows, which the page hears of.
+export fn hear_gone(model: &Model, file: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let at = model.desk.now
+  model.desk.lose(file)
+  turned(&model, at)
+  go_on(&model, &do)
+}
+
+// Lets go of what was there for the text [at], if it is another one that shows now, and asks for the rest again.
+positional fn turned(model: &Model, at: u32) {
+  model.aids.close_cards()
+  model.aids.is_stale = true
+  if model.aids.pick != .commands and model.aids.pick != .files { model.aids.pick = .none }
+  if model.desk.now == at { return }
+  seek(&model, false)
+  if model.desk.has_text() {
+    model.shows_file = true
+    reveal(&model, 1)
+  }
 }
 
 /// Takes the settings as lines with a name, a blank and a value, as [Saying.sets] tells them:
@@ -2913,4 +2938,49 @@ example {
   map_first(model, 1000) == 680 and map_first(model, 30) == 0
   model.top = 9999
   map_first(model, 1000) == 680
+}
+
+// A file that got another name goes on under it, and one that went away leaves nothing: neither on the page nor with the
+// server, which closes the text before it looks for the file.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a\n", fixed = false, do = &do)
+  hear_up(model = &model, do = &do)
+  hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
+  goes_on(&model)
+  does(&model, .typed, "ab\n")
+  goes_on(&model)
+  hear_renamed(model = &model, file = "/a.puck", name = "/b.puck", do = &do)
+  let sent = model.desk.wire.sent()
+  let closed = Texts.find(text = sent, part = "didClose\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.puck\"")
+      else 0
+  let went = Texts.find(text = sent, part = "{\"uri\":\"file:///a.puck\",\"type\":3}") else 0
+  let opened = Texts.find(text = sent, part = "didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///b.puck\"")
+      else 0
+  0 < closed and closed < went and went < opened
+  goes_on(&model)
+  not model.shows_file and model.desk.find("/a.puck") == nowhere
+  // What was typed before the page heard of it goes to the new name, and so does taking it back.
+  does(&model, .settle(model.edits), "")
+  is_told_for(model, "/b.puck", "ab\n") and not is_told_for(model, "/a.puck", "")
+  does(&model, .act(.undo), "")
+  model.desk.documents[0].text.shown() == "a\n"
+  hear_show(model = &model, file = "/c.puck", text = "c\n", fixed = false, do = &do)
+  does(&model, .typed, "cd\n")
+  hear_gone(model = &model, file = "/c.puck", do = &do)
+  model.shows_file and model.desk.now == model.desk.find("/b.puck")
+  does(&model, .settle(model.edits), "")
+  not is_told_for(model, "/c.puck", "")
+  hear_gone(model = &model, file = "/b.puck", do = &do)
+  not model.desk.has_text() and not model.shows_file
+}
+
+// Returns whether the page hears that the file [path] has the text [text], or any for "".
+positional fn is_told_for(model: Model, path: [u8], text: [u8]) -> bool {
+  var found = false
+  says(event = .go_on, model = model, say = (said) {
+    if said.what == .edited and said.file == path and (text == "" or said.text == text) { found = true }
+  })
+  return found
 }
