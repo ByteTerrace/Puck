@@ -44,6 +44,8 @@ export positional fn sharing(k: &Proof.Knowledge) {
         }
       }
       place_at, read, write {
+        // Testing.write records the line in the runner's private report. No program value can name it.
+        if step.op == .write and step.flags & .made != .none { continue }
         let v = k.body.base(k.body.read(step, 0))
         let is = Proof.row(&k, k.body.value(v).type).is
         if v == nowhere or (is.form == .plain and is.kind == .ptr) { k.c.exposed = true }
