@@ -211,14 +211,9 @@ export positional fn given_by(w: &Work, id: u32) -> [u32] {
   return if fits then all else []
 }
 
-// Whether the instance [id] has a name of its own. An `=` instead of the `:` was told by then.
-positional fn is_named(tree: &Grammar.Tree, id: u32) -> bool {
-  return has(&tree, id, .Colon) or has(&tree, id, .Assign)
-}
-
 /// The number of the module that the instance [id] is of, or [Blueprints.none].
 positional fn module_of(w: &Work, tree: &Grammar.Tree, id: u32) -> u32 {
-  let named = tree.own_name(id, if is_named(&tree, id) then 1 else 0)
+  let named = tree.own_name(id, if tree.has_instance_key(id) then 1 else 0)
   let original = first_position(for m in w.known where m.name == named) else { return Blueprints.none }
   if w.overrides.count == 0 or tree.child(id, .Image) == Grammar.nowhere { return original }
   let contract = w.known[original].implements else { return original }
@@ -1064,7 +1059,7 @@ const rate_number = "'rate"
 positional fn instance(w: &Work, id: u32) {
   let known = w.known
   let key = w.tree.own_name(id, 0)
-  let has_own = is_named(&w.tree, id)
+  let has_own = w.tree.has_instance_key(id)
   let nth: u32 = if has_own then 1 else 0
   let named = w.tree.own_name(id, nth)
   if key == "" or named == "" { return }

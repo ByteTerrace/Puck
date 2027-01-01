@@ -301,11 +301,6 @@ positional fn module_edges(w: &Walk, e: &NameBook.Edition, program: u32, k: u32,
       if next.start > line.start { break }
       from += 1
     }
-    if w.whole and line.home == "Services" {
-      let item = w.items.get(from) else { break }
-      // Each system proves that it implements its service by filling in this function table.
-      if item.kind == .Constant and item.name == "holds" { root(&w, from) }
-    }
     if line.home == "" {
       if let to = target(&w, k, line.name) {
         edge(&w, &t, from, to)
@@ -338,7 +333,7 @@ positional fn plan(w: &Walk, e: &NameBook.Edition, program: u32, page: Symbols.P
   let modules = stack(IdMaps.IdMap(Interners.Name, [u8]))
   for id in page.node..max(page.node, tree.node(page.node).next) {
     if tree.kind(id) != .Instance { continue }
-    let keyed = tree.own_token_of(id = id, kind = .Colon, nth = 0) != none
+    let keyed = tree.has_instance_key(id)
     let name = tree.own_name(id, if keyed then 1 else 0)
     let key = keys.intern(tree.own_name(id, 0), &e.table.room.from) else { return false }
     if not modules.cover(last = key, from = &e.table.room.from) or not modules.set(id = key, item = name) {

@@ -190,6 +190,12 @@ export positional fn own_name(of: &Tree, id: u32, nth: u32) -> [u8] {
   return of.tokens.text(at)
 }
 
+/// Both `key: Module()` and `key = image Module()` give an instance a name of its own.
+export positional fn has_instance_key(of: &Tree, id: u32) -> bool {
+  return of.own_token_of(id = id, kind = .Colon, nth = 0) != none
+      or of.own_token_of(id = id, kind = .Assign, nth = 0) != none
+}
+
 /// Whether the item [id] of a module begins with `export`.
 export positional fn is_exported(of: &Tree, id: u32) -> bool { return of.own_name(id, 0) == "export" }
 

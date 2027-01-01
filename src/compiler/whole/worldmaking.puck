@@ -826,7 +826,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
   let found: &[[u8]] = w.room.zeros(w.program.units.count)
   for id in home.at..max(home.at, end) {
     if tree.kind(id) != .Instance { continue }
-    let has_key = tree.own_token_of(id = id, kind = .Colon, nth = 0) != none or tree.child(id, .Image) != nowhere
+    let has_key = tree.has_instance_key(id)
     let module = tree.own_name(id, if has_key then 1 else 0)
     let k = first_position(for unit in w.program.units.used() where t.run(unit.name) == module) else { continue }
     let said = migration(&w, u32(k))
