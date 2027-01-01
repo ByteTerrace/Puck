@@ -27,14 +27,7 @@ const nowhere: u32 = Core.nowhere
 
 /// Whether the loop [loop] has the parts that [way] goes by: where its `where` and its block stand, and whether it goes
 /// over a range. What is missing or too much is told.
-positional fn has_parts(
-  c: &Writing.Writer,
-  node: u32,
-  way: Builtins.Way,
-  where_: u32,
-  body: u32,
-  loop: u32,
-) -> bool {
+positional fn has_parts(c: &Writing.Writer, node: u32, way: Builtins.Way, where_: u32, body: u32, loop: u32) -> bool {
   let name = c.s.word(node, 0)
   let has_block = body != nowhere
   if has_block and way == .count {

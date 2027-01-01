@@ -287,11 +287,7 @@ positional fn can_draw(c: &Writing.Writer, type: u32, sort: Modules.Trial) -> bo
 
 /// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read.
 /// Of what [lies] in memory nothing is a view.
-positional fn is_drawn(
-  c: &Writing.Writer,
-  type: u32,
-  lies: bool,
-) -> bool depth Desks.most_nested bound greatest(u32) {
+positional fn is_drawn(c: &Writing.Writer, type: u32, lies: bool) -> bool depth Desks.most_nested bound greatest(u32) {
   let row = c.s.row(type)
   let is = row.is
   // An id that nobody pushed names no row.

@@ -195,13 +195,7 @@ positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
   }
 }
 
-positional fn cut_fixed(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  op: Core.Op,
-  node: u32,
-  inner: u32,
-) -> Writing.Found {
+positional fn cut_fixed(c: &Writing.Writer, found: Writing.Found, op: Core.Op, node: u32, inner: u32) -> Writing.Found {
   let type = Operators.bare(&c, found.type)
   let kind = Operators.kind_of(&c, type)
   let maker = c.draft.maker(found.value).op

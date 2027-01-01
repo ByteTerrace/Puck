@@ -323,9 +323,7 @@ export struct Flight {
   ends_told: bool = false
 }
 
-const zeros: [u8; 32] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-]
+const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 // Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
 // tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what

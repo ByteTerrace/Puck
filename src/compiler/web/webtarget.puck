@@ -352,14 +352,7 @@ positional fn in_lanes(
 
 /// Writes the code of the function in the row [row] of [m] to [part], whose bytes are kept in [keep]. All else lies in
 /// [scratch], which the caller can take back afterwards. It changes nothing of the plan.
-positional fn make(
-  p: &Plan,
-  m: &Pir.Module,
-  row: u32,
-  scratch: &Supplies.Supply,
-  keep: &Supplies.Supply,
-  part: &Part,
-) {
+positional fn make(p: &Plan, m: &Pir.Module, row: u32, scratch: &Supplies.Supply, keep: &Supplies.Supply, part: &Part) {
   lower(&p, &m, row, &scratch, &keep, &part, true)
 }
 

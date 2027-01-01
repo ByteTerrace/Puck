@@ -183,13 +183,7 @@ positional fn is_secret(
 /// Says to [maker] what the version that the symbol [symbol] of the steps is takes and gives. An `example` takes the
 /// address of the report of the program that runs it and gives the number of a line, both public, whatever the row of
 /// its function says.
-positional fn takes(
-  maker: &Promising.Maker,
-  p: &Sourcing.Program,
-  o: &Origins,
-  v: &Versions.Versions,
-  symbol: u32,
-) {
+positional fn takes(maker: &Promising.Maker, p: &Sourcing.Program, o: &Origins, v: &Versions.Versions, symbol: u32) {
   let from = origin(&o, &v, symbol) else { return }
   if from.function == nowhere {
     maker.takes_report()
