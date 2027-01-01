@@ -114,8 +114,8 @@ export const most_heard: u32 = 160
 export struct Heard { part: u32 = 0 what: Telling = .key chord: Chord = Chord() }
 
 /// A rectangle on the grid of characters: [line] and [column] count from 0, one line is as high as a line of text and
-/// one column as wide as the digit 0 in the font of the part. It has a meaning only in a monospaced font.
-/// With [per] the numbers count parts of a cell, so with 8 they are eighths. 0 counts whole cells.
+/// one column as wide as the digit 0 in the font of the part. It has a meaning only in a monospaced font. With [per]
+/// the numbers count parts of a cell, so with 8 they are eighths. 0 counts whole cells.
 export struct Cells { column: i32 = 0 line: i32 = 0 columns: u32 = 0 lines: u32 = 0 per: u8 in 0..=64 = 0 }
 
 /// How the [Part.cells] of a part are used.
@@ -1055,9 +1055,9 @@ export positional fn place_on(
   ui.parts[at].cells = cells
 }
 
-/// Has the previous part, which [place_on] gives a size, show only in some rectangles on the same grid: [rectangles] has
-/// the column, the line, the columns and the lines of each, as numbers with a blank between two. Thousands of them cost
-/// no more than one part, as for a picture of a whole text. Drawn targets leave such a part out.
+/// Has the previous part, which [place_on] gives a size, show only in some rectangles on the same grid: [rectangles]
+/// has the column, the line, the columns and the lines of each, as numbers with a blank between two. Thousands of them
+/// cost no more than one part, as for a picture of a whole text. Drawn targets leave such a part out.
 export positional fn shape_by(
   ui: &Ui(C, E, N, B),
   rectangles: [u8],
@@ -1147,8 +1147,8 @@ export positional fn selection_of(value: [u8]) -> Selection? {
   return Selection(anchor = sat(u32(max(numbers[0], 0))), caret = sat(u32(max(numbers[1], 0))))
 }
 
-/// Returns the cells in the value of an event for [Telling.scroll], [Telling.point], [Telling.follow], [Telling.add]
-/// or [Telling.hit], or `none` for another value, such as the empty one of a pointer that left.
+/// Returns the cells in the value of an event for [Telling.scroll], [Telling.point], [Telling.follow], [Telling.add] or
+/// [Telling.hit], or `none` for another value, such as the empty one of a pointer that left.
 export positional fn cells_of(value: [u8]) -> Cells? {
   let numbers = stack([i64(0), 0, 0, 0])
   if not numbers_of(value, numbers) { return none }

@@ -60,8 +60,8 @@ export positional fn goes_on(c: Crew) -> bool {
   return is_wanted(c)
 }
 
-/// Lets others go on, where [Crew.pause] is for that. It is for work that does not ask whether it is wanted until all of
-/// it is there.
+/// Lets others go on, where [Crew.pause] is for that. It is for work that does not ask whether it is wanted until all
+/// of it is there.
 export positional fn lets_others(c: Crew) { if c.pause != 0 { unsafe { pause(at = ptr(c.pause)) } } }
 
 // The same without a pause, for which a test has no system.
