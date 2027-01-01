@@ -577,11 +577,15 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on standard input and output, so any
 editor that speaks it can use it. It writes no source.
 
-[OpenTexts](opentexts.puck) checks each program as a whole, with its worlds, on a thread of its own: when a text of it
-is first opened, and then once nobody has typed for 0.3 seconds. There is no check of one text alone. A newer text ends
-the check that runs, and only a check that came to its end and was not ended is shown. Until then the messages of the
-last one stay, moved with the text ([TextChanges](textchanges.puck)), without those whose bytes changed. Requests do not
-wait: they are answered from the last whole check and the newest text, and by none where neither says. The proofs of
+[OpenTexts](opentexts.puck) checks an open text with its imports first. The first whole check goes on even if
+somebody types. A new text can be checked on another thread meanwhile. Once the program is known, a look borrows
+its modules to read names in the changed text. After 0.3 seconds of quiet it checks the rest of that text and then
+the whole program, including worlds. A new edit ends a look or a later whole check.
+
+Only syntax and name errors can appear early. `puck/judging` gives the editor the URI, version and reason while the
+program still owes an answer. Only the whole check can clear the marks. Questions about known names use the last
+reading and [move the places](textchanges.puck) to the current text. References that need files nobody has read yet
+wait for the program. The proofs of
 the checks are kept in the folder `cache` under `out/editor`, or under the directory of `--out`, for the next server.
 
 The messages are those of `puckc check` for the same texts, except that what only a trial of the blocks finds is not
