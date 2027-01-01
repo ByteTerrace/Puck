@@ -67,6 +67,12 @@ export struct Fact { place: u32 version: u32 over: bool = false choice: u32 = 0 
 
 struct Standing { holder: u32 opening: u32 }
 
+// The opening [opening] lies over the memory [over]: what it gives is gone when that is.
+struct Laid { opening: u32 over: u32 }
+
+// The step [step] was the last to put something at the slot [place].
+struct Wrote { place: u32 step: u32 }
+
 struct Before { mark: u32 version: u32 }
 
 // Something that was handed in is ended: the blocks of the holder [holder], all of them or those behind [mark], or
@@ -184,6 +190,9 @@ struct Walk {
   tied: Lists.List(Fact)
   relations: Lists.List(Relation)
   kinds: &[u32]
+  laid: Lists.List(Laid)
+  wrote: Lists.List(Wrote)
+  at: u32
   // Which of the blocks of the function each parameter is, by its number.
   ordinals: &[u32]
   starts: &[u32]
@@ -229,6 +238,22 @@ positional fn part_of(w: &Walk, version: u32, slot: u32) -> u32 {
   let one = w.is(version)
   if one.sort == .part { return w.version(Version(sort = .part, a = one.a, b = add_slot(one.b, slot))) }
   return w.version(Version(sort = .part, a = version, b = slot))
+}
+
+// The room of the frame that [version] lies in, as the step that made it, if it lies in one: it is such a room, or a
+// block of a holder that lies over one.
+positional fn in_frame(w: &Walk, version: u32) -> u32? {
+  var of = w.whole_of(version)
+  for _ in 0..8 {
+    let one = w.is(of)
+    if one.sort == .frame { return one.a }
+    if one.sort != .block { return none }
+    var under: u32? = none
+    for lies in w.laid.used() { if lies.opening == one.opening { under = lies.over } }
+    let below = under else { return none }
+    of = w.whole_of(below)
+  }
+  return none
 }
 
 // The place that is the slot [slot] inside [version]. A part is a name for slots of what it is a part of.
@@ -367,6 +392,10 @@ positional fn put(w: &Walk, to: u32, from: [Fact], replaces: bool) {
   }
   for f in from { w.give(to, f.version, f.over, f.choice, f.value) }
   if replaces and length(from) == 0 { w.give(to, 0, false, 0, false) }
+  if to >= first_inside {
+    let _ = w.wrote.remove_where(predicate = (it) { it.place == to })
+    w.room.push(&w.wrote, Wrote(place = to, step = w.at))
+  }
   if replaces or to < first_inside { return }
   // What is put at an element that nobody knows can lie at each that is known.
   let lies = w.contents.get(to - first_inside) else { return }
@@ -873,6 +902,22 @@ positional fn library(t: &Types.Table, m: &Modules.Module, w: &Walk, at: u32, ru
           let made = w.opening(Opening(holder = holder, site = at))
           let _ = w.now.standings.remove_where(predicate = (it) { it.holder == holder })
           w.room.push(&w.now.standings, Standing(holder = holder, opening = made))
+          if row.does != .lays_over { continue }
+          let memory = stack(Lists.List(Fact))
+          show(&t, &w, other, 0, &memory)
+          for f in memory.used() {
+            if f.version == 0 { continue }
+            touch(&t, &w, at, f)
+            let lies = Laid(opening = made, over = w.whole_of(f.version))
+            if not any(for x in w.laid.used() where x == lies) { w.room.push(&w.laid, lies) }
+            // A holder that outlives the frame cannot lie over room of it.
+            let home = w.contents.get(i64(sat(holder - first_inside))) else { continue }
+            if let room = w.in_frame(f.version) {
+              if w.in_frame(home.version) == none {
+                w.fail(at, "E011", "copy the local buffer to memory of the caller", room)
+              }
+            }
+          }
         }
       }
       takes_from, moves, roots, carries, carries_copy, shows, writes, leaves, looks, uses { }
@@ -1008,7 +1053,9 @@ positional fn meet(w: &Walk, into: &State) -> bool {
     tag(&from)
   }
   for f in from.facts.used() {
-    if not any(for x in into.facts.used() where x == f) {
+    // What holds on all ways says what a fact of one outcome says too.
+    if not any(for x in into.facts.used() where x.place == f.place and x.version == f.version and x.over == f.over
+        and (x.choice == 0 or (x.choice == f.choice and x.value == f.value))) {
       w.room.push(&into.facts, f)
       changed = true
     }
@@ -1502,6 +1549,7 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
   let second = w.body.read(step, 1)
   let result = step.value
   let next = sat(at + 1)
+  w.at = at
   // A value that leads into a variant or a member that can be another one by now is used no more.
   if step.op != .note and any(for f in w.now.facts.used() where f.over and w.is(f.version).sort == .held) {
     for v in w.body.reads(step) {
@@ -1774,14 +1822,26 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
           show(&t, &w, v, n, &found)
           for f in found.used() {
             if f.over { w.fail(at, "E019", "use the view before releasing its memory", none) }
-            let one = w.is(w.whole_of(f.version))
-            if one.sort == .frame and not f.over {
-              w.fail(at, "E011", "copy the local buffer to memory of the caller", one.a)
+            if not f.over {
+              if let room = w.in_frame(f.version) {
+                w.fail(at, "E011", "copy the local buffer to memory of the caller", room)
+              }
             }
           }
           w.put(sat(result_at + nth + n), found.used(), true)
         }
         nth = sat(nth + u32(length(t.atoms(type))))
+      }
+      // What outlives the frame must not show room of it.
+      for f in w.now.facts.used() {
+        if f.place < first_inside or f.over { continue }
+        let lies = w.contents.get(f.place - first_inside) else { continue }
+        if w.in_frame(lies.version) != none { continue }
+        if let room = w.in_frame(f.version) {
+          var where = at
+          for one in w.wrote.used() { if one.place == f.place { where = one.step } }
+          w.fail(where, "E011", "copy the local view before storing it in caller-backed memory", room)
+        }
       }
       // What holds here holds where the result is what it is here.
       if tells {
