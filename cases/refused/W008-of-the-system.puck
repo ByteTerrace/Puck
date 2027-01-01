@@ -1,9 +1,11 @@
 // A library that is called as C is foreign as any other, so its module has no image.
 // puckc compose --out out/own fails "W008"
 module Lib
-unsafe { foreign c "libc.so.6" {
-  fn getpid() -> i32
-} }
+unsafe {
+  foreign c "libc.so.6" {
+    fn getpid() -> i32
+  }
+}
 export fn id() -> i32 { return unsafe { getpid() } }
 module sched takes Lib
 import Lib

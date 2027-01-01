@@ -104,17 +104,21 @@ property(
   let which: u32 = if turned then 1 else 0
   let ones = unsafe { stack([address(one[0]) + at, address(one[0]) + from, address(one[0]) + at]) }
   let twos_at = unsafe { stack([address(two[0]) + at, address(two[0]) + from, address(two[0]) + at]) }
-  unsafe { twos_apart(
-    how = how,
-    to = view_from_pointer(&[Two], ones[which], n),
-    a = view_from_pointer([Two], ones[which + 1], n),
-  ) }
-  unsafe { twos(
-    how = how,
-    to = view_from_pointer(&[Two], twos_at[which], n),
-    a = view_from_pointer([Two], twos_at[which + 1], n),
-    left_out = stack([bool; most])[0..n],
-  ) }
+  unsafe {
+    twos_apart(
+      how = how,
+      to = view_from_pointer(&[Two], ones[which], n),
+      a = view_from_pointer([Two], ones[which + 1], n),
+    )
+  }
+  unsafe {
+    twos(
+      how = how,
+      to = view_from_pointer(&[Two], twos_at[which], n),
+      a = view_from_pointer([Two], twos_at[which + 1], n),
+      left_out = stack([bool; most])[0..n],
+    )
+  }
   all(for i in 0..8 * most { one[i] == two[i] })
 }
 
@@ -141,7 +145,13 @@ property(n: u32 in 0..=most, seed: u64, up: u32) {
   let to = unsafe { view_from_pointer(&[u32], address(words[2 * most]), 4 * most) }
   let was = stack([u32; 4 * most])
   for i in 0..4 * most { was[i] = to[i] }
-  unsafe { fours(to = view_from_pointer(&[Four], address(to[0]), n), a = view_from_pointer([Four], address(a[0]), most), up = up) }
+  unsafe {
+    fours(
+      to = view_from_pointer(&[Four], address(to[0]), n),
+      a = view_from_pointer([Four], address(a[0]), most),
+      up = up,
+    )
+  }
   all(for i in 0..4 * most { to[i] == (if i < 4 * n then wrap(was[i] + wrap(a[i] * 3)) ^ up else was[i]) })
 }
 property(n: u32 in 0..=most, seed: u64) {
@@ -151,7 +161,9 @@ property(n: u32 in 0..=most, seed: u64) {
   let to = unsafe { view_from_pointer(&[u16], address(words[2 * most]), 3 * most) }
   let was = stack([u16; 3 * most])
   for i in 0..3 * most { was[i] = to[i] }
-  unsafe { threes(to = view_from_pointer(&[Three], address(to[0]), n), a = view_from_pointer([Three], address(a[0]), most)) }
+  unsafe {
+    threes(to = view_from_pointer(&[Three], address(to[0]), n), a = view_from_pointer([Three], address(a[0]), most))
+  }
   all(for i in 0..3 * most { to[i] == (if i < 3 * n then wrap(was[i] - a[i]) else was[i]) })
 }
 

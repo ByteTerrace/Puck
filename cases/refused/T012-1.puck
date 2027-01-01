@@ -1,10 +1,16 @@
 module Main
-unsafe { foreign win64 "kernel32.dll" {
-} }
-unsafe { foreign win64 {
-} }
-unsafe { foreign puck {
-  // says T012
-  fn pointer(x: u32, ...) -> u32
-} }
+unsafe {
+  foreign win64 "kernel32.dll" {
+  }
+}
+unsafe {
+  foreign win64 {
+  }
+}
+unsafe {
+  foreign puck {
+    // says T012
+    fn pointer(x: u32, ...) -> u32
+  }
+}
 module Math

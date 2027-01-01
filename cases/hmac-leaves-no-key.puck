@@ -110,7 +110,9 @@ fn nothing_left() -> bool {
   let before = unsafe { seen_of_key(here) }
   // Where nobody erases, the word of the key is there four times, four times under the pad, and the digest once.
   left(erases = false)
-  let is_shown = unsafe { seen(here, turned) >= 4 and seen(here, turned ^ inner_pad) >= 4 and seen(here, turned_digest) >= 1 }
+  let is_shown = unsafe {
+    seen(here, turned) >= 4 and seen(here, turned ^ inner_pad) >= 4 and seen(here, turned_digest) >= 1
+  }
   left(erases = true)
   let erased = unsafe { seen_of_key(here) }
   var after: u32 = 0
