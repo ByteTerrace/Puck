@@ -915,7 +915,10 @@ positional fn walked(
     require(&w, yes, Circuits.same(&c, first[k], other))
   }
   if BitProofs.is_short(&p) or room.short or p.unknowns.all.count != 0 { return refused(&w) }
-  let differs = Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
+  // Without induction the premise is already a root of the SAT question. Repeating it
+  // inside the circuit changes the search order and can exhaust the budget.
+  let differs = if w.turns.count == 0 then w.valid ^ 1
+      else Circuits.either(&c, w.owed ^ 1, Circuits.both(&c, premise, w.valid ^ 1))
   let answer = settle(&p, &before.code, name, differs)
   if answer.differs and w.used_division { return Answer(why = "unconfirmed difference with abstract division") }
   if answer.differs and w.used_call { return Answer(why = "unconfirmed difference with abstract call results") }

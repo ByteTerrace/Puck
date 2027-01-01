@@ -1,0 +1,7 @@
+// puckc proofs --passes prints "Window.place PROVED"
+module Window
+
+fn place(start: i32, step: u32 in 0..8) -> u32 {
+  let n = sat(start + 8 * i32(step))
+  return if n < 0 then 280 + (u32(clamp(sat(-n), 0, 1200)) >> 3) else 431 + (u32(clamp(n, 0, 120)) >> 3)
+}
