@@ -38,6 +38,10 @@
 /// [decide] takes it to be that ([Learned.before]), and [still_hold] holds the verdicts against what it was: where that
 /// is something else, those that it reaches fall and are decided again.
 ///
+/// **The functions of a module** have a result of their own in the same store ([Sourcing.Program.vetted]), by what they
+/// can see of others and not by the code of those. It serves a source whose stamp fell and spares it the checks for
+/// memory and secrets, and no more: the source is read, proved and tried all the same.
+///
 /// It costs a digest of each text, one walk over what each leads to, and the walk over the tokens of a text that no
 /// command has seen yet ([SourceFacts]).
 module Verdicts
@@ -103,6 +107,7 @@ export struct Book {
   is_on: bool                    /// Whether there is a store,
   keeps: bool                    /// and whether it has the verdicts too, and not the facts alone.
   verifies: bool                 /// Whether each source is checked all the same, and held against what was kept.
+  own: [u8]                      // The digest of this `puckc`.
   faults: u32                    /// How much of that was wrong.
   /// Whether [decide] asks for every source, since its blocks run in more ways than those of which a verdict tells.
   asks_all: bool
@@ -587,6 +592,8 @@ export positional fn open(
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   v.is_on = own != "" and folder != "" and v.results.open(by = &m.system)
   v.verifies = m.verifies_cache
+  v.results.verifies = m.verifies_cache
+  v.own = m.room.copy(own)
   v.unsettles = m.unsettles_cache
   if v.is_on {
     v.results.folder = v.results.room.copy(folder)
@@ -1020,6 +1027,10 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
   read_trees(&m, &v)
   v.units.truncate(0)
   let p = &h.program
+  if v.is_on and v.keeps {
+    p.vetted = unsafe { view_from_pointer(&[ResultCaches.Cache], address(v.results), 1) }
+    p.compiler = v.own
+  }
   // What was remarked on a source that is known is said again, together with what is said of the others.
   for at in 0..count_of(&v) {
     if how_of(&v, at) != .known { continue }
@@ -1082,6 +1093,7 @@ positional fn read_marked(m: &Shell.Shell, v: &Book, marks: [bool]) {
 /// Takes in what the program of [h] learned of its sources, once it is read.
 export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
   let p = &h.program
+  for path in p.vetted_differ.used() { differs(&m, &v, "the functions of", path) }
   let said = stack(Lists.List(Sourcing.Foreign))
   for at in 0..count_of(&v) {
     let is_in = v.reached[at] else false

@@ -80,7 +80,7 @@ export struct Read {
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
   stamp: [u8] = ""
-  /// The digest of the whole text of the module and of all that it imports, or nothing without a store.
+  /// The digest of the whole text of the module and of all that it imports, or nothing without a store of summaries.
   whole: [u8] = ""
   /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
   lies: Summaries.Shapes
@@ -120,8 +120,11 @@ export struct Given {
   lies: [Summaries.Lies] = []
   cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none,
   turn: Recalling.Turn = Recalling.Turn()  /// and how its turn is taken where modules are read side by side.
+  stamps: bool = false              /// Whether somebody keeps results by the stamp of the module ([Read.stamp]),
+  compiler: [u8] = ""               /// and the digest of whoever makes them, or nothing.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
   imported_whole: [u8] = ""         /// Their [Read.whole], the same way.
+  texts: [Recalling.Text] = []      /// With [stamps], where the text of each of [others] stands that this one sees.
   /// Room for the digits of the numbers without a type, [Spreading.exact_words] of them, whatever they hold. The module
   /// has its own once it is read, so the next one can take the same room.
   digits: &[u64]
@@ -248,14 +251,18 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     }
     if not checked_constants(&c.s) { return false }
   }
-  if let cache = &given.cache[0] {
-    if cache.is_open {
-      to.whole = Recalling.whole(&c, node, given.imported_whole)
-      // A constant that ran code took the answer of bodies that the stamps of the imports leave out.
-      let ran: [u8] = if to.machine.has_run then given.imported_whole else ""
-      to.stamp = Recalling.stamp(&c, node, given.imported, cache.compiler, to.machine.has_run, ran)
+  if given.stamps {
+    let ran = stack(Lists.List(Recalling.Ran))
+    // Code that was handed in is of a constant, whose text the stamp has.
+    if to.machine.has_run {
+      for one in to.machine.made.all.used() {
+        if one.function != nowhere { c.s.kept.push(&ran, Recalling.Ran(home = one.home, function = one.function)) }
+      }
     }
+    to.stamp = Recalling.stamp(&c, node, given.imported, given.compiler, ran.used(), given.texts)
   }
+  // The summaries are kept by the whole texts ([KeptSummaries]), which the stamps leave the bodies out of.
+  if any(for cache in given.cache { cache.is_open }) { to.whole = Recalling.whole(&c, node, given.imported_whole) }
   Cycles.number(&c)
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {

@@ -6,8 +6,8 @@
 /// and all that they are handed of it. The stamp is the tokens of the module without the bodies of its functions, what
 /// the summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks
 /// that function again, one in a declaration all of its module and of those that import it, and one in a comment
-/// outside of the functions none. A module that ran code to make a constant, and a function whose result a type can
-/// take, keep their bodies in the stamp, since declarations hang on them.
+/// outside of the functions none. The stamp has the bodies of the functions, wherever they stand, that a constant of
+/// the module ran, and of its functions whose result a type can take, since declarations hang on them.
 ///
 /// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
 /// functions that the elements of one table choose and a `tick` beside the script that it was written from can each
@@ -26,6 +26,7 @@ import Arenas
 import BuildCaches
 import Core
 import Crews
+import Edges
 import Exacts
 import Grammar
 import Growable
@@ -77,31 +78,37 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
   room.push_bytes(&to, number)
 }
 
+/// A function that the code of a constant could reach: the function [function] of the module with the number [home].
+export struct Ran { home: u32 = nowhere function: u32 = nowhere }
+
+/// Where the text of a module stands: its node [node] of [tree], or nothing for a module that this one does not see.
+export struct Text { tree: &[Grammar.Tree] = [] node: u32 = 0 }
+
 /// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it
-/// imports, one behind the other, [compiler] names the build, [ran_code] says whether a constant took code, and
-/// [ran_imports] is then [whole] of each import, and else nothing.
+/// imports, one behind the other, [compiler] names the build, and [ran] has all functions that its constants could
+/// reach, each itself and not only by who calls it. [texts] has the text of each module by its number. Nothing where a
+/// text is missing: then no result of this module is kept, nor of one that imports it.
 export positional fn stamp(
   c: &Writing.Writer,
   node: u32,
   imported: [u8],
   compiler: [u8],
-  ran_code: bool,
-  ran_imports: [u8],
+  ran: [Ran],
+  texts: [Text],
 ) -> [u8] {
   // All but the stamp itself goes with the item under way: it is as much as the module and all that its summaries say.
   let room = &c.s.work
   let all = stack(Lists.List(u8))
   room.push_all(&all, compiler)
   room.push_all(&all, imported)
-  room.push_all(&all, ran_imports)
-  // The tokens of the module, around the bodies that nothing outside of them hangs on.
+  if not put_ran(&c, &room, &all, ran, texts) { return "" }
+  // The tokens of the module, around the bodies that nothing outside of them hangs on. Those that a constant ran are
+  // in [put_ran].
   let bodies = stack(Lists.List(u32))
-  if not ran_code {
-    for f in c.s.m.functions.used() {
-      if f.node == nowhere or f.role != .plain or f.formula != 0 or f.marks & .imported != .none { continue }
-      let block = c.s.child(f.node, .Block)
-      if block != nowhere { room.push(&bodies, block) }
-    }
+  for f in c.s.m.functions.used() {
+    if f.node == nowhere or f.role != .plain or f.formula != 0 or f.marks & .imported != .none { continue }
+    let block = c.s.child(f.node, .Block)
+    if block != nowhere { room.push(&bodies, block) }
   }
   let text = stack(Lists.List(u8))
   put_tokens(&text, &room, &c.s.tree, node, bodies.used())
@@ -123,12 +130,47 @@ export positional fn stamp(
     put(&room, &said, f.again)
     put(&room, &said, f.unsure)
     put(&room, &said, u64(f.keeps.count))
+    // Not all of [Modules.Module.kept]: a summary that was made again left rows there that no function has, and how
+    // often one is made again hangs on the threads.
+    for row in (f.keeps.view(c.s.m.kept.used()) else []) { put_kept(&room, &said, row) }
   }
-  for row in c.s.m.kept.used() { put_kept(&room, &said, row) }
   digest(&room, &all, said.used())
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, all.used())
   return made.used()
+}
+
+// Puts behind [to] the texts of the functions [ran], with their bodies, in an order that hangs on them alone: a constant
+// took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
+// of its whole module goes in, which it was made from. Returns `false` where a text is not there.
+positional fn put_ran(c: &Writing.Writer, room: &Supplies.Supply, to: &Lists.List(u8), ran: [Ran], texts: [Text]) -> bool {
+  let digests = stack(Lists.List([u8]))
+  for one in ran {
+    let text = texts[one.home] else Text()
+    let tree = &text.tree[0] else { return false }
+    var functions: [Modules.Function] = c.s.m.functions.used()
+    if one.home != c.s.here {
+      let shown = c.s.others[one.home] else { return false }
+      let there = &shown.module[0] else { return false }
+      functions = there.functions.used()
+    }
+    let f = functions[one.function] else Modules.Function()
+    let said = stack(Lists.List(u8))
+    put_tokens(&said, &room, &tree, if f.node == nowhere then text.node else f.node, [])
+    let made = stack(Lists.List(u8))
+    digest(&room, &made, said.used())
+    room.push(&digests, made.used())
+  }
+  room.sort(items = &digests.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  // The same function for other types has the same text.
+  var last: [u8] = ""
+  let own = stack(Lists.List(u8))
+  for one in digests.used() {
+    if one != last { room.push_all(&own, one) }
+    last = one
+  }
+  put_text(&room, &to, own.used())
+  return true
 }
 
 // Puts behind [to] what the parser reads of the tokens of the node [node] of [tree], but for those of the nodes
@@ -230,6 +272,7 @@ export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
 export struct Keys {
   arena: Arenas.Arena
   read: Read               /// The digests that were made.
+  is_begun: bool           // Whether [note_addressed] was asked.
   said: Lists.List(u8)     /// What goes into the key under way.
 }
 
@@ -240,6 +283,11 @@ export struct Read {
   types: Maps.Map(u32, u32)      /// By the number of a type where its digest begins in [digests],
   constants: Maps.Map(u32, u32)  /// and the same by the number of a constant.
   digests: Lists.List(u8)
+  /// What is known of where views lie, one or none for who does not ask it. A digest takes in what that says of its
+  /// type and of all types in it, and nobody asks it of another one: a check comes to a type only from one that the
+  /// function names. So what is learned of a type leaves the checks of those that do not reach it. Set before the first
+  /// digest.
+  shapes: &[Summaries.Shapes] = []
 }
 
 /// Makes [k] ready for the keys of a module. Returns `false` if the system gives no memory. [end] gives that back.
@@ -278,6 +326,8 @@ export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at:
   // element is not written in the source: neither is kept.
   if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
   if f.marks & .closed != .none { return "" }
+  if not k.is_begun { note_addressed(&c, &k.read) }
+  k.is_begun = true
   let span = c.s.tree.span(f.node)
   let source = c.s.tree.tokens.source
   k.said.truncate(0)
@@ -376,7 +426,29 @@ export positional fn type_digest(t: &Types.Table, r: &Read, type: u32) -> [u8] d
       for inner in stack([part.type, part.by, part.bits]) { put_text(&r.room, &all, type_digest(&t, &r, inner)) }
     }
   }
+  if let shapes = &r.shapes[0] {
+    // Not by [Summaries.first]: that notes who asked, for the summaries that are made again.
+    if shapes.rows.count != 0 { put_lies(&r.room, &all, shapes.rows.used(), shapes.heads.get(type) else 0) }
+  }
   return note(&r.room, &r.types, &r.digests, type, all.used())
+}
+
+// Puts what the rows [lies] say of one type, of which [first] is the first, counted from 1, or 0 for none. They go in the
+// order of what they say: they stand in the order in which modules were read, which another command can have otherwise.
+positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: [Summaries.Lies], first: u32) {
+  let rows = stack(Lists.List([u8]))
+  var nth = first
+  while nth != 0 bound greatest(u32) {
+    let one = lies[i64(nth) - 1] else Summaries.Lies()
+    nth = one.next
+    let said = stack(Lists.List(u8))
+    room.push(&said, u8(one.how))
+    for way in stack([one.view, one.source]) { room.push_bytes(&said, way) }
+    room.push(&rows, said.used())
+  }
+  room.sort(items = &rows.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  put(&room, &to, rows.count)
+  for one in rows.used() { put_text(&room, &to, one) }
 }
 
 // The digest of a struct of one number, of which it says [fact], in a table that has the runs [before] already.
@@ -449,6 +521,16 @@ positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at
     return
   }
   let all = stack(Lists.List(u8))
+  put_constant_row(&c, &r, &all, had)
+  let heads = stack(c.s.m.heads(c.s.others))
+  for number in Modules.numbers_of(&heads, had) {
+    put_hashes(&r.room, &all, hash(number, first_seed), hash(number, second_seed))
+  }
+  r.room.push_all(&to, note(&r.room, &r.constants, &r.digests, at, all.used()))
+}
+
+// Puts what the constant [had] says beside its numbers.
+positional fn put_constant_row(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), had: Modules.Constant) {
   var own = had
   own.name = 0
   own.node = nowhere
@@ -460,14 +542,50 @@ positional fn put_constant(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), at
   own.by = 0
   own.home = 0
   own.there = if had.there == nowhere then nowhere else 0
-  put_hashes(&r.room, &all, hash(own, first_seed), hash(own, second_seed))
-  put_text(&r.room, &all, c.s.text(had.name))
-  for type in stack([had.type, had.shown, had.by]) { put_text(&r.room, &all, digest_of(&c, &r, type)) }
+  put_hashes(&r.room, &to, hash(own, first_seed), hash(own, second_seed))
+  put_text(&r.room, &to, c.s.text(had.name))
+  for type in stack([had.type, had.shown, had.by]) { put_text(&r.room, &to, digest_of(&c, &r, type)) }
+}
+
+// Notes the digest of each constant with an address in it. The number of a text is another one in each run, by which
+// thread entered it first, so its bytes stand for it. This goes ahead of the walks over functions, since asking for the
+// [Types.atoms] of a type can enter others, and the memory check follows a walk with that in it only so far.
+positional fn note_addressed(c: &Writing.Writer, r: &Read) {
+  let t = &c.s.desk.types[0] else { return }
   let heads = stack(c.s.m.heads(c.s.others))
-  for number in Modules.numbers_of(&heads, had) {
-    put_hashes(&r.room, &all, hash(number, first_seed), hash(number, second_seed))
+  for at in 0..c.s.m.constants.count {
+    let had = c.s.m.constants.get(at) else { break }
+    // Most are numbers alone.
+    if t.row(had.type).traits & (.holds_view | .holds_address) == .none { continue }
+    let addresses = addresses_in(&t, &r.room, had.type)
+    if length(addresses) == 0 { continue }
+    let all = stack(Lists.List(u8))
+    put_constant_row(&c, &r, &all, had)
+    let numbers = Modules.numbers_of(&heads, had)
+    for k in 0..length(numbers) {
+      let number = numbers[k]
+      if (addresses[k % length(addresses)] else false) and number.near() > 0 {
+        put_text(&r.room, &all, t.run(u32(clamp(number.near(), 0, greatest(u32)))))
+        continue
+      }
+      put_hashes(&r.room, &all, hash(number, first_seed), hash(number, second_seed))
+    }
+    let _ = note(&r.room, &r.constants, &r.digests, at, all.used())
   }
-  r.room.push_all(&to, note(&r.room, &r.constants, &r.digests, at, all.used()))
+}
+
+// Of each number that a value of [type] is made of, or an element of it, in the order of [Modules.numbers_of], whether
+// it is an address: above 0 the number of a text, and below it a constant of the same module, which its stamp has.
+positional fn addresses_in(t: &Types.Table, room: &Supplies.Supply, type: u32) -> [bool] {
+  var cell = type
+  while t.row(cell).is.form == .array bound Types.most_deep { cell = t.row(cell).is.of }
+  if cell == 0 { return [] }
+  let all = stack(Lists.List(bool))
+  for one in t.atoms(cell) {
+    let is = t.row(one).is
+    for _ in 0..max(is.lanes, 1) { room.push(&all, is.form == .reference or is.form == .owner) }
+  }
+  return all.used()
 }
 
 // Puts what the function [f] says to whoever calls it and to its own proof. [around] is the cycle of calls of the
