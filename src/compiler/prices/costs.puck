@@ -266,9 +266,9 @@ export struct Cost {
   is_wrong: bool
   /// The place in the code, from 1, of the first instruction without a price that was met, or 0.
   lacks: u32
-  is_enough: bool                      // Whether [patience] ran out, so that all is left behind.
-  /// How many instructions are run for a question before it is given up, or 0 without a limit: what a function reaches
-  /// can be all of a compiler. [is_tired] says that one was, and its answer nothing.
+  is_enough: bool                      // Whether the model must stop walking the code.
+  /// How many instructions are run for a question before it is given up, or 0 without an instruction limit. [is_tired]
+  /// says that this limit or the limit on open calls was reached, so there is no price.
   patience: u64
   is_tired: bool
   ran: u64                             // The instructions that were run for the question.
@@ -1431,7 +1431,8 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     return way
   }
   if c.open_calls >= most_open {
-    c.waits(way, 0, 0)
+    c.is_tired = true
+    c.is_enough = true
     return way
   }
   let said = stack(Pipelines.Arguments)
@@ -1492,6 +1493,18 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   // The sets of the calls in it are of no use where none of these is known from now on.
   if c.memo.count == known { c.sets.count = min(c.sets.count, sets) }
   return after
+}
+
+// A call at the limit must not have a price of just the call instruction.
+example {
+  let c = stack(Cost)
+  c.placed = stack([Linked.Placed; 1])
+  c.states[0] = stack([Pipelines.State; 1])
+  c.open_calls = most_open
+  c.into(0, 1) == 1
+  c.is_tired and c.is_enough
+  c.renew(elements = 0, turns = 0)
+  not c.is_tired and not c.is_enough
 }
 
 positional fn is_same_call(a: Call, b: Call) -> bool {
