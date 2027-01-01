@@ -1,0 +1,19 @@
+module UnsafeIndex
+enum Gap: u8 { low = 0 high = 3 }
+enum Holds { empty full(u32) }
+struct Tally {
+  holes: [u32; Gap]  // says T016 "numbers from zero"
+  rows: [[u32; Gap]; 2]  // says T016 "numbers from zero"
+}
+state { counts: [u32; Holds] }  // says T016 "no payloads"
+
+module WrongIndex
+enum Color { red blue }
+enum Size { small large }
+struct Tally { of: [u32; Color] }
+fn read(t: &Tally, s: Size) -> u32 {
+  return t.of[s]  // says T001
+}
+fn first(t: &Tally) -> u32 {
+  return t.of[0]  // says T001
+}
