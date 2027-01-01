@@ -105,7 +105,7 @@ are when boards, regions or channels are added. The fields within a machine are 
 |---|---|
 | [`DeckProcessors`](deckprocessors.puck) | the processor: all 256 opcodes, each cycle with its address, also those that nobody wrote down |
 | [`DeckPictures`](deckpictures.puck) | the picture unit, dot by dot |
-| [`DeckSounds`](decksounds.puck), [`DeckTones`](decktones.puck) | the five channels, and the samples that are made of them |
+| [`DeckSounds`](decksounds.puck), [`DeckTones`](decktones.puck) | the five console channels, the three MMC5 channels and the samples made from them |
 | [`DeckBoards`](deckboards.puck), [`DeckCartridges`](deckcartridges.puck) | iNES and NES 2.0 files for NROM, NROM-368, MMC1, UxROM, CNROM, MMC3 (including alternate MMC3 and MMC6), MMC5, AxROM, Color Dreams, VRC2a, Action 53 and BNROM |
 | [`DeckMachines`](deckmachines.puck) | all of it together, tick by tick: who has the bus, and when who sees what |
 | [`DeckClocks`](deckclocks.puck) | crystal frequencies and processor dividers |
@@ -124,8 +124,22 @@ real one goes there first. `DeckRunners.run` ends at the same state, bit for bit
 [MMC5](https://www.nesdev.org/wiki/INES_Mapper_005) uses the tick-by-tick path throughout. The chip can
 map writable memory over program code and counts scanlines from individual picture reads. It has program
 and pattern banks, RAM protection, ExRAM, extended attributes, fill mode, the multiplier and scanline IRQs.
-Vertical split and expansion audio are unimplemented. Mapper 34 selects BNROM only. NINA-001 boards are
-refused when the submapper or pattern ROM size identifies them.
+
+For a vertical split, `$5200` chooses the side and tile boundary, `$5201` sets the vertical origin for
+the next picture and `$5202` selects a 4 KiB pattern bank. ExRAM modes 0 and 1 supply the names and
+ordinary attribute quadrants on that side. The other side can still use extended attributes. The default
+CL wiring takes fine vertical scroll from the picture unit. To give the split its own fine scroll, pass
+`DeckMachines.PowerOn(split_fine = true)` for SL wiring.
+
+[MMC5 audio](https://www.nesdev.org/wiki/MMC5_audio) adds two pulses without sweep and an 8-bit DAC.
+The pulse envelopes and lengths use the divider of 7,424 processor cycles inferred from the chip layout.
+The DAC starts at `$FF`. In read mode, program reads at `$8000` through `$BFFF` feed it. In write mode
+use `$5011`. A zero holds the last output and can raise an interrupt. Read `$5010` to acknowledge the
+PCM interrupt and `$5204` to acknowledge the scanline interrupt. The machine reports the MMC5A revision.
+The mixer inverts the cartridge channels and halves the combined level for headroom. The PCM gain uses
+the console sample channel's full range as its reference for 127 steps.
+
+Mapper 34 selects BNROM only. NINA-001 boards are refused when the submapper or pattern ROM size identifies them.
 
 No shortcut knows a game, and none is right only most of the time. [The trials](../../../../tests/decktrials/README.md) hold the
 two against each other, with cartridges that they make by chance and with real ones.
@@ -176,7 +190,6 @@ that `ANE` and `LXA` find high. The vectors want another number there and get it
   the lines of the picture (`watches`), whether a write to it can be seen (`shows`), and whether plain memory lies at an
   address (`plain_ram`). A board that says yes too often is slower and never wrong.
 - **Dendy:** the processor divider and the start of blanking differ from the PAL console.
-- **Sound on the cartridge:** a board that has some calls `DeckTones.change` with what it adds to the mix.
 
 ## Origin
 

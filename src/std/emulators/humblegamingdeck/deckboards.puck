@@ -41,6 +41,11 @@ export struct Five {
   fill_attribute: u8 = 0
   factor_a: u8 = 0
   factor_b: u8 = 0
+  split_mode: u8 = 0
+  split_scroll: u8 = 0
+  split_bank: u8 = 0
+  split_y: u8 = 0
+  split_fine: bool = false
   in_frame: bool = false
   pending: bool = false
   repeated: u8 in 0..=3 = 0
@@ -577,6 +582,9 @@ positional fn write_five(of: &Board, chips: Chips, address: u16, value: u8) {
     0x5107 { of.five.fill_attribute = (value & 3) * 0x55 }
     0x5113 { of.five.work_bank = value & 7 }
     0x5130 { of.five.upper = value & 3 }
+    0x5200 { of.five.split_mode = value & 0xDF }
+    0x5201 { of.five.split_scroll = value }
+    0x5202 { of.five.split_bank = value }
     0x5203 { of.latch = value }
     0x5204 { of.counts = value & 0x80 != 0 update_irq(&of) }
     0x5205 { of.five.factor_a = value }

@@ -76,6 +76,8 @@ export struct PowerOn {
   fill: u8 = 0                 /// The byte in the processor's work memory, outside the cartridge.
   pal: bool? = none        /// Select console timing explicitly when a file does not identify the region.
   mapper4: DeckCartridges.Mapper4? = none   /// Which chip an ambiguous mapper 4 image uses.
+  /// MMC5 SL wiring supplies the fine Y bits from the split counter. Standard CL boards keep the picture unit's bits.
+  split_fine: bool = false
 }
 
 /// Puts the cartridge that [cartridge] describes into [deck] and switches it on.
@@ -93,6 +95,7 @@ export positional fn begin(
   if power.fill != 0 { Views.fill(to = &deck.ram, value = power.fill) }
   DeckBoards.begin(&deck.board, cartridge)
   deck.board.is_pal = deck.picture.is_pal
+  if deck.board.kind == .mmc5 { deck.board.five.split_fine = power.split_fine }
   if cartridge.trainer_at != 0 {
     let from = chips.image[cartridge.trainer_at..] else []
     for i in 0..DeckCartridges.trainer_size { chips.memory[0x1000 + i] = from[i] else { break } }
@@ -124,12 +127,28 @@ export fn reset(deck: &Machine) {
   deck.picture.reset()
   deck.sound.reset()
   if deck.board.kind == .mmc5 {
+    deck.board.five.split_mode = 0
+    deck.board.five.split_scroll = 0
+    deck.board.five.split_y = 0
     deck.board.five.audio.zero = false
     deck.board.five.audio.write_audio(0x5010, 0)
     deck.board.acknowledge(0xFFFA)
   }
   deck.object_asks = false
   deck.object_is_read = false
+}
+
+example {
+  let deck = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  deck.begin(DeckCartridges.Cartridge(board = .mmc5), chips, PowerOn(split_fine = true))
+  deck.write(chips, 0x5200, 0xC1)
+  deck.write(chips, 0x5201, 239)
+  deck.write(chips, 0x5202, 3)
+  deck.board.five.split_mode == 0xC1 and deck.board.five.split_scroll == 239
+  deck.reset()
+  deck.board.five.split_mode == 0 and deck.board.five.split_scroll == 0
+  deck.board.five.split_bank == 3 and deck.board.five.split_fine
 }
 
 /// Says which buttons of the pad [port] are down.
