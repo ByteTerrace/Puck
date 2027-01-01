@@ -1,0 +1,140 @@
+// Near misses beside the six loop and block programs in `cases/missing`.
+module MemoryTwins
+import Arenas
+import Buffers
+import Growable
+import Lists
+import Memory
+
+fn some(a: &Arenas.Arena) -> [u32] { return alloc([u32; 2], &a.source) else [] }
+struct Desk { taken: [u32] }
+
+// Beside freed-and-filled-again-in-a-loop: what was kept from the turn before is read behind the free.
+struct Cache { list: Lists.List(u32) source: Memory.Source }
+fn refill(c: &Cache, n: u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..n {
+    let early = c.list.used()
+    Growable.free(of = &c.list, from = &c.source)
+    let _ = Growable.push(to = &c.list, item = i, from = &c.source)
+    sum = early[0] else 0  // says E019
+  }
+  return sum
+}
+
+// The third exchange moves the stale view to the second member.
+struct Pair { first: [u32] second: [u32] }
+fn exchange(a: &Arenas.Arena, d: &Pair, p: bool, do: fn()) {
+  if p { return }
+  do()
+  d.first = []
+  do()
+  d.second = []
+  do()
+  a.reset(0)
+}
+fn last(a: &Arenas.Arena, d: &Pair, p: bool) -> u32 {
+  d.first = some(a = &a)
+  d.second = d.first
+  exchange(a = &a, d = &d, p = p, do = () {
+    let had = d.first
+    d.first = d.second
+    d.second = had
+  })
+  return d.second[0] else 1  // says E019
+}
+
+// Beside grown-through-a-block: the view is older than the growing.
+fn add_if(list: &Lists.List(u32), item: u32, wanted: fn(item: u32) -> bool, from: &Memory.Source) -> bool {
+  if not wanted(item = item) { return false }
+  return Growable.push(to = &list, item = item, from = &from)
+}
+fn every_other(a: &Arenas.Arena) -> u32 {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(memory = stack([u8; 32]), next = &a.source)
+  let list = stack(Lists.List(u32))
+  let _ = Growable.push(to = &list, item = 1, from = &buffer.source)
+  let early = list.used()
+  let _ = add_if(list = &list, item = 2, wanted = (item) { item % 2 == 0 }, from = &buffer.source)
+  return early[0] else 0  // says E019
+}
+
+// Beside view-read-between-two-runs: the put comes behind the read.
+fn reads_first(a: &Arenas.Arena, d: &Desk, do: fn()) -> u32 {
+  do()
+  let x = d.taken[0] else 1
+  do()
+  d.taken = some(a = &a)
+  return x
+}
+fn of_one(a: &Arenas.Arena, d: &Desk) -> u32 {
+  d.taken = some(a = &a)
+  return reads_first(a = &a, d = &d, do = () { a.reset(0) })  // says E019
+}
+
+// Beside view-set-behind-a-run-in-one-way: the block empties it in one way alone.
+fn renews(a: &Arenas.Arena, d: &Desk, p: bool, do: fn()) {
+  do()
+  a.reset(0)
+  if p { d.taken = some(a = &a) }
+}
+fn emptied_at_times(a: &Arenas.Arena, d: &Desk, p: bool, q: bool) -> u32 {
+  d.taken = some(a = &a)
+  renews(a = &a, d = &d, p = p, do = () { if q { d.taken = [] } })
+  return d.taken[0] else 1  // says E019
+}
+
+// Beside view-set-in-each-run-and-given-back: the block sets it in some turns.
+fn turns(a: &Arenas.Arena, d: &Desk, n: u32, do: fn(i: u32)) -> u32 {
+  var sum: u32 = 0
+  for i in 0..n {
+    do(i = i)
+    sum = wrap(sum + (d.taken[0] else 1))
+    a.reset(0)
+  }
+  return sum
+}
+fn set_in_some(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  d.taken = []
+  return turns(a = &a, d = &d, n = n, do = (i) { if i % 2 == 0 { d.taken = some(a = &a) } })  // says E019
+}
+
+// Beside view-that-one-way-leaves-in-a-loop: the turn ends behind the reset, the loop gives back last, and the second
+// block runs between a reset and what fills it again.
+fn ends_a_turn_behind(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a)
+  for i in 0..n {
+    sum = was[0] else 0  // says E019
+    a.reset(0)
+    if i == 2 { continue }
+    was = some(a = &a)
+  }
+  return sum
+}
+fn gives_back_last(a: &Arenas.Arena, d: &Desk, n: u32) {
+  for _ in 0..n {
+    d.taken = some(a = &a)
+    a.reset(0)
+  }
+}
+fn reads_behind_the_turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  d.taken = some(a = &a)
+  gives_back_last(a = &a, d = &d, n = n)
+  return d.taken[0] else 0  // says E019
+}
+fn runs_three(first: fn(), second: fn(), third: fn()) {
+  first()
+  second()
+  third()
+}
+fn read_in_between(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was = some(a = &a)
+  runs_three(
+    first = () { a.reset(0) },
+    second = () { sum = was[0] else 0 },  // says E019
+    third = () { was = some(a = &a) },
+  )
+  return sum
+}

@@ -1,0 +1,412 @@
+/// The order of memory effects that a set of parameter effects alone cannot express. Each edge names a point of the
+/// summary. Formal locations are substituted at a call and the caller's blocks enter at their own Core regions, in
+/// invocation order.
+module MemoryOrder
+import Core
+import Lists
+import MemoryCalls
+import MemoryStates
+import Modules
+import Supplies
+import Types
+
+export struct Slot { param: u32? = none owner: u32? = none field: u32? = none }
+export struct Plan {
+  takes: u32? = none
+  slots: [Slot] = []
+  steps: [MemoryCalls.Step] = []
+  lists: bool = false
+  reset: bool = false
+}
+
+struct Builder {
+  room: Supplies.Supply
+  slots: Lists.List(Slot)
+  code: Lists.List(MemoryCalls.Step)
+  ids: &[u32]
+  entries: [u32?; MemoryCalls.most_blocks]
+  lists: bool
+  reset: bool
+  calls: bool
+  receives: bool
+  buffer: bool
+}
+
+// Only direct fields have a known destination. A write through an index or
+// computed address must stay in the general graph.
+positional fn member(g: &Builder, owner: u32, number: u32) -> u32 {
+  for i in 0..g.slots.count {
+    let s = g.slots.get(i) else { break }
+    if s.owner == owner and s.field == number { return i }
+  }
+  return g.room.put(&g.slots, Slot(owner = owner, field = number))
+}
+
+positional fn id(g: &Builder, b: &Core.Body, v: u32) -> u32 {
+  let x = b.value(v)
+  let k = if x.is == .atom then x.of else v
+  return g.ids[k] else Core.nowhere
+}
+
+positional fn carries(t: &Types.Table, type: u32) -> bool {
+  let row = t.row(type)
+  return row.traits & (.addressed | .holds_view | .holds_address | .open) != .none
+      or row.is.form == .reference
+      or row.is.form == .view
+      or row.is.kind == .ptr
+      or t.run(row.is.home) == "Secrets"
+}
+
+positional fn scalar_view(t: &Types.Table, type: u32) -> bool {
+  let row = t.row(type)
+  return row.is.form == .view and not carries(&t, row.is.of)
+}
+
+positional fn put(g: &Builder, at: u32, step: MemoryCalls.Step) -> bool {
+  return g.code.set(index = at, item = step)
+}
+
+// Parallel edge assignments read the values on the old side first. In
+// particular an exchange of two loop variables is not two sequential copies.
+positional fn moves(
+  t: &Types.Table,
+  b: &Core.Body,
+  g: &Builder,
+  at: u32,
+  to: u32,
+  values: [u32],
+  next: MemoryCalls.Step,
+) -> bool {
+  var head = next
+  let saved = stack(Lists.List(u32))
+  for i in 0..length(values) {
+    let from = values[i]
+    if not carries(&t, b.value(from).type) { continue }
+    if not scalar_view(&t, b.value(from).type) { return false }
+    let target = id(&g, &b, sat(to + u32(i)))
+    if target == Core.nowhere { return false }
+    let temp = g.room.put(&g.slots, Slot())
+    g.room.push(&saved, temp)
+    let after = g.room.put(&g.code, head)
+    head = MemoryCalls.Step(does = .copies, place = target, from = temp, jumps = after)
+  }
+  var k: u32 = 0
+  for from in values {
+    if not carries(&t, b.value(from).type) { continue }
+    let temp = saved.get(k) else { return false }
+    wrap(k += 1)
+    let after = g.room.put(&g.code, head)
+    head = MemoryCalls.Step(does = .copies, place = temp, from = id(&g, &b, from), jumps = after)
+  }
+  return put(&g, at, head)
+}
+
+positional fn destination(b: &Core.Body, v: u32) -> bool {
+  let root = if b.maker(v).op == .member then b.read(b.maker(v), 0) else v
+  return b.value(root).is == .param or b.maker(root).op == .stack
+}
+
+// The last operands of a call are the variables carried through each
+// invocation. Each block sees the values returned by the preceding block.
+positional fn bind(
+  t: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  g: &Builder,
+  at: u32,
+  callee: Modules.Function,
+  plan: Plan,
+) -> bool {
+  if length(plan.steps) == 0 or carries(&t, callee.gives) { return false }
+  let op = b.step(at)
+  let params = callee.params.view(m.params.used()) else { return false }
+  let formals: &[u32] = g.room.zeros(length(params))
+  let blocks: &[u32] = g.room.zeros(length(params))
+  var arg: u32 = 0
+  var block = op.extra
+  for i in 0..length(params) {
+    if t.row(params[i].type).is.form == .behaviour {
+      if block >= MemoryCalls.most_blocks { return false }
+      let handed = b.handed[block] else { return false }
+      if handed.is != .block { return false }
+      let region = b.regions[handed.number] else { return false }
+      g.entries[block] = region.first
+      blocks[i] = block else { return false }
+      wrap(block += 1)
+      g.calls = true
+    } else {
+      let v = b.read(op, arg)
+      if carries(&t, params[i].type) and not destination(&b, v) { return false }
+      formals[i] = id(&g, &b, v) else { return false }
+      wrap(arg += 1)
+    }
+  }
+  if op.operands.count < arg { return false }
+  let locals = op.operands.count - arg
+  if locals > op.count { return false }
+  let first = sat(op.value + (op.count - locals))
+  for r in b.regions {
+    if r.owner != at { continue }
+    if r.params.count < locals { return false }
+    for k in 0..locals {
+      // The captured variable is updated on each answer. A copy of its
+      // input made before the call must keep that original version.
+      let x = id(&g, &b, sat(first + k))
+      g.ids[sat(r.params.at + (r.params.count - locals) + k)] = x else { return false }
+    }
+  }
+  let map: &[u32] = g.room.zeros(length(plan.slots))
+  for i in 0..length(plan.slots) {
+    let slot = plan.slots[i]
+    var value = Core.nowhere
+    if let param = slot.param {
+      value = formals[param] else { return false }
+    } else if let owner = slot.owner {
+      let base = map[owner] else { return false }
+      let field = slot.field else { return false }
+      value = member(&g, base, field)
+    } else {
+      value = g.room.put(&g.slots, Slot())
+    }
+    map[i] = value else { return false }
+  }
+  g.lists = g.lists or plan.lists
+  g.reset = g.reset or plan.reset
+  let start = g.code.count
+  for one in plan.steps {
+    var next = one
+    if let jump = one.jumps { next.jumps = sat(start + jump) }
+    if let branch = one.or_else { next.or_else = sat(start + branch) }
+    match one.does {
+      returns { next = MemoryCalls.Step(does = .passes, jumps = b.behind(at)) }
+      runs { next.block = blocks[one.block] else { return false } }
+      takes, grows, uses, copies, resets {
+        if one.does != .resets { next.place = map[one.place] else { return false } }
+        if one.does == .copies or one.does == .grows { next.from = map[one.from] else { return false } }
+        if one.does != .uses and one.does != .copies { next.holder = map[one.holder] else { return false } }
+      }
+      passes { }
+      else { return false }
+    }
+    g.room.push(&g.code, next)
+  }
+  let initial = b.reads(op)[arg..op.operands.count] else { return false }
+  return moves(&t, &b, &g, at, first, initial, MemoryCalls.Step(does = .passes, jumps = start))
+}
+
+positional fn step(t: &Types.Table, m: &Modules.Module, b: &Core.Body, g: &Builder, plans: [Plan], at: u32) -> bool {
+  let op = b.step(at)
+  let first = b.read(op, 0)
+  let second = b.read(op, 1)
+  let v = id(&g, &b, first)
+  let out = id(&g, &b, op.value)
+  let after = sat(at + 1)
+  var next = MemoryCalls.Step(does = .passes, jumps = after)
+  match op.op {
+    member {
+      if not destination(&b, op.value) { return false }
+      g.ids[op.value] = member(&g, v, op.number) else { return false }
+    }
+    load {
+      if carries(&t, b.value(op.value).type) {
+        if not scalar_view(&t, b.value(op.value).type) or not destination(&b, first) { return false }
+        next = MemoryCalls.Step(does = .copies, place = out, from = v, jumps = after)
+      } else {
+        next = MemoryCalls.Step(does = .uses, place = v, jumps = after)
+      }
+    }
+    element {
+      if carries(&t, t.row(b.value(op.value).type).is.of) { return false }
+      next = MemoryCalls.Step(does = .uses, place = v, jumps = after)
+    }
+    store {
+      if carries(&t, b.value(second).type) {
+        if not scalar_view(&t, b.value(second).type) or not destination(&b, first) { return false }
+        let from = id(&g, &b, second)
+        let write = g.room.put(&g.code, MemoryCalls.Step(does = .copies, place = v, from = from, jumps = after))
+        next = MemoryCalls.Step(does = .uses, place = from, jumps = write)
+      }
+    }
+    make {
+      if carries(&t, b.value(op.value).type) {
+        if not scalar_view(&t, b.value(op.value).type) { return false }
+        let made = b.maker(first)
+        if b.value(first).is != .constant and (made.op != .element or b.maker(b.read(made, 0)).op != .stack) {
+          return false
+        }
+        // Empty and frame-backed views have no allocation ended by a reset.
+        let empty = g.room.put(&g.slots, Slot())
+        next = MemoryCalls.Step(does = .copies, place = out, from = empty, jumps = after)
+      }
+    }
+    loop, again {
+      let head = if op.op == .loop then op else b.step(op.to)
+      let body = b.regions[head.region] else { return false }
+      let values = b.reads(op)[0..body.params.count] else { return false }
+      next.jumps = body.first
+      return moves(&t, &b, &g, at, body.params.at, values, next)
+    }
+    attempt, branch {
+      let main = b.regions[op.region] else { return false }
+      next.jumps = main.first
+      if op.op == .branch {
+        if main.beside == 0 { return false }
+        let other = b.regions[main.beside] else { return false }
+        next.or_else = other.first
+      }
+    }
+    check {
+      if op.to != Core.nowhere {
+        let main = b.regions[b.step(op.to).region] else { return false }
+        let other = b.regions[main.beside] else { return false }
+        if main.beside == 0 or other.params.count != 0 { return false }
+        next.or_else = other.first
+      }
+    }
+    leave {
+      if op.to == Core.nowhere {
+        if any(for x in b.reads(op) where carries(&t, b.value(x).type)) { return false }
+        next = MemoryCalls.Step(does = .returns)
+      } else {
+        next.jumps = b.behind(op.to)
+        return moves(&t, &b, &g, at, b.step(op.to).value, b.reads(op), next)
+      }
+    }
+    call_block {
+      g.receives = true
+      if any(for x in b.reads(op) where carries(&t, b.value(x).type)) or carries(&t, op.type) { return false }
+      next = MemoryCalls.Step(does = .runs, block = op.number, jumps = after)
+    }
+    answer {
+      let call = b.step(op.to)
+      let f = m.functions.get(call.number) else { return false }
+      let results: u32 = if f.gives == 0 then 0 else 1
+      // The callback and the function invoking it need not return the
+      // same number of values. Their common suffix is the captured state.
+      if call.count < results { return false }
+      let carried = call.count - results
+      if op.operands.count < carried { return false }
+      let values = b.reads(op)[op.operands.count - carried..op.operands.count] else { return false }
+      return moves(&t, &b, &g, at, sat(call.value + results), values, MemoryCalls.Step(does = .returns))
+    }
+    call {
+      let f = m.functions.get(op.number) else { return false }
+      let home = t.run(f.home)
+      let name = t.run(f.name)
+      if home == "Arenas" and name == "reset" {
+        if not destination(&b, first) { return false }
+        next = MemoryCalls.Step(does = .resets, holder = v, jumps = after)
+        g.reset = true
+      } else if home == "Lists" and name == "used" {
+        if not destination(&b, first) or not scalar_view(&t, b.value(op.value).type) { return false }
+        next = MemoryCalls.Step(does = .copies, place = out, from = v, jumps = after)
+      } else if home == "Growable" and name == "push" {
+        if not destination(&b, first) or carries(&t, b.value(second).type) { return false }
+        // Failure or spare capacity keeps the old version. A move replaces
+        // the list's current version and can invalidate all previous copies.
+        next = MemoryCalls.Step(
+          does = .grows,
+          holder = v,
+          place = v,
+          from = v,
+          before = .given,
+          jumps = after,
+          or_else = after,
+        )
+        g.lists = true
+      } else if home == "Buffers" and name == "over" {
+        // A repeated over can end existing allocations. Only recognize
+        // initialization over a frame buffer before any growth.
+        if b.maker(first).op != .stack or g.lists or g.buffer { return false }
+        let made = b.maker(second)
+        if made.op != .make { return false }
+        let address = b.maker(b.read(made, 0))
+        if address.op != .element or b.maker(b.read(address, 0)).op != .stack { return false }
+        g.buffer = true
+      } else {
+        if f.marks & .imported != .none { return false }
+        let plan = plans[op.number] else { return false }
+        if let source = plan.takes {
+          let given = b.read(op, source)
+          if not destination(&b, given) { return false }
+          next = MemoryCalls.Step(does = .takes, holder = id(&g, &b, given), place = out, jumps = after)
+        } else {
+          return bind(&t, &m, &b, &g, at, f, plan)
+        }
+      }
+    }
+    stack, begin, note, text { }
+    else {
+      if op.region != 0 or Core.is_end(op.op) or Core.may_write(op.op) { return false }
+      if any(for arg in b.reads(op) where carries(&t, b.value(arg).type)) { return false }
+      for k in 0..op.count { if carries(&t, b.value(sat(op.value + k)).type) { return false } }
+    }
+  }
+  return put(&g, at, next)
+}
+
+// Persist a symbolic plan only for a callee that can be bound directly.
+// A caller's temporary slots and handed regions live for this solve alone.
+export positional fn prove(
+  t: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  plans: &[Plan],
+  n: u32,
+  publish: bool,
+  check: bool,
+  room: &Supplies.Supply,
+  scratch: &Supplies.Supply,
+) -> bool {
+  let g = stack(Builder)
+  g.room.open(&scratch.from)
+  g.ids = g.room.zeros(length(b.values))
+  g.room.extend_zeroed(&g.code, sat(u32(length(b.steps)) + 1))
+  if g.room.short { return false }
+  for k in 0..length(b.values) {
+    let v = b.value(u32(k))
+    let slot = if v.is == .param then Slot(param = v.of) else Slot()
+    g.ids[k] = g.room.put(&g.slots, slot) else { return false }
+  }
+  for k in 0..length(b.steps) {
+    if not step(&t, &m, &b, &g, plans, u32(k)) or g.room.short { return false }
+  }
+  if not put(&g, u32(length(b.steps)), MemoryCalls.Step(does = .returns)) { return false }
+  if g.lists and g.reset { return false }
+  if publish and not g.calls {
+    plans[n] = Plan(
+      slots = room.copy(g.slots.used()),
+      steps = room.copy(g.code.used()),
+      lists = g.lists,
+      reset = g.reset,
+    ) else { return false }
+  }
+  if not check or g.receives or not (g.lists or g.reset) { return false }
+  let world = stack(MemoryStates.World)
+  let state = stack(MemoryStates.State)
+  MemoryStates.open(&world, &g.room.from)
+  MemoryStates.begin(&state, &g.room.from)
+  let roles: &[u32] = g.room.zeros(g.slots.count)
+  for k in 0..length(roles) { roles[k] = u32(k) }
+  let bindings = stack(MemoryCalls.Handed(places = roles, holders = roles))
+  for k in 0..MemoryCalls.most_blocks {
+    if let start = g.entries[k] {
+      bindings.blocks[k] = g.code.used()
+      bindings.starts[k] = start
+    }
+  }
+  let opened: &[bool] = g.room.zeros(length(roles))
+  for one in g.code.used() {
+    if one.does != .grows and one.does != .takes and one.does != .resets { continue }
+    if (opened[one.holder] else false) { continue }
+    opened[one.holder] = true else { return false }
+    if MemoryStates.opened(&world, &state, one.holder, none, none) == none { return false }
+    if one.does == .grows {
+      let initial = MemoryStates.take(&world, &state, one.holder) else { return false }
+      MemoryStates.hold(&state, one.place, initial)
+    }
+  }
+  if g.room.short or world.room.short or state.room.short { return false }
+  if not MemoryCalls.apply(&world, &state, g.code.used(), &bindings) { return false }
+  return state.faults.count == 0 and not g.room.short and not world.room.short and not state.room.short
+}

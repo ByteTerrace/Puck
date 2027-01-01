@@ -74,6 +74,7 @@ export struct Handed {
   places: [u32]
   holders: [u32]
   blocks: [[Step]; most_blocks]
+  starts: [u32; most_blocks]  /// Entry of each block within its graph.
   site: u32 in 0..1024 = 0
 }
 
@@ -157,9 +158,18 @@ positional fn reach(q: &Walk, key: Key, s: &MemoryStates.State, marks: [u32?]) {
 
 // Register before asking for the entry. The first return wakes every waiting call.
 // A new caller of an old entry also needs the answers that have already arrived.
-positional fn call(q: &Walk, k: u32, key: Key, entry: Entry, after: u32, s: &MemoryStates.State, marks: [u32?]) {
+positional fn call(
+  q: &Walk,
+  k: u32,
+  key: Key,
+  entry: Entry,
+  start: u32,
+  after: u32,
+  s: &MemoryStates.State,
+  marks: [u32?],
+) {
   register(&q.room, &q.waiting, entry, k)
-  reach(&q, Key(entry = entry, at = 0, test = entry.test), &s, [])
+  reach(&q, Key(entry = entry, at = start, test = entry.test), &s, [])
   let answers = q.answers.get(entry) else { return }
   for i in stack(answers).used() {
     let result = &q.points.used()[i] else { q.room.mark_short() return }
@@ -366,7 +376,7 @@ positional fn walk(
     if one.does == .runs {
       if one.block >= most_blocks { break }
       let entry = Entry(block = one.block, caller = site, test = test)
-      call(&q, k, key, entry, after, &here, marks)
+      call(&q, k, key, entry, given.starts[one.block], after, &here, marks)
       continue
     }
     if one.does == .returns {

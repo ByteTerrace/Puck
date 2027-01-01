@@ -10,6 +10,7 @@ import Graphs
 import Growable
 import Lists
 import Meanings
+import MemoryOrder
 import Modules
 import Nosmaller
 import Pages
@@ -71,6 +72,7 @@ struct Graph {
   changed: bool
   returns: bool
   verdict: Verdict
+  other: Verdict
 }
 
 // Only these two Core operations carry the writer's lexical permission.
@@ -81,7 +83,11 @@ positional fn permitted(step: Core.Step) -> bool {
 }
 
 positional fn fail(g: &Graph, at: u32, code: [u8], why: [u8], cause: u32?) {
-  if g.verdict.at != none or permitted(g.body.step(at)) { return }
+  if permitted(g.body.step(at)) { return }
+  if code != "E019" and g.other.at == none {
+    g.other = Verdict(code = code, at = at, cause = cause, reason = why)
+  }
+  if g.verdict.at != none { return }
   g.verdict = Verdict(code = code, at = at, cause = cause, reason = why)
 }
 
@@ -1022,6 +1028,21 @@ positional fn run(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit], 
   fail(&g, 0, "refuse", "separate the cyclic stores into smaller functions", none)
 }
 
+// A function returning a fresh view or the empty view supplies a new
+// version on every successful call. A second origin rules this out.
+positional fn producer(t: &Types.Table, f: Modules.Function, g: &Graph) -> u32? {
+  let result = t.row(f.gives)
+  if result.is.form != .view or carries(&t, result.is.of) or g.verdict.at != none { return none }
+  var from: u32? = none
+  for one in g.effects.used() {
+    if one.does == .reads and not one.from.inside { continue }
+    if one.does != .returns or not one.from.taken or one.from.inside or one.from.callback { return none }
+    if from != none and from != one.from.parameter { return none }
+    from = one.from.parameter
+  }
+  return from
+}
+
 // The temporary graph is reclaimed after each body. Only parameter effects
 // and the locations of faults survive in the program.
 export positional fn solve(
@@ -1034,6 +1055,7 @@ export positional fn solve(
 ) -> bool {
   let local = &book[own] else { return false }
   local.answers = room.zeros(m.functions.count)
+  let plans: &[MemoryOrder.Plan] = room.zeros(m.functions.count)
   let order = stack(Callorder.Order)
   if room.short or not order.sort(&m, &room.from) { return false }
   let arena = stack(Arenas.Arena)
@@ -1055,6 +1077,20 @@ export positional fn solve(
         if not Core.show(&m.core, f.code, &g.body) { ok = false break }
         run(&t, &m, &g, book, own)
         if arena.lacks or g.room.short { ok = false break }
+        if length(group) == 1 and not any(for target in order.callees(n) where target == n) {
+          let plan = &plans[n] else { ok = false break }
+          plan.takes = producer(&t, f, &g)
+          let publish = any(for s in g.body.steps where s.op == .call_block)
+              or (any(for s in g.body.steps where s.op == .loop)
+                  and any(for e in g.effects.used() where e.does == .puts))
+          let check = g.verdict.code == "E019"
+          if plan.takes == none and (publish or check) {
+            if MemoryOrder.prove(&t, &m, &g.body, &plans, n, publish, check, &room, &g.room) {
+              g.verdict = if g.other.at == none then Verdict(code = "pass") else g.other
+            }
+          }
+          if arena.lacks or g.room.short or room.short { ok = false break }
+        }
         result.verdict = g.verdict
         if g.returns and not result.returns { result.returns = true changed = true }
         for one in g.effects.used() {
