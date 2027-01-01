@@ -668,12 +668,6 @@ positional fn blit(window: ptr, pixels: [u32], step: i32, x: i32, y: i32, w: i32
   let _ = undc(at = user("ReleaseDC"), window = window, dc_ = screen)
 }
 
-/// Waits until the picture is on the screen, so that the next one is not made too early. Without a desktop it returns.
-export positional fn settle() {
-  let flushes = Os.symbol(library = "dwmapi.dll", name = "DwmFlush")
-  if flushes != null { let _ = p0(at = flushes) }
-}
-
 /// Shows a small window of [w] by [h] pixels at [x], [y] of the screen above all others, which never takes the hands.
 export positional fn present_strip(f: &Face, pixels: [u32], step: i32, x: i32, y: i32, w: i32, h: i32) {
   if f.strip == null {

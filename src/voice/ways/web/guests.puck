@@ -12,7 +12,6 @@ foreign sysv "voice" {
   fn guest_place(x: i32, y: i32, w: i32, h: i32)
   fn guest_fits(w: i32, h: i32) -> u32
   fn guest_hands(to_world: u32)
-  fn guest_has_hands() -> u32
   fn guest_key(command: u32, key: u32, on: u32)
 }
 
@@ -63,7 +62,6 @@ export positional fn has_size(g: &Guests, f: Faces.Face) -> bool {
 export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
   guest_hands(to_world = if to_world then 1 else 0)
 }
-export positional fn has_hands(g: Guests, f: Faces.Face) -> bool { return g.window != null and guest_has_hands() == 1 }
 /// A page hears these keys while it has the keyboard itself or the world in it has.
 export positional fn take_key(g: &Guests, f: &Faces.Face, command: u32 in 0..32, key: u32 in 0..248, on: bool) {
   guest_key(command = command, key = key, on = if on then 1 else 0)

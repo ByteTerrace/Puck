@@ -171,10 +171,6 @@ export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
   let to = if to_world and is_there(&g, f) then g.window else f.window
   let _ = p1(at = user("SetForegroundWindow"), a = to)
 }
-export positional fn has_hands(g: Guests, f: Faces.Face) -> bool {
-  return g.window != null and front(at = user("GetForegroundWindow")) == g.window
-}
-
 /// Has the keys for a command of the person come here whoever has the keyboard (RegisterHotKey). [key] is the place of
 /// the key, and Ctrl and Alt go with it. `Faces` notes them in `hot`. A key that another program has already stays with
 /// that.
