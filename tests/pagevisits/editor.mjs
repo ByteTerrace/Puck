@@ -69,4 +69,4 @@ try {
 } finally {
   await close();
 }
-process.exitCode = failed ? 1 : 0;
+process.exit(failed ? 1 : 0);
