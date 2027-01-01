@@ -276,6 +276,14 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
     take_places(&desk, &aids, asked, result)
     return
   }
+  // Who types on waits for no answer. What fits a word is good for the rest of it too, and what a call takes for the next
+  // letters, after which it is asked again.
+  if asked.version != desk.documents[n].text.version and is_still_at(desk.documents[n].text, aids, asked) {
+    if asked.what == .completion { take_offers(&desk, &aids, asked, result) return }
+    take_signature(&aids, result)
+    ask_signature(&desk)
+    return
+  }
   if asked.version != desk.documents[n].text.version {
     if asked.what == .tries { say(&aids, "The text changed while the tests ran") }
     return
@@ -358,6 +366,14 @@ positional fn start(desk: &EditorDesks.Desk, aids: &Aids) {
   desk.tell_open(desk.now)
   for k in 0..EditorDesks.most_documents { desk.tell_open(k) }
   aids.is_stale = true
+}
+
+// Returns whether the caret is still in the word, or for a call in the line, for which a question was asked.
+positional fn is_still_at(text: EditorTexts.Text, aids: Aids, asked: EditorWires.Asked) -> bool {
+  let caret = text.selection.caret
+  if caret < asked.at { return false }
+  if asked.what == .completion { return EditorKeys.word_at(text, caret).from == aids.offer_from }
+  return asked.what == .signature and text.line_at(caret) == text.line_at(asked.at)
 }
 
 // Takes a notification or a request of the server.
@@ -514,7 +530,7 @@ positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
       EditorLists.Row(sort = number_of(item, "kind"), order = clamp(i32(digit) - '0', 0, 15)),
     )
   }
-  let word = EditorKeys.word_at(one.text, asked.at)
+  let word = EditorKeys.word_at(one.text, one.text.selection.caret)
   // Behind a point there are only members.
   if (one.text.shown()[sat(word.from - 1)] else 0) != '.' or word.from == 0 {
     for it in EditorSnippets.all {

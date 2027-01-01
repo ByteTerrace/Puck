@@ -79,13 +79,18 @@ export async function writes(editor, { path = '/worlds/trial/trial.puck', most =
   let at = text.indexOf('return add(1, 3)') + 7;
   await choose(at, at + 9);
   write('o');
-  await comes('a letter brings offers', () => one('.offers'));
+  await comes('a letter brings offers', () => one('[role=listbox]'));
   write('th');
   holds('the best offer stands first', one('.offer')?.textContent, words => words?.startsWith('other'));
   holds('Tab takes it', key('Tab'), true);
   holds('with what belongs to a call', now().slice(at, at + 7), 'other()');
-  holds('and the list is gone', one('.offers'), null);
+  holds('and the list is gone', one('[role=listbox]'), null);
   undo('all of it is undone');
+  await choose(at, at + 9);
+  write('oth');
+  await comes('who types on before the answer gets the offers too', () => one('.offer')?.textContent.startsWith('other'));
+  key('Escape');
+  undo('that is undone as well');
 
   // ---- Saving and trying
   await choose(0);
@@ -181,7 +186,7 @@ export async function writes(editor, { path = '/worlds/trial/trial.puck', most =
   key('F12');
   await comes('a name leads to where it is declared', () => area().selectionStart === text.indexOf('add(a'));
   key('k', command);
-  await comes('and says what it is', () => one('.card')?.textContent.includes('Adds.'));
+  await comes('and says what it is', () => one('.card, .small-card')?.textContent.includes('Adds.'));
   key('j', command);
   await comes('names of all files are listed', () => one('dialog .offer'));
   put(one('dialog input'), 'write_number');

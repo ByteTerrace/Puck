@@ -38,6 +38,25 @@ export enum Class: u8 {
   comment = 36 doc = 37 text = 38 escape = 39 number = 40 keyword = 41 flow = 42 builtin = 43 scope = 44 type = 45
   call = 46 parameter = 47 property = 48 member = 49 link = 50
   ghost = 51 wrong = 52 warning = 53 remark = 54 same = 55 pair = 56 stop = 57 found = 58 found_now = 59
+  small_offers = 60 small_card = 61
+}
+
+// A card with words that is at most so high.
+positional fn card_of(most: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    flow = .column,
+    gap = .rem(0.5),
+    most_height = most,
+    padding = Styles.all(.rem(0.625)),
+    overflow = .scrolled,
+    size = small_size,
+    color = .text,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+    shadow = .high,
+  )
 }
 
 // A color of the code by day and by night. Each has a contrast of 4.5 or more on [Styles.Theme.surface].
@@ -116,20 +135,7 @@ export const styles: [Styles.Style; Class] = [
     blanks = .kept,
     color = .text,
   ),
-  card = Styles.Style(
-    flow = .column,
-    gap = .rem(0.5),
-    most_height = .rem(18),
-    padding = Styles.all(.rem(0.625)),
-    overflow = .scrolled,
-    size = small_size,
-    color = .text,
-    background = .raised,
-    border = .line,
-    border_width = 1,
-    round = .px(4),
-    shadow = .high,
-  ),
+  card = card_of(.rem(18)),
   card_code = Styles.Style(face = .code, blanks = .kept),
   card_text = Styles.Style(blanks = .kept),
   foot = Styles.Style(
@@ -228,7 +234,9 @@ export const styles: [Styles.Style; Class] = [
   pair = lit(0xCFE3E0, 0x4D4468),
   stop = lit(0xDDEDEA, 0x3A3130),
   found = lit(0xFCE7A8, 0x5A4A1C),
-  found_now = lit(0xFFCB6B, 0x8A6A1E)
+  found_now = lit(0xFFCB6B, 0x8A6A1E),
+  small_offers = Styles.Style(flow = .column, most_height = .rem(5), overflow = .scrolled),
+  small_card = card_of(.rem(5))
 ]
 
 // The class of each tint.
@@ -1606,8 +1614,8 @@ positional fn beside(
   inside: fn(),
 ) {
   ui.group(none, inside)
-  let above = i64(cell.line) - model.top
-  let below = i64(model.top) + model.lines - cell.line - 1
+  let above = above_of(model, cell)
+  let below = below_of(model, cell)
   let is_above = if prefers_above then above >= lines or above > below else below < lines and above > below
   let wide = min(columns, max(model.columns, 12) - 2)
   let edge = i64(model.left) + model.columns - wide - 1
@@ -1622,12 +1630,23 @@ positional fn beside(
   )
 }
 
+// The lines in sight above and below a place.
+positional fn above_of(model: Model, cell: Parts.Cells) -> i64 { return i64(cell.line) - model.top }
+positional fn below_of(model: Model, cell: Parts.Cells) -> i64 {
+  return i64(model.top) + model.lines - cell.line - 1
+}
+// Returns whether neither side of a place has so many lines, as on a phone whose keyboard is open.
+positional fn is_tight(model: Model, cell: Parts.Cells, lines: u32) -> bool {
+  return max(above_of(model, cell), below_of(model, cell)) < lines
+}
+
 positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet, here: Parts.Cells) {
   if model.aids.is_offering { show_offers(&ui, model, of) }
   if model.aids.has_signature {
     let wide = widest_line([model.aids.signature.shown(), model.aids.signature_says.shown()])
-    beside(&ui, model, of, here, wide, 4, true, () {
-      ui.group(.card, () {
+    let lines = lines_of([model.aids.signature.shown(), model.aids.signature_says.shown()], wide)
+    beside(&ui, model, of, here, wide, lines, true, () {
+      ui.group(if is_tight(model, here, lines) then Class.small_card else Class.card, () {
         let all = model.aids.signature.shown()
         let part = model.aids.parameter
         let end = sat(part.from + part.bytes)
@@ -1643,19 +1662,16 @@ positional fn show_popups(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
       ui.leave_focus()
     })
   } else if model.aids.has_card and not model.aids.is_offering {
-    beside(
-      &ui,
-      model,
-      of,
-      cell_of(model, of, model.aids.card_span.from),
-      widest_line([model.aids.card.shown()]),
-      8,
-      true,
-      () {
-        ui.group(.card, () { show_says(&ui, model.aids.card.shown()) })
-        ui.on(.point, .card_rested)
-      },
-    )
+    let cell = cell_of(model, of, model.aids.card_span.from)
+    let wide = widest_line([model.aids.card.shown()])
+    let lines = lines_of([model.aids.card.shown()], wide)
+    beside(&ui, model, of, cell, wide, lines, true, () {
+      ui.group(
+        if is_tight(model, cell, lines) then Class.small_card else Class.card,
+        () { show_says(&ui, model.aids.card.shown()) },
+      )
+      ui.on(.point, .card_rested)
+    })
   }
 }
 
@@ -1669,10 +1685,28 @@ positional fn widest_line(all: [[u8]]) -> u32 {
   return min(sat(most + 3), 72)
 }
 
+// How many lines of text a card of [wide] columns with these words covers, up to the most that it can be high.
+positional fn lines_of(all: [[u8]], wide: u32) -> u32 {
+  var many: u32 = 2
+  for words in all {
+    let lines = stack(Texts.Cursor(rest = words))
+    while lines.rest != "" and many < 14 bound 4096 {
+      many += 1 + EditorPictures.columns_of(lines.read_part('\n')) / max(wide, 16)
+    }
+  }
+  return min(many, 14)
+}
+
+// The lines that the list covers, and those with what the server says of the chosen one.
+const offers_lines: u32 = 11
+const offers_all_lines: u32 = 17
+
 positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
-  beside(&ui, model, of, cell_of(model, of, model.aids.offer_from), 56, 12, false, () {
+  let cell = cell_of(model, of, model.aids.offer_from)
+  // The side does not depend on what is in the list, so that it stays where it is while the user types.
+  beside(&ui, model, of, cell, 56, offers_all_lines, false, () {
     ui.group(.popup, () {
-      ui.offers(.offers, "What fits here", () {
+      ui.offers(if is_tight(model, cell, offers_lines) then Class.small_offers else Class.offers, "What fits here", () {
         for k in 0..model.aids.offers.shown_count {
           let row = model.aids.offers.shown_row(k) else { break }
           ui.offer(
@@ -1687,7 +1721,7 @@ positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
           )
         }
       })
-      if model.aids.offer_says.count > 0 {
+      if model.aids.offer_says.count > 0 and not is_tight(model, cell, offers_all_lines) {
         ui.group(.says, () { show_says(&ui, model.aids.offer_says.shown()) })
       }
     })
@@ -1949,6 +1983,36 @@ example {
   model.saves and is_said(model, .edited, "module A\n") and is_said(model, .server, "textDocument/didSave")
 }
 
+// Answers the last question of the editor with two offers.
+positional fn hear_offers(model: &Model, do: &Requests.Wants(Event)) {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  w.write("{\"jsonrpc\":\"2.0\",\"id\":")
+  w.write_number(sat(model.desk.wire.next_id - 1))
+  w.write(",\"result\":[{\"label\":\"flow\"},{\"label\":\"fast\"}]}")
+  hear_body(&model, w.shortened(), &do)
+}
+
+// Somebody who types on while the server looks for what fits still gets the list, unless the word is over.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a = \n", fixed = false, do = &do)
+  hear_up(model = &model, do = &do)
+  hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
+  does(&model, .selected, "4 4")
+  does(&model, .typed, "a = f\n")
+  does(&model, .typed, "a = fl\n")
+  not model.aids.is_offering
+  hear_offers(&model, &do)
+  model.aids.is_offering
+  model.aids.offers.text((model.aids.offers.chosen_row() else EditorLists.Row()).label) == "flow"
+  does(&model, .act(.offers), "")
+  model.aids.is_offering = false
+  does(&model, .typed, "a = fl \n")
+  hear_offers(&model, &do)
+  not model.aids.is_offering
+}
+
 // What the page tells between two events is said with the next one, and nothing is said twice.
 example {
   let model = stack(Model)
@@ -2007,4 +2071,16 @@ example {
   model.desk.documents[0].text.shown() == "mouse Cat mouses!\n"
   does(&model, .act(.undo), "")
   model.desk.documents[0].text.shown() == "cat Cat cats!\n"
+}
+
+// A list stands on the side with more room, and is small where neither side has enough.
+example {
+  let model = stack(Model)
+  model.top = 100
+  model.lines = 30
+  let low = Parts.Cells(line = 125)
+  above_of(model, low) == 25 and below_of(model, low) == 4 and not is_tight(model, low, offers_all_lines)
+  model.lines = 9
+  is_tight(model, Parts.Cells(line = 104), offers_lines) and not is_tight(model, Parts.Cells(line = 104), 4)
+  lines_of(["one\ntwo"], 16) == 4 and lines_of(["01234567890123456789"], 16) == 4 and lines_of(["a\n\n\n\nb"], 16) == 7
 }

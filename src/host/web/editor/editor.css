@@ -625,3 +625,25 @@ hr {
   background-color: light-dark(#ffcb6b, #8a6a1e);
   color: transparent;
 }
+
+.small-offers {
+  display: flex;
+  flex-direction: column;
+  max-height: 5rem;
+  overflow: hidden auto;
+}
+
+.small-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 5rem;
+  padding: 0.625rem;
+  overflow: hidden auto;
+  border: 1px solid var(--_line);
+  border-radius: 4px;
+  background-color: var(--_raised);
+  box-shadow: var(--shadow-high);
+  color: var(--_text);
+  font-size: 0.8125rem;
+}
