@@ -17,7 +17,7 @@ import Supplies
 import Types
 
 enum Kind { parameter contents frame block payload outside mark }
-struct Origin { is: Kind v: u32 previous: bool = false member: u32? = none }
+struct Origin { is: Kind v: u32 previous: bool = false member: u32? = none deep: bool = false }
 struct Field { number: u32 holds: Lists.List(Origin) }
 struct Place {
   names: Lists.List(Origin)
@@ -32,7 +32,7 @@ struct Place {
 // Both sides of an effect are relative to the arguments. An allocation at the
 // callee is a different site at every call, even for a recursive result.
 export enum Does { returns reads puts ends frees grows borrows after runs }
-export struct Role { parameter: u32 inside: bool = false taken: bool = false member: u32? = none }
+export struct Role { parameter: u32 inside: bool = false taken: bool = false member: u32? = none deep: bool = false }
 export struct Effect { does: Does from: Role to: Role = Role(parameter = 0) }
 export struct Verdict { code: [u8] = "" at: u32? = none cause: u32? = none reason: [u8] = "" }
 export struct Answer {
@@ -100,7 +100,12 @@ positional fn effect(g: &Graph, one: Effect) {
 
 positional fn role(g: &Graph, name: Origin) -> Role? {
   if name.is != .parameter and name.is != .contents { return none }
-  return Role(parameter = g.body.value(name.v).of, inside = name.is == .contents, member = name.member)
+  return Role(
+    parameter = g.body.value(name.v).of,
+    inside = name.is == .contents,
+    member = name.member,
+    deep = name.deep,
+  )
 }
 
 positional fn bind(g: &Graph, v: u32, name: Origin) {
@@ -144,7 +149,9 @@ positional fn field_of(g: &Graph, p: &Place, number: u32) -> u32 {
 positional fn contents(g: &Graph, name: Origin) -> [Origin] {
   let p = &g.places[name.v] else { return [] }
   if name.is == .contents {
-    add(&g, &p.below, name)
+    var nested = name
+    nested.deep = true
+    add(&g, &p.below, nested)
     return p.below.used()
   }
   if name.is == .parameter {
@@ -343,18 +350,36 @@ positional fn library(t: &Types.Table, m: &Modules.Module, g: &Graph, at: u32, r
   }
 }
 
-// Each parameter number is substituted in the caller, including the distinction
-// between the place itself and what the callee can find inside it.
-positional fn actual(g: &Graph, at: u32, one: Role) -> [Origin] {
+// Continue through nested views until every reachable origin was visited.
+// A cycle adds no further origin. These are scratch bindings, not new facts.
+positional fn nested(g: &Graph) {
+  var at: u32 = 0
+  while at < g.arguments.count bound greatest(u32) {
+    let origin = g.arguments.get(at) else { g.room.mark_short() return }
+    wrap(at += 1)
+    for item in contents(&g, origin) {
+      if not any(for had in g.arguments.used() where had == item) { g.room.push(&g.arguments, item) }
+    }
+  }
+}
+
+// Growth can replace only the incoming block. In contrast a read via a
+// second argument may observe a block put there during this very call.
+positional fn actual(g: &Graph, at: u32, one: Role, releasing: bool) -> [Origin] {
   let step = g.body.step(at)
   let v = g.body.read(step, one.parameter)
   if not one.inside { return names(&g, v) }
   g.arguments.count = 0
   for origin in names(&g, v) {
     for item in contents(&g, project(&g, v, origin, one.member)) {
-      if let had = incoming(&g, at, item) { g.room.push(&g.arguments, had) }
+      if not releasing and item.is == .block and born(&g, item.v) == at {
+        g.room.push(&g.arguments, item)
+      } else if let had = incoming(&g, at, item) {
+        g.room.push(&g.arguments, had)
+      }
     }
   }
+  if one.deep { nested(&g) }
   return g.arguments.used()
 }
 
@@ -364,7 +389,7 @@ positional fn apply(g: &Graph, at: u32, answer: Answer) {
   for one in all.used() {
     let dest = g.body.read(step, one.to.parameter)
     let targets = names(&g, dest)
-    for origin in actual(&g, at, one.from) {
+    for origin in actual(&g, at, one.from, one.does == .grows or one.does == .frees) {
       let site = sat(u32(length(g.body.values)) + at)
       let name = if one.from.taken then take(&g, site, origin) else origin
       match one.does {
@@ -611,7 +636,14 @@ positional fn transfer(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Un
         } else if handed.is == .block {
           let region = g.body.regions[handed.number] else { continue }
           for n in 0..region.params.count {
-            for v in g.body.reads(step) { copy(&g, sat(region.params.at + n), v) }
+            let dest = sat(region.params.at + n)
+            if not (g.holds[dest] else false) { continue }
+            for v in g.body.reads(step) {
+              g.arguments.count = 0
+              g.room.push_all(&g.arguments, names(&g, v))
+              nested(&g)
+              for name in g.arguments.used() { give(&g, dest, name) }
+            }
           }
         }
       }
@@ -733,7 +765,7 @@ positional fn losses(t: &Types.Table, m: &Modules.Module, g: &Graph, book: [Unit
         let all = stack(called.effects)
         for one in all.used() {
           if one.does != .reads or not one.from.inside { continue }
-          for name in actual(&g, at, one.from) { use(&g, cut, name, at) }
+          for name in actual(&g, at, one.from, false) { use(&g, cut, name, at) }
         }
       }
     }

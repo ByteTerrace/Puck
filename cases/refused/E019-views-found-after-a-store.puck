@@ -1,0 +1,26 @@
+// Reading a view can observe a store made during the same call, or an
+// earlier store through the backing block of a list.
+module ViewsFoundAfterAStore
+import Arenas
+import Lists
+import Supplies
+
+struct Pair { text: [u8] }
+fn write(a: &Arenas.Arena, p: &Pair, q: &Pair) -> [u8] {
+  p.text = alloc([u8; 4], &a.source) else { return "" }
+  return q.text
+}
+fn alias(a: &Arenas.Arena, p: &Pair) -> u8 {
+  let text = write(a = &a, p = &p, q = &p)
+  a.reset(0)
+  return text[0] else 0  // says E019
+}
+
+fn element(a: &Arenas.Arena, s: &Supplies.Supply) -> u8 {
+  let list = stack(Lists.List([u8]))
+  let text = alloc([u8; 4], &a.source) else { return 0 }
+  s.push(&list, text)
+  a.reset(0)
+  let first = list.get(0) else { return 0 }
+  return first[0] else 0  // says E019
+}
