@@ -3042,6 +3042,11 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
   for k in 0..everything.count {
     var fact = everything.get(k) else { break }
     if (runs.get(fact.way) else 1) != 0 { continue }
+    // What lies in a slot of what was handed in behind a run is known anew: what stands there was put there since.
+    if fact.place >= first_inside {
+      let lies = w.contents.get(fact.place - first_inside) else { continue }
+      if w.came_in(lies.version) { continue }
+    }
     var mask: u32 = 0
     for ordinal in 0..32 {
       var some = false
