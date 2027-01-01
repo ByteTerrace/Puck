@@ -623,7 +623,10 @@ const rules: [[u8]; Code] = [
   R019 = "Use a distinct index for each draw from the same source because an index always repeats the same draw.",
   R020 = "Arguments must satisfy the function's `where` conditions and each return must satisfy those on `result`.",
   R021 = "A struct must satisfy its `where` conditions at construction and after each member assignment.",
-  S001 = "This part of the statement needs a different token.",
+  S001 = """
+  token: This part of the statement needs a different token.
+  comparison: Put the value and its fallback in parentheses before comparing the result.
+  """,
   S002 = "This token cannot appear here.",
   S003 = "A keyword cannot name a declaration.",
   S004 = "A declaration or statement must appear in a part of the module that allows it.",
