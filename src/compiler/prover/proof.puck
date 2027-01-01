@@ -26,7 +26,7 @@ import Spans
 import Supplies
 import Types
 
-export const nowhere: u32 = Core.nowhere
+const nowhere: u32 = Core.nowhere
 
 // How many of these can be open at once. A loop takes seven for each turn that is walked, and the parser lets nothing
 // stand deeper than 100 in each other.

@@ -389,7 +389,7 @@ positional fn wide(text: ptr, to: &[u16]) -> ptr {
 /// Windows takes as it stands, counted whole from the folder that the process works in, is written whole and in the
 /// extended form, `\\?\`, so that no call has a limit below [longest_path]. Returns the count of units with the NUL, or
 /// 0 and says why it is no path ([last_error]).
-export positional fn path_units(text: ptr, to: &[u16; path_room]) -> u32 in 0..=path_room {
+positional fn path_units(text: ptr, to: &[u16; path_room]) -> u32 in 0..=path_room {
   if wide(text, &to) == null {
     SetLastError(
       code = if text != null and Bytes.c_string_length(text = text, limit = path_room) >= path_room then too_long
@@ -1526,11 +1526,11 @@ export fn run_program_costed(path: ptr, arguments: [u8], to: u64, started: ptr, 
 }
 
 /// The bytes that [command_line] works in.
-export const line_bytes: u64 = longest_line + 2 * longest_line
+const line_bytes: u64 = longest_line + 2 * longest_line
 
 /// Writes the command line that starts the program at [path] with [arguments], each NUL-terminated and of at most 4,095
 /// bytes, into the [line_bytes] at [line]. Returns where it lies in UTF-16, or null if it is too long.
-export fn command_line(line: ptr, path: ptr, arguments: [u8]) -> ptr {
+fn command_line(line: ptr, path: ptr, arguments: [u8]) -> ptr {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
   while length(rest) > 0 and at < line_full bound longest_line {
@@ -1823,13 +1823,6 @@ export fn last_error() -> u32 { return GetLastError() }
 
 /// Returns `true` without changing file attributes on Windows.
 export fn make_executable(path: ptr) -> bool { return true }
-
-/// Returns wall-clock seconds since the Unix epoch (for certificate expiry checks, never simulation).
-export fn unix_seconds() -> u64 {
-  let time = stack(8)
-  GetSystemTimeAsFileTime(time = time)
-  return sat(load(u64, time) - unix_epoch_filetime) / filetime_per_second
-}
 
 /// Returns the moment that it is by the wall clock (for certificates and records, never simulation).
 export fn now() -> Instants.Instant {

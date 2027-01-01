@@ -33,7 +33,6 @@ foreign c {
   fn place_at(d: ptr, w: u64, x: i32, y: i32, wide: u32, high: u32) -> i32
   fn attributes(d: ptr, w: u64, to: ptr) -> i32
   fn focus(d: ptr, w: u64, back: i32, time: u64) -> i32
-  fn has_focus(d: ptr, w: ptr, back: ptr) -> i32
   fn sync(d: ptr, drops: i32) -> i32
   fn on_error(handler: ptr) -> ptr
   fn grab(d: ptr, key: i32, mods: u32, w: u64, owner: i32, a: i32, b: i32) -> i32
@@ -41,7 +40,7 @@ foreign c {
 }
 positional fn x11(name: ptr) -> ptr { return Os.symbol(library = "libX11.so.6", name = name) }
 
-export const name_most: u32 = 96
+const name_most: u32 = 96
 export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 
 export struct Guests {
@@ -204,13 +203,6 @@ export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
   let _ = focus(at = x11("XSetInputFocus"), d = f.display, w = to, back = 2, time = 0)
   let _ = free(at = x11("XFlush"), a = f.display)
 }
-export positional fn has_hands(g: Guests, f: Faces.Face) -> bool {
-  if g.window == null or f.focused { return false }
-  let who = stack([u64; 2])
-  let _ = has_focus(at = x11("XGetInputFocus"), d = f.display, w = address(who), back = address(who) + 8)
-  return who[0] == g.own
-}
-
 /// Has the keys for a command of the person come here whoever has the keyboard. Num Lock and Caps Lock do not count.
 export positional fn take_key(g: &Guests, f: &Faces.Face, command: u32 in 0..32, key: u32 in 0..248, on: bool) {
   let bit = 1u32 << command

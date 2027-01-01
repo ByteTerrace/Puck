@@ -35,7 +35,7 @@ interface DatagramSockets platform {
   /// order with the sender's address and port in the same form as for [send]. Leave the batch's own `port` and
   /// `loopback` at zero. A zero-byte datagram counts. Discard anything over 120 bytes in full.
   ///
-  /// Stop at 16 entries, an empty queue (success), a read failure or 64 attempts ([Udp.reads_most]). Count interrupted
+  /// Stop at 16 entries, an empty queue (success), a read failure or 64 attempts (`Udp.reads_most`). Count interrupted
   /// reads and discarded messages against that limit so a flood cannot stall a tick. Keep earlier entries on failure.
   /// Unread messages can wait for the next poll.
   fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32

@@ -100,7 +100,7 @@ export fn console_out() -> ptr {
 }
 
 /// Returns `EFI_BOOT_SERVICES`, or `null` before initialization.
-export fn boot_services() -> ptr {
+fn boot_services() -> ptr {
   let p = state_ptr()
   return if p == null then null else State(p).boot
 }

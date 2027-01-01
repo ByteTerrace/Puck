@@ -92,13 +92,7 @@ example {
 }
 
 /// Reads the line [line] of [cli] into [to]. A line that is no JSON says nothing.
-export positional fn fold(
-  cli: Cli,
-  to: &Readings.Reading,
-  line: [u8],
-  more: &Supplies.Supply,
-  spare: &Supplies.Supply,
-) {
+positional fn fold(cli: Cli, to: &Readings.Reading, line: [u8], more: &Supplies.Supply, spare: &Supplies.Supply) {
   let own = looked(line)
   if not own.is_right { return }
   let v = own.value

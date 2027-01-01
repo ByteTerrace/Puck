@@ -455,14 +455,6 @@ positional fn fill_up(p: &Maker, to: &Lists.List(Word), count: u32) {
   while to.count < count and not p.room.short bound greatest(u32) { p.room.push(&to, Word()) }
 }
 
-// Puts the declared types of the parameters of [f] behind [to].
-positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function, to: &Lists.List(u32)) {
-  for k in 0..f.params.count {
-    let param = m.params.get((i64(f.params.at) + k)) else { continue }
-    p.room.push(&to, param.type)
-  }
-}
-
 // The registers that no function leaves a number of its own in: the stack pointer, and the one that has where it
 // returns to.
 positional fn own_registers(p: &Maker) -> u128 { return p.cpu.link | Lastcheck.bit(u32(p.cpu.stack_register)) }
@@ -472,14 +464,6 @@ export positional fn takes_report(p: &Maker) {
   p.promise.results = general_bit(&p, 0, true)
   p.promise.junk = ~p.cpu.survive & ~general_bit(&p, 0, false) & ~Lastcheck.flag_bit & ~own_registers(&p)
   p.promise.slot_end = 0
-}
-
-/// Says what the function [of] of [m] takes and gives, as declared.
-export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
-  let f = m.functions.get(of) else { return }
-  let params = stack(Lists.List(u32))
-  declared_types(&p, &m, f, &params)
-  takes_types(&p, &types, params.used(), f.gives)
 }
 
 /// The same by the types themselves: of each parameter in order, and of the result or 0. A version of an open function
@@ -603,7 +587,7 @@ positional fn results_of_routines(p: &Maker) -> u128 {
 
 /// Says that the call behind which the code is at [next] is the routine that writes zeros over the bytes at its first
 /// operand, as many as its second says.
-export positional fn erases(p: &Maker, next: u32) {
+positional fn erases(p: &Maker, next: u32) {
   let first = general(&p, 0, false) else { return }
   let second = general(&p, 1, false) else { return }
   let one = stack(Lastcheck.Called)
@@ -620,7 +604,7 @@ export positional fn erases(p: &Maker, next: u32) {
 }
 
 /// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
-export positional fn reveals(p: &Maker, next: u32) {
+positional fn reveals(p: &Maker, next: u32) {
   let first = general(&p, 0, false) else { return }
   let one = stack(Lastcheck.Called)
   one.next = next

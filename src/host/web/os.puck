@@ -375,12 +375,6 @@ export const runs_code = false
 /// lies in its memory either, so for the rest it returns `true` and changes nothing.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return not executable }
 
-/// Nobody unwinds a stack here.
-export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
-
-/// Takes that back.
-export fn remove_unwind(rows: ptr) -> bool { return true }
-
 /// Reserves addresses.
 export fn reserve_space(bytes: u64) -> ptr { return reserve(bytes = bytes) }
 
@@ -533,7 +527,7 @@ export fn now_ns() -> u64 { return now_of_page() }
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
 
 /// The seconds since 1970.
-export fn unix_seconds() -> u64 { return seconds_of_page() }
+fn unix_seconds() -> u64 { return seconds_of_page() }
 
 /// The moment that it is. The page tells whole seconds, and a time behind the year 9999 reads as the last one.
 export fn now() -> Instants.Instant {
@@ -711,8 +705,6 @@ export const wants_console: u8 = 'c'
 
 /// A page has one program of each kind, without numbers or variables that it could set.
 export fn own_process() -> u32 { return 1 }
-export fn set_variable(name: ptr, value: ptr) -> bool { return false }
-
 /// Nobody opens a console here: a page has nowhere to listen.
 export fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
 

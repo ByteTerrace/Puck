@@ -1,0 +1,4 @@
+// puckc ask Header.mask --code prints "10 bytes, 3 instructions; its code with what it calls is "
+// puckc ask Header.mask --code --arm64 prints "24 bytes, 6 instructions; its code with what it calls is "
+module Header
+export fn mask(at: u32) -> u32 { return at & 4095 }

@@ -1,0 +1,12 @@
+module Rows
+
+const rows: [[u8; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]
+
+fn last(at: u32 in 0..2) -> u8 {
+  let row = rows[at][0..]
+  return row[3]
+}
+
+example {
+  last(at = 0) == 4 and last(at = 1) == 8
+}

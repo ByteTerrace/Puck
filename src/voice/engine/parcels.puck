@@ -20,12 +20,12 @@ const piece: u32 = 32752
 const tag: u32 = 16
 const sealed: u32 = 32768
 /// The biggest file. Sealed it still fits what a host takes ([CircleWire.file_most]).
-export const size_most: u64 = 67000000
+const size_most: u64 = 67000000
 // After so long without an answer the host is asked again.
 const answer_patience: Durations.Duration = Durations.seconds(20)
 export const called_most: u32 = 120
 export const jobs_most: u32 = 8
-export const looks_most: u32 = 24
+const looks_most: u32 = 24
 export const files_most: u32 = 4
 
 /// What a message says of a file.
@@ -42,7 +42,7 @@ export struct About {
   high: u32 in 0..=Previews.high_most = 0
 }
 
-export positional fn put_about(w: &MlsWires.Writer, a: About) {
+positional fn put_about(w: &MlsWires.Writer, a: About) {
   w.put8(if a.is_picture then 1 else 0)
   w.put(a.name)
   w.put(a.key)
@@ -213,7 +213,7 @@ export positional fn all_pixels(p: Parcels) -> &[u32] {
 }
 
 /// Behind them lies the picture of a screen or a camera that is watched, so that all are painted from one place.
-export const watched_most: u32 = 1280 * 720
+const watched_most: u32 = 1280 * 720
 export const watched_at: u32 = looks_most * Previews.pixels_most
 export positional fn watched_pixels(p: Parcels) -> ptr { return p.pixels + u64(watched_at) * 4 }
 positional fn packed(p: Parcels, i: u32 in 0..=jobs_most) -> &[u8] {

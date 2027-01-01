@@ -235,7 +235,7 @@ export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
 }
 
 /// The most sockets that [wait] waits for.
-export const waits_most: u32 = 64
+const waits_most: u32 = 64
 
 /// A socket that [wait] waits for: until something can be read, and if it [sends] until more can go out as well.
 export struct Watched {

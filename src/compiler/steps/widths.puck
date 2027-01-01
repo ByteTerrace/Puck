@@ -42,7 +42,7 @@ export const most_words: u32 = most / 64 + 1
 const fewest_words: u32 = 5
 
 /// The most bits of what is divided or shifted down where no type of 256 bits is in sight.
-export const most_divided: u32 = 128
+const most_divided: u32 = 128
 
 /// What is read of a number.
 export struct Read {
@@ -141,7 +141,7 @@ positional fn counts_past(w: &Widths, step: Core.Step) {
 // ---- Types
 
 /// What the type [type] says of a number, or a type that is none if it is no number.
-export positional fn plain(w: &Widths, type: u32) -> Types.Type {
+positional fn plain(w: &Widths, type: u32) -> Types.Type {
   let types = &w.types[0] else { return Types.Type() }
   let row = types.row(type)
   if row.is.form == .tag { return Types.Type(form = .plain, kind = .u8, lanes = 1) }
@@ -155,7 +155,7 @@ export positional fn plain(w: &Widths, type: u32) -> Types.Type {
 }
 
 /// Between which numbers the value [v] lies, in the steps that it counts.
-export positional fn range(w: &Widths, v: u32) -> Bounds.Range {
+positional fn range(w: &Widths, v: u32) -> Bounds.Range {
   let value = w.body.value(v)
   if value.is == .constant { return Bounds.only(w.body.numbers[value.of] else Edges.End()) }
   return w.made[v] else Bounds.any
@@ -451,7 +451,7 @@ positional fn count_of(low: Long, high: Long) -> u32 in 0..=most_words? {
 }
 
 /// How many bits a number between those that the value [v] can be takes, or 0 for more than are counted.
-export positional fn bits(w: &Widths, v: u32) -> u32 { return bits_between(w.end(v, false), w.end(v, true)) else 0 }
+positional fn bits(w: &Widths, v: u32) -> u32 { return bits_between(w.end(v, false), w.end(v, true)) else 0 }
 
 positional fn bits_of(a: Long) -> u32 in 0..=most {
   return if a.high != 0 then most - lzcnt(a.high) else 256 - lzcnt(a.low)

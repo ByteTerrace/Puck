@@ -43,19 +43,19 @@ const address_digits: u32 = 20
 export enum Sort: u8 { tries = 0 rename = 1 }
 
 /// A file of the program.
-export struct Text { path: [u8] = "" text: [u8] = "" }
+struct Text { path: [u8] = "" text: [u8] = "" }
 
 /// A block of the text that is tried: the line where it begins, from 0, and its bytes.
-export struct Block { line: u32 = 0 start: u32 = 0 end: u32 = 0 }
+struct Block { line: u32 = 0 start: u32 = 0 end: u32 = 0 }
 
 /// What came of a block that was tried.
-export struct Outcome { line: u32 = 0 passed: bool = false }
+struct Outcome { line: u32 = 0 passed: bool = false }
 
 /// A new text of a file.
-export struct Changed { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
+struct Changed { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
 
 /// One piece of work. It lies at the start of its own arena, and whoever has its letter is alone with it.
-export struct Errand {
+struct Errand {
   arena: Arenas.Arena
   room: Supplies.Supply
   sort: Sort

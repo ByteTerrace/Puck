@@ -117,7 +117,7 @@ entry(start: ptr) -> u32 {
     for k in 0..4 { word = word | (u32(ink.get(i * 4 + k) else 0) << (8 * k)) }
     list(&to, i, word)
   }
-  to.write("\n]\n\n/// The word of [FontInks.distance] for the texel [n].\nexport positional fn texel(n: u32) -> u32 {\n  return (((ink[n >> 2] else 0) >> ((n & 3) * 8)) & 255) * 0x1010101\n}\n")
+  to.write("\n]\n")
   let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }
   if not FileSystem.write(given[1].text else "", code, .stored, FileSystem.How(), &why) {
     return failed(&p, &why)

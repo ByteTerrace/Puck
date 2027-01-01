@@ -277,6 +277,19 @@ export positional fn program_named(word: [u8]) -> Program? {
   return none
 }
 
+// What stands between two names of a list, and before its last.
+const between: [u8] = ", "
+const before_last: [u8] = " or "
+
+/// Writes the names of all programs into [to], as a sentence lists them.
+export positional fn list_programs(to: &Texts.Writer) {
+  for i in 0..length(programs) {
+    if i != 0 { to.write(if i == length(programs) - 1 then before_last else between) }
+    let which = programs[i] else { return }
+    to.write(program_word(which))
+  }
+}
+
 /// Puts the files of the program [which] behind [to], from the checkout at [root]. The compiler and what is linked with
 /// it are those of the system that puckc runs on.
 export positional fn program(m: &Shell.Shell, root: [u8], which: Program, to: &Lists.List(Shell.Path)) {

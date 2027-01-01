@@ -1,0 +1,4 @@
+module Empty
+fn run() {
+  for n in [] { }  // says T011 "Give the loop variable a type"
+}

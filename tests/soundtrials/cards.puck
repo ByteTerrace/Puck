@@ -10,12 +10,12 @@ import Spectra
 
 const kept: u32 = 16384
 /// The slope of a world has so many steps, and then it begins again.
-export const steps: u32 = 30000
+const steps: u32 = 30000
 
 /// How long samples took, in microseconds.
 export struct Times { least: u64 most: u64 sum: u64 count: u64 }
 
-export positional fn note(t: &Times, one: u64) {
+positional fn note(t: &Times, one: u64) {
   t.least = if t.count == 0 then one else min(t.least, one)
   t.most = max(t.most, one)
   t.sum = sat(t.sum + one)

@@ -5,46 +5,59 @@
 ///     property(x: u32) { half(x) <= x }
 ///
 /// In front of each line it writes the number of that into the report, so that whoever runs it knows where it was if
-/// the program ended. Where two numbers should be the same and are not it writes both, and a `property` writes what its
-/// first names stand for. A secret is never written: what writes it is a `reveal`, and behind a `reveal` of what
-/// differs the two runs for secrets compare nothing.
+/// the program ended. Where a line that compares two values does not hold it writes both, which [Observing] reads. A
+/// secret is never among them. What says whether a condition held is written for all to read, by a `reveal` where that
+/// is a secret, and behind a `reveal` of what differs the two runs for secrets compare nothing.
 module Testing
 import Writing
+import Calling
+import Comparing
 import Core
 import Kinds
+import Naming
 import Operators
+import Relied
 import Texts
+import Types
 
 const nowhere: u32 = Core.nowhere
 
-// Where these lie in the report, in bytes: the line, the number of the type of two numbers, and the two.
-const type_at: u32 = 4
+/// Where these lie in the report, in bytes. Behind the line stands which comparison did not hold: [signs] times the
+/// number of the place in the steps of the test that writes it, and its [signs_said], or 0 where nothing is said of it.
+export const which_at: u32 = 4
 /// Behind them, a byte for each condition of an `identity`: whether it held.
 export const conditions_at: u32 = 8
 export const most_conditions: u32 = 16
 /// Then whether both sides of a line with `=>` are the same, where the right one can stand for the left one, and in
 /// front of that, one after another, whatever has to hold for it.
-export const used_at: u32 = 24
-export const asks_at: u32 = 25
+const used_at: u32 = 24
+const asks_at: u32 = 25
 /// Then whether the line is at what stands behind its `via`.
 export const answer_at: u32 = 26
-const left_at: u32 = 32
-const right_at: u32 = 64
-// Then come the values of names, each with as much room.
-const names_at: u32 = 128
-const name_bytes: u32 = 64
-const most_names: u32 = 7
+/// Then as [which_at] the place behind the call of the `property` that did not hold, or 0 where that is the test
+/// itself.
+export const call_at: u32 = 28
+/// Then both sides of the comparison, each as it lies in memory in up to so many bytes. Of a view its length lies at
+/// [length_at] in them, and as many of its first elements as there is room for from [elements_at] on.
+export const left_at: u32 = 64
+export const right_at: u32 = left_at + side_bytes
+export const side_bytes: u32 = 256
+export const length_at: u32 = 8
+export const elements_at: u32 = 16
+/// What stands between both sides where the comparison holds, and how many of these there can be.
+export const signs_said: [[u8]] = ["==", "!=", "<", "<=", ">", ">="]
+export const signs: u32 = 8
 
 /// The number of the line on which [node] begins. A test of one line alone says nothing of where that stands: its code,
 /// which a module keeps, is the same as long as the line is.
-export positional fn line(c: &Writing.Writer, node: u32) -> u32 {
+positional fn line(c: &Writing.Writer, node: u32) -> u32 {
   if c.test.line != nowhere { return 1 }
   let from = c.s.tree.span(c.test.node).start
   return Texts.line_of(c.s.tree.tokens.source[from..] else "", sat(c.s.tree.span(node).start - from))
 }
 
 /// Writes [value] so many bytes behind the beginning of the report.
-export positional fn write(c: &Writing.Writer, value: u32, at: u32) {
+positional fn write(c: &Writing.Writer, value: u32, at: u32) {
   let d = &c.draft
   if c.test.report == nowhere or value == nowhere { return }
   let address = c.s.plain(.ptr)
@@ -54,6 +67,7 @@ export positional fn write(c: &Writing.Writer, value: u32, at: u32) {
 
 /// Writes that the statement [node] comes next.
 export positional fn begin(c: &Writing.Writer, node: u32) {
+  c.test.pair = Writing.Pair()
   if c.test.line == nowhere { write(&c, c.draft.number(c.s.plain(.u32), line(&c, node)), 0) }
 }
 
@@ -130,10 +144,12 @@ export positional fn end_blocks(c: &Writing.Writer, slot: u32, node: u32) {
 
 /// Records [failed] as the failing line of the test: returns it directly from the test function, or keeps the first
 /// failure in [Writing.Test.failed] while inside a block argument so that [end_blocks] returns it after the call.
-/// Returns `true` if the failure was recorded in a block argument and the caller must leave its branch.
+/// Returns `true` if the failure was recorded in a block argument and the caller must leave its branch. [asked] is the
+/// condition that does not hold, or [nowhere] where the line called a test that does not.
 export positional fn fail(c: &Writing.Writer, node: u32, failed: u32, asked: u32) -> bool {
   let d = &c.draft
   if c.test.failed == nowhere or not any(for one in c.around.used() { one.is_block }) {
+    says_why(&c, asked)
     d.give_back(stack([failed]))
     return false
   }
@@ -142,7 +158,7 @@ export positional fn fail(c: &Writing.Writer, node: u32, failed: u32, asked: u32
   let is_first = d.pure(Core.Step(op = .equal, type = c.s.plain(.bool)), stack([had, d.number(u32_type, 0)]))
   let own = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([is_first]))
   let _ = d.enter(own)
-  if asked != nowhere { sides(&c, asked) }
+  says_why(&c, asked)
   let _ = d.put(Core.Step(op = .store, type = u32_type), stack([c.test.failed, failed]))
   d.leave(own, [])
   d.end()
@@ -156,8 +172,6 @@ export positional fn fail(c: &Writing.Writer, node: u32, failed: u32, asked: u32
 /// Ends the test with the number of the line [node] unless [asked] holds.
 export positional fn holds(c: &Writing.Writer, node: u32, asked: u32) {
   let d = &c.draft
-  let in_block = c.test.failed != nowhere and any(for one in c.around.used() { one.is_block })
-  if not in_block { sides(&c, asked) }
   let at = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
   let _ = d.enter(at)
   d.leave(at, [])
@@ -168,23 +182,118 @@ export positional fn holds(c: &Writing.Writer, node: u32, asked: u32) {
   let _ = d.close(at, [])
 }
 
-// Writes the two numbers of which the condition [asked] says that they are the same.
+// Writes both sides of the comparison that gave [asked], and which one it is, where that does not hold. Nothing is
+// written of a condition that is no comparison, of a secret, and of what holds an address or takes more than
+// [side_bytes].
 positional fn sides(c: &Writing.Writer, asked: u32) {
   let d = &c.draft
-  let step = d.maker(asked)
-  if step.op != .equal { return }
-  let reads = d.reads(step)
-  let a = reads[0] else { return }
-  let b = reads[1] else { return }
-  let is = c.s.row(d.type_of(a)).is
-  let is_number = (is.form == .plain and is.lanes == 1) or is.form == .choice
-  if not is_number or c.s.row(d.type_of(b)).is.form != is.form { return }
+  let pair = c.test.pair
+  if c.test.report == nowhere or pair.made != asked { return }
+  // All comparisons that the compiler answered have one value, and what stood beside this one may lie in another branch.
+  let is_answered = d.constant(asked) != none
+  if is_answered and (d.constant(pair.a.value) == none or d.constant(pair.b.value) == none) { return }
+  if not can_show(&c, pair.a) or not can_show(&c, pair.b) { return }
+  say_which(&c, which_at, sign_of(pair.op))
+  put_side(&c, pair.a, left_at)
+  put_side(&c, pair.b, right_at)
+}
+
+// Writes at [at] the number of this place in the test, by which whoever reads the report finds it in the steps, and
+// [sign] with it.
+positional fn say_which(c: &Writing.Writer, at: u32, sign: u32) {
+  c.test.writes = sat(c.test.writes + 1)
+  write(&c, c.draft.number(c.s.plain(.u32), i64(c.test.writes) * signs + sign), at)
+}
+
+positional fn sign_of(op: Core.Op) -> u32 {
+  return match op {
+    unequal { 1 }
+    less { 2 }
+    at_most { 3 }
+    greater { 4 }
+    at_least { 5 }
+    else { 0 }
+  }
+}
+
+// Writes why a line does not hold: what its condition [asked] compared, or where that is [nowhere] that it is the test
+// that the line called.
+positional fn says_why(c: &Writing.Writer, asked: u32) {
+  if asked == nowhere { say_which(&c, call_at, 0) } else { sides(&c, asked) }
+}
+
+// Whether the report can have a value of the type [type] as it lies in memory.
+positional fn can_lie(c: &Writing.Writer, type: u32, most: u32) -> bool {
+  let row = c.s.row(type)
+  let none_of: Types.Traits = .hides
+      | .leads
+      | .buries
+      | .holds_view
+      | .holds_address
+      | .addressed
+      | .peopled
+      | .open
+      | .broken
+      | .entries
+  return row.traits & none_of == .none and not is_hidden(&c, type) and row.bytes > 0 and row.bytes <= most
+}
+
+positional fn can_show(c: &Writing.Writer, found: Writing.Found) -> bool {
+  if found.is != .value and found.is != .place { return false }
+  if Comparing.shows_elements(&c, found) {
+    let row = c.s.row(found.type)
+    return row.traits & (.hides | .leads) == .none and can_lie(&c, row.is.of, side_bytes - elements_at)
+  }
+  if found.is == .value and c.draft.is_loose(found.value) and c.s.row(found.type).is.lanes > 1 { return false }
+  return can_lie(&c, found.type, side_bytes)
+}
+
+// The place of something of [type] so many bytes behind the beginning of the report.
+positional fn there(c: &Writing.Writer, at: u32, type: u32) -> u32 {
+  let d = &c.draft
+  let offset = Core.Step(op = .offset, type = c.s.plain(.ptr))
+  let address = d.pure(offset, stack([c.test.report, d.number(c.s.plain(.u64), at)]))
+  return d.pure(Core.Step(op = .place_at, type = d.place_type(type, true)), stack([address]))
+}
+
+// Has the library copy [count] elements of [type], the first one at the place [from], to so many bytes behind the
+// beginning of the report.
+positional fn copy_items(c: &Writing.Writer, type: u32, at: u32, from: u32, count: u32) {
+  let d = &c.draft
+  if not Naming.relies_on(&c.s, Relied.views, d.node) { return }
+  let of = Calling.function_of(&c, c.s.run(Relied.views), "copy_items")
+  if of == nowhere { return }
+  let target = d.make(
+    c.s.typed(Types.Type(form = .view, marks = .writes, of = type)),
+    stack([there(&c, at, type), count]),
+  )
+  let source = d.make(c.s.typed(Types.Type(form = .view, of = type)), stack([from, count]))
+  let step = Core.Step(op = .call, node = d.node, number = of, other = c.s.list_of(stack([type])))
+  let _ = d.put(step, stack([target, source]))
+}
+
+// Writes [found] so many bytes behind the beginning of the report: a value as it lies in memory, and of a view its
+// length and as many of its first elements as there is room for.
+positional fn put_side(c: &Writing.Writer, found: Writing.Found, at: u32 in left_at..=right_at) {
+  let d = &c.draft
+  if Comparing.shows_elements(&c, found) {
+    let shown = Comparing.shown(&c, found)
+    let long = c.s.plain(.u64)
+    let most = d.number(long, (side_bytes - elements_at) / max(c.s.row(shown.of).bytes, 1))
+    let count = d.pure(Core.Step(op = .least, type = long), stack([shown.count, most]))
+    write(&c, shown.count, at + length_at)
+    copy_items(&c, shown.of, at + elements_at, shown.address, count)
+    return
+  }
+  if found.is == .place {
+    copy_items(&c, found.type, at, found.value, d.number(c.s.plain(.u64), 1))
+    return
+  }
   // A sum can be more than its type has.
-  let is_long = is.kind.is_integer() and (d.is_loose(a) or d.is_loose(b))
-  if is_hidden(&c, d.type_of(a)) or is_hidden(&c, d.type_of(b)) { return }
-  write(&c, d.number(c.s.plain(.u32), Kinds.number(if is_long then .i256 else is.kind)), type_at)
-  write(&c, open(&c, if is_long then low_bits(&c, a) else a), left_at)
-  write(&c, open(&c, if is_long then low_bits(&c, b) else b), right_at)
+  let is_long = c.s.row(found.type).is.kind.is_integer() and d.is_loose(found.value)
+  let value = if is_long then low_bits(&c, found.value) else open(&c, found.value)
+  let type = d.type_of(value)
+  let _ = d.put(Core.Step(op = .store, type = type), stack([there(&c, at, type), value]))
 }
 
 // Whether a value of [type] is a secret.
@@ -222,17 +331,4 @@ export positional fn returned(c: &Writing.Writer, node: u32, asked: u32) {
   let d = &c.draft
   if asked != nowhere { holds(&c, node, asked) }
   d.give_back(stack([d.number(c.s.plain(.u32), 0)]))
-}
-
-/// Writes what the name of the local [at] stands for, if there is room for one more.
-export positional fn names(c: &Writing.Writer, at: u32) {
-  let own = c.draft.locals.get(at) else { return }
-  if c.test.sort != .property or c.test.names >= most_names or own.stands != .value or own.value == nowhere { return }
-  let is = c.s.row(own.type).is
-  let is_number = (is.form == .plain and is.lanes == 1) or is.form == .choice
-  if not is_number or is.kind == .bool or is.kind == .ptr or c.draft.is_dead { return }
-  // A secret is not written here, in front of everything that the block does.
-  if is_hidden(&c, own.type) { return }
-  write(&c, open(&c, own.value), names_at + name_bytes * c.test.names)
-  c.test.names = min(c.test.names + 1, 7)
 }

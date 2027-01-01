@@ -198,7 +198,7 @@ positional fn is_used(s: &Subjects.Subject, node: u32, part: u32) {
 }
 
 /// Whether a parameter or the result of the function [node] says what [name] is, so that a call can.
-export positional fn is_said(s: &Subjects.Subject, node: u32, name: [u8]) -> bool {
+positional fn is_said(s: &Subjects.Subject, node: u32, name: [u8]) -> bool {
   var part = s.first(node)
   while part != nowhere bound nowhere {
     let kind = s.kind(part)

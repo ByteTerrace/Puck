@@ -181,7 +181,6 @@ export function voice(program, canvas, field, files) {
     guest_place: (x, y, w, h) => { const more = devicePixelRatio || 1; if (frame) Object.assign(frame.style, { visibility: w > 0 ? 'visible' : 'hidden', left: `${x / more}px`, top: `${y / more}px`, ...(w > 0 && { width: `${w / more}px`, height: `${h / more}px` }) }); },
     guest_fits: (w, h) => { const own = frame?.contentDocument?.getElementById('canvas'); return own && Math.abs(own.width - w) <= 1 && Math.abs(own.height - h) <= 1 ? 1 : 0; },
     guest_hands: to_world => { if (to_world && frame) { frame.focus(); frame.contentDocument?.getElementById('canvas')?.focus(); } else field.focus({ preventScroll: true }); },
-    guest_has_hands: () => frame && document.activeElement === frame ? 1 : 0,
     guest_key: (command, place, on) => { if (on) chords.set(command, place); else chords.delete(command); },
     files_pick: () => { const ask = document.createElement('input'); ask.type = 'file'; ask.multiple = true; ask.onchange = () => give(ask.files).catch(() => {}); ask.click(); },
     files_take: (to, room) => {

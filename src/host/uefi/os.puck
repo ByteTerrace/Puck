@@ -31,26 +31,16 @@ export const system = "uefi"
 /// What the names of programs end in.
 export const suffix = ".efi"
 
-/// The bytes of a deep stack, for a thread that goes over programs of any size. Memory is taken at once here.
-export const deep_stack: u64 = 16 << 20
-
 /// The longest path that it takes, without the NUL behind it.
-export const longest_path: u64 = 1000
-
-/// What [last_error] says of a path that is too long.
-export const too_long: u32 = 36
+const longest_path: u64 = 1000
 
 /// The room of a buffer for a path, with its NUL.
 export const path_room = 1024
 
-const mem_reserve: u32 = 0x2000
-const mem_release: u32 = 0x8000
-const most_polled = 8
-
 const page: u64 = 4096
 const most_threads_here: u32 = 64
 /// Threads of the processor that this module tells of.
-export const most_threads: u32 = 1024
+const most_threads: u32 = 1024
 
 // A thread: where it goes on, and what it waits for. `state` is 0 for a place that is free, 1 for a thread that can
 // run or runs, and 2 for one that waits until `woken` is set or the counter passes `until`.
@@ -404,7 +394,6 @@ foreign puck {
   fn address_of_fault() -> u64
   fn interrupts()
   fn protected_call(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
-  fn body(argument: ptr) -> u32
   fn visit_file(given: ptr, name: ptr)
 }
 
@@ -1264,7 +1253,7 @@ positional fn is_image_name(word: [u8]) -> bool {
 }
 
 /// The bytes that hold any argument with its NUL.
-export const argument_bytes: u32 = 4096
+const argument_bytes: u32 = 4096
 
 /// Copies command-line argument [index] (0-based, NUL-terminated in [to]) and returns its slice without the NUL, or
 /// `none` if absent. Returns all of [to] without a NUL if that is too short.
@@ -1625,9 +1614,6 @@ fn end_listener() {
   while timer().is_before(sent_until) unbounded { let _ = Firmware.do_1(l.udp, Firmware.udp4_poll_at, l.udp) }
 }
 
-/// No terminal is known to take colours here. Returns `false`, and nothing was written.
-export fn show(text: [u8]) -> bool { return false }
-
 /// Writes [text] to the console, as [out] does.
 export fn warn(text: [u8]) -> bool { return out(text = text) }
 
@@ -1718,9 +1704,6 @@ export fn open_new(path: ptr) -> u64 {
 
 /// The files of a single-user UEFI machine are nobody else's.
 export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
-
-/// The same, whatever lies at [like].
-export fn open_like(path: ptr, like: ptr) -> u64 { return open_new(path = path) }
 
 /// Opens or creates a file for appending. Returns `0` on failure.
 export fn open_append(path: ptr) -> u64 {
@@ -1831,12 +1814,6 @@ export fn close(file: u64) {
     return
   }
   if not done(Firmware.do_1(ptr(file), Firmware.file_close_at, ptr(file))) { s.trouble.files = true }
-}
-
-/// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
-export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
-  if Machine(m()).in_memory != 0 { return MemoryFiles.seek(file = file, at = at) }
-  return done(Firmware.do_2(ptr(file), Firmware.file_set_position_at, ptr(file), ptr(at)))
 }
 
 /// Returns `true` if a file is on the disk once [rename] put it in its place.
@@ -2029,37 +2006,8 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
   })
 }
 
-/// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`. Returns as [each_file]
-/// does.
-export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
-  if Machine(m()).in_memory != 0 {
-    let text = Bytes.borrow_c_string(p = path) else { return false }
-    let _ = MemoryFiles.each(path = text, folders = true, given = given, visit = visit)
-    return true
-  }
-  return each_entry(path = path, does = (name, is_directory) {
-    let text = Bytes.borrow_c_string(p = name) else ""
-    if is_directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
-  })
-}
-
-/// Whether [path] is a file: firmware has no other sorts.
-export fn is_plain(path: ptr) -> bool {
-  if is_directory(path = path) { return false }
-  if Machine(m()).in_memory != 0 {
-    let text = Bytes.borrow_c_string(p = path) else { return false }
-    return MemoryFiles.kind_of(path = text) == .file
-  }
-  let file = opened(path, Firmware.mode_read, 0)
-  if file != 0 { close(file = file) }
-  return file != 0
-}
-
-/// Nobody asks here how much room a volume has.
-export fn free_bytes(path: ptr) -> u64? { return none }
-
 /// Whether [path] is a directory.
-export fn is_directory(path: ptr) -> bool {
+fn is_directory(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
     let text = Bytes.borrow_c_string(p = path) else { return false }
     return MemoryFiles.is_directory(path = text)
@@ -2154,9 +2102,6 @@ export fn decommit_pages(at: ptr, bytes: u64) {
 
 /// Whether instructions that a program has just written into its memory can run, once [protect] let them.
 export const runs_code = true
-/// See `host/web/os.puck`.
-export const too_deep: u32 = 6
-
 /// Has the pages be read and run, or only read. Without `EFI_MEMORY_ATTRIBUTE_PROTOCOL` they stay as the firmware gave
 /// them. Returns `false` if the firmware refuses.
 export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
@@ -2212,26 +2157,6 @@ export fn release(at: ptr) {
   atomic_add(u32, address(s.code_changes), 1)
 }
 
-foreign c {
-  fn pages_allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then Firmware.reserve_pages(Machine(m()).boot, bytes) else at
-  }
-  fn pages_free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & mem_release != 0 {
-      return if Firmware.release_pages(Machine(m()).boot, at) then 1 else 0
-    } else if at != null and bytes > 0 {
-      Bytes.fill(to = at, value = 0, count = bytes)
-    }
-    return 1
-  }
-}
-
-/// Has [to] take memory from UEFI pages.
-export fn open_memory(to: &Pages.System) {
-  to.windows(virtual_alloc = address(pages_allocate), virtual_free = address(pages_free))
-  to.flat = true
-}
-
 /// Nothing unwinds here.
 export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
 
@@ -2242,7 +2167,7 @@ export fn remove_unwind(rows: ptr) -> bool { return true }
 
 /// Returns the time since the start in nanoseconds, by the counter of the processor (for pacing and timeouts, never
 /// simulation). It calls no firmware.
-export fn now_ns() -> u64 {
+fn now_ns() -> u64 {
   let s = &Machine(m())
   if s.code == null or s.counter_rate == 0 { return 0 }
   let count = wrap(counter(at = s.counter) - s.counter_first)
@@ -2254,7 +2179,7 @@ export fn now_ns() -> u64 {
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
 
 /// Returns wall-clock seconds since the Unix epoch: the clock of the firmware at the start, and the counter since.
-export fn unix_seconds() -> u64 { return wrap(Machine(m()).seconds_first + now_ns() / 1000000000) }
+fn unix_seconds() -> u64 { return wrap(Machine(m()).seconds_first + now_ns() / 1000000000) }
 
 /// The moment that it is in UTC.
 export fn now() -> Instants.Instant {
@@ -2544,12 +2469,6 @@ export fn catch_up() {
   interrupts(at = s.code + forget_translations_at)
 }
 
-/// See `host/web/os.puck`: no browser runs modules beside a program of this system, so none is placed or called.
-export const runs_modules = false
-export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
-export fn drop_module(module: u64) { }
-export fn try_module(target: ptr, context: ptr, end: ptr, came: ptr) -> u32 { return 0 }
-
 /// What this machine lacks to run programs of the engine, or an empty text.
 export fn lacking() -> [u8] { return if Cpu.is_there() then Cpu.missing_baseline_feature() else "" }
 
@@ -2565,16 +2484,6 @@ export fn threads() -> u32 in 1.. { return clamp(Machine(m()).enabled, 1, 16) }
 /// Returns [thread]: nothing is known of cores with two threads.
 export fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads { return thread }
 
-/// Writes rank 1 for the first hardware thread and 0 for the others. Returns the least and the highest rank that the
-/// machine has, which are both 1: nothing here tells one processor from another.
-export fn rank(to: &[u32]) -> Ranks {
-  for k in 0..length(to) { to[k] = if k == 0 then 1 else 0 }
-  return Ranks(least = 1, highest = 1)
-}
-
-/// The least and the highest rank of the hardware threads of a machine ([rank]).
-export struct Ranks { least: u32 highest: u32 }
-
 /// Returns the hardware thread that the calling thread runs on now.
 export fn processor() -> u32 { return here() }
 
@@ -2583,20 +2492,6 @@ export fn thread_id() -> u64 {
   let place = here()
   return if place != 0 then 1000 + u64(place) else u64(Machine(m()).current) + 1
 }
-
-/// Nothing moves a thread here.
-export fn pin_thread() -> i32 { return 0 }
-
-export fn prefer_thread() -> bool { return true }
-
-export fn thread_cycles() -> u64 { return 0 }
-
-export fn thread_moves() -> u64 { return 0 }
-
-/// No counter is opened yet.
-export fn open_counter(kind: u32, event: u64) -> ptr { return null }
-
-export fn counter_number(mapped: ptr) -> u32 { return 0 }
 
 /// Does nothing: a range behind the step that ended its loop runs to the end of its bound.
 export fn stop(call: ptr) { }
@@ -2632,12 +2527,6 @@ export fn symbol(library: ptr, name: ptr) -> ptr {
 
 // ---- The end
 
-/// How a program learns that the one that started it has ended. Nothing starts a UEFI launcher that could go.
-export struct Bond { given: u64 kept: u64 }
-
-/// No bond on firmware.
-export fn bond() -> Bond? { return none }
-
 /// One program runs on firmware.
 export fn own_process() -> u32 { return 1 }
 
@@ -2649,9 +2538,6 @@ export fn console_cell() -> ptr { return address(Quit(address(quitting)).console
 
 /// Never follows: nothing started this program that could go.
 export fn follow_owner(bond: u64) -> bool { return false }
-
-/// Returns how often this program was asked to end.
-export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
 
 /// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the program: `Exit` gives the
 /// firmware the processor back from wherever it is called (UEFI §7.4.5).
@@ -2669,15 +2555,6 @@ export fn listen_quit() -> [u8] {
   let _ = out(text = "puck: ready\n")
   return ""
 }
-
-/// How many bytes below a stack of our own have to be usable for a fault on it to be heard.
-export const heard_below: u64 = 0
-
-export fn guard_page(at: ptr) -> bool { return true }
-
-export fn hear_on(at: ptr, bytes: u64) -> bool { return true }
-
-export fn hear_faults() -> bool { return true }
 
 export fn quit_ended() { }
 
@@ -2881,24 +2758,6 @@ export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
   return none
 }
 
-/// Polls up to [most_polled] sockets for readability, returning a bitmask of ready sockets or `none` on failure.
-export positional fn poll_all(
-  sockets: [u64],
-  milliseconds: u32 in 0..=1000,
-) -> u32? where length(sockets) <= most_polled {
-  let until = timer().plus(Durations.milliseconds(milliseconds))
-  while true unbounded {
-    var ready: u32 = 0
-    for i in 0..u32(length(sockets)) {
-      let one = poll(s = sockets[i], sends = false, milliseconds = 0) else { return none }
-      if one { ready = ready | (1u32 << i) }
-    }
-    if ready != 0 or not timer().is_before(until) { return ready }
-    sleep_ms(milliseconds = 1)
-  }
-  return none
-}
-
 /// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
   let own = &Machine(m())
@@ -3000,11 +2859,6 @@ fn tend_sockets() {
     if tcp != null { let _ = Firmware.do_1(tcp, Firmware.tcp4_poll_at, tcp) }
   }
 }
-
-/// The datagrams of a world are those of the node (`src/os/uefi`), and the launcher opens none.
-export fn open_datagrams(at: ptr) -> u64 { return 0 }
-export fn send_datagram(s: u64, to: ptr, bytes: [u8]) { }
-export fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 { return -1 }
 
 /// Nothing to do: what [send] takes is pushed at once.
 export fn send_at_once(s: u64) { }

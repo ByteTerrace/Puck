@@ -24,15 +24,15 @@ This program is the [compiler](../compiler/README.md) itself.
 Use `--out <dir>` for a directory and `--out-file <file>` for one file.
 `page --serve` builds before serving. `page --serve-existing` serves the files already on disk.
 `check --links` checks links in documents and source comments without accessing the network.
+Where `check` and `format` walk a folder, they leave out what the repository's `.gitignore` files and `info/exclude`
+ignore there. A folder or file that is ignored itself and is named counts whole.
 
 A platform selects the system. An ISA selects the instructions. Native `--isa baseline` means ISA 1
 and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For example, compare
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
-together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `humble-gaming-deck`, `voice-windows`, `voice-linux`,
-`voice-web`, `voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+together. `puckc help check` lists their names. [Systems](systems.puck) says what each is made of. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
@@ -78,6 +78,26 @@ these.
 `puckc check --links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
 or to no heading. Run it after a heading or a file gets another name. Give it files or directories, or omit paths for the checkout including the skills.
 It skips `out` and other hidden directories in a checkout scan. Source options such as `--fix` and `--json` cannot accompany `--links`.
+
+`puckc check --unreached` follows each checkout program and world separately. Give it paths to
+check one program instead. It uses the same resolved names as `ask`. Calls, function addresses,
+types, constants and member references count. Imports alone, local names, strings and comments
+do not. An entry and its callable exports, the instances and exports of a world, the entry of
+a node (including its threads by ordinal), and the arithmetic functions requested by the compiler
+start the search. A system's `holds` table supplies the service functions. The tick and shader
+bodies of an overload share a name. Unlisted source folders have their own scope. In interface
+templates the check includes generated `hear_` calls and the capacities read from `view`,
+resolves qualified names of imports and binds
+`{Name}` to the interface modules. It considers every conditional branch of a template.
+
+A module or function can be `unreached and untested`, reached by test blocks (`tests only`),
+or reached by a program under `tests` (`trials only`) without being reached by the product.
+A function, type or constant exported but named only locally is marked `only within module`.
+Types exposed through public signatures and fields count as uses by their callers (T029).
+The checkout report lists standard library findings separately. Trial programs count as programs.
+The command ends with 1 for other non-library findings or if the search cannot finish.
+The report describes the checked sources. Edits a trial makes to its own copy at run time are
+outside the search.
 
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
@@ -257,6 +277,14 @@ and intent before sharing a function.
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
 them: those come behind, in front of the choosing of instructions, and show in `--code`.
+
+`puckc ask Module --code` lists the exports with code of their own. Use `std` for the library. The total counts
+code shared between exports once and includes the functions they reach. Add `--called` to see the internal calling
+convention, where a caller can pass a large struct by address. Use `--root <file>` to limit the program to what
+the file needs. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
+shows the destination of each index after the last instruction. The header counts instructions before any tables
+and gives the first six bytes of the SHA-256 digest of the linked code and tables. For a function that takes a
+block, the listing names the callers by line and shows the versions made for the blocks it was given.
 
 A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
 never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of
@@ -577,11 +605,15 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on standard input and output, so any
 editor that speaks it can use it. It writes no source.
 
-[OpenTexts](opentexts.puck) checks each program as a whole, with its worlds, on a thread of its own: when a text of it
-is first opened, and then once nobody has typed for 0.3 seconds. There is no check of one text alone. A newer text ends
-the check that runs, and only a check that came to its end and was not ended is shown. Until then the messages of the
-last one stay, moved with the text ([TextChanges](textchanges.puck)), without those whose bytes changed. Requests do not
-wait: they are answered from the last whole check and the newest text, and by none where neither says. The proofs of
+[OpenTexts](opentexts.puck) checks an open text with its imports first. The first whole check goes on even if
+somebody types. A new text can be checked on another thread meanwhile. Once the program is known, a look borrows
+its modules to read names in the changed text. After 0.3 seconds of quiet it checks the rest of that text and then
+the whole program, including worlds. A new edit ends a look or a later whole check.
+
+Only syntax and name errors can appear early. `puck/judging` gives the editor the URI, version and reason while the
+program still owes an answer. Only the whole check can clear the marks. Questions about known names use the last
+reading and [move the places](textchanges.puck) to the current text. References that need files nobody has read yet
+wait for the program. The proofs of
 the checks are kept in the folder `cache` under `out/editor`, or under the directory of `--out`, for the next server.
 
 The messages are those of `puckc check` for the same texts, except that what only a trial of the blocks finds is not
@@ -1049,6 +1081,9 @@ tries what can be held to that world: its plan, its replays with an edit that is
 where it is one of those that are played so, and for `stroll` and `harbor` the edits that are tried with them. It names
 what it did not compare, and runs neither a watched replay nor saves into a world that runs. So it is no substitute for
 the whole before a push.
+
+Before anything is composed or played it looks at the folders under `out/` that it will take files away in, and names
+every one that holds files and no `puck-made`, as one that an older `puckc` left does. With UEFI it does not look.
 
 ## Asking why
 

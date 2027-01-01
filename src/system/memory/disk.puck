@@ -63,7 +63,7 @@ const no_name: u32 = 84
 const no_support: u32 = 95
 
 /// The longest name of a file here.
-export const longest_name: u32 = 48
+const longest_name: u32 = 48
 /// The most bytes that a file has here.
 export const most_bytes: u32 = 1024
 const most_names: u32 = 96

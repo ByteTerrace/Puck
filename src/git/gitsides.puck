@@ -855,23 +855,6 @@ positional fn remove_all(room: &Supplies.Supply, top: [u8], goes: bool, disk: &S
 
 // ---- What stays
 
-/// Has the worktree [one] stay where [remove] and [tidy] come by, for the [reason] if there is one.
-export positional fn lock(r: &Git.Repository, one: Side, reason: [u8], why: &GitTroubles.Trouble) -> bool {
-  if one.name == "" { return GitTroubles.refuse(&why, .refused, "the first worktree always stays", one.top) }
-  let disk = stack(SystemErrors.Failure)
-  let words = r.room.joined(stack([reason, if reason == "" then "" else "\n"]))
-  let path = r.room.joined(stack([one.git, "/locked"]))
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", one.top) }
-  return FileSystem.write(path, words, .visible, FileSystem.How(), &disk) or GitTroubles.refuse_disk(&why, &disk)
-}
-
-/// Takes back what [lock] said.
-export positional fn unlock(r: &Git.Repository, one: Side, why: &GitTroubles.Trouble) -> bool {
-  let disk = stack(SystemErrors.Failure)
-  let is_gone = FileSystem.remove(r.room.joined(stack([one.git, "/locked"])), &disk)
-  return is_gone or disk.kind == .absent or GitTroubles.refuse_disk(&why, &disk)
-}
-
 /// Forgets the worktrees whose folders are gone and that are not locked, and returns how many those were. One that has
 /// something that nothing else has stays too: a commit that no branch and no tag leads to, a change that was added, or
 /// files that were put aside. Why it stays is in [Git.Repository.notes], and [remove] takes it. If it returns `none`,

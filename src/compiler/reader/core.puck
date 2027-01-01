@@ -780,14 +780,3 @@ export positional fn opposite(op: Op) -> Op {
     else { op }
   }
 }
-
-/// The comparison that says the same of its operands the other way round.
-export positional fn mirrored(op: Op) -> Op {
-  return match op {
-    less { .greater }
-    at_most { .at_least }
-    greater { .less }
-    at_least { .at_most }
-    else { op }
-  }
-}

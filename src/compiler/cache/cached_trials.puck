@@ -111,7 +111,7 @@ export positional fn is_on(k: &Keeper) -> bool { return k.front != "" }
 
 /// Whether a step asks for something that is another thing on another processor or at another time. The key does not
 /// have that.
-export positional fn asks(op: Pir.Op) -> bool { return op == .stamp or op == .processor or op == .enabled_state }
+positional fn asks(op: Pir.Op) -> bool { return op == .stamp or op == .processor or op == .enabled_state }
 
 // Notes which functions of [m] have such a step.
 positional fn note_asking(k: &Keeper, m: &Pir.Module) {

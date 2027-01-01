@@ -83,7 +83,7 @@ const frame_at: u64 = 4096
 const unsaid: u8 = 2
 
 /// What came of a line in one version.
-export enum Verdict: u8 {
+enum Verdict: u8 {
   open = 0      /// Nobody knows.
   proved = 1
   tried = 2     /// It holds for every input, and there are no others.
@@ -93,7 +93,7 @@ export enum Verdict: u8 {
 }
 
 /// A line with `=>` in one version of its function.
-export struct Claim {
+struct Claim {
   home: u32                     /// The unit that it stands in.
   test: Modules.Test
   symbol: u32                   /// Its function in the versions,
@@ -114,7 +114,7 @@ export struct Claim {
 }
 
 /// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
-export struct Bounded { param: u32 low: u64 high: u64 }
+struct Bounded { param: u32 low: u64 high: u64 }
 
 // ---- What there is to decide
 

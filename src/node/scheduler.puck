@@ -329,7 +329,7 @@ state {
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
-  edit_waits: u32 = 0          // [Places.editing] until an edit settles, [Places.seating] while a question takes a place.
+  edit_waits: u32 = 0          // [Places.editing] until an edit settles, `Places.seating` while a question takes a place.
   code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
@@ -626,7 +626,6 @@ fn window_area() -> ptr { return stage() + size(Stages.Stage) }
 // What belongs to a generation.
 positional fn kit(g: &Generation) -> ptr { return ptr(g.kit.at) }
 positional fn kit_of(w: &World) -> ptr { return kit(&w.generations[w.current]) }
-positional fn ports_of(w: &World) -> &[Plans.Port] { return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.ports }
 positional fn asks_of(w: &World) -> &[Plans.Ask] { return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.asks }
 positional fn answers_of(w: &World) -> &[Plans.Answer] {
   return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answers
@@ -4805,7 +4804,7 @@ positional fn begin_world(
     }
     return none
   }
-  // [may_start] was only a hint. Even a counted run can follow edits. Hold [Places.seating] through
+  // [may_start] was only a hint. Even a counted run can follow edits. Hold `Places.seating` through
   // the summary writes in [seat] and [call_worker].
   let sync_edit = follows()
   if sync_edit and not Places.claim_seat(edit_waits = address(node.edit_waits)) { return none }
@@ -5768,6 +5767,9 @@ export struct Scene {
   schema: [u8; 32]     /// SHA-256 digest of the presentation fields
   frame: [u8; 32]      /// frame program digest, or all zeros when there is no frame pass
   present: u32         /// presentation block size in bytes
+  fixed: [u8]
+  kept: u32
+  state: ptr
   rate: u32            /// tick rate in ticks per second
   origin: u64          /// host timestamp (ns) for tick 0 at the current rate
 }
@@ -5801,6 +5803,10 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   let shown = load_acquire(u64, address(w.shown))
   if shown == 0 { return 0 }
   let g = &w.generations[min(shown & 3, 2)]
+  let p = &view_from_pointer(&[Kit], kit(&g), 1)[0].plan
+  out.fixed = p.fixed
+  out.kept = p.kept
+  out.state = ptr(g.memory.at)
   out.region = g.region()
   out.schema = g.schema
   out.frame = g.frame
@@ -6531,7 +6537,7 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
 // edit is settled before the next is read. Logs when there is none to read, and when there is one again.
 //
 // While worlds come and go all the time there may never be a moment without one that is being prepared. So from the time an
-// edit claims [Places.editing] until it settles, no question can claim [Places.seating]. A start that claimed it first
+// edit claims [Places.editing] until it settles, no question can claim `Places.seating`. A start that claimed it first
 // completes before [offers] takes the edit, so its world gets the offer too.
 positional fn follow(host: Host, node: &State) {
   // Only this worker can prepare a new start. Once ready it is in switching until [activate]
@@ -6628,7 +6634,7 @@ positional fn offers(host: Host, node: &State) -> bool {
     return false
   }
   // A start since [follow] looked cannot be live in the walks above; this worker has yet to prepare it.
-  // Either a start still holds [Places.seating], or its completed addition is visible in `coming`.
+  // Either a start still holds `Places.seating`, or its completed addition is visible in `coming`.
   if not Places.claim_edit(edit_waits = address(node.edit_waits), coming = &node.coming) { return true }
   node.edit = hash
   node.edit_names = names
@@ -6882,6 +6888,9 @@ export fn frame_thread(host: Host, node: &State, argument: u64) -> u32 {
       schema = s.schema,
       program = s.frame,
       present = s.present,
+      kept = s.kept,
+      fixed = s.fixed,
+      state = s.state,
       rate = s.rate,
       origin = s.origin,
     )

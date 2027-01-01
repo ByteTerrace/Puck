@@ -11,7 +11,7 @@ export const worlds_most: u32 = Boots.worlds_most
 /// Bits of the edit-handoff word (`Scheduler.State.edit_waits`). An edit claims [editing] until it settles; a question
 /// claims [seating] while taking a place and adding it to `coming` and `called`.
 export const editing: u32 = 1
-export const seating: u32 = 2
+const seating: u32 = 2
 
 /// Releases a world's place on the tick thread (or on the worker before agreement). Writes `.none` (`0`) to [state]
 /// before clearing [going] so a late [watch_enter] cannot see an absent `going` bit alongside the old state. Removes

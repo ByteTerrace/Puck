@@ -9,7 +9,7 @@ import Lattices
 const pairs = 96
 
 /// What is tried, in the order of `told`.
-export enum Step: u32 {
+enum Step: u32 {
   fixed_add = 0
   fixed_sub = 1
   fixed_mul = 2
@@ -47,7 +47,7 @@ export enum Step: u32 {
   unit_abs = 34
   unit_to_fixed = 35
 }
-const steps = 36
+const steps = u32(Step.unit_to_fixed) + 1
 
 struct Pair { x: i64 = 0 y: i64 = 0 }
 
