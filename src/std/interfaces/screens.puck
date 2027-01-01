@@ -220,6 +220,15 @@ positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -
   return to
 }
 
+example {
+  let style = Styles.Style()
+  let change = Styles.Change(with_mouse = true, flow = .gone)
+  changed(style, change, Window()).flow == .gone
+  changed(style, change, Window(has_mouse = false)).flow == .stack
+  changed(style, Styles.Change(from = .px(9), flow = .gone), Window(wide = 9, has_mouse = false)).flow == .gone
+  changed(style, Styles.Change(from = .px(9), flow = .gone), Window(wide = 8)).flow == .stack
+}
+
 // Applies the base rules of the style sheet for a kind of part, which come before all classes.
 positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
   var s = given
