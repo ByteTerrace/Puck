@@ -5,7 +5,6 @@ import HtmlTexts
 import Parts
 import SiteLooks
 import Styles
-import Texts
 
 export const page = HtmlTexts.Document(
   title = "Puck",
@@ -31,23 +30,18 @@ export enum Class: u8 {
   second = 11
   part = 12
   name = 13
-  cards = 14
-  card = 15
-  picture = 16
-  about = 17
-  card_name = 18
-  quiet = 19
-  links = 20
-  facts = 21
-  fact = 22
-  foot = 23
-  lead_picture = 24
-  words = 25
-  play = 26
-  mark = 27
-  label = 28
-  needs = 29
-  cannot = 30
+  card_name = 14
+  quiet = 15
+  links = 16
+  facts = 17
+  fact = 18
+  foot = 19
+  lead_picture = 20
+  words = 21
+  mark = 22
+  label = 23
+  needs = 24
+  cannot = 25
 }
 
 export const styles: [Styles.Style; Class] = [
@@ -83,18 +77,6 @@ export const styles: [Styles.Style; Class] = [
   second = SiteLooks.second,
   part = Styles.Style(flow = .column, gap = .rem(1.25)),
   name = Styles.Style(size = .rem(1.5), weight = .bold),
-  cards = Styles.Style(flow = .grid, gap = .rem(1.5), wide = Styles.Change(from = .rem(40), columns = .fill(.rem(18)))),
-  // On a phone the picture stands beside the words, so that a world takes a third of the height.
-  card = Styles.Style(flow = .row, gap = .rem(0.875), wide = Styles.Change(from = .rem(40), flow = .column)),
-  picture = Styles.Style(
-    is_rigid = true,
-    own = .start,
-    width = .rem(8.5),
-    height = .auto,
-    round = SiteLooks.round,
-    wide = Styles.Change(from = .rem(40), width = .percent(100)),
-  ),
-  about = Styles.Style(flow = .column, gap = .rem(0.375), grows = 1, least_width = .px(0)),
   card_name = Styles.Style(size = .rem(1.125), weight = .semibold),
   quiet = Styles.Style(grows = 1, size = .rem(0.9375), color = .quiet),
   links = Styles.Style(flow = .row, wraps = true, gap = .rem(1.25)),
@@ -113,17 +95,16 @@ export const styles: [Styles.Style; Class] = [
   ),
   lead_picture = Styles.Style(width = .percent(100), height = .auto, round = .px(10), shadow = .low),
   words = Styles.Style(flow = .column, gap = .rem(1.25)),
-  play = Styles.Style(weight = .semibold, color = .accent, hover = Styles.Look(color = .text)),
   mark = SiteLooks.mark,
   label = Styles.Style(size = .rem(0.8125), face = .code, color = .good),
   needs = Styles.Style(size = .rem(0.9375), color = .quiet),
   cannot = Styles.Style(weight = .semibold, color = .danger)
 ]
 
-/// A world that the page shows. The name is that of its source, which the workshop takes.
+/// A sample world. The workshop finds it by its source name.
 export positional struct Card { name: [u8] title: [u8] says: [u8] }
 
-/// The worlds of the first page. Each has a picture of its name in `pictures`, which the program `puckc run` drew.
+/// Sample descriptions for the workshop's list of worlds.
 export const cards: [Card] = [
   ("overland", "Overland", "Drive and jump over the dunes, or stop, open the door and use the car's own furniture."),
   ("wolf", "Wolf", "One sheep of the flock throws the wrong shadow. Find it before the shadow stands up."),
@@ -175,11 +156,6 @@ export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
         )
       })
       ui.section(.part, () {
-        ui.heading(.name, 2, "Worlds to play")
-        ui.list(.cards, () { for n in 0..length(cards) { ui.item(.card, 0, () { card_of(&ui, cards[n]) }) } })
-        ui.link(.play, "See all worlds", "workshop.html?worlds", false)
-      })
-      ui.section(.part, () {
         ui.heading(.name, 2, "How it works")
         ui.group(.facts, () {
           fact_of(
@@ -208,30 +184,9 @@ export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
   })
 }
 
-positional fn card_of(ui: &Parts.Ui(Class, bool, 160, 8192), card: Card) {
-  let text = stack(Written())
-  ui.image(.picture, text.joined([card.name, ".webp"]), "", picture_wide, picture_high)
-  ui.group(.about, () {
-    ui.heading(.card_name, 3, card.title)
-    ui.paragraph(.quiet, card.says)
-    ui.group(.links, () {
-      ui.link(.play, text.joined(["Play ", card.title]), stack(Written()).joined(["play.html?play=", card.name]), false)
-      ui.link(.way, "Edit code", text.joined(["workshop.html?world=", card.name]), false)
-    })
-  })
-}
-
 positional fn fact_of(ui: &Parts.Ui(Class, bool, 160, 8192), name: [u8], says: [u8]) {
   ui.group(.fact, () {
     ui.heading(.card_name, 3, name)
     ui.paragraph(.quiet, says)
   })
-}
-
-// Room for one address.
-struct Written { bytes: [u8; 128] }
-positional fn joined(w: &Written, parts: [[u8]]) -> [u8] {
-  let to = stack(Texts.Writer(to = w.bytes))
-  for part in parts { to.write(part) }
-  return to.shortened()
 }
