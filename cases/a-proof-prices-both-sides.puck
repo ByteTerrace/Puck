@@ -1,0 +1,9 @@
+// puckc proofs prints "ps usual, {..} ps longest, {..} bytes => {..} ps usual"
+// puckc proofs --calls prints "1 removed, 1 stayed"
+module ProofPrices
+
+fn choose(x: u8, y: bool) -> bool { return if x == 0 then y else false }
+identity(x: u8, y: bool) { choose(x = x, y = y) => y when x == 0 }
+
+fn always(y: bool) -> bool { return choose(x = 0, y = y) }
+fn sometimes(x: u8, y: bool) -> bool { return choose(x = x, y = y) }

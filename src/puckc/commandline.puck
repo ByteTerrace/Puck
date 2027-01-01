@@ -532,6 +532,10 @@ export const opt_one_way: CommandLines.Option = CommandLines.Option(
   name = "--one-way",
   says = "List each block that did not run both in the interpreter and as native code, or did for some of its inputs.",
 )
+export const opt_calls: CommandLines.Option = CommandLines.Option(
+  name = "--calls",
+  says = "List calls before rewriting and whether they remain.",
+)
 export const opt_passes: CommandLines.Option = CommandLines.Option(
   name = "--passes",
   says = "Also interpret what the optimization passes make of the tests, and run the tests as native code without the passes.",
@@ -1161,14 +1165,19 @@ export positional fn with_command(
   if name == verb_proofs {
     let command = stack(CommandLines.Command(
       name = verb_proofs,
-      operands = "<path>...",
-      summary = "Prove that the passes preserve results for every input.",
-      details = "Use --passes. An open proof or a counterexample fails the command. With --out, write DIMACS and LRAT files.",
+      operands = "<path>... or <rule>",
+      summary = "Report proofs and costs of identities, prove an operator rule or check optimization passes.",
+      details = "Quote a rule such as x | 0 => x. With --passes, an open proof or a counterexample fails the command. --out writes DIMACS and LRAT files for the passes.",
       least = 1,
       options = [
         CommandLines.Option(name = "--passes", says = "Compare each function before and after the passes."),
         opt_out,
-        opt_program
+        opt_program,
+        opt_calls
+      ],
+      rules = [
+        wants(opt_out, opt_passes),
+        CommandLines.Rule(option = opt_calls.name, other = opt_passes.name, relation = .excludes)
       ],
     ))
     return does(command = command, shared = shared)
@@ -1833,6 +1842,8 @@ example {
   accepts("change", ["A.x", "()"])
   accepts("move", ["A.x", "B"])
   accepts("edit", []) and accepts("edit", ["a", "--edits", "b", "--and", "c"])
+  accepts("proofs", ["x | 0 => x"]) and accepts("proofs", ["a", "--calls"])
+  not accepts("proofs", ["a", "--calls", "--passes"]) and not accepts("proofs", ["a", "--out", "folder"])
   accepts("proofs", ["a", "--passes", "--out", "proofs"]) and not accepts("proofs", [])
   accepts("mutate", ["a", "--only", "pick", "--all"]) and not accepts("mutate", [])
   nearest_verb("muttae") == "mutate"

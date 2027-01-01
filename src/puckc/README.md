@@ -834,6 +834,16 @@ every world as that, and so do `run --platform web` and, for browsers with wide 
 as machine code and what passed as WebAssembly is cached apart, so a change of
 one back end tries only that.
 
+Use `puckc proofs <path>...` to see how each identity line was decided and the estimated time and size
+of both sides where they were weighed. For each function the lines call, the report counts the original
+calls that disappeared and those that stayed in the named sources. `--calls` lists their locations.
+It compares callee and source position before and after rewriting, before inlining. A call can disappear
+with its reader. The counts cannot assign it to a particular line or explain why a call stayed.
+Asking about sources without identity lines fails.
+
+Give one operator rule in quotes, as in `puckc proofs "x + 0 => x when exact(x)"`, to ask about every
+choice of types that it allows. A rule that allows none, stays open or has a counterexample fails.
+
 Use `puckc proofs --passes <path>...` to compare each plain function that gets steps in the named sources,
 including versions made for callers. A function that needs a type or a block from a caller has no steps by itself.
 Use `--program puckc` to supply the compiler's imports when asking about `src/compiler src/puckc`.

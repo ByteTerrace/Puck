@@ -7,7 +7,11 @@ import Checkouts
 import CommandLine
 import CommandLines
 import Commands
+import Edited
 import Evaluator
+import Grammar
+import Growable
+import Maps
 import Examining
 import Kinds
 import LineBooks
@@ -18,15 +22,32 @@ import Modules
 import PassProofs
 import Pir
 import Polishing
+import RuleDomains
+import RuleProofs
+import Rules
 import Shell
 import Sourcing
 import Supplies
-import Types
+import Swaps
 import Systems
+import Texts
+import Types
+import Upholding
+import Weighed
 
 export positional fn proofs(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   Checkouts.put_operands(&m, &typed, 0, &paths)
+  let compare = CommandLines.given(&typed, CommandLine.opt_passes)
+  let calls = CommandLines.given(&typed, CommandLine.opt_calls)
+  if let first = paths.get(0) {
+    if Texts.find(text = first.text, part = "=>") != none {
+      if paths.count != 1 or calls or compare or CommandLines.given(&typed, CommandLine.opt_program) {
+        return Checkouts.refuse(first = "supply the rule alone", second = "", third = "")
+      }
+      return rule(&m, first.text)
+    }
+  }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
   if let word = CommandLines.value(&typed, CommandLine.opt_program) {
@@ -43,10 +64,200 @@ export positional fn proofs(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   h.program.lines_known = LineBooks.of(&m)
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let folder = CommandLines.value(&typed, CommandLine.opt_out) else ""
-  let ok = passes(&m, &h, folder)
+  let ok = if compare then passes(&m, &h, folder) else identities(&m, &h, calls)
   if not ok and (h.program.wrong != 0 or not h.is_polished) { Shell.say(h.program.messages.used()) }
   Making.close(&h)
   return if ok then CommandLine.success else CommandLine.failed
+}
+
+// Rules.read also accepts a bare expression for a search. Require one whole rule here.
+positional fn rule(m: &Shell.Shell, text: [u8]) -> u32 {
+  let terms = stack(Lists.List(Rules.Term))
+  if Rules.read(text = text, to = &terms, from = &m.room.from) != none or not one_rule(text, terms.used()) {
+    return Checkouts.refuse(first = "expected one operator rule with a left and a right side", second = "", third = "")
+  }
+  let desk = stack(Arenas.Arena)
+  if not desk.open(by = &m.system, first = 1 << 27) {
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
+  }
+  let lemmas = stack(RuleProofs.Lemmas)
+  RuleProofs.begin(&lemmas, &desk)
+  let domain = stack(RuleDomains.Domain)
+  let complete = RuleDomains.ask(terms.used(), &lemmas, &desk, &m.room, &domain)
+  desk.close()
+  if not complete { return Checkouts.refuse(first = "could not finish the rule proof", second = "", third = "") }
+  if RuleDomains.verdict(&domain) == .whole {
+    Shell.say(m.room.joined([text, " proved for ", m.room.decimal(domain.answers.count), " choices of types.\n"]))
+    return if m.room.short then CommandLine.failed else CommandLine.success
+  }
+  let said = stack(Lists.List(u8))
+  RuleDomains.say(&domain, &m.room, &said)
+  Shell.say(said.used())
+  Shell.say("\n")
+  return CommandLine.failed
+}
+
+positional fn one_rule(text: [u8], terms: [Rules.Term]) -> bool {
+  let arrow = Texts.find(text = text, part = " => ") else { return false }
+  if Texts.count_of(text, "=>") != 1 { return false }
+  let guard: u64? = Texts.find(text = text, part = " when ")
+  if let at = guard { if at <= arrow { return false } }
+  let top = terms[0] else { return false }
+  if top.is != .rule or top.size != length(terms) { return false }
+  for k in 0..length(terms) {
+    let term = terms[k]
+    if term.is == .rule and k != 0 { return false }
+    let end = k + term.size else { return false }
+    var next = k + 1
+    var count: u32 = 0
+    while next < end bound Rules.most + 1 else { return false } {
+      let part = terms[next] else { return false }
+      next += part.size else { return false }
+      count = count + 1
+    }
+    if next != end { return false }
+    if k == 0 {
+      if count != (if guard == none then 2 else 3) { return false }
+    } else if count != term.parts {
+      return false
+    }
+  }
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  for text in stack(["x | 0 => x", "x | 0", "x => x => x", "x when x => x", "x | 0 => x\nx ^ 0 => x"]) {
+    let terms = stack(Lists.List(Rules.Term))
+    Rules.read(text = text, to = &terms, from = &arena.source) == none
+    one_rule(text, terms.used()) == (text == "x | 0 => x")
+  }
+}
+
+struct Uses { asked: bool removed: u32 stayed: u32 }
+
+positional fn identities(m: &Shell.Shell, h: &Making.Making, calls: bool) -> bool {
+  let crew = Commands.deep_crew(&m)
+  let order = Making.Order(is_library = true, crew = crew, all_functions = true, tells = true, lines = true)
+  if not Making.steps(&h, order) { return false }
+  let uses: &[Uses] = h.room.zeros(h.steps.symbols.count)
+  let report = stack([Lists.List(Upholding.Report); 1])
+  let _ = Upholding.inspect(&h.room, &h.program, &h.versions, &h.steps, [], crew, &m.system, &report)
+  for claim in report[0].used() { describe(&h, claim, uses) }
+  Sourcing.settle(&h.program)
+  if h.program.wrong != 0 or h.room.short { return false }
+  if h.versions.differed != 0 { Shell.say("Versions changed during the proof.\n") return false }
+  if report[0].count == 0 { Shell.say("No identity lines to prove.\n") return false }
+  return call_sites(&m, &h, uses, calls)
+}
+
+positional fn weight(room: &Supplies.Supply, side: Weighed.Weight) -> [u8] {
+  let high = if side.longest == greatest(u64) then "unbounded" else room.decimal(side.longest)
+  return room.joined([
+    room.decimal(side.usual),
+    " ps usual, ",
+    high,
+    " ps longest, ",
+    room.decimal(side.bytes),
+    " bytes"
+  ])
+}
+
+positional fn describe(h: &Making.Making, claim: Upholding.Report, uses: &[Uses]) {
+  let unit = h.program.units.get(claim.home) else { h.room.mark_short() return }
+  let tree = &Sourcing.tree_of(unit)[0]
+  let at = Sourcing.place_of(&h.program, claim.home, claim.line, 0)
+  let how = match claim.verdict {
+    proved { "proved by gates" }
+    tried { "tried every input" }
+    open { "open" }
+    wrong { "wrong" }
+    idle { "unusable" }
+    promised { "needs a type promise" }
+  }
+  Shell.say(h.room.joined([at, " ", tree.text_of(claim.line), "  ", how, "\n"]))
+  let price = claim.price
+  if price.state == .priced {
+    Shell.say(h.room.joined(["  ", weight(&h.room, price.left), " => ", weight(&h.room, price.right), "\n"]))
+  } else {
+    Shell.say(if claim.excluded then "  excluded by the argument types\n" else "  no price\n")
+  }
+  let f = h.steps.functions.get(claim.row) else { h.room.mark_short() return }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &h.steps, function = f, to = &body) { h.room.mark_short() return }
+  for k in claim.calls {
+    let step = body.steps[k] else { h.room.mark_short() return }
+    if let one = &uses[step.symbol] { one.asked = true }
+  }
+}
+
+// Inspect the output of the rewrite alone. Later inlining would make an unrelated disappearance look like a use.
+// A call can go away with its reader, so count removals by callee, without attributing one to a particular line.
+positional fn call_sites(m: &Shell.Shell, h: &Making.Making, uses: &[Uses], calls: bool) -> bool {
+  let after = stack(Pir.Module)
+  after = h.steps
+  let did = stack(Polishing.Polish)
+  let came = Swaps.swap_all(&after, &h.room, &m.system, [], [], false, &did)
+  if came != .done { Shell.say(Swaps.said(came)) return false }
+  let before_rows = Merged.by_symbol(&h.room, &h.steps)
+  let after_rows = Merged.by_symbol(&h.room, &after)
+  let left = stack(Maps.Map(u32x2, u32))
+  for version in h.versions.all.used() {
+    let unit = h.program.units.get(version.home) else { return false }
+    if not unit.is_asked { continue }
+    let shown = h.program.shown.get(version.home) else { return false }
+    let of = &shown.module[0] else { return false }
+    let f = of.functions.get(version.function) else { return false }
+    if f.role != .plain { continue }
+    let was = h.steps.functions.get(i64(before_rows[version.symbol] else 0) - 1) else { return false }
+    let now = after.functions.get(i64(after_rows[version.symbol] else 0) - 1) else { return false }
+    let original = was.steps.view(h.steps.steps.used()) else { return false }
+    let rewritten = now.steps.view(after.steps.used()) else { return false }
+    left.clear()
+    for step in rewritten {
+      if step.op != .call { continue }
+      let key: u32x2 = (step.symbol, step.mark)
+      if not Growable.update(into = &left, key = key, first = 0, next = (n) { sat(n + 1) }, from = &h.room.from) {
+        return false
+      }
+    }
+    for s in original {
+      if s.op != .call { continue }
+      let use = &uses[s.symbol] else { return false }
+      if not use.asked { continue }
+      let site: u32x2 = (s.symbol, s.mark)
+      let count = left.get(site) else 0
+      let stays = count > 0
+      if stays and not left.put(key = site, value = count - 1) { return false }
+      if stays { use.stayed = sat(use.stayed + 1) } else { use.removed = sat(use.removed + 1) }
+      if calls {
+        let where_ = Edited.place_of(s.mark)
+        let place = if where_.y == 0 then Pir.text(of = &h.steps, symbol = version.symbol)
+            else Sourcing.place_of(&h.program, where_.x, where_.y, 0)
+        Shell.say(h.room.joined([
+          place,
+          " ",
+          Pir.text(of = &h.steps, symbol = s.symbol),
+          if stays then " stayed\n" else " removed\n"
+        ]))
+      }
+    }
+  }
+  for k in 0..length(uses) {
+    let use = uses[k]
+    if not use.asked { continue }
+    Shell.say(h.room.joined([
+      Pir.text(of = &h.steps, symbol = wrap(u32(k))),
+      "  ",
+      h.room.decimal(use.removed),
+      " removed, ",
+      h.room.decimal(use.stayed),
+      " stayed\n"
+    ]))
+  }
+  Shell.warn(Swaps.kept_line(&h.room, did.kept))
+  return not h.room.short and did.kept == 0
 }
 
 struct Root { name: [u8] local: [u8] symbol: u32 positional: bool }
