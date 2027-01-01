@@ -173,7 +173,12 @@ export struct Unit { name: u32 own: u32 answers: &[Answer] = [] relations: [Rela
 // Where a place lies: in what the place [root] shows, at the slot [slot]. One that is [many] stands for several, as
 // the elements of a block do, so a store there replaces nothing. One that is [held] lies in an array that is a single
 // value of what holds it.
-struct Address { root: u32 = nowhere slot: u32 = 0 many: bool = false held: bool = false through: u32 = nowhere }
+struct Address {
+  root: u32 = nowhere slot: u32 = 0 many: bool = false held: bool = false through: u32 = nowhere
+  /// It is an element of what a view shows. A view that begins at an element of an array shows the elements from
+  /// there on, so the place can be any of them.
+  viewed: bool = false
+}
 
 // A slot is the number of a single value among those of what lies in a version. An element of an array, which is one
 // single value of what holds it, has a slot of its own kind: which element it is, or [any_index] for one that nobody
@@ -319,6 +324,13 @@ positional fn in_frame(w: &Walk, version: u32) -> u32? {
     of = w.whole_of(below)
   }
   return none
+}
+
+// The part [version], if it begins at an element of an array, as the part that can begin at any element of it.
+positional fn widen(w: &Walk, version: u32) -> u32 {
+  let one = w.is(version)
+  if one.sort != .part or not is_row(one.b) or index_of(one.b) == any_index { return version }
+  return w.version(Version(sort = .part, a = one.a, b = row(any_index, outer_of(one.b), inner_of(one.b))))
 }
 
 // The place that is the slot [slot] inside [version]. A part is a name for slots of what it is a part of.
@@ -835,7 +847,7 @@ positional fn address(t: &Types.Table, w: &Walk, v: u32) -> Address {
           at = array
         } else {
           many = true
-          return Address(root = w.place(from, 0), slot = slot, many = true, held = held, through = through)
+          return Address(root = w.place(from, 0), slot = slot, many = true, held = held, through = through, viewed = true)
         }
       }
       else { return Address(root = w.place(at, 0), slot = slot, many = many, held = held, through = through) }
@@ -956,7 +968,7 @@ positional fn load(t: &Types.Table, w: &Walk, at: u32, of: Address, to: u32, typ
     let found = stack(Lists.List(Fact))
     for f in through.used() {
       if f.over or f.version == 0 { continue }
-      w.read_slot(f.version, add_slot(of.slot, n), &found)
+      w.read_slot(if of.viewed then w.widen(f.version) else f.version, add_slot(of.slot, n), &found)
     }
     w.put(w.place(to, n), found.used(), true)
   }
@@ -976,7 +988,7 @@ positional fn store(t: &Types.Table, w: &Walk, at: u32, of: Address, from: u32, 
     show(&t, &w, from, n, &found)
     for f in through.used() {
       if f.over or f.version == 0 { continue }
-      let slot = w.inside(f.version, add_slot(of.slot, n))
+      let slot = w.inside(if of.viewed then w.widen(f.version) else f.version, add_slot(of.slot, n))
       w.put(slot, found.used(), sure and f.choice == 0 and not w.is(w.whole_of(f.version)).previous)
     }
   }
@@ -1516,7 +1528,16 @@ positional fn bind(t: &Types.Table, w: &Walk, at: u32, said: Said, answered: u32
           let operand = w.body.read(step, one.a)
           let mine = w.body.value(operand).type
           let slot = moved(&t, said.params[one.a] else 0, mine, one.b)
+          let first = w.tied.count
           show(&t, &w, operand, slot, &w.tied)
+          // What a view shows that begins at an element of an array is its elements from there on.
+          if t.row(mine).is.form == .view {
+            for j in first..w.tied.count {
+              var shown = w.tied.get(j) else { break }
+              shown.version = w.widen(shown.version)
+              let _ = w.tied.set(index = j, item = shown)
+            }
+          }
           w.theirs[k] = Givers.within(&t, t.atoms(mine)[slot] else 0) else { return }
         } else if let by = answered {
           // What a block gives is what the answer at hand gives.
@@ -1909,7 +1930,10 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
       for j in from..upto {
         let up = after.get(j) else { break }
         if up.version == 0 or up.over { continue }
-        let sure = upto == from + 1 and up.choice == 0 and not w.is(w.whole_of(up.version)).previous
+        // An element that nobody knows is none for sure.
+        let there = w.contents.get(i64(sat(w.inside(up.version, slot) - first_inside))) else Content(version = 0, slot = 0)
+        let known = not is_row(there.slot) or index_of(there.slot) != any_index
+        let sure = known and upto == from + 1 and up.choice == 0 and not w.is(w.whole_of(up.version)).previous
         for i in 0..run {
           w.room.push(&targets, Wrote(place = w.inside(up.version, add_slot(slot, i)), step = sat((if sure then 1 else 0) + sat(2 * i))))
         }
@@ -1944,7 +1968,13 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
       let q = target.place
       let i = target.step / 2
       let had = stack(Lists.List(Fact))
-      w.read(q, &had)
+      // What lay at an element that nobody knows is what lay at any.
+      let lay_at = w.contents.get(i64(sat(q - first_inside))) else Content(version = 0, slot = 0)
+      if q >= first_inside and is_row(lay_at.slot) and index_of(lay_at.slot) == any_index {
+        w.read_slot(lay_at.version, lay_at.slot, &had)
+      } else {
+        w.read(q, &had)
+      }
       if not any(for x in spots.used() where x.place == q) { w.room.push(&spots, Wrote(place = q, step = target.step % 2)) }
       for f in group {
         let how = w.told(at, f.choice, f.value)
@@ -1986,9 +2016,8 @@ positional fn apply_way(t: &Types.Table, w: &Walk, at: u32, said: Said, answered
               w.room.push(&found, h)
             }
         }
-        let same = one.sort == .lay and one.a == own.version and one.b == own.slot and one.run == (said.epochs[way] else 0)
         for h in found.used() {
-          var made = Fact(place = q, version = h.version, over = (f.over and not same) or h.over, choice = h.choice, value = h.value)
+          var made = Fact(place = q, version = h.version, over = f.over or h.over, choice = h.choice, value = h.value)
           if how.choice != 0 {
             made.choice = how.choice
             made.value = how.value
@@ -2340,10 +2369,15 @@ positional fn step(t: &Types.Table, m: &Modules.Module, w: &Walk, book: [Unit], 
         let sure = step.op == .copy and into.count == 1 and not to.many
         for n in atoms.used() {
           let found = stack(Lists.List(Fact))
-          for f in out.used() { if not f.over and f.version != 0 { w.read_slot(f.version, add_slot(from.slot, n), &found) } }
+          for f in out.used() {
+            if not f.over and f.version != 0 {
+              w.read_slot(if from.viewed then w.widen(f.version) else f.version, add_slot(from.slot, n), &found)
+            }
+          }
           for f in into.used() {
             if f.over or f.version == 0 { continue }
-            w.put(w.inside(f.version, add_slot(to.slot, n)), found.used(), sure and f.choice == 0)
+            let there = if to.viewed then w.widen(f.version) else f.version
+            w.put(w.inside(there, add_slot(to.slot, n)), found.used(), sure and f.choice == 0)
           }
         }
       } else {
@@ -3118,6 +3152,7 @@ positional fn run(t: &Types.Table, m: &Modules.Module, f: Modules.Function, w: &
       if w.is(lies.version).sort == .frame { continue }
       if not w.came_in(lies.version) and not (reached[lies.version] else false) { continue }
       let alone = count(for x in everything.used() where x.place == fact.place and x.way == fact.way) == 1
+          and not any(for x in w.wrote.used() where x.place == fact.place)
       let same = w.is(fact.version)
       if alone and fact.choice == 0 and not fact.over and same.sort == .lay and same.a == lies.version
           and same.b == lies.slot
