@@ -51,8 +51,7 @@ export const rails: [Cushions.Rail] = [
 ]
 /// The rail that shuts the plunge lane.
 export const gate = 15
-/// How wide a glass is inside, and where the middle of each is.
-export const glass_width: fixed64 = 1.6
+/// Where the middle of each glass is.
 export const glasses: [fixed64] = [-16.55, 20.55]
 /// Where the floor of a glass is.
 export const glass_floor: fixed64 = 19.75

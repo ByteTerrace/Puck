@@ -4,7 +4,7 @@ import Angles
 
 export const across: u32 = 128
 export const most: u32 = 1024
-export const whole: u8 = 120
+const whole: u8 = 120
 const cells = across * across
 const flags: u32 = 8
 /// Nobody walks through more water than that.
@@ -51,9 +51,6 @@ export struct Armies {
 }
 
 export enum Fault { clean sort dead blows census }
-
-export fn count_fallen(own: &Armies, court: u32 in 0..2) -> u32 { return own.fallen[court] }
-export fn count_drowned(own: &Armies, court: u32 in 0..2) -> u32 { return own.drowned[court] }
 
 positional fn shore(p: fixed64x2) -> fixed64x2 in 0..=127 { return clamp(p) }
 positional fn square(p: fixed64x2) -> fixed64 {
