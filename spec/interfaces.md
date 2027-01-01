@@ -84,7 +84,7 @@ live web components, each with its own model.
    an event too (`on_key`), for the part that has the focus or one around it.
 3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List
    items with a key keep their element when they move.
-4. `interface.js` applies the resulting steps. It is about 673 lines and does not depend on the interface.
+4. `interface.js` applies the resulting steps. It is about 670 lines and does not depend on the interface.
 
 **What a part can tell besides its own event** (`on`, [`Telling`](../src/std/interfaces/parts.puck)): a key, alone or with
 others held (`on_chord`), the selection in a field, which piece of a scrolled box shows, where the pointer rests, a click
@@ -231,14 +231,15 @@ The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, nat
 | File of the shelf | Bytes | Compressed (gzip) |
 |---|---|---|
 | HTML | 4,489 | 1,100 |
-| CSS | 6,728 | 1,900 |
-| Program | 43,122 | 18,600 |
-| `interface.js`, not minified | 26,367 | 9,200 |
-| Canvas program, with its font | 343,866 | 137,200 |
+| CSS | 6,800 | 1,900 |
+| Program | 48,117 | 19,300 |
+| `interface.js`, not minified | 34,608 | 11,900 |
+| Canvas program, with its font | 362,326 | 140,800 |
 
-The page of the web player loads about 33 KB compressed (81 KB raw across `index.html`, `panel.css`, `panel.js`,
+The page of the web player loads about 39 KB compressed (100 KB raw across `index.html`, `panel.css`, `panel.js`,
 `panel.wasm` and `interface.js`), beside a compiler of 13 MB. Its interface is a [module](../src/host/web/panel/panel.puck)
-of Puck, which also carries its styles and its keyboard.
+of Puck, which also carries its styles and its keyboard. An author also loads the
+[editor](../src/editor/README.md), 119 KB compressed (279 KB raw).
 
 A world skips its work in ticks without input or motion.
 
