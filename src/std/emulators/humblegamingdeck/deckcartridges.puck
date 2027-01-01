@@ -53,6 +53,8 @@ export struct Cartridge {
   /// Whether a write to the latch of a board meets the byte that the program chip has there, and only the bits that
   /// both have are taken.
   conflicts: bool = false
+  guards: bool = false         /// whether line 16 of the patterns turns off the memory for the processor
+  is_whole: bool = false       /// whether its MMC1 does not choose the programs, which are there as a whole
   mapper: u32 in 0..4096 = 0   /// the number of the board in the file
   programs_at: u32 in 0..=file_most = 0  /// the first byte of the program chip in the file
   programs: u32 in 0..=chip_most = 0     /// its bytes
@@ -107,7 +109,15 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   let has_latch = to.board == .uxrom or to.board == .cnrom or to.board == .axrom
   to.is_older = to.board == .mmc3 and submapper == 4
   to.conflicts = has_latch and submapper == 2
-  if submapper != 0 and not to.is_older and not (has_latch and submapper <= 2) { return .board }
+  // The numbers 1, 2 and 4 of an MMC1 only said what the sizes of its chips say.
+  to.is_whole = to.board == .mmc1 and submapper == 5
+  let is_known = match to.board {
+    plain { submapper == 0 }
+    mmc1 { submapper != 3 and submapper <= 5 }
+    mmc3 { submapper == 0 or to.is_older }
+    uxrom, cnrom, axrom { submapper <= 2 }
+  }
+  if not is_known { return .board }
   // In an older file this bit says the same.
   if not is_second and h[10] & 0x20 != 0 {
     if not has_latch { return .board }
@@ -138,6 +148,13 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   to.patterns_at = to.programs_at + programs
   to.patterns = patterns
   if not fits(to, trainer != 0) { return .memory }
+  // Such a board is an SNROM, where the chip of the patterns leaves a line of the MMC1 free. An older file only guesses
+  // how much memory there is, so it keeps its memory.
+  to.guards = is_second
+      and to.board == .mmc1
+      and to.drawn == 8192
+      and u64(to.work) + to.kept == 8192
+      and programs <= 1 << 18
   if length(image) < u64(to.patterns_at) + patterns { return .length }
   return none
 }
@@ -159,7 +176,11 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   return match c.board {
     plain { (c.programs == 16384 or c.programs == 32768) and patterns == 8192 and ram <= 8192 }
     mmc1 {
-      c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 17 and ram <= 32768 and c.wiring != .four
+      c.programs >= 16384
+          and c.programs <= (if c.is_whole then 32768 else programs_most)
+          and patterns <= 1 << 17
+          and ram <= 32768
+          and c.wiring != .four
     }
     mmc3 { c.programs >= 16384 and c.programs <= programs_most and patterns <= 1 << 18 and ram <= 8192 }
     uxrom { c.programs % 16384 == 0 and c.programs <= programs_of_uxrom and patterns == 8192 and ram <= 8192 }
@@ -247,6 +268,29 @@ example {
   plain[6] = 0x70
   read(plain, &c) == none
   c.board == .axrom and not c.conflicts
+  // An MMC1 with its memories in the sizes of an SNROM, and one that does not choose its programs.
+  plain[6] = 0x10
+  plain[7] = 8
+  plain[5] = 0
+  plain[10] = 7
+  plain[11] = 7
+  read(plain, &c) == none
+  c.board == .mmc1 and c.guards and not c.is_whole
+  plain[10] = 8
+  read(plain, &c) == none
+  not c.guards
+  plain[8] = 0x50
+  read(plain, &c) == none
+  c.is_whole
+  plain[8] = 0x30
+  read(plain, &c) == Refusal.board
+  plain[7] = 0
+  plain[8] = 0
+  plain[10] = 0
+  read(plain, &c) == none
+  c.board == .mmc1 and not c.guards
+  plain[11] = 0
+  plain[5] = 1
   plain[6] = 0xB0
   read(plain, &c) == Refusal.board
   plain[7] = 9

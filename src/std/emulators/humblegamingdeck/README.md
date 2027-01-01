@@ -118,6 +118,13 @@ something that is not here:
 - `6-MMC6`, `6-MMC3_alt` and `5.MMC3_rev_A` want another chip than the MMC3B that a file without a word on it gets. A file
   of NES 2.0 with submapper 4 gets the older one, and with that the last two pass.
 
+[Holy Mapperel](https://github.com/pinobatch/holy-mapperel) (zlib) finds out on which board it is, and tries all of its
+banks and its memory. Of 320 cartridges made of it, in every size that the six boards take, 307 get a clean sheet. The other
+13 ask for what such a board does not do: that 2 or 4 KiB of memory hold 8, or that one with 16 or 32 KiB chooses its banks
+as others do. [The sound tests of bbbradsmith](https://github.com/bbbradsmith/nes-audio-tests) play the channels at all
+their levels beside each other. Each pulse and triangle comes out within 0.02% of the loudest from what the
+[published formula](https://www.nesdev.org/wiki/APU_Mixer) says.
+
 What differs between consoles is as blargg's was, whose tests ask for it: the colors when the power comes on, and the bits
 that `ANE` and `LXA` find high. The vectors want another number there and get it.
 
