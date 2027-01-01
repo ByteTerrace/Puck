@@ -1491,6 +1491,11 @@ positional fn try_uses(r: &Run) {
   """
   write(&r, file, r.program.room.joined([entry, "\n", visible]))
   says(&r, "a caller needs to name the types an exported function shows", words, true, "0 unreached")
+  let local = edited(&r, entry, "then 1 else 2", "then own else 2")
+  write(&r, file, r.program.room.joined([local, "\nexport const own: u32 = 1\n"]))
+  says(&r, "an export used only here is private work", words, false, "only within module: ")
+  write(&r, file, r.program.room.joined([local, "\n"]))
+  says(&r, "an unresolved name fails the search", words, false, "cannot resolve")
   write(&r, file, r.program.room.joined([entry, "\n", unused]))
   let one = said_of(&r, words)
   hold(
