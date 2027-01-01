@@ -34,7 +34,7 @@ random land_seed timeless
 
 const rate = 60
 /// So many ticks without a touch, and the train drives itself: 45 seconds, in which somebody can look around.
-const patience: u32 = 45 * rate
+export const patience: u32 = 45 * rate
 
 export enum Said: u32 {
   nothing = 0 coupled = 1 parted = 2 bumped = 3 woke = 4 strummed = 5 called = 6 boarded = 7 landed = 8

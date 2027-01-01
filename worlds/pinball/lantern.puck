@@ -19,8 +19,8 @@ export enum View: u32 {
 }
 
 /// The most lamps, and the most rays that go to each from a place on the table.
-const most_lamps: u32 = 64
-const most_rays: u32 = 32
+export const most_lamps: u32 = 64
+export const most_rays: u32 = 32
 // The first lamps are the two suns, the bumper above them and the scoop. Those behind are bodies.
 const fixed_lamps = 4
 

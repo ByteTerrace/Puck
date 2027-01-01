@@ -1090,15 +1090,16 @@ workload(n: u32 in 1..=19, seed: u64) {
   parse_digits(text = text[0..n])
 }
 
-/// Returns the number that [text] is as a source writes a long one: decimal digits, or hexadecimal ones in letters of
-/// either case behind `0x`, with a `_` wherever it helps to read them, and any zeros in front. Returns `none` if [text]
-/// has another byte or no digit at all, or says more than a `u256` holds.
+/// Returns the number that [text] is as a source writes a long one: decimal digits, hexadecimal ones in letters of
+/// either case behind `0x`, or binary ones behind `0b`, with a `_` wherever it helps to read them, and any zeros in
+/// front. Returns `none` if [text] has another byte or no digit at all, or says more than a `u256` holds.
 export fn parse_grouped(text: [u8]) -> u256? {
   let is_hex = starts_with(text = text, front = "0x")
-  let base: u8 = if is_hex then 16 else 10
+  let is_binary = starts_with(text = text, front = "0b")
+  let base: u8 = if is_hex then 16 else if is_binary then 2 else 10
   var n: u256 = 0
   var is_number = false
-  let digits = text[(if is_hex then 2 else 0)..] else ""
+  let digits = text[(if is_hex or is_binary then 2 else 0)..] else ""
   for c in digits {
     if c == '_' { continue }
     let digit = nibble(c = lowercase(c = c)) else { return none }
@@ -1115,6 +1116,16 @@ property(low: u8) {
   let w = stack(Writer(to = stack([u8; length("0xff")])))
   w.write("0x")
   w.write_hex([low])
+  parse_grouped(text = w.written() else "") == u256(low)
+}
+
+property(low: u8) {
+  let w = stack(Writer(to = stack([u8; length("0b0000_0000")])))
+  w.write("0b")
+  for i in 0..8 {
+    if i == 4 { w.write("_") }
+    w.write(if (low >> (7 - i)) & 1 == 1 then "1" else "0")
+  }
   parse_grouped(text = w.written() else "") == u256(low)
 }
 

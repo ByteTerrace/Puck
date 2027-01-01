@@ -299,6 +299,39 @@ positional fn spots(
   for k in 0..u32(max(is.lanes, 1)) { r.push(&to, spot(&t, type, is.kind, sat(at + k * bytes), tag, named)) }
 }
 
+/// Lists the numbers of a value of [type] that lies at [at] of a frame as it does in memory.
+export positional fn lay(i: &Domains.Inputs, r: &Supplies.Supply, t: &Types.Table, type: u32, at: u32) {
+  spots(&i, &r, &t, &i.items, type, at, Domains.nowhere, 0)
+}
+
+/// Lists the elements of [type] that lie from [at] of a frame on. How many they are stands at [length_at], of which the
+/// frame has [most].
+export positional fn lay_run(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  type: u32,
+  at: u32,
+  length_at: u32,
+  most: u32,
+) {
+  let first = i.inner.count
+  spots(&i, &r, &t, &i.inner, type, 0, Domains.nowhere, 0)
+  let element = Spans.between(at = first, end = i.inner.count)
+  r.push(
+    &i.items,
+    Domains.Item(
+      many = true,
+      type = type,
+      at = at,
+      span = most,
+      element = element,
+      length_at = length_at,
+      stride = stride(&t, type),
+    ),
+  )
+}
+
 // Puts behind the leaves the values that carry the parameter of [type] to the function, which lies at [at] in the
 // frame as in memory and whose first number is the item [item]. Which these are and in which order, the steps say.
 positional fn hand_over(

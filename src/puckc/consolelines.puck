@@ -226,11 +226,8 @@ positional fn waits(s: &Script, tree: &Grammar.Tree, node: u32, to: &Line) -> bo
 }
 
 positional fn whole(text: [u8]) -> u64? {
-  if Texts.starts_with(text = text, front = "0x") {
-    let wide = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
-    return wide else none
-  }
-  return Texts.parse_u64(text = text)
+  let wide = Texts.parse_grouped(text = text) else { return none }
+  return wide else none
 }
 
 positional struct Word { text: [u8] does: Does }

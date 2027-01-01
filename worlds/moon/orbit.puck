@@ -39,7 +39,7 @@ export fn entry(index: u32, command: u8) -> u64 {
 
 // The exact incoming speed in sixtieths of a raw step includes the unspent impulse.
 // Carry the midpoint numerator through a second divider. Halving pull.step loses odd bits.
-fn step(axis: &Axis, acceleration: fixed64, hz: u32 in 1..=960) -> bool {
+export fn step(axis: &Axis, acceleration: fixed64, hz: u32 in 1..=960) -> bool {
   let u = hz * i128(raw(axis.v)) + axis.pull.remainder
   let distance = i64(2 * u + raw(acceleration)) else { return false }
   let pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
@@ -56,7 +56,7 @@ export fn move(ship: &Ship, command: u8) -> bool { return ship.fly(command = com
 
 /// Flies one tick of 1/60 s in so many parts. Where the parts meet the ship is at the same place to the last remainder,
 /// however many there are, since its thrust stays the same within a tick.
-fn fly(ship: &Ship, command: u8, parts: u32 in 1..=16) -> bool {
+export fn fly(ship: &Ship, command: u8, parts: u32 in 1..=16) -> bool {
   let jets: u8 = if ship.fuel == 0 then 0 else command
   if jets != 0 and ship.fuel > 0 { ship.fuel -= 1 }
   for _ in 0..parts { if not ship.push(jets = jets, parts = parts) { return false } }

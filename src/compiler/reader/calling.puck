@@ -318,16 +318,21 @@ export positional fn members_given(
     c.s.tell(.T049, node, "Array defaults depend on a type parameter\nhelp: Initialize the members separately.", "", "")
     return false
   }
-  for k in 0..length(parts) {
-    if (taken[k] else Writing.Taken()).node != nowhere or StandIns.begins(&c.s, parts[k]) { continue }
-    let row = c.s.row(parts[k].type)
-    if is_there and row.traits & .can_start != .none and (type == c.s.m.state or row.traits & .in_place != .none) {
-      continue
-    }
-    missing_member(&c, args, type, parts[k].name)
+  if any(for k in 0..length(parts) { is_lacking(&c, type, parts[k], taken[k] else Writing.Taken()) }) {
+    missing_member(&c, args, type, taken)
     return false
   }
   return true
+}
+
+// Whether the member [part] of the struct [type], for which [taken] stands, has no value and needs one.
+positional fn is_lacking(c: &Writing.Writer, type: u32, part: Types.Part, taken: Writing.Taken) -> bool {
+  if taken.node != nowhere or StandIns.begins(&c.s, part) { return false }
+  // The state, and what is built where it lies, can begin as the types of their members say.
+  let row = c.s.row(part.type)
+  if type == c.s.m.state { return row.traits & .can_start == .none }
+  let is_placed = c.s.row(type).traits & .in_place != .none
+  return not (is_placed and row.traits & .can_start != .none and row.traits & .in_place != .none)
 }
 
 // ---- Whether the order counts
@@ -564,29 +569,45 @@ export positional fn one_argument(c: &Writing.Writer, node: u32, args: u32, type
 
 // ---- What is told of members
 
-positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, name: u32) {
+// Tells every member of [type] that has no value in [args] and needs one, of which [taken] has what is given.
+positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, taken: [Writing.Taken]) {
   // The member can have a default that could not be worked out, and why was said where the mistake is.
   if c.s.row(type).is.marks & .unsaid != .none { return }
   let end = sat(c.s.tree.span(args).end - 1)
-  c.s.tell(.T021, args, "`{a}` needs an initial value for `{b}`", Typing.told(&c.s, type), c.s.text(name))
-  if c.s.row(type).is.marks & .positional != .none {
-    let own = first(for one in c.s.parts(type) where one.name == name) else Types.Part()
-    c.s.book.c = StandIns.value(&c.s, own.type)
-    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , {c}")
-    return
+  let by_order = c.s.row(type).is.marks & .positional != .none
+  let parts = c.s.parts(type)
+  let lacking = count(for k in 0..length(parts) where is_lacking(&c, type, parts[k], taken[k] else Writing.Taken()))
+  let names = stack(Lists.List(u8))
+  let edit = stack(Lists.List(u8))
+  var told: u64 = 0
+  for k in 0..length(parts) {
+    let part = parts[k]
+    if not is_lacking(&c, type, part, taken[k] else Writing.Taken()) { continue }
+    if told != 0 { c.s.kept.push_all(&names, if told == lacking - 1 then " and " else ", ") }
+    c.s.kept.push_all(&names, "`")
+    c.s.kept.push_all(&names, c.s.text(part.name))
+    c.s.kept.push_all(&names, "`")
+    if told != 0 or c.s.count(args) != 0 { c.s.kept.push_all(&edit, ", ") }
+    if not by_order {
+      c.s.kept.push_all(&edit, c.s.text(part.name))
+      c.s.kept.push_all(&edit, " = ")
+    }
+    c.s.kept.push_all(&edit, StandIns.value(&c.s, part.type))
+    told = sat(told + 1)
   }
-  let to = stack(Lists.List(u8))
-  var comma = c.s.count(args) != 0
-  for one in c.s.parts(type) {
-    if StandIns.begins(&c.s, one) or is_said(&c, args, one.name) { continue }
-    if comma { c.s.kept.push_all(&to, ", ") }
-    c.s.kept.push_all(&to, c.s.text(one.name))
-    c.s.kept.push_all(&to, " = ")
-    c.s.kept.push_all(&to, StandIns.value(&c.s, one.type))
-    comma = true
-  }
-  c.s.book.c = to.used()
-  c.s.book.more(end, end, "\nplaceholder: {c}")
+  c.s.tell(
+    .T021,
+    args,
+    if lacking == 1 then "`{a}` needs an initial value for {b}" else "`{a}` needs initial values for {b}",
+    Typing.told(&c.s, type),
+    names.used(),
+  )
+  c.s.book.c = edit.used()
+  c.s.book.more(
+    end,
+    end,
+    if by_order then "\nhelp: List the remaining members in order.\nplaceholder: {c}" else "\nplaceholder: {c}",
+  )
 }
 
 positional fn extra_member(c: &Writing.Writer, args: u32, type: u32) {

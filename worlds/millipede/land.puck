@@ -118,7 +118,7 @@ export positional fn ring(land: &Land, train: &Convoy.Train, ticks: u32) {
 }
 
 /// From so far a sleeper hears a train, and one with pipes from twice as far.
-const earshot: fixed64 = 75
+export const earshot: fixed64 = 75
 
 /// The sleepers near the train listen to the note of the car [singer]. It says which one woke by that.
 export positional fn listen(land: &Land, train: &Convoy.Train, singer: u32 in 0..Convoy.most, is_strum: bool) -> u32? {
@@ -176,7 +176,7 @@ const marches: [fixed64x2; sleepers_most] = [
 ]
 
 /// Ticks from one note of a song to the next.
-const song_step: u32 = 9
+export const song_step: u32 = 9
 
 /// The train strums, and those who are awake answer after its last car, one behind the other. Then one of them, the
 /// next each time, sings what the train played in the manner that it has.

@@ -566,6 +566,27 @@ positional fn each(c: &Writing.Writer, node: u32) {
   c.fails = fails
 }
 
+// A written loop variable supplies the type before the list is read. An untyped list must say it itself.
+positional fn loop_view(c: &Writing.Writer, from: u32, type: u32) -> u32? {
+  if type != nowhere and c.s.kind(from) != .Name {
+    let of = Typing.said(&c.s, type, .local)
+    if not c.s.is_known(of) { return none }
+    return c.s.typed(Types.Type(form = .view, of = of))
+  }
+  let one = Typing.ungrouped(&c.s, from)
+  if c.s.kind(one) != .List { return 0 }
+  let view = Intrinsics.listed_type(&c, one, 0, false)
+  if view != 0 { return view }
+  c.s.tell(
+    .T011,
+    one,
+    "This list needs an element type\nhelp: Give the loop variable a type, as in `for n: u32 in ...`.",
+    "",
+    "",
+  )
+  return none
+}
+
 // What the `for` with the [parts] goes over.
 positional fn gone_over(c: &Writing.Writer, parts: Turnings.Each) -> Turnings.Range {
   if parts.until == nowhere {
@@ -575,12 +596,7 @@ positional fn gone_over(c: &Writing.Writer, parts: Turnings.Each) -> Turnings.Ra
       let form = c.s.row(Calling.hint(&c, c.s.first(from))).is.form
       if form == .view or form == .array { from = c.s.first(from) }
     }
-    // The type that the loop says for its elements is the one that a list written there has.
-    var want: u32 = 0
-    if parts.type != nowhere and c.s.kind(from) != .Name {
-      let of = Typing.said(&c.s, parts.type, .local)
-      if c.s.is_known(of) { want = c.s.typed(Types.Type(form = .view, of = of)) }
-    }
+    let want = loop_view(&c, from, parts.type) else { return Turnings.Range() }
     return Turnings.gone_over(&c, parts, expression(&c, from, want))
   }
   let said = if parts.type == nowhere then 0 else Typing.said(&c.s, parts.type, .local)

@@ -1011,7 +1011,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
       return
     }
     state.number = 2
-    state.due = listed_type(&c, one, state.want)
+    state.due = listed_type(&c, one, state.want, true)
     takes_parts(&c, &state, 1)
     return
   }
@@ -1145,18 +1145,27 @@ positional fn is_too_large(c: &Writing.Writer, of: u32, count: u32, size: u32) -
   return true
 }
 
-// The type of the view that the list [node] of `stack([..])` is, or 0 where no element says what it is.
-positional fn listed_type(c: &Writing.Writer, node: u32, want: u32) -> u32 {
-  let is = c.s.row(want).is
-  var of: u32 = if is.form == .view then is.of else 0
+// A type from any element takes precedence over a number's default.
+positional fn list_element(c: &Writing.Writer, node: u32) -> u32? {
   var part = c.s.first(node)
-  while part != nowhere and of == 0 bound nowhere {
-    of = Calling.hint(&c, part)
+  var number: Kinds.Kind = .none
+  while part != nowhere bound nowhere {
+    let of = Calling.hint(&c, part)
+    if of != 0 { return Operators.bare(&c, of) }
+    let one = Typing.ungrouped(&c.s, part)
+    if c.s.kind(one) == .Unary and c.s.own(one) == "-" { number = .i32 }
+    if number == .none and c.s.kind(one) == .Number { number = .u32 }
     part = c.s.after(node, part)
   }
-  if of == 0 { return 0 }
-  let element = if is.form == .view then of else Operators.bare(&c, of)
-  return c.s.typed(Types.Type(form = .view, marks = .writes, of = element))
+  return if number == .none then none else c.s.plain(number)
+}
+
+/// The view of a list in a loop or in `stack`, given its expected type if any.
+export positional fn listed_type(c: &Writing.Writer, node: u32, want: u32, writes: bool) -> u32 {
+  let is = c.s.row(want).is
+  let element = if is.form == .view then is.of else (list_element(&c, node) else 0)
+  if element == 0 { return 0 }
+  return c.s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = element))
 }
 
 positional fn next_room(c: &Writing.Writer, state: &Invoked) -> u32 {

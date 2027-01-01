@@ -135,6 +135,27 @@ export positional fn is_population(s: &Subjects.Subject, node: u32) -> bool {
   return sign == "..=" or sign == ".."
 }
 
+/// An enum index becomes an offset without a bounds check, also in a row inside another array.
+export positional fn index_count(s: &Subjects.Subject, size: u32, by: u32, of: u32) -> u32? {
+  let parts = s.parts(by)
+  let is = s.row(by).is
+  let counts = is.form == .choice
+      and is.marks & .set == .none
+      and length(parts) > 0
+      and all(for k in 0..length(parts) { parts[k].type == 0 and s.number_in_run(parts[k].number) == Edges.of(k) })
+  if not counts {
+    s.tell(.T016, size, "Enum indices need numbers from zero and no payloads\nhelp: Specify the array length.", "", "")
+    return none
+  }
+  let most = most_of(&s, of)
+  if length(parts) > most {
+    s.book.number = most
+    s.tell(.R008, size, "The count must be in `1..={number}`\nhelp: Use fewer variants or smaller elements.", "", "")
+    return none
+  }
+  return u32(length(parts))
+}
+
 // An array where one can lie, and a view that says how many it shows where a value is handed over.
 positional fn array(
   s: &Subjects.Subject,
@@ -149,15 +170,16 @@ positional fn array(
     return s.desk.unknown
   }
   if is_population(&s, node) { return population(&s, node, of, at) }
-  let by = if at == .element or at == .constant then type_by_name(&s, s.part(node, 1)) else 0
+  let size = s.part(node, 1)
+  let stored = at == .element or at == .constant or at == .member or at == .field
+  let by = if stored then type_by_name(&s, size) else 0
   if s.row(by).is.form == .choice and s.is_known(of) {
-    // A row of a table with an element for each variant.
-    let many = u32(min(length(s.parts(by)), 1 << 16))
+    let many = index_count(&s, size, by, of) else { return s.desk.unknown }
     return s.typed(Types.Type(form = .array, of = of, count = many, given = s.list_of([by])))
   }
-  let count = counted(&s, s.part(node, 1), most_of(&s, of))
+  let count = counted(&s, size, most_of(&s, of))
   if count == 0 or not s.is_known(of) { return s.desk.unknown }
-  let lies = at == .member or at == .field or at == .element or at == .input or at == .constant or at == .said
+  let lies = stored or at == .input or at == .said
   var own = Types.Type(form = if lies then .array else .view, of = of, count = s.row(count).is.count)
   if s.row(count).traits & .open != .none { own.by = s.list_of([count]) }
   if lies { return s.typed(own) }
@@ -1651,7 +1673,9 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
     let kind = Kinds.named(text = suffix) else { return none }
     type = s.plain(kind)
   }
-  if (digits[0..2] else "") == "0x" {
+  let front: [u8] = digits[0..2] else ""
+  if front == "0x" or front == "0b" {
+    let base = if front == "0x" then 16 else 2
     var made = Edges.End()
     let places = digits[2..] else ""
     for one in places {
@@ -1659,7 +1683,7 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
       let digit: i256 = if one <= '9' then one - '0'
           else if one >= 'a' then one - 'a' + 10
           else i256(sat(one - 'A')) + 10
-      made = made.times(Edges.of(16)).more(digit)
+      made = made.times(Edges.of(base)).more(digit)
     }
     return Constant(number = r.of(made), type = type, is_there = true)
   }
@@ -1904,7 +1928,9 @@ positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth 
       let by = Amounts.by(&s.desk, type)
       if is.form == .array or is.form == .population or is.marks & .sized != .none {
         s.kept.push_all(&put, if is.form == .population then "; ..=" else "; ")
-        if length(by) == 1 {
+        if is.form == .array and is.given != 0 {
+          write(&s, &put, s.types_in(is.given)[0] else 0) else { s.kept.push_all(&put, "...") }
+        } else if length(by) == 1 {
           s.kept.push_all(&put, Amounts.text(&s.desk, by[0]))
         } else {
           s.kept.push_number(&put, is.count)

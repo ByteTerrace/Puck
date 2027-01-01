@@ -11,8 +11,8 @@ import UndoLogs
 /// The most that a cloud carries.
 export const most_load = 1 << 21
 /// How much water the sun takes out of a cell, and how much rain falls into one, at most.
-const most_dry = 60
-const most_rain = 12
+export const most_dry = 60
+export const most_rain = 12
 
 /// Dries a cell, and gives what it has then.
 export positional fn dried(water: i32 in 0.., lane: &UndoLogs.Lane(512)) -> i32 in 0.. {

@@ -243,7 +243,6 @@ positional fn body(
     report = report,
     last = if sort == .workload and count > 0 then c.s.part(block, count - 1) else nowhere,
   )
-  for k in 0..c.draft.locals.count { Testing.names(&c, k) }
   Crowding.begin(&c, row)
   Playing.begin(&c, block)
   Bodies.block(&c, block)

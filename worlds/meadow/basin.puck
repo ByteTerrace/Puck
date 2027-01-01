@@ -38,9 +38,11 @@ export const wool: float32x3 = (1, 0.776, 0.462)
 export const wool_shade: float32x3 = (0.64, 0.4, 0.21)
 export const stone: float32x3 = (0.42, 0.21, 0.075)
 export const vermilion: float32x3 = (0.753, 0.047, 0.016)
+export const vermilion_shade: float32x3 = (0.31, 0.012, 0.022)
+
 /// The shepherd, who is the only cold thing by day. Red is for danger alone.
-const kingfisher: float32x3 = (0, 0.52, 0.56)
-const kingfisher_shade: float32x3 = (0, 0.2, 0.27)
+export const kingfisher: float32x3 = (0, 0.52, 0.56)
+export const kingfisher_shade: float32x3 = (0, 0.2, 0.27)
 /// The cloak of each player by the [rank], or its shade: the first is the kingfisher, then ultramarine, orchid and
 /// snow.
 export positional fn cloak_of(rank: float32, is_shade: bool) -> float32x3 {
@@ -117,13 +119,13 @@ export positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.m
 // ---- Cut paper
 
 // The distance to the edge of a box with its corners cut off: below 0 within it.
-positional fn cut_box(p: float32x2, half: float32x2, off: float32) -> float32 {
+export positional fn cut_box(p: float32x2, half: float32x2, off: float32) -> float32 {
   let q = abs(p) - half
   return max(max(q.x, q.y), (q.x + q.y + off) * 0.7071)
 }
 
 // The distance to the edge of a quarter-sided shape: its middle line from [a] to [b], and half of its width at both ends.
-positional fn beam(p: float32x2, a: float32x2, b: float32x2, wide: float32x2) -> float32 {
+export positional fn beam(p: float32x2, a: float32x2, b: float32x2, wide: float32x2) -> float32 {
   let along = b - a
   let long = max(Vectors.magnitude(v = along), 0.0001)
   let way = along / long
@@ -336,7 +338,7 @@ export positional fn box_side(i: u32) -> float32x3 {
 
 // ---- The barn
 
-const barn_ochre: float32x3 = (0.6, 0.29, 0.045)
+export const barn_ochre: float32x3 = (0.6, 0.29, 0.045)
 
 // Boxes of the barn: its middle, half of its size, and what it is painted with. The roof is the last two, which lean.
 export struct Block { middle: float32x3 half: float32x3 paint: float32x3 }

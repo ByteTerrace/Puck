@@ -1,0 +1,5 @@
+module Rows
+// says S004 "no second name" "Write `[u32; 8]`" "struct Row { value: [u32; 8] }"
+type Row = [u32; 8]
+// says S004 "struct Count { value: u32 }"
+export type Count = u32

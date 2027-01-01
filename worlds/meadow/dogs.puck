@@ -34,7 +34,7 @@ const leash: fixed64 = 6          // how far from the first one the camera still
 const lost_after: fixed64 = 1     // seconds out of sight after which one stands beside the first one again
 
 /// What the camera does.
-const style: Cameras.Style = Cameras.Style(
+export const style: Cameras.Style = Cameras.Style(
   tilt = 0.03,
   tilt_least = 0.008,
   tilt_most = 0.12,

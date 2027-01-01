@@ -1,0 +1,19 @@
+module Fallbacks
+
+state { file: [u8; 16] }
+
+fn clear(text: &[u8]) { for i in 0..length(text) { text[i] = 0 } }
+
+fn write(own: &State, n: u32) {
+  let t = own.file[0..n] else ""
+  for i in 0..length(t) { t[i] = 1 }  // says N011 placeholder "This view gives read-only access"
+}
+
+fn hand(own: &State, n: u32) {
+  clear(text = own.file[0..n] else "ab")  // says N011 placeholder "A writable view is needed here"
+}
+
+fn assign(own: &State) {
+  var t = own.file[0..]
+  t = ""  // says N011 placeholder "A writable view is needed here"
+}

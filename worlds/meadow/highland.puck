@@ -11,12 +11,12 @@ export const size: fixed64x2 = (16, 9)
 export const pass: fixed64 = 4
 /// The middle of each gate, and half of the width that a body has there.
 export const gate: fixed64 = 4.5
-const narrow: fixed64 = 0.9
+export const narrow: fixed64 = 0.9
 
 /// A wall of dry stones that one can vault, by its corners and its height.
-struct Wall { low: fixed64x2 high: fixed64x2 tall: fixed64 }
+export struct Wall { low: fixed64x2 high: fixed64x2 tall: fixed64 }
 
-const walls: [Wall; 3] = [
+export const walls: [Wall; 3] = [
   Wall(low = (10, 2.6), high = (10.2, 6.6), tall = 0.22),
   Wall(low = (3, 6.7), high = (7.2, 6.9), tall = 0.22),
   Wall(low = (12.4, 1.8), high = (15, 2), tall = 0.22)

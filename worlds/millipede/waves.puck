@@ -12,7 +12,7 @@ export const cell = 2
 /// So much is a metre.
 export const metre: i32 = 65536
 /// No wave is higher or deeper.
-const highest: i32 = 2 * metre
+export const highest: i32 = 2 * metre
 /// The sheet of the game is so many squares wide, 256 metres, so that a whole train is on it.
 export const across: u32 = 128
 // How much a square rises in a tick, at the most.
@@ -27,7 +27,7 @@ export struct Sheet {
 } where N in 8..=256
 
 /// The square of a place, on the moon.
-positional fn square(at: fixed64x2) -> u32x2 {
+export positional fn square(at: fixed64x2) -> u32x2 {
   let p = at / cell
   return (wrap(Lattices.whole(p.x)) & (around - 1), wrap(Lattices.whole(p.y)) & (around - 1))
 }
@@ -99,7 +99,7 @@ positional fn dents(is_twice: bool) -> i32 in 0..=16384 {
 const once: i32 = dents(false)
 const twice: i32 = dents(true)
 /// What it does to that square with it: a hollow in the middle, and around that a wall of just as much sand.
-positional fn push(dx: i32 in -3..=3, dy: i32 in -3..=3) -> i32 {
+export positional fn push(dx: i32 in -3..=3, dy: i32 in -3..=3) -> i32 {
   let d = dent(dx, dy)
   return d * d * once - d * twice
 }

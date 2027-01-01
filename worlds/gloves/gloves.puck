@@ -9,8 +9,8 @@
 /// zero.
 ///
 /// What it stresses: what the node tells of each player in a tick, with players, pads, fingers and text that come and
-/// go within one. The [Ledger] judges each record by the contract alone. Its properties give it arbitrary streams of
-/// device events. gloves.storm has the ledger read up to 262,144 more records in each tick.
+/// go within one. The [Ledger] judges each record by the contract alone, and `storms.puck` gives it what devices that
+/// make no sense would send. gloves.storm has the ledger read up to 262,144 more records in each tick.
 ///
 /// Where it gives in, on the Zen 2 of a Steam Deck: the processor first, with 0.1 us for each record. Some 19,000
 /// records go over 2 ms and some 165,000 over the 16.7 ms that there are. At rest a tick takes 0.3 us.
