@@ -149,5 +149,6 @@ the bytes for it in the save at 0.
 ## Origin
 
 The older Puck had this machine in C#, and this is that one in the words of this language. All 4,510 cartridges of the
-collection went 80,000 steps on each of the fourteen models without a difference between the two: not in a
-register before a step, nor in the screen, the samples or the memories.
+collection went 80,000 steps on each of the fourteen models without a difference between the two: not in a register before a
+step, nor in the screen, the samples or the memories. So did 840 programs made by chance, with every board, against the plain
+way of the C# one, which looks at each tick.
