@@ -773,6 +773,16 @@ positional fn walked_text(
     let step = body.step(k)
     if step.node != node or step.value == nowhere or step.count != 1 or not facts.is_reached(k) { continue }
     if s.row(body.value(step.value).type).same != row.same { continue }
+    // What a later step of this node takes on is on the way to what the expression gives, as `max(x, a)` in a `clamp`.
+    let is_on_the_way = any(for j in sat(k + 1)..max(sat(k + 1), u32(length(body.steps))) {
+      let next = body.step(j)
+      next.node == node
+          and next.value != nowhere
+          and next.count == 1
+          and s.row(body.value(next.value).type).same == row.same
+          and any(for taken in Core.reads(&body, next) { taken == step.value })
+    })
+    if is_on_the_way { continue }
     let own = facts.range(step.value) else { return "" }
     found = found.join(Phrasing.in_steps(&s, &body, step.value, own, kind))
   }
