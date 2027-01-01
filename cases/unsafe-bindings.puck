@@ -2,9 +2,12 @@ module Bindings
 
 struct Pair { a: u32 b: u32 }
 
+fn low(x: u64) -> u8 { return unsafe { wrap(x) } }
+
 fn fallback() -> u32? { return none }
 
 example {
+  low(x = 257) == 1
   let text: ptr = unsafe { "a" }
   unsafe { load(u8, text) == 97 }
   let pair = stack(Pair)

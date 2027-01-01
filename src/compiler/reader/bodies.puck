@@ -180,7 +180,7 @@ positional fn given_to(
   is_dropped: bool,
 ) -> Writing.Found {
   if other == nowhere {
-    c.is_discarded = is_dropped and c.s.kind(part) == .Invoke
+    c.is_discarded = is_dropped and c.s.kind(c.s.inside_scope(part)) == .Invoke
     let found = whole(&c, part, type)
     c.is_discarded = false
     // There is nothing to drop where a call gives nothing.
