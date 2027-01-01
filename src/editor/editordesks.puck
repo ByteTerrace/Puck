@@ -133,8 +133,9 @@ export positional fn open(desk: &Desk, path: [u8], text: [u8], is_fixed: bool) -
   if length(path) > most_path { return nowhere }
   var at: u32 in 0..most_documents = 0
   for k in 0..most_documents {
-    if k == desk.now { continue }
-    if at == desk.now or desk.documents[k].used < desk.documents[at].used { at = k }
+    // What the page did not hear of yet stays too.
+    if k == desk.now or desk.documents[k].is_edited { continue }
+    if at == desk.now or desk.documents[at].is_edited or desk.documents[k].used < desk.documents[at].used { at = k }
   }
   desk.close(at)
   let one = &desk.documents[at]

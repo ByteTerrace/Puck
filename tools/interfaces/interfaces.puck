@@ -810,6 +810,9 @@ positional fn hearers(w: &Work, each: fn(name: [u8], takes: [u8])) {
   }
 }
 
+// Returns whether a function that hears the page takes what the program wants to be done, which the page has no part in.
+positional fn is_wants(type: [u8]) -> bool { return Texts.starts_with(text = type, front = "&Requests.Wants(") }
+
 // Returns the code that reads a value of a type from the piece [nth] of a message.
 positional fn read_of(room: &Supplies.Supply, type: [u8], nth: u64) -> [u8] {
   let piece = room.joined(["LivePages.piece(handed, ", room.decimal(nth), ") else \"\""])
@@ -834,6 +837,7 @@ positional fn heard_lines(w: &Work) -> [u8] {
     room.push_all(&to, room.joined([w.module_name, ".hear_", name, "(model = &live.model"]))
     var nth: u64 = 1
     members_of(takes, (member, type) {
+      if is_wants(type) { room.push_all(&to, room.joined([", ", member, " = &do"])) return }
       room.push_all(&to, room.joined([", ", member, " = ", read_of(&room, type, nth)]))
       sat(nth += 1)
     })
@@ -958,7 +962,9 @@ positional fn tells(w: &Work, to: &Lists.List(u8)) {
   let room = &w.p.room
   hearers(&w, (heard, takes) {
     room.push_all(&to, room.joined(["  tell(name: '", heard, "'"]))
-    members_of(takes, (member, type) { room.push_all(&to, room.joined([", ", member, ": ", script_type(type)])) })
+    members_of(takes, (member, type) {
+      if not is_wants(type) { room.push_all(&to, room.joined([", ", member, ": ", script_type(type)])) }
+    })
     room.push_all(&to, "): void;\n")
   })
 }

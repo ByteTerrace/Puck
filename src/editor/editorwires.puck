@@ -19,7 +19,7 @@ import Views
 /// The capacity of what waits for the server, of one message to it, and of one message from it.
 export const most_sent: u32 = 2097152
 export const most_written: u32 = 1572864
-export const most_received: u32 = 4194304
+export const most_received: u32 = 2097152
 const most_head: u64 = 4096
 
 /// What an answer is for.
@@ -344,8 +344,8 @@ property(cut: u32 in 1..=60) {
 example {
   let wire = stack(Wire)
   // A message that is too long is left out, and the next one is read.
-  let long = stack(Texts.Cursor(rest = "Content-Length: 4194400\r\n\r\n"))
-  not wire.receive(&long) and wire.left_out == 4194400
+  let long = stack(Texts.Cursor(rest = "Content-Length: 2097250\r\n\r\n"))
+  not wire.receive(&long) and wire.left_out == 2097250
   wire.left_out = 3
   let from = stack(Texts.Cursor(rest = "abcContent-Length: 1\r\n\r\n7"))
   wire.receive(&from) and wire.body() == "7"

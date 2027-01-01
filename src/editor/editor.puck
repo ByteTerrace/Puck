@@ -1,0 +1,1135 @@
+/// Puck's own editor for its sources, as a part of any page: `<puck-editor>`.
+///
+/// A text field takes what the user types, so that selecting, input methods, the clipboard, touch and screen readers
+/// work as in any field of a browser. Its own text is invisible. The same text lies under it in colors, line by line on
+/// the grid of characters, and only the lines in sight are there.
+///
+/// The page brings files and carries the bytes between the editor and a language server. All else is done here:
+///
+///     editor.tell('show', path, text, false);                      // open and show a file
+///     editor.addEventListener('edited', ({ detail }) => { ... });  // detail.file, detail.text
+module Editor
+import EditorAids
+import EditorDesks
+import EditorFolds
+import EditorKeys
+import EditorLists
+import EditorPictures
+import EditorSnippets
+import EditorTexts
+import EditorTints
+import EditorWires
+import HtmlTexts
+import Parts
+import Requests
+import Styles
+import Texts
+import Utf16
+
+export const page = HtmlTexts.Document(title = "Puck", language = "en", icon = "data:,")
+
+export const theme = Styles.Theme(code_font = "ui-monospace, \"Cascadia Mono\", Menlo, Consolas, monospace")
+
+export enum Class: u8 {
+  frame = 0 bar = 1 scroller = 2 sheet = 3 area = 4 row = 5 now = 6 gutter = 7 count = 8 run = 9 fold = 10
+  popup = 11 offers = 12 offer = 13 offer_detail = 14 says = 15 card = 16 card_code = 17 card_text = 18
+  foot = 19 touch = 20 button = 21 input = 22 news = 23 dialog = 24 form = 25 rows = 26 note = 27 wrong_button = 28
+  passed = 29 failed = 30 current = 31 empty = 32 dots = 33 title = 34 chord = 35
+  comment = 36 doc = 37 text = 38 escape = 39 number = 40 keyword = 41 flow = 42 builtin = 43 scope = 44 type = 45
+  call = 46 parameter = 47 property = 48 member = 49 link = 50
+  ghost = 51 wrong = 52 warning = 53 remark = 54 same = 55 pair = 56 stop = 57 found = 58 found_now = 59
+}
+
+// A color of the code by day and by night. Each has a contrast of 4.5 or more on [Styles.Theme.surface].
+positional fn ink(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.Style {
+  return Styles.Style(color = .pair(Styles.Shade(light, dark)))
+}
+positional fn lit(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.Style {
+  return Styles.Style(color = .clear, background = .pair(Styles.Shade(light, dark)), round = .px(2))
+}
+positional fn waved(paint: Styles.Paint) -> Styles.Style { return Styles.Style(color = .clear, wave = paint) }
+
+const code_size: Styles.Length = .rem(1)
+const small: Styles.Length = .rem(0.8125)
+const quiet_ink: Styles.Paint = .pair(Styles.Shade(0x6B6478, 0x9A92A8))
+const plain_button: Styles.Look = Styles.Look(background = .soft)
+
+export const styles: [Styles.Style; Class] = [
+  frame = Styles.Style(flow = .column, height = .percent(100), size = small, background = .surface, color = .text),
+  bar = Styles.Style(
+    flow = .row,
+    wraps = true,
+    align = .center,
+    is_rigid = true,
+    gap = .rem(0.375),
+    padding = Styles.all(.rem(0.375)),
+    background = .page,
+  ),
+  // On a narrow screen the letters are as large as elsewhere, since a phone enlarges the page for a field with smaller
+  // ones.
+  scroller = Styles.Style(
+    grows = 1,
+    height = .px(0),
+    overflow = .panned,
+    size = code_size,
+    line = 1.5,
+    face = .code,
+    wide = Styles.Change(from = .rem(48), size = .rem(0.875)),
+  ),
+  sheet = Styles.Style(flow = .layers, least_width = .percent(100), least_height = .percent(100)),
+  area = Styles.Style(line = 1.5, face = .code, blanks = .whole, is_overlaid = true),
+  row = Styles.Style(blanks = .whole),
+  now = Styles.Style(background = .pair(Styles.Shade(0xF3EEE3, 0x272233))),
+  gutter = Styles.Style(own = .start, own_down = .start, sticks = true, background = .surface),
+  count = Styles.Style(lean = .end, color = quiet_ink),
+  run = Styles.Style(lean = .center, color = .accent, hover = plain_button),
+  fold = Styles.Style(lean = .center, color = quiet_ink, hover = plain_button),
+  popup = Styles.Style(
+    flow = .column,
+    size = small,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+    shadow = .high,
+    color = .text,
+  ),
+  offers = Styles.Style(flow = .column, overflow = .scrolled, most_height = .rem(15)),
+  offer = Styles.Style(
+    flow = .row,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.1875), .rem(0.5)),
+    overflow = .cut,
+    blanks = .whole,
+    hover = plain_button,
+    chosen = Styles.Look(background = .soft),
+  ),
+  offer_detail = Styles.Style(grows = 1, lean = .end, color = .quiet, overflow = .cut),
+  says = Styles.Style(
+    flow = .column,
+    gap = .rem(0.25),
+    padding = Styles.sides(.rem(0.375), .rem(0.5)),
+    most_height = .rem(8),
+    overflow = .scrolled,
+    color = .text,
+    blanks = .kept,
+  ),
+  card = Styles.Style(
+    flow = .column,
+    gap = .rem(0.5),
+    padding = Styles.all(.rem(0.625)),
+    width = .most,
+    most_width = .rem(36),
+    most_height = .rem(18),
+    overflow = .scrolled,
+    size = small,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+    shadow = .high,
+    color = .text,
+  ),
+  card_code = Styles.Style(face = .code, blanks = .kept),
+  card_text = Styles.Style(blanks = .kept),
+  foot = Styles.Style(
+    flow = .row,
+    wraps = true,
+    align = .center,
+    is_rigid = true,
+    gap = .rem(0.375),
+    padding = Styles.sides(.rem(0.1875), .rem(0.375)),
+    background = .page,
+  ),
+  touch = Styles.Style(
+    flow = .row,
+    is_rigid = true,
+    gap = .rem(0.25),
+    padding = Styles.all(.rem(0.25)),
+    background = .page,
+    wide = Styles.Change(from = .rem(48), flow = .gone),
+  ),
+  button = Styles.Style(
+    is_rigid = true,
+    least_width = .rem(2.25),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+    hover = plain_button,
+    chosen = Styles.Look(background = .accent, color = .on_accent),
+    disabled = Styles.Look(opacity = 0.5),
+  ),
+  input = Styles.Style(
+    grows = 1,
+    width = .rem(12),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    size = .rem(1),
+    face = .code,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+    wide = Styles.Change(from = .rem(48), size = small),
+  ),
+  news = Styles.Style(grows = 1, width = .rem(8), color = .quiet, overflow = .cut, blanks = .whole),
+  dialog = Styles.Style(
+    width = .rem(40),
+    padding = Styles.all(.rem(0.75)),
+    size = small,
+    background = .surface,
+    color = .text,
+    border = .line,
+    border_width = 1,
+    round = .px(6),
+    shadow = .high,
+  ),
+  form = Styles.Style(flow = .column, gap = .rem(0.5)),
+  rows = Styles.Style(flow = .column, overflow = .scrolled, height = .rem(20)),
+  note = Styles.Style(color = .quiet),
+  wrong_button = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    background = .raised,
+    color = .danger,
+    border = .danger,
+    border_width = 1,
+    round = .px(4),
+    hover = Styles.Look(background = .danger, color = .on_danger),
+  ),
+  passed = Styles.Style(lean = .center, color = .good, hover = plain_button),
+  failed = Styles.Style(lean = .center, color = .danger, hover = plain_button),
+  current = Styles.Style(lean = .end, color = .text),
+  empty = Styles.Style(padding = Styles.all(.rem(1)), color = .quiet),
+  dots = Styles.Style(color = quiet_ink, background = .soft, round = .px(3)),
+  title = Styles.Style(weight = .bold),
+  chord = Styles.Style(color = .quiet, face = .code),
+  comment = ink(0x6B6478, 0x9A92A8),
+  doc = ink(0x4A6B4E, 0x93B79A),
+  text = ink(0x8A4B08, 0xE8B27A),
+  escape = ink(0xA3262F, 0xFF9C9C),
+  number = ink(0x7A3E9D, 0xD3A6F0),
+  keyword = ink(0x0B636D, 0x7FD1DB),
+  flow = ink(0x9B2C5E, 0xF29BC1),
+  builtin = ink(0x6B5800, 0xE3CF6B),
+  scope = ink(0x3F5B8C, 0x9DBCF2),
+  type = ink(0x1F6B3A, 0x8FD6A3),
+  call = ink(0x2F4FA8, 0xA9BFFF),
+  parameter = ink(0x7A4A2B, 0xE0BFA4),
+  property = ink(0x4A4458, 0xD6CEE2),
+  member = ink(0x0F6E5C, 0x86DCC6),
+  link = Styles.Style(color = .pair(Styles.Shade(0x0B636D, 0x7FD1DB)), underlined = true),
+  ghost = Styles.Style(color = .clear),
+  wrong = waved(.danger),
+  warning = waved(.pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
+  remark = waved(.pair(Styles.Shade(0x2F4FA8, 0xA9BFFF))),
+  same = lit(0xE4E0D2, 0x3B3450),
+  pair = lit(0xCFE3E0, 0x4D4468),
+  stop = lit(0xDDEDEA, 0x3A3130),
+  found = lit(0xFCE7A8, 0x5A4A1C),
+  found_now = lit(0xFFCB6B, 0x8A6A1E),
+]
+
+// The class of each tint.
+const tint_classes: [Class?; EditorTints.Tint] = [
+  plain = none,
+  comment = Class.comment,
+  doc = Class.doc,
+  text = Class.text,
+  escape = Class.escape,
+  number = Class.number,
+  keyword = Class.keyword,
+  flow = Class.flow,
+  builtin = Class.builtin,
+  scope = Class.scope,
+  type = Class.type,
+  call = Class.call,
+  variable = none,
+  parameter = Class.parameter,
+  property = Class.property,
+  member = Class.member,
+  link = Class.link,
+]
+
+// ---- What can be asked of the editor
+
+/// What a key, a button or the list of commands does.
+export enum Command: u8 {
+  commands = 0 files = 1 symbols = 2 all_symbols = 3 line = 4 find = 5 replace = 6 next_found = 7 last_found = 8
+  undo = 9 redo = 10 offers = 11 signature = 12 explain = 13 definition = 14 references = 15 rename = 16
+  fix = 17 fix_all = 18 problems = 19 next_problem = 20 last_problem = 21 try_here = 22 try_all = 23
+  save = 24 format = 25 comment = 26 tab = 27 untab = 28 move_up = 29 move_down = 30 copy_up = 31 copy_down = 32
+  delete_lines = 33 open_below = 34 open_above = 35 select_lines = 36 partner = 37 fold = 38 unfold = 39
+  fold_all = 40 unfold_all = 41 home = 42 select_home = 43 restart = 44
+}
+
+// Ctrl, and on a Mac ⌘.
+const command: Parts.Held = .command
+const shift: Parts.Held = .shift
+const alt: Parts.Held = .alt
+
+positional struct Way { command: Command title: [u8] shown: [u8] chord: Parts.Chord }
+
+positional fn by(character: u8, held: Parts.Held) -> Parts.Chord {
+  return Parts.Chord(character = character, held = held)
+}
+positional fn on(key: Parts.Key, held: Parts.Held) -> Parts.Chord { return Parts.Chord(key = key, held = held) }
+
+// The commands in the order of their list, and the keys for each. Further rows with an empty title are more keys for one.
+// A browser keeps Ctrl+T, Ctrl+N and Ctrl+W for itself, so what an editor elsewhere has on them is on others here.
+const ways: [Way] = [
+  (.commands, "Show all commands", "F1", on(.f1, .none)),
+  (.commands, "", "", by('p', .command | .shift)),
+  (.files, "Go to a file", "Ctrl+P", by('p', .command)),
+  (.symbols, "Go to a name in this file", "Ctrl+Shift+O", by('o', .command | .shift)),
+  (.all_symbols, "Go to a name in any file", "Ctrl+J", by('j', .command)),
+  (.line, "Go to a line", "Ctrl+G", by('g', .command)),
+  (.definition, "Go to where the name is declared", "F12", on(.f12, .none)),
+  (.references, "Show where the name is used", "Shift+F12", on(.f12, .shift)),
+  (.rename, "Rename everywhere", "F2", on(.f2, .none)),
+  (.explain, "Explain the name at the caret", "Ctrl+K", by('k', .command)),
+  (.offers, "Complete the word", "Ctrl+Space", by(' ', .command)),
+  (.offers, "", "", by(' ', .control)),
+  (.signature, "Show what the call takes", "Ctrl+Shift+Space", by(' ', .command | .shift)),
+  (.fix, "Show fixes for this place", "Ctrl+.", by('.', .command)),
+  (.fix_all, "Make all sure fixes", "", Parts.Chord()),
+  (.problems, "Show all problems", "Ctrl+Shift+M", by('m', .command | .shift)),
+  (.next_problem, "Go to the next problem", "F8", on(.f8, .none)),
+  (.last_problem, "Go to the problem before", "Shift+F8", on(.f8, .shift)),
+  (.try_here, "Run the test at the caret", "Ctrl+Alt+Enter", on(.enter, .command | .alt)),
+  (.try_all, "Run all tests of this file", "", Parts.Chord()),
+  (.save, "Save", "Ctrl+S", by('s', .command)),
+  (.format, "Bring the text into form", "Shift+Alt+F", by('f', .alt | .shift)),
+  (.find, "Find", "Ctrl+F", by('f', .command)),
+  (.replace, "Find and replace", "Ctrl+H", by('h', .command)),
+  (.replace, "", "", by('f', .command | .alt)),
+  (.next_found, "Go to the next match", "F3", on(.f3, .none)),
+  (.last_found, "Go to the match before", "Shift+F3", on(.f3, .shift)),
+  (.undo, "Undo", "Ctrl+Z", by('z', .command)),
+  (.redo, "Redo", "Ctrl+Y", by('y', .command)),
+  (.redo, "", "", by('z', .command | .shift)),
+  (.comment, "Make a comment of the lines, or undo that", "Ctrl+/", by('/', .command)),
+  (.tab, "Indent the lines", "Ctrl+]", by(']', .command)),
+  (.untab, "Take an indent away", "Shift+Tab", on(.tab, .shift)),
+  (.untab, "", "", by('[', .command)),
+  (.move_up, "Move the lines up", "Alt+Up", on(.up, .alt)),
+  (.move_down, "Move the lines down", "Alt+Down", on(.down, .alt)),
+  (.copy_up, "Copy the lines up", "Shift+Alt+Up", on(.up, .alt | .shift)),
+  (.copy_down, "Copy the lines down", "Shift+Alt+Down", on(.down, .alt | .shift)),
+  (.delete_lines, "Delete the lines", "Ctrl+Shift+K", by('k', .command | .shift)),
+  (.open_below, "Begin a line below", "Ctrl+Enter", on(.enter, .command)),
+  (.open_above, "Begin a line above", "Ctrl+Shift+Enter", on(.enter, .command | .shift)),
+  (.select_lines, "Select the line", "Ctrl+L", by('l', .command)),
+  (.partner, "Go to the other bracket", "Ctrl+M", by('m', .command)),
+  (.fold, "Fold here", "Ctrl+Alt+Left", on(.left, .command | .alt)),
+  (.unfold, "Unfold here", "Ctrl+Alt+Right", on(.right, .command | .alt)),
+  (.fold_all, "Fold everything", "", Parts.Chord()),
+  (.unfold_all, "Unfold everything", "", Parts.Chord()),
+  (.restart, "Start the language server again", "", Parts.Chord()),
+  (.home, "", "", on(.home, .none)),
+  (.select_home, "", "", on(.home, .shift)),
+]
+
+// ---- The model
+
+const most_found: u32 = 8192
+
+/// What the user looks for in the text.
+export struct Finder {
+  is_on: bool = false
+  replaces: bool = false
+  /// Whether capitals and small letters differ.
+  is_exact: bool = false
+  /// Whether only whole words count.
+  is_word: bool = false
+  query: Parts.Written(256)
+  with: Parts.Written(256)
+  count: u32 in 0..=most_found = 0
+  /// Counts up when its field gets the focus.
+  focuses: u32 = 0
+  /// Whether there are more matches than places for them.
+  is_more: bool = false
+  now: u32 = 0
+  found: [Parts.Span; most_found]
+}
+
+/// Whether the page has to bring a language server.
+export struct Model {
+  desk: EditorDesks.Desk
+  aids: EditorAids.Aids
+  finder: Finder
+  files: Parts.Written(65536)          /// The paths that the page can open, one on a line.
+  /// The piece of the text in sight: its first line and column, and how many there are.
+  top: u32 = 0
+  left: u32 = 0
+  lines: u32 = 40
+  columns: u32 = 100
+  /// Count up when the caret has to come into sight, with this many lines around it, and when the text gets the focus.
+  shows: u32 = 0
+  show_lines: u32 = 1
+  focuses: u32 = 0
+  edits: u32 = 0                       /// Counts the edits, so that only the last one starts what comes a moment later.
+  moves: u32 = 0                       /// The same for the places of the caret.
+  is_composing: bool = false
+  /// Whether the editor set the caret after what the field told last, which then tells an old place.
+  skips: bool = false
+  has_focus: bool = false
+  /// Whether the text is saved once it is in form.
+  is_saving: bool = false
+  // What the page hears after this event.
+  is_said: bool = false                // whether the messages in [EditorWires.Wire.out] went
+  starts: bool = false
+  saves: bool = false
+  shows_file: bool = false
+  wants: Parts.Written(EditorDesks.most_path)
+  tells: u32 = 0                       // a bit for each text that was edited
+}
+
+export enum Event {
+  nothing typed selected scrolled rested followed composed
+  act(Command)
+  offer(u32) offer_up offer_down offer_take offer_close
+  stop_next stop_back
+  pick(u32) pick_up pick_down pick_take query close
+  answer send
+  seek seek_with seek_next seek_last seek_exact seek_word change_one change_all seek_close
+  try_block(u32) fold_at(u32)
+  settle(u32) refresh(u32) moved(u32) go_on
+  card_rested
+}
+
+/// What goes to the page, as events of the element:
+///
+/// - `starts`: the editor wants a language server. Once it runs, the page tells `up`.
+/// - `server`: `text` has bytes for the server.
+/// - `edited`: `file` has the text `text` now.
+/// - `saved`: the user saved the `file`.
+/// - `wants`: the editor needs the `file` beside the one that it shows. The page tells `file`, or `missing`.
+/// - `shows`: the editor shows this `file` now, since the user went there.
+export enum Saying { starts server edited saved wants shows }
+export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
+
+// ---- What the page tells
+
+// Forgets what was said to the page before the next messages for the server are written.
+positional fn open_event(model: &Model) {
+  if model.is_said { model.desk.wire.clear_sent() }
+  model.is_said = false
+  model.starts = false
+  model.saves = false
+  model.shows_file = false
+  model.wants.set("")
+  model.tells = 0
+}
+
+/// Shows a file with this text. One that is open takes the new text as an edit. [fixed] says that it can only be read.
+export fn hear_show(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let n = model.desk.open(file, text, fixed)
+  if n >= EditorDesks.most_documents {
+    model.aids.say("This file is too long for the editor")
+    return
+  }
+  model.desk.documents[n].is_edited = false
+  if n != model.desk.now { show(&model, n) }
+  seek(&model, false)
+  model.aids.is_stale = true
+  do.after(0, .go_on)
+}
+
+/// Brings a file that the editor [Saying.wants], without showing it.
+export fn hear_file(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let n = model.desk.open(file, text, fixed)
+  if n < EditorDesks.most_documents { model.desk.documents[n].is_edited = false } else {
+    model.aids.say("A file is too long for the editor")
+    drop_wants(&model)
+  }
+  do.after(0, .go_on)
+}
+
+/// Says that the page has no such file.
+export fn hear_missing(model: &Model, file: [u8]) {
+  open_event(&model)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  w.write("There is no file ")
+  w.write(file)
+  model.aids.say(w.shortened())
+  drop_wants(&model)
+}
+positional fn drop_wants(model: &Model) {
+  model.aids.jump.is_on = false
+  model.aids.rework.is_on = false
+}
+
+/// Takes the paths of all files that the page can open, one on a line.
+export fn hear_files(model: &Model, all: [u8]) { model.files.set(all) }
+
+/// Says that a language server runs, which has heard nothing yet.
+export fn hear_up(model: &Model, do: &Requests.Wants(Event)) {
+  open_event(&model)
+  EditorAids.begin(&model.desk)
+  do.after(0, .go_on)
+}
+
+/// Says that the language server ended.
+export fn hear_down(model: &Model, why: [u8]) {
+  open_event(&model)
+  model.desk.server = .ended
+  model.aids.work.set("")
+  model.aids.close_cards()
+  model.aids.say(if why == "" then "The language server ended" else why)
+}
+
+/// Takes bytes from the language server, cut anywhere.
+export fn hear_server(model: &Model, bytes: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let from = stack(Texts.Cursor(rest = bytes))
+  while model.desk.wire.receive(&from) bound 65536 { EditorAids.take(&model.desk, &model.aids, model.desk.wire.body()) }
+  if model.aids.is_offering { EditorAids.ask_offer_says(&model.desk, &model.aids) }
+  do.after(0, .go_on)
+}
+
+/// Sets what the user chose: whether saving a file runs its tests, and the programs that the files belong to, one on a
+/// line, as `puckc check` takes them. The next server hears of it.
+export fn hear_settings(model: &Model, tries: bool, programs: [u8]) {
+  model.desk.tries_on_save = tries
+  model.desk.programs.set(programs)
+}
+
+/// Goes to a line and a column of a file, both from 1, such as those of a message of the compiler.
+export fn hear_go(model: &Model, file: [u8], line: u32, column: u32, do: &Requests.Wants(Event)) {
+  open_event(&model)
+  EditorAids.go_to(&model.aids, file, sat(line - 1), sat(column - 1))
+  do.after(0, .go_on)
+}
+
+/// Gives the text the focus.
+export fn hear_focus(model: &Model) { model.focuses = wrap(model.focuses + 1) }
+
+// ---- Events
+
+positional fn shown(model: &Model) -> &[EditorDesks.Document] {
+  let now = model.desk.now
+  return if now < EditorDesks.most_documents then model.desk.documents[now..now + 1] else model.desk.documents[0..0]
+}
+
+positional fn show(model: &Model, n: u32) {
+  if let one = &shown(&model)[0] { one.top = model.top }
+  model.desk.show(n)
+  model.aids.close_cards()
+  model.aids.is_stale = true
+  reveal(&model, 1)
+}
+
+// Opens the folds around the caret and brings it into sight, with this many lines around it.
+positional fn reveal(model: &Model, lines: u32) {
+  let one = &shown(&model)[0] else { return }
+  let span = one.text.selected()
+  one.folds.open_lines(one.text.line_at(span.from), one.text.line_at(sat(span.from + span.bytes)))
+  model.shows = if model.shows == greatest(u32) then 1 else model.shows + 1
+  model.show_lines = lines
+}
+
+export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
+  open_event(&model)
+  let was = if let one = &shown(&model)[0] then one.text.version else 0
+  let at = model.desk.now
+  match event {
+    nothing, go_on { }
+    typed { typed(&model, value, &do) }
+    selected { selected(&model, value, &do) }
+    scrolled {
+      if let cells = Parts.cells_of(value) {
+        model.top = sat(u32(cells.line))
+        model.left = sat(u32(cells.column))
+        model.lines = max(cells.lines, 1)
+        model.columns = max(cells.columns, 8)
+        model.aids.is_stale = true
+      }
+    }
+    rested { rested(&model, value) }
+    followed {
+      let place = place_at(&model, value) else { return }
+      ask_place(&model, .definition, place)
+    }
+    composed {
+      model.is_composing = value == "on"
+      if model.is_composing { model.aids.close_cards() }
+    }
+    act(command) { act(&model, command, &do) }
+    offer(k) { model.aids.offers.chosen = k take_offer(&model) }
+    offer_up { model.aids.offers.move(-1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
+    offer_down { model.aids.offers.move(1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
+    offer_take { take_offer(&model) }
+    offer_close { model.aids.close_cards() }
+    stop_next { if EditorSnippets.next_stop(&model.desk, false) { reveal(&model, 1) } }
+    stop_back { if EditorSnippets.next_stop(&model.desk, true) { reveal(&model, 1) } }
+    pick(k) { model.aids.rows.chosen = k take_pick(&model, &do) }
+    pick_up { model.aids.rows.move(-1) }
+    pick_down { model.aids.rows.move(1) }
+    pick_take { take_pick(&model, &do) }
+    query {
+      model.aids.query.set(value)
+      // The server knows more names than the list has room for, so it looks for them itself.
+      if model.aids.pick == .all_symbols { ask_symbols(&model) } else { model.aids.rows.filter(value) }
+    }
+    close { model.aids.pick = .none model.aids.question = .none }
+    answer { model.aids.answer.set(value) }
+    send { send(&model) }
+    seek { model.finder.query.set(value) seek(&model, true) }
+    seek_with { model.finder.with.set(value) }
+    seek_next { go_to_found(&model, 1) }
+    seek_last { go_to_found(&model, -1) }
+    seek_exact { model.finder.is_exact = not model.finder.is_exact seek(&model, true) }
+    seek_word { model.finder.is_word = not model.finder.is_word seek(&model, true) }
+    change_one { change_found(&model, false) }
+    change_all { change_found(&model, true) }
+    seek_close { model.finder.is_on = false model.finder.count = 0 model.focuses = wrap(model.focuses + 1) }
+    try_block(k) {
+      let block = if k < model.desk.block_count then model.desk.blocks[k] else EditorDesks.Block()
+      EditorAids.ask_trial(&model.desk, &model.aids, block.span.from)
+    }
+    fold_at(line) { fold(&model, line) }
+    settle(nth) { if nth == model.edits { tell(&model, true) } }
+    refresh(nth) {
+      model.aids.is_asking = false
+      if nth == model.edits { refresh(&model) } else { model.aids.is_stale = true }
+    }
+    moved(nth) { if nth == model.moves { caret_rested(&model) } }
+    // The pointer is on the card, which stays then.
+    card_rested { if value == "" { model.aids.has_card = false } }
+  }
+  if let one = &shown(&model)[0] {
+    if at == model.desk.now and one.text.version != was { edited(&model, &do) }
+  }
+  close_event(&model, &do)
+}
+
+// Starts what follows an edit of the shown text.
+positional fn edited(model: &Model, do: &Requests.Wants(Event)) {
+  model.edits = wrap(model.edits + 1)
+  model.aids.has_card = false
+  model.aids.is_stale = true
+  if model.finder.is_on { seek(&model, false) }
+  // The page hears of it a moment after the last key.
+  do.after(250, .settle(model.edits))
+}
+
+// Does what no single event is the reason for: goes where the user wants to, makes the next of several edits, and tells
+// the server.
+positional fn close_event(model: &Model, do: &Requests.Wants(Event)) {
+  let desk = &model.desk
+  let aids = &model.aids
+  if aids.jump.is_on {
+    let n = desk.find(aids.jump.path.shown())
+    if n < EditorDesks.most_documents {
+      aids.jump.is_on = false
+      if n != desk.now {
+        show(&model, n)
+        model.shows_file = true
+      }
+      let text = &desk.documents[n].text
+      let to = EditorWires.byte_at(&text, aids.jump.line, aids.jump.unit)
+      text.select(to, to)
+      model.focuses = wrap(model.focuses + 1)
+      reveal(&model, 9)
+    } else if not aids.jump.is_asked {
+      aids.jump.is_asked = true
+      model.wants.set(aids.jump.path.shown())
+    }
+  }
+  if aids.rework.is_on {
+    let path = EditorAids.step(&desk, &aids, stack([u8; EditorDesks.most_path]))
+    if path != "" and not aids.rework.is_asked {
+      aids.rework.is_asked = true
+      model.wants.set(path)
+    }
+  }
+  tell(&model, false)
+  if aids.is_stale and not aids.is_asking and desk.server == .ready {
+    aids.is_stale = false
+    aids.is_asking = true
+    do.after(100, .refresh(model.edits))
+  }
+  if desk.wire.is_torn and desk.server == .ready {
+    desk.server = .ended
+    aids.say("The language server lost track of the text. Start it again with the list of commands")
+  }
+  desk.flush()
+  if model.has_focus and desk.server == .none {
+    desk.server = .starts
+    model.starts = true
+  }
+  model.is_said = true
+}
+
+// Notes which texts the page has to hear of: those that are not shown at once, and with [is_all] the shown one too.
+positional fn tell(model: &Model, is_all: bool) {
+  for k in 0..EditorDesks.most_documents {
+    if not model.desk.documents[k].is_edited or (k == model.desk.now and not is_all) { continue }
+    model.desk.documents[k].is_edited = false
+    model.tells = model.tells | (1u32 << k)
+  }
+}
+
+positional fn refresh(model: &Model) {
+  let one = &shown(&model)[0] else { return }
+  let first = one.folds.line_of(sat(model.top - model.lines))
+  let last = one.folds.line_of(sat(sat(model.top + model.lines) + model.lines))
+  EditorAids.refresh(&model.desk, first, min(last, one.text.lines - 1))
+  EditorAids.ask_same(&model.desk)
+}
+
+positional fn typed(model: &Model, value: [u8], do: &Requests.Wants(Event)) {
+  let was = EditorKeys.typed(&model.desk, value, model.is_composing)
+  let one = &shown(&model)[0] else { return }
+  model.skips = was.is_more
+  if was.is_more or not was.is_taken { reveal(&model, 1) }
+  if not was.is_taken {
+    if one.is_fixed { model.aids.say("This file can only be read") }
+    return
+  }
+  if not EditorSnippets.is_at_stop(&model.desk) { model.desk.stop_count = 0 }
+  if model.is_composing { return }
+  let c = was.character
+  if c == '.' or (Texts.is_name_byte(c = c) and not model.aids.is_offering) {
+    let word = EditorKeys.word_at(&one.text, one.text.selection.caret)
+    let is_start = c == '.' or (word.bytes == 1 and Texts.is_name_start(c = c))
+    if is_start and not is_in_words(&model) { EditorAids.ask_offers(&model.desk, &model.aids) }
+  }
+  if model.aids.is_offering { EditorAids.filter_offers(&model.desk, &model.aids) }
+  if c == '(' or c == ',' or model.aids.has_signature { EditorAids.ask_signature(&model.desk) }
+}
+
+// Returns whether the character in front of the caret is part of a comment, a text or a number.
+positional fn is_in_words(model: &Model) -> bool {
+  let one = &shown(&model)[0] else { return true }
+  let text = &one.text
+  let caret = text.selection.caret
+  let line = text.line_at(caret)
+  let own = text.line(line)
+  let tints = stack([EditorTints.Tint; EditorTints.most])
+  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(&text, line), &tints)
+  let tint = tints[sat(sat(caret - own.from) - 1)] else .plain
+  return tint == .comment or tint == .doc or tint == .text or tint == .escape or tint == .number
+}
+
+positional fn selected(model: &Model, value: [u8], do: &Requests.Wants(Event)) {
+  model.has_focus = true
+  let one = &shown(&model)[0] else { return }
+  if model.skips { model.skips = false return }
+  let now = Parts.selection_of(value) else { return }
+  let text = &one.text
+  let anchor = one.folds.text_at(&text, now.anchor, true)
+  let caret = one.folds.text_at(&text, now.caret, true)
+  if text.selection == Parts.Selection(anchor = anchor, caret = caret) { return }
+  text.select(anchor, caret)
+  if anchor != caret {
+    // Nobody can see what is hidden in a selection, so it opens.
+    let span = text.selected()
+    one.folds.open_lines(text.line_at(span.from), text.line_at(sat(span.from + span.bytes)))
+  }
+  if not EditorSnippets.is_at_stop(&model.desk) { model.desk.stop_count = 0 }
+  if model.aids.is_offering { EditorAids.filter_offers(&model.desk, &model.aids) }
+  model.aids.has_card = false
+  model.moves = wrap(model.moves + 1)
+  do.after(120, .moved(model.moves))
+}
+
+positional fn caret_rested(model: &Model) {
+  EditorAids.ask_same(&model.desk)
+  if model.aids.has_signature { EditorAids.ask_signature(&model.desk) }
+}
+
+// Returns the place in the text of a cell of the text field, or `none` behind the end of a line.
+positional fn place_at(model: &Model, value: [u8]) -> u32? {
+  let one = &shown(&model)[0] else { return none }
+  let cells = Parts.cells_of(value) else { return none }
+  let line = one.folds.line_of(sat(u32(cells.line)))
+  if cells.line < 0 or cells.column < 0 or line >= one.text.lines { return none }
+  let own = one.text.line(line)
+  let at = EditorPictures.byte_at(one.text.bytes_of(own), sat(u32(cells.column)))
+  return if at >= own.bytes then none else sat(own.from + at)
+}
+
+// The pointer rests over a place or left the text.
+positional fn rested(model: &Model, value: [u8]) {
+  let one = &shown(&model)[0] else { return }
+  let at = place_at(&model, value) else { model.aids.has_card = false return }
+  let word = EditorKeys.word_at(&one.text, at)
+  if model.aids.has_card and model.aids.card_span == word { return }
+  model.aids.has_card = false
+  explain(&model, at)
+}
+
+// Shows what is wrong at a place, and asks for what the name there means.
+positional fn explain(model: &Model, at: u32) {
+  let n = model.desk.now
+  let one = &shown(&model)[0] else { return }
+  let w = stack(Texts.Writer(to = stack([u8; 4096])))
+  for k in 0..model.desk.problem_count {
+    let it = model.desk.problems[k]
+    if it.document != n or at < it.span.from or at > it.span.from + u64(it.span.bytes) { continue }
+    if w.used > 0 { w.write("\n\n") }
+    w.write(model.desk.words_of(it))
+  }
+  let word = EditorKeys.word_at(&one.text, at)
+  if w.used > 0 {
+    model.aids.card.set(w.shortened())
+    model.aids.card_span = if word.bytes > 0 then word else Parts.Span(from = at, bytes = 1)
+    model.aids.has_card = true
+    return
+  }
+  if word.bytes > 0 { model.desk.ask_at(.hover, "textDocument/hover", at, "") }
+}
+
+positional fn ask_place(model: &Model, what: EditorWires.What, at: u32) {
+  if model.desk.server != .ready {
+    model.aids.say(if model.desk.server == .starts then "The language server is starting" else "There is no language server")
+    return
+  }
+  match what {
+    definition { model.desk.ask_at(.definition, "textDocument/definition", at, "") }
+    references {
+      model.desk.ask_at(.references, "textDocument/references", at, ",\"context\":{\"includeDeclaration\":true}")
+    }
+    prepare { model.desk.ask_at(.prepare, "textDocument/prepareRename", at, "") }
+    else { }
+  }
+}
+
+positional fn ask_symbols(model: &Model) {
+  if model.desk.server != .ready { return }
+  model.desk.wire.ask(EditorWires.Asked(what = .symbols, document = model.desk.now), "workspace/symbol", (w) {
+    EditorWires.raw(&w, "{\"query\":")
+    EditorWires.quoted(&w, model.aids.query.shown())
+    EditorWires.raw(&w, "}")
+  })
+}
+
+positional fn act(model: &Model, command: Command, do: &Requests.Wants(Event)) {
+  let desk = &model.desk
+  let aids = &model.aids
+  if command != .offers and command != .signature { aids.close_cards() }
+  if command == .commands {
+    aids.rows.clear()
+    aids.query.set("")
+    for way in ways {
+      if way.title == "" { continue }
+      aids.rows.add(way.title, way.shown, "", EditorLists.Row(sort = u8(way.command)))
+    }
+    aids.rows.filter("")
+    aids.pick = .commands
+    return
+  }
+  if command == .files {
+    aids.rows.clear()
+    aids.query.set("")
+    var rest = model.files.shown()
+    while rest != "" bound EditorAids.most_rows {
+      let path = rest[0..Texts.end_of_part(rest, '\n')]
+      rest = rest[length(path) + 1..] else ""
+      if path != "" { aids.rows.add(Texts.last_part(path, '/'), path, path, EditorLists.Row()) }
+    }
+    aids.rows.filter("")
+    aids.pick = .files
+    return
+  }
+  if command == .restart {
+    desk.server = .starts
+    model.starts = true
+    return
+  }
+  let one = &shown(&model)[0] else { return }
+  let text = &one.text
+  let caret = text.selection.caret
+  // What the keys do to the text or the caret comes into sight.
+  var shows = true
+  match command {
+    undo { if not desk.undo() { aids.say("There is nothing to undo") } }
+    redo { if not desk.redo() { aids.say("There is nothing to redo") } }
+    comment { EditorKeys.comment(&desk) }
+    tab { EditorKeys.tab(&desk, false) }
+    untab { EditorKeys.tab(&desk, true) }
+    move_up { EditorKeys.move_lines(&desk, true) }
+    move_down { EditorKeys.move_lines(&desk, false) }
+    copy_up { EditorKeys.copy_lines(&desk, true) }
+    copy_down { EditorKeys.copy_lines(&desk, false) }
+    delete_lines { EditorKeys.delete_lines(&desk) }
+    open_below { EditorKeys.open_line(&desk, false) }
+    open_above { EditorKeys.open_line(&desk, true) }
+    select_lines { EditorKeys.select_lines(&desk) }
+    home { EditorKeys.home(&desk, false) }
+    select_home { EditorKeys.home(&desk, true) }
+    partner { if not EditorKeys.to_partner(&desk) { aids.say("There is no bracket here") } }
+    next_problem { go_to_problem(&model, true) }
+    last_problem { go_to_problem(&model, false) }
+    next_found { go_to_found(&model, 1) }
+    last_found { go_to_found(&model, -1) }
+    else { shows = false }
+  }
+  if shows { reveal(&model, if command == .next_problem or command == .last_problem then 5 else 1) return }
+  match command {
+    line { aids.question = .line aids.answer.set("") }
+    symbols { desk.ask(.outline, "textDocument/documentSymbol", 0, (_) { }) }
+    all_symbols { aids.query.set("") ask_symbols(&model) }
+    find, replace {
+      model.finder.is_on = true
+      model.finder.replaces = command == .replace
+      let span = text.selected()
+      let chosen = text.bytes_of(span)
+      if chosen != "" and length(chosen) <= 256 and not any(for c in chosen where c == '\n') {
+        model.finder.query.set(chosen)
+      }
+      model.finder.focuses = wrap(model.finder.focuses + 1)
+      seek(&model, false)
+    }
+    offers { EditorAids.ask_offers(&desk, &aids) }
+    signature { EditorAids.ask_signature(&desk) }
+    explain { explain(&model, caret) }
+    definition { ask_place(&model, .definition, caret) }
+    references { ask_place(&model, .references, caret) }
+    rename { ask_place(&model, .prepare, caret) }
+    fix { EditorAids.ask_fixes(&desk, false) }
+    fix_all { EditorAids.ask_fixes(&desk, true) }
+    problems { EditorAids.list_problems(&desk, &aids) }
+    try_here { EditorAids.ask_trial(&desk, &aids, caret) }
+    try_all { EditorAids.ask_trial(&desk, &aids, EditorDesks.nowhere) }
+    format { ask_form(&model) }
+    save {
+      model.is_saving = true
+      if desk.server == .ready and not one.is_fixed { ask_form(&model) } else { save(&model) }
+    }
+    fold { fold(&model, text.line_at(caret)) }
+    unfold { one.folds.open_lines(text.line_at(caret), sat(text.line_at(caret) + 1)) }
+    fold_all { fold_all(&model) }
+    unfold_all { one.folds.count = 0 }
+    else { }
+  }
+}
+
+positional fn ask_form(model: &Model) {
+  model.desk.ask(.format, "textDocument/formatting", 0, (w) {
+    EditorWires.raw(&w, ",\"options\":{\"tabSize\":2,\"insertSpaces\":true}")
+  })
+}
+
+positional fn save(model: &Model) {
+  model.is_saving = false
+  let n = model.desk.now
+  if n >= EditorDesks.most_documents { return }
+  tell(&model, true)
+  model.saves = true
+  if model.desk.server != .ready or not model.desk.documents[n].is_told { return }
+  model.desk.flush()
+  if model.desk.tries_on_save {
+    for k in 0..model.desk.block_count { model.desk.blocks[k].trial = .runs }
+  }
+  model.desk.wire.tell("textDocument/didSave", (w) { EditorDesks.document_of(&w, &model.desk, n, "}") })
+}
+
+positional fn go_to_problem(model: &Model, is_next: bool) {
+  let n = model.desk.now
+  let one = &shown(&model)[0] else { return }
+  let caret = one.text.selection.caret
+  // The nearest one behind the caret, or the first one of all.
+  var best: u32? = none
+  var edge: u32? = none
+  for k in 0..model.desk.problem_count {
+    let it = model.desk.problems[k]
+    if it.document != n { continue }
+    let at = it.span.from
+    let is_further = if is_next then at > caret else at < caret
+    if is_further { best = if let b = best then (if is_next then min(b, at) else max(b, at)) else at }
+    edge = if let e = edge then (if is_next then min(e, at) else max(e, at)) else at
+  }
+  let to = (if let b = best then b else edge) else {
+    model.aids.say("There is no problem in this file")
+    return
+  }
+  one.text.select(to, to)
+  explain(&model, to)
+}
+
+// Folds the smallest range that begins at a line or holds it, or opens the one that is folded there.
+positional fn fold(model: &Model, line: u32) {
+  let one = &shown(&model)[0] else { return }
+  if let nth = one.folds.at_line(line, true) { one.folds.open(nth) return }
+  var best = EditorFolds.Fold(first = 0, last = greatest(u32))
+  for k in 0..model.desk.foldable_count {
+    let it = model.desk.foldable[k]
+    if it.first > sat(line + 1) or it.last < line { continue }
+    if it.last - i64(it.first) < best.last - i64(best.first) { best = it }
+  }
+  if best.first == 0 or best.last >= one.text.lines { return }
+  one.folds.close(best.first, best.last)
+  // The caret does not stay where nobody sees it.
+  let caret = one.text.line_at(one.text.selection.caret)
+  if caret >= best.first and caret <= best.last {
+    let head = one.text.line(best.first - 1)
+    let end = sat(head.from + head.bytes)
+    one.text.select(end, end)
+  }
+}
+
+positional fn fold_all(model: &Model) {
+  let one = &shown(&model)[0] else { return }
+  for k in 0..model.desk.foldable_count {
+    let it = model.desk.foldable[k]
+    // The outer ones come first, and one inside another changes nothing.
+    if one.folds.at_line(it.first, false) != none or it.last >= one.text.lines { continue }
+    one.folds.close(it.first, it.last)
+  }
+  one.text.select(0, 0)
+  reveal(&model, 1)
+}
+
+positional fn take_offer(model: &Model) {
+  let one = &shown(&model)[0] else { return }
+  EditorAids.take_offer(&model.desk, &model.aids)
+  reveal(&model, 1)
+  let c = one.text.shown()[sat(one.text.selection.anchor - 1)] else 0
+  if c == '(' or model.desk.stop_count > 0 { EditorAids.ask_signature(&model.desk) }
+}
+
+positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
+  let aids = &model.aids
+  let row = aids.rows.chosen_row() else { return }
+  let pick = aids.pick
+  aids.pick = .none
+  model.focuses = wrap(model.focuses + 1)
+  match pick {
+    commands { act(&model, Command(clamp(row.sort, 0, u8(Command.restart))) else .commands, &do) }
+    symbols {
+      let one = &shown(&model)[0] else { return }
+      EditorAids.go_to(&aids, one.path.shown(), row.line, row.unit)
+    }
+    files, places, all_symbols, problems { EditorAids.go_to(&aids, aids.rows.text(row.more), row.line, row.unit) }
+    fixes { EditorAids.take_fix(&model.desk, &aids, row) }
+    none { }
+  }
+}
+
+positional fn send(model: &Model) {
+  let aids = &model.aids
+  let question = aids.question
+  aids.question = .none
+  model.focuses = wrap(model.focuses + 1)
+  let one = &shown(&model)[0] else { return }
+  let words = Texts.trimmed(aids.answer.shown())
+  if question == .line {
+    let line = Texts.parse_u64(text = words) else { aids.say("This is no number of a line") return }
+    let own = one.text.line(sat(u32(min(max(line, 1), one.text.lines) - 1)))
+    one.text.select(own.from, own.from)
+    reveal(&model, 9)
+  } else if question == .rename {
+    if words == "" { return }
+    model.desk.ask_at(.rename, "textDocument/rename", aids.question_at, "", (w) {
+      EditorWires.raw(&w, ",\"newName\":")
+      EditorWires.quoted(&w, words)
+    })
+  }
+}
+
+// ---- Finding
+
+// Finds all matches in the shown text. With [goes] the one behind the caret is selected.
+positional fn seek(model: &Model, goes: bool) {
+  let of = &model.finder
+  of.count = 0
+  of.is_more = false
+  let one = &shown(&model)[0] else { return }
+  let query = of.query.shown()
+  if not of.is_on or query == "" { return }
+  let all = one.text.shown()
+  let small = Texts.lowercase(c = query[0] else 0)
+  let large = Texts.uppercase(c = query[0] else 0)
+  var at: u64 = 0
+  while at + length(query) <= length(all) bound EditorTexts.most_bytes + 1 {
+    let rest = all[at..] else ""
+    let here = if of.is_exact then Texts.find(text = rest, part = query)
+        else first_position(for c in rest where c == small or c == large)
+    at += here else { break }
+    let piece = all[at..at + length(query)] else ""
+    let is_it = piece == query or (not of.is_exact and Texts.is_same_word(a = piece, b = query))
+    let is_apart = not of.is_word
+        or (not Texts.is_name_byte(c = all[sat(at - 1)] else ' ') or at == 0)
+        and not Texts.is_name_byte(c = all[at + length(query)] else ' ')
+    if not is_it or not is_apart { at += 1 continue }
+    if of.count >= most_found { of.is_more = true break }
+    of.found[of.count] = Parts.Span(from = sat(u32(at)), bytes = sat(u32(length(query))))
+    of.count += 1
+    at += length(query)
+  }
+  let from = one.text.selected().from
+  of.now = 0
+  for k in 0..of.count { if of.found[k].from < from { of.now = k + 1 } }
+  if of.now >= of.count { of.now = 0 }
+  if goes { select_found(&model) }
+}
+
+positional fn select_found(model: &Model) {
+  let one = &shown(&model)[0] else { return }
+  if model.finder.now >= model.finder.count { return }
+  let it = model.finder.found[model.finder.now % most_found]
+  one.text.select(it.from, sat(it.from + it.bytes))
+  reveal(&model, 5)
+}
+
+positional fn go_to_found(model: &Model, by: i32 in -1..=1) {
+  let of = &model.finder
+  if not of.is_on { of.is_on = true seek(&model, false) }
+  let one = &shown(&model)[0] else { return }
+  if of.count == 0 { model.aids.say("Nothing is found") return }
+  let is_there = of.now < of.count and one.text.selected() == of.found[of.now % most_found]
+  // The first step goes to the match behind the caret, and each further one goes on from there.
+  let to = if is_there or by < 0 then i64(of.now) + by else i64(of.now)
+  of.now = sat(u32(if to < 0 then i64(of.count) - 1 else if to >= of.count then 0 else to))
+  select_found(&model)
+}
+
+positional fn change_found(model: &Model, is_all: bool) {
+  let of = &model.finder
+  let one = &shown(&model)[0] else { return }
+  if one.is_fixed or of.count == 0 { return }
+  if not is_all {
+    if one.text.selected() != of.found[of.now % most_found] { select_found(&model) return }
+    let it = of.found[of.now % most_found]
+    one.text.begin()
+    model.desk.put(model.desk.now, it.from, sat(it.from + it.bytes), of.with.shown(), .other)
+    seek(&model, true)
+    return
+  }
+  one.text.begin()
+  let count = of.count
+  for i in 0..count {
+    let it = of.found[(count - 1 - i) % most_found]
+    model.desk.put(model.desk.now, it.from, sat(it.from + it.bytes), of.with.shown(), .other)
+  }
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  w.write_number(count)
+  w.write(if count == 1 then " place changed" else " places changed")
+  model.aids.say(w.shortened())
+  seek(&model, false)
+}
+
+// ---- What goes to the page
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  if model.starts { say(said = Said(what = .starts)) }
+  let sent = model.desk.wire.out[0..model.desk.wire.used]
+  if sent != "" { say(said = Said(what = .server, text = sent)) }
+  for k in 0..EditorDesks.most_documents {
+    if model.tells & (1u32 << k) == 0 { continue }
+    let one = &model.desk.documents[k]
+    say(said = Said(what = .edited, file = one.path.shown(), text = one.text.bytes[0..one.text.count]))
+  }
+  let now = model.desk.now % EditorDesks.most_documents
+  let path = model.desk.documents[now].path.shown()
+  if model.saves { say(said = Said(what = .saved, file = path)) }
+  if model.shows_file { say(said = Said(what = .shows, file = path)) }
+  if model.wants.count > 0 { say(said = Said(what = .wants, file = model.wants.shown())) }
+}

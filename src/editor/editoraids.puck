@@ -7,6 +7,7 @@ import EditorDesks
 import EditorFolds
 import EditorKeys
 import EditorLists
+import EditorSnippets
 import EditorTexts
 import EditorWires
 import Json
@@ -20,6 +21,8 @@ export const most_offers: u32 = 4096
 export const most_rows: u32 = 4096
 export const most_words: u32 = 786432
 const most_edits: u32 = 8192
+// The kind of an offer that the editor knows itself, as the protocol numbers it.
+const snippet_kind: u32 = 15
 
 /// What the list in the dialog is for.
 export enum Pick: u8 {
@@ -85,6 +88,8 @@ export struct Aids {
   notes: u32 = 0
   /// What the page has to ask for again: what the server says of the shown text.
   is_stale: bool = false
+  /// Whether that question waits for its moment.
+  is_asking: bool = false
   /// What the server does now, such as a check.
   work: Parts.Written(128)
   // Room for a text that had escapes.
@@ -216,6 +221,7 @@ export positional fn ask_offer_says(desk: &EditorDesks.Desk, aids: &Aids) {
   aids.offer_row = nth
   aids.offer_says.set("")
   let asked = EditorWires.Asked(what = .resolve, document = desk.now, at = nth)
+  if row.sort == snippet_kind { return }
   let item = Json.look(aids.offers.text(row.more))
   desk.wire.ask(asked, "completionItem/resolve", (w) { EditorWires.raw(&w, item.written_as()) })
 }
@@ -504,6 +510,12 @@ positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
     )
   }
   let word = EditorKeys.word_at(&one.text, asked.at)
+  // Behind a point there are only members.
+  if (one.text.shown()[sat(word.from - 1)] else 0) != '.' or word.from == 0 {
+    for it in EditorSnippets.all {
+      aids.offers.add(it.word, it.says, it.code, EditorLists.Row(sort = snippet_kind, order = 9))
+    }
+  }
   aids.offer_from = word.from
   aids.offers.filter(one.text.shown()[word.from..one.text.selection.caret] else "")
   aids.is_offering = aids.offers.shown_count > 0
@@ -664,9 +676,44 @@ export positional fn go_to(aids: &Aids, path: [u8], line: u32, unit: u32) {
 
 // ---- Edits
 
+/// Puts the chosen offer in place of the bytes from [aids.offer_from] to the caret, with what the server wants to have
+/// elsewhere for it, such as an import. All of it is undone together.
+export positional fn take_offer(desk: &EditorDesks.Desk, aids: &Aids) {
+  aids.is_offering = false
+  let n = desk.now
+  let one = &shown(&desk)[0] else { return }
+  let row = aids.offers.chosen_row() else { return }
+  let caret = one.text.selection.caret
+  let more = aids.offers.text(row.more)
+  one.text.begin()
+  if row.sort == snippet_kind { EditorSnippets.insert(&desk, aids.offer_from, caret, more) return }
+  let item = Json.look(more)
+  let code = item.member("insertText").text_of(&aids.room) else aids.offers.text(row.label)
+  if item.member("insertTextFormat").whole() == 2 {
+    EditorSnippets.insert(&desk, aids.offer_from, caret, code)
+  } else {
+    desk.put(n, aids.offer_from, caret, code, .other)
+    one.text.note_selection()
+  }
+  let elsewhere = item.member("additionalTextEdits")
+  if elsewhere.is_there() { join_edits(&desk, &aids, n, elsewhere) }
+}
+
+/// Makes the chosen fix.
+export positional fn take_fix(desk: &EditorDesks.Desk, aids: &Aids, row: EditorLists.Row) {
+  let edit = Json.look(aids.rows.text(row.more))
+  if edit.is_there() { rework(&desk, &aids, edit) }
+}
+
 /// Makes the edits of a list in the text [n], as the protocol writes them: all places count in the text before. Returns
 /// how many there were.
 export positional fn put_edits(desk: &EditorDesks.Desk, aids: &Aids, n: u32, edits: Json.Value) -> u32 {
+  if n < EditorDesks.most_documents { desk.documents[n].text.begin() }
+  return join_edits(&desk, &aids, n, edits)
+}
+
+// Makes them part of what is undone together with the edits before.
+positional fn join_edits(desk: &EditorDesks.Desk, aids: &Aids, n: u32, edits: Json.Value) -> u32 extra {
   if n >= EditorDesks.most_documents { return 0 }
   let text = &desk.documents[n].text
   let spans = stack([Parts.Span; most_edits])
@@ -691,7 +738,6 @@ export positional fn put_edits(desk: &EditorDesks.Desk, aids: &Aids, n: u32, edi
   let was = text.selection
   var anchor = was.anchor
   var caret = was.caret
-  text.begin()
   for i in 0..count {
     // From the end to the front, so that the places of the others stay.
     let k = count - 1 - i
