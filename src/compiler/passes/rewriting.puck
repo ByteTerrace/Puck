@@ -244,7 +244,7 @@ export struct Walker {
   gave: Spans.Span             // The operands that the walk which ended last gave.
   size: u32                    /// How many steps were read, those of functions that went in too,
   taken: u64                   /// and how many bytes of buffers came with these.
-  took: bool                   /// Whether a call went in, so that another walk may find more.
+  took: bool                   /// Whether another walk may find more after inlining or folding a loop.
   /// Whether a loop came to hand a place on. It is a number that goes round from the next walk on, of which that one
   /// can tell more: how far it counts, and that it is never 0.
   hands: bool
@@ -470,6 +470,14 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     stack { set(&g, result, buffer(&w, &g, step, reads, result)) }
     add_carry, subtract_borrow, multiply_carry {
       let both = Folds.carried(&p, op, type, reads)
+      // The first walk puts constant factors outside the loop and makes the next values direct.
+      // Let growth see those steps even when no call went in.
+      if op == .multiply_carry
+          and w.loops.count != 0
+          and not p.is_constant(both.carry)
+          and p.is_constant(reads[1] else nowhere) {
+        w.took = true
+      }
       set(&g, result, both.word)
       set(&g, wrap(result + 1), both.carry)
     }
@@ -1613,6 +1621,101 @@ positional fn outside(g: &Frame, v: u32, r: u32) -> u32 {
   return node_of(&g, v)
 }
 
+// A remainder can already have been written as x - (x / d) * d so the quotient is shared.
+// Only the very same nonnegative dividend and divisor establish this bound.
+positional fn digit_limit(w: &Walker, g: &Frame, r: u32, v: u32) -> i128? {
+  let at = core(&g, v)
+  let value = g.body.values[at] else { return none }
+  if value.type.kind.sort() != .unsigned or value.type.lanes != 1 { return none }
+  let made = maker(&g, at)
+  let terms = Pir.reads(of = &g.body, step = made)
+  let x = terms[0] else { return none }
+  var divisor = terms[1] else { return none }
+  if made.op == .subtract {
+    let product = maker(&g, divisor)
+    if product.op != .multiply { return none }
+    let factors = Pir.reads(of = &g.body, step = product)
+    divisor = factors[1] else { return none }
+    let quotient = maker(&g, factors[0] else nowhere)
+    if quotient.op != .divide { return none }
+    let parts = Pir.reads(of = &g.body, step = quotient)
+    let from = parts[0] else { return none }
+    if core(&g, from) != core(&g, x) or (parts[1] else nowhere) != divisor { return none }
+  } else if made.op != .remainder {
+    return none
+  }
+  let by = outside(&g, divisor, r)
+  if by == nowhere { return none }
+  let d = w.p.value(by) else { return none }
+  if d <= 0 { return none }
+  return d - 1
+}
+
+// An unsigned word carried as a*x or a*x+b. Follow a branch only when its other arm
+// ends the loop or starts again at zero. An overflow can only lower the unsigned result.
+positional fn growth(
+  w: &Walker,
+  g: &Frame,
+  loop_step: Pir.Step,
+  param: u32,
+  next: u32,
+  until: u32,
+  n: u32,
+  start: u32,
+) {
+  let type = w.p.type(n)
+  if type.kind.sort() != .unsigned or type.lanes != 1 or type.kind.bytes() > 8 { return }
+  // At least doubling a positive number can improve a word's bound for at most its width in turns.
+  if loop_step.number <= 1 or loop_step.number > 65 { return }
+  let first = w.p.node(start).range
+  if not first.is_known { return }
+  let r = loop_step.region
+  var v = next
+  var condition = until
+  for _ in 0..4 {
+    let branch = maker(&g, v)
+    if branch.op != .branch or branch.other == 0 { break }
+    let yes = g.body.regions[branch.region] else { return }
+    let no = g.body.regions[branch.other] else { return }
+    let a = Pir.reads(of = &g.body, step = g.body.steps[yes.end - 1] else Pir.Step())
+    let b = Pir.reads(of = &g.body, step = g.body.steps[no.end - 1] else Pir.Step())
+    let k = v - branch.results.at
+    let other = outside(&g, b[k] else nowhere, r)
+    var stops = false
+    if condition >= branch.results.at and condition - branch.results.at < branch.results.count {
+      let which = condition - branch.results.at
+      let test = outside(&g, b[which] else nowhere, r)
+      stops = test != nowhere and w.p.is_truth(test, false)
+      condition = a[which] else { return }
+    }
+    if not stops and (other == nowhere or (w.p.value(other) else 1) != 0) { return }
+    v = a[k] else { return }
+  }
+  let sum = maker(&g, v)
+  var extra: i128 = 0
+  if sum.op == .add_carry or sum.op == .add {
+    let terms = Pir.reads(of = &g.body, step = sum)
+    extra = digit_limit(&w, &g, r, terms[1] else nowhere) else { return }
+    if sum.op == .add_carry { extra = extra + 1 else { return } }
+    v = terms[0] else { return }
+  }
+  let product = maker(&g, v)
+  if product.op != .multiply_carry and product.op != .multiply { return }
+  let factors = Pir.reads(of = &g.body, step = product)
+  if (factors[0] else nowhere) != param { return }
+  let by = outside(&g, factors[1] else nowhere, r)
+  if by == nowhere { return }
+  let factor = w.p.value(by) else { return }
+  if factor < 2 { return }
+  let full = Pools.full(type)
+  var high = first.high
+  for _ in 1..loop_step.number {
+    high = high * factor + extra else { return }
+    if high >= full.high { return }
+  }
+  w.p.limit(n, Pools.Range(is_known = true, low = 0, high = high))
+}
+
 // How the parameter [param] of the loop [r], which is [next] in the next turn, counts, if it does.
 positional fn counts(w: &Walker, g: &Frame, r: u32, param: u32, next: u32, until: u32) -> Count? {
   let own = core(&g, next)
@@ -1759,6 +1862,7 @@ positional fn loop_(w: &Walker, t: &Todo, of: &[Frame], step: Pir.Step, at: u32)
     p.room.push(&params, n)
     p.room.push(&reads, start)
     if let by = counts(&w, &g, step.region, v, next, until) { limits(&w, &g, step.region, n, start, by) }
+    growth(&w, &g, step, v, next, until, n, start)
     // One that the loop hands on only where it is not 0 is not 0 in any turn, if it is not at the beginning.
     let all = Pools.full(p.type(n))
     if asks and all.is_known and all.low == 0 and hands_on_some(&w, &g, step.region, v, next, until) {
