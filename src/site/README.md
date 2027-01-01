@@ -103,9 +103,10 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 - **Headers for threads.** With `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
   require-corp` on each file, a world plays on several threads. Without them it plays on one.
-- **The files as they are.** `sources`, `desktop`, `worlds`, `plays`, `version` and the files of `play` have names without an
-  ending. A server that answers such a name with the first page breaks the workshop. `tree` is the one that may be
-  missing, and the answer then has to be 404.
+- **The files as they are.** `sources`, `desktop`, `plays`, `code/files` and `version` have names without an ending.
+  Serve `code/<folder>.zlib` and `play/<folder>.zlib` as binary files. The page decompresses them, so leave
+  their HTTP `Content-Encoding` unset. A server that answers a file request with the first page breaks
+  the workshop. `tree` is the one that may be missing, and the answer then has to be 404.
 - **Types.** `.wasm` as `application/wasm`, and the scripts as JavaScript.
 - **A content security policy**, if there is one, has to allow `script-src 'self' 'wasm-unsafe-eval' blob:`,
   `worker-src 'self'`, `style-src 'self'`, `img-src 'self' data:` and
@@ -114,5 +115,6 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 `puckc page --serve-existing` sends these headers and types. It has no `/api`, so the setup fails there.
 
-`puckc.wasm` has 13 MB, `sources` 12 MB. They come when somebody opens the workshop, and not for a page that only plays,
-so a server should compress them and let browsers keep them.
+The Workshop restores its layout before first paint and loads the selected folder alongside the editor.
+The file picker uses the path list. The language server and compiler load all folders on demand and reuse
+those already fetched. A server should compress `puckc.wasm` (13 MB) and `sources` (12 MB) and let browsers keep them.

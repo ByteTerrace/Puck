@@ -377,8 +377,13 @@ a source with more than about 100 nested blocks or parentheses can exceed it, wh
 
 `page.js` takes its view from `panel.js`, which exports `page`, an interface that hears and says what
 [`Panel`](../src/host/web/panel/panel.puck) does. The [website](../src/site/README.md) has another one, and the page looks
-at two more things.
+at these other exports and page properties.
 
+- **Source and game bundles.** A panel can export `loadBundle(path)` to return a promise of a
+  `Uint8Array` for `code/<folder>` or `play/<folder>`. Each code bundle holds that folder's records
+  from `worlds`. `code/files` lists every original path, one per line, so file search works before
+  all folders are loaded. Worlds in a shared folder use the same bundle.
+  Without it, and for a game exported with `data-alone`, the page fetches the original path directly.
 - **A page that only plays.** If nothing in it has the id `editor`, the page plays one world and loads no editor, as with
   `play=`. With the attribute `data-alone` on `body` it also has no compiler: an author took the world out. Then `seed`
   says nothing, a page with another `version` begins the world anew, and the database and the lock of §11 are

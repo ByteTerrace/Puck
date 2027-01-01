@@ -6,9 +6,11 @@
 /// links the program of the sign-in, and puts all of it together. What it needs on the way stays in `made` in that
 /// folder, which no server has to give out.
 module SiteMaker
+import Arenas
 import Children
 import CommandLines
 import Console
+import Deflates
 import Environment
 import FileSystem
 import Interners
@@ -115,7 +117,7 @@ positional fn makes(w: &Work) -> bool {
       and draws(&w, "site_game", ["--with", panel])
       and draws(&w, "site_account", ["--with", "src/site/site_lines.puck", "--tag", "puck-account"])
       and copies_from(&w, room.joined([w.made, "/site_home"]), ["index.html", "site_home.css"])
-      and copies(&w, room.joined([w.made, "/site_workshop/index.html"]), "workshop.html")
+      and workshop_page(&w)
       and copies_from(
         &w,
         room.joined([w.made, "/site_workshop"]),
@@ -156,6 +158,52 @@ positional fn makes(w: &Work) -> bool {
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
       and has_base(&w, ["site_home.css", "site_workshop.css"])
+}
+
+// Let the HTML scanner start the editor and its inputs alongside the stylesheet.
+// Only the layout module runs before paint. Nothing in the editor or game blocks it.
+positional fn workshop_page(w: &Work) -> bool {
+  let room = &w.p.room
+  let path = room.joined([w.made, "/site_workshop/index.html"])
+  let html = FileSystem.read(path, most_file, &room, &w.why) else { return false }
+  let result = with_startup(html, &w) else {
+    Console.write_error("workshop page has no module script\n")
+    return false
+  }
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/workshop.html"]), result, .stored, FileSystem.How(), &w.why)
+}
+
+positional fn with_startup(html: [u8], w: &Work) -> [u8]? {
+  let script = "<script type=\"module\""
+  let at = Texts.find(text = html, part = script) else { return none }
+  let room = &w.p.room
+  let parts = stack(Lists.List([u8]))
+  room.push(&parts, html[0..at])
+  for file in stack(["desk.js", "page.js", "panel.js", "studio.js", "editor.js", "interface.js", "system.js"]) {
+    room.push(&parts, room.joined(["<link rel=\"modulepreload\" href=\"", file, "\">\n  "]))
+  }
+  room.push(&parts, "<link rel=\"preload\" as=\"font\" crossorigin href=\"jetbrains-mono-400.woff2\">\n  ")
+  for file in stack(["site_workshop.wasm", "editor.wasm", "editor.css", "code/files", "plays", "version"]) {
+    room.push(&parts, room.joined(["<link rel=\"preload\" as=\"fetch\" crossorigin href=\"", file, "\">\n  "]))
+  }
+  room.push(&parts, script)
+  room.push(&parts, " blocking=\"render\"")
+  room.push(&parts, html[at + length(script)..])
+  return room.joined(parts.used())
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let w = stack(Work)
+  w.p.room.open(&arena.source)
+  let html = with_startup("<head><script type=\"module\" src=\"workshop.js\"></script></head>", &w) else ""
+  Texts.find(text = html, part = "as=\"fetch\" crossorigin href=\"code/files\"") != none
+  Texts.find(text = html, part = "as=\"fetch\" crossorigin href=\"editor.wasm\"") != none
+  Texts.ends_with(text = html, end = "<script type=\"module\" blocking=\"render\" src=\"workshop.js\"></script></head>")
+  with_startup("<head></head>", &w) == none
+  not w.p.room.short
 }
 
 // Puts the rules of the fonts before the sheets [names] of the website. An interface names its fonts and has no files
@@ -250,12 +298,83 @@ positional fn copies_all(w: &Work, folder: [u8], front: [u8], without: [[u8]]) -
   return true
 }
 
+// The original bundle can interleave folders: replays and embedded files follow the code.
+// Keep records intact, even when a file contains a line that looks like a header.
+struct Sources {
+  folders: Interners.Interner
+  groups: Lists.List(Lists.List(u8))
+  paths: Lists.List(u8)
+}
+
+positional fn group_sources(w: &Work, all: &Sources, bytes: [u8]) -> bool {
+  let room = &w.p.room
+  let r = stack(Texts.Cursor(rest = bytes))
+  while r.rest != "" bound greatest(u32) {
+    let before = r.rest
+    let line = r.read_until('\n') else { return false }
+    let space = Texts.last_position(line, ' ') else { return false }
+    let path = line[0..space]
+    let size = Texts.parse_u64(text = line[space + 1..]) else { return false }
+    let _ = r.read_bytes(size) else { return false }
+    if not Texts.starts_with(text = path, front = "/worlds/") { return false }
+    let folder = Texts.nth_part(path, '/', 2)
+    if folder == "" or folder == "." or folder == ".." or Texts.nth_part(path, '/', 3) == "" { return false }
+    let id = all.folders.intern(folder, &room.from) else { return false }
+    room.extend_zeroed(&all.groups, id.number)
+    let group = &all.groups.used()[id.number - 1] else { return false }
+    let record = before[0..length(before) - length(r.rest)] else { return false }
+    room.push_all(&group, record)
+    room.push_all(&all.paths, path)
+    room.push(&all.paths, '\n')
+  }
+  return not room.short and all.groups.count > 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let w = stack(Work)
+  w.p.room.open(&arena.source)
+  let all = stack(Sources)
+  group_sources(&w, &all, "/worlds/a/a.puck 2\nx\n/worlds/b/a b 0\n/worlds/a/data 3\n1\n2")
+  all.groups.count == 2
+  let first = &all.groups.used()[0] else { return false }
+  first.used() == "/worlds/a/a.puck 2\nx\n/worlds/a/data 3\n1\n2"
+  all.paths.used() == "/worlds/a/a.puck\n/worlds/b/a b\n/worlds/a/data\n"
+  not group_sources(&w, &all, "/worlds/a/a.puck 4\nabc")
+  not group_sources(&w, &all, "/worlds/../a.puck 0\n")
+}
+
 // Copies the page of `puckc` but for what the workshop has in another form.
 positional fn copies_page(w: &Work, page: [u8]) -> bool {
   let room = &w.p.room
-  return FileSystem.create_folders(room.joined([w.out, "/play"]), .stored, &w.why)
-      and copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm"])
-      and copies_all(&w, room.joined([page, "/play"]), "play/", [])
+  if not FileSystem.create_folders(room.joined([w.out, "/play"]), .stored, &w.why) { return false }
+  if not FileSystem.create_folders(room.joined([w.out, "/code"]), .stored, &w.why) { return false }
+  let worlds = FileSystem.read(room.joined([page, "/worlds"]), most_file, &room, &w.why) else { return false }
+  let all = stack(Sources)
+  if not group_sources(&w, &all, worlds) {
+    Console.write_error("cannot split the world source bundle by folder\n")
+    return false
+  }
+  let paths = room.joined([w.out, "/code/files"])
+  if not FileSystem.write(paths, all.paths.used(), .stored, FileSystem.How(), &w.why) { return false }
+  let packer = stack(Deflates.Packer)
+  packer.open(&room)
+  let packed = stack(Lists.List(u8))
+  let names = all.folders.used()
+  for i in 0..length(names) {
+    let name = names[i]
+    let sources = &all.groups.used()[i] else { return false }
+    let game = FileSystem.read(room.joined([page, "/play/", name]), most_file, &room, &w.why) else { return false }
+    for kind in stack(["code", "play"]) {
+      packed.clear()
+      packer.pack(if kind == "code" then sources.used() else game, &room, &packed)
+      if room.short { return false }
+      let to = room.joined([w.out, "/", kind, "/", name, ".zlib"])
+      if not FileSystem.write(to, packed.used(), .stored, FileSystem.How(), &w.why) { return false }
+    }
+  }
+  return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "worlds"])
 }
 
 // The native backends share the page's library. Only an author exporting a desktop game needs

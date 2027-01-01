@@ -2,8 +2,8 @@
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
 import { Files, Program, unpack } from './system.js';
-import { desk, make, menuKeys, settings } from './desk.js';
 import { make, menuKeys, settings } from './desk.js';
+import { layout } from './workshop.js';
 import { sameSource, toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
 export { page } from './site_workshop.js';
@@ -518,7 +518,6 @@ async function desktop_files(name, platform, files) {
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
   const native = settings(at);
-  const layout = desk();
   const restore_folders = folders(hear);
   // One that did not come is asked for again.
   const code = () => studio.code ??= WebAssembly.compileStreaming(fetch('site_files.wasm')).catch(error => { studio.code = undefined; throw error; });
@@ -591,6 +590,7 @@ export async function studio(at) {
   // ---- Worlds
 
   does('makes', async ({ file, text }) => {
+    if (text) await at.prepare(worlds.get(text).folder);
     if (text) take(file, await work(['copy', worlds.get(text).folder, file], sources_of(text)));
     else take(file, await work(['new', file], [['/starter.puck', await at.load('starter.puck')]]));
   });
@@ -792,7 +792,9 @@ export async function studio(at) {
   const describe = () => {
     if (are_told) return;
     are_told = true;
-    work(['tell', ...[...worlds].filter(([, { own }]) => !own).map(([name]) => name)], at.list().filter(([path]) => path.startsWith('/worlds/')))
+    const builtins = [...worlds].filter(([, { own }]) => !own);
+    Promise.all([...new Set(builtins.map(([, world]) => world.folder))].map(at.prepare))
+      .then(() => work(['tell', ...builtins.map(([name]) => name)], at.list().filter(([path]) => path.startsWith('/worlds/'))))
       .then(({ said }) => page.tell('about', said)).catch(error => { are_told = false; at.say_error(error); });
   };
   hear('lists', describe);
@@ -817,8 +819,9 @@ export async function studio(at) {
   });
   const views = fileViews(at, menus(at, native, save_as, manageWorlds, diff), diff);
   hear('forgets', () => page.files.clear());
-  const fault = at.picture_fault();
-  if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
+  at.picture_fault.then(fault => {
+    if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
+  });
   // The first page leads here to begin a world, and a link brings one.
   if (brought) page.tell('brought', brought[1]);
   else if (is_new) page.tell('new');
