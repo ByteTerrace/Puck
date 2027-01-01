@@ -68,19 +68,12 @@ example {
   unwritten(.too_long) != unwritten(.no_room)
 }
 
-/// Writes the interface of the module that [s] read to [to]. Returns why, where it could not.
-export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> Unwritten? {
-  if let refused = write_placed(&s, &to) { return refused.why }
-  return none
-}
-
-/// As [write], but says also the declaration that does not fit, which a check tells as a mistake of its own.
+/// Writes the interface of [s] to [to], giving the declaration and the reason where it does not fit.
 export positional fn write_placed(s: &Subjects.Subject, to: &Lists.List(u8)) -> Refused? {
   let f = stack(Face)
   f.it.module = s.text(s.m.name)
   // The name of the module is the home of its types too, so it is noted first, or one of those would be blamed.
   if too_long(f.it.module) { note_long(&f, s.node, false) }
-  if s.m.is_raw { f.it.marks = Interfaces.raw }
   f.it.inputs = inputs(&s, &f)
   f.it.numbers = numbers(&s, &f)
   functions(&s, &f)
@@ -289,8 +282,8 @@ positional fn or_zeros(s: &Subjects.Subject, said: [u256], wanted: u32) -> [u256
 
 // ---- What the plan has by its place
 
-/// The numbers among the functions of the module of those that others call, in the order of [write], the `tick` first,
-/// and behind them those that answer ([Modules.answers]).
+/// The numbers of the functions that others call, in the order of [write_placed], the `tick` first, and behind them
+/// those that answer ([Modules.answers]).
 export positional fn exports(s: &Subjects.Subject) -> [u32] {
   let all = stack(Lists.List(u32))
   for k in 0..s.m.functions.count {
@@ -894,7 +887,7 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     return put(&s, &f, made, of)
   }
   if row.is.form == .plain or row.is.form == .array or row.is.form == .view { made.given = amounts(&s, &f, of) }
-  if row.is.form == .reference and row.is.of == s.m.state and s.m.state != 0 and not s.m.is_raw {
+  if row.is.form == .reference and row.is.of == s.m.state and s.m.state != 0 {
     made.form = .owner
     made.name = f.it.module
     return put(&s, &f, made, of)

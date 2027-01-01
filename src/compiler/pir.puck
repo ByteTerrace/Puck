@@ -923,7 +923,7 @@ positional fn stem(body: &Body, value: u32) -> [u8] {
 
 /// The name of the struct in [name], which is that of a member of it: `row` in `row'3`, and in `row'3'0` for a part of
 /// that member. It is nothing for a name without such a number.
-export positional fn struct_of(name: [u8]) -> [u8] {
+positional fn struct_of(name: [u8]) -> [u8] {
   if (name[sat(length(name) - 1)] else '\'') == '\'' { return "" }
   var end: u64 = 0
   for k in 0..length(name) {

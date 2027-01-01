@@ -14,7 +14,7 @@
 /// turned down before it is answered, counted, failed or cut. A page cannot say its agent, and what opens a window of
 /// it has an address alone. So stand-ins for a page take what has the words of a browser instead ([open]), which keeps
 /// out a program that knocks, but not a page of another run.
-raw module Stands
+module Stands
 import Base64
 import Durations
 import Http
@@ -117,14 +117,16 @@ struct Visitor { stand: ptr door: Door link: u64 }
 
 /// The stand of [t].
 export positional fn stand_of(t: &Talk) -> &[Stand] where length(result) == 1 {
-  return view_from_pointer(&[Stand], t.stand, 1)
+  return unsafe { view_from_pointer(&[Stand], t.stand, 1) }
 }
 
 /// The job of [t], whose memory holds until its answer is out.
-export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 { return Jobs.at_address(t.job) }
+export positional fn job_of(t: &Talk) -> &[Jobs.Job] where length(result) == 1 {
+  return unsafe { Jobs.at_address(t.job) }
+}
 
 positional fn base_of(s: &Stand) -> &[Jobs.Base] where length(result) == 1 {
-  return view_from_pointer(&[Jobs.Base], s.base, 1)
+  return unsafe { view_from_pointer(&[Jobs.Base], s.base, 1) }
 }
 
 /// Copies [text] to where the stand keeps it.
@@ -133,7 +135,7 @@ export positional fn keep(s: &Stand, text: [u8]) -> [u8] { return base_of(&s)[0]
 /// The memory of the stand, for what its lists hold.
 export positional fn room_of(s: &Stand) -> &[Supplies.Supply] where length(result) == 1 {
   let b = &base_of(&s)[0]
-  return view_from_pointer(&[Supplies.Supply], address(b.room), 1)
+  return unsafe { view_from_pointer(&[Supplies.Supply], address(b.room), 1) }
 }
 
 // ---- What a request has
@@ -145,7 +147,7 @@ export positional fn header(t: &Talk, name: [u8]) -> [u8] {
 }
 
 /// Returns the value of [name] in [pairs], decoded, or an empty text.
-export positional fn pair(t: &Talk, pairs: [u8], name: [u8]) -> [u8] {
+positional fn pair(t: &Talk, pairs: [u8], name: [u8]) -> [u8] {
   let j = &job_of(&t)[0]
   let text = Urls.value_of(pairs = pairs, name = name) else ""
   let to: &[u8] = j.room.zeros(length(text))
@@ -365,7 +367,7 @@ export positional fn digest(t: &Talk, bytes: [u8]) -> [u8] {
 /// Opens the doors, from the port [first] on, or at any ports if that is 0, and has [serve], a `fn(talk: ptr)`, answer.
 /// The files of the hosts go to [folder]. With [is_for_page] the requests are those of a browser. Returns an empty view
 /// if a door does not open.
-export positional fn open(
+export positional unsafe fn open(
   folder: [u8],
   first: u32 in 0..=65000,
   serve: ptr,
@@ -406,7 +408,7 @@ export positional fn open(
 }
 
 // A visitor in the memory of the stand, as its thread takes it.
-positional fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) -> ptr {
+positional unsafe fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) -> ptr {
   let place: &[u64] = b.room.zeros(size(Visitor) / 8 + 1)
   if length(place) == 0 { return null }
   let one = &view_from_pointer(&[Visitor], address(place), 1)[0]
@@ -416,11 +418,11 @@ positional fn visitor(b: &Jobs.Base, stand: ptr, door: u32, link: u64) -> ptr {
   return address(place)
 }
 
-cell serving
+unsafe { cell serving }
 
-foreign puck { fn serve(talk: ptr) }
+unsafe { foreign puck { fn serve(talk: ptr) } }
 
-fn keep_door(given: ptr) -> u32 {
+unsafe fn keep_door(given: ptr) -> u32 {
   let way = &view_from_pointer(&[Visitor], given, 1)[0]
   let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
   while true unbounded {
@@ -437,7 +439,7 @@ fn keep_door(given: ptr) -> u32 {
   return 0
 }
 
-fn attend(given: ptr) -> u32 {
+unsafe fn attend(given: ptr) -> u32 {
   let way = &view_from_pointer(&[Visitor], given, 1)[0]
   let s = &view_from_pointer(&[Stand], way.stand, 1)[0]
   let b = &base_of(&s)[0]
@@ -479,20 +481,22 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   let text: [u8] = head[0..end]
   let lines = stack(Texts.Cursor(rest = text))
   let first = lines.read_part('\n')
-  let t = stack(Talk(
-    stand = address(s),
-    job = address(j),
-    door = door,
-    method = Texts.nth_part(first, ' ', 0),
-    target = Texts.nth_part(first, ' ', 1),
-    path = "",
-    query = "",
-    headers = [],
-    body = "",
-    status = 0,
-    out = Lists.List(memory = []),
-    heads = Lists.List(memory = []),
-  ))
+  let t = unsafe {
+    stack(Talk(
+      stand = address(s),
+      job = address(j),
+      door = door,
+      method = Texts.nth_part(first, ' ', 0),
+      target = Texts.nth_part(first, ' ', 1),
+      path = "",
+      query = "",
+      headers = [],
+      body = "",
+      status = 0,
+      out = Lists.List(memory = []),
+      heads = Lists.List(memory = []),
+    ))
+  }
   t.path = Texts.nth_part(t.target, '?', 0)
   t.query = t.target[length(t.path) + 1..] else ""
   let headers = stack(Lists.List(Http.Header))
@@ -594,8 +598,8 @@ positional fn respond(s: &Stand, t: &Talk) -> bool {
       let _ = answer(&t, status, "text/plain", "made to fail")
       tally(&t, "failed")
     } else {
-      let f = load(ptr, address(serving))
-      serve(at = f, talk = address(t))
+      let f = unsafe { load(ptr, address(serving)) }
+      unsafe { serve(at = f, talk = address(t)) }
       if t.status == 0 {
         note(&t, "no stand-in knows this address")
         let _ = answer(&t, 404, "text/plain", "no such thing")

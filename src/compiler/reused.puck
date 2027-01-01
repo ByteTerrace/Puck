@@ -43,7 +43,7 @@ positional fn named(name: [u8]) -> u16 {
 export struct Words { low: i32 = 0 high: i32 = 0 }
 
 /// What is known behind the notes that were gone through.
-export struct Known {
+struct Known {
   words: Words
   at: [i32; 16]        // By register the word that it holds,
   known: u32           // if its bit is set.
@@ -68,7 +68,7 @@ export struct Known {
 
 /// Begins with nothing known behind the first [body] notes of [n]. Of the first [labels] labels the caller says which
 /// ones a later jump goes to ([goes_back]). Any other label counts as one of these.
-export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, labels: u32) {
+positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, labels: u32) {
   w.words = words
   w.body = body
   w.met = n.supply.zeros(labels)
@@ -83,7 +83,7 @@ export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, l
 }
 
 /// Says that a jump to the [label] stands behind it. That has to be said before the label is gone through.
-export positional fn goes_back(w: &Known, label: u32) { if label < length(w.back) { w.back[label] = true } }
+positional fn goes_back(w: &Known, label: u32) { if label < length(w.back) { w.back[label] = true } }
 
 /// Does the notes of [n] from [first] on, all in one list with those that seldom run.
 export positional fn run(n: &Notes.Notes, first: u32, words: Words) {

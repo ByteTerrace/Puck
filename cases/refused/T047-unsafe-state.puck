@@ -1,0 +1,7 @@
+module SharedState
+
+// says T047
+state { lo: u32 = 0 hi: u32 = 1 } where lo <= hi
+
+// says R021
+fn read(s: &State) -> u32 { return unsafe { load_acquire(u32, address(s.lo)) } }

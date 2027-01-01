@@ -6,8 +6,7 @@
 ///
 ///     if not ManagedIdentities.user_assigned(&j, &who, .client, "<client id>") { return false }
 ///
-/// The module is raw because a credential has the addresses of its functions.
-raw module ManagedIdentities
+module ManagedIdentities
 import Admissions
 import Credentials
 import Dates
@@ -61,19 +60,21 @@ positional fn make(j: &Jobs.Job, to: &Credentials.Credential, kind: Selection, i
   let own: &[Setup] = room.copy(stack([Setup(kind = kind, id = room.copy(id))]))
   // This host has one identity by that name, so two credentials for it share their tokens.
   let word = match kind { system { "system" } client { "client" } object { "object" } resource { "resource" } }
-  to = Credentials.Credential(
-    name = "managed identity",
-    gives = u64(address(give)),
-    hears = u64(address(hear)),
-    own = u64(address(own)),
-    key = room.joined([word, "|", id]),
-  )
+  unsafe {
+    to = Credentials.Credential(
+      name = "managed identity",
+      gives = u64(address(give)),
+      hears = u64(address(hear)),
+      own = u64(address(own)),
+      key = room.joined([word, "|", id]),
+    )
+  }
   return not room.short or j.short()
 }
 
 // A token was turned down before its end (continuous access evaluation). The endpoints take no claims, so another token is
 // asked for, and the host may still give the same one.
-fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+unsafe fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   let wanted = &Credentials.want_at(want)[0]
   let answer = &view_from_pointer(&[HttpRequests.Response], response, 1)[0]
   if answer.status != u32(HttpMessages.Status.unauthorized)
@@ -158,7 +159,7 @@ positional fn host_of(j: &Jobs.Job) -> Host {
   return if has_arc then .arc else .machine
 }
 
-fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = &view_from_pointer(&[Setup], own, 1)[0]
   let wanted = &Credentials.want_at(want)[0]

@@ -218,7 +218,7 @@ export positional fn make(s: &Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
 }
 
 /// Says that a copy is saved if [a] and [b] share a register.
-export positional fn alike(s: &Work, a: Lir.Arg, b: Lir.Arg) {
+positional fn alike(s: &Work, a: Lir.Arg, b: Lir.Arg) {
   let x = a.register() else { return }
   let y = b.register() else { return }
   let first = &s.code.regs.must_row(x)[0]
@@ -317,7 +317,7 @@ export positional fn call(s: &Work, call: Lir.Call, defs: [Lir.Arg], uses: [Lir.
 }
 
 /// The kind of the word in which a value of [kind] is handed over.
-export positional fn word_of(s: &Work, kind: Kinds.Kind) -> Kinds.Kind {
+positional fn word_of(s: &Work, kind: Kinds.Kind) -> Kinds.Kind {
   if is_pair(kind) { return .u64 }
   if kind == .snorm16 { return .i16 }
   if kind == .float16 or kind == .open or kind == .none { s.refuse(.kind) }

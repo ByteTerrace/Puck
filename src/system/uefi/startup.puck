@@ -2,7 +2,7 @@
 /// follow Linux rules (`/`) and Linux `errno` numbers. Memory comes from `BootServices->AllocatePages`, command-line
 /// words from `EFI_LOADED_IMAGE_PROTOCOL.LoadOptions`, wall-clock time from `RuntimeServices->GetTime` and random bytes
 /// from `EFI_RNG_PROTOCOL`. There are no environment variables and no executable path.
-raw module Startup
+module Startup
 import Bytes
 import Durations
 import Firmware
@@ -51,12 +51,12 @@ struct State {
   last: Timers.Reading
 }
 
-cell state_cell
+unsafe { cell state_cell }
 
-fn state_ptr() -> ptr { return load(ptr, address(state_cell)) }
+unsafe fn state_ptr() -> ptr { return load(ptr, address(state_cell)) }
 
 // Initializes the cached firmware state once from [start] (`[ImageHandle, SystemTable]`).
-positional fn ensure(start: ptr) -> ptr {
+positional unsafe fn ensure(start: ptr) -> ptr {
   let existing = state_ptr()
   if existing != null or start == null { return existing }
   let image = load(ptr, start)
@@ -94,20 +94,20 @@ positional fn ensure(start: ptr) -> ptr {
 }
 
 /// Returns the firmware's `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL`, or `null` before [open_memory] or [argument].
-export fn console_out() -> ptr {
+export unsafe fn console_out() -> ptr {
   let p = state_ptr()
   return if p == null then null else State(p).console_out
 }
 
 /// Returns `EFI_BOOT_SERVICES`, or `null` before initialization.
-export fn boot_services() -> ptr {
+unsafe fn boot_services() -> ptr {
   let p = state_ptr()
   return if p == null then null else State(p).boot
 }
 
 /// Allocates [bytes] from the UEFI pool (`EfiLoaderData`), or returns `null`. Used by `Disk` to initialize
 /// `MemoryFiles`.
-export fn pool_take(bytes: u64) -> ptr {
+export unsafe fn pool_take(bytes: u64) -> ptr {
   let boot = boot_services()
   if boot == null { return null }
   let out = stack([null])
@@ -122,7 +122,7 @@ export fn pool_take(bytes: u64) -> ptr {
 }
 
 /// Returns pool memory from [pool_take] back to the firmware.
-export fn pool_give(memory: ptr) {
+export unsafe fn pool_give(memory: ptr) {
   let boot = boot_services()
   if boot != null and memory != null { let _ = Firmware.do_1(boot, Firmware.free_pool_at, memory) }
 }
@@ -131,10 +131,10 @@ export fn rules() -> Paths.Rules { return .linux }
 
 /// Switches the machine off (UEFI §8.5.1). It returns only before the start, or where the firmware cannot.
 export fn switch_off() {
-  let p = state_ptr()
-  if p == null { return }
-  let runtime = State(p).runtime
-  let _ = Firmware.do_4(runtime, Firmware.reset_system_at, ptr(Firmware.reset_shutdown), null, null, null)
+  let p = unsafe { state_ptr() }
+  if unsafe { p == null } { return }
+  let runtime = unsafe { State(p).runtime }
+  let _ = unsafe { Firmware.do_4(runtime, Firmware.reset_system_at, ptr(Firmware.reset_shutdown), null, null, null) }
 }
 
 // Parses the [index]-th whitespace-separated word from the NUL-terminated UCS-2 [units] into UTF-8 in [to]. Quoted
@@ -175,7 +175,7 @@ positional fn argument_in_ucs2(units: [u16], index: u64, to: &[u8]) -> Services.
   return Services.Word()
 }
 
-export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   let p = ensure(start)
   if p == null { return Services.Word() }
   let s = &State(p)
@@ -184,44 +184,44 @@ export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   return argument_in_ucs2(units, from, &to)
 }
 
-export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   let _ = ensure(start)
   return Services.Answer(code = no_entry)
 }
 
-export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   let _ = ensure(start)
   to[0] = '/' else { return Services.Answer(value = 1) }
   return Services.Answer(value = 1)
 }
 
-export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   let _ = ensure(start)
   return Services.Answer(code = not_supported)
 }
 
 export fn random(to: &[u8]) -> u32 {
-  let p = state_ptr()
-  if p == null { return not_supported }
-  let rng = State(p).rng
-  if rng == null { return not_supported }
+  let p = unsafe { state_ptr() }
+  if unsafe { p == null } { return not_supported }
+  let rng = unsafe { State(p).rng }
+  if unsafe { rng == null } { return not_supported }
   if length(to) == 0 { return 0 }
-  let status = Firmware.do_4(rng, Firmware.get_rng_at, rng, null, ptr(length(to)), address(to))
+  let status = unsafe { Firmware.do_4(rng, Firmware.get_rng_at, rng, null, ptr(length(to)), address(to)) }
   return if status == 0 then 0 else not_supported
 }
 
 // A stall counts from the latest reading, even when the wall clock has already advanced by several seconds.
 export fn stall(milliseconds: u32) -> bool {
   if milliseconds == 0 { return true }
-  let p = state_ptr()
-  if p == null { return false }
-  let s = &State(p)
-  if s.boot == null { return false }
+  let p = unsafe { state_ptr() }
+  if unsafe { p == null } { return false }
+  let s = unsafe { &State(p) }
+  if unsafe { s.boot == null } { return false }
   let _ = timer()
   var left = Durations.milliseconds(milliseconds).whole_microseconds()
   while left > 0 bound greatest(u32) {
     let step = min(left, stall_chunk_us)
-    if Firmware.do_1(s.boot, Firmware.stall_at, ptr(step)) != 0 { return false }
+    if unsafe { Firmware.do_1(s.boot, Firmware.stall_at, ptr(step)) != 0 } { return false }
     s.last = s.last.plus(Durations.microseconds(step))
     left = left - step
   }
@@ -246,10 +246,10 @@ example {
 }
 
 export fn timer() -> Timers.Reading {
-  let p = state_ptr()
-  if p == null { return Timers.Reading(nanoseconds = 0) }
-  let s = &State(p)
-  let wall = Firmware.clock(s.runtime) else { return s.last }
+  let p = unsafe { state_ptr() }
+  if unsafe { p == null } { return Timers.Reading(nanoseconds = 0) }
+  let s = unsafe { &State(p) }
+  let wall = unsafe { Firmware.clock(s.runtime) } else { return s.last }
   if let first = s.first { s.last = measured(s.last, first, wall) } else { s.first = wall }
   return s.last
 }
@@ -257,29 +257,31 @@ export fn timer() -> Timers.Reading {
 export fn now() -> u64 { return timer().nanoseconds }
 
 export fn unix_nanoseconds() -> u64 {
-  let p = state_ptr()
-  if p == null { return 0 }
-  return Firmware.read_unix_ns(State(p).runtime)
+  let p = unsafe { state_ptr() }
+  if unsafe { p == null } { return 0 }
+  return unsafe { Firmware.read_unix_ns(State(p).runtime) }
 }
 
 // ---- Memory
 
 // Callbacks for [Pages.windows] with `flat = true`.
-foreign c {
-  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then Firmware.reserve_pages(boot_services(), bytes) else at
-  }
-  fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & mem_release != 0 {
-      return if Firmware.release_pages(boot_services(), at) then 1 else 0
-    } else if at != null and bytes > 0 {
-      Bytes.fill(to = at, value = 0, count = bytes)
+unsafe {
+  foreign c {
+    fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+      return if kind & mem_reserve != 0 then Firmware.reserve_pages(boot_services(), bytes) else at
     }
-    return 1
+    fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
+      if kind & mem_release != 0 {
+        return if Firmware.release_pages(boot_services(), at) then 1 else 0
+      } else if at != null and bytes > 0 {
+        Bytes.fill(to = at, value = 0, count = bytes)
+      }
+      return 1
+    }
   }
 }
 
-export fn open_memory(start: ptr, to: &Pages.System) {
+export unsafe fn open_memory(start: ptr, to: &Pages.System) {
   if ensure(start) == null { return }
   to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
   to.flat = true

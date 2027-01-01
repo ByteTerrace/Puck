@@ -61,7 +61,7 @@ export positional fn local(port: u16, loopback: bool) -> SocketAddress {
 
 /// A flood of oversized datagrams must not hold up a tick. Allow four reads per batch slot, as the page server does
 /// between polls of its WebSocket.
-export const reads_most: u32 = 64
+const reads_most: u32 = 64
 
 /// Sends each datagram even if an earlier one failed. Only the last failure is reported.
 export positional fn send_batch(
@@ -176,7 +176,7 @@ export enum Step {
 
 /// Wait a second between failed binds. A player needs time to free a port, and opening a socket every tick would waste
 /// system resources.
-export const again_after: u64 = 1000000000
+const again_after: u64 = 1000000000
 
 /// Decides whether to bind, keep or close the socket after a tick. A new request takes effect immediately, even during
 /// a retry delay. Pass port 0 when the world exports no datagrams.

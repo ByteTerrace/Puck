@@ -132,7 +132,7 @@ export struct Sheet {
   name: [u8]
   implements: [u8]     /// The interface that it implements, if it does.
   binding: [u8]        /// The digest by which others import it.
-  raw: bool            /// Whether it works with raw memory.
+  needs_node: bool     /// An entry has effect node.
   uses: [[u8]]         /// The modules that it imports.
   state: [u8]          /// The descriptor of its state.
   image: [u8]
@@ -984,19 +984,15 @@ positional fn exports(w: &Work) {
   for one in w.world.world.exports.used() {
     if one.of.is != .state { continue }
     let instance = w.instance_of(one.of.instance)
-    let type = w.world.member_type(one.of.module, one.of.number)
+    let type = one.of.member_type()
     let own = w.laid_type(w.world.types(type.module), type.type)
     let sheet = w.chosen[instance] else Blueprints.none
     let at = w.member_at(w.sheets[sheet].state else "", one.of.number)
-    w.supply.push(
-      &all,
-      Blueprints.Export(
-        key = one.name,
-        layout = own.name,
-        offset = sat((w.plan.blocks[wrap(instance + 1)].offset else 0) + at),
-        bytes = own.bytes,
-      ),
-    )
+    let offset: u32 = w.plan.blocks[instance + 1].offset + at + one.of.within else {
+      w.halt(.order, "the exported field lies outside the state arena")
+      return
+    }
+    w.supply.push(&all, Blueprints.Export(key = one.name, layout = own.name, offset = offset, bytes = own.bytes))
   }
   w.plan.exports = all.used()
 }
@@ -1074,7 +1070,7 @@ const opaque: u32 = 0x3f800000
 /// draws on the processors and takes machine code.
 export const graphics_vulkan: u32 = 1
 export const graphics_web: u32 = 2
-export const graphics_processor: u32 = Blueprints.processor
+const graphics_processor: u32 = Blueprints.processor
 
 // Where the member [member] of the state that [layout] describes lies in it.
 positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {

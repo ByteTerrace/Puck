@@ -45,8 +45,7 @@ export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> b
   return is_same(own, proof)
 }
 
-// The compiler holds the compare of secrets to a time that depends on the lengths alone, as in `Secrets.same`, whose
-// module is raw.
+// The compiler holds the compare of secrets to a time that depends on the lengths alone, as in `Secrets.same`.
 positional fn is_same(a: [secret u8], b: [secret u8]) -> bool { return reveal(a == b) }
 
 property(a: [u8], b: [u8]) { is_same(a, b) == (a == b) and is_same(a, a) }

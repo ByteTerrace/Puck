@@ -1,6 +1,6 @@
 /// Checks comments: where `///` may stand, and that each link `[Module.name]` leads to a declaration (`spec/lang.md`,
-/// "Documentation"). It is `raw` because the trees of other files lie at addresses.
-raw module Comments
+/// "Documentation").
+module Comments
 import Builtins
 import Emptied
 import Files
@@ -42,7 +42,7 @@ struct Check {
 export struct Linked { start: u32 = 0 end: u32 = 0 file: u64 = 0 top: u32 = 0 item: u32 = 0 last: bool = false }
 
 positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
+  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
 }
 
 // The name by which a link leads to an item of a module.
@@ -99,11 +99,11 @@ positional fn put_items(room: &Supplies.Supply, tree: &Grammar.Tree, to: &Lists.
   while at < end bound nowhere {
     let own = tree.kind(at)
     let next = tree.node(at).next
-    if own == .Foreign and all {
+    if own == .Unsafe or (own == .Foreign and all) {
       at = wrap(at + 1)
       continue
     }
-    let is_left_out = own == .Import or own == .Takes or own == .Raw or own == .Example
+    let is_left_out = own == .Import or own == .Takes or own == .Example
     if not is_left_out and (all or is_seen(&tree, goal.top, at)) {
       var one = goal
       one.item = at
@@ -558,7 +558,7 @@ positional fn mark(tree: &Grammar.Tree, above: &[bool], beside: &[bool]) {
       if kind == .Module {
         var at = wrap(top + 1)
         while at < whole.next bound nowhere {
-          if tree.kind(at) != .Raw and tree.kind(at) != .Takes {
+          if tree.kind(at) != .Takes {
             head = tree.node(at).first
             break
           }

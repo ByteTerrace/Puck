@@ -1,5 +1,5 @@
 /// Works in repositories on the disk, in each form that they can have. See the README.
-raw module GitTrials takes Program, Console, Environment, Heaps, FileSystem, Memory
+module GitTrials takes Program, Console, Environment, Heaps, FileSystem, Memory
 import Arenas
 import Console
 import Deflates
@@ -586,7 +586,7 @@ positional fn takes(
   sender.open(&from)
   let _ = sender.add(id, kind, GitIds.Id())
   if not sender.write(&t.r.store, true, &pack, &why) { return false }
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
   let v = stack(GitReceives.Receiver)
   if not v.begin(&t.r.store, &system, 1, [], limits, &from, &why) { return false }
   if not v.feed(pack.used(), &why) {
@@ -615,7 +615,7 @@ positional fn thin_pack(t: &GitRuns.Run, base: GitIds.Id) -> [u8] {
 // A thin pack fits until the receiver puts the missing base in it.
 positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
   let base = t.r.store.write(.blob, "base", &why) else GitIds.Id()
   let id = GitIds.of(t.r.naming, .blob, "next") else GitIds.Id()
   let pack = thin_pack(&t, base)
@@ -643,7 +643,7 @@ positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
 // again, so it has to be refused as it comes.
 positional fn chains(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
   let packer = stack(Deflates.Packer)
   packer.open(&t.room)
   for is_short in stack([true, false]) {
@@ -693,7 +693,7 @@ positional fn chains(t: &GitRuns.Run, from: &Memory.Source) {
 // A pack that has one object two times. An index of it could name each only once.
 positional fn doubles(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
   let packer = stack(Deflates.Packer)
   packer.open(&t.room)
   let pack = stack(Lists.List(u8))
@@ -884,9 +884,9 @@ positional fn settings(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) 
 
 const stack_bytes: u64 = 8 << 20
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = stack_bytes) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = stack_bytes) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let disk = stack(SystemErrors.Failure)
   let words = stack(Lists.List(Environment.Argument))

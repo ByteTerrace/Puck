@@ -70,7 +70,6 @@ positional fn written(c: &Writing.Writer, at: u32, f: Modules.Function) {
     let _ = c.s.m.functions.set(index = at, item = own)
     return
   }
-  if c.s.m.is_raw and f.marks & .exported != .none and length(first) > 0 { raw_versions(&c, f.node) }
   let from = c.s.m.functions.count
   versions(&c, at, f, first)
   if f.twin != nowhere { versions(&c, at, twin, second) }
@@ -148,21 +147,10 @@ positional fn differ(c: &Writing.Writer, node: u32, from: u32, end: u32) {
   }
 }
 
-positional fn raw_versions(c: &Writing.Writer, node: u32) {
-  c.s.tell_at(
-    .T040,
-    c.s.tree.node(node).first,
-    "A `raw` module cannot export this set of signatures\nhelp: Export a function with fixed types.\nplaceholder: ",
-    "",
-    "",
-  )
-}
-
 // Reads what the function [f] takes and gives, where the names of a version stand for what it is for.
 positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   let node = f.node
   f.opens = Opening.begin(&c.s, node)
-  if f.opens != 0 and c.s.m.is_raw { f.marks = f.marks | .stays }
   f.state = .begun
   let from = c.s.m.params.count
   let takes = c.s.child(node, .Parameters)
@@ -181,6 +169,13 @@ positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   clauses(&c, &f, gives, ends)
   Opening.end(&c.s)
   if f.role == .entry { entry(&c, f) }
+  if f.role == .plain or f.role == .asked {
+    let pointer = c.s.plain(.ptr)
+    if f.gives == pointer or any(for param in (f.params.view(c.s.m.params.used()) else []) { param.type == pointer }) {
+      if f.role == .plain { c.s.needs_unsafe(node, "A function with a pointer in its signature") }
+      f.marks = f.marks | .unsafe_call
+    }
+  }
   if f.state == .broken { return }
   if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
   if f.role == .plain and f.asker != 0 { Enquiring.check(&c.s, f) }
@@ -275,6 +270,9 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     // Only constants store functions, so what has one is handed to no function and to no script.
     // A view has what its elements have, and a reference what its struct has.
     let taken = c.s.row(type)
+    if taken.is.form == .reference and taken.is.of == c.s.m.state and c.s.m.state != 0 {
+      f.marks = f.marks | .reads_state
+    }
     let takes = if taken.is.form == .view or taken.is.form == .reference then c.s.row(taken.is.of) else taken
     if c.s.is_known(type) and takes.is.form != .behaviour and takes.traits & .entries != .none {
       Dispatching.kept_outside(&c, said)
@@ -305,8 +303,11 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
       let is = c.s.row(type).is
       let hands_on = is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)
       if not hands_on { Exporting.shown(&c, type, one) }
-      let is_state = is.form == .reference and is.of == c.s.m.state and c.s.m.state != 0 and not c.s.m.is_raw
-      if c.s.m.params.count > from + 1 and is_state {
+      let is_state = is.form == .reference and is.of == c.s.m.state and c.s.m.state != 0
+      // In the node ABI the host table comes before the state.
+      let first = c.s.row((c.s.m.params.get(from) else Modules.Param()).type).is
+      let behind_host = first.form == .special and c.s.text(first.name) == "Host" and c.s.m.params.count == from + 2
+      if c.s.m.params.count > from + 1 and is_state and not behind_host {
         c.s.tell(
           .T036,
           one,
@@ -695,15 +696,7 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
   }
   let has_library = c.s.word(all, 2) != "{"
   let is_first = c.s.first(all) == node
-  if is_first and not c.s.m.is_raw {
-    c.s.tell(
-      .E012,
-      all,
-      "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
-      "A `foreign` declaration",
-      "",
-    )
-  }
+  if is_first { c.s.needs_unsafe(all, "A `foreign` declaration") }
   if is_first and by == .puck and has_library {
     c.s.tell_at(
       .N005,

@@ -62,17 +62,17 @@ export enum Fault: u32 {
 }
 
 /// The most types of a draft.
-export const most_types: u32 = 1 << 24
+const most_types: u32 = 1 << 24
 
 /// What a type takes, as a [Measures.Extent] says it, where zero stands for a type that is not written yet.
-export struct Taken { bytes: u32 in 0..=Measures.most = 0 align: u32 in 0..=Measures.most_align = 0 }
+struct Taken { bytes: u32 in 0..=Measures.most = 0 align: u32 in 0..=Measures.most_align = 0 }
 
 fn taken(all: Measures.Extent) -> Taken { return Taken(bytes = all.bytes, align = all.align) }
 fn extent(of: Taken) -> Measures.Extent { return Measures.Extent(bytes = of.bytes, align = max(of.align, 1)) }
 
 /// What the writer keeps of each type that it wrote: its record in the descriptor, what it takes, and for a struct
 /// where its members begin.
-export struct Known {
+struct Known {
   at: u32 = 0
   end: u32 = 0
   all: Taken = Taken()
@@ -91,12 +91,12 @@ export struct Known {
 
 /// A type on a way down from the last one. For a struct in a block: the byte of the descriptor at which the next member
 /// begins, how many are still to come, and the byte of the block at which the struct lies.
-export struct Level { next: u32 = 0 left: u32 = 0 at: u32 }
+struct Level { next: u32 = 0 left: u32 = 0 at: u32 }
 
 /// The memory that [write] takes from its caller: a [Known], an index and a level for each type of the draft, and the
 /// slots of a map that holds a number for each, all of them zero, and those of another for the keys in the draft, of
 /// which each takes 3 bytes or more. [fault] says why [write] or [check] gave none, and [type] at which record.
-export struct Room {
+struct Room {
   known: &[Known]
   index: &[u32]
   levels: &[Level]
@@ -625,7 +625,7 @@ positional fn finish(s: &Work, types: u32, rule: u32, image: [u8]) {
 /// the value [image], or all zeros where that is empty. Returns the bytes that the descriptor takes, of which [out]
 /// holds as many as it has room for, or `none` with a fault in [scratch] where the draft says no layout. [out] has at
 /// least 32 bytes more than the draft.
-export fn write(rule: u32, count: u32, draft: [u8], image: [u8], scratch: &Room, out: &[u8]) -> u64? {
+fn write(rule: u32, count: u32, draft: [u8], image: [u8], scratch: &Room, out: &[u8]) -> u64? {
   let s = stack(Work)
   s.begin(scratch, out)
   s.r.open(draft)
@@ -687,7 +687,7 @@ export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], f
 /// Checks the descriptor [text] and puts its default value in [image], whose length is the size that the descriptor
 /// says and which is all zero. [out] is as long as the descriptor. Returns `.none` if it is what [write] makes of the
 /// layout that it says.
-export fn check(text: [u8], image: &[u8], scratch: &Room, out: &[u8]) -> Fault {
+fn check(text: [u8], image: &[u8], scratch: &Room, out: &[u8]) -> Fault {
   let s = stack(Work)
   s.begin(scratch, out)
   s.r.open(text)

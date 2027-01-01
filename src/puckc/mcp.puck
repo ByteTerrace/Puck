@@ -18,7 +18,7 @@ import Texts
 import Valued
 
 /// The revision without a handshake,
-export const modern: [u8] = "2026-07-28"
+const modern: [u8] = "2026-07-28"
 // and those with one, the newest first.
 const legacy: [[u8]] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 // How the server calls itself.
@@ -230,7 +230,7 @@ export enum Tool: u8 {
 }
 
 /// What the value of an argument is.
-export enum Takes: u8 {
+enum Takes: u8 {
   text = 0
   number = 1
   truth = 2

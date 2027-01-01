@@ -35,7 +35,7 @@ export positional fn due_in_lanes(c: &Writing.Writer, node: u32, want: u32) -> u
 }
 
 /// What another module has by the name behind the dot.
-export positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
+positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
   let base = c.s.first(node)
   let at = c.s.module_named(c.s.name(base, 0))
   if at == nowhere {
@@ -68,7 +68,7 @@ export positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
 }
 
 /// The member of [found] that `.name` of [node] names.
-export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
   let is = c.s.row(found.type).is
   let d = &c.draft
@@ -93,8 +93,12 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     let nth = first_position(for one in parts where one.name == run) else { return no_member(&c, node, found) }
     let type = parts[nth].type
     if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
-    // Only a raw module may change what a `Memory.Source` promises.
-    let writes = found.writes and (c.s.m.is_raw or not Naming.is_source_type(&c, found.type))
+    let source = found.writes and Naming.is_source_type(&c, found.type)
+    let writes = found.writes and (not source or c.s.permits(node))
+    if source and writes {
+      c.s.needs_unsafe(node, "Opening a memory source for writing")
+      Writing.reaches_node(&c)
+    }
     let at = d.pure(Core.Step(op = .member, type = d.place_type(type, writes), number = nth), stack([found.value]))
     return Settling.place(&c, at, type, writes)
   }
@@ -148,13 +152,13 @@ positional fn of_id(c: &Writing.Writer, node: u32, found: Writing.Found, name: [
 }
 
 /// Whether the state of the type [type], of another module, is one that this does not show.
-export positional fn is_hidden(c: &Writing.Writer, type: u32) -> bool {
+positional fn is_hidden(c: &Writing.Writer, type: u32) -> bool {
   let m = &c.s.home_of(c.s.module_named(c.s.row(type).is.home))[0] else { return false }
   return not m.is_state_exported
 }
 
 /// What the member [name] of the [script] gives, of a field or of a copy, which [node] asks.
-export positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, name: [u8]) -> Writing.Found {
+positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, name: [u8]) -> Writing.Found {
   if name == "running" { return Operating.truth(&c, Scripting.is_running(&c, script)) }
   if name == Waiting.answer_name and length(c.s.parts(script.type)) > Waiting.answer {
     if script.is == .place {
@@ -178,7 +182,7 @@ export positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Fo
   return Operators.value(&c, Scripting.ticks_left(&c, script), c.s.plain(.u32))
 }
 
-export positional fn no_member(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
+positional fn no_member(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
   let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
   if found.is == .exact {
     c.s.tell(.N010, node, "`{a}` has no member `{b}`", "integer", name)
@@ -241,7 +245,7 @@ positional fn written_to(s: &Subjects.Subject, node: u32) -> u32? {
 }
 
 /// The state before, which `migrate` reads as `old`.
-export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
+positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
   let role = (c.s.m.functions.get(c.function) else Modules.Function()).role
   if role != .migrate {
     Naming.unknown_name(&c, c.s.first(node), "old")

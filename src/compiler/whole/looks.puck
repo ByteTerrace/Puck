@@ -27,7 +27,7 @@
 /// It takes the memory of the whole program, read and proved, until [close], and while worlds are held against their
 /// modules nearly as much again. [names] costs a few walks over a module, once. [worth] costs each time a walk over the
 /// nodes of the module and the proof of one function.
-raw module Looks
+module Looks
 import Arenas
 import Bounds
 import BuildCaches
@@ -141,7 +141,7 @@ export struct Held {
 
 /// Returns `false` if the system gives no memory. In any case [close] has to follow. [by] has to stay until then.
 export positional fn open(h: &Held, by: &Pages.System) -> bool {
-  h.by = address(by)
+  unsafe { h.by = address(by) }
   h.program.lends_files = true
   // Zeroed memory has none of the defaults of a struct, and checks that may do no work would leave all unjudged.
   h.program.effort = Effort.Effort()
@@ -152,10 +152,10 @@ export positional fn open(h: &Held, by: &Pages.System) -> bool {
 }
 
 positional fn system(h: &Held) -> &[Pages.System] where length(result) == 1 {
-  return view_from_pointer(&[Pages.System], ptr(h.by), 1)
+  return unsafe { view_from_pointer(&[Pages.System], ptr(h.by), 1) }
 }
 
-positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
+positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
@@ -186,7 +186,7 @@ export positional fn without_torn_tests(room: &Supplies.Supply, file: u64, by: &
   let none = stack(Mended(first = Said.Mistake(start = 0, end = 0, code = .S001)))
   var found = none
   if file == 0 { return found }
-  let own = &file_at(file)[0]
+  let own = unsafe { &file_at(file)[0] }
   let tree = &own.tree
   let source = tree.tokens.source
   // `puckc check` sees no torn test in a file without a module or an interface, of which the program has nothing.
@@ -213,9 +213,9 @@ export positional fn without_torn_tests(room: &Supplies.Supply, file: u64, by: &
     }
   }
   if is_first { return found }
-  found.file = u64(Files.read(source = text, asked = .tree, by = &by))
+  unsafe { found.file = u64(Files.read(source = text, asked = .tree, by = &by)) }
   if found.file == 0 { return found }
-  let left = &file_at(found.file)[0]
+  let left = unsafe { &file_at(found.file)[0] }
   // A mistake of syntax that the text had not is left only where the end of a test was taken wrong.
   found.is_bounded = all(for one in left.mistakes {
     Sourcing.is_remark(one) or any(for had in own.mistakes { had.code == one.code and had.start == one.start })
@@ -260,7 +260,7 @@ positional fn begins_item(line: [u8]) -> bool {
   let n = word_length(line)
   let word = line[0..n] else ""
   if n == 0 { return false }
-  let is_word = any(for one in Grammar.items { one == word }) or Texts.has_word("module interface world node raw", word)
+  let is_word = any(for one in Grammar.items { one == word }) or Texts.has_word("module interface world node", word)
   if not is_word { return false }
   var k = n
   while (line[k] else 0) == ' ' bound greatest(u32) { k = sat(k + 1) }
@@ -321,7 +321,7 @@ export positional fn put_beside(h: &Held, path: [u8], name: [u8], text: [u8], is
 export positional fn hold(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache], watch: &Crews.Watch) -> Came {
   if h.came != .nothing { return h.came }
   var own = crew
-  own.watch = u64(address(watch))
+  unsafe { own.watch = u64(address(watch)) }
   let p = &h.program
   let by = &system(&h)[0]
   p.keeps_names = true
@@ -357,7 +357,7 @@ export positional fn look(
 ) -> Came {
   if to.came != .nothing { return to.came }
   let by = &system(&of)[0]
-  to.by = of.by
+  unsafe { to.by = of.by }
   if not to.arena.open(by = &by, first = first_bytes) { return ends(&to, .failed, "") }
   to.arena.count_as(u32(Purposes.Purpose.checked))
   to.room.open(&to.arena.source)
@@ -367,11 +367,11 @@ export positional fn look(
   let lending = Sourcing.lend(&p, &of.program, path, used, &by)
   if lending == .others { return ends(&to, .needs_whole, "") }
   if lending == .no_memory { return ends(&to, .failed, "out of memory looking at a text\n") }
-  let tree = &file_at(used)[0].tree
+  let tree = unsafe { &file_at(used)[0].tree }
   let has_plan = any(for node in 0..u32(length(tree.nodes)) { tree.kind(node) == .World or tree.kind(node) == .Node })
   to.room.push(&to.lent, Lent(path = to.room.copy(path), file = used, is_asked = not p.skims, has_plan = has_plan))
   var own = crew
-  own.watch = u64(address(watch))
+  unsafe { own.watch = u64(address(watch)) }
   p.cache = cache
   let is_read = Sourcing.read(&p, not p.skims, own, &by)
   if not is_read and not Crews.goes_on(own) { return ends(&to, .gave_way, "") }
@@ -421,7 +421,7 @@ positional fn take_messages(h: &Held, path: [u8]) {
 positional fn is_withheld(h: &Held, path: [u8], said: Said.Mistake) -> bool {
   let torn = first(for one in h.torn.used() where one.path == path { one }) else { return false }
   if not torn.left.is_bounded or said.code == .E018 { return true }
-  return any(for had in file_at(torn.own)[0].mistakes { had.code == said.code and had.start == said.start })
+  return any(for had in unsafe { file_at(torn.own)[0].mistakes } { had.code == said.code and had.start == said.start })
 }
 
 // Takes for each file that was added without its torn tests what its own text says of its syntax, and why its test is
@@ -429,7 +429,7 @@ positional fn is_withheld(h: &Held, path: [u8], said: Said.Mistake) -> bool {
 positional fn take_torn_messages(h: &Held, path: [u8]) {
   for torn in h.torn.used() {
     if path != "" and torn.path != path { continue }
-    let own = &file_at(torn.own)[0]
+    let own = unsafe { &file_at(torn.own)[0] }
     for said in own.mistakes {
       // In a file of which nothing more is judged only the mistakes are said.
       if Sourcing.is_remark(said) { continue }
@@ -463,7 +463,7 @@ positional fn ends(h: &Held, how: Came, why: [u8]) -> Came {
 
 // Does [ends] for work that did not come to its end, for the reason [why] unless [watch] says that somebody ended it.
 positional fn stopped(h: &Held, watch: &Crews.Watch, why: [u8]) -> Came {
-  let was_ended = atomic_add(u32, address(watch.ended), 0) != 0
+  let was_ended = unsafe { atomic_add(u32, address(watch.ended), 0) != 0 }
   return if was_ended then ends(&h, .gave_way, "") else ends(&h, .failed, why)
 }
 
@@ -484,7 +484,7 @@ positional fn hold_plans(h: &Held, crew: Crews.Crew, cache: &[BuildCaches.Cache]
     return ends(&h, .failed, "out of memory checking the worlds\n")
   }
   for one in h.lent.used() {
-    Worldmaking.add_read(&w, one.path, file_at(one.file)[0].tree.tokens.source, one.file, one.is_asked)
+    Worldmaking.add_read(&w, one.path, unsafe { file_at(one.file)[0].tree.tokens.source }, one.file, one.is_asked)
   }
   for k in 0..h.lent.count {
     if let one = &h.lent.used()[k] { one.has_plan = any(for said in w.declaring.used() { said.path == one.path }) }
@@ -514,7 +514,7 @@ positional fn take_plans(h: &Held, w: &Sourcing.Program) -> Came {
   var edits: [Said.Edit] = []
   for one in w.told.used() {
     if Sourcing.has_told(&h.program, one) { continue }
-    let at = u64(address(one.words))
+    let at = unsafe { u64(address(one.words)) }
     if at != from or length(words) != length(one.words) or length(edits) != length(one.all) {
       words = h.room.copy(one.words)
       edits = h.room.copy(one.all)
@@ -538,7 +538,7 @@ positional fn take_plans(h: &Held, w: &Sourcing.Program) -> Came {
 /// Gives back all memory of [h], and leaves the files open that were lent to it.
 export positional fn close(h: &Held) {
   // The program only borrows these, and reads none of them on its way out.
-  for one in h.torn.used() { file_at(one.left.file)[0].arena.close() }
+  for one in h.torn.used() { unsafe { file_at(one.left.file)[0].arena.close() } }
   Sourcing.close(&h.program)
   h.arena.close()
 }

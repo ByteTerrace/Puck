@@ -847,7 +847,7 @@ positional fn of_constants(
 }
 
 /// Tells that the divisor at [node] is zero.
-export positional fn zero(c: &Writing.Writer, node: u32) {
+positional fn zero(c: &Writing.Writer, node: u32) {
   c.s.tell(.R002, node, "The divisor is zero\nhelp: Use a nonzero divisor.\nplaceholder: 1", "", "")
 }
 
@@ -1043,7 +1043,7 @@ positional fn left_of(c: &Writing.Writer, node: u32) -> u32 {
 }
 
 /// [found] as an operand of [op], which works in [type].
-export positional fn operand(c: &Writing.Writer, found: Writing.Found, type: u32, op: Core.Op, node: u32) -> u32 {
+positional fn operand(c: &Writing.Writer, found: Writing.Found, type: u32, op: Core.Op, node: u32) -> u32 {
   if found.is == .exact {
     let single = if lanes_of(&c, type) > 1 then spread(&c, type, 1) else type
     let end = c.s.m.exacts.end(found.exact)
@@ -1525,7 +1525,7 @@ export positional fn with_kind(c: &Writing.Writer, type: u32, kind: Kinds.Kind) 
 }
 
 /// Has each of [all], which may count steps of another unit, count those of which [unit] are 1, as values of [type].
-export positional fn alike(c: &Writing.Writer, all: [u32], unit: Edges.End, type: u32, to: &Lists.List(u32)) {
+positional fn alike(c: &Writing.Writer, all: [u32], unit: Edges.End, type: u32, to: &Lists.List(u32)) {
   for one in all { c.draft.room.push(&to, c.draft.in_unit(one, unit, type)) }
 }
 

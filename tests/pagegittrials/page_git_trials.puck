@@ -1,6 +1,6 @@
 /// The trials of `src/git` and `src/github` against their stand-ins in a page, which `nettrials serve` keeps open. The
 /// words of the program are the addresses of the doors, and the page has the files in its memory.
-raw module PageGitTrials takes Arenas, Console, Credentials, Disk, Environment, GitHub, GitHubStand, GitHubTrials, GitServerTrials, Heaps, Http, HttpRequests, Jobs, Memory, Native, Pages, PageSide, Program, Services, Stands, Startup, Streams, Surroundings, Threads, TrialRuns
+module PageGitTrials takes Arenas, Console, Credentials, Disk, Environment, GitHub, GitHubStand, GitHubTrials, GitServerTrials, Heaps, Http, HttpRequests, Jobs, Memory, Native, Pages, PageSide, Program, Services, Stands, Startup, Streams, Surroundings, Threads, TrialRuns
 import Environment
 import GitHubStand
 import GitHubTrials
@@ -13,9 +13,9 @@ import Surroundings
 import SystemErrors
 import TrialRuns
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(2) }

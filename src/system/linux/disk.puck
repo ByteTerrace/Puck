@@ -1,45 +1,47 @@
 /// Files and folders of Linux ([Services.Disk]), by the names of the C library, so that it does not matter for which
 /// processor. A path is bytes and goes to the system as it is, with a NUL behind it. The number of a file is that of
 /// its descriptor and one more.
-raw module Disk
+module Disk
 import Bytes
 import Services
 import Views
 
-foreign sysv "libc.so.6" {
-  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
-  fn c_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
-  fn c_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
-  fn c_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
-  fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
-  fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
-  fn c_pread(fd: i32, bytes: ptr, count: u64, at: i64) -> i64 as "pread64" version "GLIBC_2.2.5"
-  fn c_pwrite(fd: i32, bytes: ptr, count: u64, at: i64) -> i64 as "pwrite64" version "GLIBC_2.2.5"
-  fn c_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
-  fn c_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
-  fn c_fchmod(fd: i32, mode: u32) -> i32 as "fchmod" version "GLIBC_2.2.5"
-  fn c_statx(folder: i32, path: ptr, flags: i32, mask: u32, to: ptr) -> i32 as "statx" version "GLIBC_2.28"
-  fn c_access(path: ptr, mode: i32) -> i32 as "access" version "GLIBC_2.2.5"
-  fn c_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
-  fn c_renameat2(
-    from_folder: i32,
-    from: ptr,
-    to_folder: i32,
-    to: ptr,
-    flags: u32,
-  ) -> i32 as "renameat2" version "GLIBC_2.28"
-  fn c_link(from: ptr, to: ptr) -> i32 as "link" version "GLIBC_2.2.5"
-  fn c_symlink(target: ptr, path: ptr) -> i32 as "symlink" version "GLIBC_2.2.5"
-  fn c_readlink(path: ptr, to: ptr, room: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
-  fn c_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
-  fn c_utimensat(folder: i32, path: ptr, times: ptr, flags: i32) -> i32 as "utimensat" version "GLIBC_2.6"
-  fn c_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
-  fn c_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
-  fn c_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
-  fn c_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
-  fn c_readdir(folder: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
-  fn c_dirfd(folder: ptr) -> i32 as "dirfd" version "GLIBC_2.2.5"
-  fn c_closedir(folder: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+    fn c_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+    fn c_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
+    fn c_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+    fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+    fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+    fn c_pread(fd: i32, bytes: ptr, count: u64, at: i64) -> i64 as "pread64" version "GLIBC_2.2.5"
+    fn c_pwrite(fd: i32, bytes: ptr, count: u64, at: i64) -> i64 as "pwrite64" version "GLIBC_2.2.5"
+    fn c_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
+    fn c_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
+    fn c_fchmod(fd: i32, mode: u32) -> i32 as "fchmod" version "GLIBC_2.2.5"
+    fn c_statx(folder: i32, path: ptr, flags: i32, mask: u32, to: ptr) -> i32 as "statx" version "GLIBC_2.28"
+    fn c_access(path: ptr, mode: i32) -> i32 as "access" version "GLIBC_2.2.5"
+    fn c_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
+    fn c_renameat2(
+      from_folder: i32,
+      from: ptr,
+      to_folder: i32,
+      to: ptr,
+      flags: u32,
+    ) -> i32 as "renameat2" version "GLIBC_2.28"
+    fn c_link(from: ptr, to: ptr) -> i32 as "link" version "GLIBC_2.2.5"
+    fn c_symlink(target: ptr, path: ptr) -> i32 as "symlink" version "GLIBC_2.2.5"
+    fn c_readlink(path: ptr, to: ptr, room: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+    fn c_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+    fn c_utimensat(folder: i32, path: ptr, times: ptr, flags: i32) -> i32 as "utimensat" version "GLIBC_2.6"
+    fn c_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
+    fn c_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
+    fn c_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
+    fn c_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
+    fn c_readdir(folder: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
+    fn c_dirfd(folder: ptr) -> i32 as "dirfd" version "GLIBC_2.2.5"
+    fn c_closedir(folder: ptr) -> i32 as "closedir" version "GLIBC_2.2.5"
+  }
 }
 
 const holds: Services.Disk = Services.Disk(
@@ -136,7 +138,7 @@ const not_supported: u32 = 95
 
 // What Linux said last, of a call that failed.
 fn said() -> u32 {
-  let code = u32(load(i32, c_errno()) & int_max)
+  let code = unsafe { u32(load(i32, c_errno()) & int_max) }
   return if code == 0 then io_error else code
 }
 
@@ -152,7 +154,7 @@ fn at_path(path: [u8], does: fn(name: ptr) -> Services.Answer) -> Services.Answe
   if length(path) >= longest { return Services.Answer(code = too_long) }
   let name = stack([u8; longest])
   Views.copy(to = name, from = path)
-  return does(name = address(name))
+  return unsafe { does(name = address(name)) }
 }
 
 const here: i32 = -100          // AT_FDCWD
@@ -168,7 +170,7 @@ const status_disk = 11          // The number of its driver, and its own in the 
 const statx_basic = 0x7FF
 
 // Has [to] tell of what lies at [name] behind the folder [folder].
-fn look(folder: i32, name: ptr, flags: i32, to: &Status) -> u32 {
+unsafe fn look(folder: i32, name: ptr, flags: i32, to: &Status) -> u32 {
   return told(c_statx(folder = folder, path = name, flags = flags, mask = asked, to = address(to)))
 }
 
@@ -179,7 +181,7 @@ fn kind_from(mode: u16) -> Services.Kind {
 export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
   return at_path(path = path, does = (name) {
     let own = stack(Status)
-    let code = look(folder = here, name = name, flags = if follows then 0 else itself, to = &own)
+    let code = unsafe { look(folder = here, name = name, flags = if follows then 0 else itself, to = &own) }
     Services.Answer(code = code, value = u32(kind_from(mode = own.mode)))
   })
 }
@@ -188,7 +190,10 @@ export fn may_run(path: [u8]) -> u32 {
   let own = kind_of(path = path, follows = true)
   if own.code != 0 { return own.code }
   if own.value != u32(Services.Kind.file) { return is_directory }
-  return at_path(path = path, does = (name) { Services.Answer(code = told(c_access(path = name, mode = x_ok))) }).code
+  return at_path(
+    path = path,
+    does = (name) { unsafe { Services.Answer(code = told(c_access(path = name, mode = x_ok))) } },
+  ).code
 }
 
 // The two parts of the number of a disk in one of 32 bits, as `stat` gives it.
@@ -211,9 +216,11 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
   let own = stack(Status)
   let flags = if follows then 0 else itself
   let answer = at_path(path = path, does = (name) {
-    Services.Answer(
-      code = told(c_statx(folder = here, path = name, flags = flags, mask = statx_basic, to = address(own))),
-    )
+    unsafe {
+      Services.Answer(
+        code = told(c_statx(folder = here, path = name, flags = flags, mask = statx_basic, to = address(own))),
+      )
+    }
   })
   if answer.code != 0 { return answer.code }
   to = Services.Seen(
@@ -232,13 +239,19 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
 
 export fn make_link(path: [u8], target: [u8]) -> u32 {
   return at_path(path = path, does = (name) {
-    at_path(path = target, does = (goal) { Services.Answer(code = told(c_symlink(target = goal, path = name))) })
+    at_path(
+      path = target,
+      does = (goal) { unsafe { Services.Answer(code = told(c_symlink(target = goal, path = name))) } },
+    )
   }).code
 }
 
 export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
   let room = stack([u8; longest])
-  let own = at_path(path = path, does = (name) { counted(c_readlink(path = name, to = address(room), room = longest)) })
+  let own = at_path(
+    path = path,
+    does = (name) { unsafe { counted(c_readlink(path = name, to = address(room), room = longest)) } },
+  )
   if own.code != 0 { return own }
   // It says only as much as there is room for.
   if own.value >= longest { return Services.Answer(code = too_long) }
@@ -249,18 +262,18 @@ export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
 export fn let_run(path: [u8], runs: bool) -> u32 {
   let own = stack(Status)
   return at_path(path = path, does = (name) {
-    let code = look(folder = here, name = name, flags = 0, to = &own)
+    let code = unsafe { look(folder = here, name = name, flags = 0, to = &own) }
     let reads = u32(own.mode) & (s_irusr | s_irgrp | s_iroth)
     let others = u32(own.mode) & all_rights & ~all_run
     let mode = others | (if runs then reads >> 2 else 0)
-    Services.Answer(code = if code != 0 then code else told(c_chmod(path = name, mode = mode)))
+    unsafe { Services.Answer(code = if code != 0 then code else told(c_chmod(path = name, mode = mode))) }
   }).code
 }
 
 /// Whoever may write to the file or owns it can do this.
 export fn renew(path: [u8]) -> u32 {
   return at_path(path = path, does = (name) {
-    Services.Answer(code = told(c_utimensat(folder = here, path = name, times = null, flags = 0)))
+    unsafe { Services.Answer(code = told(c_utimensat(folder = here, path = name, times = null, flags = 0))) }
   }).code
 }
 
@@ -273,9 +286,9 @@ fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 fn numbered(descriptor: i32) -> Services.Answer {
   if descriptor < 0 { return Services.Answer(code = said()) }
   if descriptor > stderr_fileno { return Services.Answer(value = u64(descriptor) + 1) }
-  let other = c_fcntl(descriptor, f_dupfd_cloexec, behind_standard)
+  let other = unsafe { c_fcntl(descriptor, f_dupfd_cloexec, behind_standard) }
   let code = if other < 0 then said() else 0
-  let _ = c_close(fd = descriptor)
+  let _ = unsafe { c_close(fd = descriptor) }
   return Services.Answer(code = code, value = u64(max(other, 0)) + 1)
 }
 
@@ -290,13 +303,15 @@ export fn open(path: [u8], use: Services.Use) -> Services.Answer {
     appends { o_wronly | o_creat | o_append }
   }
   let own = at_path(path = path, does = (name) {
-    numbered(descriptor = c_open(name, flags | ends_with_us, all_read_write))
+    unsafe { numbered(descriptor = c_open(name, flags | ends_with_us, all_read_write)) }
   })
   if own.code != 0 or use != .reads { return own }
   // Linux opens a folder too, and refuses only to read from it.
   let status = stack(Status)
-  if look(folder = fd(of = own.value), name = "\0", flags = no_path, to = &status) == 0
-      and kind_from(mode = status.mode) == .folder {
+  if unsafe {
+    look(folder = fd(of = own.value), name = "\0", flags = no_path, to = &status) == 0
+        and kind_from(mode = status.mode) == .folder
+  } {
     let _ = close(file = own.value)
     return Services.Answer(code = is_directory)
   }
@@ -314,20 +329,23 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
   if like != "" {
     let status = stack(Status)
     let told_of = at_path(path = like, does = (name) {
-      Services.Answer(code = look(folder = here, name = name, flags = 0, to = &status))
+      unsafe { Services.Answer(code = look(folder = here, name = name, flags = 0, to = &status)) }
     })
     if told_of.code != 0 { return told_of }
     kept = status.mode & all_rights
     mode = owner_reads_writes
   }
-  let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, made_new | ends_with_us, mode)) })
+  let own = at_path(
+    path = path,
+    does = (name) { unsafe { numbered(descriptor = c_open(name, made_new | ends_with_us, mode)) } },
+  )
   if own.code != 0 { return own }
   var code: u32 = 0
-  if like != "" { code = told(c_fchmod(fd = fd(of = own.value), mode = kept)) }
+  if like != "" { unsafe { code = told(c_fchmod(fd = fd(of = own.value), mode = kept)) } }
   if like == "" and rights == .private {
     // A disk without rights, as FAT, takes the mode without a word and lets everybody in.
     let status = stack(Status)
-    code = look(folder = fd(of = own.value), name = "\0", flags = no_path, to = &status)
+    unsafe { code = look(folder = fd(of = own.value), name = "\0", flags = no_path, to = &status) }
     if code == 0 and status.mode & (s_irwxg | s_irwxo) != 0 { code = not_supported }
   }
   if code == 0 { return own }
@@ -338,7 +356,7 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
 
 export fn size_of(file: u64) -> Services.Answer {
   let status = stack(Status)
-  let code = look(folder = fd(of = file), name = "\0", flags = no_path, to = &status)
+  let code = unsafe { look(folder = fd(of = file), name = "\0", flags = no_path, to = &status) }
   return Services.Answer(code = code, value = status.size)
 }
 
@@ -346,30 +364,29 @@ const at_once: u64 = 1 << 30
 const last: u64 = greatest(i64)
 
 export fn read(file: u64, to: &[u8]) -> Services.Answer {
-  return counted(c_read(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once)))
+  return unsafe { counted(c_read(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once))) }
 }
 
 export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
   if at > last { return Services.Answer(code = invalid) }
-  return counted(c_pread(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once), at = i64(at)))
+  return unsafe {
+    counted(c_pread(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once), at = i64(at)))
+  }
 }
 
 export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
   if at > last { return Services.Answer(code = file_too_large) }
-  return counted(c_pwrite(
-    fd = fd(of = file),
-    bytes = address(bytes),
-    count = min(length(bytes), at_once),
-    at = i64(at),
-  ))
+  return unsafe {
+    counted(c_pwrite(fd = fd(of = file), bytes = address(bytes), count = min(length(bytes), at_once), at = i64(at)))
+  }
 }
 
 export fn append(file: u64, bytes: [u8]) -> Services.Answer {
-  return counted(c_write(fd = fd(of = file), bytes = address(bytes), count = min(length(bytes), at_once)))
+  return unsafe { counted(c_write(fd = fd(of = file), bytes = address(bytes), count = min(length(bytes), at_once))) }
 }
 
 fn flushed(descriptor: i32) -> u32 {
-  let code = told(c_fsync(fd = descriptor))
+  let code = unsafe { told(c_fsync(fd = descriptor)) }
   // "fd is bound to a special file (e.g., a pipe, FIFO, or socket) which does not support synchronization"
   // ([fsync](https://man7.org/linux/man-pages/man2/fsync.2.html)), and some disks say it of folders.
   return if code == invalid then not_supported else code
@@ -378,19 +395,19 @@ fn flushed(descriptor: i32) -> u32 {
 export fn flush(file: u64) -> u32 { return flushed(descriptor = fd(of = file)) }
 
 export fn close(file: u64) -> u32 {
-  let code = told(c_close(fd = fd(of = file)))
+  let code = unsafe { told(c_close(fd = fd(of = file))) }
   // Linux has given the descriptor back also then, and nobody may close it again.
   return if code == broken_off then 0 else code
 }
 
 export fn flush_at(path: [u8]) -> u32 {
   let done = at_path(path = path, does = (name) {
-    let own = c_open(name, ends_with_us)
+    let own = unsafe { c_open(name, ends_with_us) }
     if own < 0 {
       Services.Answer(code = said())
     } else {
       let code = flushed(descriptor = own)
-      let _ = c_close(fd = own)
+      let _ = unsafe { c_close(fd = own) }
       Services.Answer(code = code)
     }
   })
@@ -402,14 +419,13 @@ export fn flush_at(path: [u8]) -> u32 {
 /// The disk learns of a new name only by [flush_at] of the folder, so [lasts] changes nothing here.
 export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
   return at_path(path = to, does = (there) {
-    at_path(
-      path = from,
-      does = (name) { if replaces then renamed(from = name, to = there) else named(from = name, to = there) },
-    )
+    at_path(path = from, does = (name) {
+      unsafe { if replaces then renamed(from = name, to = there) else named(from = name, to = there) }
+    })
   })
 }
 
-fn renamed(from: ptr, to: ptr) -> Services.Answer {
+unsafe fn renamed(from: ptr, to: ptr) -> Services.Answer {
   let code = told(c_rename(from = from, to = to))
   return Services.Answer(code = code, value = if code == 0 then 1 else 0)
 }
@@ -417,7 +433,7 @@ fn renamed(from: ptr, to: ptr) -> Services.Answer {
 // Not every disk can refuse a name that is taken (RENAME_NOREPLACE). There a second name for the file does it, which is
 // made in one step too, and only where nothing is. A folder can have no second name, and needs none: another one takes
 // only the place of an empty one, and never that of a file.
-fn named(from: ptr, to: ptr) -> Services.Answer {
+unsafe fn named(from: ptr, to: ptr) -> Services.Answer {
   let code = told(c_renameat2(from_folder = here, from = from, to_folder = here, to = to, flags = rename_noreplace))
   if code == 0 { return Services.Answer(value = 1) }
   if code != invalid and code != no_such_call { return Services.Answer(code = code) }
@@ -432,38 +448,42 @@ fn named(from: ptr, to: ptr) -> Services.Answer {
 }
 
 export fn remove(path: [u8]) -> u32 {
-  return at_path(path = path, does = (name) { Services.Answer(code = told(c_unlink(path = name))) }).code
+  return at_path(path = path, does = (name) { unsafe { Services.Answer(code = told(c_unlink(path = name))) } }).code
 }
 
 export fn make_folder(path: [u8]) -> u32 {
   return at_path(path = path, does = (name) {
-    Services.Answer(code = told(c_mkdir(path = name, mode = all_rights)))
+    unsafe { Services.Answer(code = told(c_mkdir(path = name, mode = all_rights))) }
   }).code
 }
 
 export fn remove_folder(path: [u8]) -> u32 {
-  return at_path(path = path, does = (name) { Services.Answer(code = told(c_rmdir(path = name))) }).code
+  return at_path(path = path, does = (name) { unsafe { Services.Answer(code = told(c_rmdir(path = name))) } }).code
 }
 
 // ---- What a folder holds
 
 export fn open_folder(path: [u8]) -> Services.Answer {
   return at_path(path = path, does = (name) {
-    let folder = c_opendir(path = name)
-    if folder == null { Services.Answer(code = said()) } else { Services.Answer(value = u64(folder)) }
+    let folder = unsafe { c_opendir(path = name) }
+    if unsafe { folder == null } {
+      Services.Answer(code = said())
+    } else {
+      unsafe { Services.Answer(value = u64(folder)) }
+    }
   })
 }
 
 export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
   while true bound greatest(u32) {
     // Only errno, which nothing resets, tells an error from the end.
-    store(i32, c_errno(), 0)
-    let found = c_readdir(folder = ptr(folder))
-    if found == null { return Services.Found(code = u32(load(i32, c_errno()) & int_max)) }
-    let name = Bytes.borrow_c_string(p = found + dirent_name) else { return Services.Found(code = too_long) }
+    unsafe { store(i32, c_errno(), 0) }
+    let found = unsafe { c_readdir(folder = ptr(folder)) }
+    if unsafe { found == null } { return unsafe { Services.Found(code = u32(load(i32, c_errno()) & int_max)) } }
+    let name = unsafe { Bytes.borrow_c_string(p = found + dirent_name) } else { return Services.Found(code = too_long) }
     if name == "." or name == ".." { continue }
     Views.copy(to = to, from = name) else { return Services.Found(code = too_long) }
-    let kind: Services.Kind = match load(u8, found + dirent_type) {
+    let kind: Services.Kind = match unsafe { load(u8, found + dirent_type) } {
       dt_dir { .folder }
       dt_reg { .file }
       dt_lnk { .link }
@@ -474,24 +494,26 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
     // "All applications must properly handle a return of DT_UNKNOWN."
     // ([readdir](https://man7.org/linux/man-pages/man3/readdir.3.html))
     let status = stack(Status)
-    let code = look(folder = c_dirfd(folder = ptr(folder)), name = found + dirent_name, flags = itself, to = &status)
+    let code = unsafe {
+      look(folder = c_dirfd(folder = ptr(folder)), name = found + dirent_name, flags = itself, to = &status)
+    }
     if code == no_entry { continue }      // Somebody took it away meanwhile.
     return Services.Found(code = code, count = length(name), kind = kind_from(mode = status.mode))
   }
   return Services.Found()
 }
 
-export fn close_folder(folder: u64) -> u32 { return told(c_closedir(folder = ptr(folder))) }
+export fn close_folder(folder: u64) -> u32 { return unsafe { told(c_closedir(folder = ptr(folder))) } }
 
 /// The lock is one for who asks for it: others can read the file and write to it. It also holds for other machines
 /// where a server has the file and knows locks ([flock](https://man7.org/linux/man-pages/man2/flock.2.html)).
 export fn lock(path: [u8]) -> Services.Answer {
   // Over a network only a file that is open for writing can be locked.
   let own = at_path(path = path, does = (name) {
-    numbered(descriptor = c_open(name, made_to_lock | ends_with_us, all_read_write))
+    unsafe { numbered(descriptor = c_open(name, made_to_lock | ends_with_us, all_read_write)) }
   })
   if own.code != 0 { return own }
-  let code = told(c_flock(fd = fd(of = own.value), operation = lock_ex | lock_nb))
+  let code = unsafe { told(c_flock(fd = fd(of = own.value), operation = lock_ex | lock_nb)) }
   if code == 0 { return own }
   let _ = close(file = own.value)
   return Services.Answer(code = code)
@@ -500,7 +522,7 @@ export fn lock(path: [u8]) -> Services.Answer {
 /// A process that another thread is about to start has a copy of the file for a moment, and would keep the lock with
 /// it. So it is given back by itself and not only by the end of [file].
 export fn unlock(file: u64) -> u32 {
-  let code = told(c_flock(fd = fd(of = file), operation = lock_un))
+  let code = unsafe { told(c_flock(fd = fd(of = file), operation = lock_un)) }
   let end = close(file = file)
   return if code == 0 then end else code
 }

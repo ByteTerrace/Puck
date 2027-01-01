@@ -27,7 +27,7 @@ export positional fn state_named(c: &Writing.Writer, node: u32) -> u32 {
 
 /// The function that the `tick`, or the `begin`, of the module is, or [Core.nowhere]. A `begin` of a further module
 /// that a test brought here is not one of this.
-export positional fn played(c: &Writing.Writer, role: Modules.Role) -> u32 {
+positional fn played(c: &Writing.Writer, role: Modules.Role) -> u32 {
   return first_position(for one in c.s.m.functions.used() where one.role == role and one.marks & .imported == .none)
       else nowhere
 }

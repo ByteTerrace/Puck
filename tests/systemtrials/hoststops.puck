@@ -5,7 +5,7 @@
 ///     out/hoststops.exe out/hoststops
 ///
 /// For Linux it is `src/host/linux` and `--platform linux`. It ends with 0 if all held.
-raw module HostStops
+module HostStops
 import Children
 import Console
 import Environment
@@ -20,9 +20,9 @@ import Texts
 
 const line: [u8] = "fault: HostStops.turn faults: the wheel is gone\n"
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }
@@ -66,7 +66,7 @@ positional fn says(r: &Promises.Run, role: [u8], code: u32) -> bool {
 }
 
 // Stops if what [given] leads to is not 0.
-fn turn(given: ptr) {
+unsafe fn turn(given: ptr) {
   if load(u32, given) != 0 { fault("the wheel is gone") }
 }
 
@@ -77,19 +77,21 @@ positional fn stopped(role: [u8], wheel: u32) -> u32 {
   let given = stack([u32; 1])
   given[0] = wheel
   if role == "--in-host" {
-    turn(given = address(given))
+    unsafe { turn(given = address(given)) }
     return 3
   }
-  let memory = Os.reserve(bytes = Faults.room)
-  if memory == null { return 9 }
-  Faults.begin(memory = memory)
-  if not Os.protect(at = memory, bytes = Faults.code_room, executable = true) { return 9 }
+  let memory = unsafe { Os.reserve(bytes = Faults.room) }
+  if unsafe { memory == null } { return 9 }
+  unsafe { Faults.begin(memory = memory) }
+  if unsafe { not Os.protect(at = memory, bytes = Faults.code_room, executable = true) } { return 9 }
   let ended = stack(Faults.Call)
-  if Faults.run_tick(thread = Os.thread_id(), target = address(turn), context = address(given), out = &ended) {
+  if unsafe {
+    Faults.run_tick(thread = Os.thread_id(), target = address(turn), context = address(given), out = &ended)
+  } {
     return 4
   }
   // As the host does with a fault that is in no code of a world.
-  if role == "--in-tick" { Os.end_by_fault(call = address(ended)) }
+  if role == "--in-tick" { unsafe { Os.end_by_fault(call = address(ended)) } }
   Console.write(Faults.line(to = stack([u8; Faults.line_room]), fault = &ended))
   return 0
 }

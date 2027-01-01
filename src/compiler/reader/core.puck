@@ -148,7 +148,7 @@ export enum Op {
   alloc              /// Asks the source at the first for as many elements as the second says.
   erase              /// Writes zeros over all that a view shows, which stays.
   reveal             /// Gives a secret as a public value.
-  // ---- Addresses, which only a raw module has
+  // ---- Addresses
   offset             /// An address and so many bytes.
   address            /// The address of a place or of a function.
   place_at           /// The place of something of its type at an address.
@@ -558,8 +558,8 @@ export flags Traits: u8 {
   limited = 8
   /// A [Op.branch] that is an `and`, an `or` or a choice of values, and no statement.
   choice = 16
-  /// The value lies in a place that other threads write too.
-  shared = 32
+  /// The source accepts the memory contract of this operation.
+  answered = 32
   /// A [Op.check] whose `else` stands for more than this.
   covered = 64
   /// Nothing reads what it gives.
@@ -710,6 +710,19 @@ export positional fn maker(b: &Body, at: u32) -> Step {
 /// The operand [nth] of [step], or [nowhere].
 export positional fn read(b: &Body, step: Step, nth: u32) -> u32 { return b.reads(step)[nth] else nowhere }
 
+/// The place that an address or selection comes from. A load, a join and a call each lose the origin.
+export positional fn base(b: &Body, at: u32) -> u32 {
+  var v = at
+  while v != nowhere bound nowhere {
+    let step = b.maker(v)
+    match step.op {
+      member, element, holding, whole, holder, offset, address, place_at { v = b.read(step, 0) }
+      else { break }
+    }
+  }
+  return v
+}
+
 /// Whether [op] ends the region in which it stands.
 export positional fn is_end(op: Op) -> bool { return op == .leave or op == .again or op == .answer or op == .fault }
 
@@ -777,17 +790,6 @@ export positional fn opposite(op: Op) -> Op {
     at_most { .greater }
     greater { .at_most }
     at_least { .less }
-    else { op }
-  }
-}
-
-/// The comparison that says the same of its operands the other way round.
-export positional fn mirrored(op: Op) -> Op {
-  return match op {
-    less { .greater }
-    at_most { .at_least }
-    greater { .less }
-    at_least { .at_most }
     else { op }
   }
 }

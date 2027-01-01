@@ -2,7 +2,7 @@
 /// Nothing in a [Reading.Read] should lead there then, and that is looked for each time. Where something may, the
 /// memory stays and [Reading.Read.leftover] says so. A mistake would come and go with where the system puts an arena,
 /// since a number can look like an address, and keeping the memory is right each time.
-raw module Clearing
+module Clearing
 import Arenas
 import Core
 import Pages
@@ -46,19 +46,19 @@ export positional fn settle(to: &Reading.Read, by: &Pages.System) {
 // no member can be left out. It does not follow a view to what that shows. Two small numbers side by side can make such
 // an address by chance. That is rare enough for the few words of a struct, and not for the rows of a module.
 positional fn leads_into(to: &Reading.Read, arena: &Arenas.Arena) -> u32? {
-  let words = view_from_pointer([u64], address(to), size(Reading.Read) / 8)
-  return first_position(for one in words where arena.holds(at = ptr(one), bytes = 1))
+  let words = unsafe { view_from_pointer([u64], address(to), size(Reading.Read) / 8) }
+  return first_position(for one in words where unsafe { arena.holds(at = ptr(one), bytes = 1) })
 }
 
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 64]))
-  let made = arena.take(32)
+  let made = unsafe { arena.take(32) }
   let to = stack(Reading.Read)
   leads_into(&to, &arena) == none
-  to.kept.base = made + 31
+  unsafe { to.kept.base = made + 31 }
   leads_into(&to, &arena) != none
-  to.kept.base = made + 32
+  unsafe { to.kept.base = made + 32 }
   leads_into(&to, &arena) == none
 }
 

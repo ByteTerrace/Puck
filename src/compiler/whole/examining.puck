@@ -3,7 +3,7 @@
 ///
 ///     if not h.open(&m.system) { return }
 ///     Examining.add(&m, &h, "src/std/maths/Trig.puck", text, true)     // one for each file
-///     if Examining.check(&h, crew, &told, &m.system) { .. } else { say(h.program.messages.used()) }
+///     if Examining.check_coded(&h, crew, &told, host, &m.system) { .. } else { say(h.program.messages.used()) }
 ///     h.close()
 ///
 /// All modules are read once, in one program, on the cores of the crew, so the same files give the same messages on any
@@ -31,7 +31,7 @@
 ///
 /// The cost is that of reading the program, of each block the steps that it runs, and for machine code that of linking
 /// the program once in each way. Each instruction that runs alone takes some µs.
-raw module Examining
+module Examining
 import Traces
 import Arenas
 import Binaries
@@ -176,7 +176,7 @@ export enum Way {
 /// How the blocks run in [way] where a check is asked for [asked]. Where that is ISA 2 or one instruction at a time,
 /// all ways do so but the plain one and the reader. Where it asks for both ISAs, the ways that end in `_upper` are
 /// those of ISA 2, and the others are of ISA 1.
-export positional fn tries_of(asked: Tries, way: Way) -> Tries {
+positional fn tries_of(asked: Tries, way: Way) -> Tries {
   var tries = Tries(least = asked.least, effort = asked.effort)
   let is_second = way == .usual_upper or way == .written_upper or way == .web_upper
   let base: Way = match way {
@@ -696,19 +696,7 @@ positional fn add_beside(m: &Shell.Shell, h: &Making.Making, path: [u8]) {
   }
 }
 
-/// Checks all asked modules of [h] and runs their blocks. Returns `false`, with what is wrong in the messages of
-/// [Making.program], if something does not hold.
-export positional fn check(h: &Making.Making, crew: Crews.Crew, told: &Told, by: &Pages.System) -> bool {
-  return check_coded(
-    &h,
-    crew,
-    &told,
-    Hosting.Host(place = null, release = null, call = null, enter = null, windows = false),
-    &by,
-  )
-}
-
-/// Does what [check] does, and runs the blocks as machine code with [host] too, where that can run code.
+/// Checks the asked modules of [h] and runs their blocks, also as machine code where [host] can run it.
 export positional fn check_coded(
   h: &Making.Making,
   crew: Crews.Crew,
@@ -1368,7 +1356,7 @@ positional fn keep_words(r: &Interpreter.Run, to: &[u8]) {
 positional fn described(room: &Supplies.Supply, said: [u8]) -> [u8] {
   let fault = stack(Faults.Call)
   fault.cause = .program
-  fault.text = address(said)
+  unsafe { fault.text = address(said) }
   let w = stack(Texts.Writer(to = words_of(&room)))
   Faults.describe(w = &w, fault = &fault)
   return room.copy(w.shortened())
@@ -1419,12 +1407,12 @@ positional fn placed(h: &Making.Making, room: &Supplies.Supply, all: [Trying.Blo
   return to
 }
 
-positional fn place_at(t: Traces.Trace, placed: ptr, k: u32) -> [u8] {
+positional unsafe fn place_at(t: Traces.Trace, placed: ptr, k: u32) -> [u8] {
   if t.book == 0 { return "" }
   return view_from_pointer([[u8]], placed, most_blocks)[k] else ""
 }
 
-fn try_some(given: ptr) -> u32 {
+unsafe fn try_some(given: ptr) -> u32 {
   let tester = &view_from_pointer(&[Tester], given, 1)[0]
   let t = &view_from_pointer(&[Trials], tester.trials, 1)[0]
   let by = &view_from_pointer(&[Pages.System], t.by, 1)[0]
@@ -1443,21 +1431,21 @@ fn try_some(given: ptr) -> u32 {
 positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
   let room = stack(Supplies.Supply)
   room.open(&tester.kept.source)
-  let m = &view_from_pointer(&[Pir.Module], t.module, 1)[0]
-  let rows = view_from_pointer([u32], t.rows, min(t.symbols, most_blocks))
-  let cells = view_from_pointer([u32], t.cells, min(t.symbols, most_blocks))
-  let outcomes = view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks))
-  let said = view_from_pointer(&[u8], t.said, u64(min(t.count, most_blocks)) * said_bytes)
+  let m = unsafe { &view_from_pointer(&[Pir.Module], t.module, 1)[0] }
+  let rows = unsafe { view_from_pointer([u32], t.rows, min(t.symbols, most_blocks)) }
+  let cells = unsafe { view_from_pointer([u32], t.cells, min(t.symbols, most_blocks)) }
+  let outcomes = unsafe { view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks)) }
+  let said = unsafe { view_from_pointer(&[u8], t.said, u64(min(t.count, most_blocks)) * said_bytes) }
   let r = stack(Interpreter.Run)
   r.module = m
   r.memory = room.zeros(max(report_bytes, t.largest))
   r.base = report_at
   r.weight = 1
-  let plans = view_from_pointer([Reaching.Plan], t.plans, min(t.count, most_blocks))
-  let registers = view_from_pointer([Reaching.Register], t.registers, min(t.register_count, most_blocks))
-  let frames = view_from_pointer([u8], t.frames, min(t.frame_count, 0xFFFFFFFF))
+  let plans = unsafe { view_from_pointer([Reaching.Plan], t.plans, min(t.count, most_blocks)) }
+  let registers = unsafe { view_from_pointer([Reaching.Register], t.registers, min(t.register_count, most_blocks)) }
+  let frames = unsafe { view_from_pointer([u8], t.frames, min(t.frame_count, 0xFFFFFFFF)) }
   if room.short or not r.open(from = &room.from) {
-    atomic_exchange(u32, address(t.is_short), 1)
+    unsafe { atomic_exchange(u32, address(t.is_short), 1) }
     return true
   }
   let begun = tester.kept.in_use()
@@ -1466,7 +1454,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     // In front of taking a block, so that none is taken and left.
     if has_run and sat(tester.kept.in_use() - begun) >= most_held { return false }
     has_run = true
-    let k = atomic_add(u32, address(t.next), 1)
+    let k = unsafe { atomic_add(u32, address(t.next), 1) }
     let out = &outcomes[k] else { break }
     if out.is_known { continue }
     let from = u64(k) * said_bytes
@@ -1482,7 +1470,13 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     out.stop = run(&r, &room, row - 1, t.steps)
     if out.stop == .fault { keep_words(&r, own_said[0..words_bytes]) }
     out.steps = if out.stop == .done then max(sat(t.steps - r.left), 1) else 0
-    Traces.end(t.trace, since, Traces.Piece(stage = .block, name = place_at(t.trace, t.placed, k), amount = out.steps))
+    unsafe {
+      Traces.end(
+        t.trace,
+        since,
+        Traces.Piece(stage = .block, name = place_at(t.trace, t.placed, k), amount = out.steps),
+      )
+    }
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let cell = cell_of(&room, &m, cells, k, r.cells) {
@@ -1513,7 +1507,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
       if out.outside.is_there and out.outside.stop == .done { keep_report(r.memory, own_said) }
     }
   }
-  if room.short { atomic_exchange(u32, address(t.is_short), 1) }
+  if room.short { unsafe { atomic_exchange(u32, address(t.is_short), 1) } }
   return true
 }
 
@@ -1607,32 +1601,32 @@ positional fn run_all(
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
     return
   }
-  let t = &view_from_pointer(&[Trials], address(words), 1)[0]
-  t.module = address(h.steps)
-  t.rows = address(rows)
-  t.cells = address(cells)
+  let t = unsafe { &view_from_pointer(&[Trials], address(words), 1)[0] }
+  unsafe { t.module = address(h.steps) }
+  unsafe { t.rows = address(rows) }
+  unsafe { t.cells = address(cells) }
   t.symbols = m.symbols.count
-  t.outcomes = address(outcomes)
-  t.said = address(said)
+  unsafe { t.outcomes = address(outcomes) }
+  unsafe { t.said = address(said) }
   t.count = count
-  t.by = address(by)
+  unsafe { t.by = address(by) }
   t.steps = u64(h.program.effort.test_steps)
   Traces.phase(crew.trace, "run the blocks")
   t.trace = crew.trace
-  t.placed = address(placed(&h, &room, all[0..count], crew.trace))
+  unsafe { t.placed = address(placed(&h, &room, all[0..count], crew.trace)) }
   if u64(length(views.plans)) < u64(count) { return }
-  t.plans = address(views.plans)
-  t.registers = address(views.registers)
+  unsafe { t.plans = address(views.plans) }
+  unsafe { t.registers = address(views.registers) }
   t.register_count = wrap(u32(length(views.registers)))
-  t.frames = address(views.frames)
+  unsafe { t.frames = address(views.frames) }
   t.frame_count = length(views.frames)
   for one in views.plans { t.largest = max(t.largest, Reaching.frame_bytes(one)) }
-  let testers = view_from_pointer(&[Tester], address(held), many)
+  let testers = unsafe { view_from_pointer(&[Tester], address(held), many) }
   let cores = stack(Lists.List(u64))
   for k in 0..many {
     let one = &testers[k] else { break }
-    one.trials = address(t)
-    room.push(&cores, u64(address(one)))
+    unsafe { one.trials = address(t) }
+    unsafe { room.push(&cores, u64(address(one))) }
   }
   let keys: &[[u8]] = room.zeros(count)
   if keeper.is_on() {
@@ -1648,12 +1642,12 @@ positional fn run_all(
       let had = steps_of_words(known) else { continue }
       if not keeper.trusts() { continue }
       outcomes[k] = had else { break }
-      let name = place_at(crew.trace, t.placed, wrap(u32(k)))
+      let name = unsafe { place_at(crew.trace, t.placed, wrap(u32(k))) }
       let now = Traces.begin(crew.trace)
       Traces.end(crew.trace, now, Traces.Piece(stage = .block, name = name, amount = had.steps, is_kept = true))
     }
   }
-  Crews.try_run(crew, address(try_some), cores.used())
+  unsafe { Crews.try_run(crew, address(try_some), cores.used()) }
   for k in 0..length(testers) {
     let one = &testers[k]
     one.kept.close()
@@ -1862,7 +1856,7 @@ struct Runs {
 // What one core runs code with: a copy of the program of its own, so its cells are its own.
 struct Runner { runs: ptr spot: ptr seat: u32 kept: Arenas.Arena views: ptr }
 
-fn run_some(given: ptr) -> u32 {
+unsafe fn run_some(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Runner], given, 1)[0]
   let all = &view_from_pointer(&[Runs], one.runs, 1)[0]
   let by = &view_from_pointer(&[Pages.System], all.by, 1)[0]
@@ -1978,7 +1972,7 @@ fn run_some(given: ptr) -> u32 {
 positional fn hand_report(room: &Supplies.Supply, frame: [u8], to: &Ran) {
   let report: &[u8] = room.zeros(Domains.report_bytes)
   keep_report(frame, report)
-  to.text = u64(address(report))
+  unsafe { to.text = u64(address(report)) }
   to.count = wrap(u32(length(report)))
 }
 
@@ -1994,7 +1988,9 @@ struct Guarded {
 }
 
 // Where the page of the address number [nth] of [b] begins. Nothing lies in the page in front of it, or behind it.
-positional fn place_of(b: Guarded, nth: u32) -> ptr { return b.views + (page + u64(nth) * sat(b.place_bytes + page)) }
+positional unsafe fn place_of(b: Guarded, nth: u32) -> ptr {
+  return b.views + (page + u64(nth) * sat(b.place_bytes + page))
+}
 
 // Runs [b] for each of its inputs, once with each view at the end of its pages and once at their beginning, and says in
 // [to] the first one for which the block does not hold.
@@ -2008,7 +2004,7 @@ positional fn guard_coded(
 ) {
   let bytes = Reaching.frame_bytes(b.plan)
   let all: &[u8] = room.zeros(u64(bytes) + frame_step)
-  let skip = (frame_step - u64(address(all)) % frame_step) % frame_step
+  let skip = unsafe { (frame_step - u64(address(all)) % frame_step) % frame_step }
   let frame: &[u8] = all[skip..skip + u64(bytes)] else { return }
   let own = b.plan.registers.view(b.registers) else []
   if b.plan.points > b.places { return }
@@ -2025,14 +2021,16 @@ positional fn guard_coded(
         if not one.points { continue }
         let lent = u64(Reaching.lent(one, frame))
         if lent > b.place_bytes or u64(one.at) + lent > length(frame) { return }
-        let place = place_of(b, nth)
+        let place = unsafe { place_of(b, nth) }
         // What lies beside the view in its pages is zeros, whichever block and input was there before.
         let beside = min((lent / page + 1) * page, b.place_bytes)
-        Bytes.fill(to = if side == 0 then place + (b.place_bytes - beside) else place, value = 0, count = beside)
-        let goes = if side == 0 then place + (b.place_bytes - lent) else place
-        Bytes.copy(to = goes, from = address(frame) + u64(one.at), count = lent)
-        Views.write_number(&frame, Reaching.slot_at(b.plan.bytes, nth), 8, u64(goes))
-        begins[nth] = u64(goes) else { return }
+        unsafe {
+          Bytes.fill(to = if side == 0 then place + (b.place_bytes - beside) else place, value = 0, count = beside)
+        }
+        let goes = unsafe { if side == 0 then place + (b.place_bytes - lent) else place }
+        unsafe { Bytes.copy(to = goes, from = address(frame) + u64(one.at), count = lent) }
+        unsafe { Views.write_number(&frame, Reaching.slot_at(b.plan.bytes, nth), 8, u64(goes)) }
+        unsafe { begins[nth] = u64(goes) else { return } }
         nth = (nth + 1)
       }
       Hosting.clear(spot)
@@ -2051,7 +2049,7 @@ positional fn guard_coded(
           for k in 0..wrap(u32(length(own))) {
             let one = own[k] else { break }
             if not one.points { continue }
-            let low = sat(u64(place_of(b, seen)) - page)
+            let low = unsafe { sat(u64(place_of(b, seen)) - page) }
             if ended.address >= low and ended.address < low + sat(b.place_bytes + 2 * page) {
               let from = begins[seen] else 0
               Reaching.note_beyond(&to.outside.beyond, ended.address, k, from, Reaching.lent(one, frame))
@@ -2062,7 +2060,7 @@ positional fn guard_coded(
         if ended.way != .returned {
           let said: &[u8] = room.zeros(min(ended.count, report_bytes))
           for n in 0..length(said) { said[n] = ended.text[n] else { break } }
-          to.text = u64(address(said))
+          unsafe { to.text = u64(address(said)) }
           to.count = wrap(u32(length(said)))
         } else {
           hand_report(&room, frame, &to)
@@ -2100,12 +2098,12 @@ positional fn run_twice(
   to: &Ran,
 ) {
   let bytes = u64(b.twins.bytes)
-  let pairs = view_from_pointer([u8], all.pairs, min(all.pair_bytes, 0xFFFFFFFF))
+  let pairs = unsafe { view_from_pointer([u8], all.pairs, min(all.pair_bytes, 0xFFFFFFFF)) }
   let held: &[u8] = room.zeros(bytes + frame_step)
-  let skip = (frame_step - u64(address(held)) % frame_step) % frame_step
+  let skip = unsafe { (frame_step - u64(address(held)) % frame_step) % frame_step }
   let frame: &[u8] = held[skip..skip + bytes] else { return }
-  let code = view_from_pointer([u8], spot.at, min(all.code_bytes, 0xFFFFFFFF))
-  let base = u64(spot.at)
+  let code = unsafe { view_from_pointer([u8], spot.at, min(all.code_bytes, 0xFFFFFFFF)) }
+  let base = unsafe { u64(spot.at) }
   let routine: u64 = if all.reveal == 0 then 0 else sat(base + sat(all.reveal - 1))
   let text = Twinning.Code(bytes = code, base = base, reveal = routine)
   var is_compared = false
@@ -2116,15 +2114,15 @@ positional fn run_twice(
     for side in 0..2u32 {
       let from = sat(b.twins.at + sat((2 * u64(pair) + u64(side)) * bytes))
       let own = pairs[from..sat(from + bytes)] else { return }
-      Bytes.copy(to = address(frame), from = address(own), count = length(own))
-      Reaching.point(b.registers, b.plan, frame, u64(address(frame)))
+      unsafe { Bytes.copy(to = address(frame), from = address(own), count = length(own)) }
+      unsafe { Reaching.point(b.registers, b.plan, frame, u64(address(frame))) }
       Hosting.clear(spot)
       ended.steps = most_stepped
       ended.stack = sat(b.stack + u64(report_bytes))
-      ended.records = if side == 0 then address(first) else address(second)
+      unsafe { ended.records = if side == 0 then address(first) else address(second) }
       ended.recorded = 0
       Hosting.run(host, spot, b.offset, frame, &ended)
-      ended.records = null
+      unsafe { ended.records = null }
       ended.steps = 0
       counts[side] = min(ended.recorded, most_stepped)
       is_cut = is_cut or ended.is_cut
@@ -2140,7 +2138,7 @@ positional fn run_twice(
         if ended.way != .returned {
           let said: &[u8] = room.zeros(min(ended.count, report_bytes))
           for n in 0..length(said) { said[n] = ended.text[n] else { break } }
-          to.text = u64(address(said))
+          unsafe { to.text = u64(address(said)) }
           to.count = wrap(u32(length(said)))
         }
         return
@@ -2156,7 +2154,7 @@ positional fn run_twice(
       Twinning.write(&room, &words, text, found, around.name, around.begins)
       to.differs = true
       to.pair = pair
-      to.text = u64(address(words.used()))
+      unsafe { to.text = u64(address(words.used())) }
       to.count = wrap(u32(words.count))
       return
     }
@@ -2171,8 +2169,8 @@ struct Around { name: [u8] = "" begins: u32 = 0 }
 
 // The function whose code has the byte [at], or one without a name.
 positional fn function_at(all: &Runs, at: u64) -> Around {
-  let functions = view_from_pointer([Binaries.Function], all.functions, min(all.function_count, most_blocks))
-  let names = view_from_pointer([u8], all.names, min(all.name_bytes, 0xFFFFFFFF))
+  let functions = unsafe { view_from_pointer([Binaries.Function], all.functions, min(all.function_count, most_blocks)) }
+  let names = unsafe { view_from_pointer([u8], all.names, min(all.name_bytes, 0xFFFFFFFF)) }
   for one in functions {
     if at < u64(one.begin) or at >= u64(one.begin) + u64(one.size) { continue }
     let rest = names[u64(one.name)..] else { break }
@@ -2369,32 +2367,32 @@ positional fn run_coded(
       or u64(length(lies)) * 8 < u64(many) * size(Hosting.Spot) {
     return
   }
-  let spots = view_from_pointer(&[Hosting.Spot], address(lies), many)
-  let shared = &view_from_pointer(&[Runs], address(words), 1)[0]
-  let own_host = address(words) + size(Runs)
-  let kept_host = &view_from_pointer(&[Hosting.Host], own_host, 1)[0]
+  let spots = unsafe { view_from_pointer(&[Hosting.Spot], address(lies), many) }
+  let shared = unsafe { &view_from_pointer(&[Runs], address(words), 1)[0] }
+  let own_host = unsafe { address(words) + size(Runs) }
+  let kept_host = unsafe { &view_from_pointer(&[Hosting.Host], own_host, 1)[0] }
   kept_host = host
-  shared.host = own_host
-  shared.offsets = address(offsets)
-  shared.stacks = address(stacks)
-  shared.cells = address(places)
-  shared.results = address(results)
+  unsafe { shared.host = own_host }
+  unsafe { shared.offsets = address(offsets) }
+  unsafe { shared.stacks = address(stacks) }
+  unsafe { shared.cells = address(places) }
+  unsafe { shared.results = address(results) }
   shared.count = count
-  shared.by = address(by)
+  unsafe { shared.by = address(by) }
   shared.is_web = is_web
   shared.steps = if tries.scribbles then most_stepped else 0
   shared.seconds = h.program.effort.test_seconds
-  shared.plans = address(views.plans)
-  shared.registers = address(views.registers)
+  unsafe { shared.plans = address(views.plans) }
+  unsafe { shared.registers = address(views.registers) }
   shared.register_count = wrap(u32(length(views.registers)))
-  shared.frames = address(views.frames)
+  unsafe { shared.frames = address(views.frames) }
   shared.frame_count = length(views.frames)
-  shared.entries = address(entries)
-  shared.entry_stacks = address(entry_stacks)
+  unsafe { shared.entries = address(entries) }
+  unsafe { shared.entry_stacks = address(entry_stacks) }
   // [Twinning] reads the instructions of x86-64.
   shared.is_recorded = image.chip == .x64 and not is_web
-  shared.twins = address(views.twins)
-  shared.pairs = address(views.pairs)
+  unsafe { shared.twins = address(views.twins) }
+  unsafe { shared.pairs = address(views.pairs) }
   shared.pair_bytes = length(views.pairs)
   shared.code_bytes = length(image.code)
   shared.reveal = 0
@@ -2403,12 +2401,12 @@ positional fn run_coded(
   let functions = stack(Lists.List(Binaries.Function))
   room.push_all(&functions, image.functions)
   let names = room.copy(image.names)
-  shared.functions = address(functions.used())
+  unsafe { shared.functions = address(functions.used()) }
   shared.function_count = functions.count
-  shared.names = address(names)
+  unsafe { shared.names = address(names) }
   shared.name_bytes = length(names)
   shared.trace = crew.trace
-  shared.placed = address(placed(&h, &room, all[0..count] else all, crew.trace))
+  unsafe { shared.placed = address(placed(&h, &room, all[0..count] else all, crew.trace)) }
   Traces.phase(crew.trace, if is_web then "run the blocks as WebAssembly" else "run the blocks as machine code")
   // Each place takes a range of those that stop the code of a page, and one more lies in front of the first.
   shared.places = if host.in_page then min(most_points, WebTarget.most_ranges - 1)
@@ -2418,7 +2416,7 @@ positional fn run_coded(
   // Each place and, in front of it and behind it, a page that is never committed.
   let span: u64 = sat(sat(u64(shared.places) * sat(shared.place_bytes + page)) + page)
   let reserved = Pages.whole(bytes = span) else { return }
-  let runners = view_from_pointer(&[Runner], address(held), many)
+  let runners = unsafe { view_from_pointer(&[Runner], address(held), many) }
   let cores = stack(Lists.List(u64))
   var laid: u32 = 0
   // [Hosting.lay] puts the whole program together before it copies it to where it runs. That goes before the next core
@@ -2456,35 +2454,40 @@ positional fn run_coded(
     }
     spots[k] = spot else { break }
     let one = &runners[k] else { break }
-    one.runs = address(shared)
-    one.spot = address(spots) + u64(k) * size(Hosting.Spot)
+    unsafe { one.runs = address(shared) }
+    unsafe { one.spot = address(spots) + u64(k) * size(Hosting.Spot) }
     one.seat = k
     if shared.places != 0 {
-      one.views = by.reserve(bytes = reserved)
-      var is_there = one.views != null
+      unsafe { one.views = by.reserve(bytes = reserved) }
+      var is_there = unsafe { one.views != null }
       for n in 0..shared.places {
-        is_there = is_there
-            and by.commit(at = one.views + (page + u64(n) * sat(shared.place_bytes + page)), bytes = shared.place_bytes)
+        unsafe {
+          is_there = is_there
+              and by.commit(
+                at = one.views + (page + u64(n) * sat(shared.place_bytes + page)),
+                bytes = shared.place_bytes,
+              )
+        }
       }
       if not is_there {
         Sourcing.complain(&h.program, "puckc", "out of memory running tests")
         Hosting.close(host, spot)
-        if one.views != null { by.release(at = one.views, bytes = reserved) }
+        if unsafe { one.views != null } { unsafe { by.release(at = one.views, bytes = reserved) } }
         break
       }
       // A host that holds code to what it was given has to be told of these.
       for n in 0..shared.places {
-        let at = one.views + (page + u64(n) * sat(shared.place_bytes + page))
-        Hosting.lend(host, k, wrap(n + 1), at, shared.place_bytes)
+        let at = unsafe { one.views + (page + u64(n) * sat(shared.place_bytes + page)) }
+        unsafe { Hosting.lend(host, k, wrap(n + 1), at, shared.place_bytes) }
       }
     }
-    room.push(&cores, u64(address(one)))
+    unsafe { room.push(&cores, u64(address(one))) }
     laid = (laid + 1)
   }
   laying.close()
   // Each core has its copy, and where the blocks lie in it is in `offsets`.
   Making.forgets_linked(&h)
-  if laid == many and many != 0 { Crews.try_run(crew, address(run_some), cores.used()) }
+  if laid == many and many != 0 { unsafe { Crews.try_run(crew, address(run_some), cores.used()) } }
   if shared.is_short != 0 or (laid == many and many != 0 and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
@@ -2509,7 +2512,7 @@ positional fn run_coded(
       }
       if got.differs or got.fails_other {
         told.failed = sat(told.failed + 1)
-        let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
+        let said = unsafe { view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes)) }
         tell_twins(&h, &room, one, got, said, tries.upper)
         continue
       }
@@ -2552,7 +2555,7 @@ positional fn run_coded(
         continue
       }
       told.failed = sat(told.failed + 1)
-      let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
+      let said = unsafe { view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes)) }
       let how: [u8] = match got.way {
         returned { "" }
         fault { room.joined([" failed", where_, ": ", said]) }
@@ -2581,7 +2584,7 @@ positional fn run_coded(
   for k in 0..laid {
     let one = &runners[k] else { break }
     one.kept.close()
-    if one.views != null { by.release(at = one.views, bytes = reserved) }
+    if unsafe { one.views != null } { unsafe { by.release(at = one.views, bytes = reserved) } }
     let spot = spots[k] else { break }
     Hosting.close(host, spot)
   }

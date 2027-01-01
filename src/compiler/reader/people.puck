@@ -40,7 +40,7 @@ export enum Part: u32 {
 // ---- Its parts
 
 /// The type of the part [part] of the population [type].
-export positional fn part_type(c: &Writing.Writer, type: u32, part: Part) -> u32 {
+positional fn part_type(c: &Writing.Writer, type: u32, part: Part) -> u32 {
   let is = c.s.row(type).is
   let words = (max(is.count, 1) - 1) / 64 + 1
   return match part {

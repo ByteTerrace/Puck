@@ -6,7 +6,7 @@
 /// Where no program that is right lies beside the refused one, it is what the edits of the messages make of that.
 ///
 /// `--check` checks that each case of a code has its programs, and these.
-raw module Expounding
+module Expounding
 import Casing
 import Checkouts
 import Codebook
