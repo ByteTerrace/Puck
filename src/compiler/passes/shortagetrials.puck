@@ -7,10 +7,12 @@
 raw module ShortageTrials
 import Arenas
 import Clearings
+import Edited
 import Forks
 import KnownTrials
 import Memory
 import MemoryTrials
+import Merged
 import Pairing
 import Pir
 import Polishing
@@ -274,6 +276,47 @@ example {
   let other = stack(Polishing.Polish)
   walks_in(&m, 0, RunTrials.lent_bytes, &other, &from) and other.lacks == ""
   Polishing.lacks_words(&other) == "out of memory optimizing code"
+}
+
+// ---- What nothing reaches
+
+// What [Merged.keep] leaves of the first shape for its first function, which calls no other, or [Merged.keep_shared] if
+// it [is_shared], with memory for [left] requests and [refuses] behind them that get none.
+positional fn reached(left: u32, refuses: u32, is_shared: bool) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  if RunTrials.read(MemoryTrials.source_of(&room, MemoryTrials.shapes[0]), &m, &from) != .same { return .unread }
+  let first = m.functions.get(0) else { return .unread }
+  if m.functions.count != 2 { return .unread }
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 19]))
+  let ration = stack(Ration)
+  let source = stack(Memory.Source)
+  source = rationed(&ration, &own, left)
+  ration.refuses = refuses
+  let c = stack(Edited.Code)
+  c.room.open(&source)
+  c.rows.open(&source)
+  let roots = stack([first.name])
+  let is_kept = if is_shared then Merged.keep_shared(&c, &m, roots, false) else Merged.keep(&c, &m, roots, false)
+  if not is_kept { return .said }
+  if Edited.is_short(&c) { return .silent }
+  if not RunTrials.verifies(&m, &from) { return .broken }
+  return if m.functions.count == 1 then .right else .wrong
+}
+
+// Where it had too little it says so: what nobody calls would be in the program otherwise, and nobody told.
+property(left: u32 in 0..64, refuses: u32 in 1..=3, is_shared: bool) {
+  let came = reached(left, refuses, is_shared)
+  came == .right or came == .said
+}
+
+example {
+  reached(greatest(u32), 1, true) == .right and reached(greatest(u32), 1, false) == .right
+  reached(0, 1, true) == .said and reached(0, 1, false) == .said
 }
 
 // ---- Calls that are worked out

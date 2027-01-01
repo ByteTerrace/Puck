@@ -1805,8 +1805,8 @@ positional fn read_back(
   m = read
   again.hold(&m)
   for k in 0..length(names) { let _ = roots.set(index = k, item = Merged.symbol_in(&w.room, &m, names[k])) }
-  Merged.keep(&again, &m, roots.used(), false)
-  return not w.room.short or refuse(&w, module, no_memory)
+  let is_kept = Merged.keep(&again, &m, roots.used(), false)
+  return (is_kept and not w.room.short) or refuse(&w, module, no_memory)
 }
 
 // The functions of the stages of a pass in the versions, by their symbols: [first] is the kernel or the vertex stage,

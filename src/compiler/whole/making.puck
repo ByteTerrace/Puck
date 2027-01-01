@@ -893,7 +893,7 @@ export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], place
   h.again.hold(&h.steps)
   let stay = stack(Lists.List(u32))
   for name in kept.used() { h.way_room.push(&stay, Merged.symbol_in(&h.way_room, &h.steps, name)) }
-  Merged.keep(&h.again, &h.steps, stay.used(), false)
+  if not Merged.keep(&h.again, &h.steps, stay.used(), false) { return refuse(&h, no_memory) }
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
   return not h.way_room.short or refuse(&h, no_memory)
