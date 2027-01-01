@@ -1,0 +1,8 @@
+/// How much room an ODROID-GO has for its worlds, in the place of `src/std/contracts/sizes.puck`. It has 4 MiB in all.
+module Sizes
+
+/// The most worlds that a node has at once. It is a power of two, 64 or more.
+export const worlds_most: u32 = 64
+
+/// The bytes of stack that a thread has for the code of a world.
+export const world_stack: u64 = 64 << 10

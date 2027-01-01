@@ -97,6 +97,12 @@ export fn start() {
   Chip.drive(amplifier_pin, true)
 }
 
+/// Turns the sound off. [start] can follow.
+export fn stop() {
+  Chip.set_pin(amplifier_pin, false)
+  Chip.write(sound, run_at, 0)
+}
+
 // The piece whose sound or silence ended last.
 fn ended() -> u32 in 0..blocks {
   let at = Chip.read(sound, ended_at)

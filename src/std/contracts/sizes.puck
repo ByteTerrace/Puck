@@ -1,0 +1,9 @@
+/// How much room a machine has for its worlds. What is made for a machine with less has a module of the same name in the
+/// place of this one, which lies in the folder of its system (`src/system/odroid-go/sizes.puck`).
+module Sizes
+
+/// The most worlds that a node has at once. It is a power of two, 64 or more.
+export const worlds_most: u32 = 4096
+
+/// The bytes of stack that a thread has for the code of a world.
+export const world_stack: u64 = 512 << 10

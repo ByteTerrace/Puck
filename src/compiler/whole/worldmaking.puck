@@ -2407,6 +2407,7 @@ positional fn native_frames(
   l: &Placing.Linker,
 ) -> bool {
   if l.goal.which == .arm64 { return capture(&w, &sheet, &m, roots, l.low_frames, Composing.arm) }
+  if l.goal.which == .xtensa { return capture(&w, &sheet, &m, roots, l.low_frames, Composing.xtensa) }
   if not capture(&w, &sheet, &m, roots, l.low_frames, Composing.x64) { return false }
   if Placing.differs(&l) { return capture(&w, &sheet, &m, roots, l.wide_frames, Composing.x64_wide) }
   sheet.forms[Composing.x64_wide] = sheet.forms[Composing.x64] else { return false }

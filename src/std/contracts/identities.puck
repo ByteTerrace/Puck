@@ -3,10 +3,11 @@
 module Identities
 import Readers
 import Sha256
+import Sizes
 import Views
 
 /// How many worlds a node can hold, a choice.
-export const worlds_most: u32 = 4096
+export const worlds_most: u32 = Sizes.worlds_most
 
 // What stands before the bytes of a record or of a hash, so that no two kinds have the same.
 const checkpoint_tag_bytes = 20

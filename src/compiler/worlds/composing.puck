@@ -103,7 +103,7 @@ export struct Stages {
 export positional struct Form { name: [u8] processor: Processors.Processor }
 export const forms: [Form] = [
   ("x64", .x86_64), ("x64 wide", .x86_64), ("arm64", .arm64), ("web base linear", .web),
-  ("web base browser model", .web), ("web wide linear", .web), ("web wide browser model", .web)
+  ("web base browser model", .web), ("web wide linear", .web), ("web wide browser model", .web), ("xtensa", .xtensa)
 ]
 /// The positions in [forms] of the two native targets, ARM, and the first stack of each web form.
 export const x64: u32 = 0
@@ -113,6 +113,9 @@ export const x64_wide: u32 = 1
 export const arm: u32 = 2
 export const web: u32 = 3
 export const wide: u32 = 5
+/// And that of the handheld. A world is not held to it unless it is made for one, since a thread there has less stack
+/// than a world may take elsewhere.
+export const xtensa: u32 = 7
 
 /// An import before its binding is known.
 export struct Import { module: [u8] name: [u8] }
@@ -1658,7 +1661,7 @@ positional fn examine(w: &Work) -> Excess? {
   for k in 0..length(forms) {
     let form = forms[k]
     let local = form.processor == w.order.processor
-    if not world and not local { continue }
+    if not local and (not world or form.processor == .xtensa) { continue }
     let witness = stack(Lists.List(u8))
     let size = w.deepest(wrap(u32(k)), &witness) else {
       w.halt(
@@ -1730,7 +1733,9 @@ example {
     one_over(processor, arm, "arm64")
     one_over(processor, web + 1, "web base browser model")
     one_over(processor, wide + 1, "web wide browser model")
+    not one_over(processor, xtensa, "xtensa")
   }
+  one_over(.xtensa, xtensa, "xtensa")
   let w = stack(Work)
   w.order.processor = .none
   w.examine() == none and w.to.stop == .order

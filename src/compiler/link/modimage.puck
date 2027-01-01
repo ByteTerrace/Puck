@@ -151,14 +151,19 @@ positional fn encode(
   let chains = stack(Lists.List(u32))
   for k in 0..linked.functions.count {
     let one = &linked.functions.used()[k] else { break }
-    if not one.stands { continue }
+    // What lies at an address that the code names cannot be unwound: it stays where it is put.
+    if not one.stands or Frametables.row_words(target.chip) == 0 { continue }
     let origin = Unwinding.Origin(code = 0, data = constants_at)
     if not Frametables.windows(target.chip, &room, &one.piece, one.offset, origin, &rows, &constants, &chains) {
       return fail(&told, "a function exceeds the size limit for Windows unwind tables")
     }
   }
   Supplies.fill_to(&room, &constants, 4, 0)
-  let rows_at: u32 = if rows.count == 0 then 0 else sat(constants_at + constants.count)
+  // On a chip whose code holds addresses, where it does.
+  let named = stack(Lists.List(u32))
+  for x in linked.fixups.used() { if Targets.is_absolute(x.kind) { room.push(&named, x.at) } }
+  let rows_at: u32 = if rows.count == 0 and named.count == 0 then 0 else sat(constants_at + constants.count)
+  for at in named.used() { Supplies.push_bytes(&room, &constants, at) }
   for row in rows.used() {
     Supplies.push_bytes(&room, &constants, row.begin)
     if Frametables.row_words(target.chip) == 3 { Supplies.push_bytes(&room, &constants, row.end) }
@@ -229,6 +234,9 @@ positional fn encode(
       let begins = Linked.entry(&linked.tables_at, x.symbol)
       if begins == 0 { return fail(&told, "a required table is missing") }
       goal = i64(constants_at) + begins - 1
+    } else if x.sort == .function {
+      let there = Linked.offset_of(&linked, x.symbol) else { return fail(&told, "a function has no code") }
+      goal = there
     } else {
       var slot = slot_of[x.symbol] else 0
       if slot == 0 and Texts.starts_with(text = Pir.text(of = &m, symbol = x.symbol), front = "split ") {
@@ -238,7 +246,8 @@ positional fn encode(
       goal = i64(slots_at) + 8 * i64(slot - 1)
     }
     let own = &text.used()[x.at..u64(x.at) + 4] else { return fail(&told, "a patch lies outside the code") }
-    // The text lies at the address 0 of the image, so its place there is its place in a page.
+    // The text lies at the address 0 of the image, so its place there is its place in a page. An address in the code is
+    // that from there on, and whoever puts the image anywhere else adds to it.
     if not Targets.aim(x.kind, own, ((goal + x.past) - i64(x.next)), u64(x.next)) {
       return fail(&told, "the data is out of reach of the instruction that reads it")
     }
@@ -258,7 +267,7 @@ positional fn encode(
     count,
     wrap(u32(length(roots))),
     rows_at,
-    rows.count,
+    rows.count + named.count,
     0,
     0
   ]) {
@@ -276,7 +285,7 @@ positional fn encode(
     }
     let f = m.functions.used()[row] else { return fail(&told, "an export does not name a function") }
     let _ = Crossing.of_function(&room, &m, f, &s)
-    for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) {
+    for n in stack([wrap(u32(k)), 1, Linked.entry_of(&one), wrap(u32(wrap(length(one.piece.bytes) - one.piece.lead)))]) {
       Supplies.push_bytes(&room, &out, n)
     }
     room.push_all(&out, signature(&room, &s))

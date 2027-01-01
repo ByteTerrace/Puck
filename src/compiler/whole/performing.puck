@@ -42,6 +42,7 @@ import Stores
 import Supplies
 import Systems
 import Processors
+import Targets
 import Texts
 import Worldmaking
 
@@ -124,6 +125,29 @@ positional unsafe fn play_reading(
   return code
 }
 
+// Gives what is made for [system] the sizes of that machine, where it has its own ([Systems.sizes_of]), in the place of
+// those among [sources]. Returns `false` once it said which file cannot be read.
+positional fn takes_sizes(
+  m: &Shell.Shell,
+  home: [u8],
+  system: Systems.System,
+  sources: &Lists.List(Assembling.Source),
+) -> bool {
+  let own = Systems.sizes_of(system)
+  if own == "" { return true }
+  let usual = m.whole(m.room.joined([home, "/", Systems.usual_sizes]))
+  let path = m.whole(m.room.joined([home, "/", own]))
+  for k in 0..sources.count {
+    let one = &sources.used()[k] else { break }
+    if one.path != usual { continue }
+    one.path = path
+    one.text = m.read(path) else { break }
+    return true
+  }
+  let _ = Checkouts.refuse(first = "cannot read `", second = path, third = "`")
+  return false
+}
+
 /// The sources of the node of the checkout at [home], without its window where the run has none.
 export positional fn node_sources(
   m: &Shell.Shell,
@@ -134,7 +158,7 @@ export positional fn node_sources(
 ) -> bool {
   let paths = stack(Lists.List(Shell.Path))
   Systems.node(&m, home, &paths)
-  if not Assembling.gather(&m, paths.used(), &to) { return false }
+  if not Assembling.gather(&m, paths.used(), &to) or not takes_sizes(&m, home, system, &to) { return false }
   if not headless or Systems.windows_of(system) == "" { return true }
   let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(system)]))
   for k in 0..to.count {
@@ -170,9 +194,9 @@ positional fn takes_software_card(
 }
 
 // The card on the processors draws with stages that are machine code, which a world of a run is made with only for it
-// or for a UEFI machine, which has that card alone.
+// or for a machine without a system, which has that card alone.
 positional fn aims_card(o: &Stores.Options, order: &Worldmaking.Order) {
-  if o.software or o.system == .uefi { order.stages = true }
+  if o.software or o.system == .uefi or o.system == .odroid_go { order.stages = true }
 }
 
 // What the options say of the card reaches the node and the worlds of a run.
@@ -237,7 +261,7 @@ positional fn compile_host(
   h.program.lines_known = LineBooks.of(&m)
   for one in sources { Making.add(&h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
-    target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
+    target = Targets.for_processor(if system == .web then .web else arch, false),
     system = Systems.linked_as(system),
     crew = Commands.deep_crew(&m),
   ))
@@ -262,7 +286,7 @@ export positional fn host(
   system: Systems.System,
   arch: Processors.Processor,
 ) -> [u8] {
-  if system != .uefi {
+  if system != .uefi and system != .odroid_go {
     if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
   }
   let chip = Processors.names[u32(arch)]
@@ -272,7 +296,7 @@ export positional fn host(
   // get none, as `add_services` would put the stops of a linked program into them.
   if system == .web { Checkouts.add_services(&m, system, &paths) }
   let sources = stack(Lists.List(Assembling.Source))
-  if not Assembling.gather(&m, paths.used(), &sources) { return "" }
+  if not Assembling.gather(&m, paths.used(), &sources) or not takes_sizes(&m, home, system, &sources) { return "" }
   let key = Standing.key(&m, &s, "host", [Systems.word_of(system), chip], sources.used())
   let had = Standing.recall(&m, &s, key)
   if let image = cached_host(&m, had) { return image }
@@ -466,7 +490,7 @@ positional fn worlds(
   // The node keeps the code of this processor, as the old compiler builds it.
   let asked = stack(Assembling.Asked(
     out = p.root,
-    target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
+    target = Targets.for_processor(if system == .web then .web else o.arch, true),
     is_windows = system == .windows or system == .uefi,
     is_store = true,
     cache = s.folder,
@@ -524,7 +548,7 @@ positional fn node_drawn(
     )
     return ""
   }
-  if system != .uefi {
+  if system != .uefi and system != .odroid_go {
     if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
   }
   let sources = stack(Lists.List(Assembling.Source))
@@ -532,7 +556,7 @@ positional fn node_drawn(
   if not takes_software_card(&m, home, system, &o, &sources) { return "" }
   let asked = stack(Assembling.Asked(
     out = p.root,
-    target = if system == .web then .web else if o.arch == .arm64 then .arm64 else .x64_wide,
+    target = Targets.for_processor(if system == .web then .web else o.arch, true),
     is_windows = system == .windows or system == .uefi,
     is_store = true,
     cache = s.folder,
@@ -589,7 +613,7 @@ positional fn prepared(
   let o = stack(Stores.Options(out = out, fresh = true, headless = true))
   let n = stack(Narrowing.Narrowed)
   let declares = stack(Lists.List(Assembling.Named))
-  if not read_worlds(&m, &s, stack([Shell.Path(text = folder)]), &n, &declares) { return false }
+  if not read_worlds(&m, &s, stack([Shell.Path(text = folder)]), system, &n, &declares) { return false }
   let names = stack(Lists.List(Shell.Path))
   names_of(&m, declares.used(), &names)
   if names.count == 0 {
@@ -612,11 +636,13 @@ positional fn read_worlds(
   m: &Shell.Shell,
   s: &Standing.Store,
   paths: [Shell.Path],
+  system: Systems.System,
   n: &Narrowing.Narrowed,
   to: &Lists.List(Assembling.Named),
 ) -> bool {
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths, &sources) { return false }
+  if not takes_sizes(&m, Checkouts.home(&m), system, &sources) { return false }
   Narrowing.open(&m, &n, sources.used(), false)
   return declared(&m, &s, &n, &to)
 }
@@ -751,7 +777,7 @@ positional fn play_in(
   Standing.open(&m, o.out, &s)
   let n = stack(Narrowing.Narrowed)
   let declares = stack(Lists.List(Assembling.Named))
-  if not read_worlds(&m, &s, paths.used(), &n, &declares) { return 2 }
+  if not read_worlds(&m, &s, paths.used(), o.system, &n, &declares) { return 2 }
   names_of(&m, declares.used(), &names)
   m.lap("naming the worlds")
   if names.count == 0 {
@@ -861,7 +887,7 @@ positional fn play_in(
       let edited = stack(Made)
       let changed = stack(Narrowing.Narrowed)
       let anew = stack(Lists.List(Assembling.Named))
-      if read_worlds(&m, &s, paths.used(), &changed, &anew)
+      if read_worlds(&m, &s, paths.used(), o.system, &changed, &anew)
           and worlds(&m, &s, &changed, anew.used(), Systems.own, &o, &p, &edited)
           and Stores.publish(&m, p.root, edited.worlds.used()) {
         say_plans(&m, edited.worlds.used())

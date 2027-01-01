@@ -188,9 +188,9 @@ const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
 )
 export const opt_platform_run: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "web|uefi",
+  value = "web|uefi|odroid-go",
   kind = .choice,
-  says = "Run WebAssembly code on this machine, or play on a UEFI machine with no system.",
+  says = "Run WebAssembly code on this machine, or play on a UEFI machine with no system or on an ODROID-GO.",
 )
 export const opt_platform_uefi: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,

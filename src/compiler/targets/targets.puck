@@ -98,6 +98,16 @@ const rows: [Row] = [
 /// The row of [which].
 export positional fn row(which: Which) -> Row { return rows[u8(which)] }
 
+/// The target of code for [processor], with the most that one of its kind can have if [is_wide].
+export positional fn for_processor(processor: Processors.Processor, is_wide: bool) -> Which {
+  return match processor {
+    none, x86_64 { if is_wide then .x64_wide else .x64 }
+    arm64 { .arm64 }
+    web { .web }
+    xtensa { .xtensa }
+  }
+}
+
 /// Whether [which] takes instructions that its base does not have. Such code runs only behind a check of the processor,
 /// beside the code of the base.
 export positional fn is_above(which: Which) -> bool {

@@ -1,0 +1,155 @@
+/// The Os of a node on an ODROID-GO (`spec/xtensa.md`): the screen, the buttons as a gamepad, and the speaker. The
+/// modules of `src/system/odroid-go` reach each of them.
+module OdroidGo implements Os
+import Buttons
+import Devices
+import Float32
+import GamepadModels
+import Gamepads
+import Refusals
+import Screen
+import SoundWays
+import Speaker
+
+// The one gamepad that there is, by a number that no other has.
+const pad: u32 = 1
+
+// What the buttons of the board are on a gamepad. `VOLUME` is the handheld's own.
+positional struct Same { held: Buttons.Held button: Gamepads.Buttons }
+const same: [Same] = [
+  (.a, .south), (.b, .east), (.start, .start), (.select, .back), (.menu, .guide), (.up, .up), (.down, .down),
+  (.left, .left), (.right, .right)
+]
+
+struct Block { held: Buttons.Held is_told: bool }
+
+export unsafe fn vulkan(host: Host) -> ptr { return null }
+
+export unsafe fn surface_extension() -> ptr { return "" }
+
+export fn headless() -> bool { return false }
+
+// Takes the picture of the card, blue first, for the screen, and sends it once the one before is there.
+unsafe fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
+  let from = view_from_pointer([u8x4], pixels, width * height) else { return false }
+  let to = Screen.pixels()
+  if length(from) != length(to) { return false }
+  Screen.wait()
+  for k in 0..length(to) {
+    let one = from[k]
+    to[k] = Screen.color(one.z, one.y, one.x)
+  }
+  Screen.show()
+  return true
+}
+
+/// Starts the screen and the buttons. The size that is asked for is not the screen's to give.
+export unsafe fn open(
+  host: Host,
+  window: &[u8; 65536],
+  width: u32,
+  height: u32,
+  title: [u8],
+  shown: bool,
+  gamepads: ptr,
+) -> u32 {
+  Screen.start()
+  Buttons.start()
+  return u32(Refusals.Why.none)
+}
+
+export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+
+export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+  let w = &Block(address(window))
+  let to = &Devices.Ring(ring)
+  let time = to.time_at(host.now_ns())
+  if not w.is_told {
+    let size = i32((Screen.width << 16) | Screen.height)
+    w.is_told = to.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = size, time = time)
+        and to.put(kind = .gamepad, code = u16(GamepadModels.Family.gamepad), device = pad, value = 1, time = time)
+    return true
+  }
+  let held = Buttons.held()
+  if held == w.held { return false }
+  for one in same {
+    let is_held = held & one.held != .none
+    if is_held == (w.held & one.held != .none) { continue }
+    let bit = tzcnt(u32(one.button))
+    // A full ring keeps the rest for the next time.
+    if not to.put(kind = .button, code = u16(bit), device = pad, value = if is_held then 1 else 0, time = time) {
+      return true
+    }
+  }
+  w.held = held
+  return true
+}
+
+/// Nothing here says that a button went down, so it is asked again after some milliseconds.
+export fn wait_events(host: Host, window: &[u8; 65536]) {
+  let _ = unsafe { host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000) }
+}
+
+export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
+
+export fn client_size(window: [u8; 65536]) -> u32x2 { return (Screen.width, Screen.height) }
+
+export fn close(host: Host, window: &[u8; 65536]) { }
+
+/// Has the card hand over each picture as a whole, which [present] brings to the form that the screen takes.
+export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool {
+  to[0] = unsafe { u64(address(window)) }
+  to[1] = Screen.width
+  to[2] = Screen.width
+  to[3] = Screen.height
+  to[4] = 3
+  unsafe { to[5] = u64(address(present)) }
+  to[6] = 0
+  to[7] = 0
+  return true
+}
+
+export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
+
+unsafe {
+  foreign puck {
+    fn start_sound(ways: ptr, is_mic: u32) -> u32 {
+      if is_mic != 0 { return 0 }
+      Speaker.start()
+      SoundWays.Ways(ways).speaker.frames = Speaker.block * (Speaker.blocks - 2)
+      return 1
+    }
+    fn stop_sound(ways: ptr, is_mic: u32) { if is_mic == 0 { Speaker.stop() } }
+    fn rest_of_sound(ways: ptr) -> u64 { return 5000000 }
+    fn level_of_sound(ways: ptr) -> i64 {
+      return i64(sat(Speaker.block * (Speaker.blocks - 2) - Speaker.room()))
+    }
+    fn play_sound(ways: ptr, from: ptr, count: u32) {
+      let all = view_from_pointer([float32x2], from, count) else { return }
+      let some = stack([i16; 64])
+      var n: u32 in 0..=64 = 0
+      for one in all {
+        if n == 64 {
+          let _ = Speaker.say(some)
+          n = 0
+        }
+        // There is one speaker, which gets both sides.
+        some[n] = i16(clamp(Float32.nearest_i32((one.x + one.y) * 16383), -32768, 32767))
+        n = n + 1
+      }
+      let _ = Speaker.say(some[0..n])
+    }
+  }
+}
+
+export unsafe fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  SoundWays.put(&w, .open, address(start_sound))
+  SoundWays.put(&w, .close, address(stop_sound))
+  SoundWays.put(&w, .rest, address(rest_of_sound))
+  SoundWays.put(&w, .level, address(level_of_sound))
+  SoundWays.put(&w, .play, address(play_sound))
+  w.target = 1920
+  w.begun = true
+  return true
+}

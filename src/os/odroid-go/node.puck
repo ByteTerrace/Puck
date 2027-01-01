@@ -1,0 +1,13 @@
+// The node on an ODROID-GO (`spec/xtensa.md`), which has 4 MiB of memory in all. The card that draws on the processors
+// writes the picture, and the chip sends it to the screen.
+node OdroidGo {
+  os odroid_go
+  rate 60
+  worlds 64
+  retiring 1
+  OdroidGo()
+  OdroidGoDatagramSockets()
+  SoftwareCard()
+  entry Scheduler()
+  budget { code 64 KiB, gpu 1 MiB, scratch 384 KiB, saves 64 KiB, staging 64 KiB, worlds 1 MiB }
+}

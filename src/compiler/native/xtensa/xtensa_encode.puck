@@ -198,14 +198,19 @@ positional fn send(w: &XtensaPlaces.Work, places: [Operations.Place], uses: [Lir
 
 positional fn calls(w: &XtensaPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let own = s.code.call_of(i)
-  // Nothing of another convention runs on such a chip, and no image there has slots.
-  if own.through or own.thunk != Lir.none_such { w.refused = true }
+  // Nothing of another convention runs on such a chip.
+  if own.thunk != Lir.none_such { w.refused = true }
   let arguments = places_of(&s, own.arguments)
   let results = places_of(&s, own.results)
   let uses = s.code.used(i)
   let pointer = uses[length(arguments)] else Lir.Arg.absent
   send(&w, arguments, uses, 0, pointer)
   if pointer != .absent {
+    w.m.by_name("callx0", "s", [z])
+  } else if own.through {
+    // An address is the lower half of a slot.
+    w.m.address_of(z, own.target, 0)
+    w.m.read(z, z, 0, 4, false)
     w.m.by_name("callx0", "s", [z])
   } else {
     w.m.n.call(own.target)

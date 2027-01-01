@@ -1,6 +1,7 @@
 /// The kinds of processors that code is made for, and what each of them has for a world. A plan names none of them
 /// (`spec/plan.md` §2): only a code table does, a manifest and a store.
 module Processors
+import Sizes
 
 /// Whom code is for. A page of the web is one of them, whatever processor the browser has.
 export enum Processor: u32 { none = 0 x86_64 = 1 arm64 = 2 web = 3 xtensa = 4 }
@@ -15,7 +16,7 @@ export positional fn named(name: [u8]) -> Processor {
 }
 
 /// The bytes of stack that a thread has for the code of a world. The node and its helpers have some beside them.
-export const stack_most: u64 = 512 << 10
+export const stack_most: u64 = Sizes.world_stack
 
 example {
   named("x86-64") == .x86_64 and named("arm64") == .arm64 and named("web") == .web

@@ -22,7 +22,7 @@ positional struct Row {
 
 const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck"
 // A node takes of these what its declaration names, so the files of all systems lie among those of each.
-const node_everywhere: [u8] = "src/node src/os src/gpu"
+const node_everywhere: [u8] = "src/node src/os src/gpu src/system/odroid-go/buttons.puck src/system/odroid-go/chip.puck src/system/odroid-go/screen.puck src/system/odroid-go/speaker.puck"
 
 /// The systems that puckc makes programs for.
 export enum System: u8 { windows = 0 linux = 1 web = 2 uefi = 3 odroid_go = 4 }
@@ -124,6 +124,12 @@ export positional fn suffix_of(system: System) -> [u8] { return all[system].suff
 export positional fn node_of(system: System) -> [u8] { return all[system].node }
 export positional fn windows_of(system: System) -> [u8] { return all[system].windows }
 export positional fn declared_of(system: System) -> [u8] { return all[system].declared }
+
+/// The file of how much room a machine has for its worlds, and the one that a system has in its place, or nothing.
+export const usual_sizes: [u8] = "src/std/contracts/sizes.puck"
+export positional fn sizes_of(system: System) -> [u8] {
+  return if system == .odroid_go then "src/system/odroid-go/sizes.puck" else ""
+}
 
 /// Puts the files of its host behind [to], from the checkout at [root].
 export positional fn host(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {

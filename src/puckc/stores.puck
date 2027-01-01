@@ -1137,6 +1137,9 @@ export positional fn read_options(
     to.system = .uefi
     if (CommandLines.value(&typed, CommandLine.opt_arch) else "") == "arm64" { to.arch = .arm64 }
     to.low = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "baseline"
+  } else if platform == "odroid-go" {
+    to.system = .odroid_go
+    to.arch = .xtensa
   } else if platform == "web" {
     to.through = if is_upper then .wide else .web
   } else {
