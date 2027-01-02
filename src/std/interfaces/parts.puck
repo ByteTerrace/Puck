@@ -178,6 +178,8 @@ export struct Part {
   focuses: u32 = 0
   /// Whether pressing it or something inside leaves the focus where it is, and the keyboard of a phone open.
   leaves_focus: bool = false
+  /// Whether a dialog hangs at the part before it, as a menu does ([menu]).
+  is_beside: bool = false
   /// Whether screen readers leave it and all inside out, since another part says the same.
   is_decoration: bool = false
   /// What it tells besides its own event, a bit for each [Telling] at its number ([tells]).
@@ -993,6 +995,18 @@ export positional fn dialog(
   inside: fn(),
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label)), inside)
+}
+/// Adds a dialog that hangs at the part before it, such as the menu of a button, and covers only what it lies on.
+/// Pressing Escape or anywhere outside triggers [closes], and then the model takes it out of the view. Where there is no
+/// room under the part, it stands over it.
+export positional fn menu(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  label: [u8],
+  closes: E,
+  inside: fn(),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label), is_beside = true), inside)
 }
 /// Adds a list of lines that grows over time, such as the output of a program. Each child needs a key of its own, as in
 /// a [list]. The last line stays in view unless the user scrolls back.

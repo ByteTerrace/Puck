@@ -216,7 +216,7 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write(";\n}\n")
   }
   if has(k, .dialog) {
-    w.write("\ndialog {\n  max-width: calc(100% - 2rem);\n  max-height: calc(100% - 2rem);\n  margin: auto;\n  border: 0;\n  background: none;\n  color: inherit;\n\n  &::backdrop {\n    background: rgb(0 0 0 / 0.5);\n  }\n}\n")
+    w.write("\ndialog {\n  max-width: calc(100% - 2rem);\n  max-height: calc(100% - 2rem);\n  margin: auto;\n  border: 0;\n  background: none;\n  color: inherit;\n\n  &::backdrop {\n    background: rgb(0 0 0 / 0.5);\n  }\n\n  &[data-beside]::backdrop {\n    background: none;\n  }\n}\n")
   }
   if has(k, .slot) { w.write("\nslot {\n  display: block;\n}\n") }
   if has(k, .area) { w.write("\ntextarea {\n  width: 100%;\n  height: 6rem;\n  resize: none;\n}\n") }

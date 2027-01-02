@@ -328,6 +328,7 @@ positional fn write_cells(w: &Texts.Writer, part: &Parts.Part) {
   if part.shows != 0 { number(&w, "data-shows", part.shows) }
   if part.focuses != 0 { number(&w, "data-focuses", part.focuses) }
   if part.leaves_focus { w.write(" data-leaves-focus") }
+  if part.is_beside { w.write(" data-beside") }
 }
 positional fn write_told(
   w: &Texts.Writer,

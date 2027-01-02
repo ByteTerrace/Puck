@@ -338,6 +338,7 @@ positional fn is_dressed_as(
       and p.shows == q.shows
       and p.focuses == q.focuses
       and p.leaves_focus == q.leaves_focus
+      and p.is_beside == q.is_beside
       and p.is_decoration == q.is_decoration
       and p.telling == q.telling
 }

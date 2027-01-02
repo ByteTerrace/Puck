@@ -206,7 +206,7 @@ export fn draw(
   to.over = to.count
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
-    put(&to, Mark(at = whole, clip = whole, fill = 128 << 24))
+    if not ui.parts[i].is_beside { put(&to, Mark(at = whole, clip = whole, fill = 128 << 24)) }
     if branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, i, whole) { is_moving = true }
   }
   if let box = popup(&ui, &screen, &touched) { draw_popup(&ui, &screen, &touched, box, how, faces, &to, whole) }
@@ -235,7 +235,8 @@ positional fn branch(
   let items = screen.page.items[0..count]
   let worn_all = screen.worn[0..count]
   let at_all = screen.at[0..count]
-  pens[0] = Pen(clip = whole, past = count)
+  let from = scroll_around(&ui, &screen, &touched, first)
+  pens[0] = Pen(x = sat(-from.x), y = sat(-from.y), clip = whole, past = count)
   var i: u32 = first
   while i < count bound Parts.most_nodes {
     while depth > 0 and i >= pens[depth].past bound Parts.deepest { depth -= 1 }
@@ -624,7 +625,10 @@ export positional fn scroll_around(
   var sum = i32x2(0)
   var at: u32 in 0..N = i
   var sticks = false
-  while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
+  while at != 0 bound Parts.deepest {
+    if ui.parts[at].kind == .dialog {
+      return if ui.parts[at].is_beside then sat(sum - hang(&ui, &screen, &touched, at)) else sum
+    }
     let worn = worn_all[at] else Screens.Worn()
     if worn.style.sticks { sticks = true }
     at = worn.parent % N
@@ -635,6 +639,43 @@ export positional fn scroll_around(
     }
   }
   return sum
+}
+
+// How far a [Parts.menu] stands from the corner of the window, in steps.
+positional fn hang(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Touched,
+  i: u32 in 0..N,
+) -> i32x2 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let worn_all = screen.worn
+  let up = (worn_all[i] else Screens.Worn()).parent
+  // The part before it, which has the same parent.
+  var by: u32 in 0..N = if i > 0 then i - 1 else 0
+  while by > 0 and (worn_all[by] else Screens.Worn()).parent != up bound Parts.deepest {
+    by = (worn_all[by] else Screens.Worn()).parent % N
+  }
+  var moved = i32x2(0)
+  var at: u32 in 0..N = by
+  while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
+    at = (worn_all[at] else Screens.Worn()).parent % N
+    if at == 0 or Styles.scrolls((worn_all[at] else Screens.Worn()).style.overflow) {
+      moved = sat(moved + scrolled_by(&ui, &screen, &touched, at))
+    }
+  }
+  let size = (screen.page.items[i] else Placements.Item()).size
+  let corner = sat((screen.at[by] else i32x2(0)) - moved)
+  let high = (screen.page.items[by] else Placements.Item()).size.y
+  let room: i32x2 = (screen.window.wide, screen.window.high) * Placements.step
+  let edge = 8 * Placements.step
+  let gap = 4 * Placements.step
+  let under = sat(sat(corner.y + high) + gap)
+  let above = sat(sat(corner.y - size.y) - gap)
+  let y = if i64(under) + size.y + edge <= room.y or above < edge then under else above
+  return (
+    max(min(corner.x, sat(sat(room.x - size.x) - edge)), edge),
+    max(min(y, sat(sat(room.y - size.y) - edge)), edge)
+  )
 }
 
 /// Returns the index of the option at a position in the window, in steps, or `none`.

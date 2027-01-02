@@ -160,10 +160,21 @@ function apply(root, top, steps, is_drawn = false) {
   return now;
 }
 
+// Puts a menu under the part before it, or over that where there is no room.
+function hang(menu) {
+  const by = menu.previousElementSibling?.getBoundingClientRect(), edge = 8, gap = 4;
+  if (!by) return;
+  const { width, height } = menu.getBoundingClientRect();
+  const top = by.bottom + gap + height + edge <= innerHeight || by.top - gap - height < edge ? by.bottom + gap : by.top - gap - height;
+  const within = (at, most) => Math.max(edge, Math.min(at, most - edge)) + 'px';
+  Object.assign(menu.style, { margin: 0, inset: 'auto', left: within(by.left, innerWidth - width), top: within(top, innerHeight - height) });
+}
+
 // Updates what only the browser controls for the current parts: open dialogs, scrolled logs and the initial focus.
 function settle(root, left = new Set(), is_drawn = false) {
   const dialogs = own(root, 'dialog');
   for (const dialog of dialogs) if (!dialog.open) { if (is_drawn) dialog.show(); else dialog.showModal(); }
+  for (const dialog of dialogs) if ('beside' in dialog.dataset && !is_drawn) hang(dialog);
   if (is_drawn) {
     // The dialog of a drawn target is invisible and must not block the pointer, so it is not modal. Everything outside
     // it becomes inert instead.
@@ -669,6 +680,13 @@ export async function open(module, root = document.body, blank = {}, how = null,
     event.preventDefault();
     hear(acts.close, event.target);
   }, true);
+  // A press outside a menu closes it. What is around it is part of the dialog for the browser.
+  root.addEventListener('pointerdown', event => {
+    const menu = own_of(event);
+    if (menu?.tagName !== 'DIALOG' || !('beside' in menu.dataset)) return;
+    const { left, right, top, bottom } = menu.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) hear(acts.close, menu);
+  });
   root.addEventListener('close', event => {
     const dialog = own_of(event);
     if (dialog?.tagName !== 'DIALOG' || dialog.open || !dialog.isConnected) return;

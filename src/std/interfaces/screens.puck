@@ -487,7 +487,7 @@ export fn lay(
   let all: i32x2 in 0..=Placements.farthest = clamp((window.wide, window.high) * Placements.step)
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
-    if not screen.page.place_apart(n = i, window = all, edge = 16 * Placements.step) { screen.short = true }
+    if not screen.page.place_apart(n = i, window = all, edge = if ui.parts[i].is_beside then 8 * Placements.step else 16 * Placements.step) { screen.short = true }
   }
   // A part on the grid of characters can hold another one, so each comes after the one around it.
   for i in 1..count {
@@ -504,6 +504,8 @@ export fn lay(
     let up = min(worn_all[i].parent, count - 1)
     // The position of a dialog is relative to the window, not the page.
     at_all[i] = if i == 0 then i32x2(0)
+        // Where one stands that hangs at another part is found with how far that is scrolled.
+        else if ui.parts[i].is_beside then i32x2(0)
         else if ui.parts[i].kind == .dialog then items[i].at
         else wrap(at_all[up] + items[i].at)
   }

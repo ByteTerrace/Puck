@@ -290,6 +290,17 @@ export fn take(
         return
       }
     }
+    if let way = dialog_of(&ui) {
+      let place: i32x2 = (
+        clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
+        clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
+      )
+      if ui.parts[way].is_beside and under == none and not lies_at(&ui, &screen, &touched, way, place) {
+        done.event = ui.event_of(way)
+        done.is_changed = true
+        return
+      }
+    }
     touched.pressed = under_id
     // A press outside all parts of a dialog keeps the focus, because nothing outside the dialog can have it.
     let keeps = (under == none and dialog_of(&ui) != none) or leaves_focus(&ui, &screen, &touched, given)
@@ -1391,6 +1402,7 @@ struct Desk {
   number: i32 in 0..=100 = 40
   text: Parts.Written(64)
   is_asked: bool = false
+  is_open: bool = false
   lines: u32 in 0..=5 = 5
 }
 
@@ -1405,6 +1417,7 @@ fn lay_desk(d: &Desk, screen: &Screens.Screen) {
     d.ui.area(.field, .wrote, Parts.Field(value = d.text.shown(), label = "Text", indents = true))
     d.ui.on_key(.escape, .nothing)
     d.ui.button(.field, "Ask", .asked)
+    if d.is_open { d.ui.menu(none, "More", .closed, () { d.ui.button(none, "One", .answered) }) }
     if d.is_asked {
       d.ui.dialog(none, "Sure?", .closed, () {
         d.ui.button(none, "No", .closed)
@@ -1420,6 +1433,29 @@ fn lay_desk(d: &Desk, screen: &Screens.Screen) {
     turned = d.touched.turned,
     faces = Screens.single(DotFont.metrics, DotFont.font),
   )
+}
+
+// A menu hangs at the button before it, and a press outside closes it and does nothing else.
+example {
+  let d = stack(Desk)
+  let room = stack(Screens.Room(24, 128, 32))
+  let screen = stack(Screens.over(&room))
+  lay_desk(d = &d, screen = &screen)
+  let button = first(for i in 0..d.ui.count where d.ui.parts[i].kind == .button { i }) else 0
+  let at = screen.at[button] else { return false }
+  let high = clamp((screen.page.items[button] else Placements.Item()).size.y, 0, 100000)
+  d.is_open = true
+  at_desk(d = &d, screen = &screen, given = Given()) == none
+  let one: u32 in 0..24 = sat(d.ui.count - 1)
+  let moved = Drawings.scroll_around(&d.ui, &screen, &d.touched, one)
+  let hangs = sat((screen.at[one] else i32x2(0)) - moved)
+  hangs.x == max(at.x, 8 * Placements.step)
+  hangs.y == at.y + high + 4 * Placements.step
+  let x = fixed64(at.x) / Placements.step + 2
+  let y = fixed64(at.y + high) / Placements.step + 6
+  at_desk(d = &d, screen = &screen, given = Given(x = 2, y = 2, is_there = true, went_down = true)) == .closed
+  at_desk(d = &d, screen = &screen, given = Given(x = x, y = y, is_there = true, went_down = true)) == none
+  at_desk(d = &d, screen = &screen, given = Given(x = x, y = y, is_there = true, went_up = true)) == .answered
 }
 
 // Applies input to the current tree and then builds the tree again, as a program does for each picture.
