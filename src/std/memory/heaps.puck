@@ -155,6 +155,8 @@ export struct Heap {
   source: Memory.Source = unsafe { Memory.Source(take = null, resize = null, of = null, frees = true) }
   /// Backing [Pages.System], or `null` when closed.
   by: ptr
+  /// What [count_as] was given.
+  kind: u32 in 0..Pages.kinds = 0
   /// Awake [Page] ring head per class, or [nothing] when empty.
   first: [ptr; classes]
   /// Segments with free pages, by page kind.
@@ -204,8 +206,13 @@ example {
   unsafe { heap.by == address(by) and heap.idle == 4096 }
 }
 
+/// Has the system count what [of] commits under the number [kind] ([Pages.count_committed]). Call it once, right after
+/// [open].
+export fn count_as(of: &Heap, kind: u32 in 1..Pages.kinds) { of.kind = kind }
+
 fn empty(of: &Heap) {
   unsafe { of.by = null }
+  of.kind = 0
   for class in 0..classes { unsafe { of.first[class] = address(of.nothing) } }
   for i in 0..length(of.nothing) { of.nothing[i] = 0 }
   for kind in 0..kinds { unsafe { of.roomy[kind] = null } }
@@ -310,8 +317,26 @@ unsafe fn push(onto: ptr, link: ptr) -> u64 {
 }
 
 // Remote frees can also change [Heap.committed], so both updates must be atomic.
-unsafe fn more(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).committed), bytes) }
-unsafe fn less(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).committed), wrap(0 - bytes)) }
+unsafe fn more(of: ptr, bytes: u64) {
+  let _ = atomic_add(u64, address(Heap(of).committed), bytes)
+  Pages.count_committed(by = &Pages.System(Heap(of).by), kind = Heap(of).kind, bytes = bytes)
+}
+unsafe fn less(of: ptr, bytes: u64) {
+  let _ = atomic_add(u64, address(Heap(of).committed), wrap(0 - bytes))
+  Pages.count_given_back(by = &Pages.System(Heap(of).by), kind = Heap(of).kind, bytes = bytes)
+}
+
+// What a heap commits is counted under the number that it was given, and what it gives back no more.
+example {
+  let by = stack(Pages.System)
+  by.counts = true
+  let heap = stack(Heap)
+  heap.open(by = &by)
+  heap.count_as(3)
+  unsafe { more(of = address(heap), bytes = 8192) }
+  unsafe { less(of = address(heap), bytes = 4096) }
+  heap.held() == 4096 and by.committed.now[3] == 4096 and by.committed.highest[3] == 8192
+}
 
 // Appends [page] to the tail of its class ring so it accumulates frees before becoming the active head.
 fn join(of: &Heap, page: &Page) {
@@ -785,6 +810,7 @@ unsafe fn release_all(by: &Pages.System, first: ptr) {
 export fn close(of: &Heap) ends of {
   if unsafe { of.by == null } { return }
   let by = unsafe { &Pages.System(of.by) }
+  Pages.count_given_back(by = &by, kind = of.kind, bytes = of.committed)
   for kind in 0..kinds { unsafe { release_all(by = &by, first = of.roomy[kind]) } }
   unsafe { release_all(by = &by, first = of.full) }
   var at = unsafe { of.large }
