@@ -1,0 +1,12 @@
+diff --git a/src/compiler/passes/polishing.puck b/src/compiler/passes/polishing.puck
+index e8a4d564bb..a81435c8b8 100644
+--- a/src/compiler/passes/polishing.puck
++++ b/src/compiler/passes/polishing.puck
+@@ -226,7 +226,6 @@ positional fn works(
+   finds(&m, &notes, callees, has_secret)
+   // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
+   // root like itself, stays a function of its own.
+-  for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
+   for symbol in order.apart { if let of = &callees[symbol] { of.stays = true } }
+   let d = unsafe { &view_from_pointer(&[Desk], address(words), 1)[0] }
+   unsafe { d.m = view_from_pointer(&[Pir.Module], address(m), 1) }

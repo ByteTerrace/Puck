@@ -1,0 +1,10 @@
+narrow 1 exit 0 | world wolf a8d69f7f: 150000 ticks took 23975 ns each, and the slowest 142828 | holds 069b5465293ddd9c175bd2e4f0586a99
+roots 1 exit 0 | world wolf a8d69f7f: 150000 ticks took 23608 ns each, and the slowest 112452 | holds 069b5465293ddd9c175bd2e4f0586a99
+narrow 2 exit 0 | world wolf a8d69f7f: 150000 ticks took 23979 ns each, and the slowest 109004 | holds 069b5465293ddd9c175bd2e4f0586a99
+roots 2 exit 0 | world wolf a8d69f7f: 150000 ticks took 23572 ns each, and the slowest 109776 | holds 069b5465293ddd9c175bd2e4f0586a99
+narrow 3 exit 0 | world wolf a8d69f7f: 150000 ticks took 24008 ns each, and the slowest 120155 | holds 069b5465293ddd9c175bd2e4f0586a99
+roots 3 exit 0 | world wolf a8d69f7f: 150000 ticks took 23585 ns each, and the slowest 108925 | holds 069b5465293ddd9c175bd2e4f0586a99
+narrow 4 exit 0 | world wolf a8d69f7f: 150000 ticks took 23979 ns each, and the slowest 131036 | holds 069b5465293ddd9c175bd2e4f0586a99
+roots 4 exit 0 | world wolf a8d69f7f: 150000 ticks took 23631 ns each, and the slowest 121138 | holds 069b5465293ddd9c175bd2e4f0586a99
+narrow 5 exit 0 | world wolf a8d69f7f: 150000 ticks took 23963 ns each, and the slowest 124464 | holds 069b5465293ddd9c175bd2e4f0586a99
+roots 5 exit 0 | world wolf a8d69f7f: 150000 ticks took 23628 ns each, and the slowest 105839 | holds 069b5465293ddd9c175bd2e4f0586a99

@@ -1,0 +1,12 @@
+$ .worktrees/n-fixed/out/gen1/puckc check --program puckc --cache-at .worktrees/n-edit/out/kc/warm-right --cache-report --cores 3
+(of 7503 lines)
+cache: .worktrees/n-edit/out/kc/warm-right, 4 files to check, 964 known as right, 99 to read for that, 3 only for what they learned, 1 new texts
+cache: to check `targets/Linux.puck`
+cache: to check `src/system/children.puck`
+cache: to check `src/system/processes.puck`
+cache: to check `src/system/linux/processes.puck`
+329 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (309 took more work than the check does on one function, 6000; 23 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+No check failed, but not every block ran every way. Ran 2596 examples, checked 1165 `property` tests and 252 `identity` blocks. All the others ran in the interpreter and as native code, all of it for ISA 2 too. 34 blocks were not run both ways, at src/std/collections/undologs.puck:464, src/std/crypto/p384.puck:487, src/std/hashing/sha384.puck:387, src/std/maths/fits.puck:302, src/std/motion/drives.puck:173 and 29 more: the interpreter gives a call up after 10000000 steps, so only the machine code ran to the end. 299 blocks ran both ways for some of their inputs only, at src/std/collections/atomicbitsets.puck:917, src/std/collections/graphs.puck:1081, src/std/collections/grids.puck:353, src/s
+cache: 0 runs of blocks known to hold, 9 made anew, 0 that cannot be kept
+               Service runtime: 839ms
+== exit 0

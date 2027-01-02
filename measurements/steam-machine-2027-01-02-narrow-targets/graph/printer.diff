@@ -1,0 +1,35 @@
+diff --git a/src/compiler/whole/reviewing.puck b/src/compiler/whole/reviewing.puck
+index 04dfb9338a..efb5cc9b16 100644
+--- a/src/compiler/whole/reviewing.puck
++++ b/src/compiler/whole/reviewing.puck
+@@ -7,6 +7,7 @@
+ /// The blocks run as code of each ISA that the processor has, or of those that `--isa` names. With one of the last four
+ /// all of them run once more ([Examining.Tries]).
+ module Reviewing
++import Spans
+ import Arenas
+ import CommandLines
+ import Assembling
+@@ -639,6 +640,22 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
+     m.room.decimal(read),
+     " new texts\n"
+   ]))
++  for at in 0..u32(min(length(v.sources), greatest(u32) - 1)) {
++    let way = if Verdicts.how_of(&v, at) == .asked then "check " else "other "
++    Shell.warn(m.room.joined(["graph: source ", m.room.decimal(at), " ", way, (v.sources[at] else Assembling.Source()).path, "\n"]))
++    for to in ((v.by_code[at] else Spans.Span()).view(v.ways.used()) else []) {
++      Shell.warn(m.room.joined(["graph: code ", m.room.decimal(at), " ", m.room.decimal(to), "\n"]))
++    }
++    for to in ((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else []) {
++      Shell.warn(m.room.joined(["graph: tests ", m.room.decimal(at), " ", m.room.decimal(to), "\n"]))
++    }
++    for to in ((v.by_links[at] else Spans.Span()).view(v.ways.used()) else []) {
++      Shell.warn(m.room.joined(["graph: links ", m.room.decimal(at), " ", m.room.decimal(to), "\n"]))
++    }
++  }
++  for at in v.relied.used() { Shell.warn(m.room.joined(["graph: relied ", m.room.decimal(at), "\n"])) }
++  for at in v.set_by.used() { Shell.warn(m.room.joined(["graph: setby ", m.room.decimal(at), "\n"])) }
++  for at in v.plans.used() { Shell.warn(m.room.joined(["graph: plan ", m.room.decimal(at), "\n"])) }
+   if known == 0 { return }
+   var named: u32 = 0
+   for at in 0..u32(min(length(v.sources), greatest(u32) - 1)) {

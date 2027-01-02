@@ -1,0 +1,73 @@
+sources 1000 checked 678 graph says 709 graph not checked 31 checked not in graph 0
+ extra: ['src/net/native/curves.puck', 'src/net/native/doors.puck', 'src/net/native/native.puck', 'src/net/native/seals.puck', 'src/net/native/sockets.puck', 'src/net/native/tls.puck'] []
+by code 678 by tests alone 0
+name Texts in code: 298 ; in tests alone: 0
+only by way of others: 379
+nodes whose way out is the only way to Texts:
+   57 src/std/collections/supplies.puck
+   20 src/std/text/paths.puck
+   13 src/std/maths/bigwords.puck
+   12 src/compiler/edges.puck
+   11 src/std/net/secrets.puck
+   9 src/std/crypto/hkdf.puck
+   7 src/std/input/bindings.puck
+   5 src/std/input/devices.puck
+   5 src/host/linux/os.puck
+   5 src/compiler/edited.puck
+   4 src/compiler/reader/types.puck
+   4 src/compiler/instructions.puck
+   3 src/std/collections/idlists.puck
+   2 src/std/net/jobs.puck
+   2 src/std/maths/circuits.puck
+   2 src/std/datagrams.puck
+   2 src/std/crypto/sframes.puck
+   2 src/std/contracts/stopwords.puck
+   2 src/compiler/whole/commanding.puck
+   2 src/compiler/reader/modules.puck
+   2 src/compiler/native/leaves.puck
+   2 src/compiler/memory/memorystates.puck
+   1 tests/waytrials/waytrials.puck
+   1 tests/texttrials/texttrials.puck
+   1 tests/stagetrials/stagetrials.puck
+single edges:
+   20 src/std/text/paths.puck src/std/text/texts.puck
+   13 src/std/maths/bigwords.puck src/std/text/texts.puck
+   12 src/compiler/edges.puck src/std/maths/bigwords.puck
+   11 src/std/net/secrets.puck src/std/collections/supplies.puck
+   9 src/std/crypto/hkdf.puck src/std/net/secrets.puck
+   7 src/std/input/bindings.puck src/std/text/texts.puck
+   4 src/compiler/instructions.puck src/std/text/texts.puck
+   3 src/std/collections/idlists.puck src/std/text/texts.puck
+   2 src/std/maths/circuits.puck src/std/collections/supplies.puck
+   2 src/std/contracts/stopwords.puck src/std/text/texts.puck
+   2 src/compiler/memory/memorystates.puck src/std/collections/supplies.puck
+   1 src/system/linux/stops.puck src/std/contracts/stopwords.puck
+   0 tests/waytrials/waytrials.puck src/puckc/shell.puck
+   0 tests/waytrials/waytrials.puck src/puckc/commands.puck
+   0 tests/waytrials/waytrials.puck src/compiler/whole/trapping.puck
+   0 tests/waytrials/waytrials.puck src/compiler/whole/making.puck
+   0 tests/waytrials/waytrials.puck src/compiler/whole/hosting.puck
+   0 tests/waytrials/waytrials.puck src/compiler/whole/examining.puck
+   0 tests/waytrials/waytrials.puck src/compiler/crews.puck
+   0 tests/texttrials/texttrials.puck src/puckc/shell.puck
+
+blocks whose code the edit changed: 206 in 58 files
+   ['src/compiler/files.puck', 'src/compiler/form.puck', 'src/compiler/grammar.puck', 'src/compiler/passes/foldtrials.puck', 'src/compiler/passes/polishing.puck', 'src/compiler/rewrites.puck', 'src/compiler/rule_domains.puck', 'src/compiler/rule_proofs.puck', 'src/compiler/rule_terms.puck', 'src/compiler/shaders/cards.puck', 'src/compiler/web/webhelps.puck', 'src/compiler/web/webindex.puck', 'src/compiler/web/weblanes.puck', 'src/compiler/web/webtarget.puck', 'src/compiler/whole/carrying.puck', 'src/compiler/whole/casing.puck', 'src/compiler/whole/commentcode.puck', 'src/compiler/whole/descriptions.puck', 'src/compiler/whole/editing.puck', 'src/compiler/whole/mentions.puck', 'src/compiler/whole/passages.puck', 'src/compiler/whole/proving.puck', 'src/compiler/whole/recalling.puck', 'src/compiler/whole/replaying.puck', 'src/compiler/whole/similar.puck', 'src/compiler/whole/sourcefacts.puck', 'src/compiler/whole/witnessing.puck', 'src/compiler/words.puck', 'src/puckc/cachefiles.puck', 'src/puckc/completions.puck', 'src/puckc/consolelines.puck', 'src/puckc/expectations.puck', 'src/puckc/fitting.puck', 'src/puckc/hovers.puck', 'src/puckc/httpconnections.puck', 'src/puckc/landings.puck', 'src/puckc/linkchecks.puck', 'src/puckc/mcp.puck', 'src/puckc/opentexts.puck', 'src/puckc/repositories.puck']
+  of these among the 678: 58
+greedy over library files, by taking away their own line to Texts (direct edge only):
+     13 less, 665 left: src/std/maths/bigwords.puck
+      8 less, 657 left: src/std/text/paths.puck
+      7 less, 650 left: src/std/input/bindings.puck
+      5 less, 645 left: src/std/maths/bigintegers.puck
+      3 less, 642 left: src/std/collections/idlists.puck
+    100 less, 542 left: src/std/collections/supplies.puck
+      3 less, 539 left: src/std/contracts/stopwords.puck
+      2 less, 537 left: src/std/text/systemerrors.puck
+      1 less, 536 left: src/std/contracts/channelnames.puck
+      1 less, 535 left: src/std/contracts/hosttables.puck
+no library file led to Texts itself: 495 left; 68 such files
+the 678 by folder: [('compiler', 473), ('std', 103), ('puckc', 62), ('system', 17), ('host', 16), ('tests', 5), ('programs', 1), ('targets', 1)]
+compiler files that name Texts in code: 155 of 473
+supplies is led to by 551 ; leads to Texts directly ['src/std/text/texts.puck', 'src/std/collections/idlists.puck', 'src/std/collections/idmaps.puck']
+paths is led to by 126 ; leads to Texts directly ['src/std/text/texts.puck']
+bigwords is led to by 388 ; leads to Texts directly ['src/std/text/texts.puck']

@@ -1,0 +1,1 @@
+src/system/linux/processes.puck:742:34: error T047: This condition cannot use `pipe != 0`

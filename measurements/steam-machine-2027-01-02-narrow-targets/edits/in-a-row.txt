@@ -1,0 +1,3 @@
+row-1 |  Service runtime: 23.250s | 678 files to check | 3460 runs of blocks known to hold, 2468 made anew
+row-2 |  Service runtime: 18.361s | 678 files to check | 5722 runs of blocks known to hold, 206 made anew
+row-3 |  Service runtime: 17.737s | 678 files to check | 5925 runs of blocks known to hold, 3 made anew

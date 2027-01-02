@@ -1,0 +1,24 @@
+1.92 0.64 0.28 1/655 158562
+cold-base exit 0 | Service runtime: 1min 3.808s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 0 runs of blocks known to hold, 11895 made anew
+cold-narrow exit 0 | Service runtime: 1min 3.055s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 0 runs of blocks known to hold, 11895 made anew
+texts-base-1 exit 0 | Service runtime: 42.377s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 11689 runs of blocks known to hold, 206 made anew
+texts-narrow-1 exit 0 | Service runtime: 23.084s Memory peak: 2.1G (swap: 0B)  | 678 files to check, 290 known as right, 885 to read | 3460 runs of blocks known to hold, 2468 made anew
+provider-base-1 exit 0 | Service runtime: 42.012s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 11895 runs of blocks known to hold, 0 made anew
+provider-narrow-1 exit 0 | Service runtime: 670ms Memory peak: 271M (swap: 0B)  | 4 files to check, 964 known as right, 99 to read | 0 runs of blocks known to hold, 9 made anew
+leaf-base-1 exit 0 | Service runtime: 6.416s Memory peak: 673.7M (swap: 0B)  | 6 files to check, 962 known as right, 748 to read | 0 runs of blocks known to hold, 57 made anew
+leaf-narrow-1 exit 0 | Service runtime: 6.311s Memory peak: 667.1M (swap: 0B)  | 6 files to check, 962 known as right, 702 to read | 0 runs of blocks known to hold, 57 made anew
+texts-base-2 exit 0 | Service runtime: 42.119s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 11689 runs of blocks known to hold, 206 made anew
+texts-narrow-2 exit 0 | Service runtime: 23.168s Memory peak: 2.1G (swap: 0B)  | 678 files to check, 290 known as right, 885 to read | 3460 runs of blocks known to hold, 2468 made anew
+provider-base-2 exit 0 | Service runtime: 41.757s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 11895 runs of blocks known to hold, 0 made anew
+provider-narrow-2 exit 0 | Service runtime: 657ms Memory peak: 270.7M (swap: 0B)  | 4 files to check, 964 known as right, 99 to read | 0 runs of blocks known to hold, 9 made anew
+leaf-base-2 exit 0 | Service runtime: 6.394s Memory peak: 676.5M (swap: 0B)  | 6 files to check, 962 known as right, 748 to read | 0 runs of blocks known to hold, 57 made anew
+leaf-narrow-2 exit 0 | Service runtime: 6.480s Memory peak: 660.7M (swap: 0B)  | 6 files to check, 962 known as right, 702 to read | 0 runs of blocks known to hold, 57 made anew
+texts-base-3 exit 0 | Service runtime: 41.547s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 11689 runs of blocks known to hold, 206 made anew
+texts-narrow-3 exit 0 | Service runtime: 22.959s Memory peak: 2.1G (swap: 0B)  | 678 files to check, 290 known as right, 885 to read | 3460 runs of blocks known to hold, 2468 made anew
+provider-base-3 exit 0 | Service runtime: 41.826s Memory peak: 4.2G (swap: 0B)  | 968 files to check, 0 known as right, 997 to read | 11895 runs of blocks known to hold, 0 made anew
+provider-narrow-3 exit 0 | Service runtime: 668ms Memory peak: 269.1M (swap: 0B)  | 4 files to check, 964 known as right, 99 to read | 0 runs of blocks known to hold, 9 made anew
+leaf-base-3 exit 0 | Service runtime: 6.406s Memory peak: 676M (swap: 0B)  | 6 files to check, 962 known as right, 748 to read | 0 runs of blocks known to hold, 57 made anew
+leaf-narrow-3 exit 0 | Service runtime: 6.304s Memory peak: 662.6M (swap: 0B)  | 6 files to check, 962 known as right, 702 to read | 0 runs of blocks known to hold, 57 made anew
+finished
+
+[exited with code 0]
