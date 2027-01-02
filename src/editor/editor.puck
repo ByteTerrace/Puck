@@ -2797,7 +2797,7 @@ positional fn add_bars(
   let after = EditorPictures.colors(model.desk, line, start, (text, tint) {
     let own = tint_bars[tint]
     for at in 0..u32(length(text)) {
-      let c = text[at] else 0
+      let c = text[at]
       if Utf8.is_tail(c) { continue }
       let here = column
       // A wide character takes two columns, as in the text.
