@@ -616,7 +616,10 @@ positional fn knows(
     is_right = false
     lacking(&t, short.step, step.op, step.node)
   }
-  if is_right { KeptFacts.keep(k.facts, name, &facts, &t.o.work.source) }
+  // A walk without memory knows less than there is to know.
+  if is_right and not t.proof.arena.lacks and not t.proof.lasting.lacks {
+    KeptFacts.keep(k.facts, name, &facts, &t.o.work.source)
+  }
 }
 
 // What the pass of [f] says to whoever writes it, if it is a stage of one.
