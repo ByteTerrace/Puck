@@ -899,6 +899,13 @@ const verb_loops: [u8] = "loops"
 export const verb_emulate: [u8] = "emulate"
 
 const verb_package: [u8] = "package"
+/// Whom the page is for: a browser, or an app that has a compiler of its own.
+export const opt_platform_page: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "windows|linux|android",
+  kind = .choice,
+  says = "Write only the sources, the host and the node, for the compiler of an app of this system.",
+)
 const opt_platform_package: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
   value = "windows|linux|android|uefi",
@@ -1121,7 +1128,9 @@ export positional fn with_command(
       operands = "[<folder>...]",
       summary = "Build a browser page with worlds and a compiler.",
       details = "Includes the checkout worlds and any extra folders. Defaults to out/page. Serving binds 127.0.0.1. A port implies serving.",
-      options = [opt_out, opt_compiler_sources, opt_serve, opt_serve_existing, opt_port, opt_network],
+      options = [
+        opt_out, opt_compiler_sources, opt_platform_page, opt_serve, opt_serve_existing, opt_port, opt_network
+      ],
       rules = [
         CommandLines.Rule(option = opt_compiler_sources.name, other = opt_serve_existing.name, relation = .excludes)
       ],
@@ -1885,7 +1894,8 @@ example {
   accepts("page", ["--compiler-sources", "--serve"])
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
   accepts("link", ["a", "--platform", "uefi", "--arch", "arm64"])
-  accepts("link", ["a", "--platform", "android"]) and not accepts("link", ["a", "--platform", "android", "--isa", "upper"])
+  accepts("link", ["a", "--platform", "android"])
+      and not accepts("link", ["a", "--platform", "android", "--isa", "upper"])
   not accepts("link", ["a", "--platform", "linux", "--arch", "arm64"])
   not accepts("link", ["a", "--platform", "uefi", "--isa", "upper"])
   accepts("cache", ["--remove", "--older", "7"])

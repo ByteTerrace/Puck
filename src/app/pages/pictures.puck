@@ -7,7 +7,7 @@ import Supplies
 import Texts
 import Webps
 
-/// Each by the name that a page calls it by, with a NUL behind it.
+// Each by the name that a page calls it by, with a NUL behind it.
 const names: [[u8]] = ["puck-48.png\0", "pinball.webp\0"]
 const most_pixels: u64 = 1 << 20
 export const most: u32 = 32
@@ -30,7 +30,7 @@ export positional fn load(set: &Set, room: &Supplies.Supply, file: fn(name: [u8]
     }
     if set.count >= most { break }
     set.all[set.count] = Drawings.Picture(
-      source = name[0..sat(length(name) - 1)],
+      source = name[0..length(name) - 1],
       offset = pixels.count,
       wide = clamp(one.wide),
       high = clamp(one.high),

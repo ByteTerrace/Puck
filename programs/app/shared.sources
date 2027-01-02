@@ -1,0 +1,11 @@
+src/app/pages
+src/app/fonts
+src/host/web/panel/panel.puck
+src/os/panewires.puck
+src/os/paneears.puck
+src/os/web/webinput.puck
+src/site/site_game.puck
+src/site/site_home.puck
+src/site/site_looks.puck
+src/host/gates.puck
+src/host/faults.puck

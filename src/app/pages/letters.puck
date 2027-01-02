@@ -33,8 +33,8 @@ export fn faces() -> Screens.Faces {
 /// The texel [n] of all their ink, one behind the other.
 export positional fn texel(n: u32) -> u32 {
   let word = if n < strong_from then (Lora400.ink[n >> 2] else 0)
-      else if n < code_from then (Lora600.ink[(n - strong_from) >> 2] else 0)
-      else if n < code_strong_from then (Mono400.ink[(n - code_from) >> 2] else 0)
+      else if n < code_from then Lora600.ink[(n - strong_from) >> 2]
+      else if n < code_strong_from then Mono400.ink[(n - code_from) >> 2]
       else (Mono500.ink[(n - code_strong_from) >> 2] else 0)
   return FontInks.from_word(word, n)
 }

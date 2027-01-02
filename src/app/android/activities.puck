@@ -79,7 +79,7 @@ unsafe {
 
 // The places in `ANativeActivity` (android/native_activity.h), on a processor with addresses of 64 bits.
 const callbacks_at = 0
-/// Those of the machine for Java, of its environment on the thread of the system, and of the activity as Java has it.
+// Those of the machine for Java, of its environment on the thread of the system, and of the activity as Java has it.
 const own_folder_at = 32
 const instance_at = 56
 const assets_at = 64
@@ -111,16 +111,17 @@ struct Note { what: What at: ptr = unsafe { null } box: Stages.Box = Stages.Box(
 
 // What the system tells, by number: what [Stages.What] has, and these beside it.
 enum What: u32 {
-  none = 0 window = 1 no_window = 2 content = 3 redraw = 4 settings = 5 resumed = 6 paused = 7 end = 8 touch = 9 key = 10
+  none = 0 window = 1 no_window = 2 content = 3 redraw = 4 settings = 5 resumed = 6 paused = 7 end = 8 touch = 9
+  key = 10
   queue = 11 no_queue = 12 started = 13 stopped = 14
 }
 
 const notes: u32 = 64
 
-/// The app, which lasts as long as the process.
+// The app, which lasts as long as the process.
 struct App {
   front: ptr                 // The [Stages.App] that this is a part of.
-  activity: ptr              /// Its `ANativeActivity`.
+  activity: ptr              // Its `ANativeActivity`.
   work: ptr
   looper: ptr
   // The ring: how many notes were laid and how many were taken, as words that both threads read.
@@ -128,12 +129,12 @@ struct App {
   taken: u32
   all: [Note; notes]
   // Only the thread of the work uses what stands from here on.
-  window: ptr                /// The `ANativeWindow`, or `null`.
+  window: ptr                // The `ANativeWindow`, or `null`.
   queue: ptr
   formatted: ptr             // The window that has the form of the pixels of [paint].
-  content: Stages.Box        /// What is free of it, and no area before the system has said so.
-  density: u32               /// The dots of an inch, 160 for one pixel of a page.
-  is_night: bool             /// Whether the user has dark colors on.
+  content: Stages.Box        // What is free of it, and no area before the system has said so.
+  density: u32               // The dots of an inch, 160 for one pixel of a page.
+  is_night: bool             // Whether the user has dark colors on.
   touch: Stages.Touch
   key: Stages.Key
   // The fingers of an event that are not told yet.
@@ -152,8 +153,8 @@ unsafe { foreign puck { fn work_of(app: ptr) } }
 // The app of this process, or `null` before [embark].
 unsafe fn own_app() -> ptr { return load(ptr, address(own)) }
 
-/// Starts [work] on a thread for the app that the system began with [start]. When it
-/// returns the app goes from the screen, and the process ends. Returns what `entry` is to return.
+/// Starts [work] on a thread for the app that the system began with [start]. When it returns the app goes from the
+/// screen, and the process ends. Returns what `entry` is to return.
 export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   let activity = load(ptr, start)
   let app = &App(address(Stages.App(memory).own))
@@ -211,7 +212,7 @@ unsafe fn run(given: ptr) -> u32 {
   app.looper = a_looper_prepare(options = allow_non_callbacks)
   read_settings(&app)
   say_so(address(app.is_open))
-  work_of(at = app.work, app = given)
+  work_of(at = app.work, app = app.front)
   let_go_of_queue(&app)
   let_go_of_window(&app)
   if not app.is_ending {

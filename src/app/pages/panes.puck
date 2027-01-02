@@ -1,15 +1,23 @@
 /// Worlds in the pages of the app. The host of a world is a program of its own, which these start and end, so a world
 /// that falls takes nothing along. The system shows its pictures at the place that the page has for it.
 ///
-/// The host keeps the world by itself, as on every system: it saves when it is to end, and also when the app is gone, and
-/// the next [begin] goes on from there.
+/// The host keeps the world by itself, as on every system: it saves when it is to end, and also when the app is gone,
+/// and the next [begin] goes on from there.
 interface Panes {
   import Stages
   import WebInput
 
-  /// Starts the program [host] with the store [store], both paths that end in a NUL, and lets it draw [size] pixels.
-  /// Returns `false` once the log of the system has why it does not.
-  positional unsafe fn begin(p: &Stages.Pane, app: &Stages.App, host: [u8], store: [u8], size: u32x2) -> bool node
+  /// Starts [program] with [words] behind its own name, all of which end in a NUL: the host of a world, or the
+  /// compiler, which starts one. It stands in [folder], and the world draws [size] pixels. Returns `false` once the log
+  /// of the system has why it does not.
+  positional unsafe fn begin(
+    p: &Stages.Pane,
+    app: &Stages.App,
+    program: [u8],
+    words: [[u8]],
+    folder: [u8],
+    size: u32x2,
+  ) -> bool node
   /// Shows the world at [place] of the window, in its pixels. Only what of it lies in [free] is seen: the system has it
   /// over all that the page draws. An empty place hides it.
   positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) node

@@ -1,4 +1,5 @@
-/// What the app and the system that it runs on tell each other ([Stage], [Panes]), the same on a phone and on a desktop.
+/// What the app and the system that it runs on tell each other ([Stage], [Panes]), the same on a phone and on a
+/// desktop.
 module Stages
 
 /// What [Stage.next] tells.

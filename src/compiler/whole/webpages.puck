@@ -69,6 +69,10 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     }
     m.room.push(&more, Shell.Path(text = folder))
   }
+  if let target = CommandLines.value(&typed, CommandLine.opt_platform_page) {
+    let system = Systems.named(target) else { return CommandLine.invalid }
+    return along(&m, home, out, more.used(), system)
+  }
   if makes {
     // A compiler in a page finds `tree-of` only where its own page was made with the sources. What it builds then has them
     // too, without the word that asked for them.
@@ -127,6 +131,62 @@ positional fn lays_out(m: &Shell.Shell, root: [u8]) -> u32 {
   return 0
 }
 
+// Writes what the compiler of an app of [system] needs to [out], in the files of a page: `sources` with the host and the
+// node that came along, `worlds`, and the stores that a host plays as they are.
+positional fn along(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], system: Systems.System) -> u32 {
+  let work = m.room.joined([out, "/work"])
+  let s = stack(Standing.Store)
+  Standing.open(&m, work, &s)
+  let arch: Processors.Processor = if system == .android then .arm64 else .x86_64
+  let host = Performing.host(&m, &s, home, system, arch)
+  if host == "" or not put(&m, m.room.joined([out, "/host", Systems.suffix_of(system)]), host) { return 1 }
+  let worlds = stack(Lists.List(u8))
+  if not add_worlds(&m, m.room.joined([home, "/worlds"]), "/worlds", &worlds) { return 1 }
+  if not put(&m, m.room.joined([out, "/worlds"]), worlds.used()) { return 1 }
+  let all = stack(Lists.List(u8))
+  if not add_library(&m, &s, home, work, system, &all) { return 1 }
+  if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
+  let digest = m.room.hex(Standing.digest(&m, m.room.joined([host, worlds.used(), all.used()])))
+  if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
+  return plays(&m, home, out, work, more, system)
+}
+
+// Puts what a compiler builds with behind [to], what `explain` and `check` read, and the node for [system].
+positional fn add_library(
+  m: &Shell.Shell,
+  s: &Standing.Store,
+  home: [u8],
+  work: [u8],
+  system: Systems.System,
+  to: &Lists.List(u8),
+) -> bool {
+  let library = stack(Lists.List(Shell.Path))
+  if not Checkouts.list_library(&m, home, &library) { return false }
+  if not add_sources(&m, library.used(), home, "", &to) { return false }
+  if not add_folder(&m, m.room.joined([home, "/explain"]), "/explain", "", &to) { return false }
+  let objects = m.room.joined([work, "/node"])
+  Shell.make_folders(m.room.joined([objects, "/"]))
+  if not m.clear(objects) { return false }
+  let p = stack(Stores.Play)
+  p.root = work
+  p.objects = objects
+  let plan = Performing.node(&m, &s, home, false, system, &p)
+  if plan == "" { return false }
+  let front = Performing.shipped(system)
+  add(&m.room, &to, m.room.joined([front, "/node"]), m.room.hex(plan))
+  let table = m.read(m.room.joined([work, Performing.code_folder(system), m.room.hex(plan)])) else ""
+  add(&m.room, &to, m.room.joined([front, "/code"]), table)
+  let made = stack(Lists.List(Shell.Path))
+  if not m.list(objects, false, &made) { return false }
+  // A system can list them in any order, and the page that a page builds has the same bytes.
+  m.sort_paths(&made.used())
+  for one in made.used() {
+    let text = m.read(one.text) else { let _ = Checkouts.cannot(&m, "read", one.text) return false }
+    add(&m.room, &to, m.room.joined([front, "/objects/", Paths.name_of(one.text)]), text)
+  }
+  return true
+}
+
 // Makes the page in [out]. The folders of worlds [more] count as if they were beside the others. The page has `tree`, the
 // sources of the compiler, only if it [carries] them.
 positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], carries: bool) -> u32 {
@@ -160,29 +220,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   // The sources for an author: those that a compiler builds with, what `explain` and `check` read, and the node, which
   // no page makes itself.
   let all = stack(Lists.List(u8))
-  let library = stack(Lists.List(Shell.Path))
-  if not Checkouts.list_library(&m, home, &library) { return 1 }
-  if not add_sources(&m, library.used(), home, "", &all) { return 1 }
-  if not add_folder(&m, m.room.joined([home, "/explain"]), "/explain", "", &all) { return 1 }
-  let objects = m.room.joined([work, "/node"])
-  Shell.make_folders(m.room.joined([objects, "/"]))
-  if not m.clear(objects) { return 1 }
-  let p = stack(Stores.Play)
-  p.root = work
-  p.objects = objects
-  let plan = Performing.node(&m, &s, home, false, .web, &p)
-  if plan == "" { return 1 }
-  add(&m.room, &all, m.room.joined([Performing.shipped, "/node"]), m.room.hex(plan))
-  let table = m.read(m.room.joined([work, "/code/web/", m.room.hex(plan)])) else ""
-  add(&m.room, &all, m.room.joined([Performing.shipped, "/code"]), table)
-  let made = stack(Lists.List(Shell.Path))
-  if not m.list(objects, false, &made) { return 1 }
-  // A system can list them in any order, and the page that a page builds has the same bytes.
-  m.sort_paths(&made.used())
-  for one in made.used() {
-    let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
-    add(&m.room, &all, m.room.joined([Performing.shipped, "/objects/", Paths.name_of(one.text)]), text)
-  }
+  if not add_library(&m, &s, home, work, .web, &all) { return 1 }
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
   let digest = m.room.hex(Standing.digest(&m, m.room.joined([program, host, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
@@ -194,7 +232,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
     Shell.remove(left)
     if Shell.is_file(left) { return Checkouts.cannot(&m, "remove", left) }
   }
-  return plays(&m, home, out, work, more)
+  return plays(&m, home, out, work, more, .web)
 }
 
 positional fn list_panel(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) {
@@ -256,7 +294,14 @@ positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) ->
 
 // Writes for each folder of worlds a store that a host plays as it is, and the file `plays`, which has a line for each:
 // the name of the folder, that of its store, and those of its worlds, by which a link asks for it.
-positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [Shell.Path]) -> u32 {
+positional fn plays(
+  m: &Shell.Shell,
+  home: [u8],
+  out: [u8],
+  work: [u8],
+  more: [Shell.Path],
+  system: Systems.System,
+) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([home, "/worlds"]), true, &folders) { return 1 }
   for folder in more { m.room.push(&folders, folder) }
@@ -279,7 +324,7 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
       return Checkouts.refuse(first = "two folders of worlds are called `", second = folder_name, third = "`")
     }
     m.room.push(&folder_names, Shell.Path(text = folder_name))
-    let root = Performing.prepare(&m, one.text, work, .web) else { return 1 }
+    let root = Performing.prepare(&m, one.text, work, system) else { return 1 }
     let own = stack(Lists.List(Shell.Path))
     if not m.list_all(root, "", &own) { return 1 }
     let bundle = stack(Lists.List(u8))
@@ -287,6 +332,11 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
     for file in own.used() {
       let rest = file.text[length(root)..] else ""
       if not any(for name in of_store { Texts.starts_with(text = rest, front = name) }) { continue }
+      // The node comes along once, and not with each store.
+      let is_object = Texts.starts_with(text = rest, front = "/objects/")
+      if system != .web and is_object and Shell.is_file(m.room.joined([work, "/node/", Paths.name_of(rest)])) {
+        continue
+      }
       let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) }
       add(&m.room, &bundle, m.room.joined([folder, rest]), text)
     }

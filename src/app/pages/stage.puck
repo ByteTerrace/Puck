@@ -4,8 +4,8 @@ interface Stage {
   import Stages
   import Supplies
 
-  /// Runs [work], an exported `fn(app: ptr)` of [Shell], with a stack of [stack] bytes, and gives it [memory], which has
-  /// to be zeros and begins with the [Stages.App]. [start] is what `entry` got. Returns what that is to return.
+  /// Runs [work], an exported `fn(app: ptr)`, with a stack of [stack] bytes, and gives it [memory], which has to be
+  /// zeros and begins with the [Stages.App]. [start] is what `entry` got. Returns what that is to return.
   positional unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 node
   /// Waits up to [milliseconds] for something to happen, or without an end if that is less than 0, and returns what it
   /// was. Ask again with 0 until there is nothing more: many things can come at once.

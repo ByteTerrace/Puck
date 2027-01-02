@@ -1,9 +1,8 @@
-/// The website as an app for phones and desktops. It draws the pages of the site itself, from the same interfaces as the site, and
-/// no browser takes part.
+/// The website as an app for phones and desktops. It draws the pages of the site itself, from the same interfaces as
+/// the site, and no browser takes part.
 module App
 import Arenas
 import Bars
-import Bundles
 import Drawings
 import Fingers
 import Gestures
@@ -17,6 +16,7 @@ import Pictures
 import Placements
 import ScreenRooms
 import Screens
+import Shelves
 import SiteGame
 import SiteHome
 import Stage
@@ -57,6 +57,7 @@ export struct Shell {
   wants_world: bool            // Whether it is to play, which needs the app on the screen.
   is_away: bool
   is_leaving: bool
+  is_ending: bool              // Whether the world of [pane] saves and ends, which nothing of the page waits for.
   window: Screens.Window       // The free part, in pixels of a page.
   scale: fixed64 in 0.25..=8
   is_dark: bool
@@ -122,10 +123,10 @@ positional fn run(s: &Shell, h: &Held) {
     let has_window = s.app.has_window
     let waits = not has_window or not (s.has_to_draw or s.is_moving or s.finger.glides)
     match Stage.next(&s.app, if waits then -1 else 0) {
-      end { stop_world(&s) return }
+      end { stop_world(&s, last_wait) return }
       started { s.is_away = false start_world(&s) continue }
       // The world saves and goes on from there when the user comes back.
-      stopped { s.is_away = true stop_world(&s) continue }
+      stopped { s.is_away = true stop_world(&s, last_wait) s.wants_world = s.page == .play continue }
       no_window { unsafe { Panes.show(&s.pane, &s.app, Stages.Box(), Stages.Box()) } continue }
       window, content, settings { s.is_laid = false s.has_to_draw = true s.has_to_paint = true continue }
       redraw { s.has_to_draw = true s.has_to_paint = true continue }
@@ -134,6 +135,7 @@ positional fn run(s: &Shell, h: &Held) {
       letter { continue }
       none { }
     }
+    end_slowly(&s, 0)
     if not s.app.has_window { continue }
     if s.page == .play { start_world(&s) hear_world(&s) }
     if s.finger.glides {
@@ -229,7 +231,7 @@ positional fn place_world(s: &Shell, h: &Held) {
 
 // Takes what the world says.
 positional fn hear_world(s: &Shell) {
-  if Panes.state_of(&s.pane) == .none { return }
+  if s.is_ending or Panes.state_of(&s.pane) == .none { return }
   let has_new = Panes.take_said(&s.pane, (kind, text) {
     SiteGame.hear_line(model = &s.said, kind = u32(kind), text = text)
   })
@@ -255,21 +257,59 @@ positional fn start_world(s: &Shell) {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let name = name_of(s)
-  let folder = room.joined([Stage.own_folder(&s.app, &room), "/worlds/", name])
-  let why = stack(SystemErrors.Failure)
-  if let bundle = Stage.asset(&s.app, room.joined(["worlds/", name, "\0"]), &room) {
-    if Bundles.lay_out(&room, bundle, folder, &why) {
-      let box = free_part(&s)
-      let host = Stage.program(&s.app, "puckhost", &room)
-      let is_begun = unsafe { Panes.begin(&s.pane, &s.app, host, room.joined([folder, "\0"]), size_for(box)) }
-      if is_begun { s.is_laid = false s.has_to_draw = true } else { say_wrong(&s, "The world could not start.\n") }
-    } else {
-      say_wrong(&s, "The files of the world could not be written. Is the storage full?\n")
-    }
-  } else {
-    say_wrong(&s, "The app has no such world.\n")
-  }
+  if not begin_world(&s, &room, name) { s.is_laid = false s.has_to_draw = true }
   arena.close()
+}
+
+// Lays out what the world [name] needs and has its host begin. Returns `false` once the page says why it does not.
+positional fn begin_world(s: &Shell, room: &Supplies.Supply, name: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let place = Shelves.place_of(Stage.asset(&s.app, "plays\0", &room) else "", name) else {
+    return tell_wrong(&s, "The app has no such world.\n")
+  }
+  let home = Stage.own_folder(&s.app, &room)
+  let host = Stage.program(&s.app, "puckhost", &room)
+  let play = Stage.asset(&s.app, room.joined(["play/", place.folder, "\0"]), &room) else {
+    return tell_wrong(&s, "The app has no such world.\n")
+  }
+  let store = room.joined([home, "/out/run/", place.store])
+  let tree = room.joined([home, "/tree"])
+  let is_there = lay_out_tree(&s, &room, home, host, &why)
+      and Shelves.lay_out_store(&room, play, room.joined([tree, "/along"]), store, &why)
+  if not is_there { return tell_wrong(&s, "The files of the world could not be written. Is the storage full?\n") }
+  let words = stack(["run\0", room.joined([store, "\0"]), "--follow\0"])
+  let is_begun = unsafe {
+    Panes.begin(&s.pane, &s.app, host, words, room.joined([tree, "\0"]), size_for(free_part(&s)))
+  }
+  if not is_begun { return tell_wrong(&s, "The world could not start.\n") }
+  s.is_laid = false
+  s.has_to_draw = true
+  return true
+}
+
+positional fn lay_out_tree(
+  s: &Shell,
+  room: &Supplies.Supply,
+  home: [u8],
+  host: [u8],
+  why: &SystemErrors.Failure,
+) -> bool {
+  let version = Stage.asset(&s.app, "version\0", &room) else { return false }
+  let sources = Stage.asset(&s.app, "sources\0", &room) else { return false }
+  let worlds = Stage.asset(&s.app, "worlds\0", &room) else { return false }
+  return Shelves.lay_out_tree(
+    room = &room,
+    home = home,
+    version = version,
+    parts = stack([sources, worlds]),
+    host = host[0..sat(length(host) - 1)],
+    why = &why,
+  )
+}
+
+positional fn tell_wrong(s: &Shell, text: [u8]) -> bool {
+  say_wrong(&s, text)
+  return false
 }
 
 positional fn say_wrong(s: &Shell, text: [u8]) {
@@ -279,12 +319,21 @@ positional fn say_wrong(s: &Shell, text: [u8]) {
 }
 
 // Ends the world, which comes back with [start_world] if the page stays.
-positional fn stop_world(s: &Shell) {
+// Has the world save and end, and waits at most [milliseconds] for that. One that takes longer is off the page already,
+// and [end_slowly] gives back what it had once it is over.
+positional fn stop_world(s: &Shell, milliseconds: u32) {
   if Panes.state_of(&s.pane) == .none { return }
-  let is_over = unsafe { Panes.end(&s.pane, last_wait) }
-  if not is_over { Stage.log("a world does not end\0") return }
+  unsafe { Panes.show(&s.pane, &s.app, Stages.Box(), Stages.Box()) }
+  s.is_ending = true
+  end_slowly(&s, milliseconds)
+}
+
+positional fn end_slowly(s: &Shell, milliseconds: u32) {
+  if not s.is_ending or unsafe { not Panes.end(&s.pane, milliseconds) } { return }
+  // What it said last is of no world that comes.
+  let _ = Panes.take_said(&s.pane, (kind, text) { })
   unsafe { Panes.clear(&s.pane) }
-  s.wants_world = s.page == .play
+  s.is_ending = false
 }
 
 positional fn open_play(s: &Shell, world: [u8]) {
@@ -299,7 +348,7 @@ positional fn open_play(s: &Shell, world: [u8]) {
 }
 
 positional fn turn_to(s: &Shell, page: Page) {
-  if page != .play { stop_world(&s) s.wants_world = false }
+  if page != .play { stop_world(&s, 0) s.wants_world = false }
   s.page = page
   s.finger.state = .none
   s.finger.glides = false

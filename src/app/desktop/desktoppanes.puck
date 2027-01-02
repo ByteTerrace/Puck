@@ -1,16 +1,203 @@
-/// Worlds in the pages of the app on a desktop.
+/// Worlds in the pages of the app on a desktop with X11. The node opens its window inside one that lies here at the
+/// place of the page. That one cuts off what is not to be seen and lets the mouse through to the window of the app,
+/// which hands on what is for the world, as on a phone and in a page of the web.
 module DesktopPanes implements Panes
-import Stage
+import Desktop
+import Os
+import PaneEars
+import PaneHosts
+import PaneWires
 import Stages
+import Texts
 import WebInput
 
-export positional unsafe fn begin(p: &Stages.Pane, app: &Stages.App, host: [u8], store: [u8], size: u32x2) -> bool {
-  return false
+unsafe {
+  foreign c {
+    fn p1(a: ptr) -> ptr
+    fn i1(a: ptr) -> i32
+    fn make(d: ptr, parent: u64, x: i32, y: i32, w: u32, h: u32, edge: u32, edge_color: u64, ground: u64) -> u64
+    fn on_window(d: ptr, w: u64) -> i32
+    fn place_at(d: ptr, w: u64, x: i32, y: i32, wide: u32, high: u32) -> i32
+    fn children(d: ptr, w: u64, root: ptr, parent: ptr, all: ptr, count: ptr) -> i32
+    fn shape(d: ptr, w: u64, kind: i32, x: i32, y: i32, all: ptr, count: i32, how: i32, order: i32)
+  }
 }
-export positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) { }
+
+struct Pane {
+  host: PaneHosts.Host
+  display: ptr               // A connection of its own, since the thread of the app waits with the other one.
+  container: u64
+  is_shown: bool
+  place: Stages.Box
+  free: Stages.Box
+  child: u64
+}
+
+positional unsafe fn x11(name: ptr) -> ptr { return Os.symbol(library = "libX11.so.6", name = name) }
+positional unsafe fn own_of(p: &Stages.Pane) -> ptr { return address(p.own) }
+
+unsafe {
+  foreign puck {
+    // On the thread of the host: what the world wants of the player. Nothing else comes.
+    fn heard(given: ptr) -> bool {
+      let word = stack(PaneWires.Word)
+      let letter = stack(PaneWires.Letter)
+      let head = PaneWires.clear(&letter, address(word), size(PaneWires.Word))
+      return PaneHosts.take_letter(&Pane(given).host, head) != 0
+    }
+  }
+}
+
+positional unsafe fn open_container(p: &Pane, app: &Stages.App) -> bool {
+  if p.container != 0 { return true }
+  let opens = x11("XOpenDisplay")
+  if opens == null { return false }
+  p.display = p1(at = opens, a = null)
+  if p.display == null { return false }
+  p.container = make(
+    at = x11("XCreateSimpleWindow"),
+    d = p.display,
+    parent = Desktop.window_of(&app),
+    x = 0,
+    y = 0,
+    w = 1,
+    h = 1,
+    edge = 0,
+    edge_color = 0,
+    ground = 0x100A0B,
+  )
+  // No part of it, or of what lies in it, takes the mouse: ShapeInput, with no rectangle, by ShapeSet.
+  let shapes = Os.symbol(library = "libXext.so.6", name = "XShapeCombineRectangles")
+  let input = 2
+  if shapes != null {
+    shape(
+      at = shapes,
+      d = p.display,
+      w = p.container,
+      kind = input,
+      x = 0,
+      y = 0,
+      all = null,
+      count = 0,
+      how = 0,
+      order = 0,
+    )
+  }
+  // The server has to know it before the node names it.
+  let _ = i1(at = x11("XFlush"), a = p.display)
+  let _ = sync(at = x11("XSync"), d = p.display, discards = 0)
+  return p.container != 0
+}
+unsafe { foreign c { fn sync(d: ptr, discards: i32) -> i32 } }
+
+export positional unsafe fn begin(
+  p: &Stages.Pane,
+  app: &Stages.App,
+  program: [u8],
+  words: [[u8]],
+  folder: [u8],
+  size: u32x2,
+) -> bool {
+  if size(Pane) > size([u64; 4096]) { return false }
+  let own = &Pane(own_of(&p))
+  if not open_container(&own, &app) { return false }
+  own.child = 0
+  let named = stack([u8; 64])
+  let w = stack(Texts.Writer(to = named))
+  w.write(PaneEars.parent_variable[0..sat(length(PaneEars.parent_variable) - 1)])
+  w.write("=")
+  w.write_number(own.container)
+  w.write("\0")
+  return PaneHosts.begin(&own.host, &app, program, words, folder, named, address(heard), address(own))
+}
+
+export positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) {
+  let own = &Pane(own_of(&p))
+  if own.container == 0 { return }
+  if own.child == 0 { own.child = child_of(own) }
+  let cut = Stages.Box(
+    left = max(place.left, free.left),
+    top = max(place.top, free.top),
+    past = min(place.past, free.past),
+    below = min(place.below, free.below),
+  )
+  let is_seen = cut.left < cut.past and cut.top < cut.below
+  if is_seen {
+    let _ = place_at(
+      at = x11("XMoveResizeWindow"),
+      d = own.display,
+      w = own.container,
+      x = cut.left,
+      y = cut.top,
+      wide = u32(clamp(i64(cut.past) - cut.left, 1, 16384)),
+      high = u32(clamp(i64(cut.below) - cut.top, 1, 16384)),
+    )
+    if own.child != 0 {
+      let _ = place_at(
+        at = x11("XMoveResizeWindow"),
+        d = own.display,
+        w = own.child,
+        x = wrap(place.left - cut.left),
+        y = wrap(place.top - cut.top),
+        wide = u32(clamp(i64(place.past) - place.left, 1, 16384)),
+        high = u32(clamp(i64(place.below) - place.top, 1, 16384)),
+      )
+    }
+  }
+  if is_seen != own.is_shown {
+    let _ = on_window(at = x11(if is_seen then "XMapWindow" else "XUnmapWindow"), d = own.display, w = own.container)
+  }
+  own.is_shown = is_seen
+  own.place = place
+  own.free = free
+  let _ = i1(at = x11("XFlush"), a = own.display)
+}
+
+// The window of the node, once it has one.
+positional unsafe fn child_of(p: Pane) -> u64 {
+  let root = stack([u64; 2])
+  let all = stack([ptr; 1])
+  let count = stack([0u32])
+  let good = children(
+    at = x11("XQueryTree"),
+    d = p.display,
+    w = p.container,
+    root = address(root),
+    parent = address(root) + 8,
+    all = address(all),
+    count = address(count),
+  )
+  if good == 0 or all[0] == null { return 0 }
+  let first = if count[0] > 0 then load(u64, all[0]) else 0
+  let _ = i1(at = x11("XFree"), a = all[0])
+  return first
+}
+
+// The page asks for it at the place that it has now.
 export positional fn resize(p: &Stages.Pane, size: u32x2) { }
-export positional fn tell(p: &Stages.Pane, one: WebInput.Heard) { }
-export positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text: [u8])) -> bool { return false }
-export positional fn state_of(p: &Stages.Pane) -> Stages.State { return .none }
-export positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool { return true }
-export positional unsafe fn clear(p: &Stages.Pane) { }
+
+export positional fn tell(p: &Stages.Pane, one: WebInput.Heard) {
+  PaneHosts.tell(unsafe { &Pane(own_of(&p)).host }, one)
+}
+export positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text: [u8])) -> bool {
+  return PaneHosts.take_said(
+    p = unsafe { &Pane(own_of(&p)).host },
+    does = (kind, text) { does(kind = kind, text = text) },
+  )
+}
+export positional fn state_of(p: &Stages.Pane) -> Stages.State {
+  return PaneHosts.state_of(unsafe { &Pane(own_of(&p)).host })
+}
+export positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool {
+  return PaneHosts.end(&Pane(own_of(&p)).host, milliseconds)
+}
+export positional unsafe fn clear(p: &Stages.Pane) {
+  let own = &Pane(own_of(&p))
+  if own.is_shown {
+    let _ = on_window(at = x11("XUnmapWindow"), d = own.display, w = own.container)
+    let _ = i1(at = x11("XFlush"), a = own.display)
+  }
+  own.is_shown = false
+  own.child = 0
+  PaneHosts.clear(&own.host)
+}

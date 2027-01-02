@@ -478,6 +478,8 @@ export struct Play {
   through: Through  // Whether the images of the worlds go through WebAssembly.
   said: u64      // The file that the host says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the host hears that this program ends, or wants it to.
+  /// The host that came along with the sources, which starts where it lies. Empty for one that was built.
+  along: [u8]
 }
 
 export unsafe fn play(given: ptr) -> u32 {
@@ -839,7 +841,9 @@ export positional fn release(
   p.host = m.room.joined([folder, host_name, Systems.suffix_of(system), "\0"])
   let file = p.host[0..length(p.host) - 1] else ""
   if o.portable { Shell.make_lasting_folders(file) }
-  let is_there = (m.read(file) else "") == program
+  let is_along = p.along != "" and not o.portable
+  if is_along { p.host = m.room.joined([p.along, "\0"]) }
+  let is_there = is_along or (m.read(file) else "") == program
   if not is_there and not m.write(file, program, true) {
     return Checkouts.cannot(&m, "write", file)
   }

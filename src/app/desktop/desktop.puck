@@ -1,4 +1,5 @@
-/// The app in a window of a desktop: Linux and Windows. What the window does comes from [Faces], which each of them has.
+/// The app in a window of a desktop: Linux and Windows. What the window does comes from [Faces], which each of them
+/// has.
 module Desktop implements Stage
 import Devices
 import Durations
@@ -87,7 +88,8 @@ export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
     let now = Os.timer()
     let gone = now.since(began).whole_milliseconds()
     if milliseconds >= 0 and gone >= u32(max(milliseconds, 0)) and milliseconds != 0 { return .none }
-    let rest = if milliseconds < 0 then u64(longest_wait) else min(u32(max(milliseconds, 0)) - min(gone, u32(max(milliseconds, 0))), longest_wait)
+    let rest = if milliseconds < 0 then u64(longest_wait)
+        else min(u32(max(milliseconds, 0)) - min(gone, u32(max(milliseconds, 0))), longest_wait)
     Faces.pump(&own.face, &own.ring, now.plus(Durations.milliseconds(rest)))
     if milliseconds == 0 and own.ring.taken.value == own.ring.written.read() and own.face.is_painted { return .none }
   }
@@ -269,14 +271,9 @@ export positional fn paint(
       if x < length(out) { out[x] = (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF) }
     }
   }
-  Faces.present(
-    &own.face,
-    to,
-    i32(wide),
-    area.left,
-    area.top,
-    area.past - area.left,
-    area.below - area.top,
-  )
+  Faces.present(&own.face, to, i32(wide), area.left, area.top, area.past - area.left, area.below - area.top)
   return true
 }
+
+/// The window of the app, by the number that the system has for it.
+export positional unsafe fn window_of(app: &Stages.App) -> u64 { return Own(own_of(&app)).face.own }

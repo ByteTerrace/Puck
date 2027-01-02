@@ -1,0 +1,179 @@
+/// What came along with the app, laid out on the disk as its programs need it: the sources that the compiler builds
+/// with, and the store of each world. They are the files of a page (`puckc page`): one behind the other, each with a
+/// line that has its path and how many bytes it has.
+///
+/// The folder of the app holds these:
+///
+/// | Folder | What |
+/// |---|---|
+/// | `tree` | the sources of this release with the edits of the user in them, which can be made anew at any time |
+/// | `mine` | what the user wrote, by the same paths. Nothing of an app ever changes it |
+/// | `out/run/<store>` | the worlds as they play, with their saves |
+/// | `settings` | what the user chose, a file for each |
+module Shelves
+import FileSystem
+import Lists
+import Sha256
+import Supplies
+import SystemErrors
+import Texts
+
+const most_bytes: u64 = 1 << 28
+
+/// Gives each file of [all] to [does], until that returns `false`. Returns whether all came and nothing is cut off.
+export fn each(all: [u8], does: fn(path: [u8], bytes: [u8]) -> bool) -> bool {
+  let r = stack(Texts.Cursor(rest = all))
+  while r.rest != "" bound 1 << 20 {
+    let line = r.read_part('\n')
+    let cut = Texts.last_position(line, ' ') else { return false }
+    let path = line[0..cut]
+    let count = Texts.parse_u64(text = line[cut + 1..]) else { return false }
+    let bytes = r.rest[0..count] else { return false }
+    // Nothing of a page leads out of its folder.
+    if not Texts.starts_with(text = path, front = "/") or Texts.find(text = path, part = "/../") != none {
+      return false
+    }
+    if not does(path = path, bytes = bytes) { return false }
+    r.rest = r.rest[count..] else ""
+  }
+  return true
+}
+
+example {
+  var said: u64 = 0
+  each(all = "/a 3\nabc/b/c 0\n/d 2\nde", does = (path, bytes) {
+    said = wrap(said + length(path) * 10 + length(bytes))
+    true
+  })
+  said == 85
+  not each(all = "/a 3\nab", does = (path, bytes) { true })
+  not each(all = "/../a 1\nb", does = (path, bytes) { true }) and each(all = "", does = (path, bytes) { false })
+}
+
+positional fn put(
+  room: &Supplies.Supply,
+  to: [u8],
+  bytes: [u8],
+  lasts: FileSystem.Lasts,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let cut = Texts.last_position(to, '/') else { return false }
+  return FileSystem.create_folders(to[0..cut], .visible, &why)
+      and FileSystem.write(to, bytes, lasts, FileSystem.How(), &why)
+}
+
+const mark_name: [u8] = "/version"
+
+/// Has `tree` in [home] be the sources [parts] of the release [version] with what the user wrote over them. Nothing is
+/// done where it is that already. The compiler starts worlds with the program [host], which lies elsewhere.
+export fn lay_out_tree(
+  room: &Supplies.Supply,
+  home: [u8],
+  version: [u8],
+  parts: [[u8]],
+  host: [u8],
+  why: &SystemErrors.Failure,
+) -> bool {
+  let tree = room.joined([home, "/tree"])
+  let mark = room.joined([tree, mark_name])
+  let no = stack(SystemErrors.Failure)
+  if let had = FileSystem.read(mark, 256, &room, &no) { if had == version { return true } }
+  if FileSystem.is_folder(tree) and not FileSystem.remove_all(tree, &room, &why) { return false }
+  // A folder is asked for once.
+  var last: [u8] = ""
+  for part in parts {
+    let is_whole = each(all = part, does = (path, bytes) {
+      let to = room.joined([tree, path])
+      let folder = to[0..(Texts.last_position(to, '/') else 0)]
+      let is_there = folder == last or FileSystem.create_folders(folder, .visible, &why)
+      last = folder
+      is_there and FileSystem.write(to, bytes, .visible, FileSystem.How(), &why)
+    })
+    if not is_whole { return false }
+  }
+  if not lay_mine_over(&room, home, &why) { return false }
+  let name = Texts.last_part(host, '/')
+  let own_host = room.joined([tree, "/along/host", name[(Texts.last_position(name, '.') else length(name))..]])
+  if not FileSystem.make_link(own_host, host, &why) { return false }
+  return FileSystem.write(mark, version, .stored, FileSystem.How(), &why)
+}
+
+// The user's files go over those of the release, and a file that the user took away goes.
+positional fn lay_mine_over(room: &Supplies.Supply, home: [u8], why: &SystemErrors.Failure) -> bool {
+  let front = room.joined([home, "/mine"])
+  if not FileSystem.is_folder(front) { return true }
+  let files = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(front, &room, &files, &why) { return false }
+  for one in files.used() {
+    if one.kind != .file { continue }
+    let bytes = FileSystem.read(one.path, most_bytes, &room, &why) else { return false }
+    let rest = one.path[length(front)..] else ""
+    if not put(&room, room.joined([home, "/tree", rest]), bytes, .visible, &why) { return false }
+  }
+  return true
+}
+
+/// Has the store [folder] be that of [play], a file `play/<folder>` of a page, with the node that the tree has in
+/// `along`, and keeps what the player made there. Nothing is written if it is that one already. A machine that goes off
+/// in between has the old release or the new one, and the next call ends what this one began.
+export positional fn lay_out_store(
+  room: &Supplies.Supply,
+  play: [u8],
+  along: [u8],
+  folder: [u8],
+  why: &SystemErrors.Failure,
+) -> bool {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = play, out = digest)
+  let mark = room.joined([folder, mark_name])
+  let no = stack(SystemErrors.Failure)
+  if let had = FileSystem.read(mark, 64, &room, &no) { if had == digest { return true } }
+  let nodes = stack(Lists.List(FileSystem.Entry))
+  let objects = room.joined([along, "/objects"])
+  if not FileSystem.list_all(objects, &room, &nodes, &why) { return false }
+  for one in nodes.used() {
+    let to = room.joined([folder, "/objects/", Texts.last_part(one.path, '/')])
+    if FileSystem.is_file(to) { continue }
+    let bytes = FileSystem.read(one.path, most_bytes, &room, &why) else { return false }
+    if not put(&room, to, bytes, .visible, &why) { return false }
+  }
+  // What the worlds are made of goes first, and the release that names it after that, one copy behind the other.
+  for releases in stack([false, true]) {
+    let is_whole = each(all = play, does = (path, bytes) {
+      // The store has another name here than in a page: `/out/run/<name>/` comes off.
+      let r = stack(Texts.Cursor(rest = path))
+      let is_of_page = r.consume_prefix("/out/run/")
+      let _ = r.read_part('/')
+      let to = room.joined([folder, "/", r.rest])
+      let is_later = Texts.starts_with(text = r.rest, front = "install-") != releases
+      // A file that bytes gave its name has these bytes: a write never leaves the half of one.
+      let has_it = Texts.starts_with(text = r.rest, front = "objects/") and FileSystem.is_file(to)
+      is_of_page and (is_later or has_it or put(&room, to, bytes, if releases then .stored else .visible, &why))
+    })
+    if not is_whole { return false }
+  }
+  return FileSystem.write(mark, digest, .stored, FileSystem.How(), &why)
+}
+
+/// The folder of worlds and the store in which a world plays.
+export struct Place { folder: [u8] = "" store: [u8] = "" }
+
+/// Where the world [name] plays, by the lines of [plays]: each has a folder, a store and the worlds in it.
+export positional fn place_of(plays: [u8], name: [u8]) -> Place? {
+  let lines = stack(Texts.Cursor(rest = plays))
+  while lines.rest != "" bound 1 << 16 {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    let folder = line.read_part(' ')
+    let store = line.read_part(' ')
+    while line.rest != "" bound 1 << 16 {
+      if line.read_part(' ') == name { return Place(folder = folder, store = store) }
+    }
+  }
+  return none
+}
+
+example {
+  let plays = "pinball eclipse+1 pinball\nharbor store tide boats\n"
+  place_of(plays, "boats") == Place(folder = "harbor", store = "store")
+  place_of(plays, "harbor") == none and place_of("", "a") == none
+}

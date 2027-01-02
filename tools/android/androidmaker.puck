@@ -1,12 +1,12 @@
 /// Makes the website into an app for Android: `androidmaker [--out <folder>]` writes `puck.apk` there.
 ///
-/// The compiler links `App` and the interfaces of the site for the phone. This program bakes the letters for it, packs
-/// the library with the pictures into a package, and signs that. Nothing of the tools of Android takes part, and there
-/// is no Java in the package: Android's own `NativeActivity` loads the library.
+/// The compiler makes itself, and then the app and a compiler for the phone, and packs what that one builds with and
+/// the worlds as a page has them (`puckc page --platform android`). This program puts all of it into a package with the
+/// pictures of the site, and signs that. Nothing of the tools of Android takes part, and there is no Java in the
+/// package: Android's own `NativeActivity` loads the library.
 module AndroidMaker
 import AndroidResources
 import AndroidSignatures
-import Bundles
 import Children
 import CommandLines
 import Console
@@ -39,14 +39,6 @@ const package: [u8] = "com.byteterrace.puck"
 // The system that is the oldest to run it, Android 11, and the one that it was made for, Android 14.
 const least_system: u32 = 30
 const meant_system: u32 = 34
-
-struct Face { file: [u8] module_name: [u8] }
-const faces: [Face] = [
-  Face(file = "lora-400", module_name = "Lora400"),
-  Face(file = "lora-600", module_name = "Lora600"),
-  Face(file = "jetbrains-mono-400", module_name = "Mono400"),
-  Face(file = "jetbrains-mono-500", module_name = "Mono500")
-]
 
 entry(start: ptr) -> u32 {
   let w = stack(Work)
@@ -129,75 +121,59 @@ entry(start: ptr) -> u32 {
 positional fn makes(w: &Work) -> bool {
   let room = &w.p.room
   w.made = room.joined([w.out, "/made"])
-  if not FileSystem.create_folders(room.joined([w.made, "/letters"]), .stored, &w.why) { return false }
+  if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
+  // A seed can be older than the sources that it stands with.
   let here: [u8] = if Environment.is_windows() then "windows" else "linux"
-  let baker = room.joined([w.made, "/letterbaker", Environment.program_end()])
-  if not compiles(&w, ["link", "tools/letters/letterbaker.puck", "--platform", here, "--out-file", baker]) {
+  let today = room.joined([w.made, "/puckc", Environment.program_end()])
+  let lists: [u8] = if Environment.is_windows() then "Windows" else "Linux"
+  if not links(
+    &w,
+    [room.joined(["compiler/", lists]), room.joined(["providers/", lists])],
+    ["--platform", here, "--out-file", today],
+  ) {
     return false
   }
-  for one in faces {
-    let to = room.joined([w.made, "/letters/", one.file, ".puck"])
-    if not runs(&w, baker, [room.joined(["src/app/fonts/", one.file, ".ttf"]), to, one.module_name]) { return false }
+  w.puckc = today
+  return links(&w, ["app-android"], ["--platform", "android", "--out-file", room.joined([w.made, "/libpuck.so"])])
+      and links(
+        &w,
+        ["compiler/Android", "providers/Android"],
+        ["--target", "AndroidProgram", "--out-file", room.joined([w.made, "/libpuckc.so"])],
+      )
+      and compiles(&w, ["page", "--platform", "android", "--out", room.joined([w.made, "/page"])])
+      and packs(&w)
+}
+
+// Links the files of the [lists], each `programs/<list>.sources`, with the options [how].
+positional fn links(w: &Work, lists: [[u8]], how: [[u8]]) -> bool {
+  let words = stack(Lists.List([u8]))
+  w.p.room.push(&words, "link")
+  for list in lists { if not add_list(&w, list, &words) { return false } }
+  w.p.room.push_all(&words, how)
+  return compiles(&w, words.used())
+}
+
+// A line of a list is a file or a folder, or another list behind `@`. The target is the word of an option.
+positional fn add_list(w: &Work, list: [u8], to: &Lists.List([u8])) -> bool {
+  let names = stack(Lists.List([u8]))
+  w.p.room.push(&names, list)
+  var at: u32 = 0
+  while at < names.count bound 64 {
+    let path = w.p.room.joined(["programs/", (names.get(at) else ""), ".sources"])
+    at += 1
+    let text = FileSystem.read(path, most_file, &w.p.room, &w.why) else { return false }
+    let lines = stack(Texts.Cursor(rest = text))
+    while lines.rest != "" bound 1 << 16 {
+      let line = Texts.trimmed(lines.read_part('\n'))
+      let other = stack(Texts.Cursor(rest = line))
+      if other.consume_prefix("@") {
+        w.p.room.push(&names, other.rest)
+      } else if line != "" and not Texts.starts_with(text = line, front = "targets/") {
+        if not any(for had in to.used() { had == line }) { w.p.room.push(&to, line) }
+      }
+    }
   }
-  let library = room.joined([w.made, "/libpuck.so"])
-  for world in worlds { if not makes_world(&w, world) { return false } }
-  return compiles(
-    &w,
-    [
-      "link",
-      "programs/app/android.puck",
-      "src/app/android",
-      "src/app/pages",
-      room.joined([w.made, "/letters"]),
-      "src/host/web/panel/panel.puck",
-      "src/os/android/panewires.puck",
-      "src/os/web/webinput.puck",
-      "src/site/site_game.puck",
-      "src/site/site_home.puck",
-      "src/site/site_looks.puck",
-      "--platform",
-      "android",
-      "--out-file",
-      library
-    ],
-  )
-      and packs(&w, library)
-}
-
-// ---- The worlds
-
-/// The worlds that the app has, by their folders below `worlds`.
-const worlds: [[u8]] = ["cells", "pinball"]
-
-// The store of a world, where the compiler leaves it, and the host in there.
-positional fn store_of(w: &Work, world: [u8]) -> [u8] {
-  return w.p.room.joined([w.made, "/", world, "/run/", world])
-}
-const host_name: [u8] = "/puck.so"
-
-positional fn makes_world(w: &Work, world: [u8]) -> bool {
-  let out = w.p.room.joined([w.made, "/", world])
-  // The compiler only makes a game in a new folder.
-  if FileSystem.is_folder(out) and not FileSystem.remove_all(out, &w.p.room, &w.why) { return false }
-  let folder = w.p.room.joined(["worlds/", world])
-  return compiles(&w, ["package", folder, "--platform", "android", "--out", out])
-}
-
-// The store of a world as one file.
-positional fn bundle_of(w: &Work, world: [u8]) -> [u8]? {
-  let room = &w.p.room
-  let store = store_of(&w, world)
-  let found = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(store, &room, &found, &w.why) { return none }
-  let files = stack(Lists.List(Bundles.File))
-  for one in found.used() {
-    let path = one.path[length(store) + 1..] else { continue }
-    if one.kind != .file or not Bundles.is_part(path) { continue }
-    let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return none }
-    room.push(&files, Bundles.File(path = path, bytes = bytes))
-  }
-  let bundle = Bundles.pack(&room, files.used())
-  return if bundle == "" then none else bundle
+  return true
 }
 
 // ---- The package
@@ -211,11 +187,10 @@ const of_style = 4
 const dark_theme: u32 = 0x0103022E
 const light_theme: u32 = 0x01030241
 
-positional fn packs(w: &Work, library: [u8]) -> bool {
+positional fn packs(w: &Work) -> bool {
   let room = &w.p.room
   let number = u32(clamp(Texts.parse_u64(text = w.version) else 0, 0, 2100000000))
   if number == 0 { Console.write_error("the version is not a number above 0\n") return false }
-  let program = FileSystem.read(library, most_file, &room, &w.why) else { return false }
   let icon = FileSystem.read("editors/vscode/icon.png", most_file, &room, &w.why) else { return false }
   let z = stack(SiteZips.Making)
   put(&w, &z, "AndroidManifest.xml", manifest(&room, number, w.version), true, 4)
@@ -223,18 +198,23 @@ positional fn packs(w: &Work, library: [u8]) -> bool {
   put(&w, &z, "res/icon.xml", icon_of(&room), true, 4)
   put(&w, &z, "res/front.xml", front_of(&room), true, 4)
   put(&w, &z, "res/puck.png", icon, false, 4)
-  put(&w, &z, "lib/arm64-v8a/libpuck.so", program, true, 4)
-  // Every store has the same host. It is a program, and only what has the name of a library gets a place where it may run.
-  let host = FileSystem.read(room.joined([store_of(&w, worlds[0]), host_name]), most_file, &room, &w.why) else {
-    return false
+  // The host and the compiler are programs, and only what has the name of a library gets a place where it may run.
+  let page = room.joined([w.made, "/page"])
+  for one in stack([
+    Part(name = "lib/arm64-v8a/libpuck.so", path = "/libpuck.so"),
+    Part(name = "lib/arm64-v8a/libpuckhost.so", path = "/page/host.so"),
+    Part(name = "lib/arm64-v8a/libpuckc.so", path = "/libpuckc.so"),
+    Part(name = "assets/sources", path = "/page/sources"),
+    Part(name = "assets/worlds", path = "/page/worlds"),
+    Part(name = "assets/plays", path = "/page/plays"),
+    Part(name = "assets/version", path = "/page/version")
+  ]) {
+    if not put_file(&w, &z, one.name, room.joined([w.made, one.path])) { return false }
   }
-  put(&w, &z, "lib/arm64-v8a/libpuckhost.so", host, true, 4)
-  for world in worlds {
-    let bundle = bundle_of(&w, world) else {
-      Console.write_error(room.joined(["the store of ", world, " could not be packed\n"]))
-      return false
-    }
-    put(&w, &z, room.joined(["assets/worlds/", world]), bundle, false, 4)
+  let plays = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(room.joined([page, "/play"]), &room, &plays, &w.why) { return false }
+  for one in plays.used() {
+    if not put_file(&w, &z, room.joined(["assets/play/", Paths.name_of(one.path)]), one.path) { return false }
   }
   let pictures = stack(Lists.List(FileSystem.Entry))
   let folder = "src/site/pictures"
@@ -255,6 +235,14 @@ positional fn packs(w: &Work, library: [u8]) -> bool {
   }
   return not room.short
       and FileSystem.write(room.joined([w.out, "/puck.apk"]), signed, .stored, FileSystem.How(), &w.why)
+}
+
+struct Part { name: [u8] path: [u8] }
+
+positional fn put_file(w: &Work, z: &SiteZips.Making, name: [u8], path: [u8]) -> bool {
+  let bytes = FileSystem.read(path, most_file, &w.p.room, &w.why) else { return false }
+  put(&w, &z, name, bytes, true, 4)
+  return true
 }
 
 positional fn put(w: &Work, z: &SiteZips.Making, name: [u8], bytes: [u8], is_packed: bool, step: u32 in 1..=32768) {
