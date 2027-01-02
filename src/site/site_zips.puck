@@ -16,6 +16,9 @@ const end_sign: u32 = 0x06054B50
 const end_bytes: u32 = 22
 const row_bytes: u32 = 46
 const entry_bytes: u32 = 30
+// The field that fills: its number, its length and the step, and zeros.
+const filling_sign: u16 = 0xD935
+const filling_bytes: u32 = 6
 const most_note: u32 = 65535
 // January 1, 1980, the first day that the format knows. So the same files make the same bytes.
 const first_day: u16 = 0x21
@@ -31,19 +34,49 @@ export struct Making { to: Lists.List(u8) rows: Lists.List(u8) count: u32 in 0..
 /// Adds the file [name] with [bytes]. [is_packed] is false for bytes that do not get smaller, such as those of a PNG.
 /// [room] notes a shortage, and so does a file too many.
 export fn add(z: &Making, room: &Supplies.Supply, name: [u8], bytes: [u8], is_packed: bool, is_executable: bool) {
+  add_at(
+    z = &z,
+    room = &room,
+    name = name,
+    bytes = bytes,
+    is_packed = is_packed,
+    is_executable = is_executable,
+    step = 1,
+  )
+}
+
+/// Adds a file as [add] does, with its bytes at a multiple of [step] in the ZIP file, for a reader that maps them where
+/// they lie.
+export fn add_at(
+  z: &Making,
+  room: &Supplies.Supply,
+  name: [u8],
+  bytes: [u8],
+  is_packed: bool,
+  is_executable: bool,
+  step: u32 in 1..=32768,
+) {
   if z.count >= most_files or length(name) > greatest(u16) { room.mark_short() return }
   let whole = if is_packed then deflated(&room, bytes) else ""
   let is_smaller = is_packed and length(whole) < length(bytes)
   let body = if is_smaller then whole else bytes
   let at = z.to.count
   room.push_bytes(&z.to, entry_sign)
-  put_head(&room, &z.to, name, bytes, length(body), is_smaller)
+  // What fills up to the step is a field of its own behind the name, whose number Android's tools have for it.
+  let past: u64 = (u64(at) + entry_bytes + length(name)) % step
+  var fill: u32 in 0..=65535 = if past == 0 then 0 else clamp(step - past)
+  if fill > 0 and fill < filling_bytes { fill = clamp(i64(fill) + step * ((filling_bytes + step - 1) / step)) }
+  put_head(&room, &z.to, name, bytes, length(body), is_smaller, u16(fill))
   room.push_all(&z.to, name)
+  if fill > 0 {
+    for one in stack([filling_sign, u16(sat(fill - 4)), u16(step & greatest(u16))]) { room.push_bytes(&z.to, one) }
+    for _ in filling_bytes..fill { room.push(&z.to, 0) }
+  }
   room.push_all(&z.to, body)
   room.push_bytes(&z.rows, row_sign)
   // ZIP made by Unix, version 2.0, with a regular file mode of 0755 for a native program.
   room.push_bytes(&z.rows, if is_executable then 0x0314u16 else 20u16)
-  put_head(&room, &z.rows, name, bytes, length(body), is_smaller)
+  put_head(&room, &z.rows, name, bytes, length(body), is_smaller, 0)
   // No comment, the first disk, no internal attributes.
   for _ in 0..3 { room.push_bytes(&z.rows, 0u16) }
   room.push_bytes(&z.rows, if is_executable then 0x81ed0000u32 else 0u32)
@@ -60,6 +93,7 @@ positional fn put_head(
   bytes: [u8],
   packed: u64,
   is_smaller: bool,
+  more: u16,
 ) {
   let way: u16 = if is_smaller then 8 else 0
   for one in stack([20u16, in_utf8, way, 0, first_day]) { room.push_bytes(&to, one) }
@@ -67,7 +101,7 @@ positional fn put_head(
     room.push_bytes(&to, one)
   }
   room.push_bytes(&to, u16(length(name) & greatest(u16)))
-  room.push_bytes(&to, 0u16)
+  room.push_bytes(&to, more)
 }
 
 positional fn sum_of(bytes: [u8]) -> u32 { return wrap(Crcs.of(data = bytes, kind = .crc32)) }
@@ -177,6 +211,16 @@ example {
     if name == "none" and bytes == "" { seen[0] = seen[0] | 4 }
   })
   not room.short and is_read and seen[0] == 7
+  // Files that begin at a step, where the one before leaves it less room than the field needs.
+  let steps = stack(Making)
+  for name in stack(["a", "ab", "abc", "abcd"]) {
+    add_at(z = &steps, room = &room, name = name, bytes = "xyz", is_packed = false, is_executable = false, step = 4)
+  }
+  let stepped = end(z = &steps, room = &room)
+  let places = stack([0u32, 0])
+  read(zip = stepped, room = &room, most = 1000, each = (_, bytes) { if bytes == "xyz" { wrap(places[0] += 1) } })
+  for at in 0..length(stepped) { if at % 4 == 0 and (stepped[at..at + 3] else "") == "xyz" { wrap(places[1] += 1) } }
+  places[0] == 4 and places[1] == 4
   // Too much, a byte less, and no such file.
   not read(zip = whole, room = &room, most = 20, each = (_, _) { })
   not read(zip = whole[0..sat(length(whole) - 1)], room = &room, most = 1000, each = (_, _) { })

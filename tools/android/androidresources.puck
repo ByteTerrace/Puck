@@ -1,0 +1,322 @@
+/// Writes what Android reads of a package: an XML file in its binary form, and the table of the resources. Both are
+/// made of the chunks that `ResourceTypes.h` of the system describes: a type, the size of a head, the size of all, and
+/// numbers with the lowest byte first.
+module AndroidResources
+import Lists
+import Supplies
+
+// The types of chunks.
+const of_strings: u16 = 0x0001
+const of_table: u16 = 0x0002
+const of_xml: u16 = 0x0003
+const of_space: u16 = 0x0100
+const of_space_end: u16 = 0x0101
+const of_element: u16 = 0x0102
+const of_element_end: u16 = 0x0103
+const of_ids: u16 = 0x0180
+const of_package: u16 = 0x0200
+const of_type: u16 = 0x0201
+const of_flags: u16 = 0x0202
+const nothing: u32 = 0xFFFFFFFF
+
+/// What a value is, as `Res_value` numbers it.
+export enum Sort: u8 { reference = 1 text = 3 dimension = 5 number = 0x10 bits = 0x11 flag = 0x12 color = 0x1C }
+/// A value in the file, with the [text] of one that is a text.
+export struct Value { sort: Sort = .number number: u32 = 0 text: [u8] = "" }
+
+/// The name of a resource of this package by its type and its place in it, each counted as [Resource] has them.
+export positional fn own(type_number: u32 in 1..=255, nth: u32 in 0..=65535) -> u32 {
+  return 0x7F000000 | (type_number << 16) | nth
+}
+
+export positional fn text(t: [u8]) -> Value { return Value(sort = .text, text = t) }
+export positional fn number(n: u32) -> Value { return Value(sort = .number, number = n) }
+export positional fn bits(n: u32) -> Value { return Value(sort = .bits, number = n) }
+export positional fn flag(is_on: bool) -> Value { return Value(sort = .flag, number = if is_on then nothing else 0) }
+export positional fn reference(id: u32) -> Value { return Value(sort = .reference, number = id) }
+/// A color with its alpha in the highest byte, then red, green and blue.
+export positional fn color(n: u32) -> Value { return Value(sort = .color, number = n) }
+/// A length in the unit `dp`, of which a phone has 160 to the inch.
+export positional fn dp(n: u32 in 0..1 << 23) -> Value { return Value(sort = .dimension, number = (n << 8) | 1) }
+
+// ---- Attributes
+
+struct Known { name: [u8] id: u32 }
+// The attributes of the system that a package here uses, by their numbers (`android.R.attr`). An element lists its own
+// in this order.
+const known: [Known] = [
+  Known(name = "theme", id = 0x01010000),
+  Known(name = "label", id = 0x01010001),
+  Known(name = "icon", id = 0x01010002),
+  Known(name = "name", id = 0x01010003),
+  Known(name = "hasCode", id = 0x0101000C),
+  Known(name = "exported", id = 0x01010010),
+  Known(name = "launchMode", id = 0x0101001D),
+  Known(name = "configChanges", id = 0x0101001F),
+  Known(name = "value", id = 0x01010024),
+  Known(name = "drawable", id = 0x01010199),
+  Known(name = "minSdkVersion", id = 0x0101020C),
+  Known(name = "versionCode", id = 0x0101021B),
+  Known(name = "versionName", id = 0x0101021C),
+  Known(name = "windowSoftInputMode", id = 0x0101022B),
+  Known(name = "targetSdkVersion", id = 0x01010270),
+  Known(name = "allowBackup", id = 0x01010280),
+  Known(name = "inset", id = 0x010104B5),
+  Known(name = "extractNativeLibs", id = 0x010104EA)
+]
+/// The attributes of a style of the system, which a style here sets.
+export const window_background: u32 = 0x01010054
+export const window_no_title: u32 = 0x01010056
+export const window_light_status_bar: u32 = 0x010104E0
+export const window_light_navigation_bar: u32 = 0x0101056C
+export const status_bar_color: u32 = 0x01010451
+export const navigation_bar_color: u32 = 0x01010452
+
+/// An attribute of an element.
+export positional struct Attribute { name: [u8] is: Value }
+
+// ---- Strings
+
+// Returns the number of [text] among [all], where it is from now on.
+positional fn told(room: &Supplies.Supply, all: &Lists.List([u8]), text: [u8]) -> u32 {
+  let have = all.used()
+  for i in 0..length(have) { if have[i] == text { return u32(clamp(i, 0, 1 << 20)) } }
+  room.push(&all, text)
+  return u32(length(have))
+}
+
+positional fn put16(room: &Supplies.Supply, to: &Lists.List(u8), n: u16) { room.push_bytes(&to, n) }
+positional fn put32(room: &Supplies.Supply, to: &Lists.List(u8), n: u32) { room.push_bytes(&to, n) }
+
+// Puts a chunk of its [type_number], a [head] without its first eight bytes, and what follows.
+positional fn put_chunk(room: &Supplies.Supply, to: &Lists.List(u8), type_number: u16, head: [u8], rest: [u8]) {
+  put16(&room, &to, type_number)
+  put16(&room, &to, u16(clamp(8 + length(head), 0, 65535)))
+  put32(&room, &to, u32(clamp(8 + length(head) + length(rest), 0, 1 << 30)))
+  room.push_all(&to, head)
+  room.push_all(&to, rest)
+}
+
+// The strings in UTF-16, which every version of the system reads. They are ASCII here.
+positional fn put_strings(room: &Supplies.Supply, to: &Lists.List(u8), all: [[u8]]) {
+  let places = stack(Lists.List(u8))
+  let bytes = stack(Lists.List(u8))
+  for one in all {
+    put32(&room, &places, bytes.count)
+    put16(&room, &bytes, u16(clamp(length(one), 0, 32767)))
+    for c in one { put16(&room, &bytes, c) }
+    put16(&room, &bytes, 0)
+  }
+  room.fill_to(&bytes, 4, 0)
+  let head = stack(Lists.List(u8))
+  let from = wrap(28 + places.count)
+  for n in stack([u32(length(all)), 0, 0, from, 0]) { put32(&room, &head, n) }
+  put_chunk(&room, &to, of_strings, head.used(), room.joined([places.used(), bytes.used()]))
+}
+
+// ---- XML
+
+/// An XML file that is being written.
+export struct Xml { strings: Lists.List([u8]) nodes: Lists.List(u8) }
+
+const android: [u8] = "http://schemas.android.com/apk/res/android"
+
+// Begins a node with the head that all have: a line, and no remark.
+positional fn put_node(room: &Supplies.Supply, x: &Xml, type_number: u16, rest: [u8]) {
+  let head = stack(Lists.List(u8))
+  put32(&room, &head, 1)
+  put32(&room, &head, nothing)
+  put_chunk(&room, &x.nodes, type_number, head.used(), rest)
+}
+
+/// Writes an XML file whose root and all below it [inside] writes with [element].
+export positional fn xml(room: &Supplies.Supply, inside: fn(x: &Xml)) -> [u8] {
+  let x = stack(Xml)
+  // The names with a number come first, so that a second list can have the numbers in the same order.
+  for one in known { room.push(&x.strings, one.name) }
+  let space = stack(Lists.List(u8))
+  put32(&room, &space, told(&room, &x.strings, "android"))
+  put32(&room, &space, told(&room, &x.strings, android))
+  put_node(&room, &x, of_space, space.used())
+  inside(x = &x)
+  put_node(&room, &x, of_space_end, space.used())
+  let ids = stack(Lists.List(u8))
+  for one in known { put32(&room, &ids, one.id) }
+  let all = stack(Lists.List(u8))
+  put_strings(&room, &all, x.strings.used())
+  put_chunk(&room, &all, of_ids, "", ids.used())
+  room.push_all(&all, x.nodes.used())
+  let to = stack(Lists.List(u8))
+  put_chunk(&room, &to, of_xml, "", all.used())
+  return to.used()
+}
+
+/// Writes the element [name] with [attributes]. Those that the system knows take its numbers, and the others are of no
+/// space. [inside] writes what is in it.
+export positional fn element(
+  room: &Supplies.Supply,
+  x: &Xml,
+  name: [u8],
+  attributes: [Attribute],
+  inside: fn(),
+) {
+  let list = stack(Lists.List(u8))
+  for one in known {
+    for a in attributes { if a.name == one.name { put_attribute(&room, &x, &list, a, true) } }
+  }
+  for a in attributes { if not any(for one in known { one.name == a.name }) { put_attribute(&room, &x, &list, a, false) } }
+  let rest = stack(Lists.List(u8))
+  let own_name = told(&room, &x.strings, name)
+  put32(&room, &rest, nothing)
+  put32(&room, &rest, own_name)
+  // Where the attributes begin, the size of one, their number, and that none is an id, a class or a style.
+  for n in stack([20u16, 20, u16(clamp(length(attributes), 0, 255)), 0, 0, 0]) { put16(&room, &rest, n) }
+  room.push_all(&rest, list.used())
+  put_node(&room, &x, of_element, rest.used())
+  inside()
+  let end = stack(Lists.List(u8))
+  put32(&room, &end, nothing)
+  put32(&room, &end, own_name)
+  put_node(&room, &x, of_element_end, end.used())
+}
+
+positional fn put_attribute(
+  room: &Supplies.Supply,
+  x: &Xml,
+  to: &Lists.List(u8),
+  a: Attribute,
+  is_known: bool,
+) {
+  put32(&room, &to, if is_known then told(&room, &x.strings, android) else nothing)
+  put32(&room, &to, told(&room, &x.strings, a.name))
+  let said = if a.is.sort == .text then told(&room, &x.strings, a.is.text) else a.is.number
+  put32(&room, &to, if a.is.sort == .text then said else nothing)
+  put_value(&room, &to, a.is.sort, said)
+}
+
+positional fn put_value(room: &Supplies.Supply, to: &Lists.List(u8), sort: Sort, number: u32) {
+  put16(&room, &to, 8)
+  put16(&room, &to, u16(u8(sort)) << 8)
+  put32(&room, &to, number)
+}
+
+// ---- The table
+
+/// When a resource is taken: always, or while the phone has dark colors on.
+export enum When: u8 { always = 0 night = 1 }
+
+/// One value of a resource, or for a style the attributes [rows] that it sets beside those of its [parent], in the order
+/// of their numbers. The resources of a type stand
+/// together with the types in their order, and among them those of [When.always] first.
+export struct Resource {
+  type_number: u32 in 1..=255 = 1
+  nth: u32 in 0..=255 = 0        /// Its place in its type, which its [own] name has.
+  name: [u8] = ""
+  when: When = .always
+  is: Value = Value()
+  parent: u32 = 0
+  rows: [Row] = []
+}
+/// One attribute of a style.
+export positional struct Row { attribute: u32 is: Value }
+
+/// Writes `resources.arsc` for the [package] with the names [types] of its types and [all] its resources.
+export fn table(room: &Supplies.Supply, package: [u8], types: [[u8]], all: [Resource]) -> [u8] {
+  let values = stack(Lists.List([u8]))
+  let names = stack(Lists.List([u8]))
+  let body = stack(Lists.List(u8))
+  for t in 0..length(types) {
+    let type_number = u32(clamp(t, 0, 254)) + 1
+    var count: u32 = 0
+    for one in all { if one.type_number == type_number { count = max(count, one.nth + 1) } }
+    // Whether a resource has another value at night.
+    let changes = stack(Lists.List(u8))
+    for n in 0..count {
+      let at_night = any(for one in all { one.type_number == type_number and one.nth == n and one.when == .night })
+      let by_mode: u32 = 0x0200
+      put32(&room, &changes, if at_night then by_mode else 0)
+    }
+    let head = stack(Lists.List(u8))
+    put32(&room, &head, type_number)
+    put32(&room, &head, count)
+    put_chunk(&room, &body, of_flags, head.used(), changes.used())
+    for when in stack([When.always, .night]) {
+      if any(for one in all { one.type_number == type_number and one.when == when }) {
+        put_type(&room, &body, type_number, when, count, all, &values, &names)
+      }
+    }
+  }
+  let type_strings = stack(Lists.List(u8))
+  put_strings(&room, &type_strings, types)
+  let name_strings = stack(Lists.List(u8))
+  put_strings(&room, &name_strings, names.used())
+  let head = stack(Lists.List(u8))
+  put32(&room, &head, 0x7F)
+  for i in 0..128u64 { put16(&room, &head, package[i] else 0) }
+  let head_bytes: u32 = 288
+  for n in stack([head_bytes, u32(length(types)), wrap(head_bytes + type_strings.count), names.count, 0]) {
+    put32(&room, &head, n)
+  }
+  let inner = stack(Lists.List(u8))
+  put_strings(&room, &inner, values.used())
+  put_chunk(
+    &room,
+    &inner,
+    of_package,
+    head.used(),
+    room.joined([type_strings.used(), name_strings.used(), body.used()]),
+  )
+  let to = stack(Lists.List(u8))
+  let packages = stack(Lists.List(u8))
+  put32(&room, &packages, 1)
+  put_chunk(&room, &to, of_table, packages.used(), inner.used())
+  return to.used()
+}
+
+positional fn put_type(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  type_number: u32,
+  when: When,
+  count: u32,
+  all: [Resource],
+  values: &Lists.List([u8]),
+  names: &Lists.List([u8]),
+) {
+  let places = stack(Lists.List(u8))
+  let bytes = stack(Lists.List(u8))
+  for n in 0..count {
+    var is_there = false
+    for one in all {
+      if one.type_number != type_number or one.nth != n or one.when != when or is_there { continue }
+      is_there = true
+      put32(&room, &places, bytes.count)
+      let is_style = length(one.rows) > 0
+      put16(&room, &bytes, if is_style then 16 else 8)
+      put16(&room, &bytes, if is_style then 1 else 0)
+      put32(&room, &bytes, told(&room, &names, one.name))
+      if not is_style {
+        put_value(
+          &room,
+          &bytes,
+          one.is.sort,
+          if one.is.sort == .text then told(&room, &values, one.is.text) else one.is.number,
+        )
+        continue
+      }
+      put32(&room, &bytes, one.parent)
+      put32(&room, &bytes, u32(clamp(length(one.rows), 0, 65535)))
+      for row in one.rows {
+        put32(&room, &bytes, row.attribute)
+        put_value(&room, &bytes, row.is.sort, row.is.number)
+      }
+    }
+    if not is_there { put32(&room, &places, nothing) }
+  }
+  let head = stack(Lists.List(u8))
+  let config_bytes: u32 = 64
+  for n in stack([type_number, count, wrap(20 + config_bytes + places.count), config_bytes]) { put32(&room, &head, n) }
+  // `ResTable_config`: all zeros but the mode, which stands behind seven words, in its second byte.
+  for i in 1..config_bytes / 4 { put32(&room, &head, if when == .night and i == 7 then 0x2000 else 0) }
+  put_chunk(&room, &to, of_type, head.used(), room.joined([places.used(), bytes.used()]))
+}
