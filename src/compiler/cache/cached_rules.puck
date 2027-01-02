@@ -1,0 +1,140 @@
+/// Which rules of the operators are proved, for the next command that asks. `Ruling` proves one again only if something
+/// that its proof reads differs:
+///
+///     let key = CachedRules.key_of(&room, book.by, text, terms)
+///     if not CachedRules.holds(&book, key) {
+///       .. a proof ..
+///       CachedRules.put(&book, key)
+///     }
+///
+/// The key of a rule has
+///
+/// - the digest of the code that decides a rule (`OwnCode.rules`): what makes the lemmas that all rules share, what
+///   proves a rule for each choice of types, and what draws the verdict from that, with all that these reach,
+/// - the line of the rule with its `when`,
+/// - the terms that `Rules.read` made of the line. The prover reads these and not the text, so the code that reads a
+///   rule needs no digest of its own.
+///
+/// A proof reads nothing else. The lemmas follow from the code alone, so no rule depends on another one. Memory cannot
+/// turn another verdict into a proof: where there is too little, the rule is not proved, and nothing is kept.
+///
+/// Only that a rule holds for each type that it allows is ever kept. All else is found and told each time. The entries
+/// are in the book of the lines ([CachedLines.Book]), and go to its file.
+module CachedRules
+import Arenas
+import CacheDigests
+import CachedLines
+import Lists
+import Pens
+import Rules
+import Supplies
+
+// Another way to make a key or to say what was found gets another number.
+const form: u32 = 1
+// The only word that says something, so a changed one is no answer.
+const whole: u32 = 0x77686f6c
+
+/// The key of the rule with the line [text], of which `Rules.read` made [terms], for the compiler [by]. It is nothing
+/// where [by] has no digest of what decides a rule, or there is no memory.
+export positional fn key_of(room: &Supplies.Supply, by: CachedLines.Compiler, text: [u8], terms: [Rules.Term]) -> [u8] {
+  if by.rules == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.word(form)
+  // No key of a line or of a price has this.
+  let _ = p.long_text("rule")
+  let _ = p.long_text(by.rules)
+  let _ = p.long_text(text)
+  for one in terms {
+    for word in stack([
+      u32(one.is), u32(one.op), u32(u8(one.kind)), u32(one.parts), u32(one.wraps), one.size, wrap(u32(one.number)),
+      wrap(u32(one.number >> 32))
+    ]) {
+      let _ = p.word(word)
+    }
+  }
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
+}
+
+/// Returns whether somebody knows that the rule with [key] holds.
+export positional fn holds(b: &CachedLines.Book, key: [u8]) -> bool {
+  let words = b.results.find(key) else { return false }
+  return length(words) == 1 and words[0] == whole
+}
+
+/// Notes that the rule with [key] holds. It takes the place of what was there.
+export positional fn put(b: &CachedLines.Book, key: [u8]) {
+  if key == "" or holds(&b, key) { return }
+  b.results.drop(key)
+  b.results.put(key, [whole])
+}
+
+const some_digest: [u8] = "a digest of thirty-two bytes, or"
+const other_digest: [u8] = "another digest of so many bytes."
+const some_rule: [u8] = "x + 0 => x when exact(x)"
+
+// The key of the rule [text] for [by].
+positional fn key_for(room: &Supplies.Supply, by: CachedLines.Compiler, text: [u8]) -> [u8] {
+  let terms = stack(Lists.List(Rules.Term))
+  if Rules.read(text = text, to = &terms, from = &room.from) != none { return "unread" }
+  return key_of(&room, by, text, terms.used())
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let by = CachedLines.Compiler(whole = some_digest, prover = some_digest, price = some_digest, rules = some_digest)
+  let key = key_for(&room, by, some_rule)
+  length(key) == Pens.digest_bytes and key_for(&room, by, some_rule) == key
+  // Another side, another `when` and none at all make another key.
+  for other in stack(["x - 0 => x when exact(x)", "x + 0 => x when unsigned(x)", "x + 0 => x"]) {
+    let there = key_for(&room, by, other)
+    length(there) == Pens.digest_bytes and there != key
+  }
+  // Only the digest of what decides a rule counts of the compiler.
+  let elsewhere = CachedLines.Compiler(
+    whole = other_digest,
+    prover = other_digest,
+    price = other_digest,
+    rules = some_digest,
+  )
+  key_for(&room, elsewhere, some_rule) == key
+  let prover = CachedLines.Compiler(
+    whole = some_digest,
+    prover = some_digest,
+    price = some_digest,
+    rules = other_digest,
+  )
+  length(key_for(&room, prover, some_rule)) == Pens.digest_bytes and key_for(&room, prover, some_rule) != key
+  key_for(&room, CachedLines.Compiler(whole = some_digest, prover = some_digest), some_rule) == ""
+  // The same text with other terms is another key.
+  let terms = stack(Lists.List(Rules.Term))
+  Rules.read(text = "x - 0 => x when exact(x)", to = &terms, from = &room.from) == none
+  key_of(&room, by, some_rule, terms.used()) != key
+  not room.short
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let b = stack(CachedLines.Book)
+  b.results.room.open(&arena.source)
+  b.results.is_open = true
+  not holds(&b, some_digest)
+  put(&b, "")
+  put(&b, some_digest)
+  holds(&b, some_digest) and not holds(&b, other_digest) and not holds(&b, "")
+  // A changed word is no answer, whichever bit it is, nor are two words. The next proof takes their place.
+  for bit in 0..32 {
+    b.results.drop(some_digest)
+    b.results.put(some_digest, stack([whole ^ (1u32 << bit)]))
+    not holds(&b, some_digest)
+  }
+  b.results.drop(some_digest)
+  b.results.put(some_digest, [whole, whole])
+  not holds(&b, some_digest)
+  put(&b, some_digest)
+  holds(&b, some_digest)
+}
