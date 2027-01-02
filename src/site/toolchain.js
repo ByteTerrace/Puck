@@ -209,17 +209,20 @@ export function toolchain(at) {
     if (changed.length) made.set('game', new Uint8Array(await pack(game.list()).arrayBuffer()));
     return made;
   };
-  // Leaves out what the website has with the same bytes, and says whether the rest is what this page is made of.
+  // Leaves out what the website has with the same bytes, and says whether this page is made of the rest. The compiler is no
+  // part of a page.
   const compared = async made => {
     const others = new Map();
     for (const [path, bytes] of made) {
       const original = await load(home + path);
       if (!original || !sameSource(bytes, original)) others.set(path, bytes);
     }
+    const compiler = others.get('puckc.wasm');
+    others.delete('puckc.wasm');
     const shown = is_own ? builds.builds[builds.now].paths.filter(path => !path.startsWith('mine/')) : [];
     let is_same = shown.length === others.size;
     for (const path of shown) is_same &&= others.has(path) && sameSource(others.get(path), await load(path) ?? new Uint8Array());
-    return { others, is_same };
+    return { others, compiler, is_same };
   };
   // Notes what somebody is at, for the workshop that comes in place of this one. While this one still goes there, and where
   // its editor fell and has no line to tell, the note stays that it began with.
@@ -262,9 +265,7 @@ export function toolchain(at) {
       builds = await wait(keeper('state').catch(() => ({ now: 0, kept: 0, builds: {} })));
       const version = revision, given = new Map([...drafts].filter(([path]) => !sources.has(path) || !sameSource(sources.get(path), at.originals.get(path))));
       const made = given.size ? await make_parts(given, wait, run) : new Map();
-      const { others, is_same } = await wait(compared(made));
-      const compiler = others.get('puckc.wasm');
-      others.delete('puckc.wasm');
+      const { others, compiler, is_same } = await wait(compared(made));
       const module = compiler ? await wait(WebAssembly.compile(compiler)) : base.module;
       const library = [...given].filter(([path]) => is_library(path));
       built = { module, library, bytes: compiler, version };
