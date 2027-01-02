@@ -391,12 +391,35 @@ export positional fn ask_again(t: &Talk, a: Ask, to: &[u8; frame_bytes_most]) ->
 positional fn take_ask(t: &Talk, r: &MlsWires.Reader) {
   let who = r.take8()
   if who != t.own or wrap(t.asks_put - t.asks_taken) >= 16 { return }
-  let to = &t.asks[t.asks_put % 16]
+  if read_ask(&r, who, &t.asks[t.asks_put % 16]) { t.asks_put = wrap(t.asks_put + 1) }
+}
+
+// The question for pieces behind the place [who] of the one who is asked. One for more than a question holds is damaged.
+positional fn read_ask(r: &MlsWires.Reader, who: u8, to: &Ask) -> bool {
   to.who = who & 63
   to.number = r.take32()
-  to.count = min(r.take16(), asks_most)
+  let count = r.take16()
+  if count > asks_most { return false }
+  to.count = count
   for i in 0..to.count { to.all[i] = r.take16() }
-  if not r.is_bad { t.asks_put = wrap(t.asks_put + 1) }
+  return not r.is_bad
+}
+
+example {
+  let w = stack(MlsWires.Writer(to = stack([u8; 8 + 2 * (asks_most + 1)])))
+  w.put32(7)
+  w.put16(u16(asks_most + 1))
+  w.put(stack([u8; 2 * (asks_most + 1)]))
+  not read_ask(&stack(MlsWires.Reader(rest = w.written())), 3, &stack(Ask))
+  w = MlsWires.Writer(to = w.to)
+  w.put32(7)
+  w.put16(u16(asks_most))
+  w.put(stack([u8; 2 * asks_most]))
+  let to = stack(Ask)
+  read_ask(&stack(MlsWires.Reader(rest = w.written())), 3, &to)
+      and to.count == asks_most
+      and to.number == 7
+      and to.who == 3
 }
 
 // Keeps a piece of a picture if it is from who is watched.
