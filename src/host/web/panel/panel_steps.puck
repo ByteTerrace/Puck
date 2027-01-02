@@ -1,26 +1,22 @@
 /// Handles the events of [Panel] for its page and its canvas.
-raw module PanelSteps takes PanelSteps
+module PanelSteps
 import HtmlTexts
 import LivePages
-import Patches
-import Requests
 import Panel
 import Texts
 
-foreign sysv "ui" {
-  fn apply(steps: ptr, count: u64)
-  fn begin_event(name: ptr, size: u64)
-  fn event_text(name: ptr, size: u64, text: ptr, count: u64)
-  fn event_flag(name: ptr, size: u64, flag: u32)
-  /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
-  fn after(milliseconds: u32, number: u32)
-  fn load(address: ptr, count: u64, number: u32)
+unsafe {
+  foreign sysv "ui" {
+    fn apply(steps: ptr, count: u64)
+    fn begin_event(name: ptr, size: u64)
+    fn event_text(name: ptr, size: u64, text: ptr, count: u64)
+    fn event_flag(name: ptr, size: u64, flag: u32)
+  }
 }
 
 const saying_names: [[u8]; Panel.Saying] = [
   plays = "plays",
   shows = "shows",
-  edited = "edited",
   command = "command",
   fix = "fix",
   data = "data",
@@ -30,11 +26,11 @@ const saying_names: [[u8]; Panel.Saying] = [
 ]
 
 positional fn send_text(name: [u8], text: [u8]) {
-  event_text(name = address(name), size = length(name), text = address(text), count = length(text))
+  unsafe { event_text(name = address(name), size = length(name), text = address(text), count = length(text)) }
 }
 
 positional fn send_flag(name: [u8], flag: bool) {
-  event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0)
+  unsafe { event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0) }
 }
 
 const class_names: [[u8]; Panel.Class] = [
@@ -59,6 +55,8 @@ const class_names: [[u8]; Panel.Class] = [
   half = "half",
   whole = "whole",
   picker = "picker",
+  shown_small = "shown-small",
+  side_wide = "side-wide",
 ]
 
 export struct Live { page: LivePages.Page(Panel.Class, Panel.Event, 2200, 425984) model: Panel.Model }
@@ -70,44 +68,39 @@ export positional fn step(live: &Live) -> u32 {
   let told = &live.page.told
   let handed: [u8] = told.value[0..told.many] else ""
 
-  let do = stack(Requests.Wants(Panel.Event))
   if told.act == .hear {
-    let name = LivePages.piece(handed, 0) else ""
+    let name = LivePages.text_of(handed, 0)
     var is_known = false
     if name == "worlds" {
       is_known = true
-      Panel.hear_worlds(model = &live.model, all = LivePages.piece(handed, 1) else "")
+      Panel.hear_worlds(model = &live.model, all = LivePages.text_of(handed, 1))
     }
     if name == "world" {
       is_known = true
-      Panel.hear_world(model = &live.model, name = LivePages.piece(handed, 1) else "")
+      Panel.hear_world(model = &live.model, name = LivePages.text_of(handed, 1))
     }
     if name == "files" {
       is_known = true
-      Panel.hear_files(model = &live.model, all = LivePages.piece(handed, 1) else "")
+      Panel.hear_files(model = &live.model, all = LivePages.text_of(handed, 1))
     }
-    if name == "source" {
+    if name == "file" {
       is_known = true
-      Panel.hear_source(
-        model = &live.model,
-        file = LivePages.piece(handed, 1) else "",
-        text = LivePages.piece(handed, 2) else "",
-      )
+      Panel.hear_file(model = &live.model, name = LivePages.text_of(handed, 1))
     }
     if name == "data" {
       is_known = true
-      Panel.hear_data(model = &live.model, has = (LivePages.piece(handed, 1) else "") == "true")
+      Panel.hear_data(model = &live.model, has = LivePages.text_of(handed, 1) == "true")
     }
     if name == "frames" {
       is_known = true
-      Panel.hear_frames(model = &live.model, text = LivePages.piece(handed, 1) else "")
+      Panel.hear_frames(model = &live.model, text = LivePages.text_of(handed, 1))
     }
     if name == "line" {
       is_known = true
       Panel.hear_line(
         model = &live.model,
-        kind = clamp(Texts.parse_u64(text = LivePages.piece(handed, 1) else "") else 0),
-        text = LivePages.piece(handed, 2) else "",
+        kind = clamp(Texts.parse_u64(text = LivePages.text_of(handed, 1)) else 0),
+        text = LivePages.text_of(handed, 2),
       )
     }
     if name == "alone" {
@@ -118,70 +111,47 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Panel.hear_ask(
         model = &live.model,
-        text = LivePages.piece(handed, 1) else "",
-        yes = LivePages.piece(handed, 2) else "",
-        no = LivePages.piece(handed, 3) else "",
+        text = LivePages.text_of(handed, 1),
+        yes = LivePages.text_of(handed, 2),
+        no = LivePages.text_of(handed, 3),
       )
     }
     if name == "field" {
       is_known = true
-      Panel.hear_field(
-        model = &live.model,
-        name = LivePages.piece(handed, 1) else "",
-        words = LivePages.piece(handed, 2) else "",
-      )
+      Panel.hear_field(model = &live.model, name = LivePages.text_of(handed, 1), words = LivePages.text_of(handed, 2))
     }
     if not is_known { return 0 }
   }
   let answer = LivePages.step(
     page = &live.page,
-    update = (event, value) { does(&live, event, value, &do) },
+    update = (event, value) { does(&live, event, value) },
     view = (ui) { Panel.view(ui = &ui, model = live.model) },
     name = (w, class) { name(&w, class) },
   )
-  if length(answer.steps) > 0 { apply(steps = address(answer.steps), count = length(answer.steps)) }
-  ask(&live, &do)
+  if length(answer.steps) > 0 { unsafe { apply(steps = address(answer.steps), count = length(answer.steps)) } }
   return u32(answer.becomes)
 }
 
 /// Handles [event], which was triggered in the picture of a canvas, and updates the page.
 export positional fn happen(live: &Live, event: Panel.Event, value: [u8]) {
-  let do = stack(Requests.Wants(Panel.Event))
-  does(&live, event, value, &do)
+  does(&live, event, value)
   let steps = LivePages.changes(
     page = &live.page,
     view = (ui) { Panel.view(ui = &ui, model = live.model) },
     name = (w, class) { name(&w, class) },
   )
-  if length(steps) > 0 { apply(steps = address(steps), count = length(steps)) }
-  ask(&live, &do)
+  if length(steps) > 0 { unsafe { apply(steps = address(steps), count = length(steps)) } }
 }
 
-positional fn does(live: &Live, event: Panel.Event, value: [u8], do: &Requests.Wants(Panel.Event)) {
-  Panel.update(model = &live.model, event = event, value = value, do = &do)
+positional fn does(live: &Live, event: Panel.Event, value: [u8]) {
+  Panel.update(model = &live.model, event = event, value = value)
   Panel.says(event = event, model = live.model, say = (one) {
     let what = saying_names[one.what]
-    begin_event(name = address(what), size = length(what))
+    unsafe { begin_event(name = address(what), size = length(what)) }
     send_text("file", one.file)
     send_text("text", one.text)
     send_flag("is_yes", one.is_yes)
   })
-}
-
-positional fn ask(live: &Live, do: &Requests.Wants(Panel.Event)) {
-  var is_short = do.short
-  for n in 0..do.count {
-    let number = live.page.open.take(&do, n) else { is_short = true break }
-    let from = do.address_of(n)
-    if from == "" {
-      after(milliseconds = do.all[n].milliseconds, number = number)
-    }
-    // An unsafe address is passed on as an empty one, which the page fails to load.
-    else {
-      load(address = address(from), count = if HtmlTexts.is_safe(from) then length(from) else 0, number = number)
-    }
-  }
-  if is_short { apply(steps = address(Patches.too_much), count = length(Patches.too_much)) }
 }
 
 positional fn name(w: &Texts.Writer, class: Panel.Class) { w.write(class_names[class]) }

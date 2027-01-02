@@ -1,0 +1,330 @@
+/// Pikmin that walk behind their captain: `aiFormation.cpp` and `gameFootmark.cpp` of the original, and the tick in
+/// which they and the captain walk and push each other.
+module Followers
+import Bearings
+import Floorplans
+import Gekkos
+import Points
+import Pyramids
+import Squads
+import Terrains
+import Walkers
+
+/// The captain is walker 0, and nobody's follower.
+export const walkers_most: u32 = Squads.slots_most
+
+export const marks_most: u32 = 16
+export struct Mark without == { at: Points.Point time: u32 = 0 }
+/// Where the captain was, for those who are stuck at a wall: a ring.
+export struct Marks without == {
+  all: [Mark; marks_most] count: u32 in 0..=marks_most = 0 next: u32 in 0..marks_most = 0 last: u32 = 0
+}
+
+/// How far a Pikmin has come with its place in the squad.
+export enum Order: u8 { none = 0 formed = 1 sorting = 2 }
+export struct Follower without == {
+  is_in: bool = false
+  order: Order = .none
+  band: u16 = 5                 // How far it is from its place, from 2 on, or what it does near a captain who rests.
+  waits: u16 = 0                // For how many ticks it has been a little off its place.
+  touch_wait: u8 = 0
+  wall_count: u8 = 0
+  wall_time: u32 = 0
+  mark_time: i32 = -1           // It looks only for marks that are newer.
+  walked: Gekkos.Single         // Since it last could have tripped.
+  lost: Gekkos.Single           // For how long it has been far away.
+  was_far: bool = false
+  is_bored: bool = false
+}
+export struct Captain without == {
+  calls: bool = false           // `mCommandOn2`.
+  rests: bool = false           // `mCommandOn1`.
+  still: Gekkos.Single          // For how long it hasn't moved.
+  uses_stick: bool = false      // The one that moves the squad.
+  marks: Marks
+}
+export struct Troop without == {
+  walkers: [Walkers.Walker; walkers_most]
+  followers: [Follower; walkers_most]
+  members: [Squads.Member; walkers_most]
+  count: u32 in 1..=walkers_most = 1
+  captain: Captain
+  squad: Squads.Squad
+  world: Walkers.World
+  time: u32 = 0                 // In ticks.
+  dice: Floorplans.Dice = Floorplans.Dice()
+  pyramid: Pyramids.Pyramid
+  meetings: Pyramids.Meetings
+  // What has happened in this tick.
+  starts: u32 = 0               // How often one began to walk after it was bored.
+  trips: u32 = 0
+  puffs: u32 = 0
+}
+
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const part3: Gekkos.Single = Gekkos.of("0.3")
+const n2: Gekkos.Single = Gekkos.of("2")
+const n5: Gekkos.Single = Gekkos.of("5")
+const n7: Gekkos.Single = Gekkos.of("7")
+const n8: Gekkos.Single = Gekkos.of("8")
+const n10: Gekkos.Single = Gekkos.of("10")
+const n15: Gekkos.Single = Gekkos.of("15")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n40: Gekkos.Single = Gekkos.of("40")
+const n60: Gekkos.Single = Gekkos.of("60")
+const n100: Gekkos.Single = Gekkos.of("100")
+const n110: Gekkos.Single = Gekkos.of("110")
+const seldom: Gekkos.Single = Gekkos.of("0.99")
+const often: Gekkos.Single = Gekkos.of("0.7")
+
+// `PikiParms`, as the original's code has them. A file on the disc can say otherwise.
+const slowest: Gekkos.Single = Gekkos.of("84")
+const speeds: [Gekkos.Single; Squads.leaves] = [Gekkos.of("120"), Gekkos.of("140"), Gekkos.of("170")]
+const near_most: Gekkos.Single = Gekkos.of("600")
+const far_most: Gekkos.Single = Gekkos.of("1000")
+const brake: Gekkos.Single = n10.over(Gekkos.of("0.14"))    // From how fast it can slow down.
+const purple: u32 = 3
+const white: u32 = 4
+const bulbmin: u32 = 5
+
+/// `Piki::getSpeed`: from its slowest to its fastest by [part].
+export positional fn speed_of(m: Squads.Member, part: Gekkos.Single) -> Gekkos.Single {
+  let speed = Gekkos.fused(part, speeds[m.leaf].minus(slowest), slowest)
+  return if m.color == white then speed.times(n2)
+      else if m.color == purple then speed.times(Gekkos.of("0.6"))
+      else speed
+}
+
+// ---- Marks
+
+const huge: Gekkos.Single = Gekkos.of("1280000")
+/// `Footmarks::add`, where the last one is far enough away.
+export positional fn add_mark(m: &Marks, at: Points.Point, time: u32) {
+  if m.count >= 2 and Points.distance(m.all[(m.next + marks_most - 1) % marks_most].at, at).less(n20) { return }
+  m.all[m.next] = Mark(at = at, time = time)
+  m.next = (m.next + 1) % marks_most
+  m.count = min(m.count + 1, marks_most)
+  m.last = time
+}
+/// `findNearest2`. While the ring isn't full it looks at the wrong ones, as the original does.
+export positional fn nearest(m: Marks, at: Points.Point, after: i32) -> Mark? {
+  var best: u32 in 0..marks_most? = none
+  var least = huge
+  for i in 0..max(m.count, 1) - 1 {
+    let k = (m.next + i) % marks_most
+    if after != -1 and wrap(i32(m.all[k].time)) <= after { continue }
+    let off = Points.minus(at, m.all[k].at)
+    let far = Points.squares(off.x, off.y, off.z)
+    if far.less(least) {
+      least = far
+      best = k
+    }
+  }
+  let found = best else { return none }
+  return m.all[found]
+}
+
+// ---- One follower
+
+/// `ActFormation::init`: it gets the last place.
+export positional fn join(t: &Troop, who: u8 in 1..100) {
+  t.followers[who] = Follower(is_in = true)
+  t.world.followers = wrap(t.world.followers + 1)
+  Squads.join(&t.squad, &t.members, who)
+}
+// `ActFormation::cleanup`.
+positional fn give_up(t: &Troop, who: u8 in 1..100) {
+  t.walkers[who].turns = true
+  t.followers[who].is_in = false
+  t.world.followers = wrap(t.world.followers - 1)
+  if let slot = u32(t.members[who].slot) { Squads.leave(&t.squad, &t.members, min(slot, 100)) }
+  t.members[who].slot = -1
+}
+/// `wallCallback`, twice in each step that ends at a wall.
+export positional fn touch_wall(f: &Follower, time: u32) {
+  f.wall_time = time
+  if f.wall_count < 30 { f.wall_count += 1 }
+  if f.wall_count > 8 and f.order != .formed { f.wall_count = 0 }
+  if f.wall_count > 20 { f.wall_count = 0 }
+}
+positional fn look_at(w: &Walkers.Walker, to: Points.Point) {
+  let off = Points.minus(to, w.at)
+  w.turns = false
+  w.facing = Gekkos.fused(part3, Bearings.between(Bearings.angle(off.x, off.z), w.facing), w.facing)
+}
+// Those who would run through the captain go around it, half of them on each side.
+positional fn go_around(t: &Troop, who: u8 in 1..100, slot: i32) {
+  let captain = t.walkers[0].at
+  let off = Points.minus(t.walkers[who].at, captain)
+  if not Points.dot(Points.way_of(Points.minus(captain, t.squad.furthest)), off).above(Gekkos.zero) { return }
+  let side = if slot & 1 != 0 then Points.Point(x = off.z.negated(), y = Gekkos.zero, z = off.x)
+      else Points.Point(x = off.z, y = Gekkos.zero, z = off.x.negated())
+  let way = if t.captain.uses_stick then Points.nowhere else Points.way_of(side)
+  let speed = Points.length_of(t.walkers[who].target)
+  let both = Points.plus(t.walkers[who].target, Points.times(way, speed_of(t.members[who], Gekkos.half)))
+  t.walkers[who].target = Points.times(Points.way_of(both), speed)
+}
+
+/// `ActFormation::exec`: where it wants to go. False where it gives up.
+positional fn follow(t: &Troop, who: u8 in 1..100) -> bool {
+  if t.followers[who].touch_wait != 0 { t.followers[who].touch_wait -= 1 }
+  let slot: u32 in 0..Squads.slots_most = u32(t.members[who].slot) else { return false }
+  let at = t.walkers[who].at
+  let captain = t.walkers[0].at
+  let whole = speed_of(t.members[who], Gekkos.one)
+  t.walkers[who].turns = true
+  let band_before = t.followers[who].band
+  let was_bored = t.followers[who].is_bored
+  t.followers[who].band = 5
+  let way = Points.minus(Squads.place(t.squad, slot), at)
+  if t.captain.calls {
+    t.followers[who].wall_count = 0
+    t.followers[who].mark_time = -1
+  } else if ticks_between(t.time, t.followers[who].wall_time) < 50 and Points.length_of(way).above(n60) {
+    if t.followers[who].wall_count > 3 {
+      if let mark = nearest(t.captain.marks, at, t.followers[who].mark_time) {
+        let there = Points.minus(mark.at, at)
+        if Points.length_of(there).less(n20) { t.followers[who].mark_time = wrap(i32(mark.time)) }
+        t.walkers[who].target = Points.times(Points.way_of(there), whole)
+        return true
+      }
+    }
+  } else {
+    t.followers[who].wall_count = 0
+    t.followers[who].mark_time = -1
+  }
+
+  let walked = t.followers[who].walked.plus(Points.length_of(Points.minus(t.walkers[who].before, at)))
+  t.followers[who].walked = walked
+  if t.members[who].color != bulbmin
+      and walked.at_least(n100)
+      and Points.length_of(t.walkers[who].velocity).above(n110) {
+    t.followers[who].walked = Gekkos.zero
+    if Floorplans.part(&t.dice).at_least(seldom) and Floorplans.part(&t.dice).above(often) {
+      wrap(t.trips += 1)
+      return true
+    }
+  }
+
+  let far = Points.ground_length(way)
+  let there = Points.way_of(way)
+  if far.less(n60) and t.captain.rests and t.followers[who].order != .sorting {
+    if not was_bored and Gekkos.less_fused(t.captain.still, n2, Floorplans.part(&t.dice)).at_least(n5) {
+      t.followers[who].is_bored = true
+      return true
+    }
+    if t.followers[who].order == .none {
+      t.followers[who].band = 0
+      t.followers[who].is_bored = false
+      let off = Points.minus(captain, at)
+      if Points.ground_length(off).at_most(n40) {
+        t.followers[who].order = .formed
+      } else {
+        t.walkers[who].target = Points.times(Points.way_of(off), whole)
+        if was_bored { wrap(t.starts += 1) }
+      }
+      return true
+    }
+    t.followers[who].band = 1
+    t.walkers[who].target = Points.nowhere
+    look_at(&t.walkers[who], captain)
+    return true
+  }
+
+  var waits: u16 = 0
+  if far.above(n7) and far.less(n15) {
+    waits = min(t.followers[who].waits + 1, 6)
+    if band_before == 2 and t.captain.still.above(tenth) { waits = 0 }
+  }
+  t.followers[who].waits = waits
+  if far.at_most(n7) or (waits < 6 and far.at_most(n15)) {
+    t.followers[who].band = 2
+    t.walkers[who].target = Points.nowhere
+    look_at(&t.walkers[who], captain)
+    t.followers[who].order = .formed
+  } else {
+    if far.less(n15) {
+      t.followers[who].band = 3
+      t.walkers[who].turns = false
+      let speed = Points.length_of(t.walkers[who].velocity)
+      if far.less(way_to_stop(speed)) {
+        t.walkers[who].target = Points.nowhere
+        look_at(&t.walkers[who], captain)
+      } else if far.less(way_to_stop(whole)) {
+        let square = Gekkos.fused(speed, speed, n8.times(brake).times(far))
+        let root = if square.above(Gekkos.zero) then square.root() else Gekkos.zero
+        t.walkers[who].target = Points.times(there, Gekkos.fused(Gekkos.half, root, speed))
+      } else {
+        t.walkers[who].target = Points.times(there, whole)
+      }
+    } else {
+      t.followers[who].band = 4
+      t.walkers[who].target = Points.times(there, whole)
+    }
+    go_around(&t, who, i32(slot))
+  }
+
+  if far.less(near_most) {
+    t.followers[who].lost = Gekkos.zero
+    t.followers[who].was_far = false
+  } else if far.less(far_most) {
+    t.followers[who].lost = t.followers[who].lost.plus(t.world.time)
+    if not t.followers[who].was_far {
+      // It moves to the end of the squad.
+      Squads.leave(&t.squad, &t.members, slot)
+      if t.squad.count >= 100 { t.members[who].slot = -1 } else { Squads.join(&t.squad, &t.members, who) }
+      t.followers[who].was_far = true
+    }
+    if t.members[who].slot == -1 or t.followers[who].lost.above(n10) { return false }
+  } else {
+    return false
+  }
+  if was_bored and not t.followers[who].is_bored { wrap(t.starts += 1) }
+  return true
+}
+export positional fn ticks_between(a: u32, b: u32) -> u32 { return if a > b then a - b else b - a }
+positional fn way_to_stop(speed: Gekkos.Single) -> Gekkos.Single {
+  return Gekkos.half.times(speed.over(brake)).times(speed)
+}
+
+// ---- The tick
+
+positional fn gap(a: Walkers.Walker, b: Walkers.Walker) -> Gekkos.Single {
+  return Points.length_of(Points.minus(a.at, b.at)).minus(a.reach.plus(b.reach))
+}
+/// One tick of all: first what each follower wants, then how fast each walks, who pushes whom, and the step. The caller
+/// has set what the captain wants, and [Pyramids.Body.is_due].
+export positional fn go_on(t: &Troop, ground: Terrains.Terrain, is_first: bool) {
+  t.starts = 0
+  t.trips = 0
+  t.puffs = 0
+  let count = t.count
+  for i in 1..count {
+    let who: u8 in 1..100 = u8(i) else { break }
+    if t.followers[who].is_in and not follow(&t, who) {
+      give_up(&t, who)
+      t.walkers[who].target = Points.nowhere
+    }
+  }
+  for i in 0..count {
+    t.pyramid.bodies[i].pass = 0xFFFFFFFF
+    let _ = Pyramids.enter(&t.pyramid, u8(i), t.walkers[i].at, t.walkers[i].reach)
+    Walkers.steer(&t.walkers[i], t.world)
+  }
+  Pyramids.meet(&t.pyramid, &t.meetings, is_first)
+  for k in 0..t.meetings.count {
+    let m = t.meetings.all[k]
+    let a = min(m.a, 100)
+    let b = min(m.b, 100)
+    if let way = Walkers.overlap(t.walkers[a], t.walkers[b]) {
+      Walkers.bump(&t.walkers[a], &t.walkers[b], way, t.world.time)
+    }
+    if m.is_noted { Pyramids.note(&t.pyramid, m.a, m.b, gap(t.walkers[a], t.walkers[b])) }
+  }
+  for i in 0..count {
+    let step = Walkers.walk(&t.walkers[i], ground, t.world, &t.dice)
+    if step.puffs { wrap(t.puffs += 1) }
+    if step.hits_wall and t.followers[i].is_in { for _ in 0..2 { touch_wall(&t.followers[i], t.time) } }
+  }
+  wrap(t.time += 1)
+}

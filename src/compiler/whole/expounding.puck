@@ -6,7 +6,7 @@
 /// Where no program that is right lies beside the refused one, it is what the edits of the messages make of that.
 ///
 /// `--check` checks that each case of a code has its programs, and these.
-raw module Expounding
+module Expounding
 import Casing
 import Checkouts
 import Codebook
@@ -183,8 +183,7 @@ positional fn say_wrong(m: &Shell.Shell, path: [u8], why: [u8]) {
 // Whether the file at [path] is one of [one].
 positional fn is_of(m: &Shell.Shell, folder: [u8], one: Codebook.Entry, path: [u8]) -> bool {
   let name = Paths.name_of(path)
-  if not Texts.starts_with(text = name, front = one.key) { return false }
-  let end = name[length(one.key)..] else ""
+  let end = Texts.without_start(text = name, front = one.key) else { return false }
   if end == ".puck" or end == ".fixed.puck" { return true }
   return Texts.starts_with(text = end, front = ".before")
       and any(for it in Casing.before(&m, path_of(&m, folder, one, "")) { Paths.name_of(it.text) == name })

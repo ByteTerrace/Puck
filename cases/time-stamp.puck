@@ -1,6 +1,6 @@
 /// `time_stamp` reads the counter of the processor each time it is called: two reads are not one, and the later one is
 /// not the lesser. Only machine code has a counter. The interpreter and a page of the web give 0 for each read.
-raw module TimeStamps
+module TimeStamps
 import Cpu
 
 // The ticks that [turns] rounds of a little work took.

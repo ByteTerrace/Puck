@@ -1,0 +1,224 @@
+/// The patterns of Git for paths (`gitignore`, `gitattributes`, `includeIf`): `*` and `?` stand for letters of one
+/// part, `**` for any number of parts, and `[a-z]` for one letter of a set.
+module GitPatterns
+import Texts
+
+/// How a pattern is held against a path.
+export struct How {
+  /// Whether `A` and `a` are the same.
+  folds: bool = false
+}
+
+// How many steps one comparison takes at most. A pattern with many `*` could else keep a program for a long time, and one
+// that comes with a repository is a stranger's. A pattern of 4096 bytes and a path of as many stay below it.
+const most_steps: u32 = 1 << 24
+
+const none_yet: u64 = greatest(u64)
+
+/// Returns whether [path] is one of those that [pattern] stands for, all of it. It is `none` if that takes too many
+/// steps to find out: then nobody knows, and whoever asked has to refuse what hangs on it.
+export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool? {
+  var p: u64 = 0
+  var t: u64 = 0
+  // Where to go on if what follows a `*` does not fit: behind the star, and at the place that it took last.
+  var star: u64 = none_yet
+  var star_at: u64 = 0
+  var wide: u64 = none_yet
+  var wide_at: u64 = 0
+  while true bound most_steps else { return none } {
+    var fits = false
+    if p >= length(pattern) {
+      if t >= length(path) { return true }
+    } else if pattern[p] == '*' {
+      let wide_end = wide_behind(pattern, p)
+      if wide_end != 0 {
+        // `**/` also stands for no part at all.
+        wide = wide_end
+        wide_at = t
+        star = none_yet
+        p = wide_end
+        if p >= length(pattern) { return pattern[length(pattern) - 1] == '*' }
+        continue
+      }
+      while p < length(pattern) and pattern[p] == '*' bound greatest(u32) { p += 1 }
+      star = p
+      star_at = t
+      continue
+    } else if t < length(path) {
+      let letter = path[t]
+      let own = pattern[p]
+      if own == '?' {
+        fits = letter != '/'
+        if fits { p += 1 }
+      } else if own == '[' {
+        let set = in_set(pattern, p, letter, how)
+        if set.end != 0 {
+          fits = set.is_in and letter != '/'
+          if fits { p = set.end }
+        }
+      } else {
+        let is_escaped = own == '\\' and p + 1 < length(pattern)
+        let at = if is_escaped then p + 1 else p
+        let wanted = pattern[at] else { return false }
+        fits = is_same(wanted, letter, how)
+        if fits { p = at + 1 }
+      }
+      if fits {
+        t += 1
+        continue
+      }
+    }
+    if star != none_yet and star_at < length(path) and path[star_at] != '/' {
+      star_at += 1
+      p = star
+      t = star_at
+      continue
+    }
+    if wide != none_yet {
+      // To the next part.
+      wide_at += Texts.end_of_part(path[wide_at..] else "", '/')
+      if wide_at >= length(path) { return false }
+      wide_at += 1
+      p = wide
+      t = wide_at
+      star = none_yet
+      continue
+    }
+    return false
+  }
+  return none
+}
+
+// Where the pattern goes on behind `**/` at [at], or behind a `**` at its end, or 0 if none of them stands there as a
+// whole part. More stars than two mean the same, as with Git.
+positional fn wide_behind(pattern: [u8], at: u64) -> u64 {
+  if at != 0 and (pattern[at - 1] else 0) != '/' { return 0 }
+  var end = at
+  while (pattern[end] else 0) == '*' bound greatest(u32) { end += 1 }
+  if end < at + 2 { return 0 }
+  if end == length(pattern) { return end }
+  return if (pattern[end] else 0) == '/' then end + 1 else 0
+}
+
+positional fn is_same(a: u8, b: u8, how: How) -> bool {
+  return a == b or (how.folds and Texts.lowercase(c = a) == Texts.lowercase(c = b))
+}
+
+struct Set { is_in: bool = false end: u64 = 0 }
+
+// Whether [letter] is in the set that begins at [from], and where the pattern goes on behind it. Without an end, or
+// with a class that nobody knows, it is no set and fits nothing. As with Git, the first letter of a range is in the set
+// also where the range runs backwards, and where capitals do not count, one that stands alone is held against the small
+// letter.
+positional fn in_set(pattern: [u8], from: u64, letter: u8, how: How) -> Set {
+  var at = sat(from + 1)
+  let first = pattern[at] else { return Set() }
+  let is_not = first == '!' or first == '^'
+  if is_not { at += 1 }
+  let small = if how.folds then Texts.lowercase(c = letter) else letter
+  let other = if how.folds then Texts.uppercase(c = letter) else letter
+  var found = false
+  // The letter before, from which a range can go.
+  var low: u8 = 0
+  let start = at
+  while true bound greatest(u32) {
+    var own = pattern[at] else { return Set() }
+    if own == ']' and at != start { return Set(is_in = found != is_not, end = at + 1) }
+    let next = pattern[at + 1] else { return Set() }
+    if own == '-' and low != 0 and next != ']' {
+      let is_escaped = next == '\\'
+      at += if is_escaped then 2 else 1
+      let high = pattern[at] else { return Set() }
+      if (small >= low and small <= high) or (other >= low and other <= high) { found = true }
+      own = 0
+    } else if own == '[' and next == ':' {
+      let rest = pattern[at + 2..] else { return Set() }
+      let end = Texts.end_of_part(rest, ']')
+      if end == length(rest) { return Set() }
+      if end != 0 and rest[end - 1] == ':' {
+        let name = rest[0..end - 1] else { return Set() }
+        if not is_class(name) { return Set() }
+        if is_of_class(name, small) or is_of_class(name, other) { found = true }
+        at += 2 + end
+        own = 0
+      } else if small == '[' {
+        found = true
+      }
+    } else {
+      if own == '\\' {
+        at += 1
+        own = next
+      }
+      if small == own { found = true }
+    }
+    low = own
+    at += 1
+  }
+  return Set()
+}
+
+positional fn is_class(name: [u8]) -> bool {
+  return Texts.has_word("alnum alpha blank cntrl digit graph lower print punct space upper xdigit", name)
+}
+
+positional fn is_of_class(name: [u8], c: u8) -> bool {
+  let is_shown = Texts.is_graphic(c = c)
+  return if name == "alpha" then Texts.is_letter(c = c)
+      else if name == "digit" then Texts.is_digit(c = c)
+      else if name == "alnum" then Texts.is_letter(c = c) or Texts.is_digit(c = c)
+      else if name == "upper" then Texts.is_capital(c = c)
+      else if name == "lower" then Texts.is_small(c = c)
+      else if name == "space" then c == ' ' or (c >= 9 and c <= 13)
+      else if name == "blank" then c == ' ' or c == '\t'
+      else if name == "punct" then is_shown and not Texts.is_letter(c = c) and not Texts.is_digit(c = c)
+      else if name == "graph" then is_shown
+      else if name == "print" then is_shown or c == ' '
+      else if name == "cntrl" then c < ' ' or c == 127
+      else name == "xdigit" and Texts.hex_digit(c = c) != none
+}
+
+positional fn is(pattern: [u8], path: [u8]) -> bool { return matches(pattern, path, How()) else false }
+
+// The cases of `t/t3070-wildmatch.sh` of Git that differ from each other.
+example {
+  is("foo", "foo") and not is("bar", "foo") and is("", "") and is("???", "foo") and not is("??", "foo")
+  is("*", "foo") and is("f*", "foo") and not is("*f", "foo") and is("*foo*", "foo") and is("*ob*a*r*", "foobar")
+  is("*ab", "aaaaaaabababab") and is("foo\\*", "foo*") and not is("foo\\*bar", "foobar") and is("f\\\\oo", "f\\oo")
+  is("*[al]?", "ball") and not is("[ten]", "ten") and is("t[a-g]n", "ten") and not is("t[!a-g]n", "ten")
+  is("t[!a-g]n", "ton") and is("t[^a-g]n", "ton") and is("a[]]b", "a]b") and is("a[]-]b", "a-b")
+  not is("a[]-]b", "aab") and is("a[]a-]b", "aab") and is("]", "]")
+  // A range that runs backwards has its first letter, and behind a range a dash is itself.
+  is("[b-a]", "b") and not is("[b-a]", "a") and not is("[!b-a]", "b") and is("[z-a-c]", "z") and is("[a-c-z]", "-")
+  // What is no class is no set, and `[:` alone is two letters.
+  not is("[[:foo:]]", "a") and not is("[![:foo:]]", "a") and is("[[:a]", ":") and is("[[:a]", "[")
+  not is("foo*bar", "foo/baz/bar") and not is("foo**bar", "foo/baz/bar") and is("foo**bar", "foobazbar")
+  is("foo/**/bar", "foo/baz/bar") and is("foo/**/**/bar", "foo/baz/bar") and is("foo/**/bar", "foo/b/baz/bar")
+  is("foo/**/bar", "foo/bar") and is("foo/**/**/bar", "foo/bar") and not is("foo?bar", "foo/bar")
+  not is("foo[/]bar", "foo/bar") and is("f[^eiu][^eiu][^eiu][^eiu][^eiu]r", "foo-bar")
+  is("***/foo", "foo") and is("***/foo", "a/b/foo") and is("a/***/b", "a/x/y/b") and is("a/****", "a/b/c")
+  is("**/foo", "foo") and is("**/foo", "XXX/foo") and is("**/foo", "bar/baz/foo") and not is("*/foo", "bar/baz/foo")
+  not is("**/bar*", "foo/bar/baz") and is("**/bar/*", "deep/foo/bar/baz") and not is("**/bar/*", "deep/foo/bar/baz/")
+  is("**/bar/**", "deep/foo/bar/baz/") and not is("**/bar/*", "deep/foo/bar") and is("**/bar/**", "deep/foo/bar/")
+  is("*/bar/**", "foo/bar/baz/x")
+      and not is("*/bar/**", "deep/foo/bar/baz/x")
+      and is("**/bar/*/*", "deep/foo/bar/baz/x")
+  is("a[c-c]st", "acrt") == false and is("a[c-c]rt", "acrt") and not is("[!]-]", "]") and is("[!]-]", "a")
+  is("[[:alpha:]][[:digit:]][[:upper:]]", "a1B") and not is("[[:digit:][:upper:][:space:]]", "a")
+  is("[a-c]b*", "bbb") and (matches("[A-Z]", "a", How(folds = true)) else false)
+  matches("FOO", "foo", How(folds = true)) else false
+  is("-*-*-*-*-*-*-12-*-*-*-m-*-*-*", "-adobe-courier-bold-o-normal--12-120-75-75-m-70-iso8859-1")
+  is("**/*a*b*g*n*t", "abcd/abcdefg/abcdefghijk/abcdefghijklmnop.txt")
+  not is("**/*a*b*g*n*t", "abcd/abcdefg/abcdefghijk/abcdefghijklmnop.txtz")
+  is("[\\]]", "]") and is("[\\-a]", "-") and not is("[", "a") and not is("a[", "ab")
+}
+
+// One that takes too long is no answer, neither yes nor no.
+example {
+  let to = stack([u8; 40000])
+  for i in 0..length(to) { to[i] = 'a' }
+  let pattern = stack([u8; 20000])
+  for i in 0..length(pattern) { pattern[i] = 'a' }
+  pattern[0] = '*'
+  pattern[length(pattern) - 1] = 'b'
+  matches(pattern, to, How()) == none and matches("*b", to, How()) == false
+}

@@ -55,6 +55,9 @@ export positional fn refuse_id(why: &Trouble, kind: Kind, what: [u8], id: GitIds
   return false
 }
 
+/// Says that there is no memory. Returns `false`.
+export positional fn no_memory(why: &Trouble) -> bool { return refuse(&why, .no_memory, "", "") }
+
 /// Says that the system refused a file, before anything of the repository has changed. Returns `false`.
 export positional fn refuse_disk(why: &Trouble, disk: &SystemErrors.Failure) -> bool {
   let _ = refuse_step(&why, &disk)

@@ -1,0 +1,140 @@
+/// Made-up ground with walls, and balls that move over it: `reference/grounds.h` makes and moves the same.
+module Footings
+import Draws
+import Gekkos
+import Points
+import Terrains
+import Texts
+
+export struct Footing without == { ground: Terrains.Terrain }
+
+const thirtieth: Gekkos.Single = Gekkos.one.over(Gekkos.of("30"))
+const eighth: Gekkos.Single = Gekkos.of("0.125")
+const n9: Gekkos.Single = Gekkos.of("9")
+
+export positional fn halves(d: &Draws.Draw, most: i32 in 0..=10000) -> Gekkos.Single {
+  return Gekkos.whole(Draws.from(&d, 0, most)).times(Gekkos.half)
+}
+positional fn add_face(t: &Terrains.Terrain, d: &Draws.Draw, a: i32, b: i32, c: i32) {
+  let n = t.face_count
+  if n >= 1024 { return }
+  t.faces[n].corners[0] = clamp(u32(a) else 0, 0, Terrains.corners_most - 1)
+  t.faces[n].corners[1] = clamp(u32(b) else 0, 0, Terrains.corners_most - 1)
+  t.faces[n].corners[2] = clamp(u32(c) else 0, 0, Terrains.corners_most - 1)
+  t.faces[n].room = Draws.from(&d, 0, 9)
+  t.faces[n].slip = u32(max(Draws.from(&d, 0, 9) - 6, 0) & 3) else 0
+  t.face_count = n + 1
+}
+positional fn add_corner(t: &Terrains.Terrain, p: Points.Point) {
+  let n = t.corner_count
+  if n >= 1024 { return }
+  t.corners[n] = p
+  t.corner_count = n + 1
+}
+/// Makes the ground, and returns whether there is room for its grid.
+export positional fn make(t: &Terrains.Terrain, d: &Draws.Draw) -> bool {
+  t.corner_count = 0
+  t.face_count = 0
+  let across: i32 in 0..=14 = min(Draws.from(&d, 1, 14), 14)
+  let along: i32 in 0..=14 = min(Draws.from(&d, 1, 14), 14)
+  let size: i32 in 0..=120 = min(Draws.from(&d, 20, 120), 120)
+  let steep: i32 in 0..=80 = min(Draws.from(&d, 0, 80), 80)
+  let holes = Draws.from(&d, 0, 3)
+  for z in 0..=along {
+    for x in 0..=across {
+      let y = halves(&d, steep)
+      add_corner(
+        &t,
+        Points.Point(
+          x = Gekkos.whole(x * size).times(Gekkos.half),
+          y = y,
+          z = Gekkos.whole(z * size).times(Gekkos.half),
+        ),
+      )
+    }
+  }
+  for z in 0..along {
+    for x in 0..across {
+      let a = x + z * (across + 1)
+      let c = a + across + 1
+      if Draws.from(&d, 0, 19) >= holes { add_face(&t, &d, a, c, a + 1) }
+      if Draws.from(&d, 0, 19) >= holes { add_face(&t, &d, a + 1, c, c + 1) }
+    }
+  }
+  let walls = Draws.from(&d, 0, 60)
+  for _ in 0..walls {
+    let first = i32(t.corner_count)
+    let x = halves(&d, across * size)
+    let y = halves(&d, 100)
+    let z = halves(&d, along * size)
+    for _ in 0..3 {
+      let dx = halves(&d, 80)
+      let dy = halves(&d, 120)
+      add_corner(&t, Points.Point(x = x.plus(dx), y = y.plus(dy), z = z.plus(halves(&d, 80))))
+    }
+    add_face(&t, &d, first, first + 1, first + 2)
+  }
+  for i in 0..t.face_count { Terrains.make_planes(&t, i) }
+  let most = Points.Point(
+    x = Gekkos.whole(across * size).times(Gekkos.half),
+    y = Gekkos.zero,
+    z = Gekkos.whole(along * size).times(Gekkos.half),
+  )
+  let columns: i32 in 1..=100 = clamp(Draws.from(&d, 1, 20), 1, 20)
+  let rows: i32 in 1..=100 = clamp(Draws.from(&d, 1, 20), 1, 20)
+  return Terrains.divide(&t, Points.nowhere, most, columns, rows)
+}
+export positional fn fold_point(d: &Draws.Draw, to: &Texts.Writer, p: Points.Point) {
+  Draws.fold_plain(&d, &to, p.x)
+  Draws.fold_plain(&d, &to, p.y)
+  Draws.fold_plain(&d, &to, p.z)
+}
+export positional fn spread(d: &Draws.Draw) -> Gekkos.Single {
+  return Gekkos.whole(Draws.from(&d, 0, 4800) - 2400).times(eighth)
+}
+
+export positional fn ask(f: &Footing, d: &Draws.Draw, to: &Texts.Writer) {
+  if not make(&f.ground, &d) { return }
+  Draws.fold(&d, &to, f.ground.face_count)
+  for _ in 0..12 {
+    let x = halves(&d, 1400)
+    let z = halves(&d, 1400)
+    let takes_highest = Draws.from(&d, 0, 1) != 0
+    if let b = Terrains.below(f.ground, x, z, takes_highest) {
+      Draws.fold(&d, &to, b.face)
+      Draws.fold_plain(&d, &to, b.lowest)
+      Draws.fold_plain(&d, &to, b.highest)
+      fold_point(&d, &to, f.ground.faces[b.face].plane.way)
+    } else {
+      Draws.fold(&d, &to, 0xFFFF)
+    }
+    Draws.fold_plain(&d, &to, Terrains.lowest_at(f.ground, Points.Point(x = x, y = Gekkos.zero, z = z)))
+  }
+  f.ground.has_floor = Draws.from(&d, 0, 1) != 0
+  for _ in 0..6 {
+    let m = stack(Terrains.Move)
+    m.at.x = halves(&d, 1400)
+    m.at.y = halves(&d, 200)
+    m.at.z = halves(&d, 1400)
+    m.radius = Gekkos.one.plus(halves(&d, 30))
+    m.velocity.x = spread(&d)
+    m.velocity.y = spread(&d)
+    m.velocity.z = spread(&d)
+    m.bounce = halves(&d, 2)
+    m.is_hard = Draws.from(&d, 0, 3) == 0
+    for _ in 0..10 {
+      m.velocity.y = m.velocity.y.minus(n9)
+      m.floor = Terrains.no_face
+      m.wall = Terrains.no_face
+      m.room = -1
+      Terrains.trace(&m, f.ground, thirtieth)
+      fold_point(&d, &to, m.at)
+      fold_point(&d, &to, m.velocity)
+      Draws.fold_whole(&d, &to, m.floor)
+      Draws.fold_whole(&d, &to, m.wall)
+      if m.floor != Terrains.no_face { fold_point(&d, &to, m.floor_way) }
+      if m.wall != Terrains.no_face { fold_point(&d, &to, m.wall_way) }
+      Draws.fold_whole(&d, &to, m.room)
+    }
+  }
+}

@@ -1,0 +1,153 @@
+/// Makes a repository here of one branch of a repository on GitHub, with only some of its files: a partial clone that
+/// has the newest commit, the names of all files and the contents of those that are wanted.
+///
+///     let c = stack(GitHubClones.Clone(top = "/work", repository = "somebody/things", branch = "main"))
+///     if not c.run(&r, &refs, &g, &j, user, &source, &why) { ... }
+///
+/// It is what `git clone --depth 1 --filter=blob:none --sparse` leaves, so Git goes on with it, and has the rest come
+/// by itself once it needs it. Nobody finds the repository before it is whole.
+module GitHubClones
+import FileSystem
+import Git
+import GitCheckouts
+import GitConfigs
+import GitFiles
+import GitHubFetches
+import GitHubRest
+import GitIds
+import GitNames
+import GitObjects
+import GitRefs
+import GitTroubles
+import GitWorktrees
+import Jobs
+import Lists
+import Memory
+import SystemErrors
+
+/// What to get, where it goes, and what came of it.
+export struct Clone {
+  /// The folder for it, in which there is no repository yet.
+  top: [u8] = ""
+  /// The owner and the name, with a `/` between them, and the address of that GitHub, or nothing for the usual one.
+  repository: [u8] = ""
+  host: [u8] = ""
+  branch: [u8] = ""
+  /// The branch here, if it is to be another one than [branch]: one that begins there and is not sent yet.
+  own_branch: [u8] = ""
+  /// The files that the worktree is to have, as the lines of `git sparse-checkout`, or nothing for all of them.
+  wanted: [u8] = ""
+  note: GitRefs.Note = GitRefs.Note()
+  fetch: GitHubFetches.Fetch
+}
+
+// The files of the commit, while they can still be taken back.
+struct Files { w: GitWorktrees.Worktree out: GitCheckouts.Checkout are_there: bool = false }
+
+/// Makes it. If it returns `false`, nothing is there that was not there before, or [Git.Repository.notes] says what.
+export positional fn run(
+  c: &Clone,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  user: Git.User,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let files = stack(Files)
+  let is_right = c.fill(&r, &refs, &g, &j, user, &files, &from, &why)
+  refs.close()
+  files.w.let_go()
+  if is_right and r.finish_new(&why) {
+    files.out.settle()
+    refs.open(&from)
+    return true
+  }
+  if files.are_there and not GitTroubles.is_open(&why) {
+    // The index is taken again for that, and goes with the rest.
+    let _ = files.w.hold(&r, stack(GitTroubles.Trouble))
+    files.out.undo(&files.w, &r, &why)
+    files.w.let_go()
+  }
+  r.drop_new()
+  return false
+}
+
+positional fn fill(
+  c: &Clone,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  user: Git.User,
+  files: &Files,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let own = if c.own_branch != "" then c.own_branch else c.branch
+  let full = j.room.joined(["refs/heads/", own])
+  if not GitRefs.is_name(full) or own == "HEAD" {
+    return GitTroubles.refuse(&why, .refused, "no branch can have this name", own)
+  }
+  // Git reads these files in every version, and the other form only from 2.45 on.
+  let shape = Git.Shape(form = .files, branch = own)
+  if not Git.begin_new(&r, c.top, shape, user, &from, &why) { return false }
+  refs.open(&from)
+  if not c.write_settings(&r, own, &why) { return false }
+  r.takes_partial = true
+  r.store.takes_promises = true
+  let f = &c.fetch
+  f.repository = c.repository
+  f.branch = c.branch
+  f.note = c.note
+  if not f.run(&r, &refs, &g, &j, &from, &why) { return false }
+  if not refs.change(&r, GitRefs.Change(name = full, after = f.tip), c.note, &why) { return false }
+  let commit = stack(GitObjects.Commit)
+  let text = stack(Lists.List(u8))
+  if not r.store.read_commit(f.tip, &commit, &text, &r.room, &why) { return false }
+  if not files.w.open(&r, &from, &why) { return false }
+  if not files.out.bring(&files.w, &r, GitIds.Id(), commit.tree, &from, &why) { return false }
+  files.are_there = true
+  return true
+}
+
+positional fn write_settings(c: &Clone, r: &Git.Repository, own: [u8], why: &GitTroubles.Trouble) -> bool {
+  let disk = stack(SystemErrors.Failure)
+  let text = stack(Lists.List(u8))
+  let room = &r.room
+  let path = r.shared("config")
+  if not GitFiles.read(path, &text, 0, &r.room, &why) { return false }
+  GitConfigs.put_section(&r.room, &text, "core", "")
+  // What the program that works here does not see stays as it is: who may run a file, and that it is a link.
+  for name in stack(["filemode", "symlinks"]) { GitConfigs.put(&r.room, &text, name, "false") }
+  GitConfigs.put(&r.room, &text, "repositoryformatversion", "1")
+  GitConfigs.put(&r.room, &text, "sparseCheckout", "true")
+  GitConfigs.put_section(&r.room, &text, "extensions", "")
+  GitConfigs.put(&r.room, &text, "partialClone", "origin")
+  GitConfigs.put_section(&r.room, &text, "remote", "origin")
+  GitConfigs.put(
+    &r.room,
+    &text,
+    "url",
+    room.joined(stack([if c.host == "" then "https://github.com" else c.host, "/", c.repository, ".git"])),
+  )
+  GitConfigs.put(&r.room, &text, "fetch", "+refs/heads/*:refs/remotes/origin/*")
+  GitConfigs.put(&r.room, &text, "promisor", "true")
+  GitConfigs.put(&r.room, &text, "partialclonefilter", "blob:none")
+  GitConfigs.put_section(&r.room, &text, "branch", own)
+  GitConfigs.put(&r.room, &text, "remote", "origin")
+  GitConfigs.put(&r.room, &text, "merge", room.joined(stack(["refs/heads/", own])))
+  if r.room.short { return GitTroubles.no_memory(&why) }
+  if not FileSystem.write(path, text.used(), .visible, FileSystem.How(), &disk)
+      or not FileSystem.write(
+        r.own("info/sparse-checkout"),
+        if c.wanted == "" then "/*\n" else c.wanted,
+        .visible,
+        FileSystem.How(),
+        &disk,
+      ) {
+    return GitTroubles.refuse_disk(&why, &disk)
+  }
+  return r.read_settings(&why)
+}

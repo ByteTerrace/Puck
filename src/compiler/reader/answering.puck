@@ -31,7 +31,7 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 /// How the name of the function that answers for another one ends.
-export const suffix: [u8] = "'asked"
+const suffix: [u8] = "'asked"
 
 /// Adds the rows of the functions that answer. All signatures of the module are known.
 export positional fn place(c: &Writing.Writer) {
@@ -205,9 +205,7 @@ positional fn run(c: &Writing.Writer, a: Asked, nth: u32) {
   let values = stack(Lists.List(u32))
   said(&c, a, 0, &values)
   let held = stack(Lists.List(u32))
-  for value in values.used() {
-    for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&held, d.atom(value, sat(u32(k)))) }
-  }
+  for value in values.used() { d.push_atoms(value, 0, d.type_of(value), &held) }
   Scripting.set(&c, field, true, held.used())
   Stirring.started(&c, field.value)
   c.s.kept.push(&c.sets, Writing.Set(by = c.function, script = nth, node = a.node, starts = true))

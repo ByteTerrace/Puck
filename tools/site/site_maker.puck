@@ -1,0 +1,561 @@
+/// Makes the website of Puck ([README](../../src/site/README.md)) in one folder:
+///
+///     site --out out/site
+///
+/// It has `puckc page` make the compiler, the worlds and the editor, and `tools/interfaces` the pages of `src/site`,
+/// links the program of the sign-in, and puts all of it together. What it needs on the way stays in `made` in that
+/// folder, which no server has to give out.
+module SiteMaker
+import Arenas
+import Children
+import CommandLines
+import Console
+import Deflates
+import Environment
+import FileSystem
+import Interners
+import Lists
+import Paths
+import Program
+import Reference
+import Services
+import SiteHome
+import SiteLooks
+import Supplies
+import SystemErrors
+import Texts
+
+struct Work {
+  p: Program.Program
+  why: SystemErrors.Failure
+  out: [u8]
+  made: [u8]
+  puckc: [u8]
+  tool: [u8]                       // `tools/interfaces`, as a program.
+  more: Lists.List([u8])           // The options that go to each call of the compiler.
+}
+
+const most_file: u64 = 1 << 28
+const most_ms: u32 = 30 * 60 * 1000
+
+entry(start: ptr) -> u32 {
+  let w = stack(Work)
+  if unsafe { not w.p.open(start, &w.why) } { return w.p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
+  let given = stack(Lists.List([u8]))
+  for word in words.used() { w.p.room.push(&given, word.text) }
+  w.out = "out/site"
+  w.puckc = if Environment.is_windows() then "bootstrap/seed/puckc.exe" else "bootstrap/seed/puckc"
+  let command = stack(CommandLines.Command(
+    operands = "",
+    summary = "Make the website in one folder.",
+    most = 0,
+    options = [
+      CommandLines.Option(name = "--out", value = "<folder>", kind = .text, says = "Write the files here."),
+      CommandLines.Option(name = "--puckc", value = "<compiler>", kind = .text, says = "Use this compiler."),
+      CommandLines.Option(
+        name = "--cores",
+        value = "<count>",
+        kind = .text,
+        says = "Pass the thread count to the compiler.",
+      ),
+      CommandLines.Option(name = "--cache-at", value = "<folder>", kind = .text, says = "Use this compiler cache.")
+    ],
+  ))
+  let parsed = stack(CommandLines.Parsed)
+  let problem = stack(CommandLines.Problem)
+  let text = stack(Texts.Writer(to = stack([u8; 4096])))
+  match CommandLines.parse(command, [], given.used(), &parsed, &problem) {
+    help {
+      CommandLines.write_help("site", command, [], &text)
+      Console.write(text.shortened())
+      return w.p.end(0)
+    }
+    refused {
+      CommandLines.say(problem, &text)
+      Console.write_error(text.shortened())
+      Console.write_error("\n")
+      return w.p.end(2)
+    }
+    read { }
+  }
+  let it = stack(CommandLines.items(&parsed))
+  while it.next() bound CommandLines.most_words {
+    if it.name == "--out" {
+      w.out = it.value
+    } else if it.name == "--puckc" {
+      w.puckc = it.value
+    } else {
+      w.p.room.push(&w.more, it.name)
+      w.p.room.push(&w.more, it.value)
+    }
+  }
+  if makes(&w) { return w.p.end(0) }
+  if w.why.path != "" {
+    for part in stack([w.why.path, ": ", w.p.reason(&w.why), "\n"]) { Console.write_error(part) }
+  }
+  return w.p.end(1)
+}
+
+positional fn makes(w: &Work) -> bool {
+  let room = &w.p.room
+  w.made = room.joined([w.out, "/made"])
+  if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
+  w.tool = room.joined([w.made, "/interfaces", Environment.program_end()])
+  let here: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let worlds = room.joined([w.made, "/page"])
+  let panel = "src/host/web/panel/panel.puck"
+  return compiles(&w, ["link", "tools/interfaces/interfaces.puck", "--platform", here, "--out-file", w.tool])
+      and compiles(&w, ["page", "--compiler-sources", "--out", worlds])
+      and has_the_cards(&w, worlds)
+      and copies_page(&w, worlds)
+      and desktop_sources(&w)
+      and draws(&w, "site_home", [])
+      and draws(
+        &w,
+        "site_workshop",
+        ["--with", panel, "--with", "src/site/site_names.puck", "--with", "src/site/site_problems.puck"],
+      )
+      and draws(&w, "site_game", ["--with", panel])
+      and draws(&w, "site_account", ["--with", "src/site/site_lines.puck", "--tag", "puck-account"])
+      and draws(&w, "site_hub", [
+          "--with",
+          "src/site/site_git_lines.puck",
+          "--with",
+          "src/site/site_names.puck",
+          "--tag",
+          "puck-github",
+        ])
+      and copies_from(&w, room.joined([w.made, "/site_home"]), ["site_home.css"])
+      and workshop_page(&w)
+      and reference_page(&w)
+      and copies_from(&w, "src/site", ["reference.css", "reference.js"])
+      and copies_from(
+        &w,
+        room.joined([w.made, "/site_workshop"]),
+        ["site_workshop.css", "site_workshop.js", "site_workshop.wasm"],
+      )
+      and copies(&w, room.joined([w.made, "/site_game/index.html"]), "play.html")
+      and copies_from(&w, room.joined([w.made, "/site_game"]), ["site_game.css", "site_game.js", "site_game.wasm"])
+      and copies(&w, "src/site/starter/starter.puck", "starter.puck")
+      and copies_from(
+        &w,
+        room.joined([w.made, "/site_account"]),
+        ["site_account.css", "site_account.js", "site_account.wasm"],
+      )
+      and links(&w, "site_session", [
+          "src/site/site_lines.puck",
+          "src/site/site_onboarding.puck",
+          "src/site/site_session.puck",
+          "src/azure",
+          "src/net/web",
+          "src/host/gates.puck",
+          "src/host/faults.puck",
+          "src/host/web/os.puck",
+        ])
+      and copies_from(&w, room.joined([w.made, "/site_hub"]), ["site_hub.css", "site_hub.js", "site_hub.wasm"])
+      and links(&w, "site_git", [
+          "src/site/site_git.puck",
+          "src/site/site_git_lines.puck",
+          "src/site/site_git_program.puck",
+          "src/site/site_repositories.puck",
+          "src/site/site_looks.puck",
+          "src/git",
+          "src/github",
+          "src/net/web",
+          "src/host/gates.puck",
+          "src/host/faults.puck",
+          "src/host/web/os.puck",
+        ])
+      and links(&w, "site_files", [
+          "src/site/site_files.puck",
+          "src/site/site_home.puck",
+          "src/site/site_looks.puck",
+          "src/site/site_names.puck",
+          "src/site/site_zips.puck",
+        ])
+      and copies_from(&w, "src/net/web", ["net.js"])
+      and copies_from(&w, "src/site", [
+          "account.js",
+          "workshop.js",
+          "panel.js",
+          "studio.js",
+          "desk.js",
+          "toolchain.js",
+          "diff.js",
+          "github.js",
+          "git_worker.js",
+          "names.js",
+        ])
+      and copies_all(&w, "src/site/pictures", "", [])
+      and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
+      and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
+      and has_base(&w)
+}
+
+// Keep the reference in the static site. A missing template slot or truncated output fails the build.
+positional fn reference_page(w: &Work) -> bool {
+  let room = &w.p.room
+  let source = FileSystem.read("spec/lang.md", most_file, &room, &w.why) else { return false }
+  let page = FileSystem.read("src/site/reference.html", most_file, &room, &w.why) else { return false }
+  let sections = "<!-- sections -->"
+  let content = "<!-- reference -->"
+  let start = Texts.find(text = page, part = sections) else {
+    Console.write_error("Missing reference sections slot\n")
+    return false
+  }
+  let rest = page[start + length(sections)..]
+  let body = Texts.find(text = rest, part = content) else {
+    Console.write_error("Missing reference content slot\n")
+    return false
+  }
+  let menu = stack(Texts.Writer(to = room.zeros(length(source))))
+  let html = stack(Texts.Writer(to = room.zeros(length(source) * 4)))
+  if not Reference.render(&html, &menu, source) {
+    Console.write_error("Could not render spec/lang.md. Check tables, fences, headings and output size.\n")
+    return false
+  }
+  let document = room.joined([
+    page[0..start],
+    menu.shortened(),
+    rest[0..body],
+    html.shortened(),
+    rest[body + length(content)..]
+  ])
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/", SiteLooks.language]), document, .stored, FileSystem.How(), &w.why)
+}
+
+// Let the HTML scanner start the editor and its inputs alongside the stylesheet.
+// Only the layout module runs before paint. Nothing in the editor or game blocks it.
+positional fn workshop_page(w: &Work) -> bool {
+  let room = &w.p.room
+  let path = room.joined([w.made, "/site_workshop/index.html"])
+  let html = FileSystem.read(path, most_file, &room, &w.why) else { return false }
+  let result = with_startup(html, &w) else {
+    Console.write_error("workshop page has no module script\n")
+    return false
+  }
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/index.html"]), result, .stored, FileSystem.How(), &w.why)
+      and FileSystem.write(room.joined([w.out, "/workshop.html"]), result, .stored, FileSystem.How(), &w.why)
+}
+
+positional fn with_startup(html: [u8], w: &Work) -> [u8]? {
+  let script = "<script type=\"module\""
+  let at = Texts.find(text = html, part = script) else { return none }
+  let room = &w.p.room
+  let parts = stack(Lists.List([u8]))
+  room.push(&parts, html[0..at])
+  for file in stack(["desk.js", "page.js", "panel.js", "studio.js", "editor.js", "interface.js", "system.js"]) {
+    room.push(&parts, room.joined(["<link rel=\"modulepreload\" href=\"", file, "\">\n  "]))
+  }
+  room.push(&parts, "<link rel=\"preload\" as=\"font\" crossorigin href=\"jetbrains-mono-400.woff2\">\n  ")
+  for file in stack(["site_workshop.wasm", "editor.wasm", "editor.css", "code/files", "plays", "version"]) {
+    room.push(&parts, room.joined(["<link rel=\"preload\" as=\"fetch\" crossorigin href=\"", file, "\">\n  "]))
+  }
+  room.push(&parts, script)
+  room.push(&parts, " blocking=\"render\"")
+  room.push(&parts, html[at + length(script)..])
+  return room.joined(parts.used())
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let w = stack(Work)
+  w.p.room.open(&arena.source)
+  let html = with_startup("<head><script type=\"module\" src=\"workshop.js\"></script></head>", &w) else ""
+  Texts.contains(text = html, part = "as=\"fetch\" crossorigin href=\"code/files\"")
+  Texts.contains(text = html, part = "as=\"fetch\" crossorigin href=\"editor.wasm\"")
+  Texts.ends_with(text = html, end = "<script type=\"module\" blocking=\"render\" src=\"workshop.js\"></script></head>")
+  with_startup("<head></head>", &w) == none
+  not w.p.room.short
+}
+
+// Share the input dialog with the standalone player without bundling Workshop fonts in a web export.
+positional fn has_base(w: &Work) -> bool {
+  let room = &w.p.room
+  let base = FileSystem.read("src/site/base.css", most_file, &room, &w.why) else { return false }
+  let workshop = FileSystem.read("src/site/workshop.css", most_file, &room, &w.why) else { return false }
+  let data = FileSystem.read("src/site/world_data.css", most_file, &room, &w.why) else { return false }
+  for name in stack(["site_home.css", "site_workshop.css", "site_game.css"]) {
+    let extra = if name == "site_workshop.css" then room.joined([base, workshop, data])
+        else if name == "site_game.css" then data
+        else base
+    let path = room.joined([w.out, "/", name])
+    let sheet = FileSystem.read(path, most_file, &room, &w.why) else { return false }
+    if not FileSystem.write(path, room.joined([extra, sheet]), .stored, FileSystem.How(), &w.why) { return false }
+  }
+  return true
+}
+
+// ---- The programs
+
+positional fn compiles(w: &Work, words: [[u8]]) -> bool {
+  let all = stack(Lists.List([u8]))
+  for word in words { w.p.room.push(&all, word) }
+  for word in w.more.used() { w.p.room.push(&all, word) }
+  return runs(&w, w.puckc, all.used())
+}
+
+// Has `tools/interfaces` make the page or the element of the module [name] in `made`.
+positional fn draws(w: &Work, name: [u8], more: [[u8]]) -> bool {
+  let room = &w.p.room
+  let all = stack(Lists.List([u8]))
+  for word in stack([
+    room.joined(["src/site/", name, ".puck"]),
+    "--with",
+    "src/site/site_looks.puck",
+    "--puckc",
+    w.puckc,
+    "--out",
+    room.joined([w.made, "/", name])
+  ]) {
+    room.push(&all, word)
+  }
+  for word in more { room.push(&all, word) }
+  for word in w.more.used() { room.push(&all, word) }
+  return runs(&w, w.tool, all.used())
+}
+
+// Links the program [name] of a page of [parts].
+positional fn links(w: &Work, name: [u8], parts: [[u8]]) -> bool {
+  let room = &w.p.room
+  let file = room.joined([name, ".wasm"])
+  let all = stack(Lists.List([u8]))
+  room.push(&all, "link")
+  for part in parts { room.push(&all, part) }
+  for word in stack(["--platform", "web", "--out-file", room.joined([w.made, "/", file])]) { room.push(&all, word) }
+  return compiles(&w, all.used()) and copies_from(&w, w.made, [file])
+}
+
+// Runs a program and shows what it says only if it fails.
+positional fn runs(w: &Work, path: [u8], words: [[u8]]) -> bool {
+  if w.p.room.short { Console.write_error("not enough memory for a command\n") return false }
+  let order = Children.Order(path = path, output = .pipe, errors = .pipe)
+  let got = Children.output(order, words, Children.Within(milliseconds = most_ms), &w.p.room, &w.why)
+  let end = got.end else { return false }
+  if end.code == 0 and end.signal == 0 { return true }
+  Console.write_error(got.text)
+  return false
+}
+
+// ---- The files
+
+positional fn copies(w: &Work, from: [u8], name: [u8]) -> bool {
+  let to = w.p.room.joined([w.out, "/", name])
+  return FileSystem.copy(from, to, most_file, .stored, FileSystem.How(), &w.p.room, &w.why)
+}
+
+positional fn copies_from(w: &Work, folder: [u8], names: [[u8]]) -> bool {
+  for name in names { if not copies(&w, w.p.room.joined([folder, "/", name]), name) { return false } }
+  return true
+}
+
+// Copies the files of [folder] but those of the names [without] behind [front] in the website.
+positional fn copies_all(w: &Work, folder: [u8], front: [u8], without: [[u8]]) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(folder, &w.p.room, &all, &w.why) { return false }
+  for one in all.used() {
+    let name = Paths.name_of(one.path)
+    if one.kind != .file or any(for other in without where other == name) { continue }
+    if not copies(&w, one.path, w.p.room.joined([front, name])) { return false }
+  }
+  return true
+}
+
+// The original bundle can interleave folders: replays and embedded files follow the code.
+// Keep records intact, even when a file contains a line that looks like a header.
+struct Sources {
+  folders: Interners.Interner
+  groups: Lists.List(Lists.List(u8))
+  paths: Lists.List(u8)
+}
+
+positional fn group_sources(w: &Work, all: &Sources, bytes: [u8]) -> bool {
+  let room = &w.p.room
+  let r = stack(Texts.Cursor(rest = bytes))
+  while r.rest != "" bound greatest(u32) {
+    let before = r.rest
+    let line = r.read_until('\n') else { return false }
+    let space = Texts.last_position(line, ' ') else { return false }
+    let path = line[0..space]
+    let size = Texts.parse_u64(text = line[space + 1..]) else { return false }
+    let _ = r.read_bytes(size) else { return false }
+    if not Texts.starts_with(text = path, front = "/worlds/") { return false }
+    let folder = Texts.nth_part(path, '/', 2)
+    if folder == "" or folder == "." or folder == ".." or Texts.nth_part(path, '/', 3) == "" { return false }
+    let id = all.folders.intern(folder, &room.from) else { return false }
+    room.extend_zeroed(&all.groups, id.number)
+    let group = &all.groups.used()[id.number - 1] else { return false }
+    let record = before[0..length(before) - length(r.rest)] else { return false }
+    room.push_all(&group, record)
+    room.push_all(&all.paths, path)
+    room.push(&all.paths, '\n')
+  }
+  return not room.short and all.groups.count > 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let w = stack(Work)
+  w.p.room.open(&arena.source)
+  let all = stack(Sources)
+  group_sources(&w, &all, "/worlds/a/a.puck 2\nx\n/worlds/b/a b 0\n/worlds/a/data 3\n1\n2")
+  all.groups.count == 2
+  let first = &all.groups.used()[0] else { return false }
+  first.used() == "/worlds/a/a.puck 2\nx\n/worlds/a/data 3\n1\n2"
+  all.paths.used() == "/worlds/a/a.puck\n/worlds/b/a b\n/worlds/a/data\n"
+  not group_sources(&w, &all, "/worlds/a/a.puck 4\nabc")
+  not group_sources(&w, &all, "/worlds/../a.puck 0\n")
+}
+
+// Copies the page of `puckc` but for what the workshop has in another form.
+positional fn copies_page(w: &Work, page: [u8]) -> bool {
+  let room = &w.p.room
+  if not FileSystem.create_folders(room.joined([w.out, "/play"]), .stored, &w.why) { return false }
+  if not FileSystem.create_folders(room.joined([w.out, "/code"]), .stored, &w.why) { return false }
+  let worlds = FileSystem.read(room.joined([page, "/worlds"]), most_file, &room, &w.why) else { return false }
+  let all = stack(Sources)
+  if not group_sources(&w, &all, worlds) {
+    Console.write_error("cannot split the world source bundle by folder\n")
+    return false
+  }
+  let paths = offered_lines(&room, all.paths.used(), '/', 2)
+  if not FileSystem.write(room.joined([w.out, "/code/files"]), paths, .stored, FileSystem.How(), &w.why) {
+    return false
+  }
+  let plays = FileSystem.read(room.joined([page, "/plays"]), most_file, &room, &w.why) else { return false }
+  let offered = offered_lines(&room, plays, ' ', 0)
+  if not FileSystem.write(room.joined([w.out, "/plays"]), offered, .stored, FileSystem.How(), &w.why) { return false }
+  let packer = stack(Deflates.Packer)
+  packer.open(&room)
+  let packed = stack(Lists.List(u8))
+  let names = all.folders.used()
+  for i in 0..length(names) {
+    let name = names[i]
+    if not is_offered(name) { continue }
+    let sources = &all.groups.used()[i] else { return false }
+    let game = FileSystem.read(room.joined([page, "/play/", name]), most_file, &room, &w.why) else { return false }
+    for kind in stack(["code", "play"]) {
+      packed.clear()
+      packer.pack(if kind == "code" then sources.used() else game, &room, &packed)
+      if room.short { return false }
+      let to = room.joined([w.out, "/", kind, "/", name, ".zlib"])
+      if not FileSystem.write(to, packed.used(), .stored, FileSystem.How(), &w.why) { return false }
+    }
+  }
+  return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "plays", "worlds"])
+}
+
+// Whether the website has the worlds of this [folder].
+positional fn is_offered(folder: [u8]) -> bool { return any(for card in SiteHome.cards { card.name == folder }) }
+
+// The lines of [text] whose part [nth] between the letters [mark] is a folder that the website has.
+positional fn offered_lines(room: &Supplies.Supply, text: [u8], mark: u8, nth: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if not is_offered(Texts.nth_part(line, mark, nth)) { continue }
+    room.push_all(&to, line)
+    room.push(&to, '\n')
+  }
+  return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  offered_lines(&room, "pinball pinball pinball\ncells cells cells\n", ' ', 0) == "pinball pinball pinball\n"
+  offered_lines(&room, "/worlds/cells/pinball.puck\n/worlds/pinball/a.puck\n", '/', 2) == "/worlds/pinball/a.puck\n"
+  offered_lines(&room, "", ' ', 0) == ""
+}
+
+// The native backends share the page's library. Only an author exporting a game for a system or for UEFI needs
+// these additional sources. Keep the inventories so the browser builds the same programs.
+positional fn desktop_sources(w: &Work) -> bool {
+  let room = &w.p.room
+  let data = stack(Lists.List(u8))
+  let seen = stack(Interners.Interner)
+  let version = FileSystem.read(room.joined([w.out, "/version"]), most_file, &room, &w.why) else { return false }
+  add_part(&w, &data, "web/desktop-of", version)
+  for name in stack([
+    "runtime",
+    "host/Windows",
+    "host/Linux",
+    "host/Uefi",
+    "targets/Windows",
+    "targets/Linux",
+    "targets/Uefi",
+    "launcher/shared",
+  ]) {
+    let file = room.joined(["programs/", name, ".sources"])
+    let text = FileSystem.read(file, most_file, &room, &w.why) else { return false }
+    add_part(&w, &data, file, text)
+    let lines = stack(Texts.Cursor(rest = text))
+    while lines.rest != "" bound greatest(u32) {
+      let path = Texts.trimmed(lines.read_part('\n'))
+      if path == "" { continue }
+      let had = seen.count()
+      if seen.intern(path, &room.from) == none { return false }
+      if seen.count() == had { continue }
+      if FileSystem.is_folder(path) {
+        let files = stack(Lists.List(FileSystem.Entry))
+        if not FileSystem.list_all(path, &room, &files, &w.why) { return false }
+        for one in files.used() {
+          if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+          let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
+          add_part(&w, &data, one.path, bytes)
+        }
+      } else {
+        let bytes = FileSystem.read(path, most_file, &room, &w.why) else { return false }
+        add_part(&w, &data, path, bytes)
+      }
+    }
+  }
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/desktop"]), data.used(), .stored, FileSystem.How(), &w.why)
+}
+
+positional fn add_part(w: &Work, data: &Lists.List(u8), path: [u8], bytes: [u8]) {
+  let room = &w.p.room
+  room.push_all(&data, room.joined(["/", path, " ", room.decimal(length(bytes)), "\n"]))
+  room.push_all(&data, bytes)
+}
+
+// Whether the page in [folder] has each world that the first page of the website leads to.
+positional fn has_the_cards(w: &Work, folder: [u8]) -> bool {
+  let plays = FileSystem.read(w.p.room.joined([folder, "/plays"]), most_file, &w.p.room, &w.why) else { return false }
+  for card in SiteHome.cards {
+    if plays_world(plays, card.name) { continue }
+    for part in stack(["the website has the world `", card.name, "`, which is not among the worlds\n"]) {
+      Console.write_error(part)
+    }
+    return false
+  }
+  return true
+}
+
+// Each line of [plays] has a folder, a store and the names of worlds.
+positional fn plays_world(plays: [u8], name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = plays))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    let names = line[length(Texts.nth_part(line, ' ', 0)) + length(Texts.nth_part(line, ' ', 1)) + 1..] else ""
+    if Texts.has_word(names, name) { return true }
+  }
+  return false
+}
+
+example {
+  plays_world("pinball eclipse+1 pinball\nharbor store tide boats\n", "tide")
+  plays_world("pinball eclipse+1 pinball\n", "pinball")
+  not plays_world("harbor store tide boats\n", "harbor") and not plays_world("harbor store tide\n", "store")
+  not plays_world("", "tide") and not plays_world("harbor\n", "harbor")
+}

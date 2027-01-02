@@ -1,0 +1,39 @@
+/// What a floor tells its screen in each tick, before anything of it moves there: `DataNavi`, `DataGame` and the rest
+/// of `DispMemberCave` and `DispMemberGround` of the original.
+module Readings
+import Gekkos
+
+/// What is shown of a captain.
+export struct Person {
+  life: Gekkos.Single = Gekkos.one      // How much of it is left, of 1.
+  followers: u32 = 1
+  next: u32 = 2                         // Who would be thrown: 0 for nobody, else 1 + 3 for each color + 1 for each leaf.
+  bitter: u32 = 10
+  hot: u32 = 10
+  leads: bool = true
+}
+/// How the gauge for treasures stands. The numbers are those of the original.
+export enum Radar: u8 { none_left = 0 too_far = 1 near = 2 is_drowned = 3 is_whistled = 4 is_unknown = 5 }
+/// All of it.
+export struct Reading {
+  sun: Gekkos.Single = Gekkos.zero      // How much of the day is over, of 1.
+  day: u32 = 0
+  all: u32 = 1234                       // The Pikmin, with those in their Onions.
+  floor: u32 = 0
+  out: u32 = 50                         // The Pikmin here.
+  money: u32 = 0
+  people: [Person; 2]
+  far: Gekkos.Single = Gekkos.of("900")
+  radar: u32 = 1                        // A [Radar]
+  has_radar: bool = false
+  is_paid: bool = false                 // The debt: then the other captain is the president.
+  is_last: bool = false
+  radar_comes: bool = false             // It is there for the first time.
+  is_dark: bool = false                 // The gauge, since there is nothing left.
+  is_done: bool = false                 // In the first tick in which nothing is left.
+  has_bitter: bool = false
+  has_hot: bool = false
+  is_later: bool = true                 // Than the first day.
+  bitter_comes: bool = false
+  hot_comes: bool = false
+}

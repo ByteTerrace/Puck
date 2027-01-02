@@ -1,0 +1,108 @@
+/// A reel: one build of `puckc` as the world `selfmade` plays it, in a file. `tools/reels/reeling.puck` makes it from a
+/// trace of `src/compiler/traces.puck`, and this says how it lies there, for both.
+///
+/// All of it is words of 32 bits, the low byte first, but for the texts. The head has [heads] of them: [magic], and
+/// where each [Section] begins and how many rows it has. A row has [row_words] words.
+///
+/// Times are microseconds since the build began. Places on the map are in steps of 1/256, and two lie in one word, that
+/// from the left in the low half. A text is its first byte in the section `texts` times 256, and its length.
+module Reels
+
+export const magic: u32 = 0x4c454552
+
+/// The most functions and modules that the world shows. Who makes a reel refuses a build that has more.
+export const most_functions: u32 = 32768
+export const most_modules: u32 = 2048
+
+/// What a reel has.
+export enum Section: u32 {
+  numbers = 0      /// One row, whose words are named by [Number].
+  districts = 1    /// A folder of the sources: its corner, its size, and its name.
+  modules = 2      /// A module: its corner, its size, when its file was read, and its name.
+  functions = 3    /// A function with all its versions: its corner, its size, and its module.
+  events = 4       /// What happened, in order: when, an [Event] with a stage, to what, and how many bytes came of it.
+  holds = 5        /// What each thread is shown with, for each [held] of the time: a [Hold], its name, and where it is.
+  strips = 6       /// Which stages each thread was in: for each thread and column [strip_words] of [strip_rows] places.
+  cells = 7        /// The made program, cut into so many parts: when the code there was made, and how bright it is.
+  arcs = 8         /// What a piece of work needed: when it began, from where, to where, and its ink.
+  captions = 9     /// What is said from a time on.
+  shares = 10      /// Where the time of the threads went: tenths of a second, and the ink of its bar.
+  texts = 11       /// The bytes of all texts, four to a row.
+}
+export const sections: u32 = 12
+export const heads: u32 = 1 + 2 * sections
+
+/// How many words a row has.
+export const row_words: [u32; Section] = [
+  numbers = 16,
+  districts = 3,
+  modules = 4,
+  functions = 3,
+  events = 4,
+  holds = 3,
+  strips = 3,
+  cells = 1,
+  arcs = 4,
+  captions = 2,
+  shares = 3,
+  texts = 1
+]
+
+/// What a word of the one row of `numbers` is.
+export enum Number: u32 {
+  length = 0       /// When the build was done.
+  link = 1         /// When the machine code began.
+  bytes = 2        /// How long the made program is.
+  code = 3         /// How many bytes of code all pieces made.
+  lanes = 4        /// The tenths of a percent that each thread was busy, from this word on.
+  totals = 8       /// How many pieces each stage has, from this word on.
+}
+
+/// The stages of a build in the order in which a function goes through them.
+export const stages: u32 = 7
+export const code_stage: u32 = 6
+
+/// What happened to a function or a module.
+export enum Event: u32 {
+  begun = 0        /// A piece of work on a function began,
+  done = 1         /// or was done.
+  opened = 2       /// The same for a whole module,
+  closed = 3
+  read = 4         /// and the text of its file was read.
+}
+
+/// What an arc of the map is about. From [followed] on it is the way of a thread, and what is over is the stage.
+export const imported: u32 = 0
+export const behind: u32 = 1
+export const waited: u32 = 2
+export const followed: u32 = 3
+
+/// What a thread is shown with.
+export enum Hold: u32 {
+  nothing = 0      /// It has nothing to do.
+  waits = 1        /// It waits for a piece of work or for the others.
+  phase = 2        /// It works on what the trace names as a phase alone.
+  function = 3     /// It works on a function,
+  module = 4       /// or on a module.
+}
+
+export const threads: u32 = 4
+/// How many microseconds a thread keeps the name that it is shown with.
+export const held: u32 = 200000
+
+export const strip_columns: u32 = 620
+export const strip_rows: u32 = 19
+export const strip_words: u32 = 3
+/// The ink of what a phase alone names, behind those of the stages, which begin at 1. None is 0.
+export const phase_ink: u32 = 8
+
+export const cell_columns: u32 = 236
+export const cell_rows: u32 = 290
+/// A cell keeps its time in steps of so many microseconds, below its brightness and whether it is code.
+export const cell_step: u32 = 16
+export const cell_times: u32 = 1 << 24
+
+/// How large the map is, in lengths.
+export const wide: u32 = 180
+export const deep: u32 = 100
+export const steps: u32 = 256

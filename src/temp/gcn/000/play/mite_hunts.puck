@@ -1,0 +1,203 @@
+/// What a mite does by itself: it waits in the ground, comes out with its kin, runs about, and digs itself in again.
+/// From `tamagoMushi.cpp` and `tamagoMushiState.cpp` of the original.
+module MiteHunts
+import Bearings
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Mites
+import Pikis
+import Points
+import Senses
+import Settings
+import Terrains
+
+const n50: Gekkos.Single = Gekkos.of("50")
+const n80: Gekkos.Single = Gekkos.of("80")
+const n360: Gekkos.Single = Gekkos.of("360")
+const part1: Gekkos.Single = Gekkos.of("0.1")
+const part2: Gekkos.Single = Gekkos.of("0.2")
+const part3: Gekkos.Single = Gekkos.of("0.3")
+const part7: Gekkos.Single = Gekkos.of("0.7")
+const part9: Gekkos.Single = Gekkos.of("0.9")
+
+/// What others did to it as stone ends it.
+export positional fn settle(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id != Mites.id or not c.foes[f].is_there or c.notes[f].k[Mites.is_broken] == 0 { return }
+  c.notes[f].k[Mites.is_broken] = 0
+  Mites.leave_honey(&c, f)
+  Falls.kill(&c, f)
+}
+/// `isFound`, and whether that has it call the others: somebody has come near its leader.
+export positional fn calls_kin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if Foes.has(c, f, Casts.is_stone) or c.foes[f].state != Mites.appears or c.notes[f].k[Mites.has_kin] != 0 {
+    return false
+  }
+  let first = Mites.leader_of(c, f)
+  if Senses.nearest(c, first, Gekkos.of("180"), Foes.rest(c, first, Mites.sight)) == none { return false }
+  c.notes[f].k[Mites.has_kin] = 1
+  return first == f
+}
+positional fn startle(c: &Casts.Cast, who: u16 in 0..Casts.bodies_most) {
+  let i = Casts.piki_of(who) else { return }
+  if c.pikis[i].state != Casts.piki_panics and c.pikis[i].state != Casts.piki_flies {
+    let _ = Pikis.scare(&c, i, .fright)
+  }
+}
+// `appearPanic`.
+positional fn startle_all(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Mites.leader_of(c, f) != f { return }
+  for i in 0..Casts.pikis_most {
+    let b = Casts.body_of(i)
+    if not c.pikis[i].is_there or not Senses.can_be_seen(c, b) { continue }
+    let x = c.bodies[b].w.at.x.minus(Senses.at_of(c, f).x)
+    let z = c.bodies[b].w.at.z.minus(Senses.at_of(c, f).z)
+    if Gekkos.fused(x, x, z.times(z)).less(Gekkos.of("22500")) { let _ = Pikis.scare(&c, i, .fright) }
+  }
+}
+/// `collisionCallback`.
+export positional fn meet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  if Foes.has(c, f, Casts.is_stone) { return }
+  Foes.mark(&c, f, Casts.was_met)
+  if c.foes[f].state != Mites.appears { startle(&c, who) }
+}
+/// `bounceCallback`: where it comes down it jumps away.
+export positional fn land(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[Mites.will_bounce] != 0 {
+    let b = Casts.foe_body(f)
+    let way = c.bodies[b].w.facing
+    let up = Gekkos.fused(part3, Casts.chance(&c), part7)
+    let speed = Points.Point(x = Bearings.sine(way).times(n80), y = n50.times(up), z = Bearings.cosine(way).times(n80))
+    c.bodies[b].w.velocity = speed
+    c.bodies[b].w.target = speed
+    c.notes[f].k[Mites.in_ball] = 0
+    c.foes[f].turned = Points.nowhere
+    startle_all(&c, f)
+  }
+  c.notes[f].k[Mites.will_bounce] = 0
+}
+// `turnToTarget`, with how fast and how far in a tick.
+positional fn turn_by(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  fast: Gekkos.Single,
+  most: Gekkos.Single,
+) -> Gekkos.Single {
+  let b = Casts.foe_body(f)
+  let off = Senses.off_by(c, f, c.notes[f].p[Mites.goal])
+  let wanted = off.times(fast)
+  let limit = Senses.radians(most)
+  let step = if not Gekkos.size_of(wanted).above(limit) then wanted
+      else if wanted.above(Gekkos.zero) then limit
+      else limit.negated()
+  c.bodies[b].w.facing = Bearings.rounded(step.plus(c.bodies[b].w.facing))
+  return off
+}
+// `ballMove`.
+positional fn drift(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let high = Gekkos.size_of(c.bodies[b].w.velocity.y.times(Gekkos.of("2")).over(n50))
+  let much = if high.above(Gekkos.of("2")) then Gekkos.of("2") else high
+  let speed = Foes.set(c, f, Settings.enemy_move_speed).times(part2)
+  let _ = turn_by(
+    &c,
+    f,
+    Foes.set(c, f, Settings.enemy_turn_speed).times(much),
+    Foes.set(c, f, Settings.enemy_max_turn_angle).times(much),
+  )
+  c.bodies[b].w.target.x = speed.times(Bearings.true_sine(c.bodies[b].w.facing))
+  c.bodies[b].w.target.z = speed.times(Bearings.true_cosine(c.bodies[b].w.facing))
+  c.foes[f].turned.x = c.foes[f].turned.x.times(Gekkos.of("0.95"))
+  c.foes[f].turned.z = c.foes[f].turned.z.times(Gekkos.of("0.95"))
+}
+// `walkFunc`.
+positional fn run_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let n = &c.notes[f]
+  c.foes[f].turned.x = c.foes[f].turned.x.times(part9)
+  c.foes[f].turned.z = c.foes[f].turned.z.times(part9)
+  let speed = n.n[Mites.speed_part].times(Foes.set(c, f, Settings.enemy_move_speed))
+  let most = n.n[Mites.turn_part].times(Foes.set(c, f, Settings.enemy_max_turn_angle))
+  let wide = Gekkos.of("40").times(n.n[Mites.sway_part])
+  n.n[Mites.sway] = n.n[Mites.sway].plus(part3)
+  if n.n[Mites.sway].above(n360) { n.n[Mites.sway] = n.n[Mites.sway].minus(n360) }
+  var side = Senses.radians(wide.times(Bearings.true_sine(n.n[Mites.sway])).times(n.n[Mites.sway_time]))
+  n.n[Mites.sway_time] = n.n[Mites.sway_time].plus(part1)
+  if n.n[Mites.sway_time].above(Gekkos.one) { n.n[Mites.sway_time] = Gekkos.one }
+  let face = n.n[Mites.last_way]
+  let way = face.plus(side)
+  c.bodies[b].w.target.x = speed.times(Bearings.sine(way))
+  c.bodies[b].w.target.z = speed.times(Bearings.cosine(way))
+  if Gekkos.size_of(side).above(most) { side = if side.above(Gekkos.zero) then most else most.negated() }
+  c.bodies[b].w.facing = face.plus(Bearings.rounded(side))
+}
+// `exec` of its state.
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let is_over = c.foes[f].cue == 1000
+  match c.foes[f].state {
+    Mites.walks {
+      wrap(c.notes[f].k[Mites.step_ticks] += 1)
+      if c.bodies[b].w.floor != Terrains.no_face { run_on(&c, f) } else { drift(&c, f) }
+      let x = c.bodies[b].w.at.x.minus(c.notes[f].p[Mites.goal].x)
+      let z = c.bodies[b].w.at.z.minus(c.notes[f].p[Mites.goal].z)
+      if Gekkos.fused(x, x, z.times(z)).less(Gekkos.of("100"))
+          or c.notes[f].k[Mites.step_ticks] > c.notes[f].k[Mites.step_most] {
+        Mites.stop(&c, f)
+        Foes.let_end(&c, f)
+      }
+      if not is_over { return }
+      let far = Foes.set(c, f, Settings.enemy_territory_radius).times(Gekkos.fused(
+        Gekkos.half,
+        Casts.chance(&c),
+        Gekkos.half,
+      ))
+      let way = Bearings.turn.times(Casts.chance(&c))
+      Mites.head_for(&c, f, c.foes[f].home, far, Bearings.sine(way), Bearings.cosine(way))
+      Mites.change(&c, f, Mites.turns)
+    }
+    Mites.turns {
+      let fast = c.notes[f].n[Mites.turn_part].times(Foes.set(c, f, Settings.enemy_turn_speed))
+      let most = c.notes[f].n[Mites.turn_part].times(Foes.set(c, f, Settings.enemy_max_turn_angle))
+      if Gekkos.size_of(turn_by(&c, f, fast, most)).less(part1) { Foes.let_end(&c, f) }
+      if is_over { Mites.change(&c, f, Mites.walks) }
+    }
+    Mites.appears {
+      if c.notes[f].k[Mites.has_kin] != 0 { wrap(c.notes[f].k[Mites.step_ticks] += 1) }
+      if c.notes[f].k[Mites.step_ticks] > c.notes[f].k[Mites.step_most] { Foes.move_on(&c, f) }
+      if c.foes[f].cue == 2 {
+        startle_all(&c, f)
+        Mites.show(&c, f, true)
+        Foes.clear(&c, f, Casts.no_stone)
+      }
+      if is_over {
+        Mites.change(&c, f, Mites.walks)
+        Foes.unfix(&c, f)
+      }
+    }
+    Mites.hides { if is_over { Falls.kill(&c, f) } }
+    Mites.dies {
+      if is_over {
+        Mites.leave_honey(&c, f)
+        Falls.kill(&c, f)
+      }
+    }
+    else {
+      if c.notes[f].k[Mites.will_bounce] == 0 {
+        Mites.show(&c, f, true)
+        Mites.change(&c, f, Mites.walks)
+      }
+      drift(&c, f)
+    }
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Foes.has(c, f, Casts.is_stone) { return }
+  go_on(&c, f)
+  if c.foes[f].state != Mites.walks and c.foes[f].state != Mites.turns { return }
+  wrap(c.notes[f].k[Mites.ticks] += 1)
+  if c.notes[f].k[Mites.ticks] > c.notes[f].k[Mites.ticks_most] { Mites.change(&c, f, Mites.hides) }
+}
+/// What Pikmin and captains have broken as stone in this tick is gone before anything else moves.

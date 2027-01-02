@@ -1,0 +1,98 @@
+/// Takes what the cave maker reads out of a copy of the game into one record: a line `kind name size` for each file,
+/// its bytes and the end of a line. [gather] writes it, and Cavefiles and `reference/real.h` read it. It holds parts of
+/// the game, so it belongs to the copy and into no repository.
+module Harvests
+import Discs
+import Texts
+
+export const record_most: u32 = 4194304
+export const list_most: u32 = 1048576
+export const packed_most: u32 = 3145728
+export const unpacked_most: u32 = 8388608
+const folder = "user/Mukki/mapunits/"
+
+export struct Harvest {
+  used: u32 in 0..=record_most = 0
+  list: [u8; list_most]
+  packed: [u8; packed_most]
+  unpacked: [u8; unpacked_most]
+  walk: Discs.Walk
+  shape: Discs.Shape = .none_known
+  caves: u32 = 0
+  units: u32 = 0
+  layouts: u32 = 0
+  left_out: u32 = 0       // Files that are too large for the room here, or not packed as they should be.
+}
+
+positional fn add(h: &Harvest, record: &[u8], kind: [u8], name: [u8], text: [u8]) {
+  let to = stack(Texts.Writer(to = &record[min(h.used, length(record))..]))
+  let digits = stack([u8; Texts.longest_number])
+  to.write(kind)
+  to.write(" ")
+  to.write(name)
+  to.write(" ")
+  to.write(Texts.decimal(length(text), &digits))
+  to.write("\n")
+  to.write(text)
+  to.write("\n")
+  h.used = u32(min(u64(h.used) + to.used, record_most))
+}
+// What stands behind [front] in a path, whatever letters are large.
+positional fn behind(path: [u8], front: [u8]) -> [u8]? {
+  let begin = path[0..length(front)] else { return none }
+  if not Texts.is_same_word(a = begin, b = front) { return none }
+  return path[length(front)..]
+}
+positional fn is_text(name: [u8]) -> bool {
+  return length(name) > 4 and Texts.is_same_word(a = name[length(name) - 4..] else "", b = ".txt")
+}
+
+export positional fn gather(h: &Harvest, record: &[u8], copy: [u8], names: [u8]) {
+  h.used = 0
+  h.caves = 0
+  h.units = 0
+  h.layouts = 0
+  h.left_out = 0
+  h.shape = Discs.shape_of(copy)
+  if h.shape == .none_known { return }
+  add(&h, &record, "names", "all", names)
+  if not Discs.read_list(copy, h.shape, &h.list, &h.walk) { return }
+  while Discs.next_file(&h.walk, h.list) bound 1000000 {
+    take(&h, &record, copy, h.walk.path[0..h.walk.path_length])
+  }
+}
+positional fn take(h: &Harvest, record: &[u8], copy: [u8], path: [u8]) {
+  let rest = behind(path, folder) else { return }
+  let cave: [u8]? = behind(rest, "caveinfo/")
+  let units: [u8]? = behind(rest, "units/")
+  let arc: [u8]? = behind(rest, "arc/")
+  let size = h.walk.size
+  if size > packed_most {
+    if arc == none { wrap(h.left_out += 1) }
+    return
+  }
+  if let name = cave {
+    if not is_text(name) { return }
+    Discs.read(copy, h.shape, h.walk.at, &h.packed[0..size])
+    // Such a folder can have other lists.
+    if Texts.find(text = h.packed[0..size], part = "{c000}") == none { return }
+    add(&h, &record, "cave", name, h.packed[0..size])
+    wrap(h.caves += 1)
+  } else if let name = units {
+    if not is_text(name) { return }
+    Discs.read(copy, h.shape, h.walk.at, &h.packed[0..size])
+    add(&h, &record, "units", name, h.packed[0..size])
+    wrap(h.units += 1)
+  } else if let name = arc {
+    let part = Texts.nth_part(name, '/', 0)
+    if not Texts.is_same_word(a = Texts.nth_part(name, '/', 1), b = "texts.szs") { return }
+    Discs.read(copy, h.shape, h.walk.at, &h.packed[0..size])
+    let large = Discs.unpack(h.packed[0..size], &h.unpacked) else {
+      wrap(h.left_out += 1)
+      return
+    }
+    let layout = Discs.member(h.unpacked[0..large] else "", "layout.txt") else { return }
+    add(&h, &record, "layout", part, layout)
+    wrap(h.layouts += 1)
+  }
+}

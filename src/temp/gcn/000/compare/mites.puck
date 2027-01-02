@@ -1,0 +1,217 @@
+/// The small ones that swarm out of the ground or out of an egg: how each goes from one thing that it does to the next,
+/// and what it makes of what others do to it. From `tamagoMushi.cpp` and `tamagoMushiState.cpp` of the original.
+module Mites
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Honeys
+import Points
+import Settings
+
+export const id: u32 = 68
+/// What it is doing. The numbers are those of the original.
+export const walks: u32 = 0
+export const turns: u32 = 1
+export const appears: u32 = 2
+export const hides: u32 = 3
+export const dies: u32 = 4
+export const waits: u32 = 5
+const in_death: i32 = 0
+const dive: i32 = 1
+const run: i32 = 2
+const come_up: i32 = 3
+const wait: i32 = 4
+// What its file has besides.
+const lifetime: u32 = 0
+export const sight: u32 = 1
+const honey_rate: u32 = 2
+const walk_least: u32 = 3
+const walk_most: u32 = 4
+const wait_least: u32 = 5
+const wait_most: u32 = 6
+/// Its notes.
+export const ticks: u32 = 0
+export const ticks_most: u32 = 1
+export const in_ball: u32 = 2
+export const will_bounce: u32 = 3
+const hits: u32 = 4
+export const step_ticks: u32 = 5               // Of what it does now, and how many it takes.
+export const step_most: u32 = 6
+export const has_kin: u32 = 7                  // It has called the others.
+export const is_broken: u32 = 8                // As stone.
+export const turn_part: u32 = 0
+export const speed_part: u32 = 1
+export const sway_part: u32 = 2
+export const sway: u32 = 3
+export const sway_time: u32 = 4
+export const last_way: u32 = 5
+export const goal: u32 = 0
+
+const n50: Gekkos.Single = Gekkos.of("50")
+const n80: Gekkos.Single = Gekkos.of("80")
+const n360: Gekkos.Single = Gekkos.of("360")
+const part1: Gekkos.Single = Gekkos.of("0.1")
+const part2: Gekkos.Single = Gekkos.of("0.2")
+const part3: Gekkos.Single = Gekkos.of("0.3")
+const part7: Gekkos.Single = Gekkos.of("0.7")
+const part8: Gekkos.Single = Gekkos.of("0.8")
+const part9: Gekkos.Single = Gekkos.of("0.9")
+
+/// Where it goes next.
+export positional fn head_for(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  from: Points.Point,
+  far: Gekkos.Single,
+  x: Gekkos.Single,
+  z: Gekkos.Single,
+) {
+  c.notes[f].p[goal] = Points.Point(x = Gekkos.fused(far, x, from.x), y = from.y, z = Gekkos.fused(far, z, from.z))
+}
+/// It stands still at once.
+export positional fn stop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.bodies[Casts.foe_body(f)].w.target = Points.nowhere
+  c.bodies[Casts.foe_body(f)].w.velocity = Points.nowhere
+}
+/// Whether others run into it and take it to be alive.
+export positional fn show(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, on: bool) {
+  c.bodies[Casts.foe_body(f)].is_solid = on
+  c.bodies[Casts.foe_body(f)].is_alive = on
+}
+// How many ticks the next thing takes, between two numbers of its file.
+positional fn take_time(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  least: u32 in 0..Casts.rest_most,
+  most: u32 in 0..Casts.rest_most,
+) {
+  let low = Foes.rest(c, f, least)
+  c.notes[f].k[step_ticks] = 0
+  c.notes[f].k[step_most] = Gekkos.fused(Foes.rest(c, f, most).minus(low), Casts.chance(&c), low).cut()
+}
+/// `transit`. None of them has anything to end.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  c.foes[f].before = c.foes[f].state
+  c.foes[f].state = to
+  match to {
+    walks {
+      Foes.start_motion(&c, f, run)
+      c.notes[f].n[sway_time] = Gekkos.zero
+      c.notes[f].n[last_way] = c.bodies[b].w.facing
+      take_time(&c, f, walk_least, walk_most)
+      show(&c, f, true)
+    }
+    turns {
+      Foes.start_motion(&c, f, wait)
+      stop(&c, f)
+    }
+    appears {
+      Foes.start_motion(&c, f, come_up)
+      Foes.halt(&c, f)
+      Foes.mark(&c, f, Casts.no_stone)
+      Foes.fix(&c, f)
+      take_time(&c, f, wait_least, wait_most)
+      show(&c, f, false)
+      c.notes[f].k[has_kin] = 0
+      // When it is heard.
+      let _ = Casts.chance(&c)
+    }
+    hides {
+      Foes.start_motion(&c, f, dive)
+      stop(&c, f)
+      Foes.fix(&c, f)
+    }
+    dies {
+      Foes.start_motion(&c, f, in_death)
+      stop(&c, f)
+      Foes.mark(&c, f, Casts.leaves_remains)
+      Foes.die(&c, f)
+    }
+    else {
+      Foes.start_motion(&c, f, wait)
+      Foes.unfix(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.bodies[b].is_solid = false
+      c.notes[f].k[will_bounce] = 1
+    }
+  }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Foes.clear(&c, f, Casts.leaves_remains | Casts.shows_hurt | Casts.ends_loudly)
+  c.notes[f] = Casts.Notes()
+  c.notes[f].k[ticks_most] = Gekkos.fused(part2, Casts.chance(&c), part8).times(Foes.rest(c, f, lifetime)).cut()
+  c.notes[f].n[turn_part] = Gekkos.fused(part3, Casts.chance(&c), part7)
+  c.notes[f].n[speed_part] = Gekkos.fused(part3, Casts.chance(&c), part7)
+  c.notes[f].n[sway_part] = Gekkos.fused(part7, Casts.chance(&c), part3)
+  let way = c.bodies[b].w.facing
+  let far = n80.times(Gekkos.fused(Gekkos.half, Casts.chance(&c), Gekkos.half))
+  head_for(&c, f, c.bodies[b].w.at, far, Bearings.sine(way), Bearings.cosine(way))
+  change(&c, f, appears)
+}
+/// `setLeader`: [to] leads it, and if that one falls, so does this one.
+export positional fn follow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32 in 0..Casts.foes_most) {
+  if c.notes[f].who[0] == Casts.foe_body(to) { return }
+  c.notes[f].who[0] = Casts.foe_body(to)
+  if c.notes[to].k[in_ball] != 0 { fall(&c, f) }
+  Foes.clear(&c, f, Casts.may_sleep)
+}
+/// `setTypeBall`: it comes through the air.
+export positional fn fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  change(&c, f, waits)
+  c.notes[f].k[in_ball] = 1
+}
+/// Who leads it.
+export positional fn leader_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.foes_most {
+  let b = c.notes[f].who[0] else { return f }
+  return Casts.foe_of(b) else f
+}
+/// `genItem`: it may leave a drop of honey.
+export positional fn leave_honey(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Casts.chance(&c).above(Foes.rest(c, f, honey_rate)) { return }
+  let b = Casts.foe_body(f)
+  let side = Bearings.sine(c.bodies[b].w.facing).times(n50)
+  let at = c.bodies[b].w.at
+  let from = Points.Point(x = at.x, y = at.y.plus(Gekkos.of("2")), z = at.z)
+  let _ = Honeys.spill(&c, Honeys.sweet, from, Points.Point(x = side, y = Gekkos.of("200"), z = side))
+}
+/// `pressCallBack`: a Pikmin comes down on it.
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) -> bool {
+  if Casts.piki_of(who) == none { return false }
+  if Foes.has(c, f, Casts.is_stone) {
+    if not c.foes[f].stone.is_done { return false }
+    c.notes[f].k[is_broken] = 1
+    c.breaks = true
+    return true
+  }
+  if c.foes[f].state == dies { return false }
+  change(&c, f, dies)
+  Foes.mark(&c, f, Casts.shows_health)
+  c.foes[f].health = Gekkos.zero
+  return true
+}
+/// `damageCallBack`: it startles who hits it, and only as stone five hits break it.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if Foes.has(c, f, Casts.is_stone) {
+    wrap(c.notes[f].k[hits] += 1)
+    if c.notes[f].k[hits] > 4 {
+      c.notes[f].k[is_broken] = 1
+      c.breaks = true
+    }
+    return true
+  }
+  Foes.hurt(&c, f, Gekkos.zero, Gekkos.one)
+  return false
+}
+/// Whether it startles [who] who has hit it: `InteractAstonish`.
+export positional fn startles(c: Casts.Cast, f: u32 in 0..Casts.foes_most, who: u32 in 0..Casts.pikis_most) -> bool {
+  return c.foes[f].id == id
+      and not Foes.has(c, f, Casts.is_stone)
+      and c.foes[f].state != appears
+      and c.foes[f].state != dies
+      and c.pikis[who].state != Casts.piki_panics
+      and c.pikis[who].state != Casts.piki_flies
+}

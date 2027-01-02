@@ -1,0 +1,30 @@
+/// What a program finds when it starts, a clock, chance and memory. Where a text goes into `to`,
+/// [Services.Answer.value] is how many bytes it has, also if that is more than `to` has: then nothing of `to` counts,
+/// and the caller asks again.
+interface Startup {
+  import Pages
+  import Paths
+  import Services
+
+  /// Whose rules the paths go by, and whose numbers say why something was refused.
+  fn rules() -> Paths.Rules node
+  /// The word of the command line that begins at [from]. The first one, from 0 on, is what the program was called.
+  unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word node
+  /// What a variable that is not there gives is refused with a number for `absent`. An empty one is there.
+  unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer node
+  /// The folder that paths are meant from, as [Paths.whole] wants it.
+  unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer node
+  unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer node
+  /// Has `to` take memory from the system. It stays as it is if there is none.
+  unsafe fn open_memory(start: ptr, to: &Pages.System) node
+  /// Fills all of `to` with bytes that nobody can guess.
+  fn random(to: &[u8]) -> u32 node
+  fn pause(milliseconds: u32) node
+  /// The nanoseconds of a clock that only goes forward, also while the machine sleeps.
+  fn now() -> u64 node
+  /// The nanoseconds since 1970 by the clock of the machine, as fine as that tells them. They last until 2554.
+  fn unix_nanoseconds() -> u64 node
+  /// By how many minutes the clocks of the user are ahead of UTC at so many [seconds] since 1970. It is 0 where the
+  /// system does not tell.
+  fn minutes_ahead(seconds: i64) -> i32 node
+}

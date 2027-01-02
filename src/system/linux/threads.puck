@@ -1,22 +1,21 @@
-/// Threads of Linux ([Services.Threads]).
-raw module Threads
-import Services
+/// Threads of Linux ([Threads]).
+module LinuxThreads implements Threads
 
-foreign sysv "libc.so.6" {
-  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
-  fn c_malloc(bytes: u64) -> ptr as "malloc" version "GLIBC_2.2.5"
-  fn c_free(at: ptr) as "free" version "GLIBC_2.2.5"
-  fn c_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
-  fn c_attr_destroy(attributes: ptr) -> i32 as "pthread_attr_destroy" version "GLIBC_2.2.5"
-  fn c_attr_setstacksize(attributes: ptr, size: u64) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
-  fn c_create(thread: ptr, attributes: ptr, start: ptr, given: ptr) -> i32 as "pthread_create" version "GLIBC_2.34"
-  fn c_detach(thread: u64) -> i32 as "pthread_detach" version "GLIBC_2.34"
-  fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+    fn c_malloc(bytes: u64) -> ptr as "malloc" version "GLIBC_2.2.5"
+    fn c_free(at: ptr) as "free" version "GLIBC_2.2.5"
+    fn c_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
+    fn c_attr_destroy(attributes: ptr) -> i32 as "pthread_attr_destroy" version "GLIBC_2.2.5"
+    fn c_attr_setstacksize(attributes: ptr, size: u64) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
+    fn c_create(thread: ptr, attributes: ptr, start: ptr, given: ptr) -> i32 as "pthread_create" version "GLIBC_2.34"
+    fn c_detach(thread: u64) -> i32 as "pthread_detach" version "GLIBC_2.34"
+    fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+  }
 }
 
-const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
-
-foreign puck { fn body(given: ptr) -> u32 }
+unsafe { foreign puck { fn body(given: ptr) -> u32 } }
 
 // The numbers of Linux (errno.h, futex.h).
 const enomem = 12
@@ -32,17 +31,19 @@ const attributes_bytes = 64      // `pthread_attr_t` has 56 bytes on x86-64 and 
 
 struct Begun { work: ptr given: ptr }
 
-foreign sysv {
-  // Gives the memory of [start] back before the work begins, which may never end.
-  fn thread_start(block: ptr) -> ptr {
-    let own = Begun(work = Begun(block).work, given = Begun(block).given)
-    c_free(at = block)
-    let _ = body(at = own.work, given = own.given)
-    return null
+unsafe {
+  foreign sysv {
+    // Gives the memory of [start] back before the work begins, which may never end.
+    fn thread_start(block: ptr) -> ptr {
+      let own = Begun(work = Begun(block).work, given = Begun(block).given)
+      c_free(at = block)
+      let _ = body(at = own.work, given = own.given)
+      return null
+    }
   }
 }
 
-export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
+export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let block = c_malloc(bytes = size(Begun))
   if block == null { return enomem }
   let own = &Begun(block)
@@ -69,7 +70,7 @@ export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
 // The C library has no name for this call. It is 98 on ARM64.
 const futex: i64 = 202
 
-export fn wait(at: ptr, expected: u32, time: u64) -> bool {
+export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
   let until = stack([i64(min(time / second_ns, int_max)), i64(time % second_ns)])
   let done = c_syscall(
     futex,
@@ -83,6 +84,6 @@ export fn wait(at: ptr, expected: u32, time: u64) -> bool {
   return done == 0 or load(i32, c_errno()) != etimedout
 }
 
-export fn wake(at: ptr, count: u32) {
+export unsafe fn wake(at: ptr, count: u32) {
   let _ = c_syscall(futex, at, futex_wake | futex_private_flag, min(count, int_max), 0, 0, 0)
 }

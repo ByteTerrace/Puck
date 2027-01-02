@@ -1,0 +1,8 @@
+// Two programs can be checked against the same bindings. A link needs one entry.
+// puckc link --platform linux --out-file out/own/program fails "Choose one program"
+module First
+entry(start: ptr) -> u32 { return 1 }
+program One { entry First }
+module Second
+entry(start: ptr) -> u32 { return 2 }
+program Two { entry Second }

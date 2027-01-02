@@ -1,6 +1,7 @@
 /// The x86-64 instructions that the compiler uses (Intel SDM Vol. 2): one table that Assembler writes them by, [read]
 /// reads them by and Listing prints them by.
 module Instructions
+import Bits
 import Texts
 import Views
 
@@ -534,7 +535,7 @@ export struct Row {
 
 /// In place of what stands in the reg field: the member of a family, or a register.
 export const by_member: u8 = 8
-export const no_extension: u8 = 9
+const no_extension: u8 = 9
 
 /// Up to sixteen letters as one number, as [Row.name] holds them.
 export positional fn letters(text: [u8]) -> u128 {
@@ -760,14 +761,11 @@ const members = [
   "c o no b ae e ne be a s ns p np l ge le g ",
 ]
 
-/// Word number [k] of [text], whose words end with a space.
-export positional fn word(text: [u8], k: u32) -> [u8] { return Texts.nth_part(text, ' ', k) }
-
 /// What the member [member] of the family [letter] puts in place of that in its name.
 export positional fn member_name(letter: u8, member: u8) -> [u8] {
   for j in 0..length(members) {
     let own = members[j]
-    if own[0] == letter { return word(own, 1 + u32(member)) }
+    if own[0] == letter { return Texts.nth_part(own, ' ', 1 + u32(member)) }
   }
   return ""
 }
@@ -817,8 +815,14 @@ export fn find(name: [u8]) -> Named? {
 /// In place of the number of a row: there is none.
 export const no_row: u16 = greatest(u16)
 
+/// Does what [find] does, and gives [no_row] where the table has no such name.
+export positional fn named(name: [u8]) -> Named { return find(name = name) else Named(row = no_row, member = 0) }
+
+/// The number of the row of the instruction called [name], or [no_row] where the table has no such name.
+export positional fn row_of(name: [u8]) -> u16 { return named(name).row }
+
 /// Which member of its family has the opcode [opcode] in [r], or `none` if none has.
-export positional fn member(r: Row, opcode: u8) -> u8? {
+positional fn member(r: Row, opcode: u8) -> u8? {
   let past: u8 = opcode - r.opcode else { return none }
   // An opcode with a register in it stands for eight.
   if past == 0 or (past < 8 and r.operands & 0xFF == 'o') { return 0 }
@@ -893,9 +897,9 @@ export const masked: u8 = 7
 /// The prefixes that can stand in front of an opcode (Intel SDM Vol. 2, chapter 2), the first bytes of the two forms of
 /// VEX and of EVEX, REX without its bits, and the escapes to the other opcode maps.
 export const operand_size_prefix: u8 = 0x66
-export const repne_prefix: u8 = 0xF2
+const repne_prefix: u8 = 0xF2
 export const rep_prefix: u8 = 0xF3
-export const lock_prefix: u8 = 0xF0
+const lock_prefix: u8 = 0xF0
 export const vex3_prefix: u8 = 0xC4
 export const vex2_prefix: u8 = 0xC5
 export const evex_prefix: u8 = 0x62
@@ -912,9 +916,6 @@ export const mod_register: u8 = 0xC0
 /// In the r/m field: a SIB byte follows, or, with no mod, memory beside the code.
 export const with_sib: u8 = 4
 export const beside_code: u8 = 5
-
-/// The low three bits of the reg field, by which some opcodes name an operation.
-export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 
 // Names that are asked for once for each instruction, as [Row.name] holds them. `$a` is the family of add.
 const arithmetic: u128 = letters("$a")
@@ -1032,16 +1033,10 @@ positional fn stores(r: Row, member: u8) -> bool {
 
 // The number of [count] bytes at [at], with its sign: 1, 4 or 8, and 0 for none.
 positional fn number(code: [u8], at: u64, count: u8) -> i64? {
-  var bits: u64 = 0
-  for k: u32 in 0..8 {
-    if k >= count { break }
-    let byte = code[at + k] else { return none }
-    bits = bits | (u64(byte) << (8 * k))
-  }
-  let tiny: i8 = wrap(bits)
-  let low: i32 = wrap(bits)
-  let all: i64 = wrap(bits)
-  return if count <= 1 then tiny else if count == 4 then low else all
+  if count == 0 { return 0 }
+  if sat(at + count) > length(code) { return none }
+  let width = u32(clamp(count, 1, 8))
+  return Bits.signed(Views.read_number(code, at, width, 0u64), 8 * width)
 }
 
 // The prefix that the lowest two bits of the last byte of a VEX or EVEX prefix stand for.

@@ -1,0 +1,206 @@
+/// A copy of a disc of the console: a plain image, or a `.ciso`, which leaves out the blocks that hold nothing. And the
+/// two ways in which this game packs its files, `Yaz0` and `RARC`.
+module Discs
+import Texts
+
+// What the head of each disc has at 0x1C.
+const magic: u32 = 0xC2339F3D
+const head_bytes: u64 = 0x8000        // Of a `.ciso`: its name, how large a block is, and a byte for each of the disc's.
+
+export enum Shape: u8 { none_known = 0 plain = 1 sparse = 2 }
+
+positional fn byte_at(b: [u8], at: u64) -> u8 { return b[at] else 0 }
+/// The number of four bytes at [at], the largest first, as the console has it.
+export positional fn word_at(b: [u8], at: u64) -> u32 {
+  let t = b[at..][0..4] else { return 0 }
+  return (u32(t[0]) << 24) | (u32(t[1]) << 16) | (u32(t[2]) << 8) | t[3]
+}
+positional fn half_at(b: [u8], at: u64) -> u32 { return word_at(b, at) >> 16 }
+positional fn block_bytes(copy: [u8]) -> u32 {
+  return (u32(byte_at(copy, 7)) << 24) | (u32(byte_at(copy, 6)) << 16) | (u32(byte_at(copy, 5)) << 8) | byte_at(copy, 4)
+}
+export positional fn shape_of(copy: [u8]) -> Shape {
+  if word_at(copy, 0x1C) == magic { return .plain }
+  if not Texts.starts_with(text = copy, front = "CISO") or block_bytes(copy) == 0 { return .none_known }
+  let word = stack([u8; 4])
+  read(copy, .sparse, 0x1C, &word)
+  return if word_at(word, 0) == magic then .sparse else .none_known
+}
+
+/// Reads as many bytes of the disc from [at] on as [to] has. What the copy leaves out is 0.
+export positional fn read(copy: [u8], shape: Shape, at: u64, to: &[u8]) {
+  if shape != .sparse {
+    for i in 0..length(to) { to[i] = byte_at(copy, sat(at + i)) }
+    return
+  }
+  let large = max(u64(block_bytes(copy)), 1)
+  var done: u64 = 0
+  while done < length(to) bound 100000 {
+    let place = sat(at + done)
+    let block = place / large
+    let inside = place % large
+    let count = min(large - inside, length(to) - done)
+    // The blocks that are there follow one after the other.
+    var before: u64 = 0
+    for k in 0..min(block, head_bytes - 8) { if byte_at(copy, 8 + k) == 1 { wrap(before += 1) } }
+    if block < head_bytes - 8 and byte_at(copy, sat(8 + block)) == 1 {
+      let from = copy[sat(head_bytes + sat(before * large) + inside)..] else ""
+      for i in 0..count { to[done + i] = byte_at(from, i) }
+    } else {
+      for i in 0..count { to[done + i] = 0 }
+    }
+    done = min(done + count, length(to))
+  }
+}
+
+// ---- The files
+
+export const path_most: u32 = 256
+export const folders_most: u32 = 16
+/// Where the list of files stands, and where a walk through it has come to.
+export struct Walk {
+  index: u32 = 1
+  count: u32 = 0
+  ends: [u32; folders_most]
+  lengths: [u32 in 0..=path_most; folders_most]
+  depth: u32 in 0..=folders_most = 0
+  path: [u8; path_most]
+  path_length: u32 in 0..=path_most = 0
+  at: u64 = 0
+  size: u32 = 0
+}
+/// Reads the list of the disc's files into [list], and returns whether it has room for it.
+export positional fn read_list(copy: [u8], shape: Shape, list: &[u8], w: &Walk) -> bool {
+  let head = stack([u8; 8])
+  read(copy, shape, 0x424, &head)
+  let size = word_at(head, 4)
+  if size > length(list) { return false }
+  read(copy, shape, word_at(head, 0), &list[0..size])
+  w.index = 1
+  w.count = word_at(list, 8)
+  w.depth = 0
+  return true
+}
+/// The next file: [w.path], [w.at] and [w.size] are of it. False behind the last.
+export positional fn next_file(w: &Walk, list: [u8]) -> bool {
+  while w.index < w.count bound 1000000 {
+    let i = w.index
+    wrap(w.index += 1)
+    while w.depth > 0 bound folders_most {
+      if i < w.ends[w.depth - 1] { break }
+      w.depth -= 1
+    }
+    let entry = u64(i) * 12
+    let kind = word_at(list, entry)
+    var n: u32 in 0..=path_most = 0
+    if w.depth > 0 { n = w.lengths[w.depth - 1] }
+    let name = Texts.end_of_part(list[sat(u64(w.count) * 12 + (kind & 0xFFFFFF))..] else "", 0)
+    let letters = list[sat(u64(w.count) * 12 + (kind & 0xFFFFFF))..][0..name] else ""
+    for c in letters {
+      if n < path_most {
+        w.path[n] = c
+        n += 1
+      }
+    }
+    if kind >> 24 == 0 {
+      w.path_length = n
+      w.at = word_at(list, entry + 4)
+      w.size = word_at(list, entry + 8)
+      return true
+    }
+    if n < path_most {
+      w.path[n] = '/'
+      n += 1
+    }
+    if w.depth < folders_most {
+      w.ends[w.depth] = word_at(list, entry + 8)
+      w.lengths[w.depth] = n
+      w.depth += 1
+    }
+  }
+  return false
+}
+
+// ---- What is packed
+
+/// Unpacks a `Yaz0` file and returns how large it is, or `none` where [to] has no room or it is none.
+export positional fn unpack(b: [u8], to: &[u8]) -> u32? {
+  if not Texts.starts_with(text = b, front = "Yaz0") { return none }
+  let size = word_at(b, 4)
+  if size > length(to) { return none }
+  var at: u64 = 16
+  var out: u32 = 0
+  while out < size bound 100000000 {
+    let bits = byte_at(b, at)
+    wrap(at += 1)
+    for k in 0..8 {
+      if out >= size { break }
+      let first = byte_at(b, at)
+      wrap(at += 1)
+      if bits & (128u8 >> k) != 0 {
+        to[out] = first else { return none }
+        wrap(out += 1)
+        continue
+      }
+      let second = byte_at(b, at)
+      wrap(at += 1)
+      let back = (((u32(first) & 15) << 8) | second) + 1
+      var n = u32(first >> 4) + 2
+      if n == 2 {
+        n = u32(byte_at(b, at)) + 18
+        wrap(at += 1)
+      }
+      if back > out { return none }
+      for _ in 0..n {
+        if out >= size { break }
+        let again = to[out - back] else { return none }
+        to[out] = again else { return none }
+        wrap(out += 1)
+      }
+    }
+  }
+  return size
+}
+
+/// The file [name] of a `RARC` archive, whatever letters are large in its name. With a folder in front of it, as in
+/// `folder/name`, it is the one in there.
+export positional fn member(b: [u8], name: [u8]) -> [u8]? {
+  if not Texts.starts_with(text = b, front = "RARC") { return none }
+  let data = u64(word_at(b, 12)) + 32
+  let first = u64(word_at(b, 0x2C)) + 32
+  var from: u32 = 0
+  var count = word_at(b, 0x28)
+  var last = name
+  let slash = Texts.end_of_part(name, '/')
+  if slash < length(name) {
+    last = name[slash + 1..] else ""
+    let folders = u64(word_at(b, 0x24)) + 32
+    count = 0
+    for i in 0..min(word_at(b, 0x20), 65536) {
+      let f = folders + u64(i) * 16
+      if not Texts.is_same_word(a = name_at(b, word_at(b, f + 4)), b = name[0..slash]) { continue }
+      count = half_at(b, f + 10)
+      from = word_at(b, f + 12)
+      break
+    }
+  }
+  for i in 0..min(count, 65536) {
+    let e = first + u64(wrap(from + i)) * 20
+    if byte_at(b, e + 4) & 2 != 0 or not Texts.is_same_word(a = name_at(b, half_at(b, e + 6)), b = last) { continue }
+    let found = b[sat(data + word_at(b, e + 8))..][0..word_at(b, e + 12)] else { return none }
+    return found
+  }
+  return none
+}
+// A name out of the list of names of an archive.
+positional fn name_at(b: [u8], at: u32) -> [u8] {
+  let letters = b[sat(u64(word_at(b, 0x34)) + 32 + at)..] else ""
+  return letters[0..Texts.end_of_part(letters, 0)]
+}
+
+example {
+  // Three letters, then nine more of them from three back.
+  let to = stack([u8; 16])
+  unpack(packed, &to) == 12 and to[0..12] == "abcabcabcabc"
+}
+const packed: [u8; 22] = ['Y', 'a', 'z', '0', 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0xE0, 'a', 'b', 'c', 0x70, 2]

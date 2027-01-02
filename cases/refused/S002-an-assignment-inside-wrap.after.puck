@@ -1,0 +1,21 @@
+// `--fix` takes an assignment out of `wrap` and `sat`, and cuts its value. A step with a sign stays in them.
+module Inside
+struct S { low: u32 }
+
+positional fn lower(s: &S, from: u32, by: u32) {
+  s.low = wrap(from - by)
+}
+
+fn raised(from: u32, by: u32) -> u32 {
+  var high: u32 = from
+  high = sat(from + by)
+  wrap(high += 1)
+  return high
+}
+
+example {
+  let s = stack(S(low = 0))
+  lower(&s, 3, 4)
+  s.low == 4294967295
+  raised(from = 4294967295, by = 1) == 0
+}

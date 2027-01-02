@@ -8,7 +8,7 @@
 ///
 /// The address of a thread is that of the instruction that runs next. One that waits for the one before it, as for a
 /// load, so has the time of that.
-raw module Profiling
+module Profiling
 import CommandLines
 import Arenas
 import Assembling
@@ -101,9 +101,9 @@ struct Look {
   looks: u64                       // and how many looks there were.
 }
 
-positional fn look_at(at: ptr) -> &[Look] where length(result) == 1 { return view_from_pointer(&[Look], at, 1) }
+positional unsafe fn look_at(at: ptr) -> &[Look] where length(result) == 1 { return view_from_pointer(&[Look], at, 1) }
 
-fn put_region(given: ptr, from: u64, bytes: u64, file: ptr) {
+unsafe fn put_region(given: ptr, from: u64, bytes: u64, file: ptr) {
   let l = &look_at(given)[0]
   let here = wrap(from + (u64(min(l.round, most_rounds)) << round_bits))
   if any(for one in l.regions.used() { one.at == here and one.bytes == bytes }) { return }
@@ -133,7 +133,7 @@ positional fn ask_names(l: &Look) {
   }
 }
 
-fn look(given: ptr) -> u32 {
+unsafe fn look(given: ptr) -> u32 {
   let l = &look_at(given)[0]
   let base: u64 = u64(min(l.round, most_rounds)) << round_bits
   let first = l.samples.count
@@ -191,7 +191,7 @@ positional fn merge(l: &Look, first: u32) {
   for k in 0..length(own) { own[k].thread = places[own[k].thread] else 0 }
 }
 
-fn begin_look(given: ptr, process: u32) {
+unsafe fn begin_look(given: ptr, process: u32) {
   let l = &look_at(given)[0]
   if l.is_begun { l.round = sat(l.round + 1) }
   Bytes.fill(to = address(l.target), value = 0, count = size(Sampler.Target))
@@ -203,7 +203,7 @@ fn begin_look(given: ptr, process: u32) {
   l.is_begun = Os.thread(start = address(look), given = given, stack = 1 << 20)
 }
 
-fn stop_look(given: ptr) {
+unsafe fn stop_look(given: ptr) {
   let l = &look_at(given)[0]
   atomic_exchange(u32, address(l.stop), 1)
   while l.is_begun and atomic_add(u32, address(l.done), 0) == 0 unbounded {
@@ -234,7 +234,7 @@ positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Opt
   o.has_pace = CommandLines.given(&typed, CommandLine.opt_headless)
   o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
   o.has_given = length(typed.forwarded) != 0
-  for word in typed.forwarded { m.room.push_all(&o.given, m.room.joined([word, "\0"])) }
+  for word in typed.forwarded { m.room.push_terminated(&o.given, word) }
   let one = stack(CommandLines.items(&typed))
   while one.next() bound CommandLines.most_words {
     if one.is_operand {
@@ -255,7 +255,7 @@ export positional fn profile(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   let o = stack(Options)
   read_options(&m, &typed, &o)
   let l = stack(Look)
-  l.shell = address(m)
+  unsafe { l.shell = address(m) }
   if not l.arena.open(by = &m.system, first = 1 << 26) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
@@ -294,36 +294,42 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   let seconds = if o.has_seconds then o.seconds else if o.has_end then 0 else usual_seconds
   // How long one run may take, and how long one follows another.
   let most: Durations.Duration? = if seconds == 0 then none else Durations.seconds(min(seconds, Durations.most_seconds))
-  let p = stack(Played(
-    shell = address(m),
-    options = address(o),
-    look = address(l),
-    // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
-    again = if o.has_replay and not o.has_end and not o.has_pace then most else none,
-    until = none,
-    rounds = 0,
-    is_told = false,
-  ))
+  let p = unsafe {
+    stack(Played(
+      shell = address(m),
+      options = address(o),
+      look = address(l),
+      // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
+      again = if o.has_replay and not o.has_end and not o.has_pace then most else none,
+      until = none,
+      rounds = 0,
+      is_told = false,
+    ))
+  }
   var code: u32 = 0
   for round in 0..most_rounds {
-    let watcher = stack(Stores.Watcher(
-      given = address(p),
-      begun = address(play_begun),
-      stopped = address(play_stopped),
-      ended = address(play_ended),
-      most = most,
-      quiet = round > 0,
-    ))
-    code = Performing.play_watched(&m, o.words.used(), stack(Lists.List(u8)), address(watcher))
+    let watcher = unsafe {
+      stack(Stores.Watcher(
+        given = address(p),
+        begun = address(play_begun),
+        stopped = address(play_stopped),
+        ended = address(play_ended),
+        most = most,
+        quiet = round > 0,
+      ))
+    }
+    unsafe { code = Performing.play_watched(&m, o.words.used(), stack(Lists.List(u8)), address(watcher)) }
     // A run that did not come to its end said why.
     if p.is_told or p.rounds <= round { return code }
   }
   return code
 }
 
-positional fn played(at: ptr) -> &[Played] where length(result) == 1 { return view_from_pointer(&[Played], at, 1) }
+positional unsafe fn played(at: ptr) -> &[Played] where length(result) == 1 {
+  return view_from_pointer(&[Played], at, 1)
+}
 
-fn play_begun(given: ptr, process: u32) {
+unsafe fn play_begun(given: ptr, process: u32) {
   let p = &played(given)[0]
   if p.rounds == 0 {
     p.until = none
@@ -332,9 +338,9 @@ fn play_begun(given: ptr, process: u32) {
   begin_look(given = p.look, process = process)
 }
 
-fn play_stopped(given: ptr) { stop_look(given = played(given)[0].look) }
+unsafe fn play_stopped(given: ptr) { stop_look(given = played(given)[0].look) }
 
-fn play_ended(given: ptr, run: ptr) {
+unsafe fn play_ended(given: ptr, run: ptr) {
   let p = &played(given)[0]
   p.rounds = sat(p.rounds + 1)
   if let until = p.until { if Os.timer().is_before(until) { return } }
@@ -367,7 +373,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let text = code_of(bytes)
-    if text != "" { m.room.push(&images, Image(digest = m.room.copy(Stores.digest_of(&m, bytes)), text = text)) }
+    if text != "" { m.room.push(&images, Image(digest = m.room.copy(m.room.sha256(bytes)), text = text)) }
   }
   w.find_images(images.used())
   w.count()
@@ -376,7 +382,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
     let worlds = stack(Lists.List(Assembling.Source))
     if Assembling.gather(&m, r.sources, &worlds) { answer_plans(&m, &w, worlds.used(), false, r) }
     let node = stack(Lists.List(Assembling.Source))
-    if Performing.node_sources(&m, r.home, r.headless, Systems.own, &node) {
+    if Performing.node_sources(&m, r.home, &node) {
       answer_plans(&m, &w, node.used(), true, r)
     }
   }
@@ -389,7 +395,9 @@ positional fn answer_plans(m: &Shell.Shell, w: &Work, sources: [Assembling.Sourc
   let names = stack(Lists.List(Assembling.Named))
   if not Assembling.worlds_of(&m, sources, &names) { return }
   for one in names.used() {
-    if one.is_node != is_node or (is_node and one.name != Systems.node_of(Systems.own)) { continue }
+    if one.is_node != is_node or (is_node and one.name != Performing.node_name(&m, Systems.own, r.headless, false)) {
+      continue
+    }
     let maker = stack(Worldmaking.Maker)
     if not Worldmaking.open(&maker, &m.system) { return }
     Assembling.add_all(&m, &maker, sources)
@@ -474,7 +482,7 @@ positional fn close(p: &Program) { if p.is_open { Making.close(&p.h) } }
 // The process of a program, as the thread that waits for it sees it.
 struct Child { path: ptr arguments: [u8] to: u64 process: u32 code: u32 done: u32 }
 
-fn follow(given: ptr) -> u32 {
+unsafe fn follow(given: ptr) -> u32 {
   let c = &view_from_pointer(&[Child], given, 1)[0]
   c.code = Os.run_program_told(path = c.path, arguments = c.arguments, to = c.to, started = address(c.process))
       else greatest(u32)
@@ -497,7 +505,7 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
     if not Seeding.files(&m, home, Systems.own, &paths) { return CommandLine.failed }
   } else {
     m.room.push_all(&paths, o.paths.used())
-    Checkouts.add_services(&m, Systems.own, &paths)
+    Systems.runtime(&m, Checkouts.home(&m), Systems.own, &paths)
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
@@ -508,31 +516,33 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   let path = m.whole(m.room.joined(["out/profile/", l.own]))
   if not m.write(path, file, true) { return Checkouts.cannot(&m, "write", path) }
   let c = stack(Child)
-  c.path = address(m.room.joined([path, "\0"]))
+  unsafe { c.path = address(m.room.joined([path, "\0"])) }
   c.arguments = o.given.used()
   if o.json {
     // The rows have the output of this command to themselves.
     let said = m.room.joined([path, ".txt"])
     Shell.remove(said)
-    c.to = Os.open_append(path = address(m.room.joined([said, "\0"])))
+    unsafe { c.to = Os.open_append(path = address(m.room.joined([said, "\0"]))) }
   }
-  if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) {
+  if unsafe { not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) } {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  while atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 unbounded { pause() }
-  let process = atomic_add(u32, address(c.process), 0)
+  while unsafe { atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 } unbounded {
+    pause()
+  }
+  let process = unsafe { atomic_add(u32, address(c.process), 0) }
   if process == 0 { return Checkouts.refuse(first = "cannot start `", second = path, third = "`") }
   let began = Os.timer()
-  begin_look(given = address(l), process = process)
+  unsafe { begin_look(given = address(l), process = process) }
   var is_ended = false
-  while atomic_add(u32, address(c.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = Durations.milliseconds(50).nanoseconds)
+  while unsafe { atomic_add(u32, address(c.done), 0) == 0 } unbounded {
+    let _ = unsafe { Os.wait_u32(at = address(c.done), expected = 0, timeout = Durations.milliseconds(50).nanoseconds) }
     if not o.has_seconds or is_ended or Os.timer().since(began).whole_seconds() < o.seconds { continue }
-    stop_look(given = address(l))
+    unsafe { stop_look(given = address(l)) }
     Os.end_process(process = process)
     is_ended = true
   }
-  stop_look(given = address(l))
+  unsafe { stop_look(given = address(l)) }
   if c.to != 0 { Os.close(file = c.to) }
   if not l.has_looked() { return 1 }
   let w = stack(Work)
@@ -586,18 +596,18 @@ struct Work {
 }
 
 positional fn shell_of(w: &Work) -> &[Shell.Shell] where length(result) == 1 {
-  return view_from_pointer(&[Shell.Shell], w.shell, 1)
+  return unsafe { view_from_pointer(&[Shell.Shell], w.shell, 1) }
 }
 
 positional fn options_of(w: &Work) -> &[Options] where length(result) == 1 {
-  return view_from_pointer(&[Options], w.options, 1)
+  return unsafe { view_from_pointer(&[Options], w.options, 1) }
 }
 
 positional fn begin(w: &Work, m: &Shell.Shell, o: &Options, l: &Look) -> bool {
-  w.shell = address(m)
-  w.options = address(o)
-  w.look = address(l)
-  w.asked.room = address(m.room)
+  unsafe { w.shell = address(m) }
+  unsafe { w.options = address(o) }
+  unsafe { w.look = address(l) }
+  unsafe { w.asked.room = address(m.room) }
   w.asked.lists = o.code
   w.asked.function = o.function
   w.asked.total = l.samples.count
@@ -611,7 +621,7 @@ positional fn code_of(file: [u8]) -> [u8] {
   if (file[0..7] else "") != "PUCKPKM" or length(file) < 96 { return "" }
   let imports: u64 = load(u32, file[72..76])
   let exports: u64 = load(u32, file[76..80])
-  let at = (96 + imports * 80 + exports * 48 + 15) & ~15u64
+  let at = Integers.align_up(x = 96 + imports * 80 + exports * 48, to = 16) else 0
   return file[at..(at + load(u32, file[56..60]))] else ""
 }
 
@@ -619,7 +629,7 @@ positional fn code_of(file: [u8]) -> [u8] {
 // page (`Map.place`), and one behind the other can be one range of memory.
 positional fn find_images(w: &Work, images: [Image]) {
   let m = &shell_of(&w)[0]
-  for region in look_at(w.look)[0].regions.used() {
+  for region in unsafe { look_at(w.look)[0].regions.used() } {
     if region.file != "" or region.text == "" { continue }
     var at: u64 = 0
     while at < length(region.text) bound greatest(u32) {
@@ -652,7 +662,7 @@ positional fn find_images(w: &Work, images: [Image]) {
 // The same for the program itself, whose places in other code its file has filled in.
 positional fn find_program(w: &Work, p: &Program) {
   let m = &shell_of(&w)[0]
-  let l = &look_at(w.look)[0]
+  let l = unsafe { &look_at(w.look)[0] }
   let code = p.map.code
   let fixups = p.map.fixups
   let few = min(length(code), 4096)
@@ -683,7 +693,7 @@ positional fn find_program(w: &Work, p: &Program) {
 // Makes the questions of what was met.
 positional fn count(w: &Work) {
   let m = &shell_of(&w)[0]
-  let samples = look_at(w.look)[0].samples.used()
+  let samples = unsafe { look_at(w.look)[0].samples.used() }
   w.places = m.room.zeros(length(samples))
   let all = w.places
   for k in 0..length(all) {
@@ -731,13 +741,12 @@ struct Called { name: [u8] group: [u8] }
 
 positional fn called(w: &Work, i: u32) -> Called {
   let m = &shell_of(&w)[0]
-  let l = &look_at(w.look)[0]
+  let l = unsafe { &look_at(w.look)[0] }
   let met = l.threads.get(i) else { return Called(name = "", group = "") }
   let name = met.name
   if Texts.starts_with(text = name, front = "helper ") { return Called(name = name, group = "helpers of the ticks") }
-  let front: [u8] = "export "
-  if Texts.starts_with(text = name, front = front) {
-    let number = Texts.parse_u64(text = name[length(front)..] else "") else greatest(u32)
+  if let behind = Texts.without_start(text = name, front = "export ") {
+    let number = Texts.parse_u64(text = behind) else greatest(u32)
     let own = w.exports.used()[number] else name
     return Called(name = own, group = own)
   }
@@ -787,7 +796,7 @@ positional fn spot_of(w: &Work, k: u64) -> CodeMaps.Spot {
 
 // What a place is called that this compiler did not make.
 positional fn outside(w: &Work, at: u64) -> [u8] {
-  let l = &look_at(w.look)[0]
+  let l = unsafe { &look_at(w.look)[0] }
   let m = &shell_of(&w)[0]
   for one in l.regions.used() {
     if at < one.at or at - one.at >= one.bytes { continue }
@@ -799,14 +808,18 @@ positional fn outside(w: &Work, at: u64) -> [u8] {
 positional fn share(p: &Excerpts.Page, part: u64, whole: u64, width: u32) {
   let made = stack(Excerpts.Page)
   made.room.open(&p.room.from)
-  made.write(Texts.decimal_steps(wrap(u64(u128(part) * 1000 / max(whole, 1))), 1, stack([u8; Texts.longest_number])))
+  made.write(Texts.decimal_steps(
+    Integers.scale(x = part, by = 1000, over = max(whole, 1)),
+    1,
+    stack([u8; Texts.longest_number]),
+  ))
   made.write(" %")
   Columns.put_right(&p.room, &p.text, made.text.used(), width)
 }
 
 positional fn tell(w: &Work) {
   let m = &shell_of(&w)[0]
-  let l = &look_at(w.look)[0]
+  let l = unsafe { &look_at(w.look)[0] }
   let o = &options_of(&w)[0]
   let samples = l.samples.used()
   let count = l.threads.count
@@ -897,12 +910,12 @@ positional fn tell(w: &Work) {
     var told: u32 = 0
     for one in ranks {
       let name = one.name
-      if not Texts.starts_with(text = name, front = front) { continue }
+      let behind = Texts.without_start(text = name, front = front) else { continue }
       if told >= most_functions or one.count * 500 < group.count { break }
       told += 1
       share(&p, one.count, group.count, 9)
       p.write("  ")
-      p.write(name[length(front)..] else "")
+      p.write(behind)
       p.write("\n")
     }
   }

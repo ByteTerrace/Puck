@@ -25,7 +25,7 @@ struct Pair { x: [u32; 4] y: [u32; 4] signed: bool }
 /// order of what is not loose.
 export positional fn run(c: &Edited.Code, ordered: bool) {
   let uses: &[u32] = c.room.zeros(c.values.count)
-  for at in c.order(0) { for v in c.reads(at) { if v < length(uses) { wrap(uses[v] += 1) } } }
+  c.count_reads(uses)
   for at in c.order(0) { if c.step(at).op == .loop { compare(&c, at, uses, ordered) } }
   for at in c.order(0) { if counts(&c, at, uses) { c.changed = true } }
   for at in c.order(0) { c.settle(at) }

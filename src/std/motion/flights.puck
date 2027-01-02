@@ -54,7 +54,7 @@ export fn step(f: Flight, style: Style, asked: Wish, ticks_per_second: u32 in 1.
   )
   let to = clamp(asked.rise, -down, style.rises)
   let most = style.lifts / hz
-  next.rise = clamp(f.rise + clamp(to - f.rise, -most, most), -fastest, fastest)
+  next.rise = clamp(Vectors.approach(from = f.rise, to = to, by = most), -fastest, fastest)
 
   // As if it hung in a swing: under it is where its weight pulls, and against that it speeds up.
   let on = Turns.facing(turn = asked.turn)

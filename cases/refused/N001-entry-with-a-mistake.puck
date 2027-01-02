@@ -1,13 +1,13 @@
 /// A node allows what the module of its `entry` takes, also while that module has a mistake of its own. No other
 /// instance is asked instead.
-raw module Peeks
+module Peeks
 export fn one() -> u32 { return 1 }
 
-raw module Runs
+module Runs
 state { }
-export fn run(host: Host, node: &State, boot: ptr) -> u32 { return 1 }
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 { return 1 }
 
-raw module Keys
+module Keys
 import Peeks
 state { n: u32 = 0 }
 export fn read(own: &State) -> u32 {
@@ -15,15 +15,16 @@ export fn read(own: &State) -> u32 {
   return 1
 }
 
-raw module Sched takes Peeks, Keys
+module Sched
 import Keys
 import Peeks
 state { }
-export fn run(host: Host, node: &State, boot: ptr) -> u32 {
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
   return missing()  // says N001
 }
 
 node Windows {
+  takes Peeks, Keys
   os windows
   rate 60
   worlds 16

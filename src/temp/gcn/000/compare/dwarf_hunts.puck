@@ -1,0 +1,227 @@
+/// What a Dwarf Bulborb does by itself: it waits at its home, sees who is near, runs after them, bites, shakes off who
+/// hangs on it, and goes home. From `kochappyState.cpp` of the original.
+module DwarfHunts
+import Casts
+import Dwarfs
+import Falls
+import Foes
+import Gekkos
+import Points
+import Poses
+import Senses
+import Settings
+
+const n60: Gekkos.Single = Gekkos.of("60")
+const n180: Gekkos.Single = Gekkos.of("180")
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].cue != Poses.ended { return }
+  let next = c.foes[f].next else { return }
+  Dwarfs.change(&c, f, next)
+}
+// `mAlertTime`: with somebody near it looks all around, and for a while after that.
+positional fn is_alert(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if Senses.is_any_near(c, f, Foes.set(c, f, Settings.enemy_private_radius))
+      or c.foes[f].health.less(Foes.set(c, f, Settings.enemy_life_before_alert)) {
+    c.foes[f].alert = Gekkos.zero
+  }
+  if not c.foes[f].alert.less(Foes.set(c, f, Settings.enemy_alert_duration)) { return false }
+  c.foes[f].alert = c.foes[f].alert.plus(c.world.time)
+  return true
+}
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most, all_around: bool) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(
+    c,
+    f,
+    if all_around then n180 else Foes.set(c, f, Settings.enemy_search_angle),
+    Foes.set(c, f, Settings.enemy_search_distance),
+  )
+}
+positional fn is_at_home(c: Casts.Cast, f: u32 in 0..Casts.foes_most, radius: Gekkos.Single) -> bool {
+  return Points.distance(Senses.at_of(c, f), c.foes[f].home).less(radius)
+}
+
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.begins_to_shake(&c, f) {
+    Dwarfs.change_for(&c, f, Dwarfs.shakes, Dwarfs.turns)
+    return
+  }
+  if c.foes[f].prey == none {
+    if let seen = Senses.nearest(c, f, n180, Foes.set(c, f, Settings.enemy_sight_radius)) {
+      c.foes[f].prey = seen
+      Foes.let_end(&c, f)
+    }
+  }
+  if c.foes[f].cue != Poses.ended { return }
+  let prey = c.foes[f].prey else { return }
+  let off = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+  Dwarfs.change(
+    &c,
+    f,
+    if Senses.is_within(off, Foes.rest(c, f, Dwarfs.turn_end_angle)) then Dwarfs.walks else Dwarfs.turns,
+  )
+}
+positional fn turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.begins_to_shake(&c, f) {
+    Dwarfs.change(&c, f, Dwarfs.shakes)
+    return
+  }
+  let looks_around = is_alert(&c, f)
+  if let prey = look(c, f, looks_around) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) {
+      end_for(&c, f, Dwarfs.attacks)
+      Foes.set_pace(&c, f, n60)
+    } else if Senses.has_lost(c, f, prey, if looks_around then n180 else Foes.set(c, f, Settings.enemy_view_angle)) {
+      end_for(&c, f, Dwarfs.turns_home)
+    } else {
+      if Senses.is_within(Senses.turn_to(&c, f, Casts.place_of(c, prey)), Foes.rest(c, f, Dwarfs.turn_end_angle)) {
+        end_for(&c, f, Dwarfs.walks)
+        Foes.set_pace(&c, f, n60)
+      }
+    }
+  } else {
+    end_for(&c, f, Dwarfs.turns_home)
+  }
+  go_to_next(&c, f)
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.begins_to_shake(&c, f) {
+    Dwarfs.change(&c, f, Dwarfs.shakes)
+    return
+  }
+  let looks_around = is_alert(&c, f)
+  if let prey = look(c, f, looks_around) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) {
+      end_for(&c, f, Dwarfs.attacks)
+      Foes.stand_still(&c, f)
+      Foes.set_pace(&c, f, n60)
+    } else if Senses.has_lost(c, f, prey, Foes.set(c, f, Settings.enemy_view_angle)) {
+      end_for(&c, f, Dwarfs.turns_home)
+      Foes.stand_still(&c, f)
+    } else {
+      Senses.walk_to(&c, f, Casts.place_of(c, prey))
+    }
+  } else {
+    end_for(&c, f, if c.foes[f].itch.same(Gekkos.zero) then Dwarfs.turns_home else Dwarfs.shakes)
+  }
+  if Points.distance(Senses.at_of(c, f), c.foes[f].home).above(Foes.set(c, f, Settings.enemy_territory_radius)) {
+    end_for(&c, f, Dwarfs.turns_home)
+    Foes.stand_still(&c, f)
+  }
+  go_to_next(&c, f)
+}
+const no_way: Gekkos.Single = Gekkos.of("-1000")
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue = c.foes[f].cue else { return }
+  match cue {
+    2 {
+      Senses.shake_all(&c, f, no_way)
+      c.foes[f].itch = Gekkos.zero
+      // `setEnemyNonStone`.
+      if c.foes[f].id == Dwarfs.in_water { Foes.mark(&c, f, Casts.wont_stop) }
+    }
+    3 { if c.foes[f].id == Dwarfs.in_water { Foes.clear(&c, f, Casts.wont_stop) } }
+    Poses.ended { Dwarfs.change(&c, f, c.foes[f].next else c.foes[f].before) }
+    else { }
+  }
+}
+positional fn attack(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue = c.foes[f].cue else { return }
+  match cue {
+    2 {
+      Senses.bite_captains(&c, f)
+      if Senses.eat(&c, f) == 0 { Foes.start_motion(&c, f, Dwarfs.miss) }
+      Senses.shake_off(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+    }
+    3 { Senses.swallow(&c, f, Foes.rest(c, f, Dwarfs.poison_damage)) }
+    Poses.ended {
+      var next = Dwarfs.turns_home
+      if let prey = look(c, f, false) {
+        c.foes[f].prey = prey
+        next = if Senses.can_attack(c, f, prey) then Dwarfs.attacks else Dwarfs.turns
+      }
+      Dwarfs.change(&c, f, next)
+    }
+    else { }
+  }
+}
+// True where it goes on without looking whether it is dead.
+positional fn turn_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if Senses.begins_to_shake(&c, f) {
+    Dwarfs.change(&c, f, Dwarfs.shakes)
+    return true
+  }
+  if Senses.is_within(Senses.turn_to(&c, f, c.foes[f].home), Foes.set(c, f, Settings.enemy_max_attack_angle)) {
+    Foes.let_end(&c, f)
+  }
+  if c.foes[f].cue == Poses.ended { Dwarfs.change(&c, f, Dwarfs.goes_home) }
+  if let prey = look(c, f, false) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) { Dwarfs.change(&c, f, Dwarfs.attacks) }
+  }
+  return false
+}
+positional fn go_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.begins_to_shake(&c, f) {
+    Dwarfs.change(&c, f, Dwarfs.shakes)
+    return
+  }
+  Senses.walk_to(&c, f, c.foes[f].home)
+  if is_at_home(c, f, Foes.set(c, f, Settings.enemy_home_radius)) {
+    end_for(&c, f, Dwarfs.waits)
+    Foes.stand_still(&c, f)
+  }
+  if let prey = look(c, f, false) {
+    c.foes[f].prey = prey
+    if Senses.can_attack(c, f, prey) {
+      end_for(&c, f, Dwarfs.attacks)
+      Foes.set_pace(&c, f, n60)
+    } else {
+      end_for(&c, f, Dwarfs.walks)
+    }
+  }
+  go_to_next(&c, f)
+}
+positional fn fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Dwarfs.change(&c, f, Dwarfs.is_over)
+  Falls.kill(&c, f)
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  match c.foes[f].state {
+    Dwarfs.waits { wait(&c, f) }
+    Dwarfs.turns { turn(&c, f) }
+    Dwarfs.walks { walk(&c, f) }
+    Dwarfs.attacks { attack(&c, f) }
+    Dwarfs.shakes { shake(&c, f) }
+    Dwarfs.turns_home { if turn_home(&c, f) { return } }
+    Dwarfs.goes_home { go_home(&c, f) }
+    Dwarfs.dies {
+      if c.foes[f].cue == Poses.ended { fall(&c, f) }
+      return
+    }
+    Dwarfs.is_crushed {
+      if c.foes[f].cue == Poses.ended { fall(&c, f) }
+      return
+    }
+    else { return }
+  }
+  if c.foes[f].health.at_most(Gekkos.zero) { Dwarfs.change(&c, f, Dwarfs.dies) }
+}
+/// `birth` and `onInit`. It begins twice, and only the second time counts.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  for _ in 0..2 {
+    Dwarfs.begin(&c, f, Dwarfs.waits, none)
+    Poses.set_time(
+      &c.bodies[b].own,
+      c.poses,
+      Casts.chance(&c).times(Gekkos.whole(Poses.first_frame(c.poses, c.bodies[b].own))),
+    )
+  }
+}

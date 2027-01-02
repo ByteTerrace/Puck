@@ -1,0 +1,988 @@
+/// The fast way through a picture. [go] does whole lines at once where nothing disturbs one, whole tiles where a line
+/// was disturbed, and dots where that happens, and leaves everything as [DeckPictures.step] would have.
+module DeckLines
+import DeckBoards
+import DeckPictures
+import Views
+import Bits
+import ByteWords
+
+/// What follows from the objects and the colors and is worth keeping between lines. Whoever changes these says so by
+/// [forget].
+export struct Notes {
+  has_rows: bool = false
+  tall: u32 = 0
+  /// The objects on each line, one bit for each.
+  rows: [u64; 240]
+  /// The chip has begun to look for the objects of the next line and has got as far as its dot, but the picture unit
+  /// was not told so far. [catch_up] does that.
+  lags: bool = false
+  has_colors: bool = false
+  // Eight dots of the color behind all, and what turns it into the others where a tile has its first bit, its second or
+  // both, for each of the four sets.
+  ground: u64 = 0
+  mixes: [u64; 12]
+  // The same for sprites, which have nothing behind them.
+  sprite_mixes: [u64; 12]
+  emphasis: u16 = 0
+}
+
+/// Says that the objects may have changed, or the colors and the way in which they are shown.
+export positional fn forget(notes: &Notes, objects: bool, colors: bool) {
+  if objects { notes.has_rows = false }
+  if colors { notes.has_colors = false }
+}
+
+// A byte of ones for each bit of a number, the highest bit first.
+const spread: [u64; 256] = [for i in 0..256u32 { spread_of(i) }]
+
+positional fn spread_of(bits: u32 in 0..256) -> u64 {
+  var all: u64 = 0
+  for i in 0..8 { if (bits >> (7 - i)) & 1 != 0 { all = all | (0xFFu64 << (8 * i)) } }
+  return all
+}
+
+// The bit of a dot that shows a tile and not what is behind all.
+const solid: u8 = 0x80
+
+// Where the picture is drawn before it goes out: a line, with what its first and last tile have beside it.
+const room: u32 = 8 * 34
+
+positional fn note_colors(p: DeckPictures.Picture, notes: &Notes) {
+  if notes.has_colors { return }
+  notes.has_colors = true
+  let kept: u8 = if p.mask & 1 != 0 then 0x30 else 0x3F
+  let first = p.palette[0] & kept
+  notes.ground = first * ByteWords.ones
+  notes.emphasis = p.emphasis()
+  for set in 0..4 {
+    let one = p.palette[4 * set + 1] & kept
+    let two = p.palette[4 * set + 2] & kept
+    let three = p.palette[4 * set + 3] & kept
+    notes.mixes[3 * set] = (first ^ one) * ByteWords.ones
+    notes.mixes[3 * set + 1] = (first ^ two) * ByteWords.ones
+    notes.mixes[3 * set + 2] = (first ^ one ^ two ^ three) * ByteWords.ones
+    let red = p.palette[4 * set + 17] & kept
+    let green = p.palette[4 * set + 18] & kept
+    let blue = p.palette[4 * set + 19] & kept
+    notes.sprite_mixes[3 * set] = red * ByteWords.ones
+    notes.sprite_mixes[3 * set + 1] = green * ByteWords.ones
+    notes.sprite_mixes[3 * set + 2] = (red ^ green ^ blue) * ByteWords.ones
+  }
+}
+
+positional fn note_rows(p: DeckPictures.Picture, notes: &Notes) {
+  let tall = DeckPictures.height_of(p)
+  if notes.has_rows and notes.tall == tall { return }
+  notes.has_rows = true
+  notes.tall = tall
+  for line in 0..240 { notes.rows[line] = 0 }
+  for i in 0..64u32 {
+    let y: u32 = p.objects[4 * i]
+    for line in y..min(y + tall, DeckPictures.tall) { notes.rows[line] = notes.rows[line] | (1u64 << i) }
+  }
+}
+
+// Eight dots of a tile.
+positional fn tile(notes: Notes, low: u8, high: u8, set: u32 in 0..4) -> u64 {
+  let ones = spread[low]
+  let twos = spread[high]
+  return notes.ground
+      ^ (ones & notes.mixes[3 * set])
+      ^ (twos & notes.mixes[3 * set + 1])
+      ^ (ones & twos & notes.mixes[3 * set + 2])
+      ^ ((ones | twos) & (solid * ByteWords.ones))
+}
+
+// Whether nothing is under way that a later dot would end.
+positional fn is_calm(p: DeckPictures.Picture) -> bool {
+  return p.finds_hit == 0
+      and not p.finds_overflow
+      and not p.restarts
+      and not p.keeps_blank_out
+      and p.reads == DeckPictures.Access()
+      and p.writes == DeckPictures.Access()
+}
+
+/// Goes on from the tick [from] to the tick [until], as calls of [DeckPictures.step] and [DeckPictures.turn] would, and
+/// returns the tick that it came to. That is [until], or with [halts] the end of the last line before it, if the line
+/// that follows can be done at once later.
+export positional fn go(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  from: u64,
+  until: u64,
+  phase: u32 in 0..5,
+  halts: bool,
+) -> u64 {
+  let span = p.dot_ticks()
+  let middle = (span + 1) / 2
+  var now = from
+  while now < until bound 4000000000 {
+    let part = (now + phase) % span
+    if part < middle {
+      // The middle of the dot that is over comes next.
+      if until - now < middle - part { return until }
+      now += middle - part
+      p.turn(&board, chips, now)
+      continue
+    }
+    if until - now < span - part { return until }
+    let next = now + (span - part)
+    var many = (until - next) / span + 1
+    if not is_calm(p) {
+      catch_up(&p, &notes)
+      now = next
+      if p.spoils or (p.dot < 8 and p.line == p.last_line() and p.object_at >= 8) { notes.has_rows = false }
+      p.step(&board, chips, &to, next)
+      continue
+    }
+    let is_drawn = DeckPictures.draws(p)
+    if p.mask_waits != 0 {
+      if p.mask_waits == 1 and is_drawn and p.mask_written & 0x18 != 0 {
+        p.mask_waits = 0
+        p.set_mask()
+        notes.has_colors = false
+        continue
+      }
+      many = min(many, p.mask_waits - 1)
+    }
+    if p.v_waits != 0 { many = min(many, p.v_waits) }
+    var done: u32 = 0
+    if p.dot == DeckPictures.dots - 1 or p.skips {
+      if p.mask_waits | p.v_waits == 0 and begins_well(p) {
+        if many >= DeckPictures.dots {
+          now = wrap(next + span * whole(&p, &notes, &board, chips, &to, next) - span)
+          continue
+        }
+        if halts { return now }
+      }
+    } else if not DeckPictures.is_read_line(p) or not is_drawn {
+      // The last line can lose its last dot to a drawing that is only about to begin.
+      if many != 0 and (p.mask_waits == 0 or p.line != p.last_line()) {
+        done = rest(&p, &board, chips, &to, next, many)
+      }
+    } else if p.dot < DeckPictures.wide {
+      if notes.lags { done = visible(&p, &notes, &board, chips, &to, next, u32(min(many, 256))) }
+    } else {
+      done = hidden(&p, &notes, &board, chips, next, u32(min(many, 82)), until - next >= 3 * span)
+    }
+    if done != 0 {
+      now = wrap(next + span * u64(done) - span)
+      if p.mask_waits != 0 { p.mask_waits = sat(p.mask_waits - done) }
+      if p.v_waits != 0 {
+        p.v_waits = sat(p.v_waits - done)
+        if p.v_waits == 0 {
+          p.v = p.t
+          if board.watches() { board.see(p.lines_of(), now) }
+        }
+      }
+      continue
+    }
+    if p.dot != DeckPictures.dots - 1 and not p.skips { catch_up(&p, &notes) }
+    now = next
+    // A row of objects is lost if this is the first dot of the drawing since it was stopped.
+    if p.spoils or (p.dot < 8 and p.line == p.last_line() and p.object_at >= 8) { notes.has_rows = false }
+    p.step(&board, chips, &to, next)
+    if p.dot == 0 and p.line < DeckPictures.tall and DeckPictures.draws(p) and not p.spoils {
+      notes.lags = p.found_at == 0 and not p.is_full and p.object_at == 0 and p.begins_wait == 0
+    }
+  }
+  return now
+}
+// Enter pre-render with cached rows and a nonzero OAM row. Exercise both a whole line and a stop within the copy.
+example {
+  let p = stack(DeckPictures.Picture(line = DeckPictures.ready_line - 1, dot = 340, mask = 8, object_at = 8))
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let notes = stack(Notes)
+  p.objects[8] = 37
+  note_rows(p, &notes)
+  notes.rows[37] & 1 == 0
+  go(&p, &notes, &b, chips, &to, 0, 1364, 0, false) == 1364
+  p.objects[0] == 37
+  note_rows(p, &notes)
+  notes.rows[37] & 1 != 0
+  p.dot = 0
+  p.object_at = 16
+  go(&p, &notes, &b, chips, &to, 1364, 1368, 0, false) == 1368
+  not notes.has_rows and p.objects[0] == 0
+}
+
+// PAL blanks the signal after the sprites and background interact. Only touch the part already drawn.
+positional fn blank_edges(line: u32, from: u32 in 0..DeckPictures.wide, shown: &[u16]) {
+  if line == 0 {
+    Views.fill(to = &shown, value = DeckPictures.border)
+    return
+  }
+  let end = min(length(shown), DeckPictures.wide)
+  for i in 0..min(end, 2) {
+    if from + i < 2 { shown[i] = DeckPictures.border }
+    let last = end - 1 - i
+    if from + last >= DeckPictures.wide - 2 { shown[last] = DeckPictures.border }
+  }
+}
+
+// Does up to [many] dots of a line that the chip does not read for, and returns how many.
+positional fn rest(
+  p: &DeckPictures.Picture,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  now: u64,
+  many: u64,
+) -> u32 {
+  let dot = p.dot
+  let line = p.line
+  if (dot == 0 and line >= DeckPictures.blank_line) or dot >= DeckPictures.dots - 1 or p.begins_wait != 0 or p.loads {
+    return 0
+  }
+  let count = u32(min(many, DeckPictures.dots - 1 - dot))
+  if p.refreshing() { p.refresh(dot, dot + count) }
+  p.object_shown = p.object
+  if line < DeckPictures.tall and dot < DeckPictures.wide {
+    let shown = min(count, DeckPictures.wide - dot)
+    let at: u32 = if p.v & 0x3F00 == 0x3F00 then DeckPictures.color_at(p.v) else 0
+    let seen = p.palette[at]
+    let color = (if p.mask & 1 != 0 then seen & 0x30 else seen) | p.emphasis()
+    let start = line * DeckPictures.wide + dot
+    let row = &to[start..start + shown]
+    Views.fill(to = &row, value = color)
+    if p.is_pal { blank_edges(line, dot, &row) }
+    for i in 0..8 {
+      let one = &p.sprites[i]
+      if not one.waits { continue }
+      if one.wait < shown {
+        one.wait = 0
+        one.waits = false
+      } else {
+        one.wait = u8(one.wait - shown)
+      }
+    }
+  }
+  if board.watches() { board.see(p.v & 0x3FFF, now) }
+  p.dot = dot + count
+  return count
+}
+
+// Whether the next line is one that [whole] can do.
+positional fn begins_well(p: DeckPictures.Picture) -> bool {
+  if not DeckPictures.draws(p) or p.spoils or p.loads { return false }
+  if p.line == p.last_line() - 1 { return p.begins_wait == 0 and p.object_at < 8 }
+  if p.line >= DeckPictures.tall - 1 and p.line != p.last_line() { return false }
+  if p.found_at != 0 or p.is_full or p.object_at != 0 { return false }
+  if not is_even(p.shift_attribute_low) or not is_even(p.shift_attribute_high) { return false }
+  if p.begins_wait == 1 { return true }
+  // Some sprite could show a dot at the left end before it waits.
+  for i in 0..8 {
+    let one = p.sprites[i]
+    if not one.waits and one.low | one.high != 0 { return false }
+  }
+  return true
+}
+
+// Hands a line out: the color of each byte, with the bits for the emphasis.
+positional fn widen(from: [u8; 256], to: &[u16; 256], emphasis: u16) {
+  let bits = u64x4(emphasis * 0x0001000100010001u64)
+  for i in 0..16 {
+    let four = load(u32x4, from[16 * i..])
+    var dots: u64x4 = (four.x, four.y, four.z, four.w)
+    dots = (dots | (dots << 16)) & u64x4(0x0000FFFF0000FFFF)
+    dots = (dots | (dots << 8)) & u64x4(0x003F003F003F003F)
+    store(u64x4, &to[16 * i..], dots | bits)
+  }
+}
+
+// Whether both halves are all ones or none, as two tiles leave it.
+positional fn is_even(bits: u16) -> bool {
+  let low = bits & 0xFF
+  let high = bits >> 8
+  return (low == 0 or low == 0xFF) and (high == 0 or high == 0xFF)
+}
+
+// The same for the bits a dot after [from], where a tile perhaps comes in behind.
+positional fn is_next_even(bits: u16, from: u32, loads: bool) -> bool {
+  let next = if from == 0 then bits else (bits << 1) | (bits & 1)
+  return is_even(if loads then next & 0xFF00 else next)
+}
+
+// Does the next line, whose first dot is over at [now], and returns how many dots it has.
+positional fn whole(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  now: u64,
+) -> u64 in 340..=341 {
+  let is_ready = p.line == p.last_line() - 1
+  if p.line == p.last_line() {
+    p.line = 0
+    p.is_odd = not p.is_odd
+  } else {
+    p.line = (p.line + 1) % DeckPictures.pal_lines
+  }
+  p.skips = false
+  let line = p.line
+  note_rows(p, &notes)
+  if line >= DeckPictures.tall {
+    p.is_blank = false
+    p.hits = false
+    p.overflows = false
+    p.is_warming = false
+    p.v = p.t
+  } else {
+    note_colors(p, &notes)
+    let row = stack([u8; room])
+    draw_tiles(p, notes, board, chips, &row, 32)
+    if p.mask & 0x0A == 0x08 { store(u64, &row[p.fine..], notes.ground) }
+    if p.begins_wait == 1 { for i in 0..8 { p.sprites[i].waits = true } }
+    draw_sprites(&p, notes, &row, p.fine, 0, DeckPictures.wide)
+    if p.finds_hit != 0 {
+      p.finds_hit = 0
+      p.hits = true
+    }
+    let shown = &to[line * DeckPictures.wide..line * DeckPictures.wide + DeckPictures.wide]
+    widen(row[p.fine..p.fine + 256], &shown, notes.emphasis)
+    if p.is_pal { blank_edges(line, 0, &shown) }
+    find(&p, notes, line)
+    // The address went over all 32 tiles, which only takes it to the page beside this one, and that it takes over anew.
+    DeckPictures.next_row(&p)
+    p.v = (p.v & 0x7BE0) | (p.t & 0x041F)
+  }
+  p.shows_first = p.finds_first
+  load_sprites(&p, board, chips)
+  // The first two tiles of the next line.
+  var low: u16 = 0
+  var high: u16 = 0
+  var set_low: u16 = 0
+  var set_high: u16 = 0
+  for _ in 0..2 {
+    read_tile(&p, board, chips)
+    low = (low << 8) | p.pattern_low
+    high = (high << 8) | p.pattern_high
+    set_low = (set_low << 8) | (if p.attribute & 1 != 0 then 0xFF else 0)
+    set_high = (set_high << 8) | (if p.attribute & 2 != 0 then 0xFF else 0)
+    DeckPictures.next_tile(&p)
+  }
+  p.shift_low = low
+  p.shift_high = high
+  p.shift_attribute_low = set_low
+  p.shift_attribute_high = set_high
+  p.low = u8(p.v & 0xFF)
+  p.data = p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)]
+  p.select_tile(p.data)
+  p.object = p.found[0]
+  p.object_shown = p.object
+  p.object_at = 0
+  p.found_at = 0
+  p.is_full = false
+  let is_short = is_ready and not p.is_pal and p.is_odd
+  p.dot = DeckPictures.dots - (if is_short then 2 else 1)
+  p.skips = is_short
+  p.begins_wait = if is_short then 2 else 1
+  if board.watches() { tell(p, &board, now) }
+  return if is_short then 340 else 341
+}
+
+// Draws the tiles of a line from [row] on: the two that stand in line, and behind them [count] more from the address on.
+positional fn draw_tiles(
+  p: DeckPictures.Picture,
+  notes: Notes,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  row: &[u8; room],
+  count: u32 in 0..=32,
+) {
+  if p.mask & 0x08 == 0 {
+    for i in 0..room / 8 { store(u64, &row[8 * i..], notes.ground) }
+    return
+  }
+  for i in 0..2 {
+    let set = ((p.shift_attribute_low >> (15 - 8 * i)) & 1) | (((p.shift_attribute_high >> (15 - 8 * i)) & 1) << 1)
+    let low = u8((p.shift_low >> (8 - 8 * i)) & 0xFF)
+    let high = u8((p.shift_high >> (8 - 8 * i)) & 0xFF)
+    store(u64, &row[8 * i..], tile(notes, low, high, set))
+  }
+  let half: u32 = if p.control & 0x10 != 0 then 4 else 0
+  let fine: u32 = p.v >> 12
+  let coarse: u32 = (p.v >> 5) & 31
+  let bank: [u8] = if board.draws then chips.memory else chips.image
+  var column: u32 = p.v & 31
+  var page = board.pages[(p.v >> 10) & 3] * 1024
+  for i in 2..2 + count {
+    let name: u32 = p.memory[page + 32 * coarse + column]
+    let sets = p.memory[page + 0x3C0 + 8 * (coarse >> 2) + (column >> 2)]
+    let set = (sets >> (((coarse & 2) << 1) | (column & 2))) & 3
+    let at = u64(board.pattern_windows[half + (name >> 6)]) + (16 * (name & 63) + fine)
+    let low = bank[at] else 0
+    let high = bank[at + 8] else 0
+    store(u64, &row[8 * i..], tile(notes, low, high, set))
+    column += 1
+    if column == 32 {
+      column = 0
+      page = board.pages[((p.v >> 10) ^ 1) & 3] * 1024
+    }
+  }
+}
+
+// Eight dots of a sprite carry their color, whether one shows at all, and whether tiles hide it.
+const shown_bit: u8 = 0x80
+const hidden_bit: u8 = 0x40
+
+// Turns the lowest bit of each byte into all of it.
+positional fn bytes_of(bits: u64) -> u64 { return wrap((bits & ByteWords.ones) * 0xFF) }
+
+// Lays the sprites over [count] dots of the line from [from] on, which stand in [row] from [at] on, and moves them on.
+positional fn draw_sprites(
+  p: &DeckPictures.Picture,
+  notes: Notes,
+  row: &[u8; room],
+  at: u32 in 0..8,
+  from: u32 in 0..256,
+  count: u32 in 1..=256,
+) {
+  let shows = p.mask & 0x10 != 0
+  let clips = p.mask & 0x04 == 0
+  // The places of those that show something, and what they show, the first one on top.
+  let places = stack([u32 in 0..264; 8])
+  var many: u32 in 0..=8 = 0
+  let over = stack([u8; room])
+  for back in 0..8 {
+    let i = 7 - back
+    let one = &p.sprites[i]
+    var place: u32 = 0
+    if one.waits {
+      if one.wait >= count {
+        one.wait = u8(one.wait - count)
+        continue
+      }
+      place = one.wait
+      one.wait = 0
+      one.waits = false
+    }
+    let low = one.low
+    let high = one.high
+    if low | high == 0 { continue }
+    let left = min(count - place, 8)
+    one.low = u8((u32(low) << left) & 0xFF)
+    one.high = u8((u32(high) << left) & 0xFF)
+    if not shows { continue }
+    let ones = spread[low]
+    let twos = spread[high]
+    var seen = ones | twos
+    let x = from + place
+    if left < 8 { seen = seen & ((1u64 << (8 * left)) - 1) }
+    if clips and x == 0 { continue }
+    if clips and x < 8 { seen = seen & (~0u64 << (64 - 8 * x)) }
+    if seen == 0 { continue }
+    let start = at + place
+    let set: u32 = one.attributes & 3
+    let colors = (ones & notes.sprite_mixes[3 * set])
+        ^ (twos & notes.sprite_mixes[3 * set + 1])
+        ^ (ones & twos & notes.sprite_mixes[3 * set + 2])
+    let marks = (shown_bit | (if one.attributes & 0x20 != 0 then hidden_bit else 0)) * ByteWords.ones
+    let before = load(u64, over[start..])
+    store(u64, &over[start..], (before & ~seen) | ((colors | marks) & seen))
+    places[many & 7] = start
+    many += 1
+    if i == 0 and p.shows_first and not p.hits and p.finds_hit == 0 {
+      // The first dot of it that lies over a tile counts, unless it is the last of the line.
+      var meets = seen & (load(u64, row[start..]) & (solid * ByteWords.ones))
+      if x > 247 { meets = meets & ((1u64 << (8 * (sat(255 - x) & 7))) - 1) }
+      if meets != 0 {
+        // The flag comes two middles of a dot later.
+        let rest = sat(count - 1 - (place + (tzcnt(meets) >> 3)))
+        if rest >= 2 { p.hits = true } else { p.finds_hit = 2 - rest }
+      }
+    }
+  }
+  for i in 0..many {
+    let start = places[i & 7]
+    let dots = load(u64, over[start..])
+    let tiles = load(u64, row[start..])
+    let wins = bytes_of(dots >> 7) & ~(bytes_of(dots >> 6) & bytes_of(tiles >> 7))
+    store(u64, &row[start..], (tiles & ~wins) | (dots & (0x3F * ByteWords.ones) & wins))
+  }
+}
+
+// Finds the objects of the next line, as 96 steps of the chip do.
+positional fn find(p: &DeckPictures.Picture, notes: Notes, line: u32 in 0..DeckPictures.tall) {
+  let row = notes.rows[line]
+  for i in 0..4 { store(u64, &p.found[8 * i..], ~0u64) }
+  var left = row
+  var last: u32 in 0..64 = 0
+  var count: u32 in 0..=8 = 0
+  while left != 0 and count < 8 bound 8 {
+    last = tzcnt(left) & 63
+    store(u32, &p.found[4 * count..], load(u32, p.objects[4 * last..]))
+    left = left & (left - 1)
+    count += 1
+  }
+  p.rejected = 0
+  p.finds_first = row & 1 != 0
+  p.is_first = false
+  p.is_looked = true
+  p.copies = 0
+  if count < 8 {
+    // The chip writes the first byte of the last object before it knows whether it wants it.
+    if row >> 63 == 0 {
+      p.found[4 * count] = p.objects[252]
+      p.rejected = 1u8 << count
+    }
+    return
+  }
+  let step = step_past(p, line, last)
+  if step == steps { return }
+  p.overflows = true
+  p.copies = sat(3 - (95 - step)) & 3
+}
+
+// A rejected Y can follow a full entry. When the last object itself qualifies there is no trailing Y.
+example {
+  let p = stack(DeckPictures.Picture)
+  let notes = stack(Notes)
+  for i in 0..64 { p.objects[4 * i] = 255 }
+  p.objects[0] = 239
+  p.objects[252] = 5
+  note_rows(p, &notes)
+  find(&p, notes, 239)
+  p.found[0] == 239 and p.found[4] == 5 and p.rejected == 2
+  p.line = p.last_line()
+  p.take_y(4)
+  p.y_rejected
+  find(&p, notes, 5)
+  p.take_y(0)
+  p.rejected == 0 and not p.y_rejected and DeckPictures.is_on_line(p, p.sprite_y)
+}
+
+const steps: u32 = 96
+
+// The step in which the chip takes one object more to be on the line than it has room for, or [steps]. The last one that
+// it had room for is [last]. Those before took a step each, and four where they were found.
+positional fn step_past(
+  p: DeckPictures.Picture,
+  line: u32 in 0..DeckPictures.tall,
+  last: u32 in 0..64,
+) -> u32 in 0..=steps {
+  var step = last + 25
+  var byte: u32 in 0..4 = 0
+  let tall = DeckPictures.height_of(p)
+  for object in last + 1..64 {
+    let y: u32 = p.objects[4 * object + byte]
+    if line >= y and line - y < tall { return step }
+    byte = (byte + 1) & 3
+    step += 1
+  }
+  return steps
+}
+
+const never: u32 = 0xFFFFFFFF
+
+/// Returns how many dots pass at least before one of the three flags in $2002 can change.
+export positional fn dots_to_flag(
+  p: DeckPictures.Picture,
+  notes: &Notes,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+) -> u32 {
+  if not is_calm(p) or p.spoils or p.mask_waits | p.v_waits != 0 { return 0 }
+  var first = min(dots_to(p, DeckPictures.blank_line, 1), dots_to(p, p.last_line(), 1)) - 1
+  if not DeckPictures.draws(p) { return first }
+  let is_rest = p.line >= DeckPictures.tall and p.line < p.last_line()
+  if not is_rest and p.dot != DeckPictures.dots - 1 and not p.skips { return 0 }
+  note_rows(p, &notes)
+  // The next line that is looked at, and which of its dots are not over.
+  let line = if p.line < DeckPictures.tall - 1 then p.line + 1 else 0
+  if p.mask & 0x18 == 0x18 and not p.hits {
+    if p.shows_first or p.finds_first {
+      if is_rest or p.line == p.last_line() - 1 { return min(first, dots_to(p, 0, 0) - 1) }
+      let dot = dot_of_hit(p, board, chips)
+      if dot != never { first = min(first, dot + 1) }
+    }
+    for i in line..DeckPictures.tall - 1 {
+      if notes.rows[i] & 1 != 0 {
+        first = min(first, dots_to(p, i + 1, 1) - 1)
+        break
+      }
+    }
+  }
+  if not p.overflows {
+    for i in line..DeckPictures.tall {
+      if popcount(notes.rows[i]) >= 8 {
+        first = min(first, dots_to(p, i, 65) - 1)
+        break
+      }
+    }
+  }
+  return first
+}
+
+/// How many dots are to come up to that one, at least one. Counts every dot, including the one NTSC may skip.
+export positional fn dots_to(
+  p: DeckPictures.Picture,
+  line: u32 in 0..DeckPictures.pal_lines,
+  dot: u32 in 0..341,
+) -> u32 in 1..=DeckPictures.dots * DeckPictures.pal_lines {
+  let span = (p.last_line() + 1) * DeckPictures.dots
+  let goal = line * DeckPictures.dots + dot
+  let place = p.line * DeckPictures.dots + p.dot
+  if goal > place { return goal - place }
+  return span - ((place - goal) % span)
+}
+
+example {
+  let p = stack(DeckPictures.Picture(is_pal = true, line = 241, dot = 1))
+  dots_to(p, 311, 1) == 70 * 341
+  dots_to(p, 241, 1) == 106392
+  p.line = 311
+  p.dot = 340
+  dots_to(p, 0, 0) == 1 and dots_to(p, 241, 1) == 241 * 341 + 2
+  p.is_pal = false
+  p.line = 241
+  p.dot = 1
+  dots_to(p, 261, 1) == 20 * 341 and dots_to(p, 241, 1) == 89342
+}
+
+// The dot of the next line in which the flag of the first object is set, or [never].
+positional fn dot_of_hit(p: DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) -> u32 {
+  let one = p.sprites[0]
+  let bits = one.low | one.high
+  if bits == 0 { return never }
+  for k in 0..8u32 {
+    let x = one.wait + k
+    if (bits >> (7 - k)) & 1 == 0 or x > 254 or (x < 8 and p.mask & 0x06 != 0x06) { continue }
+    if is_solid(p, board, chips, x + p.fine) { return x + 2 }
+  }
+  return never
+}
+
+// Whether a tile shows at this dot of the next line, counted from the left end of the first tile.
+positional fn is_solid(
+  p: DeckPictures.Picture,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  at: u32 in 0..262,
+) -> bool {
+  let tile = at >> 3
+  if tile < 2 { return ((p.shift_low | p.shift_high) >> (15 - at)) & 1 != 0 }
+  let column = (p.v & 31) + tile - 2
+  let page = board.pages[((p.v >> 10) ^ (if column > 31 then 1 else 0)) & 3] * 1024
+  let name = p.memory[page + (p.v & 0x3E0) + (column & 31)]
+  let from = DeckBoards.pattern_at(board, ((u16(p.control) & 0x10) << 8) | (u16(name) << 4) | (p.v >> 12))
+  let both = DeckBoards.pattern_byte(board, chips, from) | DeckBoards.pattern_byte(board, chips, wrap(from + 8))
+  return (both >> (7 - (at & 7))) & 1 != 0
+}
+
+// Hands the found objects to the sprites.
+positional fn load_sprites(p: &DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) {
+  for slot in 0..8 { load_sprite(&p, board, chips, slot, false) }
+}
+
+// Hands one of them on, and reads its line of the pattern. Nobody needs that where it is not on the line, but the byte
+// stays on the wires, and [keeps] says whether that matters.
+positional fn load_sprite(
+  p: &DeckPictures.Picture,
+  board: DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  slot: u32 in 0..8,
+  keeps: bool,
+) {
+  let one = &p.sprites[slot]
+  p.take_y(4 * slot)
+  let y = p.sprite_y
+  one.attributes = p.found[4 * slot + 2]
+  one.wait = p.found[4 * slot + 3]
+  p.sprite_tile = p.found[4 * slot + 1]
+  one.low = 0
+  one.high = 0
+  let shows = not p.y_rejected and DeckPictures.is_on_line(p, y)
+  if not shows and not keeps { return }
+  let address = DeckPictures.sprite_row_at(p, one.attributes)
+  let at = DeckBoards.pattern_at(board, address)
+  let low = DeckBoards.pattern_byte(board, chips, at)
+  let high = DeckBoards.pattern_byte(board, chips, wrap(at + 8))
+  if keeps {
+    p.select_tile(p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)])
+    p.low = u8((address + 8) & 0xFF)
+    p.data = high
+  }
+  if not shows { return }
+  let is_turned = one.attributes & 0x40 != 0
+  one.low = if is_turned then Bits.reverse(x = low) else low
+  one.high = if is_turned then Bits.reverse(x = high) else high
+}
+
+// Tells the board which halves of the patterns the line was read from. Its first dot was over at [now].
+positional fn tell(p: DeckPictures.Picture, board: &DeckBoards.Board, now: u64) {
+  let tiles = (u16(p.control) & 0x10) << 8
+  let sprites = (u16(p.control) & 8) << 9
+  let is_tall = p.control & 0x20 != 0
+  // The line falls between two tiles or two sprites, but for so short a time that no board counts that. So all tiles are
+  // one, and so are sprites that follow each other.
+  board.see(0, now)
+  if tiles != 0 {
+    board.see(tiles, wrap(now + p.dot_ticks() * 4))
+    board.see(0, wrap(now + p.dot_ticks() * 256))
+  }
+  if is_tall {
+    for slot in 0..8u32 {
+      if p.found[4 * slot + 1] & 1 == 0 { continue }
+      board.see(0x1000, wrap(now + p.dot_ticks() * (260 + 8 * slot)))
+      board.see(0, wrap(now + p.dot_ticks() * (264 + 8 * slot)))
+    }
+  } else if sprites != 0 {
+    board.see(sprites, wrap(now + p.dot_ticks() * 260))
+    board.see(0, wrap(now + p.dot_ticks() * 320))
+  }
+  if tiles != 0 {
+    board.see(tiles, wrap(now + p.dot_ticks() * 324))
+    board.see(0, wrap(now + p.dot_ticks() * 336))
+    board.see(tiles, wrap(now + p.dot_ticks() * p.dot))
+  }
+}
+
+/// Has the picture unit look for objects up to the dot that it is at.
+export positional fn catch_up(p: &DeckPictures.Picture, notes: &Notes) {
+  if not notes.lags { return }
+  notes.lags = false
+  let end = p.dot
+  for dot in 1..end + 1 {
+    p.dot = dot
+    p.object_shown = p.object
+    let restarts = p.restarts
+    p.restarts = dot == 63 or dot == 255
+    if p.finds_overflow {
+      p.finds_overflow = false
+      p.overflows = true
+    }
+    p.look()
+    if restarts {
+      p.found_at = 0
+      p.is_full = false
+    }
+  }
+}
+
+// Does up to [many] dots of a line that shows and that something disturbed, and returns how many.
+positional fn visible(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  to: &[u16; DeckPictures.pixels],
+  now: u64,
+  many: u32 in 0..=256,
+) -> u32 in 0..=256 {
+  let line = p.line
+  let from = p.dot
+  if many == 0 or line >= DeckPictures.tall or from >= DeckPictures.wide { return 0 }
+  note_colors(p, &notes)
+  let row = stack([u8; room])
+  var count = min(many, 8 - (from & 7))
+  var at: u32 in 0..8 = 0
+  if from & 7 == 0
+      and many >= 8
+      and is_next_even(p.shift_attribute_low, from, p.loads)
+      and is_next_even(p.shift_attribute_high, from, p.loads) {
+    count = min(many, DeckPictures.wide - from) & 0x1F8
+    at = p.fine
+    show_tiles(&p, notes, &board, chips, &row, now, count >> 3)
+  } else {
+    show_dots(&p, &board, chips, &row, now, count)
+  }
+  p.dot = min(from + count, DeckPictures.wide)
+  draw_sprites(&p, notes, &row, at, from, max(count, 1))
+  let start = line * DeckPictures.wide + from
+  let shown = &to[start..start + count] else { return 0 }
+  for i in 0..count {
+    shown[i] = (u16(row[at + i]) & 0x3F) | notes.emphasis
+  }
+  if p.is_pal { blank_edges(line, from, &shown) }
+  return count
+}
+
+// Draws whole tiles, and reads those that come two later.
+positional fn show_tiles(
+  p: &DeckPictures.Picture,
+  notes: Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  row: &[u8; room],
+  now: u64,
+  count: u32 in 0..=32,
+) {
+  if p.dot != 0 { p.shift_tiles() }
+  if p.loads { p.load_tile() }
+  draw_tiles(p, notes, board, chips, &row, count)
+  if p.mask & 0x0A == 0x08 and p.dot == 0 { store(u64, &row[p.fine..], notes.ground) }
+  // Of those that are out nothing is left. Three more are in the chip.
+  let begins = sat(count - 3)
+  let column = (p.v & 31) + begins
+  p.v = (p.v & 0x7FE0) ^ (column & 31) ^ (if column > 31 then 0x0400 else 0)
+  for i in begins..count {
+    if i != 0 {
+      p.shift_low = (p.shift_low << 8) | p.pattern_low
+      p.shift_high = (p.shift_high << 8) | p.pattern_high
+      p.shift_attribute_low = (p.shift_attribute_low << 8) | (if p.attribute & 1 != 0 then 0xFF else 0)
+      p.shift_attribute_high = (p.shift_attribute_high << 8) | (if p.attribute & 2 != 0 then 0xFF else 0)
+    }
+    read_tile(&p, board, chips)
+    DeckPictures.next_tile(&p)
+  }
+  p.low = u8((p.tile_address + 8) & 0xFF)
+  p.data = p.pattern_high
+  if p.dot + 8 * count == DeckPictures.wide { DeckPictures.next_row(&p) }
+  for _ in 0..7 { p.shift_tiles() }
+  p.loads = true
+  if board.watches() {
+    // As in [tell], the line does not fall for long enough between two tiles.
+    board.see((u16(p.control) & 0x10) << 8, wrap(now + 3 * p.dot_ticks()))
+    board.see(0, wrap(now + p.dot_ticks() * (8 * count - 1)))
+  }
+}
+
+// Draws dots inside a tile.
+positional fn show_dots(
+  p: &DeckPictures.Picture,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  row: &[u8; room],
+  now: u64,
+  count: u32 in 0..=8,
+) {
+  let from = p.dot
+  let kept: u8 = if p.mask & 1 != 0 then 0x30 else 0x3F
+  let bit = 15 - p.fine
+  for i in 0..count {
+    let dot = from + 1 + i
+    p.dot = min(dot, DeckPictures.wide)
+    p.fetch(board, chips)
+    if dot != 1 { p.shift_tiles() }
+    if p.loads { p.load_tile() }
+    p.loads = dot & 7 == 0
+    if dot & 7 == 0 { DeckPictures.next_tile(&p) }
+    if dot == DeckPictures.wide { DeckPictures.next_row(&p) }
+    let pattern = u32(((p.shift_low >> bit) & 1) | (((p.shift_high >> bit) & 1) << 1))
+    if p.mask & 0x08 == 0 or pattern == 0 or (dot <= 8 and p.mask & 0x02 == 0) {
+      row[i] = p.palette[0] & kept
+    } else {
+      let set = u32((p.shift_attribute_low >> bit) & 1) | (u32((p.shift_attribute_high >> bit) & 1) << 1)
+      row[i] = (p.palette[4 * set + pattern] & kept) | solid
+    }
+    // The half of the patterns changes here alone, or by a write that this began with.
+    if board.watches() and (dot & 3 == 0 or i == 0) { board.see(p.lines_of(), wrap(now + p.dot_ticks() * i)) }
+  }
+}
+
+// Does up to [many] dots behind those that show, but for the last two, and returns how many. The objects can be found at
+// once only if it [goes_on] behind these dots.
+positional fn hidden(
+  p: &DeckPictures.Picture,
+  notes: &Notes,
+  board: &DeckBoards.Board,
+  chips: DeckBoards.Chips,
+  now: u64,
+  many: u32 in 0..=82,
+  goes_on: bool,
+) -> u32 {
+  let from = p.dot
+  let line = p.line
+  let count = min(many, sat(last_hidden - from))
+  if count == 0 or from < DeckPictures.wide or p.restarts or (notes.lags and not goes_on) { return 0 }
+  if from == DeckPictures.wide and notes.lags and line < DeckPictures.tall {
+    notes.lags = false
+    p.found_at = 0
+    note_rows(p, &notes)
+    find(&p, notes, line)
+  }
+  var skip: u32 = 0
+  for dot in from + 1..from + count + 1 {
+    if skip != 0 {
+      skip -= 1
+      continue
+    }
+    // A whole sprite, but for the first one, in whose place other things are done too.
+    if dot & 7 == 1
+        and dot > 264
+        and dot <= 313
+        and from + count >= dot + 7
+        and p.found_at == ((dot - 257) >> 1)
+        and not p.is_full
+        and line < DeckPictures.tall {
+      let slot = ((dot - 257) >> 3) & 7
+      load_sprite(&p, board, chips, slot, true)
+      p.dot = min(dot + 7, last_hidden)
+      p.object = p.found[4 * slot + 3]
+      p.object_shown = p.object
+      p.object_at = 0
+      p.found_at = (4 * slot + 4) & 31
+      p.is_full = slot == 7
+      if board.watches() {
+        board.see(0, wrap(now + p.dot_ticks() * (dot - from - 1)))
+        // The low half of the address is that of the second byte by now, but not the half of the patterns.
+        let half = if p.control & 0x20 != 0 then u16(p.sprite_tile & 1) << 12 else (u16(p.control) & 8) << 9
+        board.see(half, wrap(now + p.dot_ticks() * (dot - from - 1) + 3 * p.dot_ticks()))
+        board.see(0, wrap(now + p.dot_ticks() * (dot - from - 1) + 7 * p.dot_ticks()))
+      }
+      skip = 7
+      continue
+    }
+    // A whole tile of the next line.
+    if (dot == 321 or dot == 329) and from + count >= dot + 7 {
+      if dot == 329 { p.shift_tiles() }
+      if p.loads { p.load_tile() }
+      read_tile(&p, board, chips)
+      for _ in 0..7 { p.shift_tiles() }
+      p.dot = min(dot + 7, last_hidden)
+      p.low = u8((p.tile_address + 8) & 0xFF)
+      p.data = p.pattern_high
+      p.loads = true
+      p.object = p.found[p.found_at]
+      p.object_shown = p.object
+      DeckPictures.next_tile(&p)
+      if board.watches() {
+        let begins = now + p.dot_ticks() * (dot - from - 1) else 0
+        board.see(0, begins)
+        board.see((u16(p.control) & 0x10) << 8, wrap(begins + 3 * p.dot_ticks()))
+        board.see(0, wrap(begins + 7 * p.dot_ticks()))
+      }
+      skip = 7
+      continue
+    }
+    p.dot = min(dot, last_hidden)
+    p.object_shown = p.object
+    p.fetch(board, chips)
+    if dot == 257 or (dot > 321 and dot < 338) { p.shift_tiles() }
+    if dot & 7 == 0 and dot > 320 and dot < 337 { DeckPictures.next_tile(&p) }
+    if dot == 257 {
+      p.v = (p.v & 0x7BE0) | (p.t & 0x041F)
+      p.shows_first = p.finds_first
+    }
+    if line == p.last_line() and dot >= 280 and dot <= 304 { p.v = (p.v & 0x041F) | (p.t & 0x7BE0) }
+    p.load(min(dot, last_hidden))
+    if p.loads { p.load_tile() }
+    p.loads = dot & 7 == 0 and dot > 320 and dot < 337
+    if board.watches() and (dot & 3 == 0 or dot == from + 1) {
+      board.see(p.lines_of(), wrap(now + p.dot_ticks() * (dot - from - 1)))
+    }
+  }
+  return count
+}
+
+const last_hidden: u32 = 338
+
+// Reads the tile that the address stands at.
+positional fn read_tile(p: &DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) {
+  let page = board.pages[(p.v >> 10) & 3] * 1024
+  p.select_tile(p.memory[page + (p.v & 0x3FF)])
+  let sets = p.memory[page + (0x3C0 | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7))]
+  p.attribute = (sets >> (((p.v >> 4) & 4) | (p.v & 2))) & 3
+  let at = DeckBoards.pattern_at(board, p.tile_address)
+  p.pattern_low = DeckBoards.pattern_byte(board, chips, at)
+  p.pattern_high = DeckBoards.pattern_byte(board, chips, wrap(at + 8))
+}

@@ -16,34 +16,34 @@ const no_register: u8 = Instructions.no_register
 const most: u64 = 0x7FFFFFFFFFFFFFFF
 
 // The rows of the instructions that are asked for by name, each found once.
-const the_adcx: Instructions.Named = Seats.named("adcx")
-const the_add: Instructions.Named = Seats.named("add")
-const the_adox: Instructions.Named = Seats.named("adox")
-const the_andn: Instructions.Named = Seats.named("andn")
-const the_bextr: Instructions.Named = Seats.named("bextr")
-const the_blsi: Instructions.Named = Seats.named("blsi")
-const the_blsmsk: Instructions.Named = Seats.named("blsmsk")
-const the_blsr: Instructions.Named = Seats.named("blsr")
-const the_btc: Instructions.Named = Seats.named("btc")
-const the_btr: Instructions.Named = Seats.named("btr")
-const the_bts: Instructions.Named = Seats.named("bts")
-const the_bzhi: Instructions.Named = Seats.named("bzhi")
-const the_bswap: Instructions.Named = Seats.named("bswap")
-const the_bt: Instructions.Named = Seats.named("bt")
-const the_clc: Instructions.Named = Seats.named("clc")
-const the_dec: Instructions.Named = Seats.named("dec")
-const the_imul: Instructions.Named = Seats.named("imul")
-const the_jmp: Instructions.Named = Seats.named("jmp")
-const the_lea: Instructions.Named = Seats.named("lea")
-const the_mov: Instructions.Named = Seats.named("mov")
-const the_movbe: Instructions.Named = Seats.named("movbe")
-const the_mul: Instructions.Named = Seats.named("mul")
-const the_neg: Instructions.Named = Seats.named("neg")
-const the_rorx: Instructions.Named = Seats.named("rorx")
-const the_sar: Instructions.Named = Seats.named("sar")
-const the_test: Instructions.Named = Seats.named("test")
-const the_ptest: Instructions.Named = Seats.named("ptest")
-const the_stc: Instructions.Named = Seats.named("stc")
+const the_adcx: Instructions.Named = Instructions.named("adcx")
+const the_add: Instructions.Named = Instructions.named("add")
+const the_adox: Instructions.Named = Instructions.named("adox")
+const the_andn: Instructions.Named = Instructions.named("andn")
+const the_bextr: Instructions.Named = Instructions.named("bextr")
+const the_blsi: Instructions.Named = Instructions.named("blsi")
+const the_blsmsk: Instructions.Named = Instructions.named("blsmsk")
+const the_blsr: Instructions.Named = Instructions.named("blsr")
+const the_btc: Instructions.Named = Instructions.named("btc")
+const the_btr: Instructions.Named = Instructions.named("btr")
+const the_bts: Instructions.Named = Instructions.named("bts")
+const the_bzhi: Instructions.Named = Instructions.named("bzhi")
+const the_bswap: Instructions.Named = Instructions.named("bswap")
+const the_bt: Instructions.Named = Instructions.named("bt")
+const the_clc: Instructions.Named = Instructions.named("clc")
+const the_dec: Instructions.Named = Instructions.named("dec")
+const the_imul: Instructions.Named = Instructions.named("imul")
+const the_jmp: Instructions.Named = Instructions.named("jmp")
+const the_lea: Instructions.Named = Instructions.named("lea")
+const the_mov: Instructions.Named = Instructions.named("mov")
+const the_movbe: Instructions.Named = Instructions.named("movbe")
+const the_mul: Instructions.Named = Instructions.named("mul")
+const the_neg: Instructions.Named = Instructions.named("neg")
+const the_rorx: Instructions.Named = Instructions.named("rorx")
+const the_sar: Instructions.Named = Instructions.named("sar")
+const the_test: Instructions.Named = Instructions.named("test")
+const the_ptest: Instructions.Named = Instructions.named("ptest")
+const the_stc: Instructions.Named = Instructions.named("stc")
 
 /// The row of the family of add with the member [member]: 0 add, 1 or, 2 adc, 3 sbb, 4 and, 5 sub, 6 xor, 7 cmp.
 export positional fn alu_row(member: u8) -> Instructions.Named {
@@ -51,11 +51,11 @@ export positional fn alu_row(member: u8) -> Instructions.Named {
 }
 
 positional fn shift_row(member: u8) -> Instructions.Named {
-  return Seats.named(if member == 0 then "shl" else if member == 1 then "shr" else "sar")
+  return Instructions.named(if member == 0 then "shl" else if member == 1 then "shr" else "sar")
 }
 
 positional fn condition(name: [u8], cond: Notes.Condition) -> Instructions.Named {
-  let row = Seats.named(name)
+  let row = Instructions.named(name)
   return Instructions.Named(row = row.row, member = u8(cond))
 }
 
@@ -128,7 +128,7 @@ positional fn update(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let at = w.spot(other)
   if at.at == .number and (i.bytes < 8 or Notes.is_small(at.number)) {
     var number = at.number
-    if i.bytes < 8 { number = number & (greatest(u64) >> ((64 - 8 * u32(i.bytes)) & 63)) }
+    if i.bytes < 8 { number = number & Bits.low_mask(count = 8 * u32(i.bytes)) }
     w.into_number(alu_row(i.member), i.bytes, m, wrap(number))
     return
   }
@@ -314,7 +314,7 @@ positional fn shift(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let count = w.held(by)
   let to = w.target_over(d, a)
   let name = if i.member == 0 then "shlx" else if i.member == 1 then "shrx" else "sarx"
-  w.three(Seats.named(name), i.size, to, from, count)
+  w.three(Instructions.named(name), i.size, to, from, count)
   w.put(d, to)
 }
 
@@ -341,9 +341,9 @@ positional fn rotate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let other = w.scratch()
   w.get(other, by)
   w.one(the_neg, 8, other)
-  w.three(Seats.named(far), i.size, other, from, other)
+  w.three(Instructions.named(far), i.size, other, from, other)
   let to = w.target_over(d, a)
-  w.three(Seats.named(near), i.size, to, from, count)
+  w.three(Instructions.named(near), i.size, to, from, count)
   w.pair(alu_row(1), i.size, to, other)
   w.put(d, to)
 }
@@ -352,7 +352,7 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let a = c.used(i)[0] else { return }
   let to = w.target_over(d, a)
-  let bytes: u8 = if i.number >= 8 then 8 else if i.number >= 4 then 4 else if i.number >= 2 then 2 else 1
+  let bytes = clamp(Bits.floor_power_of_two(x = u8(clamp(i.number, 1, 8))), 1, 8)
   if a.is_immediate() {
     let bits = 8 * u32(bytes)
     let whole: u64 = a.immediate()
@@ -415,7 +415,7 @@ positional fn single(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   if i.member == u8(Lir.Bit.rounding) {
     let places: i64 = wrap(b.immediate() & 63)
-    let half = (1u64 << u32((places - 1) & 63)) - 1
+    let half: u64 = Bits.low_mask(count = u32((places - 1) & 63))
     // A number of more than 31 bits takes a register, which is loaded in front of the bit's way into the carry.
     let big = if Notes.is_small(half) then no_register else w.held(Lir.number(half))
     let to = begun(&w, d, a, [])
@@ -542,7 +542,7 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
         else if i.bytes <= 16 then "movups"
         else if i.bytes <= 32 then "movupd"
         else "movdqu64"
-    w.memory(Seats.named(name), max(i.bytes, 4), to, m)
+    w.memory(Instructions.named(name), max(i.bytes, 4), to, m)
     w.put(d, to)
     return
   }
@@ -574,7 +574,7 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
         else if i.bytes <= 16 then "movups"
         else if i.bytes <= 32 then "movupd"
         else "movdqu64"
-    w.into(Seats.named(name), max(i.bytes, 4), m, from)
+    w.into(Instructions.named(name), max(i.bytes, 4), m, from)
     return
   }
   if i.member == 1 {
@@ -584,7 +584,7 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let row = the_mov
   if at.at == .number and i.bytes != 2 and (i.bytes < 8 or Notes.is_small(at.number)) {
     var number = at.number
-    if i.bytes < 8 { number = number & (greatest(u64) >> ((64 - 8 * u32(i.bytes)) & 63)) }
+    if i.bytes < 8 { number = number & Bits.low_mask(count = 8 * u32(i.bytes)) }
     w.into_number(row, i.bytes, m, wrap(number))
     return
   }
@@ -597,7 +597,7 @@ positional fn count(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     let m = taken(&w, &c, i)
     let to = w.target(d)
     let counted = if i.member == 0 then "popcnt" else if i.member == 1 then "lzcnt" else "tzcnt"
-    w.memory(Seats.named(counted), i.size, to, m)
+    w.memory(Instructions.named(counted), i.size, to, m)
     w.put(d, to)
     return
   }
@@ -612,7 +612,7 @@ positional fn count(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let name = if i.member == 0 then "popcnt" else if i.member == 1 then "lzcnt" else "tzcnt"
   let from = w.held(a)
   let to = w.target_over(d, a)
-  w.pair(Seats.named(name), i.size, to, from)
+  w.pair(Instructions.named(name), i.size, to, from)
   w.put(d, to)
 }
 
@@ -765,7 +765,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = defs[0] else { return true }
       let to = w.target_over(d, uses[0] else Lir.Arg.absent)
       w.get(to, uses[0] else Lir.Arg.absent)
-      w.one(Seats.named(if i.op == .negate then "neg" else "not"), i.size, to)
+      w.one(Instructions.named(if i.op == .negate then "neg" else "not"), i.size, to)
       w.put(d, to)
     }
     shift { shift(&w, &c, i) }

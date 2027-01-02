@@ -12,6 +12,7 @@ import Arenas
 import Excerpts
 import Grammar
 import Lists
+import Retelling
 import Said
 import Supplies
 import Texts
@@ -47,9 +48,9 @@ export struct Script {
 
 const front: [u8] = "module Line\nfn line() {\n"
 /// How long a script can be.
-export const most_bytes: u32 = 32768
+const most_bytes: u32 = 32768
 /// What messages call the place that a script comes from.
-export const place: [u8] = "console"
+const place: [u8] = "console"
 
 /// Reads [text] into [s], which is empty. Returns `false` if something is wrong with it, which [said] then tells.
 export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
@@ -72,49 +73,14 @@ export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
   let read = stack(Grammar.Parsed)
   if not Grammar.read(source = whole, to = &read, from = &r.from) { return false }
   let last = wrap(u32(length(s.text)))
-  let range = Range(from = length(front), end = sat(length(front) + last), lies = 0)
+  let range = Retelling.Range(from = length(front), end = sat(length(front) + last), lies = 0)
   // What is missing at the end is told at the end.
-  let end = Line(does = .read, start = last, end = last)
-  for one in read.book.mistakes.used() { retell(&s, one, read.book.edits.used(), read.book.words.used(), range, end) }
+  let end = Grammar.Span(last, last)
+  for one in read.book.mistakes.used() {
+    Retelling.retell(&s.book, one, read.book.edits.used(), read.book.words.used(), range, end)
+  }
   if s.book.mistakes.count == 0 { statements(&r, &s, &read.tree) }
   return s.book.mistakes.count == 0 and not r.short
-}
-
-/// Bytes [from] to before [end] of another text that are those of the script from [lies] on.
-export struct Range { from: u32 end: u32 lies: u32 }
-
-/// Puts the mistake [one] of another text to those of [s], at its place in the script by [range]. One that lies outside
-/// of that is told of all of [line].
-export positional fn retell(s: &Script, one: Said.Mistake, edits: [Said.Edit], with: [u8], range: Range, line: Line) {
-  let b = &s.book
-  let is_inside = one.start >= range.from and one.end <= range.end
-  var own = one
-  own.start = if is_inside then sat(sat(one.start - range.from) + range.lies) else line.start
-  own.end = if is_inside then sat(sat(one.end - range.from) + range.lies) else line.end
-  own.problem = run(&b, with, one.problem)
-  own.note = run(&b, with, one.note)
-  own.help = run(&b, with, one.help)
-  own.name = run(&b, with, one.name)
-  own.edits = Said.Run(b.edits.count, 0)
-  let all = edits[one.edits.start..] else edits[0..0]
-  let mends = all[0..one.edits.length] else all
-  let fits = is_inside and all(for e in mends { e.start >= range.from and e.end <= range.end })
-  if fits {
-    for e in mends {
-      let start = sat(sat(e.start - range.from) + range.lies)
-      let end = sat(sat(e.end - range.from) + range.lies)
-      b.supply.push(&b.edits, Said.Edit(start, end, run(&b, with, e.text), e.trust))
-    }
-    own.edits = Said.Run(own.edits.start, sat(b.edits.count - own.edits.start))
-  }
-  b.supply.push(&b.mistakes, own)
-}
-
-positional fn run(b: &Said.Book, with: [u8], from: Said.Run) -> Said.Run {
-  let start = b.words.count
-  let rest = with[from.start..] else ""
-  b.put(rest[0..from.length] else rest)
-  return Said.Run(start, sat(b.words.count - start))
 }
 
 /// What the question of [line] is given, as it stands there.
@@ -226,11 +192,8 @@ positional fn waits(s: &Script, tree: &Grammar.Tree, node: u32, to: &Line) -> bo
 }
 
 positional fn whole(text: [u8]) -> u64? {
-  if Texts.starts_with(text = text, front = "0x") {
-    let wide = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
-    return wide else none
-  }
-  return Texts.parse_u64(text = text)
+  let wide = Texts.parse_grouped(text = text) else { return none }
+  return wide else none
 }
 
 positional struct Word { text: [u8] does: Does }
@@ -240,7 +203,7 @@ const host_words: [Word] = [
 ]
 
 /// The words of the host.
-export positional fn words_of(r: &Supplies.Supply) -> [[u8]] {
+positional fn words_of(r: &Supplies.Supply) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   for one in host_words { r.push(&all, one.text) }
   r.push(&all, "at")
@@ -419,12 +382,7 @@ positional fn path(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, node: u
     if kind == .Select {
       // The name behind the last dot.
       let text = tree.text_of(at)
-      var from = length(text)
-      while from > 0 bound 256 {
-        if not Texts.is_name_byte(c = text[from - 1]) { break }
-        from -= 1
-      }
-      r.push(&back, Valued.Part(name = r.copy(text[from..])))
+      r.push(&back, Valued.Part(name = r.copy(text[Texts.name_start(text, length(text))..])))
     } else if kind == .Element {
       let index = tree.node(inner).next
       let index_text = whole(tree.text_of(index)) else greatest(u64)

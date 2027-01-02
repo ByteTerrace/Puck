@@ -6,7 +6,7 @@
 /// be taken.
 ///
 /// On Linux a program ends by a signal when it writes to a pipe that nobody reads any more, as behind `| head`.
-raw module Console
+module Console
 import Services
 import Startup
 import Streams
@@ -15,7 +15,7 @@ import Texts
 
 // The first text that was lost. [state] is 0 for none, 1 while somebody notes it, and then 2.
 struct Lost { state: u32 kind: u32 code: u32 which: u32 }
-cell lost
+unsafe { cell lost }
 
 /// Writes [text] to standard output. Returns `false` if not all of it arrived.
 export positional fn write(text: [u8]) -> bool extra { return said(.output, text) }
@@ -31,12 +31,12 @@ export positional fn write_number(number: u64) -> bool extra {
 positional fn said(which: Services.Standard, text: [u8]) -> bool {
   let why = stack(SystemErrors.Failure)
   if send_to(Streams.standard(which = which), text, name_of(which), &why) { return true }
-  let own = &Lost(address(lost))
-  if atomic_compare_exchange(u32, at = address(own.state), expected = 0, value = 1) == 0 {
+  let own = unsafe { &Lost(address(lost)) }
+  if unsafe { atomic_compare_exchange(u32, at = address(own.state), expected = 0, value = 1) == 0 } {
     own.kind = u32(why.kind)
     own.code = why.code
     own.which = u32(which)
-    store_release(u32, address(own.state), 2)
+    unsafe { store_release(u32, address(own.state), 2) }
   }
   return false
 }
@@ -61,8 +61,8 @@ export positional fn say_errors_to(stream: u64, why: &SystemErrors.Failure) -> b
 
 /// Whether a text of [write], [write_error] or [write_number] did not arrive, and in [why] the first of them.
 export positional fn has_lost(why: &SystemErrors.Failure) -> bool {
-  let own = &Lost(address(lost))
-  if load_acquire(u32, address(own.state)) != 2 { return false }
+  let own = unsafe { &Lost(address(lost)) }
+  if unsafe { load_acquire(u32, address(own.state)) != 2 } { return false }
   why = SystemErrors.Failure(
     kind = SystemErrors.Kind(own.kind) else .other,
     code = own.code,
@@ -78,10 +78,10 @@ positional fn name_of(which: Services.Standard) -> [u8] {
 }
 
 positional fn refused(why: &SystemErrors.Failure, code: u32, name: [u8]) -> bool {
-  let is_windows = Startup.rules() == .windows
+  why = SystemErrors.of_code(code, Startup.rules() == .windows, name)
   // Without a stream nobody was asked.
-  let kind: SystemErrors.Kind = if code == 0 then .closed else SystemErrors.kind_of(code, is_windows)
-  why = SystemErrors.Failure(kind = kind, code = code, is_windows = is_windows, left = .unknown, path = name)
+  if code == 0 { why.kind = .closed }
+  why.left = .unknown
   return false
 }
 

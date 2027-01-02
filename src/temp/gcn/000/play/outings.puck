@@ -1,0 +1,1385 @@
+/// One cave floor of the game, from landing on, played by recorded button presses: the order of a tick is that of
+/// `BaseGameSection::doUpdate` of the original, and [tell] writes down what comes of it.
+module Outings
+import Bearings
+import Boards
+import Breeds
+import Captains
+import Casts
+import Cavefiles
+import Caverns
+import Courses
+import Errands
+import Floorplans
+import Frames
+import Gekkos
+import Harvests
+import Hauls
+import Herbals
+import Homes
+import Honeys
+import Hunts
+import Loads
+import Meets
+import Pads
+import Parts
+import Pikis
+import Plants
+import Points
+import Poses
+import Pyramids
+import Readings
+import Scripts
+import Settings
+import Sites
+import Snakes
+import Sprouts
+import Squads
+import Stocks
+import Tellers
+import Terrains
+import Texts
+import Things
+import TitanHunts
+import Trails
+import Walkers
+
+/// What is only needed until the floor is there.
+export struct Bench without == {
+  harvest: Harvests.Harvest
+  record: [u8; Harvests.record_most]
+  maker: Caverns.Maker
+}
+export enum Start: u8 { ready = 0 no_copy = 1 no_cave = 2 no_floor = 3 }
+export struct Outing without == {
+  files: Stocks.Stock
+  floor: Floorplans.Floor
+  cast: Casts.Cast
+  leads_on: bool = true                 // It can end. Without that it is only what happens on it, tick for tick.
+  asks: bool = false                    // Whether to leave, by where a captain stands.
+  is_asked: bool = false                // Only just, so nobody has an answer yet.
+  way: Casts.Role = .hole
+  is_held: bool = false                 // `mIsPausedSoft` and `mIsPaused`: whether all stands still, once the ticks are over.
+  hold_ticks: u32 = 0
+  end: End = .goes_on
+  is_ground: bool = false               // A level above, with its place in the list of levels and what its lists bring.
+  course: Courses.Course
+  plan: Courses.Plan
+  shown: Readings.Reading
+  is_shown: bool = false
+  number: u32 in 0..=256 = 0            // Of the floor, from 0.
+  is_told: bool = false                 // That no treasure is left.
+}
+/// Who comes to a floor.
+export struct Company {
+  counts: [u8; 21]                      // Of each color with a leaf, a bud and a flower.
+  is_lost: [bool; 2]                    // The captains who lie somewhere above.
+  leads: u32 in 0..2 = 0
+  sprays: [i32; 2]                      // The hot and the bitter ones that they have.
+  has_noisemaker: bool = false          // The Professional Noisemaker.
+  has_made: [bool; 2]                   // Whether a hot and a bitter spray were ever made of berries.
+}
+/// Who goes on from the floor of [o] to the next one.
+export positional fn company_of(o: Outing, out: &Company) {
+  for k in 0..21 { out.counts[k] = 0 }
+  for i in 0..Casts.pikis_most {
+    if not o.cast.pikis[i].is_there { continue }
+    let k = o.cast.members[i].color * Squads.leaves + o.cast.members[i].leaf
+    if k < 21 { out.counts[k] = sat(out.counts[k] + 1) }
+  }
+  for n in 0..2 { out.is_lost[n] = o.cast.captains[n].is_lost }
+  out.leads = o.cast.holder
+  out.sprays = o.cast.sprays
+  out.has_noisemaker = o.cast.has_noisemaker
+  out.has_made = o.cast.has_made
+}
+/// How a floor ends: down the hole, back up, without Pikmin or without captains.
+export enum End: u8 { goes_on = 0 down = 1 up = 2 no_pikmin = 3 no_captains = 4 day_over = 5 }
+
+/// `setupFloatMemory`, as far as the floor [n] of the cave file [cave]. `counts` says how many Pikmin come along, for
+/// each color those with a leaf, with a bud and with a flower.
+export positional fn begin(
+  o: &Outing,
+  b: &Bench,
+  copy: [u8],
+  names: [u8],
+  cave: [u8],
+  n: u32,
+  seed: u32,
+  company: Company,
+) -> Start {
+  Harvests.gather(&b.harvest, &b.record, copy, names)
+  if b.harvest.shape == .none_known { return .no_copy }
+  return begin_on(&o, &b.maker, &b.harvest, b.record[0..b.harvest.used], copy, cave, n, seed, company)
+}
+/// The same where [disc] is already what `Harvests` has gathered from the copy.
+export positional fn begin_on(
+  o: &Outing,
+  maker: &Caverns.Maker,
+  harvest: &Harvests.Harvest,
+  disc: [u8],
+  copy: [u8],
+  cave: [u8],
+  n: u32,
+  seed: u32,
+  company: Company,
+) -> Start {
+  let text = Cavefiles.find(disc, "cave", cave) else { return .no_cave }
+  if Cavefiles.read_floor(&o.floor, disc, text, n) != .there { return .no_floor }
+  o.number = n % 256
+  o.floor.dice.seed = seed
+  if not Caverns.make(&o.floor, &maker, false) { return .no_floor }
+  if not Stocks.gather(&o.files, &harvest, copy, o.floor) { return .no_copy }
+  o.cast.dice = o.floor.dice
+  Sites.build(&o.cast.site, o.floor, o.files)
+  o.cast.cave = Casts.cave_of(cave)
+  o.cast.is_early = n < 2
+  set_up(&o.cast, o.files, o.floor, company)
+  return .ready
+}
+const n108: Gekkos.Single = Gekkos.of("108")
+const part30: Gekkos.Single = Gekkos.of("0.033333335")
+const part180: Gekkos.Single = Gekkos.of("0.0055555557")
+// The settings that the disc has, over those of the original's code.
+positional fn read_settings(c: &Casts.Cast, files: Stocks.Stock, camera_file: [u8]) -> Gekkos.Single {
+  for i in 0..Settings.crowd_count {
+    c.crowd_set[i] = Settings.crowd[i]
+    c.piki_crowd[i] = Settings.crowd[i]
+  }
+  for i in 0..Settings.navi_count { c.navi_set[i] = Settings.navi[i] }
+  for i in 0..Settings.piki_count { c.piki_set[i] = Settings.piki[i] }
+  for i in 0..Settings.camera_count { c.camera_set[i] = Settings.camera[i] }
+  c.world.time = part30
+  var turn = Gekkos.of("180")
+  let rules = stack(Scripts.Script(text = Stocks.file(files, "user/Kando/aiConstants.txt")))
+  for _ in 0..64 {
+    let key = Scripts.word(&rules)
+    if key == "" or key == "end" { break }
+    if key == "gravity" {
+      c.world.gravity = Scripts.single(&rules)
+    } else if key == "camera_angle" {
+      turn = Scripts.single(&rules)
+    }
+  }
+  let navi = stack(Scripts.Script(text = Stocks.file(files, "user/Abe/piki/naviParms.txt")))
+  let other = stack([Gekkos.Single; Settings.creature_count])
+  Settings.read(&navi, Settings.creature_keys, &other)
+  Settings.read(&navi, Settings.crowd_keys, &c.crowd_set)
+  Settings.read(&navi, Settings.navi_keys, &c.navi_set)
+  let camera = stack(Scripts.Script(text = Stocks.file(files, camera_file)))
+  Settings.read(&camera, Settings.camera_keys, &c.camera_set)
+  for i in 0..Settings.creature_count { c.piki_own[i] = Settings.creature[i] }
+  // Pikmin begin with others than the rest.
+  c.piki_own[Settings.creature_friction] = Gekkos.of("0.1")
+  c.piki_own[Settings.creature_face_dir_adjust] = Gekkos.of("0.8")
+  c.piki_own[Settings.creature_accel] = Gekkos.of("0.14")
+  for i in 0..Settings.shake_count { c.shake_set[i] = Settings.shake[i] }
+  let piki = stack(Scripts.Script(text = Stocks.file(files, "user/Abe/piki/pikiParms.txt")))
+  Settings.read(&piki, Settings.creature_keys, &c.piki_own)
+  Settings.read(&piki, Settings.crowd_keys, &c.piki_crowd)
+  Settings.read(&piki, Settings.piki_keys, &c.piki_set)
+  return Bearings.half_turn.times(part180.times(turn))
+}
+positional fn bring_one(
+  c: &Casts.Cast,
+  n: u32 in 0..2,
+  rig: u32 in 0..Poses.rigs_most,
+  tree: u32 in 0..Casts.trees_most,
+  moves: u32 in 0..Poses.moves_most,
+  at: Points.Point,
+  facing: Gekkos.Single,
+) {
+  Casts.bring(&c, u16(n), .captain)
+  c.bodies[n].rig = rig
+  c.bodies[n].tree = tree
+  c.bodies[n].own.first = moves
+  c.bodies[n].legs.first = moves
+  c.bodies[n].w.mass = Gekkos.one
+  c.bodies[n].scale = if n == 0 then Gekkos.of("1.3") else Gekkos.of("1.5")
+  c.captains[n].health = c.navi_set[Settings.navi_max_health]
+  Casts.start_motion(&c, u16(n), Casts.wait, Casts.wait, false, false)
+  Captains.change(&c, n, Casts.walks)
+  c.bodies[n].w.at = at
+  c.bodies[n].w.facing = facing
+  Captains.begin_whistle(&c, n)
+  Casts.stand(&c, u16(n))
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, u16(n), neck)
+}
+const captain_models: [[u8]; 2] = ["orima1.bmd", "orima3.bmd"]
+// How the files call the seven colors.
+const models: [[u8]; Squads.colors] = [
+  "piki_p2_blue.bmd",
+  "piki_p2_red.bmd",
+  "piki_p2_yellow.bmd",
+  "piki_p2_black.bmd",
+  "piki_p2_white.bmd",
+  "piki_kochappy.bmd",
+  "piki_ninjin.bmd",
+]
+positional fn bring_pikmin(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  people: [u8],
+  moves: u32 in 0..Poses.moves_most,
+  counts: [u8],
+  n: u32 in 0..2,
+) {
+  for i in 0..Squads.colors {
+    let rig = Poses.take_rig(&c.poses, Stocks.member(files, people, models[i]))
+    c.piki_rigs[i] = rig
+    c.piki_necks[i] = Poses.joint_of(c.poses.rigs[rig], "headjnt")
+    c.piki_hands[i] = Poses.joint_of(c.poses.rigs[rig], "rhandjnt")
+    c.leads[rig] = Poses.Leads()
+  }
+  // One ball: `createSingleSphere`.
+  c.piki_tree = Casts.take_tree(&c, "0 4 root ____ 0 0 0 0 0")
+  c.piki_moves = moves
+  let at = c.bodies[n].w.at
+  let origin = Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z)
+  for color in 0..Squads.colors {
+    for leaf in 0..Squads.leaves {
+      let many = counts[color * Squads.leaves + leaf] else 0
+      for _ in 0..many { Pikis.drop_in(&c, origin, color, leaf) }
+    }
+  }
+}
+const people_list = "user/Kando/piki/pikis.szs"
+/// A file of the archive of the captains and the Pikmin.
+export positional fn people_file(o: Outing, name: [u8]) -> [u8] { return Stocks.member(o.files, people_list, name) }
+/// The file that the rig [n] comes from, or nothing.
+export positional fn model_of(o: Outing, n: u32) -> [u8] {
+  for i in 0..2u32 { if o.cast.bodies[i].rig == n { return people_file(o, captain_models[i]) } }
+  for i in 0..Squads.colors { if o.cast.piki_rigs[i] == n { return people_file(o, models[i]) } }
+  for i in 0..o.cast.thing_count {
+    if o.cast.bodies[o.cast.things[i].body].rig == n { return Things.model_of(o.files, o.cast.things[i].role) }
+  }
+  for k in 0..o.cast.breed_count {
+    if o.cast.breeds[k].rig != n { continue }
+    let row: u32 in 0..length(Breeds.rows) = o.cast.breeds[k].row else { continue }
+    let room = stack([u8; 96])
+    return Stocks.member(
+      o.files,
+      Breeds.path_to(&room, "enemy/data/", Breeds.model_folder(row), "/model.szs"),
+      "enemy.bmd",
+    )
+  }
+  for p in 0..o.cast.plant_count {
+    if o.cast.bodies[Casts.first_plant + p].rig == n { return Plants.model_of(o.files, o.cast.plants[p].row) }
+  }
+  for k in Casts.first_treasure..Casts.loads_most {
+    if (not o.cast.hauls[k].is_there and not o.cast.hauls[k].stays_for) or o.cast.bodies[Casts.load_body(k)].rig != n {
+      continue
+    }
+    for i in 0..o.floor.treasure_count + o.floor.wishes.gift_count {
+      let gift = i32(i) - i32(o.floor.treasure_count)
+      let name = if gift >= 0 then Floorplans.gift_name(o.floor, u32(gift + 1) else 0)
+          else Floorplans.treasure_name(o.floor, o.floor.treasures[i].what else 0)
+      let what = Hauls.kind_of(o.files, name) else { continue }
+      if what.is_tool == Hauls.is_tool(k) and what.found.number == o.cast.hauls[k].number {
+        return Hauls.model_of(o.files, name)
+      }
+    }
+    for name in TitanHunts.names {
+      let what = Hauls.kind_of(o.files, name) else { continue }
+      if what.is_tool == Hauls.is_tool(k) and what.found.number == o.cast.hauls[k].number {
+        return Hauls.model_of(o.files, name)
+      }
+    }
+  }
+  return ""
+}
+
+// What the company brings besides itself.
+positional fn take_company(c: &Casts.Cast, company: Company) {
+  c.sprays = company.sprays
+  for color in 0..Squads.colors {
+    c.brought[color] = 0
+    for leaf in 0..Squads.leaves {
+      c.brought[color] = sat(c.brought[color] + (company.counts[color * Squads.leaves + leaf] else 0))
+    }
+  }
+  c.has_noisemaker = company.has_noisemaker
+  c.has_made = company.has_made
+}
+
+// `setupFloatMemory` from the ground on, and what the original does when the floor begins.
+positional fn set_up(c: &Casts.Cast, files: Stocks.Stock, f: Floorplans.Floor, company: Company) {
+  let turn = Bearings.rounded(read_settings(&c, files, "user/Nishimura/Camera/caveCameraParms.txt"))
+  if not ready_world(&c) { return }
+  take_company(&c, company)
+  Things.place(&c, files, f)
+  let first = Floorplans.spot_point(f, f.marks[0].tile, f.marks[0].spot)
+  let start = Points.Point(x = first.x, y = Sites.ground_at(c.site, first).plus(Gekkos.of("8.5")), z = first.z)
+  let places = stack([Points.Point; 2])
+  places[0] = Points.Point(x = start.x.plus(Gekkos.of("-4.526")), y = start.y, z = start.z.plus(Gekkos.of("7.453")))
+  places[1] = Points.Point(x = start.x.plus(Gekkos.of("18.082")), y = start.y, z = start.z.plus(Gekkos.of("-11.482")))
+  bring_people(&c, files, company, places, Gekkos.zero, turn)
+  // The second one comes along, if the first one has the controls. On a level above they still have a pad of their own when they are called.
+  if not company.is_lost[0] and not company.is_lost[1] { Captains.hear(&c, 1, true) }
+  Casts.film(&c, .lands, 0)
+  c.sends_off = not f.wishes.is_last
+}
+positional fn ready_world(c: &Casts.Cast) -> bool {
+  for i in 0..Casts.bodies_most { c.turn_of[i] = -1 }
+  Boards.begin(&c.boards, c.site)
+  if not Pyramids.create(&c.near, c.site.least.x, c.site.least.z, c.site.most.x, c.site.most.z, n108) {
+    c.is_whole = false
+  }
+  return true
+}
+// The two captains, each at their place, and the Pikmin over one of them.
+positional fn bring_people(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  company: Company,
+  places: [Points.Point; 2],
+  facing: Gekkos.Single,
+  turn: Gekkos.Single,
+) {
+  let people = "user/Kando/piki/pikis.szs"
+  let texts = "user/Kando/piki/texts.szs"
+  let moves = Poses.take_moves(&c.poses, Stocks.member(files, texts, "animMgr.txt"), files, people)
+  let tree = Casts.take_tree(&c, Stocks.member(files, texts, "naviColl.txt"))
+  for n in 0..2u32 {
+    let rig = Poses.take_rig(&c.poses, Stocks.member(files, people, captain_models[n]))
+    c.bodies[n].rig = rig
+    c.leads[rig] = Poses.Leads()
+  }
+  let rigs = stack([u32 in 0..Poses.rigs_most; 2])
+  rigs[0] = c.bodies[0].rig
+  rigs[1] = c.bodies[1].rig
+  for n in 0..2u32 { bring_one(&c, n, rigs[n], tree, moves, places[n], facing) }
+  for n in 0..2u32 { if company.is_lost[n] { Captains.lie_down(&c, n) } }
+  Captains.begin_seers(&c, turn)
+  bring_pikmin(&c, files, people, moves, company.counts[0..21], if company.is_lost[0] then 1 else 0)
+  Captains.pass_on(&c, if company.is_lost[company.leads] then 1 - company.leads else company.leads)
+  Captains.take_lead(&c)
+}
+
+// ---- A ground level
+
+/// What a day above begins with besides who comes along.
+export struct Morning {
+  day: i32 = 0                          // How many days there were before.
+  comes_back: bool = false              // Out of a cave, at the [hour] at which it was entered.
+  hour: Gekkos.Single
+  stored: [[i32; 3]; 5]                 // Who lives in the Onyons and the ship, blue ones first.
+}
+/// The same as `begin` for the level with a [number].
+export positional fn begin_day(
+  o: &Outing,
+  b: &Bench,
+  copy: [u8],
+  names: [u8],
+  number: u32,
+  seed: u32,
+  company: Company,
+  morning: Morning,
+) -> Start {
+  Harvests.gather(&b.harvest, &b.record, copy, names)
+  if b.harvest.shape == .none_known { return .no_copy }
+  let order = stack(Stocks.Order)
+  if not Stocks.gather_for(&o.files, &b.harvest, copy, order, o.floor) { return .no_copy }
+  if not Courses.find(&o.course, Stocks.file(o.files, "user/Abe/stages.txt"), number) { return .no_cave }
+  o.is_ground = true
+  order.round = 1
+  order.ground = o.course.folder
+  order.ground_length = o.course.folder_length
+  order.lists = o.course.home
+  order.lists_length = o.course.home_length
+  let _ = Stocks.gather_for(&o.files, &b.harvest, copy, order, o.floor)
+  let c = &o.cast
+  c.dice.seed = seed
+  c.day = morning.day
+  let seen = stack([u32; 2])
+  Courses.read_all(&o.plan, o.files, o.course, c.day, true, &seen, &c.dice)
+  if not o.plan.is_whole { c.is_whole = false }
+  order.round = 2
+  for n in 0..o.plan.count { ask_for(&order, o.files, o.plan.seeds[n]) }
+  let _ = Stocks.gather_for(&o.files, &b.harvest, copy, order, o.floor)
+  let folder = stack([u8; 96])
+  let w = stack(Texts.Writer(to = &folder))
+  w.write(Courses.folder_of(o.course))
+  w.write("/texts.szs")
+  let path = folder[0..min(w.used, 96)]
+  Sites.open(
+    &c.site,
+    Stocks.member(o.files, path, "grid.bin"),
+    Stocks.member(o.files, path, "mapcode.bin"),
+    Stocks.member(o.files, path, "waterbox.txt"),
+    route_of(o.files, o.course),
+    o.course.start,
+  )
+  let turn = read_settings(&c, o.files, "user/Nishimura/Camera/groundCameraParms.txt")
+  if not ready_world(&c) { return .no_floor }
+  take_company(&c, company)
+  c.stored = morning.stored
+  Things.sow(&c, o.files, o.plan)
+  let way = Bearings.half_turn.times(part180.times(o.course.angle))
+  let frame = stack(Frames.Frame)
+  Frames.standing(&frame, Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one), way, o.course.start)
+  let places = stack([Points.Point; 2])
+  for n in 0..2u32 {
+    let off = if n == 0 then Points.Point(x = Gekkos.of("-40"), y = Gekkos.zero, z = Gekkos.of("2"))
+        else Points.Point(x = Gekkos.of("-60"), y = Gekkos.zero, z = Gekkos.of("-10"))
+    let at = Frames.placed(frame, off)
+    places[n] = Points.Point(x = at.x, y = Sites.ground_at(c.site, at), z = at.z)
+  }
+  bring_people(&c, o.files, company, places, Bearings.rounded(way), Bearings.rounded(turn.plus(way)))
+  let hours = stack([Gekkos.Single; Settings.hour_count])
+  for i in 0..Settings.hour_count { hours[i] = Settings.hour[i] }
+  let clock = stack(Scripts.Script(text = Stocks.file(o.files, "user/Abe/time/time.ini")))
+  Settings.read(&clock, Settings.hour_keys, &hours)
+  c.hours = hours
+  c.hour = if morning.comes_back then morning.hour else hours[Settings.hour_begins]
+  c.clock = c.hour.over(Gekkos.of("24")).times(hours[Settings.hour_seconds])
+  if morning.comes_back { for h in 0..c.home_count { Homes.shine(&c, h, Homes.open) } }
+  for k in 0..3u32 {
+    if Homes.stored(c, k)
+        + i32(count(for i in 0..Casts.pikis_most where c.pikis[i].is_there and c.members[i].color == k)) == 0 {
+      c.is_extinct = true
+    }
+  }
+  Casts.film(&c, if morning.comes_back then .comes_back else .day_begins, 0)
+  return .ready
+}
+positional fn route_of(files: Stocks.Stock, course: Courses.Course) -> [u8] {
+  let path = stack([u8; 96])
+  let w = stack(Texts.Writer(to = &path))
+  w.write(Courses.home_of(course))
+  w.write("/route.txt")
+  return Stocks.file(files, path[0..min(w.used, 96)])
+}
+positional fn ask_for(order: &Stocks.Order, files: Stocks.Stock, g: Courses.Seed) {
+  match g.what {
+    foe {
+      if let id: u32 in 0..128 = g.id { order.kinds[id] = true }
+      if g.held != 0 { Stocks.ask_for(&order, Courses.name_of(files, g.held)) }
+    }
+    load {
+      if g.id == 0 {
+        Stocks.ask_for(&order, Hauls.name_of_number(files, Hauls.number_of(g.n[1])))
+      } else if g.id == 3 or g.id == 4 {
+        Stocks.ask_for(&order, Hauls.name_at(files, g.id == 4, u32(max(g.n[0], 0))))
+      }
+    }
+    else { }
+  }
+}
+// `TimeMgr::update`: the first day has no time.
+positional fn pass_time(c: &Casts.Cast, is_held: bool) {
+  if c.is_filming or c.day == 0 or c.page.is_open or is_held { return }
+  let day = c.hours[Settings.hour_seconds]
+  c.clock = c.clock.plus(c.world.time)
+  if c.clock.above(day) { c.clock = c.clock.minus(day) }
+  c.hour = Gekkos.of("24").times(c.clock.over(day))
+}
+
+positional fn tell_room(r: Sites.Room, w: &Texts.Writer) {
+  Tellers.frame(&w, r.frame)
+  Tellers.frame(&w, r.back)
+  Tellers.point(&w, r.middle)
+  Tellers.single(&w, r.reach)
+}
+positional fn tell_stop(s: Trails.Stop, w: &Texts.Writer) {
+  Tellers.point(&w, s.at)
+  Tellers.single(&w, s.radius)
+  var count: u32 = 0
+  for k in s.ways { if k != -1 { wrap(count += 1) } }
+  Tellers.word(&w, count)
+  Tellers.word(&w, s.back_count)
+  for k in s.ways { Tellers.whole(&w, k) }
+  for k in s.back { Tellers.whole(&w, k) }
+  Tellers.word(&w, (if s.is_unseen then 0x80 else 0) | (if s.has_water then 2 else 0) | (if s.is_closed then 1 else 0))
+}
+const part20: Gekkos.Single = Gekkos.of("0.05")
+/// The rooms, the stops and how high the ground is at 400 places.
+export positional fn tell_floor(o: Outing, w: &Texts.Writer) {
+  if not o.is_ground {
+    for i in 0..o.cast.site.room_count {
+      Tellers.line(&w, "room ", i)
+      tell_room(o.cast.site.rooms[i], &w)
+    }
+  }
+  for i in 0..o.cast.site.trail.count {
+    Tellers.line(&w, "stop ", i)
+    tell_stop(o.cast.site.trail.stops[i], &w)
+  }
+  Tellers.line(&w, "box ", 0)
+  Tellers.point(
+    &w,
+    Points.Point(
+      x = o.cast.site.least.x,
+      y = if o.is_ground then Gekkos.zero else o.cast.site.least.y,
+      z = o.cast.site.least.z,
+    ),
+  )
+  Tellers.point(
+    &w,
+    Points.Point(
+      x = o.cast.site.most.x,
+      y = if o.is_ground then Gekkos.zero else o.cast.site.most.y,
+      z = o.cast.site.most.z,
+    ),
+  )
+  for i in 0..400 {
+    let x = Gekkos.whole(i32(i % 20)).times(part20)
+    let z = Gekkos.whole(i32(i / 20)).times(part20)
+    let at = Points.Point(
+      x = Gekkos.fused(o.cast.site.most.x.minus(o.cast.site.least.x), x, o.cast.site.least.x),
+      y = Gekkos.zero,
+      z = Gekkos.fused(o.cast.site.most.z.minus(o.cast.site.least.z), z, o.cast.site.least.z),
+    )
+    let l = Sites.look(o.cast.site, at)
+    Tellers.line(&w, "look ", i)
+    Tellers.single(&w, l.high)
+    Tellers.single(&w, l.low)
+    Tellers.point(&w, l.way)
+  }
+}
+/// `BaseGameSection::doUpdate` and the camera behind it.
+export positional fn go_on(o: &Outing, press: Pads.Press) {
+  if o.end != .goes_on { return }
+  let c = &o.cast
+  Pads.read(&c.pad, press)
+  if o.hold_ticks > 0 { o.hold_ticks -= 1 }
+  if o.is_ground { pass_time(&c, o.is_held) }
+  wrap(c.time += 1)
+  c.sound_count = 0
+  c.turn = (c.turn + 1) % 3
+  for i in 0..Casts.pikis_most { if c.errands[i].is_searching { Errands.search_on(&c.errands[i], c.site.trail) } }
+  if not stands_still(o) {
+    for n in 0..2u32 {
+      Captains.update(&c, n)
+      if let at = c.captains[n].cloud { Hunts.cloud(&c, n, at) }
+      c.captains[n].cloud = none
+      Captains.animate(&c, n)
+      Hunts.settle(&c)
+    }
+    if let k = c.way_out { ask(&o, c.things[k].role) }
+    if not c.page.is_open {
+      Pikis.begin_turns(&c)
+      for i in 0..Casts.pikis_most {
+        Pikis.take_turn(&c, i)
+        Hunts.settle(&c)
+      }
+      Hauls.act_all(&c)
+      Things.act_all(&c)
+      Hunts.act_some(&c, 0, Breeds.plants_from)
+      Plants.act_all(&c)
+      Hunts.act_some(&c, Breeds.plants_from, 1000)
+    }
+    // `Navi::doEntry`: who is lost isn't drawn any more.
+    for n in 0..2u32 {
+      if c.captains[n].is_lost {
+        c.bodies[n].sight = c.bodies[n].sight & (Casts.is_middling | Casts.is_far | Casts.has_company)
+      }
+    }
+  }
+  if c.is_filming or not c.is_active { Captains.take_lead(&c) }
+  if not stands_still(o) { meet(&c) }
+  if c.is_filming and not o.asks { end_film(&o) }
+  if o.end != .goes_on { return }
+  if o.hold_ticks > 0 { o.hold_ticks -= 1 }
+  if o.leads_on { decide(&o) }
+  if not c.page.is_open { Captains.look(&c, not stands_still(o)) }
+  Things.open_hall(&c)
+}
+// What touches what, and then everybody goes on.
+positional fn meet(c: &Casts.Cast) {
+  for i in 0..Casts.bodies_most { Casts.set_eager(&c, u16(i), c.bodies[i].is_eager) }
+  Pyramids.begin_round(&c.round, &c.near, c.is_first)
+  while true bound 4194304 {
+    let m = Pyramids.next_meeting(&c.round, &c.near) else { break }
+    touch(&c, m)
+  }
+  c.is_first = false
+  for n in 0..2u32 { Captains.go_on(&c, n) }
+  if c.page.is_open { return }
+  Meets.go_on(&c)
+  Hauls.go_on(&c)
+  Things.go_on(&c)
+  Hunts.go_on(&c)
+}
+positional fn stands_still(o: Outing) -> bool { return o.is_held and o.hold_ticks == 0 }
+// `setPause`.
+positional fn hold(o: &Outing, on: bool) {
+  if on and stands_still(o) { return }
+  o.is_held = on
+  o.hold_ticks = 3
+}
+// `openCaveMoreMenu` and `openKanketuMenu`.
+positional fn ask(o: &Outing, way: Casts.Role) {
+  o.cast.way_out = none
+  if not o.leads_on or not o.cast.is_active or (o.asks and o.way == way) { return }
+  o.asks = true
+  o.is_asked = true
+  o.way = way
+  // `openCaveInMenu` marks who goes along.
+  if way == .cave {
+    let c = &o.cast
+    let who: u32 in 0..2 = if c.captains[0].leads then 0 else 1
+    for i in 0..Casts.pikis_most {
+      let state = c.pikis[i].state
+      let is_near = if let n = c.pikis[i].captain then n == who else false
+      c.pikis[i].goes_along = c.pikis[i].is_there
+          and c.pikis[i].act == Casts.in_squad
+          and is_near
+          and state != Casts.piki_flies
+          and state != Casts.piki_drops
+    }
+  }
+  hold(&o, true)
+}
+// The end of a film: what it was about comes to pass.
+positional fn end_film(o: &Outing) {
+  let c = &o.cast
+  let f = c.films[0]
+  match f.scene {
+    goes_down { o.end = .down }
+    goes_up { o.end = .up }
+    nobody { o.end = .no_pikmin }
+    lands { Pikis.land_all(&c) }
+    comes_back { if c.is_extinct { Casts.film(&c, .supplies, 0) } else { Pikis.ground_all(&c) } }
+    day_begins { if c.is_extinct { Casts.film(&c, .supplies, 0) } }
+    supplies { c.is_extinct = false }
+    falls { if c.captains[1 - f.who].is_lost { o.end = .no_captains } }
+  }
+  if o.end != .goes_on { return }
+  for i in 1..c.film_count { c.films[i - 1] = c.films[i] }
+  if c.film_count > 0 { c.film_count -= 1 }
+  if f.scene == .falls { Captains.pass_on(&c, f.who) }
+  c.is_filming = false
+  if f.scene == .falls { let _ = Captains.lose(&c, f.who) }
+  if c.film_count > 0 { c.is_filming = true }
+}
+/// How many Pikmin are alive.
+export positional fn head_count(c: Casts.Cast) -> u32 {
+  return count(for i in 0..Casts.pikis_most where c.pikis[i].is_there)
+}
+const whistler: u32 = 41
+const n128000: Gekkos.Single = Gekkos.of("128000")
+const n900: Gekkos.Single = Gekkos.of("900")
+struct Nearest { radar: Readings.Radar far: Gekkos.Single }
+// `calcOtakaraLevel`: how far the nearest treasure is. It throws the dice while all there are lie too far off.
+positional fn listen_for_treasures(c: &Casts.Cast) -> Nearest {
+  if not c.captains[0].leads and not c.captains[1].leads { return Nearest(radar = .is_unknown, far = n900) }
+  // `mFuefukiCount`: an Antenna Beetle drowns the gauge out.
+  if any(for f in 0..c.foe_count { c.foes[f].id == whistler and c.foes[f].is_there and c.foes[f].haul == none }) {
+    if c.whistled == 0 { return Nearest(radar = .is_drowned, far = n900) }
+    c.whistled -= 1
+    return Nearest(radar = .is_whistled, far = n900)
+  }
+  let at = Casts.place_of(c, if c.captains[0].leads then 0 else 1)
+  var is_any = false
+  var is_near = false
+  var least = n900
+  for k in 0..Casts.loads_most {
+    if not c.hauls[k].is_there or not c.hauls[k].is_treasure { continue }
+    is_any = true
+    let far = Points.ground_length(Points.minus(c.hauls[k].load.body.at, at)).minus(if c.hauls[k].is_unseen then n128000
+        else c.bodies[Casts.load_body(k)].w.radius)
+    if not far.at_most(least) { continue }
+    is_near = true
+    least = far
+  }
+  for f in 0..c.foe_count {
+    // Also of one that is gone and never let it fall.
+    // The Waterwraith on its rollers keeps quiet about what it holds.
+    if c.foes[f].treasure == none
+        or (c.foes[f].id == 99
+            and c.cave != Casts.first_isle
+            and not (c.cave == Casts.fourth_isle and not c.sends_off)) {
+      continue
+    }
+    let b = Casts.foe_body(f)
+    is_any = true
+    let far = Points.ground_length(Points.minus(c.bodies[b].w.at, at)).minus(c.bodies[b].w.radius)
+    if not far.at_most(least) { continue }
+    is_near = true
+    least = far
+  }
+  if is_near { return Nearest(radar = .near, far = least) }
+  if is_any { let _ = Floorplans.roll(&c.dice) }
+  return Nearest(radar = if is_any then .too_far else .none_left, far = n900)
+}
+/// `updateCaveScreen`: what the screen over the floor is told.
+positional fn tell_screen(o: &Outing) {
+  let c = &o.cast
+  let near = listen_for_treasures(&c)
+  let r = &o.shown
+  r.far = near.far
+  r.radar = u32(near.radar)
+  r.is_done = false
+  let is_empty = near.radar == .none_left
+  if is_empty and not o.is_told { r.is_done = true o.is_told = true }
+  if is_empty {
+    r.is_dark = true
+  } else if r.is_dark and near.radar != .is_unknown {
+    r.is_dark = false
+    o.is_told = false
+  }
+  r.is_last = not c.sends_off
+  r.floor = o.number + 1
+  r.out = head_count(c)
+  r.all = r.out
+  r.money = wrap(u32(c.money))
+  let leader: u32 = if c.captains[0].leads then 0 else if c.captains[1].leads then 1 else if c.holder == 0 then 1 else 0
+  for n in 0..2u32 {
+    let p = &r.people[n]
+    p.life = c.captains[n].health.over(c.navi_set[Settings.navi_max_health])
+    p.followers = count(for i in 0..Casts.pikis_most where c.pikis[i].is_there
+        and c.pikis[i].act == Casts.in_squad
+        and c.pikis[i].captain == n)
+    p.next = 0
+    if let i = c.captains[n].first_thrown { p.next = c.members[i].color * Squads.leaves + 1 + c.members[i].leaf }
+    p.hot = wrap(u32(c.sprays[0]))
+    p.bitter = wrap(u32(c.sprays[1]))
+    p.leads = n == leader
+  }
+  o.is_shown = true
+}
+// What `CaveState::exec` does after the floor itself: nobody may be left, and who was asked may have an answer.
+positional fn decide(o: &Outing) {
+  let c = &o.cast
+  if o.is_ground { let _ = listen_for_treasures(&c) } else { tell_screen(&o) }
+  if o.is_ground
+      and not stands_still(o)
+      and not o.asks
+      and c.is_active
+      and not c.is_filming
+      and c.hour.above(c.hours[Settings.hour_ends]) {
+    c.is_active = false
+    o.end = .day_over
+    return
+  }
+  if not c.is_filming
+      and not c.is_extinct
+      and head_count(c) == 0
+      and Sprouts.head_count(c) == 0
+      and not any(for k in 0..5 { c.stored[k][0] + c.stored[k][1] + c.stored[k][2] > 0 }) {
+    c.is_active = false
+    Casts.film(&c, .nobody, 0)
+    return
+  }
+  if not o.asks { return }
+  if o.is_asked {
+    o.is_asked = false
+    return
+  }
+  if c.pad.pressed & (Pads.key_a | Pads.key_b) == 0 { return }
+  o.asks = false
+  hold(&o, false)
+  if c.pad.pressed & Pads.key_a == 0 { return }
+  // Above ground the day goes on until the squad is down there.
+  if o.way != .cave { c.is_active = false }
+  Casts.film(&c, if o.way == .hole or o.way == .cave then .goes_down else .goes_up, 0)
+}
+// Whether it goes on from here: from a floor all do.
+positional fn goes_on(o: Outing, i: u32 in 0..Casts.pikis_most) -> bool {
+  return o.way != .cave or (o.cast.pikis[i].goes_along and o.cast.pikis[i].act == Casts.in_squad)
+}
+/// `PikiMgr::killDayEndPikmins` and `forceEnterPikmins`: who is in the Onyons and the ship after the day, and who was
+/// [left] behind: all but those in a squad and those near the landing place, an Onyon or the ship. On the first day
+/// nobody is.
+export positional fn end_day(c: Casts.Cast, course: Courses.Course, stored: &[[i32; 3]; 5], left: &[[i32; 3]; 5]) {
+  for k in 0..5 {
+    for leaf in 0..3 {
+      stored[k][leaf] = c.stored[k][leaf]
+      left[k][leaf] = 0
+    }
+  }
+  let frame = stack(Frames.Frame)
+  Frames.standing(
+    &frame,
+    Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one),
+    Bearings.half_turn.times(part180.times(course.angle)),
+    course.start,
+  )
+  let pad = Frames.placed(frame, Points.Point(x = Gekkos.of("33"), y = Gekkos.zero, z = Gekkos.zero))
+  for i in 0..Casts.pikis_most {
+    if not c.pikis[i].is_there or not c.bodies[Casts.body_of(i)].is_alive { continue }
+    let color: u32 in 0..5 = c.members[i].color else { continue }
+    let leaf: u32 in 0..3 = c.members[i].leaf else { continue }
+    let at = Casts.place_of(c, Casts.body_of(i))
+    let is_safe = c.day == 0
+        or c.pikis[i].act == Casts.in_squad
+        or Points.ground_square(at, pad).less(Gekkos.of("139876"))
+        or any(for h in 0..c.home_count { Points.distance(c.homes[h].at, at).less(Gekkos.of("300")) })
+    if is_safe { wrap(stored[color][leaf] += 1) } else { wrap(left[color][leaf] += 1) }
+  }
+}
+positional fn tell_night(o: Outing, w: &Texts.Writer) {
+  let stored = stack([[i32; 3]; 5])
+  let left = stack([[i32; 3]; 5])
+  end_day(o.cast, o.course, &stored, &left)
+  Tellers.line(&w, "night ", u32(max(wrap(o.cast.day + 1), 0)))
+  for k in 0..5 { for leaf in 0..3 { Tellers.whole(&w, stored[k][leaf]) } }
+  for k in 0..5 { for leaf in 0..3 { Tellers.whole(&w, left[k][leaf]) } }
+  var nth: u32 = 0
+  var kept: u32 = 0
+  for n in 0..o.plan.count {
+    if not is_remembered(o.cast, o.plan.seeds[n]) { continue }
+    Tellers.line(&w, "seed ", nth)
+    wrap(nth += 1)
+    Tellers.whole(&w, o.plan.seeds[n].keeps)
+    Tellers.whole(&w, o.plan.seeds[n].rests)
+    Tellers.whole(&w, lost_of(o.cast, o.plan.seeds[n], n))
+    Tellers.whole(&w, o.cast.day)
+    Tellers.whole(&w, o.plan.seeds[n].until)
+    Tellers.point(&w, whole_place(o.plan.seeds[n]))
+    if o.plan.seeds[n].keeps & 2 != 0 { wrap(kept += 1) }
+  }
+  Tellers.line(&w, "kept ", kept)
+  // Of a gate its number, its strength and how many parts are down.
+  Tellers.word(&w, wrap(kept * 12))
+  Tellers.word(&w, 0)
+}
+/// `GeneratorCache::saveGenerator`: whether a seed is remembered until the next visit.
+export positional fn is_remembered(c: Casts.Cast, g: Courses.Seed) -> bool {
+  return g.keeps & 1 != 0 and (g.until == -1 or c.day < g.until)
+}
+/// How much of what the [n]th seed has brought is gone.
+export positional fn lost_of(c: Casts.Cast, g: Courses.Seed, n: u32) -> i32 {
+  if g.what == .foe {
+    if Herbals.row_of(g.id) != none { return g.dead }
+    // What has become something to carry counts as gone.
+    let there = count(for f in 0..c.foe_count where c.foes[f].is_there
+        and c.foes[f].haul == none
+        and c.foes[f].seed == n)
+    return wrap(clamp(g.many, 0, 10) - i32(there))
+  }
+  if g.what == .load {
+    return if any(for k in 0..Casts.loads_most { c.hauls[k].is_there and c.hauls[k].seed == n }) then g.dead
+        else wrap(g.dead + 1)
+  }
+  return g.dead
+}
+// It is kept in whole numbers.
+positional fn whole_place(g: Courses.Seed) -> Points.Point {
+  return Points.Point(
+    x = Gekkos.whole(Gekkos.cut(g.at.x)),
+    y = Gekkos.whole(Gekkos.cut(g.at.y)),
+    z = Gekkos.whole(Gekkos.cut(g.at.z)),
+  )
+}
+/// How the floor ended, and who goes on from it.
+export positional fn tell_end(o: Outing, w: &Texts.Writer) {
+  Tellers.line(&w, "over ", u32(o.end))
+  // The page with what was found counts everything anew.
+  Tellers.whole(&w, if o.end == .up or o.end == .no_pikmin then 0 else o.cast.money)
+  Tellers.flag(&w, o.cast.is_active and o.end != .no_captains)
+  for n in 0..2u32 {
+    let falls = o.end == .no_captains
+    Tellers.flag(&w, o.cast.bodies[n].is_alive and not falls)
+    Tellers.single(&w, if falls then Gekkos.zero else o.cast.captains[n].health)
+    Tellers.flag(&w, o.cast.captains[n].is_lost or falls)
+  }
+  if o.end == .day_over { tell_night(o, &w) }
+  if o.end != .down and o.end != .up { return }
+  for color in 0..Squads.colors {
+    for leaf in 0..Squads.leaves {
+      Tellers.word(
+        &w,
+        count(for i in 0..Casts.pikis_most where o.cast.pikis[i].is_there
+            and goes_on(o, i)
+            and o.cast.members[i].color == color
+            and o.cast.members[i].leaf == leaf),
+      )
+    }
+  }
+}
+// `getVelocity`.
+// `getVelocity`.
+positional fn speed_of(c: Casts.Cast, n: u16 in 0..Casts.bodies_most) -> Points.Point {
+  let k = Casts.load_of(n) else { return c.bodies[n].w.velocity }
+  return c.hauls[k].load.body.velocity
+}
+positional fn touch(c: &Casts.Cast, m: Pyramids.Meeting) {
+  if Casts.can_touch(c, m.a, m.b) {
+    let all = stack(Parts.Contacts)
+    Casts.find_contacts(c, m.a, m.b, &all)
+    let gives_way = c.bodies[m.a].gives_way and c.bodies[m.b].gives_way
+    for i in 0..all.count {
+      roll_by(&c, m, all.all[i])
+      let two = Walkers.press(&c.bodies[m.a].w, &c.bodies[m.b].w, all.all[i].way, c.world.time, gives_way)
+      // Each is told of a ball: the first one of the second of the two that [Parts.Contact] names, and the other of the first.
+      let touch = all.all[i]
+      let first = if touch.first == 0 then m.a else m.b
+      let second = if touch.first == 0 then m.b else m.a
+      if m.a < 2 { Captains.meet(&c, min(u32(m.a), 1), m.b) }
+      if let h = Casts.honey_of(m.a) { Honeys.meet(&c, h, m.b, c.bodies[m.b].w.velocity) }
+      if let k = Casts.piki_of(m.a) { Meets.meet(&c, k, m.b, second, touch.other) }
+      if let p = Casts.plant_of(m.a) { Plants.brush(&c, p, m.b, speed_of(c, m.b)) }
+      if let f = Casts.foe_of(m.a) { Hunts.meet(&c, f, m.b, touch.one, touch.other) }
+      if m.b < 2 { Captains.meet(&c, min(u32(m.b), 1), m.a) }
+      if let h = Casts.honey_of(m.b) { Honeys.meet(&c, h, m.a, c.bodies[m.a].w.velocity) }
+      if let k = Casts.piki_of(m.b) { Meets.meet(&c, k, m.a, first, touch.one) }
+      if let p = Casts.plant_of(m.b) { Plants.brush(&c, p, m.a, speed_of(c, m.a)) }
+      if let f = Casts.foe_of(m.b) { Hunts.meet(&c, f, m.a, touch.other, touch.one) }
+      Walkers.bounce(&c.bodies[m.a].w, &c.bodies[m.b].w, two, gives_way)
+    }
+  }
+  if m.is_noted and c.bodies[m.a].kind != .thing { Pyramids.note(&c.near, m.a, m.b, Casts.gap(c, m.a, m.b)) }
+}
+
+positional fn wide_of(c: Casts.Cast, n: u16 in 0..Casts.bodies_most) -> Gekkos.Single {
+  return if c.bodies[n].kind == .foe then c.bodies[n].ball_scale else Gekkos.one
+}
+// How fast each of two is where they touch, if it is a load.
+positional fn roll_by(c: &Casts.Cast, m: Pyramids.Meeting, touch: Parts.Contact) {
+  let a: u32 in 0..Casts.loads_most? = Casts.load_of(m.a)
+  let b: u32 in 0..Casts.loads_most? = Casts.load_of(m.b)
+  if a == none and b == none { return }
+  let normal = Walkers.normal_of(touch.way)
+  let first = if touch.first == 0 then m.a else m.b
+  let second = if touch.first == 0 then m.b else m.a
+  if let k = a {
+    let radius = c.trees[c.bodies[first].tree].balls[touch.one].radius.times(wide_of(c, first))
+    c.bodies[m.a].w.there = Hauls.speed_at(
+      c,
+      k,
+      Points.plus(c.bodies[first].balls.at[touch.one], Points.times(normal, radius)),
+    )
+  }
+  if let k = b {
+    let radius = c.trees[c.bodies[second].tree].balls[touch.other].radius.times(wide_of(c, second))
+    c.bodies[m.b].w.there = Hauls.speed_at(
+      c,
+      k,
+      Points.minus(c.bodies[second].balls.at[touch.other], Points.times(normal, radius)),
+    )
+  }
+}
+
+positional fn tell_clock(c: Casts.Cast, k: Poses.Clock, w: &Texts.Writer) {
+  Tellers.whole(&w, k.move)
+  Tellers.single(&w, k.time)
+  Tellers.word(&w, (if k.has_ended then 1 else 0) | (if k.finishes then 2 else 0))
+  Tellers.whole(&w, Poses.key_frame(c.poses, k))
+}
+positional fn tell_captain(c: Casts.Cast, n: u32 in 0..2, w: &Texts.Writer) {
+  Tellers.line(&w, "captain ", n)
+  let b = c.bodies[n].w
+  Tellers.point(&w, b.at)
+  Tellers.point(&w, b.velocity)
+  Tellers.point(&w, b.target)
+  Tellers.single(&w, b.facing)
+  Tellers.word(&w, c.captains[n].state)
+  tell_clock(c, c.bodies[n].own, &w)
+  tell_clock(c, c.bodies[n].legs, &w)
+  Tellers.single(&w, c.bodies[n].speed)
+  Tellers.flag(&w, b.floor != Terrains.no_face)
+  Tellers.point(&w, if b.floor != Terrains.no_face then b.floor_way else Points.nowhere)
+  Tellers.whole(&w, b.room)
+  Tellers.line(&w, "whistle ", n)
+  let s = c.captains[n].whistle
+  Tellers.word(&w, s.state)
+  Tellers.single(&w, s.radius)
+  Tellers.single(&w, s.time)
+  Tellers.point(&w, s.beside)
+  Tellers.point(&w, s.at)
+  Tellers.point(&w, s.way)
+  Tellers.single(&w, c.captains[n].still)
+  Tellers.word(&w, c.captains[n].throw_wait)
+  Tellers.word(&w, c.captains[n].part_wait)
+  Tellers.point(&w, c.captains[n].stick)
+  Tellers.single(&w, c.captains[n].stick_angle)
+  Tellers.word(&w, c.captains[n].stick_band)
+  Tellers.whole(&w, c.captains[n].stick_count)
+  Tellers.flag(&w, c.captains[n].has_gone)
+  Tellers.flag(&w, c.captains[n].is_sorted)
+  Tellers.flag(&w, c.captains[n].rests)
+  Tellers.flag(&w, c.captains[n].leads)
+  Tellers.single(&w, c.captains[n].health)
+  Tellers.word(&w, c.captains[n].guard)
+  Tellers.word(&w, c.bodies[n].sight)
+  Tellers.line(&w, "plate ", n)
+  Tellers.point(&w, c.captains[n].squad.at)
+  Tellers.single(&w, c.captains[n].squad.angle)
+  Tellers.single(&w, c.captains[n].squad.long)
+  Tellers.whole(&w, c.captains[n].squad.count)
+  Tellers.whole(&w, c.captains[n].squad.active)
+  Tellers.line(&w, "balls ", n)
+  for i in 0..c.trees[c.bodies[n].tree].count { Tellers.point(&w, c.bodies[n].balls.at[i]) }
+}
+positional fn tell_seer(c: Casts.Cast, n: u32 in 0..2, w: &Texts.Writer) {
+  Tellers.line(&w, "camera ", n)
+  Tellers.point(&w, c.seers[n].at)
+  Tellers.single(&w, c.seers[n].distance)
+  Tellers.single(&w, c.seers[n].distance_to)
+  Tellers.single(&w, c.seers[n].angle)
+  Tellers.single(&w, c.seers[n].angle_to)
+  Tellers.single(&w, c.seers[n].tilt)
+  Tellers.single(&w, c.seers[n].tilt_to)
+  Tellers.single(&w, c.seers[n].wide)
+  Tellers.single(&w, c.seers[n].near)
+  Tellers.single(&w, c.seers[n].far)
+  Tellers.point(&w, c.seers[n].at_to)
+  Tellers.single(&w, c.seers[n].slide)
+  Tellers.single(&w, c.seers[n].follow_time)
+  Tellers.single(&w, c.seers[n].held_time)
+  Tellers.word(&w, c.seers[n].zoom)
+  Tellers.flag(&w, c.seers[n].is_high)
+  Tellers.flag(&w, c.seers[n].is_changing)
+  Tellers.flag(&w, c.seers[n].tilts_over)
+  Tellers.frame(&w, c.seers[n].frame)
+  Tellers.line(&w, "planes ", n)
+  Tellers.single(&w, c.seers[n].aspect)
+  Tellers.flag(&w, c.watched == n)
+  for p in c.seers[n].planes {
+    Tellers.point(&w, p.way)
+    Tellers.single(&w, p.offset)
+  }
+  Tellers.single(&w, c.seers[n].lens)
+  Tellers.single(&w, c.seers[n].size)
+}
+positional fn tell_pikmin(c: Casts.Cast, i: u32 in 0..Casts.pikis_most, w: &Texts.Writer) {
+  let b = Casts.body_of(i)
+  Tellers.line(&w, "pikmin ", i)
+  Tellers.point(&w, c.bodies[b].w.at)
+  Tellers.point(&w, c.bodies[b].w.velocity)
+  Tellers.point(&w, c.bodies[b].w.target)
+  Tellers.single(&w, c.bodies[b].w.facing)
+  Tellers.word(&w, c.pikis[i].state)
+  Tellers.whole(&w, c.pikis[i].act)
+  Tellers.word(&w, c.members[i].color)
+  Tellers.word(&w, c.members[i].leaf)
+  Tellers.whole(&w, if let n = c.pikis[i].captain then i32(n) else -1)
+  tell_clock(c, c.bodies[b].own, &w)
+  tell_clock(c, c.bodies[b].legs, &w)
+  Tellers.single(&w, c.bodies[b].speed)
+  Tellers.single(&w, c.pikis[i].neck_side)
+  Tellers.single(&w, c.pikis[i].neck_up)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.flag(&w, c.bodies[b].w.floor != Terrains.no_face)
+  Tellers.point(&w, c.bodies[b].balls.at[0])
+  Tellers.line(&w, "mind ", i)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.whole(&w, c.pikis[i].turn)
+  Tellers.word(&w, c.near.bodies[b].known_count)
+  if c.pikis[i].act == Casts.in_squad {
+    Tellers.whole(&w, c.members[i].slot)
+    Tellers.word(&w, match c.pikis[i].order.order { none { 0 } formed { 1 } sorting { 2 } })
+    Tellers.word(&w, c.pikis[i].order.band)
+    Tellers.word(&w, c.pikis[i].order.wall_count)
+    Tellers.single(&w, c.pikis[i].order.walked)
+    Tellers.flag(&w, c.pikis[i].order.is_bored)
+  } else if c.pikis[i].act == Casts.is_free {
+    Tellers.word(&w, c.pikis[i].mood)
+    Tellers.word(&w, c.pikis[i].delay)
+  } else if c.pikis[i].act == Casts.fights {
+    Tellers.word(
+      &w,
+      match c.pikis[i].fight { strikes { 0 } nears { 1 } nears_to_jump { 2 } jumps { 3 } searches { 4 } },
+    )
+    Tellers.word(&w, c.pikis[i].foe)
+  } else if c.pikis[i].act == Casts.hauls {
+    Tellers.word(&w, match c.pikis[i].haul { goes { 0 } lifts { 1 } carries { 2 } })
+    Tellers.word(&w, if c.hauls[c.pikis[i].load].is_there then Casts.load_body(c.pikis[i].load) else 999)
+    Tellers.whole(&w, c.pikis[i].place)
+    Tellers.whole(&w, c.pikis[i].waits)
+    Tellers.flag(&w, c.pikis[i].has_lifted)
+    Tellers.flag(&w, c.pikis[i].leads)
+    if c.pikis[i].leads { Tellers.point(&w, c.errands[i].way) }
+  }
+  if let who = c.bodies[b].stuck_to {
+    Tellers.word(&w, who)
+    Tellers.flag(&w, c.bodies[b].in_mouth)
+    if c.bodies[b].slot != -1 and not c.bodies[b].in_mouth {
+      Tellers.whole(&w, c.bodies[b].slot)
+    } else if not c.bodies[b].in_mouth {
+      Tellers.word(&w, c.trees[c.bodies[who].tree].balls[c.bodies[b].stuck_ball].id)
+      let is_ball = not Parts.is_tube(c.trees[c.bodies[who].tree], c.bodies[b].stuck_ball)
+      let grip = c.bodies[b].hold
+      Tellers.point(&w, if is_ball then grip else Points.Point(x = Gekkos.zero, y = grip.y, z = Gekkos.zero))
+    }
+    Tellers.frame(&w, c.bodies[b].frame)
+  }
+}
+positional fn tell_barrel(c: Casts.Cast, w: &Texts.Writer) {
+  let b = Casts.barrel_body
+  Tellers.line(&w, "barrel ", 0)
+  Tellers.point(&w, c.barrel.at)
+  Tellers.flag(&w, c.barrel.stands)
+  Tellers.single(&w, c.barrel.life)
+  Tellers.single(&w, c.bodies[b].w.radius)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.point(&w, c.bodies[b].balls.at[0])
+}
+positional fn tell_mound(c: Casts.Cast, m: u32 in 0..Casts.mounds_most, w: &Texts.Writer) {
+  let b = Casts.mound_body(m)
+  Tellers.line(&w, "mound ", m)
+  Tellers.point(&w, c.mounds[m].at)
+  Tellers.flag(&w, c.bodies[b].is_alive)
+  Tellers.single(&w, c.mounds[m].left)
+  Tellers.single(&w, if c.mounds[m].is_open then Gekkos.zero else c.mounds[m].life)
+  Tellers.single(&w, c.bodies[b].w.radius)
+  Tellers.whole(&w, c.turn_of[b])
+}
+positional fn tell_honey(c: Casts.Cast, h: u32 in 0..Casts.honeys_most, w: &Texts.Writer) {
+  let b = Casts.honey_body(h)
+  Tellers.line(&w, "honey ", h)
+  Tellers.point(&w, c.bodies[b].w.at)
+  Tellers.point(&w, c.bodies[b].w.velocity)
+  Tellers.word(&w, c.honeys[h].state)
+  Tellers.word(&w, c.honeys[h].kind)
+  Tellers.flag(&w, c.bodies[b].is_alive)
+  tell_clock(c, c.bodies[b].own, &w)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.point(&w, c.bodies[b].balls.at[0])
+}
+positional fn tell_sprout(c: Casts.Cast, s: u32 in 0..Casts.sprouts_most, w: &Texts.Writer) {
+  let b = Casts.sprout_body(s)
+  Tellers.line(&w, "sprout ", s)
+  Tellers.point(&w, c.bodies[b].w.at)
+  Tellers.point(&w, c.bodies[b].w.velocity)
+  Tellers.word(&w, c.sprouts[s].state)
+  Tellers.word(&w, c.sprouts[s].color)
+  Tellers.word(&w, c.sprouts[s].leaf)
+  Tellers.flag(&w, c.bodies[b].is_alive)
+  tell_clock(c, c.bodies[b].own, &w)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.frame(&w, c.bodies[b].frame)
+  Tellers.point(&w, c.bodies[b].balls.at[0])
+}
+positional fn tell_gate(c: Casts.Cast, g: u32 in 0..Casts.gates_most, w: &Texts.Writer) {
+  let b = Casts.gate_body(g)
+  // Each kind is counted for itself.
+  var nth: u32 = 0
+  for k in 0..g { if c.gates[k].is_live == c.gates[g].is_live { nth = wrap(nth + 1) } }
+  Tellers.line(&w, if c.gates[g].is_live then "fence " else "gate ", nth)
+  Tellers.point(&w, c.gates[g].at)
+  Tellers.single(&w, c.bodies[b].w.facing)
+  Tellers.word(&w, c.gates[g].state)
+  Tellers.single(&w, c.gates[g].life)
+  Tellers.single(&w, c.gates[g].harm)
+  Tellers.whole(&w, c.gates[g].gone)
+  Tellers.flag(&w, c.bodies[b].is_alive)
+  tell_clock(c, c.bodies[b].own, &w)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.whole(&w, c.gates[g].bustle)
+  Tellers.whole(&w, c.gates[g].new_bustle)
+  Tellers.frame(&w, c.boards.boards[c.gates[g].board].frame)
+}
+positional fn tell_plant(c: Casts.Cast, n: u32, p: u32 in 0..Casts.plants_most, w: &Texts.Writer) {
+  let b = Casts.first_plant + p
+  Tellers.line(&w, "plant ", n)
+  Tellers.point(&w, c.bodies[b].w.at)
+  Tellers.single(&w, c.bodies[b].w.facing)
+  Tellers.flag(&w, c.plants[p].sways)
+  tell_clock(c, c.bodies[b].own, &w)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.point(&w, c.bodies[b].w.center)
+  for i in 0..c.trees[c.bodies[b].tree].count { Tellers.point(&w, c.bodies[b].balls.at[i]) }
+}
+// What the events of an enemy tell of sounds and of who counts what is left out.
+const told: u32 = 0x607FDFFF
+positional fn tell_foe(c: Casts.Cast, f: u32 in 0..Casts.foes_most, w: &Texts.Writer) {
+  let b = Casts.foe_body(f)
+  Tellers.line(&w, "foe ", f)
+  Tellers.word(&w, c.foes[f].id)
+  Tellers.point(&w, c.bodies[b].w.at)
+  Tellers.point(&w, c.bodies[b].w.velocity)
+  Tellers.point(&w, c.bodies[b].w.target)
+  Tellers.single(&w, c.bodies[b].w.facing)
+  // The Burrowing Snagret doesn't hop, so what it does after that has other numbers in the original.
+  Tellers.word(
+    &w,
+    if c.foes[f].id == Snakes.crow and c.foes[f].state > Snakes.goes_home then c.foes[f].state - 2 else c.foes[f].state,
+  )
+  Tellers.word(&w, u32(u8(c.foes[f].life)))
+  tell_clock(c, c.bodies[b].own, &w)
+  Tellers.single(&w, c.bodies[b].speed)
+  Tellers.single(&w, c.foes[f].health)
+  Tellers.single(&w, c.foes[f].harm)
+  Tellers.single(&w, c.foes[f].itch)
+  Tellers.single(&w, c.foes[f].hurt_time)
+  Tellers.single(&w, c.foes[f].stun_time)
+  Tellers.point(&w, c.foes[f].lean)
+  Tellers.point(&w, c.foes[f].scale)
+  Tellers.whole(&w, c.foes[f].stuck)
+  Tellers.word(&w, c.foes[f].signs & told)
+  Tellers.word(&w, c.foes[f].more)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.flag(&w, c.bodies[b].w.floor != Terrains.no_face)
+  Tellers.point(&w, c.bodies[b].w.center)
+  for i in 0..c.trees[c.bodies[b].tree].count { Tellers.point(&w, c.bodies[b].balls.at[i]) }
+  Tellers.line(&w, "fight ", f)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.word(&w, if let k = c.foes[f].cue then k else 0xFFFFFFFF)
+  Tellers.word(&w, if let p = c.foes[f].prey then p else 65535)
+  Tellers.point(&w, c.foes[f].home)
+  Tellers.single(&w, c.bodies[b].w.mass)
+  for m in 0..c.breeds[c.foes[f].breed].mouth_count {
+    Tellers.word(&w, if let p = c.notes[f].mouths[m] then p else 65535)
+  }
+}
+positional fn tell_load(c: Casts.Cast, k: u32 in 0..Casts.loads_most, w: &Texts.Writer) {
+  let b = Casts.load_body(k)
+  Tellers.line(&w, "load ", k)
+  Tellers.point(&w, c.hauls[k].load.body.at)
+  Tellers.point(&w, c.hauls[k].load.body.velocity)
+  Tellers.word(&w, match c.hauls[k].state { lies { 0 } has_come { 7 } goes_in { 1 } grows { 5 } })
+  Tellers.frame(&w, c.hauls[k].load.frame)
+  Tellers.flag(&w, c.hauls[k].load.is_up)
+  Tellers.whole(&w, Loads.strength(c.hauls[k].load))
+  Tellers.single(&w, c.hauls[k].load.power)
+  Tellers.single(&w, c.hauls[k].load.turn)
+  Tellers.whole(&w, c.hauls[k].load.claims)
+  Tellers.whole(&w, c.hauls[k].load.wall_time)
+  Tellers.flag(&w, c.bodies[b].is_alive)
+  Tellers.word(&w, c.bodies[b].sight)
+  Tellers.point(&w, c.bodies[b].balls.at[0])
+  if c.hauls[k].is_treasure { Tellers.single(&w, c.bodies[b].own.time) }
+  Tellers.line(&w, "roll ", k)
+  Tellers.whole(&w, c.turn_of[b])
+  Tellers.point(&w, c.hauls[k].stiff.at)
+  Tellers.single(&w, c.hauls[k].stiff.turn.w)
+  Tellers.point(&w, c.hauls[k].stiff.turn.v)
+  Tellers.point(&w, c.hauls[k].stiff.momentum)
+  Tellers.point(&w, c.hauls[k].stiff.spin)
+  Tellers.flag(&w, c.hauls[k].has_hit)
+  for i in 0..c.hauls[k].bead_count {
+    Tellers.point(&w, c.hauls[k].beads[i].at)
+    Tellers.flag(&w, c.hauls[k].beads[i].touches)
+  }
+}
+positional fn tell_day(c: Casts.Cast, w: &Texts.Writer) {
+  Tellers.line(&w, "day ", u32(max(c.day, 0)))
+  Tellers.single(&w, c.hour)
+  Tellers.single(&w, c.clock)
+  Tellers.whole(&w, c.coins)
+  Tellers.flag(&w, c.is_active)
+  for k in 0..5 { for l in 0..3 { Tellers.whole(&w, c.stored[k][l]) } }
+  for h in 0..c.home_count {
+    let n = Homes.body_of(h)
+    Tellers.line(&w, "home ", h)
+    Tellers.word(&w, c.homes[h].what)
+    Tellers.point(&w, c.homes[h].at)
+    Tellers.single(&w, c.bodies[n].w.facing)
+    Tellers.whole(&w, if let s = c.homes[h].stop then i32(s) else -1)
+    tell_clock(c, c.bodies[n].own, &w)
+    Tellers.single(&w, c.bodies[n].speed)
+    Tellers.whole(&w, c.homes[h].births)
+    Tellers.whole(&w, c.homes[h].leaving)
+    Tellers.flag(&w, c.homes[h].leaves)
+    Tellers.single(&w, c.homes[h].leave_time)
+    Tellers.whole(&w, c.homes[h].purple)
+    Tellers.whole(&w, c.homes[h].white)
+    if c.homes[h].what != Homes.ship {
+      Tellers.word(&w, c.homes[h].beam)
+      Tellers.single(&w, c.homes[h].beam_wide)
+    } else {
+      Tellers.word(&w, c.homes[h].hatch)
+      if c.homes[h].hatch == Homes.waits { Tellers.single(&w, c.homes[h].hatch_time) }
+      for k in 0..3 {
+        tell_clock(c, c.homes[h].clocks[k], &w)
+        Tellers.single(&w, c.homes[h].speeds[k])
+      }
+    }
+    Tellers.word(&w, c.bodies[n].sight)
+    Tellers.whole(&w, c.turn_of[n])
+    Tellers.point(&w, c.bodies[n].w.center)
+    for i in 0..c.trees[c.bodies[n].tree].count { Tellers.point(&w, c.bodies[n].balls.at[i]) }
+  }
+}
+positional fn tell_gauges(r: Readings.Reading, w: &Texts.Writer) {
+  Tellers.line(&w, "gauge ", 0)
+  Tellers.word(&w, r.out)
+  Tellers.word(&w, r.all)
+  Tellers.word(&w, r.floor)
+  Tellers.word(&w, r.money)
+  for n in 0..2 {
+    Tellers.single(&w, r.people[n].life)
+    Tellers.word(&w, r.people[n].followers)
+    Tellers.word(&w, r.people[n].next)
+    Tellers.word(&w, r.people[n].bitter)
+    Tellers.word(&w, r.people[n].hot)
+    Tellers.flag(&w, r.people[n].leads)
+  }
+  Tellers.single(&w, r.far)
+  Tellers.word(&w, r.radar)
+  Tellers.flag(&w, r.is_last)
+  Tellers.flag(&w, r.is_dark)
+  Tellers.flag(&w, r.is_done)
+}
+/// What the page with the map says of the Pikmin: how many of each color follow the captain who leads, how many do
+/// nothing, and whether some are in the ground.
+positional fn tell_map(c: Casts.Cast, w: &Texts.Writer) {
+  let who: u32 = if c.captains[1].leads then 1 else 0
+  Tellers.line(&w, "map ", who)
+  for color in 0..5u32 {
+    Tellers.word(
+      &w,
+      count(for i in 0..Casts.pikis_most where c.pikis[i].is_there
+          and c.pikis[i].act == Casts.in_squad
+          and c.pikis[i].captain == who
+          and c.members[i].color == color),
+    )
+  }
+  Tellers.word(
+    &w,
+    count(for i in 0..Casts.pikis_most where c.pikis[i].is_there
+        and c.pikis[i].act != Casts.in_squad
+        and not works(c, i)),
+  )
+  Tellers.flag(&w, Sprouts.head_count(c) > 0)
+}
+// It carries, digs or beats against a gate.
+positional fn works(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> bool {
+  let act = c.pikis[i].act
+  return act == Casts.hauls or act == Casts.digs or act == Casts.breaks
+}
+/// What stands after tick [n].
+export positional fn tell(o: Outing, n: u32, with_cells: bool, w: &Texts.Writer) {
+  Tellers.line(&w, "tick ", n)
+  Tellers.word(&w, o.cast.dice.seed)
+  for i in 0..o.cast.foe_count { if o.cast.foes[i].is_there { tell_foe(o.cast, i, &w) } }
+  var nth: u32 = 0
+  for row in 0..Herbals.kinds {
+    for p in 0..o.cast.plant_count {
+      if o.cast.plants[p].row != row { continue }
+      tell_plant(o.cast, nth, p, &w)
+      wrap(nth += 1)
+    }
+  }
+  if o.cast.barrel.is_there { tell_barrel(o.cast, &w) }
+  if o.is_ground { tell_day(o.cast, &w) }
+  for m in 0..o.cast.mound_count { tell_mound(o.cast, m, &w) }
+  for h in 0..Casts.honeys_most { if o.cast.honeys[h].is_there { tell_honey(o.cast, h, &w) } }
+  for s in 0..Casts.sprouts_most { if o.cast.sprouts[s].is_there { tell_sprout(o.cast, s, &w) } }
+  for g in 0..o.cast.gate_count { if not o.cast.gates[g].is_live { tell_gate(o.cast, g, &w) } }
+  for g in 0..o.cast.gate_count { if o.cast.gates[g].is_live { tell_gate(o.cast, g, &w) } }
+  for i in 0..Casts.pikis_most { if o.cast.pikis[i].is_there { tell_pikmin(o.cast, i, &w) } }
+  for k in 0..Casts.loads_most { if o.cast.hauls[k].is_there { tell_load(o.cast, k, &w) } }
+  Tellers.line(&w, "money ", 0)
+  Tellers.whole(&w, o.cast.money)
+  for k in 0..2 { Tellers.whole(&w, o.cast.sprays[k]) }
+  if o.is_shown {
+    tell_gauges(o.shown, &w)
+    tell_map(o.cast, &w)
+  }
+  for i in 0..o.cast.sound_count {
+    Tellers.line(&w, "sound ", u32(o.cast.sounds[i].who))
+    Tellers.word(&w, o.cast.sounds[i].what)
+  }
+  if with_cells {
+    for layer in 0..o.cast.near.layer_count {
+      if layer >= Pyramids.layers_most { break }
+      Tellers.line(&w, "layer ", layer)
+      let all = stack([u32; 4096])
+      let count = Pyramids.list(o.cast.near, layer, &all)
+      for i in 0..min(count, 4096) { Tellers.word(&w, all[i]) }
+    }
+  }
+  for i in 0..2u32 {
+    tell_captain(o.cast, i, &w)
+    tell_seer(o.cast, i, &w)
+  }
+}

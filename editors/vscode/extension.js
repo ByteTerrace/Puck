@@ -76,8 +76,38 @@ async function stop() {
   blocks = undefined;
   const were = servers;
   servers = [];
-  for (const one of were) one.watcher?.dispose();
+  for (const one of were) {
+    one.watcher?.dispose();
+    one.judging.dispose();
+  }
   await Promise.all(were.map(one => one.client.dispose()));
+}
+
+// An empty Problems list cannot say which parts of a program are still being checked.
+function showJudgment(client) {
+  const reasons = new Map();
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
+  function show() {
+    const document = vscode.window.activeTextEditor?.document;
+    const answer = document && reasons.get(document.uri.toString());
+    if (!answer || answer.version !== document.version) return status.hide();
+    status.text = answer.pending ? '$(sync~spin) Puck checking program' : '$(warning) Puck check incomplete';
+    status.tooltip = answer.reason;
+    status.show();
+  }
+  return vscode.Disposable.from(status,
+    vscode.window.onDidChangeActiveTextEditor(show),
+    vscode.workspace.onDidCloseTextDocument(document => { reasons.delete(document.uri.toString()); show(); }),
+    client.onNotification('puck/judging', answer => {
+      const uri = client.protocol2CodeConverter.asUri(answer.uri);
+      const key = uri.toString();
+      const document = vscode.workspace.textDocuments.find(one => one.uri.toString() === key);
+      if (!document || document.version !== answer.version) return;
+      if (answer.pending) client.diagnostics?.delete(uri);
+      if (answer.reason) reasons.set(key, answer);
+      else reasons.delete(key);
+      show();
+    }));
 }
 
 // The folders that are open, those of one checkout together.
@@ -113,13 +143,15 @@ async function startOne(context, root, folders, nth, count) {
   });
   client.outputChannel.appendLine(`Starts ${server.from ?? server.command} ${server.args.join(' ')}`);
   const watcher = watchProgram(context, server.from);
+  const judging = showJudgment(client);
   try {
     await client.start();
   } catch (error) {
     watcher?.dispose();
+    judging.dispose();
     throw error;
   }
-  servers.push({ root, client, watcher });
+  servers.push({ root, client, watcher, judging });
 }
 
 // Who answers for the file at `uri`.

@@ -23,6 +23,7 @@
 /// for each two of the at most 64 parts of its sides.
 module RuleLines
 import Desks
+import DisjointSets
 import Edges
 import Kinds
 import Lists
@@ -356,13 +357,11 @@ positional fn ungrouped(s: &Subjects.Subject, node: u32) -> u32 {
 // ---- The types
 
 positional fn root(l: &Line, type: u32) -> u32 {
-  var at = type
-  while true bound nowhere {
-    let next = (l.types.get(at) else Kin(same = at)).same
-    if next == at { break }
-    at = next
-  }
-  return at
+  return DisjointSets.find_by(
+    of = type,
+    parent = (at) { (l.types.get(at) else Kin(same = at)).same },
+    shorten = (at, to) { if let row = &l.types.used()[at] { row.same = to } },
+  )
 }
 
 positional fn type(l: &Line, at: u32) -> Kin { return l.types.get(root(&l, at)) else Kin(same = 0) }
@@ -439,7 +438,7 @@ positional fn note(s: &Subjects.Subject, l: &Line, node: u32) depth Rules.most b
     let other = asked(&s, &l, second, "bits")
     if one == 0 { return }
     if other != 0 { s.work.push(&l.pairs, Pair(one = one, other = other)) }
-    let bits = Texts.parse_u64(text = s.word(second, 0)) else 0
+    let bits = Texts.parse_grouped(text = s.word(second, 0)) else 0
     if let row = &l.types.used()[one] { if bits != 0 { row.bits = sat(u32(bits)) } }
     return
   }
@@ -652,9 +651,9 @@ positional fn called(s: &Subjects.Subject, l: &Line, node: u32, word: [u8], of: 
       or of.is == .power
   let is_code = of.is == .step or of.is == .type
   // A conversion on the right side takes the steps of a fixed-point number by itself, and says which type they have.
-  let is_raw = of.is == .step and of.op == .raw and l.side == .right
+  let is_representation = of.is == .step and of.op == .raw and l.side == .right
   let is_wrap = of.is == .wrap and l.side != .right
-  if (asks and l.side != .asks) or (l.side == .left and not is_code) or is_wrap or is_raw {
+  if (asks and l.side != .asks) or (l.side == .left and not is_code) or is_wrap or is_representation {
     return misplaced(&s, &l, node, word)
   }
   let is_about = of.is == .low
@@ -752,9 +751,7 @@ positional fn goes_down(s: &Subjects.Subject, l: &Line, node: u32, asks: u32) ->
     for row in l.rows[rows].used() {
       let of = type(&l, row.of.type)
       let is_open = row.of.sort == .value and of.kind == .none and of.word == 0 and not of.is_number
-      if is_open and is_either(&s, row.node) and not any(for one in open.used() { one == of.same }) {
-        s.work.push(&open, of.same)
-      }
+      if is_open and is_either(&s, row.node) { s.work.push_new(&open, of.same) }
     }
   }
   for truths in 0..1u32 << min(open.count, most_open) {
@@ -898,8 +895,7 @@ positional fn nearer(s: &Subjects.Subject, left: [RuleOrder.Part], right: [RuleO
   for one in right {
     if one.weight != .constant { continue }
     if let same = first_position(for node in gone.used() where is_written(&s, node, one.node)) {
-      let last = gone.pop() else { break }
-      if same < gone.count { let _ = gone.set(index = same, item = last) }
+      let _ = gone.swap_remove(index = same)
     } else {
       s.work.push(&kept, one.node)
     }
@@ -929,7 +925,8 @@ positional fn literal(s: &Subjects.Subject, node: u32) -> i128 in -written..=wri
   let is_below = s.kind(at) == .Unary and s.word(at, 0) == "-"
   let digits = if is_below then ungrouped(&s, s.part(at, 0)) else at
   if s.kind(digits) != .Number { return none }
-  let size = Texts.parse_u64(text = s.word(digits, 0)) else { return none }
+  let wide = Texts.parse_grouped(text = s.word(digits, 0)) else { return none }
+  let size: u64 = wide else { return none }
   return if is_below then -i128(size) else i128(size)
 }
 

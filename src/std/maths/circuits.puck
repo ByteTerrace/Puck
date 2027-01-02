@@ -9,6 +9,7 @@
 /// comparisons unless the operation specifies how it handles unequal widths.
 module Circuits
 import Arenas
+import Bits
 import Growable
 import Indexes
 import Lists
@@ -149,8 +150,7 @@ export positional fn choose(c: &Circuit, by: u32, x: u32, y: u32) -> u32 {
 
 /// Returns bit [k] of [word], counting from zero at the low end, or [no] beyond the word.
 export positional fn at(c: &Circuit, word: Spans.Span, k: u32) -> u32 {
-  if k >= word.count { return no }
-  return c.bits.get(u64(word.at) + k) else no
+  return word.get(c.bits.used(), k) else no
 }
 
 /// Returns a view of [count] bits starting at bit [from] of [word], without copying. Keep the range inside [word]. The
@@ -553,7 +553,7 @@ property(x: u16, y: u16, known_x: u16, known_y: u16) {
   let free = divided(&c, m, n)
   let times = product(&c, m, number(&c, by, 16), 16)
   let squared = product(&c, m, n, 16)
-  let given = u32(x) | (u32(y) << 16)
+  let given = Bits.halves(low = x, high = y)
   let gates = stack(Lists.List(bool))
   while follow(&c, &gates, &c.room) bound 33 {
     let nth = gates.count - 1 else 0

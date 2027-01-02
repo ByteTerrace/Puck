@@ -11,6 +11,7 @@ import Poses
 import Rosters
 import Scenes
 import Singles
+import Textures
 
 // Numbers that the original writes out.
 const n1_8: Singles.Single = Singles.of("1.8")
@@ -99,7 +100,9 @@ export positional fn read(
     tint = Frames.Point(x = one, y = one, z = one),
     rules = Looks.Rules(t.dome | 0x3D0008),
   ))
+  let first = w.store.count
   let _ = Rosters.read_pair(rom, path[..], finish, &w, &l)
+  if l.savings & .coarse_sky != .none { for i in first..max(w.store.count, first) { Textures.shrink(&w.store, i) } }
   s.dome = Rosters.find(l, "sky")
   s.off = t.off
   s.by = t.by
@@ -112,7 +115,18 @@ export positional fn read(
       hang(rom, "gnrc_stuff/tat_sun", "tat_sun2", way_to(sun, n1_8, less10, n15, zero), n1_5, &s, &w, &l)
     }
     1 { hang(rom, "gnrc_stuff/bark_moon", "moon", way_to(sun, n1_8, n5, n30, zero), one, &s, &w, &l) }
-    5 { hang(rom, "gnrc_stuff/1ade_moon", "jade_moon", way_to(sun, n2, zero, zero, n13), n2, &s, &w, &l) }
+    5 {
+      hang(
+        rom,
+        if l.savings & .other_moon != .none then "gnrc_stuff/jade_moon" else "gnrc_stuff/1ade_moon",
+        "jade_moon",
+        way_to(sun, n2, zero, zero, n13),
+        n2,
+        &s,
+        &w,
+        &l,
+      )
+    }
     else { }
   }
 }

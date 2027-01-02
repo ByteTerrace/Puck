@@ -1,0 +1,158 @@
+/// The places of a level that have songs of their own: one song comes when the player gets there, another one when he
+/// leaves. The original has this in `soundboxes.c`.
+module SongPlaces
+import Cartridges
+import Frames
+import Jukeboxes
+import Levels
+import Singles
+import Stages
+import Zones
+
+const zero = Singles.zero
+const half: Singles.Single = Singles.of("0.5")
+const places_most: u32 = 64
+
+export struct Place without == {
+  record: u32 = 0
+  is_there: bool = false
+  is_inside: bool = false
+  rests: bool = false                         // It waits until it looks again.
+  rested: Singles.Single
+}
+export struct Places without == { all: [Place; places_most] count: u32 in 0..=places_most = 0 }
+
+// What a record has.
+const at_at: u32 = 0x10
+const size_at: u32 = 0x28
+const marks_at: u32 = 0x34
+const inner_at: u32 = 0x4C                    // How much of it counts for coming in,
+const leaves_at: u32 = 0x6C                   // how often one can leave it until it is gone,
+const rest_at: u32 = 0x70                     // and how long it rests then.
+const needs_at: u32 = 0x84
+const links_at: u32 = 0xA4                    // Another area that counts for coming in, if there is one.
+
+export positional fn begin(p: &Places, things: [u8]) {
+  p.count = 0
+  for i in 0..Levels.count_of(things, .area) {
+    let at = Levels.record_at(things, .area, i)
+    if Cartridges.word_at(things, wrap(at + marks_at)) & 0x80 == 0 { continue }
+    let n = p.count
+    if n >= places_most { return }
+    p.all[n] = Place(record = at, is_there = true, rested = zero)
+    p.count = n + 1
+  }
+}
+
+/// The player begins again, and nobody is anywhere yet.
+export positional fn forget(p: &Places) {
+  for i in 0..p.count {
+    p.all[i].is_inside = false
+    p.all[i].rests = false
+    p.all[i].rested = zero
+  }
+}
+
+/// Looks where the player is.
+export positional fn pass(p: &Places, s: &Stages.Stage) {
+  // The last one of the level looks first.
+  for i in 0..places_most {
+    let n = places_most - 1 - i
+    if n >= p.count { continue }
+    let own = &p.all[n]
+    if not own.is_there { continue }
+    let things = s.things[..]
+    let mark = Cartridges.word_at(things, wrap(own.record + needs_at))
+    let counter = Cartridges.word_at(things, wrap(own.record + needs_at + 8))
+    if mark != 0
+        and u32(Zones.mark_of(s.mission, mark)) != Cartridges.word_at(things, wrap(own.record + needs_at + 4)) {
+      continue
+    }
+    if counter != 0
+        and Zones.counter_of(s.mission, counter) < wrap(i32(Cartridges.word_at(
+              things,
+              wrap(own.record + needs_at + 12),
+            ))) {
+      continue
+    }
+    look(&own, &s)
+  }
+}
+positional fn look(own: &Place, s: &Stages.Stage) {
+  let things = &s.things[..]
+  if own.rests {
+    own.rested = own.rested.plus(s.time)
+    if own.rested.less(Cartridges.single_at(things, wrap(own.record + rest_at))) { return }
+    own.rested = zero
+    own.rests = false
+  }
+  let player = Stages.slot_of(s, s.player) else { return }
+  let on = s.pool.actors[player].on.at
+  let at = Cartridges.point_at(things, wrap(own.record + at_at))
+  let size = Cartridges.point_at(things, wrap(own.record + size_at))
+  if on.x.less(at.x) or on.x.above(at.x.plus(size.x)) or on.z.less(at.z) or on.z.above(at.z.plus(size.z)) {
+    if not own.is_inside { return }
+    own.is_inside = false
+    if not Cartridges.single_at(things, wrap(own.record + rest_at)).same(zero) {
+      own.rests = true
+      own.rested = zero
+    }
+    // How often one can still leave it, which the record itself keeps.
+    let times = Cartridges.word_at(things, wrap(own.record + leaves_at))
+    if times != 0 { Cartridges.put_word(&things, wrap(own.record + leaves_at), wrap(times - 1)) }
+    if times == 1 { own.is_there = false }
+    Stages.ask(&s, .leaves_place, if times == 1 then 1 else 0, own.record)
+    return
+  }
+  if own.is_inside { return }
+  var from = at
+  var to = at
+  if Cartridges.word_at(things, wrap(own.record + links_at)) != 0 {
+    let link = wrap(own.record + links_at + Cartridges.word_at(things, wrap(own.record + links_at + 4)))
+    let inner = Levels.record_at(things, .area, Cartridges.half_at(things, wrap(link + 2)))
+    from = Cartridges.point_at(things, wrap(inner + at_at))
+    let by = Cartridges.point_at(things, wrap(inner + size_at))
+    to = Frames.Point(x = from.x.plus(by.x), y = from.y, z = from.z.plus(by.z))
+  } else {
+    let part = Cartridges.single_at(things, wrap(own.record + inner_at))
+    let apart = size.x.minus(size.x.times(part)).times(half)
+    from = Frames.Point(x = at.x.plus(apart), y = at.y, z = at.z.plus(apart))
+    to = Frames.Point(x = at.x.plus(size.x.times(part)), y = at.y, z = at.z.plus(size.z.times(part)))
+  }
+  if on.x.less(from.x) or on.x.above(to.x) or on.z.less(from.z) or on.z.above(to.z) { return }
+  own.is_inside = true
+  Stages.ask(&s, .enters_place, 0, own.record)
+}
+
+/// The number of the song [n] of a place.
+export positional fn song_of(things: [u8], record: u32, n: u32) -> u32 {
+  return Cartridges.word_at(things, wrap(record + 0x3C + n * 4))
+}
+/// What a place wants to be played when one comes to it, or leaves it, as its record says.
+export positional fn box_of(things: [u8], record: u32, enters: bool, is_last: bool) -> Jukeboxes.Box {
+  let word = wrap(record + 0x3C)
+  let songs = stack([0u32, 0u32, 0u32, 0u32])
+  for i in 0..4u32 { songs[i] = Cartridges.word_at(things, wrap(word + i * 4)) & 0xFFFF }
+  let from: u32 = if enters then wrap(record + 0x50) else wrap(record + 0x58)
+  return Jukeboxes.Box(
+    delay = if enters then Cartridges.single_at(things, wrap(record + 0x60)) else zero,
+    other_delay = Cartridges.single_at(things, wrap(record + 0x78)),
+    rounds = if enters then wrap(i32(Cartridges.word_at(things, wrap(record + 0x64)))) else 1,
+    rounds_most = if enters then wrap(i32(Cartridges.word_at(things, wrap(record + 0x68)))) else 1,
+    song = if enters then songs[0] else songs[3],
+    after = songs[2],
+    other = songs[1],
+    in_time = Jukeboxes.thousandths(Cartridges.single_at(things, from)),
+    out_time = Jukeboxes.thousandths(Cartridges.single_at(things, wrap(from + 4))),
+    is_entered = enters,
+    ends_former = is_last,
+    breaks_off = enters and Cartridges.word_at(things, wrap(record + 0x74)) & 0xFF != 0,
+    at_mark = false,
+    terms = Jukeboxes.Terms(
+      flag = Cartridges.word_at(things, wrap(record + 0x94)) & 0xFF,
+      value = Cartridges.word_at(things, wrap(record + 0x98)) & 0xFF,
+      counter = Cartridges.word_at(things, wrap(record + 0x9C)) & 0xFF,
+      count = wrap(i32(Cartridges.word_at(things, wrap(record + 0xA0)))),
+    ),
+  )
+}

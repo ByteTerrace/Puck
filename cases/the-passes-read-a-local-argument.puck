@@ -1,0 +1,19 @@
+// puckc proofs --passes prints "LocalArgument.take PROVED"
+// puckc proofs --passes prints "LocalArgument.view PROVED"
+module LocalArgument
+
+fn last(row: &[u8; 2]) -> u8 { return row[1] }
+
+fn take(x: u8) -> u8 {
+  let a = stack([u8; 2])
+  a[1] = x
+  return last(row = &a)
+}
+
+fn head(row: [u8]) -> u8 { return row[0] else 0 }
+
+fn view(x: u8) -> u8 {
+  let a = stack([u8; 2])
+  a[1] = x
+  return head(row = a[1..])
+}

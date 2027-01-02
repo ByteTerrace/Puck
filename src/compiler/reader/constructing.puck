@@ -29,15 +29,8 @@ const nowhere: u32 = Writing.nowhere
 // those takes a few.
 const most_deep: u32 = 1600
 
-/// The type of what an array of arrays has in the end.
-export positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
-  var of = type
-  while c.s.row(of).is.form == .array bound Writing.most_nested { of = c.s.row(of).is.of }
-  return of
-}
-
 /// Whether the places [a] and [b] can never be the same memory, by the way that leads to each.
-export positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
+positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
   let d = &c.draft
   let x = stack(Lists.List(u32))
   let y = stack(Lists.List(u32))
@@ -68,7 +61,7 @@ export positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
 }
 
 /// Puts the places on the way to [at] behind [to], from it up to where the way begins.
-export positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
+positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
   var one = at
   for _ in 0..Types.most_deep {
     c.draft.room.push(&to, one)
@@ -79,7 +72,7 @@ export positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
 }
 
 /// Whether the place [at] is one that the function was given: by a parameter, or as the state or an input.
-export positional fn is_handed(c: &Writing.Writer, at: u32) -> bool {
+positional fn is_handed(c: &Writing.Writer, at: u32) -> bool {
   let d = &c.draft
   let own = d.value(at)
   let whole = if own.is == .atom then d.value(own.of) else own
@@ -195,13 +188,7 @@ positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
   }
 }
 
-export positional fn cut_fixed(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  op: Core.Op,
-  node: u32,
-  inner: u32,
-) -> Writing.Found {
+positional fn cut_fixed(c: &Writing.Writer, found: Writing.Found, op: Core.Op, node: u32, inner: u32) -> Writing.Found {
   let type = Operators.bare(&c, found.type)
   let kind = Operators.kind_of(&c, type)
   let maker = c.draft.maker(found.value).op
@@ -242,7 +229,7 @@ export positional fn wants_member_elements(c: &Writing.Writer, state: &Members, 
   return wants_elements(&c, Writing.Found(is = .place, type = part.type), found)
 }
 
-export positional fn put_made(
+positional fn put_made(
   c: &Writing.Writer,
   to: Writing.Found,
   found: Writing.Found,
@@ -341,16 +328,7 @@ export positional fn fill(
   // Inside `migrate` a place of the state before is taken as it lies, where its type is the one of now.
   if found.is == .place
       and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
-    if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
-      c.s.tell(
-        .T048,
-        node,
-        "A value containing a population cannot be copied\nhelp: Access the members in place.",
-        "",
-        "",
-      )
-      return
-    }
+    if is_copy_of_people(&c, to.type, node) { return }
     // Keeping asks and tells nothing for what says nothing of its fields.
     Keeping.copied(&c, to.value, found.value, to.type, node)
     return
@@ -378,6 +356,14 @@ positional fn is_length_open(c: &Writing.Writer, type: u32) -> bool {
   return not (is_run and row.is.by == 0 and c.s.row(row.is.of).traits & .in_place == .none)
 }
 
+// Whether [type] holds a population that no copy may take along, which is told at [node]: the members have their names
+// in the one place where they live.
+positional fn is_copy_of_people(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  if c.s.row(type).traits & .peopled == .none or is_copied_whole(&c, type) { return false }
+  Settling.no_copy_of_people(&c, node)
+  return true
+}
+
 // Whether a value of [type], which contains a population, is copied whole all the same. The names of the members are of
 // that one place, so a copy would have members without names. That is no loss for a population that is a field of the
 // state, for the whole state, or in a `migrate`, where what is copied is gone after it.
@@ -388,11 +374,12 @@ positional fn is_copied_whole(c: &Writing.Writer, type: u32) -> bool {
   return is.form == .population and not any(for byte in c.s.text(is.name) { byte == '.' })
 }
 
-export positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.Found, node: u32) {
+positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.Found, node: u32) {
   let d = &c.draft
   let is = c.s.row(to.type).is
   let same = found.is == .place and (found.type == to.type or c.s.row(found.type).same == c.s.row(to.type).same)
   if same {
+    if is_copy_of_people(&c, to.type, node) { return }
     let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
     return
   }
@@ -410,6 +397,8 @@ export positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Wr
   let own = if found.is == .constant then Constants.value_of(&c, found, node) else found
   let from = c.s.row(own.type).is
   if (own.is == .value or own.is == .place) and (from.form == .view or from.form == .array) {
+    // A list was read into room of its own, and the structs in it are new: none of their populations has a member.
+    if c.s.kind(Typing.ungrouped(&c.s, node)) != .List and is_copy_of_people(&c, to.type, node) { return }
     let view = Settling.view_in(
       &c,
       own,
@@ -421,7 +410,7 @@ export positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Wr
     return
   }
   // One value for all, also for those of the arrays in it.
-  let cell = cell_of(&c, to.type)
+  let cell = c.s.cell_of(to.type)
   let made = Settling.stored(&c, own, cell, node)
   if made == nowhere {
     if not d.is_dead { c.s.missed(node) }
@@ -482,7 +471,7 @@ export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64)
   if c.s.row(part.type).is.form == .population { return 0 }
   if state.is_built and c.s.row(part.type).traits & .in_place != .none {
     let is = c.s.row(part.type).is
-    return Settling.wants_whole(&c, node, if is.form == .array then cell_of(&c, part.type) else part.type)
+    return Settling.wants_whole(&c, node, if is.form == .array then c.s.cell_of(part.type) else part.type)
   }
   if length(state.opens) != 0 and Opens.is_open(&c.s.desk, part.type) {
     // Where only the number of lanes is open, brackets say it, and the member the type of each lane.
@@ -597,17 +586,18 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   if c.s.count(args) == 1 and not Calling.is_named_argument(&c, c.s.first(args)) {
     // One whose members go by their order is meant by a pointer alone, which none of them is in front.
     let by_order = is.marks & .positional != .none
-    if not by_order or (c.s.m.is_raw and c.s.row(Calling.hint(&c, c.s.first(c.s.first(args)))).is.kind == .ptr) {
+    if not by_order or (c.s.permits(node) and c.s.row(Calling.hint(&c, c.s.first(c.s.first(args)))).is.kind == .ptr) {
       return Call(what = .address, type = own.type)
     }
   }
-  if not c.s.m.is_raw and Naming.is_source_type(&c, own.type) {
-    Rooms.needs_raw(&c.s, node, "`Memory.Source(...)`")
-    return Call(made = c.broken())
+  if Naming.is_source_type(&c, own.type) {
+    c.s.needs_unsafe(node, "`Memory.Source(...)`")
+    if not c.s.permits(node) { return Call(made = c.broken()) }
+    Writing.reaches_node(&c)
   }
   var type = own.type
   // A struct that is made where one of it or `none` is due is the one that is due.
-  let due = Settling.inner_of(&c, want)
+  let due = c.s.inner_of(want)
   if own.opens != 0 {
     // `Lists.List(u32)` alone is a type, and the members say what it leaves open otherwise.
     // Where `stack` says only the name, the place has the declared type itself, which says nothing of what that leaves
@@ -648,7 +638,7 @@ export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given:
     Calling.unnamed_members(&c, node, type)
     return c.broken()
   }
-  Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", Typing.told(&c.s, type), "(...)`"]))
+  c.s.needs_unsafe(node, c.s.kept.joined(["`", Typing.told(&c.s, type), "(...)`"]))
   if c.s.row(type).traits & .holds_view != .none {
     c.s.tell(
       .T031,
@@ -691,7 +681,7 @@ export struct Holding {
 /// Begins the variant that the name behind the dot in [node] names, of the enum [named], with the arguments [args] or
 /// none.
 export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, named: u32, want: u32) -> Holding {
-  let due = Settling.inner_of(&c, want)
+  let due = c.s.inner_of(want)
   let takes = c.s.kind(node) == .Select and Opens.is_open(&c.s.desk, named)
   var type = if takes and Opens.is_one(&c.s.desk, named, due) then due else named
   if c.s.kind(node) == .Select and c.s.row(named).is.form == .choice and c.s.row(named).is.count != 0 {
@@ -716,7 +706,7 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, na
   let state = stack(Holding(type = type))
   let d = &c.draft
   let is = c.s.row(type).is
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let name = Naming.last_name(&c.s, node)
   if is.form != .choice {
     if c.s.is_known(type) { Naming.no_enum(&c.s, node, type) }
     state.made = c.broken()
@@ -793,7 +783,7 @@ export positional fn variant(c: &Writing.Writer, state: &Holding, given: Writing
   let made = Settling.stored(&c, value, part.type, state.one)
   if made == nowhere { return c.broken() }
   let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(part.type)) { d.room.push(&all, d.atom(made, sat(u32(k)))) }
+  d.push_atoms(made, 0, part.type, &all)
   return Operators.value(&c, d.variant(type, nth, all.used()), type)
 }
 

@@ -1,0 +1,10 @@
+program Copy {
+  entry Main
+  // says W012 "Copy -> A does not implement I"
+  bind I = A
+}
+interface I { fn one() -> u32 pure }
+module A
+export fn one() -> u32 { return 1 }
+module Main
+entry(start: ptr) -> u32 { return 1 }

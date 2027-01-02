@@ -11,6 +11,8 @@
 /// The caller fills [Page.items] in tree order, each with the index after its last descendant, then [Page.words] for
 /// the items that show text, and calls [place]. The module allocates no memory.
 module Placements
+import Bits
+import Integers
 import SplitMix64
 
 /// The number of layout units in a CSS pixel. Lengths in this module are in these units, called steps.
@@ -341,6 +343,23 @@ export fn place_apart(page: &Page, n: u32, window: i32x2 in 0..=farthest, edge: 
   return not run.short
 }
 
+/// Places the box [n], which has [Item.is_apart], with its upper left corner at [at] in its parent, or with its lower
+/// left corner there if [is_above] is set. Call it after [place]. The box is as large as its content unless its size is
+/// declared, and a percentage counts from the size of the parent. Returns `false` if [Page.short] reports that
+/// something did not fit.
+export fn place_over(page: &Page, n: u32, around: i32x2 in 0..=farthest, at: i32x2, is_above: bool) -> bool extra {
+  let items = page.items[0..page.count]
+  if n >= length(items) { page.short = true return false }
+  let words = page.words
+  let lanes = page.lanes
+  let run = stack(Run)
+  let wide = fitted(&items[n], farthest, around.x)
+  let _ = settle(items, words, lanes, &run, n, wide, height_of(&items[n], around.y), around.y, true) else too_deep(&run)
+  items[n].at = if is_above then wrap(at - (0, items[n].size.y)) else at
+  page.short = run.short
+  return not run.short
+}
+
 // Returns the first box among the siblings from [at] to before [past] that takes part in the layout, or `length(items)`
 // if there is none.
 positional fn child(items: [Item], at: u32, past: u32) -> u32 where result <= length(items) {
@@ -401,7 +420,9 @@ positional fn widths(items: &[Item], words: [Word], lanes: &[Lane], run: &Run, n
 }
 
 // Converts text units to steps. Rounds up, as Chrome does for the width of a line.
-positional fn steps_of(grains: i64) -> i32 in 0..=farthest { return capped(sat(max(grains, 0) + (grain - 1)) / grain) }
+positional fn steps_of(grains: i64) -> i32 in 0..=farthest {
+  return capped(Integers.ceil_divide(a = max(grains, 0), b = i64(grain)))
+}
 
 positional fn text_widths(items: [Item], words: [Word], n: u32) -> i32x2 in 0..=farthest where n < length(items) {
   var low: i64 = 0
@@ -987,7 +1008,7 @@ positional fn seat(
       if kind == turn {
         let wide = min(max(it.columns_wide, 1), columns)
         let high = max(it.rows_high, 1)
-        let mask = (if wide >= 64 then greatest(u64) else (1u64 << wide) - 1)
+        let mask: u64 = Bits.low_mask(count = wide)
         if it.line > 0 { row = it.line - 1 column = 0 }
         if it.column > 0 {
           let own = min(it.column - 1, columns - wide)
@@ -1003,9 +1024,7 @@ positional fn seat(
             row = min(row + 1, most_rows - 1)
             continue
           }
-          var is_free = true
-          for r in 0..high { if (taken[row + r] else 0) & (mask << (column & 63)) != 0 { is_free = false break } }
-          if is_free { break }
+          if all(for r in 0..high { (taken[row + r] else 0) & (mask << (column & 63)) == 0 }) { break }
           column = if it.column > 0 then most_tracks else min(column + 1, most_tracks)
         }
         column = min(column, columns - wide)

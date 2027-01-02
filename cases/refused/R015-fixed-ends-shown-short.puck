@@ -1,0 +1,4 @@
+module Empty
+// An end of a fixed-point range is shown with as few digits as read back as the same step.
+fn over(x: fixed64 in 1..=0.1) -> fixed64 { return x }  // says R015 "lower bound is 1 and the last allowed value is 0.1."
+fn under(x: unit64 in 0.5..=0.3) -> unit64 { return x }  // says R015 "value is 0.3."

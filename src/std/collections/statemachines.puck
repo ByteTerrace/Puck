@@ -298,10 +298,7 @@ example {
 /// Only the low bits of [running] matter. Handle an unproved [most_states] limit on [shifts] with `else`.
 export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 where length(shifts) <= most_states {
   let want = running & (bits(T) - 1)
-  for state in 0..length(shifts) {
-    if shifts[state] == want { return u8(state) }
-  }
-  return reject
+  return first(for state in 0..length(shifts) where shifts[state] == want { u8(state) }) else reject
 }
 
 example {

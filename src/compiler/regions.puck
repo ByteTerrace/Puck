@@ -182,7 +182,7 @@ struct Reached { at: u32 does: Counted }
 /// side on. What was counted of the next one is of both sides: of `is_short or is_done(x)`, where one half is short and
 /// nothing is done, it holds in one half, and yet never where it is asked. This comes behind all passes and once, since
 /// it takes the same away each time.
-export positional fn count_reached(c: &Edited.Code) {
+positional fn count_reached(c: &Edited.Code) {
   let all = stack(Lists.List(Reached))
   for at in c.order(0) {
     let first = c.step(at)
@@ -444,12 +444,12 @@ positional fn cost_always(c: &Edited.Code, renaming: Edited.Renaming, region: u3
 }
 
 /// Whether [value] is one number of at most 64 bits or a truth value.
-export positional fn is_plain(c: &Edited.Code, value: u32) -> bool {
+positional fn is_plain(c: &Edited.Code, value: u32) -> bool {
   return c.is_word(value) or c.type(value).kind == .bool
 }
 
 /// Whether the step [at] of a side can run where nothing is known of the condition: it stops for no numbers.
-export positional fn can_always(c: &Edited.Code, at: u32) -> bool {
+positional fn can_always(c: &Edited.Code, at: u32) -> bool {
   let step = c.step(at)
   let op = step.op
   if any(for v in c.gives(at) { not is_plain(&c, v) }) { return false }
@@ -474,7 +474,7 @@ export positional fn can_always(c: &Edited.Code, at: u32) -> bool {
 
 /// Has [step], which [can_always] allows or which is a product, say no more than what holds where nothing is known of
 /// the conditions around it: a sum that was proved to fit may wrap there, and so may a number in a smaller type.
-export positional fn loosen(step: &Pir.Step) {
+positional fn loosen(step: &Pir.Step) {
   if step.op == .add or step.op == .subtract or step.op == .multiply or step.op == .shift_left { step.mode = .wrap }
   if step.op == .convert { step.op = .wrap }
 }
@@ -533,7 +533,7 @@ positional fn is_whole(type: Pir.Type) -> bool {
 }
 
 /// Whether a vector of [type] fills 32 bytes with words of a processor. Four of them with a sign stay apart.
-export positional fn is_full(type: Pir.Type) -> bool {
+positional fn is_full(type: Pir.Type) -> bool {
   let kind = type.kind
   let fits = kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64 or (kind.is_signed() and type.lanes > 4)
   return fits and kind.bytes() * type.lanes == 32

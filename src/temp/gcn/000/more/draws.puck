@@ -1,0 +1,77 @@
+/// Numbers to ask both the port and the original with, and a digest of what they answer: `reference/draws.h` has the
+/// same, line for line.
+module Draws
+import Gekkos
+import Texts
+
+const basis: u32 = 2166136261
+
+export struct Draw {
+  word: u32 = 0 digest: u32 = basis shows: bool = false stages: [u32; 24] stage_count: u32 in 0..=24 = 0
+}
+
+const special: [u32; 16] = [
+  0x00000000, 0x80000000, 0x3F800000, 0xBF800000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x00000001, 0x807FFFFF,
+  0x00800000, 0x7F7FFFFF, 0x3F7FFFFF, 0x3F800001, 0x4B000000, 0xCF000000, 0x4EFFFFFF
+]
+
+export positional fn begin_case(d: &Draw, group: u32, n: u32) { d.word = wrap(group * 0x9E3779B1 + n * 0x85EBCA77) }
+/// Begins a new digest.
+export positional fn begin(d: &Draw) { d.digest = basis }
+
+export positional fn next(d: &Draw) -> u32 {
+  wrap(d.word += 0x9E3779B9)
+  var z = d.word
+  z = wrap((z ^ (z >> 16)) * 0x21F0AAAD)
+  z = wrap((z ^ (z >> 15)) * 0x735A2D97)
+  return z ^ (z >> 15)
+}
+/// A whole number from [least] to [most].
+export positional fn from(
+  d: &Draw,
+  least: i32 in 0..=10000,
+  most: i32 in 0..=10000,
+) -> i32 in 0..=20000 where least <= most {
+  return least + i32(next(&d) % u32(most - least + 1))
+}
+
+export positional fn fold(d: &Draw, to: &Texts.Writer, w: u32) {
+  if d.shows {
+    to.write(Texts.hexadecimal(value = w, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+    to.write("\n")
+  }
+  for i in 0..4 { d.digest = wrap((d.digest ^ ((w >> (i * 8)) & 255)) * 16777619) }
+}
+/// Notes what the digest is after a part of a question, for all questions so far.
+export positional fn stage(d: &Draw) {
+  if d.stage_count >= 24 { return }
+  d.stages[d.stage_count] = wrap((d.stages[d.stage_count] ^ d.digest) * 16777619)
+  d.stage_count += 1
+}
+export positional fn fold_whole(d: &Draw, to: &Texts.Writer, n: i32) { fold(&d, &to, wrap(u32(n))) }
+export positional fn fold_single(d: &Draw, to: &Texts.Writer, x: Gekkos.Single) {
+  fold(&d, &to, if x.is_none() then Gekkos.nothing.bits else x.bits)
+}
+/// The same, and -0 is 0: see `reference/README.md`.
+export positional fn fold_plain(d: &Draw, to: &Texts.Writer, x: Gekkos.Single) {
+  fold(&d, &to, if x.is_none() then Gekkos.nothing.bits else if x.bits == 0x80000000 then 0 else x.bits)
+}
+
+/// Any number: a special one, any bits, or one near [beside], where sums cancel and ties are made.
+export positional fn any_single(d: &Draw, beside: u32) -> u32 {
+  let r = next(&d)
+  let b = next(&d)
+  return match r & 7 {
+    0 { special[b & 15] }
+    1 { beside ^ (b & 0x80000007) }
+    2 { wrap(beside + (b & 0x07FFFFFF) - 0x04000000) }
+    3 { b & 0xFFFF0000 }
+    4 { (beside & 0x7F800000) | (b & 0x807FFFFF) }
+    else { b }
+  }
+}
+/// A number from -`most` to `most` in 2^20 steps, where `most` is 2 to the power [power].
+export positional fn within(d: &Draw, power: i32 in -20..=20) -> Gekkos.Single {
+  let n: i32 = wrap(next(&d))
+  return Gekkos.whole(n >> 11).times(Gekkos.Single(bits = u32(power - 20 + 127) << 23))
+}

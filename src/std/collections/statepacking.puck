@@ -116,12 +116,7 @@ fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_state
       let there = s.shifts[to & last]
       if there == nothing { continue }
       let value: u64 = 1 << (there & last)
-      var rest = s.domains[depth][state] & free
-      for _ in 0..popcount(rest) {
-        let at = tzcnt(rest) & last
-        s.open[at] = s.open[at] | value
-        rest = rest & wrap(rest - 1)
-      }
+      Bits.each(of = s.domains[depth][state] & free, do = (at) { s.open[at] = s.open[at] | value })
     }
   }
   let half = bits / 2

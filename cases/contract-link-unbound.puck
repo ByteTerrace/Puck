@@ -1,0 +1,6 @@
+// puckc link --platform linux --out-file out/own/program fails "bind I = Implementation"
+module Main
+entry(start: ptr) -> u32 { return I.one() }
+interface I { fn one() -> u32 pure }
+module Provider implements I
+export fn one() -> u32 { return 1 }

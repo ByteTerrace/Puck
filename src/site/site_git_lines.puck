@@ -1,0 +1,95 @@
+/// What the program that works with GitHub tells the page, one line each. `site_git.puck` writes the lines, and the
+/// element `<puck-github>` (`site_hub.puck`) reads them.
+module SiteGitLines
+import Texts
+
+/// What a line tells, with up to four texts.
+export enum Told: u8 {
+  user = 1             /// Who the key is of: the login.
+  repository = 2       /// The name, what it is like in words such as `private`, its first branch and its page.
+  branch = 3           /// One of its branches.
+  /// A folder with sources: the path, how many there are, and `large` if the workshop cannot hold it.
+  folder = 4
+  place = 5            /// Where a world is kept: the repository, the branch, the folder and the page.
+  changed = 6          /// A source that is another one than in the last commit.
+  waiting = 7          /// How many commits are here and not there.
+  clash = 8            /// A source that both sides changed: its name, and `open` or how it was settled.
+  joined = 9           /// Work of others came into the world: how many sources it changed.
+  sent = 10            /// All is on GitHub: the page of the commit, and the page that compares a branch of its own.
+  left = 11            /// A source that stayed away, since the workshop cannot hold it.
+  step = 12            /// What is under way.
+  failed = 13          /// Why it did not go: one of [Reason] as a word, and a sentence.
+}
+
+/// What somebody can do about a failure.
+export enum Reason: u8 {
+  other = 0
+  key = 1              /// The key is over, or none was given.
+  rights = 2           /// The key may not do that.
+  absent = 3           /// There is no such repository or branch, or this key does not see it.
+  limited = 4          /// GitHub wants no more requests for a while.
+  taken = 5            /// The folder or the branch is there already.
+  late = 6             /// Others have changed the branch in the same moment.
+  network = 7
+}
+
+/// A line with up to four texts.
+export struct Line { what: Told a: [u8] = "" b: [u8] = "" c: [u8] = "" d: [u8] = "" }
+
+const codes: [u8] = "urbwcmaxjsltf"
+const reasons: [u8] = "okraltcn"
+
+/// Writes [line] with its line break. The texts come from others, so a character that would end one becomes a space.
+export positional fn write(to: &Texts.Writer, line: Line) {
+  to.write(codes[u8(line.what) - 1..][0..1])
+  for text in stack([line.a, line.b, line.c, line.d]) {
+    to.write("\t")
+    to.write_plain(text)
+  }
+  to.write("\n")
+}
+
+/// Returns the word for [reason] in a line.
+export positional fn word_of(reason: Reason) -> [u8] { return reasons[u8(reason)..][0..1] }
+
+/// Returns the reason that [word] stands for.
+export positional fn reason_of(word: [u8]) -> Reason {
+  let first = word[0] else 'o'
+  return Reason(u8(first_position(for c in reasons where c == first) else 0))
+}
+
+/// Reads a line, with or without its line break. Returns `none` for anything else.
+export positional fn read(text: [u8]) -> Line? {
+  let own = text[0..Texts.end_of_part(text, '\n')]
+  let first = own[0] else 0
+  let at = first_position(for c in codes where c == first) else { return none }
+  let what = Told(u8(at) + 1) else { return none }
+  return Line(
+    what = what,
+    a = Texts.nth_part(own, '\t', 1),
+    b = Texts.nth_part(own, '\t', 2),
+    c = Texts.nth_part(own, '\t', 3),
+    d = Texts.nth_part(own, '\t', 4),
+  )
+}
+
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 64])))
+  write(&to, Line(what = .place, a = "a/b", b = "main", c = "worlds/po\tnd", d = ""))
+  let back = read(to.shortened()) else { return false }
+  back.what == .place and back.a == "a/b" and back.b == "main" and back.c == "worlds/po nd" and back.d == ""
+  read("") == none and read("?\ta") == none
+}
+
+property(n: u8 in 1..=13) {
+  let to = stack(Texts.Writer(to = stack([u8; 16])))
+  let what = Told(n) else { return false }
+  write(&to, Line(what = what))
+  let back = read(to.shortened()) else { return false }
+  back.what == what
+}
+
+property(n: u8 in 0..=7) {
+  let reason = Reason(n) else { return false }
+  reason_of(word_of(reason)) == reason
+}

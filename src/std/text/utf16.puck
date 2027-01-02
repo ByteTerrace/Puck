@@ -1,7 +1,8 @@
 /// Text in UTF-16, as Windows takes and gives it, from UTF-8 and back.
 ///
 /// Both ways refuse ill-formed text, a surrogate without its other half among it: a letter put in its place would name
-/// another file. Neither ends the text with a NUL.
+/// another file. Neither ends the text with a NUL: for a system that wants one, take [terminated], and for a name in
+/// ASCII [widen].
 ///
 /// Editors and compilers count places in units of UTF-16 also where the text is UTF-8: [units_of] counts them and
 /// [byte_of] goes back, both without a copy in UTF-16.
@@ -115,6 +116,41 @@ workload(n: u32 in 1..=31) {
   from_utf8(text = text[0..n], to = stack([u16; 64]))
 }
 
+/// Writes [text] into [to] as [from_utf8] does, with a NUL behind it, and returns both. Returns `none` where [text] is
+/// ill formed or [to] has no room for all of it and the NUL, and then [to] holds what [from_utf8] left in all of it but
+/// its last unit. A NUL in [text] goes over like any letter, and a system reads no further than that one.
+export fn terminated(text: [u8], to: &[u16]) -> [u16]? where length(result) <= length(to) {
+  let room = length(to) - 1 else { return none }
+  let units = from_utf8(text = text, to = &to[0..room]) else { return none }
+  let n = length(units)
+  to[n] = 0 else { return none }
+  return to[0..n + 1]
+}
+
+// Names in ASCII.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 31])
+  for i in 0..31 { text[i] = 'a' + u8(i % 26) }
+  terminated(text = text[0..n], to = stack([u16; 64]))
+}
+
+/// Writes each byte of [text] into [to] as the unit of the same number, as many as fit with a NUL behind them, and
+/// makes all the rest of [to] NUL. So [to] always ends with a NUL, and a text that is too long is cut. This is for
+/// names in ASCII, such as those of algorithms and threads: a byte past ASCII becomes the unit of its number, which is
+/// no reading of UTF-8. For any other text take [terminated].
+export fn widen(text: [u8], to: &[u16]) where length(to) >= 1 {
+  let last = length(to) - 1
+  for i in 0..last { to[i] = text[i] else 0 }
+  to[last] = 0
+}
+
+// Names of up to 31 bytes.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 31])
+  for i in 0..31 { text[i] = 'a' + u8(i % 26) }
+  widen(text = text[0..n], to = stack([u16; 32]))
+}
+
 /// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short. Then
 /// [to] begins with the scalars before that place, each whole, and is as it was behind them.
 export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
@@ -188,6 +224,36 @@ example {
   to_utf8(units = some[0..3], to = &bytes) == none      // a first half at the end
   to_utf8(units = some[3..], to = &bytes) == none      // a second half alone
   to_utf8(units = two_firsts, to = &bytes) == none
+}
+
+// The scalars with their NUL, in a room of any length up to one that has more than them all.
+property(room: u32 in 0..=length(some) + 2) {
+  let to = stack([u16; length(some) + 2])
+  for i in 0..length(to) { to[i] = 'x' }
+  let units = terminated(text = some_text, to = &to[0..room]) else { return room <= length(some) }
+  if room <= length(some) or length(units) != length(some) + 1 { return false }
+  units[0..length(some)] == some and units[length(some)] == 0
+}
+
+// A name in a room of any length: as many of its bytes as leave one unit, and NUL from there on.
+property(room: u32 in 1..=length(some_text) + 2, n: u32 in 0..=length(some_text)) {
+  let to = stack([u16; length(some_text) + 2])
+  for i in 0..length(to) { to[i] = 'x' }
+  widen(text = some_text[0..n], to = &to[0..room])
+  let kept = min(n, room - 1)
+  for i in 0..u32(length(to)) {
+    to[i] == (if i < kept then u16(some_text[i]) else if i < room then 0 else 'x')
+  }
+}
+
+example {
+  let to = stack([u16; 4])
+  (terminated(text = "ab", to = &to) else []) == stack([0x61u16, 0x62, 0])
+  (terminated(text = "", to = &to) else []) == stack([0u16])
+  terminated(text = "abcd", to = &to) == none and terminated(text = [0xFF], to = &to) == none
+  terminated(text = "", to = &to[0..0]) == none
+  widen(text = "abcde", to = &to)
+  to == stack([0x61u16, 0x62, 0x63, 0])
 }
 
 // What is well formed in UTF-8 goes to UTF-16 and comes back the same, and nothing else goes. Three times the letters that

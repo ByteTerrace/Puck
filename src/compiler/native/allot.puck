@@ -11,8 +11,10 @@
 /// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
 module Allot
 import Arenas
+import Bits
 import BitWords
 import Chips
+import DisjointSets
 import Integers
 import LiveRanges
 import Lir
@@ -63,14 +65,11 @@ struct Scan {
 
 // The value that [v] has become a part of.
 positional fn root(s: &Scan, v: Lir.RegId) -> Lir.RegId {
-  var at = v
-  while true bound greatest(u32) {
-    let up = s.of.must_get(at) else { return at }
-    let above = s.of.must_get(up) else { return up }
-    s.of.must_set(id = at, item = above)
-    at = above
-  }
-  fault("cycle among coalesced registers")
+  return DisjointSets.find_by(
+    of = v,
+    parent = (at) { s.of.must_get(at) else at },
+    shorten = (at, to) { s.of.must_set(id = at, item = to) },
+  )
 }
 
 // Whether a stretch of the value whose first is [a] meets one of that at [b].
@@ -303,12 +302,7 @@ export positional fn choose(
   let splits = chip == .x64
   for one in lost {
     if splits and one.seldom { continue }
-    var bits = one.registers
-    while bits != 0 bound registers {
-      let register: u8 = wrap(u8(tzcnt(bits) & 63))
-      bits = bits & wrap(bits - 1)
-      scan.take(register, one.from, one.to)
-    }
+    Bits.each(of = one.registers, do = (register) { scan.take(u8(register), one.from, one.to) })
   }
   // Push newest first, so ties in a priority class go to the oldest value.
   let ids = c.regs.ids()
@@ -431,14 +425,11 @@ positional fn spares(s: &Scan, c: &Lir.Code, to: &Homes, row: Chips.Row, costs: 
   for first in 0..Integers.ceil_divide(a = u64(c.ins.count), b = u64(per_word)) {
     // In four bits for each instruction how many registers are taken there, which are fewer than 16.
     var taken: u64 = 0
-    var left = had
-    while left != 0 bound registers {
-      let register = u64(tzcnt(left))
-      left = left & wrap(left - 1)
-      let bits = s.taken[sat(sat(register * s.words) + first)] else 0
+    Bits.each(of = had, do = (register) {
+      let bits = s.taken[sat(sat(u64(register) * s.words) + first)] else 0
       let halves = bits | (bits >> 1)
       taken = wrap(taken + ((halves | (halves >> 2)) & lowest_points))
-    }
+    })
     for k in 0..per_word {
       let n = first * per_word + k
       let i = c.ins.used()[n] else { break }

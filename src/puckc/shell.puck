@@ -1,12 +1,13 @@
 /// What a command takes from the system that it runs on: memory, files, folders and a thread with a stack that the
 /// checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of the
-/// command until it ends. The module is raw because the system takes and gives addresses.
-raw module Shell
+/// command until it ends.
+module Shell
 import Traces
 import CommandLine
 import Arenas
 import Bytes
 import Durations
+import GitRules
 import Lists
 import Os
 import Pages
@@ -86,7 +87,7 @@ export struct Shell {
 }
 
 /// Opens [m] for the process that began with [start].
-export fn open(m: &Shell, start: ptr) -> bool {
+export unsafe fn open(m: &Shell, start: ptr) -> bool {
   Os.open_memory(to = &m.system)
   let word = stack([u8; 1024])
   // These are read ahead of every arena, so that what is given back was counted when it was taken. [arguments] comes
@@ -156,7 +157,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
 /// none.
 export positional fn work_in(m: &Shell, path: [u8]) -> bool {
   let whole = m.whole(path)
-  if not is_folder(whole) or not Os.work_in(path = ended(whole, stack([u8; 1024]))) { return false }
+  if unsafe { not is_folder(whole) or not Os.work_in(path = ended(whole, stack([u8; 1024]))) } { return false }
   m.here = whole
   return true
 }
@@ -169,7 +170,7 @@ export positional fn arguments(m: &Shell) -> [Path]? {
   let words = stack(Lists.List([u8]))
   let word = stack([u8; Os.argument_bytes])
   for nth in 1..=most_arguments + 1 {
-    let one = Os.argument(start = m.start, index = nth, to = &word) else { break }
+    let one = unsafe { Os.argument(start = m.start, index = nth, to = &word) } else { break }
     if nth > most_arguments {
       warn(m.room.joined([
         "there are more than ",
@@ -238,9 +239,9 @@ export positional fn held(m: &Shell) -> [u8] { return m.held_besides("") }
 
 /// The same without what [line], the words of a command as one text, says itself: an option stands once.
 export positional fn held_besides(m: &Shell, line: [u8]) -> [u8] {
-  let cores = if m.most == 0 or is_said(line, CommandLine.opt_cores.name) then ""
+  let cores = if m.most == 0 or Texts.contains(text = line, part = CommandLine.opt_cores.name) then ""
       else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  let within = if m.within == "" or is_said(line, CommandLine.opt_within.name) then ""
+  let within = if m.within == "" or Texts.contains(text = line, part = CommandLine.opt_within.name) then ""
       else m.room.joined(["--within\0", m.within, "\0"])
   return m.room.joined([cores, within, m.settings_besides(line), m.cache_besides(line)])
 }
@@ -254,16 +255,17 @@ export positional fn held_places(m: &Shell) -> [u8] {
 /// Those of them that say how it works and tells of itself: `--memory`, `--guard`, `--hashes` and `--processor`.
 export positional fn held_settings(m: &Shell) -> [u8] { return m.settings_besides("") }
 
-positional fn is_said(line: [u8], name: [u8]) -> bool { return Texts.find(text = line, part = name) != none }
-
 positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
-  let memory: [u8] = if m.tells_memory and not is_said(line, CommandLine.opt_memory.name) then "--memory\0" else ""
-  let guard: [u8] = if m.guards and not is_said(line, CommandLine.opt_guard.name) then "--guard\0" else ""
-  let hashes = if m.hashes == "" or is_said(line, CommandLine.opt_hashes.name) then ""
+  let memory: [u8] = if m.tells_memory and not Texts.contains(text = line, part = CommandLine.opt_memory.name)
+      then "--memory\0"
+      else ""
+  let guard: [u8] = if m.guards and not Texts.contains(text = line, part = CommandLine.opt_guard.name) then "--guard\0"
+      else ""
+  let hashes = if m.hashes == "" or Texts.contains(text = line, part = CommandLine.opt_hashes.name) then ""
       else m.room.joined(["--hashes\0", m.hashes, "\0"])
-  let is_least = m.lessens and not is_said(line, CommandLine.opt_processor.name)
+  let is_least = m.lessens and not Texts.contains(text = line, part = CommandLine.opt_processor.name)
   let processor: [u8] = if is_least then "--processor\0least\0" else ""
-  let trace = if m.traced == "" or is_said(line, CommandLine.opt_trace_behind.name) then ""
+  let trace = if m.traced == "" or Texts.contains(text = line, part = CommandLine.opt_trace_behind.name) then ""
       else m.room.joined([CommandLine.opt_trace_behind.name, "\0", m.traced, "\0"])
   return m.room.joined([memory, guard, hashes, processor, trace])
 }
@@ -278,10 +280,11 @@ positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
       else ""
   let unsettled = CommandLine.opt_cache_unsettled.name
   let told = m.room.joined([
-    if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"]),
-    if not m.unsettles_cache or is_said(line, unsettled) then "" else m.room.joined([unsettled, "\0"])
+    if does == "" or Texts.contains(text = line, part = does) then "" else m.room.joined([does, "\0"]),
+    if not m.unsettles_cache or Texts.contains(text = line, part = unsettled) then ""
+        else m.room.joined([unsettled, "\0"])
   ])
-  if m.shared == "" or is_said(line, CommandLine.opt_cache_at.name) { return told }
+  if m.shared == "" or Texts.contains(text = line, part = CommandLine.opt_cache_at.name) { return told }
   return m.room.joined([told, "--cache-at\0", m.shared, "\0"])
 }
 
@@ -302,7 +305,9 @@ export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
 
 /// The value of the variable [name] of the environment, or nothing.
 export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
-  let there = Os.variable(name = ended(name, stack([u8; 1024])), to = stack([u8; 1 << 17])) else { return "" }
+  let there = unsafe { Os.variable(name = ended(name, stack([u8; 1024])), to = stack([u8; 1 << 17])) } else {
+    return ""
+  }
   return m.room.copy(there)
 }
 
@@ -310,7 +315,9 @@ export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
 /// nothing behind the last. Its value stays unread.
 export positional fn variable_named(m: &Shell, front: [u8], nth: u32) -> [u8] {
   // A unit of UTF-16 takes three bytes at most, and Windows gives at most 256 of them here.
-  let there = Os.variable_named(start = m.start, front = front, nth = nth, to = stack([u8; 768])) else { return "" }
+  let there = unsafe { Os.variable_named(start = m.start, front = front, nth = nth, to = stack([u8; 768])) } else {
+    return ""
+  }
   return m.room.copy(there)
 }
 
@@ -339,7 +346,7 @@ example {
 }
 
 // [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
-positional fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
+positional unsafe fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
   let n = if length(text) > longest then 0 else length(text)
   Views.copy(to = to, from = text[0..n]) else { return address(to) }
   to[n] = 0 else { return address(to) }
@@ -348,7 +355,7 @@ positional fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
 
 /// Whether there is a file at [path].
 export positional fn is_file(path: [u8]) -> bool {
-  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  let file = unsafe { Os.open_read(path = ended(path, stack([u8; 1024]))) }
   if file == 0 { return false }
   Os.close(file = file)
   return not is_folder(path)
@@ -356,12 +363,19 @@ export positional fn is_file(path: [u8]) -> bool {
 
 /// Whether there is a folder at [path].
 export positional fn is_folder(path: [u8]) -> bool {
-  return Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024])))
+  return unsafe { Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024]))) }
+}
+
+/// Whether nothing is at [path]. What is there and cannot be looked at is not absent, so that nobody takes a file that
+/// the system withholds for one that was never written.
+export positional fn is_absent(path: [u8]) -> bool {
+  let is_none = unsafe { Os.version(path = ended(path, stack([u8; 1024]))) == none and Os.absent() }
+  return is_none and said_of(path, 0) != Os.too_long
 }
 
 /// Why [read], [write], [replace] or [make_folder] failed last, or what [heed] heard, in a few words.
 export positional fn why(m: &Shell) -> [u8] {
-  if m.lacks() { return "the system gives no memory" }
+  if m.lacks() or m.room.short { return "the system gives no memory" }
   if m.refused == outside { return m.room.joined(["it lies outside of `", m.within, "`, where alone this may write"]) }
   return m.room.copy(SystemErrors.why(m.refused, Os.system == "win", stack([u8; SystemErrors.longest])))
 }
@@ -392,7 +406,7 @@ export struct File {
 
 /// Opens [f] at the start of the file at [path]. Returns whether it can be read, and then [close_file] has to follow.
 export positional fn open_file(f: &File, path: [u8]) -> bool {
-  f.own = Os.open_read(path = ended(path, stack([u8; 1024])))
+  unsafe { f.own = Os.open_read(path = ended(path, stack([u8; 1024]))) }
   f.refused = if f.own == 0 then said_of(path, 0) else 0
   if f.own == 0 { return false }
   if let bytes = Os.file_size(file = f.own) {
@@ -424,14 +438,17 @@ export positional fn fill(f: &File, to: &[u8]) -> bool {
 }
 
 /// What the file at [path] holds, or `none` if it cannot be read ([why]).
-export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
+export positional fn read(m: &Shell, path: [u8]) -> [u8]? { return m.read_into(path, &m.room) }
+
+/// The same in memory of [room], for what lasts as long as that.
+export positional fn read_into(m: &Shell, path: [u8], room: &Supplies.Supply) -> [u8]? {
   let file = stack(File)
   if not file.open_file(path) {
     m.refused = file.refused
     return none
   }
   let bytes = file.left
-  let made: &[u8] = m.room.zeros(bytes)
+  let made: &[u8] = room.zeros(bytes)
   let is_whole = length(made) == bytes and file.fill(&made)
   file.close_file()
   if not is_whole {
@@ -462,7 +479,7 @@ export fn say_limit() {
 
 // How many lines the file at [path] has, or 0 if there is none. Those of the system do not say how long they are.
 positional fn lines_in(path: [u8]) -> u32 {
-  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  let file = unsafe { Os.open_read(path = ended(path, stack([u8; 1024]))) }
   if file == 0 { return 0 }
   let part = stack([u8; 4096])
   var count: u32 = 0
@@ -477,7 +494,7 @@ positional fn lines_in(path: [u8]) -> u32 {
 
 // The number that the file at [path] begins with, or 0.
 positional fn number_in(path: [u8]) -> u32 {
-  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  let file = unsafe { Os.open_read(path = ended(path, stack([u8; 1024]))) }
   if file == 0 { return 0 }
   let part = stack([u8; 64])
   let got = Os.read(file = file, to = &part) else 0
@@ -490,24 +507,27 @@ positional fn number_in(path: [u8]) -> u32 {
 
 /// Notes that a command takes the file at [path] from the cache, so that [unused] knows. The time of reading would not
 /// do, as many systems do not keep it.
-export positional fn mark(path: [u8]) {
-  if (unused(path) else 0) > mark_after { Os.mark(path = ended(path, stack([u8; 1024]))) }
+positional fn mark(path: [u8]) {
+  if (unused(path) else 0) > mark_after { unsafe { Os.mark(path = ended(path, stack([u8; 1024]))) } }
 }
 
 /// Tells the versions of the file or folder at [path] apart by its time and size ([Os.version]). It is 0 for nothing.
 export positional fn version(path: [u8]) -> u128 {
-  return Os.version(path = ended(path, stack([u8; 1024]))) else 0
+  return unsafe { Os.version(path = ended(path, stack([u8; 1024]))) else 0 }
 }
 
 /// For how many seconds nobody wrote the file at [path] or took it, to some hours, or `none` if there is none.
 export positional fn unused(path: [u8]) -> u64? {
-  let last = Os.marked(path = ended(path, stack([u8; 1024]))) else { return none }
+  let last = unsafe { Os.marked(path = ended(path, stack([u8; 1024]))) } else { return none }
   return sat(u64(max(Os.now().unix_seconds(), 0)) - last)
 }
 
 /// Does [read] for a file of the cache, and [mark]s it.
-export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? {
-  let bytes = m.read(path) else { return none }
+export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? { return m.read_cached_into(path, &m.room) }
+
+/// The same in memory of [room].
+export positional fn read_cached_into(m: &Shell, path: [u8], room: &Supplies.Supply) -> [u8]? {
+  let bytes = m.read_into(path, &room) else { return none }
   mark(path)
   return bytes
 }
@@ -522,7 +542,7 @@ positional fn folders_of(path: [u8]) -> u32 {
   for i in 1..length(path) {
     if path[i] != '/' { continue }
     let one = path[0..i] else { break }
-    if Os.make_dir(path = ended(one, stack([u8; 1024]))) { continue }
+    if unsafe { Os.make_dir(path = ended(one, stack([u8; 1024]))) } { continue }
     let said = Os.last_error()
     // The root of a disk cannot be made, and is there.
     if refused == 0 and not is_folder(one) { refused = said }
@@ -534,7 +554,7 @@ positional fn folders_of(path: [u8]) -> u32 {
 /// ([why]).
 export positional fn make_folder(m: &Shell, path: [u8]) -> bool {
   let above = folders_of(path)
-  if Os.create_dir(path = ended(path, stack([u8; 1024]))) { return true }
+  if unsafe { Os.create_dir(path = ended(path, stack([u8; 1024]))) } { return true }
   m.refused = said_of(path, above)
   return false
 }
@@ -546,8 +566,8 @@ export positional fn make_lasting_folders(path: [u8]) {
     if path[i] != '/' { continue }
     let made = path[0..i] else { break }
     let above = path[0..max(from, 1)] else { break }
-    if Os.create_dir(path = ended(made, stack([u8; 1024]))) {
-      let _ = Os.sync_dir(path = ended(above, stack([u8; 1024])))
+    if unsafe { Os.create_dir(path = ended(made, stack([u8; 1024]))) } {
+      let _ = unsafe { Os.sync_dir(path = ended(above, stack([u8; 1024]))) }
     }
     from = i
   }
@@ -611,9 +631,9 @@ positional fn placed(
   let above = folders_of(path)
   // What the timer shows tells the draft apart from that of another command.
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.timer().nanoseconds), ".new"])])
-  let at = ended(draft, stack([u8; 1024]))
-  let to = ended(path, stack([u8; 1024]))
-  let file = Os.open_like(path = at, like = to)
+  let at = unsafe { ended(draft, stack([u8; 1024])) }
+  let to = unsafe { ended(path, stack([u8; 1024])) }
+  let file = unsafe { Os.open_like(path = at, like = to) }
   if file == 0 {
     m.refused = said_of(draft, above)
     return false
@@ -621,22 +641,22 @@ positional fn placed(
   let is_whole = Os.write(file = file, bytes = bytes) and (not lasts or Os.sync(file = file))
   if not is_whole { m.heed() }
   Os.close(file = file)
-  if runs { let _ = Os.make_executable(path = at) }
+  if runs { let _ = unsafe { Os.make_executable(path = at) } }
   if is_whole {
-    if m.moved(at, to, lasts, waits) { return not lasts or m.keeps_name(path) }
+    if unsafe { m.moved(at, to, lasts, waits) } { return not lasts or m.keeps_name(path) }
     if aside != "" and Os.in_use() {
       make_folders(aside)
-      let there = ended(aside, stack([u8; 1024]))
+      let there = unsafe { ended(aside, stack([u8; 1024])) }
       // Between the two moves nothing lies at [path], so all that takes time is done before.
-      if m.moved(to, there, false, waits) {
-        if m.moved(at, to, lasts, waits) { return not lasts or m.keeps_name(path) }
+      if unsafe { m.moved(to, there, false, waits) } {
+        if unsafe { m.moved(at, to, lasts, waits) } { return not lasts or m.keeps_name(path) }
         let refused = m.refused
-        let _ = m.moved(there, to, false, waits)
+        let _ = unsafe { m.moved(there, to, false, waits) }
         m.refused = refused
       }
     }
   }
-  let _ = Os.remove(path = at)
+  let _ = unsafe { Os.remove(path = at) }
   return false
 }
 
@@ -645,13 +665,13 @@ positional fn placed(
 positional fn keeps_name(m: &Shell, path: [u8]) -> bool {
   let above = Paths.folder_of(path)
   let folder = if above == "" then "." else above
-  if Os.sync_dir(path = ended(folder, stack([u8; 1024]))) or Os.no_directory_sync() { return true }
+  if unsafe { Os.sync_dir(path = ended(folder, stack([u8; 1024]))) or Os.no_directory_sync() } { return true }
   m.heed()
   return false
 }
 
 // Moves the file at [from] to [to], and waits up to [waits] for who has one of them open.
-positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: Durations.Duration) -> bool {
+positional unsafe fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: Durations.Duration) -> bool {
   let until = Os.timer().plus(waits)
   while true unbounded {
     let is_there = if lasts then Os.rename(from = from, to = to) else Os.replace(from = from, to = to)
@@ -721,7 +741,7 @@ export positional fn mirror(m: &Shell, from: [u8], to: [u8], left: [[u8]]) -> bo
 }
 
 /// Takes the file at [path] away. Where it matters that it is gone, [remove_files] says why one is not.
-export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
+export positional fn remove(path: [u8]) { let _ = unsafe { Os.remove(path = ended(path, stack([u8; 1024]))) } }
 
 /// Takes [files] away, and waits a moment for who has one of them open. One that is not there is gone. Each must lie in
 /// a folder that the command holds ([claim]). Returns `false` once it said which one stays, and then those behind it
@@ -729,14 +749,14 @@ export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, s
 export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
   for one in files {
     if not m.may_remove(one.text) { return false }
-    let at = ended(one.text, stack([u8; 1024]))
-    if Os.version(path = at) == none and Os.absent() { continue }
+    let at = unsafe { ended(one.text, stack([u8; 1024])) }
+    if unsafe { Os.version(path = at) == none and Os.absent() } { continue }
     if not m.is_held(one.text) {
       warn(m.room.joined(["cannot remove `", one.text, "`: it lies in no folder that this command holds\n"]))
       return false
     }
     let until = Os.timer().plus(patience)
-    while not Os.remove(path = at) and not Os.absent() unbounded {
+    while unsafe { not Os.remove(path = at) and not Os.absent() } unbounded {
       m.heed()
       if Os.in_use() and Os.timer().is_before(until) {
         Os.sleep_ms(milliseconds = 1)
@@ -768,12 +788,12 @@ export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
     let root = roots.used()[next] else { break }
     next += 1
     let deep = stack(Lists.List(Path))
-    if not m.walk(root.text, &folders, &files, &deep) { return false }
+    if not m.walk(root.text, &folders, &files, &deep, stack(Ignoring)) { return false }
     for one in deep.used() {
       // A root lies as high as it can.
       if one.text == root.text { return m.is_too_deep(one.text) }
       let to = m.free_name(path, roots.count)
-      if not m.moved(ended(one.text, stack([u8; 1024])), ended(to, stack([u8; 1024])), false, patience) {
+      if unsafe { not m.moved(ended(one.text, stack([u8; 1024])), ended(to, stack([u8; 1024])), false, patience) } {
         warn(m.room.joined(["cannot move the folder `", one.text, "` to `", to, "`: ", m.why(), "\n"]))
         return false
       }
@@ -789,14 +809,14 @@ export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
   // What lies in a folder comes behind it.
   while true bound greatest(u32) {
     let one = folders.pop() else { break }
-    let at = ended(one.text, stack([u8; 1024]))
+    let at = unsafe { ended(one.text, stack([u8; 1024])) }
     // The marker and the lock go last, and only where all else has gone, so that what stays can be taken away later.
     if is_gone {
       m.let_go(one.text)
       remove(m.room.joined([one.text, "/", held_file]))
       remove(m.room.joined([one.text, "/", made_file]))
     }
-    if Os.remove_dir(path = at) or Os.absent() or not is_gone { continue }
+    if unsafe { Os.remove_dir(path = at) or Os.absent() or not is_gone } { continue }
     m.heed()
     warn(m.room.joined(["cannot remove the folder `", one.text, "`: ", m.why(), "\n"]))
     is_gone = false
@@ -809,7 +829,7 @@ positional fn free_name(m: &Shell, folder: [u8], from: u32) -> [u8] {
   var number: u64 = from
   while true unbounded {
     let to = m.room.joined([folder, "/~", m.room.decimal(number)])
-    if m.lacks() or (Os.version(path = ended(to, stack([u8; 1024]))) == none and Os.absent()) { return to }
+    if unsafe { m.lacks() or (Os.version(path = ended(to, stack([u8; 1024]))) == none and Os.absent()) } { return to }
     sat(number += 1)
   }
   return ""
@@ -845,9 +865,9 @@ example {
   forbidden("/w/out", "/w", "") == ""
 }
 
-positional fn digest_of(path: [u8]) -> u64 {
+positional fn digest_of(text: [u8]) -> u64 {
   let digest = stack([u8; Xxh128.digest_bytes])
-  Xxh128.hash(data = path, out = digest)
+  Xxh128.hash(data = text, out = digest)
   return load(u64, digest[0..size(u64)])
 }
 
@@ -881,13 +901,19 @@ positional fn holds_nothing(m: &Shell, folder: [u8]) -> bool? {
   return there.count == 0
 }
 
+/// Whether [folder] is there, holds something and no [made_file], so that no command takes a file away in it ([claim]).
+export positional fn is_unmarked(m: &Shell, folder: [u8]) -> bool {
+  if is_file(m.room.joined([folder, "/", made_file])) or not is_folder(folder) { return false }
+  return not (m.holds_nothing(folder) else false)
+}
+
 /// Marks the folder at [folder] as one that `puckc` made, and makes it, if it is not there or nothing lies in it. A
 /// command calls this before it first writes into a folder that it takes away later. One that holds files and no marker
 /// stays unmarked. Returns whether it is marked.
 export positional fn mark_made(m: &Shell, folder: [u8]) -> bool {
   let marker = m.room.joined([folder, "/", made_file])
   if is_file(marker) { return true }
-  if is_folder(folder) and not (m.holds_nothing(folder) else false) { return false }
+  if m.is_unmarked(folder) { return false }
   make_folders(m.room.joined([folder, "/"]))
   return m.write(
     marker,
@@ -914,10 +940,10 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let said = unmarked(&room, "out/run/w", "/c/out/run/w")
-  Texts.find(text = said, part = "`out/run/w`") != none
-  Texts.find(text = said, part = "put an empty file at `/c/out/run/w/puck-made`, and run") != none
-  Texts.find(text = said, part = "move the folder away, or remove it yourself") != none
-  Texts.find(text = said, part = "removing it removes them") != none
+  Texts.contains(text = said, part = "`out/run/w`")
+  Texts.contains(text = said, part = "put an empty file at `/c/out/run/w/puck-made`, and run")
+  Texts.contains(text = said, part = "move the folder away, or remove it yourself")
+  Texts.contains(text = said, part = "removing it removes them")
 }
 
 /// Has the command hold [folder], in which it then may take files away, until it ends. The folder is one that `puckc`
@@ -954,7 +980,7 @@ export positional fn claim(m: &Shell, folder: [u8]) -> bool {
     }
     return false
   }
-  let lock = Os.lock_file(path = ended(m.room.joined([folder, "/", held_file]), stack([u8; 1024])))
+  let lock = unsafe { Os.lock_file(path = ended(m.room.joined([folder, "/", held_file]), stack([u8; 1024]))) }
   if lock == 0 {
     m.heed()
     warn(m.room.joined(["cannot take files away in `", folder, "`: another command holds it (", m.why(), ")\n"]))
@@ -968,12 +994,14 @@ export positional fn claim(m: &Shell, folder: [u8]) -> bool {
 }
 
 /// Takes the folder at [path] away if it is empty.
-export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
+export positional fn remove_folder(path: [u8]) {
+  let _ = unsafe { Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
+}
 
 // Where the names of a folder go.
 struct Names { shell: ptr folder: ptr to: ptr hides: bool }
 
-fn put_name(given: ptr, name: ptr) {
+unsafe fn put_name(given: ptr, name: ptr) {
   let n = &view_from_pointer(&[Names], given, 1)[0]
   let m = &view_from_pointer(&[Shell], n.shell, 1)[0]
   let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
@@ -988,23 +1016,28 @@ fn put_name(given: ptr, name: ptr) {
 // What a folder is asked for.
 enum Sought { files folders links }
 
-// Puts the paths of what is [sought] right in [folder] behind [to]. Returns `false` once it said that the folder cannot
-// be read. One that is not there has nothing in it.
+// Puts the paths of what is [sought] right in [folder] behind [to], sorted. Returns `false` once it said that the folder
+// cannot be read. One that is not there has nothing in it.
+//
+// Every listing of a command comes from here, and each system and each disk names the entries in an order of its own. What
+// is made of them, as the files of a page, has to be the same on all of them.
 positional fn seek(m: &Shell, folder: [u8], sought: Sought, to: &Lists.List(Path)) -> bool {
+  let from = to.count
   let named = stack([Path; 1])
   named[0] = Path(text = folder)
   let n = stack(Names)
-  n.shell = address(m)
-  n.folder = address(named)
-  n.to = address(to)
+  unsafe { n.shell = address(m) }
+  unsafe { n.folder = address(named) }
+  unsafe { n.to = address(to) }
   n.hides = sought == .files
-  let at = ended(if folder == "" then "." else folder, stack([u8; 1024]))
+  let at = unsafe { ended(if folder == "" then "." else folder, stack([u8; 1024])) }
   let is_whole = match sought {
-    files { Os.each_file(path = at, given = address(n), visit = address(put_name)) }
-    folders { Os.each_directory(path = at, given = address(n), visit = address(put_name)) }
-    links { Os.each_link(path = at, given = address(n), visit = address(put_name)) }
+    files { unsafe { Os.each_file(path = at, given = address(n), visit = address(put_name)) } }
+    folders { unsafe { Os.each_directory(path = at, given = address(n), visit = address(put_name)) } }
+    links { unsafe { Os.each_link(path = at, given = address(n), visit = address(put_name)) } }
   }
   m.heed()
+  if let found = &to.used()[from..to.count] { sort_paths(&m, &found) }
   // Windows says of a path that is too long only that it leads nowhere, and counts from the root on.
   let is_long = length(folder) > longest or (Os.absent() and length(m.whole(folder)) + 2 > Os.longest_path)
   if is_long { m.refused = Os.too_long }
@@ -1015,25 +1048,24 @@ positional fn seek(m: &Shell, folder: [u8], sought: Sought, to: &Lists.List(Path
 
 // The digests of the last things that [list] said, of which [next] gives way first. `run` looks for edits again and again.
 struct Listed { next: u32 last: [u64; 7] }
-cell listed
+unsafe { cell listed }
 
 // Says these three, unless it did so a moment ago.
 positional fn say_listed(m: &Shell, first: [u8], path: [u8], last: [u8]) {
-  let digest = stack([u8; Xxh128.digest_bytes])
   let text = m.room.joined([first, if path == "" then "." else path, last, "\n"])
-  Xxh128.hash(data = text, out = digest)
-  let own = load(u64, digest[0..size(u64)])
-  let before = &Listed(address(listed))
+  let own = digest_of(text)
+  let before = unsafe { &Listed(address(listed)) }
   if any(for one in before.last { one == own }) { return }
   before.last[before.next % length(before.last)] = own
   before.next = wrap(before.next + 1)
   warn(text)
 }
 
-/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to]. The marker
-/// and the lock of a folder ([claim]) are never among the files. A link to another folder is none of both, and with
-/// [folders] this says that it met one. A folder that is not there has nothing in it. Returns `false` once it said that
-/// it cannot read all of the names: then nobody knows what lies there.
+/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to], in the
+/// order of their paths whatever the order of the disk. The marker and the lock of a folder ([claim]) are never among
+/// the files. A link to another folder is none of both, and with [folders] this says that it met one. A folder that is
+/// not there has nothing in it. Returns `false` once it said that it cannot read all of the names: then nobody knows
+/// what lies there.
 export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) -> bool {
   if not folders { return m.seek(folder, .files, &to) }
   let links = stack(Lists.List(Path))
@@ -1051,6 +1083,7 @@ positional fn walk(
   folders: &Lists.List(Path),
   files: &Lists.List(Path),
   deep: &Lists.List(Path),
+  ignoring: &Ignoring,
 ) -> bool {
   var next = folders.count
   var is_whole = true
@@ -1063,6 +1096,13 @@ positional fn walk(
     let has_folders = m.list(one.text, true, &folders)
     let has_files = m.list(one.text, false, &files)
     is_whole = is_whole and has_folders and has_files
+    // What is left out here is not gone into, and no path in it can be too long.
+    if ignoring.is_on {
+      let top = ignoring.top
+      m.add_ignores(&ignoring.rules, top, one.text)
+      drop_ignored(&ignoring.rules, top, &folders, above, true)
+      drop_ignored(&ignoring.rules, top, &files, before, false)
+    }
     let is_reached = all(for new in (folders.used()[above..] else []) { m.is_in_reach(new.text) })
         and all(for new in (files.used()[before..] else []) { m.is_in_reach(new.text) })
     if is_reached { continue }
@@ -1077,15 +1117,138 @@ positional fn walk(
 /// goes into no link and says which it met, but [folder] itself can be one. Returns `false` once it said which folders
 /// it cannot read, with the files of the others behind [to].
 export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) -> bool {
+  return m.list_under(folder, end, &to, stack(Ignoring))
+}
+
+/// Puts behind [to] what [list_all] puts there, without what Git ignores there: by `info/exclude` of the repository and
+/// the files `.gitignore` from its top down. A [folder] that is ignored itself was named, and all of it counts. Returns
+/// `false` once it said what it cannot read or tell.
+export positional fn list_kept(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) -> bool {
+  var top = folder
+  var at = folder
+  for _ in 0..64 {
+    let repository = m.room.joined([at, "/.git"])
+    if is_folder(repository) or is_file(repository) {
+      top = at
+      break
+    }
+    if at == "" { break }
+    at = Paths.folder_of(at)
+  }
+  let ignoring = stack(Ignoring)
+  ignoring.rules.open(&m.room.from)
+  m.add_excludes(&ignoring.rules, top)
+  // The rules of the folders above. The walk takes those of [folder] and below as it comes to them.
+  var is_named = false
+  var known = top
+  while length(known) < length(folder) bound Views.most {
+    m.add_ignores(&ignoring.rules, top, known)
+    var next = length(known) + 1
+    while next < length(folder) and folder[next] != '/' bound Views.most { next = next + 1 }
+    known = folder[0..next] else folder
+    is_named = is_named or ignoring.rules.is_ignored(below(path = known, top = top), true)
+  }
+  ignoring.is_on = not is_named
+  ignoring.top = top
+  let is_listed = m.list_under(folder, end, &to, &ignoring)
+  if ignoring.rules.room.short or ignoring.rules.hard != "" {
+    warn("puckc: cannot tell what Git ignores in `")
+    warn(m.shown(folder))
+    warn("`\n")
+    return false
+  }
+  return is_listed
+}
+
+// What a walk leaves out: nothing unless it is on, then what the rules of the repository at [top] ignore.
+struct Ignoring {
+  is_on: bool = false
+  top: [u8] = ""
+  rules: GitRules.Rules
+}
+
+positional fn list_under(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path), ignoring: &Ignoring) -> bool {
   let from = to.count
   let files = stack(Lists.List(Path))
   let deep = stack(Lists.List(Path))
-  var is_whole = m.walk(folder, stack(Lists.List(Path)), &files, &deep)
+  var is_whole = m.walk(folder, stack(Lists.List(Path)), &files, &deep, &ignoring)
   for one in deep.used() { is_whole = m.is_too_deep(one.text) }
   for one in files.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
   let found = &to.used()[from..to.count] else { return is_whole }
   sort_paths(&m, &found)
   return is_whole
+}
+
+// Adds the rules of `info/exclude` of the repository at [top], which every `.gitignore` goes before. In a further
+// worktree `.git` is a file that names its folder in the repository, and `commondir` there leads to what all share.
+positional fn add_excludes(m: &Shell, rules: &GitRules.Rules, top: [u8]) {
+  var git = m.room.joined([top, "/.git"])
+  if is_file(git) {
+    let said = m.read(git) else { return }
+    let own = Texts.trimmed(Texts.nth_part(said, '\n', 0))
+    let there = Texts.without_start(text = own, front = "gitdir: ") else { return }
+    git = m.led(top, there)
+    let shared = m.room.joined([git, "/commondir"])
+    if is_file(shared) {
+      let common = m.read(shared) else { return }
+      git = m.led(git, Texts.trimmed(common))
+    }
+  }
+  let file = m.room.joined([git, "/info/exclude"])
+  if not is_file(file) { return }
+  let text = m.read(file) else { return }
+  rules.add(text, "", .ignores)
+}
+
+// Where [path] leads, which a file of Git in [folder] says.
+positional fn led(m: &Shell, folder: [u8], path: [u8]) -> [u8] {
+  return m.whole(if Paths.is_whole(path) then path else m.room.joined([folder, "/", path]))
+}
+
+// [path] from the folder [top] on, which it lies below.
+fn below(path: [u8], top: [u8]) -> [u8] { return path[sat(length(top) + 1)..] else "" }
+
+// Adds the rules of the file `.gitignore` in [folder], if there is one, to those of the repository at [top].
+positional fn add_ignores(m: &Shell, rules: &GitRules.Rules, top: [u8], folder: [u8]) {
+  let file = m.room.joined([folder, "/.gitignore"])
+  if not is_file(file) { return }
+  let text = m.read(file) else { return }
+  let under = below(path = folder, top = top)
+  rules.add(text, if under == "" then "" else m.room.joined([under, "/"]), .ignores)
+}
+
+// Takes out of [all], from [from] on, what [rules] ignore, and the folder in which Git itself keeps a repository.
+positional fn drop_ignored(rules: &GitRules.Rules, top: [u8], all: &Lists.List(Path), from: u32, are_folders: bool) {
+  var next = from
+  for k in from..all.count {
+    let one = all.used()[k] else { break }
+    if are_folders and Paths.name_of(one.text) == ".git" { continue }
+    if rules.is_ignored(below(path = one.text, top = top), are_folders) { continue }
+    let _ = all.set(index = next, item = one)
+    next = sat(next + 1)
+  }
+  all.truncate(next)
+}
+
+// How many of four entries of a folder of the repository at `/r` are left under the rules in [text].
+positional fn left_of(text: [u8], from: u32, are_folders: bool) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 15]))
+  let rules = stack(GitRules.Rules)
+  rules.open(&arena.source)
+  rules.add(text, "", .ignores)
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack(Lists.List(Path))
+  for one in stack(["/r/.git", "/r/out", "/r/src", "/r/a.o"]) { room.push(&all, Path(text = one)) }
+  drop_ignored(&rules, "/r", &all, from, are_folders)
+  return all.count
+}
+
+example {
+  // `.git` goes whatever the rules say, and what stands before `from` stays.
+  left_of("", 0, true) == 3 and left_of("/out/\n*.o\n", 0, true) == 1 and left_of("/out/\n", 2, true) == 4
+  left_of("*.o\n", 0, false) == 3
 }
 
 /// Does [list_all] for whoever takes the files away. What lies behind a link belongs to somebody else, so [folder] must
@@ -1104,7 +1267,7 @@ export positional fn clear(m: &Shell, folder: [u8]) -> bool {
 // Whether [folder] is no link, and one where the command may take something away. Else this says why not.
 positional fn is_own(m: &Shell, folder: [u8]) -> bool {
   if not m.may_remove(folder) { return false }
-  let is_link = Os.is_link(path = ended(folder, stack([u8; 1024]))) else {
+  let is_link = unsafe { Os.is_link(path = ended(folder, stack([u8; 1024]))) } else {
     m.heed()
     m.say_listed("cannot look at the folder `", folder, m.room.joined(["`: ", m.why()]))
     return false
@@ -1140,14 +1303,14 @@ export positional fn own_path(m: &Shell) -> [u8] {
   return m.whole(there)
 }
 
-cell turned
+unsafe { cell turned }
 
 /// Has [say] write to where the command says what went wrong from now on, since something else has standard output.
-export fn turn_aside() { atomic_exchange(u32, address(turned), 1) }
+export fn turn_aside() { unsafe { atomic_exchange(u32, address(turned), 1) } }
 
 /// Writes [text] to where the command says things.
 export positional fn say(text: [u8]) {
-  let _ = if atomic_add(u32, address(turned), 0) != 0 then Os.warn(text = text) else Os.out(text = text)
+  let _ = unsafe { if atomic_add(u32, address(turned), 0) != 0 then Os.warn(text = text) else Os.out(text = text) }
 }
 
 /// Says [number] in digits.
@@ -1199,7 +1362,7 @@ example {
 }
 
 // What [Traces.Phases] calls: [given] is the [Shell].
-fn phase_closed(given: ptr, name: ptr, count: u64) {
+unsafe fn phase_closed(given: ptr, name: ptr, count: u64) {
   tell_phase(&view_from_pointer(&[Shell], given, 1)[0], view_from_pointer([u8], name, min(count, greatest(u32))))
 }
 
@@ -1263,16 +1426,20 @@ example {
   Texts.ends_with(text = w.written() else "", end = "Tides by word 1, and more\n")
 }
 
-// Writes [bytes] in MiB with one place behind the point.
+// [bytes] in MiB with one place behind the point.
+positional fn mib(bytes: u64, to: &[u8; Texts.longest_number]) -> [u8] {
+  return Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, to)
+}
+
 positional fn write_mib(w: &Texts.Writer, bytes: u64) {
-  w.write(Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, stack([u8; Texts.longest_number])))
+  w.write(mib(bytes, stack([u8; Texts.longest_number])))
   w.write(" MiB")
 }
 
 // One line of [tell_memory], in MiB with one place behind the point.
 positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
-  let first = Texts.decimal_steps(sat(now * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
-  let last = Texts.decimal_steps(sat(most * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
+  let first = mib(now, stack([u8; Texts.longest_number]))
+  let last = mib(most, stack([u8; Texts.longest_number]))
   warn(m.room.joined(["  ", title, ": ", first, " MiB, ", last, " MiB\n"]))
 }
 
@@ -1294,11 +1461,11 @@ export const suffix = Os.suffix
 
 // ---- The thread
 
-foreign puck { fn work(start: ptr) -> u32 }
+unsafe { foreign puck { fn work(start: ptr) -> u32 } }
 
 struct Task { work: ptr start: ptr code: u32 done: u32 }
 
-fn run_task(given: ptr) -> u32 {
+unsafe fn run_task(given: ptr) -> u32 {
   let t = &view_from_pointer(&[Task], given, 1)[0]
   t.code = work(at = t.work, start = t.start)
   atomic_exchange(u32, address(t.done), 1)
@@ -1308,11 +1475,16 @@ fn run_task(given: ptr) -> u32 {
 
 /// Runs the function at [work], which takes [start] and gives an exit code, on a thread with a deep stack, and waits
 /// for it.
-export fn run(work: ptr, start: ptr) -> u32 {
+export unsafe fn run(work: ptr, start: ptr) -> u32 {
   let t = stack(Task)
   t.work = work
   t.start = start
-  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) { return 1 }
+  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) {
+    warn("puckc: the system gives no thread with a stack of ")
+    warn(Texts.decimal(stack_bytes >> 20, stack([u8; Texts.longest_number])))
+    warn(" MiB\n")
+    return 1
+  }
   while atomic_add(u32, address(t.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(t.done), expected = 0, timeout = greatest(u64))
   }

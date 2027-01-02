@@ -1,0 +1,162 @@
+/// Asks the REST API of GitHub and reads the JSON that comes back. What `src/git` does over a connection of its own
+/// goes this way from a page of the web: the address of a repository for Git answers no page, and the API answers every
+/// one.
+///
+///     let g = stack(GitHubRest.Api)
+///     if not g.open(&j, "", token) or not g.get(&j, "/repos/somebody/things") { return false }
+///     let name = g.said.text_of("default_branch") else ""
+///
+/// Without a token it asks as nobody, which does for what is public and not for many requests. A page may send only
+/// some headers to GitHub, so a request has none but those.
+module GitHubRest
+import Credentials
+import GitHub
+import GitTroubles
+import Http
+import HttpMessages
+import HttpRequests
+import Jobs
+import JsonSupplies
+import JsonTrees
+import Lists
+import Texts
+import Urls
+
+/// The API, as one user asks it.
+export struct Api {
+  /// The address that the paths follow, such as `https://api.github.com`.
+  front: [u8] = ""
+  origin: [u8] = ""
+  has_token: bool = false
+  who: Credentials.Credential
+  /// What the last request brought. It lies in the memory of the job.
+  said: JsonTrees.Tree
+  /// Its status, or 0 if nobody answered.
+  status: u32 = 0
+  /// Whether GitHub wanted no more requests for now, and in how many seconds it takes some again, if it said so.
+  is_limited: bool = false
+  again: u64 = 0
+}
+
+const own_path = "/api/v3"
+const json = "application/vnd.github+json"
+/// The bytes of a file in the place of a description of it.
+const raw = "application/vnd.github.raw+json"
+// A folder with 100000 files has 20 MiB in this API, and it gives no more at once.
+const most_bytes: u64 = 64 << 20
+
+/// Begins to ask the GitHub at [host], or `https://github.com` without one, with this [token] or without any.
+export positional fn open(g: &Api, j: &Jobs.Job, host: [u8], token: [u8]) -> bool {
+  g.front = GitHub.rest_of(&j, host) else { return false }
+  // A server of one's own has the API beside its repositories.
+  g.origin = Texts.without_end(text = g.front, end = own_path) else g.front
+  g.has_token = token != "" and GitHub.token(&j, &g.who, token, host)
+  return g.has_token or token == ""
+}
+
+/// Returns [text] as one part of a path, or as a path of several with [has_slashes].
+export positional fn part(j: &Jobs.Job, text: [u8], has_slashes: bool) -> [u8] {
+  let to = stack(Lists.List(u8))
+  Urls.push_encoded(&j.room, &to, text, has_slashes)
+  return to.used()
+}
+
+/// Returns [text] as a text of JSON with its quotes, for a body of a request, or an empty one of those if it cannot be
+/// one.
+export positional fn quoted(j: &Jobs.Job, text: [u8]) -> [u8] {
+  return JsonSupplies.text_of(value = text, indent = 0, more = &j.room) else "\"\""
+}
+
+/// Gets what lies at [path] into [Api.said].
+export positional fn get(g: &Api, j: &Jobs.Job, path: [u8]) -> bool {
+  let response = stack(HttpRequests.Response)
+  return g.ask(&j, "GET", path, "", json, most_bytes, false, &response) and g.read(&j, &response)
+}
+
+/// Gets the bytes of the file [path], which may have [most].
+export positional fn bytes_of(g: &Api, j: &Jobs.Job, path: [u8], most: u64) -> [u8]? {
+  let response = stack(HttpRequests.Response)
+  if not g.ask(&j, "GET", path, "", raw, most, false, &response) { return none }
+  return response.body
+}
+
+/// Sends [body] to [path] with this [method]. What could happen twice goes out once ([is_once]): if the answer is lost
+/// nobody knows whether it happened.
+export positional fn send(g: &Api, j: &Jobs.Job, method: [u8], path: [u8], body: [u8], is_once: bool) -> bool {
+  let response = stack(HttpRequests.Response)
+  return g.ask(&j, method, path, body, json, most_bytes, is_once, &response) and g.read(&j, &response)
+}
+
+/// Says in [why] that the last request did not go, in the words of [what] and with what GitHub said. Returns `false`.
+export positional fn refuse(g: &Api, j: &Jobs.Job, why: &GitTroubles.Trouble, what: [u8]) -> bool {
+  let kind: GitTroubles.Kind = match j.why {
+    no_memory { .no_memory }
+    unreachable, late { .network }
+    signed_out, refused, unavailable { .no_rights }
+    absent { .absent }
+    unmet { .changed }
+    else { .server }
+  }
+  return GitTroubles.refuse(&why, kind, what, j.room.copy(j.reason()))
+}
+
+positional fn read(g: &Api, j: &Jobs.Job, response: &HttpRequests.Response) -> bool {
+  return g.said.read_from(response.body, &j.room) or j.fail(.failed, ["GitHub: that is no answer of its API"])
+}
+
+positional fn ask(
+  g: &Api,
+  j: &Jobs.Job,
+  method: [u8],
+  path: [u8],
+  body: [u8],
+  accept: [u8],
+  most: u64,
+  is_once: bool,
+  response: &HttpRequests.Response,
+) -> bool {
+  j.clear()
+  g.status = 0
+  g.is_limited = false
+  g.again = 0
+  let headers = stack(Lists.List(Http.Header))
+  j.room.push(&headers, Http.Header(name = "Accept", value = accept))
+  if body != "" { j.room.push(&headers, Http.Header(name = "Content-Type", value = "application/json")) }
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = method, url = j.room.joined([g.front, path]), body = body),
+    headers = headers.used(),
+    most = most,
+    is_once = is_once,
+  ))
+  if j.room.short { return j.short() }
+  let want = stack(Credentials.Want(origin = g.origin))
+  let is_answered = if g.has_token then Credentials.send(&j, &g.who, &want, &request, &response)
+      else HttpRequests.send(&j, &request, &response)
+  if not is_answered { return false }
+  g.status = response.status
+  if response.status >= 200 and response.status < 300 { return true }
+  let words = (if g.said.read_from(response.body, &j.room) then g.said.text_of("message") else "") else ""
+  let _ = HttpRequests.fail_with_status(&j, &response, "GitHub", "", words)
+  g.note_limit(&j, &response, words)
+  return false
+}
+
+// GitHub says that there were too many requests with the status of a refusal too, and with the time when its clock lets
+// the next one through, in seconds since 1970.
+positional fn note_limit(g: &Api, j: &Jobs.Job, response: &HttpRequests.Response, words: [u8]) {
+  let is_no = response.status == u32(HttpMessages.Status.forbidden)
+      or response.status == u32(HttpMessages.Status.too_many_requests)
+  let pause: u64? = HttpRequests.retry_after(&response, j.now())
+  let is_used_up = HttpRequests.header(&response, "x-ratelimit-remaining") == "0"
+  if not is_no or (pause == none and not is_used_up and not Texts.contains(text = words, part = "rate limit")) {
+    return
+  }
+  g.is_limited = true
+  j.why = .busy
+  if let some = pause {
+    g.again = some / 1000
+    return
+  }
+  let at = Texts.parse_u64(text = HttpRequests.header(&response, "x-ratelimit-reset")) else { return }
+  g.again = sat(at - u64(max(j.now().unix_seconds(), 0)))
+}

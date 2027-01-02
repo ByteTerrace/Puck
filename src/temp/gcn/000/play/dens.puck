@@ -1,0 +1,572 @@
+/// Who lives on a floor and where: creatures in the rooms, in doors and in dead ends, and plants. From
+/// `RandEnemyUnit.cpp`, `RandPlantUnit.cpp` and `RandCapEnemyUnit.cpp` of the original.
+module Dens
+import Bearings
+import Floorplans
+import Gekkos
+import Points
+
+const none_yet: u16 = Floorplans.no_tile
+const zero = Gekkos.zero
+const n300: Gekkos.Single = Gekkos.of("300")
+const n400: Gekkos.Single = Gekkos.of("400")
+const n200: Gekkos.Single = Gekkos.of("200")
+const n150: Gekkos.Single = Gekkos.of("150")
+const n12800: Gekkos.Single = Gekkos.of("12800")
+const n35: Gekkos.Single = Gekkos.of("35")
+const two: Gekkos.Single = Gekkos.of("2")
+
+/// The four ways in which creatures come: a few at one place, one that is hard, one in a door, one that is special.
+const uses: [Floorplans.Use; 4] = [.easy, .hard, .seam, .special]
+const easy: u32 = 0
+const hard: u32 = 1
+const seam: u32 = 2
+const special: u32 = 3
+
+export struct Den without == {
+  total: i32 = 0
+  counts: [i32; 4]
+  wanted: [i32; 4]
+  has_lightning: bool = false
+  cap_counts: [i32; 2]                      // In dead ends, on the ground and falling.
+}
+
+positional fn kind_at(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> Floorplans.Kind {
+  return f.parts[f.tiles[id].shape.part].kind
+}
+positional fn whole_part(n: i32) -> i32 { return n / 10 }
+
+/// `setEnemyTypeWeight`: how many of each are to come.
+export positional fn begin(f: &Floorplans.Floor, d: &Den, has_lightning: bool) {
+  d.total = 0
+  d.has_lightning = has_lightning and f.mode == .versus
+  for i in 0..2 { d.cap_counts[i] = 0 }
+  let weights = stack([i32; 4])
+  var sum: i32 = 0
+  var fixed: i32 = 0
+  for i in 0..4 {
+    d.counts[i] = 0
+    d.wanted[i] = 0
+  }
+  for c in f.wishes.creatures[0..f.wishes.creature_count] {
+    for i in 0..4 {
+      if c.use != uses[i] { continue }
+      wrap(sum += c.weight % 10)
+      wrap(weights[i] += c.weight % 10)
+      wrap(d.wanted[i] += whole_part(c.weight))
+      wrap(fixed += whole_part(c.weight))
+    }
+  }
+  for _ in clamp(fixed, 0, 100000)..clamp(f.wishes.creatures_most, 0, 100000) {
+    if let i = Floorplans.drawn(weights, Floorplans.pick(&f.dice, sum)) { if i < 4 { wrap(d.wanted[i] += 1) } }
+  }
+}
+
+/// `setEnemySlot`.
+export positional fn fill(f: &Floorplans.Floor, d: &Den) {
+  if d.total >= f.wishes.creatures_most { return }
+  fill_doors(&f, &d)
+  fill_single(&f, &d, special)
+  fill_single(&f, &d, hard)
+  fill_easy(&f, &d)
+}
+
+// ---- Which kind comes
+
+struct Chosen { what: u16 = 0 count: i32 = 0 }
+// `setUnitRandEnemyType...`: first those of which there have to be some, in their order, and then by chance.
+positional fn next_kind(f: &Floorplans.Floor, d: Den, how: u32 in 0..4, most: i32, least: i32) -> Chosen? {
+  let who = stack([u16; Floorplans.kinds_most])
+  let weights = stack([i32; Floorplans.kinds_most])
+  var count: u32 in 0..=Floorplans.kinds_most = 0
+  var sum: i32 = 0
+  var fixed: i32 = 0
+  for n in 0..f.order.count {
+    let what = f.order.items[n]
+    let c = f.wishes.creatures[what] else { continue }
+    if c.use != uses[how] { continue }
+    if whole_part(c.weight) != 0 {
+      wrap(fixed += whole_part(c.weight))
+      if fixed > d.counts[how] {
+        return Chosen(what = what, count = how_many(&f, how, wrap(fixed - d.counts[how]), most, least))
+      }
+    }
+    if c.weight % 10 != 0 and count < Floorplans.kinds_most {
+      who[count] = what
+      weights[count] = c.weight % 10
+      wrap(sum += c.weight % 10)
+      count += 1
+    }
+  }
+  if sum == 0 { return none }
+  let limit = Gekkos.whole(sum).times(Floorplans.part(&f.dice)).cut()
+  let n = Floorplans.drawn(weights[0..count], limit) else { return none }
+  let what = who[n] else { return none }
+  return Chosen(what = what, count = how_many(&f, how, wrap(f.wishes.creatures_most - d.total), most, least))
+}
+// How many of an easy kind come at once, between what the place takes and what is left to come.
+positional fn how_many(f: &Floorplans.Floor, how: u32 in 0..4, left: i32, most: i32, least: i32) -> i32 {
+  if how != easy { return 1 }
+  let up_to = min(most, left)
+  if up_to <= least { return up_to }
+  return wrap(least + Floorplans.pick(&f.dice, wrap(up_to - least + 1)))
+}
+
+// ---- Where they go
+
+const slots_most: u32 = 512
+struct Slot { tile: u16 = none_yet spot: u8 = Floorplans.no_spot door: u8 = Floorplans.no_door }
+struct Slots { all: [Slot; slots_most] weights: [i32; slots_most] count: u32 in 0..=slots_most = 0 sum: i32 = 0 }
+positional fn offer(s: &Slots, slot: Slot, weight: i32) {
+  if s.count >= slots_most { return }
+  s.all[s.count] = slot
+  s.weights[s.count] = weight
+  s.count += 1
+  wrap(s.sum += weight)
+}
+
+// What a place counts on a floor for two: the nearer to the start of a side, the more. Side -1 is neither.
+struct Favour { sign: i32 = 0 base: i32 = 0 }
+positional fn favour_of(f: Floorplans.Floor, side: i32) -> Favour {
+  if side == 0 and f.marks[3].tile != none_yet {
+    return Favour(sign = -1, base = f.tiles[Floorplans.at(f.marks[3].tile)].versus)
+  }
+  if side == 1 and f.marks[4].tile != none_yet {
+    return Favour(sign = 1, base = f.tiles[Floorplans.at(f.marks[4].tile)].versus)
+  }
+  return Favour()
+}
+positional fn weight_of(f: Floorplans.Floor, by: Favour, id: u32 in 0..Floorplans.tiles_most) -> i32 {
+  let weight: i32 = wrap(by.sign * (by.base + f.tiles[id].versus))
+  return if weight <= 0 then 1 else weight
+}
+
+// `setSlotEnemyTypeC`: a door that nothing stands in. Those of rooms are far more likely.
+positional fn next_door(f: &Floorplans.Floor, side: i32) -> Slot? {
+  let s = stack(Slots)
+  let by = favour_of(f, side)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let kind = kind_at(f, id)
+    if kind == .cap { continue }
+    let weight = if f.mode == .versus then weight_of(f, by, id) else if kind == .room then 100 else 1
+    for door in 0..f.parts[f.tiles[id].shape.part].door_count {
+      if not Floorplans.is_blocked(f, u16(id), door) { offer(&s, Slot(tile = u16(id), door = u8(door)), weight) }
+    }
+  }
+  if s.count == 0 { return none }
+  let n = Floorplans.drawn(s.weights[0..s.count], Floorplans.pick(&f.dice, s.sum)) else { return none }
+  return s.all[n] else none
+}
+
+// `setSlotEnemyTypeF`, `...B` and `...A`: a free place that isn't near the start, and for all but the easy ones not near
+// the ways out.
+positional fn next_spot(f: &Floorplans.Floor, how: u32 in 0..4, side: i32) -> Slot? {
+  let is_versus = f.mode == .versus
+  let points = stack([Points.Point; 3])
+  let reach = stack([Gekkos.Single; 3])
+  var count: u32 in 0..=3 = 0
+  let first: u32 = if is_versus then 3 else 0
+  let last: u32 = if is_versus then 5 else if how == easy then 1 else 3
+  let far = if how == special then n150 else n200
+  for i in first..last {
+    let mark = f.marks[i] else { continue }
+    if mark.tile == none_yet or count >= 3 { continue }
+    points[count] = Floorplans.spot_point(f, mark.tile, mark.spot)
+    // The distance goes by how many were there before, not by which it is.
+    reach[count] = if is_versus then n400 else if count == 0 then n300 else far
+    count += 1
+  }
+  let by = favour_of(f, side)
+  let s = stack(Slots)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if kind_at(f, id) != .room { continue }
+    let part = f.tiles[id].shape.part
+    for spot in 0..f.parts[part].spot_count {
+      if f.parts[part].spots[spot].use != uses[how] { continue }
+      if Floorplans.is_taken(f.creatures[0..f.creature_count], id, u8(spot)) { continue }
+      let at = Floorplans.spot_point(f, u16(id), u8(spot))
+      if any(for i in 0..count { at.distance(points[i]).less(reach[i]) }) { continue }
+      if s.count < 128 { offer(&s, Slot(tile = u16(id), spot = u8(spot)), weight_of(f, by, id)) }
+    }
+  }
+  if s.count == 0 { return none }
+  let limit = Gekkos.whole(s.sum).times(Floorplans.part(&f.dice)).cut()
+  let n = Floorplans.drawn(s.weights[0..s.count], limit) else { return none }
+  return s.all[n] else none
+}
+
+// ---- One after another
+
+positional fn put_in_door(f: &Floorplans.Floor, d: &Den, at: Slot, what: u16) {
+  place_in_door(&f, at.tile, at.door, what)
+  wrap(d.counts[seam] += 1)
+  wrap(d.total += 1)
+}
+positional fn place_in_door(f: &Floorplans.Floor, tile: u16, door: u8, what: u16) {
+  let l = Floorplans.Lodger(
+    tile = tile,
+    what = what,
+    door = door,
+    way = Floorplans.door_way(f, tile, door),
+    at = Floorplans.door_point(f, tile, door),
+  )
+  Floorplans.add_creature(&f, l)
+}
+positional fn put_single(f: &Floorplans.Floor, d: &Den, how: u32 in 0..4, at: Slot, what: u16) {
+  let l = Floorplans.settled(&f, at.tile, at.spot, what, false)
+  Floorplans.add_creature(&f, l)
+  wrap(d.counts[how] += 1)
+  wrap(d.total += 1)
+}
+
+// `setEnemyTypeC`.
+positional fn fill_doors(f: &Floorplans.Floor, d: &Den) {
+  if f.mode == .versus and d.has_lightning { put_lightning(&f) }
+  if d.counts[seam] >= d.wanted[seam] { return }
+  if f.mode == .versus { share_doors(&f, &d) }
+  if d.counts[seam] >= d.wanted[seam] { return }
+  for _ in 0..100 {
+    let at: Slot? = next_door(&f, -1)
+    let kind: Chosen? = next_kind(&f, d, seam, 0, 0)
+    let slot = at else { return }
+    let chosen = kind else { return }
+    put_in_door(&f, &d, slot, chosen.what)
+    if d.counts[seam] >= d.wanted[seam] { return }
+  }
+}
+// `setVersusHibaTypeC`: a lightning gate in each door of a room.
+positional fn put_lightning(f: &Floorplans.Floor) {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if kind_at(f, id) != .room { continue }
+    for door in 0..f.parts[f.tiles[id].shape.part].door_count {
+      if not Floorplans.is_blocked(f, u16(id), door) { place_in_door(&f, u16(id), u8(door), Floorplans.lightning) }
+    }
+  }
+}
+// `setVersusEnemyTypeC`: those of which there have to be some, by turns for one side and the other. The original leaves
+// the kind to whoever was chosen last, and before the first that is nobody, so on a real floor nothing comes of it.
+positional fn share_doors(f: &Floorplans.Floor, d: &Den) {
+  var fixed: i32 = 0
+  for n in 0..f.order.count {
+    let c = f.wishes.creatures[f.order.items[n]] else { continue }
+    if c.use != .seam { continue }
+    wrap(fixed += whole_part(c.weight))
+    if fixed <= d.counts[seam] { continue }
+    let left: i32 = wrap(fixed - d.counts[seam])
+    let side = Floorplans.pick(&f.dice, 2)
+    let _ = next_door(&f, if left >= 2 then side else -1)
+    return
+  }
+}
+
+// `setEnemyTypeF` and `setEnemyTypeB`.
+positional fn fill_single(f: &Floorplans.Floor, d: &Den, how: u32 in 0..4) {
+  if d.counts[how] >= d.wanted[how] { return }
+  if f.mode == .versus { share_single(&f, &d, how) }
+  if d.counts[how] >= d.wanted[how] { return }
+  for _ in 0..100 {
+    let at: Slot? = next_spot(&f, how, -1)
+    let kind: Chosen? = next_kind(&f, d, how, 0, 0)
+    let slot = at else { return }
+    let chosen = kind else { return }
+    put_single(&f, &d, how, slot, chosen.what)
+    if d.counts[how] >= d.wanted[how] { return }
+  }
+}
+// `setVersusEnemyTypeF` and `setVersusEnemyTypeB`.
+positional fn share_single(f: &Floorplans.Floor, d: &Den, how: u32 in 0..4) {
+  var fixed: i32 = 0
+  for n in 0..f.order.count {
+    let what = f.order.items[n]
+    let c = f.wishes.creatures[what] else { continue }
+    if c.use != uses[how] { continue }
+    wrap(fixed += whole_part(c.weight))
+    if fixed <= d.counts[how] { continue }
+    let left = clamp(i64(fixed) - d.counts[how], 0, 100000)
+    var side = Floorplans.pick(&f.dice, 2)
+    for _ in 0..(left / 2) * 2 {
+      let slot = next_spot(&f, how, side) else { return }
+      put_single(&f, &d, how, slot, what)
+      side = side ^ 1
+    }
+    if left % 2 != 0 {
+      let slot = next_spot(&f, how, -1) else { return }
+      put_single(&f, &d, how, slot, what)
+    }
+  }
+}
+
+// ---- The easy ones, which come in a crowd
+
+positional fn spot_of(f: Floorplans.Floor, at: Slot) -> Floorplans.Spot {
+  let part = f.tiles[Floorplans.at(at.tile)].shape.part
+  return f.parts[part].spots[at.spot] else Floorplans.Spot(use = .easy)
+}
+
+// `setEnemyTypeA`.
+positional fn fill_easy(f: &Floorplans.Floor, d: &Den) {
+  if d.counts[easy] >= d.wanted[easy] { return }
+  if f.mode == .versus {
+    share_first(&f, &d)
+    share_easy(&f, &d)
+  }
+  if d.counts[easy] >= d.wanted[easy] { return }
+  for _ in 0..100 {
+    let at: Slot? = next_spot(&f, easy, -1)
+    let spot = if let slot = at then spot_of(f, slot) else Floorplans.Spot(least = 0, most = 0)
+    let kind: Chosen? = next_kind(&f, d, easy, spot.most, spot.least)
+    let slot = at else { return }
+    let chosen = kind else { return }
+    if chosen.count == 0 { return }
+    put_crowd(&f, &d, slot, chosen.what, chosen.count)
+    if d.counts[easy] >= d.wanted[easy] { return }
+  }
+}
+
+const crowd_most: u32 = 16
+// `makeSetEnemyTypeA`: around a place, and then they push each other apart, five times.
+positional fn put_crowd(f: &Floorplans.Floor, d: &Den, at: Slot, what: u16, count: i32) {
+  let middle = Floorplans.spot_point(f, at.tile, at.spot)
+  let radius = spot_of(f, at).radius
+  let points = stack([Points.Point; crowd_most])
+  let all = u32(clamp(count, 0, i32(crowd_most)))
+  for i in 0..all {
+    let far = Floorplans.share(&f.dice, radius)
+    let way = Floorplans.share(&f.dice, Bearings.turn)
+    points[i].x = Gekkos.fused(far, Bearings.sine(way), middle.x)
+    points[i].y = middle.y
+    points[i].z = Gekkos.fused(far, Bearings.cosine(way), middle.z)
+  }
+  for _ in 0..5 {
+    for j in 0..all {
+      for k in 0..all {
+        if j == k { continue }
+        let far = points[j].distance(points[k])
+        if not far.less(n35) { continue }
+        let push = Points.way_of(Points.minus(points[j], points[k])).times(Gekkos.half.times(n35.minus(far)))
+        points[j] = Points.plus(points[j], push)
+        points[k] = Points.minus(points[k], push)
+      }
+    }
+  }
+  for i in 0..all {
+    let way = Bearings.angle(points[i].x.minus(middle.x), points[i].z.minus(middle.z))
+    Floorplans.add_creature(
+      &f,
+      Floorplans.Lodger(tile = at.tile, what = what, spot = at.spot, way = way, at = points[i]),
+    )
+  }
+  wrap(d.counts[easy] += count)
+  wrap(d.total += count)
+}
+
+// `setVersusEnemyTypeA`.
+positional fn share_easy(f: &Floorplans.Floor, d: &Den) {
+  var fixed: i32 = 0
+  for n in 0..f.order.count {
+    let what = f.order.items[n]
+    let c = f.wishes.creatures[what] else { continue }
+    if c.use != .easy { continue }
+    wrap(fixed += whole_part(c.weight))
+    if fixed <= d.counts[easy] { continue }
+    let left = clamp(i64(fixed) - d.counts[easy], 0, 100000)
+    var side = Floorplans.pick(&f.dice, 2)
+    for _ in 0..left {
+      if fixed > d.counts[easy] {
+        let at: Slot? = next_spot(&f, easy, side)
+        let spot = if let slot = at then spot_of(f, slot) else Floorplans.Spot(least = 0, most = 0)
+        let most = min(spot.most, wrap(fixed - d.counts[easy]))
+        let count = if most <= spot.least then most
+            else wrap(spot.least + Floorplans.pick(&f.dice, wrap(most - spot.least + 1)))
+        let slot = at else { return }
+        if count == 0 { return }
+        put_crowd(&f, &d, slot, what, count)
+      }
+      side = side ^ 1
+    }
+  }
+}
+
+const pellet_plant: u32 = 0
+const bug: u32 = 12
+// `setVersusEasyEnemy`: pellet plants and one kind of bug are shared out near the two starts before all others.
+positional fn share_first(f: &Floorplans.Floor, d: &Den) {
+  let sums = stack([i32; 2])
+  let kinds = stack([u16; 2])
+  for i in 0..2 { kinds[i] = 0xFFFF }
+  // Each goes to the front of the order as it is met.
+  let was = stack(Floorplans.Row)
+  for n in 0..f.order.count { Floorplans.add(&was, f.order.items[n]) }
+  for n in 0..was.count {
+    let what = was.items[n]
+    let c = f.wishes.creatures[what] else { continue }
+    let which: u32 = if c.id == pellet_plant then 0 else if c.id == bug then 1 else 2
+    if which >= 2 { continue }
+    wrap(sums[which] += whole_part(c.weight))
+    kinds[which] = what
+    if let place = first_position(for o in f.order.items[0..f.order.count] where o == what) {
+      for i in 0..place { f.order.items[place - i] = f.order.items[place - i - 1] }
+      f.order.items[0] = what
+    }
+  }
+  for i in 0..2 {
+    if sums[i] == 0 { continue }
+    let odd = if sums[i] % 2 != 0 then Floorplans.share(&f.dice, two) else zero
+    let blue = odd.plus(Gekkos.whole(sums[i] / 2)).cut()
+    let red: i32 = wrap(sums[i] - blue)
+    if kinds[i] == 0xFFFF { continue }
+    for j in 0..2 {
+      let count = if j == 0 then red else blue
+      let mark = f.marks[3 + j]
+      if count == 0 { continue }
+      if let spot = near_start(f, mark) { put_crowd(&f, &d, Slot(tile = mark.tile, spot = spot), kinds[i], count) }
+    }
+  }
+}
+// `getVersusEasyEnemyBaseGen`: the nearest place that is more than 200 away, or else the last one that isn't.
+positional fn near_start(f: Floorplans.Floor, mark: Floorplans.Place) -> u8? {
+  if mark.tile == none_yet { return none }
+  let id = Floorplans.at(mark.tile)
+  let part = f.tiles[id].shape.part
+  let from = f.parts[part].spots[mark.spot].at else { return none }
+  var least = n12800
+  var close: u8? = none
+  var found: u8? = none
+  for s in 0..f.parts[part].spot_count {
+    if f.parts[part].spots[s].use != .easy { continue }
+    if Floorplans.is_taken(f.creatures[0..f.creature_count], id, u8(s)) { continue }
+    let far = f.parts[part].spots[s].at.distance(from)
+    if far.less(n200) {
+      close = u8(s)
+    } else if far.less(least) {
+      found = u8(s)
+      least = far
+    }
+  }
+  return if let s = found then s else close
+}
+
+// ---- Plants
+
+/// `RandPlantUnit`: plants, each kind as often as it says, at places at random.
+export positional fn plant(f: &Floorplans.Floor) {
+  var wanted: i32 = 0
+  for c in f.wishes.creatures[0..f.wishes.creature_count] { if c.use == .plant { wrap(wanted += c.weight) } }
+  var count: i32 in 0..=100 = 0
+  for _ in 0..100 {
+    if count >= wanted { return }
+    let s = stack(Slots)
+    for n in 0..f.stands.count {
+      let id = Floorplans.standing(f, n)
+      let part = f.tiles[id].shape.part
+      for spot in 0..f.parts[part].spot_count {
+        if f.parts[part].spots[spot].use == .plant
+            and not Floorplans.is_taken(f.creatures[0..f.creature_count], id, u8(spot)) {
+          offer(&s, Slot(tile = u16(id), spot = u8(spot)), 1)
+        }
+      }
+    }
+    if s.count == 0 { return }
+    let at = s.all[Floorplans.pick_one(&f.dice, s.count)] else { return }
+    var sum: i32 = 0
+    var what: u16? = none
+    for n in 0..f.order.count {
+      let c = f.wishes.creatures[f.order.items[n]] else { continue }
+      if c.use != .plant { continue }
+      wrap(sum += c.weight)
+      if count < sum {
+        what = f.order.items[n]
+        break
+      }
+    }
+    let chosen = what else { return }
+    let l = Floorplans.settled(&f, at.tile, at.spot, chosen, false)
+    Floorplans.add_creature(&f, l)
+    count += 1
+  }
+}
+
+// ---- Dead ends
+
+// `isPomGroup`: the flowers that change the colour of Pikmin.
+positional fn is_flower(id: u32) -> bool { return (id >= 3 and id <= 8) or id == 82 }
+
+/// Whether a tile holds a way out or a treasure of its own.
+export positional fn holds_something(f: Floorplans.Floor, id: u32 in 0..Floorplans.tiles_most) -> bool {
+  return id == f.marks[1].tile
+      or id == f.marks[2].tile
+      or any(for l in f.treasures[0..f.treasure_count] { l.tile == id })
+}
+/// Whether a creature stands there on the ground, or with [falls] whether one falls there. Flowers count as both if
+/// [counts_flowers].
+export positional fn is_waited_in(
+  f: Floorplans.Floor,
+  id: u32 in 0..Floorplans.tiles_most,
+  falls: bool,
+  counts_flowers: bool,
+) -> bool {
+  for l in f.creatures[0..f.creature_count] {
+    if l.tile != id { continue }
+    let c = Floorplans.kind_of(f, l) else { continue }
+    if c.use == .seam or c.use == .plant { continue }
+    if (c.drop != 0) == falls or (counts_flowers and is_flower(c.id)) { return true }
+  }
+  return false
+}
+
+/// `setCapEnemySlot`: into each dead end that is still empty, first those on the ground and then those that fall.
+export positional fn fill_caps(f: &Floorplans.Floor, d: &Den) {
+  for which in 0..2 {
+    let falls = which == 1
+    for n in 0..f.stands.count {
+      let id = Floorplans.standing(f, n)
+      let part = f.tiles[id].shape.part
+      if f.parts[part].kind != .cap or not f.parts[part].is_niche() { continue }
+      // One that falls may come where a treasure lies.
+      let is_full = if falls then id == f.marks[1].tile or id == f.marks[2].tile else holds_something(f, id)
+      if is_full or is_waited_in(f, id, falls, true) { continue }
+      fill_cap(&f, &d, id, falls)
+    }
+  }
+}
+// `setCapCommonEnemySlot`.
+positional fn fill_cap(f: &Floorplans.Floor, d: &Den, id: u32 in 0..Floorplans.tiles_most, falls: bool) {
+  let row: u32 in 0..2 = if falls then 1 else 0
+  let had = d.cap_counts[row]
+  let weights = stack([i32; Floorplans.kinds_most])
+  var sum: i32 = 0
+  var fixed: i32 = 0
+  for i in 0..f.wishes.cap_count {
+    weights[i] = 0
+    let c = f.wishes.caps[i] else { continue }
+    if (c.drop == 0 or is_flower(c.id)) == falls { continue }
+    weights[i] = c.weight % 10
+    wrap(fixed += whole_part(c.weight))
+    wrap(sum += c.weight % 10)
+    if fixed > had {
+      put_in_cap(&f, &d.cap_counts, row, id, u16(i), if c.use == .easy and wrap(fixed - had) > 1 then 2 else 1)
+      return
+    }
+  }
+  let i = Floorplans.drawn(weights[0..f.wishes.cap_count], Floorplans.pick(&f.dice, sum)) else { return }
+  let wish = f.wishes.caps[i] else { return }
+  let c = wish else { return }
+  put_in_cap(&f, &d.cap_counts, row, id, u16(i) else 0, if c.use == .easy then 2 else 1)
+}
+positional fn put_in_cap(
+  f: &Floorplans.Floor,
+  had: &[i32],
+  row: u32 in 0..2,
+  id: u32 in 0..Floorplans.tiles_most,
+  what: u16,
+  count: i32 in 1..=2,
+) where length(had) == 2 {
+  for _ in 0..count {
+    let l = Floorplans.settled(&f, u16(id), Floorplans.no_spot, what, true)
+    Floorplans.add_creature(&f, l)
+    wrap(had[row] += 1)
+  }
+}

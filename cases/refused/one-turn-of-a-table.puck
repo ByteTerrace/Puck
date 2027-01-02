@@ -1,0 +1,17 @@
+module EndlessTurn
+
+fn spins(n: u32) -> u32 {
+  var all = n
+  while all != 7 bound greatest(u32) { all = all ^ 1 ^ (n & 1) }
+  return all
+}
+
+// says A004 "Its run ended in `spins`", "it takes more than 4194304 steps, the most for one value"
+const last: [u32; 30] = [for i in 0..30 { if i == 29 then spins(n = i) else i }]
+
+module OneTurnIsPast
+
+const few: [u32] = [1, 2, 3]
+
+// says R005 "The index is `3` for length 3"
+const all: [u32; 4] = [for i in 0..4 { few[i] + few[0] * 0 }]

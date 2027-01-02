@@ -56,11 +56,6 @@ positional fn holds(op: Op, x: i32, y: i32) -> bool {
 
 positional fn draw_half(p: &Program) -> i32 { return i32(p.drawn.below(11)) - 5 }
 
-positional fn put_whole(p: &Program, x: i32) {
-  if x < 0 { p.room.push_all(&p.sheet, "-") }
-  p.room.push_number(&p.sheet, wrap(u32(abs(i64(x)))))
-}
-
 positional fn put_half(p: &Program, x: i32) {
   if x == none_such {
     p.room.push_all(&p.sheet, "none_such(x = 0)")
@@ -184,7 +179,7 @@ positional fn put_truth(p: &Program, deep: u32 in 0..=3) -> u32 depth deep + 1 b
     p.room.push_all(&to, "i")
     p.room.push_number(&to, nth)
     put_op(&p, op)
-    put_whole(&p, than)
+    p.room.push_number(&to, than)
     return compared(op, p.wholes[nth], same_in_all(than))
   }
   if q < 11 {
@@ -238,7 +233,7 @@ positional fn put_type(p: &Program) {
   p.room.push_number(&p.sheet, p.width)
 }
 
-positional fn put_indent(p: &Program, deep: u32 in 0..=3) { for _ in 0..deep + 1 { p.room.push_all(&p.sheet, "  ") } }
+positional fn put_indent(p: &Program, deep: u32 in 0..=3) { p.room.push_repeated(&p.sheet, ' ', u64(2 * (deep + 1))) }
 
 // Writes one statement, which runs in the calls that [runs] says.
 positional fn put_statement(p: &Program, runs: u32, deep: u32 in 0..=2) depth deep + deep + 2 bound 4096 {
@@ -300,7 +295,7 @@ positional fn put_statement(p: &Program, runs: u32, deep: u32 in 0..=2) depth de
     put_block(&p, runs & ~asks, deep)
   }
   put_indent(&p, 2 - deep)
-  for _ in 0..inner { p.room.push_all(&to, "}") }
+  p.room.push_repeated(&to, '}', u64(inner))
   p.room.push_all(&to, "}\n")
 }
 
@@ -404,7 +399,7 @@ positional fn put_function(p: &Program, nth: u32) {
       p.room.push_all(&to, "i")
       p.room.push_number(&to, one)
       p.room.push_all(&to, " = ")
-      put_whole(&p, in_call(p.wholes[one], k))
+      p.room.push_number(&to, in_call(p.wholes[one], k))
       if one == 0 { p.room.push_all(&to, ", ") }
     }
     p.room.push_all(&to, ") == ")

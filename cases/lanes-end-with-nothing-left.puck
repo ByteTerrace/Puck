@@ -3,7 +3,7 @@
 /// four blocks is held against the same work done one element after the other by a function that calls itself and then
 /// adds, of which no pass makes lanes, for each width. A trial puts what it is given at the end of pages that nothing
 /// lies behind, or at the beginning of pages that nothing lies in front of, so the last element of a view here is the
-/// last one that may be read or written. This module is raw since a property gives views to read alone.
+/// last one that may be read or written.
 // puckc check --passes
 // puckc ask LanesEndWithNothingLeft.total --code --isa upper prints 1 time "and {..}, 7"
 // puckc ask LanesEndWithNothingLeft.set_bytes --code --isa upper prints 1 time "and {..}, 63"
@@ -12,7 +12,7 @@
 // puckc ask LanesEndWithNothingLeft.total_of_64 --code --isa upper lacks "kmovq"
 // puckc ask LanesEndWithNothingLeft.total_of_65 --code --isa upper prints "kmovq"
 // puckc ask LanesEndWithNothingLeft.total_of_65 --code --isa upper lacks "and {..}, 7"
-raw module LanesEndWithNothingLeft
+module LanesEndWithNothingLeft
 import Views
 
 // The most elements that are four blocks: 64 lanes of one byte each in a block.
@@ -74,7 +74,7 @@ fn is_set(now: [T], x: T) -> bool depth most + 1 where T in unsigned {
 // The last [n] elements of [v], or its first ones.
 fn part_of(v: [T], n: u32 in 0..=most, ends: bool) -> &[T] where T in unsigned where length(result) == n {
   let from = if ends then sat(length(v) - n) else 0
-  return view_from_pointer(&[T], address(v) + from * size(T), n)
+  return unsafe { view_from_pointer(&[T], address(v) + from * size(T), n) }
 }
 
 // Loads.

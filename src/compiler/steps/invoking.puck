@@ -52,11 +52,7 @@ export positional fn takes_params(w: &Weaving.Loom) {
   let closed_types = stack(Lists.List(u32))
   Weaving.param_types(&w, w.l.f, w.given, &closed_types)
   let first = params.count
-  var front: u32 = 0
-  while front < first bound 16 {
-    w.l.c.room.push(&w.says, Claiming.Said())
-    wrap(front += 1)
-  }
+  w.l.c.room.extend_with(&w.says, first, Claiming.Said())
   Claiming.list(&w.l, w.l.f, closed_types.used(), first, w.is_bare, &w.says)
   for nth in 0..heads.count {
     let param = w.l.heads.params[i64(heads.at) + nth] else { break }
@@ -517,8 +513,6 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
       Weaving.gives(&l, v, (takes_[nth] else Types.Part(type = l.body.value(v).type)).type, &operands)
       wrap(nth += 1)
     }
-    let held = one.taken.view(w.taken) else []
-    let _ = held
     for k in 0..one.taken.count {
       l.c.room.push(&operands, w.values.get(i64(w.held.at) + one.taken.at + k) else nowhere)
     }

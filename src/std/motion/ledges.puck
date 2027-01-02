@@ -3,6 +3,7 @@
 /// The body feels up, over and down, as [Touches] has it. So the top is found wherever it is, and not at a few heights
 /// that were guessed, and nothing in a world has to be marked as a ledge.
 module Ledges
+import Rates
 import Touches
 import Vectors
 
@@ -35,16 +36,11 @@ export fn is_going(c: Carry) -> bool { return c.done < c.ticks }
 /// How much of the way is done.
 export fn part(c: Carry) -> fixed64 in 0..=1 { return clamp(fixed64(c.done) / max(c.ticks, 1), 0, 1) }
 
-fn eased(t: fixed64) -> fixed64 in 0..=1 {
-  let u: fixed64 in 0..=1 = clamp(t, 0, 1)
-  return clamp(u * u * (3 - 2 * u), 0, 1)
-}
-
 /// Where it is once [part] of the way is done: first up, and then over.
 export fn along(c: Carry, part: fixed64 in 0..=1) -> fixed64x3 {
-  let over = eased(t = (part - 0.5) * 2)
-  let up = eased(t = part / 0.65)
-  let down = eased(t = (part - 0.75) * 4)
+  let over = Vectors.eased((part - 0.5) * 2)
+  let up = Vectors.eased(part / 0.65)
+  let down = Vectors.eased((part - 0.75) * 4)
   return (c.by.x * over, c.by.y * over, c.high * up + (c.by.z - c.high) * down)
 }
 
@@ -86,7 +82,7 @@ export fn find(
       by = clamp((over.x, over.y, high), -16, 16),
       high = clamp(if feel(at = near, by = over, thin = false).is_met() then up else high + 0.02, 0, 16),
       goes = floor.goes,
-      ticks = max(round(style.seconds * ticks_per_second), 1),
+      ticks = clamp(Rates.ticks(seconds = style.seconds, hz = ticks_per_second), 1, 4 * most_ticks),
     )
   }
   return none

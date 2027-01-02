@@ -2,6 +2,7 @@
 module Inputs
 import BitSets
 import Identities
+import Integers
 import Plans
 import Readers
 import Refusals
@@ -41,7 +42,7 @@ export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
 
 /// Validates the TickInput for tick [t] at [r] against [p]'s seats and ports (`spec/input.md`). When [alone] is `true`
 /// (a replay), rejects any plan-switch flag ([Refusals.Why.not_recorded]) and accepts a tick that failed.
-export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
+fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = r.long()
   let flags = r.byte()
   // Only the last record of a replay can have failed. [replayed] checks its place.
@@ -70,7 +71,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
     if r.cut { return .input_cut }
     let seat = &p.seats[index] else { return .absent }
     if place >= seat.count() { return .absent }
-    let key = (u64(index) << 32) | place
+    let key = Integers.u64_of(high = index, low = place)
     if key < least { return .command_order }
     least = wrap(key + 1)
   }
@@ -104,7 +105,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
     if r.cut { return .input_cut }
     let answer = &p.answers[index] else { return .absent }
     if asker >= answer.askers { return .absent }
-    let key = (u64(index) << 32) | asker
+    let key = Integers.u64_of(high = index, low = asker)
     if key < least { return .command_order }
     least = wrap(key + 1)
   }
@@ -119,7 +120,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
     if r.cut { return .input_cut }
     let ask = &p.asks[index] else { return .absent }
     if place >= ask.places { return .absent }
-    let key = (u64(index) << 32) | place
+    let key = Integers.u64_of(high = index, low = place)
     if key < least { return .command_order }
     let why = p.takes_answer(i = index, answer = answer)
     if why != .none { return why }

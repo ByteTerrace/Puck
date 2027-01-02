@@ -1,5 +1,5 @@
 // A constant is the same on every machine that compiles it, so its run ends at what would answer otherwise.
-raw module Stamped
+module Stamped
 
 fn stamp() -> u64 { return time_stamp() }
 

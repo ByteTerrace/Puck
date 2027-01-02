@@ -1,0 +1,105 @@
+/// The Titan Dweevil: what it has of its four weapons and of whom it took prisoner, and what hurts it. From
+/// `BigTreasure.cpp` of the original. What it does by itself is in TitanHunts and TitanWeapons.
+module Titans
+import Casts
+import Foes
+import Gekkos
+import Parts
+
+export const id: u32 = 73
+
+/// Its weapons in the order of the original: one shocks, one burns, one poisons and one throws water.
+export const sparks: u32 = 0
+export const fire: u32 = 1
+export const gas: u32 = 2
+export const water: u32 = 3
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const stays: u32 = 1
+export const lands: u32 = 2
+export const waits: u32 = 3
+export const waits_armed: u32 = 4
+export const shakes: u32 = 5
+export const aims: u32 = 6
+export const attacks: u32 = 7
+export const puts_back: u32 = 8
+export const drops: u32 = 9
+export const walks: u32 = 10
+export const walks_armed: u32 = 11
+
+/// What it notes. Striders keeps the numbers 4 and 5 for its legs.
+export const attack: u32 = 0
+export const is_clockwise: u32 = 1
+export const arms: u32 = 2
+export const most_balls: u32 = 3
+export const tied: u32 = 6
+export const load: u32 = 8                       // Of each weapon and then of the prisoner, one more than its number.
+export const was_struck: u32 = 13
+export const is_on: u32 = 17
+export const ball: u32 = 21                      // The ball of each weapon, one more than its number.
+export const limit: u32 = 0
+export const first_timer: u32 = 1
+export const second_timer: u32 = 2
+export const health: u32 = 4
+export const shaken: u32 = 8
+export const arm: u32 = 12
+export const scale: u32 = 16
+export const gas_speed: u32 = 17
+export const gas_turn: u32 = 18
+export const water_wait: u32 = 19
+export const water_angle: u32 = 20
+export const water_far: u32 = 21
+/// How the balls that spark bounce and rub, how fast they fly off, when they begin to spark and how soon after each
+/// other.
+export const bounce: u32 = 22
+export const begins: u32 = 28
+export const each: u32 = 29
+export const fire_way: u32 = 1
+export const fire_at: u32 = 2
+export const gas_at: u32 = 3
+export const water_at: u32 = 4
+
+/// Whether it still has that weapon.
+export positional fn has(c: Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..5) -> bool {
+  return c.notes[f].k[load + w] != 0
+}
+/// `getCapturedTreasureNum`.
+export positional fn count_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  var many: i32 = 0
+  for w in 0..4u32 { if has(c, f, w) { wrap(many += 1) } }
+  return many
+}
+/// `isCapturedTreasure`.
+export positional fn is_armed(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return count_of(c, f) != 0 }
+/// `isNormalAttack`.
+export positional fn is_calm(c: Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..4) -> bool {
+  return c.notes[f].n[health + w].above(Gekkos.of("3000"))
+}
+/// `damageCallBack`: only Pikmin hurt it, and while it has a weapon they hurt nothing but its weapons.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  at: u32 in 0..Parts.balls_most?,
+) -> bool {
+  let n = at else { return false }
+  if Casts.piki_of(who) == none { return false }
+  var harm = by
+  if c.foes[f].state == lands { harm = harm.times(Gekkos.of("0.25")) }
+  for w in 0..4u32 {
+    if c.notes[f].k[ball + w] != i32(n) + 1 { continue }
+    if has(c, f, w) {
+      if Foes.has(c, f, Casts.is_stone) { harm = harm.times(Gekkos.of("0.1")) }
+      c.notes[f].k[was_struck + w] = 1
+      let left = c.notes[f].n[health + w].minus(harm)
+      c.notes[f].n[health + w] = if left.less(Gekkos.zero) then Gekkos.zero else left
+    }
+    c.foes[f].itch = c.foes[f].itch.plus(Gekkos.one)
+    return true
+  }
+  if is_armed(c, f) { return false }
+  Foes.hurt(&c, f, harm, Gekkos.one)
+  return true
+}

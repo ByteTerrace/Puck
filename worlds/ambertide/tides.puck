@@ -5,9 +5,11 @@
 /// Whoever walks on the salt has a time of their own. What they tread now is written into whatever moment the coast
 /// has.
 module Tides
+import BitWords
 import UndoLogs
 import Rivers
 import Shores
+import Vectors
 
 export const across = Shores.across
 const highest = Rivers.highest
@@ -46,7 +48,7 @@ export positional fn level(step: u32) -> i32 in Shores.low_water..=Shores.high_w
       else if t < low_until then 0
       else if t < rises_until then clamp(fixed64(t - low_until) / (rises_until - low_until))
       else 1
-  let smooth: fixed64 in 0..=1 = clamp(part * part * (3 - 2 * part))
+  let smooth = Vectors.eased(part)
   return clamp(Shores.low_water + floor(smooth * (Shores.high_water - Shores.low_water)))
 }
 /// Whether the sea rises, falls, or stands.
@@ -71,11 +73,9 @@ export fn begin_coast(own: &Sea, seed: u32) {
       own.ground[y][x] = high
       own.water[y][x] = max(sea - high, 0)
     }
-    for court in 0..2 {
-      own.tracks[court][y] = 0
-      own.trod[court][y] = 0
-    }
   }
+  own.tracks = 0
+  own.trod = 0
   own.same_ground = own.ground
   own.was_water = own.water
   own.come = Rivers.whole_water(own.water)
@@ -83,10 +83,10 @@ export fn begin_coast(own: &Sea, seed: u32) {
 
 /// Somebody of a [court] stands in a cell.
 export fn tread(own: &Sea, court: u32 in 0..2, x: i32 in 0..across, y: i32 in 0..across) {
-  own.trod[court][y][x >> 6] = own.trod[court][y][x >> 6] | (1u64 << (x & 63))
+  BitWords.add(to = &own.trod[court][y], number = u32(x))
 }
 export fn is_trodden(own: Sea, court: u32 in 0..2, x: i32 in 0..across, y: i32 in 0..across) -> bool {
-  return (own.tracks[court][y][x >> 6] >> (x & 63)) & 1 != 0
+  return BitWords.contains(of = own.tracks[court][y], number = u32(x))
 }
 
 fn run(own: &Sea, phase: u32 in 0..Rivers.phases, is_back: bool) {

@@ -1,0 +1,12 @@
+// puckc proofs --passes prints "StackSlice.pick PROVED"
+module StackSlice
+
+// The write through a is also visible through b.
+fn pick(x: u8, first: bool) -> u8 {
+  let bytes = stack([u8; 4])
+  let a = &bytes[1..3]
+  let b = &bytes[2..4]
+  a[1] = x
+  let p = if first then a else b
+  return wrap(p[0] * 2)
+}

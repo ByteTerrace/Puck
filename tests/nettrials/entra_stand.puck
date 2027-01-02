@@ -1,6 +1,6 @@
 /// A stand-in for Entra ID and for the endpoints that the hosts of Azure have for their identities. It checks what the
 /// documents of each grant say, and issues tokens that the other stand-ins of [Stands] know.
-raw module EntraStand
+module EntraStand
 import Http
 import JsonSupplies
 import JsonTrees
@@ -25,10 +25,10 @@ export const public_client: [u8] = "aaaaaaaa-0000-4000-8000-000000000002"
 export const machine: [u8] = "aaaaaaaa-0000-4000-8000-000000000003"
 
 /// The scope of the server that calls others on behalf of its caller.
-export const api: [u8] = "api://made-up-server"
+const api: [u8] = "api://made-up-server"
 
 /// Who signs in.
-export const user: [u8] = "somebody@example.com"
+const user: [u8] = "somebody@example.com"
 
 /// What a host wants to see in the header that it gave its programs.
 export const word: [u8] = "made-up-word-of-the-host"
@@ -49,15 +49,10 @@ export positional fn authority(t: &Stands.Talk) {
   if act == "token" and t.method == "POST" { token(&t, whose) }
 }
 
-positional fn first_word(text: [u8]) -> [u8] { return Texts.nth_part(text, ' ', 0) }
-
 positional fn audience_of(scope: [u8]) -> [u8] {
-  let first = first_word(scope)
-  if Texts.ends_with(text = first, end = "/.default") { return first[0..length(first) - 9] else "" }
-  return first
+  let first = Texts.nth_part(scope, ' ', 0)
+  return Texts.without_end(text = first, end = "/.default") else first
 }
-
-positional fn is_asked(scope: [u8], what: [u8]) -> bool { return Texts.has_word(scope, what) }
 
 // ---- Who the application is
 
@@ -104,7 +99,7 @@ struct Granted {
 positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], life: u64) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
-  let is_user = is_asked(scope, "openid")
+  let is_user = Texts.has_word(scope, "openid")
   let ticket = stack(Stands.Ticket(
     audience = audience_of(scope),
     subject = subject,
@@ -128,7 +123,7 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
     ))
     body.id_token = Stands.issue(&t, &who)
   }
-  if is_asked(scope, "offline_access") {
+  if Texts.has_word(scope, "offline_access") {
     let code = j.room.joined(["made-up-refresh-", j.room.decimal(Stands.next(&t))])
     let room = &Stands.room_of(&s)[0]
     room.push(
@@ -157,15 +152,6 @@ positional fn grant(t: &Stands.Talk, scope: [u8], subject: [u8], nonce: [u8], li
   )
 }
 
-positional fn pending(t: &Stands.Talk, kind: [u8], code: [u8]) -> &[Stands.Pending] {
-  let s = &Stands.stand_of(&t)[0]
-  for i in 0..s.pendings.count {
-    let rest = &s.pendings.used()[i..i + 1] else { break }
-    if length(rest) == 1 and rest[0].kind == kind and rest[0].code == code { return rest }
-  }
-  return []
-}
-
 positional fn token(t: &Stands.Talk, whose: [u8]) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
@@ -178,7 +164,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     let _ = Stands.refuse_grant(&t, 400, "invalid_request", "the body is no form")
     return
   }
-  if Texts.find(text = claims, part = "nbf") != none {
+  if Texts.contains(text = claims, part = "nbf") {
     let requested = stack(JsonTrees.Tree)
     if not requested.read_from(claims, &j.room)
         or requested.text(requested.find(0, "/access_token/xms_cc/values/0")) != "cp1" {
@@ -220,7 +206,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
       return
     }
     let why = &Stands.count_of(&s, "second factor")
-    if length(why) > 0 and why[0].text != "" and Texts.find(text = claims, part = "acrs") == none {
+    if length(why) > 0 and why[0].text != "" and not Texts.contains(text = claims, part = "acrs") {
       let _ = Stands.answer(
         &t,
         400,
@@ -231,7 +217,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     }
     grant(&t, j.room.joined([scope, " openid"]), d.text_of("sub") else "", "", life)
   } else if kind == "authorization_code" {
-    let own = &pending(&t, "code", Stands.field(&t, "code"))
+    let own = &Stands.pending(&t, "code", Stands.field(&t, "code"))
     let made = Stands.digest(&t, Stands.field(&t, "code_verifier"))
     if length(own) == 0
         or own[0].is_used
@@ -249,7 +235,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     own[0].is_used = true
     grant(&t, scope, user, own[0].nonce, life)
   } else if kind == "refresh_token" {
-    let own = &pending(&t, "refresh", Stands.field(&t, "refresh_token"))
+    let own = &Stands.pending(&t, "refresh", Stands.field(&t, "refresh_token"))
     let says = &Stands.count_of(&s, "user")
     let is_gone = length(says) > 0 and says[0].text == "gone"
     if length(own) == 0 or own[0].client != client or is_gone {
@@ -258,7 +244,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     }
     grant(&t, scope, user, "", life)
   } else if kind == "urn:ietf:params:oauth:grant-type:device_code" {
-    let own = &pending(&t, "device", Stands.field(&t, "device_code"))
+    let own = &Stands.pending(&t, "device", Stands.field(&t, "device_code"))
     if length(own) == 0 or own[0].client != client or own[0].is_used {
       let _ = Stands.refuse_grant(&t, 400, "expired_token", "AADSTS70020: The code is over.")
       return
@@ -340,7 +326,7 @@ positional fn authorize(t: &Stands.Talk) {
       or length(challenge) != 43
       or length(Stands.asked(&t, "state")) < 32
       or length(Stands.asked(&t, "nonce")) < 32
-      or not is_asked(scope, "openid") {
+      or not Texts.has_word(scope, "openid") {
     mistake = "invalid_request"
   }
   let says = &Stands.count_of(&s, "user")

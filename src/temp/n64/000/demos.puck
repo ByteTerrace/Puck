@@ -1,0 +1,72 @@
+/// A flight that the title shows when nobody touches the controller: what somebody did with it once, and how long each
+/// picture took the console. The original has this in `demo_controls.c`.
+module Demos
+import Battles
+import Cartridges
+import Grips
+import Levels
+import Pilots
+import Rosters
+import Singles
+import Texts
+
+const frames_most: u32 = 900
+const last_frame: u32 = 0x348
+const names_at: u32 = 0x800FB6D4
+const shown_most: u32 = 6
+
+export struct Frame { time: u32 = 0 buttons: u16 = 0 x: i8 = 0 y: i8 = 0 }
+export struct Demo without == {
+  is_on: bool = false
+  at: u32 = 0
+  frames: [Frame; frames_most]
+}
+// Numbers that the original writes out.
+const n0_033333335: Singles.Single = Singles.of("0.033333335")
+const n60: Singles.Single = Singles.of("60")
+
+/// Reads one of the six. False if it isn't there.
+export positional fn begin(rom: [u8], d: &Demo, which: u32, w: &Rosters.Works) -> bool {
+  d.is_on = true
+  d.at = 0
+  let path = stack([u8; 32])
+  let to = stack(Texts.Writer(to = &path[..]))
+  to.write("demo/")
+  let name = Cartridges.table_at(Cartridges.word_at(rom, wrap(Cartridges.table_at(names_at) + which % shown_most * 4)))
+  var long: u32 = 0
+  while long < 16 and Cartridges.byte_at(rom, wrap(name + long)) != 0 bound 16 { long += 1 }
+  to.write(rom[name..][0..long] else "")
+  to.write("_DEM")
+  let b = Levels.open(rom, path[0..min(to.used, 32)], &w.desk, &w.room)
+  for i in 0..frames_most {
+    let f = &d.frames[i]
+    f.time = Cartridges.word_at(b, i * 8)
+    f.buttons = u16(Cartridges.half_at(b, i * 8 + 4))
+    f.x = wrap(i8(Cartridges.byte_at(b, i * 8 + 6)))
+    f.y = wrap(i8(Cartridges.byte_at(b, i * 8 + 7)))
+  }
+  d.frames[0] = Frame(time = n0_033333335.bits)
+  return length(b) != 0
+}
+/// Holds the controller as it was held in the next picture, and gives how long that lasted. The level is left at the
+/// end, or as soon as somebody presses a button.
+export positional fn take(d: &Demo, g: &Grips.Grip, b: &Battles.Battle, is_pressed: bool) -> Singles.Single {
+  let f = d.frames[min(d.at, frames_most - 1)]
+  if d.at == last_frame or is_pressed {
+    b.asks = b.asks | .leaves
+    b.result = if is_pressed then .left_by_key else .left
+  }
+  if d.at >= frames_most {
+    g.buttons = .none
+    g.x = 0
+    g.y = 0
+    return n0_033333335
+  }
+  g.buttons = Grips.Buttons(f.buttons)
+  g.x = clamp(i32(f.x), -Grips.stick_most, Grips.stick_most)
+  g.y = clamp(i32(f.y), -Grips.stick_most, Grips.stick_most)
+  d.at = min(d.at, frames_most) + 1
+  return Singles.Single(bits = f.time)
+}
+/// How many ticks of this program that is.
+export positional fn ticks_of(time: Singles.Single) -> u32 { return u32(clamp(time.times(n60).nearest(), 1, 30)) }

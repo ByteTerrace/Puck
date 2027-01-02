@@ -7,6 +7,7 @@
 /// functions. What a browser would refuse is refused here, and so is what this compiler never writes.
 module WebModules
 import Arenas
+import Crews
 import Edited
 import Graphs
 import Integers
@@ -17,7 +18,6 @@ import Pages
 import Pir
 import Purposes
 import Readers
-import Sorts
 import Spans
 import Supplies
 import Texts
@@ -220,7 +220,7 @@ export positional fn read(
   told: &Texts.Writer,
 ) -> bool {
   let w = stack(WebReader.Work)
-  return take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
+  return take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &stack(Pages.System), Crews.Crew(), &told)
 }
 
 // [read], where [w] says whether the module is wanted or only the answer.
@@ -234,6 +234,8 @@ positional fn take(
   of: &Pir.Module,
   ranges: [Spans.Span],
   m: &Pir.Module,
+  by: &Pages.System,
+  crew: Crews.Crew,
   told: &Texts.Writer,
 ) -> bool {
   m.name = Merged.symbol_in(&room, &m, Pir.text(of = &of, symbol = of.name))
@@ -265,7 +267,7 @@ positional fn take(
   }
   w.must(not b.cut and w.functions.count > 0 and w.globals == length(WebBytes.globals), "incomplete module")
   w.must(parts.exports.count == length(names), "the exported functions differ from the declaration")
-  if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, ranges, &parts) }
+  if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, ranges, &parts, &by, crew) }
   if room.short or c.room.short or c.rows.short {
     told.write(no_memory)
     return false
@@ -285,9 +287,11 @@ positional fn take(
 
 /// Whether a browser takes the module of WebAssembly [bytes], which was written of [of] and shows [exports] functions,
 /// with something in its constants at each of [ranges] ([WebTarget.ranges]). If not, [told] says what is wrong
-/// ([read]). What it reads is given back, so it takes its memory from [by].
+/// ([read]). What it reads is given back, so it takes its memory from [by], and so does each thread of [crew]. They say
+/// what one thread says.
 export positional fn holds(
   by: &Pages.System,
+  crew: Crews.Crew,
   bytes: [u8],
   exports: u64,
   of: &Pir.Module,
@@ -312,7 +316,7 @@ export positional fn holds(
     let m = stack(Pir.Module)
     let w = stack(WebReader.Work)
     w.only_judges = true
-    is_right = take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &told)
+    is_right = take(&w, &room, &c, &to, bytes, names, &of, ranges, &m, &by, crew, &told)
   } else {
     told.write(no_memory)
   }
@@ -329,7 +333,7 @@ positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], byte
   room.push(&m.tables, Pir.Table(name = symbol, type = WebReader.long, count = words, at = m.data.count))
   let at = m.data.count
   room.push_all(&m.data, bytes)
-  while m.data.count < sat(at + 8 * words) and not room.short bound greatest(u32) { room.push(&m.data, 0) }
+  room.extend_zeroed(&m.data, u64(sat(at + 8 * words)))
   return symbol
 }
 
@@ -354,15 +358,10 @@ positional fn put_constants(
   room.push_all(&m.data, bytes)
   // One byte more than there are, so that a table with nothing in it at the very end has a place too.
   let last = sat(w.need + 1)
-  while m.data.count < sat(base + last) and not room.short bound greatest(u32) { room.push(&m.data, 0) }
+  room.extend_zeroed(&m.data, u64(sat(base + last)))
   let order = room.copy(ranges)
-  let spare = room.copy(ranges)
-  if length(order) > length(spare) {
-    room.mark_short()
-    return
-  }
   // Of two that begin at one place only the last has something in it.
-  Sorts.sort(items = &order, scratch = &spare, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
+  room.sort(items = order, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
   let ats = stack(Lists.List(u32))
   let symbols = stack(Lists.List(u32))
   for k in 0..length(order) {
@@ -387,6 +386,8 @@ positional fn read_code(
   names: [[u8]],
   ranges: [Spans.Span],
   parts: &Parts,
+  by: &Pages.System,
+  crew: Crews.Crew,
 ) {
   put_constants(&w, &room, &m, parts.constants, ranges)
   for k in 0..length(w.stops) {
@@ -399,7 +400,8 @@ positional fn read_code(
     let depth = d.word()
     own.depth = depth & ~ModuleHeads.counted
     own.counted = depth & ModuleHeads.counted != 0
-    own.calls = d.word() | (u64(d.word()) << 32)
+    let low = d.word()
+    own.calls = Integers.u64_of(high = d.word(), low = low)
   }
   // The twins come behind the functions of the module.
   w.first_twin = w.functions.count
@@ -431,17 +433,21 @@ positional fn read_code(
   if not is_told { room.mark_short() }
   for k in 0..length(stacks) { if let own = &w.functions.used()[k] { own.stacks = stacks[k] } }
   if w.refusal != "" { return }
-  for k in w.others..w.first_twin {
-    w.read_function(&room, &c, &to, &m, k)
-    if w.refusal != "" { return }
+  w.asked = room.zeros(w.functions.count)
+  if not w.only_judges or not judge_apart(&w, &room, &by, crew) {
+    for k in w.others..w.first_twin {
+      w.read_function(&room, &c, &to, &m, k)
+      if w.refusal != "" { return }
+    }
   }
+  if w.refusal != "" { return }
   // A twin can ask for one that stands before it.
   let made: &[bool] = room.zeros(w.functions.count)
   var again = true
   while again bound greatest(u32) {
     again = false
     for k in w.first_twin..w.functions.count {
-      if not (w.functions.get(k) else WebReader.Function()).asked or (made[k] else true) { continue }
+      if not (w.asked[k] else false) or (made[k] else true) { continue }
       made[k] = true else { break }
       again = true
       write_twin(&w, &room, k)
@@ -451,6 +457,94 @@ positional fn read_code(
   }
   w.at = 0
   for k in 0..length(names) { put_export(&w, &room, &c, &to, &m, names[k], parts.exports.get(k) else 0) }
+}
+
+// What the threads of [judge_apart] share. They write [next] alone.
+struct Shared { main: ptr by: ptr next: u32 }
+
+// What one of them found: its refusal, and by function which twins it asks for.
+struct Hand {
+  shared: ptr
+  refusal: [u8]
+  at: u32
+  asked: &[bool]
+  is_done: bool
+}
+
+// How many functions a thread takes at once.
+const at_once: u32 = 32
+
+// Judges the functions of the module on the threads of [crew], and has [w] refuse the first that is not right, as where
+// one is read after the other. Returns `false` where that is not done: without threads, and where one had too little
+// memory.
+positional fn judge_apart(w: &WebReader.Work, room: &Supplies.Supply, by: &Pages.System, crew: Crews.Crew) -> bool {
+  let many = min(min(crew.cores, sat(w.first_twin - w.others) / at_once + 1), Crews.most_hands)
+  if crew.call == 0 or many < 2 { return false }
+  let hands: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
+  let all = stack(Lists.List(u64))
+  if room.short { return false }
+  let s = stack(Shared)
+  unsafe { s.main = address(w) }
+  unsafe { s.by = address(by) }
+  s.next = w.others
+  let rows = unsafe { view_from_pointer(&[Hand], address(hands), many) }
+  for k in 0..length(rows) {
+    let hand = &rows[k]
+    unsafe { hand.shared = address(s) }
+    hand.asked = room.zeros(w.functions.count)
+    unsafe { room.push(&all, u64(address(hand))) }
+  }
+  if room.short { return false }
+  unsafe { Crews.try_run(crew, address(judge_some), all.used()) }
+  for k in 0..length(rows) { if not rows[k].is_done { return false } }
+  for k in 0..length(rows) {
+    let hand = &rows[k]
+    for at in w.first_twin..w.functions.count {
+      let is_asked = hand.asked[at] else false
+      if is_asked { w.ask(at) }
+    }
+    if hand.refusal == "" or (w.refusal != "" and hand.at > w.at) { continue }
+    w.refusal = hand.refusal
+    w.at = hand.at
+  }
+  return true
+}
+
+// Judges some functions after the others until all are taken, or up to one that is not right.
+unsafe fn judge_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Hand], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
+  let main = &view_from_pointer(&[WebReader.Work], s.main, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let c = stack(Edited.Code)
+  let kept = stack(Arenas.Arena)
+  if c.arena.open(by = &by, first = 1 << 22) and kept.open(by = &by, first = 1 << 20) {
+    c.arena.count_as(u32(Purposes.Purpose.making))
+    kept.count_as(u32(Purposes.Purpose.making))
+    let room = stack(Supplies.Supply)
+    room.open(&kept.source)
+    c.room.open(&c.arena.source)
+    c.rows.open(&kept.source)
+    let to = stack(Edited.Written)
+    let m = stack(Pir.Module)
+    let w = stack(WebReader.Work)
+    w = main
+    w.asked = hand.asked
+    while w.refusal == "" bound greatest(u32) {
+      let from = atomic_add(u32, address(s.next), at_once)
+      if from >= w.first_twin { break }
+      for at in from..min(sat(from + at_once), w.first_twin) {
+        w.read_function(&room, &c, &to, &m, at)
+        if w.refusal != "" { break }
+      }
+    }
+    hand.refusal = w.refusal
+    hand.at = w.at
+    hand.is_done = not (room.short or c.room.short or c.rows.short)
+  }
+  c.arena.close()
+  kept.close()
+  return 0
 }
 
 // Gives the function [at], which is a twin, its code. Few modules ask for more than some of them.

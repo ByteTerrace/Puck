@@ -23,7 +23,6 @@
 module Draft
 import Bounds
 import Core
-import Divisors
 import Edges
 import Exacts
 import Growable
@@ -66,6 +65,9 @@ export struct Local {
   counts: bool = false      /// Whether it is the counter of a loop.
   /// Whether its number can be past its type, as what a query adds up before somebody asks whether that fits.
   grows: bool = false
+  /// Whether it is no number until another variable says that it is there, as the answer of a query that found nothing
+  /// yet.
+  is_held: bool = false
   can_miss: bool = false    /// Whether it is a block that a call can leave out, and nobody asked.
   is_cut: bool = false      /// Whether nobody said its type, and it stands for a number that was cut to that.
   is_untyped: bool = false  /// Whether the source gives it no type, so that what it is assigned has none said either.
@@ -166,18 +168,6 @@ export positional fn firsts_of(d: &Draft, type: u32) -> [u32] {
   return t.firsts(type)
 }
 
-/// The number of the type [it].
-export positional fn typed(d: &Draft, it: Types.Type) -> u32 {
-  let t = &d.types[0] else { return 0 }
-  return t.enter(it)
-}
-
-/// The type of one number of [kind].
-export positional fn plain(d: &Draft, kind: Kinds.Kind) -> u32 {
-  let t = &d.types[0] else { return 0 }
-  return t.plain(kind)
-}
-
 /// The type of a place that has something of [type].
 export positional fn place_type(d: &Draft, type: u32, writes: bool) -> u32 {
   let t = &d.types[0] else { return 0 }
@@ -222,7 +212,7 @@ export positional fn unit(d: &Draft, at: u32) -> Edges.End {
   let one = d.value(at)
   if one.unit != 0 { return d.number_at(one.unit) }
   let is = d.row(one.type).is
-  return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
+  return if is.form == .plain then Edges.one_of(is.kind) else Edges.of(1)
 }
 
 // Whether the number of the value [at] may lie outside of the type [type].
@@ -475,13 +465,13 @@ export positional fn number(d: &Draft, type: u32, number: i256) -> u32 {
 /// The least number that both [a] and [b] divide: the coarsest unit that has all numbers of either.
 export positional fn common_unit(a: Edges.End, b: Edges.End) -> Edges.End {
   if a == b { return a }
-  return a.quotient(Divisors.common(a, b)).times(b)
+  return a.quotient(Edges.common_divisor(a, b)).times(b)
 }
 
 // What says in a value of [type] that it counts steps of which [unit] are 1: 0 for those of the type itself.
 positional fn unit_index(d: &Draft, type: u32, unit: Edges.End) -> u32 {
   let is = d.row(type).is
-  let own = if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
+  let own = if is.form == .plain then Edges.one_of(is.kind) else Edges.of(1)
   return if unit == own then 0 else d.unit_of(unit)
 }
 
@@ -703,10 +693,20 @@ export positional fn make(d: &Draft, type: u32, atoms: [u32]) -> u32 {
 /// The part of the struct value [of] that the member [nth] is, which has the type [type].
 export positional fn part(d: &Draft, of: u32, nth: u32, type: u32) -> u32 {
   let first = d.firsts_of(d.type_of(of))[nth] else 0
-  let count = length(d.atoms_of(type))
-  if count == 1 { return d.atom(of, first) }
+  if length(d.atoms_of(type)) == 1 { return d.atom(of, first) }
+  return d.made_from(of, first, type)
+}
+
+/// Puts behind [to] the single values that a value of [type] is made of, as [of] has them from its single value [first]
+/// on.
+export positional fn push_atoms(d: &Draft, of: u32, first: u32, type: u32, to: &Lists.List(u32)) {
+  for k in 0..length(d.atoms_of(type)) { d.room.push(&to, d.atom(of, wrap(first + u32(k)))) }
+}
+
+/// The value of [type] that is made of the single values of [of] from its single value [first] on.
+export positional fn made_from(d: &Draft, of: u32, first: u32, type: u32) -> u32 {
   let all = stack(Lists.List(u32))
-  for k in 0..count { d.room.push(&all, d.atom(of, wrap(first + u32(k)))) }
+  d.push_atoms(of, first, type, &all)
   return d.make(type, all.used())
 }
 
@@ -718,10 +718,10 @@ export positional fn variant(d: &Draft, type: u32, number: u32, atoms: [u32]) ->
 // ---- Numbers
 
 /// A whole number as a value and a constant beside it: `x + 3` is `x` and 3, and a constant is none and itself.
-export positional struct Term { of: u32 plus: Edges.End }
+positional struct Term { of: u32 plus: Edges.End }
 
 /// What the whole number [value] is beside another value.
-export positional fn term(d: &Draft, value: u32) -> Term {
+positional fn term(d: &Draft, value: u32) -> Term {
   if let number = d.constant(value) { return (nowhere, number) }
   let step = d.maker(value)
   if step.op == .add {
@@ -786,17 +786,6 @@ export positional fn make_fresh(d: &Draft, type: u32, atoms: [u32]) -> u32 {
   let at = d.make(type, atoms)
   if let one = &d.steps.used()[before] { one.flags = one.flags | .fresh }
   return at
-}
-
-/// The code as it is by now.
-export positional fn show(d: &Draft, to: &Core.Body) {
-  to.steps = d.steps.used()
-  to.values = d.values.used()
-  to.regions = d.regions.used()
-  to.operands = d.operands.used()
-  to.numbers = d.numbers.used()
-  to.ways = d.ways.used()
-  to.handed = d.handed.used()
 }
 
 /// What a draft was before [begin_whole].
@@ -878,7 +867,7 @@ positional fn enter_failed(d: &Draft, at: u32) {
     let left = d.lefts.get(way) else break_off()
     way = left.next
     for it in (left.moved.view(d.moved.used()) else []) {
-      if not any(for had in names.used() { had == it.local }) { d.room.push(&names, it.local) }
+      d.room.push_new(&names, it.local)
     }
   }
   let begun = d.values.count
@@ -953,7 +942,7 @@ positional fn go_back(d: &Draft, count: u32) {
 positional fn note_moved(d: &Draft, of: Open) -> Spans.Span {
   let at = d.moved.count
   wrap(d.question += 1)
-  while d.marks.count < d.locals.count and not d.room.short bound nowhere { d.room.push(&d.marks, 0) }
+  d.room.extend_zeroed(&d.marks, d.locals.count)
   let marks = d.marks.used()
   for k in of.log..max(of.log, d.log.count) {
     let one = d.log.get(k) else { break }
@@ -1010,7 +999,7 @@ export positional fn computed(d: &Draft, value: u32) {
         let way = d.step(j)
         if way.op != .leave or way.to != of { continue }
         let given = d.reads(way)[nth] else { continue }
-        if not any(for had in all.used() { had == given }) { d.room.push(&all, given) }
+        d.room.push_new(&all, given)
       }
     }
   }
@@ -1157,8 +1146,10 @@ positional fn ways_of(d: &Draft, head: u32) -> u32 {
 
 // ---- Loops
 
-// Whether the variable [own], with the number [at], is inside a `T?` or what one variant of an enum holds.
+// Whether the variable [own], with the number [at], is inside a `T?`, what one variant of an enum holds, or the answer
+// of a query that may have found nothing.
 positional fn is_held(d: &Draft, own: Local, at: u32) -> bool {
+  if own.is_held { return true }
   let whole = d.locals.get(own.of) else { return false }
   let t = &d.types[0] else { return false }
   return at > own.of and at - own.of <= whole.atoms and t.is_held(whole.type, sat(at - own.of - 1))

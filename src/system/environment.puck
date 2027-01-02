@@ -8,7 +8,7 @@
 ///
 /// A text of Windows with half a pair of UTF-16 in it comes with the three bytes of [Utf16.to_name] for that, so that a
 /// path among the arguments can be opened. Look with `Utf8.valid` at what goes into a document.
-raw module Environment
+module Environment
 import Lists
 import Paths
 import Services
@@ -21,24 +21,19 @@ import Utf16
 export fn is_windows() -> bool { return Startup.rules() == .windows }
 
 /// Where the system put all that: what the `entry` of the program gets.
-export struct Environment { start: ptr = null }
+export struct Environment { start: ptr = unsafe { null } }
 
 /// An argument. Views of views can live in no struct of their own.
 export struct Argument { text: [u8] = "" }
 
 positional fn refused(why: &SystemErrors.Failure, code: u32, name: [u8]) -> bool {
-  why = SystemErrors.Failure(
-    kind = SystemErrors.kind_of(code, is_windows()),
-    code = code,
-    is_windows = is_windows(),
-    path = name,
-  )
+  why = SystemErrors.of_code(code, is_windows(), name)
   return false
 }
 
 const short: u32 = 512
 
-fn view(at: ptr, bytes: u64) -> &[u8] { return view_from_pointer(&[u8], at, bytes) else [] }
+unsafe fn view(at: ptr, bytes: u64) -> &[u8] { return view_from_pointer(&[u8], at, bytes) else [] }
 
 // Has [does] write a text into a small room, and then into one of its length if that is more. Says of what it asked with
 // [name].
@@ -49,14 +44,14 @@ fn asked(
   does: fn(at: ptr, bytes: u64) -> Services.Answer,
 ) -> [u8]? {
   let small = stack([u8; short])
-  let first = does(at = address(small), bytes = short)
+  let first = unsafe { does(at = address(small), bytes = short) }
   if first.code != 0 {
     let _ = refused(&why, first.code, name)
     return none
   }
   var made: &[u8] = room.zeros(first.value)
   if length(made) == first.value and first.value != 0 {
-    let own = does(at = address(made), bytes = length(made))
+    let own = unsafe { does(at = address(made), bytes = length(made)) }
     if own.code != 0 {
       let _ = refused(&why, own.code, name)
       return none
@@ -86,7 +81,7 @@ export positional fn arguments(
     let from = place[0]
     let next = stack([0u64])
     let text = asked(room = &room, name = "", why = &why, does = (at, bytes) {
-      let word = Startup.argument(start = e.start, from = from, to = view(at = at, bytes = bytes))
+      let word = unsafe { Startup.argument(start = e.start, from = from, to = view(at = at, bytes = bytes)) }
       next[0] = word.next
       Services.Answer(code = word.code, value = word.count)
     }) else { return false }
@@ -97,6 +92,9 @@ export positional fn arguments(
   return true
 }
 
+/// Returns the text of the argument at [at] of those that [arguments] gave, or an empty text if there are not so many.
+export positional fn word(words: [Argument], at: u64) -> [u8] { return (words[at] else Argument()).text }
+
 /// Returns the value of the variable [name], which is empty if it is there and has none. If there is no such variable,
 /// it returns `none` and says `absent`.
 export positional fn variable(
@@ -106,7 +104,7 @@ export positional fn variable(
   why: &SystemErrors.Failure,
 ) -> [u8]? {
   return asked(room = &room, name = name, why = &why, does = (at, bytes) {
-    Startup.variable(start = e.start, name = name, to = view(at = at, bytes = bytes))
+    unsafe { Startup.variable(start = e.start, name = name, to = view(at = at, bytes = bytes)) }
   })
 }
 
@@ -119,7 +117,7 @@ export positional fn variable_or_empty(e: &Environment, name: [u8], room: &Suppl
 /// Returns the folder that paths are meant from, for [Paths.whole] and for what people read. `FileSystem` needs none.
 export positional fn working_folder(e: &Environment, room: &Supplies.Supply, why: &SystemErrors.Failure) -> [u8]? {
   return asked(room = &room, name = ".", why = &why, does = (at, bytes) {
-    Startup.working_folder(start = e.start, to = view(at = at, bytes = bytes))
+    unsafe { Startup.working_folder(start = e.start, to = view(at = at, bytes = bytes)) }
   })
 }
 
@@ -145,8 +143,14 @@ export positional fn own_path(e: &Environment, room: &Supplies.Supply, why: &Sys
     room = &room,
     name = "",
     why = &why,
-    does = (at, bytes) { Startup.own_path(start = e.start, to = view(at = at, bytes = bytes)) },
+    does = (at, bytes) { unsafe { Startup.own_path(start = e.start, to = view(at = at, bytes = bytes)) } },
   )
+}
+
+/// Returns the [own_path], or nothing if the system does not tell it or there is no memory. Whoever has to know why
+/// asks [own_path].
+export positional fn own_path_or_empty(e: &Environment, room: &Supplies.Supply) -> [u8] {
+  return own_path(&e, &room, stack(SystemErrors.Failure)) else ""
 }
 
 /// What the names of programs end in.

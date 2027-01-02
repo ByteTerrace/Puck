@@ -108,6 +108,6 @@ positional fn holds_bits(s: &Subjects.Subject, from: Types.Part, to: Types.Part)
 }
 
 /// The one of [all] that has the key [wanted] or had it before.
-export positional fn successor(s: &Subjects.Subject, all: [Types.Part], wanted: u32) -> Types.Part? {
+positional fn successor(s: &Subjects.Subject, all: [Types.Part], wanted: u32) -> Types.Part? {
   return first(for one in all where one.name == wanted or any(for was in s.types_in(one.was) { was == wanted }))
 }

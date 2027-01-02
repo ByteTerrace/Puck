@@ -1,0 +1,100 @@
+/// The names that the author of the website gives worlds and files, and the names that follow from them.
+module SiteNames
+import Parts
+import Texts
+
+/// The longest name of a world or of a file without its ending.
+export const longest: u32 = 40
+
+/// Why a name does not do. `taken` is for whoever knows the other names.
+export enum Wrong: u8 { empty = 1 too_long = 2 first = 3 letters = 4 taken = 5 }
+
+/// Returns how the website writes the world [name]. The name of a world has no `-`. `names.js` has the same for the
+/// scripts.
+export positional fn title_of(name: [u8]) -> [u8] {
+  if name == "humblegamingbrick" { return "humble-gaming-brick" }
+  if name == "humblegamingdeck" { return "humble-gaming-deck" }
+  return name
+}
+
+example {
+  title_of("humblegamingdeck") == "humble-gaming-deck" and title_of("humblegamingdeck_2") == "humblegamingdeck_2"
+}
+
+/// Returns what is wrong with [name] for a world or for a file without `.puck`, or `none`. Names are those of modules
+/// in small letters, so that `ice_hockey.puck` has the module `IceHockey`.
+export positional fn wrong_in(name: [u8]) -> Wrong? {
+  if name == "" { return Wrong.empty }
+  if length(name) > longest { return Wrong.too_long }
+  let front = name[0] else ' '
+  if not Texts.is_small(c = front) { return Wrong.first }
+  if any(for c in name { not (Texts.is_small(c = c) or Texts.is_digit(c = c) or c == '_') }) { return Wrong.letters }
+  return none
+}
+
+/// Returns the sentence that tells it.
+export positional fn told(why: Wrong) -> [u8] {
+  return match why {
+    empty { "Give it a name." }
+    too_long { "At most 40 characters." }
+    first { "Start with a lowercase letter." }
+    letters { "Use lowercase letters, digits and underscores." }
+    taken { "That name is taken." }
+  }
+}
+
+/// Writes the name of the module for a [name] in small letters: `IceHockey` for `ice_hockey`.
+export positional fn put_module(to: &Parts.Written(64), name: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  write_module(&w, name)
+  let _ = to.set(w.shortened())
+}
+
+/// The same for a writer.
+export positional fn write_module(w: &Texts.Writer, name: [u8]) {
+  var is_first = true
+  for c in name {
+    if c == '_' { is_first = true continue }
+    w.write(stack([if is_first then Texts.uppercase(c = c) else c]))
+    is_first = false
+  }
+}
+
+/// Returns the name of the file at [path] without its folder and `.puck`.
+export positional fn file_name(path: [u8]) -> [u8] {
+  let name = Texts.last_part(path, '/')
+  return Texts.without_end(text = name, end = ".puck") else name
+}
+
+/// Writes a name like [name] that is not among the lines of [all]: `ice`, `ice_2`, `ice_3`.
+export positional fn put_free(to: &Parts.Written(64), name: [u8], all: [u8]) {
+  let _ = to.set(name)
+  for n in 2..1000 {
+    if not has_line(all, to.shown()) { return }
+    let w = stack(Texts.Writer(to = stack([u8; 64])))
+    w.write(name)
+    w.write("_")
+    w.write_number(u32(n))
+    let _ = to.set(w.shortened())
+  }
+}
+
+/// Returns whether one of the lines of [all] is [line].
+export positional fn has_line(all: [u8], line: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = all))
+  while r.rest != "" bound greatest(u32) { if r.read_part('\n') == line { return true } }
+  return false
+}
+
+example {
+  wrong_in("ice_2") == none and wrong_in("") == Wrong.empty and wrong_in("2ice") == Wrong.first
+  wrong_in("iceCream") == Wrong.letters and wrong_in("../ice") == Wrong.first and wrong_in("a/b") == Wrong.letters
+  let to = stack(Parts.Written(64))
+  put_module(&to, "ice_hockey_2")
+  to.shown() == "IceHockey2"
+  file_name("/worlds/ice/ice.puck") == "ice"
+  put_free(&to, "ice", "ice\nice_2\nsnow")
+  to.shown() == "ice_3"
+  put_free(&to, "sno", "ice\nsnow")
+  to.shown() == "sno"
+}

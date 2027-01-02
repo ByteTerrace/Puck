@@ -1,0 +1,189 @@
+/// The gas of Taloraan, far above the ground.
+module MissionTaloraan
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n7_5: Singles.Single = Singles.of("7.5")
+const zero = Singles.zero
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  platform1_cleared = 0 platform2_cleared = 1 platform3_cleared = 2 platform4_cleared = 3 platform5_cleared = 4
+  platform6_cleared = 5 platform1_partial = 6 platform5_bonus = 7 gas_loss_warn4 = 8 gas_loss_warn7 = 9
+  gas_loss_warn1 = 10 turret_wave1_cue = 11 turret_wave2_cue = 12 interceptor_wave_cue = 13 platform4_post_cue = 14
+  zone1_speech = 15 friendly_fire_warn = 16 zone3_speech = 17 zone4_speech = 18 zone5_speech = 19 zone6_speech = 20
+  bonus_target_cue = 21
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.platform1_cleared), 0, 0, 0x32, 9)
+  Scripts.when(&b, u8(Cue.platform2_cleared), 0, 0, 0x31, 7)
+  Scripts.when(&b, u8(Cue.platform3_cleared), 0, 0, 0x35, 0xA)
+  Scripts.when(&b, u8(Cue.platform4_cleared), 0, 0, 0x36, 0xC)
+  Scripts.when(&b, u8(Cue.platform5_cleared), 0, 0, 0x37, 9)
+  Scripts.when(&b, u8(Cue.platform6_cleared), 0, 0, 0x38, 6)
+  Scripts.when(&b, u8(Cue.platform1_partial), 0, 0, 0x32, 3)
+  Scripts.when(&b, u8(Cue.platform5_bonus), 0, 0, 0x37, 0x18)
+  Scripts.when(&b, u8(Cue.gas_loss_warn4), 0, 0, 0x33, 4)
+  Scripts.when(&b, u8(Cue.gas_loss_warn7), 0, 0, 0x33, 7)
+  Scripts.when(&b, u8(Cue.gas_loss_warn1), 0, 0, 0x33, 1)
+  Scripts.when(&b, u8(Cue.turret_wave1_cue), 0, 0, 0x28, 1)
+  Scripts.when(&b, u8(Cue.turret_wave2_cue), 0, 0, 0x29, 1)
+  Scripts.when(&b, u8(Cue.interceptor_wave_cue), 0, 0, 0x2D, 1)
+  Scripts.when(&b, u8(Cue.platform4_post_cue), 0, 0, 0x36, 0xC)
+  Scripts.when(&b, u8(Cue.zone1_speech), 0, 0, 0x64, 1)
+  Scripts.when(&b, u8(Cue.friendly_fire_warn), 0, 0, 0x65, 1)
+  Scripts.when(&b, u8(Cue.zone3_speech), 0, 0, 0x66, 1)
+  Scripts.when(&b, u8(Cue.zone4_speech), 0, 0, 0x67, 1)
+  Scripts.when(&b, u8(Cue.zone5_speech), 0, 0, 0x68, 1)
+  Scripts.when(&b, u8(Cue.zone6_speech), 0, 0, 0x69, 1)
+  Scripts.when(&b, u8(Cue.bonus_target_cue), 0, 0, 0x74, 1)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.counter(b, 0x63) >= 6 {
+    Scripts.win(&b)
+    Scripts.say_after(&b, 0x21D, zero)
+  }
+  if Scripts.counter(b, 0x33) >= 0xA {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x55, zero)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  Scripts.set_saved(&b, wrap(1 - Scripts.counter(b, 0x73)))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    platform1_cleared { platform1_cleared(&b) }
+    platform2_cleared { platform2_cleared(&b) }
+    platform3_cleared { platform3_cleared(&b) }
+    platform4_cleared { platform4_cleared(&b) }
+    platform5_cleared { platform5_cleared(&b) }
+    platform6_cleared { platform6_cleared(&b) }
+    platform1_partial { platform1_partial(&b) }
+    platform5_bonus { platform5_bonus(&b) }
+    gas_loss_warn4 { gas_loss_warn4(&b) }
+    gas_loss_warn7 { gas_loss_warn7(&b) }
+    gas_loss_warn1 { gas_loss_warn1(&b) }
+    turret_wave1_cue { turret_wave1_cue(&b) }
+    turret_wave2_cue { turret_wave2_cue(&b) }
+    interceptor_wave_cue { interceptor_wave_cue(&b) }
+    platform4_post_cue { platform4_post_cue(&b) }
+    zone1_speech { zone1_speech(&b) }
+    friendly_fire_warn { friendly_fire_warn(&b) }
+    zone3_speech { zone3_speech(&b) }
+    zone4_speech { zone4_speech(&b) }
+    zone5_speech { zone5_speech(&b) }
+    zone6_speech { zone6_speech(&b) }
+    bonus_target_cue { bonus_target_cue(&b) }
+  }
+}
+
+positional fn zone1_speech(b: &Battles.Battle) {
+  Scripts.say(&b, 0x11F)
+}
+
+positional fn friendly_fire_warn(b: &Battles.Battle) {
+  Scripts.say(&b, 0x217)
+}
+
+positional fn zone3_speech(b: &Battles.Battle) {
+  Scripts.say(&b, 0xAA)
+}
+
+positional fn zone4_speech(b: &Battles.Battle) {
+  Scripts.say(&b, 0xB6)
+}
+
+positional fn zone5_speech(b: &Battles.Battle) {
+  Scripts.say(&b, 0xC4)
+}
+
+positional fn zone6_speech(b: &Battles.Battle) {
+  Scripts.say(&b, 0xAA)
+}
+
+positional fn platform1_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0x21E)
+  Scripts.count(&b, 0x63, 1)
+}
+
+positional fn platform2_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0x21D)
+  Scripts.count(&b, 0x63, 1)
+}
+
+positional fn platform3_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0xE5)
+  Scripts.count(&b, 0x63, 1)
+}
+
+positional fn platform4_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0x21E)
+  Scripts.count(&b, 0x63, 1)
+}
+
+positional fn platform5_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0xB1)
+  Scripts.count(&b, 0x63, 1)
+}
+
+positional fn platform6_cleared(b: &Battles.Battle) {
+  Scripts.say(&b, 0x21D)
+  Scripts.count(&b, 0x63, 1)
+}
+
+positional fn platform1_partial(b: &Battles.Battle) {
+  Scripts.say(&b, 0x21C)
+}
+
+positional fn platform5_bonus(b: &Battles.Battle) {
+  Scripts.say(&b, 0x259)
+}
+
+positional fn gas_loss_warn4(b: &Battles.Battle) {
+  Scripts.say(&b, 0xEC)
+}
+
+positional fn platform4_post_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xEE, n1_5)
+}
+
+positional fn gas_loss_warn1(b: &Battles.Battle) {
+  Scripts.say(&b, 0x167)
+}
+
+positional fn gas_loss_warn7(b: &Battles.Battle) {
+  Scripts.say(&b, 0xC4)
+}
+
+positional fn turret_wave2_cue(b: &Battles.Battle) {
+  Scripts.say(&b, 0xEA)
+}
+
+positional fn turret_wave1_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x244, zero)
+  Scripts.say_after(&b, 0xEB, n0_5)
+}
+
+positional fn interceptor_wave_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x246, zero)
+  Scripts.say_after(&b, 0xED, n0_5)
+}
+
+positional fn bonus_target_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x159, zero)
+}

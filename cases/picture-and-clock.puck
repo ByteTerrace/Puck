@@ -1,0 +1,12 @@
+// One pass reads both kinds, with a changing index into the fixed array.
+// puckc compose --out out/own prints "GPU memory 4194560"
+module Painted
+state { time: u32 = 0 texels: [u32; 1048576] }
+begin { texels[1] = 17 }
+tick { wrap(time += 1) }
+pass sample: compute(2) {
+  kernel(i: element_index) -> u32 {
+    return latest(texels[(latest(time) + i) % 1048576])
+  }
+}
+world painted { rate 60 Painted() budget { cpu 9 MiB, gpu 4097 KiB } }

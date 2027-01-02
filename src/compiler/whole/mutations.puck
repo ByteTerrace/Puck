@@ -61,13 +61,11 @@ const functions: [Turned] = [
 ]
 
 positional fn turned(sign: [u8]) -> Turned {
-  for one in turns { if one.sign == sign { return one } }
-  return ("", "", "")
+  return first(for one in turns where one.sign == sign { one }) else ("", "", "")
 }
 
 positional fn other(name: [u8]) -> [u8] {
-  for one in functions { if one.sign == name { return one.first } }
-  return ""
+  return first(for one in functions where one.sign == name { one.first }) else ""
 }
 
 struct Listing { item: u32 places: u32 }
@@ -106,12 +104,14 @@ positional fn put_near(
   token: u32,
 ) {
   let text = tree.tokens.text(token)
-  let whole: u32 = first_position(for c in text where not Texts.is_digit(c = c)) else wrap(u32(length(text)))
+  let whole: u32 = first_position(for c in text where c != '_' and not Texts.is_digit(c = c))
+      else wrap(u32(length(text)))
   let front = text[0..whole] else text
   let behind = text[whole..] else ""
   let sign = behind[0] else 'a'
-  if sign >= 'a' and sign <= 'z' {
-    let number = Texts.parse_u64(text = front) else { return }
+  if Texts.is_small(c = sign) {
+    let wide = Texts.parse_grouped(text = front) else { return }
+    let number: u64 = wide else { return }
     if number < greatest(u64) { put_instead(&room, &l, &to, &tree, token, numbered(&room, "", number + 1, 1, behind)) }
     if number > 0 { put_instead(&room, &l, &to, &tree, token, numbered(&room, "", number - 1, 1, behind)) }
     return
@@ -121,8 +121,8 @@ positional fn put_near(
   let places: u32 = first_position(for c in rest where not Texts.is_digit(c = c)) else wrap(u32(length(rest)))
   let digits = rest[0..places] else rest
   if places == 0 or places > 19 { return }
-  var number: u64 = 0
-  for c in digits { number = sat(sat(number * 10) + sat(c - '0')) }
+  // At most 19 digits, which a `u64` holds.
+  let number = wrap(u64(Texts.parse_digits(text = digits) else 0))
   let is_last = all(for c in digits { c == '9' })
   let next: u64 = if is_last then sat(number - 1) else sat(number + 1)
   let head = text[0..sat(whole + 1)] else ""

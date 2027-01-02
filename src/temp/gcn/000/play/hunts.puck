@@ -1,0 +1,1811 @@
+/// The enemies in a tick: what each does by itself is asked of its kind, and how it lives, quakes, is stunned, swells
+/// where it is hurt, moves and falls holds for all. From `enemyBase.cpp`, `enemyMgrBase.cpp` and `generalEnemyMgr.cpp`
+/// of the original.
+module Hunts
+import Babies
+import BabyHunts
+import BearHunts
+import Bearings
+import Bears
+import BeetleHunts
+import Beetles
+import Blowers
+import BloysterHunts
+import Bloysters
+import Boards
+import BombHunts
+import Bombers
+import Bombs
+import Breeds
+import BulborbHunts
+import Bulborbs
+import BudHunts
+import Buds
+import Cargos
+import Casts
+import CrabHunts
+import Crabs
+import CrawlerHunts
+import Crawlers
+import DwarfHunts
+import Dwarfs
+import DweevilHunts
+import Dweevils
+import Eggs
+import EmperorHunts
+import Emperors
+import Falls
+import FlintHunts
+import Flints
+import Floaters
+import Floorplans
+import Foes
+import Frames
+import Frogs
+import Gekkos
+import Gunners
+import Herbals
+import Honeys
+import Mamutas
+import MiteHunts
+import Mites
+import Parts
+import Pikis
+import Points
+import Poses
+import Pyramids
+import QueenHunts
+import Queens
+import RockHunts
+import Rocks
+import RollerHunts
+import Rollers
+import Scripts
+import Senses
+import Settings
+import Sites
+import SkulkerHunts
+import Skulkers
+import SnakeHunts
+import Snakes
+import Snatchers
+import Spitters
+import Stocks
+import Stones
+import Striders
+import TankHunts
+import Tanks
+import Terrains
+import Texts
+import TitanHunts
+import TitanWeapons
+import Titans
+import VentHunts
+import Vents
+import Walkers
+import WhistlerHunts
+import Whistlers
+import WispHunts
+import Wisps
+import WraithHunts
+import Wraiths
+
+const n2_5: Gekkos.Single = Gekkos.of("2.5")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n100: Gekkos.Single = Gekkos.of("100")
+const two: Gekkos.Single = Gekkos.of("2")
+const degree: Gekkos.Single = Gekkos.one.over(Gekkos.of("180"))
+
+// ---- What each kind has in the place of what holds for all
+
+// `doUpdate`.
+positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  match c.foes[f].id {
+    Wisps.id { WispHunts.think(&c, f) }
+    Eggs.id {
+      if Eggs.breaks(&c, f) { let_out(&c, f) }
+      Eggs.think(&c, f)
+    }
+    Mites.id {
+      if MiteHunts.calls_kin(&c, f) { surround(&c, f, 10, false) }
+      MiteHunts.think(&c, f)
+    }
+    19, 74 { RockHunts.think(&c, f) }
+    Queens.id {
+      match QueenHunts.think(&c, f) {
+        a_larva { bear_larva(&c, f) }
+        rocks { let_rocks_fall(&c, f) }
+        nothing { }
+      }
+    }
+    71, 101 { BloysterHunts.think(&c, f) }
+    34, 70 { SnakeHunts.think(&c, f) }
+    Babies.id { BabyHunts.think(&c, f) }
+    Emperors.id { EmperorHunts.think(&c, f) }
+    Crabs.id { CrabHunts.think(&c, f) }
+    Titans.id { TitanHunts.think(&c, f) }
+    Wraiths.id { WraithHunts.think(&c, f) }
+    Rollers.id { RollerHunts.think(&c, f) }
+    1, 44, 45, 26 { DwarfHunts.think(&c, f) }
+    2, 42, 43, 33, 84 { BulborbHunts.think(&c, f) }
+    35, 67 { BearHunts.think(&c, f) }
+    76 { BearHunts.think_small(&c, f) }
+    17, 18 { Frogs.think(&c, f) }
+    23, 32 { Snatchers.think(&c, f) }
+    29, 55 { Blowers.think(&c, f) }
+    57, 72 { Floaters.think(&c, f) }
+    75, 95, 96 {
+      Spitters.think(&c, f)
+      if let at = Spitters.spits_at(&c, f) {
+        if let k = bring_one(&c, Rocks.rolling, at, c.bodies[Casts.foe_body(f)].w.facing, 0) {
+          RockHunts.send(&c, k, Casts.foe_body(f), c.foes[f].id == Spitters.red)
+        }
+      }
+    }
+    58 {
+      Bombers.think(&c, f)
+      if Bombers.wants_one(&c, f) { if let k = bring_bomb(&c, f) { Bombers.take(&c, f, k) } }
+    }
+    54 { Mamutas.think(&c, f) }
+    78, 97 { Gunners.think(&c, f) }
+    56, 66, 69 {
+      // They look where it looked before its legs turned it.
+      let way = c.bodies[Casts.foe_body(f)].w.facing
+      if Striders.think(&c, f) and c.foes[f].id == Striders.wild { let_mites_out(&c, f, way) }
+    }
+    41 { WhistlerHunts.think(&c, f) }
+    79 { SkulkerHunts.think(&c, f) }
+    27 { SkulkerHunts.think_small(&c, f) }
+    12, 13, 14, 15, 65 { CrawlerHunts.think(&c, f) }
+    9, 10, 11 {
+      if FlintHunts.think(&c, f) {
+        let b = Casts.foe_body(f)
+        Poses.run(&c.bodies[b].own, Gekkos.zero)
+        for _ in 0..8 { let _ = Poses.next_event(&c.bodies[b].own, &c.poses) else { break } }
+        c.leads[c.bodies[b].rig] = Poses.Leads(
+          first = Poses.lead_of(c.bodies[b].own),
+          second = Poses.lead_of(c.bodies[b].own),
+        )
+        repose(&c, f)
+      }
+    }
+    3, 4, 5, 6, 7, 8 { BudHunts.think(&c, f) }
+    20, 21, 22 { VentHunts.think(&c, f) }
+    24, 25 { TankHunts.think(&c, f) }
+    59, 60, 61, 62, 93 { DweevilHunts.think(&c, f) }
+    36 { BombHunts.think(&c, f) }
+    28 { BeetleHunts.think(&c, f) }
+    else { }
+  }
+}
+// What a kind does at `birth` and `onInit`.
+positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, comes_down: bool) {
+  match c.foes[f].id {
+    19, 74 {
+      RockHunts.come(&c, f, comes_down)
+      if not comes_down { show(&c, f) }
+    }
+    1, 44, 45, 26 { DwarfHunts.come(&c, f) }
+    Queens.id { QueenHunts.come(&c, f) }
+    71, 101 { BloysterHunts.come(&c, f) }
+    34, 70 {
+      SnakeHunts.come(&c, f)
+      let b = Casts.foe_body(f)
+      Poses.run(&c.bodies[b].own, Gekkos.zero)
+      for _ in 0..8 { let _ = Poses.next_event(&c.bodies[b].own, &c.poses) else { break } }
+      c.leads[c.bodies[b].rig] = Poses.Leads(
+        first = Poses.lead_of(c.bodies[b].own),
+        second = Poses.lead_of(c.bodies[b].own),
+      )
+      repose(&c, f)
+    }
+    Babies.id { Babies.come(&c, f) }
+    Emperors.id { EmperorHunts.come(&c, f) }
+    Crabs.id { CrabHunts.come(&c, f) }
+    Titans.id {
+      TitanHunts.come(&c, f)
+      show(&c, f)
+    }
+    Wraiths.id {
+      let b = Casts.foe_body(f)
+      let rollers: u32 in 0..Casts.foes_most? = if WraithHunts.is_on_foot(c) then none
+          else bear(&c, Rollers.id, c.bodies[b].w.at, c.bodies[b].w.facing, 0)
+      if let r = rollers { Rollers.come(&c, r) }
+      WraithHunts.come(&c, f, rollers)
+    }
+    Rollers.id { Rollers.come(&c, f) }
+    2, 42, 43, 33, 84 { Bulborbs.come(&c, f) }
+    35, 67 { BearHunts.come(&c, f) }
+    76 { BearHunts.come_small(&c, f) }
+    17, 18 { Frogs.come(&c, f) }
+    23, 32 { Snatchers.come(&c, f) }
+    29, 55 { Blowers.come(&c, f) }
+    57, 72 { Floaters.come(&c, f) }
+    75, 95, 96 {
+      Spitters.come(&c, f)
+      if c.foes[f].id == Spitters.rooted { show(&c, f) }
+    }
+    58 { Bombers.come(&c, f) }
+    54 { Mamutas.come(&c, f) }
+    78, 97 { Gunners.come(&c, f) }
+    56, 66, 69 {
+      Striders.come(&c, f)
+      show(&c, f)
+    }
+    41 { WhistlerHunts.come(&c, f) }
+    79 {
+      SkulkerHunts.come(&c, f)
+      repose(&c, f)
+    }
+    27 { SkulkerHunts.come_small(&c, f) }
+    12, 13, 14, 15, 65 {
+      CrawlerHunts.come(&c, f)
+      repose(&c, f)
+    }
+    9, 10, 11 {
+      FlintHunts.come(&c, f)
+      repose(&c, f)
+    }
+    20, 21, 22 { VentHunts.come(&c, f) }
+    3, 4, 5, 6, 7, 8 { BudHunts.come(&c, f, comes_down) }
+    24, 25 { TankHunts.come(&c, f) }
+    28 { BeetleHunts.come(&c, f) }
+    59, 60, 61, 62, 93 { DweevilHunts.come(&c, f) }
+    36 {
+      BombHunts.come(&c, f)
+      show_bomb(&c, f, true)
+    }
+    Eggs.id { Eggs.come(&c, f) }
+    Wisps.id {
+      Wisps.come(&c, f)
+      repose(&c, f)
+    }
+    Mites.id { Mites.come(&c, f) }
+    else { }
+  }
+}
+// `bounceCallback`: it touches the ground.
+positional fn land(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  match c.foes[f].id {
+    1, 44, 45, 26 { if c.foes[f].state == Dwarfs.waits { Foes.mark(&c, f, Casts.stands_fast) } }
+    36 { BombHunts.land(&c, f) }
+    Eggs.id { Eggs.land(&c, f) }
+    Mites.id { MiteHunts.land(&c, f) }
+    else { }
+  }
+}
+// `getOffsetForMapCollision`: from where it is to what of it goes over the ground.
+positional fn offset_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  let b = Casts.foe_body(f)
+  match c.foes[f].id {
+    1, 44, 45, 26, 2, 42, 43, 33, 84, 35, 67, 79 {
+      if (c.foes[f].id == 35 or c.foes[f].id == 79) and Foes.lives(c, f) { return Points.nowhere }
+      let jaw = Foes.joint(c, f, 0)
+      let at = c.bodies[b].w.at
+      return Points.Point(
+        x = c.stances[b].frames[jaw].rows[0][3].minus(at.x),
+        y = Gekkos.zero,
+        z = c.stances[b].frames[jaw].rows[2][3].minus(at.z),
+      )
+    }
+    29, 55 { return Blowers.offset_of(c, f) }
+    24, 25 {
+      if c.bodies[b].is_alive { return Points.nowhere }
+      let at = c.bodies[b].w.at
+      return Points.Point(
+        x = c.bodies[b].w.center.x.minus(at.x),
+        y = Gekkos.zero,
+        z = c.bodies[b].w.center.z.minus(at.z),
+      )
+    }
+    41 {
+      return if c.foes[f].state == Whistlers.dies or c.foes[f].state == Whistlers.struggles
+          then Points.Point(
+            x = c.bodies[b].w.center.x.minus(c.bodies[b].w.at.x),
+            y = Gekkos.zero,
+            z = c.bodies[b].w.center.z.minus(c.bodies[b].w.at.z),
+          )
+          else Points.nowhere
+    }
+    17, 18 {
+      return Points.Point(
+        x = c.bodies[b].w.center.x.minus(c.bodies[b].w.at.x),
+        y = Gekkos.zero,
+        z = c.bodies[b].w.center.z.minus(c.bodies[b].w.at.z),
+      )
+    }
+    else { return Points.nowhere }
+  }
+}
+// `doFinishStoneState`, or `doFinishEarthquakeFitState`.
+positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  match c.foes[f].id {
+    17, 18 { Frogs.wake(&c, f, was_stone) }
+    71, 101 { BloysterHunts.wake(&c, f, was_stone) }
+    34, 70 { SnakeHunts.shake_off(&c, f) }
+    Queens.id { Senses.shake_off_by(&c, f, Gekkos.one, Gekkos.of("10"), Gekkos.of("-1000")) }
+    Babies.id { Babies.wake(&c, f, was_stone) }
+    Emperors.id { EmperorHunts.wake(&c, f, was_stone) }
+    Crabs.id { if was_stone { CrabHunts.wake(&c, f) } }
+    Titans.id { if was_stone { Senses.shake_off_by(&c, f, Gekkos.one, Gekkos.of("10"), Gekkos.of("-1000")) } }
+    Wraiths.id { if was_stone { WraithHunts.wake(&c, f) } }
+    Rollers.id { if was_stone { RollerHunts.wake(&c, f) } }
+    23, 32 { Snatchers.wake(&c, f, was_stone) }
+    29, 55 { Blowers.wake(&c, f, was_stone) }
+    57, 72 { Floaters.wake(&c, f, was_stone) }
+    75, 95, 96 { if was_stone { Senses.shake_off_by(&c, f, Gekkos.one, Gekkos.of("10"), Gekkos.of("-1000")) } }
+    58 { Bombers.wake(&c, f, was_stone) }
+    56, 66, 69 { Striders.wake(&c, f, was_stone) }
+    41 { Whistlers.wake(&c, f) }
+    14, 15 { Crawlers.wake(&c, f, was_stone) }
+    9, 10, 11 { if was_stone { Flints.set_stone(&c, f, false) } }
+    else { }
+  }
+}
+// What a kind adds to `doUpdateCommon`.
+positional fn act_besides(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  match c.foes[f].id {
+    11 { FlintHunts.spread(&c, f) }
+    Crabs.id { CrabHunts.note_speed(&c, f) }
+    Titans.id { TitanWeapons.go_on(&c, f) }
+    33 { Bulborbs.flare(&c, f) }
+    72 { Floaters.count_guests(&c, f) }
+    66, 78, 97 { Gunners.move_shells(&c, f) }
+    else { }
+  }
+}
+// `doStartStoneState`, or `doStartEarthquakeFitState`.
+positional fn stiffen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_stone: bool) {
+  match c.foes[f].id {
+    9, 10, 11 { if is_stone { Flints.set_stone(&c, f, true) } }
+    23, 32 { if is_stone { Snatchers.stiffen(&c, f) } }
+    14 { Crawlers.stiffen(&c, f) }
+    71, 101 { if is_stone { Bloysters.roughen(&c, f, true) } }
+    Emperors.id { if is_stone { Emperors.roughen(&c, f, true) } }
+    Crabs.id { if is_stone { Foes.clear(&c, f, Casts.is_proof) } }
+    Wraiths.id { if is_stone { Wraiths.stiffen(&c, f) } }
+    Rollers.id { if is_stone { Rollers.stiffen(&c, f) } }
+    79 { if is_stone { Skulkers.stiffen(&c, f) } }
+    15 { if is_stone { CrawlerHunts.spit_out(&c, f) } }
+    24, 25 { Tanks.hold_breath(&c, f) }
+    28 {
+      Foes.clear(&c, f, Casts.is_proof)
+      Beetles.part(&c, f)
+    }
+    59, 60, 61, 62, 93 { DweevilHunts.let_fall(&c, f, true) }
+    else { }
+  }
+}
+
+// `doSimulation` of those that nothing moves and that don't even look where they are.
+positional fn never_moves(id: u32) -> bool { return id >= Vents.fire and id <= Vents.sparks }
+// `mLodParm`: how large it must look to be near, and to be not far.
+struct Sights without == { middling: Gekkos.Single far: Gekkos.Single }
+positional fn sights_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Sights {
+  // The large Bulborbs are looked at less closely from nearer by.
+  if c.foes[f].id == 2
+      or c.foes[f].id == 42
+      or c.foes[f].id == 43
+      or c.foes[f].id == 33
+      or c.foes[f].id == Bulborbs.flowery {
+    return Sights(middling = Gekkos.of("0.2"), far = Gekkos.of("0.075"))
+  }
+  let n: u32 in 0..8 = match c.foes[f].id {
+    20 { 3 }
+    21, 22 { 4 }
+    else { return Sights(middling = Gekkos.of("0.07"), far = Gekkos.of("0.02")) }
+  }
+  return Sights(middling = Foes.rest(c, f, n), far = Foes.rest(c, f, n + 1))
+}
+
+// `getCellRadius`.
+positional fn cell_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  if c.foes[f].id == Emperors.id { return c.foes[f].size.times(Foes.set(c, f, Settings.enemy_cell_radius)) }
+  return if Dweevils.is_one(c.foes[f].id) then c.notes[f].n[Dweevils.cell]
+      else Foes.set(c, f, Settings.enemy_cell_radius)
+}
+// ---- What goes on with it, whatever its kind
+
+// `transit` of its life, `EnemyBaseFSM`. [strong] is how hard the ground shakes.
+positional fn live(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Casts.Life, strong: Gekkos.Single) {
+  let b = Casts.foe_body(f)
+  match c.foes[f].life {
+    lives { }
+    grows {
+      c.foes[f].scale = ones
+      c.foes[f].stun_time = Gekkos.zero
+    }
+    is_stone {
+      c.foes[f].signs = c.foes[f].kept & ~(Casts.will_be_stone | Casts.is_stone)
+      c.foes[f].more = c.foes[f].kept_more
+      c.foes[f].is_halted = false
+      if c.foes[f].id == Casts.bomb {
+        BombHunts.soften(&c, f)
+      } else if c.foes[f].id == Beetles.beetle {
+        Beetles.soften(&c, f)
+      }
+      wake(&c, f, true)
+    }
+    quakes {
+      c.foes[f].more = c.foes[f].more & ~Casts.quakes_now
+      c.foes[f].is_halted = false
+    }
+    is_stunned {
+      c.foes[f].signs = c.foes[f].kept
+      c.foes[f].more = c.foes[f].kept_more & ~Casts.is_dazed
+      c.foes[f].is_halted = false
+      wake(&c, f, false)
+    }
+    else {
+      // `finishWaitingBirthTypeDrop`.
+      if not Foes.has(c, f, Casts.is_up) {
+        c.foes[f].more = c.foes[f].more | Casts.comes_down | Casts.weighs_nothing
+        c.bodies[b].w.mass = Gekkos.zero
+        c.foes[f].scale = ones
+      }
+      if c.foes[f].id == Dweevils.bomber { arm(&c, f) }
+    }
+  }
+  c.foes[f].life = to
+  match to {
+    lives { }
+    grows {
+      c.foes[f].scale = Points.nowhere
+      c.foes[f].stun_time = Gekkos.zero
+    }
+    is_stone {
+      if Foes.has(c, f, Casts.will_be_stone) { Foes.clear(&c, f, Casts.will_be_stone) } else { think(&c, f) }
+      c.foes[f].kept = c.foes[f].signs
+      c.foes[f].kept_more = c.foes[f].more
+      Foes.mark(&c, f, Casts.is_stone | Casts.stands_fast)
+      c.foes[f].stone_time = Gekkos.zero
+      c.foes[f].is_halted = true
+      c.bodies[b].w.velocity = Points.nowhere
+      c.bodies[b].w.target = Points.nowhere
+      stiffen(&c, f, true)
+    }
+    quakes {
+      think(&c, f)
+      c.foes[f].more = c.foes[f].more | Casts.quakes_now
+      c.foes[f].is_halted = true
+      c.bodies[b].w.target = Points.nowhere
+      c.bodies[b].w.velocity = Points.Point(
+        x = Gekkos.zero,
+        y = Gekkos.fused(strong, Gekkos.of("200"), Casts.chance(&c).times(n100)),
+        z = Gekkos.zero,
+      )
+      c.foes[f].quake_ticks = 0
+    }
+    is_stunned {
+      think(&c, f)
+      c.foes[f].kept = c.foes[f].signs
+      c.foes[f].kept_more = c.foes[f].more
+      c.foes[f].more = c.foes[f].more | Casts.is_dazed
+      c.foes[f].is_halted = true
+      Foes.mark(&c, f, Casts.stands_fast)
+      c.bodies[b].w.target = Points.nowhere
+      c.bodies[b].w.velocity = Points.nowhere
+      stiffen(&c, f, false)
+    }
+    else { hang(&c, f) }
+  }
+}
+const ones: Points.Point = Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one)
+// `BirthTypeDropState::init`: it waits high above its place, a little beside it.
+positional fn hang(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  c.bodies[b].w.at.y = Sites.ground_at(c.site, at).plus(Gekkos.of("300"))
+  if c.breeds[c.foes[f].breed].id != pom {
+    let way = Casts.chance(&c).times(Bearings.turn)
+    c.bodies[b].w.at.x = Gekkos.fused(Bearings.sine(way), n50, c.bodies[b].w.at.x)
+    c.bodies[b].w.at.z = Gekkos.fused(Bearings.cosine(way), n50, c.bodies[b].w.at.z)
+  }
+  Casts.stand(&c, b)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+  take_center(&c, b)
+  Casts.enter(&c, b, c.bodies[b].w.at, cell_of(c, f))
+}
+const pom: u32 = 82
+positional fn is_waiting(l: Casts.Life) -> bool {
+  return l == .waits
+      or l == .waits_for_pikmin
+      or l == .waits_for_captains
+      or l == .waits_for_treasure
+      or l == .waits_for_quake
+}
+// `isFinishableWaitingBirthTypeDrop`: whether those are below for whom it waits.
+positional fn may_fall(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let at = c.bodies[Casts.foe_body(f)].w.at
+  let near = Foes.set(c, f, Settings.enemy_private_radius)
+  match c.foes[f].life {
+    waits {
+      return any(for b in 0..Casts.first_foe {
+        c.bodies[b].is_alive and is_around(at, Casts.place_of(c, u16(b)), near)
+      })
+    }
+    waits_for_pikmin {
+      return any(for b in Casts.first_piki..Casts.first_foe {
+        c.bodies[b].is_alive and is_around(at, c.bodies[b].w.at, near)
+      })
+    }
+    waits_for_captains {
+      return any(for b in 0..Casts.captains { c.bodies[b].is_alive and is_around(at, Casts.place_of(c, u16(b)), near) })
+    }
+    waits_for_treasure {
+      return any(for k in 0..Casts.loads_most {
+        c.hauls[k].is_there
+            and c.bodies[Casts.load_body(k)].is_alive
+            and c.hauls[k].load.is_up
+            and is_around(at, c.hauls[k].load.body.at, near)
+      })
+    }
+    else { return false }
+  }
+}
+positional fn is_around(at: Points.Point, other: Points.Point, far: Gekkos.Single) -> bool {
+  let x = at.x.minus(other.x)
+  let z = at.z.minus(other.z)
+  return Gekkos.fused(x, x, z.times(z)).less(far.times(far))
+}
+// `AppearState::update`: it grows to its size, and a little beyond it on the way.
+positional fn grow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].stun_time = Gekkos.fused(two, c.world.time, c.foes[f].stun_time)
+  let time = c.foes[f].stun_time
+  if time.above(Gekkos.one) {
+    live(&c, f, .lives, Gekkos.one)
+    return
+  }
+  let twice = two.times(time)
+  let wide = Gekkos.fused(
+    Gekkos.of("0.2"),
+    Bearings.sine(Bearings.turn.times(time)),
+    if twice.above(Gekkos.one) then Gekkos.one else twice,
+  )
+  c.foes[f].scale = Points.Point(x = wide, y = wide, z = wide)
+  think(&c, f)
+  swell(&c, f)
+  Foes.clear(&c, f, Casts.was_met)
+  if Dweevils.is_one(c.foes[f].id) { DweevilHunts.go_further(&c, f) }
+  act_besides(&c, f)
+}
+/// `earthquakeCallBack`: a purple one, [who], has come down near it.
+export positional fn quake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  if c.foes[f].id == Mites.id {
+    let _ = Mites.press(&c, f, who)
+    MiteHunts.settle(&c, f)
+    return
+  }
+  // What a purple one does to a Bloyster is less.
+  shake(&c, f, if Bloysters.is_one(c.foes[f].id) then Foes.rest(c, f, Bloysters.purple_part) else Gekkos.one)
+}
+/// The same where something else shakes the ground.
+export positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, strong: Gekkos.Single) {
+  let b = Casts.foe_body(f)
+  if c.foes[f].id >= 9 and c.foes[f].id <= 11 {
+    let _ = Flints.strike(&c, f, Gekkos.zero)
+    return
+  }
+  if c.foes[f].id == Queens.id or c.foes[f].id == Crabs.id { return }
+  if c.foes[f].id == Rollers.id {
+    Rollers.quake(&c, f)
+    return
+  }
+  if c.foes[f].id == Wraiths.id { Wraiths.quake(&c, f) }
+  if c.foes[f].life == .waits_for_quake {
+    live(&c, f, .grows, Gekkos.one)
+    return
+  }
+  if c.foes[f].id == Beetles.beetle {
+    Beetles.jolt(&c, f)
+    return
+  }
+  if c.foes[f].id == Dweevils.bomber {
+    let _ = Dweevils.jolt(&c, f, false)
+  } else if Dweevils.is_one(c.foes[f].id) {
+    Dweevils.lose(&c, f)
+  }
+  if c.bodies[b].w.floor == Terrains.no_face or Foes.is_dead(c, f) or not c.bodies[b].is_alive { return }
+  if Foes.has(c, f, Casts.is_up | Casts.is_fixed | Casts.is_stone | Casts.wont_stop | Casts.no_stone) { return }
+  live(&c, f, .quakes, strong)
+  if Dweevils.is_one(c.foes[f].id) { DweevilHunts.let_fall(&c, f, true) }
+}
+positional fn rest_of_quake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let stands = c.bodies[Casts.foe_body(f)].w.floor != Terrains.no_face
+  if Foes.is_dead(c, f) and stands {
+    live(&c, f, .lives, Gekkos.one)
+    return
+  }
+  wrap(c.foes[f].quake_ticks += 1)
+  if c.foes[f].quake_ticks > 3 and stands {
+    let x = Casts.chance(&c)
+    let is_struck = x.less(Foes.set(c, f, Settings.enemy_purple_piki_stun_chance))
+        and not Foes.has(c, f, Casts.will_be_stone | Casts.wont_stop)
+    live(&c, f, if c.foes[f].stun_time.above(Gekkos.zero) or is_struck then .is_stunned else .lives, Gekkos.one)
+  }
+  Foes.clear(&c, f, Casts.is_up)
+}
+const sway: Gekkos.Single = Bearings.half_turn.times(degree)
+positional fn rest_of_stun(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let long = Foes.set(c, f, Settings.enemy_purple_piki_stun_duration)
+  c.foes[f].stun_time = c.foes[f].stun_time.plus(c.world.time)
+  let time = c.foes[f].stun_time
+  if time.above(long) or Foes.has(c, f, Casts.will_be_stone) or Foes.is_dead(c, f) {
+    c.foes[f].stun_time = Gekkos.zero
+    live(&c, f, .lives, Gekkos.one)
+    return
+  }
+  let much = Gekkos.of("4").times(Bearings.sine(Bearings.half_turn.times(time).over(long)))
+  let most = if much.above(Gekkos.one) then Gekkos.one else much
+  let angle = Bearings.turn.times(time).over(Gekkos.of("0.25"))
+  c.foes[f].lean = Points.Point(
+    x = most.times(sway.times(Bearings.sine(angle))),
+    y = Gekkos.zero,
+    z = most.times(sway.times(Bearings.cosine(angle))),
+  )
+}
+// `scaleDamageAnim`: it swells where it is hurt.
+positional fn swell(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_new = c.foes[f].hurt_time.same(Gekkos.zero)
+  if is_new {
+    if Foes.has(c, f, Casts.shows_hurt) and Foes.has(c, f, Casts.was_hurt) {
+      c.foes[f].hurt_time = c.foes[f].hurt_time.plus(c.world.time)
+    }
+    return
+  }
+  let long = Foes.set(c, f, Settings.enemy_damage_scale_duration)
+  let factor = if Foes.has(c, f, Casts.is_flat) then n2_5 else Gekkos.one
+  c.foes[f].hurt_time = if Foes.has(c, f, Casts.has_poison)
+      then Gekkos.fused(Gekkos.half, c.world.time, c.foes[f].hurt_time)
+      else c.foes[f].hurt_time.plus(c.world.time)
+  let is_over = c.foes[f].hurt_time.above(long)
+  let part = c.foes[f].hurt_time.over(long)
+  if is_over {
+    c.foes[f].hurt_time = Gekkos.zero
+    Foes.clear(&c, f, Casts.has_poison | Casts.is_flat)
+  }
+  if Foes.has(c, f, Casts.is_stone) {
+    // Stone only trembles.
+    let much = if is_over then Gekkos.zero else Gekkos.one.minus(part)
+    let x = Bearings.turn.times(degree).times(factor).times(Bearings.sine(much.times(Bearings.turn)))
+    let z = Bearings.sine(two.times(much).times(Bearings.turn)).times(Bearings.turn.over(Gekkos.of("144")).times(factor))
+    c.foes[f].sways = Points.Point(x = much.times(x), y = Gekkos.zero, z = much.times(z))
+    c.foes[f].scale = Points.Point(x = c.foes[f].size, y = c.foes[f].size, z = c.foes[f].size)
+    return
+  }
+  var much = if is_over then Gekkos.zero else Gekkos.one.minus(part).times(Bearings.sine(part.times(Bearings.turn)))
+  if Foes.has(c, f, Casts.has_poison) { much = much.times(two) }
+  let wide = much.times(factor.times(Foes.set(c, f, Settings.enemy_horizontal_damage_scale)))
+  let high = Foes.set(c, f, Settings.enemy_vertical_damage_scale)
+  if Foes.has(c, f, Casts.is_flat) {
+    let x = c.foes[f].size.plus(wide)
+    c.foes[f].scale = Points.Point(x = x, y = Gekkos.fused_less(much, high, c.foes[f].size).negated(), z = x)
+  } else {
+    let x = c.foes[f].size.minus(wide)
+    c.foes[f].scale = Points.Point(x = x, y = Gekkos.fused(much, high, c.foes[f].size), z = x)
+  }
+}
+
+// ---- The tick
+
+// `isCullingOff`: somebody sees it or is near. What nobody sees stands still.
+positional fn is_awake(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.foes[f].haul != none
+      or not Foes.has(c, f, Casts.may_sleep)
+      or c.bodies[Casts.foe_body(f)].sight & (Casts.is_seen | Casts.has_company) != 0
+      or c.foes[f].more & Casts.comes_down != 0
+}
+/// `startStoneState`: a bitter cloud turns it to stone, or will as soon as it can.
+export positional fn harden(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Foes.has(c, f, Casts.no_stone | Casts.is_stone) { return }
+  if Foes.has(c, f, Casts.wont_stop) {
+    Foes.mark(&c, f, Casts.will_be_stone)
+  } else {
+    if Stones.start(&c, f) { live(&c, f, .is_stone, Gekkos.one) } else { Foes.mark(&c, f, Casts.will_be_stone) }
+  }
+}
+const n140: Gekkos.Single = Gekkos.of("140")
+/// `applyDopes` and `applyDopeSmoke`: a bitter cloud comes out [at] a place, in front of the captain [n].
+export positional fn cloud(c: &Casts.Cast, n: u32 in 0..Casts.captains, at: Points.Point) {
+  let all = stack([u16 in 0..Casts.bodies_most; Casts.bodies_most])
+  let count = Pyramids.list_near(&c.near, at, n140, &all)
+  let from = c.bodies[n].w.at
+  let off = Points.minus(c.captains[n].whistle.at, from)
+  let long = Points.rough_root(Points.squares(off.x, off.y, off.z))
+  let way = if long.above(Gekkos.zero) then Points.times(off, Gekkos.one.over(long)) else off
+  let middle = Points.plus(from, Points.times(way, Gekkos.of("50")))
+  for k in 0..count {
+    let who = all[min(k, Casts.bodies_most - 1)]
+    let far = Points.minus(c.bodies[who].w.at, middle)
+    if Points.rough_root(Points.squares(far.x, far.y, far.z)).above(n140) { continue }
+    if c.bodies[who].kind == .piki { if let i = Casts.piki_of(who) { Pikis.stay_hot(&c, i) } }
+    if c.bodies[who].kind != .foe { continue }
+    if let f = Casts.foe_of(who) { if Foes.lives(c, f) and not Foes.is_dead(c, f) { harden(&c, f) } }
+  }
+}
+positional fn heal(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let most = c.foes[f].health_most
+  c.foes[f].health = Gekkos.fused(most, Foes.set(c, f, Settings.enemy_regeneration_rate), c.foes[f].health)
+  if c.foes[f].health.above(most) { c.foes[f].health = most }
+}
+// `lifeRecover` and `injure`.
+positional fn recover(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id == Vents.sparks {
+    Vents.bear(&c, f)
+    return
+  }
+  if not never_moves(c.foes[f].id) and not Crawlers.heal(&c, f) { heal(&c, f) }
+  if not Foes.has(c, f, Casts.was_hurt) { return }
+  if not Foes.has(c, f, Casts.is_proof) {
+    c.foes[f].health = c.foes[f].health.minus(c.foes[f].harm)
+    if c.foes[f].health.less(Gekkos.zero) { c.foes[f].health = Gekkos.zero }
+  }
+  c.foes[f].harm = Gekkos.zero
+  Foes.clear(&c, f, Casts.was_hurt)
+}
+// The bear gets up again, as a new one in the first place that is free. Only where that is its own does it show.
+positional fn rise(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let lasts = c.foes[f].lasts
+  let g = bring(
+    &c,
+    c.foes[f].id,
+    c.bodies[b].w.at,
+    Bearings.angle(c.bodies[b].frame.rows[0][2], c.bodies[b].frame.rows[2][2]),
+    0,
+  ) else { return }
+  c.foes[g].lasts = lasts
+  if g == f {
+    if c.foes[f].id == 35 { Bears.change(&c, f, Bears.gets_up) } else { Gunners.change(&c, f, Gunners.gets_up) }
+  }
+}
+// `update`.
+positional fn update(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  MiteHunts.settle(&c, f)
+  if not c.foes[f].is_there { return }
+  let life = c.foes[f].life
+  if life == .grows {
+    grow(&c, f)
+    return
+  }
+  if is_waiting(life) {
+    if may_fall(c, f) { live(&c, f, .grows, Gekkos.one) }
+    return
+  }
+  Foes.clear(&c, f, Casts.hit_by_first | Casts.hit_by_other)
+  if c.foes[f].haul != none {
+    if c.foes[f].id == 35 or Gunners.is_small(c.foes[f].id) { if BearHunts.lie(&c, f) { rise(&c, f) } }
+    return
+  }
+  if is_awake(c, f) {
+    match life {
+      quakes { rest_of_quake(&c, f) }
+      is_stunned { if Foes.is_dead(c, f) { live(&c, f, .lives, Gekkos.one) } }
+      is_stone { if Foes.lives(c, f) and c.foes[f].is_halted and Foes.is_dead(c, f) { Falls.kill(&c, f) } }
+      else { think(&c, f) }
+    }
+    swell(&c, f)
+    Foes.clear(&c, f, Casts.was_met)
+    if Dweevils.is_one(c.foes[f].id) { DweevilHunts.go_further(&c, f) }
+    act_besides(&c, f)
+  }
+  match life {
+    is_stunned { rest_of_stun(&c, f) }
+    is_stone {
+      if Stones.wear(
+        &c,
+        f,
+        Foes.set(c, f, Settings.enemy_bitter_duration),
+        c.bodies[Casts.foe_body(f)].w.floor != Terrains.no_face,
+      ) {
+        live(&c, f, .lives, Gekkos.one)
+      }
+    }
+    lives { if Foes.has(c, f, Casts.will_be_stone) { harden(&c, f) } }
+    else { }
+  }
+  if not Foes.is_dead(c, f) and Foes.lives(c, f) { recover(&c, f) }
+  if c.foes[f].lasts.above(Gekkos.zero) {
+    c.foes[f].time = c.foes[f].time.plus(c.world.time)
+    if c.foes[f].time.above(c.foes[f].lasts) {
+      Foes.hurt(&c, f, c.foes[f].health_most, Gekkos.one)
+      Foes.clear(&c, f, Casts.may_sleep | Casts.shows_hurt)
+    }
+  }
+}
+// `updateSpheres`.
+positional fn take_center(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most) {
+  c.bodies[b].w.center = c.bodies[b].balls.at[0]
+  c.bodies[b].w.radius = c.trees[c.bodies[b].tree].balls[0].radius.times(c.bodies[b].ball_scale)
+}
+positional fn animate(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  if is_waiting(c.foes[f].life) { return }
+  Casts.enter(&c, b, c.bodies[b].w.at, cell_of(c, f))
+  let sights = sights_of(c, f)
+  let size = if c.foes[f].id == Emperors.id or c.foes[f].id == Bloysters.toady then c.foes[f].size else Gekkos.one
+  Casts.look_at(
+    &c,
+    b,
+    c.bodies[b].w.center,
+    size.times(Foes.set(c, f, Settings.enemy_off_camera_radius)),
+    sights.middling,
+    sights.far,
+  )
+  let rig = c.bodies[b].rig
+  if not is_awake(c, f) or not Foes.has(c, f, Casts.is_moving) {
+    c.leads[rig] = Poses.Leads()
+    if c.foes[f].id == Casts.bomb { if Bombs.is_lit(&c, f) { Foes.clear(&c, f, Casts.may_sleep) } }
+    return
+  }
+  show(&c, f)
+}
+// `doAnimationCullingOff`.
+positional fn show(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let rig = c.bodies[b].rig
+  if c.foes[f].id == Rollers.id { RollerHunts.rise(&c, f) }
+  if c.foes[f].is_blending {
+    Foes.run_blend(&c, f)
+  } else {
+    c.foes[f].cue = none
+    Poses.run(&c.bodies[b].own, if c.foes[f].is_halted then Gekkos.zero else c.bodies[b].speed.times(c.world.time))
+    for _ in 0..64 {
+      let e = Poses.next_event(&c.bodies[b].own, &c.poses) else { break }
+      c.foes[f].cue = e.kind
+    }
+    c.leads[rig] = Poses.Leads(first = Poses.lead_of(c.bodies[b].own), second = Poses.lead_of(c.bodies[b].own))
+  }
+  if Snakes.is_one(c.foes[f].id) { Snakes.go_on(&c, f) }
+  if c.foes[f].id == Casts.bomb {
+    show_bomb(&c, f, false)
+    return
+  }
+  if let k = c.foes[f].haul {
+    lie(&c, f, k)
+    return
+  }
+  if c.foes[f].id == Eggs.id {
+    if Eggs.goes(&c, f) {
+      let still = stack(Poses.Neck)
+      Casts.pose(&c, b, still)
+    }
+    return
+  }
+  if c.foes[f].id == Titans.id {
+    Striders.show(&c, f)
+    TitanHunts.hold_up(&c, f)
+  } else if Striders.is_one(c.foes[f].id) {
+    Striders.show(&c, f)
+  } else if c.foes[f].id == Emperors.id {
+    EmperorHunts.stand(&c, f)
+  } else {
+    repose(&c, f)
+  }
+}
+// It stands as it moves now.
+positional fn repose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let first = Points.plus(
+    Points.Point(x = c.foes[f].turned.x, y = c.bodies[b].w.facing, z = c.foes[f].turned.z),
+    c.foes[f].sways,
+  )
+  let turn = Points.plus(first, c.foes[f].lean)
+  // `makeTR`: mites neither swell nor sway.
+  if c.foes[f].id == Mites.id {
+    Frames.scale_and_turn(
+      &c.bodies[b].frame,
+      ones,
+      Points.Point(x = c.foes[f].turned.x, y = c.bodies[b].w.facing, z = c.foes[f].turned.z),
+    )
+  } else {
+    Frames.scale_and_turn(&c.bodies[b].frame, c.foes[f].scale, turn)
+  }
+  c.bodies[b].frame.rows[0][3] = c.bodies[b].w.at.x
+  c.bodies[b].frame.rows[1][3] = c.bodies[b].w.at.y
+  c.bodies[b].frame.rows[2][3] = c.bodies[b].w.at.z
+  if c.foes[f].id == Wraiths.id {
+    WraithHunts.stand(&c, f)
+    return
+  }
+  if c.foes[f].id == Rollers.id {
+    RollerHunts.stand(&c, f)
+    return
+  }
+  let neck = stack(Poses.Neck)
+  Gunners.raise(c, f, &neck)
+  if Snakes.is_one(c.foes[f].id) { Snakes.bend(c, f, &neck) }
+  Casts.pose(&c, b, neck)
+  if Dweevils.is_one(c.foes[f].id) { DweevilHunts.hold_up(&c, f) }
+  if Bloysters.is_one(c.foes[f].id) { BloysterHunts.stand(&c, f) }
+}
+// A bomb rock that lies still keeps its joints and balls as they were, and when it [is_new] its balls stay where they were too.
+positional fn show_bomb(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_new: bool) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  let was_at = Frames.place_in(c.bodies[b].frame)
+  let neck = stack(Poses.Neck)
+  if is_new {
+    let rig = c.bodies[b].rig
+    c.leads[rig] = Poses.Leads(first = Poses.lead_of(c.bodies[b].own), second = Poses.lead_of(c.bodies[b].own))
+    let kept = stack(Parts.Places)
+    for i in 0..Parts.balls_most { kept.at[i] = c.bodies[b].balls.at[i] }
+    place_bomb(&c, f)
+    Casts.pose(&c, b, neck)
+    for i in 0..Parts.balls_most { c.bodies[b].balls.at[i] = kept.at[i] }
+    return
+  }
+  if let who = c.foes[f].held_by {
+    if not is_there(Casts.grip_of(c, f), was_at) {
+      c.bodies[b].frame.rows = c.stances[who].frames[c.foes[f].held_at].rows
+    }
+  } else {
+    let moves = c.bodies[b].stuck_to != none or Foes.has(c, f, Casts.is_stone) or not is_there(at, was_at)
+    if moves { place_bomb(&c, f) } else if c.foes[f].is_halted { return }
+  }
+  Casts.pose(&c, b, neck)
+}
+positional fn is_there(a: Points.Point, b: Points.Point) -> bool {
+  return a.x.same(b.x) and a.y.same(b.y) and a.z.same(b.z)
+}
+positional fn place_bomb(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Frames.placed_and_turned(
+    &c.bodies[b].frame,
+    c.foes[f].scale,
+    Points.Point(x = c.foes[f].turned.x, y = c.bodies[b].w.facing, z = c.foes[f].turned.z),
+    c.bodies[b].w.at,
+  )
+}
+// What is left of it goes with its load: `viewMakeMatrix`.
+positional fn lie(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, k: u32 in 0..Casts.loads_most) {
+  let b = Casts.foe_body(f)
+  let down = stack(Frames.Frame)
+  let size = stack(Frames.Frame)
+  let once = stack(Frames.Frame)
+  let wide = c.hauls[k].scale
+  let off = Points.Point(x = Gekkos.zero, y = Gekkos.half.negated().times(c.hauls[k].make.height), z = Gekkos.zero)
+  Frames.standing(&down, Points.Point(x = wide, y = wide, z = wide), Gekkos.zero, off)
+  Frames.joined(c.hauls[k].load.frame, down, &once)
+  size.rows[0][0] = c.foes[f].scale.x
+  size.rows[1][1] = c.foes[f].scale.y
+  size.rows[2][2] = c.foes[f].scale.z
+  Frames.joined(once, size, &c.bodies[b].frame)
+  c.bodies[b].w.at = Frames.place_in(c.bodies[b].frame)
+  take_center(&c, b)
+  let neck = stack(Poses.Neck)
+  Gunners.raise(c, f, &neck)
+  Casts.pose(&c, b, neck)
+}
+/// `GeneralEnemyMgr::doAnimation`: kind after kind, and of each one after the other. The plants have their turn among
+/// them, so this goes from one row of Breeds to another.
+export positional fn act_some(c: &Casts.Cast, from: u32, to: u32) {
+  for k in 0..c.breed_count {
+    if c.breeds[k].row < from or c.breeds[k].row >= to { continue }
+    for i in 0..c.breeds[k].room {
+      let f = min(c.breeds[k].first + i, Casts.foes_most - 1)
+      if not c.foes[f].is_there { continue }
+      update(&c, f)
+      if c.foes[f].is_there { animate(&c, f) }
+    }
+  }
+}
+// `finishDropping`.
+positional fn end_fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].more & Casts.comes_down == 0 { return }
+  Foes.hurt(&c, f, Gekkos.zero, Gekkos.one)
+  Foes.mark(&c, f, Casts.is_flat)
+  c.foes[f].more = c.foes[f].more & ~Casts.comes_down
+  c.bodies[Casts.foe_body(f)].w.velocity = Points.nowhere
+}
+// `bounceProcedure`: it comes down.
+positional fn touch_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  land(&c, f)
+  Foes.clear(&c, f, Casts.is_pushed)
+  end_fall(&c, f)
+  c.foes[f].more = c.foes[f].more & ~Casts.weighs_nothing
+  c.bodies[Casts.foe_body(f)].w.mass = c.foes[f].mass
+  if c.foes[f].life == .is_stone {
+    Foes.mark(&c, f, Casts.stands_fast)
+    Foes.hurt(&c, f, Gekkos.zero, Gekkos.one)
+  }
+}
+/// `collisionCallback`: somebody has run into it.
+export positional fn meet(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+  other: u32 in 0..Parts.balls_most,
+) {
+  if c.foes[f].id == Rocks.falling or c.foes[f].id == Rocks.rolling {
+    RockHunts.meet(&c, f, who, ball)
+    return
+  }
+  if c.foes[f].id == Mites.id {
+    MiteHunts.meet(&c, f, who)
+    return
+  }
+  match c.foes[f].id {
+    2, 42, 43, 33, 84 {
+      if Bulborbs.minds(c, who) {
+        end_fall(&c, f)
+        if c.bodies[who].kind != .load or c.bodies[who].is_alive { Foes.mark(&c, f, Casts.was_met) }
+      }
+      if c.foes[f].id == Bulborbs.fiery { BulborbHunts.scorch(&c, f, who) }
+      return
+    }
+    17, 18 {
+      Frogs.meet(&c, f, who)
+      return
+    }
+    Emperors.id { return }
+    3, 4, 5, 6, 7, 8 {
+      if Casts.piki_of(who) != none
+          or who < Casts.captains
+          or c.bodies[who].kind == .foe
+          or c.bodies[who].kind == .plant {
+        Foes.mark(&c, f, Casts.was_met)
+      }
+      return
+    }
+    Wraiths.id { if not WraithHunts.meet(&c, f, who) { return } }
+    Rollers.id { if c.bodies[who].kind == .foe { c.bodies[Casts.foe_body(f)].w.push = Points.nowhere } }
+    Crabs.id {
+      CrabHunts.meet(&c, f, who, ball)
+      Foes.mark(&c, f, Casts.was_met)
+      return
+    }
+    56, 66, 69 {
+      Striders.meet(&c, f, who, ball, other)
+      Foes.mark(&c, f, Casts.was_met)
+      return
+    }
+    else { }
+  }
+  if c.foes[f].id != Beetles.beetle { end_fall(&c, f) }
+  if c.foes[f].id == Eggs.id { Eggs.meet(&c, f, who) }
+  Foes.mark(&c, f, Casts.was_met)
+  if c.foes[f].id == Rollers.id { RollerHunts.meet(&c, f, who) }
+  if c.foes[f].id == Casts.bomb {
+    BombHunts.meet(&c, f, who)
+  } else if c.foes[f].id == Beetles.beetle {
+    BeetleHunts.touch(&c, f, who)
+  }
+}
+// `collisionMapAndPlat`.
+positional fn move(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let own = c.foes[f].breed
+  let drops = c.foes[f].life == .quakes or c.foes[f].more & Casts.comes_down != 0
+  let flies = Foes.has(c, f, Casts.is_up)
+  let w = &c.bodies[b].w
+  // `doSimulationGround` and `doSimulationFlying`.
+  let wanted = Points.Point(x = w.target.x, y = if flies then w.target.y else w.velocity.y, z = w.target.z)
+  let change = Points.minus(wanted, w.velocity)
+  let leaps = flies and (c.foes[f].id == 17 or c.foes[f].id == 18)
+  if leaps {
+    Frogs.fly(&c, f)
+  } else {
+    w.velocity = Points.plus(
+      w.velocity,
+      Points.times(change, c.world.time.over(c.breeds[own].own[Settings.creature_accel])),
+    )
+  }
+  if flies {
+    Foes.clear(&c, f, Casts.is_pushed)
+  } else {
+    let fall = c.world.time.times(c.world.gravity)
+    c.bodies[b].w.velocity.y = (if drops then Gekkos.fused_less(Gekkos.of("3"), fall, c.bodies[b].w.velocity.y)
+        else Gekkos.fused_less(c.world.time, c.world.gravity, c.bodies[b].w.velocity.y)).negated()
+  }
+  let high = Foes.set(c, f, Settings.enemy_height_offset_from_floor)
+  let off = offset_of(c, f)
+  c.foes[f].offset = off
+  let m = stack(Terrains.Move)
+  m.at = Points.plus(c.bodies[b].w.at, off)
+  m.at.y = m.at.y.plus(high)
+  m.radius = high
+  m.bounce = if drops then Gekkos.zero else c.breeds[own].own[Settings.creature_wall_reflection]
+  c.bodies[b].w.push.y = Gekkos.zero
+  m.velocity = Points.plus(c.bodies[b].w.velocity, c.bodies[b].w.push)
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  let speed = Points.length_of(m.velocity)
+  let push = Points.length_of(c.bodies[b].w.push)
+  c.bodies[b].w.velocity = Points.times(
+    Points.way_of(m.velocity),
+    if speed.above(push) then speed.minus(push) else speed,
+  )
+  c.bodies[b].w.push = Points.nowhere
+  if c.bodies[b].w.floor == Terrains.no_face and m.floor != Terrains.no_face { touch_down(&c, f) }
+  c.bodies[b].w.floor = m.floor
+  c.bodies[b].w.floor_way = m.floor_way
+  let was_at_wall = c.foes[f].at_wall
+  if not was_at_wall and m.wall != Terrains.no_face { hit_wall(&c, f, m.wall_way) }
+  c.foes[f].at_wall = m.wall != Terrains.no_face
+  if Foes.has(c, f, Casts.meets_boards) {
+    let h = stack(Boards.Hits)
+    m.velocity = c.bodies[b].w.velocity
+    Boards.trace(&c.boards, &m, &h)
+    c.bodies[b].w.velocity = m.velocity
+    if c.bodies[b].w.floor == Terrains.no_face and h.floor != Boards.no_hit {
+      touch_down(&c, f)
+      c.bodies[b].w.floor = Walkers.on_board
+      c.bodies[b].w.floor_way = h.floor_way
+    }
+    if h.wall != Boards.no_hit {
+      if not c.foes[f].at_wall { hit_wall(&c, f, h.wall_way) }
+      c.foes[f].at_wall = true
+    }
+  }
+  if c.site.has_low_floor { m.at = Sites.kept_inside(c.site, m.at, high) }
+  c.bodies[b].w.at = Points.Point(x = m.at.x.minus(off.x), y = m.at.y.minus(off.y).minus(high), z = m.at.z.minus(off.z))
+  take_center(&c, b)
+}
+// `wallCallback`.
+positional fn hit_wall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, way: Points.Point) {
+  match c.foes[f].id {
+    19, 74 { RockHunts.hit_wall(&c, f) }
+    9, 10, 11 { Flints.turn_away(&c, f, way) }
+    79 { Skulkers.turn_away(&c, f, way) }
+    54 { Mamutas.turn_away(&c, f) }
+    Emperors.id { EmperorHunts.hit_wall(&c, f) }
+    Crabs.id {
+      if CrabHunts.hit_wall(&c, f, way) {
+        shake_down(&c, f)
+        Casts.shake(&c, 27, Senses.at_of(c, f))
+      }
+    }
+    else { }
+  }
+}
+// `updateStick` of a bomb rock in the mouth of somebody.
+positional fn hang_in_mouth(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most) {
+  let who = c.bodies[b].stuck_to else { return }
+  let k = Casts.foe_of(who) else { return }
+  let m: u32 in 0..Casts.mouths_most = u32(c.bodies[b].slot) else { return }
+  c.bodies[b].w.velocity = Points.nowhere
+  let round = stack(Frames.Frame)
+  Frames.scale_and_turn(&round, ones, Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = Bearings.quarter_turn))
+  Frames.joined(c.stances[who].frames[c.breeds[c.foes[k].breed].mouths[m].joint], round, &c.bodies[b].frame)
+  c.bodies[b].w.at = Frames.place_in(c.bodies[b].frame)
+}
+const deepest: Gekkos.Single = Gekkos.of("-500")
+// `LivingState::simulation`.
+positional fn step(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id == 54 { Mamutas.rest(&c, f) }
+  if c.foes[f].id == Emperors.id { EmperorHunts.rest(&c, f) }
+  if Bloysters.is_one(c.foes[f].id) { BloysterHunts.rest(&c, f) }
+  if never_moves(c.foes[f].id) { return }
+  if c.foes[f].held_by != none {
+    c.bodies[Casts.foe_body(f)].w.at = Casts.grip_of(c, f)
+    take_center(&c, Casts.foe_body(f))
+    return
+  }
+  let b = Casts.foe_body(f)
+  if c.bodies[b].stuck_to != none {
+    hang_in_mouth(&c, b)
+    return
+  }
+  if c.foes[f].life == .grows or is_waiting(c.foes[f].life) { return }
+  if is_awake(c, f) {
+    let falls = c.foes[f].life == .quakes or c.foes[f].more & Casts.comes_down != 0
+    if Foes.has(c, f, Casts.is_fixed) {
+      take_center(&c, b)
+    } else if Foes.has(c, f, Casts.stands_fast) and not falls {
+      // `doSimulationConstraint`.
+      if not c.bodies[b].w.push.x.same(Gekkos.zero) or not c.bodies[b].w.push.z.same(Gekkos.zero) {
+        Foes.mark(&c, f, Casts.is_pushed)
+      } else if c.bodies[b].w.floor != Terrains.no_face {
+        Foes.clear(&c, f, Casts.is_pushed)
+      }
+      if Foes.has(c, f, Casts.is_pushed) { move(&c, f) }
+      take_center(&c, b)
+    } else {
+      move(&c, f)
+    }
+    // `updateWaterBox`.
+    let _ = Casts.feel_water(
+      &c,
+      b,
+      Points.plus(c.bodies[b].w.at, c.foes[f].offset),
+      Foes.set(c, f, Settings.enemy_height_offset_from_floor),
+    )
+  }
+  if c.bodies[b].w.at.y.less(deepest) {
+    // `gotoHell`: it is gone, with nothing left of it.
+    wrap(c.lost += 1)
+    Foes.throw_up(&c, f)
+    if c.foes[f].id == Beetles.beetle { Beetles.part(&c, f) }
+    if Dweevils.is_one(c.foes[f].id) {
+      Falls.shed(&c, b)
+      DweevilHunts.let_fall(&c, f, true)
+    }
+    Falls.end(&c, f, true)
+  }
+}
+/// Who was broken as a stone is gone at once.
+export positional fn settle(c: &Casts.Cast) {
+  if not c.breaks { return }
+  c.breaks = false
+  for f in 0..Casts.foes_most {
+    MiteHunts.settle(&c, f)
+    if c.foes[f].is_there
+        and c.foes[f].id == Casts.bomb
+        and c.foes[f].life == .is_stone
+        and Foes.lives(c, f)
+        and BombHunts.is_smashed(c, f) {
+      BombHunts.end(&c, f)
+    }
+  }
+}
+/// `GeneralEnemyMgr::doSimulation`.
+export positional fn go_on(c: &Casts.Cast) {
+  for k in 0..c.breed_count {
+    for i in 0..c.breeds[k].room {
+      let f = min(c.breeds[k].first + i, Casts.foes_most - 1)
+      if not c.foes[f].is_there or c.foes[f].haul != none { continue }
+      if c.foes[f].id == Wraiths.id { WraithHunts.rest(&c, f) }
+      step(&c, f)
+      if c.foes[f].id == Wraiths.id { WraithHunts.follow(&c, f) }
+    }
+  }
+}
+
+// ---- To come
+
+const texts = "enemy/parm/enemyParms.szs"
+const limbs: [[u8]; 4] = ["lft1", "lht1", "rft1", "rht1"]
+// `EnemyMgrBase::init`: what is the same for all of a kind.
+positional fn take_breed(c: &Casts.Cast, files: Stocks.Stock, k: u32 in 0..Casts.breeds_most) {
+  let n: u32 in 0..length(Breeds.rows) = c.breeds[k].row else { return }
+  let row = Breeds.rows[n]
+  let one = stack([u8; 96])
+  let other = stack([u8; 96])
+  // Kinds with the same model share it.
+  var rig: u32 in 0..Poses.rigs_most? = none
+  for i in 0..k {
+    let other_row: u32 in 0..length(Breeds.rows) = c.breeds[i].row else { continue }
+    if rig == none and Texts.is_same_word(a = Breeds.model_folder(other_row), b = Breeds.model_folder(n)) {
+      rig = c.breeds[i].rig
+    }
+  }
+  let own_rig: u32 in 0..Poses.rigs_most = if let shared = rig then shared
+      else Poses.take_rig(
+        &c.poses,
+        Stocks.member(files, Breeds.path_to(&one, "enemy/data/", Breeds.model_folder(n), "/model.szs"), "enemy.bmd"),
+      )
+  c.breeds[k].rig = own_rig
+  c.leads[own_rig] = Poses.Leads()
+  for i in 0..24 { c.breeds[k].joints[i] = Poses.joint_of(c.poses.rigs[own_rig], Texts.nth_part(row.joints, ' ', i)) }
+  for i in 0..Casts.mouths_most {
+    let name = Texts.nth_part(row.mouths, ' ', i * 2)
+    if name == "" { break }
+    let reach = stack(Scripts.Script(text = Texts.nth_part(row.mouths, ' ', i * 2 + 1)))
+    c.breeds[k].mouths[i] = Casts.Mouth(
+      joint = Poses.joint_of(c.poses.rigs[own_rig], name),
+      reach = Scripts.single(&reach),
+    )
+    c.breeds[k].mouth_count = i + 1
+  }
+  c.breeds[k].carried = row.carried
+  c.breeds[k].tree = Casts.take_tree(
+    &c,
+    Stocks.member(files, texts, Breeds.path_to(&one, "", Breeds.ball_folder(n), "/enemyColl.txt")),
+  )
+  // `setupCollision`.
+  if Snakes.is_one(row.id) { Parts.make_tubes(&c.trees[c.breeds[k].tree], Parts.letters("bod1")) }
+  if row.id == Crabs.id { Parts.make_tubes(&c.trees[c.breeds[k].tree], Parts.letters("haR0")) }
+  if row.id == 66 { Parts.make_tubes(&c.trees[c.breeds[k].tree], Parts.letters("rht1")) }
+  if row.id == 56 or row.id == 69 or row.id == 73 {
+    for name in limbs { Parts.make_tubes(&c.trees[c.breeds[k].tree], Parts.letters(name)) }
+  }
+  let pieces = stack(Scripts.Script(
+    text = Stocks.member(files, texts, Breeds.path_to(&one, "", Breeds.stone_folder(n), "/enemyStoneInfo.txt")),
+  ))
+  c.breeds[k].pieces = min(max(u32(Scripts.whole(&pieces)) else 0, 0), 255)
+  let list = Stocks.member(files, texts, Breeds.path_to(&one, "", Breeds.list_folder(n), "/enemyAnimMgr.txt"))
+  c.breeds[k].moves = Poses.take_moves(
+    &c.poses,
+    list,
+    files,
+    Breeds.path_to(&other, "enemy/data/", Breeds.move_folder(n), "/anim.szs"),
+  )
+  for i in 0..Settings.creature_count { c.breeds[k].own[i] = Settings.creature[i] }
+  for i in 0..Settings.enemy_count { c.breeds[k].set[i] = Settings.enemy[i] }
+  let values = stack(Scripts.Script(text = row.values))
+  for i in 0..min(length(row.keys) / 4, Casts.rest_most) { c.breeds[k].rest[i] = Scripts.single(&values) }
+  let s = stack(Scripts.Script(
+    text = Stocks.member(
+      files,
+      texts,
+      Breeds.path_to(&one, "", if row.id == 100 then row.model else row.name, "/enemyParm.txt"),
+    ),
+  ))
+  Settings.read(&s, Settings.creature_keys, &c.breeds[k].own)
+  Settings.read(&s, Settings.enemy_keys, &c.breeds[k].set)
+  Settings.read(&s, row.keys, &c.breeds[k].rest)
+  // `setParameters`: in one cave it keeps to a room of another size.
+  if row.id == 66 and c.cave == Casts.second_last {
+    c.breeds[k].set[Settings.enemy_territory_radius] = c.breeds[k].rest[10]
+  }
+  let found = Cargos.find(
+    Stocks.member(files, "user/Abe/Pellet/us/pelletlist_us.szs", "carcass_config.txt"),
+    if row.id == 100 then "UmiMushi" else row.name,
+  ) else { return }
+  c.breeds[k].make = found.make
+  let ball = Casts.take_tree(&c, "0 4 root ____ 0 0 0 0 0")
+  c.breeds[k].ball = ball
+  c.trees[ball].balls[0].radius = found.make.grip
+  // `viewGetCollTreeOffset`.
+  if row.id == 17 or row.id == 18 {
+    c.trees[ball].balls[0].offset = Points.Point(x = Gekkos.of("20"), y = Gekkos.of("-15"), z = Gekkos.zero)
+  }
+}
+// Each of them has balls of its own.
+positional fn give_balls(c: &Casts.Cast, k: u32 in 0..Casts.breeds_most) {
+  c.breeds[k].trees = min(c.tree_count, Casts.trees_most - 1)
+  let from = c.breeds[k].tree
+  for _ in 0..c.breeds[k].room {
+    let t = Casts.take_tree(&c, "")
+    c.trees[t].count = c.trees[from].count
+    for i in 0..Parts.balls_most { c.trees[t].balls[i] = c.trees[from].balls[i] }
+  }
+}
+/// How many of each row of Breeds a floor needs room for.
+export struct Census without == { counts: [u32; length(Breeds.rows)] }
+/// `GeneralEnemyMgr::addEnemyNum`: also for those that it brings along, and for what falls where some of the large ones
+/// strike.
+export positional fn count_in(t: &Census, row: u32 in 0..length(Breeds.rows)) {
+  count_one(&t, row)
+  if Breeds.rows[row].id == 94 {
+    count_least(&t, Eggs.id, 10)
+    count_least(&t, Rocks.falling, 30)
+  } else if Breeds.rows[row].id == Queens.id {
+    count_least(&t, Rocks.falling, 10)
+  }
+}
+positional fn count_one(t: &Census, row: u32 in 0..length(Breeds.rows)) {
+  wrap(t.counts[row] += Breeds.rows[row].members)
+  // Butterflies come only with plants of the ground above.
+  if Herbals.row_of(Breeds.rows[row].id) != none { return }
+  if let kid = Breeds.row_of(Breeds.rows[row].kid) {
+    for _ in 0..Breeds.rows[row].kids {
+      wrap(t.counts[kid] += 1)
+      // The mites in an egg that somebody else brings.
+      if let last = Breeds.row_of(Breeds.rows[kid].kid) {
+        if Breeds.rows[kid].kids != 0 { for _ in 0..Breeds.rows[kid].kids { wrap(t.counts[last] += 1) } }
+      }
+    }
+  }
+}
+positional fn count_least(t: &Census, id: u32, least: u32) {
+  var many: u32 = 0
+  for i in 0..length(Breeds.rows) {
+    if Breeds.rows[i].id == id or Breeds.rows[i].parent == id { wrap(many += t.counts[i]) }
+  }
+  let row = Breeds.row_of(id) else { return }
+  if many < least { for _ in 0..least { count_one(&t, row) } }
+}
+/// `allocateEnemys`: room for all kinds of a floor, in the order of their rows.
+export positional fn make_room(c: &Casts.Cast, files: Stocks.Stock, t: Census) {
+  for row in 0..length(Breeds.rows) {
+    if Breeds.rows[row].parent != 0 { continue }
+    var many = t.counts[row]
+    for other in 0..length(Breeds.rows) {
+      if Breeds.rows[other].parent == Breeds.rows[row].id and Breeds.rows[row].id != 0 { wrap(many += t.counts[other]) }
+    }
+    if many == 0 { continue }
+    // Those that come in swarms have room for one swarm.
+    if Breeds.rows[row].id == 68 { many = 30 }
+    if Breeds.rows[row].id == 77 { many = 25 }
+    if not Breeds.rows[row].is_here {
+      if Herbals.row_of(Breeds.rows[row].id) == none { c.is_whole = false }
+      continue
+    }
+    let k = c.breed_count
+    if k >= Casts.breeds_most or many > Casts.foes_most - c.foe_count {
+      c.is_whole = false
+      continue
+    }
+    c.breed_count = k + 1
+    c.breeds[k].id = Breeds.rows[row].id
+    c.breeds[k].row = row
+    c.breeds[k].first = min(c.foe_count, Casts.foes_most - 1)
+    c.breeds[k].room = many
+    // Each of those that are kept together has places of its own.
+    var at = c.foe_count
+    for other in 0..length(Breeds.rows) {
+      let is_own = other == row or (Breeds.rows[other].parent == Breeds.rows[row].id and Breeds.rows[row].id != 0)
+      if not is_own { continue }
+      for _ in 0..(if Breeds.rows[row].id == 68 or Breeds.rows[row].id == 77 then many else t.counts[other]) {
+        c.foes[min(at, Casts.foes_most - 1)].id = Breeds.rows[other].id
+        at = min(at + 1, Casts.foes_most)
+      }
+    }
+    c.foe_count = min(c.foe_count + many, Casts.foes_most)
+    take_breed(&c, files, k)
+    if Dweevils.is_one(Breeds.rows[row].id)
+        or Breeds.rows[row].id == Emperors.id
+        or Breeds.rows[row].id == Crabs.id
+        or Breeds.rows[row].id == Titans.id
+        or Breeds.rows[row].id == Wraiths.id
+        or Breeds.rows[row].id == Rollers.id
+        or Breeds.rows[row].id == 100 {
+      give_balls(&c, k)
+    }
+  }
+}
+/// `EnemyMgrBase::birth` and `init`: one more of a kind, at a place that is its home, if there is room. [drop] says how
+/// it comes there, by the numbers of the cave files.
+export positional fn bring(
+  c: &Casts.Cast,
+  id: u32,
+  at: Points.Point,
+  facing: Gekkos.Single,
+  drop: u32,
+) -> u32 in 0..Casts.foes_most? {
+  if not BudHunts.grows(c, id) { return none }
+  let f: u32 in 0..Casts.foes_most = bring_one(&c, id, at, facing, min(drop, 7)) else { return none }
+  // The one who keeps the mites begins each of them that is not one of a swarm twice.
+  if id == Mites.id {
+    Mites.follow(&c, f, f)
+    renew(&c, f)
+    come(&c, f, drop != 0)
+  }
+  // `onInitPost`.
+  if drop == 0 or c.foes[f].id == 41 or Foes.has(c, f, Casts.is_fixed) { return f }
+  // `onInit` of these forgets that they should come down.
+  if Bloysters.is_one(c.foes[f].id) or c.foes[f].id == Wisps.id { return f }
+  live(
+    &c,
+    f,
+    match drop {
+      1 { Casts.Life.waits }
+      2 { Casts.Life.waits_for_pikmin }
+      3 { Casts.Life.waits_for_captains }
+      4 { Casts.Life.waits_for_treasure }
+      else { Casts.Life.waits_for_quake }
+    },
+    Gekkos.one,
+  )
+  return f
+}
+// `EnemyBase::onInit`, once more.
+positional fn renew(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].signs = Casts.is_alive
+      | Casts.shows_hurt
+      | Casts.itches
+      | Casts.may_sleep
+      | Casts.leaves_remains
+      | Casts.ends_loudly
+      | Casts.shows_health
+      | Casts.meets_boards
+      | Casts.is_moving
+}
+/// Brings [count] mites in a ring round [at], with one in their middle. They fly with the speed of [flight] and are
+/// none at all where there isn't room for all of them. `createGroup`.
+export positional fn bring_mites(
+  c: &Casts.Cast,
+  at: Points.Point,
+  facing: Gekkos.Single,
+  count: u32,
+  flight: Points.Point,
+) -> bool {
+  let k = first(for i in 0..c.breed_count where c.breeds[i].id == Mites.id { i }) else { return false }
+  let free = count(for i in 0..c.breeds[k].room where not c.foes[min(
+    c.breeds[k].first + i,
+    Casts.foes_most - 1,
+  )].is_there)
+  if free < count { return false }
+  let f: u32 in 0..Casts.foes_most = bring_one(&c, Mites.id, at, facing, 0) else { return false }
+  Mites.fall(&c, f)
+  c.bodies[Casts.foe_body(f)].w.velocity = flight
+  surround(&c, f, count, true)
+  return true
+}
+// `createGroupByBigFoot`: thirty at most, in a ring under it.
+positional fn let_mites_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, way: Gekkos.Single) {
+  if not any(for i in 0..c.breed_count { c.breeds[i].id == Mites.id }) { return }
+  let b = Casts.foe_body(f)
+  var at = Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 0)])
+  at.y = at.y.minus(Gekkos.of("100"))
+  let m: u32 in 0..Casts.foes_most = bring_one(&c, Mites.id, at, way, 0) else { return }
+  Mites.fall(&c, m)
+  c.bodies[Casts.foe_body(m)].w.velocity = Points.nowhere
+  Mites.follow(&c, m, m)
+  c.bodies[Casts.foe_body(m)].w.facing = Gekkos.zero
+  for i in 0..29u32 {
+    let wide = Gekkos.fused(Gekkos.of("0.8"), Casts.chance(&c), Gekkos.of("0.2"))
+    let turned = Bearings.turn.times(Casts.chance(&c))
+    let angle = Bearings.turn.times(Gekkos.whole(i32(i))).over(Gekkos.of("30"))
+    let there = Points.Point(
+      x = Gekkos.fused(wide, Gekkos.of("50").times(Bearings.sine(angle)), at.x),
+      y = at.y,
+      z = Gekkos.fused(wide, Gekkos.of("50").times(Bearings.cosine(angle)), at.z),
+    )
+    let k: u32 in 0..Casts.foes_most = bring_one(&c, Mites.id, there, turned, 0) else { continue }
+    let fall = Gekkos.of("100").times(Casts.chance(&c))
+    c.bodies[Casts.foe_body(k)].w.velocity = Points.Point(
+      x = Gekkos.zero,
+      y = if i % 3 != 0 then fall.negated() else fall,
+      z = Gekkos.zero,
+    )
+    Mites.follow(&c, k, m)
+    let x = Bearings.turn.times(Casts.chance(&c))
+    c.foes[k].turned.x = x
+    c.foes[k].turned.z = Bearings.turn.times(Casts.chance(&c))
+  }
+}
+positional fn surround(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, count: u32, through_air: bool) {
+  let b = Casts.foe_body(f)
+  Mites.follow(&c, f, f)
+  let at = c.bodies[b].w.at
+  let far = if through_air then Gekkos.of("-10") else Gekkos.of("45")
+  let _ = Casts.chance(&c)
+  c.bodies[b].w.facing = Gekkos.zero
+  for i in 1..count {
+    let wide = if through_air then Gekkos.one else Gekkos.fused(Gekkos.of("0.8"), Casts.chance(&c), Gekkos.of("0.2"))
+    let way = Bearings.turn.times(Gekkos.whole(i32(min(i, 1000)) - 1)).over(Gekkos.whole(i32(min(count, 1000))))
+    let there = Points.Point(
+      x = Gekkos.fused(wide, far.times(Bearings.sine(way)), at.x),
+      y = at.y,
+      z = Gekkos.fused(wide, far.times(Bearings.cosine(way)), at.z),
+    )
+    let one: u32 in 0..Casts.foes_most = bring_one(
+      &c,
+      Mites.id,
+      there,
+      if through_air or i % 2 == 0 then way.negated() else way,
+      0,
+    ) else { continue }
+    if through_air { c.bodies[Casts.foe_body(one)].w.velocity = c.bodies[b].w.velocity }
+    Mites.follow(&c, one, f)
+  }
+}
+// `createBabyChappy`: a larva comes out behind her.
+positional fn bear_larva(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let way = Bearings.half_turn.plus(c.bodies[b].w.facing)
+  let k = bear(&c, Babies.id, Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 0)]), way, 0) else { return }
+  let fast = Foes.set(c, f, Settings.enemy_search_distance)
+  come(&c, k, false)
+  let speed = Points.Point(x = fast.times(Bearings.sine(way)), y = Gekkos.zero, z = fast.times(Bearings.cosine(way)))
+  c.bodies[Casts.foe_body(k)].w.velocity = speed
+  c.bodies[Casts.foe_body(k)].w.target = speed
+}
+// `createCrashFallRock`: in one cave her crash lets rocks fall.
+positional fn let_rocks_fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.cave != Casts.second_last { return }
+  let facing = c.bodies[Casts.foe_body(f)].w.facing
+  let x = Bearings.sine(facing)
+  let z = Bearings.cosine(facing)
+  let home = c.foes[f].home
+  let first = Points.Point(
+    x = Gekkos.fused(Gekkos.of("225"), x, home.x),
+    y = Gekkos.zero,
+    z = Gekkos.fused(Gekkos.of("225"), z, home.z),
+  )
+  for i in 0..7u32 {
+    let far = Floorplans.share(&c.dice, Gekkos.of("150"))
+    let beside = Gekkos.fused_less(n50, Gekkos.whole(i32(i)), Gekkos.of("150"))
+    let at = Points.Point(
+      x = Gekkos.fused(z, beside, Gekkos.fused(x, far, first.x)),
+      y = Gekkos.zero,
+      z = Gekkos.fused(x.negated(), beside, Gekkos.fused(z, far, first.z)),
+    )
+    let _ = drop_rock(&c, at, facing, Gekkos.of("30"), n1000)
+  }
+}
+// A rock that is there for so long. Others of its kind then also see as far as it does.
+positional fn drop_rock(
+  c: &Casts.Cast,
+  at: Points.Point,
+  facing: Gekkos.Single,
+  lasts: Gekkos.Single,
+  sight: Gekkos.Single,
+) -> u32 in 0..Casts.foes_most? {
+  let k = bear(&c, Rocks.falling, at, facing, 0) else { return none }
+  c.foes[k].lasts = lasts
+  come(&c, k, false)
+  Foes.clear(&c, k, Casts.may_sleep)
+  c.breeds[c.foes[k].breed].set[Settings.enemy_sight_radius] = sight
+  return k
+}
+// `createCrashEnemy`: rocks fall round the captain who leads, and now and then an egg at its home.
+positional fn shake_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let facing = c.bodies[Casts.foe_body(f)].w.facing
+  let who: u16 in 0..Casts.bodies_most? = CrabHunts.leader(c)
+  // `getFallEggNum`: the more of all follow that captain, the likelier it is.
+  let all = count(for i in 0..Casts.pikis_most where c.pikis[i].is_there)
+  let with = if let n = who then c.captains[min(u32(n), 1)].squad.active else 0
+  let eggs: u32 = if all > 0 and Casts.chance(&c).less(Gekkos.whole(with).over(Gekkos.whole(i32(all)))) then 1 else 0
+  for is_egg in 0..2u32 {
+    if not any(for i in 0..c.breed_count { c.breeds[i].id == (if is_egg == 0 then Rocks.falling else Eggs.id) }) {
+      continue
+    }
+    // `getFallPosition`.
+    var middle = c.foes[f].home
+    if is_egg == 0 {
+      if let n = who {
+        middle = Casts.place_of(c, n)
+      } else if let prey = Senses.nearest(c, f, Gekkos.of("180"), Gekkos.of("500")) {
+        middle = Casts.place_of(c, prey)
+      }
+    }
+    let n15 = Gekkos.of("15")
+    let first = Bearings.half_turn.times(Casts.chance(&c))
+    let second = Gekkos.half.plus(first)
+    var way = Gekkos.zero
+    for j in 0..(if is_egg == 0 then 10 else eggs) {
+      let at = Gekkos.whole(i32(j))
+      var far = Gekkos.zero
+      if j == 0 {
+        far = n15.times(Casts.chance(&c))
+      } else if j < 4 {
+        way = Gekkos.fused(Bearings.turn.over(Gekkos.of("3")), at, first.plus(Casts.chance(&c)))
+        far = Gekkos.of("70").plus(n15.times(Casts.chance(&c)))
+      } else {
+        way = Gekkos.fused(
+          Bearings.half_turn.over(Gekkos.of("3")),
+          at,
+          second.plus(Gekkos.half.times(Casts.chance(&c))),
+        )
+        far = Gekkos.of("140").plus(n15.times(Casts.chance(&c)))
+      }
+      if way.above(Bearings.turn) { way = way.minus(Bearings.turn) }
+      let there = Points.Point(
+        x = Gekkos.fused(far, Bearings.sine(way), middle.x),
+        y = middle.y,
+        z = Gekkos.fused(far, Bearings.cosine(way), middle.z),
+      )
+      if is_egg == 0 {
+        if let k = drop_rock(&c, there, facing, Gekkos.of("30"), n1000) {
+          c.breeds[c.foes[k].breed].set[Settings.enemy_private_radius] = n1000
+        }
+      } else if let k = bring(&c, Eggs.id, there, facing, 1) {
+        Foes.clear(&c, k, Casts.may_sleep)
+        c.breeds[c.foes[k].breed].set[Settings.enemy_private_radius] = n1000
+        c.breeds[c.foes[k].breed].set[Settings.enemy_sight_radius] = n1000
+      }
+    }
+  }
+}
+const n1000: Gekkos.Single = Gekkos.of("1000")
+// An egg breaks where mites are in it.
+positional fn let_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = c.bodies[Casts.foe_body(f)].w.at
+  if any(for i in 0..c.breed_count { c.breeds[i].id == Mites.id }) {
+    let way = Bearings.turn.times(Casts.chance(&c))
+    if bring_mites(&c, at, way, 10, Points.Point(x = Gekkos.zero, y = Gekkos.of("200"), z = Gekkos.zero)) { return }
+  }
+  let _ = Honeys.spill(
+    &c,
+    Honeys.sweet,
+    Points.Point(x = at.x, y = at.y.plus(two), z = at.z),
+    Points.Point(x = Gekkos.zero, y = Gekkos.of("200"), z = Gekkos.zero),
+  )
+}
+positional fn bring_one(
+  c: &Casts.Cast,
+  id: u32,
+  at: Points.Point,
+  facing: Gekkos.Single,
+  way_in: u32 in 0..8,
+) -> u32 in 0..Casts.foes_most? {
+  let f = bear(&c, id, at, facing, way_in) else { return none }
+  if id == Vents.sparks {
+    VentHunts.stand_apart(&c, f, Gekkos.one)
+    set_down(&c, f)
+    if let k = bear(&c, id, at, facing, way_in) {
+      VentHunts.stand_apart(&c, k, Gekkos.one.negated())
+      set_down(&c, k)
+      c.notes[f].who[Vents.mate] = Casts.foe_body(k)
+      c.notes[k].who[Vents.leader] = Casts.foe_body(f)
+      come(&c, k, way_in != 0)
+    }
+  }
+  if id == Wisps.id {
+    let k: u32 in 0..Casts.foes_most? = bear(&c, Eggs.id, at, facing, 0)
+    if let e = k {
+      // The egg is whole before the one who carries it.
+      let turn = c.turn_of[Casts.foe_body(f)]
+      c.turn_of[Casts.foe_body(f)] = c.turn_of[Casts.foe_body(e)]
+      c.turn_of[Casts.foe_body(e)] = turn
+      come(&c, e, false)
+    }
+    WispHunts.be_born(&c, f, k)
+  }
+  come(&c, f, way_in != 0)
+  if id == Dweevils.bomber and way_in == 0 { arm(&c, f) }
+  return f
+}
+// `initBombOtakara`: it gets its bomb rock.
+positional fn arm(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].prey != none { return }
+  if let k = bring_bomb(&c, f) { DweevilHunts.arm(&c, f, k) }
+}
+positional fn bring_bomb(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.foes_most? {
+  let k = bear(&c, Casts.bomb, Points.nowhere, c.bodies[Casts.foe_body(f)].w.facing, 0) else { return none }
+  BombHunts.come(&c, k)
+  show_bomb(&c, k, true)
+  return k
+}
+// `setPosition` once it is there.
+positional fn set_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Casts.stand(&c, b)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+  take_center(&c, b)
+}
+positional fn bear(
+  c: &Casts.Cast,
+  id: u32,
+  at: Points.Point,
+  facing: Gekkos.Single,
+  way_in: u32 in 0..8,
+) -> u32 in 0..Casts.foes_most? {
+  let row = Breeds.row_of(id) else { return none }
+  let keeper = Breeds.keeper_of(row)
+  let k = first(for i in 0..c.breed_count where c.breeds[i].row == keeper { i }) else { return none }
+  var free: u32 in 0..Casts.foes_most? = none
+  for i in 0..c.breeds[k].room {
+    let f = min(c.breeds[k].first + i, Casts.foes_most - 1)
+    if free == none and not c.foes[f].is_there and c.foes[f].id == id { free = f }
+  }
+  let f = free else { return none }
+  let b = Casts.foe_body(f)
+  let own = &c.breeds[k]
+  let most = own.set[Settings.enemy_health]
+  // `birth` leaves how the one before swelled, and how it leaned, as it was.
+  let hurt_time = c.foes[f].hurt_time
+  let sways = c.foes[f].sways
+  let lean = c.foes[f].lean
+  let size = c.foes[f].size
+  let scale = c.foes[f].scale
+  let is_first = not c.foes[f].was_there
+  let sight = c.bodies[b].sight
+  c.foes[f] = Casts.Foe(
+    is_there = true,
+    was_there = true,
+    breed = k,
+    id = id,
+    hurt_time = hurt_time,
+    sways = sways,
+    lean = lean,
+    size = size,
+  )
+  c.foes[f].home = at
+  c.foes[f].drop = way_in
+  c.foes[f].health = most
+  c.foes[f].health_most = most
+  c.foes[f].scale = if is_first then ones else scale
+  c.foes[f].mass = own.set[Settings.enemy_mass]
+  c.foes[f].signs = Casts.is_alive
+      | Casts.shows_hurt
+      | Casts.itches
+      | Casts.may_sleep
+      | Casts.leaves_remains
+      | Casts.ends_loudly
+      | Casts.shows_health
+      | Casts.meets_boards
+      | Casts.is_moving
+  c.notes[f] = Casts.Notes()
+  Casts.bring(&c, b, .foe)
+  if not is_first { c.bodies[b].sight = sight }
+  c.bodies[b].rig = c.breeds[k].rig
+  c.bodies[b].tree = if let t = c.breeds[k].trees then min(t + (f - min(c.breeds[k].first, f)), Casts.trees_most - 1)
+      else c.breeds[k].tree
+  c.bodies[b].own.first = c.breeds[k].moves
+  c.bodies[b].w.at = at
+  c.bodies[b].w.mass = c.foes[f].mass
+  Casts.stand(&c, b)
+  // Its model moves as the last one of its kind did.
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+  c.bodies[b].w.facing = facing
+  take_center(&c, b)
+  return f
+}

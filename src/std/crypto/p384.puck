@@ -100,11 +100,7 @@ fn minus_inverse(of: u64) -> u64 {
 const p_inverse: u64 = minus_inverse(of = p_words[0])
 const n_inverse: u64 = minus_inverse(of = n_words[0])
 
-fn zero(a: [u64; limbs]) -> bool {
-  var any: u64 = 0
-  for word in a { any = any | word }
-  return any == 0
-}
+fn zero(a: [u64; limbs]) -> bool { return all(for word in a { word == 0 }) }
 
 // Writes a - b to out and returns the borrow.
 fn subtract(a: [u64; limbs], b: [u64; limbs], out: &[u64; limbs]) -> bool {
@@ -203,12 +199,6 @@ fn read(bytes: [u8; number_bytes], out: &[u64; limbs]) {
 // Jacobian point (x/z^2, y/z^3) to avoid field inversions; z = 0 is infinity.
 struct Point { x: [u64; limbs] y: [u64; limbs] z: [u64; limbs] }
 
-fn place(to: &Point, from: &Point) {
-  to.x = from.x
-  to.y = from.y
-  to.z = from.z
-}
-
 // dbl-2001-b (a = -3) and add-2007-bl from Bernstein & Lange's Explicit-Formulas Database. out may alias inputs.
 fn double(p: &Point, out: &Point) {
   let delta = stack([u64; limbs])
@@ -242,16 +232,16 @@ fn double(p: &Point, out: &Point) {
   add(t2, t2, t2)
   add(t2, t2, t2)
   take(r.y, t2, r.y)
-  out.place(&r)
+  out = r
 }
 
 fn join(a: &Point, b: &Point, out: &Point) {
   if zero(a = a.z) {
-    out.place(&b)
+    out = b
     return
   }
   if zero(a = b.z) {
-    out.place(&a)
+    out = a
     return
   }
   let z1z1 = stack([u64; limbs])
@@ -307,7 +297,7 @@ fn join(a: &Point, b: &Point, out: &Point) {
   take(q.z, z1z1, q.z)
   take(q.z, z2z2, q.z)
   multiply(q.z, h, q.z)
-  out.place(&q)
+  out = q
 }
 
 // Decodes an uncompressed SEC1 key and verifies y^2 = x^3 - 3x + b mod p.

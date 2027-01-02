@@ -2,15 +2,17 @@
 /// writes the line of [StopWords.line] to its error handle and ends with [StopWords.exit_code]. `puckc link` calls
 /// [hear_stops] in front of `entry`. A program that hears faults itself, as the host does, adds its handler later and
 /// in front of this one, so this one hears only what that one lets pass.
-raw module Stops
+module Stops
 import Bytes
 import StopWords
 
-foreign win64 "kernel32.dll" {
-  fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
-  fn GetStdHandle(which: u32) -> ptr
-  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
-  fn ExitProcess(code: u32)
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
+    fn GetStdHandle(which: u32) -> ptr
+    fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+    fn ExitProcess(code: u32)
+  }
 }
 
 const illegal_instruction: u32 = 0xC000001D  // EXCEPTION_ILLEGAL_INSTRUCTION, which `ud1` raises
@@ -22,7 +24,7 @@ const exception_address_at: u64 = 16
 /// Has each stop of the program from here on told, on whichever of its threads it comes. Where Windows does not take
 /// the handler it says so on the error handle, and the program goes on.
 export fn hear_stops() {
-  if AddVectoredExceptionHandler(first = 1, handler = address(stop_raised)) == null {
+  if unsafe { AddVectoredExceptionHandler(first = 1, handler = address(stop_raised)) == null } {
     say("the system takes no handler, so a program that stops will not say why\n")
   }
 }
@@ -30,30 +32,34 @@ export fn hear_stops() {
 // Writes [text] to the error handle, as far as that takes it: there is nowhere else to say that it did not. A program
 // without one, as one with a window and no console can be, says nothing and its exit code alone tells.
 positional fn say(text: [u8]) {
-  let to = GetStdHandle(which = std_error_handle)
-  let written = stack(8)
+  let to = unsafe { GetStdHandle(which = std_error_handle) }
+  let written = unsafe { stack(8) }
   var rest = text
   while length(rest) > 0 bound greatest(u32) {
     let part = u32(min(length(rest), greatest(u32)))
-    if WriteFile(file = to, bytes = address(rest), count = part, written = written, overlapped = null) == 0 { return }
-    let done = load(u32, written)
+    if unsafe { WriteFile(file = to, bytes = address(rest), count = part, written = written, overlapped = null) == 0 } {
+      return
+    }
+    let done = unsafe { load(u32, written) }
     if done == 0 { return }
     rest = rest[done..] else { return }
   }
 }
 
-foreign win64 {
-  fn stop_raised(given: ptr) -> i32 {
-    // EXCEPTION_POINTERS begins with the EXCEPTION_RECORD, which begins with the code.
-    let record = load(ptr, given)
-    if load(u32, record) != illegal_instruction { return continue_search }
-    let at = load(ptr, record + exception_address_at)
-    if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) { return continue_search }
-    // The distance counts from the end of the instruction.
-    let words = at + StopWords.stop_bytes + load(i32, at + StopWords.head_bytes)
-    let long = Bytes.c_string_length(text = words, limit = StopWords.text_most)
-    say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
-    ExitProcess(code = StopWords.exit_code)
-    return continue_search
+unsafe {
+  foreign win64 {
+    fn stop_raised(given: ptr) -> i32 {
+      // EXCEPTION_POINTERS begins with the EXCEPTION_RECORD, which begins with the code.
+      let record = load(ptr, given)
+      if load(u32, record) != illegal_instruction { return continue_search }
+      let at = load(ptr, record + exception_address_at)
+      if not StopWords.is_stop(view_from_pointer([u8], at, StopWords.head_bytes)) { return continue_search }
+      // The distance counts from the end of the instruction.
+      let words = at + StopWords.stop_bytes + load(i32, at + StopWords.head_bytes)
+      let long = Bytes.c_string_length(text = words, limit = StopWords.text_most)
+      say(StopWords.line(to = stack([u8; StopWords.line_room]), words = view_from_pointer([u8], words, long)))
+      ExitProcess(code = StopWords.exit_code)
+      return continue_search
+    }
   }
 }

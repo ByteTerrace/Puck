@@ -7,7 +7,7 @@
 /// the end under `<folder>-emulated/volume`. Behind a copy of all of it, and only then, it writes
 /// `<folder>-emulated/complete`: the number of files under `volume/puck`, a space, the bytes that they hold and a
 /// newline ([is_whole_copy]).
-raw module Booting
+module Booting
 import BootFiles
 import Checkouts
 import Lists
@@ -17,7 +17,7 @@ import Texts
 import UefiEmulator
 
 /// The store on a boot medium.
-export const store: [u8] = "/puck"
+const store: [u8] = "/puck"
 
 /// The line by which the launcher says that it ended, in front of its code.
 export const ended: [u8] = "puck: ended "
@@ -72,7 +72,7 @@ example {
 }
 
 /// Whether a copy of a store is whole: its [marker] tells the files and bytes that lie [there].
-export positional fn is_whole_copy(marker: [u8], there: UefiEmulator.Size) -> bool {
+positional fn is_whole_copy(marker: [u8], there: UefiEmulator.Size) -> bool {
   if not Texts.ends_with(text = marker, end = "\n") { return false }
   let rest = stack(Texts.Cursor(rest = marker[0..length(marker) - 1] else ""))
   let files = Texts.parse_u64(text = rest.read_part(' ')) else { return false }
@@ -145,7 +145,7 @@ export positional fn play(
       medium,
       "\0"
     ])
-    code = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32)
+    unsafe { code = Os.run_program(path = address(m.room.joined([runs, "\0"])), arguments = given) else greatest(u32) }
     if code == greatest(u32) { return Checkouts.refuse(first = "cannot start `", second = runs, third = "`") }
   }
   let said = m.read(console) else {

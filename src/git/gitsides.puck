@@ -126,15 +126,7 @@ export positional fn list(
 /// Returns whether [top] is the folder of [one], also where it is spelled in another way or goes through a link.
 export positional fn is_at(one: Side, top: [u8]) -> bool {
   if one.top == "" { return false }
-  if GitWorktrees.is_one_path(one.top, top, Startup.rules()) { return true }
-  let a = stack(Services.Seen)
-  let b = stack(Services.Seen)
-  let disk = stack(SystemErrors.Failure)
-  return FileSystem.look_at(one.top, true, &a, &disk)
-      and FileSystem.look_at(top, true, &b, &disk)
-      and a.number != 0
-      and a.number == b.number
-      and a.disk == b.disk
+  return GitWorktrees.is_one_path(one.top, top, Startup.rules()) or GitFiles.is_one_file(one.top, top)
 }
 
 // Whether the folder [path] lies somewhere in the folder of [one].
@@ -267,7 +259,7 @@ positional fn is_link_to(r: &Git.Repository, path: [u8], git: [u8]) -> bool {
 // looked at there: so one that somebody puts in its place stays.
 positional fn drop_link(r: &Git.Repository, top: [u8], git: [u8]) {
   let path = r.room.joined(stack([top, "/.git"]))
-  let other = r.room.joined(stack([top, "/", GitWorktrees.aside_front, key_of(&r)]))
+  let other = r.room.joined(stack([top, "/", GitWorktrees.aside_front, GitFiles.random_name(&r.room)]))
   let disk = stack(SystemErrors.Failure)
   if r.room.short or not is_link_to(&r, path, git) { return }
   var is_done = FileSystem.move(path, other, .visible, .anything, &disk)
@@ -276,13 +268,6 @@ positional fn drop_link(r: &Git.Repository, top: [u8], git: [u8]) {
         else FileSystem.move(other, path, .visible, .nothing, &disk)
   }
   if not is_done and disk.kind != .absent { r.note(Git.stays, disk) }
-}
-
-// Eight bytes that nobody else has, as digits for a name.
-positional fn key_of(r: &Git.Repository) -> [u8] {
-  let chance = stack([u8; 8])
-  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
-  return r.room.hex(chance)
 }
 
 // Takes the folder [top] away, which only this one knows, with all in it.
@@ -450,10 +435,7 @@ positional fn check_out(
   let commit = stack(GitObjects.Commit)
   let text = stack(Lists.List(u8))
   if not own.open(a.top, user, &from, &why) { return false }
-  var is_right = own.store.read_as(id, .commit, &text, &own.room, &why)
-  if is_right and not commit.parse(text.used(), own.naming) {
-    is_right = GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
-  }
+  var is_right = own.store.read_commit(id, &commit, &text, &own.room, &why)
   let refs = stack(GitRefs.Refs)
   refs.open(&from)
   // Of a branch `HEAD` is right already, and only its log is to begin.
@@ -627,15 +609,11 @@ positional fn is_clean_there(
   let text = stack(Lists.List(u8))
   if not GitIds.is_nothing(one.head) and x.entries.count != 0 {
     // Of a commit that is not here nobody knows what it had, so all that was added counts.
-    let is_read = r.store.read_as(one.head, .commit, &text, &r.room, &own)
-    if not is_read and own.kind != .absent {
+    if not r.store.read_commit(one.head, &commit, &text, &r.room, &own) and own.kind != .absent {
       why = own
       return false
     }
     own = GitTroubles.Trouble()
-    if is_read and not commit.parse(text.used(), r.naming) {
-      return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", one.head)
-    }
   }
   walk.open(commit.tree, r.naming, &from)
   var has_more = walk.next(&r.store, &own)
@@ -729,15 +707,8 @@ positional fn is_ours(r: &Git.Repository, one: Side) -> bool {
   let link = stack(Texts.Cursor(rest = words))
   if not link.consume_prefix("gitdir: ") { return false }
   // Links on the way can give one folder two paths, so the numbers of the files on the disk count.
-  let a = stack(Services.Seen)
-  let b = stack(Services.Seen)
-  let disk = stack(SystemErrors.Failure)
   let theirs = r.room.joined(stack([r.whole(link.rest, one.top), "/HEAD"]))
-  return FileSystem.look_at(theirs, true, &a, &disk)
-      and FileSystem.look_at(r.room.joined(stack([one.git, "/HEAD"])), true, &b, &disk)
-      and a.number != 0
-      and a.number == b.number
-      and a.disk == b.disk
+  return GitFiles.is_one_file(theirs, r.room.joined(stack([one.git, "/HEAD"])))
 }
 
 // Whether all that lies in [one] is in its commit, but for what is ignored.
@@ -755,10 +726,7 @@ positional fn is_clean(
   let text = stack(Lists.List(u8))
   let items = stack(Lists.List(GitWorktrees.Item))
   if not own.open(one.top, user, &from, &why) { return false }
-  var is_right = GitIds.is_nothing(one.head)
-      or (own.store.read_as(one.head, .commit, &text, &own.room, &why)
-          and (commit.parse(text.used(), own.naming)
-              or GitTroubles.refuse_id(&why, .damaged, "this is no commit:", one.head)))
+  var is_right = GitIds.is_nothing(one.head) or own.store.read_commit(one.head, &commit, &text, &own.room, &why)
   is_right = is_right and w.open(&own, &from, &why)
   if is_right and any(for it in w.index.entries.used() { it.mode == .module }) {
     is_right = GitTroubles.refuse(&why, .refused, "other repositories lie in this worktree", one.top)
@@ -806,7 +774,7 @@ positional fn take_away(
   let top = GitFiles.real(&r.room, one.top)
   if top == "" { return GitTroubles.refuse(&why, .refused, "it cannot be made out where this leads", one.top) }
   let base = Paths.folder_by(top, Startup.rules())
-  let name = r.room.joined(stack([base, "/", GitWorktrees.aside_front, key_of(&r)]))
+  let name = r.room.joined(stack([base, "/", GitWorktrees.aside_front, GitFiles.random_name(&r.room)]))
   if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", one.top) }
   if not FileSystem.move(top, name, .visible, .nothing, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   let now = read(&r, &refs, one.name, one.git, name)
@@ -826,7 +794,7 @@ positional fn take_away(
 // Takes away what the repository has of a worktree. It leaves the list of them in one step.
 positional fn forget(r: &Git.Repository, git: [u8], why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  let name = r.shared(r.room.joined(stack([GitWorktrees.aside_front[1..], key_of(&r)])))
+  let name = r.shared(r.room.joined(stack([GitWorktrees.aside_front[1..], GitFiles.random_name(&r.room)])))
   if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", git) }
   if not FileSystem.move(git, name, .visible, .nothing, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   drop_all(&r, name)
@@ -854,23 +822,6 @@ positional fn remove_all(room: &Supplies.Supply, top: [u8], goes: bool, disk: &S
 }
 
 // ---- What stays
-
-/// Has the worktree [one] stay where [remove] and [tidy] come by, for the [reason] if there is one.
-export positional fn lock(r: &Git.Repository, one: Side, reason: [u8], why: &GitTroubles.Trouble) -> bool {
-  if one.name == "" { return GitTroubles.refuse(&why, .refused, "the first worktree always stays", one.top) }
-  let disk = stack(SystemErrors.Failure)
-  let words = r.room.joined(stack([reason, if reason == "" then "" else "\n"]))
-  let path = r.room.joined(stack([one.git, "/locked"]))
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", one.top) }
-  return FileSystem.write(path, words, .visible, FileSystem.How(), &disk) or GitTroubles.refuse_disk(&why, &disk)
-}
-
-/// Takes back what [lock] said.
-export positional fn unlock(r: &Git.Repository, one: Side, why: &GitTroubles.Trouble) -> bool {
-  let disk = stack(SystemErrors.Failure)
-  let is_gone = FileSystem.remove(r.room.joined(stack([one.git, "/locked"])), &disk)
-  return is_gone or disk.kind == .absent or GitTroubles.refuse_disk(&why, &disk)
-}
 
 /// Forgets the worktrees whose folders are gone and that are not locked, and returns how many those were. One that has
 /// something that nothing else has stays too: a commit that no branch and no tag leads to, a change that was added, or

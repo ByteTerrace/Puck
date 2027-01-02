@@ -1,0 +1,7 @@
+// edits mend it
+module Contracts
+
+fn run(work: fn() -> ptr) {
+  // says E012 fix
+  let _ = work()
+}

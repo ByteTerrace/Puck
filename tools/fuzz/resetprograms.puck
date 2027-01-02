@@ -1,0 +1,505 @@
+/// Programs whose functions end memory on some of their ways and not on others: one returns early with nothing done, or
+/// resets an arena and sets a member of a struct anew, or forgets to. Whoever checks this has to join the ways of each
+/// function for its callers, and has to keep apart what a function says by its result. Each condition is a parameter of
+/// its own, so that every way can be taken, and a read is wrong if one way leads there over memory that has ended. An
+/// arena can also give back to a mark, which keeps what was taken before, and a call can stand in a block of code that
+/// runs never, once, twice or behind a condition.
+module ResetPrograms
+import Decisions
+import Lists
+import Supplies
+
+const arenas: u32 = 2
+const members: u32 = 2
+const functions: u32 = 5
+const works: u32 = 10
+const most_steps: u32 = 6
+
+// The most conditions that lie in one function, and in one that reads. All ways through the second are walked.
+const most_asked: u32 = 5
+const most_ways: u32 = 12
+
+// How often arenas can give back on one way. Twice what all calls of the deepest work could do is far less.
+const most_cuts: u32 = 256
+
+// How many functions can stand in each other below one that reads.
+const most_level: u32 = 2
+
+enum Act: u8 {
+  reset = 0  // An arena gives all back.
+  renew = 1  // A member shows new memory of its arena.
+  clear = 2  // It shows nothing.
+  leave = 3  // The function returns.
+  call = 4   // Another one runs.
+  hold = 5   // A variable takes what a member shows.
+  mark = 6   // A variable takes the mark of an arena.
+  back = 7   // An arena gives back what was taken since that.
+}
+
+// What becomes of what a function says.
+enum After: u8 { nothing = 0 leaves_on_no = 1 leaves_on_yes = 2 }
+
+// What a function says: nothing, or whether it came to its end, or whether it left ahead of that.
+enum Says: u8 { nothing = 0 came_through = 1 left_early = 2 }
+
+// Where a call stands: in the line itself, in a block that a function runs, or in a loop.
+enum Runs: u8 { plain = 0 never = 1 once = 2 twice = 3 asked = 4 turns = 5 }
+
+struct Step {
+  act: Act = .reset
+  which: u32 = 0           // The arena, the member or the function.
+  is_asked: bool = false   // Whether it stands behind a condition.
+  first: u32 = 0           // The first condition of the step, among those of its body.
+  after: After = .nothing
+  runs: Runs = .plain
+}
+
+struct Body {
+  steps: [Step; most_steps]
+  count: u32 in 0..=most_steps
+  asked: u32 in 0..=most_ways
+  level: u32 in 0..=most_level + 1
+  says: Says = .nothing
+  marked: [bool; arenas]   // Which arenas have a mark here.
+}
+
+// What a view shows: nothing, or memory of an arena that was taken at the time [born], and whether that is over.
+struct Shown { is_some: bool = false arena: u32 = 0 born: u32 = 0 is_over: bool = false }
+
+// That an arena gave back at the time [at] what was taken since [since].
+struct Cut { arena: u32 at: u32 since: u32 }
+
+struct State {
+  now: u32
+  cuts: [Cut; most_cuts]
+  cut_count: u32
+  // Whether an arena was given back to a mark that lay above what was in use. That ends nothing as it runs, though the
+  // number says otherwise, so which code is due is open.
+  is_open: bool
+  shows: [Shown; members]
+  held: Shown
+}
+
+struct Program {
+  room: Supplies.Supply
+  bodies: [Body; functions]
+  owners: [u32; members]  // The arena that each member has its memory from.
+  is_inside: bool         // Whether the arenas lie in the struct. Else they are handed over beside it.
+}
+
+/// Draws a program from [d], and writes it to [to], in memory of [room].
+export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let p = stack(Program)
+  p.room = room
+  p.is_inside = d.is_so(70)
+  for m in 0..members { p.owners[m] = d.below(arenas) }
+  p.room.push_all(&to, "/// Drawn by tools/fuzz.\nmodule Made\nimport Arenas\nstruct Desk { ")
+  if p.is_inside { p.room.push_all(&to, "a0: Arenas.Arena a1: Arenas.Arena ") }
+  p.room.push_all(&to, "t0: [u32] t1: [u32] }\nfn some(a: &Arenas.Arena, n: u32) -> [u32] {\n")
+  p.room.push_all(&to, "  let v = alloc([u32; 2], &a.source) else { return [] }\n  v[0] = n\n  return v\n}\n")
+  p.room.push_all(&to, "positional fn never(do: fn()) { }\npositional fn once(do: fn()) { do() }\n")
+  p.room.push_all(&to, "positional fn twice(do: fn()) {\n  do()\n  do()\n}\n")
+  p.room.push_all(&to, "positional fn asked(is_so: bool, do: fn()) { if is_so { do() } }\n")
+  // What a function finds in a struct is what the module puts there, so there is one that puts it.
+  let fills = stack(Body)
+  for m in 0..members { add(&fills, Step(act = .renew, which = m)) }
+  write_head(&p, &to, "fill", none, &fills, "")
+  write_steps(&p, &to, &fills, "return")
+  p.room.push_all(&to, "}\n")
+  for k in 0..functions {
+    let group = d.open()
+    draw_function(&p, &d, k)
+    let says = p.bodies[k].says
+    write_head(&p, &to, "does", k, &p.bodies[k], if says == .nothing then "" else "bool")
+    write_steps(
+      &p,
+      &to,
+      &p.bodies[k],
+      if says == .nothing then "return" else if says == .came_through then "return false" else "return true",
+    )
+    if says != .nothing {
+      p.room.push_all(&to, if says == .came_through then "  return true\n" else "  return false\n")
+    }
+    p.room.push_all(&to, "}\n")
+    d.close(group)
+  }
+  for k in 0..works {
+    let group = d.open()
+    if k == 0 or d.is_so(90) { draw_work(&p, &d, &to, k) }
+    d.close(group)
+  }
+}
+
+positional fn add(b: &Body, step: Step) {
+  b.steps[b.count] = step else { return }
+  b.count = min(b.count + 1, most_steps)
+}
+
+// A step that does something to memory.
+positional fn drawn_act(d: &Decisions.Decisions) -> Step {
+  let act: Act = if d.is_so(40) then .reset else if d.is_so(80) then .renew else .clear
+  return Step(act = act, which = d.below(if act == .reset then arenas else members))
+}
+
+positional fn draw_function(p: &Program, d: &Decisions.Decisions, k: u32) {
+  let b = &p.bodies[k] else { return }
+  b = Body()
+  let is_early = d.is_so(65)
+  let count = 2 + d.below(most_steps - 2)
+  for n in 0..count {
+    if (is_early and n == 0) or d.is_so(12) {
+      draw_leave(&b)
+      continue
+    }
+    if k > 0 and d.is_so(20) {
+      draw_call(&p, &d, &b, d.below(k), most_asked, most_level)
+      continue
+    }
+    if draw_mark(&d, &b) { continue }
+    var step = drawn_act(&d)
+    if d.is_so(20) and b.asked < most_asked {
+      step.is_asked = true
+      step.first = b.asked
+      b.asked = min(b.asked + 1, most_ways)
+    }
+    add(&b, step)
+  }
+  var can_leave = false
+  for n in 0..min(b.count, most_steps) {
+    let one = b.steps[n]
+    if one.act == .leave or one.after != .nothing { can_leave = true }
+  }
+  // One that always comes through would say what nobody can go by.
+  if can_leave and d.is_so(50) { b.says = if d.is_so(60) then .came_through else .left_early }
+}
+
+// Takes a mark, or gives back to one that is there. False if it does neither.
+positional fn draw_mark(d: &Decisions.Decisions, b: &Body) -> bool {
+  if not d.is_so(25) or b.count >= most_steps { return false }
+  let which = d.below(arenas)
+  add(&b, Step(act = if b.marked[which] then .back else .mark, which = which))
+  b.marked[which] = true
+  return true
+}
+
+positional fn draw_leave(b: &Body) {
+  if b.asked >= most_asked or b.count >= most_steps { return }
+  add(&b, Step(act = .leave, is_asked = true, first = b.asked))
+  b.asked = min(b.asked + 1, most_ways)
+}
+
+// Adds a call of the function [k], if its conditions and what stands in it have room below [most] and [levels].
+positional fn draw_call(p: &Program, d: &Decisions.Decisions, b: &Body, k: u32, most: u32, levels: u32) {
+  let one = &p.bodies[k] else { return }
+  if b.count >= most_steps or b.asked + one.asked > most or one.level >= levels { return }
+  var after: After = .nothing
+  if one.says != .nothing and d.is_so(70) { after = if d.is_so(70) then .leaves_on_no else .leaves_on_yes }
+  var runs: Runs = .plain
+  var asked = one.asked
+  if after == .nothing and d.is_so(40) {
+    // A function that never runs its block is rare, and the check takes none for one.
+    runs = match d.below(16) {
+      0 { .never }
+      1, 2, 3, 4 { .once }
+      5, 6, 7, 8 { .twice }
+      9, 10, 11, 12 { if b.asked + asked < most then .asked else .turns }
+      else { .turns }
+    }
+    if runs == .asked { asked = min(asked + 1, most_ways) }
+  }
+  add(&b, Step(act = .call, which = k, first = b.asked, after = after, runs = runs))
+  b.asked = min(b.asked + asked, most_ways)
+  b.level = min(max(b.level, one.level + 1), most_level + 1)
+}
+
+// Writes the function [k] that reads: what it puts, holds and calls, and one view that it reads at its end.
+positional fn draw_work(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
+  let b = stack(Body)
+  let read = d.below(members)
+  // Where the arenas stand beside the struct, nobody can say whether a member that is found has its memory from them.
+  for m in 0..members {
+    if not p.is_inside or d.is_so(50) {
+      add(&b, Step(act = if m == read or d.is_so(80) then .renew else .clear, which = m))
+    }
+  }
+  var holds = false
+  let count = 1 + d.below(most_steps - 2)
+  for _ in 0..count {
+    if not holds and d.is_so(25) {
+      // A view that may be over cannot be taken along either, and one line is to be wrong at most.
+      if not may_be_over(&p, &b, read, false) {
+        add(&b, Step(act = .hold, which = read))
+        holds = b.steps[sat(b.count - 1)].act == .hold
+      }
+      continue
+    }
+    if d.is_so(85) {
+      draw_call(&p, &d, &b, d.below(functions), most_ways, most_level + 1)
+    } else if not draw_mark(&d, &b) {
+      add(&b, drawn_act(&d))
+    }
+  }
+  let reads_held = holds and d.is_so(60)
+  if is_unsettled(&p, &b) { return }
+  write_head(&p, &to, "work", k, &b, "u32")
+  write_steps(&p, &to, &b, "return 0")
+  p.room.push_all(&to, "  return ")
+  if reads_held {
+    p.room.push_all(&to, "held")
+  } else {
+    p.room.push_all(&to, "d.t")
+    p.room.push_number(&to, read)
+  }
+  p.room.push_all(&to, "[0] else 0")
+  // In one piece the text would make a case of this file.
+  if may_be_over(&p, &b, read, reads_held) {
+    p.room.push_all(&to, "  // ")
+    p.room.push_all(&to, "says E019")
+  }
+  p.room.push_all(&to, "\n}\n")
+}
+
+// ---- What is true of it
+
+// Ends what [arena] gave out since [since].
+positional fn give_back(s: &State, arena: u32, since: u32) {
+  for m in 0..members {
+    let one = s.shows[m]
+    if one.is_some and one.arena == arena and one.born >= since { s.shows[m].is_over = true }
+  }
+  if s.held.is_some and s.held.arena == arena and s.held.born >= since { s.held.is_over = true }
+  s.now = sat(s.now + 1)
+  let cut = &s.cuts[s.cut_count] else { fault("a drawn way gives back too often") }
+  cut = Cut(arena = arena, at = s.now, since = since)
+  s.cut_count += 1
+}
+
+// Whether some way through [b] gives back to a mark that lies above what is in use.
+positional fn is_unsettled(p: &Program, b: &Body) -> bool {
+  for ways: u32 in 0..1 << most_ways {
+    if ways >> min(b.asked, most_ways) != 0 { break }
+    let s = stack(State)
+    begin(&p, &s)
+    let _ = run(&p, &b, &s, ways, most_level + 1)
+    if s.is_open { return true }
+  }
+  return false
+}
+
+positional fn begin(p: &Program, s: &State) {
+  s.now = 1
+  for m in 0..members { s.shows[m] = Shown(is_some = true, arena = p.owners[m]) }
+}
+
+// Whether some way through [b] comes to its end with memory that is over in the member [read], or in what is held.
+positional fn may_be_over(p: &Program, b: &Body, read: u32, reads_held: bool) -> bool {
+  if b.asked > most_ways { fault("a drawn function has more ways than are walked") }
+  var arrived = false
+  var found = false
+  for ways: u32 in 0..1 << most_ways {
+    if ways >> min(b.asked, most_ways) != 0 { break }
+    let s = stack(State)
+    begin(&p, &s)
+    if run(&p, &b, &s, ways, most_level + 1) { continue }
+    arrived = true
+    let one = if reads_held then s.held else (s.shows[read] else Shown())
+    if one.is_some and one.is_over { found = true }
+  }
+  if not arrived { fault("no way comes to the end of a drawn function") }
+  return found
+}
+
+// Goes the way [ways] through [b], a bit for each condition, and says whether it leaves ahead of the end.
+positional fn run(p: &Program, b: &Body, s: &State, ways: u32, left: u32 in 0..=most_level + 1) -> bool depth left
+    + 1 bound 1 << 12 {
+  let marks = stack([u32; arenas])
+  for n in 0..min(b.count, most_steps) {
+    let step = b.steps[n]
+    if step.is_asked and (ways >> min(step.first, 31)) & 1 == 0 { continue }
+    match step.act {
+      reset { give_back(&s, step.which, 0) }
+      mark {
+        s.now = sat(s.now + 1)
+        marks[step.which] = s.now else { fault("a drawn mark has no arena") }
+      }
+      back {
+        let since = marks[step.which] else 0
+        for i in 0..s.cut_count {
+          let cut = s.cuts[i] else { break }
+          if cut.arena == step.which and cut.at > since and cut.since < since { s.is_open = true }
+        }
+        give_back(&s, step.which, since)
+      }
+      renew { put(&p, &s, step.which, true) }
+      clear { put(&p, &s, step.which, false) }
+      leave { return true }
+      hold { s.held = s.shows[step.which] else Shown() }
+      call {
+        let one = &p.bodies[step.which] else { fault("a function that was not drawn is called") }
+        if left == 0 { fault("drawn functions stand too deep in each other") }
+        let own = ways >> min(step.first, 31)
+        let times: u32 = match step.runs {
+          never { 0 }
+          plain, once { 1 }
+          twice, turns { 2 }
+          asked { (own >> min(one.asked, 31)) & 1 }
+        }
+        var early = false
+        for _ in 0..times { early = run(&p, &one, &s, own, left - 1) }
+        let says = early == (one.says == .left_early)
+        if (step.after == .leaves_on_no and not says) or (step.after == .leaves_on_yes and says) { return true }
+      }
+    }
+  }
+  return false
+}
+
+positional fn put(p: &Program, s: &State, member: u32, is_some: bool) {
+  let arena = p.owners[member] else { return }
+  s.now = sat(s.now + 1)
+  s.shows[member] = Shown(is_some = is_some, arena = arena, born = s.now) else { return }
+}
+
+// ---- Its text
+
+positional fn write_arena(p: &Program, to: &Lists.List(u8), arena: u32) {
+  p.room.push_all(&to, if p.is_inside then "d.a" else "a")
+  p.room.push_number(&to, arena)
+}
+
+// Writes the line that opens a function which has a result named [result], or none.
+positional fn write_head(p: &Program, to: &Lists.List(u8), name: [u8], k: u32?, b: &Body, result: [u8]) {
+  p.room.push_all(&to, "fn ")
+  p.room.push_all(&to, name)
+  if let number = k { p.room.push_number(&to, number) }
+  p.room.push_all(&to, "(d: &Desk")
+  if not p.is_inside { p.room.push_all(&to, ", a0: &Arenas.Arena, a1: &Arenas.Arena") }
+  for n in 0..b.asked {
+    p.room.push_all(&to, ", s")
+    p.room.push_number(&to, n)
+    p.room.push_all(&to, ": bool")
+  }
+  p.room.push_all(&to, ")")
+  if length(result) > 0 {
+    p.room.push_all(&to, " -> ")
+    p.room.push_all(&to, result)
+  }
+  p.room.push_all(&to, " {\n")
+}
+
+// Writes the steps of [b]. A way that leaves ahead of the end does it by [leaving].
+positional fn write_steps(p: &Program, to: &Lists.List(u8), b: &Body, leaving: [u8]) {
+  for n in 0..min(b.count, most_steps) {
+    let step = b.steps[n]
+    p.room.push_all(&to, "  ")
+    if step.is_asked {
+      p.room.push_all(&to, "if s")
+      p.room.push_number(&to, step.first)
+      p.room.push_all(&to, " { ")
+    }
+    match step.act {
+      reset {
+        write_arena(&p, &to, step.which)
+        p.room.push_all(&to, ".reset(0)")
+      }
+      renew {
+        write_member(&p, &to, step.which)
+        p.room.push_all(&to, " = some(a = &")
+        write_arena(&p, &to, p.owners[step.which] else 0)
+        p.room.push_all(&to, ", n = 7)")
+      }
+      clear {
+        write_member(&p, &to, step.which)
+        p.room.push_all(&to, " = []")
+      }
+      leave { p.room.push_all(&to, leaving) }
+      hold {
+        p.room.push_all(&to, "let held = ")
+        write_member(&p, &to, step.which)
+      }
+      mark {
+        p.room.push_all(&to, "let m")
+        p.room.push_number(&to, step.which)
+        p.room.push_all(&to, " = ")
+        write_arena(&p, &to, step.which)
+        p.room.push_all(&to, ".mark()")
+      }
+      back {
+        write_arena(&p, &to, step.which)
+        p.room.push_all(&to, ".reset(m")
+        p.room.push_number(&to, step.which)
+        p.room.push_all(&to, ")")
+      }
+      call { write_call(&p, &to, step, leaving) }
+    }
+    p.room.push_all(&to, if step.is_asked then " }\n" else "\n")
+  }
+}
+
+positional fn write_member(p: &Program, to: &Lists.List(u8), member: u32) {
+  p.room.push_all(&to, "d.t")
+  p.room.push_number(&to, member)
+}
+
+positional fn write_call(p: &Program, to: &Lists.List(u8), step: Step, leaving: [u8]) {
+  let one = &p.bodies[step.which] else { fault("a function that was not drawn is called") }
+  match step.runs {
+    plain { }
+    never { p.room.push_all(&to, "never(() { ") }
+    once { p.room.push_all(&to, "once(() { ") }
+    twice { p.room.push_all(&to, "twice(() { ") }
+    asked {
+      p.room.push_all(&to, "asked(s")
+      p.room.push_number(&to, sat(step.first + one.asked))
+      p.room.push_all(&to, ", () { ")
+    }
+    turns { p.room.push_all(&to, "for _ in 0..2 { ") }
+  }
+  if step.after == .leaves_on_no { p.room.push_all(&to, "if not ") }
+  if step.after == .leaves_on_yes { p.room.push_all(&to, "if ") }
+  if step.after == .nothing and one.says != .nothing { p.room.push_all(&to, "let _ = ") }
+  p.room.push_all(&to, "does")
+  p.room.push_number(&to, step.which)
+  p.room.push_all(&to, "(d = &d")
+  if not p.is_inside { p.room.push_all(&to, ", a0 = &a0, a1 = &a1") }
+  for n in 0..one.asked {
+    p.room.push_all(&to, ", s")
+    p.room.push_number(&to, n)
+    p.room.push_all(&to, " = s")
+    p.room.push_number(&to, sat(step.first + n))
+  }
+  p.room.push_all(&to, ")")
+  if step.after != .nothing {
+    p.room.push_all(&to, " { ")
+    p.room.push_all(&to, leaving)
+    p.room.push_all(&to, " }")
+  }
+  if step.runs != .plain { p.room.push_all(&to, if step.runs == .turns then " }" else " })") }
+}
+
+// A program with one function of the steps [steps], for a member that is from the first arena.
+positional fn is_wrong_behind(steps: [Step]) -> bool {
+  let p = stack(Program)
+  for step in steps { add(&p.bodies[0], step) }
+  p.bodies[0].asked = 1
+  let b = stack(Body)
+  add(&b, Step(act = .call))
+  b.asked = 1
+  return may_be_over(&p, &b, 0, false)
+}
+
+const leaves: Step = Step(act = .leave, is_asked = true)
+example {
+  // An early return leaves what was there, and the other way sets it anew.
+  not is_wrong_behind([leaves, Step(act = .reset), Step(act = .renew)])
+  is_wrong_behind([leaves, Step(act = .reset)])
+  is_wrong_behind([Step(act = .reset), leaves, Step(act = .renew)])
+  is_wrong_behind([Step(act = .renew), Step(act = .reset, is_asked = true)])
+  not is_wrong_behind([Step(act = .reset), Step(act = .clear)])
+  // The other arena gives back what this member does not show.
+  not is_wrong_behind([Step(act = .reset, which = 1)])
+  // What was taken before the mark stays, and what was taken behind it does not.
+  not is_wrong_behind([Step(act = .mark), Step(act = .back)])
+  is_wrong_behind([Step(act = .mark), Step(act = .renew), Step(act = .back)])
+  not is_wrong_behind([Step(act = .renew), Step(act = .mark), Step(act = .back)])
+}

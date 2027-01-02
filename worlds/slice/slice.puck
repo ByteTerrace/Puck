@@ -28,6 +28,8 @@ import Panes
 import PlayerDevices
 import SplitMix64
 import Vectors
+import Paints
+import Quads
 
 input players: [PlayerDevices.State?; 4]
 random sea
@@ -158,13 +160,14 @@ tick {
       }
     }
     if not is_down and not track.is_on {
-      is_down = space or (holds_line(devices = devices) and devices.gamepad.pressed & .south != .none)
+      is_down = space
+          or (holds_line(devices = devices) and Gamepads.is_pressed(gamepad = devices.gamepad, some = .south))
       if is_down {
         track.id = u8(k)
         by_key = space
       }
     }
-    let again = devices.gamepad.pressed & .north != .none
+    let again = Gamepads.is_pressed(gamepad = devices.gamepad, some = .north)
         or devices.clicked & 2 != 0
         or PlayerDevices.is_struck(devices = devices, key = 18)
     if storm_strokes == 0 and (again or (not manual and (push != 0 or is_down or devices.touches.x != 0))) {
@@ -230,7 +233,8 @@ fn pushed(devices: PlayerDevices.State) -> fixed64x2 in -1..=1 {
 }
 
 fn holds_line(devices: PlayerDevices.State) -> bool {
-  return devices.gamepad.buttons & .south != .none and PlayerDevices.touch(devices = devices, nth = 0) == none
+  return Gamepads.is_down(gamepad = devices.gamepad, some = .south)
+      and PlayerDevices.touch(devices = devices, nth = 0) == none
 }
 
 struct Line { from: i32x2 in -Panes.reach..=Panes.reach to: i32x2 in -Panes.reach..=Panes.reach }
@@ -515,24 +519,40 @@ example {
   own.fault.rule == .shape
 }
 
-positional fn finger(y: u16, begins: bool, lifts: bool, cancelled: bool) -> u64 {
-  return PlayerDevices.packed(
-    sort = .finger,
-    id = 1,
-    begins = begins,
-    ends = lifts,
-    x = 32768,
-    y = y,
-    force = 65535,
-    cancelled = cancelled,
-  )
-}
+// Contact 1 at the two ends of its travel, lifted or cancelled.
+positional struct Touch { y: u16 press: bool cancel: bool }
+
+const gestures: [Touch; 5] = [
+  Touch(0, true, false),
+  Touch(0, false, false),
+  Touch(65535, true, false),
+  Touch(65535, false, false),
+  Touch(65535, false, true)
+]
+const contact: [u64; length(gestures)] = [for i in 0..length(gestures) {
+    let event = gestures[i]
+    PlayerDevices.packed(
+      sort = .finger,
+      id = 1,
+      begins = event.press,
+      ends = not event.press,
+      x = 32768,
+      y = event.y,
+      force = 65535,
+      cancelled = event.cancel,
+    )
+  }]
+const press_top = 0
+const lift_top = 1
+const press_bottom = 2
+const lift_bottom = 3
+const cancel_bottom = 4
 
 example {
   let own = stack(State)
-  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0)))
   own.tracks[0].is_seen = false
-  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(65535, false, true, true), 0, 0, 0)))
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (contact[cancel_bottom], 0, 0, 0)))
   own.count == 1 and own.lost == 1 and not own.tracks[0].is_on
 }
 
@@ -540,11 +560,11 @@ example {
 example {
   let own = stack(State)
   own.turn_to(.judged)
-  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0)))
   own.renew()
   own.turn_to(.cutting)
   own.tracks[36].is_seen = false
-  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0)))
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (contact[lift_bottom], 0, 0, 0)))
   own.count == 1 and own.fault == Fault()
 }
 
@@ -552,14 +572,11 @@ example {
 example {
   let own = stack(State)
   for i in 0..PlayerDevices.touches_most { own.tracks[i] = Track(is_on = true, sort = .pen, id = u8(i)) }
-  own.follow(
-    player = 0,
-    devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0), missed_touches = 2),
-  )
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0), missed_touches = 2))
   own.let_go()
   own.tracks[0].is_on and own.lost == 12 and own.missed_touches == 2
   own.tracks[0].is_seen = false
-  let both = PlayerDevices.State(touches = (finger(65535, true, false, false), finger(65535, false, true, false), 0, 0))
+  let both = PlayerDevices.State(touches = (contact[press_bottom], contact[lift_bottom], 0, 0))
   own.follow(player = 0, devices = both)
   own.count == 2 and own.fault == Fault()
 }
@@ -623,9 +640,9 @@ example {
 example {
   let own = stack(State)
   let seats = stack([PlayerDevices.State?; 4])
-  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0))
   tick(own = &own, players = seats)
-  seats[0] = PlayerDevices.State(touches = (finger(0, false, true, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[lift_top], 0, 0, 0))
   tick(own = &own, players = seats)
   own.ticks = 314
   own.quiet = 312
@@ -641,10 +658,10 @@ example {
   own.quiet = 314
   tick(own = &own, players = seats)
   own.demo and own.fair == 100 and own.won == 0
-  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[press_top], 0, 0, 0))
   tick(own = &own, players = seats)
   own.manual and not own.demo and own.count == 1 and own.tracks[0].armed
-  seats[0] = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0))
+  seats[0] = PlayerDevices.State(touches = (contact[lift_bottom], 0, 0, 0))
   tick(own = &own, players = seats)
   own.won == 1 and own.phase == .judged
   seats[0] = PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .north))
@@ -832,7 +849,7 @@ property(seed: u64, at: Look) {
 // ---- The picture
 
 fn hue(turns: float32) -> float32x3 {
-  return (0.5, 0.5, 0.5) + (0.42, 0.42, 0.42) * cos_turns((turns, turns + 0.67, turns + 0.33))
+  return Paints.wheel(turns, 0.5, 0.42)
 }
 
 fn mountains(x: float32) -> float32x2 {
@@ -853,7 +870,6 @@ const labels: [[u8; 20]] = [
   "  TOO MANY   RETRY  ",
   "       FAULT        ",
 ]
-const powers: [u32] = [1000, 100, 10, 1]
 pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
     let row = n / 20
@@ -871,17 +887,17 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
       }
       if u32(latest(fault.rule)) != 0 { label = 10 }
     }
-    var code = shown(labels[min(label, length(labels) - 1)][col])
+    let code = shown(labels[min(label, length(labels) - 1)][col])
+    var mask = DotLetters.dots(code = code)
     if code == '0' {
       let value = if label == 1 then latest(shares)
           else if label == 2 then latest(won)
           else if label == 7 then latest(count)
           else latest(fair)
       let last = if label == 1 then 5 else if label == 2 then 13 else if label == 7 then 14 else 9
-      code = '0' + (value / powers[clamp(3 + col - last, 0, 3)]) % 10
+      mask = DotLetters.digit(value = value, place = u32(clamp(last - col, 0, 3)), least = 4)
     }
-    let mask = DotLetters.dots(code = code)
-    let local: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let local = Quads.corner(i)
     let centre: float32 = if row == 0 then -0.6 else if row == 2 then 0.6 else 0
     let y: float32 = if row == 3 then 0.94 else -0.94
     let scale: float32 = if row == 0 or row == 2 then 0.0038 else 0.005
@@ -902,8 +918,7 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
 pass uncut: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     if latest(count) != 1 or u32(latest(views)) & 3 != 0 { return ((2, 2, 0, 1), (0, 0, 0)) }
-    let u = ends[i].x
-    let v = ends[i].y * 0.5 + 0.5
+    let (u, v) = Quads.unit_corner(i)
     var x = 2 * u - 1
     var y: float32 = 0
     var ink: float32x3 = (0, 0, 0)
@@ -1021,10 +1036,10 @@ pass caustics: graphics(screen, blend = add) {
   vertex(i: vertex_index) -> (position, p: float32x2, ink: float32x3) {
     let n = i / 6
     if u32(n) >= latest(rays) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
-    let at: float32x2 = (ends[i % 6].x * 2 - 1, ends[i % 6].y)
+    let at = Quads.corner(i)
     let turn = float32(n) * 0.618034
     let way: float32x2 = (cos_turns(turn), sin_turns(turn))
-    let p: float32x2 = (sum(at * way), sum(at * (-way.y, way.x)))
+    let p: float32x2 = (sum(at * way), sum(at * Vectors.quarter_turn(v = way)))
     let phase_at = float32(latest(ticks) % 2048) / 2048
     let tint = hue(turns = 0.45 + 0.16 * sin_turns(turn))
     return ((at * 0.75, 0, 1), p + (phase_at, fract(turn)), tint)
@@ -1038,7 +1053,6 @@ pass caustics: graphics(screen, blend = add) {
 }
 
 // The lines that are being drawn.
-const ends: [float32x2] = [(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)]
 pass lines: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, side: float32) {
     if not latest(tracks[n].armed) or u32(latest(phase)) != 0 { return ((2, 2, 0, 1), 0) }
@@ -1046,9 +1060,10 @@ pass lines: graphics(screen, blend = over) {
     let to: float32x2 = (float32(latest(tracks[n].to.x)) * width / 16384, float32(latest(tracks[n].to.y)) / 16384)
     let way = (to - from) * screen_size
     let far = max(Vectors.magnitude(v = way), 1)
-    let aside: float32x2 = (-way.y, way.x)
+    let aside: float32x2 = Vectors.quarter_turn(v = way)
     let across = aside / far * 5 / screen_size
-    return ((from + (to - from) * ends[i].x + across * ends[i].y, 0, 1), ends[i].y)
+    let rise = Quads.corner(i).y
+    return ((from + (to - from) * Quads.unit_corner(i).x + across * rise, 0, 1), rise)
   }
   fragment(side: float32) -> color0 {
     let ink = clamp(1.4 - abs(side) * 1.4, 0, 1)
@@ -1060,7 +1075,7 @@ pass lines: graphics(screen, blend = over) {
 // A ring with an open centre leaves the point of the cut visible.
 pass draw: graphics(screen) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
-    let p: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let p = Quads.corner(i)
     let at: float32x2 = (float32(latest(pos.x)), float32(latest(pos.y)))
     return ((at + p * 30 / screen_size, 0, 1), p)
   }
@@ -1083,7 +1098,7 @@ pass lights: graphics(screen) {
     let is_lit = u32(n) < latest(count)
     let is_gold = u32(latest(phase)) != 0 and latest(fair) >= 80
     let ink: float32x3 = if is_gold then (1, 0.75, 0.2) else if is_lit then (0.6, 0.85, 1) else (0.09, 0.16, 0.22)
-    let p: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let p = Quads.corner(i)
     return ((x + p.x * 0.015, -0.893 + p.y * 0.008, 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
@@ -1095,7 +1110,7 @@ pass lights: graphics(screen) {
 pass laid_over: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
     let looks = u32(latest(views))
-    let at: float32x2 = (ends[i].x, ends[i].y * 0.5 + 0.5)
+    let at = Quads.unit_corner(i)
     if n >= 512 {
       if looks & 8 == 0 { return ((2, 2, 0, 1), (0, 0, 0, 0)) }
       let middle: float32x2 = (float32(latest(probe.x)) * width / 16384, float32(latest(probe.y)) / 16384)

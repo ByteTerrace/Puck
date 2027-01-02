@@ -1,8 +1,8 @@
 /// The searches of a pattern, the machine of one as a table of numbers, and the matching that reads it.
 ///
 /// `Patterns.write_table` makes a table of a pattern that is whole. A table is `[u32]` without views, so it can lie in
-/// a constant or in the state of a world. This module imports nothing raw, takes no memory and reads no clock, so the
-/// simulation of a world can use it in a tick, as it cannot use `Patterns` there.
+/// a constant or in the state of a world. This module takes no memory and reads no clock, so the simulation of a world
+/// can use it in a tick, as it cannot use `Patterns` there.
 ///
 /// A table says its own format, and nothing is matched by its words as they are: a check goes over all of them once and
 /// gives a [Table], the counts of the machine and where its parts lie. A [Table] is numbers alone, so it can be a
@@ -29,8 +29,8 @@
 ///       }
 ///     }
 ///
-/// A world has such constants too. `Patterns` runs `raw` modules, which a world's tick cannot (`W013`), and here it
-/// runs only while the constants are made.
+/// A world has such constants too. The compiler runs `Patterns` while making the constants. The tick uses only the
+/// resulting table.
 ///
 /// Words that are loaded, from a file or over a wire, are checked once, where they are loaded, by [checked]. A world
 /// keeps the [Table] in its state beside the words:
@@ -55,6 +55,7 @@
 /// are asked for: the passes take what a machine does as blocks.
 module PatternTables
 import Utf8
+import Views
 
 /// How many branches anchors and lookarounds can part a pattern into. Each branch has its own passes through a text and
 /// its own bits in the room of a search.
@@ -108,18 +109,9 @@ export struct Step { letter: u32 width: u32 in 0..=4 }
 // How many bytes of ASCII there are.
 const ascii_letters: u32 = 128
 
-// What stands from the place [from] on, and nothing behind the end.
-positional fn from_on(text: [u8], from: u64) -> [u8] { return text[from..] else "" }
-
 // The letter of the character [c]: that of the last run that does not begin behind it.
 positional fn letter_of(starts: [u32], of_run: [T], c: u32) -> u32 where T in u8, u32 {
-  var low: u32 = 0
-  var high = u32(length(starts))
-  while low + 1 < high bound bits(u32) {
-    let middle = low + (high - low) / 2
-    if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
-  }
-  return of_run[low] else 0
+  return of_run[sat(Views.partition_point(items = starts, before = (start) { start <= c }) - 1)] else 0
 }
 
 /// Returns the letter that begins at the place [from].
@@ -132,7 +124,7 @@ export positional fn forward(
 ) -> Step where T in u8, u32 {
   let byte = text[from] else { return Step(letter = 0, width = 0) }
   if byte < ascii_letters { return Step(letter = of_ascii[byte] else 0, width = 1) }
-  let read = Utf8.decode(bytes = from_on(text, from), at = 0)
+  let read = Utf8.decode(bytes = text[from..] else "", at = 0)
   if not read.valid or read.length == 0 {
     return Step(letter = letter_of(starts, of_run, Utf8.scalar_end), width = 1)
   }
@@ -168,7 +160,7 @@ export positional fn boundary(text: [u8], from: u64) -> u64 {
   if not Utf8.is_tail(text[from]) { return from }
   for back: u32 in 1..=3 {
     if from < back { break }
-    let read = Utf8.decode(bytes = from_on(text, from - back), at = 0)
+    let read = Utf8.decode(bytes = text[from - back..] else "", at = 0)
     if read.valid and read.length > back { return from - back + read.length }
   }
   return from
@@ -255,18 +247,12 @@ positional fn ends_of(s: &Search, branch: u32) -> u64 { return sat(starts_of(&s,
 // the room has fewer words than [room_of] says.
 positional fn lay_out(s: &Search, branches: u32, states: u32) -> bool {
   let need = room_of(length(s.text), branches, states)
-  if need > length(s.scratch) { return false }
   let room = s.scratch
-  for i in 0..need bound greatest(u32) { if not put_word(room, i, 0u64) { return false } }
+  let emptied = &room[0..need] else { return false }
+  Views.fill(to = emptied, value = 0u64)
   s.words = words_of_places(length(s.text))
   s.notes = Notes(base = sat(sat(s.words * 2) * branches), per = note_words(length(s.text), states), states = states)
   s.marked = none
-  return true
-}
-
-// Stores written where the caller knows more of the index than it has to.
-positional fn put_word(to: &[u64], index: u64, value: u64) -> bool {
-  to[index] = value else { return false }
   return true
 }
 

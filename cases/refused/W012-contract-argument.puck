@@ -1,0 +1,12 @@
+program Compare {
+  entry Main
+  // says W012 "cached -> FileSystem does not use Disk"
+  cached = FileSystem (Disk = Local)
+}
+interface Disk { fn size() -> u32 pure }
+module Local implements Disk
+export fn size() -> u32 { return 11 }
+module FileSystem
+export fn bytes() -> u32 { return 1 }
+module Main
+entry(start: ptr) -> u32 { return FileSystem.bytes() }

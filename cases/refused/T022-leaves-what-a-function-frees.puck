@@ -1,5 +1,5 @@
 // A result that is left unused takes nothing from the code of a function, so its callers still know what it gives back.
-raw module Wiping
+module Wiping
 import Arenas
 export struct Desk { arena: Arenas.Arena }
 fn six() -> u32 { return 6 }
@@ -8,7 +8,7 @@ export fn clear(d: &Desk) {
   six()  // says T022
 }
 
-raw module Late
+module Late
 import Arenas
 import Wiping
 fn read_late(d: &Wiping.Desk) -> u8 {

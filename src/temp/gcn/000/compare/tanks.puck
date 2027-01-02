@@ -1,0 +1,97 @@
+/// The two blowhogs, with fire and with water: how each goes from one thing that it does to the next. From `Tank.cpp`
+/// and `TankState.cpp` of the original.
+module Tanks
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Points
+import Settings
+
+export const fire: u32 = 24
+export const water: u32 = 25
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const waits: u32 = 1
+export const walks: u32 = 2
+export const turns: u32 = 3
+export const turns_to_prey: u32 = 4
+export const attacks: u32 = 5
+export const shakes: u32 = 6
+const fall: i32 = 0
+const walk: i32 = 1
+const shake: i32 = 2
+const attack: i32 = 3
+const turn: i32 = 4
+const wait: i32 = 5
+
+/// Among the notes: for how long nothing has bothered it, for how long it has walked, where it looks when it goes on,
+/// how far its breath has come, as a part of the whole, and how far it can; where it goes, and with a 1 it blows.
+export const calm_time: u32 = 0
+export const walk_time: u32 = 1
+export const next_way: u32 = 2
+export const breath: u32 = 3
+export const breath_most: u32 = 4
+export const goal: u32 = 0
+export const blows: u32 = 0
+
+const n60: Gekkos.Single = Gekkos.of("60")
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let state = c.foes[f].state
+  c.foes[f].before = state
+  if state == waits or state == walks or state == turns or state == turns_to_prey { Foes.set_pace(&c, f, Foes.n30) }
+  if state == attacks {
+    Foes.mark(&c, f, Casts.may_sleep)
+    c.notes[f].k[blows] = 0
+  }
+}
+/// Begins with [to], without an end of what came before it.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  Foes.stand_still(&c, f)
+  if to != turns_to_prey and to != dies { c.foes[f].prey = none }
+  match to {
+    dies {
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.die(&c, f)
+      Foes.start_motion(&c, f, fall)
+    }
+    waits { Foes.start_motion(&c, f, wait) }
+    walks {
+      c.notes[f].n[walk_time] = Gekkos.zero
+      Foes.start_motion(&c, f, walk)
+      Foes.set_pace(&c, f, n60)
+    }
+    turns {
+      let way = c.notes[f].n[next_way].plus(Bearings.half_turn.over(Gekkos.of("3")))
+      c.notes[f].n[next_way] = way
+      let far = Foes.set(c, f, Settings.enemy_territory_radius)
+      let home = c.foes[f].home
+      c.notes[f].p[goal] = Points.Point(
+        x = Gekkos.fused(far, Bearings.sine(way), home.x),
+        y = home.y,
+        z = Gekkos.fused(far, Bearings.cosine(way), home.z),
+      )
+      Foes.start_motion(&c, f, turn)
+    }
+    turns_to_prey { Foes.start_motion(&c, f, turn) }
+    attacks {
+      c.notes[f].k[blows] = 0
+      c.notes[f].n[breath] = Gekkos.zero
+      c.notes[f].n[calm_time] = Gekkos.zero
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.start_motion(&c, f, attack)
+    }
+    shakes { Foes.start_motion(&c, f, shake) }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// It turns to stone or is stunned while it blows: its breath begins anew after that.
+export positional fn hold_breath(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[blows] != 0 { c.notes[f].n[breath] = Gekkos.zero }
+}

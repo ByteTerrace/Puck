@@ -1,0 +1,1370 @@
+/// Everybody on a floor, the captains, the Pikmin, the enemies and the things to carry, and what all of them have in
+/// common: where they are, how they move and stand, what they stand on and whom they touch. From `creature.cpp`,
+/// `creatureLOD.cpp`, `fakePiki.cpp` and `collinfo.cpp` of the original.
+module Casts
+import Boards
+import Cargos
+import Errands
+import Floorplans
+import Followers
+import Frames
+import Gekkos
+import Pads
+import Legs
+import Parts
+import Points
+import Poses
+import Pyramids
+import Seers
+import Settings
+import Sites
+import Squads
+import Terrains
+import Trails
+import Walkers
+
+export const bodies_most: u32 = Pyramids.bodies_most
+export const captains: u32 = 2
+/// Where each kind begins among the bodies.
+export const first_piki: u32 = 2
+export const pikis_most: u32 = 100
+export const first_foe: u32 = 102
+export const foes_most: u32 = 160
+export const first_load: u32 = 262
+/// Of the loads, the pellets with a number come first, then what is left of enemies, fruits, treasures and tools.
+export const loads_most: u32 = 224
+export const first_remains: u32 = 48
+export const first_fruit: u32 = 112
+export const first_treasure: u32 = 176
+export const first_tool: u32 = 208
+export const tools_most: u32 = 11
+export const first_thing: u32 = 486
+/// What grows there.
+export const first_plant: u32 = 678
+export const plants_most: u32 = 64
+export const trees_most: u32 = 160
+/// A sound that somebody asks for: who, a captain or a Pikmin as a body, and which one, by the original's number.
+export struct Sound { who: u16 = 0 what: u32 = 0 }
+export const sounds_most: u32 = 400
+export const s_punches: u32 = 0x800
+export const s_hits: u32 = 0x801
+export const s_throws: u32 = 0x806
+export const s_is_hurt: u32 = 0x80F
+export const s_takes_other: u32 = 0x1822
+export const s_called: u32 = 0x2801
+export const s_waits_in_hand: u32 = 0x2802
+export const s_flies: u32 = 0x2803
+export const s_lands: u32 = 0x2804
+export const s_dies: u32 = 0x280D
+export const s_hangs: u32 = 0x2838
+/// The items that the floor has besides: what stops a stair, sprouts, honey and gates, in this order.
+export const first_item: u32 = 518
+export const items_most: u32 = 160
+export const barrel_body: u32 = 518
+export const first_sprout: u32 = 519
+export const sprouts_most: u32 = 100
+export const first_honey: u32 = 619
+export const honeys_most: u32 = 24
+export const first_gate: u32 = 643
+export const gates_most: u32 = 32
+/// The heaps below which treasures lie.
+export const first_mound: u32 = 502
+export const mounds_most: u32 = 16
+
+/// How near it is to who looks, and whether it is in sight.
+export const is_middling: u32 = 1
+export const is_far: u32 = 2
+export const is_seen: u32 = 4
+export const has_company: u32 = 8          // Pikmin or captains are about.
+export const seen_by_first: u32 = 16
+
+export enum Kind: u8 { nothing = 0 captain = 1 piki = 2 foe = 3 load = 4 thing = 5 plant = 6 }
+export struct Body without == {
+  kind: Kind = .nothing
+  is_alive: bool = false
+  is_solid: bool = true                 // Others bump into it.
+  is_eager: bool = false                // It looks for others in every tick.
+  gives_way: bool = true                // It and others push each other away: `isCollisionFlick`.
+  w: Walkers.Walker
+  faced: Gekkos.Single                  // Where it looked when the tick began.
+  scale: Gekkos.Single = Gekkos.one
+  size: Gekkos.Single = Gekkos.one       // How large its model is drawn, besides what [frame] says.
+  rig: u32 in 0..Poses.rigs_most = 0
+  tree: u32 in 0..trees_most = 0
+  balls: Parts.Places
+  ball_scale: Gekkos.Single = Gekkos.one
+  frame: Frames.Frame                   // Where it stands, before its joints move.
+  own: Poses.Clock                      // The movement of the body from the joint 4 on.
+  legs: Poses.Clock                     // That of all below.
+  speed: Gekkos.Single = Gekkos.of("30")          // In frames a second.
+  is_blended: bool = false              // The two differ: `mBoundAnimIdx`.
+  wants: i32 = 0                        // The walk that it will fall into, and for how long it has wanted to.
+  wanted: i32 = 0
+  sight: u32 = seen_by_first
+  extent: Pyramids.Extent
+  // Whom it hangs on, at which ball and where on it, or whether in the mouth. All who hang on somebody are in a row.
+  water: u32 in 0..Sites.waters_most? = none  // `mWaterBox`.
+  is_pulled: bool = false               // Out of the ground, `FPFLAGS_PikiBeingPlucked`: its second joint is where it is.
+  keeps_frame: bool = false             // What it does now sets [frame] by itself.
+  stuck_to: u16 in 0..bodies_most? = none
+  stuck_ball: u32 in 0..Parts.balls_most = 0
+  // The ball it left while others who came later stayed: the original never forgets that one, and blows still name it.
+  left_ball: u32 in 0..Parts.balls_most? = none
+  in_mouth: bool = false
+  slot: i32 = -1                        // Or which place of a load it holds.
+  hold: Points.Point
+  newer: u16 in 0..bodies_most? = none
+  older: u16 in 0..bodies_most? = none
+  newest: u16 in 0..bodies_most? = none                    // Of those who hang on it.
+}
+/// What a captain is doing. The numbers are those of the original.
+export const walks: u32 = 0
+export const follows: u32 = 1
+export const punches: u32 = 2
+export const notices: u32 = 3             // That it is their turn.
+export const calls: u32 = 4
+export const throws: u32 = 5
+export const holds: u32 = 6               // A Pikmin, to throw it.
+export const sprays: u32 = 7
+export const plucks: u32 = 8              // A sprout, and before that goes to it.
+export const goes_to_sprout: u32 = 9
+export const at_home: u32 = 10             // The page of an Onyon or the ship is open.
+export const drinks: u32 = 11
+export const is_flung: u32 = 12
+export const is_hurt: u32 = 13
+export const gets_up: u32 = 16
+export const is_pressed: u32 = 14
+export const is_carried: u32 = 17         // By a Snitchbug.
+export const gets_away: u32 = 18          // From it.
+export const is_thrown_down: u32 = 15     // By it.
+export const lies_dead: u32 = 19
+
+/// The circle that a captain points with, and in which they call.
+export struct Whistle without == {
+  state: u32 = 0                        // 1 while it grows, 2 while it goes away.
+  radius: Gekkos.Single
+  time: Gekkos.Single
+  beside: Points.Point                  // Where it is, from the captain on.
+  at: Points.Point
+  way: Points.Point
+}
+export struct Captain without == {
+  is_lost: bool = false                 // Nobody gets them up again on this floor.
+  state: u32 = 0
+  leads: bool = false                   // The player has them in hand.
+  health: Gekkos.Single
+  whistle: Whistle
+  still: Gekkos.Single                  // For how long nobody has touched the controls.
+  throw_wait: u32 = 0
+  part_wait: u32 = 0
+  // The squad, and the stick that moves it.
+  squad: Squads.Squad
+  marks: Followers.Marks
+  stick: Points.Point
+  stick_angle: Gekkos.Single
+  stick_band: u32 = 0
+  stick_count: i32 = 0
+  stick_time: u32 = 0
+  has_gone: bool = false
+  is_sorted: bool = false
+  rests: bool = false
+  moves_squad: bool = false
+  // While it walks on its own.
+  mood: u32 = 0
+  idle: Gekkos.Single
+  near: u16 in 0..bodies_most? = none
+  act: i32 = 0
+  pulls: u32 = 0                        // When it pulled at the stick to get away, a bit for each tick.
+  pulled: u32 = 0
+  part_time: u32 = 0
+  goes_round: bool = false
+  round_time: u32 = 0
+  // While it follows the other one.
+  manner: u32 = 0
+  boredom: u32 = 0
+  follow_act: i32 = 0
+  prey: u16 in 0..bodies_most? = none
+  hunt_time: u32 = 0
+  // While it notices, punches or calls.
+  is_over: bool = false
+  is_quiet: bool = false
+  returns_to: u32 = 0
+  punches_along: bool = false
+  strikes_again: bool = false
+  strike_count: u32 = 0
+  rest: u32 = 0
+  // While they hold a Pikmin or throw it.
+  held: u32 in 0..pikis_most? = none
+  next_held: u32 in 0..pikis_most? = none              // Who is on the way to their hand.
+  first_thrown: u32 in 0..pikis_most? = none           // `mNextThrowPiki`: whom a throw would take, for the screen.
+  leaf: u32 in 0..Squads.leaves? = none  // Of those that come next.
+  hand_time: Gekkos.Single
+  sort_time: Gekkos.Single
+  has_thrown: bool = false
+  // While they pluck: which sprout, where they stand for it and which way they look, and whether they do it for the other one.
+  sprout: u32 in 0..sprouts_most = 0
+  sprout_way: Gekkos.Single
+  sprout_goal: Points.Point
+  plucks_along: bool = false
+  bumps: bool = false                   // They ran into somebody on the way, there.
+  bump_at: Points.Point
+  wall_hits: u32 = 0
+  pluck_count: u32 = 0                  // `mPluckingCounter`: nonzero once they go on from one to the next.
+  pluck_act: i32 = 0
+  has_pressed: bool = false
+  plucks_on: bool = false
+  // While they spray, or drink a drop for that.
+  spray: u32 in 0..2 = 0
+  cloud: Points.Point? = none           // Where a bitter cloud comes out in this tick.
+  has_sprayed: bool = false
+  drop: u32 in 0..honeys_most = 0
+  drink_step: u32 = 0
+  has_drunk: bool = false
+  // While somebody hurts them.
+  guard: u32 = 0                        // For how many ticks nothing can hurt them.
+  before: u32 = 0                       // To what they go back.
+  fall: u32 = 0
+  fall_time: Gekkos.Single
+  flight: Points.Point
+  harm: Gekkos.Single
+  flung_by: u16 in 0..bodies_most? = none
+}
+/// What a Pikmin is doing. The numbers are those of the original.
+export const piki_walks: u32 = 0
+export const piki_drowns: u32 = 10
+export const piki_is_pulled: u32 = 5        // Out of the water, by another.
+export const piki_looks: u32 = 2           // It was called.
+export const piki_goes: u32 = 3            // To the captain's hand.
+export const piki_hangs: u32 = 4           // In it.
+export const piki_flies: u32 = 6
+export const piki_lies: u32 = 7            // After it was shaken off.
+export const piki_tumbles: u32 = 8         // While it flies off.
+export const piki_is_eaten: u32 = 11
+export const piki_is_sucked: u32 = 26      // Into a Jellyfloat.
+export const piki_is_plucked: u32 = 12     // By a captain, or by itself when one calls with the right tool.
+export const piki_gets_out: u32 = 17
+export const piki_drinks: u32 = 13          // A drop of honey.
+export const piki_grows: u32 = 14           // Its flower.
+export const piki_heats: u32 = 16           // A hot spray got on it.
+export const piki_panics: u32 = 21        // It burns, or has water over its head, or gas in its lungs, or is startled.
+export const piki_presses: u32 = 20       // It lies flat under somebody's foot.
+export const piki_shocks: u32 = 22        // Electricity has gone through it.
+export const piki_is_thrown_down: u32 = 23  // By who has carried it up.
+export const piki_dies: u32 = 24
+export const piki_is_dead: u32 = 25
+export const piki_drops: u32 = 18          // A purple one, with its weight.
+export const piki_falls: u32 = 15          // Into the cave.
+export const piki_cheers: u32 = 19
+export const piki_trips: u32 = 30
+/// What it has in mind while it walks.
+export const none_such: i32 = -1
+export const in_squad: i32 = 0
+export const is_free: i32 = 1
+export const goes_in: i32 = 2              // Into an Onyon or the ship, and out of an Onyon.
+export const comes_out: i32 = 3
+export const hauls: i32 = 4
+export const fights: i32 = 5
+export const breaks: i32 = 6                // A gate.
+export const digs: i32 = 7
+export const saves: i32 = 12              // Another from the water.
+export const goes_after: i32 = 11         // An enemy that has whistled.
+
+/// Who is told when a movement comes upon something: the Pikmin itself, or the one rule that began it.
+export enum Ears: u8 { itself = 0 look = 1 hang = 2 rest = 3 play = 4 strike = 5 haul = 6 save = 7 }
+/// How it carries: it goes to its place, lifts or carries.
+export enum Haul: u8 { goes = 0 lifts = 1 carries = 2 }
+/// How it fights: it goes near to strike or to jump, jumps, or strikes.
+export enum Fight: u8 { strikes = 0 nears = 1 nears_to_jump = 2 jumps = 3 searches = 4 }
+/// How it saves another: it goes near, pulls it along, and throws it out.
+export enum Save: u8 { nears = 0 pulls = 1 throws = 2 }
+/// On the way into an Onyon or the ship, or out of one: `aiEnter.cpp`.
+export enum EntryStep: u8 { nears_foot = 0 climbs = 1 nears_hatch = 2 waits = 3 flies_in = 4 }
+export struct Entry without == {
+  step: EntryStep = .nears_foot
+  home: u32 in 0..homes_most = 0
+  leg: u32 in 0..3 = 0
+  to: Points.Point
+  way: Points.Point
+  far: Gekkos.Single
+  high: Gekkos.Single
+  time: Gekkos.Single
+  size: Gekkos.Single
+}
+export struct Piki without == {
+  is_there: bool = false
+  state: u32 = piki_walks
+  act: i32 = none_such
+  captain: u32 in 0..captains? = none   // Whom it goes with.
+  turn: i32 in -1..10 = -1              // In which of ten ticks it looks for something to do.
+  ears: Ears = .itself
+  entry: Entry
+  // In a squad.
+  order: Followers.Follower = Followers.Follower()
+  plate: u32 in 0..captains = 0
+  goes_back: bool = false               // To look for a captain, where it has to leave.
+  // While it is free.
+  mood: u32 = 0
+  delay: u32 = 0
+  goal: Points.Point
+  goal_reach: Gekkos.Single
+  goal_time: Gekkos.Single
+  game: u32 = 0
+  game_time: Gekkos.Single
+  game_left: Gekkos.Single
+  game_ends: bool = false
+  play_act: i32 = 0
+  play_ends: u32 = 0
+  rest_step: u32 = 0
+  rest_time: Gekkos.Single
+  rest_marks: u32 = 0
+  // While it fights.
+  foe: u16 in 0..bodies_most = 0
+  // While it goes after one that has whistled: to which of its marks, and how fast.
+  mark: u32 in 0..10? = none
+  is_on_its_way: bool = false
+  mark_time: Gekkos.Single
+  mark_speed: Gekkos.Single
+  fight: Fight = .strikes
+  near_at: Points.Point
+  near_reach: Gekkos.Single
+  near_time: Gekkos.Single
+  near_limit: Gekkos.Single
+  near_is_flat: bool = false            // It doesn't matter how much higher the place is.
+  // While it saves one from the water: whom, to which stop, and how long it still pulls. And who pulls it.
+  saved: u32 in 0..pikis_most = 0
+  save: Save = .nears
+  save_stop: u32 in 0..Trails.stops_most? = none
+  save_left: u32 = 0
+  save_marks: u32 = 0
+  saver: u32 in 0..pikis_most = 0
+  harm: Gekkos.Single
+  strike_move: i32 = 0
+  hung_on: bool = false                 // When it began to strike.
+  is_ready: bool = false
+  has_struck: bool = false
+  strike_ends: bool = false
+  // While it digs.
+  mound: u32 in 0..mounds_most = 0
+  clears_hole: bool = false              // It is the barrel that it breaks, and no heap that it digs in.
+  is_there_to_dig: bool = false         // It has come to the heap.
+  // While it breaks a gate down.
+  gate: u32 in 0..gates_most = 0
+  is_on_top: bool = false               // It stands on the gate, and doesn't lean on it.
+  goes_along: bool = false              // It goes into the cave with the captain who was asked about it last.
+  hits_gate: bool = false               // It struck at a gate last, also when it does something else since.
+  has_hit: bool = false                 // `mIsAttackSuccessful`.
+  // While it carries.
+  load: u32 in 0..loads_most = 0
+  haul: Haul = .goes
+  place: i32 = -1                       // To which it goes.
+  is_first: bool = false                // Nobody held the load when it set out, and it takes it wherever it comes to it.
+  waits: i32 = 0
+  patience: Gekkos.Single
+  has_lifted: bool = false
+  lifts_left: i32 = 0
+  leads: bool = false
+  has_led: bool = false
+  load_was_held: bool = false           // Somebody else had what it carries.
+  // While a captain plucks it, or it gets out by itself.
+  pluck_act: i32 = 0
+  is_out_of_ground: bool = false
+  // What the state needs.
+  flight: Points.Point
+  fall_marks: u32 = 0
+  caller: u32 in 0..captains? = none      // Who calls it while it drowns, whether it is on its way up, and whether it is out of the water.
+  is_up: bool = false
+  is_out: bool = false
+  was_called: bool = false
+  cheer: i32 = 0
+  step: u32 = 0
+  maw: u16 in 0..bodies_most = 0        // The Jellyfloat that sucks it, and whether it is inside of that.
+  is_inside: bool = false
+  look_step: u32 = 0
+  time: Gekkos.Single
+  drag_along: Gekkos.Single
+  drag_down: Gekkos.Single
+  trips_left: i32 = 0
+  ticks: u32 = 0
+  glides: bool = false
+  glide_time: Gekkos.Single
+  drop: u32 in 0..honeys_most = 0       // The one that it drinks.
+  has_drunk: bool = false
+  calls_back: u32 in 0..captains? = none  // Who called it while it was busy.
+  hot_time: Gekkos.Single               // How long the hot spray still works.
+  // While it panics.
+  panic: Panic = .fire
+  panic_step: u32 = 0
+  cry_time: Gekkos.Single
+  run_angle: Gekkos.Single
+  run_part: Gekkos.Single
+  has_landed: bool = false
+  gas_guard: u32 = 0                    // For how many ticks gas doesn't hurt it.
+  leaf_risk: Gekkos.Single              // How likely it loses its leaf where it comes down.
+  is_blasted: bool = false              // It won't live through that.
+  // Its head.
+  neck_side: Gekkos.Single
+  neck_up: Gekkos.Single
+  watches: u16 in 0..bodies_most? = none
+  watches_ball: u32 = 0
+  watch_left: u32 = 0
+  watch_time: Gekkos.Single
+}
+/// Why a Pikmin panics.
+export enum Panic: u8 { fire = 0 water = 1 gas = 2 fright = 3 }
+/// What holds for an enemy whatever it does, one bit for each, as `EnemyEvent` of the original numbers them. Its code
+/// hides and brings back all of them at once.
+export const is_proof: u32 = 0x1           // Nothing hurts it.
+export const was_hurt: u32 = 0x2
+export const is_up: u32 = 0x4              // `Untargetable`: it flies, or Pikmin can't get at it for another reason.
+export const shows_hurt: u32 = 0x8         // `DamageAnimEnabled`.
+export const was_met: u32 = 0x10           // `Colliding`.
+export const itches: u32 = 0x20            // `FlickEnabled`: who hits it makes it shake in the end.
+export const may_sleep: u32 = 0x40         // `Cullable`: it stands still while nobody sees it or is near.
+export const leaves_remains: u32 = 0x80
+export const ends_loudly: u32 = 0x100      // `DeathEffectEnabled`.
+export const is_stone: u32 = 0x200         // `Bittered`.
+export const stands_fast: u32 = 0x400            // `Constrained`: nothing moves it but a push.
+export const shows_health: u32 = 0x800
+export const meets_boards: u32 = 0x1000
+export const has_poison: u32 = 0x4000      // It ate a white one.
+export const is_moving: u32 = 0x8000       // `Animating`.
+export const hit_by_first: u32 = 0x10000   // By the first captain in this tick, and by the other.
+export const hit_by_other: u32 = 0x20000
+export const is_fixed: u32 = 0x40000       // `HardConstrained`.
+export const is_flat: u32 = 0x80000        // `SquashOnDamageAnim`: it is pressed down where it is hurt.
+export const will_be_stone: u32 = 0x100000  // `BitterQueued`.
+export const wont_stop: u32 = 0x200000     // `NoInterrupt`.
+export const no_stone: u32 = 0x400000      // `BitterImmune`.
+export const is_alive: u32 = 0x10000000
+export const is_pushed: u32 = 0x20000000   // `CollisionActive`.
+export const is_unseen: u32 = 0x40000000   // `ModelHidden`.
+/// The same in the second word.
+export const quakes_now: u32 = 0x1
+export const is_dazed: u32 = 0x2
+export const comes_down: u32 = 0x10
+export const weighs_nothing: u32 = 0x20
+/// What goes on with an enemy whatever it does, `EnemyBaseFSM` of the original: it waits to fall down where somebody
+/// comes near, grows, lives, is stone, is shaken by a purple one or stunned by it.
+export enum Life: u8 {
+  waits = 0 waits_for_pikmin = 1 waits_for_captains = 2 waits_for_treasure = 3 waits_for_quake = 4 grows = 5 lives = 6
+  is_stone = 7 quakes = 8 is_stunned = 9
+}
+/// The stone round an enemy: what its last piece does, for how long, and how far all of it is.
+export struct Stone without == {
+  is_on: bool = false
+  stage: u32 = 0
+  time: Gekkos.Single
+  limit: Gekkos.Single
+  step: u32 = 0
+  is_clad: bool = false
+  is_done: bool = false
+  shakes: bool = false
+  is_broken: bool = false
+}
+export struct Foe without == {
+  is_there: bool = false                // `Alive` of its events: also while it dies, and as long as something is left of it.
+  was_there: bool = false               // One has had its place before.
+  breed: u32 in 0..breeds_most = 0
+  id: u32 = 0                           // Of its kind, as the cave files have it.
+  state: u32 = 0
+  before: u32 = 0
+  next: u32? = none
+  life: Life = .lives
+  signs: u32 = 0
+  more: u32 = 0
+  kept: u32 = 0
+  kept_more: u32 = 0
+  home: Points.Point
+  prey: u16 in 0..bodies_most? = none
+  alert: Gekkos.Single                  // For how long nobody has been near.
+  health: Gekkos.Single
+  health_most: Gekkos.Single
+  harm: Gekkos.Single
+  itch: Gekkos.Single                   // `mFlickTimer`: how much it has been hit since it last shook.
+  hurt_time: Gekkos.Single
+  stun_time: Gekkos.Single
+  stone_time: Gekkos.Single
+  stone: Stone
+  turned: Points.Point                  // `mRotation`, beside the way in which it looks.
+  sways: Points.Point                   // `mDamageAnimRotation`.
+  lean: Points.Point                    // `mStunAnimRotation`.
+  size: Gekkos.Single = Gekkos.one      // `mScaleModifier`.
+  scale: Points.Point
+  stuck: i32 = 0                        // How many hang on it.
+  mass: Gekkos.Single
+  at_wall: bool = false                 // It has touched a wall.
+  offset: Points.Point                  // `mEffectOffset`: from where it is to what touches the ground.
+  cue: u32? = none                      // What its movement came upon last.
+  is_halted: bool = false               // Its movement stands still.
+  is_blending: bool = false             // It is on the way from one movement to another, which the clock of its legs has,
+  blend_time: Gekkos.Single             // how far, of 30,
+  has_blended: bool = false             // and whether it has been told that it is there.
+  quake_ticks: u32 = 0
+  lasts: Gekkos.Single                  // `mExistDuration`: how long, if not for good, and for how long it has been there.
+  time: Gekkos.Single
+  pool: u32? = none                     // In which water it is.
+  haul: u32 in 0..loads_most? = none    // What is left of it, to carry.
+  holds_load: u32 in 0..loads_most? = none
+  treasure: u32 in 0..loads_most? = none      // What it lets fall, `mPelletDropCode`: where that waits.
+  drop: u32 in 0..8 = 0                 // `mDropGroup`.
+  is_excited: bool = false              // `EMOTE_Excitement`.
+  is_hidden: bool = false               // `isUnderground`: nobody finds it.
+  is_living: bool = true                // `isLivingThing`: something to fight.
+  held_by: u16 in 0..bodies_most? = none       // `mCaptureMatrix`: who carries it, and at which joint.
+  held_at: u32 in 0..Poses.joints_most = 0
+  spares: u16 in 0..bodies_most? = none        // `ignoreAtari`: who goes through it.
+  lets_through: bool = false            // Captains and other enemies go through it, unless it is stone.
+  is_calm: bool = false                 // `setEmotionNone`: it alarms nobody.
+  seed: u32? = none                     // `mGenerator`: which seed of a ground level has brought it.
+}
+/// What the code of a kind notes of one of them besides, each under numbers of its own.
+export const notes_most: u32 = 32
+export const mouths_most: u32 = 16
+/// What a cannon has shot, and whether that is the first of three. Nobody but those whom it hits knows of it.
+export struct Shell without == { at: Points.Point velocity: Points.Point is_first: bool = false }
+export const shells_most: u32 = 10
+/// What a weapon of the Titan has sent out: a flame, a puff of gas, a drop of water or a ball that sparks.
+export struct Flame without == {
+  at: Points.Point
+  way: Points.Point
+  part: Gekkos.Single                   // How far it has come.
+  is_loose: bool = false                // It doesn't hang on the weapon.
+  is_tied: bool = false                 // Sparks fly from it to the next.
+}
+export const flames_most: u32 = 200
+export struct Flames without == { list: [Flame; flames_most] count: u32 in 0..=flames_most = 0 }
+export struct Notes without == {
+  gait: Legs.Gait
+  shells: [Shell; shells_most]
+  shell_count: u32 in 0..=shells_most = 0
+  n: [Gekkos.Single; notes_most]
+  k: [i32; notes_most]
+  p: [Points.Point; notes_most]
+  who: [u16 in 0..bodies_most?; mouths_most]
+  mouths: [u16 in 0..bodies_most?; mouths_most]        // Whom it has in each of its mouths.
+}
+export const breeds_most: u32 = 32
+export const rest_most: u32 = 64
+export struct Mouth without == { joint: u32 in 0..Poses.joints_most = 0 reach: Gekkos.Single }
+/// What is the same for all enemies of a kind, and where among all enemies there is room for them.
+export struct Breed without == {
+  id: u32 = 0
+  row: u32 = 0                          // Of `Breeds`.
+  first: u32 in 0..foes_most = 0
+  room: u32 in 0..=foes_most = 0
+  rig: u32 in 0..Poses.rigs_most = 0
+  tree: u32 in 0..trees_most = 0
+  moves: u32 in 0..Poses.moves_most = 0
+  joints: [u32 in 0..Poses.joints_most; 24]
+  mouths: [Mouth; mouths_most]
+  mouth_count: u32 in 0..=mouths_most = 0
+  pieces: u32 = 0                       // Of how many pieces the stone round it is.
+  own: [Gekkos.Single; Settings.creature_count]
+  set: [Gekkos.Single; Settings.enemy_count]
+  rest: [Gekkos.Single; rest_most]
+  make: Cargos.Make?                    // Of what is left of it.
+  ball: u32 in 0..trees_most = 0
+  trees: u32 in 0..trees_most? = none    // Where each of them has balls of its own: those of the first.
+  carried: i32 = 0                      // How what is left of it moves then.
+}
+/// What stands on a floor besides: the pod that treasures go to, the hole to the next floor and the fountain back up.
+/// Above ground the way into a cave.
+export enum Role: u8 { pod = 0 hole = 1 fountain = 2 cave = 3 }
+export const things_most: u32 = 16
+export struct Thing without == {
+  role: Role = .pod
+  at: Points.Point
+  facing: Gekkos.Single
+  body: u16 in 0..bodies_most = 0
+}
+/// The ship or an Onyon, whose numbers are those of `Homes`. They come first among the things of a level.
+export const homes_most: u32 = 4
+export struct Home without == {
+  what: u32 = 0
+  at: Points.Point
+  stop: u32 in 0..Trails.stops_most? = none
+  births: i32 = 0                       // `mToBirth`.
+  beam: u32 = 0
+  beam_wide: Gekkos.Single
+  hatch: u32 = 0                        // `mSuckState`, and for how long the hatch has been open.
+  hatch_time: Gekkos.Single
+  clocks: [Poses.Clock; 3]              // What moves on the ship by itself.
+  speeds: [Gekkos.Single; 3]
+  leaving: i32 = 0                      // `mPikisToWithdraw`: who still has to come out.
+  leaves: bool = false
+  leave_time: Gekkos.Single
+  purple: i32 = 0
+  white: i32 = 0
+}
+/// The page of an Onyon or the ship, over which all else stands still: who of the color, or of the white ones and the
+/// purple ones, may come out or go in, and how many shall, out of it below zero.
+export struct Page without == {
+  is_open: bool = false home: u32 in 0..homes_most = 0 out: [i32; 2] inside: [i32; 2] asks: [i32; 2]
+}
+/// The films of the original, each over in the tick in which it begins: the squad lands, a captain has fallen, nobody
+/// is left to go on with, and the squad goes down the hole or back up.
+export enum Scene: u8 {
+  lands = 0 falls = 1 nobody = 2 goes_down = 3 goes_up = 4 comes_back = 5 day_begins = 6 supplies = 7
+}
+export struct Film { scene: Scene = .lands who: u32 in 0..captains = 0 }
+export const films_most: u32 = 8
+/// A plant, of the [row]th kind of Plants. It stands where it came up, and what runs into it is stopped.
+export struct Plant without == {
+  row: u32 = 0
+  sways: bool = false
+  cue: u32? = none                      // What its movement came upon last.
+  eye: Gekkos.Single                    // How high above it is where others see it, and how large it looks.
+  size: Gekkos.Single
+  is_post: bool = false                 // It is seen as a post, and not as a ball.
+  foot: Points.Point
+  high: Gekkos.Single
+  wide: Gekkos.Single
+}
+/// A treasure in the ground.
+export struct Mound without == {
+  load: u32 in 0..loads_most = 0
+  at: Points.Point
+  left: Gekkos.Single                   // How deep it still is.
+  life: Gekkos.Single                   // What the next quarter of the way still takes.
+  is_open: bool = false                 // It is out.
+}
+/// A drop of honey or of a spray. The states are those of the original: it falls, lands, lies, is drunk or is touched.
+export struct Honey without == { is_there: bool = false kind: u32 in 0..3 = 0 state: u32 = 0 has_ground: bool = false }
+/// A sprout. The states are those of the original: it falls, lies in the ground, waits there to be plucked, lies there
+/// where nobody can pluck it, comes up, grows, or withers.
+export struct Sprout without == {
+  is_there: bool = false
+  state: u32 = 0
+  color: u32 in 0..Squads.colors = 0
+  leaf: u32 in 0..Squads.leaves = 0
+  time: Gekkos.Single
+  drag_along: Gekkos.Single
+  drag_down: Gekkos.Single
+  is_told: bool = false                 // Its movement has come upon something.
+  has_ground: bool = false
+  is_old: bool = false                  // Its place has had one that had a tick.
+}
+/// A gate in a door, which goes down in three parts. The states are those of the original: it waits, is hurt, or a part
+/// of it goes down.
+export struct Gate without == {
+  at: Points.Point
+  state: u32 = 0
+  ways: [Points.Point; 4]               // Which way its front, its back and its two ends look, and how far out they are.
+  offsets: [Gekkos.Single; 4]
+  life: Gekkos.Single                   // Of the part that stands now.
+  life_most: Gekkos.Single
+  harm: Gekkos.Single
+  gone: i32 = 0                         // How many parts are down.
+  is_told: bool = false                 // Its movement has come upon something.
+  is_live: bool = false                 // It is an electric one.
+  board: u32 in 0..Boards.boards_most = 0        // That of its middle, and the posts beside it.
+  posts: u32 in 0..Boards.boards_most = 0
+  stop: u32 in 0..Trails.stops_most? = none      // Which it closes.
+  bustle: i32 = 0                       // `mMabiki`: how many chips of it have flown just now, and in this tick.
+  new_bustle: i32 = 0
+}
+/// The barrel on the hole.
+export struct Barrel without == { is_there: bool = false stands: bool = false at: Points.Point life: Gekkos.Single }
+/// A place where the floor can have an enemy, and which way it looks there.
+export struct Perch without == { at: Points.Point facing: Gekkos.Single }
+export const perches_most: u32 = 512
+/// A room of the floor on the map in the player's hand, which opens once its captain walks in.
+export struct Hall without == {
+  west: Gekkos.Single                   // In squares of 170.
+  north: Gekkos.Single
+  east: Gekkos.Single
+  south: Gekkos.Single
+  is_cap: bool = false
+  ways: [u32 in 0..Floorplans.tiles_most?; Floorplans.doors_most]      // The halls behind its doors.
+  first: u32 in 0..=perches_most = 0    // Its perches.
+  end: u32 in 0..=perches_most = 0
+  seen: u32 = 0                         // As which one it was opened, counted from 1.
+}
+/// The model and the ball of a kind of pellets with a number, once one of them has been there.
+export struct Number {
+  is_there: bool = false rig: u32 in 0..Poses.rigs_most = 0 tree: u32 in 0..trees_most = 0
+  moves: u32 in 0..Poses.moves_most = 0
+}
+export struct Cast without == {
+  barrel: Barrel
+  perches: [Perch; perches_most]
+  perch_count: u32 in 0..=perches_most = 0
+  halls: [Hall; Floorplans.tiles_most]
+  hall_count: u32 in 0..=Floorplans.tiles_most = 0
+  seen_count: u32 = 0
+  has_made: [bool; 2]                   // Whether a hot and a bitter spray were ever made of berries.
+  cave: u32 = 0                         // `mCaveID`: the four letters by which the original's code knows a cave.
+  is_early: bool = false                // It is one of the first two floors of the cave.
+  brought: [u32; Squads.colors]         // How many of each color came to this floor.
+  honeys: [Honey; honeys_most]
+  honey_rig: u32 in 0..Poses.rigs_most = 0
+  honey_tree: u32 in 0..trees_most = 0
+  honey_moves: u32 in 0..Poses.moves_most = 0
+  sprouts: [Sprout; sprouts_most]
+  sprout_count: i32 = 0
+  sprout_rig: u32 in 0..Poses.rigs_most = 0
+  sprout_tree: u32 in 0..trees_most = 0
+  sprout_moves: u32 in 0..Poses.moves_most = 0
+  has_noisemaker: bool = false          // The tool with which the whistle plucks.
+  sprays: [i32; 2]                      // How many hot and bitter ones the captains have.
+  whistled: u32 = 0                     // `mFuefukiWhistleTimer`: how often an Antenna Beetle has whistled, for the gauge.
+  breaks: bool = false                  // Somebody has just broken a stone, and that is the end of who was in it.
+  stone_pieces: u32 in 0..=256 = 0      // How many are out.
+  gates: [Gate; gates_most]
+  gate_count: u32 in 0..=gates_most = 0
+  // Of the middle and the posts of a plain one, and of an electric one.
+  gate_joints: [u32 in 0..Poses.joints_most; 4]
+  gate_shapes: [u32 in 0..Boards.shapes_most; 4]
+  mounds: [Mound; mounds_most]
+  mound_count: u32 in 0..=mounds_most = 0
+  mound_lives: [Gekkos.Single; 4]
+  plants: [Plant; plants_most]
+  plant_count: u32 in 0..=plants_most = 0
+  homes: [Home; homes_most]
+  home_count: u32 in 0..=homes_most = 0
+  page: Page
+  is_extinct: bool = false              // `mIsPostExtinct`: of a color that an Onyon is for nobody was left.
+  stored: [[i32; 3]; 5]                 // Who lives in the Onyons and the ship, by color and leaf.
+  day: i32 = 0                          // How many days there were before this one.
+  hour: Gekkos.Single                   // `mCurrentTimeOfDay`, and how many seconds of the day that is.
+  clock: Gekkos.Single
+  hours: [Gekkos.Single; Settings.hour_count]  // When a day begins and ends, and how long it is.
+  coins: i32 = 0                        // What came into the ship on this level.
+  things: [Thing; things_most]
+  way_out: u32 in 0..things_most? = none  // Where a captain has asked to leave the floor.
+  thing_count: u32 in 0..=things_most = 0
+  captains: [Captain; captains]
+  foes: [Foe; foes_most]
+  notes: [Notes; foes_most]
+  flames: [Flames; 8]                   // Of two Titans, for each by weapon.
+  foe_count: u32 in 0..=foes_most = 0   // How many of these places are given to a kind.
+  breeds: [Breed; breeds_most]
+  breed_count: u32 in 0..=breeds_most = 0
+  numbers: [Number; 4]                  // The four kinds of pellets with a number on them.
+  hauls: [Cargos.Haul; loads_most]      // First what is left of the enemies, and from [first_treasure] on the treasures.
+  spares: [Cargos.Spare; Cargos.box_size]
+  money: i32 = 0                        // What came into the pod.
+  errands: [Errands.Errand; pikis_most]
+  goals: Errands.Goals                  // Where loads are carried to.
+  pikis: [Piki; pikis_most]
+  members: [Squads.Member; Squads.slots_most]      // The Pikmin, as the squads see them.
+  piki_turns: [u32; 10]
+  piki_turn: u32 in 0..10 = 0
+  piki_rigs: [u32 in 0..Poses.rigs_most; Squads.colors]
+  piki_necks: [u32 in 0..Poses.joints_most; Squads.colors]
+  piki_hands: [u32 in 0..Poses.joints_most; Squads.colors]
+  piki_moves: u32 in 0..Poses.moves_most = 0
+  piki_tree: u32 in 0..trees_most = 0
+  piki_own: [Gekkos.Single; Settings.creature_count]
+  pad: Pads.Pad
+  holder: u32 in 0..captains = 0        // Whose turn it is.
+  camera_side: u32 in 0..captains = 0
+  is_passing: bool = false              // The camera goes from one to the other, and nobody has the controls.
+  is_filming: bool = false
+  films: [Film; films_most]             // The one that is on, and those that wait for it to end.
+  film_count: u32 in 0..=films_most = 0
+  is_active: bool = true                // The floor goes on: nothing has ended it yet.
+  // Whether a squad can be sent off. In the code that this is from, nothing ever allows it on the last floor of a cave.
+  sends_off: bool = true
+  leads: [Poses.Leads; Poses.rigs_most]  // Which movement a model was last told to go by: all with the same one share it.
+  site: Sites.Site
+  boards: Boards.Set
+  poses: Poses.Store
+  trees: [Parts.Tree; trees_most]
+  tree_count: u32 in 0..=trees_most = 0
+  bodies: [Body; bodies_most]
+  stances: [Poses.Pose; bodies_most]
+  near: Pyramids.Pyramid
+  round: Pyramids.Round
+  turns: [u32; 3]                       // How many bodies look for others in the first tick of three, the second and the third.
+  turn_of: [i32 in -1..3; bodies_most]
+  turn: u32 in 0..3 = 0
+  is_first: bool = true
+  seers: [Seers.Seer; captains]
+  watched: u32 in 0..captains = 0       // Whose camera shows the picture.
+  world: Walkers.World
+  time: u32 = 0                         // In ticks.
+  dice: Floorplans.Dice = Floorplans.Dice()
+  /// The sounds that were asked for in this tick, in their order.
+  sounds: [Sound; sounds_most]
+  sound_count: u32 in 0..=sounds_most = 0
+  crowd_set: [Gekkos.Single; Settings.crowd_count]
+  piki_crowd: [Gekkos.Single; Settings.crowd_count]
+  navi_set: [Gekkos.Single; Settings.navi_count]
+  piki_set: [Gekkos.Single; Settings.piki_count]
+  camera_set: [Gekkos.Single; Settings.camera_count]
+  shake_set: [Gekkos.Single; Settings.shake_count]
+  shake_kind: [u32; captains]
+  lost: u32 = 0                         // How many fell out of the world.
+  is_whole: bool = true
+}
+
+/// The caves that the code of some kinds asks for.
+export const first_woods: u32 = Parts.letters("f_01")
+export const second_woods: u32 = Parts.letters("f_02")
+export const third_woods: u32 = Parts.letters("f_03")
+export const second_last: u32 = Parts.letters("l_02")
+export const first_isle: u32 = Parts.letters("y_01")
+export const fourth_isle: u32 = Parts.letters("y_04")
+export positional fn cave_of(file: [u8]) -> u32 {
+  return if file == "forest_1.txt" then first_woods
+      else if file == "forest_2.txt" then second_woods
+      else if file == "forest_3.txt" then third_woods
+      else if file == "last_2.txt" then second_last
+      else if file == "isle_1.txt" then first_isle
+      else if file == "isle_4.txt" then fourth_isle
+      else 0
+}
+
+/// `MoviePlayer::play`.
+export positional fn film(c: &Cast, scene: Scene, who: u32 in 0..captains) {
+  c.is_filming = true
+  if c.film_count >= films_most { return }
+  c.films[c.film_count] = Film(scene = scene, who = who)
+  c.film_count += 1
+}
+
+/// Somebody asks for a sound.
+export positional fn sound(c: &Cast, who: u32, what: u32) {
+  if c.sound_count >= sounds_most { return }
+  c.sounds[c.sound_count] = Sound(who = wrap(u16(who)), what = what)
+  c.sound_count += 1
+}
+/// A number from 0 to 1, as the original's `randFloat`.
+export positional fn chance(c: &Cast) -> Gekkos.Single { return Floorplans.part(&c.dice) }
+
+// ---- To come and go
+
+/// `Creature::init`. Everybody but the captains looks for others in one tick of three.
+export positional fn bring(c: &Cast, n: u16 in 0..bodies_most, kind: Kind) {
+  c.bodies[n] = Body(kind = kind, is_alive = true)
+  c.bodies[n].w.floor_way = Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero)
+  c.bodies[n].w.radius = n8_5
+  c.bodies[n].w.reach = n8_5
+  c.bodies[n].w.is_captain = kind == .captain
+  c.bodies[n].w.is_other = kind != .captain and kind != .piki
+  c.near.bodies[n].is_piki = kind == .piki
+  c.near.bodies[n].prefers_others = kind == .piki or kind == .load
+  c.near.bodies[n].is_walker = kind == .captain or kind == .piki
+  take_lane(&c, n, kind)
+}
+/// `mUpdateContext.init`.
+export positional fn take_lane(c: &Cast, n: u16 in 0..bodies_most, kind: Kind) {
+  // Whom it knows stays from who had the place before it, as the original never clears that list for a load.
+  if let t: u32 in 0..3 = u32(c.turn_of[n]) { c.turns[t] = wrap(c.turns[t] - 1) }
+  c.turn_of[n] = -1
+  if kind == .captain { return }
+  var best: u32 in 0..3 = 0
+  for i in 1..3 { if c.turns[i] < c.turns[best] { best = i } }
+  c.turn_of[n] = i32(best)
+  wrap(c.turns[best] += 1)
+}
+/// Whether it looks for others in every tick, `mDoForceActive`, and with that whether it does in this one.
+export positional fn set_eager(c: &Cast, n: u16 in 0..bodies_most, on: bool) {
+  c.bodies[n].is_eager = on
+  c.near.bodies[n].is_due = n < 2 or on or c.turn_of[n] == i32(c.turn)
+}
+/// `Creature::kill`. Who looked for others in every tick keeps its place in one of the three, as in the original.
+export positional fn take_away(c: &Cast, n: u16 in 0..bodies_most) {
+  c.bodies[n].is_alive = false
+  Pyramids.lose(&c.near, n)
+  if c.bodies[n].is_eager { return }
+  if let t: u32 in 0..3 = u32(c.turn_of[n]) { c.turns[t] = wrap(c.turns[t] - 1) }
+  c.turn_of[n] = -1
+}
+/// Takes the balls of a kind out of their file.
+export positional fn take_tree(c: &Cast, text: [u8]) -> u32 in 0..trees_most {
+  let n = c.tree_count
+  if n >= trees_most {
+    c.is_whole = false
+    return trees_most - 1
+  }
+  c.tree_count = n + 1
+  Parts.read(&c.trees[n], text)
+  return n
+}
+
+// ---- To look at
+
+/// `updateLOD` of a ball, where the camera that shows the picture stands now.
+export positional fn look_at(
+  c: &Cast,
+  n: u16 in 0..bodies_most,
+  at: Points.Point,
+  radius: Gekkos.Single,
+  middling: Gekkos.Single,
+  far: Gekkos.Single,
+) {
+  take_sight(
+    &c,
+    n,
+    Seers.size_in(c.seers[c.watched], at, radius),
+    Seers.sees(c.seers[c.watched], at, radius),
+    middling,
+    far,
+  )
+}
+/// The same where it looks as large as [size] says.
+export positional fn take_sight(
+  c: &Cast,
+  n: u16 in 0..bodies_most,
+  size: Gekkos.Single,
+  sees: bool,
+  middling: Gekkos.Single,
+  far: Gekkos.Single,
+) {
+  let v = c.watched
+  let sight = if size.above(middling) then 0 else if size.above(far) then is_middling else is_far
+  let all = if sees then sight | is_seen | (seen_by_first << v) else is_far
+  c.bodies[n].sight = if Pyramids.walkers_in(c.near, c.bodies[n].extent) > 0 then all | has_company else all
+}
+
+// ---- To move the joints
+
+/// `updateTrMatrix`. Who hangs on somebody stands as they do.
+export positional fn stand(c: &Cast, n: u16 in 0..bodies_most) {
+  if c.bodies[n].stuck_to != none or c.bodies[n].keeps_frame { return }
+  let s = c.bodies[n].scale
+  Frames.standing(&c.bodies[n].frame, Points.Point(x = s, y = s, z = s), c.bodies[n].w.facing, c.bodies[n].w.at)
+}
+/// `checkWater` for a ball round somebody. True where they have just come out of it.
+export positional fn feel_water(c: &Cast, n: u16 in 0..bodies_most, at: Points.Point, radius: Gekkos.Single) -> bool {
+  if c.site.water_count == 0 { return false }
+  let was: u32 in 0..Sites.waters_most? = c.bodies[n].water
+  if let w = was { if Sites.is_under(c.site.waters[w], at, radius) { return false } }
+  c.bodies[n].water = Sites.water_at(c.site, at, radius)
+  return was != none and c.bodies[n].water == none
+}
+/// `getPosition`: where somebody is taken to be. In a film that's where a captain's first joint last was.
+export positional fn place_of(c: Cast, n: u16 in 0..bodies_most) -> Points.Point {
+  return if c.is_filming and n < captains then Frames.place_in(c.stances[n].frames[0]) else c.bodies[n].w.at
+}
+/// Puts the joints where the movements have them, and the balls with them.
+export positional fn pose(c: &Cast, n: u16 in 0..bodies_most, neck: Poses.Neck) {
+  let rig = c.bodies[n].rig
+  Poses.place(c.poses.rigs[rig], c.poses, c.bodies[n].frame, c.bodies[n].size, c.leads[rig], neck, &c.stances[n])
+  Parts.update(c.trees[c.bodies[n].tree], c.stances[n], &c.bodies[n].balls)
+}
+/// The balls of a body where its joints are now.
+export positional fn place_balls(c: &Cast, n: u16 in 0..bodies_most) {
+  Parts.update(c.trees[c.bodies[n].tree], c.stances[n], &c.bodies[n].balls)
+}
+/// `startVibration`, near something that happens [at] a place.
+export positional fn shake(c: &Cast, kind: u32 in 0..29, at: Points.Point) {
+  let n = c.watched
+  let shakes = any(for s in c.seers[n].shakes { s.is_on })
+  if shakes and kind < c.shake_kind[n] { return }
+  c.shake_kind[n] = kind
+  let far = Points.distance(at, place_of(c, u16(n)))
+  let most = c.shake_set[Settings.shake_vib_max_distance]
+  if far.less(most) { Seers.shake_up(&c.seers[n], c.shake_set, kind, most.minus(far).over(most)) }
+}
+/// The same for the captain whom somebody hurts, in their own camera: to the side.
+export positional fn shake_for(c: &Cast, n: u32 in 0..captains) {
+  if c.watched != n { return }
+  let shakes = any(for s in c.seers[n].shakes { s.is_on })
+  if shakes and c.shake_kind[n] > 29 { return }
+  c.shake_kind[n] = 29
+  Seers.shake_aside(&c.seers[n], c.shake_set)
+}
+/// The ball with these four letters.
+export positional fn ball_named(c: Cast, n: u16 in 0..bodies_most, letters: u32) -> Points.Point {
+  let t = c.bodies[n].tree
+  for i in 0..c.trees[t].count { if c.trees[t].balls[i].id == letters { return c.bodies[n].balls.at[i] } }
+  return Points.nowhere
+}
+
+// The movements that captains and Pikmin share.
+export const akubi: i32 = 0
+export const asibumi: i32 = 1
+export const chatting: i32 = 3
+export const fue: i32 = 10
+export const furimuku: i32 = 11
+export const gattu: i32 = 13
+export const iraira: i32 = 21
+export const jkoke: i32 = 23
+export const nigeru: i32 = 28
+export const pickloop: i32 = 40
+export const pick_put: i32 = 41
+export const run2: i32 = 29
+export const walk: i32 = 30
+export const wait: i32 = 31
+export const kizuku: i32 = 32
+export const korobu: i32 = 26
+export const attack1: i32 = 2
+export const damage: i32 = 4
+export const esa: i32 = 8
+export const getup: i32 = 14
+export const jhit: i32 = 22
+export const kuttuku: i32 = 27
+export const growup1: i32 = 18
+export const growup2: i32 = 19
+export const mizunomi: i32 = 55
+export const job2: i32 = 25
+export const jumpb1: i32 = 51
+export const jumpr1: i32 = 52
+export const fall: i32 = 9
+export const hnoboru: i32 = 20
+export const roll: i32 = 35
+export const hang: i32 = 36
+export const plops: i32 = 37
+export const struggles: i32 = 38
+export const sinks: i32 = 39
+export const shakes_dry: i32 = 49
+export const horu: i32 = 58
+export const neru: i32 = 57
+export const korobu2: i32 = 60
+export const dead: i32 = 5
+export const gasdead: i32 = 61
+export const gdead: i32 = 62
+export const throw: i32 = 33
+export const throw_wait: i32 = 34
+export const jump: i32 = 50
+export const sagasu: i32 = 54
+export const sagasu1: i32 = 53
+export const suwaru: i32 = 56
+export const suwareru: i32 = 63
+export const punch: i32 = 64
+export const nuku: i32 = 42
+export const nuku3: i32 = 43
+export const nukareru: i32 = 44
+export const nukare3: i32 = 45
+export const kaifuku2: i32 = 48
+
+/// `startMotion`, with whoever listens for what is due in the two movements.
+export positional fn start_motion(
+  c: &Cast,
+  n: u16 in 0..bodies_most,
+  own: i32,
+  legs: i32,
+  own_listens: bool,
+  legs_listen: bool,
+) {
+  Poses.start(&c.bodies[n].own, c.poses, own, own_listens)
+  Poses.start(&c.bodies[n].legs, c.poses, legs, legs_listen)
+  c.bodies[n].is_blended = false
+}
+/// `enableMotionBlend`: the legs run on.
+export positional fn blend(c: &Cast, n: u16 in 0..bodies_most) {
+  c.bodies[n].is_blended = true
+  Poses.start(&c.bodies[n].legs, c.poses, nigeru, true)
+  Poses.set_time(&c.bodies[n].legs, c.poses, n10)
+}
+positional fn is_walk(move: i32) -> bool {
+  return move == wait or move == walk or move == asibumi or move == run2 or move == nigeru
+}
+struct Gait without == { move: i32 = 0 speed: Gekkos.Single listens: bool = false }
+positional fn gait_of(c: Cast, n: u16 in 0..bodies_most, set: [Gekkos.Single; Settings.crowd_count]) -> Gait {
+  let w = c.bodies[n].w
+  let pace = Points.length_of(Points.Point(
+    x = w.at.x.minus(w.before.x),
+    y = Gekkos.zero,
+    z = w.at.z.minus(w.before.z),
+  )).over(c.world.time)
+  if pace.less(set[Settings.crowd_step_start_speed]) {
+    return if Gekkos.size_of(w.facing.minus(c.bodies[n].faced)).above(part100) then Gait(move = asibumi, speed = n60)
+        else Gait(move = wait, speed = n30)
+  }
+  let strolls = set[Settings.crowd_walk_start_speed]
+  let runs = set[Settings.crowd_run_start_speed]
+  let flees = set[Settings.crowd_escape_start_speed]
+  if pace.less(strolls) { return Gait(move = asibumi, speed = n30) }
+  if pace.less(runs) {
+    let part = pace.minus(strolls).over(runs.minus(strolls))
+    let least = set[Settings.crowd_walk_playback_frame_count_min]
+    return Gait(
+      move = walk,
+      speed = Gekkos.fused(part, set[Settings.crowd_walk_playback_frame_count_max].minus(least), least),
+      listens = true,
+    )
+  }
+  if pace.less(flees) {
+    let part = pace.minus(runs).over(flees.minus(runs))
+    let least = set[Settings.crowd_run_playback_frame_count_min]
+    return Gait(
+      move = run2,
+      speed = Gekkos.fused(part, set[Settings.crowd_run_playback_frame_count_max].minus(least), least),
+      listens = true,
+    )
+  }
+  return Gait(move = nigeru, speed = set[Settings.crowd_escape_playback_frame_count_min], listens = true)
+}
+/// `updateWalkAnimation`: the legs go as fast as it does.
+export positional fn walk_on(c: &Cast, n: u16 in 0..bodies_most) {
+  let now = c.bodies[n].legs.move
+  if not is_walk(now) {
+    c.bodies[n].speed = n30
+    return
+  }
+  let g = if c.bodies[n].kind == .piki then gait_of(c, n, c.piki_crowd) else gait_of(c, n, c.crowd_set)
+  if g.move != now {
+    if now == wait and g.move != asibumi { c.bodies[n].wanted = 4 }
+    if now != asibumi and g.move == wait { c.bodies[n].wanted = 4 }
+    if g.move != c.bodies[n].wants {
+      c.bodies[n].wanted = 0
+      c.bodies[n].wants = g.move
+    } else {
+      c.bodies[n].wanted = wrap(c.bodies[n].wanted + 1)
+    }
+    if c.bodies[n].wanted < 4 { return }
+    // From one walk into another it goes on where it was.
+    let goes_on = not (now == wait or now == asibumi or g.move == wait or g.move == asibumi)
+    let legs_at = c.bodies[n].legs.time
+    let own_at = c.bodies[n].own.time
+    Poses.start(&c.bodies[n].legs, c.poses, g.move, g.listens)
+    if goes_on { Poses.set_time(&c.bodies[n].legs, c.poses, legs_at) }
+    if not c.bodies[n].is_blended {
+      Poses.start(&c.bodies[n].own, c.poses, g.move, false)
+      if goes_on { Poses.set_time(&c.bodies[n].own, c.poses, own_at) }
+    }
+  }
+  c.bodies[n].speed = g.speed
+}
+
+const n8_5: Gekkos.Single = Gekkos.of("8.5")
+const n10: Gekkos.Single = Gekkos.of("10")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n60: Gekkos.Single = Gekkos.of("60")
+const n200: Gekkos.Single = Gekkos.of("200")
+const part100: Gekkos.Single = Gekkos.of("0.01")
+
+// ---- To find others
+
+/// `updateCell`: it stands in the squares over which it is now.
+export positional fn enter(c: &Cast, n: u16 in 0..bodies_most, at: Points.Point, radius: Gekkos.Single) {
+  c.near.bodies[n].pass = 0xFFFFFFFF
+  c.bodies[n].w.reach = radius
+  c.bodies[n].extent = Pyramids.enter(&c.near, n, at, radius)
+}
+
+/// What a step over the ground came upon, for whoever has to answer to it.
+export struct Steps without == { lands: bool = false hits_wall: bool = false wall_way: Points.Point }
+/// `FakePiki::move` against the ground.
+export positional fn step_over_ground(c: &Cast, n: u16 in 0..bodies_most, m: &Terrains.Move) -> Steps {
+  Walkers.set_out(&c.bodies[n].w, &m, n8_5)
+  if c.bodies[n].is_pulled { m.at = Frames.place_in(c.stances[n].frames[1]) }
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  c.bodies[n].w.velocity = m.velocity
+  c.bodies[n].w.stands = false
+  if m.room != -1 {
+    c.bodies[n].w.room = m.room
+    Sites.open_room(&c.site, m.room)
+  }
+  return Steps(
+    lands = c.bodies[n].w.floor == Terrains.no_face and m.floor != Terrains.no_face,
+    hits_wall = m.wall != Terrains.no_face,
+    wall_way = m.wall_way,
+  )
+}
+/// What it stands on after that.
+export positional fn stand_on_ground(c: &Cast, n: u16 in 0..bodies_most, m: Terrains.Move) {
+  Walkers.stand_on(&c.bodies[n].w, c.site.ground, m.floor, m.floor_way)
+  if m.floor != Terrains.no_face { c.bodies[n].w.stands = Walkers.is_flat(c.site.ground, m.floor) }
+}
+/// The same against the boards. What it is pushed off then tells it again of a wall of the ground.
+export positional fn step_over_boards(c: &Cast, n: u16 in 0..bodies_most, m: &Terrains.Move, h: &Boards.Hits) -> Steps {
+  m.velocity = c.bodies[n].w.velocity
+  Boards.trace(&c.boards, &m, &h)
+  c.bodies[n].w.velocity = m.velocity
+  let way = if h.wall != Boards.no_hit then h.wall_way else m.wall_way
+  return Steps(
+    lands = c.bodies[n].w.floor == Terrains.no_face and h.floor != Boards.no_hit,
+    hits_wall = h.wall != Boards.no_hit or m.wall != Terrains.no_face,
+    wall_way = way,
+  )
+}
+export positional fn stand_on_board(c: &Cast, n: u16 in 0..bodies_most, h: Boards.Hits) {
+  let b: u32 in 0..Boards.boards_most = u32(h.floor) else { return }
+  if c.bodies[n].w.floor != Terrains.no_face { return }
+  c.bodies[n].w.floor = Walkers.on_board
+  c.bodies[n].w.floor_way = h.floor_way
+  c.bodies[n].w.slip = c.boards.boards[b].slip
+  c.bodies[n].w.stands = h.is_flat
+}
+/// The rest of `FakePiki::move`.
+export positional fn arrive(c: &Cast, n: u16 in 0..bodies_most, m: Terrains.Move) {
+  let off = Points.minus(m.at, Frames.place_in(c.stances[n].frames[1]))
+  c.bodies[n].w.at = if c.bodies[n].is_pulled
+      then Points.plus(c.bodies[n].w.at, Points.Point(x = off.x, y = Gekkos.zero, z = off.z))
+      else Points.Point(x = m.at.x, y = m.at.y.minus(n8_5), z = m.at.z)
+  if c.site.has_low_floor { c.bodies[n].w.at = Sites.kept_inside(c.site, c.bodies[n].w.at, n8_5) }
+  c.bodies[n].w.radius = n8_5
+  if c.bodies[n].water == none { let _ = Walkers.puffs_up(c.bodies[n].w, c.world, &c.dice) }
+}
+
+/// Whether a body that a search gave is near enough to count.
+export positional fn is_near(c: &Cast, s: Pyramids.Search, n: u16 in 0..bodies_most) -> bool {
+  return Pyramids.touches(s, &c.near, n, place_of(c, n), c.bodies[n].w.radius)
+}
+
+// ---- To touch each other
+
+/// Whether somebody is an enemy that one can fight, `isLivingThing`, and one where nobody gets at it, `isFlying` or
+/// `isUnderground`.
+export positional fn is_prey(c: Cast, n: u16 in 0..bodies_most) -> bool {
+  let f = foe_of(n) else { return false }
+  return c.bodies[n].kind == .foe
+      and c.bodies[n].is_alive
+      and c.foes[f].is_living
+      and (c.foes[f].id != bomb or (c.foes[f].is_halted and c.foes[f].held_by == none))
+}
+/// The kind that is nothing to fight once it glows.
+export const bomb: u32 = 36
+/// Where somebody holds it.
+export positional fn grip_of(c: Cast, f: u32 in 0..foes_most) -> Points.Point {
+  let who = c.foes[f].held_by else { return c.bodies[foe_body(f)].w.at }
+  return Frames.place_in(c.stances[who].frames[c.foes[f].held_at])
+}
+export positional fn flies(c: Cast, n: u16 in 0..bodies_most) -> bool {
+  let f = foe_of(n) else { return false }
+  return c.foes[f].signs & is_up != 0
+      or (c.foes[f].id == bomb and c.foes[f].signs & is_stone == 0 and not c.foes[f].is_halted)
+}
+/// [Walkers.Walker.floor] of who stands on nothing.
+export const no_floor: i32 = Terrains.no_face
+/// Whether whoever fights it loses it: it flies, or is in the ground. Who looks for something to fight still finds the
+/// one in the ground.
+export positional fn is_out_of_reach(c: Cast, n: u16 in 0..bodies_most) -> bool {
+  let f = foe_of(n) else { return false }
+  return flies(c, n)
+      or c.foes[f].is_hidden
+      or (c.foes[f].id == emperor and c.foes[f].signs & (is_fixed | stands_fast) != 0)
+}
+// Of the Emperor Bulblax nobody gets hold while nothing moves him.
+const emperor: u32 = 53
+/// Whether two that stand near each other can touch: the first half of `Creature::checkCollision`.
+export positional fn can_touch(c: Cast, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most) -> bool {
+  if passes_through(c, a, b) or passes_through(c, b, a) { return false }
+  if is_rooted(c, a, b) or is_rooted(c, b, a) or is_hidden(c, a, b) or is_hidden(c, b, a) { return false }
+  return c.bodies[a].is_solid
+      and c.bodies[b].is_solid
+      and c.bodies[a].stuck_to != b
+      and c.bodies[b].stuck_to != a
+      and c.bodies[a].is_alive
+      and c.bodies[b].is_alive
+}
+// `ignoreAtari` of a plant: no enemy and no other plant runs into it.
+positional fn is_rooted(c: Cast, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most) -> bool {
+  return c.bodies[a].kind == .plant and (c.bodies[b].kind == .foe or c.bodies[b].kind == .plant)
+}
+/// The color of the Pikmin that find what lies deep.
+export const white: u32 = 4
+// `ignoreAtari` of a heap: only white ones run into it while nothing looks out.
+positional fn is_hidden(c: Cast, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most) -> bool {
+  let m = mound_of(a) else { return false }
+  if c.mounds[m].is_open or not c.mounds[m].left.over(c.hauls[c.mounds[m].load].make.deepest).above(Gekkos.of("0.85")) {
+    return false
+  }
+  let i = piki_of(b) else { return true }
+  return c.bodies[b].kind != .piki or c.members[i].color != white
+}
+positional fn is_pod(c: Cast, b: u16 in 0..bodies_most) -> bool {
+  return any(for k in 0..c.thing_count { c.things[k].body == b and c.things[k].role == .pod })
+}
+// `ignoreAtari`.
+positional fn passes_through(c: Cast, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most) -> bool {
+  if let f = foe_of(a) {
+    if c.bodies[a].kind == .foe {
+      if c.foes[f].spares == b { return true }
+      if c.foes[f].lets_through and c.foes[f].signs & is_stone == 0 and (b < captains or c.bodies[b].kind == .foe) {
+        return true
+      }
+    }
+  }
+  // `ignoreAtari` of a captain on the way to a sprout.
+  if a < captains and c.captains[min(a, 1)].state == goes_to_sprout { return b < captains or is_pod(c, b) }
+  let i = piki_of(a) else { return false }
+  if c.pikis[i].state == piki_is_eaten or (c.pikis[i].state == piki_is_sucked and c.pikis[i].maw == b) { return true }
+  return is_walker(c, b)
+      and c.pikis[i].is_there
+      and (c.pikis[i].state == piki_flies or c.pikis[i].state == piki_hangs or c.pikis[i].state == piki_is_pulled)
+}
+/// Which Pikmin a body is, and the body of a Pikmin.
+export positional fn piki_of(n: u16 in 0..bodies_most) -> u32 in 0..pikis_most? {
+  if n < first_piki { return none }
+  let i: u32 in 0..pikis_most = u32(n - 2) else { return none }
+  return i
+}
+/// Which plant a body is.
+export positional fn plant_of(n: u16 in 0..bodies_most) -> u32 in 0..plants_most? {
+  if n < first_plant { return none }
+  let p: u32 in 0..plants_most = u32(n - 678) else { return none }
+  return p
+}
+/// Which drop a body is, and the body of a drop.
+export positional fn honey_of(n: u16 in 0..bodies_most) -> u32 in 0..honeys_most? {
+  if n < first_honey or n >= first_honey + honeys_most { return none }
+  let h: u32 in 0..honeys_most = u32(n - 619) else { return none }
+  return h
+}
+export positional fn honey_body(h: u32 in 0..honeys_most) -> u16 in 0..bodies_most { return u16(h + first_honey) }
+/// The same for sprouts.
+export positional fn sprout_of(n: u16 in 0..bodies_most) -> u32 in 0..sprouts_most? {
+  if n < first_sprout or n >= first_sprout + sprouts_most { return none }
+  let s: u32 in 0..sprouts_most = u32(n - 519) else { return none }
+  return s
+}
+export positional fn sprout_body(s: u32 in 0..sprouts_most) -> u16 in 0..bodies_most { return u16(s + first_sprout) }
+/// Which gate a body is, and the body of a gate.
+export positional fn gate_of(n: u16 in 0..bodies_most) -> u32 in 0..gates_most? {
+  if n < first_gate or n >= first_gate + gates_most { return none }
+  let g: u32 in 0..gates_most = u32(n - 643) else { return none }
+  return g
+}
+export positional fn gate_body(g: u32 in 0..gates_most) -> u16 in 0..bodies_most { return u16(g + first_gate) }
+/// Which heap a body is, and the body of a heap.
+export positional fn mound_of(n: u16 in 0..bodies_most) -> u32 in 0..mounds_most? {
+  if n < first_mound or n >= first_item { return none }
+  let m: u32 in 0..mounds_most = u32(n - 502) else { return none }
+  return m
+}
+export positional fn mound_body(m: u32 in 0..mounds_most) -> u16 in 0..bodies_most { return u16(m + first_mound) }
+export positional fn body_of(i: u32 in 0..pikis_most) -> u16 in 0..bodies_most { return u16(i + first_piki) }
+/// Which enemy a body is, and the body of an enemy.
+export positional fn foe_of(n: u16 in 0..bodies_most) -> u32 in 0..foes_most? {
+  if n < first_foe { return none }
+  let f: u32 in 0..foes_most = u32(n - 102) else { return none }
+  return f
+}
+export positional fn foe_body(f: u32 in 0..foes_most) -> u16 in 0..bodies_most { return u16(f + first_foe) }
+/// Which load a body is, and the body of a load.
+export positional fn load_of(n: u16 in 0..bodies_most) -> u32 in 0..loads_most? {
+  if n < first_load { return none }
+  let k: u32 in 0..loads_most = u32(n - 262) else { return none }
+  return k
+}
+export positional fn load_body(k: u32 in 0..loads_most) -> u16 in 0..bodies_most { return u16(k + first_load) }
+positional fn is_walker(c: Cast, n: u16 in 0..bodies_most) -> bool {
+  return c.bodies[n].kind == .captain or c.bodies[n].kind == .piki
+}
+/// Which of their balls do.
+export positional fn find_contacts(c: Cast, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most, to: &Parts.Contacts) {
+  let ta = c.bodies[a].tree
+  let tb = c.bodies[b].tree
+  if is_walker(c, a) == is_walker(c, b) {
+    Parts.touch_once(
+      c.trees[ta],
+      c.bodies[a].balls,
+      c.bodies[a].ball_scale,
+      c.trees[tb],
+      c.bodies[b].balls,
+      c.bodies[b].ball_scale,
+      &to,
+    )
+  } else {
+    Parts.touch_all(
+      c.trees[ta],
+      c.bodies[a].balls,
+      c.bodies[a].ball_scale,
+      c.trees[tb],
+      c.bodies[b].balls,
+      c.bodies[b].ball_scale,
+      &to,
+    )
+  }
+}
+/// How far two are from each other, `calcCollisionDistance`.
+export positional fn gap(c: Cast, a: u16 in 0..bodies_most, b: u16 in 0..bodies_most) -> Gekkos.Single {
+  let sum = c.bodies[a].w.radius.plus(c.bodies[b].w.radius)
+  return Points.length_of(Points.minus(c.bodies[a].w.center, c.bodies[b].w.center)).minus(sum)
+}

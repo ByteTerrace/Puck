@@ -1,14 +1,17 @@
 /// The checks of a module, which read the code that the reader wrote: what each function may do, what it keeps of the
 /// memory that it is handed, and whether it tells of a secret.
 ///
-/// The summaries come first, once for a module, callees before callers and a cycle of calls as one. Behind that each
-/// function stands alone, and any number of them can be checked at once.
+/// The summaries come first, once for a module, callees before callers and a cycle of calls as one. Threads that have
+/// nothing else to do can take turns in a cycle ([Board], [help]), which changes nothing of what comes out. Behind that
+/// each function stands alone, and any number of them can be checked at once.
 ///
 ///     let lies = stack(Summaries.Shapes)
+///     let walks = stack(Auditing.Walks(all = s.kept.zeros(m.functions.count)))
+///     let board = Auditing.Board()
 ///     let types = s.desk.types
-///     if not Auditing.summaries(types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort, crew) { return }
+///     if not Auditing.summaries(types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort, crew, [], &walks, board, &by) { return }
 ///     for k in 0..m.functions.count {
-///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret, effort) { return }
+///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret, effort, false) { return }
 ///     }
 module Auditing
 import Arenas
@@ -20,6 +23,7 @@ import Desks
 import Effects
 import Effort
 import Grammar
+import Graphs
 import Growable
 import Indexes
 import LifetimeTells
@@ -31,6 +35,7 @@ import Pages
 import Purposes
 import Reruns
 import Revealed
+import Rounds
 import Said
 import Secrecies
 import SecrecyTells
@@ -44,6 +49,67 @@ export struct Says { rows: [Modules.Kept] = [] }
 
 /// What each function of a module says, by its number, as [summaries] left it in a build before.
 export struct Found { says: [Says] = [] }
+
+// How many questions a walk asks at the most for somebody to hold them against what comes later.
+const most_asked: u32 = 1 << 10
+
+/// What the last walk of [summaries] over a function saw, for the check that stands behind all summaries ([function]).
+/// That walk had what the functions say in the end that it calls, or it would not have been the last one.
+export struct Walk {
+  is_silent: bool = false  /// Whether it was over the whole function and found no fault.
+  asked: [u32] = []        /// What it asked of where views lie, by the numbers of [Walks.questions].
+}
+
+/// The walks over the functions of a module, by their numbers, and all that they asked, each question once with how
+/// much was known of it. The functions of a module ask nearly the same.
+export struct Walks { all: &[Walk] = [] questions: &[Summaries.Question] = [] }
+
+// The questions of a module while it is walked.
+struct Asked { all: Lists.List(Summaries.Question) index: Indexes.Index }
+
+// The numbers of the questions [all] in [to], where new ones get one, in memory of [room]. `none` without that.
+positional fn numbered(to: &Asked, all: [Summaries.Question], room: &Supplies.Supply) -> [u32]? {
+  let made: &[u32] = room.zeros(length(all))
+  for k in 0..length(all) {
+    let one = all[k]
+    let next: u32 in 0..=Indexes.most = to.all.count else { return none }
+    let had = to.all.used()
+    let words: u64x4 = (
+      (u64(one.type) << 32)
+          | (u64(u8(one.one)) << 16)
+          | (u64(u8(one.other)) << 8)
+          | (if one.is_source then 1u64 else 0),
+      wrap(one.way & greatest(u64)),
+      wrap(one.way >> 64),
+      0
+    )
+    let found = Growable.find_or_insert(
+      into = &to.index,
+      hash = (seed) { hash(words, seed) },
+      number = next,
+      same = (n) { (had[n] else Summaries.Question()) == one },
+      from = &room.from,
+    ) else { return none }
+    if found == next { room.push(&to.all, one) }
+    made[k] = found else { return none }
+  }
+  return if room.short then none else made
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let asked = stack(Asked)
+  let a = Summaries.Question(type = 3, way = 1)
+  let b = Summaries.Question(type = 3, is_source = true, way = 1)
+  let c = Summaries.Question(type = 3, way = 2)
+  let first = numbered(&asked, stack([a, b]), &room) else { return false }
+  let second = numbered(&asked, stack([c, b, c]), &room) else { return false }
+  first == [0, 1] and second == [2, 1, 2] and asked.all.count == 3
+  asked.all.get(0) == a and asked.all.get(1) == b and asked.all.get(2) == c
+}
 
 // Has the function [at] of [m] say [made] beside what it said, which only grows where functions call each other. Returns
 // whether that is more. The rows last as long as [keep], and what is needed to find one comes from [room].
@@ -63,9 +129,9 @@ positional fn says(
   } else {
     // They stand in the order in which the function does that, so those of now come first.
     let index = stack(Indexes.Index)
-    for one in made { add(&own, &index, one, &room) }
+    for one in made { let _ = add(&own, &index, one, &room) }
     let before = own.count
-    for one in (f.keeps.view(m.kept.used()) else []) { add(&own, &index, one, &room) }
+    for one in (f.keeps.view(m.kept.used()) else []) { let _ = add(&own, &index, one, &room) }
     // All that it said before is among them, so it says more if there are more.
     if own.count == f.keeps.count or before == 0 { return false }
     keep.push_all(&m.kept, own.used())
@@ -74,9 +140,14 @@ positional fn says(
   return true
 }
 
-// Puts [one] behind the rows [to] if it is not among them.
-positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Modules.Kept, room: &Supplies.Supply) {
-  let next: u32 in 0..=Indexes.most = to.count else { return }
+// Puts [one] behind the rows [to] if it is not among them and gives its number.
+positional fn add(
+  to: &Lists.List(Modules.Kept),
+  index: &Indexes.Index,
+  one: Modules.Kept,
+  room: &Supplies.Supply,
+) -> u32? {
+  let next: u32 in 0..=Indexes.most = to.count else { room.mark_short() return none }
   let all: [Modules.Kept] = to.used()
   let found: u32? = Growable.find_or_insert(
     into = &index,
@@ -85,8 +156,10 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
     same = (n) { is_same(all[n] else Modules.Kept(), one) },
     from = &room.from,
   )
-  if found == none { room.mark_short() }
-  if (found else next) == next { room.push(&to, one) }
+  let at = found else { room.mark_short() return none }
+  if at == next { room.push(&to, one) }
+  if room.short { return none }
+  return at
 }
 
 positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
@@ -115,88 +188,171 @@ positional fn open_rows(
   let _ = says(&m, at, all.used(), &keep, &room)
 }
 
-// Has the function [at] say what [l] found. Returns whether that is more than it said.
-positional fn publish(
-  types: &Types.Table,
-  m: &Modules.Module,
-  at: u32,
-  l: &Lifetimes.Lifetimes,
-  reveals: [Revealed.Told],
-  keep: &Supplies.Supply,
-  room: &Supplies.Supply,
+// What the walks of a function asked, each walk a row: the numbers of its questions in [Asked], or with [is_any] more
+// than were written down, so that only the types are known. [next] is one more than the row before of the function.
+struct Rest { asked: [u32] is_any: bool = false next: u32 = 0 }
+
+// Whether a fact that came after the first [since] is one that the walks asked for, whose types are [types] and whose
+// questions are the [rests] from [first] on, one more than their row. All other facts change nothing of what they say.
+positional fn is_stale(
+  facts: &Summaries.Shapes,
+  questions: [Summaries.Question],
+  rests: [Rest],
+  types: u64,
+  first: u32,
+  since: u32,
 ) -> bool {
-  let f = m.functions.get(at) else { return false }
-  let all = stack(Lists.List(Modules.Kept))
-  room.push(&all, Summaries.read_row(l.gaps, l.runs_again, l.leaving.has_run))
-  for one in reveals { room.push(&all, Summaries.row_of(Revealed.sentence(one))) }
-  Summaries.put_said(&types, &m, f, l.said.used(), &all, &room)
-  return says(&m, at, all.used(), &keep, &room)
+  for nth in since..facts.count_of() {
+    let row = facts.row(nth + 1)
+    if types & Summaries.type_bit(row.type) == 0 { continue }
+    // Who asked without a word of it here asked for anything.
+    if first == 0 { return true }
+    var at = first
+    while at != 0 bound greatest(u32) {
+      let rest = rests[at - 1] else { return true }
+      if rest.is_any { return true }
+      for k in rest.asked {
+        let one = questions[k] else { return true }
+        if one.type == row.type and Summaries.meets(one, row) { return true }
+      }
+      at = rest.next
+    }
+  }
+  return false
 }
 
-// Whether a fact came since the walk that began with [since] of them, about a type that it [asked] about.
-positional fn is_stale(facts: &Summaries.Shapes, asked: u64, since: u32) -> bool {
-  let came: [Summaries.Lies] = facts.rows.used()[since..] else []
-  return any(for one in came { asked & Summaries.type_bit(one.type) != 0 })
+// Puts the row [earlier] of a function, one more than its place, and those behind it behind the ones from [first] on, and
+// returns the first of all, or 0 where that leads nowhere, which says nothing of what was asked ([is_stale]).
+positional fn behind(rests: &[Rest], first: u32, earlier: u32) -> u32 {
+  if first == 0 { return earlier }
+  var last = first
+  while true bound greatest(u32) {
+    let row = &rests[last - 1] else { return 0 }
+    if row.next == 0 {
+      row.next = earlier
+      return first
+    }
+    last = row.next
+  }
+  return 0
+}
+
+example {
+  let rests = stack([Rest(asked = []), Rest(asked = [], next = 1), Rest(asked = []), Rest(asked = [], next = 3)])
+  behind(&rests, 2, 4) == 2 and rests[1].next == 1 and rests[0].next == 4 and rests[3].next == 3 and rests[2].next == 0
+  behind(&rests, 0, 2) == 2 and behind(&rests, 2, 0) == 2 and rests[2].next == 0
+  behind(&rests, 9, 2) == 0
+}
+
+// Of two types with one bit, and of two members of one type, only what was asked for counts.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let facts = stack(Summaries.Shapes)
+  let questions = stack([Summaries.Question(type = 3, way = 1), Summaries.Question(type = 9, way = 2)])
+  let rests = stack([
+    Rest(asked = stack([0u32])),
+    Rest(asked = stack([1u32]), next = 1),
+    Rest(asked = [], is_any = true)
+  ])
+  let bits = Summaries.type_bit(3) | Summaries.type_bit(9)
+  facts.note(&room, Summaries.Lies(type = 3, view = 1))
+  is_stale(&facts, questions, rests, bits, 1, 0) and is_stale(&facts, questions, rests, bits, 2, 0)
+  not is_stale(&facts, questions, rests, bits, 2, 1)
+  is_stale(&facts, questions, rests, bits, 0, 0) and not is_stale(&facts, questions, rests, 0, 0, 0)
+  facts.note(&room, Summaries.Lies(type = 67, view = 1))
+  facts.note(&room, Summaries.Lies(type = 3, view = 2))
+  facts.note(&room, Summaries.Lies(type = 3, how = .kin, view = 1))
+  not is_stale(&facts, questions, rests, bits, 2, 1) and is_stale(&facts, questions, rests, bits, 3, 1)
+  facts.note(&room, Summaries.Lies(type = 9, view = 2))
+  is_stale(&facts, questions, rests, bits, 2, 1) and not is_stale(&facts, questions, rests, bits, 1, 1)
 }
 
 // Whether the rows [a] and [b] of [m] say the same, in the same order.
 positional fn is_same_said(m: &Modules.Module, a: Spans.Span, b: Spans.Span) -> bool {
   if a.count != b.count { return false }
-  let first: [Modules.Kept] = a.view(m.kept.used()) else []
-  let second: [Modules.Kept] = b.view(m.kept.used()) else []
-  return all(for k in 0..length(first) { is_same(first[k] else Modules.Kept(), second[k] else Modules.Kept()) })
+  let first: [Modules.Kept] = a.view(m.kept.used()) else { return false }
+  let second: [Modules.Kept] = b.view(m.kept.used()) else { return false }
+  if length(first) != a.count or length(second) != b.count { return false }
+  return all(for k in 0..length(first) { is_same(first[k], second[k]) })
 }
 
 // Whether a function of [group] calls one of it.
 positional fn is_round(order: &Callorder.Order, group: [u32]) -> bool {
   if length(group) != 1 { return true }
-  for at in group { for to in order.callees(at) { if to == at { return true } } }
-  return false
+  return any(for at in group { any(for to in order.callees(at) { to == at }) })
 }
 
-// Walks the function [at] for what it keeps. Returns whether its rows say more than before, or `none` if there was not
-// enough memory.
-positional fn keeps(
+// What a turn of a function found, in memory of the thread that walked it. None of it is said before [ends_turn].
+struct Made {
+  asks: Comparables.Asked
+  instances: u32 = 0
+  rows: [Modules.Kept] = []              // What the function does, as [says] takes it.
+  is_silent: bool = false                // [Walk.is_silent]
+  types: u64 = 0                         // What it asked of where views lie: the types ([Summaries.Shapes.asked]),
+  questions: [Summaries.Question] = []  // and each question,
+  is_any: bool = false                   // or whether there was no room for all.
+  lies: [Summaries.Lies] = []            // What it learned of that.
+  is_held: bool = false                  // Whether it has to be walked with no other beside it.
+}
+
+// Walks the function [at] for what it keeps. All of it comes from [room], and `false` says that this had not enough.
+positional fn walks(
+  to: &Made,
   types: &Types.Table,
   m: &Modules.Module,
   others: &[Modules.Shown],
   at: u32,
+  f: Modules.Function,
+  body: &Core.Body,
   facts: &Summaries.Shapes,
-  keep: &Supplies.Supply,
-  rows: &Supplies.Supply,
+  room: &Supplies.Supply,
   from: &Memory.Source,
   effort: Effort.Effort,
-) -> bool? {
-  if not Callorder.has_code(&m, at) { return false }
-  let f = m.functions.get(at) else { return false }
-  let room = stack(Supplies.Supply)
-  room.open(&from)
+  is_cycle: bool,
+  is_beside: bool,
+) -> bool {
   // Nobody calls a `migrate`, so nothing has to be said of one that has no code.
-  if f.awaits_before { return false }
+  if f.awaits_before { return true }
+  let all = stack(Lists.List(Modules.Kept))
   // What the code that is there does says nothing of what the whole of it does.
   if f.is_wrong {
-    let lost = stack(Lists.List(Modules.Kept))
-    room.push(&lost, Summaries.read_row(.unread, true, false))
-    let is_new = says(&m, at, lost.used(), &rows, &room)
-    if room.short { return none }
-    return is_new
+    room.push(&all, Summaries.read_row(.unread, true, false))
+    to.rows = all.used()
+    return not room.short
   }
-  let body = stack(Core.Body)
-  if not Core.show(&m.core, f.code, &body) { return false }
+  let asks: &[Summaries.Question] = room.zeros(most_asked)
+  let before = facts.count_of()
+  facts.listens(asks)
   let l = stack(Lifetimes.Lifetimes)
   l.effort = effort
-  if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return none }
+  l.is_beside = is_beside
+  if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &room, &from) { return false }
+  to.is_held = l.is_held
+  if l.is_held { return true }
+  to.types = facts.asked
+  if let heard = facts.questions() { to.questions = heard } else { to.is_any = true }
+  // A walk that went on into a function of the same cycle rests on what that one calls, and nobody has it walked again
+  // where that says more.
+  to.is_silent = not to.is_any and l.faults.count == 0 and not (is_cycle and l.joined.count != 0)
+  let lies = stack(Lists.List(Summaries.Lies))
+  for nth in before..facts.count_of() { room.push(&lies, facts.row(sat(nth + 1))) }
+  to.lies = lies.used()
   let reveals = stack(Lists.List(Revealed.Told))
-  if not Revealed.of_params(&types, &m, others, &body, &reveals, &from) { return none }
-  let is_new = publish(&types, &m, at, &l, reveals.used(), &rows, &room)
-  if room.short { return none }
-  return is_new
+  if not Revealed.of_params(&types, &m, others, &body, &reveals, &from) { return false }
+  room.push(&all, Summaries.read_row(l.gaps, l.runs_again, l.leaving.has_run))
+  for one in reveals.used() { room.push(&all, Summaries.row_of(Revealed.sentence(one))) }
+  Summaries.put_said(&types, &m, f, l.said.used(), &all, &room)
+  to.rows = all.used()
+  return not room.short
 }
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
 /// and all else from [work], which has behind each walk what it had before. `false` says that there was not enough
 /// memory, or that somebody ended the work of [crew] ([Crews.goes_on]). [had] is what a build before found of the same
-/// module, one or none: then no function is walked for it.
+/// module, one or none: then no function is walked for it. What the walks saw goes into [walks].
 export positional fn summaries(
   tables: &[Types.Table],
   m: &Modules.Module,
@@ -209,6 +365,8 @@ export positional fn summaries(
   effort: Effort.Effort,
   crew: Crews.Crew,
   had: [Found],
+  walks: &Walks,
+  board: Board,
   by: &Pages.System,
 ) -> bool {
   // A walk that finds more writes all rows of its function anew, so what the walks of a cycle leave behind is many times
@@ -218,20 +376,594 @@ export positional fn summaries(
   apart.count_as(u32(Purposes.Purpose.reading))
   let rows = stack(Supplies.Supply)
   rows.open(&apart.source)
-  let is_done = worked_out(tables, &m, others, &tree, &keep, &rows, &facts, &book, &work, effort, crew, had)
-  var count: u64 = 0
-  for f in m.functions.used() { count = sat(count + f.keeps.count) }
-  let last = stack(Lists.List(Modules.Kept))
-  last = Lists.List(memory = keep.zeros(count))
-  for k in 0..m.functions.count {
-    let row = &m.functions.used()[k] else { break }
-    let at = last.count
-    let _ = keep.put_all(&last, row.keeps.view(m.kept.used()) else [])
-    row.keeps = Spans.between(at = at, end = last.count)
+  let is_done = worked_out(
+    tables,
+    &m,
+    others,
+    &tree,
+    &keep,
+    &rows,
+    &facts,
+    &book,
+    &work,
+    effort,
+    crew,
+    had,
+    &walks,
+    board,
+  )
+  let done = is_done and not rows.short and share_rows(&m, &rows, &keep)
+  // A failed walk can still point into the arena about to close. No unfinished span can escape.
+  if not done {
+    m.kept = Lists.List(memory = [])
+    for k in 0..m.functions.count {
+      let f = &m.functions.used()[k] else { break }
+      if f.marks & .imported == .none { f.keeps = Spans.Span() }
+    }
   }
-  m.kept = last
   apart.close()
-  return is_done and not keep.short
+  return done
+}
+
+// The same effects pass through many functions, especially in a cycle. Share the complete rows, keeping
+// the order and every occurrence. The index and the growing table go with the walks.
+positional fn share_rows(m: &Modules.Module, room: &Supplies.Supply, keep: &Supplies.Supply) -> bool {
+  var count: u64 = 0
+  for f in m.functions.used() {
+    if f.marks & .imported == .none { count = sat(count + f.keeps.count) }
+  }
+  let order: &[u32] = keep.zeros(count)
+  if keep.short { return false }
+  let index = stack(Indexes.Index)
+  let table = stack(Lists.List(Modules.Kept))
+  var at: u32 = 0
+  for k in 0..m.functions.count {
+    let row = &m.functions.used()[k] else { return false }
+    if row.marks & .imported != .none { continue }
+    let own = row.keeps.view(m.kept.used()) else { return false }
+    row.keeps.at = at
+    for one in own {
+      let number = add(&table, &index, one, &room) else { return false }
+      order[at] = number else { return false }
+      at = at + 1 else { return false }
+    }
+  }
+  let kept = keep.copy(table.used())
+  if keep.short { return false }
+  m.kept = Lists.List(memory = kept, count = table.count) else { return false }
+  m.sentence_order = order
+  return true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Modules.Module)
+  let first = Modules.Kept(words = u64x4(1))
+  let second = Modules.Kept(words = u64x4(1), below = u64x2(2))
+  let third = Modules.Kept(words = u64x4(1), more = u64x2(3))
+  m.kept = Lists.List(memory = stack([first, second, first, third]), count = 4)
+  let a = Spans.Span(count = 3)
+  let b = Spans.Span(at = 1, count = 3)
+  let imported = Modules.Function(marks = .imported, keeps = Spans.Span(at = 7, count = 4), keeps_from = 1)
+  m.functions = Lists.List(
+    memory = stack([Modules.Function(keeps = a), Modules.Function(keeps = b), imported]),
+    count = 3,
+  )
+  share_rows(&m, &room, &room)
+  m.kept.count == 3
+  (m.functions.get(2) else Modules.Function()).keeps == imported.keeps
+  m.sentence_order == stack([0u32, 1, 0, 1, 0, 2])
+  let rows = Modules.sentences(&m, (m.functions.get(1) else Modules.Function()).keeps)
+  is_same(Modules.sentence(rows, 0), second)
+  is_same(Modules.sentence(rows, 1), first)
+  is_same(Modules.sentence(rows, 2), third)
+}
+
+// Of each function when it was walked last and when it said more then, both counted in turns, and how much was known of
+// views behind that: in a cycle only who calls one that says more has to be walked again. And what its walks asked of
+// views: the types ([Made.types]), and the first row of [Rest], one more than its place.
+struct Track { walked: u32 = 0 grown: u32 = 0 knew: u32 = 0 types: u64 = 0 rests: u32 = 0 }
+
+// What the turn of a seat changed: what stood there before, and what is left to say behind the round.
+struct Taken {
+  is_there: bool = false
+  row: Modules.Function = Modules.Function()
+  track: Track = Track()
+  walk: Walk = Walk()
+  types: u64 = 0                 // [Made.types],
+  is_more: bool = false          // whether the function says more than before,
+  lies: [Summaries.Lies] = []    // and [Made.lies].
+}
+
+// The functions that are walked now, one or those of a cycle, in rounds of one turn for each ([Rounds]). A turn reads what
+// the functions say that it calls, which stand beside it, and all read what is known of views. So the turns of a round can
+// be taken on any threads, and what they leave is what they leave one behind the other.
+struct Group {
+  tables: &[Types.Table] = []
+  m: &[Modules.Module] = []
+  others: &[Modules.Shown] = []
+  facts: &[Summaries.Shapes] = []
+  keep: &[Supplies.Supply] = []
+  rows: &[Supplies.Supply] = []
+  seen: &[Walk] = []
+  effort: Effort.Effort = Effort.Effort()
+  crew: Crews.Crew = Crews.Crew()
+  order: Callorder.Order = Callorder.Order()
+  tracks: &[Track] = []
+  questions: Asked
+  rests: Lists.List(Rest)
+  cycle: Cycle = Cycle()
+  has_instances: bool = false
+  is_known: bool = false   // Whether a build before found what the functions say.
+  pass: u32 = 0
+  number: u32 = 0          // Which group of [order] it is,
+  members: [u32] = []      // and its functions.
+  is_cycle: bool = false
+  is_shared: bool = false  // Whether other threads take turns.
+  turns: u32 = 0           // How many turns there were before this round, two for each seat ([Track]).
+  round: Rounds.Round = Rounds.Round()
+  taken: &[Taken] = []
+  failed: bool = false
+}
+
+/// Where a thread that works out summaries shows the round under way, for others to take turns in ([help]).
+export struct Open { group: u64 = 0 }
+
+/// What the threads that read modules side by side share: whose turn it is, and the [Open] of this one.
+export struct Board { turn: Crews.Turn = Crews.Turn() open: &[Open] = [] }
+
+/// Takes one turn in the round that [open] shows, with memory of [work]. Returns `false` if there is none to take now.
+/// The caller has [turn], and has it again when this returns.
+export positional fn help(open: &Open, work: &Arenas.Arena, turn: Crews.Turn) -> bool {
+  if open.group == 0 { return false }
+  let g = unsafe { &view_from_pointer(&[Group], ptr(open.group), 1)[0] }
+  return takes_turn(&g, &work, turn)
+}
+
+// The seat of [g] whose turn can begin. Those that have nothing to do are passed over.
+positional fn next_due(g: &Group) -> u32? {
+  while not g.failed bound greatest(u32) {
+    if let stop = g.round.settled() { settle(&g, stop) }
+    let nth = g.round.next() else {
+      if g.round.settled() == none { return none }
+      continue
+    }
+    if is_due(&g, nth) {
+      if Crews.goes_on(g.crew) { return nth }
+      g.failed = true
+    }
+    g.round.ends(nth)
+  }
+  return none
+}
+
+positional fn is_due(g: &Group, nth: u32) -> bool {
+  let at = g.members[nth] else { return false }
+  let m = &g.m[0] else { return false }
+  let facts = &g.facts[0] else { return false }
+  if not Callorder.has_code(&m, at) { return false }
+  let track = g.tracks[at] else { return false }
+  return due(&g.cycle, g.number, track.walked, track.knew != facts.count_of(), g.order.callees(at), g.tracks)
+}
+
+// Takes one turn, with memory of [work], which has behind it what it had before. The caller has [turn], and while the
+// function is walked nobody has.
+positional fn takes_turn(g: &Group, work: &Arenas.Arena, turn: Crews.Turn) -> bool {
+  let nth = next_due(&g) else { return false }
+  let mark = work.mark()
+  let made = stack(Made(asks = Comparables.Asked()))
+  let room = stack(Supplies.Supply)
+  room.open(&work.source)
+  let is_made = walks_apart(&made, &g, nth, &room, &work.source, turn)
+  if is_made and not room.short {
+    ends_turn(&g, nth, &made, &room)
+  } else {
+    g.failed = true
+    g.round.ends(nth)
+  }
+  work.reset(mark)
+  Crews.ring_turn(turn)
+  return true
+}
+
+// Walks the function of the seat [nth], and gives [turn] up for as long as that takes.
+positional fn walks_apart(
+  to: &Made,
+  g: &Group,
+  nth: u32,
+  room: &Supplies.Supply,
+  from: &Memory.Source,
+  turn: Crews.Turn,
+) -> bool {
+  let at = g.members[nth] else { return false }
+  let types = &g.tables[0] else { return false }
+  let known = &g.facts[0] else { return false }
+  let facts = stack(Summaries.Shapes)
+  facts.copy(&known, &room)
+  // The lists of a module can move to other memory while a turn ends. What lies in them stays where it was, and a turn
+  // reads only rows that nobody writes meanwhile.
+  let m = stack(Modules.Module)
+  m = g.m[0] else { return false }
+  let others = g.others
+  let tables = g.tables
+  let effort = g.effort
+  let members = g.members
+  let is_cycle = g.is_cycle
+  let is_beside = g.is_cycle and g.is_shared and not g.round.is_alone
+  let has_instances = g.has_instances
+  let is_known = g.is_known
+  Crews.give_up(turn)
+  let is_made = works(
+    &to,
+    tables,
+    &types,
+    &m,
+    others,
+    at,
+    members,
+    &facts,
+    &room,
+    &from,
+    effort,
+    is_cycle,
+    is_beside,
+    has_instances,
+    is_known,
+  )
+  Crews.take(turn)
+  return is_made
+}
+
+// What the function [at] asks of its open types, and what it does with memory, unless that [is_known].
+positional fn works(
+  to: &Made,
+  tables: &[Types.Table],
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  members: [u32],
+  facts: &Summaries.Shapes,
+  room: &Supplies.Supply,
+  from: &Memory.Source,
+  effort: Effort.Effort,
+  is_cycle: bool,
+  is_beside: bool,
+  has_instances: bool,
+  is_known: bool,
+) -> bool {
+  let f = m.functions.get(at) else { return false }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return false }
+  to.asks = Comparables.asked(&types, &m, at, &body)
+  to.instances = f.instances
+  if f.opens != 0 and (has_instances or to.asks.payloads != 0) {
+    let desk = stack(Desks.Desk)
+    desk.types = tables
+    desk.room.open(&from)
+    to.instances = Comparables.instances(&desk, &m, f, &body, members)
+    if desk.room.short { return false }
+  }
+  if is_known { return true }
+  return walks(&to, &types, &m, others, at, f, &body, &facts, &room, &from, effort, is_cycle, is_beside)
+}
+
+// Has the function of the seat [nth] say what its turn found.
+positional fn ends_turn(g: &Group, nth: u32, made: &Made, room: &Supplies.Supply) {
+  if made.is_held {
+    g.round.holds(nth)
+    return
+  }
+  let is_said = says_turn(&g, nth, &made, &room)
+  if not is_said { g.failed = true }
+  if is_said and length(made.lies) != 0 { g.round.finds(nth) } else { g.round.ends(nth) }
+}
+
+// The same without the round. `false` says that there was not enough memory.
+positional fn says_turn(g: &Group, nth: u32, made: &Made, room: &Supplies.Supply) -> bool {
+  let at = g.members[nth] else { return false }
+  let m = &g.m[0] else { return false }
+  let rows = &g.rows[0] else { return false }
+  let track = &g.tracks[at] else { return false }
+  let walk = &g.seen[at] else { return false }
+  let taken = &g.taken[nth] else { return false }
+  let facts = &g.facts[0] else { return false }
+  let f = m.functions.get(at) else { return false }
+  taken = Taken(is_there = true, row = f, track = track, walk = walk)
+  let asks = made.asks
+  if made.instances != 0 { g.has_instances = true }
+  var is_more = asks.compares != f.compares
+      or asks.ranks != f.ranks
+      or asks.converts != f.converts
+      or asks.payloads != f.payloads
+      or asks.buries_secret != f.buries_secret
+      or asks.buries_view != f.buries_view
+      or asks.copies != f.copies
+      or made.instances != f.instances
+  if is_more {
+    if g.pass == 2 { g.cycle.group = none }
+    if let row = &m.functions.used()[at] {
+      row.compares = asks.compares
+      row.ranks = asks.ranks
+      row.converts = asks.converts
+      row.payloads = asks.payloads
+      row.buries_secret = asks.buries_secret
+      row.buries_view = asks.buries_view
+      row.copies = asks.copies
+      row.instances = made.instances
+    }
+  }
+  if not g.is_known {
+    walk.is_silent = made.is_silent
+    walk.asked = numbered(&g.questions, made.questions, &rows) else { return false }
+    // A walk that asked nothing rests on no fact.
+    if made.types != 0 {
+      rows.push(&g.rests, Rest(asked = walk.asked, is_any = made.is_any, next = track.rests))
+      track.rests = g.rests.count
+    }
+    if says(&m, at, made.rows, &rows, &room) { is_more = true }
+  }
+  track.types = track.types | made.types
+  track.walked = g.turns + 2 * u64(nth) + 1 else { return false }
+  if is_more { track.grown = g.turns + 2 * u64(nth) + 2 else { return false } }
+  track.knew = facts.count_of()
+  taken.types = made.types
+  taken.is_more = is_more
+  taken.lies = rows.copy(made.lies)
+  return not rows.short and not room.short
+}
+
+// The round of [g] stopped at the seat [stop]: takes back the turns behind it, and adds what it learned of views.
+positional fn settle(g: &Group, stop: u32) {
+  let m = &g.m[0] else { return }
+  let facts = &g.facts[0] else { return }
+  let keep = &g.keep[0] else { return }
+  for k in u64(stop) + 1..length(g.taken) {
+    let taken = &g.taken[k] else { break }
+    if not taken.is_there { continue }
+    let at = g.members[k] else { break }
+    if let row = &m.functions.used()[at] { row = taken.row }
+    if let track = &g.tracks[at] { track = taken.track }
+    if let walk = &g.seen[at] { walk = taken.walk }
+    taken = Taken()
+  }
+  if g.round.is_done(stop) {
+    let taken = &g.taken[stop] else { return }
+    for one in taken.lies { facts.note(&keep, one) }
+    if keep.short { g.failed = true }
+    let at = g.members[stop] else { return }
+    if let track = &g.tracks[at] { track.knew = facts.count_of() }
+  }
+  g.round.resume()
+}
+
+// What stands at a seat of a [Group] whose seats are numbered as its functions are, for the example below.
+struct Standing { keeps: Spans.Span is_silent: bool track: Track is_there: bool is_more: bool }
+
+positional fn standing(g: &Group, nth: u32) -> Standing {
+  let taken = g.taken[nth] else Taken(is_there = true)
+  let m = &g.m[0] else { fault("missing module of a group") }
+  return Standing(
+    keeps = (m.functions.get(nth) else Modules.Function()).keeps,
+    is_silent = (g.seen[nth] else Walk()).is_silent,
+    track = g.tracks[nth] else Track(),
+    is_there = taken.is_there,
+    is_more = taken.is_more,
+  )
+}
+
+// Of two functions that do not call each other the second one is done first. Then the first one learns something of views,
+// so what the second one said is taken back with all that stood beside it, and it has its turn again. The third one has to
+// be alone.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack([Supplies.Supply; 1])
+  room[0].open(&arena.source)
+  let m = stack([Modules.Module; 1])
+  let one = Modules.Function(code = Core.Code(regions = Spans.Span(count = 1)))
+  m[0].functions = Lists.List(memory = stack([one, one, one]), count = 3)
+  let facts = stack([Summaries.Shapes; 1])
+  let g = stack(Group)
+  g.m = &m
+  g.facts = &facts
+  g.keep = &room
+  g.rows = &room
+  g.seen = stack([Walk; 3])
+  g.tracks = stack([Track; 3])
+  g.order = Callorder.Order(firsts = stack([0u32, 0, 0, 0]))
+  g.members = stack([0u32, 1, 2])
+  seated(&g, stack([0u32, 0, 0]), &room[0])
+  g.round.begin()
+  next_due(&g) == 0 and next_due(&g) == 1 and next_due(&g) == 2
+  let first = Modules.Kept(words = u64x4(1))
+  let second = Modules.Kept(words = u64x4(2))
+  let asked = Summaries.Question(type = 3)
+  let early = stack(Made(
+    asks = Comparables.Asked(),
+    rows = stack([first]),
+    is_silent = true,
+    types = 8,
+    questions = stack([asked]),
+  ))
+  ends_turn(&g, 1, &early, &room[0])
+  let before = standing(&g, 1)
+  before.keeps.count == 1 and before.is_silent and before.track.grown == 4 and before.is_more
+  let held = stack(Made(asks = Comparables.Asked(), is_held = true))
+  ends_turn(&g, 2, &held, &room[0])
+  next_due(&g) == none
+  let late = stack(Made(asks = Comparables.Asked(), lies = stack([Summaries.Lies(type = 3)])))
+  ends_turn(&g, 0, &late, &room[0])
+  facts[0].count_of() == 0
+  next_due(&g) == 1
+  let none_yet = standing(&g, 1)
+  facts[0].count_of() == 1 and standing(&g, 0).track.knew == 1 and standing(&g, 0).is_there
+  none_yet.keeps.count == 0 and not none_yet.is_silent and none_yet.track == Track() and not none_yet.is_there
+  ends_turn(&g, 1, &stack(Made(asks = Comparables.Asked(), rows = stack([second]))), &room[0])
+  let after = standing(&g, 1)
+  let rows = Modules.sentences(&m[0], after.keeps)
+  rows.count == 1 and is_same(Modules.sentence(rows, 0), second) and after.track.knew == 1
+  next_due(&g) == 2 and not g.round.is_alone
+  ends_turn(&g, 2, &held, &room[0])
+  next_due(&g) == 2 and g.round.is_alone
+  ends_turn(&g, 2, &stack(Made(asks = Comparables.Asked())), &room[0])
+  next_due(&g) == none and g.round.is_over() and not g.failed
+}
+
+// Has each of the group of [g] its turn, on this thread and on those that [board] shows the round to. Returns whether
+// somebody says more than before, or `none` if that came to no end.
+positional fn goes_round(g: &Group, work: &Arenas.Arena, board: Board) -> bool? {
+  let facts = &g.facts[0] else { return none }
+  let before = facts.count_of()
+  let taken = g.taken
+  for k in 0..length(taken) { taken[k] = Taken() }
+  Crews.take(board.turn)
+  g.round.begin()
+  if g.is_shared {
+    if let open = &board.open[0] { unsafe { open.group = u64(address(g)) } }
+    Crews.ring_turn(board.turn)
+  }
+  while not g.failed and not g.round.is_over() bound greatest(u32) {
+    if takes_turn(&g, &work, board.turn) { continue }
+    // Nobody else is there to end what is left.
+    if g.round.running == 0 {
+      if not g.round.is_over() { g.failed = true }
+      break
+    }
+    Crews.wait_turn(board.turn)
+  }
+  // Others read all this as long as they walk.
+  while g.round.running != 0 unbounded { Crews.wait_turn(board.turn) }
+  if let open = &board.open[0] { open.group = 0 }
+  Crews.give_up(board.turn)
+  if g.failed { return none }
+  g.turns = g.turns + 2 * length(g.members) else { return none }
+  return facts.count_of() != before or any(for one in taken { one.is_more })
+}
+
+// After the first round of a recursive group each member has had one turn. Keep spans, since the rows
+// are appended even on a restart. The backing storage can move before the next pass.
+struct Turn { said: Spans.Span asked: u64 = 0 }
+
+struct Cycle { group: u32? = none facts: u32 = 0 turns: &[Turn] = [] }
+
+// Compare the schedule at the actual turn, not at the start of the round. An earlier callee may
+// have grown in between. A turn due to new facts alone would be absent on a restart with those
+// facts known from the outset. Run it, but never reuse the rest of this cycle.
+positional fn due(c: &Cycle, g: u32, last: u32, more_facts: bool, callees: [u32], tracks: [Track]) -> bool {
+  if last == 0 or any(for to in callees { (tracks[to] else Track()).grown > last }) { return true }
+  if not more_facts { return false }
+  if c.group == g { c.group = none }
+  return true
+}
+
+example {
+  let c = stack(Cycle(group = 1))
+  let early = stack([Track(grown = 2)])
+  let late = stack([Track(grown = 4)])
+  not due(&c, 1, 3, false, [0], early)
+  due(&c, 1, 3, true, [0], late) and c.group == 1
+  due(&c, 1, 3, true, [0], early) and c.group == none
+}
+
+// Facts only grow. An equal count rules out any new fact during the saved rounds or since.
+// An earlier callee that changed rules out reuse in [worked_out]. Every member started empty
+// and grew in its first turn. With the same rows then, closed functions have the same inputs
+// for the remaining turns, in the same order ([due]).
+positional fn reuse_rounds(
+  c: &Cycle,
+  m: &Modules.Module,
+  order: &Callorder.Order,
+  g: u32,
+  facts: u32,
+  final_rows: [Spans.Span],
+  tracks: &[Track],
+) -> bool? {
+  if c.group != g or c.facts != facts { return false }
+  let group = order.group(g)
+  if length(group) == 0 or length(group) != length(c.turns) { return false }
+  for k in 0..length(group) {
+    let at = group[k]
+    let f = m.functions.get(at) else { return false }
+    let turn = c.turns[k] else { return false }
+    if f.opens != 0 or turn.said.count == 0 or not is_same_said(&m, turn.said, f.keeps) { return false }
+  }
+  // Only after the last comparison can the old answers take the place of this round.
+  // Keep the questions of both this round and the reused ones for any facts still to come.
+  for k in 0..length(group) {
+    let at = group[k]
+    let f = &m.functions.used()[at] else { return none }
+    let turn = c.turns[k] else { return none }
+    f.keeps = final_rows[at] else { return none }
+    let track = &tracks[at] else { return none }
+    track.types = track.types | turn.asked
+  }
+  return true
+}
+
+example {
+  let m = stack(Modules.Module)
+  let one = Spans.Span(count = 1)
+  let two = Spans.Span(at = 1, count = 1)
+  let functions = stack([Modules.Function(keeps = one), Modules.Function(keeps = two)])
+  m.functions = Lists.List(memory = &functions, count = 2)
+  let rows = stack([Modules.Kept(), Modules.Kept(), Modules.Kept()])
+  m.kept = Lists.List(memory = &rows, count = 3)
+  let order = stack(Callorder.Order(
+    functions = stack([0, 1]),
+    ends = stack([2]),
+    count = 1,
+    firsts = stack([0, 1, 2]),
+    calls = stack([1, 0]),
+  ))
+  let turns = stack([Turn(said = one, asked = 2), Turn(said = Spans.Span(at = 2, count = 1), asked = 4)])
+  let c = stack(Cycle(group = 0, facts = 3, turns = &turns))
+  let final_rows = stack([Spans.Span(count = 2), Spans.Span(at = 1, count = 2)])
+  let tracks = stack([Track(types = 1), Track(types = 2)])
+  reuse_rounds(&c, &m, &order, 0, 4, final_rows, &tracks) == false
+  functions[1].opens = 1
+  reuse_rounds(&c, &m, &order, 0, 3, final_rows, &tracks) == false
+  functions[1].opens = 0
+  rows[2].below = u64x2(1)
+  reuse_rounds(&c, &m, &order, 0, 3, final_rows, &tracks) == false
+  functions[0].keeps.count == 1 and tracks[0].types == 1
+  rows[2].below = u64x2(0)
+  reuse_rounds(&c, &m, &order, 0, 3, final_rows, &tracks) == true
+  functions[0].keeps.count == 2 and functions[1].keeps.count == 2
+  tracks[0].types == 3 and tracks[1].types == 6
+}
+
+// Whether the summary of the function [at] rests on too little that is known of views ([is_stale]).
+positional fn is_stale_now(g: &Group, at: u32, since: u32) -> bool {
+  let track = g.tracks[at] else { return true }
+  let facts = &g.facts[0] else { return true }
+  return is_stale(&facts, g.questions.all.used(), g.rests.used(), track.types, track.rests, since)
+}
+
+// Gives the functions of the group of [g] their seats, each beside those that it calls and those that call it. [seats] has
+// room for the seat of each function, one more than its number.
+positional fn seated(g: &Group, seats: &[u32], room: &Supplies.Supply) -> bool {
+  let count = u32(min(length(g.members), greatest(u32)))
+  g.taken = room.zeros(count)
+  g.round.seats = room.zeros(count)
+  for k in 0..count {
+    let at = g.members[k] else { return false }
+    seats[at] = k + 1 else { return false }
+  }
+  let edges = stack(Lists.List(Graphs.Edge))
+  for k in 0..count {
+    for to in g.order.callees(g.members[k] else 0) {
+      let other = seats[to] else 0
+      if other == 0 { continue }
+      room.push(&edges, Graphs.Edge(from = k, to = other - 1))
+      room.push(&edges, Graphs.Edge(from = other - 1, to = k))
+    }
+  }
+  for at in g.members { seats[at] = 0 else { return false } }
+  return Graphs.build(to = &g.round.beside, edges = edges.used(), count = count, from = &room.from) and not room.short
 }
 
 // Does [summaries] with the rows of the functions in memory of [rows].
@@ -248,6 +980,8 @@ positional fn worked_out(
   effort: Effort.Effort,
   crew: Crews.Crew,
   had: [Found],
+  seen: &Walks,
+  board: Board,
 ) -> bool {
   let types = &tables[0] else { return false }
   let from = &work.source
@@ -269,118 +1003,131 @@ positional fn worked_out(
     // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.
     if Callorder.has_code(&m, k) { if let row = &m.functions.used()[k] { row.ranks = 0 } }
   }
-  // Of each function when it was walked last and when it said more, both counted in walks, and how much was known of
-  // views then: in a cycle only who calls one that says more has to be walked again.
-  let walked: &[u32] = room.zeros(m.functions.count)
-  let grown: &[u32] = room.zeros(m.functions.count)
-  let knew: &[u32] = room.zeros(m.functions.count)
-  // What a summary rests on of the facts about views: what its walks asked ([Summaries.Shapes.asked]), and how many
-  // facts there were when it was begun. A fact can come from any function, also from one that is walked later.
-  let asked_of: &[u64] = room.zeros(m.functions.count)
+  let tracks: &[Track] = room.zeros(m.functions.count)
+  // How many facts there were when the summary of a function was begun. What it rests on can come from any function, also
+  // from one that is walked later.
+  let rested_before: &[u32] = room.zeros(m.functions.count)
   let since: &[u32] = room.zeros(m.functions.count)
   // What each function said before it was begun anew, and in which pass it last came to say something else.
   let said_before: &[Spans.Span] = room.zeros(m.functions.count)
   let changed: &[u32] = room.zeros(m.functions.count)
-  if room.short { return false }
-  let mark = work.mark()
-  var walks: u32 = 0
+  let was: &[Walk] = room.zeros(m.functions.count)
+  // By function where it sits in its group.
+  let seats: &[u32] = room.zeros(m.functions.count)
+  if room.short or length(seen.all) < m.functions.count { return false }
+  let g = stack(Group)
+  unsafe {
+    g.m = view_from_pointer(&[Modules.Module], address(m), 1)
+    g.facts = view_from_pointer(&[Summaries.Shapes], address(facts), 1)
+    g.keep = view_from_pointer(&[Supplies.Supply], address(keep), 1)
+    g.rows = view_from_pointer(&[Supplies.Supply], address(rows), 1)
+  }
+  g.tables = tables
+  g.others = others
+  g.seen = seen.all
+  g.effort = effort
+  g.crew = crew
+  g.order = order
+  g.tracks = tracks
+  g.has_instances = has_instances
+  g.is_known = length(had) != 0
   var pass: u32 = 0
   var is_again = true
   // Each pass but the first is made because a fact came, and facts only grow, of which there are finitely many.
   while is_again bound greatest(u32) {
     pass = sat(pass + 1)
-    for g in 0..order.count {
-      let group = order.group(g)
+    g.pass = pass
+    for number in 0..order.count {
+      let group = order.group(number)
       // A summary that rests on too few facts, or on one of a callee that says something else now, is made anew from
       // nothing: what it said stands beside nothing that is said now.
       let is_due_anew = pass == 1 or any(for at in group {
-            is_stale(&facts, asked_of[at] else 0, since[at] else 0)
-                or any(for to in order.callees(at) { (changed[to] else 0) == pass })
+            is_stale_now(&g, at, since[at] else 0) or any(for to in order.callees(at) { (changed[to] else 0) == pass })
           })
       if not is_due_anew { continue }
+      let began = facts.count_of()
       for at in group {
         if not Callorder.has_code(&m, at) { continue }
         said_before[at] = (m.functions.get(at) else Modules.Function()).keeps else { return false }
+        was[at] = seen.all[at] else { return false }
         if pass > 1 { if let row = &m.functions.used()[at] { row.keeps = Spans.Span() } }
-        walked[at] = 0 else { return false }
-        grown[at] = 0 else { return false }
-        asked_of[at] = 0 else { return false }
-        since[at] = facts.rows.count else { return false }
+        let track = &tracks[at] else { return false }
+        rested_before[at] = track.rests else { return false }
+        track = Track()
+        since[at] = facts.count_of() else { return false }
       }
+      g.number = number
+      g.members = group
+      g.is_cycle = is_round(&order, group)
+      g.is_shared = length(board.open) != 0 and length(board.turn.gate) != 0 and length(group) > 1 and not g.is_known
+      if not seated(&g, seats, &room) { return false }
+      var first = true
       var is_new = true
       while is_new bound greatest(u32) {
-        is_new = false
-        for at in group {
-          if not Callorder.has_code(&m, at) { continue }
-          let last = walked[at] else 0
-          let is_due = last == 0
-              or (knew[at] else 0) != facts.rows.count
-              or any(for to in order.callees(at) { (grown[to] else 0) > last })
-          if not is_due { continue }
-          if not Crews.goes_on(crew) { return false }
-          let f = m.functions.get(at) else { continue }
-          let body = stack(Core.Body)
-          if not Core.show(&m.core, f.code, &body) { return false }
-          walks = sat(walks + 1)
-          walked[at] = walks else { return false }
-          let asked = Comparables.asked(&types, &m, at, &body)
-          var instances = f.instances
-          if f.opens != 0 and (has_instances or asked.payloads != 0) {
-            let desk = stack(Desks.Desk)
-            desk.types = tables
-            desk.room.open(&from)
-            instances = Comparables.instances(&desk, &m, f, &body, group)
-            if desk.room.short { return false }
-            if instances != 0 { has_instances = true }
+        is_new = goes_round(&g, &work, board) else { return false }
+        if pass == 1 and g.cycle.group == number {
+          for k in 0..length(group) {
+            let turn = &g.cycle.turns[k] else { return false }
+            turn.asked = turn.asked | (g.taken[k] else Taken()).types
           }
-          var is_more = asked.compares != f.compares
-              or asked.ranks != f.ranks
-              or asked.converts != f.converts
-              or asked.payloads != f.payloads
-              or asked.buries_secret != f.buries_secret
-              or asked.buries_view != f.buries_view
-              or instances != f.instances
-          if is_more {
-            if let row = &m.functions.used()[at] {
-              row.compares = asked.compares
-              row.ranks = asked.ranks
-              row.converts = asked.converts
-              row.payloads = asked.payloads
-              row.buries_secret = asked.buries_secret
-              row.buries_view = asked.buries_view
-              row.instances = instances
+        }
+        if first and is_new and length(group) > 1 {
+          if pass == 1 and began != facts.count_of() {
+            // Only the last cycle to add facts can still have the same facts on the next pass.
+            g.cycle.group = number
+            g.cycle.facts = facts.count_of()
+            g.cycle.turns = rows.zeros(length(group))
+            if rows.short { return false }
+            for k in 0..length(group) {
+              let at = group[k]
+              let f = m.functions.get(at) else { return false }
+              let previous = said_before[at] else { return false }
+              if previous.count != 0 { g.cycle.group = none }
+              g.cycle.turns[k] = Turn(said = f.keeps) else { return false }
+            }
+          } else if pass == 2 {
+            let reused = reuse_rounds(&g.cycle, &m, &order, number, facts.count_of(), said_before, &tracks) else {
+              return false
+            }
+            if reused {
+              // The round that the pass before ended with stands for this one, with what it found and what it asked.
+              for at in group {
+                if let walk = &seen.all[at] { walk = was[at] else Walk() }
+                let track = &tracks[at] else { return false }
+                track.rests = behind(g.rests.used(), track.rests, rested_before[at] else 0)
+              }
+              break
             }
           }
-          let known = facts.rows.count
-          facts.asked = 0
-          var says_more = false
-          if length(had) == 0 {
-            says_more = keeps(&types, &m, others, at, &facts, &keep, &rows, &from, effort) else { return false }
-          }
-          work.reset(mark)
-          asked_of[at] = (asked_of[at] else 0) | facts.asked else { return false }
-          if says_more { is_more = true }
-          // What is new of views is for all to look at, which is another matter than who calls whom.
-          if facts.rows.count != known { is_new = true }
-          knew[at] = facts.rows.count else { return false }
-          if not is_more { continue }
-          // One that calls itself is due again by this.
-          walks = sat(walks + 1)
-          grown[at] = walks else { return false }
-          is_new = true
         }
+        first = false
         // A function that calls none of its group is done in one walk.
-        if not is_round(&order, group) { break }
+        if not g.is_cycle { break }
       }
       if pass == 1 { continue }
       for at in group {
         let now = (m.functions.get(at) else Modules.Function()).keeps
-        if not is_same_said(&m, said_before[at] else Spans.Span(), now) { changed[at] = pass else { return false } }
+        if not is_same_said(&m, said_before[at] else Spans.Span(), now) {
+          g.cycle.group = none
+          changed[at] = pass else { return false }
+        }
       }
     }
-    is_again = any(for at in 0..m.functions.count { is_stale(&facts, asked_of[at] else 0, since[at] else 0) })
+    is_again = any(for at in 0..m.functions.count { is_stale_now(&g, at, since[at] else 0) })
   }
-  if has_instances and not check_instances(tables, &m, 0, &tree, &book, &work) { return false }
+  // The questions of the walks that the checks look at, numbered by function, and not as the turns came to an end.
+  let last = stack(Asked)
+  for at in 0..m.functions.count {
+    let walk = &seen.all[at] else { return false }
+    let asked = stack(Lists.List(Summaries.Question))
+    if walk.is_silent { for k in walk.asked { room.push(&asked, g.questions.all.get(k) else Summaries.Question()) } }
+    let own = numbered(&last, asked.used(), &room) else { return false }
+    walk.asked = keep.copy(own)
+  }
+  let answers = keep.copy(last.all.used())
+  for k in 0..length(answers) { answers[k] = facts.answer(answers[k]) }
+  seen.questions = answers
+  if g.has_instances and not check_instances(tables, &m, 0, &tree, &book, &work) { return false }
   effects.check(&types, &m, others, &tree, &book)
   return not keep.short and not rows.short
 }
@@ -416,14 +1163,15 @@ export positional fn halves(m: &Modules.Module, to: &Lists.List(u32), room: &Sup
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.marks & .imported != .none { continue }
-    if Summaries.gaps(f.keeps.view(m.kept.used()) else []) != .none { room.push(&to, k) }
+    if Summaries.gaps(Modules.sentences(&m, f.keeps)) != .none { room.push(&to, k) }
   }
 }
 
 /// Holds the function [at] of [m] to the rules for lifetimes and for secrets, once all summaries are there. All comes
 /// from [from], which the caller can take back behind it. [is_secret] says behind it whether the code holds a secret or
 /// a view of one, so that the last check looks at it. `false` says that there was not enough memory, and then nothing
-/// is said of that.
+/// is said of that. With [is_walked] the last walk of [summaries] had all that the one for lifetimes would have here,
+/// and found nothing ([Walk]), so that one is left out.
 export positional fn function(
   types: &Types.Table,
   m: &Modules.Module,
@@ -436,6 +1184,7 @@ export positional fn function(
   from: &Memory.Source,
   is_secret: &[bool; 1],
   effort: Effort.Effort,
+  is_walked: bool,
 ) -> bool {
   if not Callorder.has_code(&m, at) { return true }
   let f = m.functions.get(at) else { return true }
@@ -448,7 +1197,7 @@ export positional fn function(
   Comparables.check(&types, &m, &body, &tree, &book)
   // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway. And
   // of a function that lacks a part of its code nothing is said but that.
-  if m.stops != 0 or f.is_wrong or f.awaits_before { return true }
+  if m.stops != 0 or f.is_wrong or f.awaits_before or is_walked { return true }
   let l = stack(Lifetimes.Lifetimes)
   l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return false }

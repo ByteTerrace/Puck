@@ -12,7 +12,7 @@ const letters: u64 = 43      // 32 bytes in Base64.
 export positional fn new_secret(j: &Jobs.Job) -> [u8] {
   let bytes = stack([u8; 32])
   if not j.random(bytes) { return "" }
-  let text = Base64.encode(bytes = bytes, to = &j.room.zeros(letters), form = .url) else ""
+  let text = j.room.base64(bytes, .url)
   if text == "" { let _ = j.short() }
   return text
 }

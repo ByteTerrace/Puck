@@ -29,9 +29,6 @@ const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
 const and_r: u16 = row("and Rd,Rn,Rm,Yh")
 const bic_r: u16 = row("bic Rd,Rn,Rm,Yh")
 
-positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
-positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg.absent }
-
 // The size of a lane of [bytes] as an instruction names it: 0 for 1 byte to 3 for 8.
 positional fn size_of(bytes: u32) -> u32 in 0..4 {
   return if bytes >= 8 then 3 else if bytes >= 4 then 2 else if bytes >= 2 then 1 else 0
@@ -125,9 +122,9 @@ positional fn shift_by_lane(w: &ArmPlaces.Work, left: bool, signed: bool, z: u32
 positional fn table(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let function: u32 = wrap(u32(wrap(u64(i.number)) & 0xFF))
   for half in 0..2u32 {
-    take_half(&w, x13, arg(&s, i, 0), half)
-    take_half(&w, x14, arg(&s, i, 1), half)
-    take_half(&w, x15, arg(&s, i, 2), half)
+    take_half(&w, x13, s.code.operand(i, 0), half)
+    take_half(&w, x14, s.code.operand(i, 1), half)
+    take_half(&w, x15, s.code.operand(i, 2), half)
     w.m.set_number(x8, 0)
     for k in 0..8u32 {
       if (function >> k) & 1 == 0 { continue }
@@ -138,16 +135,16 @@ positional fn table(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     put_lane(&w, v29, x8, 8, half)
   }
-  give(&w, def(&s, i, 0), v29, 8)
+  give(&w, s.code.definition(i, 0), v29, 8)
 }
 
 // A step of two vectors, or of one and a count.
 positional fn binary(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   let bytes = lane_bytes(i)
   let z = size_of(bytes)
-  let a = w.read_in_vector(arg(&s, i, 0), v30)
-  let second = arg(&s, i, 1)
+  let a = w.read_in_vector(s.code.operand(i, 0), v30)
+  let second = s.code.operand(i, 1)
   let r = w.open_vector(d, v29)
   if op == .shift_left or op == .shift_right {
     shift_by_lane(&w, op == .shift_left, i.signed, z, r, a, second)
@@ -267,16 +264,16 @@ positional fn first_lanes(w: &ArmPlaces.Work, count: Lir.Arg, r: u32, bytes: u32
 
 // A step of one vector.
 positional fn unary(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   let bytes = lane_bytes(i)
   let z = size_of(bytes)
   let r = w.open_vector(d, v29)
   if op == .lanes_first {
-    first_lanes(&w, arg(&s, i, 0), r, bytes)
+    first_lanes(&w, s.code.operand(i, 0), r, bytes)
     give(&w, d, r, bytes)
     return
   }
-  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  let a = w.read_in_vector(s.code.operand(i, 0), v30)
   var out: u32 = bytes
   if op == .negate or op == .absolute {
     two(&w, if op == .negate then "neg Vd.t,Vn.t" else "abs Vd.t,Vn.t", z, r, a)
@@ -387,7 +384,7 @@ positional fn step(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 // A vector made of general registers, one for each lane from the lowest.
 positional fn build(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   let bytes = lane_bytes(i)
   bytewise(&w, "eor Vd.b,Vn.b,Vm.b", v29, v29, v29)
   let lanes = s.code.used(i)
@@ -401,9 +398,9 @@ positional fn build(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 // The top bit of each lane of [Lir.Ins.disp] bytes, gathered into a word with the first lane lowest.
 positional fn top_bits(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   let bytes = lane_bytes(i)
-  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  let a = w.read_in_vector(s.code.operand(i, 0), v30)
   if bytes == 1 {
     // Each lane keeps the bit of its place among eight, and those eight are added up to a byte.
     two(&w, "cmlt Vd.t,Vn.t,=#0", 0, v29, a)
@@ -431,8 +428,8 @@ positional fn top_bits(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // whatever the bits are.
 positional fn pack_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let list = stack(Lists.List(ArmPlaces.Move))
-  w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(0), from = w.spot(arg(&s, i, 0))))
-  w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(1), from = w.spot(arg(&s, i, 1))))
+  w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(0), from = w.spot(s.code.operand(i, 0))))
+  w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(1), from = w.spot(s.code.operand(i, 1))))
   w.move_all(&list)
   w.m.set_number(2, 0)
   w.m.set_number(3, 0)
@@ -446,7 +443,7 @@ positional fn pack_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     // The place moves up by 8 bits for a byte that was taken.
     w.m.by_name("add Rd,Rn,Rm,Yh", "fdnmhs", [1, 2, 2, x14, 0, 3])
   }
-  w.close(def(&s, i, 0), 3)
+  w.close(s.code.definition(i, 0), 3)
 }
 
 // The lanes in the operands behind the first whose bit of the first is set, side by side from the lowest, and zeros
@@ -457,12 +454,12 @@ positional fn scatter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     w.refused = true
     return
   }
-  w.move(ArmPlaces.general(x13), w.spot(arg(&s, i, 0)))
+  w.move(ArmPlaces.general(x13), w.spot(s.code.operand(i, 0)))
   for j in 0..count {
     w.m.set_number(j, 0)
     w.m.set_number(x14, 0)
     for k in 0..count {
-      let lane = w.read(arg(&s, i, wrap(k + 1)), x15)
+      let lane = w.read(s.code.operand(i, wrap(k + 1)), x15)
       w.m.by_name("ubfm Xd,Xn,#r,#s", "dnrs", [x16, x13, k, k])
       w.m.compare_number(true, x14, j)
       w.m.choose(true, x17, lane, j, Arm64Moves.eq)
@@ -473,7 +470,7 @@ positional fn scatter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   }
   let list = stack(Lists.List(ArmPlaces.Move))
   for j in 0..count {
-    let d = def(&s, i, j)
+    let d = s.code.definition(i, j)
     let id = d.register() else { continue }
     w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(id), from = ArmPlaces.general(j)))
   }
@@ -482,9 +479,9 @@ positional fn scatter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 // A shift of each lane by a number, which the field `i` holds with the width of the lane (Arm ARM C4.1.97.21).
 positional fn shift_by_number(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   let bytes = lane_bytes(i)
-  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  let a = w.read_in_vector(s.code.operand(i, 0), v30)
   let r = w.open_vector(d, v29)
   let count: u32 = wrap(u32(wrap(u64(i.number)) & u64(8 * bytes - 1)))
   if i.member == u8(rank(Pir.Op.shift_left)) {
@@ -500,7 +497,7 @@ positional fn shift_by_number(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 /// Notes the instruction [i], which is one on vectors.
 export positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   if i.op == .vector or i.op == .vector_unary {
     step(&w, &s, i)
   } else if i.op == .vector_immediate {
@@ -508,21 +505,21 @@ export positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins
   } else if i.op == .vector_choose {
     // All bits of a byte of `v29` where the third operand has its top bit: there the second is taken, and else the
     // first, as `IselLanes` hands them over.
-    let top = w.read_in_vector(arg(&s, i, 2), v30)
+    let top = w.read_in_vector(s.code.operand(i, 2), v30)
     two(&w, "cmlt Vd.t,Vn.t,=#0", 0, v29, top)
-    let a = w.read_in_vector(arg(&s, i, 0), v30)
-    let b = w.read_in_vector(arg(&s, i, 1), v31)
+    let a = w.read_in_vector(s.code.operand(i, 0), v30)
+    let b = w.read_in_vector(s.code.operand(i, 1), v31)
     bytewise(&w, "bsl Vd.b,Vn.b,Vm.b", v29, b, a)
     give(&w, d, v29, 8)
   } else if i.op == .broadcast {
-    let a = w.read(arg(&s, i, 0), x14)
+    let a = w.read(s.code.operand(i, 0), x14)
     let bytes: u32 = wrap(u32(clamp(i.number, 1, 8)))
     let r = w.open_vector(d, v29)
     w.m.by_name(if bytes == 8 then "dup Vd.x,Xn" else "dup Vd.x,Wn", "qxdn", [1, bytes, r, a])
     give(&w, d, r, bytes)
   } else if i.op == .lane_get {
     let bytes = lane_bytes(i)
-    let a = w.read_in_vector(arg(&s, i, 0), v30)
+    let a = w.read_in_vector(s.code.operand(i, 0), v30)
     let lane: u32 = wrap(u32(wrap(u64(i.number)) & u64(16 / bytes - 1)))
     let r = w.open(d, x14)
     if i.signed and bytes < 8 {
@@ -540,12 +537,12 @@ export positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins
   } else if i.op == .lane_scatter {
     scatter(&w, &s, i)
   } else if i.op == .to_vector {
-    let a = w.read(arg(&s, i, 0), x14)
+    let a = w.read(s.code.operand(i, 0), x14)
     let r = w.open_vector(d, v29)
     w.m.by_name("fmov Dd,Xn", "dn", [r, a])
     w.close_vector(d, r)
   } else {
-    let a = w.read_in_vector(arg(&s, i, 0), v30)
+    let a = w.read_in_vector(s.code.operand(i, 0), v30)
     let r = w.open(d, x14)
     w.m.by_name("fmov Xd,Dn", "dn", [r, a])
     w.close(d, r)

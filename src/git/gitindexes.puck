@@ -16,6 +16,7 @@ import GitFiles
 import GitIds
 import GitNames
 import GitObjects
+import GitTables
 import GitTroubles
 import Lists
 import Memory
@@ -124,11 +125,6 @@ const is_skipped_bit: u32 = 0x4000      // of the second flags
 const is_intended_bit: u32 = 0x2000
 const long_name: u32 = 0xFFF
 
-positional fn big(bytes: [u8], at: u64) -> u32 {
-  let own = bytes[at..at + 4] else { return 0 }
-  return bswap(load(u32, own))
-}
-
 positional fn damaged(why: &GitTroubles.Trouble, path: [u8]) -> bool {
   return GitTroubles.refuse(&why, .damaged, "the index is damaged", path)
 }
@@ -171,11 +167,11 @@ export positional fn is_current(x: &Index, path: [u8]) -> bool {
 }
 
 /// Reads the index that [text] is, which came from [path].
-export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble) -> bool {
+positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble) -> bool {
   let bytes = GitIds.bytes_of(x.naming)
   let end = length(text) - bytes else { return damaged(&why, path) }
-  let version = big(text, 4)
-  let count = big(text, 8)
+  let version = GitFiles.big_word(text, 4)
+  let count = GitFiles.big_word(text, 8)
   if not Texts.starts_with(text = text, front = "DIRC") { return damaged(&why, path) }
   if version < 2 or version > 4 { return GitTroubles.refuse(&why, .not_supported, "the index has a newer form", path) }
   let sum = GitIds.read(text[end..], x.naming) else { return damaged(&why, path) }
@@ -193,21 +189,21 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
     let one = text[at..end] else { return damaged(&why, path) }
     var taken = fixed_bytes + bytes + 2
     if length(one) < taken { return damaged(&why, path) }
-    let flags = (u32(one[taken - 2]) << 8) | (one[taken - 1])
+    let flags = u32(Views.read_big_number(one, taken - 2, 2, 0u16))
     var more: u32 = 0
     if flags & has_more_bit != 0 {
       if version < 3 { return damaged(&why, path) }
-      more = (u32(one[taken] else 0) << 8) | (one[taken + 1] else 0)
+      more = u32(Views.read_big_number(one, taken, 2, 0u16))
       taken = taken + 2
     }
     var name: [u8] = ""
     if version == 4 {
       // The name goes on where the last one, without so many letters, ends.
-      let r = stack(Shorter(rest = one[taken..] else ""))
-      let cut = r.number()
+      let r = stack(Texts.Cursor(rest = one[taken..] else ""))
+      let cut = GitTables.take_number(&r) else { return damaged(&why, path) }
       let front = last[0..sat(length(last) - cut)]
       let count_of = Texts.end_of_part(r.rest, 0)
-      if r.is_cut or cut > length(last) or count_of == length(r.rest) { return damaged(&why, path) }
+      if cut > length(last) or count_of == length(r.rest) { return damaged(&why, path) }
       name = x.room.joined(stack([front, r.rest[0..count_of]]))
       taken = sat(length(one) - length(r.rest) + count_of + 1)
     } else {
@@ -220,17 +216,17 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
     }
     let id = GitIds.read(one[fixed_bytes..fixed_bytes + bytes], x.naming) else { return damaged(&why, path) }
     let own = stack(Entry(path = name, id = id))
-    own.mode = GitObjects.Mode(big(one, 24)) else { return damaged(&why, path) }
+    own.mode = GitObjects.Mode(GitFiles.big_word(one, 24)) else { return damaged(&why, path) }
     own.stat = Stat(
-      changed = big(one, 0),
-      changed_ns = big(one, 4),
-      written = big(one, 8),
-      written_ns = big(one, 12),
-      disk = big(one, 16),
-      number = big(one, 20),
-      user = big(one, 28),
-      group = big(one, 32),
-      size = big(one, 36),
+      changed = GitFiles.big_word(one, 0),
+      changed_ns = GitFiles.big_word(one, 4),
+      written = GitFiles.big_word(one, 8),
+      written_ns = GitFiles.big_word(one, 12),
+      disk = GitFiles.big_word(one, 16),
+      number = GitFiles.big_word(one, 20),
+      user = GitFiles.big_word(one, 28),
+      group = GitFiles.big_word(one, 32),
+      size = GitFiles.big_word(one, 36),
     )
     own.stage = (flags >> 12) & 3
     own.is_assumed = flags & is_assumed_bit != 0
@@ -259,10 +255,10 @@ export positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.
   while at + 8 <= end bound greatest(u32) {
     // A small letter in front says that no reader may pass over it.
     let first = text[at]
-    if first < 'A' or first > 'Z' {
+    if not Texts.is_capital(c = first) {
       return GitTroubles.refuse(&why, .not_supported, "the index has a part that this library does not read", path)
     }
-    let next = at + 8 + big(text, at + 4)
+    let next = at + 8 + GitFiles.big_word(text, at + 4)
     if Texts.starts_with(text = text[at..], front = "REUC") { x.room.push_all(&x.settled, text[at + 8..next] else "") }
     at = next
   }
@@ -286,26 +282,8 @@ example {
   not x.parse(tail, "index", &why) and why.kind == .damaged
 }
 
-// Reads the numbers of version 4, which go like the places of a pack.
-struct Shorter { rest: [u8] = "" is_cut: bool = false }
-
-positional fn number(r: &Shorter) -> u64 {
-  var value: u64 = 0
-  for i in 0..6 {
-    let own = r.rest[0] else {
-      r.is_cut = true
-      return 0
-    }
-    r.rest = r.rest[1..]
-    value = if i == 0 then own & 127 else (sat(value + 1) << 7) | (own & 127)
-    if own < 128 { return value }
-  }
-  r.is_cut = true
-  return 0
-}
-
 /// Returns how two entries stand to each other, below zero if the first one comes first.
-export positional fn order(a: [u8], a_stage: u32, b: [u8], b_stage: u32) -> i32 {
+positional fn order(a: [u8], a_stage: u32, b: [u8], b_stage: u32) -> i32 {
   if a == b { return i32(min(a_stage, 3)) - i32(min(b_stage, 3)) }
   return if Views.is_less(a = a, b = b) then -1 else 1
 }
@@ -327,23 +305,19 @@ export positional fn find(x: &Index, path: [u8]) -> Entry? {
 positional fn keep_versions(x: &Index, path: [u8]) {
   let from = x.place_of(path)
   if (x.entries.used()[from] else Entry()).path != path or (x.entries.used()[from] else Entry()).stage == 0 { return }
-  x.room.push_all(&x.settled, path)
-  x.room.push(&x.settled, 0)
+  x.room.push_terminated(&x.settled, path)
   let ids = stack(Lists.List(u8))
-  let id = stack([u8; GitIds.most_bytes])
   for stage in 1..4 {
     var mode: u32 = 0
     for i in 0..3 {
       let one = x.entries.used()[from + i] else { break }
       if one.path != path or one.stage != stage { continue }
       mode = u32(one.mode)
-      GitIds.write(one.id, x.naming, id)
-      x.room.push_all(&ids, id[0..GitIds.bytes_of(x.naming)])
+      GitIds.put(&x.room, &ids, one.id, x.naming)
     }
     let digits = stack([u8; 6])
     for i in 0..6 { digits[5 - i] = wrap('0' + u8((mode >> (3 * i)) & 7)) }
-    x.room.push_all(&x.settled, if mode == 0 then "0" else digits[..])
-    x.room.push(&x.settled, 0)
+    x.room.push_terminated(&x.settled, if mode == 0 then "0" else digits[..])
   }
   x.room.push_all(&x.settled, ids.used())
 }
@@ -360,7 +334,8 @@ export positional fn remove(x: &Index, path: [u8]) {
   let _ = x.entries.remove_where((it) { it.path == path or is_below(it.path, path) })
 }
 
-positional fn is_below(path: [u8], folder: [u8]) -> bool {
+/// Returns whether [path] is that of something in the folder [folder], which has no `/` at its end.
+export positional fn is_below(path: [u8], folder: [u8]) -> bool {
   return length(path) > length(folder)
       and path[length(folder)] == '/'
       and Texts.starts_with(text = path, front = folder)
@@ -431,13 +406,11 @@ export positional fn write_held(x: &Index, lock: &GitFiles.Lock, why: &GitTroubl
 
 // Puts the bytes of the index at [path] behind [to].
 positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles.Trouble) -> bool {
-  let bytes = GitIds.bytes_of(x.naming)
   let needs_more = any(for it in x.entries.used() { it.is_skipped or it.is_intended })
   x.room.reserve(&to, u64(x.entries.count) * 160 + 64)
   x.room.push_all(&to, "DIRC")
-  put_big(&x.room, &to, if needs_more then 3 else 2)
-  put_big(&x.room, &to, x.entries.count)
-  let id = stack([u8; GitIds.most_bytes])
+  x.room.push_big_number(&to, if needs_more then 3u32 else 2, 4)
+  x.room.push_big_number(&to, x.entries.count, 4)
   for i in 0..x.entries.count {
     let one = &x.entries.used()[i..] else { break }
     if length(one) == 0 { break }
@@ -463,32 +436,28 @@ positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles
       stat.user,
       stat.group,
       stat.size
-    ]) { put_big(&x.room, &to, word) }
-    GitIds.write(own.id, x.naming, id)
-    x.room.push_all(&to, id[0..bytes])
+    ]) { x.room.push_big_number(&to, word, 4) }
+    GitIds.put(&x.room, &to, own.id, x.naming)
     let flags = (if own.is_assumed then is_assumed_bit else 0)
         | (if has_more then has_more_bit else 0)
         | (own.stage << 12)
         | u32(min(length(own.path), long_name))
-    put_half(&x.room, &to, flags)
+    x.room.push_big_number(&to, wrap(u16(flags)), 2)
     if has_more {
-      put_half(
-        &x.room,
-        &to,
-        (if own.is_skipped then is_skipped_bit else 0) | (if own.is_intended then is_intended_bit else 0),
-      )
+      let more = (if own.is_skipped then is_skipped_bit else 0) | (if own.is_intended then is_intended_bit else 0)
+      x.room.push_big_number(&to, wrap(u16(more)), 2)
     }
     x.room.push_all(&to, own.path)
     let count = to.count - from
-    for _ in 0..8 - count % 8 { x.room.push(&to, 0) }
+    x.room.push_repeated(&to, 0, 8 - count % 8)
   }
   if x.settled.count != 0 {
     x.room.push_all(&to, "REUC")
-    put_big(&x.room, &to, x.settled.count)
+    x.room.push_big_number(&to, x.settled.count, 4)
     x.room.push_all(&to, x.settled.used())
   }
-  GitIds.write(GitIds.of_whole(x.naming, to.used()), x.naming, id)
-  x.room.push_all(&to, id[0..bytes])
+  let sum = GitIds.of_whole(x.naming, to.used())
+  GitIds.put(&x.room, &to, sum, x.naming)
   return not x.room.short or GitTroubles.refuse(&why, .no_memory, "", path)
 }
 
@@ -517,17 +486,6 @@ example {
   x.make(&text, "index", &why)
   x.entries.clear()
   not x.parse(text.used(), "index", &why) and why.kind == .damaged
-}
-
-positional fn put_big(room: &Supplies.Supply, to: &Lists.List(u8), value: u32) {
-  let bytes = stack([u8; 4])
-  store(u32, bytes, bswap(value))
-  room.push_all(&to, bytes)
-}
-
-positional fn put_half(room: &Supplies.Supply, to: &Lists.List(u8), value: u32) {
-  room.push(&to, u8((value >> 8) & 255))
-  room.push(&to, u8(value & 255))
 }
 
 example {

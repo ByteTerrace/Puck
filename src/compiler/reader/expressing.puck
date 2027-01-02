@@ -4,14 +4,13 @@ module Expressing
 import Builtins
 import Calling
 import Operators
-import Settling
 import Writing
 
 /// Begins the expression [node], where a value of the type [want] is due, and returns what stood around, which the end
 /// of the expression puts back in [Writing.Writer.sense].
 export positional fn begins(c: &Writing.Writer, node: u32, want: u32) -> Writing.Sense {
   let sense = c.sense
-  let inner = Settling.inner_of(&c, want)
+  let inner = c.s.inner_of(want)
   if Operators.kind_of(&c, inner).is_integer() {
     c.sense.meets = true
     c.sense.is_free = true
@@ -38,7 +37,7 @@ export positional fn begins_part(c: &Writing.Writer) { c.sense = Writing.Sense()
 /// written.
 export positional fn makes(c: &Writing.Writer, node: u32, want: u32) -> bool {
   if want == 0 { return false }
-  let is = c.s.row(Settling.inner_of(&c, want)).is
+  let is = c.s.row(c.s.inner_of(want)).is
   return match c.s.kind(node) {
     Group { is.form == .record or (is.form == .plain and is.lanes > 1) }
     Dotted { is.form == .choice }
@@ -66,14 +65,14 @@ export positional fn no_value_form(c: &Writing.Writer, node: u32) -> Writing.Fou
 }
 
 /// Whether the call [node] is a conversion.
-export positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
+positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
   let means = if c.s.kind(c.s.first(node)) == .Name then c.s.called(c.s.name(c.s.first(node), 0)).means else .nothing
   return means == .kind or means == .given
 }
 
 /// Whether a `wrap` around the call [node] reaches what stands in the brackets of that too: a conversion, or what the
 /// language has that gives a number of the same width.
-export positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
+positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
   let callee = c.s.first(node)
   if c.s.kind(callee) != .Name { return false }
   let what = c.s.called(c.s.name(callee, 0))

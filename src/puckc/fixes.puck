@@ -1,10 +1,12 @@
 /// The edits that mend what is wrong at a place, for an editor that offers them there.
-raw module Fixes
+module Fixes
+import Files
 import Lists
 import OpenTexts
 import Remarks
 import Supplies
 import Texts
+import Utf8
 
 /// Answers with the fixes for what is wrong in the bytes from [start] to [end] of the document [of], and with one that
 /// makes all sure ones of the text at once. [kind] is the only sort that is asked for, if that says something.
@@ -16,7 +18,7 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
   }
   let r = &d.shell()[0].room
   let all = d.remarks_of(of, &r)
-  let text = OpenTexts.text_at(own.file)
+  let text = unsafe { Files.text_at(own.file) }
   var is_first = true
   if kind == "" or Texts.starts_with(text = "quickfix", front = kind) {
     for k in 0..length(all) {
@@ -101,7 +103,7 @@ positional fn first_line(text: [u8]) -> [u8] {
   if length(line) <= 100 { return line }
   var end: u64 = 100
   while end > 0 bound 100 {
-    if line[end] & 0xC0 != 0x80 { break }
+    if not Utf8.is_tail(line[end]) { break }
     end -= 1
   }
   return line[0..end]

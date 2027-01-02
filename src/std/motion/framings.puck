@@ -67,16 +67,13 @@ example {
 /// Goes over from [a] to [b]. It walks round what both look at, on the nearer side, and never through it.
 export fn mix(a: Shot, b: Shot, part: fixed64 in 0..=1) -> Shot {
   return Shot(
-    spot = clamp(a.spot + (b.spot - a.spot) * part, -farthest, farthest),
+    spot = clamp(Vectors.lerp(a = a.spot, b = b.spot, t = part), -farthest, farthest),
     turn = clamp(a.turn + Turns.nearest(from = a.turn, to = b.turn) * part, -farthest, farthest),
-    tilt = clamp(a.tilt + (b.tilt - a.tilt) * part, -steepest, steepest),
-    far = clamp(a.far + (b.far - a.far) * part, 0, longest),
-    field = clamp(a.field + (b.field - a.field) * part, 0.01, 8),
+    tilt = clamp(Vectors.lerp(a = a.tilt, b = b.tilt, t = part), -steepest, steepest),
+    far = clamp(Vectors.lerp(a = a.far, b = b.far, t = part), 0, longest),
+    field = clamp(Vectors.lerp(a = a.field, b = b.field, t = part), 0.01, 8),
   )
 }
-
-/// A slow start and a slow end.
-export fn eased(part: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(part * part * (3 - 2 * part)) }
 
 example {
   // From one side of somebody to the other it stays as far away as it was.
@@ -96,7 +93,7 @@ fn cubic(a: fixed64, b: fixed64, c: fixed64, d: fixed64, t: fixed64 in 0..=1) ->
 /// rests at both ends.
 export fn glide(count: u32 in 1..=64, part: fixed64 in 0..=1, key: fn(i: u32 in 0..64) -> Shot) -> Shot {
   let last: u32 in 0..64 = count - 1
-  let at: fixed64 in 0..=64 = clamp(eased(part = part) * last, 0, 64)
+  let at: fixed64 in 0..=64 = clamp(Vectors.eased(part) * last, 0, 64)
   let i: u32 in 0..64 = min(u32(floor(at)), last)
   let t: fixed64 in 0..=1 = clamp(at - i, 0, 1)
   let a = key(i = min(sat(i - 1), last))
@@ -381,7 +378,7 @@ fn later(c: Course, after: fixed64 in 0..=4) -> Shot {
   let on = c.spot + c.goes * (min(after, c.free) - c.lag)
   let to = c.turn + c.turns * (after - c.lag)
   var s = c.now
-  s.spot = clamp(s.spot + (on - s.spot) * settles, -farthest, farthest)
+  s.spot = clamp(Vectors.lerp(a = s.spot, b = on, t = settles), -farthest, farthest)
   s.turn = clamp(s.turn + clamp((to - s.turn) * settles, -0.5, 0.5), -farthest, farthest)
   return s
 }

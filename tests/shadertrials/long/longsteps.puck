@@ -9,7 +9,7 @@ import Noise
 const pairs = 96
 
 /// What is tried, in the order of `told`.
-export enum Step: u32 {
+enum Step: u32 {
   mul_low = 0
   mul_16 = 1
   mul_high = 2
@@ -44,7 +44,7 @@ export enum Step: u32 {
   rotl_u32 = 31
   isqrt = 32
 }
-const steps = 33
+const steps = u32(Step.isqrt) + 1
 
 struct Pair { x: i64 = 0 y: i64 = 0 }
 

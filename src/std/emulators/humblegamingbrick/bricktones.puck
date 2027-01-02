@@ -1,0 +1,84 @@
+/// What is heard of the machine, as samples for the left and the right ear. Each channel goes to one of them, to both
+/// or to neither, as the cartridge says, and each side has its own loudness. A sample is what the unit gives at its
+/// moment.
+module BrickTones
+import BrickSounds
+
+/// Halves of a dot in a second, which is the finest step of the machine.
+export const halves_per_second: u32 = 1 << 23
+/// The most samples a second that somebody can ask for.
+export const rate_most: u32 = 192000
+// Samples that wait to be taken. This is a power of two, and more than a tick of a slow world.
+const room: u32 = 8192
+
+/// What was heard since somebody last took it. This is no part of the machine, which goes on the same with or without
+/// it.
+export struct Tones {
+  /// How many samples a second are made, or 0 for none.
+  rate: u32 in 0..=rate_most = 0
+  rest: u32 in 0..halves_per_second = 0  // what is left of the last sample, times the rate
+  first: u32 in 0..room = 0
+  count: u32 in 0..=room = 0
+  last: i16x2 = (0, 0)                     // what was taken last
+  samples: [i16x2; room]
+}
+
+/// Has samples made from now on, [rate] of them in a second, or none for 0. [ahead] samples of silence come first. A
+/// machine that stops only behind a whole instruction gives one sample more or less in the same time, and with one
+/// ahead nobody waits for it.
+export positional fn listen(t: &Tones, rate: u32 in 0..=rate_most, ahead: u32 in 0..room) {
+  t.rate = rate
+  t.rest = 0
+  t.first = 0
+  t.count = if rate == 0 then 0 else ahead
+  t.last = (0, 0)
+  for i in 0..t.count { t.samples[i] = (0, 0) }
+}
+
+/// Goes so many halves of a dot on.
+export positional fn step(t: &Tones, s: BrickSounds.Sound, halves: u32 in 1..=2) {
+  if t.rate == 0 { return }
+  let now = t.rest + t.rate * halves
+  t.rest = now % halves_per_second
+  if now < halves_per_second { return }
+  let sample = BrickSounds.mix(s)
+  if t.count == room {
+    // Nobody took any for long, so the oldest one goes.
+    t.first = (t.first + 1) % room
+    t.count -= 1
+  }
+  t.samples[(t.first + t.count) % room] = sample
+  t.count += 1
+}
+
+/// Takes as many samples as [to] has room for. Where there are fewer, the last one stays.
+export positional fn take(t: &Tones, to: &[i16x2]) {
+  for i in 0..length(to) {
+    if t.count != 0 {
+      t.last = t.samples[t.first]
+      t.first = (t.first + 1) % room
+      t.count -= 1
+    }
+    to[i] = t.last
+  }
+}
+
+example {
+  let t = stack(Tones)
+  let s = stack(BrickSounds.Sound)
+  let out = stack([i16x2; 4])
+  listen(&t, 48000, 1)
+  s.is_on = true
+  s.registers[0x14] = 0x70
+  // A sample is 87.38 dots here.
+  for _ in 0..87 { step(&t, s, 2) }
+  t.count == 1
+  step(&t, s, 2)
+  t.count == 2
+  for _ in 0..2 * 4194304 / 48000 * 100 { step(&t, s, 1) }
+  t.count == 101 and out[0] == out[3]
+  take(&t, &out)
+  out[0] == (0, 0) and out[1] == BrickSounds.mix(s) and out[3] == out[1] and out[1].x == -16384 and out[1].y == -2048
+  for _ in 0..50 { take(&t, &out) }
+  t.count == 0 and out[3] == out[1]
+}

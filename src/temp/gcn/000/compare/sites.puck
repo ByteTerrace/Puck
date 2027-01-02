@@ -1,0 +1,641 @@
+/// A floor of a cave as those who walk on it meet it: where its rooms stand, how high the ground of each is, the ground
+/// of all rooms as one, and the stops of all rooms with the ways between them. From `gameMapParts.cpp` of the original.
+module Sites
+import Discs
+import Floorplans
+import Frames
+import Gekkos
+import Points
+import Pyramids
+import Scripts
+import Stocks
+import Terrains
+import Trails
+
+export const rooms_most: u32 = 128
+const flats_most: u32 = 65536
+const squares_most: u32 = 65536
+const entries_most: u32 = 524288
+const corner_numbers: u32 = 3
+const face_numbers: u32 = 19
+/// Water over a part of a room: a box without an end below.
+export struct Water without == { least: Points.Point most: Points.Point }
+export const waters_most: u32 = 128
+// `SeaMgr::read` and `addSeaMgr`: the water of a part, where a room has it.
+positional fn flood(s: &Site, i: u32 in 0..rooms_most, text: [u8]) {
+  if text == "" { return }
+  let r = stack(Scripts.Script(text = text))
+  let _ = Scripts.whole(&r)
+  for _ in 0..(u32(max(Scripts.whole(&r), 0)) else 0) {
+    let a = stack([Gekkos.Single; 6])
+    for k in 0..6 { a[k] = Scripts.single(&r) }
+    let n = s.water_count
+    if n >= waters_most {
+      s.is_whole = false
+      break
+    }
+    let low = a[1].minus(Gekkos.of("1000"))
+    let w = &s.waters[n]
+    w.least = Points.Point(x = Gekkos.of("32768"), y = Gekkos.of("32768"), z = Gekkos.of("32768"))
+    w.most = Points.Point(x = Gekkos.of("-32768"), y = Gekkos.of("-32768"), z = Gekkos.of("-32768"))
+    for k in 0..4 {
+      let p = Frames.placed(
+        s.rooms[i].frame,
+        Points.Point(
+          x = if k < 2 then a[0] else a[3],
+          y = if k == 2 then a[4] else low,
+          z = if k == 0 or k == 3 then a[2] else a[5],
+        ),
+      )
+      if p.x.less(w.least.x) { w.least.x = p.x }
+      if p.y.less(w.least.y) { w.least.y = p.y }
+      if p.z.less(w.least.z) { w.least.z = p.z }
+      if p.x.above(w.most.x) { w.most.x = p.x }
+      if p.y.above(w.most.y) { w.most.y = p.y }
+      if p.z.above(w.most.z) { w.most.z = p.z }
+    }
+    s.water_count = n + 1
+  }
+}
+/// `AABBWaterBox::inWater`, for a ball.
+export positional fn is_under(w: Water, at: Points.Point, radius: Gekkos.Single) -> bool {
+  return not at.y.above(w.most.y.minus(Gekkos.of("3")))
+      and not w.most.x.less(at.x.minus(radius))
+      and not at.x.plus(radius).less(w.least.x)
+      and not w.most.z.less(at.z.minus(radius))
+      and not at.z.plus(radius).less(w.least.z)
+}
+/// `findWater`.
+export positional fn water_at(s: Site, at: Points.Point, radius: Gekkos.Single) -> u32 in 0..waters_most? {
+  for i in 0..s.water_count { if is_under(s.waters[i], at, radius) { return i } }
+  return none
+}
+
+// A triangle as far as a height needs it.
+export struct Flat without == { plane: Terrains.Plane edges: [Terrains.Plane; 3] is_bald: bool = false }
+/// The ground of a part, as its own file has it.
+export struct Plot without == {
+  is_there: bool = false
+  flats_at: u32 in 0..=flats_most = 0
+  squares_at: u32 in 0..=squares_most = 0
+  wide: i32 = 0
+  deep: i32 = 0
+  least: Points.Point
+  most: Points.Point
+  size_x: Gekkos.Single
+  size_z: Gekkos.Single
+  // Its stops: how each stands in the file, before its room is there.
+  trail: Trails.Map
+}
+export struct Room without == {
+  part: u32 in 0..Floorplans.parts_most = 0
+  kind: Floorplans.Kind = .cap
+  frame: Frames.Frame
+  back: Frames.Frame
+  middle: Points.Point                  // Of a ball round it, at the height 0, which [look] asks first.
+  reach: Gekkos.Single
+  stops: [i32 in -1..Trails.stops_most; 64]
+  is_visited: bool = false
+}
+export struct Site without == {
+  rooms: [Room; rooms_most]
+  room_count: u32 in 0..=rooms_most = 0
+  plots: [Plot; Floorplans.parts_most]
+  flats: [Flat; flats_most]
+  flat_count: u32 in 0..=flats_most = 0
+  begins: [u32 in 0..=entries_most; squares_most + 1]
+  square_count: u32 in 0..=squares_most = 0
+  entries: [u16; entries_most]
+  entry_count: u32 in 0..=entries_most = 0
+  ground: Terrains.Terrain
+  trail: Trails.Map
+  least: Points.Point
+  most: Points.Point
+  start: Points.Point
+  has_low_floor: bool = false
+  is_open: bool = false                 // A ground level: no rooms, and all its ground is one.
+  near: Pyramids.Pyramid                // The squares in which rooms are looked for.
+  waters: [Water; waters_most]
+  water_count: u32 in 0..=waters_most = 0
+  is_whole: bool = true                 // Whether all of it had room here.
+}
+
+positional fn number_at(b: [u8], n: u64) -> Gekkos.Single { return Gekkos.Single(bits = Discs.word_at(b, sat(n * 4))) }
+positional fn point_at(b: [u8], n: u64) -> Points.Point {
+  return Points.Point(x = number_at(b, n), y = number_at(b, n + 1 else 0), z = number_at(b, n + 2 else 0))
+}
+positional fn plane_at(b: [u8], n: u64) -> Terrains.Plane {
+  return Terrains.Plane(way = point_at(b, n), offset = number_at(b, n + 3 else 0))
+}
+
+// `GridDivider::read` and `GameRouteMgr::read`.
+positional fn read_plot(s: &Site, p: u32 in 0..Floorplans.parts_most, grid: [u8], codes: [u8], route: [u8]) {
+  let corner_count = Discs.word_at(grid, 0)
+  let faces_at = sat(1 + u64(corner_count) * corner_numbers)
+  let face_count = Discs.word_at(grid, sat(faces_at * 4))
+  let box_at = sat(faces_at + 1 + u64(face_count) * face_numbers)
+  let t = &s.plots[p]
+  t.flats_at = s.flat_count
+  t.squares_at = s.square_count
+  t.least = point_at(grid, box_at)
+  t.most = point_at(grid, sat(box_at + 3))
+  t.wide = i32(Discs.word_at(grid, sat((box_at + 6) * 4))) else 0
+  t.deep = i32(Discs.word_at(grid, sat((box_at + 7) * 4))) else 0
+  t.size_x = Gekkos.size_of(t.most.x.minus(t.least.x)).over(Gekkos.whole(t.wide))
+  t.size_z = Gekkos.size_of(t.most.z.minus(t.least.z)).over(Gekkos.whole(t.deep))
+  let squares = u32(i64(t.wide) * t.deep) else 0
+  if squares == 0 or face_count > flats_most - s.flat_count or squares > squares_most - s.square_count {
+    s.is_whole = s.is_whole and squares == 0
+    return
+  }
+  for i in 0..face_count {
+    let at = sat(faces_at + 1 + u64(i) * face_numbers + 3)
+    let n = s.flat_count
+    if n >= flats_most { break }
+    s.flats[n].plane = plane_at(grid, at)
+    s.flats[n].is_bald = (codes[sat(4 + u64(i))] else 0) & 0x40 != 0
+    for e in 0..3 { s.flats[n].edges[e] = plane_at(grid, sat(at + 4 + e * 4)) }
+    s.flat_count = n + 1
+  }
+  var at = sat(box_at + 10)
+  for _ in 0..squares {
+    let count = Discs.word_at(grid, sat(at * 4))
+    at = sat(at + 1)
+    for k in 0..count {
+      let n = s.entry_count
+      if n >= entries_most {
+        s.is_whole = false
+        break
+      }
+      s.entries[n] = u16(Discs.word_at(grid, sat((at + k) * 4))) else 0
+      s.entry_count = n + 1
+    }
+    at = sat(at + count)
+    let q = s.square_count
+    if q >= squares_most { break }
+    s.begins[q + 1] = s.entry_count
+    s.square_count = q + 1
+  }
+  t.is_there = true
+  let w = stack(Scripts.Script(text = route))
+  t.trail.count = u32(max(Scripts.whole(&w), 0)) else 0
+  for i in 0..t.trail.count {
+    let _ = Scripts.whole(&w)
+    let links = Scripts.whole(&w)
+    for k in 0..max(links, 0) {
+      let to: i32 in -1..Trails.stops_most = Scripts.whole(&w) else -1
+      if let n: u32 in 0..Trails.ways_most = u32(k) { t.trail.stops[i].ways[n] = to }
+    }
+    let x = Scripts.single(&w)
+    let y = Scripts.single(&w)
+    t.trail.stops[i].at = Points.Point(x = x, y = y, z = Scripts.single(&w))
+    t.trail.stops[i].radius = Scripts.single(&w)
+  }
+}
+
+// ---- How high the ground is
+
+const highest_known: Gekkos.Single = Gekkos.of("328000")
+const lowest_known: Gekkos.Single = Gekkos.of("-128000")
+/// What lies above and below a place, `CurrTriInfo`: the highest and the lowest ground, and which way the highest
+/// looks.
+export struct Look without == {
+  high: Gekkos.Single low: Gekkos.Single way: Points.Point is_there: bool = false is_bald: bool = false
+}
+
+/// `Triangle::insideXZ`: how high a face is above or below a place, if it is there and looks up.
+positional fn height(f: Flat, x: Gekkos.Single, z: Gekkos.Single) -> Gekkos.Single? {
+  let way = f.plane.way
+  if way.y.at_most(Gekkos.zero) { return none }
+  let y = f.plane.offset.minus(Gekkos.fused(way.x, x, way.z.times(z))).over(way.y)
+  let at = Points.Point(x = x, y = y, z = z)
+  for e in f.edges { if Terrains.off(e, at).above(Gekkos.zero) { return none } }
+  return y
+}
+positional fn square_of(x: Gekkos.Single, least: Gekkos.Single, size: Gekkos.Single, count: i32) -> i32 {
+  return clamp(x.minus(least).over(size).cut(), 0, max(count, 1) - 1)
+}
+const up: Points.Point = Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero)
+/// `RoomMapMgr::getCurrTri` of all rooms that are there. `high` and `low` are 0 where there is no ground.
+export positional fn look(s: Site, at: Points.Point) -> Look {
+  var r = Look(high = lowest_known, low = highest_known, way = up)
+  if s.is_open {
+    let b = Terrains.below(s.ground, at.x, at.z, true) else {
+      return Look(high = lowest_known, low = Gekkos.of("128000"), way = up)
+    }
+    return Look(high = b.highest, low = b.lowest, way = s.ground.faces[b.face].plane.way, is_there = true)
+  }
+  for i in 0..s.room_count {
+    let x = s.rooms[i].middle.x.minus(at.x)
+    let z = s.rooms[i].middle.z.minus(at.z)
+    if Gekkos.fused(x, x, z.times(z)).above(s.rooms[i].reach.times(s.rooms[i].reach)) { continue }
+    let part = s.rooms[i].part
+    if not s.plots[part].is_there { continue }
+    let p = Frames.placed(s.rooms[i].back, at)
+    let column = square_of(p.x, s.plots[part].least.x, s.plots[part].size_x, s.plots[part].wide)
+    let row = square_of(p.z, s.plots[part].least.z, s.plots[part].size_z, s.plots[part].deep)
+    let cell = u32(i64(s.plots[part].squares_at) + i64(row) + i64(column) * s.plots[part].deep) else { continue }
+    if cell >= squares_most { continue }
+    for k in s.begins[cell]..s.begins[cell + 1] {
+      let n = min(wrap(s.plots[part].flats_at + s.entries[k]), flats_most - 1)
+      let y = height(s.flats[n], p.x, p.z) else { continue }
+      if r.low.above(y) { r.low = y }
+      if r.high.less(y) {
+        r.high = y
+        r.is_there = true
+        r.is_bald = s.flats[n].is_bald
+        r.way = Frames.turned_back(s.rooms[i].back, s.flats[n].plane.way)
+      }
+    }
+  }
+  if s.has_low_floor and r.high.less(Gekkos.zero) {
+    return Look(high = Gekkos.zero, low = Gekkos.zero, way = r.way, is_there = true, is_bald = false)
+  }
+  if not r.is_there {
+    r.high = Gekkos.zero
+    r.low = Gekkos.zero
+  }
+  return r
+}
+/// `getMinY`, which is the highest ground.
+export positional fn ground_at(s: Site, at: Points.Point) -> Gekkos.Single { return look(s, at).high }
+
+// ---- Rooms
+
+const square: Gekkos.Single = Gekkos.of("170")
+const quarter: Gekkos.Single = Gekkos.of("-90")
+const part180: Gekkos.Single = Gekkos.of("0.0055555557")
+const n25: Gekkos.Single = Gekkos.of("25")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n320: Gekkos.Single = Gekkos.of("320")
+const endless: Gekkos.Single = Gekkos.of("32768")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const half_turn: Gekkos.Single = Gekkos.of("3.1415927")
+const level: Points.Point = Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one)
+
+positional fn lower(a: Gekkos.Single, b: Gekkos.Single) -> Gekkos.Single { return if b.less(a) then b else a }
+positional fn higher(a: Gekkos.Single, b: Gekkos.Single) -> Gekkos.Single { return if b.above(a) then b else a }
+positional fn least_of(a: Points.Point, b: Points.Point) -> Points.Point {
+  return Points.Point(x = lower(a.x, b.x), y = lower(a.y, b.y), z = lower(a.z, b.z))
+}
+positional fn most_of(a: Points.Point, b: Points.Point) -> Points.Point {
+  return Points.Point(x = higher(a.x, b.x), y = higher(a.y, b.y), z = higher(a.z, b.z))
+}
+
+// `RoomMapMgr::makeOneRoom`.
+positional fn place_room(s: &Site, f: Floorplans.Floor, i: u32 in 0..rooms_most) {
+  let id = Floorplans.standing(f, i)
+  let t = Floorplans.try_of(f, id)
+  let m = Floorplans.middle_of(f, t)
+  let angle = half_turn.times(part180.times(quarter.times(Gekkos.whole(i32(t.shape.turn)))))
+  let at = Points.Point(x = m.x.times(square), y = Gekkos.zero, z = m.y.times(square))
+  let room = &s.rooms[i]
+  let p = t.shape.part
+  room.part = p
+  room.kind = f.parts[p].kind
+  Frames.standing(&room.frame, level, angle, at)
+  let _ = Frames.undone(room.frame, &room.back)
+  let plot = &s.plots[p]
+  // The box round its ground as it stands, and the ball round that.
+  var least = Points.Point(x = endless, y = endless, z = endless)
+  var most = Points.times(least, Gekkos.one.negated())
+  for c in 0..8 {
+    let corner = Points.Point(
+      x = if c & 1 == 0 then plot.least.x else plot.most.x,
+      y = if c & 2 == 0 then plot.least.y else plot.most.y,
+      z = if c & 4 == 0 then plot.least.z else plot.most.z,
+    )
+    let to = Frames.placed(room.frame, corner)
+    least = least_of(least, to)
+    most = most_of(most, to)
+  }
+  s.least = if i == 0 then least else least_of(s.least, least)
+  s.most = if i == 0 then most else most_of(s.most, most)
+  least.y = Gekkos.zero
+  most.y = Gekkos.zero
+  room.middle = Points.times(Points.plus(least, most), Gekkos.half)
+  let near = Points.length_of(Points.minus(room.middle, least))
+  let far = Points.length_of(Points.minus(room.middle, most))
+  room.reach = if near.above(far) then near else far
+  s.room_count = i + 1
+  for k in 0..64 { room.stops[k] = -1 }
+  // Its stops. One in a door is that of the room behind it, if that is there already.
+  for w in 0..plot.trail.count {
+    if w >= 64 {
+      s.is_whole = false
+      break
+    }
+    var door: u32 in 0..Floorplans.doors_most? = none
+    for d in 0..f.parts[p].door_count { if f.parts[p].doors[d].stop == w { door = d } }
+    if let d = door {
+      let way = f.tiles[id].ways[d]
+      if let other = room_of(f, way.tile, i) {
+        let there = s.rooms[other].stops[min(u32(way.door), 63)]
+        room.stops[w] = there
+        if let n = u32(there) { add_room(&s.trail.stops[min(n, Trails.stops_most - 1)], i) }
+        continue
+      }
+    }
+    let n = s.trail.count
+    if n >= Trails.stops_most {
+      s.is_whole = false
+      break
+    }
+    s.trail.stops[n] = Trails.Stop(
+      at = Frames.placed(room.frame, plot.trail.stops[w].at),
+      radius = plot.trail.stops[w].radius,
+    )
+    s.trail.count = n + 1
+    room.stops[w] = n
+    let to = s.trail.stops[n].at
+    s.trail.stops[n].at.y = if door != none then Gekkos.zero else ground_at(s, to)
+    add_room(&s.trail.stops[n], i)
+  }
+  for w in 0..min(plot.trail.count, 64) {
+    let n: u32 in 0..Trails.stops_most = u32(room.stops[w]) else { continue }
+    var first: u32 in 0..=Trails.ways_most = 0
+    while first < Trails.ways_most bound Trails.ways_most {
+      if s.trail.stops[n].ways[first] == -1 { break }
+      first += 1
+    }
+    for k in 0..Trails.ways_most {
+      let to = u32(plot.trail.stops[w].ways[k]) else { break }
+      if first >= Trails.ways_most { break }
+      s.trail.stops[n].ways[first] = room.stops[min(to, 63)]
+      first += 1
+    }
+  }
+}
+positional fn add_room(s: &Trails.Stop, i: u32) {
+  for k in 0..4 {
+    if s.rooms[k] == -1 {
+      s.rooms[k] = i32(i) else -1
+      return
+    }
+  }
+}
+// Which of the rooms before [n] stands on a tile.
+positional fn room_of(f: Floorplans.Floor, tile: u16, n: u32 in 0..rooms_most) -> u32 in 0..rooms_most? {
+  for i in 0..n { if f.stands.items[i] == tile { return i } }
+  return none
+}
+
+// `RouteMgr::linkable`: whether the ground between two stops has no step.
+positional fn is_walkable(s: Site, a: Points.Point, b: Points.Point) -> bool {
+  var before = a.y
+  var off = Points.minus(b, a)
+  off.y = Gekkos.zero
+  var i = Gekkos.zero
+  while i.at_most(Gekkos.one) bound 12 {
+    let y = ground_at(s, Points.plus(a, Points.times(off, i)))
+    if Gekkos.size_of(before.minus(y)).above(n25) { return false }
+    before = y
+    i = i.plus(tenth)
+  }
+  return true
+}
+// `makeInvertLinks`.
+positional fn turn_ways(s: &Site) {
+  for a in 0..s.trail.count {
+    for w in 0..Trails.ways_most {
+      let to: u32 in 0..Trails.stops_most = u32(s.trail.stops[a].ways[w]) else { break }
+      if not is_walkable(s, s.trail.stops[a].at, s.trail.stops[to].at) { continue }
+      if any(for back in s.trail.stops[to].ways { back == a }) { continue }
+      let n = s.trail.stops[to].back_count
+      if n >= Trails.ways_most { continue }
+      s.trail.stops[to].back[n] = i32(a)
+      s.trail.stops[to].back_count = n + 1
+    }
+  }
+}
+
+// `createGlobalCollision`.
+positional fn join(s: &Site, f: Floorplans.Floor, files: Stocks.Stock) {
+  let g = &s.ground
+  g.corner_count = 0
+  g.face_count = 0
+  for i in 0..s.room_count {
+    let p = s.rooms[i].part
+    let name = f.parts[p].name[0..f.parts[p].name_length]
+    let grid = Stocks.part_file(files, name, "grid.bin")
+    let codes = Stocks.part_file(files, name, "mapcode.bin")
+    let corner_count = Discs.word_at(grid, 0)
+    let first = g.corner_count
+    for c in 0..corner_count {
+      let n = g.corner_count
+      if n >= Terrains.corners_most {
+        s.is_whole = false
+        return
+      }
+      g.corners[n] = Frames.placed(s.rooms[i].frame, point_at(grid, sat(1 + u64(c) * corner_numbers)))
+      g.corner_count = n + 1
+    }
+    let faces_at = sat(1 + u64(corner_count) * corner_numbers)
+    for k in 0..Discs.word_at(grid, sat(faces_at * 4)) {
+      let n = g.face_count
+      if n >= Terrains.faces_most {
+        s.is_whole = false
+        return
+      }
+      for e in 0..3 {
+        g.faces[n].corners[e] = min(
+          wrap(first + Discs.word_at(grid, sat((faces_at + 1 + u64(k) * face_numbers + e) * 4))),
+          Terrains.corners_most - 1,
+        )
+      }
+      g.faces[n].room = i32(i)
+      g.faces[n].slip = (u32(codes[sat(4 + u64(k))] else 0) >> 4) & 3
+      g.faces[n].is_bald = (codes[sat(4 + u64(k))] else 0) & 0x40 != 0
+      Terrains.make_planes(&g, n)
+      g.face_count = n + 1
+    }
+  }
+  var least = Points.Point(x = endless, y = endless, z = endless)
+  var most = Points.times(least, Gekkos.one.negated())
+  for c in 0..g.corner_count {
+    least = least_of(least, g.corners[c])
+    most = most_of(most, g.corners[c])
+  }
+  let ten = Gekkos.whole(10)
+  let margin = Points.Point(x = ten, y = ten, z = ten)
+  least = Points.minus(least, margin)
+  most = Points.plus(most, margin)
+  let wide = clamp(Gekkos.size_of(most.x.minus(least.x)).cut() / 64, 1, 48)
+  let deep = clamp(Gekkos.size_of(most.z.minus(least.z)).cut() / 64, 1, 48)
+  if not Terrains.divide(&g, least, most, wide, deep) { s.is_whole = false }
+  g.has_floor = s.has_low_floor
+}
+
+/// `RoomMapMgr::createRandomMap` behind the cave maker, `createGlobalCollision` and `setCloseAll`.
+export positional fn build(s: &Site, f: Floorplans.Floor, files: Stocks.Stock) {
+  s.has_low_floor = f.wishes.has_low_floor
+  s.is_whole = true
+  s.water_count = 0
+  for p in 0..f.part_count {
+    let name = f.parts[p].name[0..f.parts[p].name_length]
+    let grid = Stocks.part_file(files, name, "grid.bin")
+    if grid != "" {
+      read_plot(&s, p, grid, Stocks.part_file(files, name, "mapcode.bin"), Stocks.part_file(files, name, "route.txt"))
+    }
+  }
+  for i in 0..f.stands.count {
+    if i >= rooms_most {
+      s.is_whole = false
+      break
+    }
+    place_room(&s, f, i)
+    let p = s.rooms[i].part
+    flood(&s, i, Stocks.part_file(files, f.parts[p].name[0..f.parts[p].name_length], "waterbox.txt"))
+  }
+  turn_ways(&s)
+  s.least.x = s.least.x.minus(n320)
+  s.least.z = s.least.z.minus(n320)
+  s.most.x = s.most.x.plus(n320)
+  s.most.z = s.most.z.plus(n320)
+  join(&s, f, files)
+  if not Pyramids.create(&s.near, s.least.x, s.least.z, s.most.x, s.most.z, n170) { s.is_whole = false }
+  for i in 0..s.room_count { let _ = Pyramids.enter(&s.near, u8(i), s.rooms[i].middle, s.rooms[i].reach) }
+  for n in 0..s.trail.count { s.trail.stops[n].is_unseen = true }
+  wet_stops(&s)
+  let pod = f.marks[0]
+  s.start = Floorplans.spot_point(f, pod.tile, pod.spot)
+  s.start.y = s.start.y.plus(n50)
+}
+// `GridDivider::read`, `MapCode::Mgr::attachCodes` and `createTriangleSphere`.
+positional fn take_ground(s: &Site, grid: [u8], codes: [u8]) {
+  let g = &s.ground
+  let corner_count = Discs.word_at(grid, 0)
+  let faces_at = sat(1 + u64(corner_count) * corner_numbers)
+  let face_count = Discs.word_at(grid, sat(faces_at * 4))
+  let box_at = sat(faces_at + 1 + u64(face_count) * face_numbers)
+  if corner_count > Terrains.corners_most or face_count > Terrains.faces_most {
+    s.is_whole = false
+    return
+  }
+  for c in 0..corner_count { g.corners[c] = point_at(grid, sat(1 + u64(c) * corner_numbers)) }
+  g.corner_count = corner_count
+  for k in 0..face_count {
+    let at = sat(faces_at + 1 + u64(k) * face_numbers)
+    for e in 0..3 { g.faces[k].corners[e] = min(Discs.word_at(grid, sat((at + e) * 4)), Terrains.corners_most - 1) }
+    g.faces[k].plane = plane_at(grid, sat(at + 3))
+    for e in 0..3 { g.faces[k].edges[e] = plane_at(grid, sat(at + 7 + e * 4)) }
+    g.faces[k].room = -1
+    g.faces[k].slip = (u32(codes[sat(4 + u64(k))] else 0) >> 4) & 3
+    g.faces[k].is_bald = (codes[sat(4 + u64(k))] else 0) & 0x40 != 0
+    Terrains.wrap_up(&g, k)
+  }
+  g.face_count = face_count
+  s.least = point_at(grid, box_at)
+  s.most = point_at(grid, sat(box_at + 3))
+  g.left = s.least.x
+  g.near = s.least.z
+  g.right = s.most.x
+  g.far = s.most.z
+  g.wide = i32(Discs.word_at(grid, sat((box_at + 6) * 4))) else 0
+  g.deep = i32(Discs.word_at(grid, sat((box_at + 7) * 4))) else 0
+  g.size_x = Gekkos.size_of(s.most.x.minus(s.least.x)).over(Gekkos.whole(g.wide))
+  g.size_z = Gekkos.size_of(s.most.z.minus(s.least.z)).over(Gekkos.whole(g.deep))
+  let squares = u32(i64(g.wide) * g.deep) else 0
+  if squares > Terrains.squares_most {
+    s.is_whole = false
+    return
+  }
+  var at = sat(box_at + 10)
+  var used: u32 in 0..=Terrains.entries_most = 0
+  for q in 0..squares {
+    let count = Discs.word_at(grid, sat(at * 4))
+    at = sat(at + 1)
+    g.begins[q] = used
+    for k in 0..count {
+      if used >= Terrains.entries_most {
+        s.is_whole = false
+        break
+      }
+      g.entries[used] = min(Discs.word_at(grid, sat((at + k) * 4)), Terrains.faces_most - 1)
+      used += 1
+    }
+    at = sat(at + count)
+    g.begins[q + 1] = used
+  }
+  g.has_floor = false
+  g.is_open = true
+}
+/// `ShapeMapMgr::load`: the ground of a level above, its water and its stops.
+export positional fn open(s: &Site, grid: [u8], codes: [u8], water: [u8], route: [u8], start: Points.Point) {
+  s.is_open = true
+  s.is_whole = true
+  s.has_low_floor = false
+  s.water_count = 0
+  s.room_count = 0
+  take_ground(&s, grid, codes)
+  // Its water stands where the file says, in a room that is turned by nothing.
+  Frames.standing(&s.rooms[0].frame, level, Gekkos.zero, Points.nowhere)
+  flood(&s, 0, water)
+  let w = stack(Scripts.Script(text = route))
+  let many = u32(max(Scripts.whole(&w), 0)) else 0
+  if many > Trails.stops_most { s.is_whole = false }
+  s.trail.count = min(many, Trails.stops_most)
+  for i in 0..s.trail.count {
+    let _ = Scripts.whole(&w)
+    for k in 0..max(Scripts.whole(&w), 0) {
+      let to: i32 in -1..Trails.stops_most = Scripts.whole(&w) else -1
+      if let n: u32 in 0..Trails.ways_most = u32(k) { s.trail.stops[i].ways[n] = to }
+    }
+    let x = Scripts.single(&w)
+    let y = Scripts.single(&w)
+    s.trail.stops[i].at = Points.Point(x = x, y = y, z = Scripts.single(&w))
+    s.trail.stops[i].radius = Scripts.single(&w)
+  }
+  turn_ways(&s)
+  wet_stops(&s)
+  s.start = Points.Point(x = start.x, y = ground_at(s, start).plus(Gekkos.of("8.5")), z = start.z)
+}
+// `refreshWater`.
+positional fn wet_stops(s: &Site) {
+  if s.water_count == 0 { return }
+  for n in 0..s.trail.count {
+    let at = s.trail.stops[n].at
+    let there = Points.Point(x = at.x, y = ground_at(s, at), z = at.z)
+    s.trail.stops[n].has_water = water_at(s, there, Gekkos.of("4")) != none
+  }
+}
+/// `openRoom`: somebody came into a room, and its stops are seen from now on.
+export positional fn open_room(s: &Site, n: i32) {
+  let i = u32(n) else { return }
+  if i >= rooms_most or s.rooms[min(i, rooms_most - 1)].is_visited { return }
+  s.rooms[min(i, rooms_most - 1)].is_visited = true
+  for k in 0..s.trail.count {
+    if any(for r in s.trail.stops[k].rooms { r == n }) { s.trail.stops[k].is_unseen = false }
+  }
+}
+const n170: Gekkos.Single = Gekkos.of("170")
+/// `findRoomIndex`: in which room a place is, or -1.
+export positional fn room_at(s: &Site, at: Points.Point) -> i32 {
+  if s.is_open { return -1 }
+  let q = stack(Pyramids.Search(at = at, radius = Gekkos.one, in_squares = true))
+  Pyramids.begin(&q, &s.near)
+  for _ in 0..rooms_most {
+    let who = Pyramids.next_near(&q, s.near) else { break }
+    let _ = Pyramids.touches(q, &s.near, who, at, Gekkos.zero)
+    let i = min(u32(who), rooms_most - 1)
+    let in_it = Frames.placed(s.rooms[i].back, at)
+    let p = s.rooms[i].part
+    if s.plots[p].least.x.minus(Gekkos.one).at_most(in_it.x)
+        and s.plots[p].least.z.minus(Gekkos.one).at_most(in_it.z)
+        and in_it.x.at_most(s.plots[p].most.x.plus(Gekkos.one))
+        and in_it.z.at_most(s.plots[p].most.z.plus(Gekkos.one)) {
+      return i32(i)
+    }
+  }
+  return -1
+}
+/// `constraintBoundBox`.
+export positional fn kept_inside(s: Site, at: Points.Point, radius: Gekkos.Single) -> Points.Point {
+  let x = if at.x.minus(radius).at_most(s.least.x) then s.least.x.plus(radius)
+      else if at.x.plus(radius).at_least(s.most.x) then s.most.x.minus(radius)
+      else at.x
+  let z = if at.z.minus(radius).at_most(s.least.z) then s.least.z.plus(radius)
+      else if at.z.plus(radius).at_least(s.most.z) then s.most.z.minus(radius)
+      else at.z
+  return Points.Point(x = x, y = at.y, z = z)
+}

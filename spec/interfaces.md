@@ -9,8 +9,8 @@ source of its own.
   [About](../examples/guide/interface/about.puck) is a page without a program, and
   [Amount](../examples/guide/interface/amount.puck) a web component.
 - In use: the [page of the web player](../src/host/web/panel/panel.puck), the
-  [upload form](../examples/guide/page/upload_form.puck), and the [signs](../worlds/gloves/signs.puck) of the world
-  `gloves`.
+  [upload form](../examples/guide/page/upload_form.puck), the [code editor](../src/editor/README.md), and the
+  [signs](../worlds/gloves/signs.puck) of the world `gloves`.
 - Code: [`src/std/interfaces`](../src/std/interfaces/parts.puck). Tool:
   [`tools/interfaces`](../tools/interfaces/interfaces.puck).
 
@@ -26,7 +26,8 @@ source of its own.
 | `const theme: Styles.Theme` | Colors by day and by night, and the font families. | optional |
 | `fn begin(model)` | Runs once, before the first tree. | optional |
 | a parameter `do: &Requests.Wants(Event)` of `update` and `begin` | What takes time: `do.after(2000, .hide)` and `do.load("prices.txt", .came, .failed)`. The answer is an event like any other. | timers and loading |
-| `fn hear_<name>(model, …)` | What the surrounding page can tell the program: `page.tell('<name>', …)`. | optional |
+| `fn hear_<name>(model, …)` | What the surrounding page can tell the program: `page.tell('<name>', …)`. With a parameter `do` like that of `update` it can request an event. | optional |
+| `const nodes: u32` and `const bytes: u32`, exported | The parts and bytes of text in the largest tree, if it needs more than the usual ones. | optional |
 | `struct Said` with a member `what`, and `fn says(event, model, say)` | What the surrounding page hears: an event named by `what`, whose `detail` has the other members. | optional |
 | `struct Attributes` and `fn given(model, attributes)` | The attributes of the element. Each is a property too. | web components |
 | `fn form_value(model, to)` | What a form sends for the element. | web components |
@@ -83,7 +84,15 @@ live web components, each with its own model.
    an event too (`on_key`), for the part that has the focus or one around it.
 3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List
    items with a key keep their element when they move.
-4. `interface.js` applies the resulting steps. It is about 460 lines and does not depend on the interface.
+4. `interface.js` applies the resulting steps. It is about 720 lines and does not depend on the interface.
+
+**What a part can tell besides its own event** (`on`, [`Telling`](../src/std/interfaces/parts.puck)): a key, alone or with
+others held (`on_chord`), the selection in a field, which piece of a scrolled box shows, where the pointer rests, a click
+with Ctrl or ⌘ held or with Alt held, and the begin and end of an input method's word. Places come in cells of the grid of
+characters, so a program never computes with pixels. A part can also tell where it is
+pressed and dragged, and count in parts of a cell, as the picture of a whole file in an editor does. A field can also give a text of the program to copying and cutting
+(`copies`), which tells of it. In the other direction a view states the selection of a field, scrolls a part into
+view (`show_by`) and moves the focus (`focus_by`). The element names what it tells in the attribute `data-tells`.
 
 **What survives a change.** Elements that stay are never replaced, so they keep their focus, selection and scroll
 position, also where they change places. A field shows what the model says: if `update` rejects typed text, the field
@@ -123,6 +132,8 @@ Each part becomes exactly one element. There are no wrappers.
 | `log` | `div role="log"` | shows its last line unless somebody scrolled up; [`Logs`](../src/std/interfaces/logs.puck) keeps the lines |
 | `place` `slot` | `div id`, `slot` | filled by the page |
 | `label` | `label` | around one control |
+| `offers` `offer` | `div role="listbox"`, `div role="option"` | for the field with the focus, which keeps it: a screen reader reads the chosen offer through `aria-activedescendant` |
+| `decoration` | `div aria-hidden="true"` | for what another part says already, such as colors behind a text field |
 | `field` `area` | `input`, `textarea` | text, search, email, password, number, phone, address or code; an area of code can take Tab |
 | `check` `choice` | `input type=checkbox/radio` | |
 | `pick` `option` | `select`, `option` | |
@@ -152,8 +163,12 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
 | `overflow = .scrolled` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
 | `hover` `pressed` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
+| `Overflow.panned` | `overflow: auto` with room for both scroll bars | vertical only |
+| `place_on` with `Cells` | `position: absolute`, or a least size, in units of `ch` and `lh` | the same grid |
+| `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the wave; not the other two |
 | `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
+| `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | `has_mouse` of the window |
 | colors | custom properties with `light-dark()` | the theme |
 
 All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.
@@ -164,8 +179,8 @@ All boxes include their padding and border (`border-box`). Lengths are rounded t
 - *Visual reordering* (`order`, reversed rows). Reading order, Tab order and visual order are always the same.
 - *States that change sizes.* A `Look` holds only paint, so nothing moves under the pointer and hover needs no layout.
 - *Selectors.* A class belongs to one part. The generated sheet has no specificity conflicts.
-- *Floats, tables, absolute positions, writing modes, `calc()`.* `layers` covers overlays, with `own` and `own_down` for
-  where a part stands in them.
+- *Floats, tables, free absolute positions, writing modes, `calc()`.* `layers` covers overlays, with `own` and
+  `own_down` for where a part stands in them, and `place_on` for a place on the grid of a monospaced font.
 
 **Checked at build time** ([`Reviews`](../src/std/interfaces/reviews.puck)). The tool refuses to write a page with a
 control without a name, a field without a label, a missing or second `h1`, a skipped heading level, an unsafe link, text
@@ -178,7 +193,9 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 
 - One element per part, with the semantic element of that part.
 - Class names are the author's names. One rule per class, with nested states and widths.
-- No ids except those of a `place`, and no data attributes, inline styles or generated hashes.
+- No ids except those of a `place`, and no inline styles or generated hashes. Data attributes exist only on parts that
+  use the features of an editor: `data-tells`, `data-at` for a place on the grid, `data-shows`, `data-focuses` and
+  `data-leaves-focus`.
 - A component comes with its content in a declarative shadow root, so it can be read before its program is there.
 - Rules for elements and colors that a static page does not use are left out.
 - A static page has no script. The script of a live page is two lines.
@@ -217,14 +234,15 @@ The shelf has 74 parts, 149 words and 504 drawn marks. Lowest of 2,000 runs, nat
 | File of the shelf | Bytes | Compressed (gzip) |
 |---|---|---|
 | HTML | 4,489 | 1,100 |
-| CSS | 6,728 | 1,900 |
-| Program | 43,122 | 18,600 |
-| `interface.js`, not minified | 26,367 | 9,200 |
-| Canvas program, with its font | 343,866 | 137,200 |
+| CSS | 6,800 | 1,900 |
+| Program | 48,117 | 19,300 |
+| `interface.js`, not minified | 34,608 | 11,900 |
+| Canvas program, with its font | 363,654 | 141,500 |
 
-The page of the web player loads about 33 KB compressed (81 KB raw across `index.html`, `panel.css`, `panel.js`,
+The page of the web player loads about 39 KB compressed (100 KB raw across `index.html`, `panel.css`, `panel.js`,
 `panel.wasm` and `interface.js`), beside a compiler of 13 MB. Its interface is a [module](../src/host/web/panel/panel.puck)
-of Puck, which also carries its styles and its keyboard.
+of Puck, which also carries its styles and its keyboard. An author also loads the
+[editor](../src/editor/README.md), 119 KB compressed (279 KB raw).
 
 A world skips its work in ticks without input or motion.
 

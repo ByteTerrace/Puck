@@ -46,18 +46,17 @@
 ///
 /// A set of up to 512 numbers has no summary because its words fit in one cache line, which a walk loads in any case.
 ///
-/// Use [BitSets] for a set that one thread changes at a time. It is faster, and `==` compares two of its sets. This
-/// module is `raw` because threads share its storage.
-raw module AtomicBitSets
+/// Use [BitSets] for a set that one thread changes at a time. It is faster, and `==` compares two of its sets.
+module AtomicBitSets
 import BitSets
 import BitWords
+import Bits
+import Pages
 
 const all_bits: u64 = greatest(u64)
 const word_bits = BitWords.word_bits
-// The bytes of a cache line, which a walk loads at once. The words of a set without a summary fit in it.
-const line_bytes: u32 = 64
-// The most numbers that such a set can have.
-const dense: u32 = line_bytes * bits(u8)
+// The most numbers that such a set can have: its words fit in one cache line, which a walk loads at once.
+const dense: u32 = u32(Pages.cache_line) * bits(u8)
 
 /// The largest number of possible values, as in [BitSets]. A `Set(most)` here holds 16 KiB of summary words beside its
 /// members, 1,064,960 bytes in all, which is more than one buffer from `stack` can hold (1 MiB).
@@ -88,7 +87,7 @@ fn summary(of: &Set(N)) -> &[u64] where N in 1..=most { return &of.words[words_o
 
 // Even the search for an absent number can take ownership of what another thread left there.
 fn word(of: &Set(N), at: u32 in 0..words_of(N)) -> u64 where N in 1..=most {
-  return load_acquire(u64, address(of.words[at]))
+  return unsafe { load_acquire(u64, address(of.words[at])) }
 }
 
 // A walk that sees this summary write sees the preceding membership change or a later one. An old summary
@@ -97,8 +96,8 @@ fn note(of: &Set(N), at: u32 in 0..words_of(N)) where N in 1..=most {
   let blocks = summary(of = &of)
   let block = u64(at) / word_bits
   if block >= length(blocks) { return }
-  if load_acquire(u64, address(blocks[block])) & BitWords.bit(at) == 0 {
-    atomic_or(u64, address(blocks[block]), BitWords.bit(at))
+  if unsafe { load_acquire(u64, address(blocks[block])) & BitWords.bit(at) == 0 } {
+    unsafe { atomic_or(u64, address(blocks[block]), BitWords.bit(at)) }
   }
 }
 
@@ -108,8 +107,9 @@ fn used_word(of: &Set(N), from: u32 in 0..=words_of(N)) -> u32 in 0..=words_of(N
   if length(blocks) == 0 { return from }
   let first = u64(from) / word_bits
   for block in first..length(blocks) {
-    let some = load_acquire(u64, address(blocks[block]))
-        & (if block == first then BitWords.from_bit(from) else all_bits)
+    let some = unsafe {
+      load_acquire(u64, address(blocks[block])) & (if block == first then BitWords.from_bit(from) else all_bits)
+    }
     if some != 0 {
       // Only a word of the set has a bit, so this is the first one that a walk has to read.
       return min(word_bits * block + tzcnt(some), words_of(N))
@@ -128,7 +128,7 @@ fn used_word(of: &Set(N), from: u32 in 0..=words_of(N)) -> u32 in 0..=words_of(N
 /// either sees that data or leaves the number in the set. A thread that finds a number cannot tell which addition it
 /// sees.
 export fn add(to: &Set(N), number: u32 in 0..N) -> bool extra where N in 1..=most {
-  let was = atomic_or(u64, address(to.words[number / word_bits]), BitWords.bit(number))
+  let was = unsafe { atomic_or(u64, address(to.words[number / word_bits]), BitWords.bit(number)) }
   note(of = &to, at = number / word_bits)
   return was & BitWords.bit(number) == 0
 }
@@ -146,7 +146,7 @@ workload(seed: u64, number: u32 in 0..usual) {
 /// `N` on it touches no word.
 export fn remove(from: &Set(N), number: u32) -> bool extra where N in 1..=most {
   if number >= N { return false }
-  let was = atomic_and(u64, address(from.words[number / word_bits]), ~BitWords.bit(number))
+  let was = unsafe { atomic_and(u64, address(from.words[number / word_bits]), ~BitWords.bit(number)) }
   return was & BitWords.bit(number) != 0
 }
 
@@ -169,7 +169,7 @@ workload(seed: u64, number: u32 in 0..usual, on: bool) {
 
 /// Adds [number] if absent and removes it if present. The change publishes in either direction.
 export fn flip(of: &Set(N), number: u32 in 0..N) where N in 1..=most {
-  atomic_xor(u64, address(of.words[number / word_bits]), BitWords.bit(number))
+  unsafe { atomic_xor(u64, address(of.words[number / word_bits]), BitWords.bit(number)) }
   note(of = &of, at = number / word_bits)
 }
 
@@ -223,7 +223,7 @@ export fn clear(of: &Set(N)) where N in 1..=most {
   var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
   for _ in 0..words_of(N) {
     if at >= words_of(N) { return }
-    if word(of = &of, at = at) != 0 { atomic_and(u64, address(of.words[at]), 0) }
+    if word(of = &of, at = at) != 0 { unsafe { atomic_and(u64, address(of.words[at]), 0) } }
     at = used_word(of = &of, from = at + 1)
   }
 }
@@ -263,14 +263,10 @@ export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
   var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
   for _ in 0..words_of(N) {
     if at >= words_of(N) { return }
-    var left = word(of = &of, at = at)
-    // The word says how many turns it takes. A test of `left` in each turn would need a bound and its check beside it.
-    let members = popcount(left)
-    for _ in 0..members {
-      let number: u32 = word_bits * at + tzcnt(left)
+    Bits.each(of = word(of = &of, at = at), do = (bit) {
+      let number: u32 = word_bits * at + bit
       if number < N { do(number = number) }
-      left = left & wrap(left - 1)
-    }
+    })
     at = used_word(of = &of, from = at + 1)
   }
 }
@@ -435,7 +431,7 @@ export fn add_range(to: &Set(N), at: u32, count: u32) where N in 1..=most where 
   let last: u32 in 0..N = past - 1
   let end: u32 in 0..words_of(N) = last / word_bits
   for k: u32 in at / word_bits..=end {
-    atomic_or(u64, address(to.words[k]), part(at = k, first = at, last = last))
+    unsafe { atomic_or(u64, address(to.words[k]), part(at = k, first = at, last = last)) }
     note(of = &to, at = k)
   }
 }
@@ -452,7 +448,7 @@ export fn remove_range(from: &Set(N), at: u32, count: u32) where N in 1..=most {
   let last: u32 in 0..N = past - 1
   let end: u32 in 0..words_of(N) = last / word_bits
   for k: u32 in at / word_bits..=end {
-    atomic_and(u64, address(from.words[k]), ~part(at = k, first = at, last = last))
+    unsafe { atomic_and(u64, address(from.words[k]), ~part(at = k, first = at, last = last)) }
   }
 }
 
@@ -470,7 +466,7 @@ export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where
   let last: u32 in 0..N = past - 1
   let end: u32 in 0..words_of(N) = last / word_bits
   for k: u32 in at / word_bits..=end {
-    atomic_xor(u64, address(of.words[k]), part(at = k, first = at, last = last))
+    unsafe { atomic_xor(u64, address(of.words[k]), part(at = k, first = at, last = last)) }
     note(of = &of, at = k)
   }
 }
@@ -604,7 +600,7 @@ export fn union_with(to: &Set(N), other: &Set(N)) where N in 1..=most {
   for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
     if numbers != 0 {
-      atomic_or(u64, address(to.words[at]), numbers)
+      unsafe { atomic_or(u64, address(to.words[at]), numbers) }
       note(of = &to, at = at)
     }
   }
@@ -622,7 +618,7 @@ workload(seed: u64, more: u64) {
 export fn intersect_with(of: &Set(N), other: &Set(N)) where N in 1..=most {
   for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
-    if numbers != all_bits { atomic_and(u64, address(of.words[at]), numbers) }
+    if numbers != all_bits { unsafe { atomic_and(u64, address(of.words[at]), numbers) } }
   }
 }
 
@@ -638,7 +634,7 @@ workload(seed: u64, more: u64) {
 export fn difference_with(from: &Set(N), other: &Set(N)) where N in 1..=most {
   for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
-    if numbers != 0 { atomic_and(u64, address(from.words[at]), ~numbers) }
+    if numbers != 0 { unsafe { atomic_and(u64, address(from.words[at]), ~numbers) } }
   }
 }
 
@@ -655,7 +651,7 @@ export fn symmetric_difference_with(of: &Set(N), other: &Set(N)) where N in 1..=
   for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
     if numbers != 0 {
-      atomic_xor(u64, address(of.words[at]), numbers)
+      unsafe { atomic_xor(u64, address(of.words[at]), numbers) }
       note(of = &of, at = at)
     }
   }
@@ -816,8 +812,6 @@ example {
   free == 30 and outside == 30 and apart == 120
 }
 
-positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
-
 // Compares a set after arbitrary changes with a [BitSets.Set] that got the same ones.
 fn agrees(
   steps: [u32],
@@ -898,10 +892,10 @@ fn agrees(
         }
       }
     }
-    let is_alike = is_same(set.first_from(number), same.first_from(number))
-        and is_same(set.next(number), same.next(number))
-        and is_same(set.previous(number), same.previous(number))
-        and is_same(set.next_absent(number), same.next_absent(number))
+    let is_alike = set.first_from(number) == same.first_from(number)
+        and set.next(number) == same.next(number)
+        and set.previous(number) == same.previous(number)
+        and set.next_absent(number) == same.next_absent(number)
     if not is_alike { return false }
   }
   var sum: u32 = 0
@@ -911,9 +905,9 @@ fn agrees(
   return sum == wanted
       and set.count() == same.count()
       and set.is_empty() == same.is_empty()
-      and is_same(set.first(), same.first())
-      and is_same(set.last(), same.last())
-      and is_same(set.first_absent(), same.first_absent())
+      and set.first() == same.first()
+      and set.last() == same.last()
+      and set.first_absent() == same.first_absent()
       and set.equals(&other) == same.equals(beside)
       and set.intersects(&other) == same.intersects(beside)
       and set.is_subset(&other) == same.is_subset(beside)

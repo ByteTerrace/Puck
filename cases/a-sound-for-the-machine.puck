@@ -1,0 +1,12 @@
+// puckc check --unreached prints "2 declarations, 0 unreached"
+// Only the speaker takes the samples of a tick.
+module Bell
+export const samples: u32 = 800
+export state { notes: [i16x2; samples] = (0, 0) }
+
+world bells {
+  rate 60
+  chime: Bell()
+  export sound = chime.notes
+  budget { cpu 64 KiB, gpu 0 }
+}

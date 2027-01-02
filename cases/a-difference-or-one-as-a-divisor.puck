@@ -1,0 +1,19 @@
+/// A difference of two numbers behind `p > q` is no 0, and neither is the constant of the other way, so what comes of
+/// both can divide.
+module DifferenceOrOne
+fn kept(p: u32, q: u32) -> u32 {
+  var v: u32 = 1
+  if p > q { v = p - q }
+  return 100 / v
+}
+fn chosen(p: u32, q: u32) -> u32 { return 100 / (if p > q then p - q else 1) }
+fn given(p: u32, q: u32) -> u32 in 1.. {
+  var v: u32 = 2
+  if p > q { v = wrap(p - q) }
+  return v
+}
+example {
+  kept(p = 5, q = 1) == 25 and kept(p = 1, q = 1) == 100 and kept(p = 0, q = greatest(u32)) == 100
+  chosen(p = 9, q = 4) == 20 and chosen(p = 4, q = 9) == 100
+  given(p = greatest(u32), q = 0) == greatest(u32) and given(p = 3, q = 3) == 2
+}

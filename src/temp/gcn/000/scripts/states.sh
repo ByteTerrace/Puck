@@ -1,0 +1,2 @@
+# states.sh <kind number in hex, 2 digits> <first seed> <count>: in which states those of a kind were in the recordings of plays kept with KEEP=1
+P=$(dirname $(dirname $(readlink -f $0))); for s in $(seq $2 $(($2+$3-1))); do [ -f $P/out/batch/$s.txt ] && echo "$s $(grep -a "^foe [0-9]* 000000$1" $P/out/batch/$s.txt | cut -d' ' -f14 | sort | uniq -c | awk '{sub(/^0+/,"",$2); print ($2==""?"0":$2)":"$1}' | tr '\n' ' ')"; done

@@ -14,6 +14,7 @@ module BigIntegers
 import BigWords
 import Integers
 import SplitMix64
+import Texts
 import Views
 
 const word_bits: u32 = BigWords.word_bits
@@ -93,7 +94,7 @@ positional fn taken(pool: &Pool, room: [u64], negative: bool) -> Integer {
 // An operand of [n] words for a workload. Its words and its sign come from [seed].
 positional fn drawn(pool: &Pool, n: u64 in 1..=priced, seed: u64) -> Integer {
   let all = stack([u64; priced])
-  for i in 0..n { all[i] = SplitMix64.at(seed = seed, index = i) }
+  SplitMix64.fill(to = all[0..n], seed = seed, of = (draw) { draw })
   return pool.of(words = all[0..n], is_negative = (seed & 1) != 0)
 }
 
@@ -115,7 +116,7 @@ export fn of(pool: &Pool, words: [u64], is_negative: bool) -> Integer {
   if count == 0 { return Integer() }
   let room = pool.next(count)
   if length(room) != count { return Integer() }
-  for k in 0..count { room[k] = words[k] }
+  Views.copy_items(to = room, from = words[0..count])
   return pool.taken(room, is_negative)
 }
 
@@ -507,11 +508,11 @@ export fn bits(pool: &Pool, a: Integer) -> u32 {
 export fn read_decimal(pool: &Pool, text: [u8]) -> Integer? {
   let is_below = (text[0] else 0) == '-'
   let digits = text[(if is_below then 1 else 0)..] else text[0..0]
-  if length(digits) == 0 or any(for c in digits where c < '0' or c > '9') { return none }
+  if length(digits) == 0 or any(for c in digits where not Texts.is_digit(c = c)) { return none }
   let first = first_position(for c in digits where c != '0') else { return Integer() }
   let shown = digits[first..]
   // A word holds any [BigWords.digits] digits.
-  let count = min((length(shown) + BigWords.digits - 1) / BigWords.digits, BigWords.most_words)
+  let count = min(Integers.ceil_divide(a = length(shown), b = BigWords.digits), BigWords.most_words)
   let room = pool.next(count)
   if length(room) != count { return none }
   if not BigWords.read_decimal(text = shown, out = &room) {
@@ -553,13 +554,13 @@ example {
 workload short(seed: u64) {
   let pool = stack(Pool(words = stack([u64; scratch])))
   let text = stack([u8; BigWords.digits])
-  for i in 0..BigWords.digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '0' + draw % 10 })
   pool.read_decimal(text)
 }
 workload words_16(seed: u64) {
   let pool = stack(Pool(words = stack([u64; scratch])))
   let text = stack([u8; priced * BigWords.digits])
-  for i in 0..priced * BigWords.digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '0' + draw % 10 })
   pool.read_decimal(text)
 }
 

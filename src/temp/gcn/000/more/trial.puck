@@ -1,0 +1,93 @@
+/// The questions of [Probes] as a world: each tick answers one block of them, so what the port works with runs where a
+/// game does, natively and as WebAssembly. `--text "words=16"` says how many blocks each group has, and `--text
+/// "words=3 17"` writes each word of the question 17 of the group 3, and `--text "words=3 0 99"` a digest of each of
+/// the first 99. `--export lines=file` takes the lines out, which `reference/reference` with the same words writes too.
+///
+/// With `--data copy=file`, a copy of the game, and `--data names=file`, what `reference names` writes, the questions
+/// are the game's own cave floors, `words` of each. `--export record=file` takes out what `reference real` reads, and
+/// with `--data original=file`, what that writes, `--export report=file` tells where the two part, and the counts of
+/// [verdict] are in the summary of the run. README.md has the three commands.
+module Trial
+import Harvests
+import Probes
+import Texts
+import Verdicts
+input words: [u8]
+input copy: [u8]
+input names: [u8]
+input original: [u8]
+
+const groups: u32 = length(Probes.all)
+const lines_most: u32 = 524288
+
+export state {
+  things: Probes.Things
+  harvest: Harvests.Harvest
+  record: [u8; Harvests.record_most]
+  has_harvest: bool = false
+  verdict: Verdicts.Verdict
+  has_verdict: bool = false
+  report: [u8; 65536]
+  lines: [u8; lines_most]
+  used: u32 in 0..=lines_most = 0
+  group: u32 in 0..=groups = 0
+  block: u32 = 0
+}
+
+// The number at [place] in the words.
+positional fn number_at(words: [u8], place: u32) -> u32? {
+  let text = Texts.nth_part(words, ' ', place)
+  let n = Texts.parse_u64(text = text) else { return none }
+  return u32(n) else none
+}
+
+tick {
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  if copy != "" {
+    if not has_harvest {
+      Harvests.gather(&harvest, &record, copy, names)
+      has_harvest = true
+    }
+    // Making the floors is only for a run that can compare them.
+    let each = number_at(words, 0) else 1
+    if original != "" {
+      for _ in 0..32 { if not things.journey.is_done { Probes.travel(&things, record, each, &to) } }
+    }
+  } else if let question = number_at(words, 1) {
+    if used == 0 {
+      let place = number_at(words, 0) else 0
+      let which = Probes.all[place] else .numbers
+      if let count = number_at(words, 2) {
+        Probes.list(which, question, count, &to, &things)
+      } else {
+        Probes.show(which, question, &to, &things)
+      }
+    }
+  } else if let which = Probes.all[group] {
+    Probes.run(which, block, &to, &things)
+    wrap(block += 1)
+    if block >= (number_at(words, 0) else 1) {
+      block = 0
+      group = min(group + 1, groups)
+    }
+  }
+  used = u32(min(used + to.used, lines_most))
+  if things.journey.is_done and not has_verdict {
+    let told = stack(Texts.Writer(to = &report))
+    verdict = Verdicts.judge(lines[0..used], original, number_at(words, 0) else 1, &told)
+    has_verdict = true
+  }
+}
+
+world trial {
+  rate 60
+  data words
+  data copy
+  data names
+  data original
+  Trial(words = words, copy = copy, names = names, original = original)
+  export lines = Trial.lines
+  export report = Trial.report
+  export record = Trial.record
+  budget { cpu 128 MiB, gpu 1 MiB }
+}

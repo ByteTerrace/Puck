@@ -1,0 +1,60 @@
+/// A puck on ice. Push it with the arrow keys, or drag.
+///
+/// Try it: change a number below while it plays. The world goes on with it.
+module Starter
+import Gamepads
+
+const push: fixed64 = 0.001    // How hard a key pushes.
+const glide: fixed64 = 0.995   // The speed it keeps. With 1 it never stops.
+const size: fixed64 = 0.16     // Its radius. The ice is 2 high and 3.4 wide.
+
+input player: Gamepads.Gamepad
+
+// How it begins. Press Restart to see a change here.
+state {
+  at: fixed64x2 = (0, 0)
+  speed: fixed64x2 = (0.03, 0.02)
+}
+
+// Runs 60 times a second.
+tick {
+  speed = speed * glide + player.push * push
+  at = at + speed
+  // It bounces off the edges.
+  let most: fixed64x2 = (1.7 - size, 1 - size)
+  if abs(at.x) > most.x { speed.x = -speed.x }
+  if abs(at.y) > most.y { speed.y = -speed.y }
+  at = clamp(at, -most, most)
+}
+
+// A test. Press the mark beside it to run it.
+example {
+  let s = stack(State)
+  let right = Gamepads.Gamepad(push = (1, 0))
+  for _ in 0..1000 { tick(own = &s, player = right) }
+  abs(s.at.x) <= 1.7 - size
+}
+
+// Draws a triangle around the puck and cuts the disc out of it.
+// Colors are red, green and blue from 0 to 1.
+pass draw: graphics(screen, clear = (0.011, 0.01, 0.018, 1)) {
+  vertex(i: vertex_index) -> (position, place: float32x2) {
+    let place = (corner(i) + (0, 0.191)) * 3.3
+    let narrow = (screen_size.y / screen_size.x, 1)
+    return (((shown(at) + place * float32(size)) * narrow, 0, 1), place)
+  }
+  fragment(place: float32x2) -> color0 {
+    let far = sqrt(place.x * place.x + place.y * place.y)
+    if far > 1 { discard }
+    let ink: float32x3 = if far > 0.8 then (0.89, 0.24, 0.32) else (0.25, 0.05, 0.3)
+    return (ink * (1 - place.y * 0.3), 1)
+  }
+  draw 3
+}
+
+world starter {
+  rate 60
+  seat gamepad
+  Starter(player = gamepad)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

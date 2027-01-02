@@ -1,0 +1,118 @@
+/// What a start-up program leaves behind, against what the machine has where it starts without one. They have to be the
+/// same, because a cartridge cannot know which of them it was.
+module Handoffs
+import BrickCartridges
+import BrickFirmwares
+import BrickModels
+import BrickProcessors
+import Stands
+import Views
+
+export const image_size: u32 = 0x8000
+
+/// What a cartridge says of itself, as far as a start-up program looks at it.
+export struct Description {
+  name: [u8]                     /// what it is here for
+  title: [u8]
+  title_sum: u8? = none          // what its bytes have to add up to, by the last of them
+  color: u8 = 0
+  maker: u8 = 1
+  newer_maker: u16 = 0x2020      // two letters, the first one high
+}
+
+/// One for each way through the tables of the program.
+export const descriptions: [Description] = [
+  Description(name = "the makers of the machine", title = "PUCK"),
+  Description(name = "other makers", title = "PUCK THIRD", maker = 0x79),
+  Description(name = "the makers by the newer number", title = "PUCK NEW", maker = 0x33, newer_maker = 0x3031),
+  Description(name = "others by the newer number", title = "PUCK OTHER", maker = 0x33, newer_maker = 0x305A),
+  Description(name = "a title that has the mark stay", title = "PUCK", title_sum = 0x43),
+  Description(name = "another one", title = "PUCK", title_sum = 0x58),
+  Description(name = "a title told by its fourth letter", title = "PUCU", title_sum = 0xB3),
+  Description(name = "a title with that sum and no such letter", title = "PUCX", title_sum = 0xB3),
+  Description(name = "colours", title = "PUCK COLOR", color = 0x80, maker = 0x33, newer_maker = 0x3031),
+  Description(name = "nothing but colours", title = "PUCK CGB ONLY", color = 0xC0, maker = 0x33, newer_maker = 0x4142)
+]
+
+const title_letters: u32 = 15
+const title_at: u32 = 0x134
+const color_at: u32 = 0x143
+const newer_maker_at: u32 = 0x144
+const maker_at: u32 = 0x14B
+
+/// Writes a cartridge that says [what], with [mark] as the picture of its makers, and then does nothing.
+export positional fn make(what: Description, mark: [u8; BrickCartridges.mark_size], to: &[u8; image_size]) {
+  to = 0
+  Views.copy(to = &to[BrickCartridges.mark_at..], from = mark)
+  // The titles that need a sum have blanks up to it.
+  for i in 0..title_letters { to[title_at + i] = what.title[i] else if what.title_sum == none then 0 else ' ' }
+  to[color_at] = what.color
+  if let wanted = what.title_sum {
+    var sum: u8 = 0
+    for i in title_at..=color_at { if i != title_at + title_letters - 1 { sum = wrap(sum + to[i]) } }
+    to[title_at + title_letters - 1] = wrap(wanted - sum)
+  }
+  to[maker_at] = what.maker
+  to[newer_maker_at] = u8(what.newer_maker >> 8)
+  to[newer_maker_at + 1] = u8(what.newer_maker & 0xFF)
+  to[BrickCartridges.sum_at] = BrickCartridges.sum_of(to)
+}
+
+const switch: u16 = 0xFF50               // has the program go, for good
+const steps_most: u32 = 4000000
+
+/// Runs the program of [s] until it has gone. Returns whether it did.
+export positional fn ends(s: &Stands.Stand) -> bool {
+  for _ in 0..steps_most {
+    if s.peek(switch) & 1 != 0 { return true }
+    s.step()
+  }
+  return false
+}
+
+// The registers for colours show what is at a place, and which place that is.
+const back_index: u16 = 0xFF68
+const object_index: u16 = 0xFF6A
+const color_bytes: u8 = 64
+const registers_first: u16 = 0xFF00
+const registers_last: u16 = 0xFFFF       // with the highest memory in between
+
+/// What differs first between two machines: a place on the bus, or a name.
+export enum Difference {
+  none
+  processor
+  timer
+  byte(u16)
+  color(u8)
+}
+
+export positional fn compare(a: &Stands.Stand, b: &Stands.Stand) -> Difference {
+  if not is_same(a.brick.processor, b.brick.processor) { return .processor }
+  if a.brick.timer.counter != b.brick.timer.counter { return .timer }
+  for address in registers_first..=registers_last {
+    if address == back_index + 1 or address == object_index + 1 { continue }
+    if a.peek(address) != b.peek(address) { return .byte(address) }
+  }
+  // This comes last, for it changes both.
+  for index in 0..color_bytes {
+    for port in stack([back_index, object_index]) {
+      a.poke(port, index)
+      b.poke(port, index)
+      if a.peek(port | 1) != b.peek(port | 1) { return .color(index) }
+    }
+  }
+  return .none
+}
+
+positional fn is_same(a: BrickProcessors.Processor, b: BrickProcessors.Processor) -> bool {
+  return a.af() == b.af()
+      and a.bc() == b.bc()
+      and a.de() == b.de()
+      and a.hl() == b.hl()
+      and a.sp == b.sp
+      and a.pc == b.pc
+      and a.takes == b.takes
+      and a.takes_soon == b.takes_soon
+      and not a.is_halted
+      and not b.is_halted
+}

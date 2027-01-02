@@ -1,0 +1,721 @@
+/// Lays the tiles of a floor: rooms and corridors at random, one to an open door of another, until none is open. From
+/// `RandMapUnit.cpp`, `RandMapChecker.cpp` and `MapUnitGenerator.cpp` of the original.
+module Tilers
+import Floorplans
+import Gekkos
+
+const spread_most: i32 = 35
+/// What it keeps while it lays.
+export struct Tiler without == {
+  corridors: Gekkos.Single
+  caps: Gekkos.Single
+  doors_most: u32 in 0..=16 = 0             // The most doors that any part has.
+  shapes: [u32; 3]                          // How many shapes each kind has.
+  is_wide: bool = false                     // Once the floor is more than 35 squares long, corridors come last.
+  is_undecided: bool = true
+  // Doors that are to stay a dead end.
+  ends: [Floorplans.Way; 16]
+  end_count: u32 in 0..=16 = 0
+}
+
+const n0_01: Gekkos.Single = Gekkos.of("0.01")
+const two: Gekkos.Single = Gekkos.of("2")
+const zero = Gekkos.zero
+const one = Gekkos.one
+
+positional fn kind_at(f: Floorplans.Floor, s: Floorplans.Shape) -> Floorplans.Kind { return f.parts[s.part].kind }
+
+// ---- The parts to choose from
+
+/// `MapUnitGenerator`: turns each part four ways, puts the small ones with few doors first, and shuffles each kind.
+export positional fn gather(f: &Floorplans.Floor, t: &Tiler) {
+  let all = stack(Floorplans.Row)
+  for p in 0..f.part_count {
+    if not is_wanted(f, p) { continue }
+    for turn in 0..4 { Floorplans.add(&all, u16(p * 4 + turn)) }
+  }
+  sort(f, &all)
+  t.doors_most = 0
+  for n in 0..all.count { t.doors_most = max(t.doors_most, Floorplans.doors_of(f, Floorplans.shape_of(all.items[n]))) }
+  for kind in 0..3 {
+    f.kinds[kind].count = 0
+    for n in 0..all.count {
+      if u8(kind_at(f, Floorplans.shape_of(all.items[n]))) == kind { Floorplans.add(&f.kinds[kind], all.items[n]) }
+    }
+    let count = f.kinds[kind].count
+    for _ in 0..count { Floorplans.to_end(&f.kinds[kind], Floorplans.pick_one(&f.dice, count)) }
+  }
+}
+// On a floor for two players only rooms where one can start are used.
+positional fn is_wanted(f: Floorplans.Floor, p: u32 in 0..Floorplans.parts_most) -> bool {
+  if f.mode != .versus or f.parts[p].kind != .room { return true }
+  return any(for s in f.parts[p].spots[0..f.parts[p].spot_count] { s.use == .start })
+}
+// Whatever is larger than one behind it goes to the end, until nothing is.
+positional fn sort(f: Floorplans.Floor, all: &Floorplans.Row) {
+  var at: u32 = 0
+  while at < all.count bound 100000000 {
+    let s = Floorplans.shape_of(all.items[at])
+    let area = f.parts[s.part].wide * f.parts[s.part].deep else 0
+    let doors = f.parts[s.part].door_count
+    var is_larger = false
+    for n in at + 1..all.count {
+      let o = Floorplans.shape_of(all.items[n])
+      let other = f.parts[o.part].wide * f.parts[o.part].deep else 0
+      if area > other or (area == other and doors > f.parts[o.part].door_count) {
+        is_larger = true
+        break
+      }
+    }
+    if is_larger { Floorplans.to_end(&all, at) } else { at += 1 }
+  }
+}
+
+/// `RandMapUnit`: what the wishes for the floor mean for the laying.
+export positional fn begin(f: Floorplans.Floor, t: &Tiler) {
+  for kind in 0..3 { t.shapes[kind] = f.kinds[kind].count }
+  t.corridors = f.wishes.corridors
+  let caps = n0_01.times(Gekkos.whole(f.wishes.caps_in_100))
+  t.caps = if caps.less(zero) then zero else if caps.above(one) then one else caps
+  t.is_wide = false
+  t.is_undecided = true
+  t.end_count = 0
+}
+
+// ---- Whether a shape can stand somewhere
+
+struct Box { left: i32 top: i32 right: i32 bottom: i32 }
+positional fn box_of(f: Floorplans.Floor, t: Floorplans.Try) -> Box {
+  return Box(
+    left = t.x,
+    top = t.y,
+    right = wrap(t.x + Floorplans.wide_of(f, t.shape)),
+    bottom = wrap(t.y + Floorplans.deep_of(f, t.shape)),
+  )
+}
+positional fn standing(f: Floorplans.Floor, n: u32 in 0..Floorplans.tiles_most) -> Floorplans.Try {
+  return Floorplans.try_of(f, Floorplans.standing(f, n))
+}
+// `isInnerBox`: whether two boxes share a square.
+positional fn meets(a: Box, b: Box) -> bool {
+  if a.left < b.left {
+    return if a.top < b.top then a.right > b.left and a.bottom > b.top else a.top < b.bottom and a.right > b.left
+  }
+  if a.left >= b.right { return false }
+  return if a.top < b.top then a.bottom > b.top else a.top < b.bottom
+}
+// The square in front of a door.
+positional fn step_of(way: u32 in 0..4, at: Floorplans.Square) -> Box {
+  let x = if way == Floorplans.left then wrap(at.x - 1) else at.x
+  let y = if way == Floorplans.up then wrap(at.y - 1) else at.y
+  return Box(left = x, top = y, right = wrap(x + 1), bottom = wrap(y + 1))
+}
+
+/// `isPutOnMap`: whether a shape can stand there. It lies on nothing, and no door, its own or another, leads into the
+/// side of a tile.
+export positional fn fits(f: Floorplans.Floor, t: Floorplans.Try) -> bool {
+  let own = box_of(f, t)
+  for n in 0..f.stands.count {
+    if meets(own, box_of(f, standing(f, n))) { return false }
+  }
+  for door in 0..Floorplans.doors_of(f, t.shape) {
+    let way = Floorplans.door_of(f, t.shape, door).way
+    let at = Floorplans.door_square(f, t, door)
+    if has_open_door(f, way, at) { continue }
+    let step = step_of(way, at)
+    for n in 0..f.stands.count {
+      if meets(step, box_of(f, standing(f, n))) { return false }
+    }
+  }
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let there = Floorplans.try_of(f, id)
+    for door in 0..Floorplans.doors_of(f, there.shape) {
+      if f.tiles[id].ways[door].tile != Floorplans.no_tile { continue }
+      let way = Floorplans.door_of(f, there.shape, door).way
+      let at = Floorplans.door_square(f, there, door)
+      if leads_into(f, t, way, at) { continue }
+      if meets(own, step_of(way, at)) { return false }
+    }
+  }
+  return true
+}
+// Whether an open door of the floor meets one that looks to [way] from [at].
+positional fn has_open_door(f: Floorplans.Floor, way: u32 in 0..4, at: Floorplans.Square) -> bool {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let there = Floorplans.try_of(f, id)
+    for door in 0..Floorplans.doors_of(f, there.shape) {
+      if f.tiles[id].ways[door].tile == Floorplans.no_tile
+          and Floorplans.faces(way, Floorplans.door_of(f, there.shape, door).way)
+          and Floorplans.door_square(f, there, door) == at {
+        return true
+      }
+    }
+  }
+  return false
+}
+// The same for the doors of a shape that doesn't stand yet.
+positional fn leads_into(f: Floorplans.Floor, t: Floorplans.Try, way: u32 in 0..4, at: Floorplans.Square) -> bool {
+  for door in 0..Floorplans.doors_of(f, t.shape) {
+    if Floorplans.faces(way, Floorplans.door_of(f, t.shape, door).way) and Floorplans.door_square(f, t, door) == at {
+      return true
+    }
+  }
+  return false
+}
+
+// ---- Open doors
+
+/// `getOpenDoorNum`.
+export positional fn open_doors(f: Floorplans.Floor) -> u32 {
+  var count: u32 = 0
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    for door in 0..Floorplans.doors_of(f, f.tiles[id].shape) {
+      if f.tiles[id].ways[door].tile == Floorplans.no_tile { wrap(count += 1) }
+    }
+  }
+  return count
+}
+struct Open {
+  tile: u16 = Floorplans.no_tile door: u32 in 0..16 = 0 way: u32 in 0..4 = 0 at: Floorplans.Square = Floorplans.Square()
+}
+// `getCalcDoorIndex`: the open door [which], counted in the order of the tiles.
+positional fn open_door(f: Floorplans.Floor, which: u32) -> Open? {
+  var count: u32 = 0
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let there = Floorplans.try_of(f, id)
+    for door in 0..Floorplans.doors_of(f, there.shape) {
+      if f.tiles[id].ways[door].tile != Floorplans.no_tile { continue }
+      if count == which {
+        return Open(
+          tile = u16(id),
+          door = door,
+          way = Floorplans.door_of(f, there.shape, door).way,
+          at = Floorplans.door_square(f, there, door),
+        )
+      }
+      wrap(count += 1)
+    }
+  }
+  return none
+}
+
+// ---- Which shape comes next
+
+// `setRandomDoorIndex`: the numbers below [count], shuffled.
+positional fn shuffled(d: &Floorplans.Dice, count: u32 in 0..=16, to: &[u32 in 0..16]) where length(to) == 16 {
+  for i in 0..count { to[i] = i }
+  for i in 0..count {
+    let other = Floorplans.pick_one(&d, count)
+    if other >= count { continue }
+    let was = to[i]
+    to[i] = to[other]
+    to[other] = was
+  }
+}
+
+// The first shape of a kind that can stand at an open door, with [doors] doors or any number of them.
+positional fn first_fit(f: &Floorplans.Floor, kind: u32 in 0..3, at: Open, doors: u32?) -> Floorplans.Try? {
+  for n in 0..f.kinds[kind].count {
+    let s = Floorplans.shape_of(f.kinds[kind].items[n])
+    let count = Floorplans.doors_of(f, s)
+    if let wanted = doors { if count != wanted { continue } }
+    let order = stack([u32 in 0..16; 16])
+    shuffled(&f.dice, count, &order)
+    for i in 0..count {
+      let there = Floorplans.fit(f, s, order[i], at.way, at.at) else { continue }
+      if fits(f, there) { return there }
+    }
+  }
+  return none
+}
+
+// `getNormalRandMapUnit`: as long as rooms are missing.
+positional fn next_room(f: &Floorplans.Floor, t: &Tiler) -> Floorplans.Try? {
+  let which = Floorplans.pick_one(&f.dice, min(open_doors(f), 65536))
+  let at = open_door(f, which) else { return none }
+  var chance = if t.is_wide then zero else t.corridors
+  if kind_at(f, f.tiles[Floorplans.at(at.tile)].shape) == .room { chance = chance.times(two) }
+  let is_corridor = Floorplans.share(&f.dice, one).less(chance)
+  for i in 0..3 {
+    let kind: u32 in 0..3 = if is_corridor then 2 - i else (if i == 2 then 0 else i + 1)
+    if kind == 2 { sort_corridors(&f, t) }
+    if let found = first_fit(&f, kind, at, none) { return found }
+  }
+  return none
+}
+// `setUnitDoorSorting`: with few open doors the corridors with the most doors come first, and with many the others.
+positional fn sort_corridors(f: &Floorplans.Floor, t: Tiler) {
+  let order = stack([u32; 16])
+  let open = open_doors(f)
+  let most = t.doors_most
+  for i in 0..most { order[i] = if open < 4 then most - i else i + 1 }
+  if open >= 4 and open < 10 {
+    for i in 0..most {
+      let other = Floorplans.pick_one(&f.dice, most)
+      if other >= most { continue }
+      let was = order[i]
+      order[i] = order[other]
+      order[other] = was
+    }
+  }
+  let row = &f.kinds[2]
+  for i in 0..most {
+    var count: u32 = 0
+    for n in 0..row.count {
+      if Floorplans.doors_of(f, Floorplans.shape_of(row.items[n])) == order[i] { wrap(count += 1) }
+    }
+    for _ in 0..count {
+      // The original goes on from the one that it has just put at the end, so it moves one a turn.
+      for n in 0..row.count {
+        if Floorplans.doors_of(f, Floorplans.shape_of(row.items[n])) == order[i] {
+          Floorplans.to_end(&row, n)
+          break
+        }
+      }
+    }
+  }
+}
+
+// `createLoopMapNodeCheck`: once all rooms stand, some open doors are chosen to stay dead ends.
+positional fn choose_ends(f: &Floorplans.Floor, t: &Tiler) {
+  if not t.is_undecided { return }
+  t.is_undecided = false
+  for i in 0..min(open_doors(f), 65536) {
+    if t.end_count >= 16 { break }
+    if not Floorplans.share(&f.dice, one).less(t.caps) { continue }
+    let at = open_door(f, i) else { continue }
+    if t.end_count >= 16 { break }
+    t.ends[t.end_count] = Floorplans.Way(tile = at.tile, door = u8(at.door))
+    t.end_count += 1
+  }
+}
+
+positional fn size(n: i32) -> i32 { return if n < 0 then wrap(-n) else n }
+
+// `isInLinkArea`: whether a door lies ahead of another one, less than 10 squares off.
+positional fn is_ahead(way: u32 in 0..4, from: Floorplans.Square, to: Floorplans.Square) -> bool {
+  let x: i32 = wrap(to.x - from.x)
+  let y: i32 = wrap(to.y - from.y)
+  if size(x) >= 10 or size(y) >= 10 { return false }
+  return match way { 0 { y <= 0 } 1 { x >= 0 } 2 { y >= 0 } 3 { x <= 0 } }
+}
+
+// `getLinkDoorNodeFirst`: the nearest open door ahead of [at] at another tile.
+positional fn partner_of(f: Floorplans.Floor, at: Open) -> Open? {
+  var least: i32 = 255
+  var found: Open? = none
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    if id == at.tile { continue }
+    let its = Floorplans.try_of(f, id)
+    for door in 0..Floorplans.doors_of(f, its.shape) {
+      if f.tiles[id].ways[door].tile != Floorplans.no_tile { continue }
+      let there = Floorplans.door_square(f, its, door)
+      if not is_ahead(at.way, at.at, there) { continue }
+      let far: i32 = wrap(size(wrap(at.at.x - there.x)) + size(wrap(at.at.y - there.y)))
+      if far < least {
+        least = far
+        found = Open(tile = u16(id), door = door, way = Floorplans.door_of(f, its.shape, door).way, at = there)
+      }
+    }
+  }
+  return found
+}
+
+const up = Floorplans.up
+const right = Floorplans.right
+const down = Floorplans.down
+const left = Floorplans.left
+
+// `getLinkDoorDirection`: which way a corridor has to turn that leads from one door to another. [x] and [y] say how far
+// the second lies from the first.
+positional fn turn_to(from: u32 in 0..4, to: u32 in 0..4, x: i32, y: i32) -> u32 in 0..4 {
+  return match from {
+    0 {
+      if y > -2 {
+        if x < 0 then left else right
+      } else if x < -1 {
+        left
+      } else if x == -1 {
+        if to == down or to == left then left else up
+      } else if x == 0 {
+        if to == up or to == left then left else up
+      } else if x == 1 {
+        if to == right or to == down then right else up
+      } else {
+        right
+      }
+    }
+    1 {
+      if x == 0 {
+        if y > 0 then down else up
+      } else if y < -1 {
+        up
+      } else if y == -1 {
+        if to == up or to == left then up else right
+      } else if y == 0 {
+        if to == up or to == right then up else right
+      } else if y == 1 {
+        if to == down or to == left then down else right
+      } else {
+        down
+      }
+    }
+    2 {
+      if y == 0 {
+        if x > 0 then right else left
+      } else if x < -1 {
+        left
+      } else if x == -1 {
+        if to == up or to == left then left else down
+      } else if x == 0 {
+        if to == down or to == left then left else down
+      } else if x == 1 {
+        if to == up or to == right then right else down
+      } else {
+        right
+      }
+    }
+    3 {
+      if x > -2 {
+        if y > 0 then down else up
+      } else if y < -1 {
+        up
+      } else if y == -1 {
+        if to == up or to == right then up else left
+      } else if y == 0 {
+        if to == up or to == left then up else left
+      } else if y == 1 {
+        if to == right or to == down then down else left
+      } else {
+        down
+      }
+    }
+  }
+}
+
+// `getLoopRandMapUnit`: a corridor of one square that leads from an open door toward another one.
+positional fn next_loop(f: &Floorplans.Floor, t: &Tiler) -> Floorplans.Try? {
+  let count = open_doors(f)
+  let small = stack(Floorplans.Row)
+  for n in 0..f.kinds[2].count {
+    let s = Floorplans.shape_of(f.kinds[2].items[n])
+    if f.parts[s.part].wide == 1 and f.parts[s.part].deep == 1 and f.parts[s.part].door_count == 2 {
+      Floorplans.add(&small, f.kinds[2].items[n])
+    }
+  }
+  for i in 0..small.count {
+    let other = Floorplans.pick_one(&f.dice, small.count)
+    if other >= small.count { continue }
+    let was = small.items[i]
+    small.items[i] = small.items[other]
+    small.items[other] = was
+  }
+  for i in 0..min(count, 65536) {
+    let at = open_door(f, i) else { continue }
+    if any(for e in t.ends[0..t.end_count] { e.tile == at.tile and e.door == at.door }) { continue }
+    let partner = partner_of(f, at) else { continue }
+    let turn = turn_to(at.way, partner.way, wrap(partner.at.x - at.at.x), wrap(partner.at.y - at.at.y))
+    let back = (at.way + 2) & 3
+    for j in 0..2 {
+      let wanted = if j == 0 then turn else at.way
+      for k in 0..small.count {
+        let s = Floorplans.shape_of(small.items[k])
+        let first = Floorplans.door_of(f, s, 0).way
+        let second = Floorplans.door_of(f, s, 1).way
+        let door: u32 = if first == back and second == wanted then 0
+            else if second == back and first == wanted then 1
+            else 2
+        if door == 2 { continue }
+        let there = Floorplans.fit(f, s, door, at.way, at.at) else { continue }
+        if fits(f, there) { return there }
+      }
+    }
+  }
+  return none
+}
+
+// `getLoopEndMapUnit`: what closes the first open door, a dead end before all others.
+positional fn next_end(f: &Floorplans.Floor, t: Tiler) -> Floorplans.Try? {
+  let at = open_door(f, 0) else { return none }
+  for i in 0..3 {
+    let kind: u32 in 0..3 = if i == 0 then 0 else 3 - i
+    for doors in 1..=t.doors_most { if let found = first_fit(&f, kind, at, doors) { return found } }
+  }
+  return none
+}
+
+// `getRandMapUnit`.
+positional fn next_tile(f: &Floorplans.Floor, t: &Tiler) -> Floorplans.Try? {
+  if count_of(f, .room) < f.wishes.rooms { return next_room(&f, &t) }
+  choose_ends(&f, &t)
+  if let found = next_loop(&f, &t) { return found }
+  return next_end(&f, t)
+}
+positional fn count_of(f: Floorplans.Floor, kind: Floorplans.Kind) -> i32 {
+  var count: i32 in 0..=1024 = 0
+  for n in 0..f.stands.count {
+    if kind_at(f, f.tiles[Floorplans.standing(f, n)].shape) == kind { count += 1 }
+  }
+  return count
+}
+
+// ---- Laying one
+
+// `addMap`: puts a tile there, joins the doors, and moves what was used to the end of what there is to choose from.
+positional fn lay(f: &Floorplans.Floor, t: &Tiler, at: Floorplans.Try) {
+  let id = f.tile_count
+  if id >= Floorplans.tiles_most or f.stands.count >= Floorplans.tiles_most { return }
+  f.tile_count = id + 1
+  f.tiles[id] = Floorplans.Tile(shape = at.shape, x = at.x, y = at.y)
+  Floorplans.add(&f.stands, u16(id))
+  join(&f)
+  move_to_corner(&f, &t)
+  rotate_choice(&f, t, u32(u8(kind_at(f, at.shape))))
+}
+
+// `closeDoorCheck`.
+positional fn join(f: &Floorplans.Floor) {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let own = Floorplans.try_of(f, id)
+    for door in 0..Floorplans.doors_of(f, own.shape) {
+      if f.tiles[id].ways[door].tile != Floorplans.no_tile { continue }
+      let at = Floorplans.door_square(f, own, door)
+      let way = Floorplans.door_of(f, own.shape, door).way
+      for m in 0..f.stands.count {
+        let other = Floorplans.standing(f, m)
+        if other == id { continue }
+        let there = Floorplans.try_of(f, other)
+        for back in 0..Floorplans.doors_of(f, there.shape) {
+          if not Floorplans.faces(way, Floorplans.door_of(f, there.shape, back).way) { continue }
+          if Floorplans.door_square(f, there, back) != at { continue }
+          f.tiles[id].ways[door].tile = u16(other)
+          f.tiles[id].ways[door].door = u8(back)
+          f.tiles[other].ways[back].tile = u16(id)
+          f.tiles[other].ways[back].door = u8(door)
+        }
+      }
+    }
+  }
+}
+
+// `moveCentre`: the corner of the whole floor is at 0.
+positional fn move_to_corner(f: &Floorplans.Floor, t: &Tiler) {
+  var left_most: i32 = 12800
+  var top_most: i32 = 12800
+  var right_most: i32 = -12800
+  var bottom_most: i32 = -12800
+  for n in 0..f.stands.count {
+    let box = box_of(f, standing(f, n))
+    left_most = min(left_most, box.left)
+    top_most = min(top_most, box.top)
+    right_most = max(right_most, box.right)
+    bottom_most = max(bottom_most, box.bottom)
+  }
+  for n in 0..f.stands.count {
+    let tile = &f.tiles[Floorplans.standing(f, n)]
+    tile.x = wrap(tile.x - left_most)
+    tile.y = wrap(tile.y - top_most)
+  }
+  if i64(right_most) - left_most > spread_most or i64(bottom_most) - top_most > spread_most { t.is_wide = true }
+}
+
+struct Used { part: u32 in 0..Floorplans.parts_most = 0 count: u32 = 0 }
+// `changeMapPriority`: of rooms, those that stand most often go to the end, with some of the last four shuffled in.
+positional fn rotate_choice(f: &Floorplans.Floor, t: Tiler, kind: u32 in 0..3) {
+  let count = t.shapes[kind]
+  if kind != 1 {
+    for _ in 0..min(count, 65536) { Floorplans.to_end(&f.kinds[kind], Floorplans.pick_one(&f.dice, min(count, 65536))) }
+    return
+  }
+  let used = stack([Used; 128])
+  var used_count: u32 in 0..=128 = 0
+  for n in 0..f.stands.count {
+    let shape = f.tiles[Floorplans.standing(f, n)].shape
+    if kind_at(f, shape) != .room { continue }
+    var is_new = true
+    for i in 0..used_count {
+      if has_same_name(f, used[i].part, shape.part) {
+        wrap(used[i].count += 1)
+        is_new = false
+        break
+      }
+    }
+    if is_new and used_count < 128 {
+      used[used_count] = Used(part = shape.part, count = 1)
+      used_count += 1
+    }
+  }
+  for i in 0..used_count {
+    for j in i + 1..used_count {
+      if used[i].count > used[j].count {
+        let was = used[i]
+        used[i] = used[j]
+        used[j] = was
+      }
+    }
+  }
+  for i in 0..used_count {
+    for _ in 0..4 {
+      for n in 0..f.kinds[1].count {
+        if has_same_name(f, Floorplans.shape_of(f.kinds[1].items[n]).part, used[i].part) {
+          Floorplans.to_end(&f.kinds[1], n)
+          break
+        }
+      }
+    }
+    for _ in 0..4 {
+      let place = i64(count) - 4 + Floorplans.pick(&f.dice, 4)
+      Floorplans.to_end(&f.kinds[1], u32(place) else 0)
+    }
+  }
+}
+positional fn has_same_name(
+  f: Floorplans.Floor,
+  a: u32 in 0..Floorplans.parts_most,
+  b: u32 in 0..Floorplans.parts_most,
+) -> bool {
+  return f.parts[a].name[0..f.parts[a].name_length] == f.parts[b].name[0..f.parts[b].name_length]
+}
+
+// `deleteMapNode`.
+positional fn lift(f: &Floorplans.Floor, id: u16) {
+  let own = &f.tiles[Floorplans.at(id)]
+  for door in 0..Floorplans.doors_of(f, own.shape) {
+    let way = own.ways[door]
+    own.ways[door].tile = Floorplans.no_tile
+    own.ways[door].door = Floorplans.no_door
+    let back = &f.tiles[Floorplans.at(way.tile)].ways[way.door] else { continue }
+    back.tile = Floorplans.no_tile
+    back.door = Floorplans.no_door
+  }
+  if let place = first_position(for n in f.stands.items[0..f.stands.count] where n == id) {
+    Floorplans.take_out(&f.stands, u32(place))
+  }
+}
+
+// ---- Making it smoother
+
+// The parts of a corridor that lead straight on through one square, or through two, by their shape that is not turned.
+struct Straights { parts: [u32 in 0..Floorplans.parts_most; 16] count: u32 in 0..=16 = 0 }
+positional fn straights(f: Floorplans.Floor, deep: i32, to: &Straights) {
+  for n in 0..f.kinds[2].count {
+    let s = Floorplans.shape_of(f.kinds[2].items[n])
+    if Floorplans.wide_of(f, s) == 1
+        and Floorplans.deep_of(f, s) == deep
+        and Floorplans.doors_of(f, s) == 2
+        and Floorplans.door_of(f, s, 0).way == up
+        and Floorplans.door_of(f, s, 1).way == down
+        and to.count < 16 {
+      to.parts[to.count] = s.part
+      to.count += 1
+    }
+  }
+}
+// A shape of a part whose first door looks to [way].
+positional fn turned(f: Floorplans.Floor, part: u32, way: u32) -> Floorplans.Shape? {
+  for n in 0..f.kinds[2].count {
+    let s = Floorplans.shape_of(f.kinds[2].items[n])
+    if s.part == part and Floorplans.door_of(f, s, 0).way == way { return s }
+  }
+  return none
+}
+
+// `changeCapToRootLoopMapUnit`: a dead end right behind a corridor becomes a corridor, and the one before it goes.
+positional fn open_caps(f: &Floorplans.Floor, t: &Tiler) {
+  let names = stack(Straights)
+  straights(f, 1, &names)
+  if names.count == 0 { return }
+  for n in 0..f.stands.count {
+    let id = f.stands.items[n]
+    let tile = Floorplans.try_of(f, Floorplans.at(id))
+    if kind_at(f, tile.shape) != .cap { continue }
+    let way = Floorplans.door_of(f, tile.shape, 0).way
+    let x = tile.x
+    let y = tile.y
+    // The square behind the dead end, seen from its door.
+    let behind = Floorplans.Square(
+      x = match way { 1 { wrap(x - 1) } 3 { wrap(x + 1) } else { x } },
+      y = match way { 0 { wrap(y + 1) } 2 { wrap(y - 1) } else { y } },
+    )
+    let other = first(for o in f.stands.items[0..f.stands.count] where stands_at(f, o, id, behind) { o }) else {
+      continue
+    }
+    lift(&f, id)
+    lift(&f, other)
+    let part = names.parts[Floorplans.pick_one(&f.dice, names.count)] else 0
+    if let s = turned(f, part, way) { lay(&f, &t, Floorplans.Try(shape = s, x = x, y = y)) }
+    return
+  }
+}
+positional fn stands_at(f: Floorplans.Floor, id: u16, but: u16, at: Floorplans.Square) -> bool {
+  let tile = Floorplans.try_of(f, Floorplans.at(id))
+  return id != but and kind_at(f, tile.shape) == .corridor and tile.x == at.x and tile.y == at.y
+}
+
+// `changeTwoToOneMapUnit`: two straight corridors of one square, one behind the other, become one of two squares.
+positional fn merge_corridors(f: &Floorplans.Floor, t: &Tiler) {
+  let short = stack(Straights)
+  let long = stack(Straights)
+  straights(f, 1, &short)
+  straights(f, 2, &long)
+  if short.count == 0 or long.count == 0 { return }
+  var n: u32 = 0
+  while n < f.stands.count bound 1000000 {
+    let id = f.stands.items[n]
+    let row = Floorplans.at(id)
+    let tile = Floorplans.try_of(f, row)
+    n += 1
+    if not any(for p in short.parts[0..short.count] { p == tile.shape.part }) { continue }
+    var other = Floorplans.no_tile
+    for door in 0..2 {
+      if other != Floorplans.no_tile { break }
+      let next_one = f.tiles[row].ways[door].tile
+      if next_one == Floorplans.no_tile { continue }
+      let there = f.tiles[Floorplans.at(next_one)].shape
+      if any(for p in short.parts[0..short.count] { p == there.part }) { other = next_one }
+    }
+    if other == Floorplans.no_tile { continue }
+    let second = Floorplans.try_of(f, Floorplans.at(other))
+    let x = min(tile.x, second.x)
+    let y = min(tile.y, second.y)
+    let is_flat = tile.x != second.x
+    lift(&f, id)
+    lift(&f, other)
+    let part = long.parts[Floorplans.pick_one(&f.dice, long.count)] else 0
+    if let s = turned(f, part, if is_flat then 1 else 0) { lay(&f, &t, Floorplans.Try(shape = s, x = x, y = y)) }
+    n = 0
+  }
+}
+
+// ---- The whole
+
+// `getFirstMapUnit`: the first room that one can start in, as it comes.
+positional fn lay_first(f: &Floorplans.Floor, t: &Tiler) {
+  for n in 0..f.kinds[1].count {
+    let s = Floorplans.shape_of(f.kinds[1].items[n])
+    if any(for p in f.parts[s.part].spots[0..f.parts[s.part].spot_count] { p.use == .start }) {
+      lay(&f, &t, Floorplans.Try(shape = s, x = 0, y = 0))
+      return
+    }
+  }
+}
+
+/// `setMapUnit`: lays all tiles of the floor.
+export positional fn lay_all(f: &Floorplans.Floor, t: &Tiler) {
+  lay_first(&f, &t)
+  if open_doors(f) == 0 { return }
+  for _ in 0..500 {
+    if let found = next_tile(&f, &t) { lay(&f, &t, found) }
+    if open_doors(f) != 0 { continue }
+    open_caps(&f, &t)
+    if open_doors(f) != 0 { continue }
+    merge_corridors(&f, &t)
+    if open_doors(f) == 0 { return }
+  }
+}

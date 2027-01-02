@@ -1,0 +1,273 @@
+/// Moff Seerdon himself, in his shuttle.
+module MissionSeerdon
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_3: Singles.Single = Singles.of("0.3")
+const n3: Singles.Single = Singles.of("3")
+const n4: Singles.Single = Singles.of("4")
+const n6: Singles.Single = Singles.of("6")
+const n7_5: Singles.Single = Singles.of("7.5")
+const zero = Singles.zero
+
+// What it keeps in mind.
+const dialogue_cooldown: u32 = 0
+const intro_cue_said: u32 = 1
+const bacta_alert_said: u32 = 2
+const loss2_warned: u32 = 3
+const loss7_warned: u32 = 4
+const loss10_warned: u32 = 5
+const tank_loss2_warned: u32 = 6
+const boss_cutscene_done: u32 = 7
+const boss_taunt_said: u32 = 8
+const hp_stage1_said: u32 = 9
+const hp_stage2_said: u32 = 10
+const hp_stage3_said: u32 = 11
+const hp_stage4_said: u32 = 12
+const hp_stage5_said: u32 = 13
+const bonus3_awarded: u32 = 14
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[dialogue_cooldown] = 0
+  b.story.facts[intro_cue_said] = 0
+  b.story.facts[bacta_alert_said] = 0
+  b.story.facts[loss2_warned] = 0
+  b.story.facts[loss7_warned] = 0
+  b.story.facts[loss10_warned] = 0
+  b.story.facts[tank_loss2_warned] = 0
+  b.story.facts[boss_cutscene_done] = 0
+  b.story.facts[boss_taunt_said] = 0
+  b.story.facts[hp_stage1_said] = 0
+  b.story.facts[hp_stage2_said] = 0
+  b.story.facts[hp_stage3_said] = 0
+  b.story.facts[hp_stage4_said] = 0
+  b.story.facts[hp_stage5_said] = 0
+  b.story.facts[bonus3_awarded] = 0
+  Scripts.mark(&b, 0x15, 1)
+  Scripts.mark(&b, 0x16, 1)
+  Scripts.mark(&b, 0x17, 1)
+  Scripts.mark(&b, 0x18, 1)
+  Scripts.mark(&b, 0x1C, 1)
+  Scripts.mark(&b, 0x1D, 1)
+  Scripts.mark(&b, 0x20, 1)
+  Scripts.mark(&b, 0x21, 1)
+  Scripts.mark(&b, 0x23, 1)
+  Scripts.mark(&b, 0x24, 1)
+  Scripts.mark(&b, 0x25, 1)
+  Scripts.mark(&b, 0x28, 1)
+  Scripts.mark(&b, 0x29, 1)
+  Scripts.mark(&b, 0x2A, 1)
+  Scripts.mark(&b, 0x2C, 1)
+  Scripts.mark(&b, 0x2D, 1)
+  Scripts.mark(&b, 0x2E, 1)
+  Scripts.mark(&b, 0x2F, 1)
+  Scripts.mark(&b, 0x30, 1)
+  Scripts.mark(&b, 0x31, 1)
+  Scripts.mark(&b, 0x32, 1)
+  Scripts.mark(&b, 0x56, 1)
+  Scripts.mark(&b, 0x57, 1)
+  Scripts.mark(&b, 0x58, 1)
+  Scripts.mark(&b, 0x59, 1)
+  Scripts.mark(&b, 0x5A, 1)
+  Scripts.mark(&b, 0x5B, 1)
+  Scripts.mark(&b, 0x5C, 1)
+  Scripts.mark(&b, 0x5D, 1)
+  Scripts.set_timer(&b, 7, n4)
+  Scripts.set_reach(&b, n7_5)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.counter(b, 0x1F) >= 5 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x17C, n0_3)
+    return
+  }
+  if Scripts.counter(b, 0x1E) >= 0xD {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x17D, n0_3)
+    return
+  }
+  if Scripts.mark_of(b, 0x66) == 1 {
+    Scripts.reward(&b, 4)
+    Scripts.win(&b)
+    Scripts.say_after(&b, 0x1E1, n0_3)
+    return
+  }
+  if Scripts.counter(b, 0xA) >= 0x1A and Scripts.counter(b, 0x1D) >= 0xE and b.story.facts[bonus3_awarded] == 0 {
+    b.story.facts[bonus3_awarded] = 1
+    Scripts.reward(&b, 3)
+  }
+  if Scripts.counter(b, 0xA) >= 0x1A and Scripts.mark_of(b, 0x1A) == 0 {
+    Scripts.mark(&b, 0x1A, 1)
+  }
+  if Scripts.mark_of(b, 0x1A) == 1 {
+    if Scripts.mark_of(b, 0x6C) == 1 and Scripts.mark_of(b, 0x33) == 0 {
+      Scripts.mark(&b, 0x33, 1)
+    }
+    if Scripts.mark_of(b, 0xD) == 1 and Scripts.mark_of(b, 0x34) == 0 {
+      Scripts.mark(&b, 0x34, 1)
+    }
+    if Scripts.mark_of(b, 0x10) == 1 and Scripts.mark_of(b, 0x35) == 0 {
+      Scripts.mark(&b, 0x35, 1)
+    }
+    if Scripts.mark_of(b, 0x13) == 1 and Scripts.mark_of(b, 0x36) == 0 {
+      Scripts.mark(&b, 0x36, 1)
+    }
+  }
+  if Scripts.mark_of(b, 1) == 1 and Scripts.mark_of(b, 2) == 1 and Scripts.mark_of(b, 0x43) == 0 {
+    Scripts.mark(&b, 0x43, 1)
+  }
+  if Scripts.mark_of(b, 3) == 1 and Scripts.mark_of(b, 0x55) == 1 and Scripts.mark_of(b, 0x44) == 0 {
+    Scripts.mark(&b, 0x44, 1)
+  }
+  if Scripts.mark_of(b, 4) == 1 and Scripts.mark_of(b, 0x45) == 0 {
+    Scripts.mark(&b, 0x45, 1)
+  }
+  if Scripts.counter(b, 4) == 2 and Scripts.mark_of(b, 0x46) == 0 {
+    Scripts.mark(&b, 0x46, 1)
+  }
+  if Scripts.counter(b, 5) == 2 and Scripts.mark_of(b, 0x47) == 0 {
+    Scripts.mark(&b, 0x47, 1)
+  }
+  if Scripts.counter(b, 6) == 1 and Scripts.mark_of(b, 0x48) == 0 {
+    Scripts.mark(&b, 0x48, 1)
+  }
+  if Scripts.counter(b, 7) == 5 and Scripts.mark_of(b, 0x49) == 0 {
+    Scripts.mark(&b, 0x49, 1)
+  }
+  if Scripts.counter(b, 8) == 1 and Scripts.mark_of(b, 0x4A) == 0 {
+    Scripts.mark(&b, 0x4A, 1)
+  }
+  if Scripts.counter(b, 9) == 1 and Scripts.mark_of(b, 0x4B) == 0 {
+    Scripts.mark(&b, 0x4B, 1)
+  }
+  if Scripts.counter(b, 0xB) == 6 and Scripts.mark_of(b, 0x4C) == 0 {
+    Scripts.mark(&b, 0x4C, 1)
+  }
+  if Scripts.counter(b, 0xC) == 2 and Scripts.mark_of(b, 0x4D) == 0 {
+    Scripts.mark(&b, 0x4D, 1)
+  }
+  if Scripts.counter(b, 0xD) == 1 and Scripts.mark_of(b, 0x4E) == 0 {
+    Scripts.mark(&b, 0x4E, 1)
+  }
+  if Scripts.counter(b, 0xE) == 3 and Scripts.mark_of(b, 0x4F) == 0 {
+    Scripts.mark(&b, 0x4F, 1)
+  }
+  if b.story.facts[dialogue_cooldown] == 1 and Scripts.timer(b, 7).at_least(n6) {
+    b.story.facts[dialogue_cooldown] = 0
+  }
+  if b.story.facts[dialogue_cooldown] == 0 {
+    if b.story.facts[intro_cue_said] == 0 {
+      b.story.facts[intro_cue_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, n4)
+      Scripts.say_after(&b, 0x100, n0_3)
+      return
+    }
+    if Scripts.mark_of(b, 0xF) == 1 and b.story.facts[bacta_alert_said] == 0 {
+      b.story.facts[bacta_alert_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, n3)
+      Scripts.say_after(&b, 0x29B, n0_3)
+      return
+    }
+    if Scripts.counter(b, 0x1E) == 2 and b.story.facts[loss2_warned] == 0 {
+      b.story.facts[loss2_warned] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x2AA, n0_3)
+      return
+    }
+    if Scripts.counter(b, 0x1E) == 7 and b.story.facts[loss7_warned] == 0 {
+      b.story.facts[loss7_warned] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x2A9, n0_3)
+      return
+    }
+    if Scripts.counter(b, 0x1E) == 0xA and b.story.facts[loss10_warned] == 0 {
+      b.story.facts[loss10_warned] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x2A8, n0_3)
+      return
+    }
+    if Scripts.counter(b, 0x1F) >= 2 and b.story.facts[tank_loss2_warned] == 0 {
+      b.story.facts[tank_loss2_warned] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x179, n0_3)
+      return
+    }
+    if Scripts.counter(b, 0xA) >= 0x1A
+        and Scripts.counter(b, 0x1D) >= 0xE
+        and Scripts.counter(b, 0x14) >= 4
+        and Scripts.mark_of(b, 0x65) == 0
+        and b.story.facts[boss_cutscene_done] == 0 {
+      b.story.facts[boss_cutscene_done] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.reward(&b, 1)
+      Scripts.reward(&b, 2)
+      Scripts.mark(&b, 0x65, 1)
+      Scripts.show(&b, "MOFF_SEERDON_CAMERA")
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1D7, n0_3)
+      Scripts.play_short(&b, 4)
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+      return
+    }
+    if Scripts.mark_of(b, 0x65) == 1 and b.story.facts[boss_taunt_said] == 0 {
+      b.story.facts[boss_taunt_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x17A, n0_3)
+      Scripts.say_after(&b, 0x1D8, n0_3)
+      return
+    }
+    if Scripts.health_of(b, "MOFF_SEERDON") < 0x3EA and b.story.facts[hp_stage1_said] == 0 {
+      b.story.facts[hp_stage1_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1D9, n0_3)
+      return
+    }
+    if Scripts.health_of(b, "MOFF_SEERDON") < 0x322 and b.story.facts[hp_stage2_said] == 0 {
+      b.story.facts[hp_stage2_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1DA, n0_3)
+      return
+    }
+    if Scripts.health_of(b, "MOFF_SEERDON") < 0x25A and b.story.facts[hp_stage3_said] == 0 {
+      b.story.facts[hp_stage3_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1DC, n0_3)
+      return
+    }
+    if Scripts.health_of(b, "MOFF_SEERDON") < 0x192 and b.story.facts[hp_stage4_said] == 0 {
+      b.story.facts[hp_stage4_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1DE, n0_3)
+      return
+    }
+    if Scripts.health_of(b, "MOFF_SEERDON") < 0xCA and b.story.facts[hp_stage5_said] == 0 {
+      b.story.facts[hp_stage5_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x1DD, n0_3)
+      return
+    }
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let losses = Scripts.counter(b, 0x1E)
+  Scripts.set_saved(&b, wrap(0x3B - (losses + Scripts.counter(b, 0x1F))))
+}

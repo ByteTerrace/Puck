@@ -123,8 +123,8 @@ positional fn number(s: &Subjects.Subject, part: u32, nth: u32) -> u32 {
 
 positional fn end_of(s: &Subjects.Subject, node: u32) -> i256 {
   let made = Typing.constant(&s, node, .none) else { return -1 }
-  if not made.is_there or Typing.has_parts(&s, made.type) or not s.m.exacts.is_whole(made.number) { return -1 }
-  return s.m.exacts.end(made.number).near()
+  let whole = Typing.whole_of(&s, made) else { return -1 }
+  return whole.near()
 }
 
 // ---- What a function has a version for
@@ -198,7 +198,7 @@ positional fn is_used(s: &Subjects.Subject, node: u32, part: u32) {
 }
 
 /// Whether a parameter or the result of the function [node] says what [name] is, so that a call can.
-export positional fn is_said(s: &Subjects.Subject, node: u32, name: [u8]) -> bool {
+positional fn is_said(s: &Subjects.Subject, node: u32, name: [u8]) -> bool {
   var part = s.first(node)
   while part != nowhere bound nowhere {
     let kind = s.kind(part)

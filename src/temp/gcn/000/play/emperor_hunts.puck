@@ -1,0 +1,661 @@
+/// What the Emperor Bulblax does by himself: he lurks in the ground until somebody is near, rises, looks for prey,
+/// catches it with his tongue, and eats bomb rocks too. From `kingChappy.cpp` and `kingChappyState.cpp` of the
+/// original.
+module EmperorHunts
+import Bearings
+import Bombs
+import Captains
+import Casts
+import Emperors
+import Falls
+import Floorplans
+import Foes
+import Frames
+import Gekkos
+import Parts
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Terrains
+
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const n50: Gekkos.Single = Gekkos.of("50")
+const n120: i32 = 120
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn is_big(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return c.notes[f].k[Emperors.is_big] != 0 }
+positional fn squared(a: Gekkos.Single) -> Gekkos.Single { return a.times(a) }
+
+/// `onInit`. In one cave he is larger.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Emperors.begin(&c, f, Emperors.lurks)
+  let at = c.bodies[b].w.at
+  c.notes[f].p[Emperors.goal] = at
+  c.foes[f].home = Points.Point(x = at.x, y = Gekkos.zero, z = at.z)
+  c.notes[f].k[Emperors.may_rise] = 1
+  c.notes[f].p[Emperors.old_place] = c.foes[f].home
+  // `applyImpulse` does nothing: bumps don't change his speed.
+  c.bodies[b].w.is_firm = true
+  if c.cave != Casts.third_woods { return }
+  c.notes[f].k[Emperors.is_big] = 1
+  c.foes[f].health = Foes.rest(c, f, Emperors.big_health)
+  let size = Foes.rest(c, f, Emperors.big_scale)
+  c.foes[f].size = size
+  c.foes[f].scale = Points.Point(x = size, y = size, z = size)
+  c.bodies[b].ball_scale = size
+}
+/// `doSimulation`, before what all do there.
+export positional fn rest(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[Emperors.search_delay] = max(wrap(c.notes[f].k[Emperors.search_delay] - 1), 0)
+}
+/// `wallCallback`.
+export positional fn hit_wall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[Emperors.search_delay] = n120
+  c.foes[f].prey = none
+  choose_goal(&c, f)
+}
+/// `doFinishStoneState`, and what begins with it.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  if not was_stone { return }
+  Emperors.roughen(&c, f, false)
+  Senses.shake_off(&c, f, backward)
+  c.foes[f].itch = Gekkos.zero
+}
+
+// ---- Where he goes
+
+positional fn is_far(c: Casts.Cast, f: u32 in 0..Casts.foes_most, part: Gekkos.Single) -> bool {
+  return Points.ground_square(c.foes[f].home, Senses.at_of(c, f)).above(squared(part.times(setting(
+    c,
+    f,
+    Settings.enemy_territory_radius,
+  ))))
+}
+positional fn is_there(c: Casts.Cast, f: u32 in 0..Casts.foes_most, near: Gekkos.Single) -> bool {
+  return Points.ground_square(Senses.at_of(c, f), c.notes[f].p[Emperors.goal]).less(squared(near))
+}
+// `setNextGoal`.
+positional fn choose_goal(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let far = setting(c, f, Settings.enemy_territory_radius)
+  let home = c.foes[f].home
+  if Points.ground_square(Senses.at_of(c, f), home).above(squared(far)) {
+    c.notes[f].p[Emperors.goal] = home
+    check_turn(&c, f)
+    return
+  }
+  if let prey = c.foes[f].prey {
+    c.notes[f].p[Emperors.goal] = Casts.place_of(c, prey)
+    return
+  }
+  let reach = far.times(Gekkos.of("0.3").plus(Casts.chance(&c)))
+  let way = Bearings.turn.times(Casts.chance(&c))
+  c.notes[f].p[Emperors.goal] = Points.Point(
+    x = Gekkos.fused(reach, Bearings.sine(way), home.x),
+    y = home.y,
+    z = Gekkos.fused(reach, Bearings.cosine(way), home.z),
+  )
+}
+// `searchTarget`: nobody right under his mouth.
+positional fn look_for_prey(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].prey = none
+  let home = c.foes[f].home
+  let goal = c.notes[f].p[Emperors.goal]
+  if c.notes[f].k[Emperors.search_delay] > 0
+      or (home.x.same(goal.x) and home.z.same(goal.z) and is_far(c, f, Gekkos.of("0.8"))) {
+    return
+  }
+  let angle = setting(c, f, Settings.enemy_search_angle)
+  let far = setting(c, f, Settings.enemy_search_distance)
+  let at = Senses.at_of(c, f)
+  var least = far.times(far)
+  c.foes[f].prey = Senses.nearest_captain(c, f, angle, far)
+  if let n = c.foes[f].prey { least = Points.ground_square(Casts.place_of(c, n), at) }
+  let blind = squared(Foes.rest(c, f, Emperors.blind_range))
+  let low = at.y.minus(n50)
+  let high = n50.plus(at.y)
+  for b in Casts.first_piki..Casts.first_foe {
+    if not Senses.can_be_seen(c, u16(b)) { continue }
+    let there = c.bodies[b].w.at
+    if there.y.less(low) or there.y.above(high) or not Senses.is_within(Senses.off_by(c, f, there), angle) { continue }
+    let near = Points.ground_square(there, at)
+    if near.less(least) and near.above(blind) {
+      c.foes[f].prey = u16(b)
+      least = near
+    }
+  }
+  if let prey = c.foes[f].prey { c.notes[f].p[Emperors.goal] = Casts.place_of(c, prey) }
+}
+// `walkFunc`.
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  look_for_prey(&c, f)
+  let goal = c.notes[f].p[Emperors.goal]
+  if is_big(c, f) {
+    let _ = Senses.turn_within(&c, f, goal, Foes.rest(c, f, Emperors.big_turn), Foes.rest(c, f, Emperors.big_turn_most))
+    Senses.go_ahead(&c, f, Foes.rest(c, f, Emperors.big_speed))
+  } else {
+    Senses.walk_to(&c, f, goal)
+  }
+  c.notes[f].k[Emperors.walk_ticks] = wrap(c.notes[f].k[Emperors.walk_ticks] + 1)
+  if c.notes[f].k[Emperors.walk_ticks] <= n120 { return }
+  let at = Senses.at_of(c, f)
+  if Points.ground_square(at, c.notes[f].p[Emperors.old_place]).less(Gekkos.of("900")) {
+    c.notes[f].k[Emperors.search_delay] = n120
+    c.foes[f].prey = none
+    c.notes[f].p[Emperors.goal] = c.foes[f].home
+  }
+  c.notes[f].p[Emperors.old_place] = at
+  c.notes[f].k[Emperors.walk_ticks] = 0
+}
+// `turnFunc`.
+positional fn turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  let to = if let prey = c.foes[f].prey then Casts.place_of(c, prey) else c.notes[f].p[Emperors.goal]
+  if is_big(c, f) {
+    return Senses.turn_within(&c, f, to, Foes.rest(c, f, Emperors.big_turn), Foes.rest(c, f, Emperors.big_turn_most))
+  }
+  return Senses.turn_to(&c, f, to)
+}
+
+// ---- What makes him do something else
+
+// They ask all but while one movement goes over to another, and not when he is dead.
+positional fn can_change(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.foes[f].state != Emperors.dies and not c.foes[f].is_blending
+}
+positional fn go_over(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.notes[f].k[Emperors.may_blend] = 1
+  Emperors.change(&c, f, to)
+}
+positional fn check_turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if can_change(c, f)
+      and not Senses.is_within(Senses.off_by(c, f, c.notes[f].p[Emperors.goal]), Foes.rest(c, f, Emperors.turn_angle)) {
+    go_over(&c, f, Emperors.turns)
+  }
+}
+positional fn check_death(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not can_change(c, f) or not Foes.is_dead(c, f) { return }
+  go_over(&c, f, if Casts.chance(&c).less(Foes.rest(c, f, Emperors.last_roar)) then Emperors.roars else Emperors.dies)
+}
+positional fn check_shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not can_change(c, f) { return }
+  let near = squared(Foes.rest(c, f, Emperors.blind_range))
+  for n in 0..2u32 {
+    if c.bodies[n].is_alive and Senses.square(Senses.at_of(c, f), Casts.place_of(c, u16(n))).less(near) {
+      c.foes[f].itch = c.foes[f].itch.plus(Gekkos.of("0.1"))
+    }
+  }
+  if not Senses.would_shake(c, f) { return }
+  let is_weak = c.foes[f].health.less(Gekkos.half.times(setting(c, f, Settings.enemy_health)))
+  go_over(
+    &c,
+    f,
+    if is_weak and Casts.chance(&c).less(Foes.rest(c, f, Emperors.roar_chance)) then Emperors.roars
+        else Emperors.shakes,
+  )
+}
+positional fn can_bite(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  far: Gekkos.Single,
+  angle: Gekkos.Single,
+) -> bool {
+  let to = Casts.place_of(c, who)
+  return Senses.square(to, Senses.at_of(c, f)).less(far.times(far)) and Senses.is_within(Senses.off_by(c, f, to), angle)
+}
+positional fn check_bite(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not can_change(c, f) { return }
+  let far = if is_big(c, f) then Foes.rest(c, f, Emperors.big_range) else setting(c, f, Settings.enemy_max_attack_range)
+  let angle = if is_big(c, f) then Foes.rest(c, f, Emperors.big_angle)
+      else setting(c, f, Settings.enemy_max_attack_angle)
+  let blind = squared(Foes.rest(c, f, Emperors.blind_range))
+  if let prey = c.foes[f].prey {
+    if c.bodies[prey].is_alive {
+      if Senses.has_lost(c, f, prey, setting(c, f, Settings.enemy_view_angle)) {
+        c.foes[f].prey = none
+      } else if can_bite(c, f, prey, far, angle) {
+        if Points.ground_square(Senses.at_of(c, f), Casts.place_of(c, prey)).above(blind) {
+          go_over(&c, f, Emperors.bites)
+        }
+        c.foes[f].prey = none
+      }
+    }
+  }
+  if c.bodies[Casts.foe_body(f)].sight & Casts.is_seen == 0 { return }
+  for k in 0..c.foe_count {
+    let bomb = min(k, Casts.foes_most - 1)
+    if not is_food(c, bomb) { continue }
+    let who = Casts.foe_body(bomb)
+    if can_bite(c, f, who, far, angle) and Points.ground_square(Senses.at_of(c, f), c.bodies[who].w.at).above(blind) {
+      go_over(&c, f, Emperors.bites)
+      c.foes[f].prey = none
+    }
+  }
+}
+// `Bomb::Obj::canEat`.
+positional fn is_food(c: Casts.Cast, k: u32 in 0..Casts.foes_most) -> bool {
+  return c.foes[k].id == Casts.bomb and c.foes[k].is_there and Foes.lives(c, k) and c.foes[k].state == Bombs.waits
+}
+// `eatBomb`.
+positional fn catch_bombs(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  let b = Casts.foe_body(f)
+  let own = &c.breeds[c.foes[f].breed]
+  var many: i32 = 0
+  for k in 0..c.foe_count {
+    let bomb = min(k, Casts.foes_most - 1)
+    let who = Casts.foe_body(bomb)
+    if not is_food(c, bomb) or (c.bodies[who].stuck_to != none and c.bodies[who].in_mouth) { continue }
+    for m in 0..own.mouth_count {
+      if c.notes[f].mouths[m] != none { continue }
+      if not Points.distance(
+        Frames.place_in(c.stances[b].frames[own.mouths[m].joint]),
+        c.bodies[who].w.at,
+      ).less(own.mouths[m].reach) {
+        continue
+      }
+      c.bodies[who].in_mouth = true
+      c.bodies[who].slot = i32(m)
+      c.notes[f].mouths[m] = who
+      Pikis.link(&c, who, b)
+      Foes.halt(&c, bomb)
+      wrap(many += 1)
+      break
+    }
+  }
+  return many
+}
+/// `requestState`: another one of them does as he does. Who rises looks about first.
+positional fn call_others(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let own = c.foes[f].breed
+  for i in 0..c.breeds[own].room {
+    let k = min(c.breeds[own].first + i, Casts.foes_most - 1)
+    if not c.foes[k].is_there
+        or not Foes.lives(c, k)
+        or k == f
+        or c.foes[k].state == to
+        or c.foes[k].state == Emperors.dies {
+      continue
+    }
+    if to == Emperors.rises and c.foes[k].state == Emperors.lurks {
+      rise(&c, k)
+      return
+    }
+    if to == Emperors.roars and c.foes[k].state == Emperors.walks and c.foes[k].itch.above(Gekkos.zero) {
+      go_over(&c, k, to)
+      return
+    }
+  }
+}
+positional fn rise(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Emperors.change(&c, f, Emperors.rises)
+  look_for_prey(&c, f)
+  c.foes[f].is_excited = true
+  Foes.clear(&c, f, Casts.no_stone)
+  Foes.mark(&c, f, Casts.wont_stop)
+  Casts.shake(&c, 15, Senses.at_of(c, f))
+}
+
+// ---- What he does
+
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  let way = c.bodies[b].w.facing
+  let ten = Gekkos.of("10")
+  c.notes[f].p[Emperors.ground] = Points.Point(
+    x = Gekkos.less_fused(at.x, ten, Bearings.sine(way)),
+    y = at.y,
+    z = Gekkos.less_fused(at.z, ten, Bearings.cosine(way)),
+  )
+  let size = c.foes[f].size
+  c.foes[f].scale = Points.Point(x = size, y = size, z = size)
+  c.bodies[b].ball_scale = size
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let has_come = cue == Foes.has_come
+  let is_dead = Foes.is_dead(c, f)
+  match c.foes[f].state {
+    Emperors.walks { go_walking(&c, f, cue) }
+    Emperors.bites { bite(&c, f, cue) }
+    Emperors.dies {
+      if has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 2 {
+        Casts.shake(&c, 3, at)
+      } else if is_over {
+        Falls.kill(&c, f)
+      }
+    }
+    Emperors.shakes {
+      if has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 2 {
+        Casts.shake(&c, 3, at)
+      } else if cue == 3 {
+        trample(&c, f)
+      } else if is_over {
+        Emperors.change(&c, f, Emperors.walks)
+      }
+      check_death(&c, f)
+    }
+    Emperors.roars {
+      if has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 3 {
+        call_others(&c, f, Emperors.rises)
+        call_others(&c, f, Emperors.roars)
+        Casts.shake(&c, 26, at)
+      } else if cue == 4 {
+        roar(&c, f)
+      } else if is_over {
+        Emperors.change(&c, f, if is_dead then Emperors.dies else Emperors.walks)
+      }
+      check_death(&c, f)
+    }
+    Emperors.suffers {
+      if c.notes[f].k[Emperors.stun_time] > 0 {
+        c.notes[f].k[Emperors.stun_time] = wrap(c.notes[f].k[Emperors.stun_time] + 1)
+        if c.notes[f].k[Emperors.stun_time] > Foes.rest(c, f, Emperors.stun_ticks).cut() { Foes.let_end(&c, f) }
+      }
+      if has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 4 {
+        let many = empty_mouth(&c, f)
+        Foes.hurt(&c, f, Gekkos.whole(many).times(Foes.rest(c, f, Emperors.bomb_damage)), Gekkos.one)
+        c.foes[f].itch = Gekkos.zero
+      } else if cue == 6 {
+        c.notes[f].k[Emperors.stun_time] = 1
+      } else if is_over {
+        Emperors.change(&c, f, if is_dead then Emperors.dies else Emperors.walks)
+      }
+      check_death(&c, f)
+    }
+    Emperors.turns {
+      let most = if c.foes[f].prey != none then Senses.radians(Foes.rest(c, f, Emperors.turn_end)) else Gekkos.half
+      if Gekkos.size_of(turn(&c, f)).less(most) { Foes.let_end(&c, f) }
+      go_on(&c, f, cue, Emperors.walks)
+      check_death(&c, f)
+      check_shake(&c, f)
+    }
+    Emperors.chews {
+      go_on(&c, f, cue, Emperors.suffers)
+      check_death(&c, f)
+    }
+    Emperors.digs_in { go_on(&c, f, cue, Emperors.lurks) }
+    Emperors.lurks { lurk(&c, f, cue) }
+    Emperors.rises {
+      if has_come {
+        Foes.end_blend(&c, f)
+      } else if cue == 3 {
+        let power = Foes.rest(c, f, Emperors.rise_power)
+        let far = Foes.rest(c, f, Emperors.rise_range)
+        Senses.shake_pikmin(&c, f, far, power, backward)
+        Senses.shake_captains(&c, f, far, power, setting(c, f, Settings.enemy_shake_damage), backward)
+      } else if cue == 4 {
+        Casts.shake(&c, 6, at)
+      } else if is_over {
+        Emperors.change(&c, f, Emperors.looks_up)
+        Foes.unfix(&c, f)
+        Foes.mark(&c, f, Casts.shows_health)
+        Foes.clear(&c, f, Casts.wont_stop)
+      }
+    }
+    Emperors.looks_up { go_on(&c, f, cue, Emperors.walks) }
+    Emperors.swallows {
+      if is_over { Senses.swallow(&c, f, Foes.rest(c, f, Emperors.poison_damage)) }
+      go_on(&c, f, cue, Emperors.walks)
+    }
+    else { }
+  }
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?, to: u32) {
+  if cue == Foes.has_come { Foes.end_blend(&c, f) } else if cue == Poses.ended { Emperors.change(&c, f, to) }
+}
+positional fn go_walking(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  if c.foes[f].next == none {
+    walk(&c, f)
+    check_turn(&c, f)
+    if c.foes[f].prey == none { c.notes[f].k[Emperors.lost_ticks] = wrap(c.notes[f].k[Emperors.lost_ticks] + 1) }
+    let most = Foes.rest(c, f, Emperors.search_ticks).cut()
+    if is_far(c, f, Gekkos.one) or c.notes[f].k[Emperors.lost_ticks] > most {
+      c.notes[f].p[Emperors.goal] = c.foes[f].home
+      c.notes[f].k[Emperors.lost_ticks] = most
+      if is_there(c, f, setting(c, f, Settings.enemy_home_radius)) {
+        c.foes[f].next = Emperors.digs_in
+        c.notes[f].k[Emperors.lost_ticks] = 0
+      }
+    } else if is_there(c, f, Gekkos.of("20")) {
+      choose_goal(&c, f)
+    }
+  }
+  check_death(&c, f)
+  check_shake(&c, f)
+  check_bite(&c, f)
+  if c.foes[f].next != none {
+    Foes.let_end(&c, f)
+    Foes.stand_still(&c, f)
+  }
+  if cue == Foes.has_come {
+    Foes.end_blend(&c, f)
+  } else if cue == Poses.ended {
+    if let next = c.foes[f].next { Emperors.change(&c, f, next) }
+  }
+}
+positional fn after_bite(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 {
+  return if c.notes[f].k[Emperors.caught_bombs] > 0 then Emperors.chews
+      else if c.notes[f].k[Emperors.caught] > 0 then Emperors.swallows
+      else Emperors.walks
+}
+// `StateAttack::exec`: his tongue is out until it touches the ground or a wall.
+positional fn bite(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let b = Casts.foe_body(f)
+  let own = &c.breeds[c.foes[f].breed]
+  if c.notes[f].k[Emperors.snaps] != 0 {
+    let bombs = catch_bombs(&c, f)
+    if bombs > c.notes[f].k[Emperors.caught_bombs] { c.notes[f].k[Emperors.caught_bombs] = bombs }
+    let pikmin = i32(min(Senses.eat(&c, f), 100))
+    if pikmin > c.notes[f].k[Emperors.caught] { c.notes[f].k[Emperors.caught] = pikmin }
+  }
+  let tip = Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 2)])
+  let m = stack(Terrains.Move)
+  m.velocity = Points.way_of(Points.minus(tip, Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 3)])))
+  m.at = Points.Point(x = tip.x, y = tip.y.plus(Gekkos.of("5")), z = tip.z)
+  m.radius = Gekkos.of("5")
+  m.bounce = own.own[Settings.creature_wall_reflection]
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  if m.floor != Terrains.no_face or m.wall != Terrains.no_face {
+    go_over(&c, f, after_bite(c, f))
+    return
+  }
+  for n in 0..2u32 {
+    for i in 0..own.mouth_count {
+      if Points.distance(
+        Frames.place_in(c.stances[b].frames[own.mouths[i].joint]),
+        Casts.place_of(c, u16(n)),
+      ).less(own.mouths[i].reach) {
+        Captains.hit(&c, n, setting(c, f, Settings.enemy_attack_damage))
+      }
+    }
+  }
+  if cue == Foes.has_come {
+    Foes.end_blend(&c, f)
+  } else if cue == 3 {
+    c.notes[f].k[Emperors.snaps] = 1
+  } else if cue == 6 {
+    c.notes[f].k[Emperors.eats_bombs] = 1
+  } else if cue == Poses.ended {
+    Emperors.change(&c, f, after_bite(c, f))
+  }
+  check_death(&c, f)
+}
+// `StateFlick::exec`: he stamps on who is under him and shakes off the others.
+positional fn trample(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let foot = c.notes[f].p[Emperors.ground]
+  let high = Gekkos.of("25").plus(foot.y)
+  let low = high.minus(Gekkos.of("30"))
+  let size = c.foes[f].size
+  let near = squared(Foes.rest(c, f, Emperors.trample_range).times(size))
+  for i in 0..Casts.pikis_most {
+    let p = Casts.body_of(i)
+    if not c.pikis[i].is_there or not c.bodies[p].is_alive { continue }
+    let at = c.bodies[p].w.at
+    if high.above(at.y) and low.less(at.y) and Points.ground_square(foot, at).less(near) { let _ = Pikis.crush(&c, i) }
+  }
+  var has_hit = false
+  for n in 0..2u32 {
+    let at = Casts.place_of(c, u16(n))
+    if c.bodies[n].is_alive and high.above(at.y) and low.less(at.y) and Points.ground_square(foot, at).less(near) {
+      let _ = Captains.crush(&c, n, setting(c, f, Settings.enemy_attack_damage))
+      has_hit = true
+    }
+  }
+  let far = setting(c, f, Settings.enemy_shake_range).times(size)
+  let knock = setting(c, f, Settings.enemy_shake_knockback)
+  Senses.shake_pikmin(&c, f, far, knock, backward)
+  Senses.shake_off(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+  if not has_hit { Senses.shake_captains(&c, f, far, knock, setting(c, f, Settings.enemy_shake_damage), backward) }
+  c.foes[f].itch = Gekkos.zero
+  if not c.foes[f].is_blending { Foes.clear(&c, f, Casts.wont_stop) }
+}
+// `StateWarCry::exec`: who stands before him is startled.
+positional fn roar(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let low = at.y.minus(Gekkos.of("20"))
+  let high = Gekkos.of("30").plus(low)
+  let near = squared(Foes.rest(c, f, Emperors.roar_range))
+  for i in 0..Casts.pikis_most {
+    let p = Casts.body_of(i)
+    if not c.pikis[i].is_there or not c.bodies[p].is_alive { continue }
+    let there = c.bodies[p].w.at
+    if not high.above(there.y) or not low.less(there.y) { continue }
+    if Senses.square(there, at).less(near)
+        and Senses.is_within(Senses.off_by(c, f, there), Foes.rest(c, f, Emperors.roar_angle)) {
+      let _ = Pikis.scare(&c, i, .fright)
+    }
+  }
+  let far = setting(c, f, Settings.enemy_shake_range).times(c.foes[f].size)
+  let knock = setting(c, f, Settings.enemy_shake_knockback)
+  Senses.shake_off(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+  Senses.shake_pikmin(&c, f, far, knock, backward)
+  Senses.shake_captains(&c, f, far, knock, setting(c, f, Settings.enemy_shake_damage), backward)
+  c.foes[f].itch = Gekkos.zero
+}
+// `getPikminInMouth`: who is in his mouth is gone, and how many of them were bomb rocks.
+positional fn empty_mouth(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> i32 {
+  var many: i32 = 0
+  var next: u16 in 0..Casts.bodies_most? = c.bodies[Casts.foe_body(f)].newest
+  for _ in 0..Casts.bodies_most {
+    let who = next else { break }
+    next = c.bodies[who].older
+    if not c.bodies[who].in_mouth { continue }
+    if c.bodies[who].kind == .piki {
+      if let i = Casts.piki_of(who) { Pikis.die(&c, i) }
+    } else if c.bodies[who].is_alive {
+      if let k = Casts.foe_of(who) {
+        Falls.kill(&c, k)
+        wrap(many += 1)
+      }
+    }
+  }
+  return many
+}
+positional fn lurk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  c.notes[f].k[Emperors.lurk_time] = wrap(c.notes[f].k[Emperors.lurk_time] + 1)
+  if c.notes[f].k[Emperors.may_rise] != 0
+      or c.notes[f].k[Emperors.lurk_time] > Foes.rest(c, f, Emperors.lurk_ticks).cut() {
+    if Senses.is_any_near(c, f, Foes.rest(c, f, Emperors.spawn_distance).times(c.foes[f].size)) {
+      rise(&c, f)
+      c.notes[f].k[Emperors.may_rise] = 0
+    }
+  }
+  if cue == Foes.has_come {
+    Foes.end_blend(&c, f)
+  } else if cue == Poses.ended {
+    rise(&c, f)
+    c.notes[f].k[Emperors.may_rise] = 0
+  }
+}
+
+// ---- How he stands
+
+/// The end of `doAnimationCullingOff`: his feet stay where they stand, and what is in his mouth keeps its shape.
+export positional fn stand(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Frames.placed_and_turned(
+    &c.bodies[b].frame,
+    c.foes[f].scale,
+    Points.Point(x = c.foes[f].turned.x, y = c.bodies[b].w.facing, z = c.foes[f].turned.z),
+    c.bodies[b].w.at,
+  )
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+  if c.foes[f].state == Emperors.walks
+      or not c.notes[f].n[0].same(Gekkos.zero)
+      or not c.notes[f].n[1].same(Gekkos.zero) {
+    for i in 0..2u32 { set_foot(&c, f, i) }
+  }
+  let own = &c.breeds[c.foes[f].breed]
+  for m in 0..own.mouth_count {
+    let who = c.notes[f].mouths[m] else { continue }
+    if c.bodies[who].kind == .foe { continue }
+    let j = &c.stances[b].frames[own.mouths[m].joint]
+    let up = Points.Point(x = j.rows[0][1], y = j.rows[1][1], z = j.rows[2][1])
+    let long = Points.length_of(up)
+    let size = if long.above(Gekkos.one) then Gekkos.one else long
+    let y = Points.way_of(up)
+    let x = Points.way_of(Points.cross_paired(y, Points.Point(x = j.rows[0][2], y = j.rows[1][2], z = j.rows[2][2])))
+    let z = Points.way_of(Points.cross_paired(x, y))
+    j.rows[0] = [x.x.times(size), y.x.times(size), z.x.times(size), j.rows[0][3]]
+    j.rows[1] = [x.y.times(size), y.y.times(size), z.y.times(size), j.rows[1][3]]
+    j.rows[2] = [x.z.times(size), y.z.times(size), z.z.times(size), j.rows[2][3]]
+  }
+  Parts.update(c.trees[c.bodies[b].tree], c.stances[b], &c.bodies[b].balls)
+}
+// `footMtxCalc`.
+positional fn set_foot(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, i: u32 in 0..2) {
+  let b = Casts.foe_body(f)
+  let low = c.bodies[b].w.at.y
+  let n: u32 in 0..Casts.notes_most = Emperors.feet + i
+  let j = &c.stances[b].frames[Foes.joint(c, f, i)]
+  let at = Frames.place_in(j)
+  let kept = c.notes[f].p[n]
+  if at.y.above(low.plus(Gekkos.of("3"))) {
+    let up = c.notes[f].n[i].plus(Gekkos.of("0.25"))
+    c.notes[f].n[i] = up
+    let rest = Gekkos.one.minus(up)
+    if up.less(Gekkos.one) {
+      Frames.put_to(
+        &j,
+        Points.Point(
+          x = Gekkos.fused(up, at.x, kept.x.times(rest)),
+          y = Gekkos.fused(up, at.y, kept.y.times(rest)),
+          z = Gekkos.fused(up, at.z, kept.z.times(rest)),
+        ),
+      )
+      return
+    }
+    c.notes[f].p[n] = at
+    c.notes[f].n[i] = Gekkos.one
+    return
+  }
+  var up = c.notes[f].n[i].times(Gekkos.of("0.7"))
+  if up.less(Gekkos.of("0.1")) {
+    if not up.same(Gekkos.zero) { Casts.shake(&c, 6, kept) }
+    up = Gekkos.zero
+  }
+  c.notes[f].n[i] = up
+  let rest = Gekkos.one.minus(up)
+  c.notes[f].p[n].y = low
+  Frames.put_to(
+    &j,
+    Points.Point(
+      x = Gekkos.fused(up, kept.x, at.x.times(rest)),
+      y = low,
+      z = Gekkos.fused(up, kept.z, at.z.times(rest)),
+    ),
+  )
+}

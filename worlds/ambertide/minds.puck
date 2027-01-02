@@ -1,6 +1,7 @@
 /// Give the captain the same clock the player sees, even when it runs backwards.
 module Minds
 import Courts
+import Vectors
 
 export enum Tide { high falling low rising }
 
@@ -37,8 +38,7 @@ export struct Captain {
 positional fn near(a: fixed64x2, b: fixed64x2, r: fixed64 in 0..=128) -> bool {
   let x: fixed64x2 in 0..=127 = clamp(a)
   let y: fixed64x2 in 0..=127 = clamp(b)
-  let v = x - y
-  return sum(v * v) <= r * r
+  return Vectors.within_distance(a = x, b = y, radius = r)
 }
 
 // Count only those on the bar and within sight of a friendly soldier.
@@ -73,10 +73,7 @@ export fn think(
   let bar: fixed64x2 in 0..=127 = clamp(ford)
   // A heron waits before its own keep, where help is born, and the others wait at the ford.
   let bank = if own.temper == .heron then home + unit_vector(bar - home) * 7 else bar + unit_vector(home - bar) * 8
-  var on_bar: u32 = 0
-  for i in 0..army.living[c] {
-    if near(army.at[c][i], bar, 7) { wrap(on_bar += 1) }
-  }
+  let on_bar = count(for i in 0..army.living[c] where near(army.at[c][i], bar, 7))
   if not own.tried
       and (tide == .falling or (tide == .low and left > 1700))
       and exposed(army = &army, c = c, ford = bar) >= on_bar + 5 {
@@ -144,8 +141,7 @@ export fn think(
     }
   }
   // A crab goes past those who come, if they have left nobody at home.
-  var guards: u32 = 0
-  for i in 0..army.living[1 - c] { if near(army.at[1 - c][i], away, 16) { wrap(guards += 1) } }
+  let guards = count(for i in 0..army.living[1 - c] where near(army.at[1 - c][i], away, 16))
   let is_bare = guards < 8
   let is_time = match own.temper {
     crab {

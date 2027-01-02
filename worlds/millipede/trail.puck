@@ -7,6 +7,8 @@ import Dunes
 import Flat
 import Lattices
 import Pcg32
+import Random
+import Vectors
 
 export const puffs_most: u32 = 320
 export const ruts_most: u32 = 640
@@ -51,9 +53,9 @@ export fn add_puff(trail: &Trail, ticks: u32, at: fixed64x3, way: fixed64x3, kin
 /// Fireworks over an arch.
 export positional fn sparkle(trail: &Trail, at: fixed64x3, ticks: u32) {
   for k in 0..48u32 {
-    let x = Flat.chance(trail.dice[0].next())
-    let y = Flat.chance(trail.dice[0].next())
-    let z = Flat.chance(trail.dice[0].next())
+    let x = Random.signed_fraction(trail.dice[0].next())
+    let y = Random.signed_fraction(trail.dice[0].next())
+    let z = Random.signed_fraction(trail.dice[0].next())
     add_puff(
       trail = &trail,
       ticks = ticks,
@@ -124,12 +126,12 @@ export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
         ticks = ticks,
         at = (w.at.x, w.at.y, w.stand - 1.3),
         way = (
-          w.way.x * w.spins * -1.6 + Flat.chance(more),
-          w.way.y * w.spins * -1.6 + Flat.chance(more << 16),
-          1.4 + abs(Flat.chance(word)) * 1.4
+          w.way.x * w.spins * -1.6 + Random.signed_fraction(more),
+          w.way.y * w.spins * -1.6 + Random.signed_fraction(more << 16),
+          1.4 + abs(Random.signed_fraction(word)) * 1.4
         ),
         kind = .dust,
-        size = 0.4 + abs(speed) * 0.05 + abs(Flat.chance(more)) * 0.5,
+        size = 0.4 + abs(speed) * 0.05 + abs(Random.signed_fraction(more)) * 0.5,
       )
     }
     // The first tyre on the ground after a jump.
@@ -138,7 +140,7 @@ export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
         trail = &trail,
         ticks = ticks,
         at = (w.at.x, w.at.y, w.stand - 1.3),
-        way = (Flat.chance(more) * 4, Flat.chance(more << 16) * 4, 1.6),
+        way = (Random.signed_fraction(more) * 4, Random.signed_fraction(more << 16) * 4, 1.6),
         kind = .dust,
         size = 1.8,
       )
@@ -149,7 +151,7 @@ export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
     if is_warm and puffs {
       let ahead: fixed64 = if kind == .kettle then 3 else if kind == .bunks then -2.6 else fixed64(word % 5) - 2.6
       let up: fixed64 = if kind == .kettle then 3.6 else if kind == .bunks then 5.5 else 5
-      let at = car.at + car.way * ahead + Flat.right(car.way) * 0.7
+      let at = car.at + car.way * ahead + Vectors.quarter_turn(v = car.way) * 0.7
       let goes = car.way * car.speed * (if car.is_turned then -0.6 else 0.6)
       add_puff(
         trail = &trail,
@@ -165,7 +167,7 @@ export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
         trail = &trail,
         ticks = ticks,
         at = (car.at.x, car.at.y, car.high),
-        way = (Flat.chance(word) * 5, Flat.chance(more) * 5, -6),
+        way = (Random.signed_fraction(word) * 5, Random.signed_fraction(more) * 5, -6),
         kind = .spark,
         size = 0.6,
       )

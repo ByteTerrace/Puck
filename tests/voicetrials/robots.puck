@@ -26,7 +26,7 @@
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-raw module VoiceRobot takes Arenas, Bytes, Cpu, Curves, Doors, Engines, Faults, Gates, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
+module VoiceRobot
 import Arenas
 import Circles
 import CircleWire
@@ -39,13 +39,14 @@ import Pictures
 import Previews
 import Recorders
 import Invitations
-import Native
+import Network
 import Os
 import Pages
 import Shares
 import SoundWays
 import VoiceTalks
 import Texts
+import Views
 
 const words_most: u32 = 32
 const sound_most: u64 = 48000 * 2 * 2 * 3900
@@ -66,14 +67,14 @@ positional fn told(text: [u8], count: u64) {
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let word = stack([u8; 1024])
-  let folder = Os.argument(start = start, index = 1, to = &word) else { return 2 }
+  let folder = unsafe { Os.argument(start = start, index = 1, to = &word) } else { return 2 }
   let e = &own.engine
   if not Engines.open(&e, folder) {
     say("nothing can be kept there\n")
@@ -83,7 +84,7 @@ entry(start: ptr) -> u32 {
   if not Engines.start(&e) { return 1 }
   var code: u32 = 0
   for i in 2..words_most {
-    let given = Os.argument(start = start, index = i, to = &word) else { break }
+    let given = unsafe { Os.argument(start = start, index = i, to = &word) } else { break }
     let cut = Texts.find(text = given, part = "=") else { continue }
     if not act(&own, given[0..cut], given[cut + 1..]) {
       say("FAILED ")
@@ -116,25 +117,26 @@ positional fn write_watched(own: &Room) {
   told("pictures lost ", s.lost)
   let file = stack([u8; 1024])
   file = own.watches
-  let _ = Os.remove(path = address(file))
-  let to = Os.open_over(path = address(file))
+  let _ = unsafe { Os.remove(path = address(file)) }
+  let to = unsafe { Os.open_over(path = address(file)) }
   let front = stack([s.wide, s.high])
-  let _ = Os.write(file = to, bytes = view_from_pointer([u8], address(front), 8))
-  let _ = Os.write(file = to, bytes = view_from_pointer([u8], s.pixels, u64(Shares.wide_most) * Shares.high_most * 4))
+  let _ = unsafe { Os.write(file = to, bytes = view_from_pointer([u8], address(front), 8)) }
+  let _ = unsafe {
+    Os.write(file = to, bytes = view_from_pointer([u8], s.pixels, u64(Shares.wide_most) * Shares.high_most * 4))
+  }
   Os.close(file = to)
 }
 
 positional fn write_heard(own: &Room) {
   let e = &own.engine
-  if e.stand.heard != null {
+  if unsafe { e.stand.heard != null } {
     let file = stack([u8; 1024])
     file = own.hears
-    let _ = Os.remove(path = address(file))
-    let to = Os.open_over(path = address(file))
-    let _ = Os.write(
-      file = to,
-      bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))),
-    )
+    let _ = unsafe { Os.remove(path = address(file)) }
+    let to = unsafe { Os.open_over(path = address(file)) }
+    let _ = unsafe {
+      Os.write(file = to, bytes = view_from_pointer([u8], e.stand.heard, min(e.stand.heard_count * 2, greatest(u32))))
+    }
     Os.close(file = to)
   }
 }
@@ -178,8 +180,9 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
   let e = &own.engine
   let c = &e.circle
   if what == "name" {
-    own.name_count = u32(min(length(with), 64))
-    for i in 0..own.name_count { own.name[i] = with[i] else 0 }
+    let count = min(length(with), 64)
+    Views.copy(to = &own.name[0..count], from = with[0..count])
+    own.name_count = u32(count)
     return true
   }
   if what == "first" or what == "join" {
@@ -283,10 +286,10 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
   if what == "speak" { return speak(&own, with) }
   if what == "hear" {
     for i in 0..1024 { own.hears[i] = with[i] else 0 }
-    e.stand.heard = Os.reserve(bytes = sound_most)
+    unsafe { e.stand.heard = Os.reserve(bytes = sound_most) }
     e.stand.heard_most = sound_most / 2
     e.stand.heard_count = 0
-    return e.stand.heard != null
+    return unsafe { e.stand.heard != null }
   }
   if what == "talk" {
     let seconds = Texts.parse_u64(text = with) else { return false }
@@ -389,11 +392,11 @@ positional fn speak(own: &Room, path: [u8]) -> bool {
   let e = &own.engine
   let name = stack([u8; 1024])
   for i in 0..min(length(path), 1023) { name[i] = path[i] }
-  let file = Os.open_read(path = address(name))
+  let file = unsafe { Os.open_read(path = address(name)) }
   if file == 0 { return false }
-  let at = Os.reserve(bytes = 1 << 28)
-  if at == null { return false }
-  let to = view_from_pointer(&[u8], at, 1 << 28)
+  let at = unsafe { Os.reserve(bytes = 1 << 28) }
+  if unsafe { at == null } { return false }
+  let to = unsafe { view_from_pointer(&[u8], at, 1 << 28) }
   var count: u64 in 0..=1 << 28 = 0
   while count < 1 << 28 bound 1 << 28 else { return false } {
     let got = Os.read(file = file, to = &to[count..]) else 0
@@ -401,7 +404,7 @@ positional fn speak(own: &Room, path: [u8]) -> bool {
     count = min(sat(count + got), 1 << 28)
   }
   Os.close(file = file)
-  e.stand.spoken = at
+  unsafe { e.stand.spoken = at }
   e.stand.spoken_count = count / 2
   e.stand.at = 0
   return true
@@ -410,9 +413,11 @@ positional fn speak(own: &Room, path: [u8]) -> bool {
 positional fn write_file(path: [u8], text: [u8]) -> bool {
   let name = stack([u8; 1024])
   for i in 0..min(length(path), 1023) { name[i] = path[i] }
-  let _ = Os.remove(path = address(name))
-  let file = Os.open_over(path = address(name))
+  let _ = unsafe { Os.remove(path = address(name)) }
+  let file = unsafe { Os.open_over(path = address(name)) }
   let is_written = file != 0 and Os.write(file = file, bytes = text)
   Os.close(file = file)
   return is_written
 }
+
+program VoiceRobot { entry VoiceRobot }

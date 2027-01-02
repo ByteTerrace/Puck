@@ -1,0 +1,192 @@
+/// The large Bulborbs, red, orange and hairy, and who goes by their code: the one that burns, and the one below a
+/// flower with one that waits in the ground. How each goes from one thing that it does to the next, and what it makes
+/// of what others do to it. From `ChappyBase.cpp` and `chappyState.cpp` of the original.
+module Bulborbs
+import Casts
+import Foes
+import Gekkos
+import Loads
+import Points
+import Poses
+import Settings
+
+/// What it is doing. The numbers are those of the original.
+export const turns: u32 = 0
+export const dies: u32 = 1
+export const shakes: u32 = 2
+export const walks: u32 = 3
+export const attacks: u32 = 4
+export const turns_home: u32 = 5
+export const goes_home: u32 = 6
+export const sleeps: u32 = 7
+/// How it moves then.
+export const bite: i32 = 0
+export const fall: i32 = 1
+export const shake: i32 = 2
+export const walk: i32 = 3
+export const sleep: i32 = 4
+export const rest: i32 = 6
+export const turn: i32 = 7
+export const miss: i32 = 8                 // A bite that catches nobody.
+
+/// What its file has besides.
+export const foot_range: u32 = 0
+export const poison_damage: u32 = 1
+export const wake_radius: u32 = 2
+/// What it notes: whether it burns.
+export const burns: u32 = 0
+
+const n40: Gekkos.Single = Gekkos.of("40")
+export const orange: u32 = 42
+export const fiery: u32 = 33
+/// The Creeping Chrysanthemum, which sleeps in the ground.
+export const flowery: u32 = 84
+
+/// `setAnimationSpeed`.
+export positional fn set_pace(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, speed: Gekkos.Single) {
+  if c.foes[f].id != flowery { Foes.set_pace(&c, f, speed) }
+}
+// `cleanup` of what it was doing.
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    sleeps {
+      set_pace(&c, f, Foes.n30)
+      if c.foes[f].id == flowery {
+        // `resetUnderGround`.
+        c.foes[f].is_hidden = false
+        Foes.unfix(&c, f)
+        Foes.clear(&c, f, Casts.no_stone | Casts.wont_stop | Casts.is_proof)
+        c.bodies[Casts.foe_body(f)].is_solid = true
+      } else {
+        Foes.clear(&c, f, Casts.stands_fast)
+      }
+    }
+    turns {
+      c.foes[f].is_excited = false
+      Foes.set_pace(&c, f, Foes.n30)
+    }
+    walks {
+      c.foes[f].is_excited = false
+      Foes.set_pace(&c, f, Foes.n30)
+      Foes.stand_still(&c, f)
+    }
+    attacks { c.foes[f].is_excited = false }
+    shakes {
+      c.foes[f].is_excited = false
+      set_pace(&c, f, Foes.n30)
+      Foes.mark(&c, f, Casts.itches)
+    }
+    goes_home { Foes.stand_still(&c, f) }
+    else { }
+  }
+}
+// `init`, and what it does instead at once.
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) -> u32? {
+  c.foes[f].state = to
+  match to {
+    sleeps {
+      Foes.start_motion(&c, f, rest)
+      lie_down(&c, f)
+    }
+    dies {
+      Foes.start_motion(&c, f, fall)
+      Foes.die(&c, f)
+    }
+    turns {
+      c.foes[f].is_excited = true
+      set_pace(&c, f, n40)
+      Foes.start_motion(&c, f, turn)
+    }
+    walks {
+      c.foes[f].is_excited = true
+      set_pace(&c, f, n40)
+      Foes.start_motion(&c, f, walk)
+    }
+    attacks {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, bite)
+      Foes.set_pace(&c, f, Foes.n30)
+    }
+    shakes {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, shake)
+      set_pace(&c, f, n40)
+      Foes.clear(&c, f, Casts.itches)
+    }
+    turns_home {
+      Foes.stand_still(&c, f)
+      if Points.distance(c.bodies[Casts.foe_body(f)].w.at, c.foes[f].home).less(Foes.set(
+        c,
+        f,
+        Settings.enemy_home_radius,
+      )) {
+        return sleeps
+      }
+      if Foes.has(c, f, Casts.was_hurt) { return turns }
+      Foes.start_motion(&c, f, rest)
+    }
+    goes_home { Foes.start_motion(&c, f, walk) }
+    else { }
+  }
+  return none
+}
+positional fn lie_down(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].prey = none
+  if c.foes[f].id != flowery {
+    Foes.mark(&c, f, Casts.stands_fast)
+    return
+  }
+  // `setUnderGround`, but for whom it shakes off.
+  c.foes[f].is_hidden = true
+  Foes.fix(&c, f)
+  Foes.mark(&c, f, Casts.no_stone | Casts.is_proof)
+  c.bodies[Casts.foe_body(f)].is_solid = false
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  var next: u32? = to
+  for _ in 0..4 {
+    let now = next else { return }
+    leave(&c, f)
+    next = begin(&c, f, now)
+  }
+}
+/// It sleeps from the start.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].state = sleeps
+  Foes.start_motion(&c, f, sleep)
+  Poses.set_time(&c.bodies[Casts.foe_body(f)].own, c.poses, Gekkos.of("70"))
+  lie_down(&c, f)
+  c.notes[f].k[burns] = if c.foes[f].id == fiery then 1 else 0
+}
+/// `updateFireState`: water puts it out, and it burns again once it is out of it.
+export positional fn flare(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  if c.bodies[b].water != none { c.notes[f].k[burns] = 0 } else if c.bodies[b].is_alive { c.notes[f].k[burns] = 1 }
+}
+/// `damageCallBack`: who hangs on it hurts it more.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single, is_held: bool) {
+  if is_held {
+    Foes.hurt(&c, f, by, Gekkos.one)
+  } else {
+    Foes.hurt(&c, f, by.times(Gekkos.of("0.25")), Gekkos.of("0.2"))
+  }
+}
+/// `collisionCallback`: whether it minds that somebody has run into it.
+export positional fn minds(c: Casts.Cast, who: u16 in 0..Casts.bodies_most) -> bool {
+  match c.bodies[who].kind {
+    foe {
+      let f = Casts.foe_of(who) else { return false }
+      if c.foes[f].is_excited { return true }
+      match c.foes[f].id {
+        38, 40 { return true }
+        1, 2, 45, 43, 44, 42, 0, 37, 77 { return false }
+        else { return Foes.is_living(c, f) }
+      }
+    }
+    plant { return false }
+    load { return if let k = Casts.load_of(who) then c.hauls[k].load.is_up else false }
+    else { return true }
+  }
+}

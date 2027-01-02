@@ -15,7 +15,7 @@
 /// ([Udp.follow]). Even an empty batch can request a port. Port 0 or no export releases it. Replays use recorded input
 /// and skip the network (`spec/input.md` §9). UDP can lose, duplicate or reorder messages. Treat both the sender and
 /// the contents as untrusted.
-interface DatagramSockets platform {
+interface DatagramSockets {
   /// Closes the previous socket, discards queued datagrams and binds [port] without address reuse. Bind to 127.0.0.1
   /// for [loopback], or to all local IPv4 addresses otherwise. Loopback selects the local address. It does not filter
   /// destinations. On the web the local machine is the page server.
@@ -35,7 +35,7 @@ interface DatagramSockets platform {
   /// order with the sender's address and port in the same form as for [send]. Leave the batch's own `port` and
   /// `loopback` at zero. A zero-byte datagram counts. Discard anything over 120 bytes in full.
   ///
-  /// Stop at 16 entries, an empty queue (success), a read failure or 64 attempts ([Udp.reads_most]). Count interrupted
+  /// Stop at 16 entries, an empty queue (success), a read failure or 64 attempts (`Udp.reads_most`). Count interrupted
   /// reads and discarded messages against that limit so a flood cannot stall a tick. Keep earlier entries on failure.
   /// Unread messages can wait for the next poll.
   fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32

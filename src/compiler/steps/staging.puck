@@ -178,15 +178,7 @@ export positional fn math(l: &Lowered.Lowered, op: Pir.Op, args: [u32]) -> u32 {
   var type = l.c.type(first)
   for one in args { if l.c.type(one).lanes > type.lanes { type = l.c.type(one) } }
   let reads = stack(Lists.List(u32))
-  for one in args {
-    if l.c.type(one).lanes == type.lanes {
-      l.c.room.push(&reads, one)
-      continue
-    }
-    let repeated = stack(Lists.List(u32))
-    for _ in 0..type.lanes { l.c.room.push(&repeated, one) }
-    l.c.room.push(&reads, l.give(Pir.Step(op = .vector), repeated.used(), type))
-  }
+  for one in args { l.c.room.push(&reads, Counting.widened(&l, one, type)) }
   let x = reads.used()[0] else { return first }
   if op == .shade_angle { return angle(&l, x) }
   if op == .shade_power { let _ = reads.set(index = 0, item = l.both(.greatest, .proved, x, real(&l, type, 0))) }

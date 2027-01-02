@@ -1,0 +1,358 @@
+/// A ground level and what its files say is on it, and when: `gameStages.cpp` and `gameGenerator.cpp` of the original
+/// with the objects that its generators bring. A level has a list that always holds, one of its plants, one for the
+/// first visit, and some for certain days.
+module Courses
+import Cargos
+import Floorplans
+import Gekkos
+import Parts
+import Points
+import Scripts
+import Stocks
+import Texts
+
+export const limits_most: u32 = 32
+export const seeds_most: u32 = 512
+export const courses_most: u32 = 4
+/// A list that holds from one day to another, and for how many days then what it brings comes back.
+export struct Limit without == { name: [u8; 32] length: u32 in 0..=32 = 0 first: i32 = 0 last: i32 = 0 until: i32 = 0 }
+export struct Course without == {
+  number: u32 in 0..courses_most = 0
+  folder: [u8; 64]
+  folder_length: u32 in 0..=64 = 0
+  home: [u8; 64]
+  home_length: u32 in 0..=64 = 0
+  start: Points.Point
+  angle: Gekkos.Single                  // In degrees.
+  once: [Limit; limits_most]            // `nonloop`.
+  once_count: u32 in 0..=limits_most = 0
+  again: [Limit; limits_most]           // `loop`.
+  again_count: u32 in 0..=limits_most = 0
+}
+/// What a seed brings: an enemy or plant, a thing, something to carry, Pikmin or a captain.
+export enum What: u8 { nothing = 0 foe = 1 item = 2 load = 3 pikmin = 4 captain = 5 }
+/// `Generator` with its object.
+export struct Seed without == {
+  what: What = .nothing
+  keeps: i32 = 0                        // `mReservedNum`: whether it is remembered, by its parts.
+  rests: i32 = 0                        // After how many days it brings anew what has died.
+  until: i32 = -1                       // The last day on which it brings something.
+  born: i32 = 0
+  dead: i32 = 0
+  at: Points.Point
+  off: Points.Point
+  id: u32 = 0                           // The number of an enemy, the letters of a thing, which list of loads, or a color.
+  many: i32 = 1
+  way: Points.Point                     // How it is turned, in degrees.
+  drop: u32 = 0                         // How an enemy comes there.
+  is_scattered: bool = false
+  spread: Gekkos.Single
+  room: Gekkos.Single                   // How far enemies of one seed stay from each other.
+  held: i32 = 0                         // What it holds: the list of loads and the number there.
+  pellet: [i32; 4]                      // Its color, size, least and most.
+  risk: Gekkos.Single
+  n: [i32; 4]                           // What only its kind has.
+  s: [Gekkos.Single; 4]
+  name: [u8; 32]
+  is_wild: bool = false
+}
+export struct Plan without == { seeds: [Seed; seeds_most] count: u32 in 0..=seeds_most = 0 is_whole: bool = true }
+
+positional fn copy_word(from: [u8], to: &[u8]) -> u32 {
+  var n: u32 = 0
+  for x in from {
+    if n < length(to) {
+      to[n] = x
+      wrap(n += 1)
+    }
+  }
+  return n
+}
+positional fn read_limits(s: &Scripts.Script, l: &[Limit; limits_most]) -> u32 in 0..=limits_most {
+  let many = Scripts.whole(&s)
+  var count: u32 in 0..=limits_most = 0
+  for _ in 0..min(u32(many) else 0, 1000) {
+    let name = Scripts.word(&s)
+    let first = Scripts.whole(&s)
+    let last = Scripts.whole(&s)
+    let until = Scripts.whole(&s)
+    if count >= limits_most { continue }
+    l[count].length = min(copy_word(name, &l[count].name), 32)
+    l[count].first = first
+    l[count].last = last
+    l[count].until = until
+    count += 1
+  }
+  return count
+}
+/// `Stages::read` as far as the level with a [number]. False where there is none.
+export positional fn find(c: &Course, text: [u8], number: u32) -> bool {
+  let s = stack(Scripts.Script(text = text))
+  let many = Scripts.whole(&s)
+  for i in 0..min(u32(many) else 0, courses_most) {
+    c.number = i
+    for _ in 0..16 {
+      let key = Scripts.word(&s)
+      if key == "name"
+          or key == "model"
+          or key == "collision"
+          or key == "waterbox"
+          or key == "mapcode"
+          or key == "farm"
+          or key == "route" {
+        let _ = Scripts.word(&s)
+      } else if key == "folder" {
+        c.folder_length = min(copy_word(Scripts.word(&s), &c.folder), 64)
+      } else if key == "abe_folder" {
+        c.home_length = min(copy_word(Scripts.word(&s), &c.home), 64)
+      } else if key == "start" {
+        c.start.x = Scripts.single(&s)
+        c.start.y = Scripts.single(&s)
+        c.start.z = Scripts.single(&s)
+      } else if key == "startangle" {
+        c.angle = Scripts.single(&s)
+        let _ = Scripts.word(&s)
+        break
+      }
+    }
+    c.once_count = read_limits(&s, &c.once)
+    c.again_count = read_limits(&s, &c.again)
+    for _ in 0..min(u32(Scripts.whole(&s)) else 0, 100) {
+      let _ = Scripts.word(&s)
+      let _ = Scripts.whole(&s)
+      let _ = Scripts.word(&s)
+    }
+    let _ = Scripts.whole(&s)
+    if i == number { return true }
+  }
+  return false
+}
+/// Where its ground is, and where its lists are.
+export positional fn folder_of(c: Course) -> [u8] { return c.folder[0..c.folder_length] }
+export positional fn home_of(c: Course) -> [u8] { return c.home[0..c.home_length] }
+
+positional fn point(s: &Scripts.Script) -> Points.Point {
+  let x = Scripts.single(&s)
+  let y = Scripts.single(&s)
+  return Points.Point(x = x, y = y, z = Scripts.single(&s))
+}
+// `GenObjectEnemy::doRead`, from the third way on in which it was ever written.
+positional fn read_foe(s: &Scripts.Script, g: &Seed, version: u32) {
+  g.id = u32(Scripts.whole(&s)) else 0
+  if version == Parts.letters("0000") { return }
+  if version == Parts.letters("0005") { g.drop = u32(Scripts.whole(&s)) else 0 }
+  g.many = Scripts.whole(&s)
+  g.way.y = Scripts.single(&s)
+  g.is_scattered = Scripts.whole(&s) != 1
+  g.spread = Scripts.single(&s)
+  if version != Parts.letters("0001") { g.room = Scripts.single(&s) }
+  if version == Parts.letters("0003") or version == Parts.letters("0004") or version == Parts.letters("0005") {
+    g.held = Scripts.whole(&s)
+  }
+  if version == Parts.letters("0004") or version == Parts.letters("0005") {
+    for i in 0..4 { g.pellet[i] = Scripts.whole(&s) }
+    g.risk = Scripts.single(&s)
+  }
+  let own = Parts.letters(Scripts.word(&s))
+  // What grows a pellet, what rolls, what has two ends and what flies round have more to say.
+  if g.id == 0 {
+    for i in 0..3 {
+      if own == Parts.letters("0001") or (own == Parts.letters("0000") and i != 1) {
+        g.n[i] = Scripts.whole(&s)
+      } else if i == 1 {
+        g.n[i] = 1
+      }
+    }
+  } else if g.id == 18 and own == Parts.letters("0000") {
+    for i in 0..3 { g.s[i] = Scripts.single(&s) }
+  } else if g.id == 22 and own == Parts.letters("0000") {
+    g.s[0] = Scripts.single(&s)
+  } else if g.id == 16 and own == Parts.letters("0000") {
+    for i in 0..2 { g.s[i] = Scripts.single(&s) }
+  }
+}
+// `GenItem::doRead` and `generatorRead` of each manager.
+positional fn read_item(s: &Scripts.Script, g: &Seed, version: u32) {
+  g.id = Parts.letters(Scripts.word(&s))
+  g.way = point(&s)
+  let own = if version >= Parts.letters("0002") then Parts.letters(Scripts.word(&s)) else Parts.letters("0000")
+  let is_first = own >= Parts.letters("0001")
+  if g.id == Parts.letters("onyn") {
+    g.n[0] = Scripts.whole(&s)
+    g.n[1] = if is_first then Scripts.whole(&s) else 0
+  } else if g.id == Parts.letters("plnt") or g.id == Parts.letters("brdg") {
+    g.n[0] = if is_first then Scripts.whole(&s) else 0
+  } else if g.id == Parts.letters("weed") {
+    g.n[0] = Scripts.whole(&s)
+    if is_first { g.n[1] = Scripts.whole(&s) }
+  } else if g.id == Parts.letters("gate") {
+    if is_first { g.s[0] = Scripts.single(&s) }
+    if own >= Parts.letters("0002") { g.n[0] = Scripts.whole(&s) }
+  } else if g.id == Parts.letters("dgat") {
+    g.s[0] = Scripts.single(&s)
+  } else if g.id == Parts.letters("dwfl") {
+    g.n[0] = Scripts.whole(&s)
+    if is_first { g.n[1] = Scripts.whole(&s) }
+    if own >= Parts.letters("0002") {
+      g.n[2] = Scripts.whole(&s)
+      g.n[3] = i32(Parts.letters(Scripts.word(&s)) & 0x7FFFFFFF)
+    }
+  } else if g.id == Parts.letters("cave") {
+    let _ = copy_word(Scripts.word(&s), &g.name)
+    let _ = Scripts.word(&s)
+    if is_first { g.n[0] = i32(Parts.letters(Scripts.word(&s)) & 0x7FFFFFFF) }
+    if own >= Parts.letters("0002") { read_rest(&s, &g) }
+  } else if g.id == Parts.letters("ujms") {
+    g.n[0] = Scripts.whole(&s)
+  }
+}
+// `Parameters::read`: to the end of a list of settings, of which only those of Pikmin count here.
+positional fn read_rest(s: &Scripts.Script, g: &Seed) {
+  for _ in 0..64 {
+    let key = Scripts.word(&s)
+    if key == "_eof" or key == "" { return }
+    let long = Scripts.whole(&s)
+    if g.what == .pikmin and long == 4 {
+      let n = Scripts.whole(&s)
+      if key == "p000" {
+        g.id = u32(n) else 0
+      } else if key == "p001" {
+        g.many = n
+      } else if key == "p002" {
+        g.is_wild = n == 1
+      }
+    } else if long == -1 {
+      let _ = Scripts.word(&s)
+    } else {
+      Scripts.skip_line(&s)
+    }
+  }
+}
+positional fn read_seed(s: &Scripts.Script, g: &Seed) -> bool {
+  let version = Parts.letters(Scripts.word(&s))
+  g.keeps = Scripts.whole(&s)
+  g.rests = if version >= Parts.letters("v0.1") then Scripts.whole(&s) else 0
+  for _ in 0..32 { let _ = Scripts.word(&s) }
+  g.at = point(&s)
+  g.off = point(&s)
+  let kind = Scripts.word(&s)
+  g.what = if kind == "teki" then .foe
+      else if kind == "item" then .item
+      else if kind == "pelt" then .load
+      else if kind == "piki" then .pikmin
+      else if kind == "navi" then .captain
+      else .nothing
+  // The original goes on with the next one here, in the middle of this one.
+  if g.what == .nothing { return false }
+  let own = Parts.letters(Scripts.word(&s))
+  match g.what {
+    foe { read_foe(&s, &g, own) }
+    item { read_item(&s, &g, own) }
+    load {
+      g.id = u32(Scripts.whole(&s)) else 0
+      g.way = point(&s)
+      let _ = Scripts.word(&s)
+      g.n[0] = Scripts.whole(&s)
+      // A pellet with a number: first its color and then the number.
+      if g.id == 0 { g.n[1] = Scripts.whole(&s) }
+    }
+    else { }
+  }
+  read_rest(&s, &g)
+  return true
+}
+/// `GeneratorMgr::read`: the seeds of one list, which bring nothing after the day [until].
+export positional fn read_list(
+  p: &Plan,
+  text: [u8],
+  day: i32,
+  until: i32,
+  dice: &Floorplans.Dice,
+  files: Stocks.Stock,
+) {
+  if text == "" { return }
+  let s = stack(Scripts.Script(text = text))
+  let version = Scripts.word(&s)
+  let _ = point(&s)
+  if version == "v0.1" { let _ = Scripts.single(&s) }
+  for _ in 0..min(u32(Scripts.whole(&s)) else 0, 4096) {
+    let n = p.count
+    if n >= seeds_most {
+      p.is_whole = false
+      return
+    }
+    p.seeds[n] = Seed()
+    if not read_seed(&s, &p.seeds[n]) {
+      p.is_whole = false
+      return
+    }
+    p.seeds[n].until = until
+    p.seeds[n].born = day
+    // What an enemy holds gets a color when it is read, if it is there at all.
+    if p.seeds[n].what == .foe and p.seeds[n].held != 0 {
+      if name_of(files, p.seeds[n].held) != "" { let _ = Floorplans.pick(&dice, 3) } else { p.seeds[n].held = 0 }
+    }
+    p.count = n + 1
+  }
+}
+const all_makes = "user/Abe/Pellet/us/pelletlist_us.szs"
+/// The name of a treasure or a tool by its list and its number there, as an enemy's seed has it.
+export positional fn name_of(files: Stocks.Stock, held: i32) -> [u8] {
+  let kind = (held >> 8) & 255
+  if kind != 3 and kind != 4 { return "" }
+  return Cargos.word_of(
+    Stocks.member(files, all_makes, if kind == 4 then "item_config.txt" else "otakara_config.txt"),
+    u32(held & 255),
+    "name",
+  )
+}
+positional fn list_at(files: Stocks.Stock, c: Course, folder: [u8], name: [u8]) -> [u8] {
+  let path = stack([u8; 96])
+  let w = stack(Texts.Writer(to = &path))
+  w.write(home_of(c))
+  w.write(folder)
+  w.write(name)
+  return Stocks.file(files, path[0..min(w.used, 96)])
+}
+/// What `initGenerators` reads on a day, in its order. [seen] has a bit for each list with an end that was there
+/// before.
+export positional fn read_all(
+  p: &Plan,
+  files: Stocks.Stock,
+  c: Course,
+  day: i32,
+  is_new: bool,
+  seen: &[u32; 2],
+  dice: &Floorplans.Dice,
+) {
+  read_list(&p, list_at(files, c, "/", "defaultgen.txt"), day, -1, &dice, files)
+  read_list(&p, list_at(files, c, "/", "plantsgen.txt"), day, -1, &dice, files)
+  if is_new { read_list(&p, list_at(files, c, "/", "initgen.txt"), day, -1, &dice, files) }
+  for i in 0..c.once_count {
+    if c.once[i].first > day or day > c.once[i].last or (seen[0] >> i) & 1 != 0 { continue }
+    let text = list_at(files, c, "/nonloop/", c.once[i].name[0..c.once[i].length])
+    if text == "" { continue }
+    read_list(&p, text, day, c.once[i].until, &dice, files)
+    seen[0] = seen[0] | (u32(1) << i)
+  }
+  let month = max(day, 0) / 30
+  let today = max(day, 0) % 30
+  if month >= 1 {
+    for i in 0..c.again_count {
+      if max(c.again[i].first, 0) % 30 > today or today > max(c.again[i].last, 0) % 30 or (seen[1] >> i) & 1 != 0 {
+        continue
+      }
+      let text = list_at(files, c, "/loop/", c.again[i].name[0..c.again[i].length])
+      if text == "" { continue }
+      read_list(&p, text, day, wrap(c.again[i].until - 30 + month * 30), &dice, files)
+      seen[1] = seen[1] | (u32(1) << i)
+    }
+  }
+  let digits = stack([u8; 16])
+  let w = stack(Texts.Writer(to = &digits))
+  w.write_number(u64(today))
+  w.write(".txt")
+  read_list(&p, list_at(files, c, "/day/", digits[0..min(w.used, 16)]), day, -1, &dice, files)
+}
+/// `isExpired`.
+export positional fn is_over(g: Seed, day: i32) -> bool { return g.until != -1 and g.until < day }

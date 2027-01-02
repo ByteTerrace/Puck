@@ -11,7 +11,7 @@
 /// To recover a deleted secret, to purge one, and to set its dates or tags are left to the tools of whoever runs the
 /// vault. A page cannot reach a vault, since the service answers no request of another origin (CORS). Have a server
 /// read the secret.
-raw module KeyVaults
+module KeyVaults
 import Admissions
 import Credentials
 import EntraTenants
@@ -166,7 +166,7 @@ positional fn call(
     )
   }
   // The tools of the vendor write a `/` behind the address.
-  let own = if Texts.ends_with(text = vault, end = "/") then vault[0..sat(length(vault) - 1)] else vault
+  let own = Texts.without_end(text = vault, end = "/") else vault
   let domain = domain_of(own)
   if domain == "" { return j.fail(.wrong, ["a vault has an address like `https://<vault>.vault.azure.net`"]) }
   if next != "" and not is_own(own, next) {

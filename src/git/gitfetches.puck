@@ -21,7 +21,6 @@ import GitSides
 import GitStores
 import GitTroubles
 import GitWholes
-import Growable
 import Jobs
 import Lists
 import Memory
@@ -172,7 +171,7 @@ positional fn fetch(
   if not refs.list(&r, "refs/", &own, &why) { return false }
   let head = refs.resolve(&r, "HEAD", stack(GitTroubles.Trouble)) else GitRefs.Ref()
   if not GitIds.is_nothing(head.id) { r.room.push(&own, head) }
-  for one in own.used() { if not GitIds.is_nothing(one.id) { note(&r.room, &kept, one.id) } }
+  for one in own.used() { if not GitIds.is_nothing(one.id) { r.room.add_key(&kept, one.id) } }
   let was_empty = own.count == 0 and r.store.packs.packs.count == 0
   let fronts = stack(Lists.List([u8]))
   r.room.push(&fronts, "HEAD")
@@ -204,15 +203,15 @@ positional fn fetch(
   for one in moves.used() { r.room.push(&tips, one.id) }
   for id in tips.used() {
     if f.depth != 0 or not r.store.has(id) {
-      note(&r.room, &wants, id)
+      r.room.add_key(&wants, id)
     } else if not kept.contains(id) {
       r.room.push(&there, id)
     }
   }
   if there.count != 0 and not GitWholes.are_whole(&r, own.used(), there.used(), &from, stack(GitTroubles.Trouble)) {
-    for id in there.used() { note(&r.room, &wants, id) }
+    for id in there.used() { r.room.add_key(&wants, id) }
   }
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if r.room.short { return GitTroubles.no_memory(&why) }
   if not wants.is_empty() {
     if not get(&f, &r, own.used(), &s, &j, wants.used(), &system, &from, &why) { return false }
   }
@@ -231,10 +230,6 @@ positional fn fetch(
     r.room.push_all(&moves, tags.used())
   }
   return move_all(&f, &r, &refs, moves.used(), &from, &why)
-}
-
-positional fn note(room: &Supplies.Supply, to: &Sets.Set(GitIds.Id), id: GitIds.Id) {
-  let _ = room.grow((from) { Growable.add(to = &to, key = id, from = &from) != none })
 }
 
 struct Move {
@@ -348,7 +343,7 @@ positional fn move_all(
     }
     r.room.push(&changes, change)
   }
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if r.room.short { return GitTroubles.no_memory(&why) }
   let trouble = stack(GitTroubles.Trouble)
   let count = refs.change_all(&r, changes.used(), f.note, &trouble)
   r.room.push_all(&f.changes, changes.used()[0..count] else [])
@@ -440,7 +435,7 @@ positional fn get(
     let is_last = named == 0 or talk.is_over or is_enough or talk.is_ready
     if is_last { GitLines.put(&r.room, &body, stack(["done\n"])) }
     GitLines.put_flush(&r.room, &body)
-    if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if r.room.short { return GitTroubles.no_memory(&why) }
     if not s.ask(&j, "/git-upload-pack", GitServers.asks_upload, body.used(), &why) { return false }
     talk.in_vain = sat(talk.in_vain + named)
     if not hear(&f, &r, own, &s, &j, &h, &talk, wants, &system, &from, &why) { return false }
@@ -478,7 +473,7 @@ positional fn hear(
       let all_cut = stack(Lists.List(GitIds.Id))
       r.room.push_all(&all_cut, cut.used())
       r.room.push_all(&all_cut, r.store.shallow.used())
-      if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+      if r.room.short { return GitTroubles.no_memory(&why) }
       if not take_pack(&f, &r, &s, &j, wants, all_cut.used(), &system, &from, &why) { return false }
       talk.has_pack = true
       if not settle(&f, &r, own, wants, cut.used(), whole.used(), &from, &why) { return false }
@@ -514,30 +509,28 @@ positional fn hear(
       if not is_whole and not line.consume_prefix("shallow ") { return s.broken(&j, &why) }
       let id = GitIds.parse(line.rest, r.naming) else { return s.broken(&j, &why) }
       // Without a depth nobody asked for a history that ends somewhere, and none that is here gets shorter.
-      if f.depth != 0 { note(&r.room, if is_whole then &whole else &cut, id) }
+      if f.depth != 0 { r.room.add_key(if is_whole then &whole else &cut, id) }
     }
     if ends { break }
   }
   j.connection.finish_response()
-  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not r.room.short or GitTroubles.no_memory(&why)
 }
 
 // How many parents the text of the commit [id] names, or `none` if it is no commit.
 positional fn parents_of(r: &Git.Repository, id: GitIds.Id, why: &GitTroubles.Trouble) -> u32? {
   let text = stack(Lists.List(u8))
   let commit = stack(GitObjects.Commit)
-  if not r.store.read_as(id, .commit, &text, &r.room, &why) { return none }
-  if commit.parse(text.used(), r.naming) { return commit.parents }
-  let _ = GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
-  return none
+  if not r.store.read_commit(id, &commit, &text, &r.room, &why) { return none }
+  return commit.parents
 }
 
 // Puts the parents of the commit [id] behind [to], and returns whether it has any and all of them are here.
 positional fn has_parents(r: &Git.Repository, id: GitIds.Id, to: &Lists.List(GitIds.Id)) -> bool {
   let text = stack(Lists.List(u8))
   let commit = stack(GitObjects.Commit)
-  if not r.store.read_as(id, .commit, &text, &r.room, stack(GitTroubles.Trouble)) { return false }
-  if not commit.parse(text.used(), r.naming) or commit.parents == 0 { return false }
+  if not r.store.read_commit(id, &commit, &text, &r.room, stack(GitTroubles.Trouble)) { return false }
+  if commit.parents == 0 { return false }
   for i in 0..commit.parents { if not r.store.has(commit.parent(i)) { return false } }
   for i in 0..commit.parents { r.room.push(&to, commit.parent(i)) }
   return true
@@ -577,7 +570,7 @@ positional fn settle(
     if count != 0 and not has_parents(&r, id, &tips) {
       return GitTroubles.refuse_id(&why, .damaged, "the server left out what comes before the commit", id)
     }
-    note(&r.room, &gone, id)
+    r.room.add_key(&gone, id)
   }
   // While it looks, the history ends at all of them, so that each part of it is looked at from its own end on.
   let all = &r.store.shallow
@@ -590,7 +583,7 @@ positional fn settle(
   let is_right = tips.count == 0 or GitWholes.are_whole(&r, own, tips.used(), &from, &why)
   all.clear()
   r.room.push_all(&all, before)
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if r.room.short { return GitTroubles.no_memory(&why) }
   if not is_right { return false }
   if after.count == 0 and gone.is_empty() { return true }
   for id in before { if not gone.contains(id) { r.room.push(&after, id) } }

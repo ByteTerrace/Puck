@@ -6,6 +6,7 @@ import Convoy
 import Dunes
 import Flat
 import Lattices
+import Vectors
 
 export const views_most = 3
 // How far each of them looks down, in turns, how far away it stands, and how far it is turned to the side of the train.
@@ -37,7 +38,8 @@ export positional fn film(camera: &Camera, train: &Convoy.Train, stick: fixed64x
   let part: fixed64 = if camera.view == 1 then 0 else 1
   let backs = Convoy.pace(&train) < -1
   let lead = if backs then train.cars[Convoy.tail(&train)].at else head.at
-  let to = lead + (middle - lead) * part + head.way * (if backs then -6 else if camera.view == 1 then 0 else 5)
+  let to = Vectors.lerp(a = lead, b = middle, t = part)
+      + head.way * (if backs then -6 else if camera.view == 1 then 0 else 5)
   let far = to - camera.focus
   // A long way, as to the tail, takes a moment.
   let was = camera.focus
@@ -54,7 +56,7 @@ export positional fn film(camera: &Camera, train: &Convoy.Train, stick: fixed64x
   if abs(train.bend) > 0.02 { camera.side = clamp(camera.side + (if train.bend > 0 then 0.012 else -0.012)) }
   if abs(train.bend) <= 0.02 { camera.side = clamp(camera.side + (if camera.side > 0 then 0.01 else -0.01)) }
   // Right of the picture is right of the way.
-  let wants = Angles.from_vector(v = Flat.right(head.way)) else 0unit64
+  let wants = Angles.from_vector(v = Vectors.quarter_turn(v = head.way)) else 0unit64
   let now: fixed64 = camera.turn - camera.look
   let off: fixed64 in -100000000..=100000000 = clamp(fixed64(wants) + style.z * camera.side - now)
   let near: fixed64 = off - floor(off + 0.5)

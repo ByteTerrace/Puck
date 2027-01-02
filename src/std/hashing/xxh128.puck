@@ -4,6 +4,7 @@
 /// lookup, take [MulCrc]. For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256].
 /// For a P-384 signature, take [Sha384].
 module Xxh128
+import Integers
 import Multipliers
 import Primes
 import Sha384
@@ -168,7 +169,8 @@ fn hash_0_to_16(data: [u8], out: &[u8; digest_bytes]) {
       high = avalanche(value = wrap(u64(again >> bits(u64)) + high * prime64_2)),
     )
   } else if count >= half_word {
-    let value = key(i = 1) ^ (load(u32, data) | (u64(load(u32, data[count - half_word..count])) << bits(u32)))
+    let last = load(u32, data[count - half_word..count])
+    let value = key(i = 1) ^ Integers.u64_of(high = last, low = load(u32, data))
     let product = mul_wide(value, prime64_1 + count * 4)
     let first = wrap(u64(product))
     let high = wrap(u64(product >> bits(u64)) + first * 2)

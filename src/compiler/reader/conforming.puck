@@ -1,15 +1,18 @@
 /// The interface that a module implements, and whether the module does what that declares. Others call the module by
 /// the interface and prove what that says, so whatever the module asks beyond it nobody would prove.
 ///
-///     interface Os platform { fn windows() -> bool }
-///     raw module Headless implements Os
+///     interface Os { fn windows() -> bool }
+///     module Headless implements Os
 ///     export fn windows() -> bool { return false }
 ///
 /// One look for each function of the interface.
 module Conforming
 import Bounds
 import Core
+import Growable
 import Lists
+import Maps
+import Relations
 import Modules
 import Spellings
 import Subjects
@@ -17,31 +20,12 @@ import Typing
 
 const nowhere: u32 = Core.nowhere
 
-/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name,
-/// or if that is one for a system and the module is not raw.
+/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name.
 export positional fn begin(s: &Subjects.Subject, node: u32) {
-  if s.m.is_interface {
-    s.m.is_platform = s.word(node, 2) == "platform"
-    return
-  }
+  if s.m.is_interface { return }
   if s.tree.tokens.text(header(&s, node, 2)) != "implements" { return }
   s.m.implements = s.run(s.tree.tokens.text(header(&s, node, 3)))
-  let at = interface_at(&s)
-  if at == nowhere {
-    missing(&s, node)
-    return
-  }
-  let m = &s.home_of(at)[0] else { return }
-  if not m.is_platform or s.tree.tokens.text(s.tree.node(node).first) == "raw" { return }
-  s.tell_at(
-    .E012,
-    header(&s, node, 3),
-    "Only a `raw` module can implement a platform interface\nhelp: Import the interface if you only need to call it.",
-    "",
-    "",
-  )
-  let start = s.tree.span(node).start
-  s.book.more(start, start, "\nplaceholder: raw ")
+  if interface_at(&s) == nowhere { missing(&s, node) }
 }
 
 // The interface that the module implements among [Subjects.Subject.others], or [nowhere].
@@ -50,11 +34,10 @@ positional fn interface_at(s: &Subjects.Subject) -> u32 {
   return first_position(for one in s.others where one.is_interface and one.name == name) else nowhere
 }
 
-// The token [nth] of the head of the module [node], behind the word `raw` if it has that.
+// The token [nth] of the head of the module [node].
 positional fn header(s: &Subjects.Subject, node: u32, nth: u32 in 0..=3) -> u32 {
   let first = s.tree.node(node).first
-  let behind = if s.tree.tokens.text(first) == "raw" then nth + 1 else nth
-  return sat(first + behind)
+  return sat(first + nth)
 }
 
 positional fn missing(s: &Subjects.Subject, node: u32) {
@@ -79,30 +62,23 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
   let there = interface_at(&s)
   if there == nowhere { return }
   let m = &s.home_of(there)[0] else { return }
-  let own = stack(Lists.List(u32))
-  let rows = stack(Lists.List(u32))
-  shown(&s, &own, &rows)
-  let asked = stack(Lists.List(u32))
-  let wants = stack(Lists.List(u32))
-  for k in 0..m.functions.count {
-    s.work.push(&asked, (m.functions.get(k) else Modules.Function()).name)
-    s.work.push(&wants, k)
-  }
-  if not are_named(&s, node, own.used(), asked.used()) { return }
-  // The functions stand in front of all else that is shown, so whatever has no row is something else by that name.
-  if rows.count < asked.count {
-    s.tell_at(
-      .N014,
-      header(&s, node, 1),
-      "Module `{a}` exports `{b}` as something other than a function, but the interface declares a function",
-      s.text(own_name(&s)),
-      s.text(own.get(rows.count) else 0),
-    )
-    return
-  }
-  for k in 0..rows.count {
-    let f = s.m.functions.get(rows.get(k) else nowhere) else { break }
-    let want = m.functions.get(wants.get(k) else nowhere) else { break }
+  // Imports used to declare types and constants are not slots. Keep a single projection for all image writers.
+  for want in m.functions.used() {
+    if want.role != .asked or want.marks & .imported != .none { continue }
+    let own = s.declared(want.name)
+    let f = s.m.functions.get(own.at) else Modules.Function()
+    if own.means != .function or not own.is_exported or f.role != .plain or f.opens != 0 or f.first != nowhere {
+      s.book.c = s.text(want.name)
+      s.tell_at(
+        .N014,
+        header(&s, node, 1),
+        "Module `{a}` does not match interface `{b}`: missing `{c}`",
+        s.text(own_name(&s)),
+        s.text(s.m.implements),
+      )
+      return
+    }
+    s.kept.push(&s.m.slots, own.at)
     if not is_alike(&s, f, &m, want) {
       let say = "Function `{a}` has signature `{b}`, but interface `{c}` declares `{d}`"
       s.book.c = s.text(s.m.implements)
@@ -111,8 +87,7 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
       s.tell_at(.T025, header(&s, node, 1), say, s.kept.joined([s.text(own_name(&s)), ".", s.text(f.name)]), own_way)
       return
     }
-    if any(for claim in (f.claims.view(s.m.claims.used()) else []) { not claim.of_result }) {
-      let say = "`{a}` requires conditions on its arguments that interface `{b}` does not declare"
+    if let say = difference(&s, f, &m, want) {
       s.tell_at(.T025, header(&s, node, 1), say, s.text(f.name), s.text(s.m.implements))
       return
     }
@@ -121,84 +96,135 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
 
 positional fn own_name(s: &Subjects.Subject) -> u32 { return (s.others[s.here] else Modules.Shown(name = 0)).own }
 
-// Puts the names of all that the module shows into [names], and of its functions which ones these are into [rows]. They
-// stand in the order of the source, functions first.
-positional fn shown(s: &Subjects.Subject, names: &Lists.List(u32), rows: &Lists.List(u32)) {
-  for k in 0..s.m.functions.count {
-    let f = s.m.functions.get(k) else { break }
-    if f.marks & .exported == .none or f.marks & .imported != .none or f.whole != nowhere or f.opens != 0 { continue }
-    if f.role != .plain or f.first != nowhere { continue }
-    s.work.push(&names, f.name)
-    s.work.push(&rows, k)
-  }
-  for one in s.m.scripts.used() {
-    let f = s.m.functions.get(one.function) else { continue }
-    if f.marks & .exported != .none { s.work.push(&names, one.name) }
-  }
-  for f in s.m.functions.used() {
-    let is_open = f.opens != 0 or f.first != nowhere
-    if is_open
-        and f.role == .plain
-        and f.whole == nowhere
-        and f.marks & .exported != .none
-        and f.marks & .imported == .none {
-      s.work.push(&names, f.name)
-    }
-  }
-  for one in s.m.declared.used() { if one.is_exported { s.work.push(&names, one.name) } }
-  for one in s.m.constants.used() { if one.is_exported and one.there == nowhere { s.work.push(&names, one.name) } }
-}
-
-// Whether the module shows the functions [asked] in their order and nothing else, by the names [own]. Tells what is
-// otherwise.
-positional fn are_named(s: &Subjects.Subject, node: u32, own: [u32], asked: [u32]) -> bool {
-  let words = stack(Lists.List(u8))
-  let is_short = put_others(&s, &words, "missing ", asked, own)
-  let is_long = put_others(&s, &words, if is_short then "; unexpected " else "unexpected ", own, asked)
-  if is_short or is_long {
-    s.book.c = words.used()
-    s.tell_at(
-      .N014,
-      header(&s, node, 1),
-      "Module `{a}` does not match interface `{b}`: {c}",
-      s.text(own_name(&s)),
-      s.text(s.m.implements),
-    )
-    return false
-  }
-  if own == asked { return true }
-  put_names(&s, &words, " exports ", own)
-  s.kept.push_all(&words, s.kept.joined([", but interface `", s.text(s.m.implements)]))
-  put_names(&s, &words, "` declares ", asked)
-  s.kept.push_all(&words, " in that order")
-  s.tell_at(.N014, header(&s, node, 1), "Module `{a}`{b}", s.text(own_name(&s)), words.used())
-  return false
-}
-
-// Puts those of [all] that are not among [others] behind [to], with [before] in front, and returns whether there are any.
-positional fn put_others(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8], all: [u32], others: [u32]) -> bool {
-  let left = stack(Lists.List(u32))
-  for one in all { if not any(for other in others { other == one }) { s.work.push(&left, one) } }
-  put_names(&s, &to, before, left.used())
-  return left.count > 0
-}
-
-positional fn put_names(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8], names: [u32]) {
-  if length(names) == 0 { return }
-  s.kept.push_all(&to, before)
-  for k in 0..length(names) {
-    s.kept.push_all(&to, if k == 0 then "`" else ", `")
-    s.kept.push_all(&to, s.text(names[k]))
-    s.kept.push(&to, '`')
-  }
-}
-
 // Whether the function [f] takes and gives the same as [want], which the interface [m] declares.
 positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {
+  if f.marks & .unsafe_call != want.marks & .unsafe_call { return false }
   let one = f.params.view(s.m.params.used()) else []
   let two = want.params.view(m.params.used()) else []
-  if length(one) != length(two) or f.gives != want.gives { return false }
-  for k in 0..min(length(one), length(two)) { if one[k].type != two[k].type { return false } }
+  if length(one) != length(two) or not fits(&s, f.gives, want.gives) { return false }
+  for k in 0..min(length(one), length(two)) { if not fits(&s, two[k].type, one[k].type) { return false } }
+  return true
+}
+
+// Only the range of a value may vary. A writable place would also carry values the other way.
+positional fn fits(s: &Subjects.Subject, given: u32, wanted: u32) -> bool {
+  if given == wanted { return true }
+  if given == 0 or wanted == 0 { return false }
+  var a = s.row(given).is
+  var b = s.row(wanted).is
+  if a.form != .plain or not a.kind.is_integer() or a.by != 0 { return false }
+  a.low = 0
+  a.high = 0
+  b.low = 0
+  b.high = 0
+  return a == b and s.limits(given).within(s.limits(wanted))
+}
+
+// Claims from two declarations use the same coordinates even where the authors chose different parameter names.
+struct Coordinate { of: u32 atom: u32 lane: u32 }
+struct Facts { r: Relations.Relations atoms: Maps.Map(Coordinate, u32) }
+
+positional fn holds(
+  s: &Subjects.Subject,
+  known: &Facts,
+  m: &Modules.Module,
+  claim: Modules.Claim,
+  params: [Modules.Param],
+  want: Modules.Function,
+  f: Modules.Function,
+  learns: bool,
+) -> bool {
+  let sum = stack(Relations.Sum)
+  sum.plus = claim.plus
+  let terms = claim.terms.view(m.terms.used()) else { return false }
+  for term in terms {
+    if term.of == Modules.amount { return false }
+    let key = Coordinate(of = term.of, atom = term.atom, lane = term.lane)
+    var atom = known.atoms.get(key) else nowhere
+    if atom == nowhere {
+      let param = want.params.get(params, term.of) else Modules.Param()
+      let type = if term.of == Modules.result then f.gives else param.type
+      let row = s.row(type).is
+      let range = if row.form == .plain then s.limits(type) else Bounds.any
+      atom = known.r.new_atom(range)
+      if not Growable.put(into = &known.atoms, key = key, value = atom, from = &s.work.from) { return false }
+    }
+    sum.put(atom, term.times)
+  }
+  if sum.is_far { return false }
+  if learns { known.r.learn(&sum) return not known.r.room.short }
+  return known.r.proves(&sum) and not known.r.room.short
+}
+
+// Repeated clauses count separately. There are usually zero or one, so compare the short lists without a table.
+positional fn same_ends(ends: [Modules.End], expected: [Modules.End]) -> bool {
+  if length(ends) != length(expected) { return false }
+  for one in ends {
+    let have = count(for other in ends where one.param == other.param
+        and one.path == other.path
+        and one.since == other.since)
+    let need = count(for other in expected where one.param == other.param
+        and one.path == other.path
+        and one.since == other.since)
+    if have != need { return false }
+  }
+  return true
+}
+
+positional fn difference(
+  s: &Subjects.Subject,
+  f: Modules.Function,
+  m: &Modules.Module,
+  want: Modules.Function,
+) -> [u8]? {
+  let invalid = "Cannot check the claims of `{a}` against interface `{b}`"
+  let ends = f.ends.view(s.m.ends.used()) else { return invalid }
+  let expected = want.ends.view(m.ends.used()) else { return invalid }
+  if not same_ends(ends, expected) { return "`{a}` ends different memory from interface `{b}`" }
+  if f.claims.count == 0 and want.claims.count == 0 { return none }
+  let asks = want.claims.view(m.claims.used()) else { return invalid }
+  let gives = f.claims.view(s.m.claims.used()) else { return invalid }
+  let known = stack(Facts)
+  let body = stack(Core.Body)
+  known.r.begin(s.work, &body, s.desk.types)
+  // No result may help prove an input obligation. The legitimate inputs remain known when checking the result.
+  if not implies(&s, &known, &m, want, f, asks, gives, false) {
+    return "`{a}` requires conditions on its arguments that interface `{b}` does not declare"
+  }
+  if not implies(&s, &known, &m, want, f, gives, asks, true) {
+    return "`{a}` does not promise the result required by interface `{b}`"
+  }
+  return none
+}
+
+// Arguments flow from the caller to the module. Results flow back.
+positional fn implies(
+  s: &Subjects.Subject,
+  known: &Facts,
+  m: &Modules.Module,
+  want: Modules.Function,
+  f: Modules.Function,
+  given: [Modules.Claim],
+  required: [Modules.Claim],
+  results: bool,
+) -> bool {
+  let params = m.params.used()
+  for one in given {
+    if one.of_result != results { continue }
+    if results {
+      if not holds(&s, &known, &s.m, one, params, want, f, true) { return false }
+    } else if not holds(&s, &known, &m, one, params, want, f, true) {
+      return false
+    }
+  }
+  for one in required {
+    if one.of_result != results { continue }
+    if results {
+      if not holds(&s, &known, &m, one, params, want, f, false) { return false }
+    } else if not holds(&s, &known, &s.m, one, params, want, f, false) {
+      return false
+    }
+  }
   return true
 }
 

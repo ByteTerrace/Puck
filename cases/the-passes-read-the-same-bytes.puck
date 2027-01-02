@@ -1,0 +1,15 @@
+// puckc proofs --passes prints "5 PROVED, 0 DIFFERS, 0 NOT PROVED."
+module SameBytes
+
+fn first(row: &[u8; 2]) -> u8 { return wrap(row[0] * 2) }
+
+fn twice(row: [u8], n: u64) -> u8 {
+  let x = row[n] else { return 0 }
+  return wrap(x * 2)
+}
+
+fn change(row: &[u8; 2]) { row[1] = wrap(row[0] * 2) }
+
+fn flag(row: &[bool; 2], x: u8) -> u8 { return if row[1] then wrap(x * 2) else x }
+
+fn part(row: [u8], n: u64) -> [u8] { return row[n..] else [] }

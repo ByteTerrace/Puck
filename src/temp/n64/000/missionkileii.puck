@@ -1,0 +1,152 @@
+/// The garrison on Kile II.
+module MissionKileII
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n3: Singles.Single = Singles.of("3")
+const n7_5: Singles.Single = Singles.of("7.5")
+const zero = Singles.zero
+
+// What it keeps in mind.
+const cam2_done: u32 = 0
+const cam1_done: u32 = 1
+const cam1c_done: u32 = 2
+const shuttle_cam_done: u32 = 3
+const wedge_cam_done: u32 = 4
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[cam1_done] = 0
+  b.story.facts[cam1c_done] = 0
+  b.story.facts[cam2_done] = 0
+  b.story.facts[shuttle_cam_done] = 0
+  b.story.facts[wedge_cam_done] = 0
+  Scripts.set_reach(&b, n7_5)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  var obj2_done: i32 = 0
+  var obj3_done: i32 = 0
+  var flag2_a: i32 = 0
+  var flag3_a: i32 = 0
+  var flag3_b: i32 = 0
+  var flag2_c: i32 = 0
+  let obj1_done = Scripts.mark_of(b, 0x61)
+  if obj1_done == 1
+      and Scripts.mark_of(b, 0x62) == 0
+      and Scripts.mark_of(b, 0x63) == 0
+      and b.story.facts[cam2_done] == 0 {
+    b.story.facts[cam2_done] = obj1_done
+    Scripts.show(&b, "cam_2")
+    Scripts.mark(&b, 0x3D, 1)
+    Scripts.say_after(&b, 0x8A, n0_5)
+    Scripts.say_after(&b, 0x11A, n0_5)
+  }
+  if Scripts.mark_of(b, 0x61) == 0 {
+    obj2_done = Scripts.mark_of(b, 0x62)
+    if obj2_done == 1 and Scripts.mark_of(b, 0x63) == 0 and b.story.facts[cam1_done] == 0 {
+      b.story.facts[cam1_done] = obj2_done
+      Scripts.show(&b, "cam_1")
+      Scripts.mark(&b, 0x40, 1)
+      Scripts.say_after(&b, 0x2A6, n0_5)
+      Scripts.say_after(&b, 0x8B, n3)
+    }
+  }
+  if Scripts.mark_of(b, 0x61) == 0 and Scripts.mark_of(b, 0x62) == 0 {
+    obj3_done = Scripts.mark_of(b, 0x63)
+    if obj3_done == 1 and b.story.facts[cam1c_done] == 0 {
+      b.story.facts[cam1c_done] = obj3_done
+      Scripts.show(&b, "cam_1c")
+      Scripts.mark(&b, 0x43, 1)
+      Scripts.say_after(&b, 0x2A6, n0_5)
+      Scripts.say_after(&b, 0x8A, n3)
+    }
+  }
+  if Scripts.counter(b, 0x14) >= 0x15 and Scripts.mark_of(b, 0x61) == 0 {
+    Scripts.mark(&b, 0x61, 1)
+    Scripts.count(&b, 0x63, 1)
+    Scripts.reward(&b, 2)
+    Scripts.mark(&b, 0x78, 1)
+  }
+  if Scripts.counter(b, 0x1E) >= 0xA and Scripts.mark_of(b, 0x62) == 0 {
+    Scripts.mark(&b, 0x62, 1)
+    Scripts.count(&b, 0x63, 1)
+    Scripts.reward(&b, 1)
+    Scripts.mark(&b, 0x79, 1)
+  }
+  if Scripts.counter(b, 0x28) >= 6 and Scripts.mark_of(b, 0x63) == 0 {
+    Scripts.mark(&b, 0x63, 1)
+    Scripts.count(&b, 0x63, 1)
+    Scripts.reward(&b, 3)
+    Scripts.mark(&b, 0x7A, 1)
+  }
+  if Scripts.counter(b, 0x28) >= 6
+      and Scripts.counter(b, 0x1E) >= 0xA
+      and Scripts.mark_of(b, 0x6A) == 0
+      and b.story.facts[shuttle_cam_done] == 0 {
+    b.story.facts[shuttle_cam_done] = 1
+    Scripts.mark(&b, 0x29, 1)
+    Scripts.show(&b, "Camera_Shuttle_01")
+    Scripts.play_short(&b, 3)
+  }
+  if Scripts.counter(b, 0x14) >= 0x13 {
+    flag2_a = Scripts.mark_of(b, 0x62)
+    if flag2_a == 1 {
+      flag3_a = Scripts.mark_of(b, 0x63)
+      if flag3_a == flag2_a and b.story.facts[wedge_cam_done] == 0 {
+        b.story.facts[wedge_cam_done] = flag3_a
+        Scripts.mark(&b, 0x32, 1)
+        Scripts.show(&b, "Wedge_Cam_1")
+        Scripts.say_after(&b, 0x23D, zero)
+        Scripts.say_after(&b, 0x155, n0_5)
+        Scripts.say_after(&b, 0x89, zero)
+        Scripts.say_after(&b, 0x103, zero)
+        Scripts.say_after(&b, 0x156, n0_5)
+        Scripts.say_after(&b, 0x149, n0_5)
+      }
+    }
+  }
+  let flag1_b = Scripts.mark_of(b, 0x61)
+  if flag1_b == 1 and Scripts.counter(b, 0x1E) >= 8 {
+    flag3_b = Scripts.mark_of(b, 0x63)
+    if flag3_b == flag1_b and b.story.facts[wedge_cam_done] == 0 {
+      b.story.facts[wedge_cam_done] = flag3_b
+      Scripts.mark(&b, 0x32, 1)
+      Scripts.show(&b, "Wedge_Cam_1")
+      Scripts.say_after(&b, 0x23D, zero)
+      Scripts.say_after(&b, 0x155, n0_5)
+      Scripts.say_after(&b, 0x89, zero)
+      Scripts.say_after(&b, 0x103, zero)
+      Scripts.say_after(&b, 0x156, n0_5)
+      Scripts.say_after(&b, 0x149, n0_5)
+    }
+  }
+  let flag1_c = Scripts.mark_of(b, 0x61)
+  if flag1_c == 1 {
+    flag2_c = Scripts.mark_of(b, 0x62)
+    if flag2_c == flag1_c and Scripts.counter(b, 0x28) >= 4 and b.story.facts[wedge_cam_done] == 0 {
+      b.story.facts[wedge_cam_done] = flag2_c
+      Scripts.mark(&b, 0x32, 1)
+      Scripts.show(&b, "Wedge_Cam_1")
+      Scripts.say_after(&b, 0x23D, zero)
+      Scripts.say_after(&b, 0x155, n0_5)
+      Scripts.say_after(&b, 0x89, zero)
+      Scripts.say_after(&b, 0x103, zero)
+      Scripts.say_after(&b, 0x156, n0_5)
+      Scripts.say_after(&b, 0x149, n0_5)
+    }
+  }
+  if Scripts.counter(b, 0x63) >= 3 {
+    Scripts.win(&b)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let count = Scripts.counter(b, 0x80)
+  Scripts.set_saved(&b, wrap(0 - (count + Scripts.counter(b, 0x80))))
+}

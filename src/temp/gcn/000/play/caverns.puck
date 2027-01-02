@@ -1,0 +1,119 @@
+/// Makes a cave floor at random, as `RandMapMgr.cpp` of the original does: the same numbers from the console's `rand`
+/// give the same floor.
+module Caverns
+import Barriers
+import Dens
+import Floorplans
+import Gekkos
+import Hoards
+import Points
+import Tilers
+import Tolls
+
+export struct Maker without == { tiler: Tilers.Tiler den: Dens.Den }
+
+/// Forgets the floor and keeps the parts, the wishes, the mode and the dice.
+export positional fn clear(f: &Floorplans.Floor) {
+  f.tile_count = 0
+  f.stands.count = 0
+  f.creature_count = 0
+  f.treasure_count = 0
+  f.gate_count = 0
+  for i in 0..5 { f.marks[i] = Floorplans.Place() }
+  f.high = 0
+  f.low = 0
+  f.order.count = 0
+  for i in 0..f.wishes.creature_count { Floorplans.add(&f.order, u16(i)) }
+}
+/// `loadResource`: what there is to choose from, and how many are to come of each. It rolls the dice too.
+export positional fn begin(f: &Floorplans.Floor, m: &Maker, has_lightning: bool) {
+  clear(&f)
+  Tilers.gather(&f, &m.tiler)
+  Tilers.begin(f, &m.tiler)
+  Dens.begin(&f, &m.den, has_lightning)
+}
+/// The tiles, and whether every door leads somewhere. Where one doesn't, the original goes on and reads what isn't
+/// there, so nothing after this may be asked of the floor.
+export positional fn lay(f: &Floorplans.Floor, m: &Maker) -> bool {
+  Tilers.lay_all(&f, &m.tiler)
+  return Tilers.open_doors(f) == 0
+}
+/// All that follows on the tiles, in the order of the original.
+export positional fn furnish(f: &Floorplans.Floor, m: &Maker) {
+  Tolls.place_start(&f)
+  Tolls.reckon(&f)
+  Tolls.place_exits(&f)
+  Dens.fill(&f, &m.den)
+  Tolls.reckon(&f)
+  Dens.plant(&f)
+  Hoards.fill(&f)
+  Dens.fill_caps(&f, &m.den)
+  Tolls.reckon(&f)
+  Barriers.fill(&f)
+}
+/// `RandMapMgr::create`.
+export positional fn make(f: &Floorplans.Floor, m: &Maker, has_lightning: bool) -> bool {
+  begin(&f, &m, has_lightning)
+  if not lay(&f, &m) { return false }
+  furnish(&f, &m)
+  return true
+}
+
+/// `getItemDropPosition` for [count] things that fall at once, by turns nearer to one start and to the other.
+export positional fn drop_several(
+  f: &Floorplans.Floor,
+  count: u32 in 0..=16,
+  low: Gekkos.Single,
+  high: Gekkos.Single,
+  to: &[Points.Point],
+) -> bool where length(to) == 16 {
+  let middle = Gekkos.half.times(low.plus(high))
+  let above = high.minus(middle)
+  let wide = if above.above(Gekkos.zero) then above else above.negated()
+  let first = Floorplans.pick(&f.dice, 2)
+  let had = stack(Hoards.Drops)
+  for i in 0..count {
+    var weight = middle
+    // The first one of an odd number falls in the middle.
+    if i != 0 or count % 2 == 0 {
+      let by = Floorplans.share(&f.dice, wide)
+      weight = if i32(i % 2) == first then middle.plus(by) else middle.minus(by)
+    }
+    to[i] = Hoards.drop_next(&f, &had, weight, i) else { return false }
+  }
+  return true
+}
+
+/// `getBaseGenData`: a place for creatures at random, the farther from a point the likelier.
+export struct Haunt without == { at: Points.Point way: Gekkos.Single }
+export positional fn haunt(f: &Floorplans.Floor, from: Points.Point) -> Haunt? {
+  let all = stack([Floorplans.Place; 512])
+  let far = stack([Gekkos.Single; 512])
+  var count: u32 in 0..=512 = 0
+  var sum = Gekkos.zero
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let part = f.tiles[id].shape.part
+    for s in 0..f.parts[part].spot_count {
+      let use = f.parts[part].spots[s].use
+      if (use != .easy and use != .hard) or count >= 512 { continue }
+      all[count] = Floorplans.Place(tile = u16(id), spot = u8(s))
+      far[count] = from.distance(Floorplans.spot_point(f, u16(id), u8(s)))
+      sum = sum.plus(far[count])
+      count += 1
+    }
+  }
+  if count == 0 { return none }
+  let limit = Floorplans.share(&f.dice, sum)
+  var so_far = Gekkos.zero
+  for i in 0..count {
+    so_far = so_far.plus(far[i])
+    if so_far.above(limit) {
+      return Haunt(
+        at = Floorplans.spot_point(f, all[i].tile, all[i].spot),
+        way = Floorplans.spot_way(f, all[i].tile, all[i].spot),
+      )
+    }
+  }
+  return none
+}

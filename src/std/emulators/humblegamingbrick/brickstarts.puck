@@ -1,0 +1,151 @@
+/// What a start-up program leaves behind, for a machine that begins without one. Besides the registers that is how far
+/// the counter of the timer has come, which hangs on how long the program took: on machines with colours it looks the
+/// title up in a list, and on those under a television it sends the description of the cartridge bit by bit.
+module BrickStarts
+import BrickCartridges
+import BrickModels
+import BrickProcessors
+
+/// The older machines always take the same time.
+export const counter_dmg_0: u16 = 0x1830
+export const counter_dmg: u16 = 0xABCC
+/// Under a television a bit that is 1 takes one cycle less than a 0.
+export const counter_super: u16 = 0xDC88
+const ticks_a_bit: u16 = 4
+/// The first machine with colours takes longer than the others, and that of 2001 by the instruction that adds to B.
+export const later_cgb_0: u16 = 0x20C
+export const later_agb: u16 = 4
+
+/// The ticks for a cartridge by who made it, for those without colours first: three rows for the older number of its
+/// maker being 1, 0x33 or another one, and in each four columns for the two letters of the newer one. What is no more
+/// than [least] only adds to [by_title].
+export const by_maker: [u16; 24] = [
+  0x0000, 0x0000, 0x0000, 0x0000, 0x2678, 0x2678, 0x269C, 0x0020, 0x267C, 0x267C, 0x267C, 0x267C, 0x2FA8, 0x2FA8,
+  0x2FA8, 0x2FA8, 0x1E9C, 0x1E9C, 0x1EC0, 0x2FC8, 0x1EA0, 0x1EA0, 0x1EA0, 0x1EA0
+]
+export const least: u16 = 0x100
+
+/// The ticks for the title by its sum, or 0 where [by_letter] has it.
+export const by_title: [u16; 256] = [
+  0x28D4, 0x388C, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3634, 0x0000,
+  0x3784, 0x3784, 0x34CC, 0x3784, 0x3784, 0x3784, 0x2E44, 0x3144, 0x2D94, 0x347C, 0x0000, 0x29A4, 0x3784, 0x3784,
+  0x3784, 0x2954, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x0000, 0x0000, 0x376C,
+  0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x2AE4, 0x30F4, 0x2D4C, 0x3784,
+  0x3784, 0x2DF4, 0x3784, 0x3784, 0x2AD4, 0x27D4, 0x328C, 0x34A4, 0x3784, 0x3784, 0x3784, 0x34B4, 0x3784, 0x3784,
+  0x0000, 0x3784, 0x3784, 0x34DC, 0x3784, 0x2D14, 0x3784, 0x3784, 0x356C, 0x3784, 0x3784, 0x3784, 0x385C, 0x3784,
+  0x3784, 0x3784, 0x3784, 0x3784, 0x356C, 0x2F8C, 0x3784, 0x3784, 0x2F6C, 0x397C, 0x3784, 0x3784, 0x3784, 0x0000,
+  0x3784, 0x3784, 0x3784, 0x3784, 0x0000, 0x38D4, 0x364C, 0x336C, 0x0000, 0x39DC, 0x3784, 0x39AC, 0x3784, 0x3394,
+  0x314C, 0x3664, 0x3784, 0x3784, 0x3784, 0x31B4, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784,
+  0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x363C, 0x3784, 0x2C24, 0x3784, 0x3784, 0x368C,
+  0x29A4, 0x3784, 0x3784, 0x3784, 0x2D44, 0x3784, 0x2EE4, 0x3784, 0x3784, 0x347C, 0x3784, 0x2D04, 0x3784, 0x3214,
+  0x3104, 0x3784, 0x3484, 0x387C, 0x3784, 0x3784, 0x3784, 0x3784, 0x35EC, 0x3784, 0x3784, 0x0000, 0x3784, 0x3784,
+  0x306C, 0x3784, 0x2FF4, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x0000, 0x3784, 0x3784,
+  0x3784, 0x36C4, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3224, 0x3784, 0x0000, 0x3784, 0x3784, 0x3784, 0x3784,
+  0x3784, 0x3784, 0x0000, 0x3784, 0x3784, 0x2FEC, 0x3784, 0x3784, 0x3784, 0x3784, 0x356C, 0x3784, 0x3784, 0x2D5C,
+  0x3784, 0x0000, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x2CC4, 0x3784, 0x3784, 0x3784, 0x3784,
+  0x382C, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784, 0x36B4, 0x3784, 0x3784, 0x3784, 0x3784, 0x3784,
+  0x3784, 0x3784, 0x353C, 0x3784, 0x312C, 0x3784, 0x0000, 0x3784, 0x355C, 0x358C, 0x3784, 0x3784, 0x3784, 0x3784,
+  0x3784, 0x3784, 0x3784, 0x3154
+]
+
+export positional struct Letter { sum: u8 fourth: u8 ticks: u16 }
+/// The ticks for titles with the same sum, by the fourth letter. The row with 0 takes all others.
+export const by_letter: [Letter] = [
+  (0x0D, 'R', 0x3EC4), (0x0D, 'E', 0x35E8), (0x0D, 0, 0x381C), (0x18, 'K', 0x3BD4), (0x18, 'I', 0x3728),
+  (0x18, 0, 0x375C), (0x27, 'B', 0x3AF4), (0x27, 'N', 0x3C10), (0x27, 0, 0x36FC), (0x28, 'F', 0x33EC),
+  (0x28, 'A', 0x3A88), (0x28, 0, 0x363C), (0x46, 'E', 0x333C), (0x46, 'R', 0x3BE0), (0x46, 0, 0x360C),
+  (0x61, 'E', 0x374C), (0x61, 'A', 0x3C40), (0x61, 0, 0x372C), (0x66, 'E', 0x33FC), (0x66, 'L', 0x3758),
+  (0x66, 0, 0x378C), (0x6A, 'K', 0x3C34), (0x6A, 'I', 0x34A8), (0x6A, 0, 0x37BC), (0xA5, 'A', 0x3A5C),
+  (0xA5, 'R', 0x34F8), (0xA5, 0, 0x366C), (0xB3, 'B', 0x39D4), (0xB3, 'U', 0x3228), (0xB3, 'R', 0x3CFC),
+  (0xB3, 0, 0x3638), (0xBF, ' ', 0x357C), (0xBF, 'C', 0x3B80), (0xBF, 0, 0x37EC), (0xC6, 'A', 0x3994),
+  (0xC6, ' ', 0x3668), (0xC6, 0, 0x369C)
+]
+
+/// Returns the row and the column of [by_maker] for a cartridge, as one number.
+export positional fn maker_of(c: BrickCartridges.Cartridge) -> u32 in 0..24 {
+  let row: u32 = match c.maker { 0x01 { 0 } 0x33 { 1 } else { 2 } }
+  let column: u32 = (if c.newer_maker >> 8 == '0' then 2 else 0) | (if c.newer_maker & 0xFF == '1' then 1 else 0)
+  return (if c.has_color then 12 else 0) + 4 * row + column
+}
+
+positional fn colored_counter(c: BrickCartridges.Cartridge) -> u16 {
+  let base = by_maker[maker_of(c)]
+  if base > least { return base }
+  let more = by_title[c.title_sum]
+  if more > least { return wrap(base + more) }
+  for row in by_letter {
+    if row.sum == c.title_sum and (row.fourth == 0 or row.fourth == c.title_fourth) { return wrap(base + row.ticks) }
+  }
+  return base
+}
+
+/// Returns the counter of the timer as the cartridge begins.
+export positional fn counter(model: BrickModels.Model, c: BrickCartridges.Cartridge) -> u16 {
+  if BrickModels.is_super(model) { return wrap(counter_super - ticks_a_bit * c.header_bits) }
+  if not BrickModels.has_color(model) {
+    return if BrickModels.has_first_program(model) then counter_dmg_0 else counter_dmg
+  }
+  let ticks = colored_counter(c)
+  if model == .cgb_0 { return wrap(ticks + later_cgb_0) }
+  return if BrickModels.adds_to_b(model) then wrap(ticks + later_agb) else ticks
+}
+
+/// Titles for which the program puts the picture of the makers into the map once more, by their sums.
+export const shows_mark: [u8; 2] = [0x43, 0x58]
+
+/// Sets the registers of the processor as the cartridge begins.
+export positional fn set_registers(
+  p: &BrickProcessors.Processor,
+  model: BrickModels.Model,
+  c: BrickCartridges.Cartridge,
+) {
+  p = BrickProcessors.Processor(sp = 0xFFFE, pc = 0x100)
+  let sign: u8 = if BrickModels.has_later_sign(model) then 0xFF else 1
+  if BrickModels.is_super(model) {
+    set_all(&p, (u16(sign) << 8) | 0x00, 0x0014, 0x0000, 0xC060)
+  } else if not BrickModels.has_color(model) {
+    if BrickModels.has_first_program(model) {
+      set_all(&p, 0x0100, 0xFF13, 0x00C1, 0x8403)
+    } else {
+      set_all(&p, (u16(sign) << 8) | 0xB0, 0x0013, 0x00D8, 0x014D)
+    }
+  } else if c.has_color {
+    set_all(&p, 0x1180, 0x0000, 0xFF56, 0x000D)
+  } else {
+    // The older cartridges leave what the program looked up for them.
+    let sum: u8 = if c.is_first_party then c.title_sum else 0
+    let marked = any(for s in shows_mark { s == sum })
+    set_all(&p, 0x1180, u16(sum) << 8, 0x0008, if marked then 0x991A else 0x007C)
+  }
+  if BrickModels.adds_to_b(model) { p.b = p.raised(p.b) }
+}
+
+positional fn set_all(p: &BrickProcessors.Processor, af: u16, bc: u16, de: u16, hl: u16) {
+  p.set_af(af)
+  p.set_bc(bc)
+  p.set_de(de)
+  p.set_hl(hl)
+}
+
+example {
+  let c = stack(BrickCartridges.Cartridge)
+  counter(.dmg_c, c) == 0xABCC and counter(.sgb, c) == 0xDC88 and counter(.cgb_e, c) == 0x267C
+  counter(.cgb_0, c) == 0x2888 and counter(.agb, c) == 0x2680
+  // A title of the makers themselves is looked up, and where two share a sum their fourth letters tell them apart.
+  c.maker = 1
+  c.is_first_party = true
+  c.title_sum = 0x43
+  counter(.cgb_e, c) == 0x34B4
+  c.title_sum = 0x46
+  counter(.cgb_e, c) == 0x360C
+  c.title_fourth = 'R'
+  counter(.cgb_e, c) == 0x3BE0
+  let p = stack(BrickProcessors.Processor)
+  set_registers(&p, .agb, c)
+  p.af() == 0x1100 and p.bc() == 0x4700 and p.hl() == 0x007C
+  c.title_sum = 0x58
+  set_registers(&p, .cgb_e, c)
+  p.af() == 0x1180 and p.bc() == 0x5800 and p.hl() == 0x991A
+  set_registers(&p, .mgb, c)
+  p.af() == 0xFFB0 and p.sp == 0xFFFE and p.pc == 0x100
+}

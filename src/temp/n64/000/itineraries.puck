@@ -1,0 +1,162 @@
+/// A test of [Campaigns] against the main loop of the original, which ran with stand-ins for the menus, the films and
+/// the flights. Each record of `--data run=file` says what came next, what the game knew by then, and what the stand-in
+/// made of it. `--export says=file` tells the first differences and how many there were.
+module Itineraries
+import Campaigns
+import FilmScripts
+import PlayerDevices
+import Rounds
+import Saves
+import Texts
+
+input rom: [u8]
+input run: [u8]
+
+const values: u32 = 18
+const words_each: u32 = 3 + 2 * values
+const letters_most: u32 = 4096
+export state {
+  campaign: Campaigns.Campaign
+  keeper: Saves.Keeper
+  at: u32 = 0
+  wrong: u32 = 0
+  says: [u8; letters_most]
+  used: u32 in 0..=letters_most = 0
+}
+const names: [[u8]; 21] = [
+  "part",
+  "first",
+  "second",
+  "level",
+  "craft",
+  "marks",
+  "wishes",
+  "shown flight",
+  "shown round",
+  "codes",
+  "lives",
+  "status",
+  "highest",
+  "from start",
+  "is new",
+  "had bridge",
+  "has opened",
+  "last marks",
+  "is again",
+  "seen",
+  "medals",
+]
+
+positional fn word(run: [u8], n: u32) -> u32 { return if let b = run[u64(n) * 4..][0..4] then load(u32, b) else 0 }
+positional fn packed(k: Saves.Keeper) -> u32 {
+  var all: u32 = 0
+  for i in 0..16u32 { all = all | (u32(k.career.medals[i] & 3) << (i * 2)) }
+  return all
+}
+positional fn bit(x: bool) -> u32 { return if x then 1 else 0 }
+// What the port knows, in the order of the record.
+positional fn gather(c: Campaigns.Campaign, k: Saves.Keeper, to: &[u32; 21]) {
+  to[0] = u32(u8(c.part))
+  match c.part {
+    nothing, flight {
+      to[1] = c.level
+      to[2] = 0
+    }
+    menus {
+      to[1] = u32(u8(c.screen))
+      to[2] = c.told
+    }
+    film {
+      to[1] = c.level
+      to[2] = (if c.kind == .before then 0 else if c.kind == .after then 1 else 2)
+          + (if c.kind == .special and c.level == 3 then Campaigns.medal_of(k) * 256 else 0)
+    }
+  }
+  to[3] = k.player.level
+  to[4] = k.player.craft
+  to[5] = k.player.marks
+  to[6] = u32(k.player.wishes)
+  to[7] = k.player.shown_flight
+  to[8] = k.player.shown_round
+  to[9] = k.player.codes
+  to[10] = u32(max(k.career.lives, 0))
+  to[11] = k.career.status
+  to[12] = k.career.highest
+  to[13] = k.career.from_start
+  to[14] = k.career.is_new
+  to[15] = k.career.had_bridge
+  to[16] = bit(k.career.has_opened)
+  to[17] = k.last_marks
+  to[18] = bit(c.is_again)
+  to[19] = bit(Saves.has_seen(k, 0x26))
+  to[20] = packed(k)
+}
+positional fn low(x: u32) -> u8 { return u8(x & 255) }
+// What the stand-in has made of it.
+positional fn take(run: [u8], first: u32, k: &Saves.Keeper) {
+  k.player.level = low(word(run, first))
+  k.player.craft = low(word(run, wrap(first + 1)))
+  k.player.marks = word(run, wrap(first + 2))
+  k.player.wishes = Saves.Wish(word(run, wrap(first + 3)))
+  k.player.shown_flight = low(word(run, wrap(first + 4)))
+  k.player.shown_round = low(word(run, wrap(first + 5)))
+  k.player.codes = word(run, wrap(first + 6))
+  k.career.lives = i8(word(run, wrap(first + 7)) & 127)
+  k.career.status = low(word(run, wrap(first + 8)))
+  k.career.highest = low(word(run, wrap(first + 9)))
+  k.career.from_start = low(word(run, wrap(first + 10)))
+  k.career.is_new = low(word(run, wrap(first + 11)))
+  k.career.had_bridge = low(word(run, wrap(first + 12)))
+  k.career.has_opened = word(run, wrap(first + 13)) != 0
+  let medals = word(run, wrap(first + 17))
+  for i in 0..16u32 { k.career.medals[i] = u8((medals >> (i * 2)) & 3) }
+}
+positional fn say(own: &State, what: [u8], port: u32, original: u32) {
+  let place = &own.says[own.used..][0..100] else { return }
+  let to = stack(Texts.Writer(to = place))
+  to.write_number(own.at)
+  to.write(" ")
+  to.write(what)
+  to.write(": ")
+  to.write_number(port)
+  to.write(", not ")
+  to.write_number(original)
+  to.write("\n")
+  own.used = min(own.used + u32(min(to.used, 100)), letters_most)
+}
+
+positional fn step(own: &State, rom: [u8], run: [u8]) {
+  if own.at == 0 {
+    Saves.begin(rom, &own.keeper, true)
+    Campaigns.begin(&own.campaign, &own.keeper, rom)
+  } else {
+    Campaigns.go_on(&own.campaign, &own.keeper, rom)
+  }
+  let first = wrap(own.at * words_each)
+  let now = stack([u32; 21])
+  gather(own.campaign, own.keeper, &now)
+  for i in 0..21u32 {
+    let wanted = word(run, wrap(first + i))
+    // The original says what level a film has only as it begins.
+    if now[i] == wanted or (i == 3 and own.campaign.part == .film) { continue }
+    wrap(own.wrong += 1)
+    say(&own, names[i], now[i], wanted)
+  }
+  take(run, wrap(first + 21), &own.keeper)
+  wrap(own.at += 1)
+}
+
+tick {
+  let all = u32(min(length(run) / (words_each * 4), 1000000))
+  for _ in 0..1000 { if at < all { step(&state, rom, run) } }
+}
+
+world itinerary {
+  rate 60
+  data rom
+  data run
+  Itineraries(rom = rom, run = run)
+  export says = Itineraries.says
+  export wrong = Itineraries.wrong
+  budget { cpu 4 MiB, gpu 1 MiB }
+}

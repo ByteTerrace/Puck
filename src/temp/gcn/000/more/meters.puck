@@ -1,0 +1,216 @@
+/// Tells what the port makes of made-up screens over a floor, for the original's own to be held against it: see
+/// `reference/gauges.cpp`. `--data plays=file` is a file of `fake/gauges.py`, and `--text "words=3"` writes each word
+/// of the third.
+module Meters
+import Discs
+import Draws
+import Floorplans
+import Gauges
+import Gekkos
+import Layouts
+import Points
+import Readings
+import Sheets
+import Tallies
+import Texts
+
+input words: [u8]
+input plays: [u8]
+
+const lines_most: u32 = 16777216
+export state {
+  n: u32 = 0
+  at: u64 = 4
+  tick: u32 = 0
+  times: u32 = 0
+  row: u64 = 0
+  board: Gauges.Board
+  dice: Floorplans.Dice
+  shelf: Layouts.Shelf
+  sheet: Sheets.Sheet
+  reading: Readings.Reading
+  lines: [u8; lines_most]
+  used: u32 in 0..=lines_most = 0
+}
+positional fn single(c: [u8], at: u64) -> Gekkos.Single { return Gekkos.Single(bits = Discs.word_at(c, at)) }
+positional fn is_set(c: [u8], at: u64) -> bool { return Discs.word_at(c, at) != 0 }
+// 31 words: of the game 6, of each captain 6, and the rest.
+const reading_size: u64 = 124
+positional fn take(r: &Readings.Reading, c: [u8], at: u64 in 0..=0xFFFFFFFFFF) {
+  r.sun = single(c, at)
+  r.day = Discs.word_at(c, at + 4)
+  r.all = Discs.word_at(c, at + 8)
+  r.floor = Discs.word_at(c, at + 12)
+  r.out = Discs.word_at(c, at + 16)
+  r.money = Discs.word_at(c, at + 20)
+  for i in 0..2u32 {
+    let from = at + 24 + i * 24
+    r.people[i] = Readings.Person(
+      life = single(c, from),
+      followers = Discs.word_at(c, from + 4),
+      next = Discs.word_at(c, from + 8),
+      bitter = Discs.word_at(c, from + 12),
+      hot = Discs.word_at(c, from + 16),
+      leads = is_set(c, from + 20),
+    )
+  }
+  r.far = single(c, at + 72)
+  r.radar = Discs.word_at(c, at + 76)
+  r.has_radar = is_set(c, at + 80)
+  r.is_paid = is_set(c, at + 84)
+  r.is_last = is_set(c, at + 88)
+  r.radar_comes = is_set(c, at + 92)
+  r.is_dark = is_set(c, at + 96)
+  r.is_done = is_set(c, at + 100)
+  r.has_bitter = is_set(c, at + 104)
+  r.has_hot = is_set(c, at + 108)
+  r.is_later = is_set(c, at + 112)
+  r.bitter_comes = is_set(c, at + 116)
+  r.hot_comes = is_set(c, at + 120)
+}
+positional fn word(to: &Texts.Writer, x: u32) {
+  to.write(" ")
+  to.write(Texts.hexadecimal(value = x, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+positional fn tell_asks(to: &Texts.Writer, g: Gauges.Board) {
+  for i in 0..g.ask_count {
+    let a = g.asks[i]
+    match a.kind {
+      sound { to.write("\nsound") word(&to, a.n) }
+      noise { to.write("\nnoise") word(&to, a.n) word(&to, a.x.bits) word(&to, a.y.bits) }
+      blip { to.write("\nblip") word(&to, a.x.bits) }
+      effect { to.write("\neffect") word(&to, a.n) word(&to, a.x.bits) word(&to, a.y.bits) }
+      noon { to.write("\nnoon") }
+      pollution { to.write("\npollution") }
+    }
+  }
+}
+positional fn fold_arc(
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+  g: Gauges.Board,
+  k: u32 in 0..Gauges.screens,
+  arc: Gauges.Arc,
+  alpha: u32,
+) {
+  let pane = Gauges.pane_of_arc(g, k)
+  for i in 0..arc.parts {
+    Tallies.title(&to, d, "corners")
+    for e in 0..12 { Draws.fold_plain(&d, &to, g.layouts[k].panes[pane].seen_frame.rows[e / 4][e % 4]) }
+    Draws.fold(&d, &to, 0)
+    Draws.fold(&d, &to, alpha)
+    let at = stack([Points.Point; 3])
+    Gauges.spoke(g, k, i, &at)
+    for e in 0..3 {
+      Draws.fold_plain(&d, &to, at[e].x)
+      Draws.fold_plain(&d, &to, at[e].y)
+      Draws.fold_plain(&d, &to, at[e].z)
+      for m in 0..4u32 { Draws.fold(&d, &to, (arc.ink >> (24 - m * 8)) & 255) }
+    }
+  }
+}
+positional fn fold_tones(d: &Draws.Draw, to: &Texts.Writer, l: Layouts.Layout, n: u32 in 0..Layouts.panes_most) {
+  if l.panes[n].kind != .picture { return }
+  let tones = Layouts.tones_of(l, n)
+  Draws.fold(&d, &to, tones.black)
+  Draws.fold(&d, &to, tones.white)
+  let k = l.panes[n].look else { return }
+  Draws.fold(&d, &to, if let i = l.looks[k].pictures[0] then u32(i) else 0xFFFF)
+}
+tick {
+  let c = plays[sat(at + 4)..] else ""
+  if n >= Discs.word_at(plays, 0) { return }
+  let b = c[sat(u64(Discs.word_at(c, 0)) * 4 + 4)..] else ""
+  let only = Texts.parse_u64(text = words) else Gekkos.one.bits
+  let d = stack(Draws.Draw(shows = words != ""))
+  let skips = words != "" and only != n
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  if tick == 0 and not skips {
+    var from: u64 in 0..=0xFFFFFFFFFF = 16
+    dice.seed = Discs.word_at(c, 8)
+    shelf.count = min(Discs.word_at(c, 12), Layouts.shelf_most)
+    for i in 0..shelf.count {
+      let name = Discs.word_at(c, from)
+      for k in 0..32u32 { shelf.names[i][k] = b[u64(name) + k] else 0 }
+      shelf.at[i] = Discs.word_at(c, from + 4)
+      from = min(from + 8, 0xFFFFFFFFFF)
+    }
+    take(&reading, c, from)
+    to.write_number(n)
+    to.write(if is_set(c, 4) then " cave" else " ground")
+    if not Gauges.begin(&board, b, shelf, is_set(c, 4), reading) { to.write(" not there") }
+    times = Discs.word_at(c, from + reading_size)
+    row = from + reading_size + 4
+  }
+  for _ in 0..20 {
+    if tick >= times or skips { break }
+    let at_row: u64 in 0..=0xFFFFFFFFFF = min(row, 0xFFFFFFFF)
+    let way = Discs.word_at(c, at_row)
+    take(&reading, c, at_row + 8)
+    if way == 3 { board.fade = Gekkos.zero }
+    let is_over = Gauges.go_on(
+      &board,
+      &dice,
+      b,
+      shelf,
+      reading,
+      if way == 0 then .stays else if way == 1 then .comes else .goes,
+      is_set(c, at_row + 4),
+    )
+    to.write("\n")
+    to.write_number(n)
+    to.write(" ")
+    to.write_number(tick)
+    tell_asks(&to, board)
+    to.write("\nends")
+    word(&to, if is_over then 1 else 0)
+    word(&to, dice.seed)
+    if not board.is_cave { board.layouts[0].panes[0].is_shown = reading.is_later }
+    for k in 0..Gauges.screens {
+      to.write("\nscreen ")
+      to.write_number(k)
+      Draws.begin(&d)
+      if d.shows { to.write("\n") }
+      let arc = Gauges.draw(&board, k, &sheet, b, shelf)
+      let l = &board.layouts[k]
+      for i in 0..sheet.count {
+        if i == arc.at { fold_arc(&d, &to, board, k, arc, arc.alpha) }
+        Tallies.fold_quad(&d, &to, l, sheet, i)
+      }
+      if sheet.count == arc.at { fold_arc(&d, &to, board, k, arc, arc.alpha) }
+      Tallies.tell(&to, &d, " drawn ")
+      if d.shows { to.write("\n") }
+      for i in 0..l.standing {
+        Tallies.fold_pane(&d, &to, l, l.order[i])
+        fold_tones(&d, &to, l, l.order[i])
+      }
+      Tallies.tell(&to, &d, " panes ")
+      if d.shows { to.write("\n") }
+      for i in 0..l.standing {
+        if d.shows { to.write("after\n") }
+        Tallies.fold_after(&d, &to, l, l.order[i])
+      }
+      Tallies.tell(&to, &d, " after ")
+      to.write_number(l.standing)
+    }
+    row = sat(row + reading_size + 8)
+    tick = sat(tick + 1)
+  }
+  if tick >= times or skips {
+    if not skips { to.write("\n") }
+    at = sat(at + 4 + Discs.word_at(plays, at))
+    n = sat(n + 1)
+    tick = 0
+    times = 0
+  }
+  used = u32(min(used + to.used, lines_most))
+}
+
+world meters {
+  rate 60
+  data words
+  data plays
+  Meters(words = words, plays = plays)
+  export lines = Meters.lines
+  budget { cpu 192 MiB, gpu 1 MiB }
+}

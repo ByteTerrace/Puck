@@ -88,7 +88,7 @@ positional fn list_path(s: &Stack) -> [u8] { return s.by.room.joined(stack([s.fo
 const most_tries: u32 = 100
 
 /// Reads which tables there are, if that is not known. What it found stays as it is until [refresh].
-export positional fn load(s: &Stack, why: &GitTroubles.Trouble) -> bool {
+positional fn load(s: &Stack, why: &GitTroubles.Trouble) -> bool {
   if s.is_read { return true }
   let before = stack(Lists.List(u8))
   let text = stack(Lists.List(u8))
@@ -406,18 +406,18 @@ positional fn write_table(s: &Stack, first: u64, last: u64, why: &GitTroubles.Tr
 
 positional fn digits(s: &Stack, number: u64) -> [u8] {
   let bytes = stack([u8; 8])
-  store(u64, bytes, bswap(number))
+  Views.write_big_number(&bytes, 0, 8, number)
   return s.by.room.hex(if number >> 48 == 0 then bytes[2..] else bytes)
 }
 
 // ---- Fewer tables
 
 /// Which tables to join, from the first one on and before the last.
-export struct Range { from: u32 = 0 to: u32 = 0 }
+struct Range { from: u32 = 0 to: u32 = 0 }
 
 /// Returns which tables of these [sizes], the oldest first, to join so that each is [factor] times as large as the next
 /// one, as Git chooses them, or an empty range if they are so.
-export positional fn range_to_join(sizes: [u64], factor: u32) -> Range {
+positional fn range_to_join(sizes: [u64], factor: u32) -> Range {
   let range = stack(Range())
   var i = sat(length(sizes) - 1)
   var sum: u64 = 0

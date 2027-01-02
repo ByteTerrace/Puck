@@ -2,6 +2,7 @@
 /// numbers in the order in which [Enrolling] listed their items.
 module Spelling
 import Domains
+import Enrolling
 import Kinds
 import Lists
 import Literals
@@ -36,12 +37,6 @@ positional fn read(from: &Domains.Input, at: &Reading) -> u256 {
   let n = Domains.number_of(&from, at.item)
   wrap(at.item += 1)
   return n
-}
-
-// Which number the variant [nth], which is [part], has.
-positional fn number_of_variant(t: &Types.Table, is: Types.Type, part: Types.Part, nth: u64) -> u256 {
-  if is.marks & .numbered == .none { return nth }
-  return Types.number_of(.i256, t.run(part.number)).bits()
 }
 
 // The most elements of one view that are written.
@@ -117,25 +112,7 @@ positional fn write_value(
   if is.form == .view {
     let run = from.runs.get(at.item) else Spans.Span()
     wrap(at.item += 1)
-    if not shows { return }
-    let of = t.row(is.of).is
-    if of.kind == .u8 and of.form == .plain {
-      r.push(&to, '"')
-      for k in 0..run.count { write_letter(&r, &to, wrap(u8(from.numbers.get(wrap(run.at + k)) else 0))) }
-      r.push(&to, '"')
-      return
-    }
-    let inside = stack(Reading)
-    inside.many = true
-    inside.run = run
-    r.push(&to, '[')
-    while inside.inner < run.count bound most_shown {
-      if inside.inner > 0 { r.push_all(&to, ", ") }
-      let before = inside.inner
-      write_value(&t, &r, &to, &from, &inside, is.of, true)
-      if inside.inner == before { break }
-    }
-    r.push(&to, ']')
+    if shows { write_run(&t, &r, &to, &from, run, is.of) }
     return
   }
   if is.form == .choice {
@@ -145,7 +122,7 @@ positional fn write_value(
       r.push(&to, '.')
       var is_named = false
       for k in 0..length(parts) {
-        if number_of_variant(&t, is, parts[k], k) == number and not is_named {
+        if Types.number_of_variant(&t, is, parts[k], k).bits() == number and not is_named {
           r.push_all(&to, t.run(parts[k].name))
           is_named = true
         }
@@ -156,7 +133,7 @@ positional fn write_value(
     for k in 0..length(parts) {
       let part = parts[k]
       if part.type == 0 { continue }
-      let is_it = shows and number_of_variant(&t, is, part, k) == number
+      let is_it = shows and Types.number_of_variant(&t, is, part, k).bits() == number
       if is_it { r.push(&to, '(') }
       write_value(&t, &r, &to, &from, &at, part.type, is_it)
       if is_it { r.push(&to, ')') }
@@ -172,6 +149,52 @@ positional fn write_value(
     write_number(&r, &to, is.kind, number)
   }
   if shows and lanes > 1 { r.push(&to, ')') }
+}
+
+// Writes the elements of a view of [of], whose numbers are those of [from] in [run].
+positional fn write_run(
+  t: &Types.Table,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Domains.Input,
+  run: Spans.Span,
+  of: u32,
+) depth Domains.deepest bound Domains.nowhere {
+  let is = t.row(of).is
+  if is.kind == .u8 and is.form == .plain {
+    r.push(&to, '"')
+    for k in 0..run.count { write_letter(&r, &to, wrap(u8(from.numbers.get(wrap(run.at + k)) else 0))) }
+    r.push(&to, '"')
+    return
+  }
+  let inside = stack(Reading)
+  inside.many = true
+  inside.run = run
+  r.push(&to, '[')
+  while inside.inner < run.count bound most_shown {
+    if inside.inner > 0 { r.push_all(&to, ", ") }
+    let before = inside.inner
+    write_value(&t, &r, &to, &from, &inside, of, true)
+    if inside.inner == before { break }
+  }
+  r.push(&to, ']')
+}
+
+/// Writes the one value of [from], which is of [type], or a view of such if it [is_run].
+export positional fn write_seen(
+  t: &Types.Table,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Domains.Input,
+  type: u32,
+  is_run: bool,
+) {
+  if is_run {
+    write_run(&t, &r, &to, &from, from.runs.get(0) else Spans.Span(), type)
+    return
+  }
+  let at = stack(Reading)
+  write_value(&t, &r, &to, &from, &at, type, true)
 }
 
 // The first byte of ASCII behind those that are written as they are.

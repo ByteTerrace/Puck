@@ -1,5 +1,5 @@
 /// Help and diagnostics use the same command descriptions as argument checking.
-raw module Usage
+module Usage
 import CommandLine
 import CommandLines
 import Lists
@@ -45,6 +45,28 @@ example {
   }
 }
 
+// Help is also available outside a checkout.
+positional fn put_programs(command: CommandLines.Command, to: &Texts.Writer) {
+  if any(for o in command.options { o.name == CommandLine.opt_program.name }) {
+    to.write("\nUse --program <name> for the checkout's programs/<name>.sources.\n")
+  }
+}
+
+// Explain how to find a program exactly where the option is available.
+positional fn names_programs(name: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; page_size])))
+  let _ = CommandLine.with_command(name, (command, shared) {
+    put_programs(command, &w)
+    0
+  })
+  let page = w.written() else { return false }
+  return Texts.contains(text = page, part = "programs/<name>.sources")
+}
+
+example {
+  names_programs("check") and names_programs("mutate") and not names_programs("format")
+}
+
 // Writes the head of the help of [command] and its own options.
 positional fn put_command(command: CommandLines.Command) -> u32 {
   let head = stack(Texts.Writer(to = stack([u8; page_size])))
@@ -57,6 +79,7 @@ positional fn put_command(command: CommandLines.Command) -> u32 {
   }
   let w = stack(Texts.Writer(to = stack([u8; page_size])))
   CommandLines.write_options(command, &w)
+  put_programs(command, &w)
   say_written(&w)
   Shell.say("\n")
   return 0

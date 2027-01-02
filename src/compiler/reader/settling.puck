@@ -12,8 +12,6 @@ import Successors
 import Kinds
 import Lists
 import Operators
-import Rooms
-import Scripting
 import Shading
 import Types
 import Typing
@@ -26,11 +24,14 @@ const nowhere: u32 = Writing.nowhere
 // those takes a few.
 const most_deep: u32 = 1600
 
-/// [found], which [node] reads. Only a raw module works with an address: any other could reach what nobody proved with
-/// it.
+/// Checks the scope of a pointer read at [node].
 export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
   let is_read = found.is == .value or found.is == .place
-  if c.s.m.is_raw or not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
+  if not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
+  if c.s.permits(node) {
+    c.s.needs_unsafe(node, "Using a pointer")
+    return found
+  }
   if c.plays and c.s.kind(node) == .Name and c.s.word(node, 0) == "null" {
     c.s.tell(
       .E002,
@@ -40,19 +41,13 @@ export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Fo
       "",
     )
   } else {
-    Rooms.needs_raw(&c.s, node, "Using a pointer")
+    c.s.needs_unsafe(node, "Using a pointer")
   }
   return c.broken()
 }
 
-/// The type of what a place of the type [want] takes, if that may be none.
-export positional fn inner_of(c: &Writing.Writer, want: u32) -> u32 {
-  let is = c.s.row(want).is
-  return if is.form == .maybe then is.of else want
-}
-
 /// What stands for a value that is not there since something in it is wrong.
-export positional fn is_wrong(c: &Writing.Writer, found: Writing.Found) -> bool {
+positional fn is_wrong(c: &Writing.Writer, found: Writing.Found) -> bool {
   let _ = &c
   return found.is == .broken
 }
@@ -63,7 +58,7 @@ export positional fn waiting(c: &Writing.Writer, node: u32) -> Writing.Found {
 
 /// Whether what [node] gives can be another value behind a step that writes: it reads memory or a variable, or calls
 /// something.
-export positional fn may_differ(c: &Writing.Writer, node: u32) -> bool {
+positional fn may_differ(c: &Writing.Writer, node: u32) -> bool {
   return any(for at in node..max(node, c.s.tree.node(node).next) {
     (c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) != .Dotted)
         or (c.s.kind(at) == .Name and is_unsteady(&c, c.s.name(at, 0)))
@@ -71,7 +66,7 @@ export positional fn may_differ(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// Whether the name [name] stands for something that can change.
-export positional fn is_unsteady(c: &Writing.Writer, name: u32) -> bool {
+positional fn is_unsteady(c: &Writing.Writer, name: u32) -> bool {
   let at = c.draft.find(name)
   if at == nowhere {
     let what = c.s.meaning(name)
@@ -164,18 +159,15 @@ positional fn no_type(c: &Writing.Writer, node: u32) {
 }
 
 /// The address of the text [node] with a zero behind its last byte, for the [type] of an address.
-export positional fn text_at(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+positional fn text_at(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   let bytes = c.s.tree.tokens.value(c.s.tree.node(node).first)
   let whole = Constants.text(&c, c.s.kept.joined([bytes, "\0"]))
   return c.draft.pure(Core.Step(op = .address, type = type), stack([c.draft.atom(whole.value, 0)]))
 }
 
 /// The value [of], which may be none, as one of [type], whose range is wider.
-export positional fn retyped(c: &Writing.Writer, of: u32, type: u32) -> u32 {
-  let d = &c.draft
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(type)) { d.room.push(&all, d.atom(of, sat(u32(k)))) }
-  return d.make(type, all.used())
+positional fn retyped(c: &Writing.Writer, of: u32, type: u32) -> u32 {
+  return c.draft.made_from(of, 0, type)
 }
 
 /// Whether each value of the type [from] is one of the type [to], apart from numbers whose ranges a check asks about.
@@ -199,8 +191,7 @@ export positional fn some(c: &Writing.Writer, of: u32, type: u32) -> u32 {
   let d = &c.draft
   let all = stack(Lists.List(u32))
   d.room.push(&all, d.number(c.s.plain(.bool), 1))
-  let own = d.type_of(of)
-  for k in 0..length(d.atoms_of(own)) { d.room.push(&all, d.atom(of, sat(u32(k)))) }
+  d.push_atoms(of, 0, d.type_of(of), &all)
   return d.make(type, all.used())
 }
 
@@ -253,12 +244,12 @@ export positional fn view_in(c: &Writing.Writer, found: Writing.Found, type: u32
   return sized(&c, own.value, type, node)
 }
 
-export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
+positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
   c.s.book.number = 1
   c.s.tell(
     .N011,
     node,
-    "This parameter needs a writable view\nhelp: Pass a writable buffer.\nplaceholder: stack([{a}; {number}])",
+    "A writable view is needed here, and this one is only read\nhelp: Give a writable buffer.\nplaceholder: stack([{a}; {number}])",
     Typing.told(&c.s, of),
     "",
   )
@@ -266,7 +257,7 @@ export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
 }
 
 /// Whether elements of the type [from] can be shown as those of [to].
-export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bound 64 {
+positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bound 64 {
   if from == to or c.s.row(from).same == c.s.row(to).same { return true }
   let a = c.s.row(from).is
   let b = c.s.row(to).is
@@ -287,7 +278,7 @@ export positional fn is_shown(c: &Writing.Writer, from: u32, to: u32) -> bool bo
 }
 
 /// The view [of] as one of [type], which can say how many elements there are.
-export positional fn sized(c: &Writing.Writer, of: u32, type: u32, node: u32) -> u32 {
+positional fn sized(c: &Writing.Writer, of: u32, type: u32, node: u32) -> u32 {
   if of == nowhere { return nowhere }
   let d = &c.draft
   let to = c.s.row(type).is
@@ -323,7 +314,7 @@ export positional fn whole_view(c: &Writing.Writer, at: u32, type: u32, writes: 
 }
 
 /// The place [found] where a reference of the type [type] is due.
-export positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
   let to = c.s.row(type).is
   if found.type != to.of and c.s.row(found.type).same != c.s.row(to.of).same {
     if Operators.tells_secrecy(&c, found.type, to.of, node) { return nowhere }
@@ -365,6 +356,37 @@ export positional fn place(c: &Writing.Writer, at: u32, type: u32, writes: bool)
   return Writing.Found(is = .place, type = type, value = at, writes = writes, written = sat(c.draft.writes + 1))
 }
 
+/// Whether what has [type] belongs to where it lies, as a question does and a script, so that nothing takes it from
+/// there as a value. That is told at [node].
+export positional fn is_bound(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  if c.s.row(type).is.marks & .asks != .none {
+    c.s.tell(
+      .T011,
+      node,
+      "A question belongs to its input\nhelp: Ask it directly or read the answer.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return true
+  }
+  if Waiting.is_script(&c, type) {
+    c.s.tell(
+      .T011,
+      node,
+      "A script has no value of its own\nhelp: Check its `running` member.\nplaceholder: {}.running",
+      "",
+      "",
+    )
+    return true
+  }
+  return false
+}
+
+/// Tells at [node] that what stands there holds a population, whose members have their names in that one place.
+export positional fn no_copy_of_people(c: &Writing.Writer, node: u32) {
+  c.s.tell(.T048, node, "A value containing a population cannot be copied\nhelp: Access the members in place.", "", "")
+}
+
 /// What lies at the place [found]. What holds an array stays there.
 export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is == .made {
@@ -376,37 +398,24 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     // Whoever works out several parts one after the other reads each in its turn.
     c.s.stop(node, "A read moved past a possible write to the same location")
   }
-  if c.s.row(found.type).is.marks & .asks != .none {
-    c.s.tell(
-      .T011,
-      node,
-      "A question belongs to its input\nhelp: Ask it directly or read the answer.\nplaceholder: 0",
-      "",
-      "",
-    )
-    return c.broken()
-  }
-  if Waiting.is_script(&c, found.type) {
-    c.s.tell(
-      .T011,
-      node,
-      "A script has no value of its own\nhelp: Check its `running` member.\nplaceholder: {}.running",
-      "",
-      "",
-    )
-    return c.broken()
-  }
+  if is_bound(&c, found.type, node) { return c.broken() }
   // A pass is told about its elements, which is more to the point.
   if c.shades and Shading.is_all_results(&c, found.value) { return Shading.read(&c, found, node) }
   if c.s.row(found.type).traits & .in_place != .none {
     let is = c.s.row(found.type).is
     if is.form == .population {
+      no_copy_of_people(&c, node)
+      return c.broken()
+    }
+    // An array has no member to read, and `&` of a row of a constant is refused: its view is what always works.
+    if is.form == .array {
+      let place = c.s.tree.text_of(node)
       c.s.tell(
-        .T048,
+        .T011,
         node,
-        "A value containing a population cannot be copied\nhelp: Access the members in place.",
-        "",
-        "",
+        "A value of type `{a}` cannot be copied\nhelp: Read an element, or take a view of them all, as in `{b}[0..]`.\nplaceholder: {b}[0..]",
+        Typing.told(&c.s, found.type),
+        place,
       )
       return c.broken()
     }
@@ -471,10 +480,7 @@ positional fn only_read(c: &Writing.Writer, found: Writing.Found) -> Writing.Fou
   if found.is != .value or is.form != .view or is.marks & .writes == .none { return found }
   is.marks = is.marks & ~.writes
   let type = c.s.typed(is)
-  let d = &c.draft
-  let atoms = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(found.type)) { d.room.push(&atoms, d.atom(found.value, sat(u32(k)))) }
-  return Operators.value(&c, d.make(type, atoms.used()), type)
+  return Operators.value(&c, retyped(&c, found.value, type), type)
 }
 
 /// What the value [found] is if an `else` stands behind it that takes what fails: what may be `none` is opened there.
@@ -488,9 +494,7 @@ export positional fn opened(c: &Writing.Writer, found: Writing.Found, node: u32)
   let d = &c.draft
   let of = c.s.row(found.type).is.of
   let _ = d.check(.given, stack([d.atom(found.value, 0)]), found.type, node, c.fails)
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
-  let made = Operators.value(&c, d.make(of, all.used()), of)
+  let made = Operators.value(&c, d.made_from(found.value, 1, of), of)
   // What a snapshot showed as a `T?` is read in the stored types, and a number of it becomes a shader's here.
   return if c.shades and c.s.row(of).is.form == .plain then Shading.payload(&c, found.value, made, node) else made
 }
@@ -519,33 +523,20 @@ export positional fn in_own(c: &Writing.Writer, found: Writing.Found, node: u32)
 
 /// Leaves the loop [at] where [asked] does not hold.
 export positional fn leave_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
-  leave_marked(&c, at, asked, node, Writing.Found(is = .nothing))
+  let d = &c.draft
+  if asked == nowhere { return }
+  if let known = d.constant(asked) { if known != Edges.End() { return } }
+  leaves_unless(&c, at, asked, node)
 }
 
 /// The same where the condition is known too.
 export positional fn leaves_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
-  leaves_marked(&c, at, asked, node, Writing.Found(is = .nothing))
-}
-
-/// As [leave_unless], and where it leaves, the script [marks] is marked as running first. What stands behind the loop
-/// may end that script, and the end is written only if the mark is still there (see `Stirring.over`). With `.nothing`
-/// for [marks] no script is marked.
-export positional fn leave_marked(c: &Writing.Writer, at: u32, asked: u32, node: u32, marks: Writing.Found) {
-  let d = &c.draft
-  if asked == nowhere { return }
-  if let known = d.constant(asked) { if known != Edges.End() { return } }
-  leaves_marked(&c, at, asked, node, marks)
-}
-
-// The test that both write: one way goes on, and the other marks [marks] and leaves the loop [at].
-positional fn leaves_marked(c: &Writing.Writer, at: u32, asked: u32, node: u32, marks: Writing.Found) {
   let d = &c.draft
   let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
   let _ = d.enter(test)
   d.leave(test, [])
   d.end()
   let _ = d.enter(test)
-  if marks.is != .nothing { Scripting.mark(&c, marks) }
   d.leave(at, [])
   d.end()
   let _ = d.close(test, [])
@@ -616,9 +607,6 @@ export positional fn part_of(c: &Writing.Writer, found: Writing.Found, at: u32, 
   one.is_free = found.is_free
   return one
 }
-
-/// The token of the name behind the last dot of [node].
-export positional fn last_token(c: &Writing.Writer, node: u32) -> u32 { return sat(c.s.tree.node(node).end - 1) }
 
 // ---- What a part gave, for whom it is
 
@@ -727,14 +715,18 @@ export positional fn stored(
   }
   if found.is == .constant { return stored(&c, Constants.value_of(&c, found, node), type, node) }
   if is.form == .view { return view_in(&c, found, type, node) }
-  if is.form == .plain and is.kind == .ptr and c.s.kind(Typing.ungrouped(&c.s, node)) == .Text and c.s.m.is_raw {
-    return text_at(&c, Typing.ungrouped(&c.s, node), type)
+  if is.form == .plain and is.kind == .ptr {
+    let inner = Typing.ungrouped(&c.s, c.s.inside_scope(node))
+    if c.s.kind(inner) == .Text {
+      c.s.needs_unsafe(inner, "Taking the address of text")
+      return text_at(&c, inner, type)
+    }
   }
   if found.is == .place and is.form == .reference and Operators.kind_of(&c, found.type) != .ptr {
     return place_in(&c, found, type, node)
   }
-  // In a `raw` module a reference and the address of what it leads to are one another.
-  let is_address = is.form == .plain and is.kind == .ptr and c.s.m.is_raw
+  // Only the scope that takes the address may turn a reference into a pointer.
+  let is_address = is.form == .plain and is.kind == .ptr and c.s.permits(node)
   if is_address and found.is == .place and found.is_lent and Operators.kind_of(&c, found.type) == .none {
     return c.draft.pure(Core.Step(op = .address, type = type), stack([found.value]))
   }
@@ -768,7 +760,7 @@ export positional fn stored(
     let from = c.s.row(own.type).is
     // The table of the host lies at an address too.
     if is_address and (from.form == .reference or from.form == .special) { return c.draft.atom(own.value, 0) }
-    if is.form == .reference and from.form == .plain and from.kind == .ptr and c.s.m.is_raw {
+    if is.form == .reference and from.form == .plain and from.kind == .ptr and c.s.permits(node) {
       return retyped(&c, own.value, type)
     }
   }

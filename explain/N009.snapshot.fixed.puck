@@ -1,0 +1,13 @@
+module SharedReader
+export state { inks: [u32; 16] }
+tick { inks[0] = 200 }
+positional fn red(n: u32, m: fn(at: u32) -> u32) -> float32 { return float32(m(at = n) & 255) / 255 }
+pass all: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, ink: float32) {
+    let p = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
+    ((p, 0, 1), red(0, (at) { latest(inks[min(at, 15)]) }))
+  }
+  fragment(ink: float32) -> color0 { (ink, red(1, (at) { latest(inks[min(at, 15)]) }), 0, 1) }
+  draw 3
+}
+world shared { rate 60 SharedReader() budget { cpu 1 MiB, gpu 1 MiB } }

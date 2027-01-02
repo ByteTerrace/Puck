@@ -1,0 +1,33 @@
+/// The program that `git_worker.js` starts for one thing at a time, with the words of [SiteGit]. The variable `KEY` has
+/// the token of the user, or nothing, and `HOST` is another GitHub, which only trials set.
+module SiteGitProgram
+import Environment
+import Jobs
+import Lists
+import Network
+import Program
+import SiteGit
+import SystemErrors
+
+const stack_bytes: u32 = 1 << 23
+
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = stack_bytes) } }
+
+unsafe fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  let given = stack(Lists.List(Environment.Argument))
+  if not p.open(start, &why) or not p.environment.arguments(&p.room, &given, &why) { return p.end(2) }
+  let words = stack(Lists.List([u8]))
+  for one in given.used() { p.room.push(&words, one.text) }
+  Network.begin()
+  let base = &Jobs.open_base()[0] else { return p.end(2) }
+  let j = &Jobs.open(&base)[0] else { return p.end(2) }
+  let host = p.environment.variable_or_empty("HOST", &p.room)
+  let key = p.environment.variable_or_empty("KEY", &p.room)
+  let w = stack(SiteGit.Work)
+  let is_done = w.run(&j, words.used(), "", host, key, &p.arena.source)
+  j.close()
+  base.close_base()
+  return p.end(if is_done then 0 else 1)
+}

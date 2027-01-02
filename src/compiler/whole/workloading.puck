@@ -8,6 +8,7 @@ import Interpreter
 import Framing
 import Lists
 import Memory
+import Multipliers
 import Pcg32
 import Pir
 import PirText
@@ -114,7 +115,7 @@ positional fn put_behind(r: &Supplies.Supply, m: &Pir.Module, before: [u8], to: 
   to.tables = Lists.List(memory = [])
   r.push_all(&to.data, before)
   // Each table begins at a multiple of 64 or of less, as it did.
-  r.push_all(&to.data, r.zeros(wrap(0 - length(before)) & 63))
+  r.fill_to(&to.data, 64, 0)
   let on = to.data.count
   r.push_all(&to.data, m.data.used())
   for one in m.tables.used() {
@@ -128,12 +129,11 @@ positional fn put_behind(r: &Supplies.Supply, m: &Pir.Module, before: [u8], to: 
 positional fn last_call(m: &Pir.Module, f: u32, to: u32) -> u32 {
   let block = m.functions.get(f) else Pir.Function()
   let symbol = (m.functions.get(to) else Pir.Function()).name
-  var at: u32 = nowhere
-  for k in 0..block.steps.count {
-    let step = m.steps.used()[u64(block.steps.at) + k] else { break }
-    if step.op == .call and step.symbol == symbol { at = wrap(u32(k)) }
+  let steps = (m.steps.used()[u64(block.steps.at)..] else [])[0..block.steps.count] else []
+  let at = Views.last_position(items = steps, matches = (step) { step.op == .call and step.symbol == symbol }) else {
+    return nowhere
   }
-  return at
+  return wrap(u32(at))
 }
 
 // Runs the block [f] in [run] from the numbers [now] on until it comes to its step [last], a call of a function that
@@ -250,8 +250,7 @@ positional fn keep(
   }
   to.count = wrap(u32(length(given)))
   r.push_all(&to.given, given)
-  let open: &[u8] = r.zeros(length(from))
-  for k in 0..length(open) { open[k] = from[k] else { break } }
+  let open: &[u8] = r.copy(from)
   find_functions(&r, &m, to.stacks.count, given, open, &to)
   r.push(&to.stacks, open)
   r.push(&to.held, Spans.between(at = first, end = to.places.count))
@@ -292,7 +291,7 @@ positional fn draws_of(name: [u8], seed: u64) -> Pcg32.Stream {
   Sha256.hash(data = name, out = digest)
   let d = stack(Pcg32.stream(seed = load(u64, digest), id = 1))
   if seed != 0 {
-    d.state = wrap(d.state + wrap(seed * 0x9E3779B97F4A7C15))
+    d.state = wrap(d.state + wrap(seed * Multipliers.golden))
     let _ = d.next()
   }
   return d
@@ -442,7 +441,7 @@ positional fn replayed(
     for k in 0..from.stacks.count {
       let open = from.stacks.used()[k] else { break }
       let room = run.stack_on(wrap(u32(length(open))), &r.from) else { return none }
-      for n in 0..length(open) { room[n] = open[n] else { break } }
+      Views.copy(to = room, from = open) else { return none }
       let args = run.arguments(from.count, &r.from) else { return none }
       for n in 0..from.count { args[n] = from.given.get(wrap(k * from.count + n)) else 0 else { break } }
       while next < from.pointed.count bound nowhere {

@@ -4,17 +4,13 @@
 module SplitMix64
 import Multipliers
 
-// David Stafford found these and the shifts beside them by a search ("Better Bit Mixing", 2011, mix 13).
-const first_mix: u64 = 0xBF58476D1CE4E5B9
-const second_mix: u64 = 0x94D049BB133111EB
-
 /// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
 /// than [Philox.block] for one number and the same in every version of std, but gives no independent streams: every
 /// seed begins somewhere in the same cycle.
 export fn at(seed: u64, index: u64) -> u64 {
   var z = wrap(seed + (index + 1) * Multipliers.golden)
-  z = wrap((z ^ (z >> 30)) * first_mix)
-  z = wrap((z ^ (z >> 27)) * second_mix)
+  z = wrap((z ^ (z >> 30)) * Multipliers.stafford_first)
+  z = wrap((z ^ (z >> 27)) * Multipliers.stafford_second)
   return z ^ (z >> 31)
 }
 
@@ -22,6 +18,21 @@ export fn at(seed: u64, index: u64) -> u64 {
 example {
   at(seed = 0, index = 0) == 0xE220A8397B1DCDAF
   at(seed = 0, index = 1) == 0x6E789E6AA1B965F4
+}
+
+/// Fills [to] from the numbers of [at]: its element `i` is what [of] makes of number `i` of [seed], as the words,
+/// digits or letters of a test. An empty view takes no number.
+export fn fill(to: &[T], seed: u64, of: fn(draw: u64) -> T) where T in any {
+  for i in 0..length(to) { to[i] = of(draw = at(seed = seed, index = i)) }
+}
+
+example {
+  let words = stack([u64; 2])
+  fill(to = words, seed = 0, of = (draw) { draw })
+  words[0] == 0xE220A8397B1DCDAF and words[1] == 0x6E789E6AA1B965F4
+  let letters = stack([u8; 2])
+  fill(to = letters[0..1], seed = 0, of = (draw) { 'a' + u8(draw % 26) })
+  letters[0] == 'a' + u8(0xE220A8397B1DCDAF % 26) and letters[1] == 0
 }
 
 /// The numbers of [at] from [seed], one after the other, for a test that finds out as it goes how many it takes.

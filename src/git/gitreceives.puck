@@ -11,12 +11,13 @@
 /// has come that its end is among it. The changes to other objects follow behind the last byte, on several threads:
 /// from each whole object down through all that is made from it. Until all of it is right the file is a draft with a
 /// name of its own, and no reader sees it.
-raw module GitReceives
+module GitReceives
 import Crcs
 import Deflates
 import FileSystem
 import GitCrews
 import GitDeltas
+import GitFiles
 import GitIds
 import GitModules
 import GitObjects
@@ -33,7 +34,6 @@ import Memory
 import Pages
 import Services
 import Sets
-import Startup
 import Supplies
 import SystemErrors
 import Texts
@@ -80,6 +80,10 @@ export struct Limits {
   takes_sloppy: bool = false
   /// Whether nobody may clear the pack away yet ([Done.keep]).
   is_kept: bool = false
+  /// Whether files and folders may be missing that the others name, because nobody asked the server for them. The pack
+  /// says so then ([GitStores.promise]), and the repository has to be a partial clone. Of a file that is missing nobody
+  /// has looked whether it harms Git (`.gitmodules`, `.gitattributes`). Whoever brings it later looks at it then.
+  is_partial: bool = false
 }
 
 // The history of Linux has 6 GiB. Who gets more than that knows it.
@@ -115,7 +119,7 @@ export struct Receiver {
   path: [u8] = ""              // That of the draft.
   file: FileSystem.File = FileSystem.File()
   room: Supplies.Supply
-  system: ptr = null
+  system: ptr = unsafe { null }
   threads: u32 = 1
   /// How many objects were announced, how many have come, and how many bytes.
   count: u32 = 0
@@ -142,7 +146,7 @@ export struct Receiver {
 const slide: u64 = 1 << 20
 const at_once: u64 = 1 << 18
 /// The most objects that one pack may have.
-export const most_objects: u32 = 1 << 28
+const most_objects: u32 = 1 << 28
 
 /// Begins a pack for [store]. [system] gives the threads their memory, and [threads] says how many there may be. The
 /// commits [shallow] may lack their parents, as the server says of a history that was cut.
@@ -158,7 +162,7 @@ export positional fn begin(
 ) -> bool {
   let disk = stack(SystemErrors.Failure)
   v.naming = store.naming
-  v.system = address(system)
+  unsafe { v.system = address(system) }
   v.limits = limits
   v.limits.most_object = min(limits.most_object, GitPacks.most_object)
   v.threads = clamp(threads, 1, GitCrews.most)
@@ -182,10 +186,8 @@ export positional fn begin(
   v.room.sort(items = cut, less = GitIds.is_before)
   v.shallow = cut
   v.folder = v.room.joined(stack([store.own_folder(), "/pack"]))
-  let chance = stack([u8; 8])
-  let _ = Startup.random(to = chance)
-  v.path = v.room.joined(stack([v.folder, "/tmp_pack_", v.room.hex(chance)]))
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  v.path = v.room.joined(stack([v.folder, "/tmp_pack_", GitFiles.random_name(&v.room)]))
+  if v.room.short { return GitTroubles.no_memory(&why) }
   if not FileSystem.create_folders(v.folder, .visible, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if not FileSystem.open(&v.file, v.path, .creates, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   return true
@@ -220,7 +222,7 @@ export positional fn feed(v: &Receiver, bytes: [u8], why: &GitTroubles.Trouble) 
   }
   v.room.push_all(&v.window, bytes)
   v.room.reserve(&v.window, v.window.count + Inflates.slack_before)
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if v.room.short { return GitTroubles.no_memory(&why) }
   if not FileSystem.write_at(&v.file, v.bytes, bytes, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   v.bytes = sat(v.bytes + length(bytes))
   return v.work(false, &why)
@@ -233,8 +235,10 @@ positional fn work(v: &Receiver, is_all: bool, why: &GitTroubles.Trouble) -> boo
   let before = v.from
   if not v.has_head {
     let head = v.window.used()[0..GitPacks.pack_head] else { return not is_all or damaged(&why) }
-    if not Texts.starts_with(text = head, front = "PACK") or bswap(load(u32, head[4..])) != 2 { return damaged(&why) }
-    v.count = bswap(load(u32, head[8..]))
+    if not Texts.starts_with(text = head, front = "PACK") or Views.read_big_number(head, 4, 4, 0u32) != 2 {
+      return damaged(&why)
+    }
+    v.count = Views.read_big_number(head, 8, 4, 0u32)
     if v.count > most_objects { return GitTroubles.refuse(&why, .too_large, "the pack has too many objects", "") }
     v.has_head = true
     v.from = GitPacks.pack_head
@@ -263,7 +267,7 @@ positional fn take(v: &Receiver, rest: [u8], head: GitPacks.Head, why: &GitTroub
   v.text.clear()
   v.room.reserve(&v.text, sat(head.count + Inflates.slack_behind))
   if v.room.short {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   let packed = rest[head.taken..] else ""
@@ -337,9 +341,9 @@ positional fn gather(
     commit {
       let c = stack(GitObjects.Commit)
       if not c.parse(text, naming) { return GitTroubles.refuse_id(&why, .damaged, "a commit cannot be read:", id) }
-      need(&room, &to.needed[u32(GitIds.Kind.tree)], c.tree)
-      if v.is_cut(id) { return true }
-      for i in 0..c.parents { need(&room, &to.needed[u32(GitIds.Kind.commit)], c.parent(i)) }
+      room.add_key(&to.needed[u32(GitIds.Kind.tree)], c.tree)
+      if GitStores.is_cut_at(v.shallow, id) { return true }
+      for i in 0..c.parents { room.add_key(&to.needed[u32(GitIds.Kind.commit)], c.parent(i)) }
     }
     tree {
       let entries = stack(GitObjects.Entries(rest = text, naming = naming))
@@ -347,21 +351,21 @@ positional fn gather(
       let j = stack(GitObjects.Judge(text = text, is_strict = is_strict))
       while j.next_right(&entries, &one) unbounded {
         let of = if one.mode == .tree then GitIds.Kind.tree else GitIds.Kind.blob
-        if one.mode != .module { need(&room, &to.needed[u32(of)], one.id) }
-        if j.role == .modules { need(&room, &to.modules, one.id) }
-        if j.role == .attributes { need(&room, &to.attributes, one.id) }
+        if one.mode != .module { room.add_key(&to.needed[u32(of)], one.id) }
+        if j.role == .modules { room.add_key(&to.modules, one.id) }
+        if j.role == .attributes { room.add_key(&to.attributes, one.id) }
       }
       if j.fault != "" { return v.blame(&room, kind, text, id, j.fault, &why) }
     }
     tag {
       let t = stack(GitObjects.Tag)
       if not t.parse_tag(text, naming) { return GitTroubles.refuse_id(&why, .damaged, "a tag cannot be read:", id) }
-      need(&room, &to.needed[u32(t.kind)], t.target)
+      room.add_key(&to.needed[u32(t.kind)], t.target)
     }
     blob { judge_file(&room, &to, text, id) }
     none { }
   }
-  return not room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not room.short or GitTroubles.no_memory(&why)
 }
 
 // Notes in [to] what the text of the blob [id] may not be the file for. Which names it has is only known in the end.
@@ -374,16 +378,6 @@ positional fn judge_file(room: &Supplies.Supply, to: &Found, text: [u8], id: Git
     let fault = "a file .gitattributes has a line that is too long"
     room.push(&to.bad, Bad(id = id, role = .attributes, fault = fault))
   }
-}
-
-// Whether the commit [id] may lack its parents.
-positional fn is_cut(v: &Receiver, id: GitIds.Id) -> bool {
-  let place = Views.partition_point(items = v.shallow, before = (it) { GitIds.is_before(it, id) })
-  return not GitIds.is_nothing(id) and (v.shallow[place] else GitIds.Id()) == id
-}
-
-positional fn need(room: &Supplies.Supply, to: &Sets.Set(GitIds.Id), id: GitIds.Id) {
-  let _ = room.grow((from) { Growable.add(to = &to, key = id, from = &from) != none })
 }
 
 // ---- The changes
@@ -453,12 +447,12 @@ const kept_room: u64 = 1 << 21
 
 // Gives the room for long texts back once nothing in them counts any more: a few of them can be most of what a
 // repository has. Whoever calls has no view of them.
-fn tidy(hand: ptr, shared: ptr, deepest: u32 in 0..=most_levels) {
+unsafe fn tidy(hand: ptr, shared: ptr, deepest: u32 in 0..=most_levels) {
   for i in 0..deepest + 2 { give_back(hand = hand, shared = shared, nth = i) }
 }
 
 // Gives back the room of the level [nth], or of what stands behind the levels up to there.
-fn give_back(hand: ptr, shared: ptr, nth: u32) {
+unsafe fn give_back(hand: ptr, shared: ptr, nth: u32) {
   let h = &view_from_pointer(&[Hand], hand, 1)[0]
   let level = &h.levels[nth] else { return }
   let of = if nth == h.deepest then &h.spare else if nth == h.deepest + 1 then &h.delta else &level.text
@@ -469,7 +463,7 @@ fn give_back(hand: ptr, shared: ptr, nth: u32) {
 }
 
 // The work of one thread: it takes one root after the other.
-fn resolve(given: ptr, nth: u32) -> u32 {
+unsafe fn resolve(given: ptr, nth: u32) -> u32 {
   let s = &view_from_pointer(&[Shared], given, 1)[0]
   let v = &view_from_pointer(&[Receiver], s.v, 1)[0]
   let h = &view_from_pointer(&[Hand], s.hands + u64(nth) * size(Hand), 1)[0]
@@ -485,15 +479,13 @@ fn resolve(given: ptr, nth: u32) -> u32 {
   return 0
 }
 
-positional fn no_memory(h: &Hand) -> bool { return GitTroubles.refuse(&h.why, .no_memory, "", "") }
-
 positional fn make_room(h: &Hand, s: &Shared, to: &Lists.List(u8), count: u64) -> bool {
   to.clear()
   let before = length(to.memory)
   let wanted = sat(count + Inflates.slack_behind)
   if wanted > before {
     // Counted before it is taken, and by what it is then.
-    let held = atomic_add(u64, address(s.held), wanted - before)
+    let held = unsafe { atomic_add(u64, address(s.held), wanted - before) }
     if sat(held + wanted - before) > s.most_held {
       return GitTroubles.refuse(
         &h.why,
@@ -504,17 +496,17 @@ positional fn make_room(h: &Hand, s: &Shared, to: &Lists.List(u8), count: u64) -
     }
     h.room.reserve(&to, wanted)
     let more = sat(length(to.memory) - max(wanted, before))
-    let _ = atomic_add(u64, address(s.held), more)
+    let _ = unsafe { atomic_add(u64, address(s.held), more) }
   }
-  if h.room.short or length(to.memory) < count { return no_memory(&h) }
-  to.count = u32(count) else { return no_memory(&h) }
+  if h.room.short or length(to.memory) < count { return GitTroubles.no_memory(&h.why) }
+  to.count = u32(count) else { return GitTroubles.no_memory(&h.why) }
   return true
 }
 
 // Makes all objects that are changes to [root], or to one of those.
 positional fn go_down(v: &Receiver, s: &Shared, h: &Hand, root: u32) -> bool {
   let first = v.entries.used()[root] else { return true }
-  let level = &h.levels[0] else { return no_memory(&h) }
+  let level = &h.levels[0] else { return GitTroubles.no_memory(&h.why) }
   let head = h.packs.head_at(0, first.at, &h.why) else { return false }
   if not make_room(&h, &s, &level.text, head.count) { return false }
   if not h.packs.unpack(0, sat(first.at + head.taken), head.count, level.text.memory, &h.why) { return false }
@@ -531,7 +523,7 @@ positional fn go_down(v: &Receiver, s: &Shared, h: &Hand, root: u32) -> bool {
     let there = v.entries.used()[next..u64(next) + 1] else { return damaged(&h.why) }
     let own = &there[0]
     // Two objects of the same name can both have it for a change.
-    if atomic_exchange(u32, address(own.is_taken), 1) != 0 { continue }
+    if unsafe { atomic_exchange(u32, address(own.is_taken), 1) != 0 } { continue }
     let change = h.packs.head_at(0, own.at, &h.why) else { return false }
     if not make_room(&h, &s, &h.delta, change.count) { return false }
     if not h.packs.unpack(0, sat(own.at + change.taken), change.count, h.delta.memory, &h.why) { return false }
@@ -570,11 +562,13 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
   if length(roots) == 0 { return true }
   let count: u32 = clamp(min(v.threads, length(roots)))
   let hands: &[u8] = v.room.zeros(u64(count) * size(Hand))
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  let system = &view_from_pointer(&[Pages.System], v.system, 1)[0]
-  let s = stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots))
+  if v.room.short { return GitTroubles.no_memory(&why) }
+  let system = unsafe { &view_from_pointer(&[Pages.System], v.system, 1)[0] }
+  let s = unsafe {
+    stack(Shared(v = address(v), hands = address(hands), most_held = v.limits.most_held, roots = roots))
+  }
   for i in 0..count {
-    let h = &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0]
+    let h = unsafe { &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0] }
     let _ = h.heap.open(by = &system)
     h.room.open(&h.heap.source)
     h.found.begin_found()
@@ -582,10 +576,10 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
     let _ = h.packs.add_bare(v.file, v.bytes)
     h.levels = h.room.zeros(most_levels + 2)
   }
-  GitCrews.run(count = count, task = address(resolve), given = address(s))
+  unsafe { GitCrews.run(count = count, task = address(resolve), given = address(s)) }
   var is_right = true
   for i in 0..count {
-    let h = &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0]
+    let h = unsafe { &view_from_pointer(&[Hand], address(hands) + u64(i) * size(Hand), 1)[0] }
     if is_right and h.why.kind != .none {
       why = h.why
       // Its words go with the memory of the thread.
@@ -593,9 +587,9 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
       why.at = v.room.copy(h.why.at)
       is_right = false
     }
-    for of in 0..kinds { for id in h.found.needed[of].keys.used() { need(&v.room, &v.found.needed[of], id) } }
-    for id in h.found.modules.keys.used() { need(&v.room, &v.found.modules, id) }
-    for id in h.found.attributes.keys.used() { need(&v.room, &v.found.attributes, id) }
+    for of in 0..kinds { for id in h.found.needed[of].keys.used() { v.room.add_key(&v.found.needed[of], id) } }
+    for id in h.found.modules.keys.used() { v.room.add_key(&v.found.modules, id) }
+    for id in h.found.attributes.keys.used() { v.room.add_key(&v.found.attributes, id) }
     for one in h.found.bad.used() {
       v.room.push(&v.found.bad, Bad(id = one.id, role = one.role, fault = v.room.copy(one.fault)))
     }
@@ -675,7 +669,7 @@ positional fn complete(
   v.room.sort(items = v.far.used(), less = is_lower)
   let roots = stack(Lists.List(u32))
   if not v.roots_of(&roots, &why) { return false }
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if v.room.short { return GitTroubles.no_memory(&why) }
   if not v.resolve_all(roots.used(), &why) { return false }
   var name = sum
   if any(for it in v.entries.used() { it.kind == .none }) {
@@ -711,7 +705,7 @@ positional fn borrow(v: &Receiver, store: &GitStores.Store, why: &GitTroubles.Tr
     v.room.push(&roots, v.entries.count)
     v.room.push(&v.entries, entry)
     if v.room.short {
-      let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+      let _ = GitTroubles.no_memory(&why)
       return none
     }
     // The checksum goes back behind the last base.
@@ -729,7 +723,7 @@ positional fn borrow(v: &Receiver, store: &GitStores.Store, why: &GitTroubles.Tr
   if not v.resolve_all(roots.used(), &why) { return none }
   v.count = v.entries.count
   let count = stack([u8; 4])
-  store(u32, count, bswap(v.count))
+  Views.write_big_number(&count, 0, 4, v.count)
   if not FileSystem.write_at(&v.file, 8, count, &disk) {
     let _ = GitTroubles.refuse_disk(&why, &disk)
     return none
@@ -747,13 +741,14 @@ positional fn borrow(v: &Receiver, store: &GitStores.Store, why: &GitTroubles.Tr
 
 /// Puts the head of an object of [kind] with [count] bytes, as a pack has it, behind [to].
 export positional fn put_head(room: &Supplies.Supply, to: &Lists.List(u8), kind: GitIds.Kind, count: u64) {
-  var rest = count >> 4
-  room.push(&to, u8(((u32(kind) & 7) << 4) | (u32(count & 15)) | (if rest != 0 then 128 else 0)))
-  while rest != 0 bound 10 {
-    let own = u8(rest & 127)
-    rest = rest >> 7
-    room.push(&to, own | (if rest != 0 then 128 else 0))
-  }
+  put_head_of(&room, &to, u32(kind), count)
+}
+
+/// Does the same for the number that a pack has for a kind, among them 6 and 7 for a change.
+export positional fn put_head_of(room: &Supplies.Supply, to: &Lists.List(u8), number: u32, count: u64) {
+  let rest = count >> 4
+  room.push(&to, u8(((number & 7) << 4) | (u32(count & 15)) | (if rest != 0 then 128 else 0)))
+  if rest != 0 { room.push_leb(&to, rest) }
 }
 
 // The checksum of all that the file has.
@@ -786,9 +781,9 @@ positional fn is_connected(
 ) -> bool {
   let own = stack(Maps.Map(GitIds.Id, GitIds.Kind))
   for one in v.entries.used() {
-    let _ = v.room.grow((from) { Growable.put(into = &own, key = one.id, value = one.kind, from = &from) })
+    v.room.put_key(&own, one.id, one.kind)
   }
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if v.room.short { return GitTroubles.no_memory(&why) }
   for id in wanted {
     if own.contains(id) { continue }
     v.leans = true
@@ -805,6 +800,7 @@ positional fn is_connected(
         return GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", id)
       }
       if trouble.kind == .absent {
+        if v.limits.is_partial and (of == u32(GitIds.Kind.blob) or of == u32(GitIds.Kind.tree)) { continue }
         return GitTroubles.refuse_id(&why, .damaged, "the server left out the object", id)
       }
       why = trouble
@@ -825,11 +821,11 @@ positional fn are_safe(
   for role in stack([GitObjects.Role.modules, .attributes]) {
     let named = if role == .modules then &v.found.modules else &v.found.attributes
     for id in named.keys.used() {
-      if own.contains(id) { continue }
+      if own.contains(id) or (v.limits.is_partial and not store.has(id)) { continue }
       if not store.read_as(id, .blob, &v.text, &v.room, &why) { return false }
       judge_file(&v.room, &v.found, v.text.used(), id)
     }
-    if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if v.room.short { return GitTroubles.no_memory(&why) }
     for one in v.found.bad.used() {
       if one.role != role or not named.contains(one.id) { continue }
       return GitTroubles.refuse_id(&why, .damaged, v.room.joined(stack([one.fault, ":"])), one.id)
@@ -859,27 +855,27 @@ positional fn publish(v: &Receiver, sum: GitIds.Id, done: &Done, why: &GitTroubl
   let more = places + count * 4
   let end = more + u64(far) * 8
   let to: &[u8] = v.room.zeros(end + 2 * bytes + GitIds.most_bytes)
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  put_big(&to, 0, index_magic)
-  put_big(&to, 4, 2)
+  if v.room.short { return GitTroubles.no_memory(&why) }
+  Views.write_big_number(&to, 0, 4, index_magic)
+  Views.write_big_number(&to, 4, 4, 2u32)
   var next: u32 = 0
   for first in 0..256 {
     while next < length(all) and (all[next].id.number >> 248) <= first bound greatest(u32) { next = next + 1 }
-    put_big(&to, 8 + u64(first) * 4, next)
+    Views.write_big_number(&to, 8 + u64(first) * 4, 4, next)
   }
   var nth: u32 = 0
   for i in 0..count {
     let one = all[i]
     let name_room = to[names + i * bytes..] else { return false }
     GitIds.write(one.id, v.naming, name_room) else { return false }
-    put_big(&to, crcs + i * 4, one.crc)
+    Views.write_big_number(&to, crcs + i * 4, 4, one.crc)
     if one.at < 1 << 31 {
-      put_big(&to, places + i * 4, u32(one.at))
+      Views.write_big_number(&to, places + i * 4, 4, u32(one.at))
       continue
     }
-    put_big(&to, places + i * 4, (1 << 31) | nth)
-    put_big(&to, more + u64(nth) * 8, u32(one.at >> 32))
-    put_big(&to, more + u64(nth) * 8 + 4, wrap(u32(one.at)))
+    Views.write_big_number(&to, places + i * 4, 4, (1 << 31) | nth)
+    Views.write_big_number(&to, more + u64(nth) * 8, 4, u32(one.at >> 32))
+    Views.write_big_number(&to, more + u64(nth) * 8 + 4, 4, wrap(u32(one.at)))
     nth = wrap(nth + 1)
   }
   let sum_room = to[end..] else { return false }
@@ -894,7 +890,7 @@ positional fn publish(v: &Receiver, sum: GitIds.Id, done: &Done, why: &GitTroubl
   let pack = v.room.joined(stack([done.path, ".pack"]))
   let index = v.room.joined(stack([done.path, ".idx"]))
   let keep = v.room.joined(stack([done.path, ".keep"]))
-  if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if v.room.short { return GitTroubles.no_memory(&why) }
   if not FileSystem.store_file(&v.file, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if not FileSystem.close(&v.file, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   // Who looks for packs goes by the index, so that comes last.
@@ -907,6 +903,13 @@ positional fn publish(v: &Receiver, sum: GitIds.Id, done: &Done, why: &GitTroubl
       return GitTroubles.refuse_disk(&why, &disk)
     }
   }
+  if v.limits.is_partial {
+    let says = v.room.joined(stack([done.path, GitStores.promise]))
+    if v.room.short { return GitTroubles.no_memory(&why) }
+    if not FileSystem.write(says, "", .visible, FileSystem.How(), &disk) {
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+  }
   if FileSystem.move(v.path, pack, .stored, .anything, &disk) {
     if FileSystem.write(index, whole, .stored, FileSystem.How(), &disk) { return true }
   } else {
@@ -915,9 +918,4 @@ positional fn publish(v: &Receiver, sum: GitIds.Id, done: &Done, why: &GitTroubl
   if done.keep != "" { let _ = FileSystem.remove(done.keep, stack(SystemErrors.Failure)) }
   done.keep = ""
   return GitTroubles.refuse_disk(&why, &disk)
-}
-
-positional fn put_big(to: &[u8], at: u64, number: u32) {
-  let own = to[at..at + 4] else { return }
-  store(u32, own, bswap(number))
 }

@@ -1,0 +1,241 @@
+/// Whether to leave a floor: the question at a hole and at a fountain (`ogObjAnaDemo.cpp`), and the menu that stops the
+/// play in a cave (`ogObjSMenuPauseDoukutu.cpp`, `ogObjSMenuBase.cpp`), without their pictures: how long they take to
+/// come and to go, what the buttons do and which sounds they ask for. How long the disc takes to give their files comes
+/// before all that.
+module Questions
+import Bearings
+import Gekkos
+import Longs
+import Pads
+
+const zero: Gekkos.Single = Gekkos.zero
+const one: Gekkos.Single = Gekkos.one
+const part30: Gekkos.Single = Gekkos.of("0.033333335")
+const coming: Gekkos.Single = Gekkos.of("0.3")
+const far: Gekkos.Single = Gekkos.of("800")
+
+export enum Kind: u8 { hole = 0 fountain = 1 pause = 2 }
+/// It is over, comes, is there or goes.
+export enum Phase: u8 { is_over = 0 comes = 1 stays = 2 goes = 3 }
+/// What comes of it. From the pause one gets to the pages with the tools and the map too.
+export enum Answer: u8 { none_yet = 0 stays_here = 1 leaves = 2 tools = 3 map = 4 }
+export const sounds_most: u32 = 4
+/// How a question stands that is open.
+export const waits_to_ask: u32 = 2
+export const asks: u32 = 3
+export const closes: u32 = 4
+export const only_warns: u32 = 6
+
+export struct Talk without == {
+  kind: Kind = .hole
+  phase: Phase = .is_over
+  buried: bool = false                      // Some Pikmin are in the ground,
+  all_buried: bool = false                  // or all of them, and then nobody can leave.
+  first_day: bool = false                   // On which nobody can give up.
+  place: Gekkos.Single                      // How far to the side its picture is.
+  chosen: u32 in 0..2 = 0
+  step: u32 = 1                             // Of a question: [waits_to_ask] and the rest.
+  time: Gekkos.Single
+  wait: Gekkos.Single
+  warn: Gekkos.Single
+  says_yes: bool = false
+  answer: Answer = .none_yet
+  // Of the pause.
+  gives_up: bool = false                    // It asks once more, whether to give up.
+  listens: bool = false                     // A and B count, a second after a page has come.
+  out_to_right: bool = false
+  turns: u32 in 0..4 = 0                    // It leaves by itself, by B, to the right or to the left.
+  hurries: bool = false                     // R was pressed while it still came.
+  sounds: [u32; sounds_most]
+  sound_count: u32 in 0..=sounds_most = 0
+}
+const s_decide: u32 = 0x1800
+const s_cancel: u32 = 0x1801
+const s_cursor: u32 = 0x1802
+const s_close: u32 = 0x1804
+const s_page: u32 = 0x1806
+const s_error: u32 = 0x1807
+const s_open: u32 = 0x1811
+const s_warning: u32 = 0x1893
+positional fn sound(t: &Talk, n: u32) {
+  if t.sound_count >= sounds_most { return }
+  t.sounds[t.sound_count] = n
+  t.sound_count += 1
+}
+/// `calcSmooth0to1`: how far along something is that slows down at its end.
+export positional fn slowing(time: Gekkos.Single, whole: Gekkos.Single) -> Gekkos.Single {
+  let part = time.over(whole)
+  let x = if part.less(zero) then zero else if part.above(one) then one else part
+  let limit = Gekkos.of("0.8")
+  if x.less(limit) { return x }
+  let rest = Longs.longer(Gekkos.of("1.5707964").times(x.minus(limit)))
+  let angle = Longs.shorter(Longs.times(Longs.over(Longs.one, Longs.minus(Longs.one, Longs.longer(limit))), rest))
+  return Gekkos.fused(Gekkos.of("0.19999999"), Bearings.sine(angle), limit)
+}
+
+/// Opens one.
+export positional fn open(t: &Talk, kind: Kind, buried: bool, all_buried: bool, first_day: bool) {
+  t = Talk(kind = kind, phase = .comes, buried = buried, all_buried = all_buried, first_day = first_day, place = far)
+  if kind == .pause { return }
+  if buried and not all_buried { t.chosen = 1 }
+  sound(&t, s_open)
+}
+/// One tick of it, with the buttons that have [pressed] just now.
+export positional fn go_on(t: &Talk, pressed: u32) {
+  t.sound_count = 0
+  match t.phase {
+    is_over { }
+    comes { come(&t, pressed) }
+    stays {
+      if not (if t.kind == .pause then t.hurries or ask_pause(&t, pressed) else ask(&t, pressed)) { return }
+      t.phase = .goes
+      t.time = zero
+      if t.kind != .pause { return }
+      t.out_to_right = t.turns == 3
+      sound(&t, if t.turns == 1 then s_close else s_page)
+    }
+    goes { leave(&t) }
+  }
+}
+positional fn come(t: &Talk, pressed: u32) {
+  t.time = t.time.plus(part30)
+  let is_pause = t.kind == .pause
+  var is_there = if is_pause then t.time.above(coming) else t.time.at_least(coming)
+  if is_pause and not is_there and pressed & Pads.key_r != 0 {
+    t.turns = 2
+    t.hurries = true
+  }
+  t.place = far.times(one.minus(slowing(t.time, coming)))
+  if is_pause and t.hurries and t.place.at_most(zero) { is_there = true }
+  if not is_there { return }
+  t.phase = .stays
+  if is_pause { t.time = zero }
+}
+positional fn leave(t: &Talk) {
+  if t.kind == .pause {
+    t.time = t.time.plus(part30)
+    t.place = (if t.out_to_right then far else far.negated()).times(slowing(t.time, coming))
+    if not t.time.above(coming) { return }
+    t.answer = match t.turns {
+      1 { .stays_here }
+      2 { .tools }
+      3 { .map }
+      else { if t.says_yes then .leaves else .stays_here }
+    }
+  } else {
+    t.answer = if t.says_yes then .leaves else .stays_here
+  }
+  t.phase = .is_over
+}
+const any_key: u32 = Pads.key_a | Pads.key_b | Pads.key_x | Pads.key_y | Pads.start
+// `ObjAnaDemo::doUpdate`. True once it has gone to the side.
+positional fn ask(t: &Talk, pressed: u32) -> bool {
+  match t.step {
+    1 {
+      t.step = waits_to_ask
+      t.wait = one
+      t.warn = coming
+    }
+    waits_to_ask {
+      if t.warn.above(zero) {
+        t.warn = t.warn.minus(part30)
+        if t.warn.less(zero) { if t.all_buried { sound(&t, s_error) } else if t.buried { sound(&t, s_warning) } }
+      }
+      if t.wait.above(zero) {
+        t.wait = t.wait.minus(part30)
+        if t.wait.less(zero) { t.step = if t.all_buried then only_warns else asks }
+      }
+    }
+    asks {
+      if pressed & (Pads.up | Pads.down) != 0 {
+        choose(&t, pressed & Pads.up != 0)
+      } else if pressed & Pads.key_a != 0 {
+        t.says_yes = t.chosen == 0
+        sound(&t, s_decide)
+        t.step = closes
+        t.time = zero
+      } else if pressed & Pads.key_b != 0 {
+        t.says_yes = false
+        sound(&t, s_close)
+        t.step = closes
+        t.time = zero
+      }
+    }
+    only_warns {
+      if pressed & any_key != 0 {
+        sound(&t, s_close)
+        t.step = closes
+        t.time = zero
+      }
+    }
+    closes {
+      t.time = t.time.plus(part30)
+      t.place = slowing(t.time, coming).times(far.negated())
+      if t.time.at_least(coming) {
+        t.step = 0
+        return true
+      }
+    }
+    else { }
+  }
+  return false
+}
+positional fn choose(t: &Talk, goes_up: bool) {
+  if t.chosen == (if goes_up then 0 else 1) { return }
+  t.chosen = if goes_up then 0 else 1
+  sound(&t, s_cursor)
+}
+positional fn turn_page(t: &Talk, gives_up: bool) {
+  t.gives_up = gives_up
+  // From either page one comes back to the second of the other.
+  t.chosen = 1
+  t.listens = false
+  t.wait = zero
+  if gives_up { t.warn = Gekkos.half }
+}
+// `menu`, `menu_pause` and `menu_giveup`. True where it is to go.
+positional fn ask_pause(t: &Talk, pressed: u32) -> bool {
+  if t.gives_up and t.buried and t.warn.above(zero) {
+    t.warn = t.warn.minus(part30)
+    if t.warn.less(zero) { sound(&t, s_warning) }
+  }
+  if not t.listens {
+    t.wait = t.wait.plus(part30)
+    if t.wait.at_least(one) { t.listens = true }
+  }
+  if pressed & (Pads.up | Pads.down) != 0 {
+    choose(&t, pressed & Pads.up != 0)
+    return false
+  }
+  if t.gives_up and t.listens and pressed & Pads.key_b != 0 {
+    turn_page(&t, false)
+    sound(&t, s_cancel)
+    return false
+  }
+  if t.listens and pressed & Pads.key_a != 0 {
+    // The first of either page leads out of it: to go on, or to give up.
+    if t.chosen == 0 {
+      t.says_yes = t.gives_up
+      sound(&t, s_page)
+      sound(&t, s_decide)
+      return true
+    }
+    if not t.gives_up and t.first_day {
+      sound(&t, s_error)
+      return false
+    }
+    turn_page(&t, not t.gives_up)
+    sound(&t, s_decide)
+    return false
+  }
+  if pressed & Pads.key_r != 0 {
+    t.turns = 2
+  } else if pressed & Pads.key_l != 0 {
+    t.turns = 3
+  } else if pressed & (Pads.start | Pads.key_b) != 0 {
+    t.turns = 1
+  } else {
+    return false
+  }
+  return true
+}

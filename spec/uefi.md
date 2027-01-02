@@ -155,7 +155,8 @@ periodically because power can go before a file is closed (UEFI §13.5).
 **A power cut can lose a save.** `Os.rename` removes the file at the target before it renames, since the firmware's file
 protocol has no call that puts one file in the place of another. Between the two neither name holds the new entry under
 the target, and the old one is gone. The store counts on a move in one step ([release](release.md)), so it is not to be
-kept on a volume of real hardware until this is mended. In an emulator nothing of value rides on it.
+kept on a volume of real hardware until this is mended. In an emulator nothing of value rides on it. A game from
+`puckc package --platform uefi` keeps its store on the stick that it starts from, so whoever makes one is told (§5).
 
 ### 3.9 Network
 
@@ -192,6 +193,12 @@ channel over HTTP while receiving UDP console lines on the same port. `puckc emu
 `localhost/uefi-emulator:latest` (OVMF for x86-64, AAVMF for ARM64), and `puckc emulate --netboot --out <dir> -- <run
 args>` runs an HTTP netboot test inside the container. `puckc states --platform uefi` compares final world states
 against `spec/states.txt` and checks moving a store halfway between UEFI and the host in both directions.
+
+`puckc package <folder> --platform uefi --out <new folder>` makes the same boot folder for x86-64 and boots nothing:
+`<new folder>/run/<store>-uefi`. Its `EFI` and `puck` go to the top of a FAT32 volume, such as a USB stick, from which
+the firmware starts `\EFI\BOOT\BOOTx64.EFI` (UEFI §3.5.1.1). Secure Boot has to be off (§2). The workshop of the
+[website](../src/site/README.md#what-a-world-that-is-taken-out-needs) makes the same folder as a ZIP in the browser, and
+says there what such a game lacks.
 
 `puckc emulate <folder>` only reads the folder. It writes the console, the last picture and what the volume held at the
 end into `<folder>-emulated`, a folder that it makes. It ends with 0 only if the console shows a guest that ended well

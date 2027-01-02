@@ -1,0 +1,145 @@
+/// The third one: walkers in the snow.
+module MissionHoth
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_5: Singles.Single = Singles.of("0.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n2: Singles.Single = Singles.of("2")
+const n3: Singles.Single = Singles.of("3")
+const n5: Singles.Single = Singles.of("5")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const fail_triggered: u32 = 0
+const win_triggered: u32 = 1
+const atat_cue_done: u32 = 2
+const music_stage: u32 = 3
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  generator_falls = 0 destroy_shield_gen = 1 schedule_atat_cutscene = 2 atst_wave_cue = 3 schedule_rogue_cutscene = 4
+  walkers_advancing_cue = 5 probe_wave_cue = 6 show_walker = 7 show_rogue = 8
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[fail_triggered] = 0
+  b.story.facts[atat_cue_done] = 0
+  b.story.facts[win_triggered] = 0
+  b.story.facts[music_stage] = 0
+  Scripts.when(&b, u8(Cue.schedule_atat_cutscene), 0, 0, 2, 3)
+  Scripts.when(&b, u8(Cue.atst_wave_cue), 0, 0, 3, 4)
+  Scripts.when(&b, u8(Cue.schedule_rogue_cutscene), 0, 0, 3, 6)
+  Scripts.when(&b, u8(Cue.walkers_advancing_cue), 6, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.probe_wave_cue), 0, 0, 4, 4)
+  Scripts.say_after(&b, 0x2BC, zero)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.health_of(b, "reb_generator") < 0x41 and b.story.facts[fail_triggered] == 0 {
+    Scripts.fail(&b)
+    b.story.facts[fail_triggered] = 1
+    Scripts.show(&b, "camera_fail")
+    Scripts.say_after(&b, 0x11, zero)
+    Scripts.say_after(&b, 6, zero)
+    Scripts.after(&b, u8(Cue.generator_falls), n5)
+  }
+  let fail_flag = Scripts.mark_of(b, 7)
+  if fail_flag == 1 and b.story.facts[fail_triggered] == 0 {
+    Scripts.fail(&b)
+    b.story.facts[fail_triggered] = fail_flag
+    Scripts.show(&b, "camera_fail")
+    Scripts.say_after(&b, 0x11, zero)
+    Scripts.say_after(&b, 6, zero)
+    Scripts.after(&b, u8(Cue.destroy_shield_gen), n5)
+  }
+  if Scripts.counter(b, 4) == 8 and b.story.facts[win_triggered] == 0 {
+    Scripts.win(&b)
+    Scripts.show(&b, "camera_win_cut_1")
+    Scripts.say_after(&b, 0x2BE, zero)
+    Scripts.say_after(&b, 0x2BF, one)
+    Scripts.reward(&b, 3)
+    Scripts.play_short(&b, 7)
+    b.story.facts[win_triggered] = 1
+  }
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    generator_falls { generator_falls(&b) }
+    destroy_shield_gen { destroy_shield_gen(&b) }
+    schedule_atat_cutscene { schedule_atat_cutscene(&b) }
+    atst_wave_cue { atst_wave_cue(&b) }
+    schedule_rogue_cutscene { schedule_rogue_cutscene(&b) }
+    walkers_advancing_cue { walkers_advancing_cue(&b) }
+    probe_wave_cue { probe_wave_cue(&b) }
+    show_walker { show_walker(&b) }
+    show_rogue { show_rogue(&b) }
+  }
+}
+
+positional fn generator_falls(b: &Battles.Battle) {
+  Scripts.harm(&b, "reb_generator", 0x42)
+}
+
+positional fn destroy_shield_gen(b: &Battles.Battle) {
+  Scripts.harm(&b, "reb_generator", 0x321)
+}
+
+positional fn schedule_atat_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_walker), n3)
+}
+
+positional fn show_walker(b: &Battles.Battle) {
+  Scripts.show(&b, "Camera_on_ATAT")
+  Scripts.say_after(&b, 0x126, n1_5)
+  Scripts.say_after(&b, 0x127, zero)
+  Scripts.say_after(&b, 0x137, n2)
+  Scripts.reward(&b, 2)
+  Scripts.send_along(&b, "wingman_speeder1", "wingman_to_big_battle")
+  Scripts.send_along(&b, "wingman_speeder2", "wingman_to_big_battle")
+  b.story.facts[atat_cue_done] = 1
+  Scripts.mark(&b, 0x78, 1)
+  b.story.facts[music_stage] = 2
+  Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 2)
+  Scripts.play_short(&b, 4)
+}
+
+positional fn schedule_rogue_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_rogue), n5)
+  b.story.facts[music_stage] = 1
+  Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+}
+
+positional fn show_rogue(b: &Battles.Battle) {
+  Scripts.show(&b, "Camera_on_Rogue")
+  Scripts.say_after(&b, 0x2BD, one)
+  Scripts.say_after(&b, 0x11A, zero)
+  Scripts.say_after(&b, 0x11B, zero)
+  Scripts.reward(&b, 1)
+  Scripts.play_short(&b, 3)
+}
+
+positional fn atst_wave_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x21C, n0_5)
+  Scripts.say_after(&b, 0x13E, zero)
+}
+
+positional fn probe_wave_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x230, n0_5)
+  Scripts.say_after(&b, 0x13A, zero)
+}
+
+positional fn walkers_advancing_cue(b: &Battles.Battle) {
+  if b.story.facts[atat_cue_done] == 0 and Scripts.counter(b, 3) == 6 {
+    b.story.facts[atat_cue_done] = 1
+    Scripts.say_after(&b, 0x226, zero)
+  }
+}

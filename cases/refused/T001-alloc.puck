@@ -1,5 +1,5 @@
 // edits mend it
-raw module Wrong
+module Wrong
 import Arenas
 import Memory
 fn from_arena(arena: &Arenas.Arena) -> bool {
@@ -8,7 +8,7 @@ fn from_arena(arena: &Arenas.Arena) -> bool {
   return length(all) == 8
 }
 fn grown(items: [u64], from: &Memory.Source) -> bool {
-  // says N011 placeholder "This parameter needs a writable view"
+  // says N011 placeholder "A writable view is needed here"
   let all = resize([u64; 8], &from, items) else { return false }
   return length(all) == 8
 }

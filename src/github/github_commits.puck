@@ -1,0 +1,182 @@
+/// Makes the bytes of a commit again from what the REST API of GitHub tells of it. The API gives no commit as it is: of
+/// its times it tells only when they were and not by which clock, and of its message not whether a line ends it. So
+/// each way that it can have been is tried until the bytes have the name that they have to have. What comes of this is
+/// the commit itself and no copy, which every other Git has by the same name.
+///
+///     let text = GitHubCommits.text_of(&room, &said, said.element(0, 0), id) else { return false }
+///
+/// Nothing comes of a commit with something else in it that the API leaves out, such as a header for the encoding of
+/// the message or for a tag that was merged. Few have that.
+module GitHubCommits
+import Arenas
+import GitIds
+import Instants
+import JsonTrees
+import Lists
+import Supplies
+import Texts
+import TimeTexts
+
+// The clocks of the world, in minutes from UTC: from that of Baker Island to that of Kiritimati, in steps of a quarter.
+const first_clock = -12 * 60
+const clock_step = 15
+const clocks = 105
+// Two people with two clocks are 11025 ways. A longer message than this takes too long to hold against all of them.
+const most_mixed: u64 = 1 << 15
+
+/// Returns the bytes of the commit [id], which the node [at] of [t] is, or `none` if they cannot be made again.
+export positional fn text_of(room: &Supplies.Supply, t: &JsonTrees.Tree, at: u32?, id: GitIds.Id) -> [u8]? {
+  // A list of commits has most of each in a member of its own, and the answer to a new one has not.
+  let inner: u32? = if let own = t.member(at, "commit") then own else at
+  let signature = t.text(t.at(inner, ["verification", "signature"])) else ""
+  let payload = t.text(t.at(inner, ["verification", "payload"])) else ""
+  if signature != "" { return signed(&room, payload, signature, id) }
+  let to = stack(Lists.List(u8))
+  room.push_all(&to, "tree ")
+  room.push_all(&to, t.text(t.at(inner, ["tree", "sha"])) else "")
+  let parents: u32? = t.member(at, "parents")
+  var one: u32? = t.first_of(parents)
+  while one != none bound greatest(u32) {
+    room.push_all(&to, "\nparent ")
+    room.push_all(&to, t.text(t.member(one, "sha")) else "")
+    one = t.next(parents, one)
+  }
+  let author = put_person(&room, &to, &t, t.member(inner, "author"), "\nauthor ") else { return none }
+  let committer = put_person(&room, &to, &t, t.member(inner, "committer"), "\ncommitter ") else { return none }
+  room.push_all(&to, "\n\n")
+  let message = t.text(t.member(inner, "message")) else { return none }
+  room.push_all(&to, message)
+  // Whether it is there is told by how much of this is held against the name.
+  room.push(&to, '\n')
+  if room.short { return none }
+  return by_clocks(&to, author, committer, id)
+}
+
+// Puts one line of a commit behind [to], and returns where its clock goes.
+positional fn put_person(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  t: &JsonTrees.Tree,
+  at: u32?,
+  what: [u8],
+) -> u32? {
+  let date = t.text(t.member(at, "date")) else { return none }
+  let when = TimeTexts.read_rfc3339(text = date) else { return none }
+  room.push_all(&to, what)
+  room.push_all(&to, t.text(t.member(at, "name")) else "")
+  room.push_all(&to, " <")
+  room.push_all(&to, t.text(t.member(at, "email")) else "")
+  room.push_all(&to, "> ")
+  room.push_number(&to, when.unix_seconds())
+  room.push(&to, ' ')
+  let place = to.count
+  room.push_all(&to, "+0000")
+  return place
+}
+
+// Returns the text of [to] with the clocks at [author] and [committer] that give it the name [id].
+positional fn by_clocks(to: &Lists.List(u8), author: u32, committer: u32, id: GitIds.Id) -> [u8]? {
+  let own = to.used()
+  for i in 0..clocks {
+    put_clock(&own, author, i)
+    put_clock(&own, committer, i)
+    if let text = named(own, id) { return text }
+  }
+  if length(own) > most_mixed { return none }
+  for i in 0..clocks {
+    put_clock(&own, author, i)
+    for k in 0..clocks {
+      put_clock(&own, committer, k)
+      if let text = named(own, id) { return text }
+    }
+  }
+  return none
+}
+
+positional fn put_clock(to: &[u8], at: u32, nth: u32 in 0..clocks) {
+  let minutes = first_clock + i32(nth) * clock_step
+  let far = u32(if minutes < 0 then -minutes else minutes) else 0
+  let digits = stack([u8; Texts.longest_number])
+  let there = to[at..u64(at) + 5] else { return }
+  there[0] = if minutes < 0 then '-' else '+'
+  let zone = Texts.padded(far / 60 * 100 + far % 60, 4, digits)
+  for i in 0..4 { there[i + 1] = zone[i] else '0' }
+}
+
+// Returns [text] with or without its last byte, as it has the name [id].
+positional fn named(text: [u8], id: GitIds.Id) -> [u8]? {
+  for own in stack([text, text[0..sat(length(text) - 1)]]) {
+    if (GitIds.of(.sha1, .commit, own) else GitIds.Id()) == id { return own }
+  }
+  return none
+}
+
+// A signature stands in the last header, and of a commit with one the API gives the bytes that were signed. Some were
+// made with an empty line behind the signature, and some were signed without the end of their last line.
+positional fn signed(room: &Supplies.Supply, payload: [u8], signature: [u8], id: GitIds.Id) -> [u8]? {
+  let end = Texts.find(text = payload, part = "\n\n") else { return none }
+  let front = payload[0..end + 1]
+  let message = payload[end + 1..] else ""
+  for behind in stack(["\n", "\n \n"]) {
+    let to = stack(Lists.List(u8))
+    room.push_all(&to, front)
+    room.push_all(&to, "gpgsig ")
+    for c in Texts.trimmed_end(signature) {
+      room.push(&to, c)
+      if c == '\n' { room.push(&to, ' ') }
+    }
+    room.push_all(&to, behind)
+    room.push_all(&to, message)
+    room.push(&to, '\n')
+    if room.short { return none }
+    if let text = named(to.used(), id) { return text }
+  }
+  return none
+}
+
+struct Tried { arena: Arenas.Arena room: Supplies.Supply tree: JsonTrees.Tree }
+
+positional fn is_found(memory: &[u8; 16384], text: [u8], commit: [u8]) -> bool {
+  let own = stack(Tried)
+  own.arena.over(memory)
+  own.room.open(&own.arena.source)
+  let id = GitIds.of(.sha1, .commit, commit) else { return false }
+  if not own.tree.read_from(text, &own.room) { return false }
+  return (text_of(&own.room, &own.tree, 0, id) else "") == commit
+}
+
+// The clocks of two people, a message whose last line has no end, and two parents.
+example {
+  let told = "{\"sha\":\"\",\"parents\":[{\"sha\":\"1111111111111111111111111111111111111111\"},{\"sha\":\"2222222222222222222222222222222222222222\"}],\"commit\":{\"tree\":{\"sha\":\"4b825dc642cb6eb9a060e54bf8d69288fbee4904\"},\"author\":{\"name\":\"Ada\",\"email\":\"a@b\",\"date\":\"2023-11-14T22:13:20Z\"},\"committer\":{\"name\":\"Bo\",\"email\":\"b@b\",\"date\":\"2023-11-14T22:13:21Z\"},\"message\":\"One\\n\\ntwo\",\"verification\":{\"verified\":false,\"signature\":null,\"payload\":null}}}"
+  let front = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent 1111111111111111111111111111111111111111\nparent 2222222222222222222222222222222222222222\n"
+  let memory = stack([u8; 16384])
+  let text = stack([u8; 512])
+  for end in stack([
+    "author Ada <a@b> 1700000000 +0545\ncommitter Bo <b@b> 1700000001 -1130\n\nOne\n\ntwo",
+    "author Ada <a@b> 1700000000 -0300\ncommitter Bo <b@b> 1700000001 -0300\n\nOne\n\ntwo\n",
+  ]) {
+    let w = stack(Texts.Writer(to = text))
+    w.write(front)
+    w.write(end)
+    is_found(memory, told, w.shortened())
+  }
+  // No clock of the world is 7 minutes ahead.
+  let w = stack(Texts.Writer(to = text))
+  w.write(front)
+  w.write("author Ada <a@b> 1700000000 +0007\ncommitter Bo <b@b> 1700000001 +0007\n\nOne\n\ntwo")
+  not is_found(memory, told, w.shortened())
+}
+
+// A commit that was signed, in the answer to a new one, and the same with the empty line that some signatures end with.
+example {
+  let told = "{\"message\":\"One\",\"verification\":{\"verified\":true,\"signature\":\"-----BEGIN\\n\\nab\\n-----END\\n\",\"payload\":\"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\\nauthor A <a> 1 +0007\\ncommitter A <a> 1 +0007\\n\\nOne\"}}"
+  let front = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a> 1 +0007\ncommitter A <a> 1 +0007\ngpgsig -----BEGIN\n \n ab\n -----END\n"
+  let memory = stack([u8; 16384])
+  let text = stack([u8; 512])
+  for end in stack(["\nOne", " \n\nOne", "\nOne\n"]) {
+    let w = stack(Texts.Writer(to = text))
+    w.write(front)
+    w.write(end)
+    is_found(memory, told, w.shortened())
+  }
+}

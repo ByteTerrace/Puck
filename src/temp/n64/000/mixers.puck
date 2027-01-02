@@ -3,8 +3,7 @@
 /// `hw_pitch.c`, and the mixing itself in a program for the console's signal processor.
 ///
 /// A sample lies in the cartridge, packed in 4 bits for each of its values, or it is speech, which somebody else hands
-/// over. The library has an echo too, which the menus ask for. But the game never gives it any room, so it stays silent
-/// and isn't here.
+/// over. The library has an echo too, which some of the menus ask for.
 module Mixers
 import Cartridges
 import Singles
@@ -13,7 +12,14 @@ export const voices_most: u32 = 32
 /// So many samples for each ear are put together at a time.
 export const block: u32 = 192
 /// How many samples in a second the console makes of the 22,047 that the game wants.
-export const rate: u32 = 22047
+export const usual_rate: u32 = 22047
+const clock: u32 = 48681812
+/// After so many blocks the instruments and the songs go on, which is about 60 times a second.
+export positional fn blocks_of(rate: u32 in 1..=65535) -> u32 in 1..=8 { return clamp((rate + 5760) / 11520, 1, 8) }
+/// How many it makes when that many are asked for.
+export positional fn rate_of(asked: u32 in 8000..=48000) -> u32 in 1..=65535 {
+  return clamp(clock / max((clock + asked / 2) / asked, 1), 1, 65535)
+}
 // So much of a sample is unpacked at a time.
 const window: u32 = 512
 const zero = Singles.zero
@@ -72,6 +78,8 @@ export struct Voice without == {
 }
 
 export struct Board without == {
+  echo: Echo
+  rate: u32 in 1..=65535 = usual_rate         // So many samples a second come out.
   voices: [Voice; voices_most]
   rest: [i32; 4]                              // What broken voices leave behind, so that nothing clicks. It gets less.
   last: [[i16; 4]; voices_most]               // The last sample of each voice in a block.
@@ -82,6 +90,18 @@ export struct Board without == {
   between: [[i16; 4]; 64]
 }
 /// What comes out: a sample for the left and the right.
+// An echo keeps what it has heard for up to 160 thousandths of a second.
+const echo_most: u32 = 5184
+export struct Echo without == {
+  is_on: bool = false
+  heard: [i16; echo_most]
+  long: u32 in block..=echo_most = block      // So much of that goes round,
+  at: u32 in 0..echo_most = 0                 // and here it goes on.
+  delay: u32 = 0
+  level: i32 in 0..=32767 = 0                 // How loud it comes back,
+  mix: i32 in 0..=32767 = 0                   // and how much of that is heard, and heard again.
+  tail: [i16; 4]
+}
 export struct Sound { frames: [i16x2; block] }
 
 const steps_at: u32 = 0x80095450
@@ -92,6 +112,7 @@ const between_at: u32 = 0x80095EC8
 export positional fn begin(b: &Board, rom: [u8]) {
   for i in 0..voices_most { b.voices[i] = Voice() }
   for i in 0..4 { b.rest[i] = 0 }
+  b.echo = Echo()
   for i in 0..voices_most { for k in 0..4 { b.last[i][k] = 0 } }
   for i in 0..block { b.behind[i] = 0 }
   for i in 0..130 { b.steps[i] = Cartridges.single_at(rom, Cartridges.table_at(steps_at + i * 4)) }
@@ -211,10 +232,53 @@ export positional fn set_volume(b: &Board, n: u32 in 0..voices_most, loud: u32, 
   v.wanted[3] = half_of(looked_up(b.steps[..], min(echo, 0x7F0000), 16).times(soft).times(highest))
 }
 
+// ---- The echo
+
+/// Has all echo that wants to, so many thousandths of a second later. [long] is how much it keeps in the same measure,
+/// [level] how loud it comes back, and [mix] how much of that is heard and echoes again, each being 256 for all.
+export positional fn begin_echo(
+  b: &Board,
+  long: u32 in 0..=1000,
+  delay: u32 in 0..=1000,
+  level: u32 in 0..=255,
+  mix: u32 in 0..=255,
+) {
+  let e = &b.echo
+  e.is_on = true
+  e.long = clamp(b.rate * long / 1000 / block * block + block, block, echo_most)
+  for i in 0..echo_most { e.heard[i] = 0 }
+  e.at = 0
+  e.delay = (b.rate * delay / 1000 + 3) & 0xFFFC
+  e.level = i32(level << 7)
+  e.mix = i32(mix << 7)
+}
+export positional fn end_echo(b: &Board) { b.echo.is_on = false }
+// What it keeps gets duller each time that it comes back.
+const dull: [i32; 4] = [0x51E, 0xF5C, 0x1999, 0x800]
+positional fn echo(e: &Echo, left: &[[i32; block]; 4]) {
+  let back = stack([i32; block + 4])
+  for i in 0..4 { back[i] = i32(e.tail[i]) }
+  let from = (u32(e.at) + e.long - e.delay % e.long) % e.long
+  for i in 0..block {
+    let v = held((i32(e.heard[(from + i) % e.long % echo_most]) * e.level + 0x4000) >> 15)
+    back[i + 4] = v
+    let heard = (v * e.mix) >> 15
+    for k in 0..2 { left[k][i] = held(wrap(left[k][i] + heard)) }
+  }
+  for i in 0..4 { e.tail[i] = i16(held(back[block + i])) }
+  for i in 0..block {
+    var all: i32 = 0
+    for k in 0..4 { all = wrap(all + ((e.mix * dull[k]) >> 15) * back[i + 1 + k]) }
+    left[3][i] = held(wrap(left[3][i] + (all >> 15)))
+    e.heard[(u32(e.at) + i) % e.long % echo_most] = i16(held(left[3][i]))
+  }
+  e.at = (u32(e.at) + block) % e.long % echo_most
+}
+
 // ---- One block
 
 // Goes on with the shape of a voice. False once it has faded away.
-positional fn shape(v: &Voice) -> bool {
+positional fn shape(v: &Voice, rate: u32 in 1..=65535) -> bool {
   let step: u32 = (block * 32000 / rate) << 11
   if not v.is_held and v.phase != .fading {
     fade(&v)
@@ -459,7 +523,7 @@ export positional fn mix(b: &Board, rom: [u8], speech: [Speech], to: &Sound) {
     if let more = reach.back { goes_to = begins + ((skip + more) & 0x7FFF) }
     if reach.again != none { goes_to = if v.form == .packed then v.loop & 31 else v.loop & 3 }
 
-    let goes_on = shape(&v)
+    let goes_on = shape(&v, b.rate)
     let loud = stack([i32; 4])
     let by = stack([i32; 4])
     for k in 0..4 {
@@ -497,6 +561,7 @@ export positional fn mix(b: &Board, rom: [u8], speech: [Speech], to: &Sound) {
     go_on(&v)
     v.life = if goes_on and not is_last then .goes_on else .silent
   }
+  if b.echo.is_on { echo(&b.echo, &left) }
   for i in 0..block {
     let from = i32(b.behind[i])
     to.frames[i] = (i16(held(wrap(left[0][i] + from))), i16(held(wrap(left[1][i] - from))))

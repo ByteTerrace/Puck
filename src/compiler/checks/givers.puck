@@ -64,10 +64,7 @@ export positional fn has_source(types: &Types.Table, type: u32) -> bool depth 8 
   if is_source(&types, type) { return true }
   let row = types.row(type)
   if row.is.form != .record { return false }
-  for part in types.parts(row.is.parts) {
-    if part.type != 0 and has_source(&types, part.type) { return true }
-  }
-  return false
+  return any(for part in types.parts(row.is.parts) { part.type != 0 and has_source(&types, part.type) })
 }
 
 /// Whether [type] is a bare address, of which nobody knows what lies there.
@@ -84,8 +81,7 @@ export positional fn contains(types: &Types.Table, of: u32, one: u32) -> bool de
     return contains(&types, row.is.of, one)
   }
   if row.is.form != .record and row.is.form != .choice { return false }
-  for part in types.parts(row.is.parts) { if part.type != 0 and contains(&types, part.type, one) { return true } }
-  return false
+  return any(for part in types.parts(row.is.parts) { part.type != 0 and contains(&types, part.type, one) })
 }
 
 /// Whether a view of what lies in a value of the type [shown] can lie in a value of the type [into]: that has a view or

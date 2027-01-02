@@ -1,0 +1,35 @@
+/// Oscillators of whole numbers for the sounds that a tick makes, the same on every machine. A phase is a part of a
+/// turn of which 2^32 is a whole one, so it goes on with `wrap`: a voice adds the same step for each sample, 2^32
+/// divided by the samples in a second for each hertz.
+module Synths
+
+/// A soft bow in place of a sine, of two parabolas from the highest 16 bits of the phase: 0 at a phase of 0, -1024 a
+/// quarter of a turn on, 0 again at half a turn and 1024 at three quarters.
+export positional fn bow(phase: u32) -> i64 in -1024..=1024 {
+  let x = i64(phase >> 16) - 32768
+  return clamp(x * (32768 - abs(x)) * 4 / 1048576)
+}
+
+/// A wave without corners from the highest 8 bits of the phase, and so in 256 steps: 0 at a phase of 0, -4096 a quarter
+/// of a turn on, 0 again at half a turn and 4096 at three quarters.
+export positional fn wave(phase: u32) -> i32 in -4096..=4096 {
+  let x: i32 in -128..=127 = clamp(i32(phase >> 24) - 128)
+  let y = x * (128 - abs(x))
+  return clamp(y)
+}
+
+example {
+  bow(0) == 0 and bow(0x40000000) == -1024 and bow(0x80000000) == 0 and bow(0xc0000000) == 1024
+  wave(0) == 0 and wave(0x40000000) == -4096 and wave(0x80000000) == 0 and wave(0xc0000000) == 4096
+  // What lies below the bits that count changes nothing.
+  bow(0x4000ffff) == -1024 and wave(0x40ffffff) == -4096
+}
+
+// The second half of a turn is the first one upside down.
+example {
+  for i in 0..64u32 {
+    let phase = wrap(i * 0x02000000)
+    let over = wrap(phase + 0x80000000)
+    bow(over) == -bow(phase) and wave(over) == -wave(phase)
+  }
+}

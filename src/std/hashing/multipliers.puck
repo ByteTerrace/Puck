@@ -8,11 +8,19 @@ import Primes
 /// 3, 6.4). The high half is the same for 32 bits.
 export const golden: u64 = (Primes.root_fraction(rank = 2, cube = false) + (1 << bits(u64))) / 2
 
-/// The largest prime below 2^32 divided by the golden ratio.
+/// The high half of [golden]: 2^32 divided by the golden ratio, rounded down.
+export const golden_word: u32 = golden >> bits(u32)
+
+/// The largest prime below [golden_word].
 export const golden_prime: u32 = {
-  let prime = Primes.previous_prime(n = golden >> bits(u32)) else 0
+  let prime = Primes.previous_prime(n = golden_word) else 0
   wrap(prime)
 }
+
+/// The two multipliers of Stafford's mix 13, which David Stafford found with the shifts beside them by a search
+/// ("Better Bit Mixing", 2011). [SplitMix64] ends with it. No formula gives them.
+export const stafford_first: u64 = 0xBF58476D1CE4E5B9
+export const stafford_second: u64 = 0x94D049BB133111EB
 
 /// The first multiplier of the last steps of MurmurHash3 (Appleby, 2011). A search found it, as one of two with which a
 /// change of one bit changes each bit of the result about half the time. No formula gives it.
@@ -42,6 +50,7 @@ export const jenkins_prime: u32 = 0x165667B1
 // As the hashes that use them print them.
 example {
   golden == 0x9E3779B97F4A7C15 and golden & 1 == 1
+  golden_word == 0x9E3779B9 and stafford_first & 1 == 1 and stafford_second & 1 == 1
   golden_prime == 0x9E3779B1 and golden_prime == 2654435761
   murmur_prime == 0x85EBCA77
   murmur_second_prime == 3266489917 and wang_prime == 668265263 and jenkins_prime == 374761393

@@ -10,7 +10,7 @@
 ///     }
 ///
 /// What it allocates lives in [Program.arena] until it ends.
-raw module Program
+module Program
 import Arenas
 import Console
 import Environment
@@ -33,7 +33,7 @@ export struct Program {
 
 /// Opens [p] for the process that began with [start]. It returns `false` if the system gives no memory, which [end]
 /// then says.
-export positional fn open(p: &Program, start: ptr, why: &SystemErrors.Failure) -> bool {
+export positional unsafe fn open(p: &Program, start: ptr, why: &SystemErrors.Failure) -> bool {
   p.environment = Environment.Environment(start = start)
   Startup.open_memory(start = start, to = &p.system)
   let chance = stack([u8; 8])
@@ -50,7 +50,7 @@ export positional fn open(p: &Program, start: ptr, why: &SystemErrors.Failure) -
 /// Returns why [failure] came to be, in a few words that stay as long as [Program.room]. [SystemErrors.said_of] does
 /// the same without memory.
 export positional fn reason(p: &Program, failure: &SystemErrors.Failure) -> [u8] {
-  let words: [u8] = p.room.copy(said(&failure, stack([u8; SystemErrors.longest])))
+  let words: [u8] = p.room.copy(SystemErrors.said_of(&failure, stack([u8; SystemErrors.longest])))
   return if p.room.short then "the system gives no memory" else words
 }
 
@@ -65,17 +65,13 @@ export positional fn end(p: &Program, code: u32) -> u32 {
       "not all was written to ",
       why.path,
       ": ",
-      said(&why, stack([u8; SystemErrors.longest])),
+      SystemErrors.said_of(&why, stack([u8; SystemErrors.longest])),
       "\n"
     ]) {
       Console.write_error(text)
     }
   }
   return code_of(code, lacks(&p.room) or Console.has_lost(&why))
-}
-
-positional fn said(why: &SystemErrors.Failure, to: &[u8; SystemErrors.longest]) -> [u8] {
-  return SystemErrors.said_of(&why, &to)
 }
 
 // Whether there was no memory for something, or for the program itself.
@@ -87,11 +83,11 @@ positional fn code_of(code: u32, is_wrong: bool) -> u32 { return if code == 0 an
 
 example { code_of(0, false) == 0 and code_of(0, true) == 1 and code_of(3, true) == 3 }
 
-foreign puck { fn body(start: ptr) -> u32 }
+unsafe { foreign puck { fn body(start: ptr) -> u32 } }
 
 struct Task { work: ptr start: ptr code: u32 is_done: u32 }
 
-fn run_task(given: ptr) -> u32 {
+unsafe fn run_task(given: ptr) -> u32 {
   let t = &Task(given)
   let code = body(at = t.work, start = t.start)
   t.code = code
@@ -104,7 +100,7 @@ fn run_task(given: ptr) -> u32 {
 /// Runs the function at [work], an `fn(start: ptr) -> u32`, on a thread with a stack of [stack] bytes, and returns its
 /// exit code. It is for what goes deep, since the stack that a system gives a program is short: 1 MiB on Windows.
 /// Without a thread it says why on standard error and returns 1.
-export fn run(work: ptr, start: ptr, stack: u64) -> u32 {
+export unsafe fn run(work: ptr, start: ptr, stack: u64) -> u32 {
   let t = stack(Task(work = work, start = start, code = 0, is_done = 0))
   let code = Threads.start(work = address(run_task), given = address(t), stack = stack)
   if code != 0 {

@@ -10,16 +10,19 @@
 ///
 /// Says what is spoken over a made-up network to another device, whose clock runs faster by the number that is given,
 /// and writes what that hears. `raw` leaves out what is done against noise. With 0 minutes the file goes over it once.
-raw module SoundTrials takes Arenas, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module SoundTrials
 import Arenas
 import Cleaners
 import Echoes
-import Native
+import Lcg32
+import Mixes
+import Network
 import Os
 import Pages
 import Spectra
 import VoiceTalks
 import Texts
+import Float32
 
 const block: u32 = Echoes.block
 const most: u32 = 48000 * 40
@@ -48,9 +51,9 @@ positional fn told(text: [u8], count: i64) {
 }
 
 positional fn read(path: [u8; 1024], to: &[i16; most]) -> u32 {
-  let file = Os.open_read(path = address(path))
+  let file = unsafe { Os.open_read(path = address(path)) }
   if file == 0 { return 0 }
-  let bytes = view_from_pointer(&[u8], address(to), size(to))
+  let bytes = unsafe { view_from_pointer(&[u8], address(to), size(to)) }
   var count: u64 = 0
   while count < length(bytes) bound 1 << 24 else { return 0 } {
     let got = Os.read(file = file, to = &bytes[count..]) else 0
@@ -74,20 +77,22 @@ positional fn decibels(power: float32) -> i64 {
     rest = rest * 2.0
     tenths = max(tenths - 301, -100000)
   }
-  return (tenths + Spectra.nearest((rest - 1.0) * 301.0)) / 100
+  return (tenths + Float32.nearest_bounded((rest - 1.0) * 301.0)) / 100
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let kept = stack([[u8; 1024]; 4])
-  for i in 0..4 { let _ = Os.argument(start = start, index = i + 1, to = &kept[i]) else "" }
+  for i in 0..4 { let _ = unsafe { Os.argument(start = start, index = i + 1, to = &kept[i]) else "" } }
   let numbers = stack([u32 in 0..=1000000; 5])
   for i in 0..5 {
     let word = stack([u8; 1024])
-    numbers[i] = u32(min(
-      Texts.parse_u64(text = Os.argument(start = start, index = i + 5, to = &word) else "") else 0,
-      1000000,
-    ))
+    unsafe {
+      numbers[i] = u32(min(
+        Texts.parse_u64(text = Os.argument(start = start, index = i + 5, to = &word) else "") else 0,
+        1000000,
+      ))
+    }
   }
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
@@ -112,7 +117,7 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
   var loud: float32 = 0.05
   var taps: u32 in 0..=1000 = 0
   for i in 576..room_long {
-    state = wrap(state * 1664525 + 1013904223)
+    state = Lcg32.next(state)
     let chance = float32(i32(state >> 16) - 32768) * 0.0000305
     if (i % 7 == 0 or i < 700) and taps < 1000 {
       own.way[i] = chance * loud
@@ -125,7 +130,7 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
   for i in 0..count {
     var sum_: float32 = 0.0
     if i >= room_long { for k in 0..taps { sum_ = sum_ + own.way[own.taps[k]] * float32(own.played[i - own.taps[k]]) } }
-    state = wrap(state * 1664525 + 1013904223)
+    state = Lcg32.next(state)
     let noise = float32(i32(state >> 16) - 32768) * 0.0005
     let voice: float32 = if i >= half then float32(own.spoken[i]) else 0.0
     own.heard[i] = clamp((sum_ + noise + voice) * 0.0000305, -1.0, 1.0)
@@ -151,7 +156,7 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
     Cleaners.clean(&own.cleaner, own.turns, Cleaners.Wishes(), rest, own.echo.left, &clean)
     if at < half and Cleaners.is_voice(own.cleaner) { spoken_blocks = min(spoken_blocks + 1, 100000) }
     for i in 0..block {
-      own.out[at + i] = i16(clamp(Spectra.nearest(clean[i] * 32767.0), -32768, 32767)) else { return 1 }
+      own.out[at + i] = Mixes.sample16(clean[i]) else { return 1 }
       // After three seconds it should know the room.
       if at > 144000 and at < half {
         before = before + heard[i] * heard[i]
@@ -173,9 +178,9 @@ positional fn echo(own: &Room, count: u32 in 0..=most, path: [u8; 1024]) -> u32 
   told("blocks taken for a voice while only the loudspeaker spoke ", spoken_blocks)
   told("of ", i64(half / block))
   told("ns a block ", i64(min(time / (count / block + 1), 1000000000)))
-  let _ = Os.remove(path = address(path))
-  let file = Os.open_over(path = address(path))
-  let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(count) * 2))
+  let _ = unsafe { Os.remove(path = address(path)) }
+  let file = unsafe { Os.open_over(path = address(path)) }
+  let _ = unsafe { Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(count) * 2)) }
   Os.close(file = file)
   return 0
 }
@@ -233,11 +238,11 @@ positional fn talk(
     if size > 0 {
       wrap(sent += 1)
       wrap(bytes += size)
-      state = wrap(state * 1664525 + 1013904223)
+      state = Lcg32.next(state)
       if (state >> 16) % 100 < numbers[0] {
         wrap(lost += 1)
       } else {
-        state = wrap(state * 1664525 + 1013904223)
+        state = Lcg32.next(state)
         // Mostly on time, and now and then much later, so that one overtakes another.
         let chance = (state >> 16) % 1000
         let late = if chance > 900 then u64(numbers[2]) * 48000000 * (chance - 900) / 100
@@ -265,11 +270,7 @@ positional fn talk(
       let place = u64(n) * block
       if place < most - block {
         for i in 0..block {
-          own.out[place + i] = i16(clamp(
-            Spectra.nearest((left[i] + right[i]) * 0.7071 * 32767.0),
-            -32768,
-            32767,
-          )) else { break }
+          own.out[place + i] = Mixes.sample16((left[i] + right[i]) * 0.7071) else { break }
         }
       }
     }
@@ -285,9 +286,13 @@ positional fn talk(
   told("ms that it waits ", i64(v.wants / 48))
   told("ns to speak 10 ms ", i64(min(speaks / max(rounds, 1), 1 << 40)))
   told("ns to hear 10 ms ", i64(min(hears / max(rounds, 1), 1 << 40)))
-  let _ = Os.remove(path = address(path))
-  let file = Os.open_over(path = address(path))
-  let _ = Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(min(count, rounds * block)) * 2))
+  let _ = unsafe { Os.remove(path = address(path)) }
+  let file = unsafe { Os.open_over(path = address(path)) }
+  let _ = unsafe {
+    Os.write(file = file, bytes = view_from_pointer([u8], address(own.out), u64(min(count, rounds * block)) * 2))
+  }
   Os.close(file = file)
   return 0
 }
+
+program SoundTrials { entry SoundTrials }

@@ -26,6 +26,7 @@ import Relations
 import Results
 import Shorts
 import Whereabouts
+import Views
 
 const nowhere: u32 = Core.nowhere
 
@@ -48,7 +49,7 @@ export positional fn most_turns(k: &Proof.Knowledge, at: u32) -> u32? {
   return turns
 }
 
-export const from_moving: u32 = 1 << 31
+const from_moving: u32 = 1 << 31
 
 // How many trials there are at most, and from which one on a guess that does not hold is given up at once.
 export const most_trials: u32 = 12
@@ -616,13 +617,11 @@ export positional fn again(k: &Proof.Knowledge, own: Core.Step) {
 
 positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
   let all = k.turning.used()
-  let nth = first(for n in 0..length(all) where all[length(all) - 1 - n].step == own.to { length(all) - 1 - n }) else {
-    return
-  }
-  let turning = all[nth] else Proof.Turning()
+  let nth = Views.last_position(items = all, matches = (it) { it.step == own.to }) else { return }
+  let turning = all[nth]
   if not turning.is_trial { return }
   // A trial within this turn says nothing of it. The loop that it is for is walked once more with what stayed.
-  let within = all[nth + 1..] else []
+  let within = all[nth + 1..]
   if any(for one in within { one.is_trial }) { return }
   var has_moved = turning.has_moved
   for at in turning.moving.at..sat(turning.moving.at + turning.moving.count) {

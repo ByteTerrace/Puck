@@ -1,0 +1,13 @@
+// puckc check --unreached prints "3 declarations, 0 unreached"
+// The console can ask tide.cast(size = Tide.large).
+module Tide
+export const large: u32 = 20
+state { latest: u32 = 0 }
+export fn cast(own: &State, who: asker in 0..2, size: u32) { own.latest = size }
+
+world tide {
+  rate 60
+  sea: Tide()
+  export cast = sea.cast
+  budget { cpu 64 KiB, gpu 0 }
+}

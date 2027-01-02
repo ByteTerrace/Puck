@@ -1,0 +1,154 @@
+/// What a Candypop Bud does by itself. From `Pom.cpp`, `PomMgr.cpp` and `PomState.cpp` of the original.
+module BudHunts
+import Bearings
+import Buds
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Sprouts
+import Squads
+import Terrains
+
+const n50: Gekkos.Single = Gekkos.of("50")
+const n110: Gekkos.Single = Gekkos.of("110")
+const n750: Gekkos.Single = Gekkos.of("750")
+
+/// `Mgr::birth`: no purple and no white one grows on the first floors, and no white one in the second cave of the
+/// woods, for who has 20 already.
+export positional fn grows(c: Casts.Cast, id: u32) -> bool {
+  if id == Buds.black { return not c.is_early or c.brought[3] < 20 }
+  if id == Buds.white { return not (c.is_early or c.cave == Casts.second_woods) or c.brought[4] < 20 }
+  return true
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  if c.foes[f].state == Buds.shoots { Foes.mark(&c, f, Casts.may_sleep) }
+  c.foes[f].state = to
+  if to != Buds.waits {
+    c.notes[f].k[Buds.can_be_touched] = 0
+    if to != Buds.swings { c.notes[f].k[Buds.swallows] = 0 }
+    c.notes[f].n[Buds.open] = Gekkos.zero
+  }
+  if to == Buds.dies or to == Buds.shoots { Foes.clear(&c, f, Casts.may_sleep) }
+  Foes.start_motion(&c, f, i32(min(to, 5)))
+}
+/// `onInit`. Those that come down later stay where they land.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, comes_down: bool) {
+  if comes_down {
+    Foes.clear(&c, f, Casts.is_proof)
+    Foes.mark(&c, f, Casts.shows_hurt)
+    Foes.unfix(&c, f)
+  } else {
+    Foes.mark(&c, f, Casts.is_proof)
+    Foes.clear(&c, f, Casts.shows_hurt)
+    Foes.fix(&c, f)
+  }
+  Foes.clear(&c, f, Casts.meets_boards | Casts.leaves_remains | Casts.ends_loudly | Casts.shows_health)
+  Foes.mark(&c, f, Casts.no_stone)
+  c.foes[f].is_calm = true
+  c.foes[f].is_living = false
+  let id = c.foes[f].id
+  c.notes[f].k[Buds.color] = if id == Buds.queen then 1 else i32(min(sat(id - Buds.first), 4))
+  c.notes[f].k[Buds.most] = Foes.rest(c, f, if id == Buds.queen then Buds.queen_takes else Buds.takes).cut()
+  c.notes[f].k[Buds.gives] = if id == Buds.queen then Foes.rest(c, f, Buds.queen_gives).cut() else 1
+  c.notes[f].k[Buds.taken] = 0
+  c.notes[f].k[Buds.can_be_touched] = 0
+  c.notes[f].k[Buds.swallows] = 0
+  c.notes[f].n[Buds.open] = Gekkos.zero
+  c.notes[f].n[Buds.colored] = Gekkos.zero
+  c.notes[f].who[Buds.guest] = none
+  c.foes[f].state = Buds.waits
+  change(&c, f, Buds.waits)
+}
+/// Who has just fallen into it is in its mouth.
+export positional fn settle(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not Buds.is_one(c.foes[f].id) { return }
+  let who = c.notes[f].who[Buds.guest] else { return }
+  c.notes[f].who[Buds.guest] = none
+  let i = Casts.piki_of(who) else { return }
+  if Pikis.be_eaten(&c, i, Casts.foe_body(f), 0) { wrap(c.notes[f].k[Buds.taken] += 1) }
+}
+// `changePomColor`.
+positional fn take_color(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id != Buds.queen { return }
+  if c.notes[f].n[Buds.colored].above(Foes.rest(c, f, Buds.color_time)) {
+    c.notes[f].k[Buds.color] = if c.notes[f].k[Buds.color] >= 2 then 0 else wrap(c.notes[f].k[Buds.color] + 1)
+    c.notes[f].n[Buds.colored] = Gekkos.zero
+  } else {
+    c.notes[f].n[Buds.colored] = c.notes[f].n[Buds.colored].plus(c.world.time)
+  }
+}
+// `shotPikmin`.
+positional fn shoot(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  var from = c.bodies[b].w.at
+  from.y = from.y.plus(n50)
+  let many = wrap(c.foes[f].stuck * c.notes[f].k[Buds.gives])
+  let color: u32 in 0..Squads.colors = u32(c.notes[f].k[Buds.color]) else 0
+  let all = stack([u32; Casts.pikis_most])
+  let count = Pikis.list_on(c, b, &all)
+  for k in 0..count {
+    let i: u32 in 0..Casts.pikis_most = all[k] else { continue }
+    if not c.bodies[Casts.body_of(i)].in_mouth { continue }
+    if c.foes[f].id != Buds.queen and c.members[i].color == color { wrap(c.notes[f].k[Buds.taken] -= 1) }
+    Pikis.die(&c, i)
+  }
+  for _ in 0..max(many, 0) {
+    if not Sprouts.has_room(c) { continue }
+    let angle = Floorplans.share(&c.dice, Bearings.turn)
+    let flight = Points.Point(x = n110.times(Bearings.cosine(angle)), y = n750, z = n110.times(Bearings.sine(angle)))
+    let _ = Sprouts.throw(&c, color, 0, from, flight)
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_touched = Foes.has(c, f, Casts.was_met)
+  let cue = c.foes[f].cue else 999
+  match c.foes[f].state {
+    Buds.waits {
+      take_color(&c, f)
+      change(&c, f, Buds.opens)
+    }
+    Buds.dies { if cue == Poses.ended { Falls.kill(&c, f) } }
+    Buds.opens {
+      take_color(&c, f)
+      if c.notes[f].k[Buds.can_be_touched] != 0 {
+        if is_touched { change(&c, f, Buds.swings) }
+      } else if cue == 2 {
+        c.notes[f].k[Buds.can_be_touched] = 1
+        c.notes[f].k[Buds.swallows] = 1
+      }
+    }
+    Buds.closes { if cue == Poses.ended { change(&c, f, if c.foes[f].stuck != 0 then Buds.shoots else Buds.waits) } }
+    Buds.shoots {
+      if cue == 2 {
+        shoot(&c, f)
+      } else if cue == Poses.ended {
+        change(&c, f, if Buds.is_full(c, f) then Buds.dies else Buds.waits)
+      }
+    }
+    Buds.swings {
+      take_color(&c, f)
+      c.notes[f].n[Buds.open] = c.notes[f].n[Buds.open].plus(c.world.time)
+      if c.notes[f].n[Buds.open].above(Foes.rest(c, f, Buds.open_time)) or Buds.is_full(c, f) {
+        change(&c, f, Buds.closes)
+      } else if c.notes[f].k[Buds.can_be_touched] != 0 {
+        if is_touched { change(&c, f, Buds.swings) }
+      } else if cue == Poses.ended {
+        c.notes[f].k[Buds.can_be_touched] = 1
+      }
+    }
+    else { }
+  }
+  if not Foes.has(c, f, Casts.shows_hurt) or c.bodies[Casts.foe_body(f)].w.floor == Terrains.no_face { return }
+  if Foes.has(c, f, Casts.is_fixed) {
+    Foes.mark(&c, f, Casts.is_proof)
+    Foes.clear(&c, f, Casts.shows_hurt)
+  } else {
+    Foes.fix(&c, f)
+  }
+}

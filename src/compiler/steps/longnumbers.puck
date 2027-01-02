@@ -104,13 +104,13 @@ export positional fn product(l: &Lowered.Lowered, a: [u32], b: [u32]) -> [u32] {
   let zero = l.zero(word_type())
   let words = count(a)
   let sums = stack(Lists.List(u32))
-  for _ in 0..words { l.c.room.push(&sums, zero) }
+  l.c.room.push_repeated(&sums, zero, words)
   for i in 0..words {
     // One word of [a] times all of [b], added from its place on.
     let x = at(&l, a, i)
     if l.known(x) == 0 { continue }
     let row = stack(Lists.List(u32))
-    for _ in 0..words { l.c.room.push(&row, zero) }
+    l.c.room.push_repeated(&row, zero, words)
     var above = zero
     for k in 0..words - i {
       let y = at(&l, b, k)
@@ -285,7 +285,7 @@ positional fn by_bits(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: bool) ->
   let words = count(a)
   let starts = stack(Lists.List(u32))
   l.c.room.push_all(&starts, a)
-  for _ in 0..words { l.c.room.push(&starts, zero) }
+  l.c.room.push_repeated(&starts, zero, words)
   let row = l.put(Pir.Step(op = .loop, traits = .indexed, number = 64 * words), starts.used())
   let outer = l.region
   let region = l.c.region(row)

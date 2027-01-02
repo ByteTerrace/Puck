@@ -13,7 +13,9 @@
 module ChainProofs
 import Arenas
 import Circuits
+import Integers
 import Lists
+import Multipliers
 import Solver
 import Spans
 import SplitMix64
@@ -161,7 +163,7 @@ positional fn plan(c: &Solver.Clauses, w: &Walk, order: [u32]) {
       }
       put(levels, at, level)
       if level > own.place { put(waiting, of(awaited, at), of(waiting, of(awaited, at)) + 1 else 0) }
-      c.room.push(&keys, (u64(level) << 32) | k)
+      c.room.push(&keys, Integers.u64_of(high = level, low = wrap(u32(k))))
     }
     // The one for which the most wait is the next, and of several the first, which stands below the others.
     var next: u32 = 0
@@ -328,7 +330,7 @@ positional fn done(w: &Walk, cut: Cut, own: u64, side: u32) -> u64? {
 // The number of the choice [made] behind the cut [k], from 1, among those from [first] on. [from] says what led to it.
 positional fn noted(c: &Solver.Clauses, w: &Walk, k: u32, first: u32, made: u64, from: u32) -> u32 {
   let stamp = (u64(k) + 1) << 32
-  var at = wrap(made * 0x9E3779B97F4A7C15) >> (64 - table_bits)
+  var at = wrap(made * Multipliers.golden) >> (64 - table_bits)
   while true bound 1 << table_bits {
     let entry = w.table[at] else { return 0 }
     if entry >> 32 != stamp >> 32 { break }

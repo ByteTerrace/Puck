@@ -1,0 +1,6 @@
+/// Where a divisor is a power of two the lines of `Integers.nearest_divide` are decided and take its place.
+// puckc ask Halves.half --steps --cache-report prints "known to hold, {..} decided anew"
+module Halves
+import Integers
+fn half(all: i32) -> i32 { return Integers.nearest_divide(a = all, b = 2) }
+example { half(all = 8) == 4 and half(all = 20) == 10 }

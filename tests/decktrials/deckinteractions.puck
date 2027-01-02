@@ -1,0 +1,804 @@
+/// Drives the controls of diagnostic cartridges and distinguishes their answers from observations of input.
+module DeckInteractions
+import Console
+import Crcs
+import DeckBoards
+import DeckCartridges
+import DeckMachines
+import DeckPictures
+import DeckProcessors
+import DeckReports
+import Stands
+import Texts
+import Views
+
+// Wait for initialization before the first input. Releases must last through at least one poll.
+positional fn settle(s: &Stands.Stand) {
+  for _ in 0..90 { s.go(s.frame_ticks()) }
+}
+
+positional fn tap(s: &Stands.Stand, keys: DeckMachines.Buttons) {
+  s.deck.press(0, keys)
+  for _ in 0..4 { s.go(s.frame_ticks()) }
+  s.deck.press(0, .none)
+  for _ in 0..12 { s.go(s.frame_ticks()) }
+}
+
+// The SNROM test displays decimal digits using tile 0x10 for 1, and a letter O for zero.
+positional fn delay_is(s: &Stands.Stand, n: u8 in 10..=80) -> bool {
+  return s.deck.ram[0x1C] == n
+      and s.deck.picture.memory[0x21D] == 15 + n / 10
+      and s.deck.picture.memory[0x21E] == (if n % 10 == 0 then 0x2E else 15 + n % 10)
+}
+
+example {
+  let s = stack(Stands.Stand)
+  s.deck.ram[0x1C] = 17
+  s.deck.picture.memory[0x21D] = 0x10
+  s.deck.picture.memory[0x21E] = 0x15
+  not delay_is(&s, 17)
+  not delay_is(&s, 16)
+  s.deck.picture.memory[0x21E] = 0x16
+  delay_is(&s, 17)
+}
+
+positional fn delay(s: &Stands.Stand) -> bool {
+  if not delay_is(&s, 16) { return false }
+  tap(&s, .right)
+  if not delay_is(&s, 17) { return false }
+  tap(&s, .up)
+  if not delay_is(&s, 27) { return false }
+  tap(&s, .left)
+  if not delay_is(&s, 26) { return false }
+  tap(&s, .down)
+  return delay_is(&s, 16)
+}
+
+positional fn banks(s: &Stands.Stand) -> bool {
+  let p = &s.deck.picture
+  if p.control != 0xB0 or s.deck.ram[7] != 0 { return false }
+  tap(&s, .right)
+  if s.deck.ram[7] != 1 or s.deck.ram[10] != 4 { return false }
+  tap(&s, .left)
+  if s.deck.ram[7] != 0 or s.deck.ram[10] != 8 { return false }
+  tap(&s, .a)
+  if p.control != 0xB8 { return false }
+  tap(&s, .b)
+  if p.control != 0xA8 { return false }
+  tap(&s, .start)
+  // In 8x8 mode $2007 uses set A even after a write to set B. Each 1 KiB bank ends with its index.
+  if p.control != 0x88 { return false }
+  for i in 0..8 { if s.deck.ram[10 + i] != i { return false } }
+  tap(&s, .select)
+  if s.deck.board.five.extra_mode != 1 { return false }
+  tap(&s, .up)
+  return s.deck.ram[6] == 0xFF
+}
+
+// Both cartridges invert the serial byte to obtain a position increasing to the right.
+// The first uses port 1. The second detects a Vaus on port 2 by its button.
+positional fn dial_is(s: &Stands.Stand, position: u8 in 0x30..=255, pressed: bool) -> bool {
+  let p = &s.deck.picture
+  return s.deck.ram[3] == position
+      and p.objects[0] == 0x47
+      and p.objects[1] == (if pressed then 2 else 1)
+      and p.objects[3] == position - 0x30
+      and p.memory[0x172] == 16 + (position >> 4)
+      and p.memory[0x173] == 16 + (position & 15)
+}
+
+example {
+  let s = stack(Stands.Stand)
+  s.deck.ram[3] = 0x62
+  s.deck.picture.objects[0] = 0x47
+  s.deck.picture.objects[1] = 2
+  s.deck.picture.objects[3] = 0x32
+  s.deck.picture.memory[0x172] = 0x16
+  s.deck.picture.memory[0x173] = 0x12
+  dial_is(&s, 0x62, true)
+  not dial_is(&s, 0x62, false)
+  s.deck.picture.memory[0x173] = 0x13
+  not dial_is(&s, 0x62, true)
+}
+
+positional fn indicator(objects: [u8], position: u8) -> bool {
+  // The character's size changes. Locate the row of three markers by the two limit sprites.
+  for i in 0..62u32 {
+    let at = i * 4
+    let markers = objects[at..at + 12] else { return false }
+    if markers[0] == 127
+        and markers[1] == 4
+        and markers[4] == 127
+        and markers[5] == 4
+        and markers[8] == 127
+        and markers[9] == 5
+        and markers[11] == position {
+      return true
+    }
+  }
+  return false
+}
+
+example {
+  let sample: [u8] = [127, 4, 0, 98, 127, 4, 64, 242, 127, 5, 0, 165]
+  indicator(sample, 165)
+  not indicator(sample, 98)
+  not indicator(sample[0..11], 165)
+}
+
+positional fn paddle(s: &Stands.Stand, second: bool) -> bool {
+  let port: u32 = if second then 1 else 0
+  if not second and s.deck.ram[3] != 0xFF { return false }
+  // Exercise the marked range of PaddleTest, then move back to an asymmetric interior value.
+  for n in stack([0x62u8, 0xF2, 0xA5]) {
+    let pressed = n == 0x62
+    s.deck.pads[port].paddle = ~n
+    s.deck.press(port, if pressed then .a else .none)
+    for _ in 0..4 { s.go(s.frame_ticks()) }
+    if second {
+      if s.deck.ram[0x19] != 3 or s.deck.ram[0x1C] != n or not indicator(s.deck.picture.objects, n) { return false }
+    } else if n < 0x30 or not dial_is(&s, n, pressed) {
+      return false
+    }
+  }
+  return not second or (s.deck.ram[0x1A] == 0x62 and s.deck.ram[0x1B] == 0xF2)
+}
+
+// volumes/src/sound.s raises the DAC baseline twice by 48. Each burst ends 30 above its baseline.
+// Only check the control sequence. The analog levels still need a recording for comparison.
+positional fn volumes(s: &Stands.Stand) -> bool {
+  let levels = stack([0u8, 30, 48, 78, 96, 126])
+  tap(&s, .a)
+  var next: u32 = 0
+  for _ in 0..3600 {
+    s.go(s.frame_ticks())
+    if s.deck.sound.samples.level == levels[next] {
+      next += 1
+      if next == length(levels) { return true }
+    }
+  }
+  return false
+}
+
+positional fn sound(s: &Stands.Stand) -> bool {
+  tap(&s, .right)
+  tap(&s, .down)
+  if s.deck.ram[0x12] != 7 or s.deck.ram[0x11] != 1 { return false }
+  tap(&s, .left)
+  tap(&s, .up)
+  tap(&s, .a)
+  if s.deck.ram[0] != 1 { return false }
+  tap(&s, .select)
+  tap(&s, .a)
+  if s.deck.ram[0x10] != 1 or s.deck.ram[4] != 1 { return false }
+  tap(&s, .start)
+  return s.deck.ram[0] == 1 and s.deck.ram[4] == 1
+}
+
+// Both versions of 240pee replace the menu with a test card and restore it on Start.
+positional fn card(s: &Stands.Stand) -> bool {
+  let menu = stack([u8; 960])
+  Views.copy(to = &menu, from = s.deck.picture.memory[0..960])
+  if not any(for tile in menu where tile != 0) { return false }
+  tap(&s, .a)
+  if Views.equals(a = menu, b = s.deck.picture.memory[0..960]) { return false }
+  tap(&s, .start)
+  return Views.equals(a = menu, b = s.deck.picture.memory[0..960])
+}
+
+// MMC5 Executable ExRAM increments six bar phases in the RAM routine once per vertical blank.
+positional fn copper(s: &Stands.Stand) -> bool {
+  if DeckReports.row(s.deck.picture.memory, 1) != "MMC5 Executable ExRAM Test" { return false }
+  let base = s.deck.ram[4]
+  var executed = false
+  for picture in 0..12u32 {
+    for i in 0..6u32 {
+      if s.deck.ram[4 + i] != wrap(base + u8(16 * i + picture)) { return false }
+    }
+    let pc = s.deck.processor.pc
+    if pc >= 0x5C00 and pc < 0x6000 { executed = true }
+    s.go(s.frame_ticks())
+  }
+  return executed
+}
+
+// Each pair of successive values written to VRC2a selects one 1 KiB bank.
+// Check the order over a complete wrap, starting wherever the first sample lands.
+positional fn next_bank(previous: u32, current: u32) -> bool {
+  return current == (wrap(previous + 1) & 127)
+}
+
+example {
+  next_bank(0, 1)
+  next_bank(127, 0)
+  not next_bank(1, 1)
+  not next_bank(0, 2)
+}
+
+positional fn patterns(s: &Stands.Stand) -> bool {
+  let board = &s.deck.board
+  var previous: u32? = none
+  var changes: u32 = 0
+  for _ in 0..2200 {
+    s.go(s.frame_ticks())
+    let offset = board.pattern_windows[1] - board.patterns_at else { return false }
+    let index = offset / DeckBoards.pattern_window
+    if index >= 128 or offset % DeckBoards.pattern_window != 0 { return false }
+    if let last = previous {
+      if index == last { continue }
+      if not next_bank(last, index) { return false }
+      changes += 1
+      if changes == 128 { return true }
+    }
+    previous = index
+  }
+  return false
+}
+
+positional fn controls(s: &Stands.Stand, kind: DeckReports.Kind) -> bool? {
+  match kind {
+    delay {
+      // The older header omits board wiring. MMC1_A12/linkfile.txt names snrom.bin.
+      // Set it before the first cycle so that PPU A12 can turn work RAM off during sprite fetches.
+      s.deck.board.guards = true
+    }
+    banks, scroll_demo, scroll, objects, menu, television, dial, vaus, card, sound, volumes, copper, patterns { }
+    else { return none }
+  }
+  settle(&s)
+  if kind == .volumes { return volumes(&s) }
+  if s.deck.picture.mask & 8 == 0 { return false }
+  match kind {
+    sound { return sound(&s) }
+    card { return card(&s) }
+    copper { return copper(&s) }
+    patterns { return patterns(&s) }
+    delay { return delay(&s) }
+    banks { return banks(&s) }
+    dial, vaus { return paddle(&s, kind == .vaus) }
+    scroll_demo {
+      // Cadaver's demo polls on five out of six NTSC frames, then changes speed every fourth poll.
+      let keys = stack([DeckMachines.Buttons.right, .down, .left, .up])
+      let x = stack([33u8, 78, 101, 115])
+      let y = stack([0u8, 30, 75, 99])
+      let dx = stack([3u8, 3, 1, 1])
+      let dy = stack([0u8, 3, 3, 1])
+      for i in 0..4 {
+        let nmi = s.deck.ram[0]
+        s.deck.press(0, keys[i])
+        for _ in 0..12 { s.go(s.frame_ticks()) }
+        s.deck.press(0, .none)
+        for _ in 0..6 { s.go(s.frame_ticks()) }
+        if s.deck.picture.mask & 0x18 != 0x18
+            or s.deck.ram[0] != wrap(nmi + 18)
+            or s.deck.ram[5] != x[i]
+            or s.deck.ram[6] != y[i]
+            or s.deck.ram[7] != dx[i]
+            or s.deck.ram[8] != dy[i] {
+          return false
+        }
+      }
+      return true
+    }
+    scroll {
+      // The first MMC5 program scrolls horizontally once per picture while held.
+      let x = s.deck.ram[0x12]
+      tap(&s, .right)
+      if s.deck.ram[0x12] != wrap(x + 4) { return false }
+      tap(&s, .left)
+      return s.deck.ram[0x12] == x
+    }
+    objects {
+      if s.deck.ram[9] != 0 { return false }
+      tap(&s, .right)
+      if s.deck.ram[9] != 1 { return false }
+      tap(&s, .up)
+      if s.deck.picture.memory[15 * 32 + 1] != '8' { return false }
+      tap(&s, .left)
+      return s.deck.ram[9] == 0
+    }
+    menu {
+      if DeckReports.row(s.deck.picture.memory, 24) != "NES TEST PROGRAM" { return false }
+      tap(&s, .right)
+      if s.deck.ram[6] != 1 { return false }
+      tap(&s, .left)
+      return s.deck.ram[6] == 0
+    }
+    television {
+      if s.deck.picture.memory[134..141] != "WARNING" { return false }
+      tap(&s, .start)
+      if DeckReports.row(s.deck.picture.memory, 3) != "NTSC CHROMA/LUMA" { return false }
+      tap(&s, .a)
+      if DeckReports.row(s.deck.picture.memory, 3) != "PIXEL ASPECT RATIO" { return false }
+      tap(&s, .a)
+      return DeckReports.row(s.deck.picture.memory, 3) == "NTSC CHROMA/LUMA"
+    }
+    else { return none }
+  }
+}
+
+// NEStress.NES contains two more items on the first page than the assembly beside it.
+// Use the totals printed by the image. The sound and I/O pages have a denominator of zero.
+const headings: [[u8]; 7] = [
+  "* CPU Test 1: Aritmethic ops *",
+  "* CPU Test 2: Logic ops      *",
+  "* CPU Test 3: Addresses      *",
+  "* CPU Test 4: Misc           *",
+  "* PPU Test 1: $2005/6/7.     *",
+  "* PPU Test 2: Sprites.       *",
+  "* PPU Test 3: VBl ($2002).   *",
+]
+const totals: [u8; 7] = [15, 29, 42, 48, 11, 13, 14]
+
+positional fn score(line: [u8], stored: u8, total: u8) -> bool? {
+  if not Texts.starts_with(text = line, front = "Score: ") { return none }
+  let mark = Texts.find(text = line, part = "/") else { return none }
+  let points = Texts.parse_digits(text = Texts.trimmed(line[7..mark] else "")) else { return none }
+  let possible = Texts.parse_digits(text = line[mark + 1..]) else { return none }
+  if possible != total or total == 0 or points != stored { return none }
+  return points == possible
+}
+
+example {
+  score("Score: 48/48", 48, 48) == true
+  score("Score: 12/14", 12, 14) == false
+  score("Score: 14/14", 12, 14) == none
+  score("Score:   /15", 0, 15) == none
+  score("Score: 0/0", 0, 0) == none
+  score("Score: 11/11", 11, 13) == none
+}
+
+// The I/O page has no score. It shows the most recent 24 controller reads in three rows.
+// Hold A and Right together through a full update, then check both the sample and the release.
+positional fn joy_line(screen: [u8], held: bool) -> bool {
+  let samples = if held then "4140404040404041" else "4040404040404040"
+  return (screen[0x10C..0x11C] else "") == samples and (screen[0x12C..0x13C] else "") == "4141414141414141"
+}
+
+example {
+  let tiles = stack([u8; 320])
+  Views.copy(to = &tiles[0x10C..], from = "4140404040404041")
+  not joy_line(tiles, true)
+  Views.copy(to = &tiles[0x12C..], from = "4141414141414141")
+  joy_line(tiles, true)
+  not joy_line(tiles, false)
+  Views.copy(to = &tiles[0x10C..], from = "4040404040404040")
+  joy_line(tiles, false)
+}
+
+positional fn joy(s: &Stands.Stand) -> bool {
+  settle(&s)
+  for _ in 0..3 { tap(&s, .select) }
+  tap(&s, .start)
+  settle(&s)
+  if not joy_line(s.deck.picture.memory, false) { return false }
+  s.deck.press(0, DeckMachines.Buttons.a | DeckMachines.Buttons.right)
+  for _ in 0..12 { s.go(s.frame_ticks()) }
+  let held = joy_line(s.deck.picture.memory, true)
+  s.deck.press(0, .none)
+  for _ in 0..12 { s.go(s.frame_ticks()) }
+  return held and joy_line(s.deck.picture.memory, false)
+}
+
+enum Scoring { original corrected reference }
+
+positional fn stress(s: &Stands.Stand, scoring: Scoring) -> bool {
+  let revised = stack([15u8, 29, 42, 48, 11, 16, 17])
+  let possible = if scoring == .corrected then revised else totals
+  // ares v148 at each Start prompt, with the same press and release intervals.
+  let expected = stack([15u8, 29, 42, 48, 11, 11, 12])
+  let pictures = stack([2283475364u64, 1204576256, 2906510639, 679019936, 1235524998, 161514233, 1020164168])
+  settle(&s)
+  tap(&s, .select)
+  tap(&s, .select)
+  let scores = stack([u8; 7])
+  var right = true
+  for page in 0..length(headings) {
+    if page == 4 {
+      tap(&s, .start)
+      settle(&s)
+    }
+    tap(&s, .start)
+    settle(&s)
+    let screen = s.deck.picture.memory[0..]
+    let points = s.deck.ram[0x30]
+    let line = DeckReports.row(screen, 25)
+    if s.deck.picture.mask & 8 == 0
+        or DeckReports.row(screen, if page == 4 then 10 else 3) != headings[page]
+        or DeckReports.row(screen, 27) != "Press Start"
+        or score(line, points, possible[page]) == none {
+      Console.write("no verdict: incomplete NEStress page ")
+      Console.write_number(page + 1)
+      Console.write("\n")
+      return false
+    }
+    if scoring == .reference {
+      let crc = picture_crc(&s)
+      if crc != pictures[page] or points != expected[page] {
+        Console.write("NEStress page ")
+        Console.write_number(page + 1)
+        Console.write(" score ")
+        Console.write_number(points)
+        Console.write(" CRC ")
+        Console.write_number(crc)
+        Console.write(" ")
+        return false
+      }
+      continue
+    }
+    scores[page] = points
+    if points != possible[page] { right = false }
+  }
+  if scoring == .reference { return true }
+  Console.write(if right then "passed" else "failed")
+  for i in 0..length(scores) {
+    Console.write(if i == 0 then " CPU " else if i == 4 then " PPU " else ", ")
+    Console.write_number(scores[i])
+    Console.write("/")
+    Console.write_number(possible[i])
+  }
+  Console.write("\n")
+  return right
+}
+
+// test28 draws double-height letters. At the terminal loop the upper tiles of "Fail!"
+// must agree with the failure code left by the bus conflict test in zero page.
+positional fn bus_failure(pc: u16, code: u8, title: [u8]) -> bool {
+  let fail: [u8] = [0x8C, 0xC2, 0xD2, 0xD8, 0x42]
+  return pc >= 0xC31D and pc <= 0xC31F and code >= 1 and code <= 4 and title == fail
+}
+
+example {
+  let fail: [u8] = [0x8C, 0xC2, 0xD2, 0xD8, 0x42]
+  bus_failure(0xC31D, 2, fail)
+  not bus_failure(0xC310, 2, fail)
+  not bus_failure(0xC31E, 0, fail)
+  not bus_failure(0xC31D, 2, fail[0..4])
+}
+
+// Both copies of scanline say that any visible star is an error. All three bands have stars
+// in the name table even on success. Check the rendered pixels and require adjacent text as a control.
+positional fn band(pixels: [u16], first: u32 in 0..=240, last: u32 in 0..=240) -> bool? {
+  if first >= last { return none }
+  var clear = true
+  for y in first..last {
+    let start = y * DeckPictures.wide
+    let line = pixels[start..start + DeckPictures.wide] else { return none }
+    if any(for x in 200..248u32 where line[x] != 0) { clear = false }
+  }
+  for y in first..last {
+    let start = y * DeckPictures.wide
+    let text = pixels[start..start + 176] else { return none }
+    if any(for pixel in text where pixel == 0x30) { return clear }
+  }
+  return none
+}
+
+example {
+  let pixels = stack([u16; DeckPictures.wide])
+  band(pixels, 0, 1) == none
+  pixels[16] = 0x30
+  band(pixels, 0, 1) == true
+  pixels[247] = 0x30
+  band(pixels, 0, 1) == false
+  band(pixels, 0, 2) == none
+  band(pixels, 0, 0) == none
+}
+
+// CRC-32 over the visible 256 by 240 palette indices in raster order, two little-endian bytes per dot.
+export positional fn picture_crc(s: &Stands.Stand) -> u64 {
+  let bytes = unsafe { view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels) }
+  return Crcs.of(data = bytes, kind = .crc32)
+}
+
+// ares v148, NTSC-U, frames 91 through 94. The wait loop can be entered at different
+// points in this period. Only a rotation is allowed, including across the two equal frames.
+positional fn scanline_cycle(frames: [u64]) -> bool {
+  let period = stack([1971158078u64, 3446414017, 3446414017, 3190101919])
+  if length(frames) != 3 * length(period) { return false }
+  let start = first(for i in 0..4u32 where frames[i] == period[0]) else { return false }
+  for i in 0..length(frames) {
+    if frames[i] != period[(i + 4 - start) % 4] { return false }
+  }
+  return true
+}
+
+example {
+  let frames = stack([u64; 12])
+  let period = stack([3446414017u64, 3190101919, 1971158078, 3446414017])
+  not scanline_cycle(frames)
+  for i in 0..12 { frames[i] = period[i % 4] }
+  scanline_cycle(frames)
+  not scanline_cycle(frames[0..11])
+  frames[10] = period[0]
+  not scanline_cycle(frames)
+}
+
+// The title, stop loop and mapper state must agree with the failure screen.
+positional fn action_result(s: &Stands.Stand) -> bool {
+  return s.deck.ram[0xFB] == 2
+      and bus_failure(s.deck.processor.pc, s.deck.ram[0xFB], s.deck.picture.memory[0x102..0x107])
+      and s.peek(0xBFF8) == 16
+      and s.peek(0xFFF7) == 255
+      and s.peek(0xFFF8) == 31
+      and picture_crc(&s) == 3111325969
+}
+
+/// Compares original cartridge output with the NTSC-U ares v148 captures, including failures.
+export positional fn reference(s: &Stands.Stand, kind: DeckReports.Kind) -> bool {
+  match kind {
+    stress { return stress(&s, .reference) }
+    action {
+      settle(&s)
+      return s.deck.picture.mask & 8 != 0 and action_result(&s)
+    }
+    stars {
+      settle(&s)
+      let frames = stack([u64; 12])
+      for i in 0..length(frames) {
+        s.go(s.frame_ticks())
+        frames[i] = picture_crc(&s)
+      }
+      if scanline_cycle(frames) { return true }
+      Console.write("unexpected scanline CRCs")
+      for value in frames { Console.write(" ") Console.write_number(value) }
+      Console.write(" ")
+      return false
+    }
+    else { return false }
+  }
+}
+
+positional fn stars(s: &Stands.Stand) -> bool {
+  settle(&s)
+  let visible = stack([bool; 3])
+  // A full period includes three clear pictures in a row.
+  for _ in 0..4 {
+    s.go(s.frame_ticks())
+    if s.deck.picture.mask & 8 == 0 or DeckReports.row(s.deck.picture.memory, 4) != "| Errors" {
+      Console.write("no verdict: scanline header missing\n")
+      return false
+    }
+    for i in 0..3u32 {
+      let top = 48 + i * 72
+      let hidden = band(s.picture, top, top + (if i == 2 then 32 else 48)) else {
+        Console.write("no verdict: scanline reference text missing\n")
+        return false
+      }
+      if not hidden { visible[i] = true }
+    }
+  }
+  if not any(for failed in visible where failed) { Console.write("passed\n") return true }
+  Console.write("failed: visible star pixels in scanline band")
+  for i in 0..3 { if visible[i] { Console.write(" ") Console.write_number(i + 1) } }
+  Console.write("\n")
+  return false
+}
+
+// The first loop budgets 512 cycles for OAM DMA and the NMI can arrive partway through an instruction.
+// Move its two-cycle NOP across the first PPUMASK store. The second store and loop length stay put.
+positional fn earlier_blank(image: &[u8]) -> bool {
+  let write = &image[0x54D..0x553] else { return false }
+  let before: [u8] = [0xEA, 0x49, 8, 0x8D, 1, 0x20]
+  if write != before { return false }
+  for i in 0..5 { write[i] = write[i + 1] }
+  write[5] = 0xEA
+  return true
+}
+
+example {
+  let image = stack([u8; 0x553])
+  not earlier_blank(&image)
+  let before: [u8] = [0xEA, 0x49, 8, 0x8D, 1, 0x20]
+  Views.copy(to = &image[0x54D..], from = before)
+  earlier_blank(&image)
+  let after: [u8] = [0x49, 8, 0x8D, 1, 0x20, 0xEA]
+  image[0x54D..] == after
+  not earlier_blank(&image)
+}
+
+// In mode zero a 32 KiB pair cannot contain banks 0 and 31. Run the conflict test from RAM
+// at $041A with X as the failure code. Each branch goes to TXA and the original exit at $044E.
+positional fn check_pairs(image: &[u8]) -> bool {
+  if length(image) != 16 + 524288 { return false }
+  let code = &image[0x7C02A..0x7C05E]
+  if image[0x7C02A] != 0xAD or image[0x7C05E] != 0x85 { return false }
+  let probe: [u8] = [
+    // Start in pair 0. A conflict cannot be detected by writing the already selected pair.
+    0xA2, 1, 0xAD, 0xF6, 0xFF, 0x8D, 0xF6, 0xFF, 0xAD, 0xF8, 0xBF, 0xD0, 0x20,
+    // Write $FF against ROM $00. AND conflict leaves bank 0 instead of 30.
+    0xE8, 0xA9, 0xFF, 0x8D, 0xF6, 0xFF, 0xAD, 0xF8, 0xBF, 0xC9, 30, 0xD0, 0x13,
+    // The high half must supply $FF at $FFF7. Invert it to get the next write.
+    0xE8, 0xAD, 0xF7, 0xFF, 0x49, 0xFF, 0xD0, 0x0B,
+    // Write $00 against ROM $FF. OR conflict leaves bank 30 instead of 0.
+    0xE8, 0x8D, 0xF7, 0xFF, 0xAD, 0xF8, 0xBF, 0xD0, 2, 0xA2, 0, 0x8A, 0x4C, 0x4E, 4
+  ]
+  Views.copy(to = &code, from = probe)
+  return true
+}
+
+// Run the RAM routine itself. Corrupt either half of the last pair and require the corresponding failure.
+example {
+  let image = stack([u8; 16 + 524288])
+  image[0x7C02A] = 0xAD
+  image[0x7C05E] = 0x85
+  check_pairs(&image)
+  let s = stack(Stands.Stand)
+  let c = DeckCartridges.Cartridge(board = .action53, programs_at = 16, programs = 524288)
+  for fault in stack([0u8, 2, 3]) {
+    image[0x7C008] = if fault == 2 then 0 else 30
+    image[0x80007] = if fault == 3 then 0 else 0xFF
+    s.chips = DeckBoards.Chips(image = image, memory = [])
+    s.deck.begin(c, s.chips, DeckMachines.PowerOn())
+    s.step(7 * 12)
+    s.deck.board.write(s.chips, 0x5000, 0x81, 0)
+    Views.copy(to = &s.deck.ram[0x41A..], from = image[0x7C02A..0x7C05E])
+    let cpu = &s.deck.processor
+    cpu.pc = 0x41A
+    for _ in 0..100 {
+      if cpu.is_at_opcode() and cpu.pc == 0x44E { break }
+      s.step(12)
+    }
+    cpu.is_at_opcode() and cpu.pc == 0x44E and cpu.a == fault
+  }
+}
+
+// NEStress increments the score for five sprite tests. Its table counts only two.
+// The negative collision sprite originally sits on the score itself in row 25.
+positional fn sprite_checks(image: &[u8]) -> bool {
+  if length(image) != 16 + 32768 + 8192 { return false }
+  if image[0x2AFE] != 200 or image[0xBF0..0xBF3] != "/13" or image[0xCA6..0xCA9] != "/14" { return false }
+  image[0x2AFE] = 176
+  image[0xBF2] = '6'
+  image[0xCA8] = '7'
+  // Reads do not advance OAMADDR. For each byte use X as the index, plus $24 for the
+  // displaced DMA. Ignore the three unimplemented bits only in the expected attribute.
+  let compare: [u8] = [
+    0x8A, 0x18, 0x69, 0x24, 0x4C, 0x88, 0xFF,  // $FF80 TXA, CLC, ADC #$24, JMP $FF88
+    0x8A,                                      // $FF87 TXA
+    0x8D, 3, 0x20, 0x8A, 0x29, 3, 0xC9, 2,     // STA OAMADDR, TXA, AND #3, CMP #2
+    0xD0, 5, 0x8A, 0x29, 0xE3, 0xB0, 1, 0x8A,  // BNE normal, TXA, AND #$E3, BCS read, normal: TXA
+    0xCD, 4, 0x20, 0x60                       // read: CMP OAMDATA, RTS
+  ]
+  let space = &image[0x7F90..0x800A]
+  if not Views.is_zero(of = space) { return false }
+  Views.copy(to = &space, from = compare)
+  let read: [u8] = [0xAD, 4, 0x20, 0xC5, 4]
+  for at in stack([0x2C05u32, 0x2C3D, 0x2C79]) {
+    let call = &image[at..at + 5] else { return false }
+    if call != read { return false }
+    let target: [u8] = [0x20, if at == 0x2C79 then 0x80 else 0x87, 0xFF, 0xEA, 0xEA]
+    Views.copy(to = &call, from = target)
+  }
+  return true
+}
+
+// Exercise the three call sites without the cartridge. Include a wrapped address in the third loop.
+example {
+  let image = stack([u8; 16 + 32768 + 8192])
+  image[0x2AFE] = 200
+  Views.copy(to = &image[0xBF0..], from = "/13")
+  Views.copy(to = &image[0xCA6..], from = "/14")
+  let read: [u8] = [0xAD, 4, 0x20, 0xC5, 4]
+  for at in stack([0x2C05u32, 0x2C3D, 0x2C79]) {
+    let call = &image[at..at + 5] else { break }
+    Views.copy(to = &call, from = read)
+  }
+  sprite_checks(&image)
+  image[0x2AFE] == 176 and image[0xBF2] == '6' and image[0xCA8] == '7'
+  let s = stack(Stands.Stand)
+  let c = DeckCartridges.Cartridge(programs_at = 16, programs = 32768)
+  s.chips = DeckBoards.Chips(image = image, memory = [])
+  s.deck.begin(c, s.chips, DeckMachines.PowerOn())
+  s.step(7 * 12)
+  let cpu = &s.deck.processor
+  for start in stack([0xABF5u16, 0xAC2D, 0xAC69]) {
+    for bad in 0..2u8 {
+      cpu.pc = start
+      cpu.x = if start == 0xAC2D then 0xFD else 0xFE
+      let at = if start == 0xAC69 then 0x22 else cpu.x
+      s.deck.picture.objects[at] = (if cpu.x == 0xFD then 0xFD else 0xE2) ^ bad
+      for _ in 0..64 {
+        if cpu.is_at_opcode() and cpu.pc == start + 5 { break }
+        s.step(12)
+      }
+      cpu.is_at_opcode() and cpu.pc == start + 5 and s.deck.picture.object_at == at
+      (cpu.flags & DeckProcessors.zero != 0) == (bad == 0)
+    }
+  }
+}
+
+// In both one-screen modes each of the 32 inner register writes should expose the same two banks.
+positional fn pair_menu(s: &Stands.Stand, mode: u8, outer: u8 in 0..2) -> bool {
+  let ram = s.deck.ram[0..]
+  if s.deck.picture.mask & 8 == 0 or ram[0xFB] != 0 or ram[0x1B] != mode or ram[0x1C] != outer { return false }
+  for i in 0..32u32 {
+    if ram[0x100 + i] != 2 * outer or ram[0x120 + i] != 2 * outer + 1 { return false }
+  }
+  return true
+}
+
+example {
+  let s = stack(Stands.Stand)
+  s.deck.picture.mask = 8
+  not pair_menu(&s, 0, 0)
+  Views.fill(to = &s.deck.ram[0x120..0x140], value = 1)
+  pair_menu(&s, 0, 0)
+  s.deck.ram[0x13F] = 31
+  not pair_menu(&s, 0, 0)
+}
+
+positional fn pairs(s: &Stands.Stand) -> bool {
+  settle(&s)
+  if not pair_menu(&s, 0, 0) { return false }
+  tap(&s, .right)
+  if not pair_menu(&s, 1, 0) { return false }
+  tap(&s, .up)
+  if not pair_menu(&s, 1, 1) { return false }
+  tap(&s, .down)
+  if not pair_menu(&s, 1, 0) { return false }
+  tap(&s, .left)
+  return pair_menu(&s, 0, 0)
+}
+
+/// Exercises the corrected diagnostic on a private copy of an identified image.
+export positional fn corrected(s: &Stands.Stand, image: &[u8], phase: u32 in 0..5) -> bool {
+  let kind = DeckReports.identify(image).kind
+  let ready = match kind {
+    action { check_pairs(&image) }
+    stars { earlier_blank(&image) }
+    stress { sprite_checks(&image) }
+    else { false }
+  }
+  if not ready { Console.write("no matching correction\n") return false }
+  if phase >= 4 or s.begin(image, phase) != none { Console.write("cannot start corrected image\n") return false }
+  Console.write("corrected diagnostic: ")
+  if kind == .stress { return stress(&s, .corrected) }
+  if kind == .stars { return stars(&s) }
+  if pairs(&s) { Console.write("passed bus conflicts and bank tables\n") return true }
+  Console.write("failed Action 53 checks\n")
+  return false
+}
+
+export positional fn run(s: &Stands.Stand, kind: DeckReports.Kind, controls_only: bool) -> bool? {
+  var probe: bool? = controls(&s, kind)
+  if controls_only and kind == .stress { probe = joy(&s) }
+  if let matched = probe {
+    if not matched { Console.write("failed probe\n") return false }
+    if controls_only { Console.write("probe matched\n") return true }
+    Console.write("no verdict: probe matched, no overall result\n")
+    return false
+  }
+  if controls_only { Console.write("no probe for this image\n") return false }
+  match kind {
+    stress { return stress(&s, .original) }
+    stars { return stars(&s) }
+    action {
+      settle(&s)
+      let code = s.deck.ram[0xFB]
+      if s.deck.picture.mask & 8 != 0 and bus_failure(s.deck.processor.pc, code, s.deck.picture.memory[0x102..0x107]) {
+        Console.write("failed ")
+        Console.write_number(code)
+        Console.write(": Action 53 bus conflict test before mapper menu\n")
+      } else {
+        Console.write("no verdict: no recognized Action 53 result\n")
+      }
+      return false
+    }
+    object_read {
+      settle(&s)
+      let value = DeckReports.row(s.deck.picture.memory, 15)
+      if DeckReports.row(s.deck.picture.memory, 14) == "TEST 1 READY"
+          and length(value) == 2
+          and Texts.parse_hexadecimal(text = value) == s.deck.ram[2] {
+        Console.write("no verdict: $2004 after rendering = $")
+        Console.write(value)
+        Console.write("\n")
+      } else {
+        Console.write("no verdict: incomplete $2004 reading\n")
+      }
+      return false
+    }
+    else { return none }
+  }
+}

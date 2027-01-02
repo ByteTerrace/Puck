@@ -15,7 +15,25 @@
 /// stands for 59/60 of a raw step, and a tick at one per second gives 59 raw steps for it. At one tick per second, the
 /// carried remainder can also take a step past an end of its type. The step then saturates and the new remainder is
 /// zero, so what lies beyond the end, less than 2^32 raw steps, is lost.
+///
+/// [ticks] says how many ticks a time takes.
 module Rates
+
+/// The longest time that [ticks] takes, in seconds.
+export const longest_time: fixed64 = 1000000
+
+/// Returns how many ticks [seconds] take at [hz] ticks per second: `seconds * hz`, rounded to the nearest whole number,
+/// the even one from the middle. It is 0 for no time and for one below half a tick. Take `max(.., 1)` where something
+/// has to last a tick.
+export fn ticks(seconds: fixed64 in 0..=longest_time, hz: u32 in 1..=1000) -> u32 in 0..=1000000000 {
+  return round(seconds * hz)
+}
+
+example {
+  ticks(seconds = 0.25, hz = 60) == 15 and ticks(seconds = 1, hz = 240) == 240 and ticks(seconds = 0, hz = 60) == 0
+  ticks(seconds = 0.5, hz = 5) == 2 and ticks(seconds = 0.5, hz = 7) == 4
+  ticks(seconds = longest_time, hz = 1000) == 1000000000
+}
 
 /// An accumulator for a scalar change in units per second.
 export struct Rate {

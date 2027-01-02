@@ -1,0 +1,226 @@
+/// Something that Pikmin carry: the plain half of `Pellet::update` in `pelletMgr.cpp` of the original, which moves a
+/// load without turning it, with `pelletCarry.cpp` and the places around it that `creatureStick.cpp` gives out. What it
+/// does near the camera, where it rolls as a stiff body, isn't in here, and neither is a load that two sides pull at.
+module Loads
+import Bearings
+import Frames
+import Gekkos
+import Points
+import Squads
+import Terrains
+import Walkers
+
+export const slots_most: u32 = 128
+
+export struct Load without == {
+  body: Walkers.Walker          // Its ball, without weight. Only the caller moves it with others.
+  height: Gekkos.Single
+  radius: Gekkos.Single         // Of what lies on the ground.
+  grip: Gekkos.Single           // How far from its middle it is held.
+  least: i32 = 1                // How many it takes, and how many more help.
+  most: u32 in 1..=slots_most = 1
+  is_treasure: bool = false
+  turn: Gekkos.Single           // Of the places around it: the first Pikmin sets it.
+  taken: [bool; slots_most]
+  holders: [u8; slots_most]     // The last one leads.
+  holder_count: u32 in 0..=slots_most = 0
+  colors: [i32; Squads.colors]
+  power: Gekkos.Single
+  is_up: bool = false
+  is_there: bool = true         // Until it has arrived.
+  is_pulled: bool = false
+  pull: Points.Point
+  wall_time: i32 = 0
+  claims: i32 = 0               // How often one looked in vain for a place that it could reach.
+  // How fast it goes with as many as it takes, and with all it has room for.
+  slowest: Gekkos.Single = slowest
+  fastest: Gekkos.Single = fastest
+  room: i32 = -1                // Where it is, for whoever looks for its way.
+  // One that rolls and tumbles has its places around itself as it lies.
+  is_turned: bool = false
+  frame: Frames.Frame
+  is_over: bool = false         // Its lower side is up.
+}
+
+const n1_5: Gekkos.Single = Gekkos.of("1.5")
+const n4: Gekkos.Single = Gekkos.of("4")
+const n10: Gekkos.Single = Gekkos.of("10")
+const n30: Gekkos.Single = Gekkos.of("30")
+// `PikiParms`, as the code has it.
+const runs: Gekkos.Single = Gekkos.of("120")
+const slowest: Gekkos.Single = runs.times(Gekkos.of("0.35"))
+const fastest: Gekkos.Single = runs.times(Gekkos.of("0.7"))
+const farthest: Gekkos.Single = Gekkos.of("12800")
+const purple: u32 = 3
+const white: u32 = 4
+
+/// `getColorTransportScale`: for how many of the others one of this color stands.
+export positional fn strength_of(color: u32) -> i32 { return if color == purple then 10 else 1 }
+/// `getTotalCarryPikmins`.
+export positional fn strength(l: Load) -> i32 {
+  var all: i32 = 0
+  for c in 0..Squads.colors { wrap(all += l.colors[c] * strength_of(c)) }
+  return all
+}
+/// `getTotalPikmins`.
+export positional fn count_of(l: Load) -> i32 {
+  var all: i32 = 0
+  for n in l.colors { wrap(all += n) }
+  return all
+}
+/// `Piki::getPelletCarryPower`, which makes the load faster.
+export positional fn power_of(m: Squads.Member) -> Gekkos.Single {
+  let own = if m.color == white then n1_5 else if m.color == purple then Gekkos.half else Gekkos.one
+  return if m.leaf == 2 or m.is_hot then own.plus(Gekkos.one) else if m.leaf == 1 then own.plus(Gekkos.half) else own
+}
+
+/// `calcStickSlotGlobal`: where the one who holds place [slot] stands.
+export positional fn place(l: Load, slot: i32) -> Points.Point {
+  let angle = Gekkos.fused(Bearings.turn.over(Gekkos.whole(i32(l.most))), Gekkos.whole(slot), l.turn)
+  let down = Gekkos.fused(Gekkos.half, l.height, Gekkos.one).negated()
+  if l.is_turned {
+    let high = if l.is_up then down.minus(n4) else down
+    return Frames.placed(
+      l.frame,
+      Points.Point(
+        x = l.grip.times(Bearings.sine(angle)),
+        y = if l.is_over then high.negated() else high,
+        z = l.grip.times(Bearings.cosine(angle)),
+      ),
+    )
+  }
+  return Points.plus(
+    Points.Point(
+      x = l.grip.times(Bearings.sine(angle)),
+      y = if l.is_up then down.minus(n4) else down,
+      z = l.grip.times(Bearings.cosine(angle)),
+    ),
+    l.body.at,
+  )
+}
+/// `getFreeStickSlot`, as far as whether there is one.
+export positional fn has_place(l: Load) -> bool { return any(for i in 0..l.most { not l.taken[i] }) }
+/// `getNearFreeStickSlot`, or -1.
+export positional fn nearest_place(l: Load, at: Points.Point) -> i32 {
+  var best: i32 = -1
+  var least = farthest
+  for i in 0..l.most {
+    if l.taken[i] { continue }
+    let far = Points.distance(place(l, i32(i)), at)
+    if far.less(least) {
+      least = far
+      best = i32(i)
+    }
+  }
+  return best
+}
+/// `startStick`: whether [who] now holds the place. Two can't.
+export positional fn take(l: &Load, who: u8, m: Squads.Member, slot: i32) -> bool {
+  let n = u32(slot) else { return false }
+  if n >= slots_most or l.holder_count >= slots_most { return false }
+  if l.taken[n] { return false }
+  l.taken[n] = true
+  l.holders[l.holder_count] = who
+  l.holder_count += 1
+  wrap(l.colors[m.color] += 1)
+  l.power = l.power.plus(power_of(m))
+  return true
+}
+/// `endStick`.
+export positional fn leave(l: &Load, who: u8, m: Squads.Member, slot: i32) {
+  if let n = u32(slot) { if n < slots_most { l.taken[n] = false } }
+  wrap(l.colors[m.color] -= 1)
+  l.power = l.power.minus(power_of(m))
+  if count_of(l) == 0 { l.is_pulled = false }
+  var kept: u32 in 0..=slots_most = 0
+  for i in 0..l.holder_count {
+    let other = l.holders[i]
+    if other == who or kept >= slots_most { continue }
+    l.holders[kept] = other
+    kept += 1
+  }
+  l.holder_count = kept
+}
+/// `isStickLeader`.
+export positional fn leads(l: Load, who: u8) -> bool {
+  return l.holder_count > 0 and l.holders[min(max(l.holder_count, 1) - 1, slots_most - 1)] == who
+}
+/// `PelletCarry::pull`.
+export positional fn pull(l: &Load, way: Points.Point) {
+  l.is_pulled = true
+  l.pull = way
+}
+/// `endPick`.
+export positional fn put_down(l: &Load) {
+  if not l.is_up { return }
+  l.is_pulled = false
+  l.is_up = false
+}
+
+// `updateClaim`: ten in vain, and it slips towards those who hold it.
+positional fn answer_claims(l: &Load, walkers: [Walkers.Walker]) {
+  if l.claims < 10 or l.holder_count == 0 { return }
+  var middle = Points.nowhere
+  let count = l.holder_count
+  for i in 0..count {
+    let who = l.holders[min(count - 1 - i, slots_most - 1)]
+    let w = walkers[who] else { continue }
+    middle = Points.plus(middle, w.at)
+  }
+  let way = Points.way_of(Points.minus(Points.times(middle, Gekkos.one.over(Gekkos.whole(i32(count)))), l.body.at))
+  l.body.velocity = Points.plus(l.body.velocity, Points.times(way, n30))
+  l.claims = 0
+}
+/// `Pellet::update`: a tick. [walkers] are those whom [Load.holders] names.
+export positional fn go_on(l: &Load, walkers: [Walkers.Walker], ground: Terrains.Terrain, world: Walkers.World) {
+  if l.is_pulled {
+    if l.holder_count == 0 {
+      l.is_pulled = false
+    } else {
+      l.body.velocity = Points.Point(x = l.pull.x, y = l.body.velocity.y, z = l.pull.z)
+    }
+  }
+  if not l.is_up { answer_claims(&l, walkers) }
+  if l.is_up and strength(l) < l.least {
+    put_down(&l)
+    l.body.velocity = Points.nowhere
+  }
+  l.body.before = l.body.at
+  if not l.is_there { return }
+
+  let was_up = l.is_up
+  let m = stack(Terrains.Move)
+  m.at = l.body.at
+  if was_up { m.at.y = m.at.y.minus(n4) }
+  m.radius = Gekkos.half.times(l.height)
+  m.bounce = Gekkos.half
+  if not was_up or l.body.floor == Terrains.no_face {
+    l.body.velocity.y = Gekkos.fused_less(world.time, world.gravity, l.body.velocity.y).negated()
+  }
+  l.body.push.y = Gekkos.zero
+  m.velocity = if was_up then l.body.velocity else Points.plus(l.body.velocity, l.body.push)
+  l.body.push = Points.nowhere
+  Terrains.trace(&m, ground, world.time)
+  if not was_up {
+    l.wall_time = 0
+  } else if m.wall != Terrains.no_face and not Points.dot(m.velocity, m.wall_way).above(Gekkos.half) {
+    if l.wall_time < 100 { l.wall_time += 2 }
+  } else if l.wall_time > 0 {
+    l.wall_time -= 1
+  }
+  l.body.velocity = m.velocity
+  l.body.floor = m.floor
+  l.body.floor_way = m.floor_way
+  if m.floor != Terrains.no_face and not was_up {
+    // The floor holds it, and slows it down.
+    let still = Points.times(
+      Points.times(Walkers.along(Walkers.fall(world), m.floor_way), Gekkos.one.negated()),
+      Gekkos.one,
+    )
+    let slides = Walkers.along(m.velocity, m.floor_way)
+    l.body.velocity = Points.plus(Points.minus(m.velocity, Points.times(Points.times(slides, world.time), n10)), still)
+  }
+  if was_up { m.at.y = m.at.y.plus(n4) }
+  l.body.at = m.at
+  l.body.center = m.at
+}

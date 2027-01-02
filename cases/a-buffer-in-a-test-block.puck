@@ -1,15 +1,17 @@
 /// A buffer of a test whose size the source says stands on the stack of its thread, as any other room of a test does
-/// (`cases/a-room-in-a-test-block.puck`), so it may take more than the 1 MiB of other code. So do as many bytes as a
-/// raw module asks for.
-raw module BuffersInTests
+/// (`cases/a-room-in-a-test-block.puck`), so it may take more than the 1 MiB of other code. The same holds for a byte
+/// count inside `unsafe`.
+module BuffersInTests
 const length_said = 2000000
 export fn buffer_bytes() -> u64 { return 2000000 }
 example {
   let elements = stack([u8; 2000000])
   let words = stack([u64; length_said / 8])
-  let bytes = stack(2000000)
+  let bytes = unsafe { stack(2000000) }
   elements[1999999] = 1
   words[249999] = 2
-  store(u8, bytes + 1999999, 3)
-  length(elements) == buffer_bytes() and length(words) == buffer_bytes() / 8 and load(u8, bytes + 1999999) == 3
+  unsafe { store(u8, bytes + 1999999, 3) }
+  unsafe {
+    length(elements) == buffer_bytes() and length(words) == buffer_bytes() / 8 and load(u8, bytes + 1999999) == 3
+  }
 }

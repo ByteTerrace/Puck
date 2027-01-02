@@ -2,6 +2,7 @@
 /// ticks. It is in turns, 0 to the north and a quarter to the east. y goes to the south.
 module Turns
 import Angles
+import Vectors
 
 /// The nearest way round from [from] to [to], from half a turn back to half a turn on.
 export fn nearest(from: fixed64, to: fixed64) -> fixed64 in -0.5..=0.5 {
@@ -23,7 +24,7 @@ export fn facing(turn: fixed64) -> unit64x2 {
 
 /// Which turn looks along [way], and `none` for no way.
 export fn along(way: fixed64x2 in -65536..=65536) -> fixed64? {
-  let angle = Angles.from_vector(v = (-way.y, way.x)) else { return none }
+  let angle = Angles.from_vector(v = Vectors.quarter_turn(v = way)) else { return none }
   return fixed64(angle)
 }
 

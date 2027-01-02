@@ -1,0 +1,100 @@
+/// A lock between the threads of one program over one word, for which a thread sleeps rather than spins. std calls no
+/// system, so the caller says how a thread sleeps and wakes, with the same two blocks in all places that take one lock:
+///
+///     Locks.lock(&queue.lock, (at, expected) { unsafe { Surroundings.wait(at, expected, Durations.seconds(1)) } })
+///     ...
+///     Locks.unlock(&queue.lock, (at) { unsafe { Surroundings.wake(at) } })
+///
+/// `wait` returns at once if the word at `at` is not `expected`, and else may sleep until `wake` is called for `at`,
+/// comparing and falling asleep in one step, as a futex does. It may also return sooner. `wake` wakes at least one
+/// thread that sleeps in `wait` on `at`. A `wait` that only calls `pause` is one of these, and then nothing has to
+/// wake.
+///
+/// A thread that holds the lock and takes it again waits for itself for ever. Nobody says which of several that wait
+/// comes next, and one that comes later can be first. Threads are of nodes, so nothing of this runs in a tick.
+///
+/// The word is 0 while the lock is free, 1 while it is taken and nobody sleeps for it, and 2 while it is taken and
+/// somebody may (U. Drepper, "Futexes Are Tricky", 2011, section 5). Why that is right:
+///
+/// - One thread holds it at a time. It is taken only by an atomic step that found 0 and left 1 or 2, and only whoever
+///   holds it writes 0 again.
+/// - Nobody sleeps for ever. While a thread sleeps, the word is 2, or another thread is awake that writes 2 before it
+///   sleeps. A thread writes 2 and only then sleeps, and `wait` does not sleep if the word is no longer 2. Who lets go
+///   of a word that says 2 wakes one. Another can take the free word first and leave 1 there, but the woken one then
+///   writes 2 before it sleeps again or takes the lock itself, so whoever holds it then wakes the next one.
+/// - What one holder wrote is there for the next. An atomic step is a `load.acquire` and a `store.release` in one
+///   ([PIR](../../../spec/pir.md#34-words-that-threads-share)), so nothing of the held part is done before the lock is
+///   taken or after it is let go.
+module Locks
+
+// What the word says.
+const free: u32 = 0
+const taken: u32 = 1
+const awaited: u32 = 2
+
+/// A lock, which is free where its word is zero. It stays where it is: a copy is another lock.
+export struct Lock { word: u32 = 0 }
+
+/// Takes the lock [l], and calls [wait] as long as another thread holds it.
+export positional fn lock(l: &Lock, wait: fn(at: ptr, expected: u32)) {
+  if taken_at_once(&l) { return }
+  while not taken_in_turn(&l, wait) unbounded { }
+}
+
+/// Lets go of the lock [l], which the caller holds, and calls [wake] if somebody may sleep for it.
+export positional fn unlock(l: &Lock, wake: fn(at: ptr)) {
+  let at = unsafe { address(l.word) }
+  if unsafe { atomic_exchange(u32, at, free) == awaited } { unsafe { wake(at = at) } }
+}
+
+// Takes the lock if it is free.
+positional fn taken_at_once(l: &Lock) -> bool {
+  return unsafe { atomic_compare_exchange(u32, at = address(l.word), expected = free, value = taken) == free }
+}
+
+// A turn of a thread that found the lock held: takes it if it is free by now, and else sleeps. A thread that slept
+// cannot know whether others still do, so it says that somebody may.
+positional fn taken_in_turn(l: &Lock, wait: fn(at: ptr, expected: u32)) -> bool {
+  let at = unsafe { address(l.word) }
+  if unsafe { atomic_exchange(u32, at, awaited) == free } { return true }
+  unsafe { wait(at = at, expected = awaited) }
+  return false
+}
+
+// A test cannot run the loop of [lock], which has no end, so these take its two parts one after the other.
+
+// A free lock is taken without a wait, and let go without a wake, again and again.
+example {
+  let l = stack(Lock)
+  let calls = stack([u32; 1])
+  for _ in 0..3 {
+    taken_at_once(&l) and l.word == taken
+    unlock(&l, (at) { calls[0] = 1 })
+    l.word == free
+  }
+  calls[0] == 0
+}
+
+// A held one is not taken at once. Whoever waits says so before it sleeps, sleeps again after a wait that came back too
+// soon, and takes the lock once its holder let go. It wakes once as it lets go, though nobody may sleep any more.
+example {
+  for holder in stack([taken, awaited]) {
+    let l = stack(Lock(word = holder))
+    let calls = stack([u32; 3])
+    not taken_at_once(&l) and l.word == holder
+    for _ in 0..2 {
+      not taken_in_turn(&l, (at, expected) {
+        calls[0] = expected
+        wrap(calls[1] += 1)
+      })
+      l.word == awaited
+    }
+    // The holder lets go, and wakes this one.
+    unlock(&l, (at) { wrap(calls[2] += 1) })
+    calls[2] == 1 and l.word == free
+    taken_in_turn(&l, (at, expected) { wrap(calls[1] += 1) })
+    calls[0] == awaited and calls[1] == 2 and l.word == awaited
+    unlock(&l, (at) { wrap(calls[2] += 1) })
+    calls[2] == 2 and l.word == free
+  }
+}

@@ -1,7 +1,0 @@
-raw module Doors
-import Flags
-fn is_open(all: &Flags.Few(9)) -> bool { return all.is_set(3) }
-
-raw module Flags
-export struct Few { words: [u32; N] } where N in 1..=64
-export fn is_set(of: &Few(N), at: u32 in 0..N) -> bool where N in 1..=64 { return of.words[at] != 0 }

@@ -1,0 +1,571 @@
+/// The story that is told before some of the levels: the name of the game flies off into space, a text rolls after it,
+/// and then the camera sinks to a planet, past which the player and three others fly. The original has this in
+/// `ui_hangar_viewer.c`.
+module Crawls
+import Cartridges
+import Crafts
+import Curves
+import Flames
+import Frames
+import Lenses
+import Letters
+import Levels
+import Lobbies
+import Rosters
+import Saves
+import Sheets
+import Singles
+
+// Numbers that the original writes out.
+const n7_7: Singles.Single = Singles.of("7.7")
+const n7: Singles.Single = Singles.of("7")
+const n0_28: Singles.Single = Singles.of("0.28")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n1_8: Singles.Single = Singles.of("1.8")
+const n0_100000024: Singles.Single = Singles.of("0.100000024")
+const n0_86956525: Singles.Single = Singles.of("0.86956525")
+const n0_7692308: Singles.Single = Singles.of("0.7692308")
+const less0_065217376: Singles.Single = Singles.of("-0.065217376")
+const less0_5: Singles.Single = Singles.of("-0.5")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_015625: Singles.Single = Singles.of("0.015625")
+const n8_7: Singles.Single = Singles.of("8.7")
+const less0_1: Singles.Single = Singles.of("-0.1")
+const n4_35: Singles.Single = Singles.of("4.35")
+const n4: Singles.Single = Singles.of("4")
+const n0_625: Singles.Single = Singles.of("0.625")
+const n0_6: Singles.Single = Singles.of("0.6")
+const less0_05: Singles.Single = Singles.of("-0.05")
+const less5: Singles.Single = Singles.of("-5")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n15: Singles.Single = Singles.of("15")
+const n10: Singles.Single = Singles.of("10")
+const n10_6: Singles.Single = Singles.of("10.6")
+const n28_8: Singles.Single = Singles.of("28.8")
+const n1_05: Singles.Single = Singles.of("1.05")
+const n5: Singles.Single = Singles.of("5")
+const n4_2: Singles.Single = Singles.of("4.2")
+const less72: Singles.Single = Singles.of("-72")
+const less0_12: Singles.Single = Singles.of("-0.12")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_98: Singles.Single = Singles.of("0.98")
+const n0_0125: Singles.Single = Singles.of("0.0125")
+const n1_375: Singles.Single = Singles.of("1.375")
+const n6: Singles.Single = Singles.of("6")
+const n45: Singles.Single = Singles.of("45")
+const n0_1171875: Singles.Single = Singles.of("0.1171875")
+const n78_125: Singles.Single = Singles.of("78.125")
+const n640: Singles.Single = Singles.of("640")
+const n300: Singles.Single = Singles.of("300")
+const n480: Singles.Single = Singles.of("480")
+const n1_3333334: Singles.Single = Singles.of("1.3333334")
+const n1_65: Singles.Single = Singles.of("1.65")
+const n140: Singles.Single = Singles.of("140")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n90: Singles.Single = Singles.of("90")
+const n82_5: Singles.Single = Singles.of("82.5")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n0_25: Singles.Single = Singles.of("0.25")
+const n150: Singles.Single = Singles.of("150")
+const n2_1: Singles.Single = Singles.of("2.1")
+const n128: Singles.Single = Singles.of("128")
+const n2_9: Singles.Single = Singles.of("2.9")
+const n20: Singles.Single = Singles.of("20")
+const n16: Singles.Single = Singles.of("16")
+
+const zero = Singles.zero
+const one = Singles.one
+const front: u32 = 1
+const usual: u32 = 0
+/// What is heard here.
+export const song: u32 = 2
+export const group: u32 = 2
+
+// Where the cartridge has what belongs to each of the four stories.
+const texts_at: u32 = 0x800BDBB0
+const counts_at: u32 = 0x800BDBB4
+const crafts_at: u32 = 0x800BDBB8
+const ink_at: u32 = 0x800BDC38
+
+const hand: u32 = 3
+export const lines_most: u32 = 64
+export const letters_most: u32 = 1280
+/// A line of the text: which letters it has.
+export struct Row { first: u32 in 0..=letters_most = 0 count: u32 in 0..=letters_most = 0 }
+const flyers_most: u32 = 4
+/// Somebody who flies past the planet.
+export struct Flyer without == {
+  model: u32 = Rosters.models_most
+  craft: u32 = 0                              // What it is,
+  effect: u32 = 0                             // and how it sounds.
+  volume: u32 = 0
+  curve: Curves.Curve
+  from: Frames.Point
+  part: Singles.Single                        // How much of its way it has flown.
+  at: Frames.Point
+  angles: Frames.Point
+  before: Frames.Point
+  body: Crafts.Craft
+  flames: [Flames.Flame; 2]
+}
+/// The thing that stands there, such as the stars and the name of the game.
+export struct Object without == {
+  model: u32 = Rosters.models_most at: Frames.Point angles: Frames.Point scale: Frames.Point frame: Frames.Frame
+}
+export enum Step: u8 { starts = 0 goes = 1 tells = 2 sinks = 3 flies = 4 }
+export struct Crawl without == {
+  story: u32 in 0..4 = 0
+  step: Step = .starts
+  ink: u32 = 0                                // The color of the text.
+  letters: [u8; letters_most]                 // What they are,
+  corners: [Frames.Point; letters_most * 4]   // and where they stand.
+  letter_count: u32 in 0..=letters_most = 0
+  lines: [Row; lines_most]
+  line_count: u32 in 0..=lines_most = 0
+  long: Singles.Single                        // How far down the text goes.
+  rate: Singles.Single
+  text: Frames.Frame
+  text_y: Singles.Single
+  stars: Object
+  name: Object
+  planet: Lobbies.Backdrop
+  flyers: [Flyer; flyers_most]
+  flyer_count: u32 in 0..=flyers_most = 0
+  turns: Crafts.Turns = Crafts.Turns(even = 0, odd = 0)
+  eye_y: Singles.Single                       // How far down the camera is.
+  part: Singles.Single
+  time: Singles.Single
+  tail: Singles.Single
+  loud: Singles.Single                        // How much of the crafts is heard.
+  name_z: Singles.Single
+  has_name: bool = true
+  has_whizzed: bool = false
+  waited: u32 = 0                             // For how many ticks the name has been gone.
+  fog_from: Singles.Single
+  fog_to: Singles.Single
+  ears: Frames.Frame
+}
+
+positional fn byte(rom: [u8], table: u32, n: u32) -> u32 {
+  return Cartridges.byte_at(rom, wrap(Cartridges.menu_table_at(table) + n)) & 255
+}
+positional fn wide_of(f: Letters.Set, c: u8) -> Singles.Single {
+  let what = f.letter_of[c]
+  return if what == Letters.no_letter then zero else Singles.whole(i32(f.widths[what & 127]))
+}
+
+// Lays the text out: each line but the last one of a part is as wide as all others. A star has it stand in the middle, and
+// a brace makes it larger or narrower. Gives how far down the text goes.
+positional fn lay(c: &Crawl, text: [u8], f: Letters.Set) -> Singles.Single {
+  let spaces = stack([u32; 16])
+  var y = zero
+  var at: u64 = 0
+  var stop: u64 = 0                           // Before which letter the line ends, or 0.
+  c.letter_count = 0
+  c.line_count = 0
+  for _ in 0..lines_most {
+    let begin = at
+    let first = c.letter_count
+    var c_last: u8 = 0
+    for _ in 0..4 {
+      at = begin
+      c.letter_count = first
+      var count: u32 = 0
+      var space_count: u32 = 0
+      var x = zero
+      var wide = one
+      var high = one
+      var is_centred = false
+      for _ in 0..1024 {
+        c_last = text[at] else 0
+        wrap(at += 1)
+        if c_last == '\n' or c_last == 0 or stop == at or (x.above(n7_7) and c_last == ' ') { break }
+        match c_last {
+          ' ' {
+            if space_count < 16 { spaces[space_count] = (count * 4) & 255 }
+            wrap(space_count += 1)
+            x = x.plus(n0_28)
+          }
+          '*' { is_centred = true }
+          '{' {
+            wide = n1_2
+            high = n1_8
+            x = n0_100000024
+          }
+          '}' {
+            wide = n0_86956525
+            high = n0_7692308
+            x = less0_065217376
+          }
+          else {
+            let n = c.letter_count
+            if n < letters_most {
+              c.letters[n] = c_last
+              for k in 0..4u32 {
+                c.corners[n * 4 + k] = Frames.Point(
+                  x = wide.times(if k % 2 == 0 then less0_5 else n0_5).plus(x),
+                  y = high.times(if k < 2 then less0_5 else n0_5).plus(y),
+                  z = zero,
+                )
+              }
+              c.letter_count = n + 1
+              wrap(count += 1)
+            }
+            x = x.plus(wide_of(f, c_last).times(n0_015625).times(wide))
+          }
+        }
+      }
+      stop = 0
+      if count == 0 { break }
+      let last = c.corners[(max(c.letter_count, 1) - 1) * 4].x.plus(wide_of(f, 0).times(n0_015625).times(wide))
+      if is_centred {
+        let by = n8_7.minus(last).times(n0_5)
+        for i in first * 4..c.letter_count * 4 { c.corners[i].x = c.corners[i].x.plus(by) }
+      } else {
+        let by = n8_7.minus(last).over(Singles.whole(i32(space_count & 255)))
+        if by.less(less0_1) {
+          // It has become too long, so the last word goes to the next line.
+          stop = max(at, 2) - 2
+          while (text[stop] else ' ') != ' ' and stop > 0 bound 64 else { } { stop = stop - 1 }
+          wrap(stop += 1)
+          continue
+        }
+        if c_last != '\n' and c_last != 0 {
+          for i in 0..min(space_count, 16) {
+            for k in min(spaces[i], 1024)..min(count, 256) * 4 {
+              let n = first * 4 + k
+              if n < letters_most * 4 { c.corners[n].x = c.corners[n].x.plus(by) }
+            }
+          }
+        }
+      }
+      for i in first * 4..c.letter_count * 4 { c.corners[i].x = c.corners[i].x.minus(n4_35) }
+      break
+    }
+    let n = c.line_count
+    if n < lines_most {
+      c.lines[n] = Row(first = first, count = sat(c.letter_count - first))
+      c.line_count = n + 1
+    }
+    y = y.plus(n1_2)
+    if c_last == 0 { break }
+  }
+  return y
+}
+
+// Where the camera is, and from where one hears.
+positional fn place_camera(l: &Lobbies.Lobby, c: &Crawl) {
+  Frames.set_scale(&c.ears, n0_625, n0_625, one)
+  c.ears.m[10] = c.ears.m[10].plus(c.eye_y)
+  Frames.inverse(c.ears, &l.view.camera)
+}
+positional fn stand(o: &Object, by: Singles.Single) {
+  Frames.set_scale(&o.frame, o.scale.x.times(by), o.scale.y.times(by), o.scale.z.times(by))
+  Frames.turn_by(&o.frame, .x, o.angles.x)
+  Frames.turn_by(&o.frame, .y, o.angles.y)
+  Frames.turn_by(&o.frame, .z, o.angles.z)
+  move_by(&o.frame, Frames.Point(x = o.at.x, y = o.at.y, z = o.at.z.times(by)))
+}
+positional fn move_by(m: &Frames.Frame, by: Frames.Point) {
+  m.m[9] = m.m[9].plus(by.x)
+  m.m[10] = m.m[10].plus(by.y)
+  m.m[11] = m.m[11].plus(by.z)
+}
+positional fn read_object(file: [u8], name: [u8], o: &Object) {
+  o = Object()
+  let found = Levels.find(file, name) else { return }
+  o.at = Cartridges.point_at(file, wrap(found.at + 0x10))
+  o.angles = Cartridges.point_at(file, wrap(found.at + 0x1C))
+  o.scale = Cartridges.point_at(file, wrap(found.at + 0x28))
+}
+const models: [[u8]; 9] = ["xwing", "ywing", "awing", "vwing", "snowspeeder", "falcon", "tie_inter", "t16", "koelsch"]
+const packs: [[u8]; 9] = [
+  "pl_crafts/xwing",
+  "pl_crafts/ywing",
+  "pl_crafts/awing",
+  "pl_crafts/vwing",
+  "pl_crafts/snowspeeder",
+  "pl_crafts/falcon",
+  "imp_stuff/tieinter",
+  "pl_crafts/t16",
+  "pl_crafts/koelsch",
+]
+const effects: [u32; 9] = [13, 16, 14, 17, 18, 45, 6, 6, 110]
+const volumes: [u32; 9] = [0x78, 0x64, 0x78, 0x64, 0x5A, 0x78, 0x7F, 0x7F, 0x6E]
+const first_volumes: [u32; 9] = [0, 0x78, 0, 0x78, 0x78, 0x78, 0x7F, 0x7F, 0x5A]
+const fades: [[u8]; 9] = ["0.5", "0.3", "0.3", "0.3", "0", "0.6", "0.6", "0.6", "0.7"]
+const reaches: [[u8]; 9] = ["10", "10", "10", "10", "10", "12", "21", "21", "10"]
+
+positional fn begin_flyer(
+  c: &Crawl,
+  rom: [u8],
+  w: &Rosters.Works,
+  library: &Rosters.Library,
+  file: [u8],
+  i: u32 in 0..flyers_most,
+  mine: u32,
+) {
+  let f = &c.flyers[i]
+  f = Flyer()
+  // The first one is the player, and the others are always the same.
+  var craft = mine
+  if i > 0 {
+    let name = Cartridges.name_at(
+      rom,
+      Cartridges.menu_table_at(Cartridges.word_at(
+        rom,
+        wrap(Cartridges.menu_table_at(crafts_at) + c.story * 16 + i * 4),
+      )),
+      16,
+    )
+    for k in 0..9u32 { if (models[k][0] else 0) == (name[0] else 1) and k < 7 { craft = k } }
+  }
+  f.craft = craft
+  f.effect = effects[craft % 9]
+  f.volume = volumes[craft % 9]
+  f.model = Rosters.find(library, models[craft % 9])
+  Flames.read(&f.flames, w, library, f.model)
+  f.part = Singles.whole(i32(i)).times(less0_05)
+  let t = stack(Lobbies.Line())
+  Lobbies.add_text(&t, "route_")
+  Lobbies.add_number(&t, i % 3)
+  if let found = Levels.find(file, Lobbies.line_of(t)) {
+    f.curve.count = clamp(Cartridges.word_at(file, wrap(found.at + 0x1C)), 4, Curves.points_most)
+    let points = wrap(found.at + Cartridges.word_at(file, wrap(found.at + 0x20)))
+    for k in 0..f.curve.count {
+      f.curve.points[k] = Cartridges.point_at(file, wrap(points + k * 12))
+      f.curve.times[k] = Cartridges.single_at(file, wrap(points + f.curve.count * 12 + k * 4))
+    }
+    f.from = Cartridges.point_at(file, wrap(found.at + 0x10))
+  }
+  let look = Curves.look_along(f.curve, f.from, zero, one, f.angles)
+  f.at = look.at
+  f.angles = look.angles
+  f.angles.z = zero
+}
+
+/// Begins with one of the four stories.
+export positional fn begin(
+  l: &Lobbies.Lobby,
+  c: &Crawl,
+  rom: [u8],
+  w: &Rosters.Works,
+  library: &Rosters.Library,
+  story: u32 in 0..4,
+) {
+  c.story = story
+  c.step = .starts
+  c.eye_y = zero
+  c.part = zero
+  c.time = zero
+  c.tail = zero
+  c.loud = zero
+  c.text_y = less5
+  c.fog_to = n1_1
+  c.fog_from = n15
+  c.name_z = n10_6
+  c.has_name = true
+  c.has_whizzed = false
+  c.waited = 0
+  c.turns = Crafts.Turns(even = 0, odd = 0)
+  c.flyer_count = min(byte(rom, counts_at, story), flyers_most)
+  Lobbies.set_view(&l, 640, 300)
+  let d = &l.board
+  Sheets.load(&d, rom, hand, usual, 1, 16)
+  c.ink = byte(rom, ink_at, 0)
+      | (byte(rom, ink_at, 1) << 8)
+      | (byte(rom, ink_at, 2) << 16)
+      | (byte(rom, ink_at, 3) << 24)
+  let t = stack(Lobbies.Line())
+  Lobbies.add_text(&t, "planet_")
+  Lobbies.add_number(&t, story)
+  Lobbies.open(&l, rom, &w, &c.planet, Lobbies.line_of(t), 64, 32, false)
+  Lobbies.put_at(&l, c.planet, -0x140, 0x96)
+  Sheets.insert(&l.board, usual, c.planet.pane, 10)
+  let mine = u32(l.keeper.player.craft) % 9
+  let finish = Rosters.usual_finish()
+  let _ = Rosters.read_pair(rom, "frontend/starwars/starwars", finish, &w, &library)
+  let _ = Rosters.read_pair(rom, packs[mine], finish, &w, &library)
+  let other = packs[if story < 2 then 0 else story]
+  if Rosters.find(library, models[if story < 2 then 0 else story]) >= Rosters.models_most {
+    let _ = Rosters.read_pair(rom, other, finish, &w, &library)
+  }
+  let file = Levels.open(rom, "frontend/starwars/dat", &w.desk, &w.room[..])
+  read_object(file, "starwars", &c.stars)
+  read_object(file, "starwars_logo", &c.name)
+  c.stars.model = Rosters.find(library, "starwars")
+  c.name.model = Rosters.find(library, "starwars_logo")
+  stand(&c.stars, one)
+  for i in 0..c.flyer_count { begin_flyer(&c, rom, &w, &library, file, i, mine) }
+  place_camera(&l, &c)
+  Lobbies.ask(&l, .group, group, 0, 0, 0)
+  Lobbies.ask(&l, .volume, 0x7F, 50, 0xFE, 0)
+  Lobbies.ask(&l, .volume, 0x78, 50, 0xFD, 0)
+  Lobbies.ask(&l, .echo, 1, 0, 0, 0)
+  Lobbies.ask(&l, .song, group, song, 0, 0)
+  for i in 0..c.flyer_count {
+    let f = &c.flyers[i]
+    Lobbies.ask_from(&l, .begin_place, i, f.at, f.before, f.effect, first_volumes[f.craft % 9])
+    let n = l.cue_count
+    if n > 0 {
+      l.cues[n - 1].n[7] = Singles.of(reaches[f.craft % 9]).bits
+      l.cues[n - 1].n[8] = Singles.of(fades[f.craft % 9]).bits
+      // All of these sound with one voice, and never more softly than this.
+      if f.effect == 6 {
+        l.cues[n - 1].n[11] = 1
+        l.cues[n - 1].n[13] = 0x28
+      }
+    }
+  }
+  c.long = lay(&c, Lobbies.words(l, byte(rom, texts_at, story)), l.board.hands[hand].letters)
+  c.rate = c.long.over(n28_8).times(n1_05)
+}
+
+// Has the crafts heard from where they are.
+positional fn hear(l: &Lobbies.Lobby, c: &Crawl) {
+  c.loud = if c.eye_y.same(zero) then zero else c.loud.plus(l.time.over(n5))
+  if c.loud.at_least(one) { c.loud = one }
+  for i in 0..c.flyer_count {
+    let f = &c.flyers[i]
+    let way = Frames.difference(f.at, f.before)
+    f.before = f.at
+    Lobbies.ask_from(&l, .move_place, i, f.at, way, 0, Sheets.byte_of(Singles.whole(i32(f.volume & 255)).times(c.loud)))
+  }
+}
+positional fn put_text(l: &Lobbies.Lobby, c: &Crawl, x: Singles.Single) {
+  Frames.set_scale(&c.text, one, one, one)
+  move_by(&c.text, Frames.Point(x = x, y = c.text_y, z = n4_2))
+  Frames.turn_by(&c.text, .x, less72)
+  c.text.m[10] = c.text.m[10].plus(less0_12)
+  Lobbies.put(&l.view, .crawl, 0, 0, c.text)
+}
+// The crafts fly past. It's over when one of them is nearly at the end of its way.
+positional fn fly(l: &Lobbies.Lobby, c: &Crawl, library: Rosters.Library, lens: Lenses.Lens) -> bool {
+  var is_over = false
+  c.tail = c.tail.plus(l.time)
+  if c.tail.above(n0_3) and not c.has_whizzed {
+    Lobbies.sound(&l, 0x24, 0x73)
+    c.has_whizzed = true
+  }
+  for i in 0..c.flyer_count {
+    let f = &c.flyers[i]
+    f.part = f.part.plus(l.time.over(n7))
+    if f.part.above(n0_98) { is_over = true }
+    let part = if f.part.less(zero) then zero else if f.part.above(one) then one else f.part
+    let m = &f.body.frames[0]
+    Frames.set_scale(&m, n0_0125, n0_0125, n0_0125)
+    let look = Curves.look_along(f.curve, f.from, part, n4, f.angles)
+    f.at = look.at
+    f.angles = look.angles
+    Frames.turn_by(&m, .z, f.angles.z)
+    Frames.turn_by(&m, .x, f.angles.x)
+    Frames.turn_by(&m, .y, f.angles.y)
+    f.at.x = f.at.x.plus(n0_625)
+    f.at.y = f.at.y.plus(n1_375)
+    move_by(&m, f.at)
+    if f.model < Rosters.models_most {
+      let n = f.model
+      if Crafts.is_drawn(
+        &f.body,
+        library.models[n],
+        lens,
+        f.at,
+        library.models[n].reach.times(n0_0125),
+        l.pictures_shown,
+        &c.turns,
+      ) {
+        Lobbies.put(&l.view, .model, 2 + i, 0, f.body.frames[0])
+      }
+    }
+    Flames.flicker(&l, &f.flames, f.craft, n6)
+  }
+  return is_over
+}
+
+/// Goes through a tick here. False once all has been told.
+export positional fn update(l: &Lobbies.Lobby, c: &Crawl, rom: [u8], library: Rosters.Library) -> bool {
+  let time = l.time
+  var is_over = false
+  c.time = c.time.plus(time)
+  place_camera(&l, &c)
+  hear(&l, &c)
+  l.view.light_count = 0
+  l.view.thing_count = 0
+  Lobbies.put(&l.view, .model, 0, 0, c.stars.frame)
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(usual))
+  l.view.thing_count = 0
+  let lens = stack(Lenses.Lens(
+    degrees = n45,
+    near = n0_1171875,
+    far = n78_125,
+    wide = n640.over(n300).times(n480.over(n640)).times(n1_3333334),
+    eye = Frames.Frame(),
+  ))
+  for i in 0..12 { lens.eye.m[i] = l.view.camera.m[i] }
+  let fall = time.times(c.rate).over(n1_65)
+  if c.step == .starts {
+    put_text(&l, &c, n0_6)
+    c.step = .goes
+    c.name_z = c.name_z.plus(time.times(n10))
+  } else {
+    match c.step {
+      starts { }
+      goes {
+        c.name_z = c.name_z.plus(time.times(n10))
+        if c.name_z.above(n140) {
+          c.has_name = false
+          c.step = .tells
+          c.fog_from = n15
+          c.fog_to = n1_5
+        }
+        if c.name_z.above(n90) {
+          c.text_y = c.text_y.minus(fall)
+          put_text(&l, &c, n0_2)
+        }
+      }
+      tells {
+        c.text_y = c.text_y.minus(fall)
+        if c.time.above(n82_5) { c.fog_to = c.fog_to.plus(time.times(n0_5)) }
+        if c.time.above(n82_5) and c.fog_to.at_least(n2_5) { c.step = .sinks } else { put_text(&l, &c, n0_2) }
+      }
+      sinks {
+        c.part = c.part.plus(time.times(n0_25))
+        if c.part.above(one) { c.part = one }
+        c.eye_y = Curves.eased(c.part).times(n5)
+        var y = n150
+        if c.eye_y.above(n2_1) { y = n150.minus(c.eye_y.minus(n2_1).times(n128).over(n2_9)) }
+        Lobbies.put_at(&l, c.planet, -0x140, y.cut())
+        if c.part.same(one) {
+          c.fog_to = n1_5
+          c.fog_from = n20
+          c.step = .flies
+        }
+      }
+      flies { is_over = fly(&l, &c, library, lens) }
+    }
+  }
+  if c.has_name {
+    c.name.at.z = c.name_z
+    stand(&c.name, n0_2)
+    Lobbies.put(&l.view, .model, 1, 0, c.name.frame)
+  } else {
+    wrap(c.waited += 1)
+    if c.waited == 8 { Sheets.show(&l.board, usual, c.planet.pane, true) }
+  }
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(front))
+  let is_skipped = Saves.has_seen(l.keeper, c.story + 1) and Lobbies.is_new(l, Lobbies.goes)
+  if Lobbies.update_dark(&l) {
+    Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+    Lobbies.end_dark(&l)
+    Lobbies.ask(&l, .echo, 0, 0, 0, 0)
+    Saves.mark_seen(&l.keeper, c.story + 1)
+    return false
+  }
+  if (is_skipped or is_over) and not l.is_dark {
+    Lobbies.song_to(&l, 0, 300, true)
+    Lobbies.ask(&l, .volume, 0, 300, 0xFE, 0)
+    Lobbies.begin_dark(&l, front, n16)
+  }
+  return true
+}

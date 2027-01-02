@@ -5,26 +5,25 @@
 ///
 /// The first word says what it does: `all` what holds on every system, `store` a write that has to be stored, and
 /// `look` whether the page still has that after somebody has closed it.
-raw module PageOfSystem takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, PageOfSystem, Pages, Processes, Program, Promises, Services, Spaces, Startup, Streams, Threads, Time
+module PageOfSystem
 import Children
-import Console
 import Environment
 import FileSystem
 import Lists
 import Program
 import Promises
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 20) } }
 
 const kept: [u8] = "what the page keeps"
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &r.why) { return p.end(2) }
-  let word = (words.used()[0] else Environment.Argument()).text
+  let word = Environment.word(words.used(), 0)
   r.is_page = true
   r.folder = "/kept"
   if word == "all" {
@@ -49,9 +48,7 @@ fn command(start: ptr) -> u32 {
     Promises.hold(&r, "a browser that gives a step up is heard", not is_stored and Promises.was(&r, .no_room))
     Promises.hold(&r, "and no file is there", FileSystem.kind_of("/kept/folder/f", &r.why) == .absent)
   }
-  Console.write_number(r.good)
-  Console.write(" held, ")
-  Console.write_number(r.bad)
-  Console.write(" did not.\n")
-  return p.end(if r.bad == 0 then 0 else 1)
+  return p.end(Promises.summary(&r))
 }
+
+program PageOfSystem { entry PageOfSystem }

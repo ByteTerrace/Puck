@@ -13,6 +13,7 @@ import Placements
 import SplitMix64
 import Styles
 import Utf8
+import Views
 
 /// The largest size of a text in bytes. Longer texts make [lay] report that the screen is short.
 export const longest_text: u32 = 16384
@@ -25,6 +26,7 @@ const long_word: u32 = 20
 export struct Window {
   wide: i32 in 1..=16384 = 1280      /// In CSS pixels.
   high: i32 in 1..=16384 = 720
+  has_mouse: bool = true             /// Or what else points as exactly.
 }
 
 /// The baked fonts used to measure and draw text. When [bold_font] is supplied, parts with weight >= 600 use [bold] and
@@ -55,6 +57,8 @@ export struct Coat {
   border_width: fixed64 = 0
   round: Styles.Length = .px(0)
   shadow: Styles.Shadow = .none
+  wave: Styles.Paint? = none
+  is_overlaid: bool = false
   hover: Styles.Look? = none
   pressed: Styles.Look? = none
   chosen: Styles.Look? = none
@@ -71,6 +75,8 @@ positional fn coat_of(s: Styles.Style) -> Coat {
     border_width = s.border_width,
     round = s.round,
     shadow = s.shadow,
+    wave = s.wave,
+    is_overlaid = s.is_overlaid,
     hover = s.hover,
     pressed = s.pressed,
     chosen = s.chosen,
@@ -200,18 +206,28 @@ positional fn edge(of: Styles.Length, window: Window) -> i32 { return steps_of(o
 positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -> Styles.Style {
   let c = change else { return s }
   let least = steps_of(c.from, window) else 0
-  if i64(window.wide) * Placements.step < least { return s }
+  if i64(window.wide) * Placements.step < least or (c.with_mouse and not window.has_mouse) { return s }
   var to = s
   to.flow = c.flow else s.flow
   to.columns = c.columns else s.columns
   to.gap = c.gap else s.gap
   to.padding = c.padding else s.padding
   to.width = c.width else s.width
+  to.height = c.height else s.height
   if let n = c.columns_wide { to.columns_wide = clamp(n) }
   if let n = c.size { to.size = n }
   to.align = c.align else s.align
   to.spread = c.spread else s.spread
   return to
+}
+
+example {
+  let style = Styles.Style()
+  let change = Styles.Change(with_mouse = true, flow = .gone)
+  changed(style, change, Window()).flow == .gone
+  changed(style, change, Window(has_mouse = false)).flow == .stack
+  changed(style, Styles.Change(from = .px(9), flow = .gone), Window(wide = 9, has_mouse = false)).flow == .gone
+  changed(style, Styles.Change(from = .px(9), flow = .gone), Window(wide = 8)).flow == .stack
 }
 
 // Applies the base rules of the style sheet for a kind of part, which come before all classes.
@@ -280,11 +296,7 @@ export positional fn way_of(screen: &Screen, i: u32, way: &[u32; Parts.deepest])
     many += 1
     at = up
   }
-  for k in 0..many / 2 {
-    let one = way[k]
-    way[k] = way[many - 1 - k]
-    way[many - 1 - k] = one
-  }
+  Views.reverse(items = way[0..many])
   return many
 }
 
@@ -364,6 +376,7 @@ export fn lay(
       parent = up,
     )
     item_of(&ui, items, worn_all, s, i, up, window)
+    if part.placed != .no { size_by_cells(&items[i], part, worn_all[i], faces) }
     if part.end > i + 1 and depth < Parts.deepest {
       depth += 1
       around[depth] = i
@@ -375,6 +388,8 @@ export fn lay(
     let kind = ui.parts[i].kind
     let up = min(worn_all[i].parent, N - 1)
     if not has_text(kind) or (i > 0 and ui.parts[up].kind == .passage) { continue }
+    // What is under an overlaid area shows its text already.
+    if worn_all[i].style.is_overlaid { continue }
     if items[i].flow != .gone { items[i].flow = .text }
     speak(&ui, &screen, i, faces)
   }
@@ -383,6 +398,16 @@ export fn lay(
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
     if not screen.page.place_apart(n = i, window = all, edge = 16 * Placements.step) { screen.short = true }
+  }
+  // A part on the grid of characters can hold another one, so each comes after the one around it.
+  for i in 1..count {
+    let part = ui.parts[i]
+    if part.placed != .at and part.placed != .above { continue }
+    let box: i32x2 in 0..=Placements.farthest = clamp(items[min(worn_all[i].parent, count - 1)].size)
+    let at = on_the_grid(part.cells.column, part.cells.line, worn_all[i], faces) / i32(max(part.cells.per, 1))
+    if not screen.page.place_over(n = i, around = box, at = at, is_above = part.placed == .above) {
+      screen.short = true
+    }
   }
   // Convert positions relative to the parent into positions on the page.
   for i in 0..count {
@@ -394,6 +419,29 @@ export fn lay(
   }
   for i in 0..count { if items[i].flow == .text { set_lines(&ui, &screen, i) } }
   return not screen.short
+}
+
+/// Returns where a column and a line of the grid of characters ([Parts.Cells]) begin, in steps: a column is as wide as
+/// the digit 0.
+export positional fn on_the_grid(column: i64, line: i64, worn: Worn, faces: Faces) -> i32x2 {
+  let far: i64 = Placements.farthest
+  let across = clamp(column, -far, far) * width_of("0", worn, faces) / Placements.grain
+  return (i32(clamp(across, -far, far)), i32(clamp(clamp(line, -far, far) * worn.line, -far, far)))
+}
+
+// Gives a part the size that it has on the grid of characters.
+positional fn size_by_cells(it: &Placements.Item, part: Parts.Part, worn: Worn, faces: Faces) {
+  let size: i32x2 in 0..=Placements.farthest = clamp(
+    on_the_grid(part.cells.columns, part.cells.lines, worn, faces) / i32(max(part.cells.per, 1)),
+  )
+  if part.placed == .large {
+    it.least_width = .steps(size.x)
+    it.least_height = .steps(size.y)
+    return
+  }
+  it.is_apart = true
+  if size.x != 0 { it.width = .steps(size.x) }
+  if size.y != 0 { it.height = .steps(size.y) }
 }
 
 positional fn is_inline(kind: Parts.Kind) -> bool {
@@ -419,14 +467,12 @@ positional fn item_of(
     end = part.end,
     flow = match s.flow { stack { .stack } row { .row } column { .column } grid, layers { .grid } gone { .gone } },
     wraps = s.wraps,
-    spread = Placements.Spread(u8(s.spread)),
-    align = Placements.Align(u8(s.align)),
+    spread = s.spread,
+    align = s.align,
     // In layers, the alignment of the parent applies to both axes.
-    across = if s.flow == .layers then Placements.Align(u8(s.align)) else .stretch,
-    own = if let down = s.own_down then Placements.Align(u8(down))
-        else if let own = s.own then Placements.Align(u8(own))
-        else none,
-    own_across = if let own = s.own then Placements.Align(u8(own)) else none,
+    across = if s.flow == .layers then s.align else .stretch,
+    own = if s.own_down != none then s.own_down else s.own,
+    own_across = s.own,
     is_centered = s.is_centered,
     width = size_of(s.width, window),
     height = size_of(s.height, window),
@@ -458,6 +504,7 @@ positional fn item_of(
   if worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
   // A part centered with automatic margins is only as wide as its content requires.
   if s.is_centered and worn[up].style.flow == .column { it.own = .center }
+  if part.shape.bytes != 0 { it.flow = .gone }
   if around.kind == .details and not worn[up].is_open and part.kind != .summary { it.flow = .gone }
   if part.kind == .option { it.flow = .gone }
   // An empty field is as high as one with text.
@@ -532,8 +579,9 @@ positional fn speak(
       if text == "" { continue }
       let first = LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = 0).scalar)
       let is_apart = before == .blank or first == .blank
-      if first == .blank and before != .blank and screen.words > start {
-        // A space at the start of a piece belongs to the word before it.
+      let is_joined = worn_all[i].blanks == .joined
+      if is_joined and first == .blank and before != .blank and screen.words > start {
+        // A space at the start of a piece belongs to the word before it. Where each space counts, the piece has it.
         let last = screen.words - 1
         if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], faces) }
       }
@@ -591,11 +639,8 @@ export positional fn chosen(
 }
 
 positional fn last_class(text: [u8]) -> LineBreaks.Class {
-  var at = u32(min(length(text), longest_text))
-  while at > 0 bound Utf8.longest {
-    at -= 1
-    if not Utf8.is_tail(text[at]) { break }
-  }
+  let past = u32(min(length(text), longest_text))
+  let at = if past == 0 then 0 else u32(Utf8.start_at(text, past - 1))
   return LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = at).scalar)
 }
 
@@ -679,8 +724,7 @@ positional fn put(
   is_glued: bool,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let n = screen.words
-  let cap = u32(min(length(screen.page.words), length(screen.said), Placements.most_words))
-  if n >= cap { screen.short = true return }
+  if n >= word_room(&screen) { screen.short = true return }
   let said = screen.said
   let page_words = screen.page.words
   if n + 1 <= length(screen.said) { screen.words = n + 1 }
@@ -823,7 +867,7 @@ export positional fn byte_at(
 
 // ---- Examples
 
-enum Class: u8 { page = 0 lead = 1 hidden = 2 }
+enum Class: u8 { page = 0 lead = 1 hidden = 2 code = 3 }
 
 fn style(class: Class) -> Styles.Style {
   return match class {
@@ -836,6 +880,7 @@ fn style(class: Class) -> Styles.Style {
     }
     lead { Styles.Style(size = .px(8), line = 2, lean = .end) }
     hidden { Styles.Style(flow = .gone) }
+    code { Styles.Style(size = .px(8), blanks = .whole) }
   }
 }
 
@@ -881,6 +926,25 @@ example {
   room.at[1].x == 8 * Placements.step
   show(ui = &ui, screen = &screen, wide = 400)
   room.at[1].x == 20 * Placements.step
+}
+
+// Where each space counts, one between two pieces of a passage is as wide as any, whichever piece has it.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  let room = stack(Room(16, 64, 32))
+  let screen = stack(over(&room))
+  ui.page(none, () {
+    for is_first in stack([true, false]) {
+      ui.passage(.code, () {
+        ui.strong(if is_first then "let " else "let")
+        ui.words(if is_first then "a" else " a")
+      })
+    }
+  })
+  show(ui = &ui, screen = &screen, wide = 88)
+  for past in stack([room.page.items[1].past_words, room.page.items[4].past_words]) {
+    room.said[sat(past - 1) % 64].x == 24 * Placements.step
+  }
 }
 
 example {

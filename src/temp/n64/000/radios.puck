@@ -14,7 +14,7 @@ const n2: Singles.Single = Singles.of("2")
 
 const messages: u32 = 756
 const waiting_most: u32 = 16
-const slots: u32 = 8
+export const slots: u32 = 8
 const map_at: u32 = 0x800931E0
 const never_said: u32 = 0x28C
 const nobody: u32 = 0xFFFFFFFF
@@ -71,6 +71,7 @@ export struct Radio without == {
   is_held: bool = false
   is_off: bool = false
   caption: u32? = none                        // The message whose words the screen shows from now on.
+  ends_caption: bool = false                  // It doesn't show any more.
 }
 
 export positional fn begin(r: &Radio, loud: u32 in 0..=255) {
@@ -117,6 +118,14 @@ export positional fn stop_newest(r: &Radio, s: &Speeches.Speaker) {
 }
 positional fn loud_of(r: Radio, loud: u32 in 0..=255) -> u32 in 0..=255 {
   return u32(wrap(u32(r.loud.times(Singles.whole(i32(loud))).cut())) & 255)
+}
+/// Which of the packed messages it is, and so which words belong to it.
+export positional fn index_of(rom: [u8], id: u32) -> u32 {
+  return wrap(u32(Cartridges.signed_half_at(rom, Cartridges.table_at(map_at + min(id, messages - 1) * 2))))
+}
+/// How far the message is that was said last.
+export positional fn progress_of(r: Radio, s: Speeches.Speaker) -> Speeches.Progress {
+  return Speeches.progress_of(s, if r.slot == 0 then nobody else r.ids[(r.slot - 1) % slots])
 }
 /// Says a message now, without the queue. What comes back is its place, or 0.
 export positional fn say(
@@ -249,6 +258,7 @@ export positional fn advance(
   by: Singles.Single,
 ) {
   r.caption = none
+  r.ends_caption = false
   if r.waiting != 0 {
     follow_queue(&r, &s, &band, rom, by)
   } else if r.has_room and not is_said(r, s, r.slot) {
@@ -263,6 +273,7 @@ export positional fn advance(
   if r.leaves.less(zero) {
     r.leaves = zero
     stop(&r, &s, r.slot)
+    r.ends_caption = true
   }
   if r.slot != 0 and is_said(r, s, r.slot) {
     let n = (r.slot - 1) % slots

@@ -1,0 +1,349 @@
+/// Pikmin that carry a load together: `aiTransport.cpp` of the original, `ActGotoSlot` of its `aiPrimitives.cpp`, and
+/// the tick in which they, the load and those who stand by move and push each other. The caller sends them ([send]),
+/// tells them how far the movement has come with which each lifts ([on_lift], [on_loop], [on_end]), and has
+/// [Party.dice].
+module Porters
+import Bearings
+import Errands
+import Floorplans
+import Followers
+import Gekkos
+import Loads
+import Points
+import Pyramids
+import Squads
+import Terrains
+import Trails
+import Walkers
+
+export const porters_most: u32 = 40
+/// The number of the load among the bodies of [Party.pyramid].
+export const load_body: u16 in 0..Pyramids.bodies_most = 40
+
+export enum Phase: u8 { goes = 0 lifts = 1 carries = 2 }
+export struct Porter without == {
+  is_on: bool = false
+  phase: Phase = .goes
+  slot: i32 = -1                // The place that it goes to.
+  held: i32 = -1                // The place that it holds.
+  is_first: bool = false        // It set out when nobody held the load, and takes it wherever it comes to it.
+  waits: i32 = 0
+  patience: Gekkos.Single
+  has_lifted: bool = false
+  loops_left: i32 = 0
+  lets_down: bool = false       // `finishMotion`: its movement is to end.
+  leads: bool = false
+  has_led: bool = false
+}
+export struct Party without == {
+  walkers: [Walkers.Walker; porters_most]
+  members: [Squads.Member; porters_most]
+  porters: [Porter; porters_most]
+  errands: [Errands.Errand; porters_most]
+  count: u32 in 1..=porters_most = 1
+  load: Loads.Load
+  map: Trails.Map
+  goals: Errands.Goals
+  world: Walkers.World
+  dice: Floorplans.Dice = Floorplans.Dice()
+  pyramid: Pyramids.Pyramid
+  meetings: Pyramids.Meetings
+  puffs: u32 = 0
+}
+
+const n3: Gekkos.Single = Gekkos.of("3")
+const n5: Gekkos.Single = Gekkos.of("5")
+const n6: Gekkos.Single = Gekkos.of("6")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n40: Gekkos.Single = Gekkos.of("40")
+const n100: Gekkos.Single = Gekkos.of("100")
+const slowly: Gekkos.Single = Gekkos.of("0.2")
+
+/// `ActTransport::init`: it goes to the nearest place.
+export positional fn send(p: &Party, who: u32 in 0..porters_most) {
+  let is_free = Loads.count_of(p.load) == 0
+  let was_first = p.porters[who].is_first
+  p.porters[who] = Porter(
+    is_on = true,
+    slot = if is_free then 0 else Loads.nearest_place(p.load, p.walkers[who].at),
+    is_first = is_free or was_first,
+    patience = n3,
+  )
+  p.walkers[who].target = Points.nowhere
+}
+// `endStick`. Who would then stand below the ground is put on it.
+positional fn let_go(p: &Party, ground: Terrains.Terrain, who: u32 in 0..porters_most) {
+  if p.porters[who].held == -1 { return }
+  let floor = Terrains.ground_under(ground, p.walkers[who].at)
+  if p.walkers[who].at.y.less(floor) { p.walkers[who].at.y = floor }
+  Loads.leave(&p.load, u8(who), p.members[who], p.porters[who].held)
+  p.porters[who].held = -1
+}
+/// `ActTransport::cleanup`: it does something else from now on.
+export positional fn call_off(p: &Party, ground: Terrains.Terrain, who: u32 in 0..porters_most) {
+  if p.porters[who].leads { Errands.stop(&p.errands[who], &p.load) }
+  let_go(&p, ground, who)
+  p.porters[who].is_on = false
+  p.walkers[who].target = Points.nowhere
+}
+
+// ---- To its place
+
+positional fn walk_on(p: &Party, who: u32 in 0..porters_most, way: Points.Point, part: Gekkos.Single) {
+  p.walkers[who].target = Points.times(way, Followers.speed_of(p.members[who], part))
+}
+positional fn begin_waiting(b: &Porter) {
+  b.waits = 0
+  b.patience = n3
+}
+// `ActGotoSlot::exec`.
+positional fn go_to_place(p: &Party, who: u32 in 0..porters_most) -> Errands.Outcome {
+  if p.porters[who].slot == -1 { return .fails }
+  let at = p.walkers[who].at
+  if p.porters[who].is_first {
+    if Loads.count_of(p.load) != 0 {
+      p.porters[who].is_first = false
+      p.porters[who].slot = Loads.nearest_place(p.load, at)
+      if p.porters[who].slot == -1 { return .fails }
+      begin_waiting(&p.porters[who])
+      return .goes_on
+    }
+    return go_anywhere(&p, who)
+  }
+  let to = Points.minus(Loads.place(p.load, p.porters[who].slot), at)
+  let far = Points.ground_length(to)
+  let way = Points.way_of(to)
+  if far.less(n100) {
+    wrap(p.porters[who].waits += 1)
+    if p.porters[who].waits >= 60 {
+      let slot = Loads.nearest_place(p.load, at)
+      if p.load.claims < 10 { p.load.claims += 1 }
+      let is_same = slot == p.porters[who].slot
+      p.porters[who].slot = slot
+      if is_same or slot == -1 { return .fails }
+      begin_waiting(&p.porters[who])
+      return .goes_on
+    }
+  }
+  if far.above(n6) {
+    walk_on(&p, who, way, Gekkos.one)
+    return .goes_on
+  }
+  if far.less(n6) and Gekkos.size_of(to.y).less(n20) {
+    if hold(&p, who) { return .done }
+    p.porters[who].slot = Loads.nearest_place(p.load, at)
+    begin_waiting(&p.porters[who])
+    return .goes_on
+  }
+  // It stands above or below its place, and goes around the load where it is under it.
+  let middle = Points.minus(p.load.body.at, at)
+  if Points.ground_length(middle).less(far) {
+    let inward = Points.way_of(middle)
+    walk_on(&p, who, Points.way_of(Points.Point(x = inward.z.negated(), y = Gekkos.zero, z = inward.x)), slowly)
+    p.porters[who].patience = p.porters[who].patience.minus(p.world.time)
+    if p.porters[who].patience.less(Gekkos.zero) {
+      p.porters[who].slot = Loads.nearest_place(p.load, at)
+      begin_waiting(&p.porters[who])
+    }
+    return .goes_on
+  }
+  walk_on(&p, who, way, slowly)
+  return .goes_on
+}
+positional fn hold(p: &Party, who: u32 in 0..porters_most) -> bool {
+  let slot = p.porters[who].slot
+  if not Loads.take(&p.load, u8(who), p.members[who], slot) { return false }
+  p.porters[who].held = slot
+  return true
+}
+// The first one turns the places so that one is where it stands.
+positional fn go_anywhere(p: &Party, who: u32 in 0..porters_most) -> Errands.Outcome {
+  let at = p.walkers[who].at
+  var middle = p.load.body.at
+  middle.y = Gekkos.less_fused(middle.y, Gekkos.half, p.load.height)
+  let to = Points.minus(middle, at)
+  let way = Points.way_of(Points.Point(x = to.x, y = Gekkos.zero, z = to.z))
+  let rest = Points.minus(Points.minus(middle, Points.times(way, p.load.grip)), at)
+  let far = Points.ground_length(rest)
+  if far.above(n6) {
+    walk_on(&p, who, way, Gekkos.one)
+    if far.less(n40) {
+      wrap(p.porters[who].waits += 1)
+      if p.porters[who].waits >= 60 {
+        begin_waiting(&p.porters[who])
+        return .fails
+      }
+    }
+    return .goes_on
+  }
+  if Gekkos.size_of(rest.y).less(n20) {
+    let first = Points.way_of(Points.minus(Loads.place(p.load, 0), middle))
+    let out = Points.times(way, Gekkos.one.negated())
+    let turned = Gekkos.fused_less(first.z, out.x, first.x.times(out.z))
+    let cosine = Points.dot(first, out)
+    let angle = Bearings.arccosine(cosine)
+    p.load.turn = if turned.above(Gekkos.zero) then angle else Bearings.rounded(angle.negated())
+    let _ = hold(&p, who)
+    return .done
+  }
+  wrap(p.porters[who].waits += 1)
+  if p.porters[who].waits >= 60 {
+    begin_waiting(&p.porters[who])
+    return .fails
+  }
+  walk_on(&p, who, way, slowly)
+  return .goes_on
+}
+
+// ---- To lift and to carry
+
+positional fn begin_lift(p: &Party, who: u32 in 0..porters_most) {
+  p.porters[who].phase = .lifts
+  p.porters[who].has_lifted = false
+  p.porters[who].lets_down = false
+  p.porters[who].loops_left = Gekkos.fused(Floorplans.part(&p.dice), n3, n5).cut()
+}
+/// The movement of who lifts has come to where the arms are up.
+export positional fn on_lift(p: &Party, who: u32 in 0..porters_most) { p.porters[who].has_lifted = true }
+/// It begins again. After some times in vain it is to end.
+export positional fn on_loop(p: &Party, who: u32 in 0..porters_most) {
+  if Loads.strength(p.load) >= p.load.least { return }
+  wrap(p.porters[who].loops_left -= 1)
+  if p.porters[who].loops_left < 0 { p.porters[who].lets_down = true }
+}
+/// It has ended.
+export positional fn on_end(p: &Party, who: u32 in 0..porters_most) { begin_lift(&p, who) }
+
+// `execLift`.
+positional fn lift(p: &Party, who: u32 in 0..porters_most) {
+  if not p.porters[who].has_lifted { return }
+  var all: i32 = 0
+  for i in 0..p.load.holder_count {
+    let other: u32 in 0..porters_most = min(p.load.holders[i], porters_most - 1)
+    if p.porters[other].has_lifted { wrap(all += Loads.strength_of(p.members[other].color)) }
+  }
+  if all < p.load.least { return }
+  p.porters[who].phase = .carries
+  if not Loads.leads(p.load, u8(who)) { return }
+  p.load.is_up = true
+  begin_errand(&p, who)
+}
+positional fn begin_errand(p: &Party, who: u32 in 0..porters_most) {
+  Errands.begin(&p.errands[who], &p.load, p.map, p.goals, &p.dice)
+  p.porters[who].leads = true
+}
+positional fn carry(p: &Party, ground: Terrains.Terrain, who: u32 in 0..porters_most) -> Errands.Outcome {
+  if Loads.strength(p.load) < p.load.least {
+    Loads.put_down(&p.load)
+    p.load.body.velocity = Points.nowhere
+    return .fails
+  }
+  if Loads.leads(p.load, u8(who)) {
+    if not p.porters[who].leads { begin_errand(&p, who) }
+    let outcome = Errands.go_on(&p.errands[who], &p.load, p.map, p.goals, p.world, &p.dice)
+    p.porters[who].has_led = true
+    if outcome != .done { return .goes_on }
+    // All let go, the last one who came first.
+    while p.load.holder_count > 0 bound Loads.slots_most {
+      let_go(&p, ground, min(p.load.holders[max(p.load.holder_count, 1) - 1], porters_most - 1))
+    }
+    Loads.put_down(&p.load)
+    p.load.is_there = false
+    return .done
+  }
+  if p.porters[who].held == -1 {
+    if p.porters[who].has_led {
+      Errands.stop(&p.errands[who], &p.load)
+      p.porters[who].has_led = false
+    }
+    return .done
+  }
+  if p.porters[who].leads {
+    Errands.stop(&p.errands[who], &p.load)
+    p.porters[who].leads = false
+  }
+  return .goes_on
+}
+/// `ActTransport::exec`: what [who] wants in this tick.
+export positional fn act(p: &Party, ground: Terrains.Terrain, who: u32 in 0..porters_most) -> Errands.Outcome {
+  if not p.load.is_there { return .done }
+  match p.porters[who].phase {
+    goes {
+      let outcome = go_to_place(&p, who)
+      if outcome == .fails { return .fails }
+      if outcome == .done { begin_lift(&p, who) }
+    }
+    lifts { lift(&p, who) }
+    carries { return carry(&p, ground, who) }
+  }
+  return .goes_on
+}
+
+// ---- The tick
+
+positional fn walker_of(p: Party, body: u16 in 0..Pyramids.bodies_most) -> Walkers.Walker {
+  return if body == load_body then p.load.body else p.walkers[min(body, porters_most - 1)]
+}
+// Those who hold the load go through it.
+positional fn may_touch(p: Party, a: u16 in 0..Pyramids.bodies_most, b: u16 in 0..Pyramids.bodies_most) -> bool {
+  if a != load_body and b != load_body { return true }
+  return p.load.is_there and p.porters[min(if a == load_body then b else a, porters_most - 1)].held == -1
+}
+// The ball by which the original measures the load still is where the load was before this tick.
+positional fn gap(p: Party, a: u16 in 0..Pyramids.bodies_most, b: u16 in 0..Pyramids.bodies_most) -> Gekkos.Single {
+  let mine = walker_of(p, a)
+  let other = walker_of(p, b)
+  let off = Points.minus(
+    if a == load_body then mine.before else mine.at,
+    if b == load_body then other.before else other.at,
+  )
+  return Points.length_of(off).minus(mine.reach.plus(other.reach))
+}
+/// One tick of all, after [act] for each. The caller has set [Pyramids.Body.is_due].
+export positional fn go_on(p: &Party, ground: Terrains.Terrain, is_first: bool) {
+  p.puffs = 0
+  let count = p.count
+  for i in 0..count { Errands.search_on(&p.errands[i], p.map) }
+  for i in 0..count {
+    p.pyramid.bodies[i].pass = 0xFFFFFFFF
+    let _ = Pyramids.enter(&p.pyramid, u8(i), p.walkers[i].at, p.walkers[i].reach)
+    let center = p.walkers[i].center
+    Walkers.steer(&p.walkers[i], p.world)
+    if p.porters[i].held != -1 { p.walkers[i].center = center }
+  }
+  p.pyramid.bodies[load_body].pass = 0xFFFFFFFF
+  let _ = Pyramids.enter(&p.pyramid, load_body, p.load.body.at, p.load.body.reach)
+  Loads.go_on(&p.load, p.walkers[..], ground, p.world)
+  Pyramids.meet(&p.pyramid, &p.meetings, is_first)
+  for k in 0..p.meetings.count {
+    let m = p.meetings.all[k]
+    if may_touch(p, m.a, m.b) {
+      if let way = Walkers.overlap(walker_of(p, m.a), walker_of(p, m.b)) {
+        let a = min(m.a, porters_most - 1)
+        let b = min(m.b, porters_most - 1)
+        if m.a == load_body {
+          Walkers.bump(&p.load.body, &p.walkers[b], way, p.world.time)
+        } else if m.b == load_body {
+          Walkers.bump(&p.walkers[a], &p.load.body, way, p.world.time)
+        } else {
+          Walkers.bump(&p.walkers[a], &p.walkers[b], way, p.world.time)
+        }
+      }
+    }
+    if m.is_noted { Pyramids.note(&p.pyramid, m.a, m.b, gap(p, m.a, m.b)) }
+  }
+  for i in 0..count {
+    if p.porters[i].held != -1 {
+      // `updateStick`.
+      let at = Loads.place(p.load, p.porters[i].held)
+      p.walkers[i].at = at
+      p.walkers[i].center = at
+      p.walkers[i].velocity = Points.nowhere
+      p.walkers[i].push = Points.nowhere
+      p.pyramid.bodies[i].pass = 0xFFFFFFFF
+      let _ = Pyramids.enter(&p.pyramid, u8(i), at, p.walkers[i].reach)
+      continue
+    }
+    if Walkers.walk(&p.walkers[i], ground, p.world, &p.dice).puffs { wrap(p.puffs += 1) }
+  }
+}

@@ -47,9 +47,10 @@ export struct Wait without == { left: Singles.Single flag: u8 = 0 to: u8 = 0 cou
 const no_wait: Wait = Wait(left = zero)
 
 /// What a path can set off.
-export enum What: u8 { note = 0 speed = 1 swing = 2 leave = 3 target = 4 wait = 5 nose = 6 tell = 7 }
+export enum What: u8 { note = 0 speed = 1 swing = 2 leave = 3 target = 4 wait = 5 nose = 6 tell = 7 nothing = 8 }
 
-/// Something that happens on a path at [when]. The notes are for whoever follows it to read.
+/// Something that happens on a path at [when]. The notes are for whoever follows it to read, and nothing more than its
+/// flag and count comes of [What.nothing].
 export struct Event without == {
   when: Singles.Single
   what: What = .note
@@ -126,6 +127,7 @@ export struct Said without == {
   event: u32 = 0
   wait: Wait = no_wait
   holds: bool = false                       // It waits, and so does not swing.
+  turns_over: bool = false                  // It is on the next path, or on the same one once more.
 }
 
 /// Something that goes slowly from one value to the next.
@@ -347,6 +349,7 @@ positional fn happen(
   said.event = number
   let keeps = (ways & .keeps) != .none
   match e.what {
+    nothing { }
     note, tell { said.did = said.did | .has_event }
     speed {
       if keeps { return }
@@ -690,6 +693,7 @@ positional fn go_ahead(
   f.part = f.part.minus(one).over(f.rate).times(f.speed.over(paths[next].long))
   f.rate = f.speed.over(paths[next].long)
   f.path = next
+  said.turns_over = true
   let look = Curves.look_along(paths[next].curve, paths[next].at, f.part, one, f.angles)
   f.on_curve = look.at
   f.angles.x = look.angles.x

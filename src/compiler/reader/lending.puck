@@ -97,8 +97,13 @@ positional fn is_lent_state(c: &Writing.Writer, node: u32) -> bool {
 // Whether the call [node] is all that its line works out, or all that it asks.
 positional fn is_alone(c: &Writing.Writer, node: u32) -> bool {
   var line = c.s.tree.parent(node)
-  // `if let x = f()` asks what the call gives.
   var at = node
+  // A memory scope adds no other use of the result. Stop at the first actual expression around the call.
+  while c.s.kind(line) == .Unsafe bound nowhere {
+    at = line
+    line = c.s.tree.parent(at)
+  }
+  // `if let x = f()` asks what the call gives.
   if c.s.kind(line) == .Let and c.s.kind(c.s.tree.parent(line)) == .If and at == last_of(&c, line) {
     at = line
     line = c.s.tree.parent(line)
@@ -117,11 +122,10 @@ positional fn last_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.part(no
 
 // Whether something in [block] names the state or a field of it.
 positional fn uses_state(c: &Writing.Writer, block: u32) -> bool {
-  for at in block..max(block, c.s.tree.node(block).next) {
-    if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { continue }
-    if c.s.word(at, 0) == "state" or c.s.meaning(c.s.name(at, 0)).means == .field { return true }
-  }
-  return false
+  return any(for at in block..max(block, c.s.tree.node(block).next) where c.s.kind(at) == .Name
+      and c.draft.find(c.s.name(at, 0)) == nowhere {
+    c.s.word(at, 0) == "state" or c.s.meaning(c.s.name(at, 0)).means == .field
+  })
 }
 
 // Whether something in [block] assigns to a variable that stands around it.
@@ -148,8 +152,7 @@ positional fn changes_local(c: &Writing.Writer, block: u32) -> bool {
 
 // The population that [node] is or leads to, or 0.
 positional fn people_of(c: &Writing.Writer, node: u32) -> u32 {
-  var type = Calling.hint(&c, node)
-  if c.s.row(type).is.form == .reference { type = c.s.row(type).is.of }
+  let type = c.s.referred(Calling.hint(&c, node))
   return if c.s.row(type).is.form == .population then type else 0
 }
 

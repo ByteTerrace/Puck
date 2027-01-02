@@ -2,7 +2,8 @@
 /// itself or through what it calls, `T011` for a call that gives a type which cannot be compared or ordered, and `T055`
 /// for one that gives an id type which does not name the module that makes its ids. An open type that is compared may
 /// hold neither a view nor a struct declared with `without ==`. What may be ordered has an order of its own, or the
-/// call hands over the rule that the function goes by instead.
+/// call hands over the rule that the function goes by instead. An open type of which `stack(x)` copies a value is no
+/// view (`T011`): its elements would stay where they are, and the copy would be of their address.
 ///
 /// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
 /// each: first those whose order is asked for in any case, then those for which it is asked for only where a call
@@ -16,11 +17,11 @@ import Callorder
 import Core
 import Desks
 import Grammar
-import Growable
 import Kinds
 import Modules
 import Opens
 import Said
+import SecretShapes
 import Sets
 import Types
 
@@ -34,6 +35,7 @@ export struct Asked {
   payloads: u64 = 0
   buries_secret: u64 = 0
   buries_view: u64 = 0
+  copies: u64 = 0
 }
 
 // How many open types [Asked.ranks] has a bit for at each level, and how many levels there are.
@@ -42,11 +44,8 @@ const levels: u32 = 4
 
 /// Whether [f] compares or orders the open type number [n], also where that hangs on what a call hands over.
 export positional fn decides(f: Modules.Function, n: u64) -> bool {
-  return f.compares & bit(n) != 0 or is_ranked_by(f, n)
+  return f.compares & SecretShapes.bit(n) != 0 or is_ranked_by(f, n)
 }
-
-// The bit of the open type number [n] in [Asked.compares].
-positional fn bit(n: u64) -> u64 { return 1u64 << u32(min(n, 63)) }
 
 // The bit of the open type number [n] in [Asked.ranks] at the level [level], which is 0 for any case.
 positional fn at_level(n: u64, level: u32) -> u64 {
@@ -110,6 +109,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     payloads = f.payloads,
     buries_secret = f.buries_secret,
     buries_view = f.buries_view,
+    copies = f.copies,
   ))
   if f.opens == 0 { return made }
   made.payloads = made.payloads | types.row(f.gives).payloads
@@ -137,12 +137,12 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       made.compares = made.compares | types.row(step.number).compared_opens
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
-      let asks = to.compares | to.ranks | to.payloads | to.buries_secret | to.buries_view
+      let asks = to.compares | to.ranks | to.payloads | to.buries_secret | to.buries_view | to.copies
       if asks == 0 and to.converts == 0 { continue }
       let given = types.types(step.other)
       handed_on(&types, &made, to, given)
       for n in 0..length(given) {
-        if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
+        if to.compares & SecretShapes.bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
         let own = open_of(&types, given[n]) else { continue }
         if to.ranks & at_level(n, 0) != 0 {
           made.ranks = made.ranks | at_level(own, guard_of(&types, &m, f, &body, k))
@@ -166,7 +166,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     let given = types.types(one.types)
     handed_on(&types, &made, to, given)
     for n in 0..length(given) {
-      if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
+      if to.compares & SecretShapes.bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
       let own = open_of(&types, given[n]) else { continue }
       if is_ranked_by(to, n) { made.ranks = made.ranks | at_level(own, 0) }
     }
@@ -184,22 +184,28 @@ positional fn buried_by(types: &Types.Table, made: &Asked, type: u32) {
 /// Whether [f], given [type] for the open type number [n], keeps a view or a reference of secrets in memory.
 export positional fn buries(types: &Types.Table, f: Modules.Function, n: u64, type: u32) -> bool {
   let has = types.row(type).traits
-  return (has & .hides != .none and f.buries_secret & bit(n) != 0)
-      or (has & .leads != .none and f.buries_view & bit(n) != 0)
+  return (has & .hides != .none and f.buries_secret & SecretShapes.bit(n) != 0)
+      or (has & .leads != .none and f.buries_view & SecretShapes.bit(n) != 0)
 }
 
 // The ids that [to] makes and the types it puts in enum payloads, including through a struct that the caller gives.
 positional fn handed_on(types: &Types.Table, made: &Asked, to: Modules.Function, given: [u32]) {
   if to.payloads != 0 {
     for n in 0..length(given) {
-      if to.payloads & bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
+      if to.payloads & SecretShapes.bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
+    }
+  }
+  if to.copies != 0 {
+    for n in 0..length(given) {
+      let row = types.row(given[n])
+      if to.copies & SecretShapes.bit(n) != 0 and row.is.form == .open { made.copies = made.copies | row.parameters }
     }
   }
   if to.buries_secret | to.buries_view != 0 {
     for n in 0..length(given) {
       let row = types.row(given[n])
-      if to.buries_secret & bit(n) != 0 { made.buries_secret = made.buries_secret | row.parameters }
-      if to.buries_view & bit(n) != 0 {
+      if to.buries_secret & SecretShapes.bit(n) != 0 { made.buries_secret = made.buries_secret | row.parameters }
+      if to.buries_view & SecretShapes.bit(n) != 0 {
         made.buries_secret = made.buries_secret | row.leading
         made.buries_view = made.buries_view | row.parameters
       }
@@ -268,7 +274,7 @@ positional fn lacking(
   let row = types.row(type)
   // A secret among them is told as one (`SEC07`).
   if type == 0 or row.traits & (.hides | .leads) != .none { return .nothing }
-  if to.compares & bit(n) != 0 and row.traits & .holds_view != .none { return .shows }
+  if to.compares & SecretShapes.bit(n) != 0 and row.traits & .holds_view != .none { return .shows }
   if may_rank(&types, type) { return .nothing }
   for level in 0..levels {
     if to.ranks & at_level(n, level) == 0 { continue }
@@ -292,7 +298,7 @@ export positional fn check(
       let call = called(&m, &body, step, nth) else { continue }
       let to = call.to
       let given = call.given
-      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
+      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 and to.copies == 0 { continue }
       if barred(&types, step, to, given, &tree, &book) { break }
       if lacks_one(&types, &body, step, to, nth, given, &tree, &book) { break }
     }
@@ -374,7 +380,7 @@ positional fn lacks_one(
   let given = types.types(given_run)
   for n in 0..length(given) {
     let type = given[n]
-    if to.payloads & bit(n) != 0 and types.row(type).traits & .kept == .none {
+    if to.payloads & SecretShapes.bit(n) != 0 and types.row(type).traits & .kept == .none {
       let at = tree.span(step.node)
       book.tell(
         .T026,
@@ -386,12 +392,24 @@ positional fn lacks_one(
       )
       return true
     }
-    if to.compares & bit(n) != 0 {
+    if to.compares & SecretShapes.bit(n) != 0 {
       if let name = types.row(type).without_equality {
         let at = tree.span(step.node)
         book.tell(.T011, at.start, at.end, Types.no_equality, types.run(name), "")
         return true
       }
+    }
+    if to.copies & SecretShapes.bit(n) != 0 and types.row(type).is.form == .view {
+      let at = tree.span(step.node)
+      book.tell(
+        .T011,
+        at.start,
+        at.end,
+        "`stack` copies a `{a}` behind this call, and a view is the address and the length of its elements alone\nhelp: Copy the elements first, or give a struct that holds the view, whose copy shows the same elements.",
+        open_name(&types, to, n),
+        "",
+      )
+      return true
     }
     let lack = lacking(&types, &body, step, to, nth == 0, n, type)
     if lack == .nothing { continue }
@@ -424,8 +442,7 @@ positional fn called(m: &Modules.Module, body: &Core.Body, step: Core.Step, nth:
 }
 
 positional fn remember(desk: &Desks.Desk, all: &Sets.Set(u32), type: u32) {
-  if desk.row(type).payloads == 0 or desk.room.short { return }
-  if Growable.add(to = &all, key = type, from = &desk.room.from) == none { desk.room.mark_short() }
+  if desk.row(type).payloads != 0 { desk.room.add_key(&all, type) }
 }
 
 /// A bit says whether an enum must hold a type, but not how many times. Keep the open types that need measuring until a

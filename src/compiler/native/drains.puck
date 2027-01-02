@@ -15,57 +15,18 @@
 module Drains
 import Arenas
 import Edited
-import Interpreter
+import Lanewise
 import Lists
 import Pir
 import PirText
+import RunTrials
 import Supplies
 import Texts
-import Verifier
 
 const nowhere: u32 = Pir.nowhere
 const most_deep: u32 = 6
 // The most that a turn may cost whose loop gets a copy.
 const most_copied: u32 = 48
-
-// ---- Copies of a loop
-
-// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet.
-positional fn copied(c: &Edited.Code, at: u32) -> u32 {
-  wrap(c.copies += 1)
-  let made = c.region(nowhere)
-  let renaming = c.rename()
-  c.copy_step(renaming, at, made, "^k", c.copies)
-  let gives = stack(Lists.List(u32))
-  for v in c.gives(at) { c.room.push(&gives, c.now(renaming, v)) }
-  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
-  return made
-}
-
-// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds. Returns the branch.
-positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -> u32 {
-  let was = stack(Lists.List(u32))
-  c.room.push_all(&was, c.gives(at))
-  let no = c.region(nowhere)
-  let row = Pir.Step(
-    op = .branch,
-    answers = .mostly,
-    region = yes,
-    other = no,
-    mark = c.step(at).mark,
-    mean = if c.step(at).mean != 0 then 2 else 0,
-  )
-  let around = c.add(row, [question], was.used(), at)
-  for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
-  c.remove(at)
-  c.put_last(at, no)
-  wrap(c.copies += 1)
-  let gives = stack(Lists.List(u32))
-  for v in was.used() { c.room.push(&gives, c.fresh(c.type(v), v, "^o", c.copies)) }
-  c.set_gives(at, gives.used())
-  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), no)
-  return around
-}
 
 // The number that [value] is, if that is a constant from 0 to 2 to the 32nd.
 positional fn small_of(c: &Edited.Code, value: u32) -> i64 in 0..=1 << 32? {
@@ -74,24 +35,16 @@ positional fn small_of(c: &Edited.Code, value: u32) -> i64 in 0..=1 << 32? {
   return i64(number)
 }
 
-// Whether [value] is made in the region [body], or handed to it.
-positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
-  let maker = c.maker(value)
-  if maker != nowhere { return c.within(maker, body) }
-  return (c.values.get(value) else Pir.Value(region = body)).region == body
-}
-
-// Puts a step like [row] in front of the step [at], and returns the value of [type] that it gives.
-positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
-  let value = c.fresh(type, nowhere, "drain", c.values.count)
-  let _ = c.add(row, reads, [value], at)
-  return value
-}
-
 // The constant [value] of 64 bits.
 positional fn number(c: &Edited.Code, value: i256, at: u32) -> u32 {
   let type = Pir.single(kind = .u64)
-  return put(&c, Pir.Step(op = .constant, extra = c.lanes_of(u128(wrap(u64(value))), type)), c.no_values(), type, at)
+  return c.put_before(
+    Pir.Step(op = .constant, extra = c.lanes_of(u128(wrap(u64(value))), type)),
+    c.no_values(),
+    type,
+    "drain",
+    at,
+  )
 }
 
 // What is asked in the loop: the branch [asks] goes to the region [some] while the parameter in the place [left] is not
@@ -222,7 +175,7 @@ positional fn goes(
   }
   let next = found_some(&c, c.read_at(maker, 0), drain)
   let end = c.stand(c.read_at(maker, 1))
-  if step.op != .less or drain.end != nowhere or is_in(&c, end, body) or not c.is_word(end) { return false }
+  if step.op != .less or drain.end != nowhere or c.is_in(end, body) or not c.is_word(end) { return false }
   // The walk counts in 64 bits and cuts the count to the bits of the end where it compares. That is the same number
   // as long as the count fits there, which it does where it begins at 0 and the loop allows no more turns than that.
   let whole = uncut(&c, next)
@@ -248,11 +201,11 @@ positional fn goes(
 // The number [value] without a sign in 64 bits.
 positional fn wide(c: &Edited.Code, value: u32, at: u32) -> u32 {
   let word = Pir.single(kind = .u64)
-  return if c.type(value).kind == .u64 then value else put(&c, Pir.Step(op = .convert), [value], word, at)
+  return if c.type(value).kind == .u64 then value else c.put_before(Pir.Step(op = .convert), [value], word, "drain", at)
 }
 
 positional fn both(c: &Edited.Code, one: u32, two: u32, at: u32) -> u32 {
-  return put(&c, Pir.Step(op = .bits_and), [one, two], Pir.single(kind = .bool), at)
+  return c.put_before(Pir.Step(op = .bits_and), [one, two], Pir.single(kind = .bool), "drain", at)
 }
 
 // Puts a copy of the loop [at] in front of it that does the turns which find some.
@@ -260,7 +213,7 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
   let word = Pir.single(kind = .u64)
   let truth = Pir.single(kind = .bool)
   let count = c.step(at).operands.count
-  let yes = copied(&c, at)
+  let yes = c.copied(at)
   let copy = c.ends(yes).first
   let own = drain_of(&c, copy) else { return }
   let starts = stack(Lists.List(u32))
@@ -269,27 +222,38 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
   // nothing is left, in numbers that are known to be small.
   let left = wide(&c, c.stand(c.read_at(at, drain.left)), at)
   let zero = number(&c, 0, at)
-  var holds = put(&c, Pir.Step(op = .less), [zero, left], truth, at)
+  var holds = c.put_before(Pir.Step(op = .less), [zero, left], truth, "drain", at)
   let most = left
   let counts = drain.end != nowhere
   var stop = nowhere
   if counts {
     let from = c.stand(c.read_at(at, drain.counted))
     let wide_from = wide(&c, from, at)
-    holds = both(&c, holds, put(&c, Pir.Step(op = .less), [wide_from, wide(&c, drain.end, at)], truth, at), at)
-    stop = put(&c, Pir.Step(op = .add, mode = .wrap), [wide_from, most], word, at)
+    holds = both(
+      &c,
+      holds,
+      c.put_before(Pir.Step(op = .less), [wide_from, wide(&c, drain.end, at)], truth, "drain", at),
+      at,
+    )
+    stop = c.put_before(Pir.Step(op = .add, mode = .wrap), [wide_from, most], word, "drain", at)
     if c.type(from).kind.bytes() == 8 or c.type(c.read_at(at, drain.left)).kind.bytes() == 8 {
-      holds = both(&c, holds, put(&c, Pir.Step(op = .less), [wide_from, stop], truth, at), at)
+      holds = both(&c, holds, c.put_before(Pir.Step(op = .less), [wide_from, stop], truth, "drain", at), at)
     }
-    stop = put(&c, Pir.Step(op = .least), [stop, wide(&c, drain.end, at)], word, at)
+    stop = c.put_before(Pir.Step(op = .least), [stop, wide(&c, drain.end, at)], word, "drain", at)
   }
   let body = c.step(copy).region
   c.dissolve(own.some, own.asks)
   for one in c.order(body) { c.settle(one) }
   let last = c.ends(body).last
   let next = wide(&c, c.stand(c.read_at(last, if counts then own.counted else own.left)), last)
-  let more = if counts then put(&c, Pir.Step(op = .less), [next, stop], truth, last)
-      else put(&c, Pir.Step(op = .less), [put(&c, Pir.Step(op = .subtract), [left, most], word, at), next], truth, last)
+  let more = if counts then c.put_before(Pir.Step(op = .less), [next, stop], truth, "drain", last)
+      else c.put_before(
+        Pir.Step(op = .less),
+        [c.put_before(Pir.Step(op = .subtract), [left, most], word, "drain", at), next],
+        truth,
+        "drain",
+        last,
+      )
   let nexts = stack(Lists.List(u32))
   c.room.push_all(&nexts, c.reads(last)[0..count] else c.no_values())
   c.room.push(&nexts, more)
@@ -327,53 +291,24 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
   var done = nowhere
   if counts {
     let begun = mids.get(drain.counted) else nowhere
-    done = put(&c, Pir.Step(op = .at_least), [wide(&c, begun, at), wide(&c, drain.end, at)], truth, at)
+    done = c.put_before(Pir.Step(op = .at_least), [wide(&c, begun, at), wide(&c, drain.end, at)], truth, "drain", at)
   }
   if drain.stops {
     let rest = wide(&c, mids.get(drain.left) else nowhere, at)
-    let none_more = put(&c, Pir.Step(op = .equal), [rest, zero], truth, at)
-    done = if done == nowhere then none_more else put(&c, Pir.Step(op = .bits_or), [done, none_more], truth, at)
+    let none_more = c.put_before(Pir.Step(op = .equal), [rest, zero], truth, "drain", at)
+    done = if done == nowhere then none_more
+        else c.put_before(Pir.Step(op = .bits_or), [done, none_more], truth, "drain", at)
   }
   let over = c.region(nowhere)
   let _ = c.append(Pir.Step(op = .yield), mids.used(), c.no_values(), over)
-  let _ = choose(&c, at, over, both(&c, holds, done, at))
+  let _ = c.choose(at, over, both(&c, holds, done, at))
 }
 
 // ---- Trials
 
-// What the pass does to a loop.
-enum Trial: u8 {
-  refused = 0   // It stays as it is.
-  same = 1      // It gives what it gave, and leaves the same in memory.
-  other = 2     // It does not.
-  astray = 3    // It ends otherwise than at its end.
-  broken = 4    // The verifier refuses what the pass made.
-  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
-}
-
-const trial_bytes: u32 = 2048
-const trial_base: u64 = 4096
-// So many bytes into the memory the row of what is taken begins. The number that is left lies in front of it.
+// So many bytes into the memory of a trial the row of what is taken begins. The number that is left lies in front of it.
 const trial_row: u32 = 512
-
-// What a loop gave: what it gathered, and how many it left.
-struct Gave { all: u128 left: u128 }
-
-// Runs the first function of [m] with the numbers [given]. Returns what it gives, or `none` where it stops otherwise.
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return none }
-  let own = r.arguments(4, &from.source) else { return none }
-  for k in 0..4 { own[k] = given[k] else { return none } }
-  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
-  let gives = r.handed()
-  if length(gives) != 2 { return none }
-  return Gave(all = gives[0], left = gives[1])
-}
+const trial_bytes: u32 = 2048
 
 // A loop that takes one of the row at `%a` in each turn while some are left, as many turns as the fourth argument
 // says, and writes how many are left to `%b`. The third argument says how many there are.
@@ -410,41 +345,29 @@ fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32, u32) effect sim {
 """
 
 // Holds the loop of [source] against what the pass makes of it, with [had] things there and [turns] turns.
-positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Trial {
-  let from = stack(Arenas.Arena)
-  from.over(stack([u8; 1 << 18]))
-  let room = stack(Supplies.Supply)
-  room.open(&from.source)
-  let m = stack(Pir.Module)
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
-  let c = stack(Edited.Code)
-  c.arena.over(stack([u8; 1 << 17]))
-  c.room.open(&c.arena.source)
-  let body = stack(Pir.Body)
-  let f = m.functions.get(0) else { return .unread }
-  if not Pir.show(of = &m, function = f, to = &body) { return .unread }
-  c.read(&body)
+positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Lanewise.Trial {
+  let t = stack(Lanewise.Trying)
+  t.from.over(stack([u8; 1 << 18]))
+  t.code.arena.over(stack([u8; 1 << 17]))
+  if not Lanewise.opens(&t, source) { return .unread }
+  let c = &t.code
+  let m = &t.m
+  let from = &t.from
+  let room = &t.room
   if not run(&c, ordered) { return .refused }
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return .unread }
 
   let memory = stack([u8; trial_bytes])
   let other = stack([u8; trial_bytes])
-  for k: u32 in 0..trial_bytes {
-    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
-    other[k] = memory[k]
-  }
-  let given = stack([trial_base + trial_row, trial_base + 64, had, turns])
-  let right = ran(&m, &memory, given, &from) else { return .unread }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  RunTrials.same_bytes(&memory, &other)
+  let first = RunTrials.trial_base
+  let given = stack([first + trial_row, first + 64, had, turns])
+  let right = Lanewise.ran(&m, &memory, given, &from) else { return .unread }
+  written.replace_code(&m, 0, &c, &room)
   if room.short { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
-  let split = ran(&m, &other, given, &from) else { return .astray }
+  if not RunTrials.verifies(&m, &from) { return .broken }
+  let split = Lanewise.ran(&m, &other, given, &from) else { return .astray }
   return if split == right and all(for k in 0..trial_bytes { memory[k] == other[k] }) then .same else .other
 }
 
@@ -493,6 +416,6 @@ example {
   if not Pir.show(of = &m, function = f, to = &body) { return false }
   c.read(&body)
   let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
-  let _ = copied(&c, at)
+  let _ = c.copied(at)
   c.reads_its_own(c.step(at).region)
 }

@@ -94,8 +94,8 @@ positional fn height_in(w: u32x4, at: Tx2) -> T where T in fixed64, float32 {
 
 /// Returns Perlin noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that.
 export fn value(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
-  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
-  return height_in(Lattices.corners(on = on, x = there.x, y = there.y), (Lattices.part(at.x), Lattices.part(at.y)))
+  let there = Noise.cell_of(cell, at)
+  return height_in(Lattices.corners(on = on, x = there.x, y = there.y), Noise.part_of(at))
 }
 
 property(seed: u32, cell: i32x2, at: fixed64x2) {
@@ -163,8 +163,7 @@ positional fn slopes_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where
 
 /// Returns ([value], d/dx, d/dy) at `cell + at`.
 export fn value_and_gradient(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
-  let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
-  return slopes_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+  return slopes_in(on, Noise.cell_of(cell, at), Noise.part_of(at))
 }
 
 property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
@@ -214,12 +213,7 @@ positional fn height_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where 
 
 /// Returns Perlin noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that.
 export fn value3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where T in fixed64, float32 {
-  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
-  return height_in3(
-    on,
-    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
-    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
-  )
+  return height_in3(on, Noise.cell_of3(cell, at), Noise.part_of3(at))
 }
 
 property(seed: u32, cell: i32x3, at: fixed64x3) {
@@ -261,12 +255,7 @@ positional fn slopes_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 wher
 
 /// Returns ([value3], d/dx, d/dy, d/dz) at `cell + at`.
 export fn value_and_gradient3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
-  let (x, y, z) = (Lattices.whole(at.x), Lattices.whole(at.y), Lattices.whole(at.z))
-  return slopes_in3(
-    on,
-    (wrap(cell.x + x), wrap(cell.y + y), wrap(cell.z + z)),
-    (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
-  )
+  return slopes_in3(on, Noise.cell_of3(cell, at), Noise.part_of3(at))
 }
 
 property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {

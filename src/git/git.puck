@@ -11,6 +11,7 @@
 /// references as files with `packed-refs` or in the tables of `reftable`. A repository with a form that it does not
 /// know is refused and not guessed at.
 module Git
+import Arenas
 import FileSystem
 import GitConfigs
 import GitFiles
@@ -81,6 +82,10 @@ export struct Repository {
   store: GitStores.Store
   room: Supplies.Supply
   user: User = User()
+  /// Whether [open] takes a partial clone (`git clone --filter`): one that lacks objects and knows their names
+  /// ([GitStores.Store.takes_promises]). Nothing here fetches one on the way as Git does, so whoever says so has the
+  /// ones that it reads. Without this such a repository is refused.
+  takes_partial: bool = false
   // Of one that is only just made ([begin_new]): where it goes at the end, and the folder that it lies in until then.
   place: [u8] = ""
   draft: [u8] = ""
@@ -234,20 +239,49 @@ export positional fn shared(r: &Repository, name: [u8]) -> [u8] { return r.room.
 /// Returns the path of [name] in the folder of this worktree.
 export positional fn own(r: &Repository, name: [u8]) -> [u8] { return r.room.joined(stack([r.git, "/", name])) }
 
+// Which format the repository with the settings [c] has: 0 if none says it, and `none` if that is no number from 0 on. A
+// format that cannot be read is none that can be written.
+positional fn version_of(c: &GitConfigs.Config) -> u64? {
+  let name: [u8] = "core.repositoryformatversion"
+  if c.find(name) == none { return 0 }
+  let version = c.number(name) else { return none }
+  return if version < 0 then none else u64(version)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let c = stack(GitConfigs.Config)
+  c.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  version_of(&c) == 0
+  c.add("[core]\nrepositoryformatversion = 1\n", "", &why)
+  version_of(&c) == 1
+  c.add("[core]\nrepositoryformatversion = two\n", "", &why)
+  version_of(&c) == none
+  c.add("[core]\nrepositoryformatversion = -1\n", "", &why)
+  version_of(&c) == none
+}
+
 positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
   r.config.home = r.user.home
   r.config.follows = true
   r.config.git = if r.place != "" then r.place else r.git
   r.config.branch = r.branch(&why) else { return false }
   if not r.read_settings(&why) { return false }
-  let version = r.config.number("core.repositoryformatversion") else 0
+  let version = version_of(&r.config) else {
+    return GitTroubles.refuse(&why, .not_supported, "the format of the repository is no number", r.common)
+  }
   if version > 1 { return GitTroubles.refuse(&why, .not_supported, "the repository has a newer format", r.common) }
+  var is_partial = false
   for one in r.config.settings.used() {
     let name = stack(Texts.Cursor(rest = one.name))
-    let is_partial = Texts.starts_with(text = one.name, front = "remote.")
+    let says_so = Texts.starts_with(text = one.name, front = "remote.")
         and (Texts.ends_with(text = one.name, end = ".partialclonefilter")
             or (Texts.ends_with(text = one.name, end = ".promisor") and r.config.is_on(one.name, false)))
-    if is_partial {
+    if says_so {
+      is_partial = true
+      if r.takes_partial { continue }
       return GitTroubles.refuse(&why, .not_supported, "this is a partial clone, which lacks objects", one.name)
     }
     if not name.consume_prefix("extensions.") { continue }
@@ -266,6 +300,8 @@ positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles
     }
     // Such a repository lacks objects, and says so where a program asks it, whatever its version is.
     if name.rest == "partialclone" {
+      is_partial = true
+      if r.takes_partial { continue }
       return GitTroubles.refuse(&why, .not_supported, "this is a partial clone, which lacks objects of", one.value)
     }
     if version == 0 { continue }
@@ -279,6 +315,7 @@ positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles
   let has_urls = r.config.asks_for_urls and r.config.urls_of()
   if (has_branch or has_urls) and not r.read_settings(&why) { return false }
   if not r.is_here(&why) { return false }
+  r.store.takes_promises = is_partial
   return r.store.open(r.shared("objects"), r.naming, &from, &why) and r.read_shallow(&why)
 }
 
@@ -298,15 +335,7 @@ positional fn is_here(r: &Repository, why: &GitTroubles.Trouble) -> bool {
   // Of a worktree beside the first, Git passes over what is said for that one.
   if r.git != r.common and not r.config.is_on("extensions.worktreeconfig", false) { return true }
   let there = r.whole(elsewhere, r.git)
-  let a = stack(Services.Seen)
-  let b = stack(Services.Seen)
-  let disk = stack(SystemErrors.Failure)
-  let is_same = FileSystem.look_at(there, true, &a, &disk)
-      and FileSystem.look_at(r.top, true, &b, &disk)
-      and a.number != 0
-      and a.number == b.number
-      and a.disk == b.disk
-  if there == r.top or is_same { return true }
+  if there == r.top or GitFiles.is_one_file(there, r.top) { return true }
   return GitTroubles.refuse(&why, .not_supported, "the files of this repository lie elsewhere (core.worktree)", there)
 }
 
@@ -370,10 +399,8 @@ export positional fn set_shallow(r: &Repository, all: [GitIds.Id], why: &GitTrou
     lock.drop()
     return false
   }
-  let now = r.store.shallow.used()
   // Both stand in one order.
-  if length(now) != was.count
-      or any(for i in 0..length(now) { now[i].number != (was.used()[i] else GitIds.Id()).number }) {
+  if r.store.shallow.used() != was.used() {
     lock.drop()
     return GitTroubles.refuse(&why, .changed, "another program has cut the history meanwhile", path)
   }
@@ -495,9 +522,7 @@ export positional fn begin_new(
   var is_there = FileSystem.kind_of(place, &disk) != .absent
   if shape.is_bare { is_there = is_git(&r.room, place, &why) else { return false } }
   if is_there { return GitTroubles.refuse(&why, .refused, "there is a repository already", place) }
-  let chance = stack([u8; 8])
-  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
-  let draft = r.room.joined(stack([top, "/.git.puck-", r.room.hex(chance)]))
+  let draft = r.room.joined(stack([top, "/.git.puck-", GitFiles.random_name(&r.room)]))
   if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", top) }
   let _ = GitFiles.kind_at(top, &why) else { return false }
   r.made = GitFiles.first_missing(r.room.copy(top))

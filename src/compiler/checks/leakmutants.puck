@@ -46,12 +46,7 @@ positional fn x64(code: [u8], secret: u128) -> Lastcheck.Why {
 
 positional fn arm_words(words: [u32], p: &Lastcheck.Promise) -> Lastcheck.Why {
   let bytes = stack([u8; 64])
-  let count = min(length(words), 16)
-  for k in 0..count {
-    let word = words[k]
-    for j in 0..4 { bytes[4 * k + j] = wrap(u8(word >> (8 * j))) }
-  }
-  return found_in(.arm64, bytes[0..4 * count], &p)
+  return found_in(.arm64, bytes[0..arm_bytes(words, &bytes)], &p)
 }
 
 positional fn arm(words: [u32], secret: u128) -> Lastcheck.Why {

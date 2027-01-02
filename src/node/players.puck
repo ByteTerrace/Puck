@@ -9,6 +9,7 @@
 /// it with its next tick, and because an older save can come back. The later mark is right then. [Table] has it, and
 /// the next input of a world takes away every other one. So a player has one place at a time.
 module Players
+import SplitMix64
 
 /// How many people play on a machine: one for each controller slot.
 export const people: u32 = 4
@@ -106,11 +107,11 @@ fn happen(t: &Trial, event: Event, a: u64 in 0..6, b: u64 in 0..6) -> u64 {
 
 property(seed: u64) {
   let t = stack(Trial)
-  var drawn = seed
+  let chance = stack(SplitMix64.Stream(seed = seed))
   var restarted = false
   let before = stack(Table)
   for turn in 0..32 {
-    drawn = wrap(drawn * 6364136223846793005 + 1442695040888963407)
+    let drawn = chance.next()
     let event = events[(drawn >> 32) % 8]
     let a = (drawn >> 40) % 6
     let b = (drawn >> 48) % 6
@@ -129,10 +130,6 @@ property(seed: u64) {
     }
     // Each player has one place. One that is taken away is free from the next instant on.
     t.seal()
-    for k in 0..2 {
-      var count: u32 = 0
-      for held in t.held { if held % move == k + 1 { count += 1 } }
-      count == 1
-    }
+    for k in 0..2 { count(for held in t.held where held % move == k + 1) == 1 }
   }
 }

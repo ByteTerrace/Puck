@@ -1,6 +1,7 @@
 /// How a body jumps and falls, said in what one sees: how high, in how long, and how forgiving. The speeds follow, and
 /// they lead as high at 30 ticks a second as at 240.
 module Leaps
+import Rates
 
 export const most_ticks = 240
 
@@ -35,10 +36,6 @@ export struct Press {
 /// One tick: the leap, how far up it wants to go in it, and whether a jump began.
 export struct Step { leap: Leap up: fixed64 jumps: bool }
 
-fn ticks_of(seconds: fixed64 in 0..=1, hz: u32 in 1..=most_ticks) -> u32 in 0..=most_ticks {
-  return round(seconds * hz)
-}
-
 /// How heavy it is as it rises, in m/s², and how fast it leaves the ground.
 export fn weight(style: Style) -> fixed64 in 0..=60000 {
   return clamp(2 * style.height / (style.up * style.up), 0, 60000)
@@ -52,9 +49,10 @@ export fn step(l: Leap, style: Style, press: Press, ticks_per_second: u32 in 1..
   let stands = press.stands
   let sink = press.sink
   var next = l
-  next.early = if pressed then max(ticks_of(seconds = style.early, hz = ticks_per_second), 1) else l.early
+  next.early = if pressed then clamp(Rates.ticks(seconds = style.early, hz = ticks_per_second), 1, most_ticks)
+      else l.early
   if stands {
-    next.late = max(ticks_of(seconds = style.late, hz = ticks_per_second), 1)
+    next.late = clamp(Rates.ticks(seconds = style.late, hz = ticks_per_second), 1, most_ticks)
     next.more = style.more
     next.rise = max(next.rise, 0)
   }

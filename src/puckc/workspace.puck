@@ -1,5 +1,5 @@
 /// The files that the constants of a source name.
-raw module Workspace
+module Workspace
 import Texts
 
 const beside: [u8] = "file(\""
@@ -8,8 +8,7 @@ const beside: [u8] = "file(\""
 /// from the folder of the source.
 export positional fn next_beside(r: &Texts.Cursor) -> [u8]? {
   while true bound greatest(u32) {
-    let at = Texts.find(text = r.rest, part = beside) else { return none }
-    r.rest = r.rest[at + length(beside)..] else ""
+    if r.read_until_text(beside) == none { return none }
     let name = r.read_until('"') else { return none }
     if is_below(name) { return name }
   }

@@ -246,7 +246,7 @@ positional fn arrives(drawn: u32, free: u64, parked: bool, hides: bool) -> bool 
   // What each register and each slot holds, told by the number of the one that had it first. No register that the
   // function has to leave alone holds something else for a moment.
   let holds = stack([u32; 48])
-  for i: u32 in 0..48 { holds[i] = i }
+  Views.count_up(to = &holds)
   let made = n.body.used()
   // What waits on the stack, where one of two registers that change places does.
   var waits: u32 = 0
@@ -383,7 +383,7 @@ positional fn wide_arrives(held: Held, drawn: u32, free: u64, parked: bool) -> b
 
   // What each word holds, told by the number of the one that had it first.
   let holds = stack([u32; all_words])
-  for i: u32 in 0..all_words { holds[i] = i }
+  Views.count_up(to = &holds)
   let made = n.body.used()
   for one in made {
     // An instruction reads all its words before it writes one.

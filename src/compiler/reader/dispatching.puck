@@ -24,7 +24,7 @@ import Spans
 const nowhere: u32 = Core.nowhere
 
 /// What the parameter is called that is the number of the element. No source writes such a name.
-export const element_name: [u8] = "'element"
+const element_name: [u8] = "'element"
 
 // ---- Which there are
 

@@ -1,0 +1,50 @@
+/// A copy in either direction takes 32 bytes per block. The last bytes alone take a mask.
+// puckc check --passes
+// puckc ask CopyBlocks.move --code --isa upper prints 2 times "vmovupd ymmword ptr"
+// puckc ask CopyBlocks.move --code --isa upper prints 2 times "vmovdqu8 zmm{..}{z}"
+// puckc ask CopyBlocks.raise --code --isa upper prints "vpaddb zmm"
+module CopyBlocks
+import Views
+
+export fn move(row: &[u8], to: u64, from: u64, n: u64) where n <= length(row)
+    and to <= length(row) - n
+    and from <= length(row) - n {
+  Views.copy_within(items = &row, to = to, from = from, count = n)
+}
+
+export fn raise(row: &[u8], by: u8) {
+  for i in 0..length(row) { row[i] = wrap(row[i] + by) }
+}
+
+// The repeated value needs a vector of its own width in the masked tail.
+export fn take(to: &[u8], from: &[u8], fill: u8) where length(to) == length(from) {
+  for i in 0..length(to) {
+    to[i] = from[i]
+    from[i] = fill
+  }
+}
+
+property(was: [u8; 97], n: u32 in 0..=97, fill: u8) {
+  let from = stack([u8; 97])
+  let to = stack([u8; 97])
+  Views.copy_items(to = &from, from = was)
+  take(to = &to[0..n], from = &from[0..n], fill = fill)
+  for i in 0..97 {
+    from[i] == (if i < n then fill else was[i])
+    to[i] == (if i < n then was[i] else 0)
+  }
+}
+
+property(was: [u8; 130], n: u32 in 0..=129, up: bool, by: u8) {
+  let row = stack([u8; 130])
+  Views.copy_items(to = &row, from = was)
+  let to: u32 = if up then 1 else 0
+  let from: u32 = 1 - to
+  move(row = &row, to = to, from = from, n = n)
+  raise(row = &row, by = by)
+  for i in 0..130 {
+    let at = if i >= to and i < to + n then from + (i - to) else i
+    let want = was[at] else { return false }
+    row[i] == wrap(want + by)
+  }
+}

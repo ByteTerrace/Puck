@@ -1,6 +1,6 @@
 /// A stand-in for Blob Storage and for a key vault. It lets a request in by a token or by a signature in the address,
 /// which is worked out here a second time from what came over the wire.
-raw module BlobStand
+module BlobStand
 import EntraStand
 import Http
 import Durations
@@ -20,9 +20,6 @@ import Xml
 /// The account. As with other stand-ins on one machine it is the first part of the path.
 export const account: [u8] = "madeup"
 
-/// The principal that may touch the container `mine` only, as with a condition on its role.
-export const limited: [u8] = "limited@example.com"
-
 /// The container that everybody may read.
 export const open_to_all: [u8] = "open"
 
@@ -30,12 +27,6 @@ const scope: [u8] = "https://storage.azure.com"
 const vault_scope: [u8] = "https://vault.azure.net"
 
 struct Asked { box: [u8] name: [u8] act: [u8] }
-
-positional fn decoded(t: &Stands.Talk, text: [u8]) -> [u8] {
-  let j = &Stands.job_of(&t)[0]
-  let to: &[u8] = j.room.zeros(length(text))
-  return Urls.decode(text = text, form = false, to = &to) else ""
-}
 
 /// Answers what goes to the account.
 export positional fn blobs(t: &Stands.Talk) {
@@ -46,7 +37,11 @@ export positional fn blobs(t: &Stands.Talk) {
   let box = Texts.nth_part(t.path, '/', if is_alone then 1 else 2)
   let front = length(box) + (if is_alone then 2 else length(account) + 3)
   if is_alone { Stands.tally(&t, "under another name") }
-  let a = stack(Asked(box = box, name = decoded(&t, t.path[front..] else ""), act = Stands.asked(&t, "comp")))
+  let a = stack(Asked(
+    box = box,
+    name = Stands.decoded(&t, t.path[front..] else "", false),
+    act = Stands.asked(&t, "comp"),
+  ))
   // What is done, in the letters of a signature in an address.
   let does = if t.method == "GET" and a.act == "list" then "l"
       else if t.method == "GET" or t.method == "HEAD" then "r"
@@ -145,7 +140,7 @@ export positional fn blobs(t: &Stands.Talk) {
     return
   }
   // Front Door with a rule for its cache leaves the conditions of a read out.
-  let is_cached = Stands.text_of(&Stands.stand_of(&t)[0], "cache") != "" and t.method != "DELETE"
+  let is_cached = Stands.told(&t, "cache") != "" and t.method != "DELETE"
   if not is_cached and not ThingStand.is_met(&t, own) {
     let is_same = Stands.header(&t, "If-None-Match") != ""
     let _ = Stands.refuse_xml(&t, if is_same then 304 else 412, "ConditionNotMet", "The condition is not met.")
@@ -210,7 +205,7 @@ positional fn list(t: &Stands.Talk, box: [u8]) {
     box,
     Stands.asked(&t, "prefix"),
     Stands.asked(&t, "delimiter"),
-    decoded(&t, Stands.asked(&t, "marker")),
+    Stands.decoded(&t, Stands.asked(&t, "marker"), false),
     most,
     &all,
   )
@@ -244,10 +239,10 @@ positional fn list(t: &Stands.Talk, box: [u8]) {
     Stands.put(&t, ["</Properties></Blob>"])
   }
   Stands.put(&t, ["</Blobs>"])
-  let marker = stack(Lists.List(u8))
-  let one = stack([u8; 3])
-  if has_more { for c in last { j.room.push_all(&marker, Urls.encoded(c, false, &one)) } }
-  Xml.put_element(&j.room, &to, "NextMarker", marker.used())
+  let space: &[u8] = j.room.zeros(3 * length(last))
+  let marker = stack(Texts.Writer(to = space))
+  if has_more { Urls.write_encoded(w = &marker, text = last, slashes = false) }
+  Xml.put_element(&j.room, &to, "NextMarker", marker.written() else "")
   Stands.put(&t, ["</EnumerationResults>"])
 }
 
@@ -362,47 +357,40 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
     }
   }
   let all = stack(Lists.List(u8))
-  for part in stack([
-    Stands.asked(&t, "sp"),
-    "\n",
-    Stands.asked(&t, "st"),
-    "\n",
-    Stands.asked(&t, "se"),
-    "\n",
-    place,
-    "\n"
-  ]) {
-    j.room.push_all(&all, part)
-  }
+  j.room.push_parts(
+    &all,
+    [Stands.asked(&t, "sp"), "\n", Stands.asked(&t, "st"), "\n", Stands.asked(&t, "se"), "\n", place, "\n"],
+  )
   for name in stack(["skoid", "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "skdutid", "sduoid"]) {
     j.room.push_all(&all, Stands.asked(&t, name))
     j.room.push(&all, '\n')
   }
-  for part in stack([
-    Stands.asked(&t, "sip"),
-    "\n",
-    Stands.asked(&t, "spr"),
-    "\n",
-    Stands.asked(&t, "sv"),
-    "\n",
-    kind,
-    "\n",
-    is_one,
-    "\n",
-    Stands.asked(&t, "ses"),
-    "\n",
-    Stands.asked(&t, "rscc"),
-    "\n",
-    Stands.asked(&t, "rscd"),
-    "\n",
-    Stands.asked(&t, "rsce"),
-    "\n",
-    Stands.asked(&t, "rscl"),
-    "\n",
-    Stands.asked(&t, "rsct")
-  ]) {
-    j.room.push_all(&all, part)
-  }
+  j.room.push_parts(
+    &all,
+    [
+      Stands.asked(&t, "sip"),
+      "\n",
+      Stands.asked(&t, "spr"),
+      "\n",
+      Stands.asked(&t, "sv"),
+      "\n",
+      kind,
+      "\n",
+      is_one,
+      "\n",
+      Stands.asked(&t, "ses"),
+      "\n",
+      Stands.asked(&t, "rscc"),
+      "\n",
+      Stands.asked(&t, "rscd"),
+      "\n",
+      Stands.asked(&t, "rsce"),
+      "\n",
+      Stands.asked(&t, "rscl"),
+      "\n",
+      Stands.asked(&t, "rsct")
+    ],
+  )
   let key = key_for(&t, Stands.asked(&t, "skoid"), Stands.asked(&t, "ske"))
   if Stands.asked(&t, "sig") != sign(&t, key, all.used()) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature did not match.")
@@ -433,7 +421,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
       "This request is not authorized to perform this operation using this source IP.",
     )
   }
-  if Texts.find(text = Stands.asked(&t, "sp"), part = does) == none {
+  if not Texts.contains(text = Stands.asked(&t, "sp"), part = does) {
     return Stands.refuse_xml(
       &t,
       403,
@@ -484,7 +472,7 @@ positional fn delegation_key(t: &Stands.Talk) {
   if let date = TimeTexts.http(at = now, to = &stack([u8; TimeTexts.longest])) {
     Stands.put_header(&t, "Date", j.room.copy(date))
   }
-  if Stands.text_of(&Stands.stand_of(&t)[0], "no delegator") != "" {
+  if Stands.told(&t, "no delegator") != "" {
     let _ = Stands.refuse_xml(
       &t,
       403,

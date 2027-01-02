@@ -8,6 +8,7 @@ import Devices
 import Haptics
 import Gamepads
 import GamepadReports
+import Views
 
 const full: u8 = 0x30
 const reply: u8 = 0x21
@@ -262,9 +263,7 @@ positional fn hear_reply(d: &GamepadReports.Device, bytes: [u8]) {
   if step.sort != .reads {
     if step.sort == .cable or bytes[14] != step.what { return }
     if step.what == tells_itself {
-      if let own = bytes[19..][0..GamepadReports.address_bytes] {
-        for k in 0..GamepadReports.address_bytes { d.name[k] = own[k] }
-      }
+      if let own = bytes[19..][0..GamepadReports.address_bytes] { Views.copy(to = d.name, from = own) }
     }
     goes_on(&d)
     return
@@ -346,7 +345,7 @@ export positional fn wants(
   if d.scope != .all { return .nothing }
   if d.is_bluetooth { while d.step < all_steps and is_cable(d.step) bound 32 else { return .nothing } { goes_on(&d) } }
   if wrap(now - d.wrote) < space(&d) { return .nothing }
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   let count: u32 in 0..=GamepadReports.report_most = if d.is_bluetooth then air_bytes else cable_bytes
   if let step = steps[d.step] {
     if now < d.due { return .nothing }
@@ -431,7 +430,7 @@ export positional fn farewell(
 ) -> GamepadReports.Want {
   if nth != 0 or d.scope != .all or not d.has_clock { return .nothing }
   d.haptics = Haptics.Effects()
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   head(&d, &out, only_rumbles)
   return .write(if d.is_bluetooth then air_bytes else cable_bytes)
 }

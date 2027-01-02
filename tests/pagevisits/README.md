@@ -16,6 +16,18 @@ browser give up a step that writes a save. Others give the same file to the page
 note of it. The editor visit adds an example and runs it in the browser. It also checks an edit made just before
 switching files and an edit that empties a file.
 
+[`editor.mjs`](editor.mjs) tries the [editor](../../src/editor/README.md) of that page. [`writes.js`](writes.js) has 92
+steps, from typing to a rename, which run in the page. The visit adds real keys and an input method, checks that the
+colors lie under the letters at the size of a desk and of a phone, and prints how long a letter, a new line and a scroll
+take in a text of 8,785 lines. It ends with 1 if a step fails.
+
+```
+node tests/pagevisits/editor.mjs <path of puckc> out/visits
+```
+
+A browser that no program can drive, such as Safari or that of a phone, can run the same steps from its console, as the
+first lines of `editor.mjs` say.
+
 To compare a generated canvas with its native picture, pass the output folder of [interfaces](../../tools/interfaces/README.md)
 and the base name of the picture. This visit requires a nonempty, nonuniform picture and compares every pixel.
 
@@ -34,8 +46,11 @@ node tests/pagevisits/visits.mjs <path of puckc> out/many <path of Chrome> --pic
 [`builds.mjs`](builds.mjs) has the compiler of a page build that page, itself in it, and holds every file that it made
 against the file of the page, byte for byte, but for the folder `work`, in which `puckc` builds. The page is one that
 `puckc page --compiler-sources` made of the checkout, without further folders of worlds. It ends with 1 and names what differs, what was not
-made and what only the page made, and it has failed if `puckc.wasm` was not compared. With one word the compiler runs
-under node, and with `puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
+made and what only the page made, and it has failed if `puckc.wasm` was not compared. Under node it also has that compiler
+link programs that take more stack than a page has itself, since the system that a program is for sets how much it may take.
+With one word the compiler runs
+under node, with each folder listed in reverse, since a page must not hang on the order in which a disk lists files. With
+`puckc` first the command `page` is typed into the page in headless Chrome. Either takes some
 minutes and about 4 GiB.
 
 ```
@@ -44,7 +59,7 @@ node tests/pagevisits/builds.mjs out/page
 node tests/pagevisits/builds.mjs <path of puckc> out/page [<path of Chrome>]
 ```
 
-[`visits.mjs`](visits.mjs), `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
+[`visits.mjs`](visits.mjs), `editor.mjs`, `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
 
 [`holds.mjs`](holds.mjs) holds what a page folder has of the compiler's sources. It has `puckc` make a page with
 `--compiler-sources` in the folder, which has to write `tree` for that page, and then one without it in the same folder,
@@ -80,6 +95,15 @@ puckc page --out out/page
 node tests/pagevisits/stores.mjs out/page
 ```
 
+[`keeps.mjs`](keeps.mjs) has the compiler of a page build a world twice and once more behind an edit, under node, each
+time with the cache that the first build left. The second build has to take the plan from there, and the third has to prove
+no line with `=>` anew. It says nothing if all holds. A second word names another world than `pinball`.
+
+```
+puckc page --out out/page
+node tests/pagevisits/keeps.mjs out/page
+```
+
 [`faults.mjs`](faults.mjs) has the compiler of a page check tests that go wrong only as code, after more steps than the
 interpreter takes: one that does not hold, one that faults and one that does not end. Each has to be told as that of its
 block. It says nothing if all holds.
@@ -97,14 +121,25 @@ puckc page --out out/page
 node tests/pagevisits/edits.mjs out/page
 ```
 
+[`exports.mjs`](exports.mjs) exports a world from the [website](../../src/site/README.md) for Windows, Linux and UEFI as
+its workshop does, under node: the compiler of the site packages it, and the checks of the workshop read what came. Each
+check has to refuse a build that lacks or changes what it looks at. The files have to be those that `puckc package`
+makes, but for the entries of the worlds, whose seed is chance. It starts no game. The third word names another world than
+`pinball`, and the fourth a folder that gets the ZIPs. The `puckc` has to be of the same sources as the site.
+
+```
+out/sitemaker --out out/site
+node tests/pagevisits/exports.mjs out/site <path of puckc> [<world> [<folder>]]
+```
+
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
 
-[`doom.mjs`](doom.mjs) plays [Doom](../../src/temp/pc/000/README.md) in a page and has the page's compiler rebuild it
+[`doom.mjs`](doom.mjs) plays [Doom](../../worlds/doom/README.md) in a page and has the page's compiler rebuild it
 while it plays. It needs a data file of the game, which is not in the repository, such as `freedoom1.wad` of
 [Freedoom](https://freedoom.github.io). Without one it says that it was not run and ends with 2.
 
 ```
-puckc page src/temp/pc/000 --out out/doompage
+puckc page --out out/doompage
 node tests/pagevisits/doom.mjs <path of puckc> out/doompage <data file> [<path of Chrome>]
 ```
 
@@ -122,3 +157,12 @@ It says how long a tick, a frame and each rebuild took, and what memory the page
 and the states of both runs in `doom-pictures` beside the folder of the page. With `--wide` behind the other words, but
 before the options of `puckc`, Chrome also has the wide arithmetic of 128 bits, and runs the other form of the code. What
 it and `puckc run` keep, the data file among it, is in the folder for passing files and is gone at the end.
+
+[`github.mjs`](github.mjs) needs no Chrome. It has the worker of the [workshop](../../src/site/README.md#worlds-on-github)
+that works with GitHub do so in Node 24, against the [stand-in](../nettrials/README.md): a world goes up, both sides change
+it and it comes back, and the key goes nowhere else. In another terminal `out/nettrials serve out/trial 18502` keeps the
+stand-in open.
+
+```
+node --experimental-wasm-jspi tests/pagevisits/github.mjs out/site http://127.0.0.1:18507
+```

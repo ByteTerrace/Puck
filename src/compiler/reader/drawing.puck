@@ -13,7 +13,6 @@
 module Drawing
 import Core
 import Edges
-import Exacts
 import Integers
 import Lists
 import Modules
@@ -145,8 +144,8 @@ positional fn count(c: &Writing.Writer, node: u32) -> u32 {
   if c.s.kind(node) != .Group or c.s.count(node) == 1 {
     let made = Typing.constant(&c.s, node, .i64) else Typing.Constant()
     if made.is_broken { return 1 }
-    if made.is_there and not Typing.has_parts(&c.s, made.type) and c.s.m.exacts.is_whole(made.number) {
-      let n = c.s.m.exacts.end(made.number).near()
+    if let whole = Typing.whole_of(&c.s, made) {
+      let n = whole.near()
       if n >= 1 and n <= most_counted { return clamp(n, 1, most_counted) }
     }
   }

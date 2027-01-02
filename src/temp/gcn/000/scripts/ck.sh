@@ -1,0 +1,2 @@
+# ck.sh: what the newest compiler finds wrong in the port of this workplace (env A lines after each, H lines in all)
+P=$(dirname $(dirname $(readlink -f $0))); S=$P/src; mkdir -p $P/out; cd /home/claude/puck-next; ~/w/gennow/puckc check $(ls $S/*.puck $S/views/*.puck 2>/dev/null) > $P/out/ck.txt 2>&1; echo "errors $(grep -c ' error ' $P/out/ck.txt)"; grep -A${A:-4} " error " $P/out/ck.txt | sed "s#^$S/##" | head -${H:-60}

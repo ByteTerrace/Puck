@@ -1,0 +1,98 @@
+// What a list or a map does to get more room is run as seldom as its own function says, also where it has gone into its
+// caller: the branch keeps the mark, and in a loop the way is laid behind the body. A side whose call has gone in as a
+// whole has nothing left that would cost the other one anything, and keeps no mark.
+// puckc check prints "All checks passed"
+// puckc check --passes prints "All checks passed"
+// puckc ask Grown.pushes --steps prints "if else-seldom"
+// puckc ask Grown.pushes --code prints "call r" behind "pop rbp"
+// puckc ask Grown.puts --steps prints "if else-seldom"
+// puckc ask Grown.puts --code prints "call Growable.put_grown" behind "pop rbp"
+// puckc ask Grown.dropped --steps lacks "seldom"
+module Grown
+import Arenas
+import Growable
+import Lists
+import Maps
+
+// A growth that is refused leaves the loop from the side that seldom runs.
+export fn pushes(values: [u64], a: &Arenas.Arena) -> u64 {
+  let list = stack(Lists.List(u64))
+  for x in values {
+    if not Growable.push(to = &list, item = x, from = &a.source) { return 0 }
+  }
+  var sum: u64 = u64(list.count)
+  for x in list.used() { sum = wrap(sum * 31 + x) }
+  return sum
+}
+
+export fn puts(values: [u64], a: &Arenas.Arena) -> u64 {
+  let map = stack(Maps.Map(u64, u64))
+  for x in values {
+    if not Growable.put(into = &map, key = x, value = wrap(x * 2), from = &a.source) { return 0 }
+  }
+  var sum: u64 = u64(map.entries.count)
+  for entry in map.entries.used() { sum = wrap(sum * 31 + entry.value) }
+  return sum
+}
+
+// One list grows in a loop within a loop.
+fn within(values: [u64], a: &Arenas.Arena) -> u64 {
+  let list = stack(Lists.List(u64))
+  for x in values {
+    for y in values {
+      if not Growable.push(to = &list, item = x ^ y, from = &a.source) { return 0 }
+    }
+  }
+  var sum: u64 = u64(list.count)
+  for x in list.used() { sum = wrap(sum * 31 + x) }
+  return sum
+}
+
+fn twice(x: u64) -> u64 { return wrap(x * 2) }
+
+export fn dropped(values: [u64], bad: u64) -> u64 {
+  var sum: u64 = 0
+  for x in values {
+    if x == bad { sum = twice(x = sum) }
+    sum = wrap(sum + x)
+  }
+  return sum
+}
+
+// The same, worked out without a list.
+fn pushed(values: [u64]) -> u64 {
+  var sum: u64 = length(values)
+  for x in values { sum = wrap(sum * 31 + x) }
+  return sum
+}
+
+example {
+  let values = stack([u64; 40])
+  for k in 0..40 { values[k] = wrap(u64(k) * 1000003) }
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 65536]))
+  pushes(values = values, a = &a) == pushed(values = values)
+  var doubled: u64 = 40
+  for x in values { doubled = wrap(doubled * 31 + x * 2) }
+  puts(values = values, a = &a) == doubled
+  var crossed: u64 = 100
+  for x in values[0..10] {
+    for y in values[0..10] { crossed = wrap(crossed * 31 + (x ^ y)) }
+  }
+  within(values = values[0..10], a = &a) == crossed
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 160]))
+  pushes(values = values, a = &small) == 0
+  small.reset(0)
+  puts(values = values, a = &small) == 0
+  small.reset(0)
+  within(values = values, a = &small) == 0
+}
+
+example {
+  let values = stack([u64; 3])
+  values[0] = 1
+  values[1] = 2
+  values[2] = 3
+  dropped(values = values, bad = 2) == 7
+}

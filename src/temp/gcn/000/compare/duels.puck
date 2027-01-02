@@ -1,0 +1,388 @@
+/// Plays a whole floor against the original: `reference/outing` has played it with `record`, and what it writes says
+/// what was pressed and all that came of it in each tick. The port gets the presses alone, plays the same, and holds
+/// each of its lines against the original's. `--data copy=file` is the copy of the game, `--data names=file` what
+/// `reference names` writes, and `--data original=file` the original's play. Without a play it says what kinds of
+/// creatures each floor of the copy may have, and with that where the port has all of them. What it writes with
+/// `--export report=file` has counts, names of cave files and kinds of things, and nothing else of the game.
+module Duels
+import Cavefiles
+import Floorplans
+import Gekkos
+import Harvests
+import Herbals
+import Outings
+import Pads
+import Scripts
+import Squads
+import Stocks
+import Texts
+input copy: [u8]
+input names: [u8]
+input original: [u8]
+
+const mine_most: u32 = 2097152
+const report_most: u32 = 65536
+const ticks_each: u32 = 50
+const bulborb: u32 = 1
+positional fn is_ours(id: u32) -> bool { return id == bulborb or Herbals.row_of(id) != none }
+export enum Stage: u8 { begins = 0 surveys = 1 plays = 2 agrees = 3 differs = 4 cannot_begin = 5 }
+export state {
+  outing: Outings.Outing
+  bench: Outings.Bench
+  mine: [u8; mine_most]
+  used: u32 in 0..=mine_most = 0
+  report: [u8; report_most]
+  noted: u32 in 0..=report_most = 0
+  stage: Stage = .begins
+  start: Outings.Start = .no_copy
+  at: u64 = 0              // How far the original's play is read, or the list of caves.
+  floor: u32 = 0
+  ticks: u32 = 0
+  lines: u32 = 0           // That agree.
+  others: u32 = 0          // Creatures of this floor that the port doesn't have.
+  gates: u32 = 0
+  water: u32 = 0           // Rooms of this floor with water, which the port doesn't have either.
+  left_out: u32 = 0        // Files that were too large or too many, and whether all the rest had room.
+  has_room: bool = true
+  // What the floors of a copy lack, and how often it is the only thing.
+  whole: u32 = 0
+  alone: [u32; lacks]
+}
+
+// What a floor can lack: a kind of creature by its number, and then what else there can be.
+const lacks: u32 = 128
+const lacks_gates: u32 = 120
+const lacks_barrel: u32 = 121              // On the hole.
+const lacks_cargo: u32 = 122               // A creature that falls or holds something.
+positional fn note(own: &State, text: [u8]) {
+  let to = stack(Texts.Writer(to = &own.report[own.noted..]))
+  to.write(text)
+  own.noted = min(own.noted + to.used, report_most)
+}
+positional fn note_number(own: &State, n: u32) {
+  let to = stack(Texts.Writer(to = &own.report[own.noted..]))
+  to.write(" ")
+  to.write_number(n)
+  own.noted = min(own.noted + to.used, report_most)
+}
+// The next line of the original's that says something of a tick, or what was pressed for it.
+positional fn next_line(own: &State, original: [u8]) -> [u8] {
+  for _ in 0..64 {
+    if own.at >= length(original) { return "" }
+    let line = Texts.trimmed_end(original[own.at..][0..Texts.end_of_part(original[own.at..] else "", '\n')] else "")
+    own.at = sat(own.at + Texts.end_of_part(original[own.at..] else "", '\n') + 1)
+    let word = Texts.nth_part(line, ' ', 0)
+    if line == ""
+        or word == "play"
+        or word == "film"
+        or word == "lists"
+        or word == "states"
+        or word == "fixed"
+        or word == "floor" {
+      continue
+    }
+    return line
+  }
+  return ""
+}
+positional fn digit(x: u8) -> u32 in 0..16 {
+  return if x >= 'a' and x <= 'f' then u32(x - 'a') + 10 else (if x >= '0' and x <= '9' then u32(x - '0') else 0)
+}
+positional fn word_of(text: [u8]) -> u32 {
+  var w: u32 = 0
+  let eight = text[0..8] else ""
+  for x in eight { w = wrap(w * 16) | digit(x) }
+  return w
+}
+positional fn signed(x: u32) -> i32 in -128..=127 {
+  let n = x & 255
+  return if n >= 128 then i32(n) - 256 else i32(n)
+}
+positional fn number(text: [u8], n: u32) -> u32 {
+  return u32(Texts.parse_u64(text = Texts.nth_part(text, ' ', n)) else 0) else 0
+}
+positional fn thing_of(line: [u8]) -> [u8] {
+  let one = Texts.end_of_part(line, ' ')
+  return line[0..min(one + 1 + Texts.end_of_part(line[one + 1..] else "", ' '), length(line))] else line
+}
+
+// Holds what the port has to say of a tick against the original. Where they part it names each thing that differs, and
+// by the number of the first word that does.
+positional fn hold(own: &State, original: [u8]) {
+  let r = stack(Texts.Cursor(rest = own.mine[0..own.used]))
+  var bad: u32 = 0
+  while r.rest != "" bound 100000 {
+    let line = Texts.trimmed_end(r.read_part('\n'))
+    if line == "" { continue }
+    let from = own.at
+    var theirs = next_line(&own, original)
+    if thing_of(theirs) != thing_of(line) {
+      // Something that only one of the two has.
+      var is_found = false
+      for _ in 0..400 {
+        if theirs == "" or Texts.nth_part(theirs, ' ', 0) == "press" { break }
+        if thing_of(theirs) == thing_of(line) {
+          is_found = true
+          break
+        }
+        theirs = next_line(&own, original)
+      }
+      wrap(bad += 1)
+      if bad <= 200 {
+        note(&own, if is_found then "only the original has something before " else "only the port has ")
+        note(&own, thing_of(line))
+        note(&own, "\n")
+      }
+      if not is_found {
+        own.at = from
+        continue
+      }
+    }
+    if theirs == line {
+      wrap(own.lines += 1)
+      continue
+    }
+    wrap(bad += 1)
+    var k: u32 = 0
+    for n in 2..200u32 {
+      if Texts.nth_part(theirs, ' ', n) != Texts.nth_part(line, ' ', n) {
+        k = n - 1
+        break
+      }
+    }
+    if bad <= 200 {
+      note(&own, "differs: ")
+      note(&own, thing_of(line))
+      note(&own, ", word")
+      note_number(&own, k)
+      note(&own, "\n")
+    }
+  }
+  if bad != 0 {
+    own.stage = .differs
+    note(&own, "first after tick")
+    note_number(&own, own.ticks)
+    note(&own, "\n")
+  }
+}
+positional fn begin(own: &State, copy: [u8], names: [u8], original: [u8]) {
+  let line = Texts.trimmed_end(original[0..Texts.end_of_part(original, '\n')] else "")
+  let company = stack(Outings.Company)
+  // Whoever records a play gives the captains three of each spray.
+  company.sprays = [3, 3]
+  company.has_made = [true, true]
+  company.has_noisemaker = number(line, 3) % 4 == 3
+  // The original counts blue before red.
+  for k in 0..5u32 {
+    let color = match k { 0 { 1 } 1 { 0 } else { k } }
+    company.counts[min(color * Squads.leaves, 20)] = u8(min(number(line, 4 + k), 100))
+  }
+  let cave = Texts.nth_part(line, ' ', 1)
+  if (cave[0..7] else "") == "course_" {
+    // `course_2_5`: the third level on the sixth day. Who lives in the Onyons is made up by the same rule there and here.
+    let seed = number(line, 3)
+    let morning = stack(Outings.Morning(
+      day = i32(u32(Texts.parse_u64(text = Texts.nth_part(cave, '_', 2)) else 0) else 0) else 0,
+    ))
+    morning.comes_back = count(for x in company.counts where x != 0) != 0
+    morning.hour = if seed % 5 == 4 then Gekkos.of("18.7") else Gekkos.of("9")
+    for k in 0..5u32 { morning.stored[k][(seed + k) % 3] = i32(wrap(seed * 7 + k * 13) % 30) }
+    own.start = Outings.begin_day(
+      &own.outing,
+      &own.bench,
+      copy,
+      names,
+      u32(Texts.parse_u64(text = Texts.nth_part(cave, '_', 1)) else 0) else 0,
+      seed,
+      company,
+      morning,
+    )
+  } else {
+    own.start = Outings.begin(
+      &own.outing,
+      &own.bench,
+      copy,
+      names,
+      Texts.nth_part(line, ' ', 1),
+      number(line, 2),
+      number(line, 3),
+      company,
+    )
+  }
+  if own.start != .ready {
+    own.stage = .cannot_begin
+    return
+  }
+  for l in own.outing.floor.creatures[0..own.outing.floor.creature_count] {
+    let kind = Floorplans.kind_of(own.outing.floor, l) else { continue }
+    if not is_ours(kind.id) { wrap(own.others += 1) }
+  }
+  own.gates = own.outing.floor.gate_count
+  for i in 0..own.outing.floor.stands.count {
+    let part = own.outing.floor.tiles[Floorplans.standing(own.outing.floor, i)].shape.part
+    let name = own.outing.floor.parts[part].name[0..own.outing.floor.parts[part].name_length]
+    let boxes = stack(Scripts.Script(text = Stocks.part_file(own.outing.files, name, "waterbox.txt")))
+    if Scripts.whole(&boxes) > 0 { wrap(own.water += 1) }
+  }
+  own.left_out = own.outing.files.left_out
+  own.has_room = own.outing.cast.is_whole
+  own.stage = .plays
+  let to = stack(Texts.Writer(to = &own.mine[0..]))
+  Outings.tell_floor(own.outing, &to)
+  Outings.tell(own.outing, 0, false, &to)
+  own.used = min(to.used, mine_most)
+  hold(&own, original)
+}
+positional fn play_on(own: &State, original: [u8]) {
+  for _ in 0..ticks_each {
+    if own.stage != .plays { return }
+    let line = next_line(&own, original)
+    if Texts.nth_part(line, ' ', 0) != "press" or own.outing.end != .goes_on {
+      own.stage = if line == "" then .agrees else .differs
+      if line != "" {
+        note(&own, "one of the two has ended\n")
+      } else {
+        note(&own, "agrees in")
+        note_number(&own, own.ticks)
+        note(&own, " ticks and")
+        note_number(&own, own.lines)
+        note(&own, if own.outing.cast.is_whole then " lines\n" else " lines, though not all had room\n")
+      }
+      return
+    }
+    let keys = word_of(Texts.nth_part(line, ' ', 1))
+    let rest = word_of(Texts.nth_part(line, ' ', 2))
+    Outings.go_on(
+      &own.outing,
+      Pads.Press(
+        keys = keys & 0xFFFF,
+        x = signed(keys >> 16),
+        y = signed(keys >> 24),
+        cx = signed(rest),
+        cy = signed(rest >> 8),
+        left = (rest >> 16) & 255,
+      ),
+    )
+    wrap(own.ticks += 1)
+    let to = stack(Texts.Writer(to = &own.mine[0..]))
+    // The tick in which the sun sets has no lines of its own.
+    if own.outing.end != .day_over { Outings.tell(own.outing, own.ticks, false, &to) }
+    if own.outing.end != .goes_on { Outings.tell_end(own.outing, &to) }
+    own.used = min(to.used, mine_most)
+    hold(&own, original)
+  }
+}
+// Which floors have what: a line for each floor, with the numbers of the kinds that the port doesn't have.
+positional fn survey(own: &State) {
+  for _ in 0..8 {
+    let disc = own.bench.record[0..own.bench.harvest.used]
+    let name = Cavefiles.cave_at(disc, u32(own.at) else 0) else {
+      own.stage = .agrees
+      note(&own, "floors with all here:")
+      note_number(&own, own.whole)
+      note(&own, "\nfloors that lack one thing only, and which:\n")
+      for i in 0..lacks {
+        if own.alone[i] == 0 { continue }
+        note(
+          &own,
+          match i { lacks_gates { "gates" } lacks_barrel { "barrel" } lacks_cargo { "cargo" } else { "creature" } },
+        )
+        if i < lacks_gates { note_number(&own, i) }
+        note(&own, ":")
+        note_number(&own, own.alone[i])
+        note(&own, "\n")
+      }
+      return
+    }
+    let text = Cavefiles.find(disc, "cave", name) else ""
+    let answer = Cavefiles.read_floor(&own.outing.floor, disc, text, own.floor)
+    if answer == .behind_the_last {
+      own.at = sat(own.at + 1)
+      own.floor = 0
+      continue
+    }
+    let to = stack(Texts.Writer(to = &own.report[own.noted..]))
+    to.write(name)
+    to.write(" ")
+    to.write_number(own.floor)
+    to.write(if answer == .there then ": bulborbs " else ": too large, bulborbs ")
+    var ours: u32 = 0
+    var others: u32 = 0
+    let missing = stack([bool; lacks])
+    if own.outing.floor.wishes.gate_count != 0 { missing[lacks_gates] = true }
+    let clog = Cavefiles.setting_of(disc, name, own.floor, "f010")
+    if clog != "" and clog != "0" {
+      missing[lacks_barrel] = true
+      to.write(" barrel,")
+    }
+    for i in 0..own.outing.floor.wishes.creature_count {
+      if own.outing.floor.wishes.creatures[i].id == bulborb { wrap(ours += 1) }
+    }
+    to.write_number(ours)
+    to.write(", gates ")
+    to.write_number(own.outing.floor.wishes.gate_count)
+    to.write(", treasures ")
+    to.write_number(own.outing.floor.wishes.treasure_count)
+    to.write(", others")
+    for i in 0..own.outing.floor.wishes.creature_count {
+      let one = own.outing.floor.wishes.creatures[i]
+      if is_ours(one.id) and one.drop == 0 and one.item == 0 { continue }
+      to.write(" ")
+      to.write_number(one.id)
+      if one.use == .plant { to.write("p") }
+      if one.drop != 0 { to.write("d") }
+      if one.item != 0 { to.write("i") }
+      wrap(others += 1)
+      missing[if is_ours(one.id) then lacks_cargo else min(one.id, 119)] = true
+    }
+    for i in 0..own.outing.floor.wishes.cap_count {
+      let one = own.outing.floor.wishes.caps[i] else { continue }
+      to.write(" ")
+      to.write_number(one.id)
+      to.write("c")
+      wrap(others += 1)
+      missing[if is_ours(one.id) then lacks_cargo else min(one.id, 119)] = true
+    }
+    let count_of = count(for m in missing where m)
+    if count_of == 0 { wrap(own.whole += 1) }
+    if count_of == 1 { for i in 0..lacks { if missing[i] { wrap(own.alone[i] += 1) } } }
+    to.write(if count_of == 0 then ", all here\n" else "\n")
+    own.noted = min(own.noted + to.used, report_most)
+    wrap(own.floor += 1)
+  }
+}
+
+tick {
+  match stage {
+    begins {
+      if length(original) > 2 {
+        begin(&state, copy, names, original)
+      } else {
+        Harvests.gather(&bench.harvest, &bench.record, copy, names)
+        stage = if bench.harvest.shape == .none_known then .cannot_begin else .surveys
+      }
+    }
+    surveys { survey(&state) }
+    plays { play_on(&state, original) }
+    agrees, differs, cannot_begin { }
+  }
+}
+
+world duel {
+  rate 60
+  data copy
+  data names
+  data original
+  Duels(copy = copy, names = names, original = original)
+  export report = Duels.report
+  export stage = Duels.stage
+  export start = Duels.start
+  export ticks = Duels.ticks
+  export lines = Duels.lines
+  export others = Duels.others
+  export gates = Duels.gates
+  export water = Duels.water
+  export left_out = Duels.left_out
+  export has_room = Duels.has_room
+  budget { cpu 400 MiB, gpu 1 MiB }
+}

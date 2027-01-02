@@ -477,11 +477,7 @@ positional fn put_long(p: &Program, x: u64) {
   say(&p, "0x")
   p.room.push_all(
     &p.sheet,
-    Texts.hexadecimal(value = wrap(u32(x >> 32)), least = 8, capitals = true, to = stack([u8; Texts.longest_number])),
-  )
-  p.room.push_all(
-    &p.sheet,
-    Texts.hexadecimal(value = wrap(u32(x)), least = 8, capitals = true, to = stack([u8; Texts.longest_number])),
+    Texts.hexadecimal(value = x, least = 16, capitals = true, to = stack([u8; Texts.longest_number])),
   )
 }
 

@@ -107,15 +107,15 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
   let d = &c.draft
   let all = stack(Lists.List(u32))
   for at in node..max(node, c.s.tree.node(node).next) {
-    if c.ticks != nowhere and Playing.is_tick(&c, at) { noted(&c, &all, c.ticks) }
+    if c.ticks != nowhere and Playing.is_tick(&c, at) { c.draft.room.push_new(&all, c.ticks) }
     if c.s.kind(at) == .Wait and c.script != nowhere {
       waited(&c, at, &all)
       // Behind it each element of a loop around that goes over elements is read again.
-      for walk in c.walks.used() { if walk.element != nowhere { noted(&c, &all, walk.element) } }
-      for one in c.counted.used() { noted(&c, &all, one.local) }
+      for walk in c.walks.used() { if walk.element != nowhere { c.draft.room.push_new(&all, walk.element) } }
+      for one in c.counted.used() { c.draft.room.push_new(&all, one.local) }
     }
     let counts = Chances.count_of(&c, at)
-    if counts != nowhere { noted(&c, &all, counts) }
+    if counts != nowhere { c.draft.room.push_new(&all, counts) }
     if c.s.kind(at) != .Assign { continue }
     var one = c.s.first(at)
     if c.s.kind(one) == .Invoke { one = c.s.first(c.s.part(c.s.part(one, 1), 0)) }
@@ -129,18 +129,13 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
     let own = d.locals.get(local) else { continue }
     if local == nowhere or own.stands != .value or not own.changes { continue }
     if own.atoms == 0 {
-      noted(&c, &all, local)
+      c.draft.room.push_new(&all, local)
       continue
     }
     // All of its atoms go along, also those that no turn writes.
-    for k in 0..own.atoms { noted(&c, &all, sat((local + 1) + k)) }
+    for k in 0..own.atoms { c.draft.room.push_new(&all, sat((local + 1) + k)) }
   }
   return all.used()
-}
-
-// Puts the variable [local] into [all], once.
-export positional fn noted(c: &Writing.Writer, all: &Lists.List(u32), local: u32) {
-  if not any(for k in all.used() { k == local }) { c.draft.room.push(&all, local) }
 }
 
 // Puts the variables into [all] that the `wait` [node] of the script keeps, of those that are there: behind it each is
@@ -156,8 +151,8 @@ positional fn waited(c: &Writing.Writer, node: u32, all: &Lists.List(u32)) {
     let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
     let has = d.locals.get(local) else { continue }
     if has.stands != .value { continue }
-    if has.atoms == 0 { noted(&c, &all, local) }
-    for k in 0..has.atoms { noted(&c, &all, sat(sat(local + 1) + k)) }
+    if has.atoms == 0 { c.draft.room.push_new(&all, local) }
+    for k in 0..has.atoms { c.draft.room.push_new(&all, sat(sat(local + 1) + k)) }
   }
 }
 

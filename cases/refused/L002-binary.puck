@@ -1,0 +1,6 @@
+module BadBinary
+
+const empty: u32 = 0b // says L002 "at least one digit behind"
+const separator: u32 = 0b_ // says L002 "at least one digit behind"
+const other: u32 = 0b102 // says L002 "no digit but 0 and 1"
+const suffix: u32 = 0b1zu32 // says L002

@@ -1,0 +1,11 @@
+module ExcludedEnd
+export positional fn after_bound(n: u32) -> u32 {
+  if n == 256 { return 1 }
+  if n < 256 { return 0 }
+  return n - 257
+}
+fn before_bound(n: u32) -> u32 {
+  if 256 == n { return 1 }
+  if n > 256 { return 0 }
+  return 255 - n
+}

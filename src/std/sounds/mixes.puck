@@ -4,9 +4,23 @@
 /// belongs here.
 module Mixes
 import SoundRings
+import Float32
 
 /// The voices come in blocks of 10 ms.
 export const block: u32 = 480
+
+/// A sample of `float32`, which is full from -1 to 1, as one of 16 bits: [x] times 32,767 to the nearest whole number,
+/// the even one from the middle, and held to -32,768..32,767. What is no number gives -32,768.
+export positional fn sample16(x: float32) -> i16 {
+  return i16(clamp(Float32.nearest_bounded(x * 32767.0), -32768, 32767))
+}
+
+example {
+  sample16(0) == 0 and sample16(1) == 32767 and sample16(-1) == -32767
+  sample16(2) == 32767 and sample16(-2) == -32768 and sample16(1000000) == 32767
+  // 16,383.5 is in the middle between two.
+  sample16(0.5) == 16384 and sample16(-0.5) == -16384
+}
 
 export struct Mix {
   way: SoundRings.Way

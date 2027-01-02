@@ -16,6 +16,7 @@ import GitIds
 import GitObjects
 import GitReceives
 import GitStores
+import GitTables
 import GitTrees
 import GitTroubles
 import Growable
@@ -25,6 +26,7 @@ import Maps
 import Memory
 import Supplies
 import Texts
+import Views
 
 /// An object to send. [base] is one that both sides have by then and that is probably much like it, or nothing.
 export struct Item {
@@ -52,6 +54,9 @@ export struct Sender {
   /// Whether a commit at which the history is cut counts as the first one, with all of its tree. The other side could
   /// do nothing with it, so [collect] refuses it without this.
   takes_cut: bool = false
+  /// Whether a folder that is missing and was promised ([GitStores.is_promised]) is passed over with all in it. The
+  /// other side has it, if it is the one that promised.
+  takes_promises: bool = false
 }
 
 // As with Git: more in a row take long to read.
@@ -71,6 +76,7 @@ export positional fn open(s: &Sender, from: &Memory.Source) {
   s.packer = stack(Deflates.Packer)
   s.changed = 0
   s.takes_cut = false
+  s.takes_promises = false
 }
 
 /// Adds the object [id] by itself, such as a tag with a text of its own. Returns `false` if it was there.
@@ -100,14 +106,13 @@ export positional fn collect(
     let id = commits.used()[commits.count - 1 - i] else { break }
     if not s.collect_commit(&store, id, &why) { return false }
   }
-  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not s.room.short or GitTroubles.no_memory(&why)
 }
 
 positional fn collect_commit(s: &Sender, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
   s.naming = store.naming
   let c = stack(GitObjects.Commit)
-  if not store.read_as(id, .commit, &s.text, &s.room, &why) { return false }
-  if not c.parse(s.text.used(), store.naming) { return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id) }
+  if not store.read_commit(id, &c, &s.text, &s.room, &why) { return false }
   let _ = s.add(id, .commit, GitIds.Id())
   let tree = c.tree
   var before = GitIds.Id()
@@ -122,10 +127,7 @@ positional fn collect_commit(s: &Sender, store: &GitStores.Store, id: GitIds.Id,
   }
   if c.parents != 0 and not is_cut {
     let parent = c.parent(0)
-    if not store.read_as(parent, .commit, &s.text, &s.room, &why) { return false }
-    if not c.parse(s.text.used(), store.naming) {
-      return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", parent)
-    }
+    if not store.read_commit(parent, &c, &s.text, &s.room, &why) { return false }
     before = c.tree
   }
   return s.collect_changes(&store, tree, before, &why)
@@ -157,8 +159,12 @@ positional fn collect_tree(
   if id == before or not s.add(id, .tree, before) { return true }
   let own = stack(Lists.List(u8))
   let was = stack(Lists.List(u8))
-  if not store.read_as(id, .tree, &own, &s.room, &why) { return false }
-  if not GitIds.is_nothing(before) and not store.read_as(before, .tree, &was, &s.room, &why) { return false }
+  if not store.read_as(id, .tree, &own, &s.room, &why) { return s.passes(&store, id, &why) }
+  if not GitIds.is_nothing(before) and not store.read_as(before, .tree, &was, &s.room, &why) {
+    // Without it all that is in the new one counts as new.
+    if not s.passes(&store, before, &why) { return false }
+    was.clear()
+  }
   let new_ones = stack(GitObjects.Entries(rest = own.used(), naming = store.naming))
   let old_ones = stack(GitObjects.Entries(rest = was.used(), naming = store.naming))
   let new_one = stack(GitObjects.Entry)
@@ -183,6 +189,13 @@ positional fn collect_tree(
     if not is_right { return false }
   }
   if new_ones.is_damaged { return GitTroubles.refuse_id(&why, .damaged, "this is no tree:", id) }
+  return true
+}
+
+// Whether the folder [id], which could not be read, is one to pass over. If so, [why] is empty again.
+positional fn passes(s: &Sender, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  if not s.takes_promises or why.kind != .absent or not store.is_promised(id) { return false }
+  why = GitTroubles.Trouble()
   return true
 }
 
@@ -217,10 +230,8 @@ export positional fn write(
   n.feed(to.used()[start..] else "")
   // The checksum of a pack is no name, so nobody gains from two that share one.
   let sum = n.finish() else GitIds.Id()
-  let bytes = stack([u8; GitIds.most_bytes])
-  GitIds.write(sum, store.naming, bytes)
-  s.room.push_all(&to, bytes[0..GitIds.bytes_of(store.naming)])
-  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  GitIds.put(&s.room, &to, sum, store.naming)
+  return not s.room.short or GitTroubles.no_memory(&why)
 }
 
 // GitHub takes no more in one push either.
@@ -231,8 +242,8 @@ positional fn store_head(to: &[u8; 12], count: u32) {
   to[1] = 'A'
   to[2] = 'C'
   to[3] = 'K'
-  store(u32, to[4..], bswap(2u32))
-  store(u32, to[8..], bswap(count))
+  Views.write_big_number(to, 4, 4, 2u32)
+  Views.write_big_number(to, 8, 4, count)
 }
 
 // Writes [item] as what changed since its base, if that is shorter.
@@ -254,39 +265,17 @@ positional fn write_changed(
   if kind != item.kind { return false }
   s.delta.clear()
   if not s.maker.make(&s.room, s.other.used(), s.text.used(), s.text.count / 2, &s.delta) { return false }
-  let bytes = GitIds.bytes_of(store.naming)
   let is_near = has_places and place != greatest(u32)
   // The kinds of `gitformat-pack` for a change: 6 with a place, and 7 with a name.
-  var rest = u64(s.delta.count) >> 4
-  s.room.push(&to, wrap(u8(((if is_near then 6 else 7) << 4) | (s.delta.count & 15) | (if rest != 0 then 128 else 0))))
-  while rest != 0 bound 10 {
-    s.room.push(&to, wrap(u8((rest & 127) | (if rest > 127 then 128 else 0))))
-    rest = rest >> 7
-  }
+  GitReceives.put_head_of(&s.room, &to, if is_near then 6 else 7, s.delta.count)
   if is_near {
-    put_back(&s.room, &to, sat(item.at - base.at))
+    // How far back the base begins.
+    GitTables.put_number(&s.room, &to, sat(item.at - base.at))
   } else {
-    let name = stack([u8; GitIds.most_bytes])
-    GitIds.write(item.base, store.naming, name)
-    s.room.push_all(&to, name[0..bytes])
+    GitIds.put(&s.room, &to, item.base, store.naming)
   }
   s.packer.pack(s.delta.used(), &s.room, &to)
   item.depth = depth + 1
   sat(s.changed += 1)
   return true
-}
-
-// How far back a base begins: groups of 7 bits with the highest first, each less one but for the last.
-positional fn put_back(room: &Supplies.Supply, to: &Lists.List(u8), far: u64) {
-  let bytes = stack([u8; 10])
-  var at: u32 in 0..=9 = 9
-  bytes[9] = u8(far & 127)
-  var rest = far >> 7
-  while rest != 0 and at > 0 bound 9 {
-    rest = rest - 1
-    at -= 1
-    bytes[at] = u8(rest & 127) | 128
-    rest = rest >> 7
-  }
-  room.push_all(&to, bytes[at..])
 }
